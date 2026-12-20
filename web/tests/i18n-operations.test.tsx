@@ -422,7 +422,7 @@ describe("operations pages", () => {
     seen.push(...textsOf(document.body));
     fireEvent.keyDown(document.body, { key: "Escape" });
     unmount();
-    expect(wordsMissing(seen.filter((text) => !/Morning check|Morning report|workstation|analyst|Analyst|^\d|bytes to claude|^claude · m1$/i.test(text)))).toEqual([]);
+    expect(wordsMissing(seen.filter((text) => !/Morning check|Morning report|workstation|analyst|Analyst|^\d|bytes to claude|^claude · m1$|^M1$/i.test(text)))).toEqual([]);
   });
 
   it("every text of the Bot Dock has a Vietnamese entry", async () => {

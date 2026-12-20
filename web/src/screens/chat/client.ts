@@ -1,4 +1,4 @@
-import { ApiError as CliApiError, opt, stream } from "../../api/cli";
+import { ApiError as CliApiError, opt, run, stream } from "../../api/cli";
 import { botsList } from "../../api/bots";
 import {
   chatHarnessesList,
@@ -141,14 +141,44 @@ function reasonOf(harness: HarnessInfo): string | null {
   return harness.login_hint ? "Sign-in needed" : "Not ready";
 }
 
+/** What `chat models` says of a model, for the composer's model popover and its usage ring. */
+export interface ModelDetail {
+  id: string;
+  name: string;
+  note: string;
+  /** The model the harness picks when none is asked for. */
+  default: boolean;
+  /** The tokens the model's context holds; null when the harness does not tell. */
+  context_window: number | null;
+}
+
+/** A harness with what `chat models` says of each of its models. */
+export type HarnessDetails = HarnessChoice & { model_details?: ModelDetail[] | undefined };
+
+/** The model details of a harness the view read; none when it has none. */
+export function modelDetailsOf(harness: HarnessChoice | undefined): ModelDetail[] {
+  return (harness as HarnessDetails | undefined)?.model_details ?? [];
+}
+
+function detailOf(model: { id: string; name?: string; description?: string; is_default?: boolean }): ModelDetail {
+  const window = (model as { context_window?: unknown }).context_window;
+  return {
+    id: model.id,
+    name: model.name || model.id,
+    note: model.description ?? "",
+    default: model.is_default === true,
+    context_window: typeof window === "number" && Number.isFinite(window) && window > 0 ? window : null,
+  };
+}
+
 /** The harnesses with their models: "default" first, then the ids of `chat models` for a harness that can answer. */
-export async function harnessChoices(): Promise<HarnessChoice[]> {
+export async function harnessChoices(): Promise<HarnessDetails[]> {
   const harnesses = await chatHarnessesList();
   return Promise.all(
-    harnesses.map(async (harness): Promise<HarnessChoice> => {
-      const ids = isReady(harness)
+    harnesses.map(async (harness): Promise<HarnessDetails> => {
+      const details = isReady(harness)
         ? await chatModels(harness.name).then(
-            (found) => found.items.map((model) => model.id).filter((id) => id !== "default"),
+            (found) => found.items.map(detailOf),
             () => [],
           )
         : [];
@@ -158,7 +188,8 @@ export async function harnessChoices(): Promise<HarnessChoice[]> {
         ready: isReady(harness),
         reason: reasonOf(harness),
         login_hint: harness.login_hint ?? null,
-        models: ["default", ...ids],
+        models: ["default", ...details.map((model) => model.id).filter((id) => id !== "default")],
+        model_details: details,
       };
     }),
   );
@@ -246,15 +277,39 @@ export function itemsOf(active: ChatView["active"]): StoredItem[] {
   return (active as ActiveChat | null)?.items ?? [];
 }
 
+/** What goes with a message: the harness, model and level picked, the page, and the files attached to the chat. */
+export interface SendOptions {
+  context_url?: string | null | undefined;
+  harness?: string | undefined;
+  model?: string | undefined;
+  reasoning?: string | undefined;
+  /** Names of files `chat files add` stored in the session, sent as `--file`. */
+  files?: readonly string[] | undefined;
+}
+
+/** A file `chat files add` stored in a session. */
+export interface AddedFile {
+  name: string;
+  kind: string;
+  mime: string;
+  bytes: number;
+}
+
+/** `chat files add SESSION --name NAME --base64 -`: the file's bytes in base64 on standard input. */
+export async function addChatFile(sessionId: string, name: string, base64: string): Promise<AddedFile> {
+  const data = await run<{ file: AddedFile }>(["chat", "files", "add", "--name", name, "--base64", "--", sessionId, "-"], base64);
+  return data.file;
+}
+
 /** `chat send`, streamed: the text so far goes to `onDelta`, each row of the turn to `onItem`; Stop is `signal`. The harness and model picked for the chat go
  * as `--harness` and `--model` ("default" leaves the model to the harness), the level picked as `--reasoning`, the page as
- * `--context-url`. */
+ * `--context-url`, each attached file as `--file`. */
 export function sendMessage(
   sessionId: string,
   text: string,
   onDelta: (text: string) => void,
   signal?: AbortSignal,
-  options?: { context_url?: string | null | undefined; harness?: string | undefined; model?: string | undefined; reasoning?: string | undefined },
+  options?: SendOptions,
   onItem?: (item: StoredItem) => void,
 ): Promise<SendResult> {
   const argv = [
@@ -264,6 +319,7 @@ export function sendMessage(
     ...opt("model", options?.model === "default" ? undefined : options?.model),
     ...opt("reasoning", options?.reasoning),
     ...opt("context-url", options?.context_url),
+    ...(options?.files ?? []).flatMap((name) => ["--file", name]),
     "--",
     sessionId,
     text,
@@ -326,9 +382,11 @@ export interface ChatPageApi extends ChatApi {
     text: string,
     onDelta: (text: string) => void,
     signal?: AbortSignal,
-    options?: { context_url?: string | null | undefined; harness?: string | undefined; model?: string | undefined; reasoning?: string | undefined },
+    options?: SendOptions,
     onItem?: (item: StoredItem) => void,
   ): Promise<SendResult>;
+  /** `chat files add`: stores a file the person attached in the session. Left out, the composer offers no upload. */
+  addFile?: ((sessionId: string, name: string, base64: string) => Promise<AddedFile>) | undefined;
   /** `chat sessions renew --bot B --if-home H`: the agent's new Home. Left out, the page offers no Renew Home. */
   renew?: ((bot: string, home: string) => Promise<ChatSession>) | undefined;
 }
@@ -345,6 +403,7 @@ export function createChatApi(): ChatPageApi {
     rename: (id, title) => guard(async () => sessionOf(await chatSessionRename(id, title))),
     remove: (id) => guard(async () => ({ id: (await chatSessionDelete(id)).id, deleted: true as const })),
     send: sendMessage,
+    addFile: (sessionId, name, base64) => guard(() => addChatFile(sessionId, name, base64)),
     renew: (bot, home) => guard(async () => sessionOf((await sessionRenew(bot, home)).home)),
     subscribe: () => () => undefined,
   };
