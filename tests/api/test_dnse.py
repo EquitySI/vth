@@ -16,8 +16,13 @@ import httpx
 import polars as pl
 import pytest
 
-from vector_trading.connectors.errors import AuthRequired, ConnectorError, VenueUnavailable
-from vector_trading.connectors.models import ConnectorConfig, Environment
+from vector_trading.connectors.errors import (
+    AuthRequired,
+    ConnectorError,
+    OrderRejected,
+    VenueUnavailable,
+)
+from vector_trading.connectors.models import ConnectorConfig, Environment, OrderAck, OrderStatus
 from vector_trading.connectors.venues.dnse.base import TOKEN_TTL
 from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
 from vector_trading.connectors.venues.dnse.testing import (
@@ -26,7 +31,7 @@ from vector_trading.connectors.venues.dnse.testing import (
     DnseMock,
     MockClock,
 )
-from vector_trading.connectors.venues.dnse.wire import SANDBOX_HOST
+from vector_trading.connectors.venues.dnse.wire import SANDBOX_HOST, Context, map_error
 from vector_trading.errors import CancelledError
 from vector_trading.services import data as data_service
 from vector_trading.services import downloads, ohlcv
@@ -431,6 +436,9 @@ class Desk:
         self.mock = DnseMock(self.clock)
         self.fail = fail
         self.order_requests = 0
+        self.cancel_requests = 0
+        #: Canned answers by method (``POST`` a submit, ``DELETE`` a cancel), each used once.
+        self.replies: dict[str, httpx.Response] = {}
         self.http = httpx.AsyncClient(
             base_url=f"https://{SANDBOX_HOST}", transport=httpx.MockTransport(self.send)
         )
@@ -447,6 +455,10 @@ class Desk:
             self.order_requests += 1
             if self.fail is not None:
                 raise self.fail("the order request got no answer", request=request)
+        if request.method == "DELETE" and request.url.path.startswith(f"{ORDERS}/"):
+            self.cancel_requests += 1
+        if request.url.path.startswith(ORDERS) and request.method in self.replies:
+            return self.replies.pop(request.method)
         return self.mock.handler(request)
 
     def submit(self, before: Callable[[], None] = lambda: None) -> ConnectorError:
@@ -460,6 +472,22 @@ class Desk:
                 before()
                 with pytest.raises(ConnectorError) as caught:
                     await self.connector.submit(order)
+                return caught.value
+            finally:
+                await self.http.aclose()
+
+        return asyncio.run(run())
+
+    def cancel(self) -> ConnectorError:
+        """Sign in, submit one valid order, cancel it and return the error the cancel raised."""
+
+        async def run() -> ConnectorError:
+            try:
+                await self.case._login(self.connector)
+                instrument = await self.case._first(self.connector)
+                await self.connector.submit(self.case.sample_order(instrument, "c1"))
+                with pytest.raises(ConnectorError) as caught:
+                    await self.connector.cancel("c1")
                 return caught.value
             finally:
                 await self.http.aclose()
@@ -518,3 +546,133 @@ def test_an_expired_trading_token_asks_for_the_otp_step_then_reconcile() -> None
     )
     assert desk.order_requests == 0
     assert desk.mock.emails_sent == 0
+
+
+# ---- a server error on an order write (Spec 33 section 5.6) --------------------------------------
+
+UNKNOWN = (
+    "the outcome is unknown. Reconcile at DNSE with open_orders and fills_since before using a "
+    "new id."
+)
+
+
+def server_error(status: int, code: str | None, retry_after: str | None = None) -> httpx.Response:
+    body: dict[str, Any] = {"status": status, "message": "System error"}
+    if code is not None:
+        body["code"] = code
+    headers = {} if retry_after is None else {"Retry-After": retry_after}
+    return httpx.Response(status, json=body, headers=headers)
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "shown"),
+    [(503, None, "HTTP 503, no code"), (500, "OA-009", "HTTP 500, OA-009"),
+     (400, "OA-009", "HTTP 400, OA-009")],
+)  # fmt: skip
+def test_a_server_error_on_a_submit_says_the_outcome_is_unknown_and_to_reconcile(
+    status: int, code: str | None, shown: str
+) -> None:
+    desk = Desk()
+    error = desk.submit(lambda: desk.replies.update(POST=server_error(status, code)))
+    assert type(error) is VenueUnavailable
+    assert error.code == "VENUE_UNAVAILABLE"
+    assert error.exit_code == 5
+    assert error.details == {"retry_after": 1.0}
+    assert str(error) == f"DNSE is unavailable for account 'dnse-sandbox:main' ({shown}); {UNKNOWN}"
+    assert desk.order_requests == 1
+    assert desk.replies == {}
+
+
+def test_a_server_error_on_a_cancel_says_the_outcome_is_unknown_and_to_reconcile() -> None:
+    desk = Desk()
+    desk.replies["DELETE"] = server_error(503, "OA-009", retry_after="2")
+    error = desk.cancel()
+    assert type(error) is VenueUnavailable
+    assert error.code == "VENUE_UNAVAILABLE"
+    assert error.exit_code == 5
+    assert error.details == {"retry_after": 2.0}
+    assert str(error) == (
+        f"DNSE is unavailable for account 'dnse-sandbox:main' (HTTP 503, OA-009); {UNKNOWN}"
+    )
+    assert desk.order_requests == 1
+    assert desk.cancel_requests == 1
+
+
+def test_a_server_error_on_a_read_says_retry_later() -> None:
+    desk = Desk()
+
+    async def run() -> ConnectorError:
+        try:
+            await desk.case._login(desk.connector)
+            desk.mock.inject("unavailable")
+            with pytest.raises(ConnectorError) as caught:
+                await desk.connector.open_orders()
+            return caught.value
+        finally:
+            await desk.http.aclose()
+
+    error = asyncio.run(run())
+    assert type(error) is VenueUnavailable
+    assert error.code == "VENUE_UNAVAILABLE"
+    assert error.details == {"retry_after": 1.0}
+    assert str(error) == (
+        "DNSE is unavailable for account 'dnse-sandbox:main' (HTTP 503, OA-009). Retry later."
+    )
+    assert desk.order_requests == 0
+
+
+ORDER_WRITES = {Context.SUBMIT, Context.CANCEL}
+
+
+@pytest.mark.parametrize("context", list(Context), ids=lambda context: context.value)
+def test_map_error_names_reconcile_after_a_server_error_only_for_an_order_write(
+    context: Context,
+) -> None:
+    error = map_error(
+        status=502,
+        code=None,
+        venue_message="Bad gateway",
+        context=context,
+        account="dnse:main",
+        retry=3.0,
+    )
+    then = UNKNOWN if context in ORDER_WRITES else "Retry later."
+    separator = "; " if context in ORDER_WRITES else ". "
+    assert type(error) is VenueUnavailable
+    assert error.details == {"retry_after": 3.0}
+    assert (
+        str(error)
+        == f"DNSE is unavailable for account 'dnse:main' (HTTP 502, no code){separator}{then}"
+    )
+
+
+def test_a_submit_dnse_accepts_returns_its_ack_after_one_order_request() -> None:
+    desk = Desk()
+
+    async def run() -> OrderAck:
+        try:
+            await desk.case._login(desk.connector)
+            instrument = await desk.case._first(desk.connector)
+            return await desk.connector.submit(desk.case.sample_order(instrument, "c1"))
+        finally:
+            await desk.http.aclose()
+
+    ack = asyncio.run(run())
+    assert ack.client_order_id == "c1"
+    assert ack.venue_order_id
+    assert ack.duplicate is False
+    assert ack.status is OrderStatus.PENDING
+    assert desk.order_requests == 1
+
+
+def test_a_rejected_submit_is_an_order_rejection_with_the_venue_code() -> None:
+    desk = Desk()
+    error = desk.submit(lambda: desk.mock.reject_next_order_with_code("OA-003", message="Bad"))
+    assert type(error) is OrderRejected
+    assert error.code == "ORDER_REJECTED"
+    assert error.details == {"venue_code": "OA-003", "retryable": False, "venue_message": "Bad"}
+    assert str(error) == (
+        "DNSE rejected the order for account 'dnse-sandbox:main' (OA-003). "
+        "Check the order against the venue rules and the buying power."
+    )
+    assert desk.order_requests == 1

@@ -49,6 +49,7 @@ from vector_trading.connectors.models import (
     Quote,
     Side,
 )
+from vector_trading.connectors.reconcile_text import RECONCILE_WITH
 
 __all__ = [
     "ALGORITHM",
@@ -536,10 +537,12 @@ def map_error(
             retry_after=retry,
         )
     if status >= 500 or code == _SYSTEM_ERROR:
-        return VenueUnavailable(
-            f"DNSE is unavailable for {where} (HTTP {status}, {code or 'no code'}). Retry later.",
-            retry_after=retry,
-        )
+        unavailable = f"DNSE is unavailable for {where} (HTTP {status}, {code or 'no code'})"
+        if context in (Context.SUBMIT, Context.CANCEL):
+            unavailable += f"; the outcome is unknown. Reconcile at DNSE {RECONCILE_WITH}"
+        else:
+            unavailable += ". Retry later."
+        return VenueUnavailable(unavailable, retry_after=retry)
     if context is Context.TRADING_TOKEN:
         if is_otp_not_registered(code, venue_message):
             return AuthFailed(
