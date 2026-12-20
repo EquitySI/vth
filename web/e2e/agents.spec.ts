@@ -106,6 +106,102 @@ test.describe("the agent's page", () => {
   });
 });
 
+// The Agents list (UX11-34): the table with each agent's status, the selection bar's Turn off, Hire with a template's
+// harness, and New agent with a picture cropped to PNG in the browser, which `bots avatar --read` gives back.
+const HIRED = "paper-trader";
+const PICTURED = "picture-e2e";
+// A 4x4 red PNG: the browser reads it, crops it and draws a new PNG.
+const RED_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGP4z8AARwzEcQCukw/x0F8jngAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+test.describe("the agents list", () => {
+  const cleanList = async (request: APIRequestContext) => {
+    await clean(request);
+    for (const id of [HIRED, PICTURED]) {
+      await cli(request, ["bots", "delete", "--purge", "--", id]).catch(() => undefined);
+    }
+  };
+
+  test.beforeEach(async ({ request }) => {
+    await cleanList(request);
+    await data(request, ["bots", "create", "--name", AGENT_NAME, "--harness", "claude"]);
+  });
+
+  test.afterEach(async ({ request }) => {
+    await cleanList(request);
+  });
+
+  test("agents: the table finds an agent, and the selection bar turns it off and on", async ({ page, request }) => {
+    await page.goto("/agents");
+    const table = page.getByRole("table", { name: "Agents" });
+    await expect(table.getByRole("button", { name: `Open ${AGENT_NAME}` })).toBeVisible();
+    await page.getByRole("searchbox", { name: "Search agents" }).fill("Agent E2E");
+    await expect(table.getByRole("row")).toHaveCount(2);
+    const row = table.getByRole("row").filter({ has: page.getByRole("button", { name: `Open ${AGENT_NAME}` }) });
+    await expect(row.getByText("Idle", { exact: true })).toBeVisible();
+
+    await row.getByRole("checkbox", { name: `Select ${AGENT_NAME}` }).check();
+    const bar = page.getByRole("toolbar", { name: "Selected rows" });
+    await expect(bar.getByText("1 selected")).toBeVisible();
+    await bar.getByRole("button", { name: "Turn off" }).click();
+    await expect(row.getByText("Off", { exact: true })).toBeVisible();
+    expect((await data<{ enabled: boolean }>(request, ["bots", "show", "--", AGENT])).enabled).toBe(false);
+
+    await row.getByRole("checkbox", { name: `Select ${AGENT_NAME}` }).check();
+    await bar.getByRole("button", { name: "Turn on" }).click();
+    await expect(row.getByText("Idle", { exact: true })).toBeVisible();
+    expect((await data<{ enabled: boolean }>(request, ["bots", "show", "--", AGENT])).enabled).toBe(true);
+  });
+
+  test("agents: Hire from templates hires the role picked on its own harness, and a role not available says why", async ({ page, request }) => {
+    await page.goto("/agents");
+    await page.getByRole("button", { name: "Hire from templates" }).click();
+    await expect(page.getByRole("heading", { name: "Hire from templates", level: 2 })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Compliance" })).toContainText("Not available yet");
+
+    await page.getByRole("button", { name: "Pick one" }).click();
+    await page.getByRole("button", { name: /Paper Trader/, pressed: false }).click();
+    await page.getByRole("toolbar", { name: "Selected rows" }).getByRole("button", { name: "Hire 1" }).click();
+    const dialog = page.getByRole("dialog", { name: "Hire 1 agent" });
+    await dialog.getByRole("button", { name: "Hire 1 agent" }).click();
+    await expect(page.getByRole("dialog", { name: "Team hired" })).toBeVisible();
+    await page.getByRole("button", { name: "Open the team" }).click();
+    await expect(page.getByRole("table", { name: "Agents" }).getByRole("button", { name: "Open Paper Trader" })).toBeVisible();
+
+    const hired = await data<{ name: string; template: string | null; harness: { name: string } }>(request, ["bots", "show", "--", HIRED]);
+    expect(hired).toMatchObject({ name: "Paper Trader", template: HIRED, harness: { name: "claude" } });
+  });
+
+  test("agents: New agent says a taken name, and keeps a picture cropped to PNG in the browser", async ({ page, request }) => {
+    await page.goto("/agents");
+    await page.getByRole("button", { name: "New agent", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "New agent" });
+    await dialog.getByRole("radio", { name: "Blank" }).click();
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    const name = dialog.getByRole("textbox", { name: "Name" });
+    await name.fill(AGENT_NAME.toLowerCase());
+    await expect(dialog.getByText("An agent with this name already exists. Pick another name.")).toBeVisible();
+    await name.fill("Picture E2E");
+
+    await dialog.getByRole("button", { name: "Change the avatar of Picture E2E" }).click();
+    await dialog.getByLabel("Picture file").setInputFiles({ name: "red.png", mimeType: "image/png", buffer: RED_PNG });
+    await expect(dialog.getByRole("group", { name: "Crop the picture" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Use this picture" }).click();
+    await name.press("Control+Enter");
+
+    await expect(page).toHaveURL(new RegExp(`/agents/${PICTURED}\\?created=1$`));
+    const avatar = await data<{ picture: { mime: string; base64: string } | null }>(request, ["bots", "avatar", "--read", "--", PICTURED]);
+    expect(avatar.picture?.mime).toBe("image/png");
+    expect(Buffer.from(avatar.picture?.base64 ?? "", "base64").subarray(1, 4).toString()).toBe("PNG");
+
+    await page.goto("/agents");
+    const row = page.getByRole("row").filter({ has: page.getByRole("button", { name: "Open Picture E2E" }) });
+    await expect(row.locator("img[src^='data:image/png;base64,']")).toHaveCount(1);
+  });
+});
+
 /** The Chat page itself; the Bot Dock beside it has a message box of its own. */
 const chat = (page: Page) => page.locator("main");
 

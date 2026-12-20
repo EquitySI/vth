@@ -69,6 +69,7 @@ export function useBotsAdmin(onChanged: () => void): { manage: BotsManage; dialo
         />
       ),
       newDepartment: () => <Button icon="plus" variant="secondary" label="New department" popup="dialog" onPress={() => setOpen({ kind: "newDepartment" })} />,
+      askDelete: (bot) => setOpen(bot.kind === "father" ? null : { kind: "deleteBot", bot }),
     }),
     [],
   );

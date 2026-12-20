@@ -12,4 +12,6 @@ export interface BotsManage {
   groupMenu: (group: BotGroup) => ReactNode;
   /** The header button that makes a department. */
   newDepartment: () => ReactNode;
+  /** Opens the Delete dialog of a bot: the Agents table's row menu has Delete in its own menu. */
+  askDelete: (bot: BotListItem) => void;
 }

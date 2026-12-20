@@ -329,18 +329,16 @@ describe("operations pages", () => {
 
   it("Bots in Vietnamese", async () => {
     renderIn("vi", <Bots />, "/agents", true);
-    expect(await screen.findByRole("heading", { level: 2, name: "Chief of staff" })).toBeTruthy();
-    expect(h1()).toBe("Bots");
-    expect(screen.getByRole("button", { name: "Bot mới" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Lịch chạy" })).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 2, name: "Chưa có phòng ban" })).toBeTruthy();
-    expect(body()).toContain("4 bot trong 1 phòng ban");
-    expect(body()).toContain("Không chat được");
-    expect(body()).not.toContain("No department");
-    fireEvent.click(screen.getByRole("button", { name: "Bot mới" }));
-    expect(await screen.findByRole("button", { name: "Tạo bot" })).toBeTruthy();
-    expect(await screen.findByText("Việc bot làm")).toBeTruthy();
-    expect(body()).not.toContain("Create bot");
+    expect(await screen.findByRole("table", { name: "Agent" })).toBeTruthy();
+    expect(h1()).toBe("Agent");
+    expect(screen.getByRole("button", { name: "Agent mới" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Thuê từ mẫu" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: /Trạng thái/ })).toBeTruthy();
+    expect(body()).toContain("4 agent trong 1 phòng ban");
+    expect(body()).toContain("Tắt");
+    expect(body()).not.toContain("New agent");
+    fireEvent.click(screen.getByRole("button", { name: "Agent mới" }));
+    expect(await screen.findByRole("dialog", { name: "Agent mới" })).toBeTruthy();
     noRawKeys();
   });
 
