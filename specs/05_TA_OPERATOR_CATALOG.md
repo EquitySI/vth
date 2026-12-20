@@ -5,7 +5,7 @@
 | **Status** | Ready for tier 1 and tier 2. Tier 3 is a backlog. |
 | **Milestone** | Tier 1 in M1, tier 2 in M2, tier 3 in M6 |
 | **Owner lane** | TA (one sub-lane per module file) |
-| **Code** | `crates/vt-frame/src/ta/*.rs` and `crates/vt-frame/src/kernels/*.rs` (Rust); custom user operators are Python (`@register_ta`) |
+| **Code** | `crates/vt-frame/src/ta/*.rs`, `crates/vt-frame/src/indicators/*.rs` and `crates/vt-frame/src/kernels/*.rs` (Rust); `vector_trading/ta/__init__.py` builds the Python functions from the Rust tables; custom user operators are Python (`@register_ta`) |
 | **Depends on** | [04 Series API](04_SERIES_AND_DATAFRAME_API.md) |
 
 ---
@@ -48,17 +48,25 @@ The first parameter after the input series may be passed by position, the rest b
 
 ## 3. Operator metadata
 
-Every built-in operator is declared in Rust with the `ta_op!` macro, which registers its metadata
-and its Python-visible signature. The notation below states the contract (Python spelling):
+Every built-in operator is declared once in Rust, in two tables of `crates/vt-frame/src/ta/`:
+
+- `registry.rs`, `OPERATORS`: one `OperatorInfo` row per operator with its metadata (the fields
+  below). A test ties the table to the names of this spec.
+- `dispatch.rs`, `SPECS`: one `OperatorSpec` row per operator with how to call it: its input
+  Series, its parameters (name, type, default or required) in order, its documentation and the
+  function that runs it.
+
+`_core.ta.list_operators()` joins the two, and `vector_trading/ta/__init__.py` builds each Python
+function's signature, defaults and docstring from it at import time. The notation below states the
+contract (Python spelling):
 
 ```python
-@ta_op(kind="ts", memory="decaying", tier=1, outputs=("ema",))
+# metadata: kind="ts", memory="decaying", tier=1, outputs=("ema",)
 def ts_ema(x: Series, span: int = 20) -> Series: ...
 ```
 
 ```rust
-ta_op! { name = "ts_ema", kind = Ts, memory = Decaying, tier = 1, outputs = ["ema"],
-         fn ts_ema(x: &Series, span: usize = 20) -> Result<Series, VtError> { ... } }
+op("ts_ema", Kind::Ts, Memory::Decaying, Tier::Tier1, &["ema"], false)   // registry.rs
 ```
 
 | Field | Values | Meaning |
@@ -98,7 +106,7 @@ findings.
 Tier 1 is what the example alphas, the tests and most real strategies need. Abbreviations for
 inputs: O, H, L, C, V are the price and volume Series.
 
-### 4.1 `ts_trend.py`
+### 4.1 `ts_trend.rs`
 
 | Function | Inputs | Parameters (defaults) | Returns | Memory |
 |---|---|---|---|---|
@@ -111,7 +119,7 @@ inputs: O, H, L, C, V are the price and volume Series.
 | `ts_donchian` | H, L | `window=20` | `(upper, mid, lower)` | finite |
 | `ts_keltner` | H, L, C | `span=20, atr_period=10, mult=2.0` | `(upper, mid, lower)` | decaying |
 
-### 4.2 `ts_momentum.py`
+### 4.2 `ts_momentum.rs`
 
 | Function | Inputs | Parameters (defaults) | Returns | Memory |
 |---|---|---|---|---|
@@ -126,7 +134,7 @@ inputs: O, H, L, C, V are the price and volume Series.
 | `ts_plus_di`, `ts_minus_di` | H, L, C | `period=14` | Series | decaying |
 | `ts_aroon` | H, L | `period=25` | `(up, down)` | finite |
 
-### 4.3 `ts_volatility.py`
+### 4.3 `ts_volatility.rs`
 
 | Function | Inputs | Parameters (defaults) | Returns | Memory |
 |---|---|---|---|---|
@@ -136,7 +144,7 @@ inputs: O, H, L, C, V are the price and volume Series.
 | `ts_realized_vol` | x | `window=20, periods_per_year` (required) | Series | finite |
 | `ts_parkinson` | H, L | `window=20, periods_per_year` (required) | Series | finite |
 
-### 4.4 `ts_volume.py`
+### 4.4 `ts_volume.rs`
 
 | Function | Inputs | Parameters (defaults) | Returns | Memory |
 |---|---|---|---|---|
@@ -147,7 +155,7 @@ inputs: O, H, L, C, V are the price and volume Series.
 | `ts_addv` | C, V | `window=20` | Average traded value | finite |
 | `ts_amihud` | C, V | `window=20` | Illiquidity ratio | finite |
 
-### 4.5 `ts_stats.py`
+### 4.5 `ts_stats.rs`
 
 | Function | Inputs | Parameters (defaults) | Returns | Memory |
 |---|---|---|---|---|
@@ -163,7 +171,7 @@ inputs: O, H, L, C, V are the price and volume Series.
 | `ts_delay` | x | `periods=1` | Same as `x.shift(periods)` | finite |
 | `ts_delta` | x | `periods=1` | Same as `x.diff(periods)` | finite |
 
-### 4.6 `cs.py`
+### 4.6 `cs.rs`
 
 Null rule for every `cs_` function: a `null` input is ignored when the statistic is computed and
 stays `null` in the output (for selection functions it is never selected). A symbol with no row at
@@ -182,7 +190,7 @@ a datetime does not take part.
 | `cs_weight_cap(x, max_weight=0.10)` | | Clips absolute value to `max_weight` |
 | `cs_winsorize(x, lower=0.05, upper=0.95)` | | Clips to cross-sectional quantiles |
 
-### 4.7 `tf.py`
+### 4.7 `tf.rs`
 
 | Function | Inputs | Returns |
 |---|---|---|
@@ -193,7 +201,7 @@ a datetime does not take part.
 | `tf_weighted_close` | H, L, C | `(H + L + 2C) / 4` |
 | `tf_average_price` | O, H, L, C | `(O + H + L + C) / 4` |
 
-### 4.8 `util.py`
+### 4.8 `util.rs`
 
 | Function | Meaning |
 |---|---|
@@ -211,14 +219,14 @@ must be written in the function docstring.
 
 | Module | Functions |
 |---|---|
-| `ts_trend.py` | `ts_trima`, `ts_hma`, `ts_zlema`, `ts_t3`, `ts_alma`, `ts_kama`\*, `ts_supertrend`\*, `ts_psar`\*, `ts_ichimoku` (returns `tenkan, kijun, senkou_a, senkou_b` only), `ts_atr_bands`, `ts_chande_kroll_stop` |
-| `ts_momentum.py` | `ts_stoch_fast`, `ts_stoch_rsi`, `ts_ppo`, `ts_apo`, `ts_trix`, `ts_cmo`, `ts_tsi`, `ts_ultimate_osc`, `ts_awesome_osc`, `ts_dx`, `ts_adxr`, `ts_plus_dm`, `ts_minus_dm`, `ts_aroon_osc`, `ts_vortex`, `ts_choppiness`, `ts_elder_ray`, `ts_bop`, `ts_coppock`, `ts_squeeze` |
-| `ts_volatility.py` | `ts_garman_klass`, `ts_rogers_satchell`, `ts_yang_zhang`, `ts_chaikin_vol`, `ts_ulcer_index`, `ts_mass_index` |
-| `ts_volume.py` | `ts_ad` (cumulative), `ts_adosc`, `ts_pvt` (cumulative), `ts_force_index`, `ts_volume_osc`, `ts_eom`, `ts_vwap` (see note), `ts_anchored_vwap` |
-| `ts_stats.py` | `ts_spearman`, `ts_mad`, `ts_sem`, `ts_winsorize`, `ts_linear_regression` (returns `slope, intercept, r_squared`), `ts_tsf`, `ts_sharpe`, `ts_sortino` (both take `periods_per_year`) |
-| `cs.py` | `cs_neutralize(x, group)` (demean inside each group; `group` is a Series such as `df['sector']`) |
-| `tf.py` | `tf_heikin_ashi`\* |
-| `cdl.py` | `cdl_doji`, `cdl_hammer`, `cdl_hangingman`, `cdl_shootingstar`, `cdl_invertedhammer`, `cdl_engulfing`, `cdl_harami`, `cdl_morningstar`, `cdl_eveningstar`, `cdl_piercing`, `cdl_darkcloudcover`, `cdl_marubozu`, `cdl_3whitesoldiers`, `cdl_3blackcrows` |
+| `ts_trend.rs` | `ts_trima`, `ts_hma`, `ts_zlema`, `ts_t3`, `ts_alma`, `ts_kama`\*, `ts_supertrend`\*, `ts_psar`\*, `ts_ichimoku` (returns `tenkan, kijun, senkou_a, senkou_b` only), `ts_atr_bands`, `ts_chande_kroll_stop` |
+| `ts_momentum.rs` | `ts_stoch_fast`, `ts_stoch_rsi`, `ts_ppo`, `ts_apo`, `ts_trix`, `ts_cmo`, `ts_tsi`, `ts_ultimate_osc`, `ts_awesome_osc`, `ts_dx`, `ts_adxr`, `ts_plus_dm`, `ts_minus_dm`, `ts_aroon_osc`, `ts_vortex`, `ts_choppiness`, `ts_elder_ray`, `ts_bop`, `ts_coppock`, `ts_squeeze` |
+| `ts_volatility.rs` | `ts_garman_klass`, `ts_rogers_satchell`, `ts_yang_zhang`, `ts_chaikin_vol`, `ts_ulcer_index`, `ts_mass_index` |
+| `ts_volume.rs` | `ts_ad` (cumulative), `ts_adosc`, `ts_pvt` (cumulative), `ts_force_index`, `ts_volume_osc`, `ts_eom`, `ts_vwap` (see note), `ts_anchored_vwap` |
+| `ts_stats.rs` | `ts_spearman`, `ts_mad`, `ts_sem`, `ts_winsorize`, `ts_linear_regression` (returns `slope, intercept, r_squared`), `ts_tsf`, `ts_sharpe`, `ts_sortino` (both take `periods_per_year`) |
+| `cs.rs` | `cs_neutralize(x, group)` (demean inside each group; `group` is a Series such as `df['sector']`) |
+| `tf.rs` | `tf_heikin_ashi`\* |
+| `cdl.rs` | `cdl_doji`, `cdl_hammer`, `cdl_hangingman`, `cdl_shootingstar`, `cdl_invertedhammer`, `cdl_engulfing`, `cdl_harami`, `cdl_morningstar`, `cdl_eveningstar`, `cdl_piercing`, `cdl_darkcloudcover`, `cdl_marubozu`, `cdl_3whitesoldiers`, `cdl_3blackcrows` |
 
 \* Recursive: implemented with a loop kernel (section 7).
 
@@ -349,7 +357,7 @@ Every operator needs all of these (details in [Spec 20](20_TESTING_AND_QUALITY.m
 ## 10. Acceptance checklist
 
 - [ ] All tier-1 functions exist with the signatures in section 4 and pass the six test rules.
-- [ ] `ta.__all__` is built automatically from `@ta_op` registrations; no hand-maintained list.
+- [ ] `ta.__all__` is built automatically from the Rust operator tables (section 3); no hand-maintained list.
 - [ ] `vth ta list --json` returns name, kind, memory, tier, parameters and outputs for every operator.
 - [ ] `@register_ta` rejects a duplicate name and a name without a valid prefix.
 - [ ] No operator hard-codes 252 or any other annualization factor.
