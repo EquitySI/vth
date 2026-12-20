@@ -73,6 +73,7 @@ __all__ = [
     "errors",
     "load_dataset",
     "metrics_catalog",
+    "metrics_lower_is_better",
     "panel_problems",
     "panel_seconds",
     "read_panel_file",
@@ -521,6 +522,7 @@ class BacktestResult:
     def to_parquet(self, directory: str | os.PathLike[str]) -> None: ...
 
 def metrics_catalog() -> list[tuple[str, str]]: ...
+def metrics_lower_is_better() -> list[str]: ...
 def daily_returns(
     initial_cash: float, timezone: str, datetimes: Sequence[int], equity: Sequence[float]
 ) -> list[tuple[str, float, float]]: ...

@@ -417,7 +417,8 @@ fn fee_rate(m: &MetricsInput) -> Option<f64> {
     (m.initial_cash > 0.0).then(|| m.fees_paid / m.initial_cash)
 }
 
-/// One registered metric: key, one-line description and the function that computes it.
+/// One registered metric: key, one-line description, the function that computes it and the
+/// direction an objective ranks it in (Spec 12 section 4).
 pub struct MetricDef {
     /// Key in the result dictionary.
     pub name: &'static str,
@@ -425,6 +426,9 @@ pub struct MetricDef {
     pub description: &'static str,
     /// Computes the metric; `None` when it cannot be computed.
     pub compute: fn(&MetricsInput) -> Option<f64>,
+    /// True when a smaller value is better (volatility, drawdown days, turnover, fees);
+    /// false when a larger one is.
+    pub lower_is_better: bool,
 }
 
 macro_rules! metric {
@@ -433,6 +437,15 @@ macro_rules! metric {
             name: $name,
             description: $desc,
             compute: $f,
+            lower_is_better: false,
+        }
+    };
+    ($name:literal, $f:ident, $desc:literal, lower) => {
+        MetricDef {
+            name: $name,
+            description: $desc,
+            compute: $f,
+            lower_is_better: true,
         }
     };
 }
@@ -452,7 +465,8 @@ pub static METRICS: [MetricDef; 19] = [
     metric!(
         "annual_volatility",
         annual_volatility,
-        "Standard deviation of daily returns times sqrt(trading days per year)"
+        "Standard deviation of daily returns times sqrt(trading days per year)",
+        lower
     ),
     metric!(
         "sharpe_ratio",
@@ -472,7 +486,8 @@ pub static METRICS: [MetricDef; 19] = [
     metric!(
         "max_drawdown_days",
         max_drawdown_days,
-        "Longest calendar-day stretch from a peak to its recovery"
+        "Longest calendar-day stretch from a peak to its recovery",
+        lower
     ),
     metric!(
         "calmar_ratio",
@@ -504,7 +519,8 @@ pub static METRICS: [MetricDef; 19] = [
     metric!(
         "turnover",
         turnover,
-        "Traded value over twice the mean equity, annualized"
+        "Traded value over twice the mean equity, annualized",
+        lower
     ),
     metric!(
         "avg_gross_exposure",
@@ -516,8 +532,18 @@ pub static METRICS: [MetricDef; 19] = [
         avg_net_exposure,
         "Mean net exposure as a fraction of equity"
     ),
-    metric!("fees_paid", fees_paid, "Total fees in account currency"),
-    metric!("fee_rate", fee_rate, "Fees paid divided by initial cash"),
+    metric!(
+        "fees_paid",
+        fees_paid,
+        "Total fees in account currency",
+        lower
+    ),
+    metric!(
+        "fee_rate",
+        fee_rate,
+        "Fees paid divided by initial cash",
+        lower
+    ),
 ];
 
 /// Computed metrics in registry order.
@@ -563,5 +589,29 @@ impl Metrics {
             map.insert((*key).to_owned(), json);
         }
         Value::Object(map)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::METRICS;
+
+    #[test]
+    fn volatility_drawdown_days_turnover_and_fees_rank_lowest_first() {
+        let lower: Vec<&str> = METRICS
+            .iter()
+            .filter(|m| m.lower_is_better)
+            .map(|m| m.name)
+            .collect();
+        assert_eq!(
+            lower,
+            [
+                "annual_volatility",
+                "max_drawdown_days",
+                "turnover",
+                "fees_paid",
+                "fee_rate"
+            ]
+        );
     }
 }

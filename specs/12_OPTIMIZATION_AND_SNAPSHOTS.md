@@ -221,7 +221,7 @@ def optimize(
 
 | Topic | Rule |
 |---|---|
-| Objective | Any metric key from [Spec 10](10_BACKTEST_ENGINE.md), section 5. Larger is better for all of them (`max_drawdown` is negative, so larger means shallower). |
+| Objective | Any metric key from [Spec 10](10_BACKTEST_ENGINE.md), section 5. Each metric ranks in its own direction, which the metric catalog gives (`crates/vt-core/src/metrics.rs`): smaller is better for `annual_volatility`, `max_drawdown_days`, `turnover`, `fees_paid` and `fee_rate`, larger for every other metric (`max_drawdown` is negative, so larger means shallower). |
 | Eligibility | A step with fewer than `min_trades` fills in the training period, or with a `null` objective, is `eligible = false` and ranked after all eligible steps. |
 | Ties | Broken by step index, so ranking is deterministic. |
 | Errors | An exception inside one combination is caught, stored in the step's `error` field, and the sweep continues. |

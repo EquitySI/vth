@@ -476,3 +476,97 @@ def test_every_run_window_takes_the_interval_of_the_request(home: Any) -> None:
         assert panel.interval == "1d", load
     argv = rules.build_argv("backtest", {"alpha": "by_interval", "interval": "1d"})
     assert argv[argv.index("--interval") + 1] == "1d"
+
+
+# -- callable alphas in the Python API (Spec 10 section 2, Spec 06 section 3.7) -------------------
+
+HOLD = (
+    "from vector_trading import DataFrame, Series, register_alpha\n\n"
+    "@register_alpha(name='hold')\n"
+    "def hold(df: DataFrame) -> Series:\n"
+    "    return df['close'] * 0.0 + 1.0\n"
+)
+UNCHECKED = {"check": False, "slippage_bps": 0.0}
+
+
+def _files(root: Path) -> dict[str, int]:
+    """Every file under ``root`` but the data cache's status file of this process, which moves
+    to the data folder a run reads (``services/data_cache.py``)."""
+    found = (p for p in root.rglob("*") if p.is_file() and ".cache" not in p.parts)
+    return {str(p.relative_to(root)): p.stat().st_size for p in found}
+
+
+def _panel(settings: Any) -> _core.DataFrame:
+    from vector_trading.services import data as data_service
+
+    return data_service.load_panel(settings, "sample_panel")
+
+
+def test_a_callable_alpha_runs_unchecked_and_stores_nothing(home: Any) -> None:
+    import vector_trading as vt
+
+    df = _panel(home)
+    before = _files(home.home)
+    result = vt.backtest(df, lambda d: full_weight(d, 0.5), config=UNCHECKED)
+    assert _files(home.home) == before, "a callable run writes nothing under VT_HOME"
+    profile = vt.get_profile("binance_spot")
+    direct = _core.simulate(df, full_weight(df, 0.5), profile, config=UNCHECKED)
+    assert result.metrics == direct.metrics
+    assert result.metrics["trades"] > 0
+    assert result.alpha_name == "<lambda>"
+
+
+def test_a_callable_gets_params_as_keyword_arguments(home: Any) -> None:
+    import vector_trading as vt
+
+    def scaled(df: _core.DataFrame, level: float = 1.0) -> _core.Series:
+        return full_weight(df, level)
+
+    df = _panel(home)
+    engine = vt.BacktestEngine(config=UNCHECKED)
+    quarter = engine.run(df, scaled, {"level": 0.25})
+    direct = vt.backtest(df, lambda d: full_weight(d, 0.25), config=UNCHECKED)
+    assert quarter.metrics == direct.metrics
+    assert quarter.metrics != engine.run(df, scaled).metrics, "two symbols at 0.25: gross 0.5"
+    assert quarter.alpha_name == "scaled"
+
+
+def test_the_blend_of_combine_alphas_runs_as_its_registered_alpha(home: Any) -> None:
+    import vector_trading as vt
+
+    (home.alphas_dir / "hold.py").write_text(HOLD)
+    vt.discover_alphas(home.alphas_dir)
+    df = _panel(home)
+    blend = vt.combine_alphas({"hold": 1.0})
+    blended = vt.backtest(df, blend, config=_core.BacktestConfig(**UNCHECKED))
+    registered = vt.backtest(df, "hold", config=UNCHECKED)
+    assert blended.metrics == registered.metrics
+    assert blended.metrics["trades"] > 0
+
+
+def test_a_callable_with_the_check_on_is_refused(home: Any) -> None:
+    import vector_trading as vt
+    from vector_trading.errors import ConfigError
+
+    df = _panel(home)
+    hold = lambda d: full_weight(d)  # noqa: E731
+    for checked in (None, {"slippage_bps": 0.0}, {"check": True}, _core.BacktestConfig()):
+        with pytest.raises(ConfigError, match=r"check=False"):
+            vt.backtest(df, hold, config=checked)
+    with pytest.raises(ConfigError, match=r"callable alpha runs only in backtest\(\)"):
+        vt.check_alpha(df, hold)
+    with pytest.raises(ConfigError, match=r"callable alpha runs only in backtest\(\)"):
+        vt.optimize(df, hold, {"level": [1.0]}, config=UNCHECKED)
+    with pytest.raises(ConfigError, match=r"got int"):
+        vt.backtest(df, 3, config=UNCHECKED)  # type: ignore[arg-type]
+
+
+def test_an_error_in_a_callable_is_an_alpha_error(home: Any) -> None:
+    import vector_trading as vt
+    from vector_trading.errors import AlphaError
+
+    def broken(df: _core.DataFrame) -> _core.Series:
+        raise ValueError("no weights today")
+
+    with pytest.raises(AlphaError, match="no weights today"):
+        vt.backtest(_panel(home), broken, config=UNCHECKED)

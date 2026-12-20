@@ -43,6 +43,16 @@ fn metrics_catalog() -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
+/// The metrics an objective ranks smallest first, in output order (Spec 12 section 4).
+#[pyfunction]
+fn metrics_lower_is_better() -> Vec<&'static str> {
+    vt_core::metrics::METRICS
+        .iter()
+        .filter(|m| m.lower_is_better)
+        .map(|m| m.name)
+        .collect()
+}
+
 /// Test hook: panics on purpose, so the tests prove that a Rust panic ends a command as
 /// `INTERNAL` with exit code 2 (Spec 25 section 9). Hidden: not in `__all__` or the stubs, and no
 /// code of the package calls it.
@@ -80,6 +90,7 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<runtime::PyAlphaEvalContext>()?;
     m.add_function(wrap_pyfunction!(version, m)?)?;
     m.add_function(wrap_pyfunction!(metrics_catalog, m)?)?;
+    m.add_function(wrap_pyfunction!(metrics_lower_is_better, m)?)?;
     m.add_function(wrap_pyfunction!(metrics::daily_returns, m)?)?;
     m.add_function(wrap_pyfunction!(backtest::simulate, m)?)?;
     m.add_function(wrap_pyfunction!(book::simulate_book, m)?)?;
