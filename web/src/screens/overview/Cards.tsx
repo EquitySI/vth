@@ -1,6 +1,6 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { LiveAccount } from "../../design/contract/overview";
-import { Badge, Button, Card, Grid, Notice, RowList, Stack, StatBar, Text, type BarStat } from "../../design/primitives";
+import { Badge, Button, Notice, RowList, Stack, StatBar, Text, type BarStat } from "../../design/primitives";
 import { formatCount, formatMoney, formatPercent, plural } from "../shared/format";
 import { alertsForbidden } from "./alertsModel";
 import { CardFrame } from "./CardFrame";
@@ -26,14 +26,16 @@ function figure<T>(label: string, state: ScreenState<T>, read: (data: T) => Pick
   return state.status === "loading" ? { label, value: "...", loading: true } : { label, value: "-", note: "did not load" };
 }
 
-/** What matters now, each opening where it is explained: the accounts that trade, paper, the jobs and the unread alerts
- * (D-128). The alerts figure is hidden while the PC answers `FORBIDDEN_COMMAND` for `alerts list` (Spec 16 section 18.3). */
+/** What matters now, each opening where it is explained: the accounts that trade, paper, the jobs, the unread alerts
+ * (D-128) and the agents replying now. The alerts figure is hidden while the PC answers `FORBIDDEN_COMMAND` for
+ * `alerts list` (Spec 16 section 18.3). */
 export function Figures({
   cards,
   liveAddress,
   onOpen,
   onShowJobs,
   onRetry,
+  agents = false,
 }: {
   cards: OverviewCards;
   /** Where the Live accounts figure opens: Live, or the account center while Live is not built. */
@@ -41,6 +43,8 @@ export function Figures({
   onOpen: (address: string) => void;
   onShowJobs: () => void;
   onRetry: (card: CardKey) => void;
+  /** Home reads the agents: their figure ends the line (their card says its own failure). */
+  agents?: boolean | undefined;
 }) {
   const alerts = !alertsForbidden(cards.alerts);
   // The accounts have their card under the figures, which says its own failure.
@@ -81,6 +85,15 @@ export function Figures({
           },
         ]
       : []),
+    ...(agents
+      ? [
+          {
+            ...figure("Agents replying now", cards.agents, (list) => ({ value: formatCount(list.replying), note: `of ${plural(list.total, "agent")}` })),
+            onPress: () => onOpen("/agents"),
+            openLabel: "Open Agents",
+          },
+        ]
+      : []),
   ];
   return (
     <Stack gap={2}>
@@ -115,13 +128,21 @@ export const ACCOUNT_STATUS = {
 
 /** The live accounts with their status and their Sandbox or Live money badge, and Halt on each one not halted yet
  * (it asks first, with the halt sheet of the app); Open goes to the account center. */
-export function LiveCard({ state, onRetry, onOpen, onHalt, says }: CardProps<LiveAccount[]> & { onHalt: (key: string) => void; says?: boolean | undefined }) {
+export function LiveCard({
+  state,
+  onRetry,
+  onOpen,
+  onHalt,
+  says,
+  updated,
+}: CardProps<LiveAccount[]> & { onHalt: (key: string) => void; says?: boolean | undefined; updated?: boolean | undefined }) {
   const counts = liveCounts(state.data ?? []);
   return (
     <CardFrame
       title="Live accounts"
       state={state}
       onRetry={onRetry}
+      updated={updated}
       says={says}
       skeleton={{ shape: "rows", rows: 3 }}
       actions={<Button label="Open" context="Accounts" variant="ghost" size="sm" icon="arrowRight" onPress={() => onOpen("/live/accounts")} />}
@@ -165,54 +186,5 @@ export function LiveCard({ state, onRetry, onOpen, onHalt, says }: CardProps<Liv
         </Stack>
       )}
     </CardFrame>
-  );
-}
-
-// --- Shortcuts --------------------------------------------------------------------------------
-
-export interface Shortcut {
-  label: string;
-  icon: Parameters<typeof Button>[0]["icon"];
-  address: string;
-}
-
-/** The ways into the other views, then the two things most often started from here (Spec 16 section 18.3). */
-export const SHORTCUTS: readonly Shortcut[] = [
-  { label: "Alphas", icon: "flask", address: "/research/alphas" },
-  { label: "Strategies", icon: "merge", address: "/research/strategies" },
-  { label: "Runs", icon: "runs", address: "/research/runs" },
-  { label: "Data", icon: "database", address: "/research/datasets" },
-  { label: "Live trading", icon: "zap", address: "/live" },
-  { label: "Orders", icon: "send", address: "/trading/orders" },
-  { label: "Positions", icon: "layers", address: "/trading/positions" },
-  { label: "Bots", icon: "bot", address: "/agents" },
-  { label: "Chat", icon: "message", address: "/chat" },
-  { label: "Schedules", icon: "calendar", address: "/schedules" },
-  { label: "New alpha", icon: "plus", address: "/research/alphas/new" },
-  { label: "Download data", icon: "download", address: "/research/datasets/download" },
-];
-
-export function ShortcutsCard({
-  onOpen,
-  onGenerate,
-  generate,
-  exists,
-}: {
-  onOpen: (address: string) => void;
-  onGenerate: () => void;
-  /** Generate examples: on while idle, off while a run goes, absent once the examples exist. */
-  generate: "on" | "off" | "none";
-  /** Whether the app has a screen at this address: a view still to be built is not offered. */
-  exists: (address: string) => boolean;
-}) {
-  return (
-    <Card title="Go to">
-      <Grid min={150} gap={2}>
-        {SHORTCUTS.filter((shortcut) => exists(shortcut.address)).map((shortcut) => (
-          <Button key={shortcut.address} label={shortcut.label} icon={shortcut.icon} variant="secondary" fill onPress={() => onOpen(shortcut.address)} />
-        ))}
-        {generate === "none" ? null : <Button label="Generate examples" icon="sparkles" variant="secondary" fill disabled={generate === "off"} onPress={onGenerate} />}
-      </Grid>
-    </Card>
   );
 }

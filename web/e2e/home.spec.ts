@@ -87,6 +87,58 @@ test("an empty home offers Generate examples; the steps finish and Home then sho
   expect(JSON.stringify(sets.data)).toContain("example_sim");
 });
 
+/** `vth ARGV` on the spec's own server; the answer's envelope. */
+async function cli(page: import("@playwright/test").Page, argv: string[]) {
+  const answer = await (await page.request.post(`${base}/api/v1/cli`, { data: { argv } })).json();
+  expect(answer.ok, JSON.stringify(answer.error)).toBe(true);
+  return answer.data;
+}
+
+// After the examples of the test above: the home has alphas, runs, a dataset and agents.
+test("Home has the quick actions, the agents, jobs and research cards, and a run that comes in says New until Mark as seen", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.clock.install();
+  await page.goto(`${base}/`);
+
+  for (const name of ["New alpha", "New backtest", "Download data", "New chat"]) {
+    await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+  }
+  const figures = page.getByRole("list", { name: "Now" });
+  await expect(figures.getByRole("button", { name: /^Agents replying now/ })).toContainText(/of \d+ agents?/);
+  for (const name of ["Live accounts", "Agents", "Jobs", "Latest runs", "Research pulse"]) {
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  }
+  await expect(page.getByRole("list", { name: "Agents" }).getByRole("listitem").first()).toBeVisible();
+  await expect(page.getByText("Nothing is running. Backtests, optimizations and downloads show here while they work.")).toBeVisible();
+  const pulse = page.getByRole("list", { name: "Research pulse" });
+  await expect(pulse).toContainText("Best alpha this week");
+  await expect(pulse).toContainText(/Runs this week.*done/);
+
+  // A backtest made outside the page while it is open: the next read of the runs marks the card and the run.
+  const shown = await page.getByRole("list", { name: "Latest runs" }).getByRole("listitem").count();
+  expect(shown).toBeGreaterThan(0);
+  const runs = await cli(page, ["runs", "list", "--page-size", "50"]);
+  const library = await cli(page, ["alphas", "library"]);
+  const alphas = new Set(library.items.map((item: { name: string }) => item.name));
+  const source = runs.items.find((item: { kind: string; alpha: string | null; dataset: string | null }) => item.kind === "backtest" && alphas.has(item.alpha) && item.dataset);
+  expect(source, "a backtest of the examples").toBeTruthy();
+  await cli(page, ["backtest", "-a", source.alpha, "-d", source.dataset]);
+  const newest = (await cli(page, ["runs", "list", "--page-size", "1"])).items[0].id as string;
+
+  await page.clock.fastForward(31_000);
+  const line = page.getByText(/^Updated: .*Latest runs/);
+  await expect(line).toBeVisible({ timeout: 30_000 });
+  const row = page.getByRole("list", { name: "Latest runs" }).getByRole("listitem").filter({ hasText: newest });
+  await expect(row.getByText("New", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Mark as seen" }).click();
+  await expect(line).toHaveCount(0);
+  await expect(row.getByText("New", { exact: true })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "New backtest", exact: true }).click();
+  await expect(page).toHaveURL(`${base}/research/runs/book`);
+});
+
 test("the sidebar marks Home on / and no row on Settings or an address that has none", async ({ page }) => {
   const nav = page.getByRole("navigation", { name: "Main navigation" });
   await page.goto(`${base}/`);
