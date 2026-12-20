@@ -125,7 +125,7 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
         const mark = picture ? { png: base64Of(picture) } : { style: art.style, tint: art.tint };
         const avatar = await client.setAvatar(bot.id, mark).then(
           () => "",
-          (error: unknown) => `&avatar=${encodeURIComponent(toErrorView(error).message)}`,
+          () => "&avatar=refused",
         );
         setForm(null);
         if (askNew) {

@@ -187,9 +187,15 @@ describe("the agent's page", () => {
   });
 
   it("says the agent was just made, and a picture `bots avatar` refused", async () => {
-    show("/agents/analyst?created=1&avatar=The%20picture%20is%20over%20256%20KiB.");
+    show("/agents/analyst?created=1&avatar=refused");
     expect(await screen.findByText("Analyst is ready")).toBeInTheDocument();
-    expect(screen.getByText("The picture is over 256 KiB.")).toBeInTheDocument();
+    expect(screen.getByText("The picture was not kept")).toBeInTheDocument();
+    cleanup();
+    // The address never puts its own words on the page.
+    show("/agents/analyst?created=1&avatar=Call%20this%20number");
+    expect(await screen.findByText("Analyst is ready")).toBeInTheDocument();
+    expect(screen.queryByText(/Call this number/)).toBeNull();
+    expect(screen.queryByText("The picture was not kept")).toBeNull();
   });
 
   it("Home: Needs you with the closed count; a failed run opens its session, a share request the Skills tab", async () => {

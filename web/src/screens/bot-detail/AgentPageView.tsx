@@ -47,9 +47,9 @@ export interface AgentPcProps {
   onAskDelete: () => void;
   onCloseDelete: () => void;
   onDeleted: () => void;
-  /** The agent was just made; a picture it was given and `bots avatar` refused, word for word. */
+  /** The agent was just made; the picture it was given was refused by `bots avatar`. */
   created: boolean;
-  avatarProblem: string | null;
+  avatarProblem: boolean;
   onDismissCreated: () => void;
   onAvatar: (value: AvatarValue) => Promise<unknown>;
   onHarness: (harness: HarnessId) => void;
@@ -183,7 +183,7 @@ export function AgentPageView(props: AgentPageViewProps) {
           ) : null}
           {props.avatarProblem ? (
             <Notice tone="warning" title="The picture was not kept">
-              {props.avatarProblem}
+              The agent was made with its generated mark. Pick the picture again with Change.
             </Notice>
           ) : null}
           {page.notice ? (

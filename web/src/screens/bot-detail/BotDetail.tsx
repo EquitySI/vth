@@ -90,11 +90,12 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
   const { patch } = show;
   const page = useAgentPage(id, schedules, now, pc, refreshMs);
   const queryClient = useQueryClient();
-  // `/agents/<id>?created=1` (and `&avatar=<refusal>`): the agent was just made from the list.
+  // `/agents/<id>?created=1` (and `&avatar=refused`): the agent was just made from the list. The address says only that
+  // the picture was refused, never in words a link could choose.
   const location = useLocation();
   const [arrival, setArrival] = useState(() => {
     const query = new URLSearchParams(location.search);
-    return { created: query.get("created") === "1", avatar: query.get("avatar") };
+    return { created: query.get("created") === "1", avatar: query.get("avatar") === "refused" };
   });
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
@@ -287,7 +288,7 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
           },
           created: arrival.created,
           avatarProblem: arrival.avatar,
-          onDismissCreated: () => setArrival({ created: false, avatar: null }),
+          onDismissCreated: () => setArrival({ created: false, avatar: false }),
           onAvatar: (value) => page.setAvatar(value.picture ? { png: base64Of(value.picture) } : { style: value.art.style, tint: value.art.tint ?? null }),
           onHarness: (harness) => void useHarness(harness),
           onNewSession: (harness) => void newSession(harness),
