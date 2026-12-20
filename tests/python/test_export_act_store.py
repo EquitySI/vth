@@ -657,16 +657,19 @@ def test_max_pending_counts_unexpired_pending_proposals(store: ActStore, clock: 
     assert propose(store, request_id="req-0003").state == "PENDING"
 
 
-def test_a_cancel_is_never_refused_by_max_pending_or_a_daily_limit(store: ActStore) -> None:
+def test_a_cancel_is_refused_by_max_pending_and_never_by_a_daily_limit(store: ActStore) -> None:
     make_grant(store, max_pending=1, max_orders_per_day=1)
     order = propose(store, request_id="req-0001")
     sent(store, order)  # the day's one order
     target = {"target": order.id}
     first = store.propose(KEY, None, "cancel", "req-0002", target, "x")
-    second = store.propose(KEY, None, "cancel", "req-0003", target, "x")
-    assert (first.state, second.state) == ("PENDING", "PENDING")
-    assert store.usage(order.grant_id).pending == 2
+    assert first.state == "PENDING"
+    error = expect("ACT_LIMIT", lambda: store.propose(KEY, None, "cancel", "req-0003", target, "x"))
+    assert error.details == {"limit": "max_pending", "max": "1", "used": "1", "asked": "1"}
+    assert store.usage(order.grant_id).pending == 1
     assert confirm(store, first).state == "CONFIRMED"
+    second = store.propose(KEY, None, "cancel", "req-0003", target, "x")
+    assert second.state == "PENDING"
 
 
 def test_a_pending_cancel_takes_a_place_against_new_orders(store: ActStore) -> None:

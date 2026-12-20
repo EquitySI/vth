@@ -759,12 +759,47 @@ def test_a_cancel_needs_allow_cancel(env: Env) -> None:
     )
 
 
-def test_a_cancel_is_not_refused_by_max_pending(env: Env) -> None:
+def test_a_pending_order_holds_the_place_a_cancel_needs(env: Env) -> None:
     env.grant(max_pending=1)
     sent = _sent_order(env)
-    env.ok("propose_order", {**ORDER, "request_id": "req-pend-1"})
+    order = env.ok("propose_order", {**ORDER, "request_id": "req-pend-1"})["proposal"]["id"]
     env.refused("propose_order", {**ORDER, "request_id": "req-pend-2"}, "ACT_LIMIT")
-    env.ok("propose_cancel", {"request_id": "req-cancel-1", "proposal_id": sent})
+    cancel = {"request_id": "req-cancel-1", "proposal_id": sent}
+    error = _one_more_row(
+        env, lambda: env.refused("propose_cancel", cancel, "ACT_LIMIT"), "ACT_LIMIT"
+    )
+    assert error["details"] == {"limit": "max_pending", "max": "1", "used": "1", "asked": "1"}
+    assert [p.id for p in env.act.proposals(key_id=KEY, state="PENDING")] == [order]
+    env.ok("withdraw_proposal", {"proposal_id": order})
+    assert env.ok("propose_cancel", cancel)["proposal"]["action"] == "cancel"
+
+
+def test_pending_cancels_and_orders_together_stay_within_max_pending(env: Env) -> None:
+    env.grant(max_pending=2)
+    first = _sent_order(env)
+    second = _sent_order(env, "req-sent-2")
+    cancel = env.ok("propose_cancel", {"request_id": "req-cancel-1", "proposal_id": first})
+    env.ok("propose_order", {**ORDER, "request_id": "req-pend-1"})
+    error = env.refused(
+        "propose_cancel", {"request_id": "req-cancel-2", "proposal_id": second}, "ACT_LIMIT"
+    )
+    assert error["details"] == {"limit": "max_pending", "max": "2", "used": "2", "asked": "1"}
+    error = env.refused("propose_order", {**ORDER, "request_id": "req-pend-2"}, "ACT_LIMIT")
+    assert error["details"]["limit"] == "max_pending"
+    assert len(env.act.proposals(key_id=KEY, state="PENDING")) == 2
+    cancel_id = cancel["proposal"]["id"]
+    assert env.act.begin(cancel_id, env.act.code(cancel_id), "terminal").state == "CONFIRMED"
+
+
+def test_pending_cancels_alone_stay_within_max_pending(env: Env) -> None:
+    env.grant(max_pending=1)
+    first = _sent_order(env)
+    second = _sent_order(env, "req-sent-2")
+    env.ok("propose_cancel", {"request_id": "req-cancel-1", "proposal_id": first})
+    env.refused(
+        "propose_cancel", {"request_id": "req-cancel-2", "proposal_id": second}, "ACT_LIMIT"
+    )
+    assert len(env.act.proposals(key_id=KEY, state="PENDING")) == 1
 
 
 @pytest.mark.parametrize("era", ERAS)

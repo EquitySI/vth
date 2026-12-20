@@ -301,13 +301,23 @@ def pending_count(tx: Tx, grant_id: str) -> int:
     return int(tx.conn.execute(COUNT_PENDING, (grant_id, tx.at)).fetchone()[0])
 
 
+def check_pending(tx: Tx, grant: sqlite3.Row) -> None:
+    """``ACT_LIMIT`` when one more pending proposal, an order or a cancel, would exceed
+    ``max_pending``; every pending proposal of the grant counts, orders and cancels alike."""
+    pending = pending_count(tx, str(grant["id"]))
+    if pending + 1 > int(grant["max_pending"]):
+        raise limit_refused("max_pending", grant["max_pending"], pending, 1)
+
+
 def check_limits(
     tx: Tx, grant: sqlite3.Row, body: Mapping[str, Any], *, count_pending: bool
 ) -> Decimal | None:
     """The order value, after every grant limit holds; ``ACT_LIMIT`` names the first that
-    does not. The limits apply to orders only, so a cancel is never refused here. A pending
-    cancel still takes a place: ``max_pending`` counts every pending proposal of the grant."""
+    does not. With ``count_pending``, ``max_pending`` holds for orders and cancels alike; the
+    other limits apply to orders only, and a cancel has no value."""
     if body["action"] != "order":
+        if count_pending:
+            check_pending(tx, grant)
         return None
     grant_id = str(grant["id"])
     symbols = json.loads(grant["symbols"])
@@ -322,9 +332,7 @@ def check_limits(
     if value > Decimal(grant["max_order_value"]):
         raise limit_refused("max_order_value", grant["max_order_value"], "0", decimal_text(value))
     if count_pending:
-        pending = pending_count(tx, grant_id)
-        if pending + 1 > int(grant["max_pending"]):
-            raise limit_refused("max_pending", grant["max_pending"], pending, 1)
+        check_pending(tx, grant)
     orders, notional = day_usage(tx, grant_id)
     if orders + 1 > int(grant["max_orders_per_day"]):
         raise limit_refused("max_orders_per_day", grant["max_orders_per_day"], orders, 1)
