@@ -58,8 +58,9 @@ const ROUTES = [
 
 // The design routes that are old addresses of the web too, and the path each one is served at.
 const ROUTE_LANDS: Record<string, string> = {
-  // Compare is the dialog of Runs on the web: the address opens it there (`/research/runs?compare=...`).
-  "/research/runs/compare": "/research/runs",
+  // Schedules is a place of its own on the web (UX11-b7), at `/schedules`.
+  "/agents/schedules": "/schedules",
+  "/agents/schedules/runs": "/schedules/runs",
   "/ohlcv": "/research/datasets",
   "/pair": "/devices",
   "/paper": "/research/alphas",
@@ -135,25 +136,16 @@ const OLD: [string, string][] = [
 // Where the web serves an old address the design serves elsewhere, and why (found by a run of this spec). None of
 // them is an error: each one opens a page.
 const KEPT = "the web keeps the query as it was written, where the design writes it again (%2C, %3A)";
-const PANEL = "the alpha page reads ?panel= itself: it opens the Code tab at that panel of the Studio";
-const ALPHA = "the alpha list reads ?alpha= itself, where the design opens the alpha's page";
+const SCHEDULES = "Schedules is a place of its own on the web (UX11-b7), at /schedules";
 const BOARD = "a board opens the Plugins page, where the design names the board's plugin";
 const PLUGINS = "the web's Plugins page turns ?tab= into the marketplace and its kinds itself";
 const WEB_LANDS: Record<string, [now: string, why: string]> = {
   "/alphas?view=pool&pool=a,b": ["/research/alphas?view=pool&pool=a,b", KEPT],
-  "/alphas?alpha=mom_demo": ["/research/alphas?alpha=mom_demo", ALPHA],
-  "/alphas?alpha=mom_demo&scenario=large": ["/research/alphas?alpha=mom_demo&scenario=large", ALPHA],
-  "/alphas/mom_demo?panel=result": ["/research/alphas/mom_demo?panel=result", PANEL],
-  "/alphas/mom_demo?panel=request": ["/research/alphas/mom_demo?panel=request", PANEL],
-  "/alphas/mom_demo?panel=optimize": ["/research/alphas/mom_demo?panel=optimize", PANEL],
-  "/alphas/mom_demo?panel=problems": ["/research/alphas/mom_demo?panel=problems", PANEL],
-  "/alphas/mom_demo?panel=validate": ["/research/alphas/mom_demo?panel=validate", PANEL],
-  "/alphas/mom_demo?panel=output&scenario=slow": ["/research/alphas/mom_demo?panel=output&scenario=slow", PANEL],
-  "/alphas/mom_demo?panel=data": ["/research/alphas/mom_demo?panel=data", PANEL],
-  "/runs/compare?ids=r_1,r_2": ["/research/runs?compare=r_1%2Cr_2", "Compare is the dialog of Runs on the web"],
+  "/runs/compare?ids=r_1,r_2": ["/research/runs/compare?ids=r_1,r_2", KEPT],
   "/connectors?account=binance:main": ["/live/accounts?account=binance:main", KEPT],
   "/connectors?account=binance:main&ticket=1": ["/live/accounts?account=binance:main&ticket=1", KEPT],
-  "/settings?scenario=data-error&section=data": ["/research/datasets?panel=storage", "the Storage panel drops the rest of the query"],
+  "/schedules": ["/schedules", SCHEDULES],
+  "/schedules?schedule=father%3Amorning-brief": ["/schedules?schedule=father%3Amorning-brief", SCHEDULES],
   "/research/boards/usage_cost": ["/plugins", BOARD],
   "/live/boards/market_board?sort=change": ["/plugins", BOARD],
   "/live/boards/kimnt93.dnse_dashboard": ["/plugins", BOARD],
