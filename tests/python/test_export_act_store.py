@@ -928,6 +928,131 @@ def test_a_stale_confirmed_is_recovered_after_120_s(
         expect("ACT_STATE", lambda: store.finish(proposal.id, "CHECKED", {}))
 
 
+STALE_OUTCOME = {
+    "code": "STALE_CONFIRMED",
+    "message": "the confirm did not finish within 120 s; reconcile at the venue",
+}
+
+
+def store_files(path: Path) -> dict[str, bytes]:
+    """Every file of the store's directory, the database and any journal, with its bytes."""
+    return {item.name: item.read_bytes() for item in sorted(path.parent.iterdir())}
+
+
+def stored(path: Path, proposal_id: str) -> tuple[str, Any]:
+    state, outcome = raw_rows(
+        path, "SELECT state, outcome FROM proposals WHERE id = ?", proposal_id
+    )[0]
+    return state, None if outcome is None else json.loads(outcome)
+
+
+@pytest.mark.parametrize(("mode", "recovered"), [("send", "UNKNOWN"), ("dry-run", "FAILED")])
+@pytest.mark.parametrize("age", [119, 120, 121])
+def test_reads_report_a_stale_confirmed_as_the_sweep_recovers_it(
+    path: Path, keys: Keys, store: ActStore, clock: Clock, mode: str, recovered: str, age: int
+) -> None:
+    """Up to 120 s after ``begin`` a proposal is ``CONFIRMED``; from 121 s every read reports the
+    state and outcome the next write's sweep stores. No read changes a byte of the store."""
+    grant = make_grant(store, mode=mode)
+    proposal = confirm(store, propose(store))
+    clock.advance(seconds=age)
+    stale = age > 120
+    state, outcome = (recovered, STALE_OUTCOME) if stale else ("CONFIRMED", None)
+    other = "CONFIRMED" if stale else recovered
+    counted = not (stale and mode == "dry-run")
+    reader = ActStore(path, keys, clock)  # a new store, as each command opens one
+    reads: dict[str, Callable[[], Any]] = {
+        "get": lambda: reader.get(proposal.id),
+        "proposals": lambda: reader.proposals(),
+        "state": lambda: reader.proposals(state=state),
+        "other state": lambda: reader.proposals(state=other),
+        "key and state": lambda: reader.proposals(key_id=KEY, state=state),
+        "usage": lambda: reader.usage(grant.id).to_dict(),
+        "proposal calls": lambda: reader.proposal_calls(proposal.id),
+        "calls": lambda: reader.calls(),
+    }
+    before = store_files(path)
+    seen: dict[str, Any] = {}
+    for name, read in reads.items():
+        seen[name] = read()
+        assert store_files(path) == before, name
+    assert stored(path, proposal.id) == ("CONFIRMED", None)
+    found = seen["get"]
+    assert (found.state, found.outcome) == (state, outcome)
+    assert seen["proposals"] == seen["state"] == seen["key and state"] == [found]
+    assert seen["other state"] == []
+    assert seen["usage"] == {
+        "orders": 1 if counted else 0,
+        "notional": "15000" if counted else "0",
+        "pending": 0,
+    }
+
+    store.record_call(KEY, "list_proposals", "ok", "x")
+    assert stored(path, proposal.id) == (state, outcome)
+    for name in ("get", "proposals", "state", "other state", "key and state", "usage"):
+        assert reads[name]() == seen[name], name
+
+
+def test_a_read_of_a_stale_confirmed_takes_no_write_lock(
+    path: Path, keys: Keys, store: ActStore, clock: Clock
+) -> None:
+    """While another connection holds the write lock, a new store still reads at once."""
+    grant = make_grant(store)
+    proposal = confirm(store, propose(store))
+    clock.advance(seconds=121)
+    import sqlite3
+
+    writer = sqlite3.connect(path, timeout=0, isolation_level=None)
+    try:
+        writer.execute("BEGIN IMMEDIATE;")
+        reader = ActStore(path, keys, clock)
+        assert reader.get(proposal.id).state == "UNKNOWN"  # type: ignore[union-attr]
+        assert [p.id for p in reader.proposals(state="UNKNOWN")] == [proposal.id]
+        assert reader.usage(grant.id).orders == 1
+    finally:
+        writer.execute("ROLLBACK;")
+        writer.close()
+    assert stored(path, proposal.id) == ("CONFIRMED", None)
+
+
+def test_reads_report_every_state_but_a_stale_confirmed_as_stored(
+    path: Path, store: ActStore, clock: Clock
+) -> None:
+    make_grant(store, max_pending=5, max_orders_per_day=10, max_notional_per_day="1000000")
+    expired = propose(store, "req-0001")
+    clock.advance(minutes=6)
+    store.record_call(KEY, "list_proposals", "ok", "x")
+    denied = propose(store, "req-0002")
+    store.deny(denied.id, "terminal")
+    withdrawn = propose(store, "req-0003")
+    store.withdraw(KEY, withdrawn.id, "x")
+    done = sent(store, propose(store, "req-0004"))
+    unknown = confirm(store, propose(store, "req-0005"))
+    store.finish(unknown.id, "UNKNOWN", {"code": "VENUE_UNAVAILABLE"})
+    failed = confirm(store, propose(store, "req-0006"))
+    store.finish(failed.id, "FAILED", {"code": "VENUE_REJECTED"})
+    running = confirm(store, propose(store, "req-0007"))
+    waiting = propose(store, "req-0008")
+    clock.advance(hours=1)
+
+    rows = raw_rows(path, "SELECT id, state, outcome FROM proposals")
+    reported = {p.id: (p.state, p.outcome) for p in store.proposals()}
+    assert reported == {
+        **{pid: (state, None if text is None else json.loads(text)) for pid, state, text in rows},
+        running.id: ("UNKNOWN", STALE_OUTCOME),
+    }
+    assert {pid: state for pid, (state, _) in reported.items()} == {
+        expired.id: "EXPIRED",
+        denied.id: "DENIED",
+        withdrawn.id: "WITHDRAWN",
+        done.id: "SENT",
+        unknown.id: "UNKNOWN",
+        failed.id: "FAILED",
+        running.id: "UNKNOWN",
+        waiting.id: "PENDING",
+    }
+
+
 def test_an_unknown_set_by_finish_is_final(store: ActStore) -> None:
     make_grant(store)
     proposal = propose(store)

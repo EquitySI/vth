@@ -94,6 +94,7 @@ from vector_trading.services.export.act_rules import (
     sent_cancel_targets,
     sweep,
     target_account,
+    use_stale_rule,
 )
 from vector_trading.services.export.act_sql import act_db_path
 
@@ -183,7 +184,9 @@ class ActStore:
 
     @contextlib.contextmanager
     def _read(self) -> Iterator[Tx | None]:
-        """A read transaction, or ``None`` when the file does not exist (nothing is created)."""
+        """A read transaction, or ``None`` when the file does not exist (nothing is created).
+        It writes nothing; a proposal is reported in the state the sweep of a write at its clock
+        would store (``use_stale_rule``)."""
         if not self.path.is_file():
             yield None
             return
@@ -191,7 +194,9 @@ class ActStore:
         with self._connect() as conn:
             conn.execute("BEGIN;")
             try:
-                yield Tx(conn, utc_second(self._clock()))
+                tx = Tx(conn, utc_second(self._clock()))
+                use_stale_rule(tx, STALE_CONFIRMED)
+                yield tx
             finally:
                 conn.execute("ROLLBACK;")
 
@@ -455,7 +460,7 @@ class ActStore:
     def proposals(
         self, *, key_id: str | None = None, state: str | None = None, limit: int = 50
     ) -> list[Proposal]:
-        """Proposals, newest first."""
+        """Proposals, newest first; ``state`` filters on the reported state."""
         if state is not None and state not in STATES:
             raise invalid(f"state must be one of {', '.join(STATES)}", field="state")
         query, params = sql.proposals_query(key_id, state, limit)

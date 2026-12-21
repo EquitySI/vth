@@ -122,7 +122,13 @@ WHERE id = ?
 """
 
 
-PROPOSAL_COLUMNS = """
+#: A proposal's state and outcome as reported: the SQL functions ``act_rules.use_stale_rule``
+#: gives the connection apply the stale rule at the transaction's clock.
+REPORTED_STATE = "act_state(p.state, p.decided_at, g.mode)"
+REPORTED_OUTCOME = "act_outcome(p.state, p.decided_at, g.mode, p.outcome)"
+
+
+PROPOSAL_COLUMNS = f"""
     p.id,
     p.key_id,
     p.grant_id,
@@ -132,12 +138,12 @@ PROPOSAL_COLUMNS = """
     p.body,
     p.digest,
     p.order_value,
-    p.state,
+    {REPORTED_STATE} AS state,
     p.created_at,
     p.expires_at,
     p.decided_at,
     p.decided_by,
-    p.outcome,
+    {REPORTED_OUTCOME} AS outcome,
     g.mode,
     g.quote
 """
@@ -221,18 +227,16 @@ WHERE state = 'PENDING'
 """
 
 
-RECOVER_STALE = """
-UPDATE proposals
-SET
-    state = CASE
-        WHEN (SELECT g.mode FROM grants AS g WHERE g.id = proposals.grant_id) = 'dry-run'
-            THEN 'FAILED'
-        ELSE 'UNKNOWN'
-    END,
-    outcome = ?
-WHERE state = 'CONFIRMED'
-    AND decided_at < ?
-"""
+SELECT_STALE = f"""
+SELECT
+    p.id,
+    {REPORTED_STATE} AS state,
+    {REPORTED_OUTCOME} AS outcome
+FROM proposals AS p
+JOIN grants AS g ON g.id = p.grant_id
+WHERE p.state = 'CONFIRMED'
+    AND {REPORTED_STATE} <> p.state
+"""  # noqa: S608 - fixed expressions
 
 
 VOID_PENDING_OF_GRANT = """
@@ -257,16 +261,17 @@ WHERE grant_id = ?
 """
 
 
-TODAYS_ORDERS = """
+TODAYS_ORDERS = f"""
 SELECT
-    order_value
-FROM proposals
-WHERE grant_id = ?
-    AND action = 'order'
-    AND state IN ('CONFIRMED', 'SENT', 'UNKNOWN')
-    AND decided_at >= ?
-    AND decided_at < ?
-"""
+    p.order_value
+FROM proposals AS p
+JOIN grants AS g ON g.id = p.grant_id
+WHERE p.grant_id = ?
+    AND p.action = 'order'
+    AND {REPORTED_STATE} IN ('CONFIRMED', 'SENT', 'UNKNOWN')
+    AND p.decided_at >= ?
+    AND p.decided_at < ?
+"""  # noqa: S608 - fixed expressions
 
 
 COUNT_RECENT_CALLS = """
@@ -307,8 +312,8 @@ def _where(filters: list[tuple[str, Any]]) -> tuple[str, list[Any]]:
 
 
 def proposals_query(key_id: str | None, state: str | None, limit: int) -> tuple[str, list[Any]]:
-    """Proposals of a key and a state (each optional), newest first."""
-    where, params = _where([("p.key_id = ?", key_id), ("p.state = ?", state)])
+    """Proposals of a key and a reported state (each optional), newest first."""
+    where, params = _where([("p.key_id = ?", key_id), (f"{REPORTED_STATE} = ?", state)])
     sql = (
         f"SELECT {PROPOSAL_COLUMNS} FROM proposals AS p "  # noqa: S608 - fixed clauses, bound values
         f"JOIN grants AS g ON g.id = p.grant_id {where} "
