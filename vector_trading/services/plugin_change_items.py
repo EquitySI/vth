@@ -4,7 +4,7 @@ recheck and the job of ``plugin_changes``.
 
 ``prepare`` is the ``--dry-run`` of ``vth plugins install <id> --version V`` (an install or an
 update) or reads what is installed (a removal). ``work`` runs the same service functions as the
-terminal for the reviewed catalog line only: the version line (its commit and its wheels) must
+terminal for the reviewed catalog line only: the version line (its folder and its commit) must
 be the one the review showed, a profile or dataset repository must still be at the reviewed
 commit, and a removal must find the reviewed version installed.
 """
@@ -18,7 +18,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from vector_trading.errors import ConfigError
-from vector_trading.services import plugin_install, plugin_packages, plugin_wheel
+from vector_trading.services import plugin_install, plugin_packages
 from vector_trading.services import plugin_sources as rules
 from vector_trading.services.plugin_change_rules import (
     PYTHON_KINDS,
@@ -56,10 +56,9 @@ def refuse_python_here() -> None:
 
 
 def fingerprint(item: Item, version: str) -> str:
-    """The digest of the catalog line of ``version``: its locator, yank flag and wheels."""
+    """The digest of the catalog line of ``version``: its locator and yank flag."""
     chosen = next(v for v in item.entry.versions if v.version == version)
-    wheels = plugin_wheel.wheels_of(item.entry, version) if item.entry.kind in PYTHON_KINDS else ()
-    text = repr((item.id, item.entry.kind, item.entry.folder, chosen, wheels))
+    text = repr((item.id, item.entry.kind, item.entry.folder, chosen))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -106,7 +105,7 @@ def _installed(name: str, kind: str) -> tuple[str, str, str | None, bool]:
         dist = pm._distribution(key)
         if dist is None:
             raise Refused("NOT_FOUND", "unknown_plugin", f"{name} is not installed")
-        pin = plugin_pins.pinned("python", plugin_packages.identity(key).id)
+        pin = plugin_pins.pinned(plugin_packages.identity(key).id)
         return found, key, str(dist.version), pin is not None
     from vector_trading.services import plugin_datasets, plugin_profiles
 

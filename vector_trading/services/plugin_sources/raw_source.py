@@ -9,9 +9,8 @@ Nothing runs in the background or at start-up.
 When the host cannot be read, the last good copy is served and marked offline; a document with a
 lower ``revision`` than the cached one is refused. With no copy at all the catalog is unavailable.
 The files of a version to install come from git over https to the repository's host, anonymously,
-through the staging seam of the JS installer (``plugin_js``), or, for a package with prebuilt
-wheels, the one wheel for this machine by the same GET (``fetch_wheel``); nothing else leaves the
-machine.
+through the staging seam of the JS installer (``plugin_js``), or, for a package, by pip from git
+at the version's commit; nothing else leaves the machine. No prebuilt wheel is fetched.
 """
 
 from __future__ import annotations
@@ -41,7 +40,6 @@ from vector_trading.services.plugin_sources.index import CATALOG_PATH, read_inde
 from vector_trading.services.plugin_sources.raw_http import (
     CATALOG_BYTES,
     RAW_HOST,
-    WHEEL_BYTES,
     RawHttp,
     RawTransport,
     raw_path,
@@ -106,7 +104,7 @@ class RawSource:
         git_host = urlsplit(url).hostname or "github.com"
         self.hosts: tuple[str, ...] = (RAW_HOST, git_host)
         self.sends = (
-            f"{RAW_HOST}: an HTTPS GET of {base} and of the entry, image and wheel paths that "
+            f"{RAW_HOST}: an HTTPS GET of {base} and of the entry and image paths that "
             "file lists (the request line, the standard HTTP headers and If-None-Match; no "
             "credential, cookie or identifier of this machine, you or the installed items; "
             f"redirects are not followed); {git_host}: git over https, anonymous, only when you "
@@ -313,24 +311,6 @@ class RawSource:
             _write(meta_file, json.dumps({"etag": etag, "checked": now}).encode())
         except OSError:
             return
-
-    def fetch_wheel(self, path: str, *, sha256: str, size: int) -> bytes:
-        """The bytes of the prebuilt wheel at the repository-relative ``path``
-        (``wheels/<id>/<version>/<name>.whl``): one GET of ``raw.githubusercontent.com``, read
-        up to ``size`` bytes (at most the 15 MB cap) and never cached. The caller checks the
-        size, ``sha256`` and the file list before pip sees it (``plugin_wheel``).
-        ``FileMissing`` when the host has no such file, ``FileTooLarge`` above ``size``."""
-        del sha256
-        if not path.startswith("wheels/") or not path.endswith(".whl"):
-            raise ConfigError(f"{path[:80]!r} is not a wheel of the repository")
-        reply = self._http.get(
-            raw_path(self.url, path), etag=None, limit=min(max(size, 1), WHEEL_BYTES)
-        )
-        if reply.status == 404:
-            raise FileMissing(path.rsplit("/", 1)[-1][:80])
-        if reply.status != 200:
-            raise DataError(f"{RAW_HOST} gave no body for {path.rsplit('/', 1)[-1][:80]}")
-        return reply.body
 
     # ------------------------------------------------------------------ the files of a version
 
