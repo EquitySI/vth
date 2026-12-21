@@ -1,28 +1,50 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import type { ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import indexHtml from "../index.html?raw";
+import controlsCss from "../src/design/primitives/controls.module.css?raw";
+import dataCss from "../src/design/primitives/data.module.css?raw";
 import datagridCss from "../src/design/primitives/datagrid.module.css?raw";
 import densetableCss from "../src/design/primitives/densetable.module.css?raw";
+import feedbackCss from "../src/design/primitives/feedback.module.css?raw";
+import layoutCss from "../src/design/primitives/layout.module.css?raw";
 import metricstripCss from "../src/design/primitives/metricstrip.module.css?raw";
+import popoverCss from "../src/design/primitives/popover.module.css?raw";
+import sqleditorCss from "../src/design/primitives/sqleditor.module.css?raw";
+import stepsCss from "../src/design/primitives/steps.module.css?raw";
+import textCss from "../src/design/primitives/text.module.css?raw";
 import {
+  Badge,
   Button,
   CellButton,
   CellText,
+  Checkbox,
+  CopyCode,
   DataGrid,
   DataTable,
   DeviceProvider,
   Dialog,
   EmptyState,
+  Grid,
   HintButton,
   KeyValue,
   ListToolbar,
+  MainLinkProvider,
   MarkdownTable,
+  Menu,
+  Popover,
+  RowSwitch,
   Screen,
+  SecretField,
+  Segmented,
   Select,
   Stack,
   Steps,
+  Table,
+  Text,
+  TextField,
 } from "../src/design/primitives";
+import { vi as catalog } from "../src/i18n/vi";
 import { layout } from "../src/design/tokens/tokens";
 import { tokensCss } from "../src/design/tokens/css";
 
@@ -297,4 +319,262 @@ it("fires a press of the empty state's action", () => {
   render(<EmptyState title="No orders" action={{ label: "New order", onPress }} />);
   fireEvent.click(screen.getByRole("button", { name: "New order" }));
   expect(onPress).toHaveBeenCalledOnce();
+});
+
+// The shared base at the design's commit (FINAL-19): one test per gap row, named by its id, that fails if the element goes.
+
+/** The declarations of one rule of a sheet, or "" when the sheet has no such rule. */
+function rule(sheet: string, selector: string): string {
+  const at = sheet.indexOf(`${selector} {`);
+  return at < 0 ? "" : sheet.slice(at, sheet.indexOf("}", at));
+}
+
+const OFFLINE = "The main does not answer.";
+
+describe("the shared base at the design's commit", () => {
+  it("SB-01: blocks a write while the main does not answer, as it blocks primary and danger", () => {
+    render(
+      <MainLinkProvider why={OFFLINE}>
+        <Button label="Save" variant="secondary" kind="write" onPress={noop} />
+        <Button label="Read again" variant="secondary" onPress={noop} />
+        <Button label="Save anyway" variant="secondary" kind="write" needsMain={false} onPress={noop} />
+      </MainLinkProvider>,
+    );
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toHaveAttribute("data-blocked", "true");
+    expect(save).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("button", { name: "Read again" })).not.toHaveAttribute("data-blocked");
+    expect(screen.getByRole("button", { name: "Save anyway" })).not.toHaveAttribute("data-blocked");
+  });
+
+  it("SB-02: draws a blocked button as an off primary one at the control height, still focusable", () => {
+    const blocked = rule(controlsCss, ".button[data-blocked]");
+    expect(blocked).toContain("background: var(--color-bg-hover)");
+    expect(blocked).toContain("cursor: not-allowed");
+    expect(blocked).toContain("min-height: var(--target-control)");
+    expect(rule(controlsCss, ".button[data-blocked][data-size=\"sm\"]")).toContain("min-height: var(--target-min)");
+    // A pointer over it changes nothing.
+    expect(controlsCss).toContain(".button:hover:not(:disabled):not([data-blocked])");
+  });
+
+  it("SB-03: gives a compact field of a number 88 px (xs) or 128 px (sm)", () => {
+    render(
+      <>
+        <TextField label="Trials" value="40" onChange={noop} compact width="xs" />
+        <TextField label="Seed" value="7" onChange={noop} compact width="sm" />
+        <TextField label="Name" value="a" onChange={noop} width="xs" />
+      </>,
+    );
+    const field = (name: string) => screen.getByRole("textbox", { name }).closest("[class*='field']");
+    expect(field("Trials")).toHaveAttribute("data-width", "xs");
+    expect(field("Seed")).toHaveAttribute("data-width", "sm");
+    // Only a compact field takes a width of its text.
+    expect(field("Name")).not.toHaveAttribute("data-width");
+    expect(rule(controlsCss, ".field[data-compact][data-width=\"xs\"]")).toContain("width: 88px");
+    expect(rule(controlsCss, ".field[data-compact][data-width=\"sm\"]")).toContain("width: 128px");
+  });
+
+  it("SB-04: grows a bare checkbox's press area to 24 px with a label of its own", () => {
+    const onChange = vi.fn();
+    const { container } = render(<Checkbox label="Pick ema_cross" checked={false} onChange={onChange} hideLabel />);
+    const box = screen.getByRole("checkbox", { name: "Pick ema_cross" });
+    expect(box.parentElement).toHaveAttribute("data-pad", "true");
+    const pad = container.querySelector<HTMLLabelElement>(`label[for="${box.id}"]`);
+    expect(pad).toHaveAttribute("aria-hidden", "true");
+    fireEvent.click(pad!);
+    expect(onChange).toHaveBeenCalledWith(true);
+    expect(rule(controlsCss, ".padLabel")).toContain("inset: calc((var(--target-min) - var(--space-5)) / -2)");
+  });
+
+  it("SB-05: starts the focus on the first button when asked, on the dialog otherwise", () => {
+    const actions = (
+      <>
+        <Button label="Cancel" variant="secondary" onPress={noop} />
+        <Button label="Revoke" variant="danger" onPress={noop} />
+      </>
+    );
+    const first = render(
+      <Dialog title="Revoke the key" actions={actions} onClose={noop} focusFirstAction>
+        sure?
+      </Dialog>,
+    );
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    first.unmount();
+    render(
+      <Dialog title="Revoke the key" actions={actions} onClose={noop}>
+        sure?
+      </Dialog>,
+    );
+    expect(screen.getByRole("dialog", { name: "Revoke the key" })).toHaveFocus();
+  });
+
+  it("SB-06: draws a badge in the accent tone, keeps somebody's own label untranslated and cuts a long one", () => {
+    render(
+      <>
+        <Badge label="momentum" tone="accent" verbatim />
+        <Badge label="a very long tag of a plugin that does not fit" fit />
+      </>,
+    );
+    const tag = screen.getByText("momentum");
+    expect(tag).toHaveAttribute("translate", "no");
+    expect(tag.parentElement).toHaveAttribute("data-tone", "accent");
+    const long = screen.getByText("a very long tag of a plugin that does not fit").parentElement;
+    expect(long).toHaveAttribute("data-fit", "true");
+    expect(long).toHaveAttribute("title", "a very long tag of a plugin that does not fit");
+    expect(rule(feedbackCss, ".badge[data-tone=\"accent\"]")).toContain("color: var(--color-text-link)");
+    expect(rule(feedbackCss, ".badge[data-fit] > span:last-child")).toContain("text-overflow: ellipsis");
+  });
+
+  it("SB-07: writes text in the accent tone, and somebody's own text untranslated", () => {
+    render(
+      <>
+        <Text tone="accent">Main</Text>
+        <Text verbatim>worker-1</Text>
+      </>,
+    );
+    expect(screen.getByText("Main")).toHaveAttribute("data-tone", "accent");
+    expect(screen.getByText("worker-1")).toHaveAttribute("translate", "no");
+    expect(rule(textCss, ".text[data-tone=\"accent\"]")).toContain("color: var(--color-text-link)");
+  });
+
+  it("SB-08: names a menu's trigger with what it shows (label in name)", () => {
+    const groups = [{ id: "g", items: [{ id: "a", label: "A" }] }];
+    render(
+      <>
+        <Menu label="Rows per page" text="20 per page" groups={groups} onPick={noop} />
+        <Menu label="Sort" text="Sort: Name, A to Z" groups={groups} onPick={noop} />
+        <Menu label="Halt an account" text="Halt" groups={groups} onPick={noop} />
+      </>,
+    );
+    expect(screen.getByRole("button", { name: "20 per page, Rows per page" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sort: Name, A to Z" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Halt an account" })).toBeInTheDocument();
+    expect(catalog["{n} per page, Rows per page"]).toBeDefined();
+  });
+
+  it("SB-09: closes a popover on Tab past its last control or Shift+Tab before its first, and gives the focus back", () => {
+    function Jobs() {
+      const [open, setOpen] = useState(false);
+      return (
+        <Popover label="Jobs" icon="clock" text="Jobs" title="Jobs" open={open} onOpenChange={setOpen}>
+          <button type="button">Open all jobs</button>
+        </Popover>
+      );
+    }
+    render(<Jobs />);
+    const trigger = screen.getByRole("button", { name: "Jobs" });
+    fireEvent.click(trigger);
+    const last = screen.getByRole("button", { name: "Open all jobs" });
+    last.focus();
+    fireEvent.keyDown(last, { key: "Tab" });
+    expect(screen.queryByRole("dialog", { name: "Jobs" })).toBeNull();
+    expect(trigger).toHaveFocus();
+    fireEvent.click(trigger);
+    const first = screen.getByRole("button", { name: "Close Jobs" });
+    first.focus();
+    fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
+    expect(screen.queryByRole("dialog", { name: "Jobs" })).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
+
+  it("SB-10: draws steps in one column, a stack that grows and a grid of so many columns", () => {
+    render(
+      <>
+        <Steps label="Install" single steps={[{ id: "a", label: "Fetch", state: "done" }]} />
+        <Stack grow>grows</Stack>
+        <Grid columns={3}>cells</Grid>
+      </>,
+    );
+    expect(screen.getByRole("list", { name: "Install" })).toHaveAttribute("data-single", "true");
+    expect(screen.getByText("grows")).toHaveAttribute("data-grow", "true");
+    expect(screen.getByText("cells").style.gridTemplateColumns).toMatch(/^repeat\(3, minmax\(0(px)?, 1fr\)\)$/);
+    expect(rule(stepsCss, ".steps[data-single]")).toContain("grid-template-columns: minmax(0, 1fr)");
+    expect(rule(layoutCss, ".stack[data-grow]")).toContain("flex: 1 1 0");
+  });
+
+  it("SB-11: puts a table's columns at fixed shares and opens a row on a press, not on a control in it", () => {
+    const onRowPress = vi.fn();
+    const rows = [{ id: "r1", name: "ema_cross" }];
+    render(
+      <Table
+        label="Plugins"
+        rows={rows}
+        rowKey={(row) => row.id}
+        onRowPress={onRowPress}
+        columns={[
+          { key: "name", header: "Name", primary: true, share: 60, cell: (row) => row.name },
+          { key: "act", header: "Action", cell: () => <button type="button">Remove</button> },
+        ]}
+      />,
+    );
+    const table = screen.getByRole("table", { name: "Plugins" });
+    expect(table).toHaveAttribute("data-fixed", "true");
+    expect(within(table).getByRole("columnheader", { name: "Name" })).toHaveStyle({ width: "60%" });
+    fireEvent.click(within(table).getByRole("button", { name: "Remove" }));
+    expect(onRowPress).not.toHaveBeenCalled();
+    fireEvent.click(within(table).getByText("ema_cross"));
+    expect(onRowPress).toHaveBeenCalledWith(rows[0]);
+    expect(rule(dataCss, ".table[data-fixed]")).toContain("table-layout: fixed");
+  });
+
+  it("SB-12: keeps a row switch out of the tab order in a grid row, and draws its change on the way", () => {
+    render(
+      <>
+        <RowSwitch label="Enable nightly" checked onChange={noop} tab={-1} />
+        <RowSwitch label="Enable hourly" checked={false} onChange={noop} busy />
+      </>,
+    );
+    expect(screen.getByRole("switch", { name: "Enable nightly" })).toHaveAttribute("tabindex", "-1");
+    const hourly = screen.getByRole("switch", { name: "Enable hourly" });
+    expect(hourly).toHaveAttribute("aria-busy", "true");
+    expect(hourly.querySelector("[class*='spinner']")).not.toBeNull();
+  });
+
+  it("SB-13: shows a secret when the eye is pressed, and hides it again", () => {
+    render(<SecretField label="API secret" value="s3cr3t" onChange={noop} />);
+    const field = screen.getByLabelText("API secret");
+    expect(field).toHaveAttribute("type", "password");
+    fireEvent.click(screen.getByRole("button", { name: "Show the secret" }));
+    expect(field).toHaveAttribute("type", "text");
+    const hide = screen.getByRole("button", { name: "Hide the secret" });
+    expect(hide).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(hide);
+    expect(field).toHaveAttribute("type", "password");
+    expect(catalog["Show the secret"]).toBeDefined();
+    expect(catalog["Hide the secret"]).toBeDefined();
+  });
+
+  it("SB-14: names the copy button by its own words when it has them", () => {
+    render(
+      <>
+        <CopyCode label="Skill prompt" value="Use the skill" onCopy={noop} copyLabel="Copy prompt" />
+        <CopyCode label="Install command" value="vth install" onCopy={noop} />
+      </>,
+    );
+    expect(screen.getByRole("button", { name: "Copy prompt" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy Install command" })).toBeInTheDocument();
+  });
+
+  it("SB-15: draws the focus of a data grid's cell and of the SQL editor with the focus tokens", () => {
+    expect(datagridCss).toContain("outline-offset: var(--focus-inset)");
+    expect(sqleditorCss).toContain("outline: var(--focus-ring)");
+    expect(tokensCss()).toMatch(/--focus-inset:/);
+    expect(tokensCss()).toMatch(/--focus-ring:/);
+  });
+
+  it("SH-04: makes a popover 380 px wide (popover width), not the dock's width", () => {
+    expect(layout.popoverWidth).toBe(380);
+    expect(tokensCss()).toContain("--layout-popover-width: 380px;");
+    expect(rule(popoverCss, ".popup")).toContain("width: var(--layout-popover-width)");
+  });
+
+  it("SH-27: makes a segmented bar 28 px high with options of the 24 px target", () => {
+    render(<Segmented label="Span" value="1D" options={[{ value: "1D", label: "1D" }, { value: "1W", label: "1W" }]} onChange={noop} busy />);
+    const bar = screen.getByRole("radiogroup", { name: "Span" });
+    expect(bar).toHaveAttribute("aria-busy", "true");
+    expect(rule(controlsCss, ".segmented")).toContain("min-height: var(--target-control)");
+    expect(rule(controlsCss, ".segment")).toContain("min-height: var(--target-min)");
+    expect(tokensCss()).toContain("--target-control: 28px;");
+    expect(tokensCss()).toContain("--target-min: 24px;");
+  });
 });
