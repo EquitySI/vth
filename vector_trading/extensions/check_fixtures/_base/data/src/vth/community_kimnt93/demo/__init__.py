@@ -12,6 +12,7 @@ class DemoSource(Source):
     id = "kimnt93-demo"
     name = "Demo feed"
     description = "Daily bars of the demo feed."
+    hosts = ("api.demo-feed.com",)
     markets = (Market("spot", "Spot", "crypto", "USD", "UTC", ("1d",)),)
 
     def plan(self, request: DownloadRequest) -> list[Chunk]:

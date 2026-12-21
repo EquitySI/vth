@@ -139,11 +139,48 @@ def test_a_package_source_that_names_its_hosts_reaches_only_them(
     checked.http.get_json("https://api.feed.example/bars")
     with pytest.raises(DataError, match=r"source 'fixture-feed' asked for other\.example"):
         checked.http.get_json("https://other.example/bars")
-    # a class that names no hosts is not checked (Spec 41 section 5.2)
-    unchecked = get_source("plain-feed", shared)
-    assert unchecked.http.hosts is None
-    unchecked.http.get_json("https://other.example/bars")
-    assert sent == ["https://api.feed.example/bars", "https://other.example/bars"]
+    # a class that names no hosts reaches none (Spec 41 section 5.2)
+    plain = get_source("plain-feed", shared)
+    assert plain.http.hosts == frozenset()
+    with pytest.raises(DataError, match=r"source 'plain-feed' asked for other\.example.*no host"):
+        plain.http.get_json("https://other.example/bars")
+    assert sent == ["https://api.feed.example/bars"]
+
+
+def test_a_package_source_follows_a_redirect_only_between_its_hosts_over_https(
+    install: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    named = good().replace(
+        '    notes = ("A test fixture.",)', '    hosts = ("api.feed.example", "cdn.feed.example")'
+    )
+    install("vth-data-fixture", named, "fixture = vth_data_fixture:FixtureSource")
+    discover_sources(refresh=True)
+    monkeypatch.setattr(sources, "SOURCES", sources._Sources(sources._CORE))
+    moves = {
+        "/move": "https://cdn.feed.example/bars",
+        "/plain": "http://cdn.feed.example/bars",
+        "/away": "https://other.example/bars",
+    }
+    sent: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(str(request.url))
+        if request.url.path in moves:
+            return httpx.Response(302, headers={"Location": moves[request.url.path]})
+        return httpx.Response(200, json={"ok": True})
+
+    source = get_source("fixture-feed", Http(httpx.MockTransport(answer), sleep=lambda s: None))
+    assert source.http.get_json("https://api.feed.example/move") == {"ok": True}
+    with pytest.raises(DataError, match="left https"):
+        source.http.get_json("https://api.feed.example/plain")
+    with pytest.raises(DataError, match=r"asked for other\.example"):
+        source.http.get_json("https://api.feed.example/away")
+    assert sent == [
+        "https://api.feed.example/move",
+        "https://cdn.feed.example/bars",
+        "https://api.feed.example/plain",
+        "https://api.feed.example/away",
+    ]
 
 
 def test_an_entry_point_may_name_a_class_a_tuple_a_list_or_a_callable(

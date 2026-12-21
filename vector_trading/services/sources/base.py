@@ -269,12 +269,17 @@ class Source:
     #: other sources share.
     min_delay: float = 0.0
     #: The hosts the source contacts (lower case, no scheme or port; Spec 41 section 5.2).
-    #: ``self.http`` refuses any other host, also as the target of a redirect; ``None`` names
-    #: none and leaves the client unchecked.
+    #: ``self.http`` refuses any other host, also as the target of a redirect; ``None``, like
+    #: ``()``, names none, so the client reaches no host until the class names some.
     hosts: tuple[str, ...] | None = None
 
     def __init__(self, http: Http | None = None) -> None:
-        self.http = (http or Http()).bound(self.id, self.hosts, self.min_delay)
+        self.http = self._bound(http or Http())
+
+    def _bound(self, http: Http) -> Http:
+        """``http`` for this source: its requests spaced by ``min_delay``, only ``hosts``
+        reachable."""
+        return http.bound(self.id, self.hosts or (), self.min_delay)
 
     def market(self, market_id: str) -> Market:
         for m in self.markets:

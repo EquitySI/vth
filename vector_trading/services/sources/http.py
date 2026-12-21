@@ -2,8 +2,10 @@
 
 ``Http`` retries, spaces requests and checks cancel. A source binds it to its class
 (:meth:`Http.bound`): the bound client spaces that source's requests by the source's
-``min_delay`` and, when the class names its hosts, refuses any other host, also as the target of
-a redirect.
+``min_delay`` and refuses any host the class does not name, also as the target of a redirect; a
+class that names no hosts reaches none. A client ``vth`` builds with no source is bound to the
+hosts of its job (``RELEASE_CHECK_HOSTS``). No redirect takes a request from https to plain
+http.
 """
 
 from __future__ import annotations
@@ -22,6 +24,9 @@ USER_AGENT = f"vth/{__version__} (research; +https://github.com/{PUBLIC_REPOSITO
 
 #: How many redirects one request follows, as httpx does by default.
 MAX_REDIRECTS = 20
+
+#: The hosts the release check reaches (``updater.check_update``): GitHub's API only.
+RELEASE_CHECK_HOSTS = ("api.github.com",)
 
 
 class NotFound(DataError):  # type: ignore[misc]
@@ -85,8 +90,17 @@ class Http:
                 f"({named}). Add the host to the class's hosts if the source needs it."
             )
 
+    def _check_redirect(self, source: httpx.URL, target: httpx.URL) -> None:
+        if source.scheme == "https" and target.scheme != "https":
+            raise DataError(
+                f"{source.host} redirected to {target.scheme}://{target.host}: the redirect left "
+                "https, so it is not followed."
+            )
+        self._check_host(target)
+
     def _send(self, method: str, url: str, params: Any, json_body: Any) -> httpx.Response:
-        """One request, following redirects only to hosts this client may reach."""
+        """One request, following redirects only to hosts this client may reach and never from
+        https to another scheme; a refused redirect sends nothing to its target."""
         request = self._client.build_request(method, url, params=params, json=json_body)
         self._check_host(request.url)
         response = self._client.send(request)
@@ -94,8 +108,8 @@ class Http:
             target = response.next_request
             if target is None:
                 return response
-            self._check_host(target.url)
             response.close()
+            self._check_redirect(response.request.url, target.url)
             response = self._client.send(target)
         if response.next_request is None:
             return response

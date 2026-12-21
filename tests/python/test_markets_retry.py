@@ -29,6 +29,7 @@ from vector_trading.services.sources.dnse import DnseSource
 def no_vendor_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(BinanceSource, "_info", {})
     monkeypatch.setattr(DnseSource, "_cache", {})
+    monkeypatch.setattr(BinanceSource, "min_delay", 0.0)  # the pauses below are retries alone
 
 
 class Offline:

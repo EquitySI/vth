@@ -243,8 +243,11 @@ mistakes; for `execution` the AST lint forbids network imports. Neither stops ma
 A source class names its hosts in the class attribute `hosts` (lower-case host names, no scheme or
 port), the same list as the manifest's. `Source.__init__` binds `self.http` to the class: the client
 refuses a request to a host the class does not name before it is sent, and follows a redirect only
-to a host the class names. Every built-in source names its hosts (`synthetic` names none and
-reaches none). Bound clients of one download share one connection, and each spaces its own requests by its class's `min_delay`, so
+to a host the class names. A class that names no hosts (`hosts = None`) reaches none, like
+`synthetic` (`hosts = ()`). Every built-in source names its hosts. A client `vth` builds with no
+source is bound to the hosts of its job, kept as data in the code: the release check reaches
+`api.github.com` only, and the market lists and `rank` of a source reach only that source's hosts.
+No redirect is followed from https to plain http. Bound clients of one download share one connection, and each spaces its own requests by its class's `min_delay`, so
 each leg of a download keeps its source's pace. `Http` lives in
 `vector_trading/services/sources/http.py`; `sources.base` and `extensions.contracts` still name it.
 
