@@ -1842,6 +1842,27 @@ def test_installed_from_is_the_source_plugins_list_gives(
     assert _state_of(dist, monkeypatch) == (True, "1.0.0", None), "no direct_url.json"
 
 
+@pytest.mark.parametrize(
+    "direct",
+    [
+        {"url": "https://u:p@host.example:8443/o/r.git?token=secret#frag",
+         "vcs_info": {"vcs": "git", "commit_id": "e" * 40}},
+        {"url": "https://u:p@host.example:8443/o/r.git?token=secret#frag", "archive_info": {}},
+    ],
+)  # fmt: skip
+def test_installed_from_url_holds_scheme_host_and_path_only(
+    tmp_path: Path, no_catalog: Path, monkeypatch: pytest.MonkeyPatch, direct: dict[str, Any]
+) -> None:
+    from vector_trading.services import plugin_check
+
+    dist = _installed(tmp_path, direct)
+    *_, installed_from = _state_of(dist, monkeypatch)
+    assert installed_from == plugin_check._source(dist)
+    assert installed_from is not None
+    assert installed_from["url"] == "https://host.example:8443/o/r.git"
+    assert "secret" not in json.dumps(installed_from)
+
+
 def test_a_wheel_with_no_record_line_is_other_and_a_missing_package_is_null(
     tmp_path: Path, no_catalog: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

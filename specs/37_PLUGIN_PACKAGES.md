@@ -151,7 +151,8 @@ Each item is `{name, kind, group, package, installed, version, source, status, e
 | `error` | string or null | `"<ExceptionClass>: <message>"`, cut to 500 characters, never a traceback |
 | `provides` | list of strings | Connectors: the sorted `"<id>:<ENVIRONMENT>"` keys of the connector classes the distribution registers. Execution: the sorted algorithm names whose `algo_package` is this distribution. Names are compared PEP 503-normalized |
 
-`source` is one of (a user and password are removed from every URL):
+`source` is one of (every URL holds its scheme, host with port and path only: no user, password,
+query or fragment; a `file:` folder shows its path):
 
 * `{"kind": "git", "url": ..., "commit": ..., "folder": ...}`: the record has `vcs_info`; `folder`
   is the record's `subdirectory`, or null (CCR-37-6);

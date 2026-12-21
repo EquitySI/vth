@@ -1357,6 +1357,30 @@ def test_list_checks_installed_packages_in_one_child(
 
 
 @pytest.mark.parametrize(
+    ("direct", "kind"),
+    [
+        (_git_url(url="https://u:tok@Git.Example.test:8443/o/r?token=tok#frag"), "git"),
+        ({"url": "https://u:tok@git.example.test:8443/o/r?token=tok", "archive_info": {}}, "other"),
+    ],
+)
+def test_list_source_url_is_the_catalog_installed_from_with_no_query(
+    world: World, monkeypatch: pytest.MonkeyPatch, direct: dict[str, Any], kind: str
+) -> None:
+    from vector_trading.services.plugin_sources import views
+
+    world.install_dist(direct)
+    connectors = _item(name="vector-trading-connectors", status="not_installed", provides=[])
+    world.answers["check"] = (0, json.dumps([connectors, _item()]) + "\n", "")
+    monkeypatch.setattr(
+        pm, "_distribution", lambda name: world.dist if name == "vector-trading-exec" else None
+    )
+    source = pm.list_plugins()["items"][1]["source"]
+    assert (source["kind"], source["url"]) == (kind, "https://git.example.test:8443/o/r")
+    assert views._python_state("vector-trading-exec")[2] == source
+    assert "tok" not in json.dumps(source)
+
+
+@pytest.mark.parametrize(
     ("answer", "message"),
     [
         ((0, "garbage\n", ""), "the check printed no report"),
