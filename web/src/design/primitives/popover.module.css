@@ -39,7 +39,7 @@
 }
 
 .popup {
-  width: var(--layout-dock-default);
+  width: var(--layout-popover-width);
 }
 
 .popup[data-sheet] {

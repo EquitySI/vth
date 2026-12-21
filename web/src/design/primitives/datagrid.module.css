@@ -10,7 +10,7 @@
 }
 
 .scroll:focus-visible {
-  outline-offset: calc(-1 * var(--border-width-focus));
+  outline-offset: var(--focus-inset);
 }
 
 .table {

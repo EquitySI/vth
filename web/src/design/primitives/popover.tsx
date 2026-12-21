@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 import { useT } from "../../i18n";
 import { useDevice } from "./device";
 import { Icon, type IconName } from "./icons";
@@ -26,6 +26,8 @@ export interface PopoverProps {
   children: ReactNode;
 }
 
+const TABBABLE = 'input:not([disabled]), button:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
 export function Popover(props: PopoverProps) {
   const { open, onOpenChange } = props;
   const { platform } = useDevice();
@@ -41,20 +43,33 @@ export function Popover(props: PopoverProps) {
     }
     pressed.current = false;
   }, [open, popup]);
+  // Escape and a press outside are the layer's (menu.tsx usePopup); this is Tab. The latest `close` and `trigger`, so the
+  // listener below stays put while the host renders.
+  const onKey = useEffectEvent((event: KeyboardEvent) => {
+    // The popup sits at the end of the page, so Tab past its last control (or Shift+Tab before its first) would leave
+    // the page. It closes instead and the focus goes back to the trigger, from where the Tab carries on.
+    const box = popup.current;
+    if (event.key !== "Tab" || !box?.contains(document.activeElement)) {
+      return;
+    }
+    const stops = Array.from(box.querySelectorAll<HTMLElement>(TABBABLE));
+    const on = document.activeElement;
+    const edge = event.shiftKey ? stops[0] : stops[stops.length - 1];
+    if (stops.length === 0 || on === edge || (event.shiftKey && on === box)) {
+      if (event.shiftKey) {
+        event.preventDefault();
+      }
+      trigger?.focus();
+      close();
+    }
+  });
   useEffect(() => {
     if (!open) {
       return undefined;
     }
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) {
-        event.preventDefault();
-        close();
-        trigger?.focus();
-      }
-    };
-    document.addEventListener("keydown", escape);
-    return () => document.removeEventListener("keydown", escape);
-  }, [open, close, trigger]);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open]);
   return (
     <>
       <button

@@ -9,6 +9,10 @@
   padding: 0;
 }
 
+.steps[data-single] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .step {
   align-items: flex-start;
   border-block-end: var(--border-width-thin) solid var(--color-border-default);
@@ -52,22 +56,6 @@
 
 .step[data-state="skipped"] .marker {
   color: var(--color-status-warning);
-}
-
-.spinner {
-  animation: spin 800ms linear infinite;
-  border: 2px solid var(--color-status-info-fill);
-  border-block-start-color: transparent;
-  border-radius: var(--radius-pill);
-  display: inline-block;
-  height: var(--space-4);
-  width: var(--space-4);
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 .number {
@@ -125,11 +113,6 @@
   color: var(--color-status-warning);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .spinner {
-    animation-duration: 3s;
-  }
-}
 
 .note {
   color: var(--color-text-muted);

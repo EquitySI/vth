@@ -57,6 +57,17 @@
   overflow-wrap: anywhere;
 }
 
+/* The PC's page has one header: the title, the meta line under it, the actions at the end, as the pages of a section
+   draw it (SectionHeader). */
+main.screen[data-platform="pc"] .titles {
+  align-items: flex-start;
+  flex-direction: column;
+}
+
+main.screen[data-platform="pc"] .title {
+  font-size: var(--font-size-xl);
+}
+
 .aside {
   align-items: center;
   display: flex;
@@ -64,8 +75,8 @@
   gap: var(--space-2);
 }
 
-/* The PC's page has one header, as the pages of a section draw it (SectionHeader): the title, the meta line under it,
-   the actions at the end. */
+/* On the PC a page without section tabs has the one page header of the tabbed pages (SectionHeader): the title,
+   the meta line under it, the actions at the end. */
 .screen[data-platform="pc"] .titles {
   align-items: flex-start;
   flex-direction: column;
@@ -85,6 +96,10 @@
 .stack {
   display: flex;
   min-width: 0;
+}
+
+.stack[data-grow] {
+  flex: 1 1 0;
 }
 
 .stack[data-readable] {

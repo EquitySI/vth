@@ -402,16 +402,19 @@ describe("the loading parts", () => {
   });
 
   it("stop their moving light, and the spinners, under reduced motion", () => {
-    const sheets = ["loading", "updatingmark", "controls", "rowswitch"].map((name) =>
+    const sheets = ["loading", "updatingmark", "controls", "rowswitch", "steps", "spinner"].map((name) =>
       readFileSync(join(__dirname, "../src/design/primitives", `${name}.module.css`), "utf8"),
     );
-    const [loading, updating, controls, rowswitch] = sheets as [string, string, string, string];
+    const [loading, updating, controls, rowswitch, steps, spinner] = sheets as [string, string, string, string, string, string];
     const reduced = (css: string) => css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
     expect(reduced(loading)).toMatch(/\.bar\s*\{[^}]*animation:\s*none/);
     expect(reduced(loading)).toMatch(/\.spinner\s*\{[^}]*animation:\s*none/);
     expect(reduced(controls)).toMatch(/animation:\s*none/);
-    expect(reduced(rowswitch)).toMatch(/animation:\s*none/);
     expect(reduced(updating)).toMatch(/animation:\s*none/);
+    // The row switch and a running step draw the shared spinner, which stops turning by itself; they turn nothing of their own.
+    expect(reduced(spinner)).toMatch(/\.ring\s*\{[^}]*animation:\s*none/);
+    expect(rowswitch).not.toMatch(/animation:/);
+    expect(steps).not.toMatch(/animation:/);
   });
 });
 
