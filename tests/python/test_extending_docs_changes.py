@@ -1,6 +1,6 @@
 """What the plugin pages say about the changes PLG-14, PLG-42 and PLG-43 built (PLG-11 follow-up):
-the change by click and the pairing of the page, and the update of a package installed from a
-prebuilt wheel. The commands and links of the same pages are checked by
+the change by click and the pairing of the page, and a package built from its source (the
+prebuilt wheel was withdrawn by FINAL-02). The commands and links of the same pages are checked by
 ``test_extending_docs.py``."""
 
 from __future__ import annotations
@@ -33,11 +33,13 @@ def test_the_pages_say_who_may_change_by_click_and_how_a_page_pairs() -> None:
     assert (REPO / "docs" / "api" / "plugins-changes.md").is_file()
 
 
-def test_the_pages_say_how_a_package_installed_from_a_wheel_updates() -> None:
-    """A wheel install has a `wheel` source that `update` reads; an older one shows `other`."""
+def test_the_pages_say_a_package_is_built_from_its_source() -> None:
+    """No package installs from a wheel any more: one an older vth installed shows `other`, and
+    the pages say how to build it again from its source."""
     release = _section(RELEASES, 6)
     plugins = PLUGINS.read_text(encoding="utf-8")
     for text in (release, plugins):
-        assert "`wheel`" in text and "`other`" in text
+        assert "`other`" in text and "from its source" in text
+        assert "`wheel`" not in text and "wheel-installs.jsonl" not in text
     assert "vth plugins install <id> --version <version>" in release
-    assert "wheel-installs.jsonl" in plugins
+    assert "PY-ONLY" in release

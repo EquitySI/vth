@@ -544,7 +544,8 @@ The plugin packages from `vth plugins list` ([Spec 37](../../specs/37_PLUGIN_PAC
 
 `{install_mode: enum(frozen_sidecar,editable_git,pip_wheel), changes: enum(terminal,by_hand,none), cli: str, items: list[PluginItem]}`.
 
-- `PluginItem = {name: str, kind: enum(connectors,execution,source), group: str, package: str, installed: bool, version: str?, source: PluginSource?, status: enum(ok,broken,not_installed), error: str?, provides: list[str]}`, the two catalog rows first, then every other installed distribution that registers one of the three groups, sorted by `name` ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §9.1). `group` is `vector_trading.connectors`, `vector_trading.execution` or `vector_trading.sources`.
+- `PluginItem = {name: str, kind: enum(connector,execution,dataset,profile), group: str, package: str, installed: bool, version: str?, source: PluginSource?, status: enum(ok,broken,not_installed), error: str?, provides: list[str]}`, the two catalog rows first, then every other installed distribution that registers one of the three groups, sorted by `name` ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §9.1). `group` is `vector_trading.connectors`, `vector_trading.execution` or `vector_trading.sources`.
+- `kind` is one of the five plugin kinds ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §1.1): `connector` (formerly `connectors`), `execution`, `dataset` (a data source package; formerly `source`) and `profile`. `name`, `group`, `package` and `provides` keep their values.
 - `PluginSource` is `{kind: "git", url: str, commit: str?, folder: str?}`, `{kind: "folder", path: str, editable: bool}` or `{kind: "other", url: str}`; `null` when not installed or installed from a package index. No URL holds a user or password.
 - `error` is `"<ExceptionClass>: <message>"`, at most 500 characters, set when `status` is `broken`.
 - `provides` is sorted: `"<id>:<ENVIRONMENT>"` keys for connectors, algorithm names for execution, source ids for a source.
@@ -560,8 +561,8 @@ One change from `vth plugins install`, `update` or `remove` ([Spec 37](../../spe
   not installed.
 - `check_failed` exits 1 with this document and leaves the environment as it was (`after` equals
   `before`); `error` is the check's error. `restart_required` is true only for `changed`.
-- `PackageManifest = {kind: enum(connector,execution,source), contract_revision: int, hosts: list[str], sends: str, credentials: list[str], adjusted?: bool, native?: true, languages?: list[str]}`, the `[tool.vth]` table the person reviewed (`adjusted` only when a source declares it, `native` and `languages` only for a native package) before pip ran; null for a catalog name installed without one ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §9.2).
-- `install --url ... --folder <data|execution|broker>/<name> --dry-run` clones and inspects, prints the notice and the manifest, installs nothing and exits 0 with `status: "dry_run"`; `after` is the version and commit an install would give and `restart_required` is false.
+- `PackageManifest = {kind: enum(connector,execution,dataset), contract_revision: int, hosts: list[str], sends: str, credentials: list[str], adjusted?: bool}`, the `[tool.vth]` table the person reviewed (`adjusted` only when a data source declares it; a `kind = "source"` reads as `dataset`, and `native` and `languages` are refused) before pip ran; null for a catalog name installed without one ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §9.2).
+- `install --url ... --folder <data|execution|broker>/<name>` (or `<kind>/<owner>/<name>/<version>`) `--dry-run` clones and inspects, prints the notice and the manifest, installs nothing and exits 0 with `status: "dry_run"`; `after` is the version and commit an install would give and `restart_required` is false.
 - A refusal is `vt.error.v1` (`CONFIG_ERROR` or `DATA_ERROR`, exit 1). With `--ndjson` the
   progress stages are `resolve`, `inspect`, `stage`, `check`, `install` and `verify`, and the source
   line printed before pip runs is a `notice` event.
@@ -588,6 +589,17 @@ One change from `vth plugins js-install` or `js-remove` ([Spec 41](../../specs/4
 
 - `js-install --dry-run` installs nothing and exits 0 with `status: "dry_run"`; when a check fails it exits 1 with `vt.error.v1` (`CONFIG_ERROR`, `the dry run failed: <check>: <message>; ...`) and keeps the review with its `problems`.
 - A refusal is `vt.error.v1` (`CONFIG_ERROR`, exit 1). A JS change needs no restart, so there is no `restart_required`.
+
+### 4.52a `vt.plugins.migrate.v1` **[spec]**
+
+The result of `vth plugins migrate` ([Spec 37](../../specs/37_PLUGIN_PACKAGES.md) §3.1,
+[14_plugins.md](14_plugins.md) §11), terminal only.
+
+`{status: enum(changed,unchanged), moved: list[MovedRecord], kept: list[MovedRecord], pins: {schema: str?, sorted: list[str], unplaced: list[str]}}`.
+
+- `MovedRecord = {kind: enum(profile,dataset), file: str, from: str, to: str}`: `from` and `to` are the record's former and new paths. A former record whose bytes equal the new one is deleted and listed in `moved`; one the new folder holds with other bytes stays and is listed in `kept`.
+- `pins.schema` is `vt.plugins.pins.v2` after a run that found a `pins.json`, else null; `sorted` are the ids moved from the v1 `python` table into the table of their kind, `unplaced` those whose kind is unknown (still read).
+- A second run is `unchanged` with empty lists.
 
 ### 4.53 `vt.connectors.log.v1`
 
