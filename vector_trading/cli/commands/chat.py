@@ -7,9 +7,12 @@ from typing import Annotated, Any
 
 import typer
 
-from vector_trading.cli import render
+from vector_trading.cli import render, runner
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
+
+#: A model the turn names that the harness does not offer (Spec 29 section 2.3).
+runner.ERROR_CODES["ModelNotOffered"] = ("MODEL_NOT_OFFERED", runner.EXIT_USER)
 
 chat_app = typer.Typer(help="Chat with coding agent CLI harnesses.", no_args_is_help=True)
 harnesses_app = typer.Typer(
@@ -318,11 +321,36 @@ def add(app: typer.Typer) -> None:
                 "(empty removes it). Also set by VT_<NAME>_HOME (the harness name in capitals).",
             ),
         ] = None,
+        provider_name: Annotated[
+            str | None,
+            typer.Option(
+                "--provider-name",
+                help="Custom provider of the models NAME/<id>, such as ollama (empty removes "
+                "the provider).",
+            ),
+        ] = None,
+        provider_url: Annotated[
+            str | None,
+            typer.Option(
+                "--provider-url",
+                help="Base URL of the provider's OpenAI-compatible API, such as "
+                "https://host/v1 (http only to this computer).",
+            ),
+        ] = None,
+        provider_key_secret: Annotated[
+            str | None,
+            typer.Option(
+                "--provider-key-secret",
+                help="Secret-store name of the provider key: NAME (a secret of the father bot) "
+                "or BOT/NAME; never the key itself (empty removes it).",
+            ),
+        ] = None,
     ) -> Result:
         """Configure binary path, model, enabled state or extra arguments for a harness.
 
-        ``--path``, ``--harness-home`` and ``--arg`` work only on a person's own terminal
-        (:func:`common.local_program_setting`); the model and enable/disable work for every caller.
+        ``--path``, ``--harness-home``, ``--arg`` and the ``--provider-*`` options work only on a
+        person's own terminal (:func:`common.local_program_setting`); the model and enable/disable
+        work for every caller.
         """
         from vector_trading.cli.commands.common import local_program_setting
         from vector_trading.services.chat import get_config_path, update_harness_config
@@ -334,6 +362,13 @@ def add(app: typer.Typer) -> None:
             local_program_setting("chat harnesses set", "--harness-home", None, [harness_home], fix)
         if arg is not None:
             local_program_setting("chat harnesses set", "--arg", "-a", arg, fix)
+        for option, value in (
+            ("--provider-name", provider_name),
+            ("--provider-url", provider_url),
+            ("--provider-key-secret", provider_key_secret),
+        ):
+            if value is not None:
+                local_program_setting("chat harnesses set", option, None, [value], fix)
 
         config_path = get_config_path(env.settings.home)
         if effort and effort.strip():
@@ -349,6 +384,9 @@ def add(app: typer.Typer) -> None:
             extra_args=arg,
             home=harness_home,
             effort=effort,
+            provider_name=provider_name,
+            provider_url=provider_url,
+            provider_key_secret=provider_key_secret,
         )
         record = render.record(list(info.to_dict().items()))
         return Result("vt.chat.harness_set.v1", info.to_dict(), record)
@@ -898,6 +936,14 @@ def add(app: typer.Typer) -> None:
                 f"Enable it with: vth chat harnesses set {h_name} --enable"
             )
 
+        from vector_trading.services.chat.harnesses import provider_endpoint
+
+        endpoint = (
+            provider_endpoint(home, h_cfg, selected_model, os.environ)
+            if driver.accepts_provider
+            else None
+        )
+
         req_cwd: Path | None = None
         req_env: dict[str, str] | None = None
         notice: str | None = None
@@ -962,6 +1008,7 @@ def add(app: typer.Typer) -> None:
             cwd=req_cwd,
             env=req_env,
             files=[f.path for f in attached],
+            provider=endpoint,
         )
         from vector_trading.services.alpha_eval import turn as alpha_eval
 

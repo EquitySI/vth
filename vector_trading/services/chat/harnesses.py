@@ -16,10 +16,13 @@ import re
 import sys
 import tempfile
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from vector_trading.errors import ConfigError
 from vector_trading.services.chat.drivers import (
@@ -35,10 +38,12 @@ from vector_trading.services.chat.drivers import (
     PlannedDriver,
     QwenDriver,
 )
+from vector_trading.services.chat.drivers.base import ProviderEndpoint
 
 __all__ = [
     "LOGIN_HINTS",
     "ChatConfig",
+    "CustomProvider",
     "HarnessConfig",
     "HarnessInfo",
     "failed_reply",
@@ -50,6 +55,7 @@ __all__ = [
     "list_harnesses",
     "load_config",
     "load_turns",
+    "provider_endpoint",
     "record_turn",
     "save_config",
     "turn_message",
@@ -249,6 +255,101 @@ def record_turn(home: Path, harness: str, ok: bool, code: str | None, message: s
     return True
 
 
+_PROVIDER_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,39}")
+_SECRET_REF = re.compile(r"(?:(?P<bot>[a-z0-9][a-z0-9-]{1,31})/)?(?P<name>[A-Z][A-Z0-9_]{0,63})")
+_URL_MAX = 2048
+
+
+def check_provider_name(value: str) -> str:
+    """A custom provider name: the part of a model id before ``/`` (``ollama``)."""
+    if _PROVIDER_NAME.fullmatch(value) is None:
+        raise ConfigError(
+            "the provider name must be 1 to 40 lower-case letters, digits, '.', '_' or '-', "
+            "starting with a letter or digit"
+        )
+    return value
+
+
+def _loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def check_base_url(value: str) -> str:
+    """A provider base URL: https, or http to this computer only; no user, query or fragment.
+
+    The message never repeats the value, which a person may have pasted with a key in it.
+    """
+    if len(value) > _URL_MAX or any(ch.isspace() or ord(ch) < 32 for ch in value):
+        raise ConfigError("the provider URL must be one line of at most 2048 characters")
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname or ""
+        parts.port  # noqa: B018 - a bad port raises here
+    except ValueError:
+        raise ConfigError("the provider URL is not a valid URL") from None
+    if parts.scheme not in ("https", "http") or not host:
+        raise ConfigError("the provider URL must start with https:// and name a host")
+    if parts.scheme == "http" and not _loopback(host):
+        raise ConfigError(
+            "the provider URL must use https; plain http is taken only for this computer "
+            "(localhost, 127.0.0.1 or ::1)"
+        )
+    if "@" in parts.netloc:
+        raise ConfigError(
+            "the provider URL must not hold a user or a password; store the key in the secret "
+            "store and give --provider-key-secret"
+        )
+    if parts.query or parts.fragment or "?" in value or "#" in value:
+        raise ConfigError("the provider URL must not have a query or a fragment")
+    return value
+
+
+def check_secret_ref(value: str) -> str:
+    """A secret-store reference: ``NAME`` (a secret of the father bot) or ``BOT/NAME``."""
+    if _SECRET_REF.fullmatch(value) is None:
+        raise ConfigError(
+            "--provider-key-secret names a secret of the store, not a key: NAME or BOT/NAME, "
+            "such as OLLAMA_API_KEY (stored with: vth bots secrets set father OLLAMA_API_KEY)"
+        )
+    return value
+
+
+@dataclass(frozen=True)
+class CustomProvider:
+    """The OpenAI-compatible endpoint a harness uses for the models ``<name>/<id>``.
+
+    ``key_secret`` names a secret of the bot secret store (``NAME`` or ``BOT/NAME``); the key
+    itself is never in ``harnesses.json``.
+    """
+
+    name: str
+    base_url: str
+    key_secret: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"name": self.name, "base_url": self.base_url, "key_secret": self.key_secret}
+
+    @classmethod
+    def from_dict(cls, data: Any) -> CustomProvider:
+        if not isinstance(data, dict):
+            raise ConfigError("custom_provider must be a JSON object")
+        name, url, ref = data.get("name"), data.get("base_url"), data.get("key_secret")
+        if not isinstance(name, str) or not isinstance(url, str):
+            raise ConfigError("custom_provider needs a name and a base_url")
+        if ref is not None and not isinstance(ref, str):
+            raise ConfigError("custom_provider key_secret must be text")
+        return cls(
+            check_provider_name(name),
+            check_base_url(url),
+            check_secret_ref(ref) if ref else None,
+        )
+
+
 @dataclass
 class HarnessConfig:
     """Configuration for an individual agent harness."""
@@ -261,6 +362,8 @@ class HarnessConfig:
     home: str | None = None
     #: The effort (reasoning level) a new chat session starts with; empty: the harness's own.
     default_effort: str = ""
+    #: The endpoint of the models ``<name>/<id>`` (Spec 29 section 2.4); None: none.
+    custom_provider: CustomProvider | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -273,6 +376,8 @@ class HarnessConfig:
             data["default_effort"] = self.default_effort
         if self.home is not None:
             data["home"] = self.home
+        if self.custom_provider is not None:
+            data["custom_provider"] = self.custom_provider.to_dict()
         return data
 
     @classmethod
@@ -284,6 +389,11 @@ class HarnessConfig:
             extra_args=list(data.get("extra_args") or []),
             home=str(data["home"]) if data.get("home") else None,
             default_effort=str(data.get("default_effort") or ""),
+            custom_provider=(
+                CustomProvider.from_dict(data["custom_provider"])
+                if data.get("custom_provider") is not None
+                else None
+            ),
         )
 
 
@@ -315,6 +425,7 @@ class HarnessInfo:
     login_hint: str | None = None
     last_turn: dict[str, Any] | None = None
     meta: dict[str, Any] = field(default_factory=dict)  # harness_meta.meta
+    custom_provider: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -327,6 +438,7 @@ class HarnessInfo:
             "enabled": self.enabled,
             "default_model": self.default_model,
             "extra_args": self.extra_args,
+            "custom_provider": self.custom_provider,
             "login_hint": self.login_hint,
             "last_turn": self.last_turn,
             **self.meta,
@@ -501,9 +613,83 @@ def list_harnesses(
                 login_hint=LOGIN_HINTS.get(name),
                 last_turn=turns.get(name),
                 meta=_meta(driver, status, path, version, turns.get(name), h_cfg, home),
+                custom_provider=_provider_row(h_cfg),
             )
         )
     return result
+
+
+def _provider_row(h_cfg: HarnessConfig | None) -> dict[str, Any] | None:
+    if h_cfg is None or h_cfg.custom_provider is None:
+        return None
+    return h_cfg.custom_provider.to_dict()
+
+
+def provider_endpoint(
+    home: Path, h_cfg: HarnessConfig | None, model: str | None, environ: Mapping[str, str]
+) -> ProviderEndpoint | None:
+    """The custom provider of a turn on ``model``, its key read from the secret store.
+
+    None unless the harness has a custom provider and ``model`` is one of its (``<name>/<id>``),
+    so a turn on another model reads no secret. A missing secret, or one that does not decrypt,
+    is ``SECRET_MISSING`` before the harness runs. ``environ`` gives ``VT_BOT_SECRETS_KEY`` when
+    the key is not in its file.
+    """
+    if h_cfg is None or h_cfg.custom_provider is None:
+        return None
+    provider = h_cfg.custom_provider
+    if not (model or "").startswith(f"{provider.name}/"):
+        return None
+    if provider.key_secret is None:
+        return ProviderEndpoint(provider.name, provider.base_url)
+    from vector_trading.services.bots.model import FATHER_ID
+    from vector_trading.services.bots.secrets import BotSecrets
+
+    bot, _, name = provider.key_secret.rpartition("/")
+    secrets = BotSecrets(home, lambda: datetime.now(UTC), env=environ)
+    key = secrets.get(bot or FATHER_ID, name)
+    return ProviderEndpoint(provider.name, provider.base_url, key)
+
+
+def _set_provider(
+    driver: Driver,
+    h_cfg: HarnessConfig,
+    name: str | None,
+    url: str | None,
+    key_secret: str | None,
+) -> None:
+    """Apply ``--provider-name``, ``--provider-url`` and ``--provider-key-secret``.
+
+    An empty name removes the provider; an empty key secret removes the reference.
+    """
+    if name is None and url is None and key_secret is None:
+        return
+    if not driver.accepts_provider:
+        takers = sorted(n for n, d in KNOWN_DRIVERS.items() if d.accepts_provider)
+        raise ConfigError(
+            f"harness '{driver.name}' takes no custom provider; {', '.join(takers)} does"
+        )
+    if name is not None and not name.strip():
+        if url or key_secret:
+            raise ConfigError("an empty --provider-name removes the provider; give no URL or key")
+        h_cfg.custom_provider = None
+        return
+    current = h_cfg.custom_provider
+    new_name = name.strip() if name is not None else (current.name if current else None)
+    new_url = url.strip() if url is not None else (current.base_url if current else None)
+    if key_secret is not None:
+        new_ref: str | None = key_secret.strip() or None
+    else:
+        new_ref = current.key_secret if current else None
+    if not new_name or not new_url:
+        raise ConfigError(
+            "a custom provider needs both --provider-name NAME and --provider-url URL"
+        )
+    h_cfg.custom_provider = CustomProvider(
+        check_provider_name(new_name),
+        check_base_url(new_url),
+        check_secret_ref(new_ref) if new_ref else None,
+    )
 
 
 def _meta(*args: Any) -> dict[str, Any]:
@@ -534,10 +720,14 @@ def update_harness_config(
     extra_args: list[str] | None = None,
     home: str | None = None,
     effort: str | None = None,
+    provider_name: str | None = None,
+    provider_url: str | None = None,
+    provider_key_secret: str | None = None,
 ) -> HarnessInfo:
     """Update settings for a harness and persist to harnesses.json.
 
-    An empty ``home`` or ``effort`` removes the setting."""
+    An empty ``home`` or ``effort`` removes the setting; an empty ``provider_name`` removes the
+    custom provider (``_set_provider``)."""
     check_argv_value(model, "--model")
     check_argv_value(effort, "--effort")
     driver = get_driver(name)
@@ -556,6 +746,7 @@ def update_harness_config(
         h_cfg.home = home.strip() or None
     if effort is not None:
         h_cfg.default_effort = effort.strip()
+    _set_provider(driver, h_cfg, provider_name, provider_url, provider_key_secret)
 
     cfg.harnesses[name] = h_cfg
     save_config(config_path, cfg)
@@ -592,4 +783,5 @@ def update_harness_config(
         login_hint=LOGIN_HINTS.get(name),
         last_turn=(turn := _read_turns(config_path.with_name(STATUS_FILE)).get(name)),
         meta=_meta(driver, status, resolved_path, version, turn, h_cfg, config_path.parent.parent),
+        custom_provider=_provider_row(h_cfg),
     )

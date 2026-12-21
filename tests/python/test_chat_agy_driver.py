@@ -36,6 +36,7 @@ from vector_trading.services.chat.drivers.agy import (
     FALLBACK_AGY_MODEL,
     AntigravityDriver,
 )
+from vector_trading.services.chat.drivers.base import ModelNotOffered
 from vector_trading.services.settings import load_settings
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the fake agy is a script")
@@ -167,7 +168,7 @@ def test_the_web_gateway_answers_a_chat_with_no_model(home: Path, tmp_path: Path
     assert model_flags(log) == [LISTED]
 
 
-def test_a_saved_model_the_list_no_longer_holds_falls_back_and_says_so(
+def test_a_saved_model_the_list_no_longer_holds_fails_and_keeps_the_session(
     home: Path, tmp_path: Path
 ) -> None:
     binary, log = fake_agy(tmp_path, [LISTED])
@@ -177,19 +178,12 @@ def test_a_saved_model_the_list_no_longer_holds_falls_back_and_says_so(
 
     events = gateway_send(home, "chat", "send", session.id, "hello again")
 
-    assert events[-1]["event"] == "result", events[-1]
-    assert events[-1]["data"]["message"]["content"] == REPLY
-    assert model_flags(log) == [LISTED]
-    notices = [e["message"] for e in events if e["event"] == "notice"]
-    assert len(notices) == 1
-    assert "gemini-3.8-flash-low" in notices[0]
-    assert LISTED in notices[0]
-    assert store.get_session(session.id).model == LISTED  # type: ignore[union-attr]
-
-    # The session now holds a listed model: the next turn says nothing.
-    again = gateway_send(home, "chat", "send", session.id, "and again")
-    assert again[-1]["event"] == "result", again[-1]
-    assert not [e for e in again if e["event"] == "notice"]
+    assert events[-1]["event"] == "error", events[-1]
+    assert events[-1]["error"]["code"] == "MODEL_NOT_OFFERED"
+    assert "'gemini-3.8-flash-low' is not offered by" in events[-1]["error"]["message"]
+    assert not [e for e in events if e["event"] in ("notice", "delta")]
+    assert model_flags(log) == []
+    assert store.get_session(session.id).model == "gemini-3.8-flash-low"  # type: ignore[union-attr]
 
 
 def test_a_listed_saved_model_is_kept_without_a_notice(tmp_path: Path) -> None:
@@ -201,17 +195,12 @@ def test_a_listed_saved_model_is_kept_without_a_notice(tmp_path: Path) -> None:
     assert events[-1]["model"] == "gemini-4-neon-low"
 
 
-def test_the_driver_says_which_model_replaced_the_unlisted_one(tmp_path: Path) -> None:
+def test_the_driver_never_runs_another_model_than_the_named_one(tmp_path: Path) -> None:
     binary, log = fake_agy(tmp_path, [LISTED])
-    events = run(AntigravityDriver(), binary, "gemini-3.8-flash-low")
 
-    notices = [e for e in events if e["event"] == "notice"]
-    assert len(notices) == 1
-    assert "gemini-3.8-flash-low" in notices[0]["message"]
-    assert LISTED in notices[0]["message"]
-    assert events[-1]["event"] == "result"
-    assert events[-1]["model"] == LISTED
-    assert model_flags(log) == [LISTED]
+    with pytest.raises(ModelNotOffered, match=r"'gemini-3\.8-flash-low' is not offered by"):
+        run(AntigravityDriver(), binary, "gemini-3.8-flash-low")
+    assert model_flags(log) == []
 
 
 def test_the_list_is_asked_once_per_process(tmp_path: Path) -> None:

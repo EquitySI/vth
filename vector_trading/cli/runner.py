@@ -56,6 +56,7 @@ ERROR_CODES: dict[str, tuple[str, int]] = {
     "BotNotFound": ("BOT_NOT_FOUND", EXIT_USER),
     "BotExists": ("BOT_EXISTS", EXIT_USER),
     "BotInvalid": ("BOT_INVALID", EXIT_USER),
+    "SecretMissing": ("SECRET_MISSING", EXIT_USER),
     "BotLimit": ("BOT_LIMIT", EXIT_USER),
     "BotForbidden": ("BOT_FORBIDDEN", EXIT_USER),
     "BotConfirmRequired": ("BOT_CONFIRM_REQUIRED", EXIT_USER),

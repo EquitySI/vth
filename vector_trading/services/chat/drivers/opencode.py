@@ -2,6 +2,10 @@
 
 Implements CLI discovery, model enumeration, and streaming non-interactive run mode
 via ``opencode run --format json [-m <model>] [--session <id>] [--] <prompt>``.
+
+A model of the harness's custom provider (Spec 29 section 2.4) runs with ``--standalone``: the
+provider block goes in ``OPENCODE_CONFIG_CONTENT`` and the key in ``VT_PROVIDER_API_KEY``, both
+only in the environment of that run's own private server, which ends with the run.
 """
 
 from __future__ import annotations
@@ -10,6 +14,7 @@ import dataclasses
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +28,7 @@ from vector_trading.services.chat.drivers.base import (
     Driver,
     ListResult,
     ModelInfo,
+    ProviderEndpoint,
     SendRequest,
     choose_default_model,
     spawn_options,
@@ -35,14 +41,17 @@ from vector_trading.services.chat.modelcache import (
     resolve_cache_dir,
     save_cached,
 )
-from vector_trading.services.chat.redact import error_detail
+from vector_trading.services.chat.redact import REDACTED, error_detail
 
 __all__ = [
     "DEFAULT_OPENCODE_MODELS",
     "DEFAULT_OPENCODE_REASONING",
     "FALLBACK_OPENCODE_MODEL",
+    "PROVIDER_CONFIG_VARIABLE",
+    "PROVIDER_KEY_VARIABLE",
     "OpenCodeDriver",
     "OpencodeDriver",
+    "provider_config",
 ]
 
 logger = logging.getLogger(__name__)
@@ -76,10 +85,48 @@ DEFAULT_OPENCODE_MODELS = [
 ]
 
 
+#: The variable opencode reads an inline configuration from.
+PROVIDER_CONFIG_VARIABLE = "OPENCODE_CONFIG_CONTENT"
+#: The variable that holds the provider key; the configuration names it, never its value.
+PROVIDER_KEY_VARIABLE = "VT_PROVIDER_API_KEY"
+#: The error types of an opencode ``retry`` event that are safe to repeat in an error.
+_ERROR_TYPE = re.compile(r"[a-z][a-z0-9._-]{0,39}")
+
+
+def provider_config(endpoint: ProviderEndpoint, model: str) -> str:
+    """The ``OPENCODE_CONFIG_CONTENT`` of a turn on ``model`` (``<name>/<id>[#variant]``).
+
+    One OpenAI-compatible provider named ``endpoint.name`` at ``endpoint.base_url`` that offers
+    the one model id. The key is ``{env:VT_PROVIDER_API_KEY}``: opencode reads it from its own
+    environment, so the value is in no file and no argument.
+    """
+    model_id = model.split("#", 1)[0].split("/", 1)[1]
+    options: dict[str, Any] = {"baseURL": endpoint.base_url}
+    if endpoint.key:
+        options["apiKey"] = "{env:" + PROVIDER_KEY_VARIABLE + "}"
+    block = {
+        "npm": "@ai-sdk/openai-compatible",
+        "name": endpoint.name,
+        "options": options,
+        "models": {model_id: {"name": model_id}},
+    }
+    return json.dumps({"provider": {endpoint.name: block}}, sort_keys=True)
+
+
+def _uses_provider(request: SendRequest) -> bool:
+    """True when the turn's model is one of the custom provider's (``<name>/<id>``)."""
+    endpoint = request.provider
+    if endpoint is None or not request.model:
+        return False
+    name, _, model_id = request.model.partition("/")
+    return name == endpoint.name and model_id.split("#", 1)[0] != ""
+
+
 class OpencodeDriver(Driver):
     """Driver for the OpenCode (opencode) agent CLI."""
 
     live_default = True
+    accepts_provider = True
 
     def __init__(self) -> None:
         self.name = "opencode"
@@ -308,6 +355,8 @@ class OpencodeDriver(Driver):
 
     def _build_argv(self, binary_path: str, request: SendRequest) -> list[str]:
         argv = [binary_path, "run", "--format", "json"]
+        if _uses_provider(request):
+            argv.append("--standalone")
         model = request.model or self.default_model
         if request.reasoning:
             if "#" in model:
@@ -346,16 +395,26 @@ class OpencodeDriver(Driver):
         # waits for it.
         with self._lock:
             self._active_cancel = cancelled
+        endpoint = request.provider if _uses_provider(request) else None
         try:
-            model, notice = self.resolve_model(binary_path, request.model, stopped)
+            # The provider's own models are offered by the configuration this turn writes.
+            if endpoint is not None and request.model:
+                model = request.model
+            else:
+                model = self.resolve_model(binary_path, request.model, stopped)
         except BaseException:
             with self._lock:
                 if self._active_cancel is cancelled:
                     self._active_cancel = None
             raise
-        argv = self._build_argv(binary_path, dataclasses.replace(request, model=model))
-        if notice is not None:
-            yield {"event": "notice", "message": notice}
+        run_request = dataclasses.replace(
+            request, model=model, provider=endpoint, env=self._run_env(request, endpoint, model)
+        )
+        argv = self._build_argv(binary_path, run_request)
+        key = endpoint.key if endpoint is not None else None
+
+        def hide(text: str) -> str:
+            return text.replace(key, REDACTED) if key else text
 
         def watch_cancel(proc: subprocess.Popen[Any]) -> None:
             while not stop_watcher.wait(0.05):
@@ -379,7 +438,7 @@ class OpencodeDriver(Driver):
                 text=True,
                 bufsize=1,
                 start_new_session=(sys.platform != "win32"),
-                **spawn_options(request),
+                **spawn_options(run_request),
             )
         except Exception as exc:
             with self._lock:
@@ -403,6 +462,7 @@ class OpencodeDriver(Driver):
         status = "SUCCESS"
         is_error = False
         error_message = ""
+        unreachable: str | None = None
         seen_parts: dict[str, str] = {}
 
         try:
@@ -438,7 +498,7 @@ class OpencodeDriver(Driver):
                                 d = str(part["delta"])
                                 accumulated_text += d
                                 deltas_emitted += 1
-                                yield {"event": "delta", "text": d}
+                                yield {"event": "delta", "text": hide(d)}
                             elif "text" in part and part["text"] is not None:
                                 t = str(part["text"])
                                 if part_id:
@@ -450,23 +510,23 @@ class OpencodeDriver(Driver):
                                 if d:
                                     accumulated_text += d
                                     deltas_emitted += 1
-                                    yield {"event": "delta", "text": d}
+                                    yield {"event": "delta", "text": hide(d)}
                         elif data.get("delta"):
                             d = str(data["delta"])
                             accumulated_text += d
                             deltas_emitted += 1
-                            yield {"event": "delta", "text": d}
+                            yield {"event": "delta", "text": hide(d)}
                         elif "text" in data and data["text"] is not None:
                             d = str(data["text"])
                             accumulated_text += d
                             deltas_emitted += 1
-                            yield {"event": "delta", "text": d}
+                            yield {"event": "delta", "text": hide(d)}
                     elif ev_type in ("delta", "text_delta"):
                         d = str(data.get("text") or data.get("delta") or "")
                         if d:
                             accumulated_text += d
                             deltas_emitted += 1
-                            yield {"event": "delta", "text": d}
+                            yield {"event": "delta", "text": hide(d)}
                     elif ev_type == "stream_event":
                         ev = data.get("event")
                         if isinstance(ev, dict) and ev.get("type") == "content_block_delta":
@@ -476,7 +536,7 @@ class OpencodeDriver(Driver):
                                 if d:
                                     accumulated_text += d
                                     deltas_emitted += 1
-                                    yield {"event": "delta", "text": d}
+                                    yield {"event": "delta", "text": hide(d)}
                     elif ev_type == "step_finish":
                         if isinstance(part, dict):
                             tokens = part.get("tokens")
@@ -498,6 +558,15 @@ class OpencodeDriver(Driver):
                                 if final_usage is None:
                                     final_usage = {}
                                 final_usage["cost"] = part["cost"]
+                    elif ev_type == "retry" and endpoint is not None:
+                        # opencode retries an unreachable provider for minutes; the turn ends
+                        # at the first retry instead.
+                        err_obj = data.get("error")
+                        err_type = err_obj.get("type") if isinstance(err_obj, dict) else None
+                        ok_type = isinstance(err_type, str) and _ERROR_TYPE.fullmatch(err_type)
+                        unreachable = err_type if ok_type else "unknown"
+                        terminate_process_tree(proc)
+                        break
                     elif ev_type == "error":
                         is_error = True
                         status = "ERROR"
@@ -528,25 +597,43 @@ class OpencodeDriver(Driver):
         ):
             raise CancelledError("Chat send was cancelled")
 
+        if unreachable is not None and endpoint is not None:
+            raise ConfigError(
+                f"Harness '{self.name}' failed: the provider '{endpoint.name}' did not answer at "
+                f"its base URL ({unreachable})"
+            )
+
         if proc.returncode != 0 or is_error:
             err_output = proc.stderr.read() if proc.stderr else ""
-            err_detail = error_detail(err_output or error_message or accumulated_text)
+            err_detail = error_detail(hide(err_output or error_message or accumulated_text))
             msg = f"Harness '{self.name}' exited with code {proc.returncode}"
             if err_detail:
                 msg = f"{msg}: {err_detail}"
             raise ConfigError(msg)
 
         if deltas_emitted == 0 and accumulated_text:
-            yield {"event": "delta", "text": accumulated_text}
+            yield {"event": "delta", "text": hide(accumulated_text)}
 
         yield {
             "event": "result",
             "conversation_id": conversation_id,
-            "response": accumulated_text,
+            "response": hide(accumulated_text),
             "usage": final_usage,
             "status": status,
             "model": model,
         }
+
+    @staticmethod
+    def _run_env(
+        request: SendRequest, endpoint: ProviderEndpoint | None, model: str
+    ) -> dict[str, str] | None:
+        """The variables of the run: the request's, plus the provider block and key, if any."""
+        if endpoint is None:
+            return dict(request.env) if request.env is not None else None
+        added = {PROVIDER_CONFIG_VARIABLE: provider_config(endpoint, model)}
+        if endpoint.key:
+            added[PROVIDER_KEY_VARIABLE] = endpoint.key
+        return {**(request.env or {}), **added}
 
     def cancel(self) -> None:
         """Cancel the active process."""
