@@ -862,11 +862,16 @@ skill tells it to run `--dry-run` first and present the next run times, and the 
 <home>/bots/.schedules/
   settings.json            # vt.schedules.settings.v1 (7.6)
   scheduler.json           # vt.scheduler.v1, heartbeat of the running scheduler (8.2)
-  bots/<bot_id>.json       # vt.schedules.v1, the schedules of one bot (7.2)
-  runs/<bot_id>.jsonl      # vt.schedules.run.v1 lines, the run history of one bot (8.6)
+  bots/<bot_id>.json       # vt.schedules.v2, the schedules of one bot (7.2)
+  runs/<bot_id>.jsonl      # vt.schedules.run.v2 lines, the run history of one bot (8.6)
+  commands/<bot_id>.json   # vt.bot.commands.v1, the registered commands of one bot (7.8)
+  logs/<bot_id>/<run_id>.log  # the run log of one command run (8.11)
+  secrets.key              # base64 of the 32-byte key of every bot's secrets (7.9)
   locks/scheduler.lock     # single scheduler (8.2)
   locks/run-<bot_id>.lock  # one run per bot at a time (8.5)
   locks/slot-<k>.lock      # global concurrency slots, k = 0..3 (8.5)
+<home>/bots/<bot_id>/.secrets/
+  <NAME>.enc               # one encrypted secret of the bot (7.9)
 ```
 
 `paths.py` adds (no checks beyond the id rule, no creation):
@@ -879,22 +884,30 @@ def settings_file(root: Path) -> Path
 def scheduler_file(root: Path) -> Path
 def lock_path(root: Path, name: str) -> Path       # name: "scheduler" | "run-<bot_id>" | "slot-<k>"
 def builtin_skills_dir(root: Path, bot_id: str) -> Path   # root / bot_id / ".vt" / "skills"
+def commands_file(root: Path, bot_id: str) -> Path        # .schedules/commands/<bot_id>.json
+def logs_dir(root: Path, bot_id: str) -> Path             # .schedules/logs/<bot_id>
+def run_log_file(root: Path, bot_id: str, run_id: str) -> Path   # ValueError for a bad run id
+def secrets_dir(root: Path, bot_id: str) -> Path          # root / bot_id / ".secrets"
+def secret_file(root: Path, bot_id: str, name: str) -> Path      # ValueError for a bad name
+def secrets_key_file(root: Path) -> Path                  # .schedules/secrets.key
 ```
 
 Directories `0700`, files `0600`. Every write of a JSON file takes `bots_lock` and uses
 `atomic_write`. Run lines are appended under `bots_lock` (8.6). Reads take no lock.
 
-### 7.2 `bots/<bot_id>.json` (schema `vt.schedules.v1`)
+### 7.2 `bots/<bot_id>.json` (schema `vt.schedules.v2`, D-141)
 
 ```json
 {
-  "schema": "vt.schedules.v1",
+  "schema": "vt.schedules.v2",
   "bot_id": "analyst",
   "schedules": [
     {
       "id": "morning-report",
       "name": "Morning report",
+      "kind": "agent",
       "prompt": "Write the morning report of yesterday's runs into files/reports/.",
+      "command": null,
       "trigger": {"kind": "repeat", "repeat": "weekdays", "time": "09:00", "days": [],
                   "month_day": null, "timezone": "Asia/Ho_Chi_Minh"},
       "enabled": true,
@@ -922,19 +935,21 @@ Directories `0700`, files `0600`. Every write of a JSON file takes `bots_lock` a
 
 | Field | Type | Rule |
 |---|---|---|
-| `schema` | string | exactly `vt.schedules.v1`; else `SCHEDULE_INVALID` reason `version` |
+| `schema` | string | `vt.schedules.v2` (written) or `vt.schedules.v1` (read, below); else `SCHEDULE_INVALID` reason `version` |
 | `bot_id` | string | equals the file name stem; else reason `file` |
 | `schedules` | list | at most 20; ids unique; array order is creation order |
 | `id` | string | 5.9 |
 | `name` | string | Spec 31 2.2 name rule (1 to 64 characters after trim, no `Cc`); default `default_name(id)` |
-| `prompt` | string | 1 to 8 000 characters after trimming leading and trailing whitespace (stored trimmed), no NUL, UTF-8; must not match the secret rule of Spec 31 12.2 applied to each line (reason `secret`) |
+| `kind` | string | `agent` (a prompt run as a chat turn, 8.7) or `command` (a registered command run with no agent, 8.11) |
+| `prompt` | string or null | `agent`: 1 to 8 000 characters after trimming leading and trailing whitespace (stored trimmed), no NUL, UTF-8; must not match the secret rule of Spec 31 12.2 applied to each line (reason `secret`). `command`: null |
+| `command` | string or null | `command`: the name of a command registered for the bot (7.8), the command name rule; `agent`: null |
 | `trigger` | object | 7.3 |
 | `enabled` | bool | `false` = paused |
-| `harness` | string or null | a key of `KNOWN_DRIVERS` or null (the bot's harness) |
-| `model`, `reasoning` | string or null | Spec 31 2.3 rules for `harness.model` / `harness.reasoning` |
+| `harness` | string or null | a key of `KNOWN_DRIVERS` or null (the bot's harness); null for `command` |
+| `model`, `reasoning` | string or null | Spec 31 2.3 rules for `harness.model` / `harness.reasoning`; null for `command` |
 | `misfire` | string | `run-once` (default) or `skip` |
 | `catchup_minutes` | int | 5 to 10 080 (7 days), default 360 |
-| `timeout_minutes` | int | 1 to 240, default 30 |
+| `timeout_minutes` | int | 1 to 240, default 30; a command run is bounded by its command's `timeout_seconds` instead (8.11) |
 | `created_at`, `updated_at` | string | UTC `YYYY-MM-DDTHH:MM:SSZ` from the injected clock |
 | `created_by` | string | the actor (`user`, `father`, `bot:<id>`) |
 | `state.next_run_at` | string or null | next fire time; null when paused or done |
@@ -946,6 +961,21 @@ file that is not JSON, larger than 1 MiB, or breaks a rule is `SCHEDULE_INVALID`
 the scheduler skips that bot and logs `schedules of bot '<id>' cannot be read: <message>` with
 `logging.warning` (8.10). Written with `json.dumps(obj, indent=2, ensure_ascii=False) + "\n"` and
 keys in the order above. A missing file means "no schedules".
+
+A field that breaks the kind rule (a prompt or harness option on a `command` schedule, a command on
+an `agent` schedule) is `SCHEDULE_INVALID` reason `file` with `details.field`. The store
+(`ScheduleStore.add` with `kind` and `command`, `ScheduleStore.edit` with `command`) refuses the
+same with reason `kind`, a missing prompt with reason `prompt`, a missing command with reason
+`command`, and a command the bot has not registered with `COMMAND_NOT_FOUND`. The kind of a
+schedule never changes: delete it and add another. ScheduleInfo (10.3) of a `command` schedule
+adds `"kind": "command"` and `"command": "<name>"`; an `agent` schedule's object is unchanged, so a
+missing `kind` means `agent`.
+
+**Version 1 files (D-141).** A `vt.schedules.v1` file is read with the closed schema of v1 (no
+`kind`, no `command`; either key is reason `file`) and each schedule becomes `kind: "agent"`,
+`command: null` with every other field as stored. Reading never rewrites the file; the next write
+stores the same agent fields as `vt.schedules.v2`. A build that reads only v1 refuses a v2 file
+with reason `version`, so an older build never runs a command schedule as a chat turn or drops it.
 
 Files written before D-129 may hold `session` (`new` or `reuse`) after `enabled` and
 `state.session_id` after `state.done`. Both are accepted and dropped when the file is read, never
@@ -1057,7 +1087,127 @@ given; validated by Rust.
 | `bots delete` (to trash) | refused with `SCHEDULE_BUSY` reason `overlap` while `locks/run-<id>.lock` is held (message `bot '<id>' is running a scheduled turn; try again when it ends`); otherwise `bots/<id>.json` and `runs/<id>.jsonl` move into the trashed directory as `.vt/schedules.json` and `.vt/schedule-runs.jsonl`, and the run lock file is removed |
 | `bots delete --purge` | the two files and the run lock file are removed |
 | a bot directory removed by hand | its schedule files are ignored by every command and by the scheduler |
+| `bots delete` and the bot's commands and secrets | the secrets move with the bot directory (`.secrets/` is inside it); `commands/<id>.json` and `logs/<id>/` stay in `.schedules/` |
 | rename | bot ids never change (Spec 31) |
+
+### 7.8 Commands (`commands/<bot_id>.json`, schema `vt.bot.commands.v1`, D-141)
+
+A command is a program a `command` schedule runs with no agent: for example a login script that
+reads a key and stores a fresh token. It belongs to one bot and is registered once, by the person
+on their own terminal (the rule of every setting that picks a program vth runs: a bot, the phone,
+the web and the server cannot register one). The registry is outside the bot directory, so no bot
+file area a scope opens to an agent reaches it. The pin is an unkeyed hash: it catches a script
+changed after registration and a definition edited by hand, not a program that runs as the person
+and writes the registry and a new pin (such a program can read the secrets key too).
+
+```json
+{
+  "schema": "vt.bot.commands.v1",
+  "bot_id": "ops",
+  "commands": [
+    {
+      "name": "broker-login",
+      "program": "/usr/bin/python3",
+      "args": ["/home/me/scripts/login.py", "--sandbox"],
+      "cwd": null,
+      "files": [{"path": "/usr/bin/python3", "sha256": "<64 hex>"},
+                {"path": "/home/me/scripts/login.py", "sha256": "<64 hex>"}],
+      "timeout_seconds": 300,
+      "env": ["BROKER_USER"],
+      "secret_env": ["BROKER_API_KEY"],
+      "secret_out": ["BROKER_TOKEN"],
+      "pin": "<64 hex>",
+      "registered_at": "2026-12-21T05:00:00Z",
+      "registered_by": "user"
+    }
+  ]
+}
+```
+
+| Field | Rule |
+|---|---|
+| `name` | the id rule of 5.9 (2 to 32 lower-case letters, digits, single hyphens); unique in the bot; at most 20 commands per bot |
+| `program` | an absolute path; a bare name given at registration is found on `PATH` then and stored absolute; a relative path is refused; must be an executable regular file |
+| `args` | at most 64 texts of at most 4 096 characters, no NUL; an argument that matches the secret rule of Spec 31 12.2 is refused with reason `secret` (secrets go through `secret_env`) |
+| `cwd` | an absolute existing directory, or null for the bot directory |
+| `files` | the program, then up to 16 more absolute paths the person pins (the script, its settings), each with the SHA-256 of its content (links followed) |
+| `timeout_seconds` | 1 to 14 400, default 300 |
+| `env` | at most 16 environment names (`[A-Za-z_][A-Za-z0-9_]{0,63}`) the command reads from the vth process |
+| `secret_env` | at most 16 secret names (7.9) put into the command's environment; disjoint from `env` and from the allow list of 8.11 |
+| `secret_out` | at most 16 secret names the command may store when it ends (8.11) |
+| `pin` | SHA-256 of the canonical JSON (sorted keys, no spaces) of the fields `name` to `secret_out` above, `files` with their hashes included |
+| `registered_at`, `registered_by` | the injected clock; always `user` |
+
+No name in `env`, `secret_env` or `secret_out` may be `VT_CONNECTORS_KEY`, `VT_BOT_SECRETS_KEY`,
+`VT_BOT_ID`, `VT_RUN_ID`, `VT_SECRET_OUT` or start with `LD_` or `DYLD_`. A refused definition is
+`COMMAND_INVALID` with `details.reason` (`name`, `program`, `args`, `secret`, `cwd`, `files`,
+`timeout`, `env`, `secret_env`, `secret_out`, `exists`, `limit`, `file`, `version`). The file is
+closed like 7.2 (reason `file`, an unknown schema reason `version`), written under `bots_lock`
+with `atomic_write`, mode `0600`, keys in the order above.
+
+```python
+# services/bots/commands.py
+class CommandRegistry:
+    def __init__(self, home: Path, clock: Callable[[], datetime], *, actor: str = "user",
+                 origin: str = "local") -> None
+    def register(self, bot_id: str, name: str, *, program: str, args: Sequence[str] = (),
+                 cwd: str | None = None, files: Sequence[str] = (), timeout_seconds: int = 300,
+                 env: Sequence[str] = (), secret_env: Sequence[str] = (),
+                 secret_out: Sequence[str] = (), replace: bool = False) -> dict[str, Any]
+    def list(self, bot_id: str) -> list[dict[str, Any]]
+    def get(self, bot_id: str, name: str) -> dict[str, Any]      # COMMAND_NOT_FOUND
+    def verify(self, bot_id: str, name: str) -> dict[str, Any]   # COMMAND_CHANGED
+    def remove(self, bot_id: str, name: str) -> dict[str, Any]   # COMMAND_IN_USE
+```
+
+- `register` with an actor other than `user` is `BOT_FORBIDDEN` reason `actor`; the command layer
+  also refuses a call that does not come from the person's terminal. A name already registered is
+  reason `exists` unless `replace` is true: registering again is how the person pins a changed
+  script. One audit line `bots commands add` (target the bot).
+- `verify` hashes every pinned file again and the definition: a missing file, a different hash
+  (`details.reason` `file`, `details.file` the path) or a definition edited by hand
+  (`details.reason` `definition`) is `COMMAND_CHANGED`, and the message tells the person to check
+  the file and register the command again. A run calls `verify` first and runs nothing when it
+  fails.
+- `remove` is `COMMAND_IN_USE` (`details.schedule`) while a schedule of the bot names the command;
+  one audit line `bots commands remove`.
+
+Errors (amend 10.14): `COMMAND_NOT_FOUND`, `COMMAND_CHANGED`, `COMMAND_INVALID`,
+`COMMAND_IN_USE`, `SECRET_MISSING` (7.9), all exit code 1.
+
+### 7.9 Secrets of a bot (`<bot_id>/.secrets/<NAME>.enc`, D-141)
+
+A secret is a named text value (name `[A-Z][A-Z0-9_]{0,63}`, value 1 byte to 16 KiB of UTF-8 with
+no NUL and no line break, at most 32 per bot). Each is one file `MAGIC "VTBS1" | 12-byte nonce |
+AES-GCM ciphertext` whose associated data is `vt.bot.secret.v1 \0 <bot_id> \0 <NAME>`, so a file
+copied to another bot or renamed does not decrypt. The key is `.schedules/secrets.key` (base64 of
+32 bytes, `0600`, created exactly once by a hard link of a temporary file) or the environment
+variable `VT_BOT_SECRETS_KEY`; it is never inside a bot directory. The folder is `0700` and the
+files `0600`.
+
+```python
+# services/bots/secrets.py
+class BotSecrets:
+    def __init__(self, home: Path, clock: Callable[[], datetime], *,
+                 env: Mapping[str, str] | None = None, actor: str = "user", origin: str = "local") -> None
+    def names(self, bot_id: str) -> list[str]           # never the values
+    def get(self, bot_id: str, name: str) -> str        # SECRET_MISSING
+    def set(self, bot_id: str, name: str, value: str) -> None
+    def set_many(self, bot_id: str, values: Mapping[str, str]) -> None
+    def delete(self, bot_id: str, name: str) -> bool
+def any_bot_secrets(home: Path) -> bool
+```
+
+- A secret not stored is `SECRET_MISSING` (`details.name`); a file that does not decrypt (another
+  key, a modified or moved file) or a missing key is `SECRET_MISSING` reason `key`.
+- `set`, `set_many` and `delete` take `bots_lock` and write one audit line `bots secrets set` or
+  `bots secrets delete` with the bot as target and never a name or a value.
+- A secret value never appears in an argv, a run line, a run log, the audit log or any file under
+  `bots/` other than its `.enc` file (8.11).
+- `any_bot_secrets(home)` is true while the key file exists or any bot directory, a trashed one
+  included, holds a `.secrets/*.enc` file. A home where it is true is not ready to be a worker:
+  `nodes.holds_credentials` (D-140) counts it with the connectors key and account files, and
+  `VT_BOT_SECRETS_KEY` in the environment counts like `VT_CONNECTORS_KEY`.
 
 ---
 
@@ -1270,19 +1420,19 @@ paused schedules, for done `once` schedules and while the kill switch is on. A d
 refused with `BOT_FORBIDDEN` reason `disabled` (message `bot '<id>' is disabled; enable it with: vth bots enable <id>`, as `chat send`). It
 does not change `next_run_at`.
 
-### 8.6 Run records (`runs/<bot_id>.jsonl`, schema `vt.schedules.run.v1`)
+### 8.6 Run records (`runs/<bot_id>.jsonl`, schema `vt.schedules.run.v2`)
 
 One JSON object per line, appended under `bots_lock` with `open(path, "a")`. A run writes a
 `running` line when it starts and a final line when it ends; a skip writes one final line.
 Readers keep the **last** line per `run_id`.
 
 ```json
-{"schema": "vt.schedules.run.v1", "run_id": "morning-report.20261123T020004Z",
+{"schema": "vt.schedules.run.v2", "run_id": "morning-report.20261123T020004Z",
  "bot_id": "analyst", "schedule_id": "morning-report", "trigger": "schedule", "actor": "scheduler",
  "due_at": "2026-11-23T02:00:00Z", "started_at": "2026-11-23T02:00:04Z",
  "finished_at": "2026-11-23T02:03:10Z", "status": "ok", "reason": null,
  "late_seconds": 4, "missed_count": 0, "session_id": "s_8f2a1c3d", "message_id": "m_51c0aa27",
- "error": null, "duration_ms": 186000}
+ "error": null, "duration_ms": 186000, "kind": "agent", "exit_code": null, "log": null}
 ```
 
 | Field | Rule |
@@ -1297,6 +1447,13 @@ Readers keep the **last** line per `run_id`.
 | `session_id`, `message_id` | the new chat session the run opened and the assistant message; null when unknown (a skip, or a run that failed before its session started) |
 | `error` | null, or `{"code": str, "message": str}`; `message` at most 500 characters after redaction (13.3) |
 | `duration_ms` | `finished_at - started_at` in ms; 0 for skips |
+| `kind` | the kind of the schedule (`agent` or `command`); a `vt.schedules.run.v1` line, which has none, reads as `agent` |
+| `exit_code` | a command run that ended by itself: the program's exit code; else null (agent runs, skips, timeouts, cancels, runs that never started) |
+| `log` | a command run that started: `logs/<bot_id>/<run_id>.log` below `.schedules` (8.11); else null |
+
+Readers accept `vt.schedules.run.v1` and `v2` lines (an older build reading a v2 line ignores the
+three new fields). A command run never writes output into its run line: the output is in its run
+log.
 
 Retention: when a file has more than 1 000 lines after an append, it is rewritten (atomic, under the
 lock) with only the lines of the newest 500 run ids (by first appearance). Output text is never
@@ -1352,7 +1509,9 @@ class Child(Protocol):
 `finish` steps:
 
 1. Load the schedule and the bot. Missing schedule or bot: final line `failed`, error
-   `SCHEDULE_NOT_FOUND` or `BOT_NOT_FOUND`. Disabled bot: `failed`, error `BOT_FORBIDDEN`.
+   `SCHEDULE_NOT_FOUND` or `BOT_NOT_FOUND`. Disabled bot: `failed`, error `BOT_FORBIDDEN`. A
+   `command` schedule continues with 8.11 instead of steps 2 to 8; the running and final lines
+   carry `kind`, and step 9 is the same.
 2. Session: always a new one (D-129). No run continues an earlier session, including the run of a
    schedule stored with `reuse` before D-129.
 3. Argv (the prompt goes on standard input, never into the argv):
@@ -1412,7 +1571,68 @@ class Child(Protocol):
 The scheduler and the runner log with `logging.getLogger("vector_trading.schedules")`: `info` for
 acquire, release, start and finish of a run (ids and status only), `warning` for unreadable files
 and failed runs. Never a prompt, a reply, an argv beyond the command path, or an environment value.
-No `print`.
+No `print`. A command run logs its start (bot, command, run id) and nothing of its output.
+
+### 8.11 Executing a command run (`services/bots/command_runner.py`, D-141)
+
+```python
+@dataclass(frozen=True)
+class CommandOutcome:
+    status: Literal["ok", "failed", "timeout"]
+    exit_code: int | None
+    error: dict[str, str] | None
+    log: str | None
+
+class CommandRunner:
+    def __init__(self, home: Path, clock: Callable[[], datetime], *,
+                 environ: Mapping[str, str] | None = None, cancel: Any = None,
+                 monotonic: Callable[[], float] = time.monotonic) -> None
+    def run(self, bot_id: str, name: str, run_id: str) -> CommandOutcome
+```
+
+`Runner.finish` calls `CommandRunner.run(bot, schedule.command, run_id)` (a `Runner` built with
+`commands=` uses that runner, else a new one with the runner's clock and cancel token) and writes
+the outcome into the final line. Steps:
+
+1. `CommandRegistry.verify`; a failure ends the run `failed` with that error
+   (`COMMAND_NOT_FOUND`, `COMMAND_CHANGED`) and nothing starts.
+2. The values of `secret_env`; one not stored ends the run `failed` with `SECRET_MISSING` and
+   nothing starts. A secret value found inside an argument ends it `failed` with
+   `COMMAND_INVALID` reason `secret`.
+3. Environment, nothing else: the names of the allow list that the vth process has (`PATH`,
+   `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `TMPDIR`, `TEMP`, `TMP`, and on
+   Windows `SYSTEMROOT`, `SYSTEMDRIVE`, `WINDIR`, `COMSPEC`, `PATHEXT`, `USERPROFILE`, `APPDATA`,
+   `LOCALAPPDATA`), the declared `env` names the vth process has, the `secret_env` values,
+   `VT_BOT_ID`, `VT_RUN_ID` and, when `secret_out` is not empty, `VT_SECRET_OUT`: the path of an
+   empty `0600` file in a new private temporary directory outside the home, removed when the run
+   ends.
+4. Start `[program, *args]` with no shell, `cwd` (or the bot directory), standard input closed,
+   standard output and standard error merged into one pipe, in a new session on POSIX
+   (`start_new_session=True`) or a new process group on Windows. A start that fails ends the run
+   `failed` with `SCHEDULE_FAILED`.
+5. A thread keeps the last 1 MiB of the output in memory. Every 50 ms the runner checks the cancel
+   token, the deadline (`timeout_seconds` on the monotonic clock) and whether the program ended
+   (on POSIX without reaping it, so its process group id stays its own).
+6. Timeout or cancel: SIGTERM to the whole process group, up to one second, then SIGKILL to the
+   group (Windows: `terminate_process_tree`). The program ended by itself: SIGKILL to what is left
+   of its group. No descendant in the group outlives the run.
+7. Outcome: exit 0, `ok`; another exit code, `failed` with `{"code": "SCHEDULE_FAILED",
+   "message": "command '<name>' exited with code <n>; see its run log"}`; timeout, `timeout` with
+   `SCHEDULE_TIMEOUT` and `exit_code` null; cancel, `failed` with `CANCELLED`.
+8. `secret_out`, only after exit 0: the file holds `NAME=value` lines (blank lines ignored, the
+   value is everything after the first `=`, at most 64 KiB in all). Every name must be in
+   `secret_out` and every value must pass 7.9; then all are stored with `set_many` (one audit
+   line). Anything else stores nothing and ends the run `failed` with `COMMAND_INVALID` reason
+   `secret_out`; the message never holds a line of the file.
+9. Run log (`run_logs.write_log`): written once, when the run ends, so nothing is on disk while
+   the program runs. A header `# run <run_id>: bot <bot>, command <name>, started <time>`, the
+   line `[earlier output cut]` when output was dropped, the output (UTF-8, invalid bytes
+   replaced), and a footer `# exit <code or none>, status <status>, finished <time>`. Before it is
+   written every `secret_env` value, every line and value of the `secret_out` file and the values
+   the `secret_out` names held before the run are replaced by `[secret]`, longest first. Mode
+   `0600`; each bot keeps the logs of its newest 200 runs (`run_logs.prune`, by modification
+   time).
+
 
 ---
 

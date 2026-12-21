@@ -590,3 +590,41 @@ def test_run_due_reports_idle_and_busy_without_firing(tmp_path: Path, holder: bo
     assert executor.claims == []
     assert clock.calls == 1
     assert bots_root(tmp_path).exists() is holder
+
+
+# -- command schedules (section 8.11) ------------------------------------------------------------
+
+
+def test_a_due_command_schedule_fires_through_the_real_runner(tmp_path: Path) -> None:
+    import sys
+
+    from vector_trading.services.bots.commands import CommandRegistry
+    from vector_trading.services.bots.schedule_runner import Runner
+
+    home = make_home(tmp_path)
+    clock = Clock()
+    marker = tmp_path / "marker"
+    script = tmp_path / "mark.py"
+    script.write_text("import sys\nopen(sys.argv[1], 'w').write('ran')\n", encoding="utf-8")
+    CommandRegistry(home, clock).register(
+        "analyst",
+        "mark",
+        program=sys.executable,
+        args=[str(script), str(marker)],
+        files=[str(script)],
+    )
+    store = ScheduleStore(home, clock)
+    store.add("analyst", "daily", kind="command", command="mark", trigger=TriggerInput(every="30m"))
+    clock.set(datetime.fromisoformat(DUE.replace("Z", "+00:00")))
+    scheduler = Scheduler(home, clock, Runner(home, clock), host="serve", pool=SyncPool())
+    assert scheduler.try_acquire()
+    try:
+        report = scheduler.tick()
+    finally:
+        scheduler.release()
+    assert report.status == "done" and len(report.started) == 1
+    assert report.started[0]["kind"] == "command"
+    assert marker.read_text(encoding="utf-8") == "ran"
+    state = state_of(home, clock)
+    assert state["last_status"] == "ok"
+    assert state["next_run_at"] == "2026-11-22T06:00:00Z"

@@ -1,5 +1,5 @@
-"""Exception classes for bot, department, and schedule operations (Spec 31 section 7.5, Spec 32
-section 10.14)."""
+"""Exception classes for bot, department, schedule, command and secret operations (Spec 31 section
+7.5, Spec 32 sections 7.8, 7.9 and 10.14)."""
 
 from __future__ import annotations
 
@@ -157,6 +157,42 @@ class ScheduleBusy(BotError):
     code: str = "SCHEDULE_BUSY"
 
 
+class CommandNotFound(BotError):
+    """Raised when a bot has no registered command with the requested name."""
+
+    code: str = "COMMAND_NOT_FOUND"
+
+    def __init__(self, name: str, bot_id: str) -> None:
+        super().__init__(f"command '{name}' of bot '{bot_id}' is not registered")
+
+
+class CommandChanged(BotError):
+    """Raised when a pinned file or the definition of a command changed since it was registered.
+
+    The command does not run; the person registers it again from a terminal.
+    """
+
+    code: str = "COMMAND_CHANGED"
+
+
+class CommandInvalid(BotError):
+    """Raised when a command definition, name, path, argument or output is invalid."""
+
+    code: str = "COMMAND_INVALID"
+
+
+class CommandInUse(BotError):
+    """Raised when removing a command that a schedule of the bot still runs."""
+
+    code: str = "COMMAND_IN_USE"
+
+
+class SecretMissing(BotError):
+    """Raised when a command needs a bot secret that is not stored."""
+
+    code: str = "SECRET_MISSING"
+
+
 __all__ = [
     "BotBusy",
     "BotConfirmRequired",
@@ -167,6 +203,10 @@ __all__ = [
     "BotInvalid",
     "BotLimit",
     "BotNotFound",
+    "CommandChanged",
+    "CommandInUse",
+    "CommandInvalid",
+    "CommandNotFound",
     "DepartmentExists",
     "DepartmentNotEmpty",
     "DepartmentNotFound",
@@ -175,4 +215,5 @@ __all__ = [
     "ScheduleInvalid",
     "ScheduleLimit",
     "ScheduleNotFound",
+    "SecretMissing",
 ]

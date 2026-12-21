@@ -626,3 +626,55 @@ def test_claim_order_overlap_capacity_and_release(home: Path) -> None:
     retried.bot_lock.release()
     claim.slot_lock.release()
     claim.bot_lock.release()
+
+
+# -- command schedules (section 8.11) ------------------------------------------------------------
+
+
+def _command_schedule(home: Path, marker: Path) -> Path:
+    from vector_trading.services.bots.commands import CommandRegistry
+
+    script = home / "mark.py"
+    script.write_text("import sys\nopen(sys.argv[1], 'w').write('ran')\nprint('marked')\n")
+    CommandRegistry(home, Clock()).register(
+        "analyst",
+        "mark",
+        program=sys.executable,
+        args=[str(script), str(marker)],
+        files=[str(script)],
+    )
+    ScheduleStore(home, Clock()).add(
+        "analyst",
+        "nightly",
+        kind="command",
+        command="mark",
+        trigger=TriggerInput(cron="0 9 * * 1-5", tz="UTC"),
+    )
+    return script
+
+
+def test_a_command_schedule_runs_its_command_and_never_spawns_a_chat_turn(home: Path) -> None:
+    marker = home / "marker"
+    _command_schedule(home, marker)
+    spawn = FakeSpawn(FakeChild())
+    final = start_and_finish(
+        Runner(home, Clock(), spawn=spawn), request(home, schedule_id="nightly")
+    )
+    assert spawn.calls == []
+    assert (final["status"], final["kind"], final["exit_code"]) == ("ok", "command", 0)
+    assert final["log"] == f"logs/analyst/{final['run_id']}.log"
+    assert marker.read_text() == "ran"
+    lines = merge_run_lines(runs_file(home / "bots", "analyst").read_text().splitlines())
+    assert [(line["status"], line["kind"]) for line in lines] == [("ok", "command")]
+
+
+def test_a_changed_command_fails_the_run_and_does_not_run(home: Path) -> None:
+    marker = home / "marker"
+    script = _command_schedule(home, marker)
+    script.write_text("print('changed')\n")
+    final = start_and_finish(Runner(home, Clock()), request(home, schedule_id="nightly"))
+    assert final["status"] == "failed" and final["exit_code"] is None and final["log"] is None
+    assert final["error"]["code"] == "COMMAND_CHANGED"
+    assert not marker.exists()
+    state = ScheduleStore(home, Clock()).get("analyst", "nightly")["state"]
+    assert state["last_status"] == "failed"

@@ -153,13 +153,19 @@ def check_protocol(peer: int, peer_role: str, own_role: str) -> None:
 
 
 def holds_credentials(home: Path, env: dict[str, str]) -> bool:
-    """True when this home could sign in to a venue: a connectors key or an account file."""
+    """True when this home holds a credential a worker must not: a connectors key or account file
+    that could sign in to a venue, or a bot secret (a secret file or the bot secrets key, Spec 32
+    section 7.9)."""
+    from vector_trading.services.bots.secrets import KEY_ENV, any_bot_secrets
+
     folder = home / "connectors"
-    if env.get("VT_CONNECTORS_KEY"):
+    if env.get("VT_CONNECTORS_KEY") or env.get(KEY_ENV):
         return True
     if (folder / "key").is_file():
         return True
-    return folder.is_dir() and any(folder.glob("*.enc"))
+    if folder.is_dir() and any(folder.glob("*.enc")):
+        return True
+    return any_bot_secrets(home)
 
 
 def _now() -> str:

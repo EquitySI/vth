@@ -1,5 +1,5 @@
-"""Execute one schedule run as a non-interactive ``vth chat send`` turn (Spec 32 sections 8.5 to
-8.7).
+"""Execute one schedule run: an agent schedule as a non-interactive ``vth chat send`` turn, a
+command schedule as its registered command (Spec 32 sections 8.5 to 8.7 and 8.11).
 
 The runner is the run executor the scheduler and run now call (Spec 32 section 8.3). It claims the
 bot lock and one global slot, starts the turn as a child ``vth chat send --ndjson --schedule <id>``
@@ -9,6 +9,9 @@ and the caller's cancellation, and records the final line of ``runs/<bot_id>.jso
 The child is the user's own ``vth``: the bot scope applies to the turn because the child starts the
 harness with ``VT_BOT_ID`` and ``VT_BOT_ORIGIN=schedule``. The runner itself never loads an agent
 harness and never writes the prompt into an argv, a log line or a run record.
+
+A command schedule runs through :class:`CommandRunner`: the same claim, run lines, state update and
+audit line, plus the command's exit code and its run log in the final line.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from typing import Any, Final, Protocol
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.audit import BotAudit
 from vector_trading.services.bots.authority import origin_of
+from vector_trading.services.bots.command_runner import CommandRunner
 from vector_trading.services.bots.errors import (
     BotInvalid,
     BotNotFound,
@@ -189,6 +193,7 @@ class Runner:
         spawn: Spawn = spawn_pbt,
         cancel: Any = None,
         on_event: Callable[[dict[str, Any]], None] | None = None,
+        commands: CommandRunner | None = None,
     ) -> None:
         self.home = Path(home)
         self.root = bots_root(self.home)
@@ -198,6 +203,14 @@ class Runner:
         self.on_event = on_event
         self.store = ScheduleStore(self.home, clock)
         self.audit = BotAudit(self.root, clock)
+        self.commands = commands
+
+    def _kind_of(self, request: RunRequest) -> str:
+        """The kind of the requested schedule; ``agent`` when it cannot be read."""
+        try:
+            return str(self.store.get(request.bot_id, request.schedule_id).get("kind", "agent"))
+        except Exception:
+            return "agent"
 
     # -- claim ---------------------------------------------------------------------------------
 
@@ -240,6 +253,9 @@ class Runner:
                 "message_id": None,
                 "error": None,
                 "duration_ms": 0,
+                "kind": self._kind_of(request),
+                "exit_code": None,
+                "log": None,
             }
             started = self.store.append_run(record)
         except Exception:
@@ -280,6 +296,9 @@ class Runner:
             "message_id": None,
             "error": None,
             "duration_ms": 0,
+            "kind": self._kind_of(request),
+            "exit_code": None,
+            "log": None,
         }
         skipped = self.store.append_run(record)
         info = run_info(skipped)
@@ -385,7 +404,23 @@ class Runner:
         status = "failed"
         session_id: str | None = None
         message_id: str | None = None
-        if schedule is not None and bot is not None and error is None:
+        exit_code: int | None = None
+        log: str | None = None
+        if (
+            schedule is not None
+            and bot is not None
+            and error is None
+            and (schedule.get("kind") == "command")
+        ):
+            runner = self.commands or CommandRunner(self.home, self._clock, cancel=self.cancel)
+            outcome = runner.run(request.bot_id, str(schedule["command"]), str(started["run_id"]))
+            status, error, exit_code, log = (
+                outcome.status,
+                outcome.error,
+                outcome.exit_code,
+                outcome.log,
+            )
+        elif schedule is not None and bot is not None and error is None:
             prompt = str(schedule["prompt"])
             argv = self._argv(request, schedule)
             child_env = self._environment()
@@ -403,6 +438,10 @@ class Runner:
         final_record["error"] = error
         final_record["session_id"] = session_id
         final_record["message_id"] = message_id
+        kind = schedule.get("kind") if schedule is not None else started.get("kind")
+        final_record["kind"] = kind or "agent"
+        final_record["exit_code"] = exit_code
+        final_record["log"] = log
         final_record["duration_ms"] = _duration_ms(str(started.get("started_at", "")), finished_at)
         final = run_info(self.store.append_run(final_record))
 
