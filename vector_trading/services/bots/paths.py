@@ -1,5 +1,5 @@
-"""Path confinement, bot directory discovery, and the schedules layout (Spec 31 sections 4.1 and
-4.4, Spec 32 section 7.1)."""
+"""Path confinement, bot directory discovery, and the layout of schedules, commands and secrets
+(Spec 31 sections 4.1 and 4.4, Spec 32 section 7.1)."""
 
 from __future__ import annotations
 
@@ -18,6 +18,10 @@ _DRIVE_RE: re.Pattern[str] = re.compile(r"\A[A-Za-z]:", re.ASCII)
 _MEMORY_FILE_RE: re.Pattern[str] = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,63}\.md\Z", re.ASCII)
 _FILES_PART_RE: re.Pattern[str] = re.compile(r"\A[A-Za-z0-9 ._-]{1,128}\Z", re.ASCII)
 _SLOT_LOCK_RE: re.Pattern[str] = re.compile(r"\Aslot-[0-3]\Z", re.ASCII)
+_RUN_ID_RE: re.Pattern[str] = re.compile(
+    r"\A[a-z][a-z0-9-]{0,62}\.[0-9]{8}T[0-9]{6}Z(?:\.[0-9]+)?\Z", re.ASCII
+)
+_SECRET_NAME_RE: re.Pattern[str] = re.compile(r"\A[A-Z][A-Z0-9_]{0,63}\Z", re.ASCII)
 _MAX_REL_LEN = 1024
 _MAX_FILES_COMPONENTS = 8
 
@@ -82,6 +86,43 @@ def settings_file(root: Path) -> Path:
 def scheduler_file(root: Path) -> Path:
     """Return ``<root>/.schedules/scheduler.json``, the heartbeat of the running scheduler."""
     return schedules_root(root) / "scheduler.json"
+
+
+def commands_file(root: Path, bot_id: str) -> Path:
+    """Return ``<root>/.schedules/commands/<bot_id>.json``, the registered commands of a bot."""
+    check_bot_id(bot_id, creating=False)
+    return schedules_root(root) / "commands" / f"{bot_id}.json"
+
+
+def logs_dir(root: Path, bot_id: str) -> Path:
+    """Return ``<root>/.schedules/logs/<bot_id>``, the run logs of one bot's command runs."""
+    check_bot_id(bot_id, creating=False)
+    return schedules_root(root) / "logs" / bot_id
+
+
+def run_log_file(root: Path, bot_id: str, run_id: str) -> Path:
+    """Return ``<root>/.schedules/logs/<bot_id>/<run_id>.log`` for a valid run id."""
+    if not isinstance(run_id, str) or _RUN_ID_RE.match(run_id) is None:
+        raise ValueError(f"invalid run id '{run_id}'")
+    return logs_dir(root, bot_id) / f"{run_id}.log"
+
+
+def secrets_dir(root: Path, bot_id: str) -> Path:
+    """Return ``<root>/<bot_id>/.secrets``, the encrypted secrets of one bot."""
+    check_bot_id(bot_id, creating=False)
+    return root / bot_id / ".secrets"
+
+
+def secret_file(root: Path, bot_id: str, name: str) -> Path:
+    """Return ``<root>/<bot_id>/.secrets/<NAME>.enc`` for a valid secret name."""
+    if not isinstance(name, str) or _SECRET_NAME_RE.match(name) is None:
+        raise ValueError(f"invalid secret name '{name}'")
+    return secrets_dir(root, bot_id) / f"{name}.enc"
+
+
+def secrets_key_file(root: Path) -> Path:
+    """Return ``<root>/.schedules/secrets.key``, the key of every bot's secrets (outside bots)."""
+    return schedules_root(root) / "secrets.key"
 
 
 def lock_path(root: Path, name: str) -> Path:
@@ -398,20 +439,26 @@ __all__ = [
     "bots_root",
     "builtin_skills_dir",
     "check_movable",
+    "commands_file",
     "confine",
     "confine_shared",
     "is_link_or_junction",
     "is_real_dir",
     "list_bot_ids",
     "lock_path",
+    "logs_dir",
     "lstat_or_none",
     "make_tree",
     "own_skills_dir",
     "read_regular",
+    "run_log_file",
     "runs_file",
     "schedule_file",
     "scheduler_file",
     "schedules_root",
+    "secret_file",
+    "secrets_dir",
+    "secrets_key_file",
     "settings_file",
     "shared_skills_dir",
     "unique_path",

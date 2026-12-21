@@ -142,7 +142,7 @@ def test_add_writes_the_closed_schedule_and_an_audit_line(home: Path) -> None:
     assert detail["created_by"] == "user"
     path = schedule_file(store.root, "analyst")
     payload = json.loads(path.read_text(encoding="utf-8"))
-    assert payload["schema"] == "vt.schedules.v1"
+    assert payload["schema"] == "vt.schedules.v2"
     assert payload["bot_id"] == "analyst"
     schedule = payload["schedules"][0]
     assert list(schedule) == list(SCHEDULE_FIELDS)
@@ -207,7 +207,7 @@ def test_add_total_limit(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_schema_version_is_refused(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     store, path, payload = _seeded(home, monkeypatch)
-    payload["schema"] = "vt.schedules.v2"
+    payload["schema"] = "vt.schedules.v3"
     _write(path, payload)
     with pytest.raises(ScheduleInvalid) as caught:
         store.get("analyst", "daily")
@@ -841,7 +841,7 @@ def test_append_run_keeps_the_last_line_per_run_id(home: Path) -> None:
     assert (
         runs_file(store.root, "analyst")
         .read_text(encoding="utf-8")
-        .startswith('{"schema":"vt.schedules.run.v1","run_id"')
+        .startswith('{"schema":"vt.schedules.run.v2","run_id"')
     )
 
 
@@ -1235,3 +1235,74 @@ def test_board_of_an_empty_home_creates_nothing(tmp_path: Path) -> None:
     board = new_store(tmp_path).board()
     assert (board["schedules"], board["runs"], board["upcoming"]) == ([], [], [])
     assert list(tmp_path.iterdir()) == []
+
+
+# -- command schedules (section 7.2, kind command) -----------------------------------------------
+
+
+def _register(home: Path, name: str = "login") -> None:
+    import sys
+
+    from vector_trading.services.bots.commands import CommandRegistry
+
+    CommandRegistry(home, Clock()).register("analyst", name, program=sys.executable)
+
+
+def test_a_command_schedule_is_stored_with_its_kind_and_command(home: Path) -> None:
+    _register(home)
+    store = new_store(home)
+    detail = store.add("analyst", "daily-login", kind="command", command="login", trigger=cron())
+    assert (detail["kind"], detail["command"], detail["prompt"]) == ("command", "login", None)
+    assert detail["harness"] is None and detail["next_run_at"] == MONDAY
+    stored = json.loads(schedule_file(store.root, "analyst").read_text(encoding="utf-8"))
+    assert stored["schema"] == "vt.schedules.v2"
+    assert stored["schedules"][0]["kind"] == "command"
+    assert stored["schedules"][0]["command"] == "login"
+    listed = store.list(bot_id="analyst")
+    assert listed[0]["kind"] == "command" and listed[0]["status"] == "active"
+    agent = add(store)
+    assert "kind" not in agent and "command" not in agent
+
+
+def test_command_schedule_refusals(home: Path) -> None:
+    from vector_trading.services.bots.errors import CommandNotFound
+
+    store = new_store(home)
+    with pytest.raises(CommandNotFound):
+        store.add("analyst", "early", kind="command", command="login", trigger=cron())
+    _register(home)
+    refusals: list[tuple[dict[str, Any], str]] = [
+        ({"kind": "command", "command": "login", "prompt": "Do it."}, "kind"),
+        ({"kind": "command", "command": "login", "harness": "claude"}, "kind"),
+        ({"kind": "command"}, "command"),
+        ({"kind": "agent", "command": "login", "prompt": "Do it."}, "kind"),
+        ({"kind": "agent"}, "prompt"),
+        ({"kind": "shell", "prompt": "Do it."}, "kind"),
+    ]
+    for options, reason in refusals:
+        with pytest.raises(ScheduleInvalid) as caught:
+            store.add("analyst", "bad", trigger=cron(), **options)
+        assert caught.value.reason == reason, options
+    assert not schedule_file(store.root, "analyst").exists()
+
+
+def test_edit_of_a_command_schedule(home: Path) -> None:
+    from vector_trading.services.bots.errors import CommandNotFound
+
+    _register(home)
+    _register(home, "refresh")
+    store = new_store(home)
+    store.add("analyst", "daily-login", kind="command", command="login", trigger=cron())
+    add(store)
+    assert store.edit("analyst", "daily-login", command="refresh")["command"] == "refresh"
+    with pytest.raises(CommandNotFound):
+        store.edit("analyst", "daily-login", command="ghost")
+    for options in ({"prompt": "Do it."}, {"model": "sonnet"}):
+        with pytest.raises(ScheduleInvalid) as caught:
+            store.edit("analyst", "daily-login", **options)
+        assert caught.value.reason == "kind"
+    with pytest.raises(ScheduleInvalid) as caught:
+        store.edit("analyst", "daily", command="login")
+    assert caught.value.reason == "kind"
+    renamed = store.edit("analyst", "daily-login", name="Log in", clear_model=True)
+    assert renamed["name"] == "Log in" and renamed["kind"] == "command"
