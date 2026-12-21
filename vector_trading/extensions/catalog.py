@@ -432,18 +432,19 @@ def _check_latest(name: str, latest: str, versions: list[CatalogVersion]) -> Non
     current = next((v for v in versions if v.version == latest), None)
     if current is None:
         raise _reject(f"{where}: latest {latest} is not one of its versions.")
-    if current.yanked:
-        raise _reject(f"{where}: latest {latest} is yanked; a yanked version is never latest.")
-    releases = [v for v in versions if not v.yanked and not _is_prerelease(v.version)]
-    if not releases:
-        raise _reject(
-            f"{where}: no version is a release that is not yanked, so there is no latest."
-        )
-    highest = max(releases, key=lambda v: version_key(v.version))
+    pool, rule = versions, "every version is yanked, and the highest version is"
+    if not all(v.yanked for v in versions):
+        if current.yanked:
+            raise _reject(f"{where}: latest {latest} is yanked; a yanked version is never latest.")
+        pool = [v for v in versions if not v.yanked and not _is_prerelease(v.version)]
+        rule = "the highest release that is not yanked is"
+    if not pool:
+        raise _reject(f"{where}: no version is a release that is not yanked, so no latest.")
+    highest = max(pool, key=lambda v: version_key(v.version))
     if highest.version != latest:
         raise _reject(
-            f"{where}: latest is {latest}, but the highest release that is not yanked is "
-            f"{highest.version}; latest is computed, not chosen."
+            f"{where}: latest is {latest}, but {rule} {highest.version}; "
+            "latest is computed, not chosen."
         )
 
 
@@ -562,9 +563,8 @@ def parse_catalog(
     <version>`` for a JS entry with no ``owner``); a profile of owner ``equitysi`` may instead
     have one version with a ``built_in`` market id and no folder. A package has a ``kind``
     (``source``, ``execution`` or ``connector``) and a ``folder`` to match, and each version only
-    a ``commit`` of 40 lower-case hex characters. ``latest`` is one of the versions, is not
-    yanked, and is the highest version that is neither a prerelease nor yanked. The kind
-    ``bot-template`` is reserved and refused.
+    a ``commit`` of 40 lower-case hex characters. ``latest`` is the highest release not yanked,
+    or the highest version when all are yanked. The kind ``bot-template`` is reserved and refused.
 
     **Owners and tier** (``extensions/ids.py``): ``owner`` is optional for a JS entry and the seven
     legacy packages (absent means ``equitysi``) and required for the rest. ``tier`` is optional and

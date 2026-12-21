@@ -232,9 +232,6 @@ def test_a_folder_whose_manifest_is_not_valid_is_refused() -> None:
 def test_there_must_be_a_release_to_be_latest() -> None:
     only_pre = plugin_row(latest="1.0.0-rc.1", versions=("1.0.0-rc.1",))
     refused(index(only_pre), "no version is a release")
-    all_yanked = plugin_row(latest="1.0.0", versions=("1.0.0",))
-    all_yanked["versions"][0]["yanked"] = True
-    refused(index(all_yanked), "yanked")
 
 
 def test_latest_must_be_listed() -> None:
