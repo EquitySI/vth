@@ -4,8 +4,10 @@
   ``nodes ready``. Dispatched compute jobs go through the node routes of ``vth serve --node``
   (``server/node_routes.py``), checked by ``services/dispatch/rules.py``.
 - ``operator``: a laptop or desktop paired with the main. Everything the ``mobile`` scope reads,
-  plus starting backtests, optimizations and data downloads, paper control, schedules, halting an
-  account and the job list. Never a live run, a key, an account's setup, pairing or devices.
+  plus starting backtests, optimizations and data downloads, paper control, schedules (a command
+  schedule of a registered command included), run logs, halting an account and the job list.
+  Never a live run, a key, an account's setup, pairing or devices, and never registering a command
+  or a secret.
 
 An operator command takes the options of the command itself, less :data:`OPERATOR_DENIED_OPTIONS`
 (another home, or a file on the main named by path), and the gateway runs it with no standard
@@ -15,10 +17,17 @@ input (Spec 30 section 3.9).
 from __future__ import annotations
 
 import functools
+import shlex
 from collections.abc import Mapping
 from typing import Any
 
+from vector_trading.product import PROG
+from vector_trading.services.remote.errors import CommandForbidden
 from vector_trading.services.remote.scopes import MOBILE, SCOPES, OptionKind, Rule
+
+#: Commands that run only when the person types them on the PC's own terminal (Spec 32 section
+#: 10.16): every device scope refuses them, and so do the bot scopes.
+TERMINAL_ONLY: frozenset[str] = frozenset({"bots commands add", "bots secrets set"})
 
 WORKER: Mapping[str, Rule] = {
     "version": Rule("version", 0, 0, {}),
@@ -50,7 +59,9 @@ OPERATOR_COMMANDS: frozenset[str] = frozenset(
         "bots schedules status",
         "bots schedules run",
         "bots schedules runs",
+        "bots schedules log",
         "bots schedules board",
+        "bots commands list",
         "connectors halt",
         "jobs list",
         "jobs show",
@@ -88,6 +99,12 @@ OPERATOR_NEVER: frozenset[str] = frozenset(
         "connectors cancel",
         "jobs retry",
         "jobs import",
+        # Spec 32 section 10.16: registered and removed on the main's own terminal only.
+        "bots commands add",
+        "bots commands remove",
+        "bots secrets set",
+        "bots secrets list",
+        "bots secrets delete",
     }
 )
 
@@ -165,12 +182,25 @@ def rules_for(scope: str) -> Mapping[str, Rule]:
     return NODE_SCOPES.get(scope, {})
 
 
+def terminal_only(command: str, argv: list[str]) -> CommandForbidden:
+    """The refusal of a :data:`TERMINAL_ONLY` command (reason ``terminal``): it names the command
+    for the person to type on the PC."""
+    refusal = CommandForbidden(command, "terminal")
+    refusal.args = (
+        f"'{command}' works only on a command the person types on the PC's own terminal; "
+        f"type it there: {shlex.join([PROG, *argv])}",
+    )
+    return refusal
+
+
 __all__ = [
     "NODE_SCOPES",
     "OPERATOR_COMMANDS",
     "OPERATOR_DENIED_OPTIONS",
     "OPERATOR_NEVER",
+    "TERMINAL_ONLY",
     "WORKER",
     "operator_rules",
     "rules_for",
+    "terminal_only",
 ]

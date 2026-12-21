@@ -1,4 +1,9 @@
-"""``bots schedules``: prompts that run as chat turns of a bot at set times (Spec 32 section 10).
+"""``bots schedules``: prompts that run as chat turns of a bot, or registered commands that run
+with no agent, at set times (Spec 32 section 10).
+
+``add`` and ``edit`` take ``--command NAME`` for a schedule of kind ``command``: the name of a
+command the person registered for the bot (``bots commands add``); it takes no prompt and no
+harness options. :func:`add` also registers the ``bots commands`` and ``bots secrets`` groups.
 
 The management commands read and change the schedule store and re-check their target under the
 bots lock (section 5.8). A bot actor creating or changing a schedule that fires more than 24 times
@@ -150,11 +155,21 @@ def _next_lines(detail: Mapping[str, Any], zone: str) -> list[str]:
 
 
 def _detail_text(detail: Mapping[str, Any], settings: Mapping[str, Any]) -> str:
-    """The record and the next runs of one ScheduleDetail (Spec 32 section 10.5)."""
+    """The record and the next runs of one ScheduleDetail (Spec 32 section 10.5).
+
+    An agent schedule ends with its prompt; a command schedule has no prompt and shows the kind
+    and the command instead of the harness and the model.
+    """
     from vector_trading.services.bots.triggers import local_text
 
     zone = _zone_of(detail["trigger"], str(settings["default_timezone"]))
     next_at = detail["next_run_at"]
+    is_command = detail.get("kind") == "command"
+    runs_with: list[tuple[str, Any]] = (
+        [("kind", "command"), ("command", detail.get("command"))]
+        if is_command
+        else [("harness", detail["harness"]), ("model", detail["model"])]
+    )
     record = render.record(
         [
             ("bot", detail["bot_id"]),
@@ -162,8 +177,7 @@ def _detail_text(detail: Mapping[str, Any], settings: Mapping[str, Any]) -> str:
             ("name", detail["name"]),
             ("trigger", detail["trigger_text"]),
             ("status", detail["status"]),
-            ("harness", detail["harness"]),
-            ("model", detail["model"]),
+            *runs_with,
             ("misfire", detail["misfire"]),
             ("catchup", _duration_text(detail["catchup_minutes"])),
             ("timeout", _duration_text(detail["timeout_minutes"])),
@@ -174,6 +188,8 @@ def _detail_text(detail: Mapping[str, Any], settings: Mapping[str, Any]) -> str:
     )
     lines = _next_lines(detail, zone)
     next_block = "Next runs:\n" + ("\n".join(lines) if lines else "(none)")
+    if is_command:
+        return render.join(record, next_block)
     return render.join(record, next_block, str(detail["prompt"]))
 
 
@@ -223,6 +239,51 @@ def _prompt(
     if prompt_file is not None:
         return check_prompt(read_prompt_file(root, bot_id, prompt_file))
     return check_prompt(env.stdin_text())
+
+
+def _check_command_options(
+    command: str | None,
+    *,
+    marker: str | None,
+    prompt_file: str | None,
+    harness: str | None,
+    model: str | None,
+    reasoning: str | None,
+    clears: Sequence[bool] = (),
+) -> None:
+    """``--command`` runs a registered command: no prompt and no harness options (10.6, 10.7)."""
+    from vector_trading.services.bots.errors import ScheduleInvalid
+
+    if command is None:
+        return
+    given = [
+        option
+        for option, value in (
+            ("-", marker),
+            ("--prompt-file", prompt_file),
+            ("--harness", harness),
+            ("--model", model),
+            ("--reasoning", reasoning),
+        )
+        if value is not None
+    ]
+    if any(clears):
+        given.append("--clear-harness, --clear-model or --clear-reasoning")
+    if given:
+        raise ScheduleInvalid(
+            f"--command runs a registered command with no agent, so it takes no prompt and no "
+            f"harness options; drop {given[0]}",
+            reason="kind",
+        )
+
+
+_Command = Annotated[
+    str | None,
+    typer.Option(
+        "--command",
+        help="Run this registered command (bots commands add) instead of a prompt.",
+    ),
+]
 
 
 def _gate(
@@ -281,10 +342,13 @@ def _add_argv(
     catchup: str | None,
     timeout: str | None,
     paused: bool,
+    command: str | None = None,
 ) -> list[str]:
     """The argv to suggest to the user for a schedule that needs confirmation."""
     ids = [bot_id] if schedule_id is None else [bot_id, schedule_id]
     argv = ["bots", "schedules", "add", *ids, *_trigger_options(trigger)]
+    if command is not None:
+        argv.extend(["--command", command])
     if prompt_file is not None:
         argv.extend(["--prompt-file", prompt_file])
     elif on_stdin:
@@ -322,9 +386,12 @@ def _edit_argv(
     misfire: str | None,
     catchup: str | None,
     timeout: str | None,
+    command: str | None = None,
 ) -> list[str]:
     """The argv to suggest to the user for an edit that needs confirmation."""
     argv = ["bots", "schedules", "edit", bot_id, schedule_id, *_trigger_options(trigger)]
+    if command is not None:
+        argv.extend(["--command", command])
     if prompt_file is not None:
         argv.extend(["--prompt-file", prompt_file])
     elif on_stdin:
@@ -410,8 +477,13 @@ def _holder(root: Path) -> dict[str, Any] | None:
 
 
 def add(app: typer.Typer) -> None:
-    """Register the ``bots schedules`` group below the ``bots`` commands."""
+    """Register the ``bots schedules``, ``bots commands`` and ``bots secrets`` groups below the
+    ``bots`` commands."""
+    from vector_trading.cli.commands import bot_commands, bot_secrets
+
     app.add_typer(schedules_app, name="schedules")
+    bot_commands.add(app)
+    bot_secrets.add(app)
 
     # -- list ---------------------------------------------------------------------------------
 
@@ -548,8 +620,9 @@ def add(app: typer.Typer) -> None:
         dry_run: Annotated[
             bool, typer.Option("--dry-run", help="Show the result without saving it.")
         ] = False,
+        command: _Command = None,
     ) -> Result:
-        """Create a schedule of one bot."""
+        """Create a schedule of one bot: a prompt, or a registered command with --command."""
         from vector_trading.services.bots.authority import authorized
         from vector_trading.services.bots.errors import ScheduleInvalid
         from vector_trading.services.bots.ids import check_schedule_id
@@ -578,7 +651,19 @@ def add(app: typer.Typer) -> None:
             check_schedule_id(schedule_id)
         elif name is None:
             raise ScheduleInvalid("give the schedule a name or an id", reason="name")
-        prompt = cast(str, _prompt(env, root, bot_id, marker, prompt_file, required=True))
+        _check_command_options(
+            command,
+            marker=marker,
+            prompt_file=prompt_file,
+            harness=harness,
+            model=model,
+            reasoning=reasoning,
+        )
+        prompt = (
+            None
+            if command is not None
+            else cast(str, _prompt(env, root, bot_id, marker, prompt_file, required=True))
+        )
         harness_value = check_harness(harness)
         model_value = check_model(model)
         reasoning_value = check_reasoning(reasoning)
@@ -624,6 +709,7 @@ def add(app: typer.Typer) -> None:
                 catchup=catchup,
                 timeout=timeout,
                 paused=paused,
+                command=command,
             ),
             trigger_object,
             dry_run=dry_run,
@@ -639,6 +725,8 @@ def add(app: typer.Typer) -> None:
                 schedule_id,
                 prompt=prompt,
                 trigger=trigger,
+                kind="agent" if command is None else "command",
+                command=command,
                 name=name,
                 harness=harness_value,
                 model=model_value,
@@ -716,8 +804,9 @@ def add(app: typer.Typer) -> None:
         dry_run: Annotated[
             bool, typer.Option("--dry-run", help="Show the result without saving it.")
         ] = False,
+        command: _Command = None,
     ) -> Result:
-        """Change a schedule."""
+        """Change a schedule; --command changes the command of a command schedule."""
         from vector_trading.services.bots.authority import authorized
         from vector_trading.services.bots.errors import ScheduleInvalid
         from vector_trading.services.bots.ids import check_schedule_id
@@ -745,6 +834,15 @@ def add(app: typer.Typer) -> None:
             raise ScheduleInvalid(
                 "--reasoning and --clear-reasoning cannot be combined", reason="options"
             )
+        _check_command_options(
+            command,
+            marker=marker,
+            prompt_file=prompt_file,
+            harness=harness,
+            model=model,
+            reasoning=reasoning,
+            clears=(clear_harness, clear_model, clear_reasoning),
+        )
         prompt = _prompt(env, root, bot_id, marker, prompt_file, required=False)
         harness_value = check_harness(harness)
         model_value = check_model(model)
@@ -794,6 +892,7 @@ def add(app: typer.Typer) -> None:
                     misfire=misfire_value,
                     catchup=catchup,
                     timeout=timeout,
+                    command=command,
                 ),
                 trigger_object,
                 dry_run=dry_run,
@@ -822,6 +921,7 @@ def add(app: typer.Typer) -> None:
                 misfire=misfire_value,
                 catchup_minutes=catchup_value,
                 timeout_minutes=timeout_value,
+                command=command,
                 dry_run=dry_run,
             )
         if dry_run:

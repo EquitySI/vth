@@ -1,14 +1,16 @@
-"""``bots schedules run``, ``runs``, ``board``, ``run-due`` and ``daemon`` (Spec 32 sections 10.10,
-10.12 and 10.15).
+"""``bots schedules run``, ``runs``, ``log``, ``board``, ``run-due`` and ``daemon`` (Spec 32
+sections 10.10, 10.12, 10.15 and 10.17).
 
 ``run`` executes one schedule now in this process and streams the runner's events; ``runs`` lists
-the recorded runs of a bot; ``board`` gives the runs and the fire times to come of every schedule
-over a window; ``run-due`` makes one scheduler pass for the operating system's scheduler;
-``daemon`` holds the scheduler lock in the foreground until SIGINT or SIGTERM.
+the recorded runs of a bot; ``log`` shows the run log of one command run (the callers that may
+read a bot's ``runs`` may read its logs; the phone may not); ``board`` gives the runs and the fire
+times to come of every schedule over a window; ``run-due`` makes one scheduler pass for the
+operating system's scheduler; ``daemon`` holds the scheduler lock in the foreground until
+SIGINT or SIGTERM.
 
 The commands are added to the ``bots schedules`` group that ``cli/commands/schedules.py`` creates.
-``run``, ``runs`` and ``board`` are gateway commands; ``run-due`` and ``daemon`` are not, because
-the phone and the desktop app do not start schedulers.
+``run``, ``runs``, ``log`` and ``board`` are gateway commands; ``run-due`` and ``daemon`` are not,
+because the phone and the desktop app do not start schedulers.
 
 This module does not use ``from __future__ import annotations``: Typer reads the real annotation
 objects, so an optional positional stays a positional.
@@ -326,6 +328,55 @@ def add(app: typer.Typer) -> None:
             "total": len(items),
         }
         return Result("vt.bots.schedules.runs.v1", data, text)
+
+    # -- the run log of one command run --------------------------------------------------------
+
+    @cmd(app, "log", "vt.bots.schedules.log.v1", group="bots schedules")
+    def schedules_log(
+        env: Env,
+        bot_id: Annotated[str, typer.Argument(help="Bot id.")],
+        run_id: Annotated[str, typer.Argument(help="Run id, as bots schedules runs lists it.")],
+        tail: Annotated[
+            int | None,
+            typer.Option("--tail", help="Only the last N lines, 1 to 2000."),
+        ] = None,
+    ) -> Result:
+        """Show the run log of one command run: its output, exit code and status."""
+        from vector_trading.services.bots.errors import ScheduleInvalid
+        from vector_trading.services.bots.ids import check_bot_id
+        from vector_trading.services.bots.model import load_bot
+        from vector_trading.services.bots.paths import bots_root
+        from vector_trading.services.bots.run_logs import MAX_TAIL_LINES, read_log
+
+        root = bots_root(env.settings.home)
+        load_bot(root / check_bot_id(bot_id, creating=False))
+        if tail is not None and not 1 <= tail <= MAX_TAIL_LINES:
+            raise ScheduleInvalid(f"--tail must be 1 to {MAX_TAIL_LINES}", reason="limit")
+        found = [item for item in _store(env).runs(bot_id, limit=500) if item["run_id"] == run_id]
+        if not found:
+            raise ScheduleInvalid(
+                f"bot '{bot_id}' has no run '{run_id}'; list them with: "
+                f"vth bots schedules runs {bot_id}",
+                reason="run",
+            )
+        run = found[0]
+        lines = read_log(root, bot_id, run_id, tail=tail) if run.get("log") else None
+        if lines is None:
+            raise ScheduleInvalid(
+                f"run '{run_id}' of bot '{bot_id}' has no run log: only a command run that "
+                "started keeps one, for the newest 200 runs of the bot",
+                reason="log",
+            )
+        data = {
+            "bot_id": bot_id,
+            "run_id": run_id,
+            "schedule_id": run.get("schedule_id"),
+            "status": run.get("status"),
+            "exit_code": run.get("exit_code"),
+            "lines": lines,
+            "tail": tail,
+        }
+        return Result("vt.bots.schedules.log.v1", data, "\n".join(lines))
 
     # -- the runs board -----------------------------------------------------------------------
 

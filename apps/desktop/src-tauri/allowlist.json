@@ -104,6 +104,18 @@
     "stream": false
   },
   {
+    "name": "bots commands add",
+    "stream": false
+  },
+  {
+    "name": "bots commands list",
+    "stream": false
+  },
+  {
+    "name": "bots commands remove",
+    "stream": false
+  },
+  {
     "name": "bots create",
     "stream": false
   },
@@ -200,6 +212,10 @@
     "stream": false
   },
   {
+    "name": "bots schedules log",
+    "stream": false
+  },
+  {
     "name": "bots schedules pause",
     "stream": false
   },
@@ -225,6 +241,18 @@
   },
   {
     "name": "bots schedules status",
+    "stream": false
+  },
+  {
+    "name": "bots secrets delete",
+    "stream": false
+  },
+  {
+    "name": "bots secrets list",
+    "stream": false
+  },
+  {
+    "name": "bots secrets set",
     "stream": false
   },
   {

@@ -313,3 +313,25 @@ def test_sync_hides_a_builtin_that_an_own_skill_replaces(tmp_path: Path) -> None
 
     assert sync(store.root, "analyst", builtins_for("worker", "analyst", None)) == []
     assert list(base.iterdir()) == []
+
+
+def test_the_skills_explain_the_command_schedule_flow() -> None:
+    """The schedules skill and the schedule-task library skill (Spec 32 sections 6.2, 10.16)."""
+    assert "`vth bots commands list {id} --json`" in SCHEDULES_SKILL
+    assert "`--command <command>`" in SCHEDULES_SKILL
+    assert "`vth bots schedules log {id} <run_id> --json`" in SCHEDULES_SKILL
+    assert "Never ask for a secret value in this chat." in SCHEDULES_SKILL
+    library = (
+        Path(__file__).resolve().parents[2]
+        / "vector_trading/services/bots/templates/_library/skills/schedule-task/SKILL.md"
+    ).read_text(encoding="utf-8")
+    steps = [
+        "vth bots commands list <your id> --json",
+        "--dry-run --json",
+        "Ask the person",
+        "run the same command without `--dry-run`",
+        "BOT_CONFIRM_REQUIRED",
+    ]
+    positions = [library.index(step) for step in steps]
+    assert positions == sorted(positions)
+    assert "Never ask for a key, a password or a token in the chat." in library
