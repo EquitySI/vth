@@ -474,7 +474,7 @@ test("Duplicate makes a copy that opens on its own page, and Archive takes it ou
   await page.goto("/research/alphas/e2e_momentum");
   await expect(tabs(page)).toBeVisible();
   // the source the library read is stored: the Version menu names it and checks it
-  await page.getByRole("button", { name: /^Version/ }).click();
+  await page.getByRole("button", { name: /Version$/ }).click();
   await expect(page.getByRole("menuitemcheckbox").first()).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "More about this alpha" }).click();
