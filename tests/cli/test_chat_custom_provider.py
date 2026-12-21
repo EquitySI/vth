@@ -35,6 +35,7 @@ from tests.python.test_chat_opencode_provider import (
 from vector_trading.services.bots.secrets import BotSecrets
 from vector_trading.services.bots.store import BotStore
 from vector_trading.services.chat import get_config_path, update_harness_config
+from vector_trading.services.chat.provider import set_harness_provider
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the fake opencode is a script")
 
@@ -54,14 +55,8 @@ def setup_home(home: Path, base_url: str, key: str = FAKE_KEY) -> Path:
     clock = lambda: datetime.now(UTC)  # noqa: E731
     BotStore(home, clock, departments=None).ensure_father()
     BotSecrets(home, clock).set("father", KEY_REF, key)
-    update_harness_config(
-        get_config_path(home),
-        "opencode",
-        path=str(binary),
-        provider_name="ollama",
-        provider_url=base_url,
-        provider_key_secret=KEY_REF,
-    )
+    update_harness_config(get_config_path(home), "opencode", path=str(binary))
+    set_harness_provider(get_config_path(home), "opencode", "ollama", base_url, KEY_REF)
     return log
 
 
@@ -192,13 +187,9 @@ def test_a_model_that_is_not_offered_fails_with_no_fallback(home: Path) -> None:
 
 def test_a_missing_key_secret_stops_the_turn_before_the_harness(home: Path) -> None:
     binary, log = fake_opencode(home / "fake_opencode")
-    update_harness_config(
-        get_config_path(home),
-        "opencode",
-        path=str(binary),
-        provider_name="ollama",
-        provider_url="http://127.0.0.1:1/v1",
-        provider_key_secret=KEY_REF,
+    update_harness_config(get_config_path(home), "opencode", path=str(binary))
+    set_harness_provider(
+        get_config_path(home), "opencode", "ollama", "http://127.0.0.1:1/v1", KEY_REF
     )
 
     code, events, output = finish(

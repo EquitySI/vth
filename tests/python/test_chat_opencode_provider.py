@@ -23,21 +23,18 @@ import pytest
 from vector_trading.errors import ConfigError
 from vector_trading.services.chat.drivers import AntigravityDriver, OpencodeDriver, SendRequest
 from vector_trading.services.chat.drivers.base import ModelNotOffered, ProviderEndpoint
-from vector_trading.services.chat.drivers.opencode import (
+from vector_trading.services.chat.drivers.opencode_provider import (
     PROVIDER_CONFIG_VARIABLE,
     PROVIDER_KEY_VARIABLE,
     provider_config,
 )
-from vector_trading.services.chat.harnesses import (
+from vector_trading.services.chat.harnesses import get_config_path, list_harnesses, load_config
+from vector_trading.services.chat.provider import (
     CustomProvider,
-    HarnessConfig,
     check_base_url,
     check_secret_ref,
-    get_config_path,
-    list_harnesses,
-    load_config,
     provider_endpoint,
-    update_harness_config,
+    set_harness_provider,
 )
 
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="the fake opencode is a script")
@@ -401,13 +398,7 @@ def test_a_key_secret_that_is_not_a_reference_is_refused_unrepeated(ref: str) ->
 
 def test_the_provider_is_set_shown_and_removed(tmp_path: Path) -> None:
     path = get_config_path(tmp_path)
-    update_harness_config(
-        path,
-        "opencode",
-        provider_name="ollama",
-        provider_url="https://llm.example/v1",
-        provider_key_secret=KEY_REF,
-    )
+    set_harness_provider(path, "opencode", "ollama", "https://llm.example/v1", KEY_REF)
     expected = {
         "name": "ollama",
         "base_url": "https://llm.example/v1",
@@ -415,28 +406,33 @@ def test_the_provider_is_set_shown_and_removed(tmp_path: Path) -> None:
     }
     stored = json.loads(path.read_text(encoding="utf-8"))
     assert stored["harnesses"]["opencode"]["custom_provider"] == expected
-    rows = {h.name: h.to_dict() for h in list_harnesses(load_config(path))}
-    assert rows["opencode"]["custom_provider"] == expected
-    assert rows["agy"]["custom_provider"] is None
+    assert rows(tmp_path)["opencode"] == expected
+    assert rows(tmp_path)["agy"] is None
 
-    info = update_harness_config(path, "opencode", provider_key_secret="")
-    assert info.to_dict()["custom_provider"]["key_secret"] is None
-    info = update_harness_config(path, "opencode", provider_url="http://127.0.0.1:11434/v1")
-    assert info.to_dict()["custom_provider"]["name"] == "ollama"
-    info = update_harness_config(path, "opencode", provider_name="")
-    assert info.to_dict()["custom_provider"] is None
+    set_harness_provider(path, "opencode", None, None, "")
+    assert rows(tmp_path)["opencode"]["key_secret"] is None
+    set_harness_provider(path, "opencode", None, "http://127.0.0.1:11434/v1", None)
+    assert rows(tmp_path)["opencode"]["name"] == "ollama"
+    set_harness_provider(path, "opencode", "", None, None)
+    assert rows(tmp_path)["opencode"] is None
     assert "custom_provider" not in json.loads(path.read_text())["harnesses"]["opencode"]
+
+
+def rows(home: Path) -> dict[str, Any]:
+    """The ``custom_provider`` of each row of ``chat harnesses list``."""
+    config = load_config(get_config_path(home))
+    return {h.name: h.to_dict()["custom_provider"] for h in list_harnesses(config, home=home)}
 
 
 def test_the_provider_needs_a_name_and_a_url_and_a_harness_that_takes_it(tmp_path: Path) -> None:
     path = get_config_path(tmp_path)
 
     with pytest.raises(ConfigError, match="needs both --provider-name NAME and --provider-url"):
-        update_harness_config(path, "opencode", provider_url="https://llm.example/v1")
+        set_harness_provider(path, "opencode", None, "https://llm.example/v1", None)
     with pytest.raises(ConfigError, match="harness 'agy' takes no custom provider; opencode"):
-        update_harness_config(path, "agy", provider_name="ollama", provider_url="https://x/v1")
+        set_harness_provider(path, "agy", "ollama", "https://x/v1", None)
     with pytest.raises(ConfigError, match="provider name"):
-        update_harness_config(path, "opencode", provider_name="Bad Name", provider_url="https://x")
+        set_harness_provider(path, "opencode", "Bad Name", "https://x", None)
     assert not path.exists()
 
 
@@ -463,24 +459,20 @@ def _seeded_secret(home: Path, value: str) -> None:
 def test_the_key_is_read_from_the_secret_store_for_the_provider_models_only(
     tmp_path: Path,
 ) -> None:
-    h_cfg = HarnessConfig(
-        custom_provider=CustomProvider("ollama", "https://llm.example/v1", "OLLAMA_API_KEY")
-    )
+    provider = CustomProvider("ollama", "https://llm.example/v1", KEY_REF)
     _seeded_secret(tmp_path, FAKE_KEY)
 
-    endpoint = provider_endpoint(tmp_path, h_cfg, MODEL, {})
+    endpoint = provider_endpoint(tmp_path, provider, MODEL, {})
 
     assert endpoint == ProviderEndpoint("ollama", "https://llm.example/v1", FAKE_KEY)
-    assert provider_endpoint(tmp_path, h_cfg, "opencode/big-pickle", {}) is None
-    assert provider_endpoint(tmp_path, HarnessConfig(), MODEL, {}) is None
+    assert provider_endpoint(tmp_path, provider, "opencode/big-pickle", {}) is None
+    assert provider_endpoint(tmp_path, None, MODEL, {}) is None
 
 
 def test_a_missing_secret_is_secret_missing(tmp_path: Path) -> None:
     from vector_trading.services.bots.errors import SecretMissing
 
-    h_cfg = HarnessConfig(
-        custom_provider=CustomProvider("ollama", "https://llm.example/v1", "father/NOT_SET")
-    )
+    provider = CustomProvider("ollama", "https://llm.example/v1", "father/NOT_SET")
 
     with pytest.raises(SecretMissing, match="secret 'NOT_SET' of bot 'father' is not stored"):
-        provider_endpoint(tmp_path, h_cfg, MODEL, {})
+        provider_endpoint(tmp_path, provider, MODEL, {})

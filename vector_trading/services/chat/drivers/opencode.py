@@ -1,11 +1,8 @@
 """OpenCode (opencode) driver for coding agent chat.
 
 Implements CLI discovery, model enumeration, and streaming non-interactive run mode
-via ``opencode run --format json [-m <model>] [--session <id>] [--] <prompt>``.
-
-A model of the harness's custom provider (Spec 29 section 2.4) runs with ``--standalone``: the
-provider block goes in ``OPENCODE_CONFIG_CONTENT`` and the key in ``VT_PROVIDER_API_KEY``, both
-only in the environment of that run's own private server, which ends with the run.
+via ``opencode run --format json [-m <model>] [--session <id>] [--] <prompt>``; a model of the
+harness's custom provider runs as ``opencode_provider`` says.
 """
 
 from __future__ import annotations
@@ -14,7 +11,6 @@ import dataclasses
 import json
 import logging
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -28,11 +24,15 @@ from vector_trading.services.chat.drivers.base import (
     Driver,
     ListResult,
     ModelInfo,
-    ProviderEndpoint,
     SendRequest,
     choose_default_model,
     spawn_options,
     terminate_process_tree,
+)
+from vector_trading.services.chat.drivers.opencode_provider import (
+    ERROR_TYPE,
+    run_env,
+    uses_provider,
 )
 from vector_trading.services.chat.modelcache import (
     get_model_cache_path,
@@ -47,11 +47,8 @@ __all__ = [
     "DEFAULT_OPENCODE_MODELS",
     "DEFAULT_OPENCODE_REASONING",
     "FALLBACK_OPENCODE_MODEL",
-    "PROVIDER_CONFIG_VARIABLE",
-    "PROVIDER_KEY_VARIABLE",
     "OpenCodeDriver",
     "OpencodeDriver",
-    "provider_config",
 ]
 
 logger = logging.getLogger(__name__)
@@ -83,43 +80,6 @@ DEFAULT_OPENCODE_MODELS = [
     _model("opencode/iceman-free"),
     _model("opencode/mimo-v2.6-flash-free"),
 ]
-
-
-#: The variable opencode reads an inline configuration from.
-PROVIDER_CONFIG_VARIABLE = "OPENCODE_CONFIG_CONTENT"
-#: The variable that holds the provider key; the configuration names it, never its value.
-PROVIDER_KEY_VARIABLE = "VT_PROVIDER_API_KEY"
-#: The error types of an opencode ``retry`` event that are safe to repeat in an error.
-_ERROR_TYPE = re.compile(r"[a-z][a-z0-9._-]{0,39}")
-
-
-def provider_config(endpoint: ProviderEndpoint, model: str) -> str:
-    """The ``OPENCODE_CONFIG_CONTENT`` of a turn on ``model`` (``<name>/<id>[#variant]``).
-
-    One OpenAI-compatible provider named ``endpoint.name`` at ``endpoint.base_url`` that offers
-    the one model id. The key is ``{env:VT_PROVIDER_API_KEY}``: opencode reads it from its own
-    environment, so the value is in no file and no argument.
-    """
-    model_id = model.split("#", 1)[0].split("/", 1)[1]
-    options: dict[str, Any] = {"baseURL": endpoint.base_url}
-    if endpoint.key:
-        options["apiKey"] = "{env:" + PROVIDER_KEY_VARIABLE + "}"
-    block = {
-        "npm": "@ai-sdk/openai-compatible",
-        "name": endpoint.name,
-        "options": options,
-        "models": {model_id: {"name": model_id}},
-    }
-    return json.dumps({"provider": {endpoint.name: block}}, sort_keys=True)
-
-
-def _uses_provider(request: SendRequest) -> bool:
-    """True when the turn's model is one of the custom provider's (``<name>/<id>``)."""
-    endpoint = request.provider
-    if endpoint is None or not request.model:
-        return False
-    name, _, model_id = request.model.partition("/")
-    return name == endpoint.name and model_id.split("#", 1)[0] != ""
 
 
 class OpencodeDriver(Driver):
@@ -355,7 +315,7 @@ class OpencodeDriver(Driver):
 
     def _build_argv(self, binary_path: str, request: SendRequest) -> list[str]:
         argv = [binary_path, "run", "--format", "json"]
-        if _uses_provider(request):
+        if uses_provider(request):
             argv.append("--standalone")
         model = request.model or self.default_model
         if request.reasoning:
@@ -395,7 +355,7 @@ class OpencodeDriver(Driver):
         # waits for it.
         with self._lock:
             self._active_cancel = cancelled
-        endpoint = request.provider if _uses_provider(request) else None
+        endpoint = request.provider if uses_provider(request) else None
         try:
             # The provider's own models are offered by the configuration this turn writes.
             if endpoint is not None and request.model:
@@ -408,7 +368,7 @@ class OpencodeDriver(Driver):
                     self._active_cancel = None
             raise
         run_request = dataclasses.replace(
-            request, model=model, provider=endpoint, env=self._run_env(request, endpoint, model)
+            request, model=model, provider=endpoint, env=run_env(request, endpoint, model)
         )
         argv = self._build_argv(binary_path, run_request)
         key = endpoint.key if endpoint is not None else None
@@ -563,7 +523,7 @@ class OpencodeDriver(Driver):
                         # at the first retry instead.
                         err_obj = data.get("error")
                         err_type = err_obj.get("type") if isinstance(err_obj, dict) else None
-                        ok_type = isinstance(err_type, str) and _ERROR_TYPE.fullmatch(err_type)
+                        ok_type = isinstance(err_type, str) and ERROR_TYPE.fullmatch(err_type)
                         unreachable = err_type if ok_type else "unknown"
                         terminate_process_tree(proc)
                         break
@@ -622,18 +582,6 @@ class OpencodeDriver(Driver):
             "status": status,
             "model": model,
         }
-
-    @staticmethod
-    def _run_env(
-        request: SendRequest, endpoint: ProviderEndpoint | None, model: str
-    ) -> dict[str, str] | None:
-        """The variables of the run: the request's, plus the provider block and key, if any."""
-        if endpoint is None:
-            return dict(request.env) if request.env is not None else None
-        added = {PROVIDER_CONFIG_VARIABLE: provider_config(endpoint, model)}
-        if endpoint.key:
-            added[PROVIDER_KEY_VARIABLE] = endpoint.key
-        return {**(request.env or {}), **added}
 
     def cancel(self) -> None:
         """Cancel the active process."""

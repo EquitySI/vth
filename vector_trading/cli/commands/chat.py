@@ -375,6 +375,12 @@ def add(app: typer.Typer) -> None:
             from vector_trading.services.chat.harness_meta import check_effort
 
             check_effort(env.settings.home, name, effort.strip())
+        if (provider_name, provider_url, provider_key_secret) != (None, None, None):
+            from vector_trading.services.chat.provider import set_harness_provider
+
+            set_harness_provider(
+                config_path, name, provider_name, provider_url, provider_key_secret
+            )
         info = update_harness_config(
             config_path,
             name=name,
@@ -384,9 +390,6 @@ def add(app: typer.Typer) -> None:
             extra_args=arg,
             home=harness_home,
             effort=effort,
-            provider_name=provider_name,
-            provider_url=provider_url,
-            provider_key_secret=provider_key_secret,
         )
         record = render.record(list(info.to_dict().items()))
         return Result("vt.chat.harness_set.v1", info.to_dict(), record)
@@ -936,10 +939,11 @@ def add(app: typer.Typer) -> None:
                 f"Enable it with: vth chat harnesses set {h_name} --enable"
             )
 
-        from vector_trading.services.chat.harnesses import provider_endpoint
+        from vector_trading.services.chat.provider import provider_endpoint
 
+        provider = h_cfg.custom_provider if h_cfg is not None else None
         endpoint = (
-            provider_endpoint(home, h_cfg, selected_model, os.environ)
+            provider_endpoint(home, provider, selected_model, os.environ)
             if driver.accepts_provider
             else None
         )
