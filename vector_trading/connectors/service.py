@@ -54,6 +54,15 @@ be read, written or parsed stops every real submit (``CONNECTOR_CONFIG``, field
 the account stops them too (``CONNECTOR_SEND_JOURNAL_MISSING``, field ``send_journal``), and no
 new journal is started. A refusal inside ``connector.submit`` uses up the id too, and counts.
 
+Demo-only mode (Spec 33 section 14.7, ``demo_guard``). With ``VT_DEMO_ONLY`` on, every venue call
+goes to ``binance-sandbox`` at ``testnet.binance.vision`` or ``dnse-sandbox`` at
+``openapi-uat.dnse.com.vn``, or none: the service checks the account before it builds a connector
+and before ``connect()``, gives the connector an HTTP client that refuses any other scheme, host or
+port, and checks again in ``submit`` (check ``demo_endpoint``), right before the send, in
+``cancel``, ``add_account`` and ``enable_live``. A refusal is ``CONNECTOR_HALTED`` with
+``details.reason = "demo_only"`` and ``details.guard = "demo_endpoint"``; an ``add_account``
+refusal is ``CONNECTOR_CONFIG``. Off, the default, nothing here changes.
+
 Reach: one home and one ``<connector>:<account>`` name, across its processes, restarts and kills.
 Another home, another machine, a deleted or older restored home, or a second account name with
 the same venue credentials each keeps its own ids and caps, so each can send the same id once.
@@ -76,9 +85,9 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Final, TypeVar
+from typing import TYPE_CHECKING, Any, Final, TypeVar
 
-from vector_trading.connectors import account_files, registry, trail, valuation
+from vector_trading.connectors import account_files, demo_guard, registry, trail, valuation
 from vector_trading.connectors.audit_scan import (
     DamagedLine,
     damage_refusal,
@@ -132,6 +141,10 @@ from vector_trading.connectors.send_journal import (
 from vector_trading.connectors.venues import KNOWN_LIVE
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.audit import format_audit_timestamp
+from vector_trading.services.settings import demo_only_from
+
+if TYPE_CHECKING:
+    import httpx
 
 __all__ = ["AccountRef", "ConnectorService", "OrderAudit", "utc_now"]
 
@@ -473,6 +486,9 @@ class ConnectorService:
     event (``trail``). Building the service first gives every account's files their own names
     (``account_files.migrate``) and refuses when that cannot be done; ``move_files=False`` builds
     it without the move, which only ``vth connectors halt`` does after the move refused.
+    ``demo_only`` turns demo-only mode on (``demo_guard``); ``VT_DEMO_ONLY`` turns it on too, and
+    ``demo_only=False`` cannot turn it off. ``demo_transport`` is the transport under the demo
+    guard's HTTP client (the test seam; by default a real one); it is used only in that mode.
     ``on_alert`` is given when the service is built, like its clock, and the connector package
     imports nothing outside itself: ``halt`` calls it after the halt file is written and
     ``ensure_authenticated`` when an account needs a sign-in (Spec 30 section 14.5).
@@ -494,8 +510,13 @@ class ConnectorService:
         on_alert: OnAlert | None = None,
         actor: str = "user",
         move_files: bool = True,
+        demo_only: bool = False,
+        demo_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.root = Path(home) / "connectors"
+        self.demo_only = bool(demo_only) or demo_only_from()
+        self._demo_transport = demo_transport
+        self._demo_clients: dict[str, httpx.AsyncClient] = {}
         self.actor = trail.check_actor(actor)
         self.store = store if store is not None else FileStore(self.root)
         self._clock = clock
@@ -540,6 +561,10 @@ class ConnectorService:
                 await opened[key].close()
             except Exception as exc:
                 logger.warning("closing %s failed: %s", key, type(exc).__name__)
+        clients, self._demo_clients = self._demo_clients, {}
+        for key in sorted(clients):
+            with contextlib.suppress(Exception):
+                await clients[key].aclose()
 
     # ------------------------------------------------------------------ helpers
 
@@ -794,20 +819,69 @@ class ConnectorService:
     async def _connector(self, document: AccountDocument) -> Connector:
         cached = self._open.get(document.key)
         if cached is not None and cached.environment is document.environment:
+            if self.demo_only:
+                demo_guard.require_demo_connector(document.connector, cached)
             return cached
         if cached is not None:
             await self._drop(document.key)
         cls = self._connector_class(document.connector, document.environment)
-        connector = cls(self._config(document, cls), clock=self._clock)
+        if self.demo_only:
+            connector = await self._demo_connector(document, cls)
+        else:
+            connector = cls(self._config(document, cls), clock=self._clock)
         await self._venue(connector.connect())
         self._open[document.key] = connector
         return connector
+
+    async def _demo_connector(self, document: AccountDocument, cls: type[Connector]) -> Connector:
+        """Build a connector in demo-only mode: proved before it is built and before ``connect()``.
+
+        It gets the demo guard's HTTP client (``demo_guard.demo_client``), which the service
+        closes when it drops the connector.
+        """
+        environment = document.environment
+        base_url = demo_guard.class_base_url(cls, environment)
+        demo_guard.require_demo_endpoint(document.connector, environment, cls, base_url)
+        client = demo_guard.demo_client(document.connector, self._demo_transport)
+        try:
+            connector = cls(self._config(document, cls), http=client, clock=self._clock)
+            demo_guard.require_demo_connector(document.connector, connector)
+        except BaseException:
+            await client.aclose()
+            raise
+        stale = self._demo_clients.pop(document.key, None)
+        if stale is not None:
+            with contextlib.suppress(Exception):
+                await stale.aclose()
+        self._demo_clients[document.key] = client
+        return connector
+
+    def _demo_problem(self, document: AccountDocument) -> AccountHalted | None:
+        """The demo-only refusal of an account (its class's default URL), or ``None``."""
+        try:
+            cls: type[Connector] | None = self._connector_class(
+                document.connector, document.environment
+            )
+        except ConnectorError:
+            cls = None
+        base_url = None if cls is None else demo_guard.class_base_url(cls, document.environment)
+        try:
+            demo_guard.require_demo_endpoint(
+                document.connector, document.environment, cls, base_url
+            )
+        except AccountHalted as refusal:
+            return refusal
+        return None
 
     async def _drop(self, key: str) -> None:
         connector = self._open.pop(key, None)
         if connector is not None:
             with contextlib.suppress(Exception):
                 await connector.close()
+        client = self._demo_clients.pop(key, None)
+        if client is not None:
+            with contextlib.suppress(Exception):
+                await client.aclose()
 
     async def _authenticated(self, ref: AccountRef) -> tuple[Connector, AccountDocument]:
         document = self._document(ref)
@@ -859,9 +933,13 @@ class ConnectorService:
                 raise ConnectorConfigError(
                     f"environment '{environment}' must be SANDBOX or LIVE.", field="environment"
                 ) from None
+        if self.demo_only:
+            self._refuse_demo_account(ref, env)
         # The class is chosen before any field is validated and before anything is written, so a
         # wrong environment is refused with zero network (Spec 34, section 12.2).
         cls = registry.resolve_in(available, ref.connector, env)
+        if self.demo_only:
+            self._refuse_demo_account(ref, env, cls)
         values = self._validate_fields(cls, dict(fields or {}))
         cap = _decimal_arg("max_order_value", max_order_value)
         per_day = _count_arg("max_orders_per_day", max_orders_per_day)
@@ -893,6 +971,32 @@ class ConnectorService:
         self.store.save(document)
         logger.info("added connector account %s (%s)", ref.key, env.value)
         return self._view(document)
+
+    @staticmethod
+    def _refuse_demo_account(
+        ref: AccountRef, env: Environment, cls: type[Connector] | None = None
+    ) -> None:
+        """Demo-only mode adds only a ``SANDBOX`` account of an allowlisted connector."""
+        details = {"reason": "demo_only", "guard": "demo_endpoint"}
+        if env is not Environment.SANDBOX:
+            raise ConnectorConfigError(
+                f"demo-only mode (VT_DEMO_ONLY) adds no {env.value} account: '{ref.key}' must be "
+                "SANDBOX. Nothing was written.",
+                field="environment",
+                details=details,
+            )
+        try:
+            if ref.connector not in demo_guard.DEMO_ENDPOINTS:
+                raise demo_guard.demo_refusal(ref.connector, "it is not on the demo allowlist")
+            if cls is not None:
+                base_url = demo_guard.class_base_url(cls, env)
+                demo_guard.require_demo_endpoint(ref.connector, env, cls, base_url)
+        except AccountHalted as refusal:
+            raise ConnectorConfigError(
+                str(refusal).replace("Nothing was sent.", "Nothing was written."),
+                field="connector",
+                details=details,
+            ) from None
 
     def _refuse_earlier_files(self, ref: AccountRef) -> None:
         """Refuse a new account while files carry its name as it was before ``account_files``.
@@ -996,7 +1100,8 @@ class ConnectorService:
 
         The per-order cap and ``caps_currency`` are required every time: enabling states the caps
         again, and the currency they are amounts in with them. A stored currency is never kept
-        silently.
+        silently. In demo-only mode only an account of a demo connector is enabled: a ``LIVE``
+        account (``--live``) is refused.
         """
         cap = _decimal_arg("max_order_value", max_order_value)
         if cap is None:
@@ -1011,7 +1116,11 @@ class ConnectorService:
                 field="caps_currency",
             )
         ref = AccountRef.parse(target)
-        self._document(ref)
+        current = self._document(ref)
+        if self.demo_only:
+            refusal = self._demo_problem(current)
+            if refusal is not None:
+                raise refusal
         with self._document_locked(ref):
             document = self._save(
                 self._document(ref),
@@ -1131,6 +1240,9 @@ class ConnectorService:
             available = self._source()
             environment = registry.default_environment(target, available)
             cls = registry.resolve_in(available, target, environment)
+            if self.demo_only:
+                base_url = demo_guard.class_base_url(cls, environment)
+                demo_guard.require_demo_endpoint(target, environment, cls, base_url)
             if cls.capabilities.instrument_source != "static":
                 raise ConnectorConfigError(
                     f"connector '{target}' lists instruments per account. Pass "
@@ -1509,6 +1621,18 @@ class ConnectorService:
                 attempt.risk["ok"] = False
                 raise _GuardFailed(error)
 
+        demo_refusal: AccountHalted | None = None
+        if self.demo_only:
+            demo_refusal = self._demo_problem(document)
+            host = demo_guard.DEMO_ENDPOINTS.get(document.connector)
+            check(
+                "demo_endpoint",
+                demo_refusal is None,
+                f"demo only: {document.connector} sends to https://{host}"
+                if demo_refusal is None
+                else str(demo_refusal),
+                demo_refusal,
+            )
         halted = self.halt_path(ref).exists()
         check(
             "halt",
@@ -1544,6 +1668,18 @@ class ConnectorService:
         )
         if currency is None and not dry_run:
             check("caps_currency", False, "no caps_currency is set", _no_currency(ref.key))
+        if demo_refusal is not None:
+            # A dry run in demo-only mode never builds a connector that is not a demo one.
+            attempt.risk["ok"] = False
+            return {
+                "key": ref.key,
+                "environment": document.environment.value,
+                "dry_run": dry_run,
+                "would_submit": False,
+                "request": request.to_dict(),
+                "risk": dict(attempt.risk),
+                "problems": [],
+            }
 
         connector = await self._connector(document)
         cls = self._connector_class(document.connector, document.environment)
@@ -1680,7 +1816,9 @@ class ConnectorService:
         }
         if dry_run:
             return result
-        run_exactly(lambda: self._recheck_at_send(ref, request, order_value, quoted_in, check))
+        run_exactly(
+            lambda: self._recheck_at_send(ref, request, order_value, quoted_in, check, connector)
+        )
         try:
             require_order_session(connector)
         except AuthRequired as error:
@@ -1893,13 +2031,18 @@ class ConnectorService:
         order_value: Decimal | None,
         quoted_in: str,
         check: Callable[[str, bool, str, ConnectorError | None], None],
+        connector: Connector,
     ) -> None:
         """Read the kill switch and the guard limits again right before the venue write.
 
         The early checks ran before the auth, constraints and account round trips; a halt or
         ``disable`` written meanwhile (from another process) must still stop the order. Only a
-        failure is recorded, so the risk checks are not listed twice.
+        failure is recorded, so the risk checks are not listed twice. In demo-only mode the stored
+        account and the open connector (its class and its base URL as it resolves now) are proved
+        again first.
         """
+        if self.demo_only:
+            self._recheck_demo(ref, connector, check)
         if self.halt_path(ref).exists():
             check(
                 "halt",
@@ -1969,6 +2112,22 @@ class ConnectorService:
                 ),
             )
 
+    def _recheck_demo(
+        self,
+        ref: AccountRef,
+        connector: Connector,
+        check: Callable[[str, bool, str, ConnectorError | None], None],
+    ) -> None:
+        """The demo-only proof right before the send, on the stored account and the connector."""
+        latest = self.store.load(ref.connector, ref.account)
+        if latest is None:
+            return
+        try:
+            demo_guard.require_demo_class(latest.connector, latest.environment, type(connector))
+            demo_guard.require_demo_connector(latest.connector, connector)
+        except AccountHalted as refusal:
+            check("demo_endpoint", False, f"before the send: {refusal}", refusal)
+
     async def cancel(self, target: str, client_order_id: str) -> dict[str, Any]:
         """Cancel one open order. A halted account may still cancel: it only reduces risk."""
         ref = AccountRef.parse(target)
@@ -1992,6 +2151,8 @@ class ConnectorService:
             cap = document.max_order_value
             attempt.risk.update(ok=True, cap=None if cap is None else str(cap))
             try:
+                if self.demo_only:
+                    self._cancel_demo_check(document, attempt)
                 connector, document = await self._authenticated(ref)
                 # The account may have been removed during the venue round trips.
                 document = self._document(ref)
@@ -2036,6 +2197,23 @@ class ConnectorService:
                 client_order_id=client_order_id,
             )
             return result
+
+    def _cancel_demo_check(self, document: AccountDocument, attempt: _Attempt) -> None:
+        """The ``demo_endpoint`` check of a cancel in demo-only mode; raises its refusal."""
+        refusal = self._demo_problem(document)
+        host = demo_guard.DEMO_ENDPOINTS.get(document.connector)
+        attempt.risk["checks"].append(
+            {
+                "name": "demo_endpoint",
+                "ok": refusal is None,
+                "detail": f"demo only: {document.connector} sends to https://{host}"
+                if refusal is None
+                else str(refusal),
+            }
+        )
+        if refusal is not None:
+            attempt.risk["ok"] = False
+            raise refusal
 
     def _audit_row(
         self,

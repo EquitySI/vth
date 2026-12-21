@@ -101,6 +101,7 @@ def add(app: typer.Typer) -> None:
             "db_path": str(s.db_path),
             "max_jobs": s.max_jobs,
             "max_upload_mb": s.max_upload_mb,
+            "demo_only": s.demo_only,
         }
         from vector_trading.services import data_settings
 
