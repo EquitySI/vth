@@ -4,7 +4,8 @@ import { expect, test, type Page } from "@playwright/test";
 // Command palette, and a link to `/plugins` or `/plugins/js/<name>` opens Home. A touch-only device (a coarse pointer,
 // no fine one, nothing that hovers) is a phone or a tablet at any width, an iPad at 1 024 px too (PLG-46). At 1280 px,
 // and at 1 024 px with a mouse, both are there (the plugin pages themselves are in system-pages.spec.ts and
-// plugins-js.spec.ts).
+// plugins-js.spec.ts). Below 1 024 px the web is the app (SH-13, SH-14): Chat and Agents and a menu of the theme and
+// the language, every other address landing on Chat.
 
 const sidebar = (page: Page) => page.getByRole("navigation", { name: "Main navigation" });
 const systemMenu = (page: Page) => page.getByRole("button", { name: /^System/ });
@@ -30,7 +31,22 @@ for (const [device, width, height, touch] of [
       expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches)).toBe(touch);
     });
 
+    const app = width < 1024;
+
     test("the sidebar, the System menu and the Command palette have no Plugins entry", async ({ page }) => {
+      if (app) {
+        await page.goto("/");
+        await expect(page).toHaveURL(/\/chat$/);
+        await expect(sidebar(page).getByRole("button", { name: "Agents" })).toBeVisible();
+        await expect(page.getByRole("link", { name: /Plugins/ })).toHaveCount(0);
+        await sidebar(page).getByRole("button", { name: /Menu/ }).click();
+        await expect(page.getByRole("menuitemcheckbox", { name: "Dark" })).toBeVisible();
+        await expect(page.getByRole("menuitem", { name: /^Plugin/ })).toHaveCount(0);
+        await page.keyboard.press("Escape");
+        await page.keyboard.press("Control+k");
+        await expect(page.getByRole("dialog", { name: "Command palette" })).toHaveCount(0);
+        return;
+      }
       await page.goto("/");
       await openSidebar(page);
       await expect(sidebar(page).getByRole("link", { name: "Schedules", exact: true })).toBeVisible();
@@ -52,15 +68,15 @@ for (const [device, width, height, touch] of [
     });
 
     for (const address of ["/plugins", "/plugins?tab=js", "/plugins/marketplace", "/plugins/js/yahoo-chart"]) {
-      test(`${address} opens Home, with no plugin page and no plugin list read`, async ({ page }) => {
+      test(`${address} opens ${app ? "Chat" : "Home"}, with no plugin page and no plugin list read`, async ({ page }) => {
         const reads: string[] = [];
         page.on("request", (request) => {
           // The page itself is a navigation to /plugins; what must not follow it is a read of the plugin list or its files.
           if (request.resourceType() !== "document" && /plugins/.test(new URL(request.url()).pathname)) reads.push(request.url());
         });
         await page.goto(address);
-        await expect(page).toHaveURL(/\/$/);
-        await expect(page.locator("main[data-platform]")).toBeVisible();
+        await expect(page).toHaveURL(app ? /\/chat$/ : /\/$/);
+        await expect(page.locator(app ? "[data-platform='app']" : "main[data-platform]").first()).toBeVisible();
         await expect(page.getByRole("heading", { name: /Plugins|JS plugins/ })).toHaveCount(0);
         await expect(page.locator("iframe")).toHaveCount(0);
         expect(reads, reads.join(", ")).toEqual([]);

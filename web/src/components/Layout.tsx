@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { keys as connectorKeys } from "../api/connectors";
@@ -16,6 +16,7 @@ import { withBusy } from "../screens/workspace/sidebar";
 import { NowProvider } from "../screens/shared/clock";
 import { PeriodControl } from "../screens/research-home/PeriodControl";
 import { WorkspaceView } from "../screens/workspace/WorkspaceView";
+import { AppShellView, appAddressOf, connectionOf } from "../screens/app-shell/AppShellView";
 import { useMainLinkWatch } from "../screens/workspace/mainLink";
 import { usePluginsAvailable } from "../plugins/available";
 import { useJobRows, useRefreshWhenJobsFinish } from "./JobsTray";
@@ -252,16 +253,84 @@ function Workspace() {
   );
 }
 
-/** Setup is the desktop app's first page, with no sidebar or bar around it: it runs before the CLI is ready. */
+function subscribeOnline(listener: () => void): () => void {
+  window.addEventListener("online", listener);
+  window.addEventListener("offline", listener);
+  return () => {
+    window.removeEventListener("online", listener);
+    window.removeEventListener("offline", listener);
+  };
+}
+
+/** Whether the browser has a network; a browser that cannot tell is online. */
+function useOnline(): boolean {
+  return useSyncExternalStore(subscribeOnline, () => navigator.onLine !== false);
+}
+
+/** The app below 1 024 px (UX-06): Chat and Agents in a tab bar or a side rail, the theme and language menu, and the
+ * connection to the PC as a banner and the line under a large title. Any other address is replaced by Chat in the
+ * history, so Back does not return to it. */
+function AppWorkspace() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const address = `${location.pathname}${location.search}`;
+  const { shell, failures, retry } = useShell();
+  const [theme, setTheme] = useThemePref();
+  const online = useOnline();
+  const clock = useMinuteClock();
+  // When the server stopped answering: "Reconnecting" for a while, then "Cannot reach" with Retry.
+  const down = failures.server !== undefined;
+  const [downSince, setDownSince] = useState<number | null>(null);
+  useEffect(() => {
+    setDownSince((was) => (down ? (was ?? Date.now()) : null));
+  }, [down]);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (downSince === null) {
+      return undefined;
+    }
+    const timer = setTimeout(() => tick((count) => count + 1), 30_000);
+    return () => clearTimeout(timer);
+  }, [downSince]);
+  const connection = connectionOf({ online, checking: shell.status === "loading" && shell.data === null, downSince, now: Date.now() });
+  const lands = appAddressOf(address);
+  if (lands !== address) {
+    return <Navigate to={lands} replace />;
+  }
+  return (
+    <NowProvider now={clock}>
+      <AppShellView
+        address={address}
+        onOpen={(to) => (to === address ? undefined : navigate(to))}
+        connection={connection}
+        serverName={shell.data?.server_name ?? window.location.hostname}
+        host={window.location.host}
+        onRetry={retry}
+        shell={shell.data}
+        theme={theme}
+        onTheme={setTheme}
+      >
+        <Outlet />
+      </AppShellView>
+    </NowProvider>
+  );
+}
+
+/** Setup is the desktop app's first page, with no sidebar or bar around it: it runs before the CLI is ready. From the
+ * desktop width (1 024 px) up the PC workspace; below it the app. */
 export function Layout() {
   const location = useLocation();
   const clock = useMinuteClock();
+  const app = useViewportWidth() < breakpoint.desktop;
   if (location.pathname === "/setup" && isDesktop()) {
     return (
       <main className="h-full overflow-auto">
         <Outlet />
       </main>
     );
+  }
+  if (app) {
+    return <AppWorkspace />;
   }
   // The sidebar's ages and the schedules' countdowns are measured against this clock; without one they read the epoch.
   return (

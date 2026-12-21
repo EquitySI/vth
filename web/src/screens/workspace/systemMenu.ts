@@ -2,7 +2,7 @@ import type { ShellView } from "../../design/contract/workspace";
 import { LANGUAGES, type Lang, type MenuGroup } from "../../design/primitives";
 
 // The system menu at the bottom left: the pages that are about the PC and the app themselves, the theme, the
-// language and, when there is one, the update. The app's menu is the same list with what the app has.
+// language and, when there is one, the update. The app's menu has only the theme and the language.
 
 export type ThemeChoice = ShellView["theme"];
 
@@ -44,22 +44,21 @@ export function systemMenu(
 ): SystemMenu {
   const pc = platform === "pc";
   const code = pc && (data?.remote.pending_codes ?? 0) > 0;
-  const update = data?.update?.available ? data.update.latest : null;
-  const all: MenuGroup["items"] = [
-    { id: "open:/settings", label: "Settings", icon: "settings" },
-    ...(pc
-      ? [
-          { id: "open:/devices", label: "Devices", icon: "phone" as const, hint: code ? "Pairing code" : undefined },
-          { id: "open:/workers", label: "Workers", icon: "server" as const },
-          { id: "open:/jobs", label: "Jobs", icon: "layers" as const },
-          { id: "open:/plugins", label: "Plugin manager", icon: "puzzle" as const },
-          { id: "open:/tutorial", label: "Tutorial", icon: "book" as const },
-        ]
-      : []),
-  ];
+  const update = pc && data?.update?.available ? data.update.latest : null;
+  // The app has no page of the web to open from here (it has Chat and Agents): its menu is the theme and the language.
+  // Jobs is reached from the Workers page and the top bar's Jobs, not from this menu.
+  const all: MenuGroup["items"] = pc
+    ? [
+        { id: "open:/settings", label: "Settings", icon: "settings" },
+        { id: "open:/devices", label: "Devices", icon: "phone" as const, hint: code ? "Pairing code" : undefined },
+        { id: "open:/workers", label: "Workers", icon: "server" as const },
+        { id: "open:/plugins", label: "Plugin manager", icon: "puzzle" as const },
+        { id: "open:/tutorial", label: "Tutorial", icon: "book" as const },
+      ]
+    : [];
   const pages = all.filter((item) => has(item.id.slice("open:".length)));
   const groups: MenuGroup[] = [
-    { id: "pages", items: pages },
+    ...(pages.length > 0 ? [{ id: "pages", items: pages }] : []),
     ...(pc ? [{ id: "find", items: [{ id: "palette", label: "Command palette", icon: "search" as const, hint: "Ctrl K" }] }] : []),
     { id: "theme", label: "Theme", items: THEMES.map(({ id, label }) => ({ id: `theme:${id}`, label, checked: theme === id })) },
     { id: "language", label: "Language", items: LANGUAGES.map(({ value, label }) => ({ id: `language:${value}`, label, checked: lang === value })) },

@@ -50,19 +50,6 @@
   gap: var(--space-1) var(--space-3);
 }
 
-.monogram {
-  align-items: center;
-  background: var(--color-app-fill);
-  border-radius: var(--radius-xl);
-  color: var(--color-text-default);
-  display: inline-flex;
-  font-size: var(--app-row-title);
-  font-weight: var(--font-weight-bold);
-  height: var(--app-lead);
-  justify-content: center;
-  width: var(--app-lead);
-}
-
 .section {
   display: flex;
   flex-direction: column;
@@ -183,7 +170,7 @@ button.row:active:not(:disabled) {
 }
 
 button.row:focus-visible {
-  outline-offset: calc(-1 * var(--border-width-focus));
+  outline-offset: var(--focus-inset);
 }
 
 .lead {
@@ -198,7 +185,7 @@ button.row:focus-visible {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-half);
   min-width: 0;
 }
 
@@ -357,7 +344,7 @@ button.row:focus-visible {
 
 .search:focus-within,
 .sheetSearch:focus-within {
-  outline: var(--border-width-focus) solid var(--color-border-focus);
+  outline: var(--focus-ring);
 }
 
 .searchInput {
