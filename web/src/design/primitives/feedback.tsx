@@ -19,15 +19,19 @@ export interface BadgeProps {
   announce?: boolean | undefined;
   /** An outline instead of a tint: the less important of two badges. */
   quiet?: boolean | undefined;
+  /** The label is somebody's own word (a tag of an entry), never ours: it is not translated. */
+  verbatim?: boolean | undefined;
+  /** Never wider than the room around it: a long label is cut with an ellipsis and the whole label is its title. */
+  fit?: boolean | undefined;
 }
 
 /** A short status. Its meaning is in the label, never in the color alone. */
-export function Badge({ label, tone = "default", dot = false, icon, announce = false, quiet = false }: BadgeProps) {
+export function Badge({ label, tone = "default", dot = false, icon, announce = false, quiet = false, verbatim = false, fit = false }: BadgeProps) {
   const badge = (
-    <span className={css.badge} data-tone={tone} data-quiet={quiet || undefined}>
+    <span className={css.badge} data-tone={tone} data-quiet={quiet || undefined} data-fit={fit || undefined} title={fit ? label : undefined}>
       {dot ? <span className={css.dot} aria-hidden="true" /> : null}
       {icon ? <Icon name={icon} size={14} /> : null}
-      <span>{label}</span>
+      <span translate={verbatim ? "no" : undefined}>{label}</span>
     </span>
   );
   return announce ? <span role="status">{badge}</span> : badge;
@@ -161,6 +165,8 @@ export interface DialogProps {
   /** What stays above the buttons, outside what scrolls: why a button is off, a field that unlocks it. */
   note?: ReactNode | undefined;
   /** Ctrl+Enter (Cmd+Enter) in the dialog runs the main action: a form's Create. */
+  /** The focus starts on the first button (Cancel), not on the dialog: for a dialog whose main action is hard to undo. */
+  focusFirstAction?: boolean | undefined;
   onCommit?: (() => void) | undefined;
 }
 
@@ -168,7 +174,7 @@ export interface DialogProps {
  * goes back to what opened it; Tab stays inside it. Two cases it does not close, and says why: while an action it asked for is
  * on its way (`dismissible` is false), and, for a press behind it only, once something was typed or changed in it (a press by
  * mistake must not throw a form away; Escape and Close still do, on purpose). */
-export function Dialog({ title, children, actions, onClose, tone = "default", icon, size = "default", dismissible = true, note, onCommit }: DialogProps) {
+export function Dialog({ title, children, actions, onClose, tone = "default", icon, size = "default", dismissible = true, note, focusFirstAction = false, onCommit }: DialogProps) {
   const titleId = useId();
   const ref = useRef<HTMLDivElement>(null);
   // Focus moves in once, when the dialog opens, and goes back to what opened it. It must not move on a later
@@ -176,13 +182,16 @@ export function Dialog({ title, children, actions, onClose, tone = "default", ic
   useEffect(() => {
     const opener = document.activeElement;
     if (!ref.current?.contains(opener)) {
-      ref.current?.focus();
+      const first = focusFirstAction ? ref.current?.querySelector<HTMLElement>("[data-actions] button:not([disabled])") : null;
+      (first ?? ref.current)?.focus();
     }
     return () => {
       if (opener instanceof HTMLElement && opener.isConnected) {
         opener.focus();
       }
     };
+    // Focus is taken once, when the dialog opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [why, setWhy] = useState<string | null>(null);
   // Something was typed or changed in it: a press behind it is then no longer a way out.
@@ -268,7 +277,9 @@ export function Dialog({ title, children, actions, onClose, tone = "default", ic
             {why}
           </div>
         ) : null}
-        <div className={css.dialogActions}>{actions}</div>
+        <div className={css.dialogActions} data-actions>
+          {actions}
+        </div>
       </div>
     </div>
   );

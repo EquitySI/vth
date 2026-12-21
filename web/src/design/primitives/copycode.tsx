@@ -12,11 +12,13 @@ export interface CopyCodeProps {
   copied?: boolean | undefined;
   /** Break long lines inside the box instead of scrolling sideways: a key, a block of JSON. */
   wrap?: boolean | undefined;
+  /** The button's words when "Copy" is too little ("Copy prompt"); its name is then these words alone. */
+  copyLabel?: string | undefined;
 }
 
 /** A command, a key or a block of text in a box with its Copy button beside it. The box scrolls sideways
  * (and takes the focus, so a keyboard can scroll it) unless `wrap` breaks its lines. */
-export function CopyCode({ label, value, onCopy, copied = false, wrap = false }: CopyCodeProps) {
+export function CopyCode({ label, value, onCopy, copied = false, wrap = false, copyLabel }: CopyCodeProps) {
   // A box that scrolls takes the focus (WCAG 2.1.1; axe: scrollable-region-focusable).
   const scrollable = { tabIndex: 0 } as const;
   return (
@@ -29,8 +31,8 @@ export function CopyCode({ label, value, onCopy, copied = false, wrap = false }:
           variant="secondary"
           size="sm"
           icon={copied ? "check" : "copy"}
-          label={copied ? "Copied" : "Copy"}
-          context={label}
+          label={copied ? "Copied" : (copyLabel ?? "Copy")}
+          {...(copyLabel ? {} : { context: label })}
           onPress={onCopy}
         />
       </div>

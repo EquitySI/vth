@@ -108,21 +108,34 @@
   width: 100%;
 }
 
-.button:disabled,
-.button[data-blocked] {
+.button:disabled {
   color: var(--color-text-faint);
   cursor: not-allowed;
   opacity: 0.65;
 }
 
 .button[data-variant="primary"]:disabled,
-.button[data-variant="danger"]:disabled,
-.button[data-variant="primary"][data-blocked],
-.button[data-variant="danger"][data-blocked] {
+.button[data-variant="danger"]:disabled {
   background: var(--color-bg-hover);
   border-color: var(--color-border-default);
   color: var(--color-text-muted);
   opacity: 1;
+}
+
+/* An action that is off while the main does not answer (UX-10 W4): the look of an off primary button, still focusable. */
+.button[data-blocked] {
+  background: var(--color-bg-hover);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+  min-height: var(--target-control);
+  opacity: 1;
+  padding: 0 var(--space-3);
+}
+
+.button[data-blocked][data-size="sm"] {
+  min-height: var(--target-min);
+  padding: 0 var(--space-2);
 }
 
 .buttonLabel {
@@ -160,6 +173,18 @@
   flex: 0 1 var(--layout-menu);
   min-width: min(100%, calc(var(--space-8) * 3));
   width: var(--layout-menu);
+}
+
+.field[data-compact][data-width="xs"] {
+  flex: 0 0 88px;
+  min-width: 0;
+  width: 88px;
+}
+
+.field[data-compact][data-width="sm"] {
+  flex: 0 0 128px;
+  min-width: 0;
+  width: 128px;
 }
 
 /* On the app it shares its line with a button instead of taking one of its own. */
@@ -216,7 +241,7 @@
 
 .input:focus-within {
   border-color: var(--color-border-focus);
-  outline: var(--border-width-focus) solid var(--color-border-focus);
+  outline: var(--focus-ring);
   outline-offset: 0;
 }
 
@@ -277,8 +302,9 @@
   border: var(--border-width-thin) solid var(--color-border-default);
   border-radius: var(--radius-md);
   display: inline-flex;
-  gap: 2px;
-  padding: 2px;
+  gap: var(--space-half);
+  min-height: var(--target-control);
+  padding: 0 var(--space-half);
 }
 
 .segment {
@@ -290,7 +316,7 @@
   font: inherit;
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
-  min-height: calc(var(--target-control) - 6px);
+  min-height: var(--target-min);
   padding: 0 var(--space-3);
 }
 
@@ -343,7 +369,7 @@
 .toggleText {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-half);
   min-width: 0;
 }
 
@@ -387,17 +413,12 @@
   border-color: var(--color-action-primary);
 }
 
-/* Working: a ring on the thumb, where the person pressed; the switch takes no second press. */
 .thumb {
-  align-items: center;
   background: var(--color-text-default);
   border-radius: var(--radius-pill);
-  color: var(--color-bg-surface);
-  display: flex;
   height: var(--space-4);
   inset-block-start: 2px;
   inset-inline-start: 2px;
-  justify-content: center;
   position: absolute;
   transition: transform var(--duration-fast);
   width: var(--space-4);
@@ -405,8 +426,19 @@
 
 .switch[aria-checked="true"] .thumb {
   background: var(--color-text-on-action);
-  color: var(--color-action-primary);
   transform: translateX(calc(var(--space-4) + 2px));
+}
+
+/* Working: a ring on the thumb, where the person pressed; the switch takes no second press. */
+.thumb {
+  align-items: center;
+  color: var(--color-bg-surface);
+  display: flex;
+  justify-content: center;
+}
+
+.switch[aria-checked="true"] .thumb {
+  color: var(--color-action-primary);
 }
 
 .switch[aria-busy="true"],
@@ -440,6 +472,21 @@
   width: var(--target-min);
 }
 
+/* A box on its own (a row selector) is 16 px: its label grows the press area round it to the 24 px of the smallest target. */
+.toggle[data-pad] {
+  position: relative;
+}
+
+.padLabel {
+  cursor: pointer;
+  inset: calc((var(--target-min) - var(--space-5)) / -2);
+  position: absolute;
+}
+
+.checkbox:disabled + .padLabel {
+  cursor: not-allowed;
+}
+
 .fillLabel {
   cursor: pointer;
   inset: 0;
@@ -462,7 +509,7 @@
 .progress {
   background: var(--color-bg-hover);
   border-radius: var(--radius-pill);
-  height: 6px;
+  height: var(--space-2);
   overflow: hidden;
   width: 100%;
 }
@@ -507,7 +554,7 @@
   background: var(--color-app-fill);
   border: 0;
   border-radius: var(--radius-xl);
-  padding: 2px;
+  padding: var(--space-half);
 }
 
 .segmented[data-touch] .segment {

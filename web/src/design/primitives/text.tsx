@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import css from "./text.module.css";
 
-export type Tone = "default" | "muted" | "faint" | "success" | "warning" | "danger" | "info";
+export type Tone = "default" | "muted" | "faint" | "success" | "warning" | "danger" | "info" | "accent";
 export type TextSize = "xs" | "sm" | "md" | "lg" | "xl" | "xxl";
 
 export interface TextProps {
@@ -21,6 +21,8 @@ export interface TextProps {
   /** One line no wider than a table column, the rest behind an ellipsis: a long message in a dense row. The
    * whole text is still read out, and shows on hover. */
   truncate?: boolean | undefined;
+  /** The text is somebody's own (an id, a symbol, a tag, a file name), never ours: it is not translated. */
+  verbatim?: boolean | undefined;
 }
 
 /** All text is inside Text or Heading, as React Native requires. The direction follows the text, so a
@@ -30,6 +32,7 @@ export function Text(props: TextProps) {
   return (
     <span
       dir="auto"
+      translate={props.verbatim ? "no" : undefined}
       role={props.announce ? "status" : undefined}
       className={css.text}
       data-variant={variant}
