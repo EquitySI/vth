@@ -1,7 +1,7 @@
 """The community checker: one command that verifies an entry of any type (Spec 41 sections 6, 17).
 
     python -m vector_trading.extensions.check --type <type> --entry <path> [--base REF] [--static]
-                                              [--only STEP]
+                                              [--only STEP] [--catalog INDEX] [--yanked VERSION]
 
 ``<type>`` is ``execution``, ``data``, ``broker``, ``plugin``, ``profile`` or ``dataset``;
 ``<path>`` is the entry's folder in the community repository (``data/<owner>.<slug>``,
@@ -12,6 +12,10 @@ on the entry's fixtures, offline, and the build and tests of native code (``chec
 over every line added since ``REF``. ``--static`` skips step 4: **nothing of the author is imported
 or run**, which is the mode for an untrusted contribution. Step 4 imports and runs the author's code
 in this process: run it only on code you trust, or in a sandbox.
+
+**Versions.** Each version folder is checked against its own manifest. Steps 1 to 5 skip the folder
+of a version ``--catalog INDEX`` (``index.json``) marks yanked, or ``--yanked VERSION`` names; the
+secret scan still reads it, and the summary says how many were skipped.
 
 Output: one line per finding, ``RULE-ID path:line message``, secrets redacted to their first four
 characters and their length, then a summary line. Exit 0 when no ``fail`` rule fired (warnings
@@ -37,7 +41,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -47,16 +51,10 @@ from vector_trading.extensions import entry as entries
 from vector_trading.extensions import ids, scan
 from vector_trading.extensions.check_contract import step_contract
 from vector_trading.extensions.check_native import native_build, native_hardcode, native_manifest
-from vector_trading.extensions.check_syntax import step_manifest, step_syntax
+from vector_trading.extensions.check_syntax import step_manifest, step_syntax, yanked_folders
 from vector_trading.extensions.check_worker import worker_contract, worker_hardcode
-from vector_trading.extensions.contracts import (
-    DATASET_HOSTS,
-    FILE_MAX_BYTES,
-)
-from vector_trading.extensions.manifest import (
-    JsPluginManifest,
-    PackageManifest,
-)
+from vector_trading.extensions.contracts import DATASET_HOSTS, FILE_MAX_BYTES
+from vector_trading.extensions.manifest import JsPluginManifest, PackageManifest
 from vector_trading.extensions.rules import (
     CATALOG_KIND_OF,
     COMMUNITY_TAG,
@@ -70,14 +68,7 @@ from vector_trading.extensions.rules import (
     rule,
 )
 
-__all__ = [
-    "BUILT_IN_VERSION",
-    "FIXTURES",
-    "Report",
-    "main",
-    "materialize",
-    "run",
-]
+__all__ = ["BUILT_IN_VERSION", "FIXTURES", "Report", "main", "materialize", "run"]
 
 #: The fixtures of the checker's own rules.
 FIXTURES: Final = Path(__file__).with_name("check_fixtures")
@@ -134,11 +125,11 @@ class Files:
                 yield path, text
 
 
-def _read(entry: Path) -> Files:
+def _read(entry: Path, skip: Collection[str] = ()) -> Files:
     files = Files()
     for folder, dirs, names in os.walk(entry):
-        dirs[:] = sorted(d for d in dirs if d != ".git")
         here = Path(folder)
+        dirs[:] = sorted(d for d in dirs if d != ".git" and not (here == entry and d in skip))
         for name in sorted(names) + [d for d in dirs if (here / d).is_symlink()]:
             path = here / name
             rel = path.relative_to(entry).as_posix()
@@ -164,6 +155,8 @@ class Subject:
     package: PackageManifest | None = None
     project: dict[str, Any] = field(default_factory=dict)
     plugin: JsPluginManifest | None = None
+    #: The manifest of each version folder of a plugin whose ``vth-plugin.json`` parses.
+    plugins: dict[str, JsPluginManifest] = field(default_factory=dict)
     #: The ``market_id`` of a built-in profile: the core's own profile the entry stands for.
     built_in: str | None = None
     manifest_ok: bool = False
@@ -345,16 +338,16 @@ def _secret_message(secret: scan.Secret) -> str:
     )
 
 
-def _step_secret(subject: Subject, base: str | None) -> list[Finding]:
+def _step_secret(subject: Subject, files: Files, base: str | None) -> list[Finding]:
     out: list[Finding] = []
-    for path, data in sorted(subject.files.data.items()):
+    for path, data in sorted(files.data.items()):
         if scan.secret_file(path.rsplit("/", 1)[-1], data):
             out.append(
                 Finding(path, 0, "SEC-FILE",
                         "is a secret file; delete it, rotate what it held, keep it out of git.")
             )  # fmt: skip
     present: set[str] = set()
-    for path, text in subject.files.texts():
+    for path, text in files.texts():
         for secret in scan.secrets_in(path, enumerate(text.splitlines(), 1)):
             present.add(secret.value)
             out.append(Finding(path, secret.line, secret.rule, _secret_message(secret)))
@@ -421,6 +414,8 @@ class Report:
     """The findings of one run, in the order of the steps, and the exit code."""
 
     findings: tuple[Finding, ...]
+    #: The yanked versions the run skipped.
+    skipped: tuple[str, ...] = ()
 
     @property
     def failed(self) -> tuple[Finding, ...]:
@@ -439,6 +434,10 @@ class Report:
 
     def text(self) -> str:
         lines = [f.text() for f in self.findings]
+        if self.skipped:
+            lines.append(
+                f"skipped yanked versions ({len(self.skipped)}): {', '.join(self.skipped)}."
+            )
         lines.append(f"{len(self.failed)} failed, {len(self.warnings)} warnings.")
         return "\n".join(lines) + "\n"
 
@@ -450,14 +449,19 @@ def run(
     base: str | None = None,
     static: bool = False,
     only: str | None = None,
+    yanked: Collection[str] = (),
+    catalog: Path | None = None,
 ) -> Report:
     """Check the entry folder ``entry`` of ``type_``. ``static`` runs no author code; ``only``
-    runs one step (``frame`` is the data contract step); ``base`` adds the history scan."""
+    runs one step (``frame`` is the data contract step); ``base`` adds the history scan. Only the
+    secret scan reads a version folder ``yanked`` names or the catalog ``catalog`` marks yanked."""
     if type_ not in TYPES:
         raise ConfigError(f"--type must be one of {', '.join(TYPES)}; found {type_!r}.")
     if not entry.is_dir() or entry.is_symlink():
         raise ConfigError(f"--entry {entry} is not a folder.")
-    subject = Subject(type_, entry, _read(entry))
+    files = _read(entry)
+    skipped = yanked_folders(type_, entry, yanked, catalog)
+    subject = Subject(type_, entry, _read(entry, skipped) if skipped else files)
     wanted: set[str] = set(STEPS) if only is None else {"contract" if only == "frame" else only}
     if only == "frame" and type_ != "data":
         raise ConfigError("--only frame checks a data source.")
@@ -475,7 +479,7 @@ def run(
         "hardcode": lambda: (
             _step_hardcode(subject) + native_hardcode(subject) + worker_hardcode(subject)
         ),
-        "secret": lambda: _step_secret(subject, base),
+        "secret": lambda: _step_secret(subject, files, base),
     }
     findings: list[Finding] = []
     for step in STEPS:
@@ -484,7 +488,7 @@ def run(
             findings.extend(sorted(set(found)))
     order = {item.id: n for n, item in enumerate(RULES)}
     findings.sort(key=lambda f: (STEPS.index(rule(f.rule).step), order[f.rule], f))
-    return Report(tuple(findings))
+    return Report(tuple(findings), skipped)
 
 
 # ---------------------------------------------------------------------------------- fixtures
@@ -559,6 +563,13 @@ def _parser() -> argparse.ArgumentParser:
         "--static", action="store_true", help="Run no author code: skip the contract step."
     )
     parser.add_argument("--only", choices=(*STEPS, "frame"), help="Run one step.")
+    parser.add_argument(
+        "--catalog", type=Path, help="The catalog (index.json): skip the versions it marks yanked."
+    )
+    parser.add_argument(
+        "--yanked", action="append", default=[], metavar="VERSION",
+        help="Skip this version folder, marked yanked in the catalog (repeatable).",
+    )  # fmt: skip
     return parser
 
 
@@ -573,7 +584,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if kind != args.type_:
                     raise ConfigError(f"the fixture is a {kind} entry, not {args.type_}.")
                 base = base or made
-            report = run(args.type_, entry, base=base, static=args.static, only=args.only)
+            report = run(
+                args.type_, entry, base=base, static=args.static, only=args.only,
+                yanked=args.yanked, catalog=args.catalog,
+            )  # fmt: skip
     except ConfigError as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 2

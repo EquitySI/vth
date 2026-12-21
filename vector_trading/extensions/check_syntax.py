@@ -4,8 +4,9 @@ The manifest: a package's ``[tool.vth]`` and ``[project]`` (kind, ``adjusted`` f
 the id as its name, its entry points inside its own module), and the ``vth-plugin.json``,
 ``profile.yaml`` or ``dataset.json`` of each version of a copy kind. The syntax: Python, JSON and
 YAML parse, a plugin's JavaScript passes ``node --check`` (it parses and runs nothing), its HTML
-passes the host's content security policy, it calls only the ``vth`` namespaces its permissions
-name, and an execution algorithm passes the engine's lint."""
+passes the host's content security policy, it calls only the ``vth`` namespaces the permissions of
+its own version name, and an execution algorithm passes the engine's lint. The versions a check
+skips: those the catalog (``index.json``) marks yanked."""
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Collection
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -25,14 +27,14 @@ from vector_trading.errors import ConfigError
 from vector_trading.extensions import entry as entries
 from vector_trading.extensions import ids
 from vector_trading.extensions.check_worker import worker_file
-from vector_trading.extensions.contracts import GROUP_OF_KIND, parse_dataset
+from vector_trading.extensions.contracts import GROUP_OF_KIND, no_duplicate_keys, parse_dataset
 from vector_trading.extensions.manifest import parse_js_manifest, parse_package_manifest
 from vector_trading.extensions.rules import CATALOG_KIND_OF, KIND_OF, PACKAGE_TYPES, Finding
 
 if TYPE_CHECKING:
     from vector_trading.extensions.check import Subject
 
-__all__ = ["step_manifest", "step_syntax"]
+__all__ = ["step_manifest", "step_syntax", "yanked_folders"]
 
 _JS_NAMESPACES: Final = {
     "market": "market.read",
@@ -46,6 +48,57 @@ _JS_NET = re.compile(
     r"|(?<![\w$.])import\s*\(|window\.open\s*\("
 )
 _NODE_TIMEOUT: Final = 20
+_VERSION_FOLDER = re.compile(r"\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.-]{1,32})?")
+_CATALOG_MAX_BYTES: Final = 1_000_000
+
+
+# ------------------------------------------------------------------------- the yanked versions
+
+
+def yanked_folders(
+    type_: str, entry: Path, named: Collection[str], catalog: Path | None
+) -> tuple[str, ...]:
+    """The versions ``named`` and those the catalog ``catalog`` (``index.json``) marks yanked,
+    sorted; each must be a version folder of a plugin, profile or dataset entry (a plain folder,
+    not a link), else ``ConfigError``."""
+    yanked = set(named) | (_catalog_yanked(catalog, type_, entry) if catalog else set())
+    if yanked and type_ in PACKAGE_TYPES:
+        raise ConfigError(f"a {type_} entry has no version folder to skip as yanked.")
+    for version in yanked:
+        folder = entry / version
+        if not _VERSION_FOLDER.fullmatch(version) or folder.is_symlink() or not folder.is_dir():
+            raise ConfigError(f"yanked {version!r} is not a version folder of the entry.")
+    return tuple(sorted(yanked))
+
+
+def _catalog_yanked(catalog: Path, type_: str, entry: Path) -> set[str]:
+    """The versions the catalog marks yanked on the line of the entry ``<owner>/<name>`` of
+    ``type_`` (a plugin, profile or dataset); none when it has no such line."""
+    try:
+        with catalog.open("rb") as handle:
+            raw = handle.read(_CATALOG_MAX_BYTES + 1)
+        if len(raw) > _CATALOG_MAX_BYTES:
+            raise ValueError(f"over {_CATALOG_MAX_BYTES} bytes")
+        document = json.loads(raw, object_pairs_hook=no_duplicate_keys)
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"--catalog {catalog} is not a readable catalog ({exc}).") from exc
+    lines = document.get("plugins") if isinstance(document, dict) else None
+    if not isinstance(lines, list):
+        raise ConfigError(f"--catalog {catalog} has no list of plugins.")
+    out: set[str] = set()
+    if type_ in PACKAGE_TYPES:
+        return out
+    kind, owner = CATALOG_KIND_OF[type_], entry.parent.name
+    for line in lines:
+        if not isinstance(line, dict) or line.get("kind", "js") != kind:
+            continue
+        if line.get("name") != entry.name or line.get("owner", ids.MAINTAINER_OWNER) != owner:
+            continue
+        versions = line.get("versions")
+        for item in versions if isinstance(versions, list) else []:
+            if isinstance(item, dict) and item.get("yanked") is True:
+                out.add(str(item.get("version")))
+    return out
 
 
 # ---------------------------------------------------------------------------- (2) the manifest
@@ -141,6 +194,7 @@ def _copy_manifests(subject: Subject) -> list[Finding]:
                         f"{named}/{version}."
                     )
                 subject.plugin = manifest
+                subject.plugins[version] = manifest
             elif subject.type == "profile":
                 entries.check_profile_text(text)
             else:
@@ -259,11 +313,15 @@ def step_syntax(subject: Subject) -> list[Finding]:
 
 
 def _js_api(subject: Subject, path: str, text: str) -> list[Finding]:
+    """``JS-API`` and ``JS-NET`` against the manifest of the file's own version (a file outside
+    every version folder: the last manifest read)."""
     out: list[Finding] = []
-    if subject.plugin is None:
+    top = path.split("/", 1)[0]
+    manifest = subject.plugins.get(top) if top in subject.versions else subject.plugin
+    if manifest is None:
         return []
-    held = set(subject.plugin.permissions)
-    connect = subject.plugin.connect
+    held = set(manifest.permissions)
+    connect = manifest.connect
     worker = worker_file(subject, path)  # a worker's network calls are HC-NET's (check_worker)
     for number, line in enumerate(text.splitlines(), 1):
         for match in _JS_NAMESPACE.finditer(line):
