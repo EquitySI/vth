@@ -994,14 +994,126 @@ def test_a_halted_account_keeps_its_halt_when_its_files_move(pbt: Pbt, home: Pat
     assert account_files_of(home) == after
 
 
-def test_accounts_that_had_one_file_name_stop_every_command(pbt: Pbt, home: Path) -> None:
-    add_account(pbt, "fake-otp:main")
-    add_account(pbt, "fake:otp-main")
+DESK = "fake-%44esk%2D1"
+
+
+def refused_home(pbt: Pbt, home: Path) -> dict[str, bytes]:
+    """A home whose file move is refused: ``fake-otp-main.enc`` could be either of two accounts.
+
+    ``fake:Desk-1`` has its files under its earlier names, which the move gives it once it runs.
+    """
+    for target in ("fake:main", "fake-otp:main", "fake:otp-main", "fake:Desk-1"):
+        add_account(pbt, target)
     root = home / "connectors"
     (root / "fake%2Dotp-main.enc").rename(root / "fake-otp-main.enc")
-    before = account_files_of(home)
+    for path in sorted(root.glob(f"{DESK}.*")):
+        path.rename(root / ("fake-Desk-1" + path.name[len(DESK) :]))
+    return account_files_of(home)
+
+
+def halt_kinds(home: Path, connector: str, account: str) -> list[str]:
+    from vector_trading.connectors import trail
+
+    items = trail.read_log(home / "connectors", connector, account)["items"]
+    return [item["kind"] for item in reversed(items) if item["kind"] in ("halt", "resume")]
+
+
+def alerts_of(pbt: Pbt) -> list[tuple[str, str]]:
+    items = ok(pbt("alerts", "list", "--json"))["items"]
+    return [(item["kind"], item["details"]["account"]) for item in items]
+
+
+def test_accounts_that_had_one_file_name_stop_every_command_but_halt(pbt: Pbt, home: Path) -> None:
+    before = refused_home(pbt, home)
 
     error = failed(pbt("connectors", "accounts", "--json"), "CONNECTOR_CONFIG", 1)
     assert "fake-otp-main.enc" in error["message"] and "No file was changed" in error["message"]
-    failed(pbt("connectors", "halt", "fake:otp-main", "--json"), "CONNECTOR_CONFIG", 1)
+    for argv in (
+        ("resume", "fake:main"),
+        ("disable", "fake:main"),
+        ("auth", "fake:main"),
+        ("remove", "fake:main", "--yes"),
+    ):
+        failed(pbt("connectors", *argv, "--json"), "CONNECTOR_CONFIG", 1)
     assert account_files_of(home) == before
+
+
+def test_halt_while_the_file_move_is_refused_writes_its_own_halt_file(pbt: Pbt, home: Path) -> None:
+    before = refused_home(pbt, home)
+    root = home / "connectors"
+
+    out = pbt("connectors", "halt", "fake:main", "--reason", "drill", "--json")
+    document = one_document(out)
+    assert out.code == 0 and document["ok"] is True, document
+    data = document["data"]
+    assert (data["action"], data["key"], data["reason"]) == ("halt", "fake:main", "drill")
+    assert data["account"]["halted"] is True
+    (pending,) = document["warnings"]
+    assert pending.startswith("the account file move is pending: ")
+    assert "fake-otp-main.enc" in pending and "No file was changed" in pending
+    assert json.loads((root / "fake-main.halt").read_text())["reason"] == "drill"
+    # Recorded and alerted as any halt; nothing was renamed, only fake:main's files changed.
+    assert halt_kinds(home, "fake", "main") == ["halt"]
+    assert alerts_of(pbt) == [("live_halted", "fake:main")]
+    after = account_files_of(home)
+    assert set(after) - set(before) == {"fake-main.halt", "fake-main.events.jsonl"}
+    assert {name: after[name] for name in before if name != "fake-main.enc"} == {
+        name: data for name, data in before.items() if name != "fake-main.enc"
+    }
+    failed(pbt("connectors", "accounts", "--json"), "CONNECTOR_CONFIG", 1)
+
+    again = pbt("connectors", "halt", "fake:main", "--reason", "drill")
+    assert again.code == 0, again.stdout + again.stderr
+    assert "halt: fake:main (drill)" in again.stdout
+    assert "Warning: the account file move is pending: " in again.stdout
+    assert alerts_of(pbt) == [("live_halted", "fake:main")]
+
+
+def test_halt_of_an_account_whose_document_cannot_be_read_names_what_it_skipped(
+    pbt: Pbt, home: Path
+) -> None:
+    before = refused_home(pbt, home)
+    root = home / "connectors"
+
+    for target, stem in (("fake-otp:main", "fake%2Dotp-main"), ("fake:Desk-1", DESK)):
+        out = pbt("connectors", "halt", target, "--json")
+        document = one_document(out)
+        assert out.code == 0 and document["ok"] is True, document
+        assert document["data"]["account"] is None
+        pending, unread = document["warnings"]
+        assert pending.startswith("the account file move is pending: ")
+        assert unread.startswith(f"the account document of {target} cannot be read (")
+        assert unread.endswith("the halt is not recorded in the account trail and raised no alert.")
+        assert json.loads((root / f"{stem}.halt").read_text())["reason"] == ""
+        assert not (root / f"{stem}.events.jsonl").exists()
+    assert alerts_of(pbt) == []
+    after = account_files_of(home)
+    assert set(after) - set(before) == {"fake%2Dotp-main.halt", f"{DESK}.halt"}
+    assert {name: after[name] for name in before} == before
+
+
+def test_halt_then_resume_after_the_move_is_done(pbt: Pbt, home: Path) -> None:
+    refused_home(pbt, home)
+    root = home / "connectors"
+    ok(pbt("connectors", "halt", "fake:main", "--json"))
+    ok(pbt("connectors", "halt", "fake:Desk-1", "--reason", "drill", "--json"))
+    # The refusal is settled: the document goes back to the name of the account it belongs to.
+    (root / "fake-otp-main.enc").rename(root / "fake%2Dotp-main.enc")
+
+    listed = ok(pbt("connectors", "accounts", "--json"))["accounts"]
+    halted = {row["key"]: row["halted"] for row in listed}
+    assert halted == {
+        "fake-otp:main": False,
+        "fake:Desk-1": True,
+        "fake:main": True,
+        "fake:otp-main": False,
+    }
+    assert not list(root.glob("fake-Desk-1.*"))
+    assert (root / f"{DESK}.enc").is_file()
+    for target in ("fake:main", "fake:Desk-1"):
+        assert ok(pbt("connectors", "resume", target, "--json"))["account"]["halted"] is False
+    assert not (root / "fake-main.halt").exists() and not (root / f"{DESK}.halt").exists()
+    assert halt_kinds(home, "fake", "main") == ["halt", "resume"]
+    assert halt_kinds(home, "fake", "Desk-1") == ["resume"]
+    assert ok(pbt("connectors", "halt", "fake:Desk-1", "--json"))["account"]["halted"] is True
+    assert halt_kinds(home, "fake", "Desk-1") == ["resume", "halt"]

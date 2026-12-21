@@ -203,8 +203,10 @@ Every venue status maps into the eight `OrderStatus` values. An unmapped or ambi
 
 **File names.** Every file of one account `<connector>:<account>` under `<home>/connectors` (the
 credential document, the halt file, the send journal, the order audit, the checked-line list, the
-account trail, the fill journal and its state, and the account and fill locks under `locks/`) is
-named `<stem><suffix>` (`connectors/account_files.py`). The stem is the connector id and the
+account trail, the fill journal and its state, the execution journal of
+[Spec 35](35_EXECUTION_MODEL.md) (`.exec.jsonl`), the `connectors doctor` record (`.health.json`),
+the order book of the bundled fake venue (`.fake.json`), and the account and fill locks under
+`locks/`) is named `<stem><suffix>` (`connectors/account_files.py`). The stem is the connector id and the
 account id, each with every byte outside `a-z`, `0-9` and `_` written as `%XX` (upper-case hex),
 joined by `-`; a stem longer than 180 characters keeps its first 100, then `%%` and the SHA-256 of
 the whole stem. So two accounts never share a name, also on a case-insensitive file system, and a
@@ -213,8 +215,11 @@ name never leaves the folder. An account whose ids hold only `a-z`, `0-9` and `_
 `<connector>-<account>` to its stem, under the account's earlier and current locks, keeping content
 and mode and replacing no file; it moves nothing and refuses with `CONNECTOR_CONFIG` when two
 accounts had one earlier name or a new name is already taken, and adding an account is refused while
-files of no account carry its earlier name. The execution journal of
-[Spec 35](35_EXECUTION_MODEL.md) keeps `<connector>-<account>.exec.jsonl`.
+files of no account carry its earlier name. Every other command keeps the refusal, but
+`vth connectors halt` writes the account's halt file under its stem from the account key alone and
+exits 0 with a warning that the move is pending, naming the refusal; the halt is recorded in the
+account trail and raises its alert when the account document can be read, and a second warning
+says when it cannot. `resume` keeps the refusal.
 
 `ConnectorService.submit` holds the account lock (D8) for the whole call. After every guard check
 and the check right before the send, it reads `<home>/connectors/<stem>.sends.jsonl`

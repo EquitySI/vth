@@ -3,8 +3,8 @@
 ``FakeConnector`` authenticates with one credentials step. ``FakeOtpConnector`` adds an ``otp``
 challenge step with a fixed code. Both keep their account, orders and fills in memory, make no
 network call, and sleep only with ``asyncio.sleep(0)``. With a store root they also keep the order
-book and the authenticated flag in ``<root>/<connector>-<account>.fake.json``, written with
-``atomic_write`` under a per-account lock; credential values never go there.
+book and the authenticated flag in ``<root>/<stem>.fake.json`` (``account_files.account_stem``),
+written with ``atomic_write`` under a per-account lock; credential values never go there.
 
 ``FakeNoIdEchoConnector`` is the same venue without a venue order id: it binds a submitted
 ``client_order_id`` to an order only when the attributes it echoes identify exactly one, and it
@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 from urllib.parse import urlparse
 
+from vector_trading.connectors.account_files import account_file
 from vector_trading.connectors.base import Connector, check_constraints
 from vector_trading.connectors.errors import (
     AccountHalted,
@@ -447,7 +448,7 @@ class _FakeBase(Connector):
         root: Path | str | _Unset | None = _UNSET,
         echo_secret: bool = False,
     ) -> None:
-        """Build the fake; ``root`` is the directory holding ``<id>-<account>.fake.json``.
+        """Build the fake; ``root`` is the directory holding ``<stem>.fake.json``.
 
         Left unset, the root is ``$VT_HOME/connectors`` when ``VT_HOME`` is set and the account
         is in memory otherwise; ``root=None`` always keeps it in memory. ``echo_secret`` is the
@@ -465,7 +466,9 @@ class _FakeBase(Connector):
         if isinstance(root, _Unset):
             root = _store_root()
         self._store_path = (
-            None if root is None else Path(root) / f"{self.id}-{self.config.account}{_STORE_SUFFIX}"
+            None
+            if root is None
+            else account_file(Path(root), self.id, self.config.account, _STORE_SUFFIX)
         )
         self._lock_path = (
             None
