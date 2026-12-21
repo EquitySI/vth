@@ -89,6 +89,23 @@ The image holds no harness. To use one from the container, mount its folder and 
 `-v /opt/tools/claude:/harness/claude` with `VT_CLAUDE_HOME=/harness/claude` in a `compose.override.yaml`.
 Keep credentials in the mounted folders: never write one into an image.
 
+## Your own model endpoint
+
+`opencode` can answer from your own OpenAI-compatible endpoint (Ollama on this computer, or behind an
+HTTPS proxy that asks for a bearer key). The key goes in the secret store, never in a file or a command
+line; the harness gets it in its environment for that turn only:
+
+```bash
+vth bots secrets set father OLLAMA_API_KEY                  # paste the key at the hidden prompt
+vth chat harnesses set opencode --provider-name ollama \
+  --provider-url https://llm.example/v1 --provider-key-secret OLLAMA_API_KEY   # on your own terminal
+vth chat send --new --harness opencode --model ollama/qwen2.5:0.5b "Reply with exactly PONG"
+```
+
+A model the harness does not offer is an error (`MODEL_NOT_OFFERED`), never an answer from another model.
+`http://` is taken only for `localhost`, `127.0.0.1` and `::1` ([Spec 29](../specs/29_CHAT_HARNESSES.md)
+section 2.4).
+
 ## Harness CLIs in the container
 
 To run the CLIs installed on the host (`claude`, `agy`, `codex`) inside the container, opt in to

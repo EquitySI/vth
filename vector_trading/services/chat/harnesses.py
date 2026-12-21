@@ -35,6 +35,7 @@ from vector_trading.services.chat.drivers import (
     PlannedDriver,
     QwenDriver,
 )
+from vector_trading.services.chat.provider import CustomProvider
 
 __all__ = [
     "LOGIN_HINTS",
@@ -261,6 +262,7 @@ class HarnessConfig:
     home: str | None = None
     #: The effort (reasoning level) a new chat session starts with; empty: the harness's own.
     default_effort: str = ""
+    custom_provider: CustomProvider | None = None  # Spec 29 section 2.4
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -273,6 +275,8 @@ class HarnessConfig:
             data["default_effort"] = self.default_effort
         if self.home is not None:
             data["home"] = self.home
+        if self.custom_provider is not None:
+            data["custom_provider"] = self.custom_provider.to_dict()
         return data
 
     @classmethod
@@ -284,6 +288,7 @@ class HarnessConfig:
             extra_args=list(data.get("extra_args") or []),
             home=str(data["home"]) if data.get("home") else None,
             default_effort=str(data.get("default_effort") or ""),
+            custom_provider=CustomProvider.parse(data.get("custom_provider")),
         )
 
 

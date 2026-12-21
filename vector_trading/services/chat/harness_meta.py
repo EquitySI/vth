@@ -109,14 +109,19 @@ def row_meta(
     h_cfg: Any,
     home: Path | None,
 ) -> dict[str, Any]:
-    """:func:`meta` of a row of ``harnesses.list_harnesses``; nothing without a ``home``."""
+    """:func:`meta` of a row of ``harnesses.list_harnesses``, and its ``custom_provider`` (the
+    name, URL and key reference, never a key; Spec 29 section 2.4); nothing without a ``home``."""
     from vector_trading.services.chat.harnesses import LOGIN_HINTS, get_chat_dir
 
     if home is None:
         return {}
     effort = h_cfg.default_effort if h_cfg is not None else ""
     hint = LOGIN_HINTS.get(driver.name)
-    return meta(driver, status, path, version, turn, hint, effort, get_chat_dir(home))
+    provider = h_cfg.custom_provider if h_cfg is not None else None
+    return {
+        **meta(driver, status, path, version, turn, hint, effort, get_chat_dir(home)),
+        "custom_provider": provider.to_dict() if provider is not None else None,
+    }
 
 
 def check_effort(home: Path, name: str, effort: str) -> None:
