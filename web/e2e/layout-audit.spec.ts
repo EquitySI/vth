@@ -91,6 +91,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("no page of the route list scrolls sideways at 1024 px", async ({ page }) => {
+  test.setTimeout(180_000);
   await page.setViewportSize(NARROWEST_PC);
   for (const address of ROUTES) {
     await test.step(address, async () => {

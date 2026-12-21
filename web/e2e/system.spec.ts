@@ -235,10 +235,8 @@ test.describe("Tutorial", () => {
   test("is bundled: its lessons, the glossary, search and Mark as read ask the server nothing", async ({ page }) => {
     await page.goto("/tutorial");
     await expect(page.getByRole("heading", { level: 1, name: "Tutorial" })).toBeVisible();
-    // The tutorial draws its contents column, with what was read, from 700 px of room: at 1400 px the dock's 560 px
-    // leaves it less, and the page shows its Contents menu instead. Closed, the dock gives the room back.
-    await expect(page.getByRole("button", { name: "Contents" })).toBeVisible();
-    await page.getByRole("button", { name: "Close the dock" }).click();
+    // The tutorial draws its contents column, with what was read, from 700 px of room: the dock starts closed (SH-19),
+    // so at 1400 px the column is there.
     await expect(page.getByText(/0 of 6 read · 0%/)).toBeVisible();
     await page.waitForLoadState("networkidle");
     const sent = record(page);

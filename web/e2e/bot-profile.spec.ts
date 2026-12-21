@@ -36,6 +36,7 @@ test("create an agent from a template: New agent opens the Agents page's dialog,
     await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "New agent" }).click();
     await expect(page).toHaveURL(/\/agents\?new=1$/);
     const dialog = page.getByRole("dialog", { name: "New agent" });
+    await dialog.getByLabel("Search roles").fill("Quant");
     await dialog.getByRole("radio", { name: /Quant Researcher/ }).click();
     await expect(dialog.getByLabel("Bot id")).toHaveCount(0);
     await dialog.getByRole("button", { name: "Create", exact: true }).click();

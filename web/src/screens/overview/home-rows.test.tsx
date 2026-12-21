@@ -84,3 +84,16 @@ describe("Home rows", () => {
     expect(isValidElement(route?.element) && route.element.type === OverviewPage && (route.element.props as { ask?: boolean }).ask).toBe(true);
   });
 });
+
+describe("SH-28: the Examples page has the status line of every page", () => {
+  it("draws the Updating mark's status place", async () => {
+    const { Examples } = await import("../../pages/Examples");
+    const { MemoryRouter } = await import("react-router-dom");
+    render(
+      <MemoryRouter>
+        <Examples />
+      </MemoryRouter>,
+    );
+    expect(document.querySelector("[role='status'][class*='_place_']")).not.toBeNull();
+  });
+});
