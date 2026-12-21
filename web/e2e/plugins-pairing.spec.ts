@@ -250,7 +250,7 @@ test("a profile and a dataset: one pairing, install each by click through the re
   await row(page, "Tight spot").getByRole("button", { name: "Install Tight spot" }).click();
   const code = await pair(dialog, before);
   await expect(dialog.getByText("What it changes")).toBeVisible({ timeout: 60_000 });
-  await expect(dialog.getByText("Market profile", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Profile", { exact: true })).toBeVisible();
   await expect(dialog.getByText("tight_spot", { exact: true })).toBeVisible();
   await confirm(dialog, /^Install kimnt93\/tight-spot 1\.0\.0 \([0-9a-f]{7}\)$/, "Installed kimnt93/tight-spot 1.0.0");
   await expect(row(page, "Tight spot").getByText("Installed 1.0.0")).toBeVisible({ timeout: 30_000 });
