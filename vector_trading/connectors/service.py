@@ -131,7 +131,6 @@ from vector_trading.connectors.send_journal import (
 )
 from vector_trading.connectors.venues import KNOWN_LIVE
 from vector_trading.services.bots._lock import FileLock
-from vector_trading.services.bots.atomic import atomic_write
 from vector_trading.services.bots.audit import format_audit_timestamp
 
 __all__ = ["AccountRef", "ConnectorService", "OrderAudit", "utc_now"]
@@ -472,10 +471,11 @@ class ConnectorService:
     ``actor`` is who the calls of this service are for (``user``, ``export``, ``bot:<id>`` or
     ``device:<id>``, Spec 33 section 14.6): it is written in every audit row and in every account
     event (``trail``). Building the service first gives every account's files their own names
-    (``account_files.migrate``) and refuses when that cannot be done. ``on_alert`` is given when
-    the service is built, like its clock, and the connector package imports nothing outside
-    itself: ``halt`` calls it after the halt file is written and ``ensure_authenticated`` when an
-    account needs a sign-in (Spec 30 section 14.5).
+    (``account_files.migrate``) and refuses when that cannot be done; ``move_files=False`` builds
+    it without the move, which only ``vth connectors halt`` does after the move refused.
+    ``on_alert`` is given when the service is built, like its clock, and the connector package
+    imports nothing outside itself: ``halt`` calls it after the halt file is written and
+    ``ensure_authenticated`` when an account needs a sign-in (Spec 30 section 14.5).
     An error inside it is logged and goes no further: a halt happens even when its alert is not
     written.
     """
@@ -493,6 +493,7 @@ class ConnectorService:
         abandoned: Gone | None = None,
         on_alert: OnAlert | None = None,
         actor: str = "user",
+        move_files: bool = True,
     ) -> None:
         self.root = Path(home) / "connectors"
         self.actor = trail.check_actor(actor)
@@ -512,12 +513,13 @@ class ConnectorService:
             self.store, clock, on_alert, self._signed_in, self._documents.hold
         )
         self._abandoned = abandoned
-        account_files.migrate(
-            self.root,
-            lambda: [(item.connector, item.account) for item in self.store.list()],
-            lock_wait=lock_wait,
-            monotonic=monotonic,
-        )
+        if move_files:
+            account_files.migrate(
+                self.root,
+                lambda: [(item.connector, item.account) for item in self.store.list()],
+                lock_wait=lock_wait,
+                monotonic=monotonic,
+            )
 
     async def __aenter__(self) -> ConnectorService:
         return self
@@ -1056,11 +1058,9 @@ class ConnectorService:
         """
         ref = AccountRef.parse(target)
         document = self._document(ref)
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        already = self.halt_path(ref).exists()
         now = self._clock()
-        body = {"at": format_audit_timestamp(now), "reason": reason}
-        atomic_write(self.halt_path(ref), (json.dumps(body) + "\n").encode())
+        at = format_audit_timestamp(now)
+        already = account_files.write_halt(self.root, ref.connector, ref.account, at, reason)
         logger.warning("account %s halted", ref.key)
         if not already:
             try:  # read under the account lock: the stamp changes nothing else of the document

@@ -330,8 +330,8 @@ every child attempt, a refusal included, writes one audit row through the servic
 audit row, the service never reads the journal, and a run with no child has no audit rows.
 
 **The journal records what never reached the service.** It is append-only JSONL at
-`<home>/connectors/<connector>-<account>.exec.jsonl`, in the same audit tree as the halt and order
-files; `home` is `Settings.home` (`VT_HOME`). It is created `0600`, opened with append semantics, and
+`<home>/connectors/<stem>.exec.jsonl` (the account's stem, [Spec 33](33_LIVE_CONNECTORS.md)
+section 5.6), in the same audit tree as the halt and order files; `home` is `Settings.home` (`VT_HOME`). It is created `0600`, opened with append semantics, and
 each row is written `\n`-terminated, flushed and `fsync`ed before the runtime proceeds.
 `report.journal.path` is this absolute path.
 

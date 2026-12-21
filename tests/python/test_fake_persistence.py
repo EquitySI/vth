@@ -1,6 +1,7 @@
 """The fake connector keeps its order book and session across service instances (Spec 33 D9).
 
-The store is ``$VT_HOME/connectors/<connector>-<account>.fake.json``: the credential document
+The store is ``$VT_HOME/connectors/<stem>.fake.json`` (``account_files.account_stem``): the
+credential document
 stays encrypted, while this plain document holds only orders, fills, the sequence and the
 authenticated flag. Two ``ConnectorService`` instances over one home prove a second process reads
 it back.
@@ -17,8 +18,10 @@ from typing import Any
 
 import pytest
 
+from vector_trading.connectors.account_files import account_file
 from vector_trading.connectors.errors import AuthRequired, DuplicateOrder
-from vector_trading.connectors.fake import OTP_CODE
+from vector_trading.connectors.fake import OTP_CODE, FakeConnector, FakeOtpConnector
+from vector_trading.connectors.models import ConnectorConfig, Environment
 from vector_trading.connectors.service import ConnectorService
 
 STORE_MARKER = "secret-store-marker-c0de"
@@ -40,7 +43,47 @@ def _venue(svc: ConnectorService, target: str = "fake:main") -> Any:
 
 
 def _store_file(home: Path, connector: str = "fake", account: str = "main") -> Path:
-    return home / "connectors" / f"{connector}-{account}.fake.json"
+    return account_file(home / "connectors", connector, account, ".fake.json")
+
+
+def test_the_store_is_named_from_the_account_stem(tmp_path: Path) -> None:
+    """``fake-otp:main`` and ``fake:otp-main`` keep two books; ``fake:main`` keeps its name."""
+
+    def book(cls: type[FakeConnector] | type[FakeOtpConnector], account: str) -> Path | None:
+        config = ConnectorConfig(cls.id, account, Environment.SANDBOX)
+        return cls(config, root=tmp_path).store_path
+
+    assert book(FakeConnector, "main") == tmp_path / "fake-main.fake.json"
+    assert book(FakeOtpConnector, "main") == tmp_path / "fake%2Dotp-main.fake.json"
+    assert book(FakeConnector, "otp-main") == tmp_path / "fake-otp%2Dmain.fake.json"
+
+
+def test_two_accounts_that_once_shared_a_book_name_keep_their_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VT_HOME", str(tmp_path))
+
+    async def scenario(home: Path) -> None:
+        async with ConnectorService(home) as svc:
+            svc.add_account("fake-otp:main", environment="sandbox", fields=CREDS)
+            await svc.auth("fake-otp:main")
+            await svc.auth("fake-otp:main", {"otp": OTP_CODE})
+            svc.add_account(
+                "fake:otp-main",
+                environment="sandbox",
+                fields=CREDS,
+                max_order_value=CAP,
+                caps_currency="USDT",
+            )
+            await svc.auth("fake:otp-main")
+            await svc.submit("fake:otp-main", ORDER, dry_run=False, reference_price=MARK)
+        otp = json.loads(_store_file(home, "fake-otp").read_text(encoding="utf-8"))
+        plain = json.loads(_store_file(home, "fake", "otp-main").read_text(encoding="utf-8"))
+        assert (otp["authenticated"], list(otp["orders"])) == (True, [])
+        assert (plain["authenticated"], list(plain["orders"])) == (True, ["c1"])
+        assert not (home / "connectors" / "fake-otp-main.fake.json").exists()
+
+    asyncio.run(scenario(tmp_path))
 
 
 def test_two_services_read_one_order_book(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

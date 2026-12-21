@@ -125,7 +125,11 @@ def _overrides() -> dict[str, dict[str, str]]:
 
 
 def _service(
-    env: Env, clock: Callable[[], datetime] | None = None, actor: str | None = None
+    env: Env,
+    clock: Callable[[], datetime] | None = None,
+    actor: str | None = None,
+    *,
+    move_files: bool = True,
 ) -> "ConnectorService":
     """The service of the home, with the key and field overrides of the process environment.
 
@@ -133,6 +137,8 @@ def _service(
     the service's ``created_at``, the journal and the report agree (Spec 35 section 5). ``actor``
     is who the call is for, in the audit and the account trail (Spec 33 section 14.6): the
     command's own (``env.actor``) unless the caller names one, as ``export actions confirm`` does.
+    ``move_files=False`` skips the account file move; only ``halt`` passes it, after the move
+    refused (``_halt_while_move_pending``).
     """
     from vector_trading.connectors.credentials import FileStore
     from vector_trading.connectors.service import ConnectorService, utc_now
@@ -155,6 +161,7 @@ def _service(
             abandoned=gone,
             on_alert=on_alert,
             actor=who,
+            move_files=move_files,
         )
     return ConnectorService(
         home,
@@ -164,7 +171,41 @@ def _service(
         abandoned=gone,
         on_alert=on_alert,
         actor=who,
+        move_files=move_files,
     )
+
+
+def _halt_while_move_pending(env: Env, target: str, reason: str, refused: Exception) -> Result:
+    """``halt`` when building the service was refused by the account file move.
+
+    The halt file is written under the account's own name (``account_files.account_stem``) from
+    the key alone. When the account document can be read, the halt is recorded in the account
+    trail and raises its alert as any halt does; when it cannot, the output says so. The output
+    says that the move is pending and names its refusal.
+    """
+    from vector_trading.connectors import account_files
+    from vector_trading.connectors.errors import ConnectorError
+    from vector_trading.connectors.service import AccountRef, utc_now
+    from vector_trading.services.bots.audit import format_audit_timestamp
+
+    ref = AccountRef.parse(target)
+    service = _service(env, move_files=False)
+    notes = [f"the account file move is pending: {refused}"]
+    account: dict[str, Any] | None = None
+    try:
+        service.halt(ref.key, reason)
+    except ConnectorError as unread:
+        at = format_audit_timestamp(utc_now())
+        account_files.write_halt(service.root, ref.connector, ref.account, at, reason)
+        notes.append(
+            f"the account document of {ref.key} cannot be read ({unread}): the halt is not "
+            "recorded in the account trail and raised no alert."
+        )
+    else:
+        account = service.get_account(ref.key)
+    result = _change("halt", ref.key, account=account, reason=reason or None)
+    result.warnings.extend(notes)
+    return result
 
 
 def _cancelled() -> Exception:
@@ -1027,7 +1068,12 @@ def add(app: typer.Typer) -> None:
         reason: Annotated[str, typer.Option("--reason", help="Why; kept in the halt file.")] = "",
     ) -> Result:
         """Write the halt file: every submit is refused until resume (cancel still works)."""
-        service = _service(env)
+        from vector_trading.connectors.account_files import MoveRefused
+
+        try:  # only halt goes on when the account file move is refused
+            service = _service(env)
+        except MoveRefused as refused:
+            return _halt_while_move_pending(env, target, reason, refused)
         done = service.halt(target, reason)
         return _change(
             "halt", done["key"], account=service.get_account(target), reason=reason or None

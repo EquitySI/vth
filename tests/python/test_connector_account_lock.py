@@ -28,11 +28,21 @@ from vector_trading.connectors.errors import (
     ConstraintViolation,
     RateLimited,
 )
-from vector_trading.connectors.fake import FakeConnector, FakeSharedHostConnector
-from vector_trading.connectors.models import AuthStep, ConnectorConfig, OrderAck, OrderRequest
+from vector_trading.connectors.fake import FakeConnector, FakeOtpConnector, FakeSharedHostConnector
+from vector_trading.connectors.models import (
+    AuthStep,
+    ConnectorConfig,
+    Environment,
+    OrderAck,
+    OrderRequest,
+    Side,
+)
 from vector_trading.connectors.service import AccountRef, ConnectorService, OrderAudit
-from vector_trading.services import drift
+from vector_trading.services import connector_health, drift
 from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.execution import ParentOrder, PriceRule, Slice
+from vector_trading.services.execution.journal import ExecJournal, journal_path, plan_document
+from vector_trading.services.execution.models import Window
 from vector_trading.services.export.journals import OrdersSource
 
 T0 = datetime(2026, 11, 24, 9, 0, tzinfo=UTC)
@@ -472,7 +482,7 @@ async def test_earlier_file_names_move_with_content_and_mode_once(tmp_path: Path
     assert account_files.migrate(root, lambda: [("fake-shared", "main")]) == [
         (f"{EARLIER}{suffix}", f"{OWN}{suffix}")
         for suffix in account_files.ACCOUNT_SUFFIXES
-        if suffix != ".audit-checked.jsonl"
+        if suffix not in (".audit-checked.jsonl", *LATER_SUFFIXES)
     ]
     after = files(root)
     assert after == {name.replace(EARLIER, OWN): value for name, value in before.items()}
@@ -641,6 +651,221 @@ def test_a_sandbox_account_stays_halted_after_the_move(tmp_path: Path) -> None:
     assert svc.halted(target)
     assert (root / f"{own}.halt").is_file() and (root / f"{own}.enc").is_file()
     assert not list(root.glob("bybit-sandbox-Desk-1.*"))
+
+
+# ---------------------------- the execution journal, doctor record and fake order book move too
+
+#: The suffixes of the files an account gains beside its credentials, halt and journals.
+LATER_SUFFIXES = (".exec.jsonl", ".health.json", ".fake.json")
+CHECKED = [{"name": "fields", "ok": True}]
+
+
+def test_the_two_accounts_of_one_earlier_name_have_six_file_names(tmp_path: Path) -> None:
+    root = tmp_path / "connectors"
+    names = set()
+    for cls, account in ((FakeOtpConnector, "main"), (FakeConnector, "otp-main")):
+        key = f"{cls.id}:{account}"
+        names.add(journal_path(tmp_path, cls.id, account))
+        names.add(connector_health.health_path(root, key))
+        config = ConnectorConfig(cls.id, account, Environment.SANDBOX)
+        names.add(cls(config, root=root).store_path)
+    assert {path.name for path in names} == {
+        "fake%2Dotp-main.exec.jsonl", "fake%2Dotp-main.health.json", "fake%2Dotp-main.fake.json",
+        "fake-otp%2Dmain.exec.jsonl", "fake-otp%2Dmain.health.json", "fake-otp%2Dmain.fake.json",
+    }  # fmt: skip
+    assert {path.parent for path in names} == {root}
+    assert set(LATER_SUFFIXES) < set(account_files.ACCOUNT_SUFFIXES)
+    assert account_files.ACCOUNT_SUFFIXES[-1] == ".enc"
+    assert journal_path(tmp_path, "fake", "main") == root / "fake-main.exec.jsonl"
+    assert connector_health.health_path(root, "fake:main") == root / "fake-main.health.json"
+    main = ConnectorConfig("fake", "main", Environment.SANDBOX)
+    assert FakeConnector(main, root=root).store_path == root / "fake-main.fake.json"
+
+
+def booked_venues(home: Path, **kwargs: Any) -> ConnectorService:
+    """``two_venues``, with the order book of ``fake-shared`` kept in the home."""
+    root = home / "connectors"
+
+    class Booked(FakeSharedHostConnector):
+        def __init__(
+            self,
+            config: ConnectorConfig,
+            http: httpx.AsyncClient | None = None,
+            clock: Callable[[], datetime] | None = None,
+        ) -> None:
+            super().__init__(config, http, clock, root=root)
+
+    return ConnectorService(
+        home, clock=lambda: T0, connectors={"fake": MemoryFake, "fake-shared": Booked}, **kwargs
+    )
+
+
+def plan_row(target: str) -> dict[str, Any]:
+    window = Window(T0, T0 + timedelta(minutes=10), timedelta(minutes=5))
+    parent = ParentOrder(
+        parent_id="p-1",
+        account=target,
+        symbol="BTCUSDT",
+        side=Side.BUY,
+        qty=Decimal("0.02"),
+        limit_price=None,
+        window=window,
+        algo="twap",
+        options={},
+    )
+    slices = tuple(
+        Slice(index, T0 + timedelta(minutes=5 * index), Decimal("0.01"), PriceRule.MARKET, None)
+        for index in range(2)
+    )
+    return plan_document(parent=parent, slices=slices, attempt=1, at=T0, profile="default")
+
+
+async def every_file(home: Path) -> str:
+    """Trade on ``SHARED``, run its doctor record and journal one plan; returns its created_at."""
+    root = home / "connectors"
+    async with booked_venues(home) as svc:
+        await trade(svc, SHARED, "s1")
+        created = svc.get_account(SHARED)["created_at"]
+    connector_health.record(root, SHARED, created, T0, CHECKED)
+    ExecJournal(journal_path(home, "fake-shared", "main")).append(plan_row(SHARED))
+    (root / f"{OWN}.fake.json.lock").unlink(missing_ok=True)
+    return str(created)
+
+
+def read_back(home: Path, created: str) -> None:
+    """The journal, the doctor record and the order book of ``SHARED`` read under their names."""
+    root = home / "connectors"
+    rows = ExecJournal(journal_path(home, "fake-shared", "main")).read()
+    assert [(row["row"], row["connector"], row["account"]) for row in rows] == [
+        ("plan", "fake-shared", "main")
+    ]
+    assert connector_health.read(root, SHARED, created) == connector_health.Health(T0, True, ())
+    config = ConnectorConfig("fake-shared", "main", Environment.SANDBOX)
+    venue = FakeSharedHostConnector(config, root=root)
+    assert venue.store_path == root / f"{OWN}.fake.json"
+    assert list(venue._orders) == ["s1"]
+
+
+@sync
+async def test_the_journal_record_and_book_move_with_the_service_build(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    root = home / "connectors"
+    created = await every_file(home)
+    moved = to_earlier_names(root)
+    assert {f"{EARLIER}{suffix}" for suffix in LATER_SUFFIXES} <= set(moved)
+    before = files(root)
+
+    booked_venues(home)
+    after = files(root)
+    assert after == {name.replace(EARLIER, OWN): value for name, value in before.items()}
+    read_back(home, created)
+    booked_venues(home)
+    assert files(root) == after
+
+
+@sync
+async def test_an_interrupted_move_of_the_later_files_is_finished(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    root = home / "connectors"
+    created = await every_file(home)
+    to_earlier_names(root)
+    before = files(root)
+    # Cut after the link of the journal, and after the whole move of the doctor record.
+    os.link(root / f"{EARLIER}.exec.jsonl", root / f"{OWN}.exec.jsonl")
+    (root / f"{EARLIER}.health.json").rename(root / f"{OWN}.health.json")
+
+    booked_venues(home)
+    assert files(root) == {name.replace(EARLIER, OWN): value for name, value in before.items()}
+    read_back(home, created)
+
+
+@pytest.mark.parametrize("suffix", LATER_SUFFIXES)
+@sync
+async def test_a_later_file_whose_earlier_name_two_accounts_had_moves_nothing(
+    tmp_path: Path, suffix: str
+) -> None:
+    home = tmp_path / "home"
+    root = home / "connectors"
+    await every_file(home)
+    async with booked_venues(home) as svc:
+        await trade(svc, OTHER, "o1")
+        # An account whose own files could move: the refusal moves none of them either.
+        svc.add_account("fake:Desk-1", environment="sandbox", fields=CREDS)
+    connector_health.record(root, "fake:Desk-1", None, T0, CHECKED)
+    to_earlier_names(root, "fake-%44esk%2D1", "fake-Desk-1")
+    (root / f"{OWN}{suffix}").rename(root / f"{EARLIER}{suffix}")
+    before = files(root)
+
+    with pytest.raises(account_files.MoveRefused) as caught:
+        booked_venues(home)
+    message = str(caught.value)
+    assert f"{EARLIER}{suffix}" in message and SHARED in message and OTHER in message
+    assert "No file was changed" in message
+    assert caught.value.code == "CONNECTOR_CONFIG"
+    assert files(root) == before
+
+
+@sync
+async def test_a_journal_whose_plan_row_names_one_of_two_accounts_still_moves_nothing(
+    tmp_path: Path,
+) -> None:
+    """The plan row of a journal is not used to give a name two accounts had to one of them."""
+    home = tmp_path / "home"
+    root = home / "connectors"
+    await every_file(home)
+    async with booked_venues(home) as svc:
+        await trade(svc, OTHER, "o1")
+    (root / f"{OWN}.exec.jsonl").rename(root / f"{EARLIER}.exec.jsonl")
+    (plan,) = ExecJournal(root / f"{EARLIER}.exec.jsonl").read()
+    assert (plan["connector"], plan["account"]) == ("fake-shared", "main")
+    before = files(root)
+
+    with pytest.raises(account_files.MoveRefused):
+        booked_venues(home)
+    assert files(root) == before
+
+
+@pytest.mark.parametrize("suffix", LATER_SUFFIXES)
+@sync
+async def test_a_later_file_under_both_names_moves_nothing(tmp_path: Path, suffix: str) -> None:
+    home = tmp_path / "home"
+    root = home / "connectors"
+    await every_file(home)
+    to_earlier_names(root)
+    # A half-moved home where a process wrote the new name while the earlier one stayed.
+    (root / f"{OWN}{suffix}").write_bytes(b"written under the new name\n")
+    before = files(root)
+
+    with pytest.raises(account_files.MoveRefused) as caught:
+        booked_venues(home)
+    assert f"{EARLIER}{suffix}" in str(caught.value) and f"{OWN}{suffix}" in str(caught.value)
+    assert files(root) == before
+
+
+@sync
+async def test_stale_temporary_files_and_folders_of_an_earlier_name_stay(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    root = home / "connectors"
+    await every_file(home)
+    moved = to_earlier_names(root)
+    stale = {
+        f".{EARLIER}.exec.jsonl.tmp.123.0": b"half a row",
+        f".{EARLIER}.health.json.tmp.123.1": b"{",
+        f".{EARLIER}.fake.json.tmp.123.2": b"",
+        f"{EARLIER}.fake.json.lock": b"",
+    }
+    for name, data in stale.items():
+        (root / name).write_bytes(data)
+    (root / f"{EARLIER}.unknown.json").write_bytes(b"{}")
+    (root / f"{EARLIER}-folder.health.json").mkdir()
+    before = files(root)
+
+    booked_venues(home)
+    assert files(root) == {
+        (name.replace(EARLIER, OWN) if name in moved else name): value
+        for name, value in before.items()
+    }
+    assert (root / f"{EARLIER}-folder.health.json").is_dir()
 
 
 # ------------------------------------------------- document changes hold the account lock

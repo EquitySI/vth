@@ -247,6 +247,38 @@ def test_live_without_a_cap_refuses_and_sends_nothing(pbt: Pbt, home: Path) -> N
     assert fake_orders(home).get("orders", {}) == {}
 
 
+def test_the_journal_is_named_from_the_account_stem_and_moves_with_its_files(
+    pbt: Pbt, home: Path
+) -> None:
+    out = pbt(
+        "connectors", "add", "fake", "--account", "Desk-1", "--env", "sandbox",
+        "--fields-file", "-", "--json", input=CREDENTIALS,
+    )  # fmt: skip
+    assert out.code == 0, out.stdout + out.stderr
+    assert pbt("connectors", "auth", "fake:Desk-1", "--json").code == 0
+    args = (
+        "exec", "run", "--account", "fake:Desk-1", "--symbol", "BTCUSDT", "--side", "buy",
+        "--qty", "0.301", "--algo", "twap", "--window", f"{START}/{END}", "--interval", "30m",
+        "--json",
+    )  # fmt: skip
+    root = home / "connectors"
+    stem = "fake-%44esk%2D1"
+    first = envelope(pbt(*args))["data"]
+    assert first["journal"]["path"] == str(root / f"{stem}.exec.jsonl")
+    written = journal_rows(first)
+    assert [row["row"] for row in written] == ["plan", "run_started"]
+    assert (root / f"{stem}.fake.json").is_file()
+    for path in sorted(root.glob(f"{stem}.*")):
+        path.rename(root / ("fake-Desk-1" + path.name[len(stem) :]))
+
+    second = envelope(pbt(*args))["data"]
+    assert second["journal"]["path"] == first["journal"]["path"]
+    assert journal_rows(second)[: len(written)] == written
+    # Only the fake book's empty lock file keeps its earlier name; the lock is taken by name.
+    assert [path.name for path in root.glob("fake-Desk-1.*")] == ["fake-Desk-1.fake.json.lock"]
+    assert (root / f"{stem}.fake.json").is_file()
+
+
 def test_the_json_report_has_the_documented_shape(pbt: Pbt) -> None:
     add_account(pbt, cap="100000")
     document = envelope(run(pbt))

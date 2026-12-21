@@ -296,8 +296,9 @@ order or a last-trade price.
 
 ## 9. The journal
 
-The runtime appends one JSONL file per account: `$VT_HOME/connectors/<connector>-<account>.exec.jsonl`
-(created `0600`). The report's `journal.path` is this absolute path and `journal.plan_hash` is the
+The runtime appends one JSONL file per account: `$VT_HOME/connectors/<stem>.exec.jsonl`
+(created `0600`), with the account's stem of Spec 33 section 5.6: `fake-main.exec.jsonl` for
+`fake:main`, `fake-%44esk%2D1.exec.jsonl` for `fake:Desk-1`. The report's `journal.path` is this absolute path and `journal.plan_hash` is the
 plan's content hash. The plan row is written **before** the first send; the later rows are
 `run_started`, `slice_due`, `slice_sent`, `slice_skipped`, `slice_failed`, `slice_duplicate`,
 `cancel_sent`, `run_done`, `run_expired` and `run_stopped`. A rerun reuses a plan with the same

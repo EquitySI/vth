@@ -1,6 +1,7 @@
 """The append-only execution journal of Spec 35 section 11.
 
-One file per account: ``<home>/connectors/<connector>-<account>.exec.jsonl``. It records what
+One file per account: ``<home>/connectors/<stem>.exec.jsonl``, with the stem of
+``account_files.account_stem``. It records what
 never reached the service (the plan, skipped and failed slices, the terminal row) and is not an
 audit: ``ConnectorService`` writes the money rows. A corrupted plan row is
 ``EXEC_PARENT_CONFLICT`` and nothing is sent.
@@ -16,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from vector_trading.connectors.account_files import account_file
 from vector_trading.connectors.base import CONTRACT_REVISION
 from vector_trading.services.execution.errors import ExecutionParentConflict
 from vector_trading.services.execution.models import ParentOrder, Slice, iso_z
@@ -50,8 +52,8 @@ _SLICE_FIELDS = ("index", "due_at", "qty", "price_rule", "price", "weight")
 
 
 def journal_path(home: Path, connector: str, account: str) -> Path:
-    """``<home>/connectors/<connector>-<account>.exec.jsonl``."""
-    return Path(home) / "connectors" / f"{connector}-{account}.exec.jsonl"
+    """``<home>/connectors/<stem>.exec.jsonl``, the stem of ``account_files.account_stem``."""
+    return account_file(Path(home) / "connectors", connector, account, ".exec.jsonl")
 
 
 def plan_document(
