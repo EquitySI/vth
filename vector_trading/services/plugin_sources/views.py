@@ -19,7 +19,7 @@ from typing import Any
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.extensions import ids
 from vector_trading.extensions.catalog import CatalogEntry, version_key
-from vector_trading.extensions.contracts import PLUGIN_KINDS, plugin_kind
+from vector_trading.extensions.contracts import PLUGIN_KINDS, V1_KIND_OF, plugin_kind
 from vector_trading.extensions.manifest import parse_js_manifest
 from vector_trading.services.plugin_js_store import _host, _pm, _root
 from vector_trading.services.plugin_review_facts import PACKAGE_KINDS, restart_pending
@@ -189,14 +189,15 @@ def _python_pinned(name: str) -> bool:
 LISTING_KINDS = (*PLUGIN_KINDS, "all", "js", "source", "python")
 
 
-def _wanted(entry: CatalogEntry, kind: str) -> bool:
+def _wanted(entry_kind: str, kind: str) -> bool:
+    """Whether a line of the version 1 catalog kind ``entry_kind`` is listed for ``kind``."""
     if kind == "all":
         return True
     if kind == "python":
-        return entry.kind in PACKAGE_KINDS
+        return entry_kind in PACKAGE_KINDS
     if kind == "source":
-        return entry.kind == "source"
-    return entry.plugin_kind == plugin_kind(kind)
+        return entry_kind == "source"
+    return V1_KIND_OF[entry_kind] == plugin_kind(kind)  # type: ignore[index]
 
 
 def _record(kind: str, item_id: str) -> dict[str, Any] | None:
@@ -331,7 +332,7 @@ def catalog_listing(kind: str, *, sources: Sequence[PluginSource] | None = None)
             continue
         first = first or catalog
         for listing in catalog.entries:
-            if _wanted(listing.entry, kind):
+            if _wanted(listing.entry.kind, kind):
                 entries.append(_listed(source, catalog, listing))
     if first is None:
         raise failure or CatalogUnavailable("catalog unavailable")
