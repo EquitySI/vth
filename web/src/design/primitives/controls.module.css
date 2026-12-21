@@ -474,7 +474,14 @@
 
 /* A box on its own (a row selector) is 16 px: its label grows the press area round it to the 24 px of the smallest target. */
 .toggle[data-pad] {
+  isolation: isolate;
   position: relative;
+}
+
+/* The box stays above the label round it, so a press on the box is the box's own. */
+.toggle[data-pad] .checkbox {
+  position: relative;
+  z-index: 1;
 }
 
 .padLabel {

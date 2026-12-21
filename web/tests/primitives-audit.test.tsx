@@ -381,6 +381,9 @@ describe("the shared base at the design's commit", () => {
     expect(box.parentElement).toHaveAttribute("data-pad", "true");
     const pad = container.querySelector<HTMLLabelElement>(`label[for="${box.id}"]`);
     expect(pad).toHaveAttribute("aria-hidden", "true");
+    // The name is the box's alone, and the box lies above the label round it.
+    expect(pad).toHaveTextContent("");
+    expect(rule(controlsCss, ".toggle[data-pad] .checkbox")).toContain("z-index: 1");
     fireEvent.click(pad!);
     expect(onChange).toHaveBeenCalledWith(true);
     expect(rule(controlsCss, ".padLabel")).toContain("inset: calc((var(--target-min) - var(--space-5)) / -2)");

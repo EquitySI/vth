@@ -364,9 +364,8 @@ export function Checkbox({ label, checked, onChange, hint, disabled, busy = fals
         </label>
       ) : null}
       {hideLabel && !fillRow ? (
-        <label className={css.padLabel} htmlFor={id} aria-hidden="true">
-          <span className={css.fillText}>{label}</span>
-        </label>
+        // The box has its name: the label around it only widens the press, and holds no second copy of the name.
+        <label className={css.padLabel} htmlFor={id} aria-hidden="true" />
       ) : null}
       {working ? (
         <span className={css.checkboxBusy}>
