@@ -122,3 +122,17 @@ def test_an_unbound_client_follows_a_redirect_as_before(local_server: str) -> No
         client.close()
 
     assert _Recorder.paths == [("127.0.0.1", "/to-other"), ("localhost", "/landed")]
+
+
+def test_a_source_class_that_names_no_hosts_sends_nothing(local_server: str) -> None:
+    class Plain(base.Source):
+        id = "plain"
+
+    source = Plain(Http(retries=0))
+    try:
+        with pytest.raises(DataError, match=r"source 'plain' asked for 127\.0\.0\.1.*no host"):
+            source.http.get_json(local_server)
+    finally:
+        source.http.close()
+
+    assert _Recorder.paths == []

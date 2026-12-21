@@ -243,8 +243,11 @@ mistakes; for `execution` the AST lint forbids network imports. Neither stops ma
 A source class names its hosts in the class attribute `hosts` (lower-case host names, no scheme or
 port), the same list as the manifest's. `Source.__init__` binds `self.http` to the class: the client
 refuses a request to a host the class does not name before it is sent, and follows a redirect only
-to a host the class names. Every built-in source names its hosts (`synthetic` names none and
-reaches none). Bound clients of one download share one connection, and each spaces its own requests by its class's `min_delay`, so
+to a host the class names. A class that names no hosts (`hosts = None`) reaches none, like
+`synthetic` (`hosts = ()`). Every built-in source names its hosts. A client `vth` builds with no
+source is bound to the hosts of its job, kept as data in the code: the release check reaches
+`api.github.com` only, and the market lists and `rank` of a source reach only that source's hosts.
+No redirect is followed from https to plain http. Bound clients of one download share one connection, and each spaces its own requests by its class's `min_delay`, so
 each leg of a download keeps its source's pace. `Http` lives in
 `vector_trading/services/sources/http.py`; `sources.base` and `extensions.contracts` still name it.
 
@@ -1539,7 +1542,7 @@ POST /api/v1/plugins/pin                         changePinRequest      -> change
 
 | `$defs` name | Fields |
 |---|---|
-| `catalogListing` | `{schema: "vt.plugins.catalog.v1", kind, revision, checked_at, changes, reason, entries}`. `entries` is one `{name, title, kind, latest, versions: [{version, yanked}], installed, current, pinned, update_available}` per plugin of the default catalog; `changes` and `reason` are those of `vt.plugins.list.v1` (Spec 37 section 3): the page offers a click only when `changes` is `terminal`. CCR-41-14: an entry also carries `adds`, `icon` and `restart_pending`. CCR-41-15: an entry also carries `installed_from`, the `source` object of the package's `vt.plugins.list.v1` item (Spec 37 section 3), null for a JS plugin, a profile, a dataset and a package that is not installed |
+| `catalogListing` | `{schema: "vt.plugins.catalog.v1", kind, revision, checked_at, changes, reason, entries}`. `entries` is one `{name, title, kind, latest, versions: [{version, yanked}], installed, current, pinned, update_available}` per plugin of the default catalog; `changes` and `reason` are those of `vt.plugins.list.v1` (Spec 37 section 3): the page offers a click only when `changes` is `terminal`. CCR-41-14: an entry also carries `adds`, `icon` and `restart_pending`. CCR-41-15: an entry also carries `installed_from`, the `source` object of the package's `vt.plugins.list.v1` item (Spec 37 section 3), whose URL holds scheme, host and path only, null for a JS plugin, a profile, a dataset and a package that is not installed |
 | `changePrepareRequest` | `{kind: "js"\|"python", action: "install"\|"update"\|"remove"\|"use", name, version?: "latest"\|X.Y.Z, allow_yanked?: bool}`. `version` defaults to `latest`. `use` is JS only and names an installed version (a rollback needs no download); a Python rollback is `install` of an older catalog version. **There is no `url`, no `path` and no `commit`: any other field is invalid** |
 | `changePrepareResponse` | `{confirm_id, expires_at, review}` |
 | `changeReview` (`review`) | `{kind, name, from_version, to_version, commit, source_url, manifest, widened, yanked, runs_code, files, size_bytes}`: `commit` is the full 40-hex commit the install is pinned to (a JS plugin: the catalog revision it is read at); `source_url` the default repository; `manifest` is the JS manifest (`permissions`, `connect`, `sends`, `host_api`) or the Python `[tool.vth]` (`kind`, `contract_revision`, `hosts`, `sends`, `credentials`), null for a remove; `widened` is `changeWidened`, `{permissions, hosts, credentials}`, what the new version adds over the installed one and empty otherwise; `yanked` says the chosen version is yanked; `runs_code` is true for a Python package; `files` and `size_bytes` count what would be installed. CCR-41-14: `distribution`, `imports_as` and `contract_revision` of a package, null for any other kind |

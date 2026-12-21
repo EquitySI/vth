@@ -34,7 +34,7 @@ from vector_trading.errors import ConfigError, DataError
 from vector_trading.product import PUBLIC_REPOSITORY as REPOSITORY
 from vector_trading.services import release_keys, release_trust
 from vector_trading.services.release_trust import MAX_LOCK_BYTES, MAX_SIGNATURE_BYTES
-from vector_trading.services.sources.base import USER_AGENT, Http, NotFound
+from vector_trading.services.sources.http import RELEASE_CHECK_HOSTS, USER_AGENT, Http, NotFound
 from vector_trading.version import __version__
 
 __all__ = [
@@ -185,7 +185,7 @@ def check_update(
         hit = _cache.get(include_prerelease)
         if not force and hit is not None and clock() - hit[0] < CACHE_TTL_SECONDS:
             return copy.deepcopy(hit[1])
-    client = http or Http(retries=2)
+    client = (http or Http(retries=2)).bound("updater", RELEASE_CHECK_HOSTS, 0.0)
     try:
         release = _newest_release(client, include_prerelease)
     finally:

@@ -396,6 +396,30 @@ def test_a_nonsense_answer_is_a_data_error(answer: Any) -> None:
         updater.check_update(Http(transport=transport))
 
 
+def test_the_release_check_reaches_api_github_com_only() -> None:
+    hub = GitHub(latest=release("v9.0.0"))
+    assert updater.check_update(hub.http(), force=True)["latest_version"] == "9.0.0"
+    assert hub.requests and {httpx.URL(u).host for u in hub.requests} == {"api.github.com"}
+
+
+@pytest.mark.parametrize(
+    "target", ["https://evil.example/releases/latest", "http://api.github.com/releases/latest"]
+)
+def test_the_release_check_follows_no_redirect_away_from_api_github_com_over_https(
+    target: str,
+) -> None:
+    sent: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(str(request.url))
+        return httpx.Response(302, headers={"Location": target})
+
+    http = Http(transport=httpx.MockTransport(answer), retries=0)
+    with pytest.raises(DataError, match=r"evil\.example|left https"):
+        updater.check_update(http, force=True)
+    assert [httpx.URL(u).host for u in sent] == ["api.github.com"]
+
+
 # -- trusted addresses ----------------------------------------------------------------------------
 
 
