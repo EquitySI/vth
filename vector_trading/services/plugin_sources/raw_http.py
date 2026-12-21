@@ -27,7 +27,6 @@ __all__ = [
     "RAW_HOST",
     "TEXT_BYTES",
     "TIMEOUT_SECONDS",
-    "WHEEL_BYTES",
     "RawHttp",
     "RawTransport",
     "Reply",
@@ -40,8 +39,6 @@ RAW_BRANCH = "main"
 CATALOG_BYTES = 1_000_000
 IMAGE_BYTES = 400_000
 TEXT_BYTES = 20_000
-#: The cap of a prebuilt wheel (``RawSource.fetch_wheel``).
-WHEEL_BYTES = 15_000_000
 TIMEOUT_SECONDS = 10.0
 
 _USER_AGENT = "vth-plugins"

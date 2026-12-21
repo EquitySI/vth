@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from vector_trading.extensions import check
+from vector_trading.extensions import check, check_repo
 from vector_trading.extensions.rules import Finding
 
 ONLY_YANKED = check.FIXTURES / "JS-API" / "bad-only-yanked"
@@ -98,7 +98,7 @@ def test_the_secret_scan_still_fails_an_entry_whose_every_version_is_yanked(
 
 @pytest.mark.parametrize("type_", ["plugin", "profile", "dataset"])
 def test_each_copy_kind_with_every_version_yanked_passes(type_: str, tmp_path: Path) -> None:
-    entry = tmp_path / check._FIXTURE_ENTRY[type_]
+    entry = tmp_path / check_repo.FIXTURE_ENTRY[type_]
     shutil.copytree(check.FIXTURES / "_base" / type_, entry)
     for static in (False, True):
         report = check.run(type_, entry, static=static, yanked=["1.0.0"])

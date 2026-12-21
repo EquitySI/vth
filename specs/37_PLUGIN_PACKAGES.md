@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Built. Amended by CCR-37-1 to CCR-37-15 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. CCR-37-16 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, PLG-36): the prebuilt-wheel install of a native package (sections 6 and 12). The amended text is marked; it is built (PLG-02, PLG-03, PLG-13 to PLG-15, PLG-28 and PLG-36, [Spec 41](41_EXTENSION_INTERFACES.md) section 14). |
+| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Built. Amended by CCR-37-1 to CCR-37-15 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. CCR-37-16 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, PLG-36): the prebuilt-wheel install of a native package (sections 6 and 12), withdrawn by CCR-37-17. CCR-37-17 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-02): the five plugin kinds in `list`, `pins.json` v2, the record folders and `vth plugins migrate` (section 3.1); every package is built from its source. The amended text is marked; it is built (PLG-02, PLG-03, PLG-13 to PLG-15, PLG-28 and FINAL-02, [Spec 41](41_EXTENSION_INTERFACES.md) section 14). |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/services/plugin_manager.py`, `vector_trading/services/plugin_sources/` (the source rules and the inspect), `vector_trading/services/plugin_check.py` (`direct_url.json` and the check child), `vector_trading/cli/commands/plugins.py`, `docs/cli/14_plugins.md`, `web/src/pages/Plugins.tsx`, `web/src/screens/plugins/`, `web/src/api/plugins.ts` |
 | **Amends** | [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2, [Spec 30](30_MOBILE_REMOTE.md) section 4.2, [Spec 31](31_BOT_MODE.md) section 5.3 |
@@ -157,13 +157,9 @@ query or fragment; a `file:` folder shows its path):
 * `{"kind": "git", "url": ..., "commit": ..., "folder": ...}`: the record has `vcs_info`; `folder`
   is the record's `subdirectory`, or null (CCR-37-6);
 * `{"kind": "folder", "path": ..., "editable": bool}`: the record has `dir_info`;
-* `{"kind": "wheel", "id", "name", "version", "source", "repo", "file", "sha256"}` (PLG-43,
-  section 6.1): the record has `archive_info` of a local file, and a line of the wheel record
-  matches it: `id` and `name` are the package id, `source` the source id, `repo` the catalog
-  repository, `file` the wheel's path there (`wheels/<id>/<version>/<name>.whl`) and `sha256` its
-  digest;
-* `{"kind": "other", "url": ...}`: any other record (for example `archive_info` with no matching
-  line of the wheel record, such as a wheel installed before PLG-43);
+* `{"kind": "other", "url": ...}`: any other record (for example `archive_info`, such as a
+  package installed from a catalog wheel before CCR-37-17; the `wheel` source of PLG-43 is
+  withdrawn);
 * `null`: not installed, or no `direct_url.json` (an install from a package index).
 
 > Changed by CCR-37-6 ([Spec 41](41_EXTENSION_INTERFACES.md) sections 9.1 and 11). `items` holds
@@ -195,6 +191,55 @@ cannot run `-m`: every item is `not_installed` and `changes` is `"none"`.
 > catalog shows `source: community:<id>` in `vth profiles list`, and a built-in profile shows
 > `source: built-in`.
 
+### 3.1 The five kinds, the records and `vth plugins migrate` (CCR-37-17)
+
+> Added by CCR-37-17 ([Spec 41](41_EXTENSION_INTERFACES.md) sections 1.1 and 11, FINAL-02).
+
+The `kind` of an item is one of the plugin kinds of Spec 41 section 1.1: `connector` (was
+`connectors`), `execution`, `dataset` (a source package; was `source`) and `profile`. The catalog
+rows are `connector` and `execution`. `group`, `name`, `package`, `provides` and every connector
+id, source id and algorithm name are unchanged, so installs, journals and the settings that name
+them keep working.
+
+**Records.** An installed profile is recorded in `~/.vector-trading/plugins/profile/<file>.json`
+and an installed dataset in `plugins/dataset/<file>.json`. The former folders `plugins/profiles/`
+and `plugins/datasets/` are still read; a file of the same name in the new folder wins, and a
+write or a remove goes to the new folder and deletes the former file.
+
+**Pins.** `pins.json` is `{"schema": "vt.plugins.pins.v2", "connector": {}, "dataset": {},
+"execution": {}, "page": {}}`, each table `{<id>: <version>}`; an id is in one table only. A
+`vt.plugins.pins.v1` file (`{"python": {}, "js": {}}`) is still read: its `js` rows are the `page`
+table and its `python` rows are pins of their id until they are sorted. A pin written to a v1 file
+writes the file as v2 and keeps the rows it could not sort under `python`.
+
+```text
+vth plugins migrate [--json]
+```
+
+`migrate` (terminal only, `vt.plugins.migrate.v1`, under the plugin lock) moves every record of
+the former folders to the new one and sorts the `python` pins into the tables of their kinds: the
+kind of the installed package, else of its line in the local copy of the catalog (no request is
+sent). It returns `{status, moved, kept, pins: {schema, sorted, unplaced}}`:
+
+| Field | Meaning |
+|---|---|
+| `status` | `changed` when a file moved or `pins.json` was written, else `unchanged` |
+| `moved` | `[{kind, file, from, to}]`: each record moved; a former file whose bytes equal the new one is deleted and listed here |
+| `kept` | `[{kind, file, from, to}]`: a former record left in place because the new folder holds another file of that name; the new one is read, and the person deletes the one they do not want |
+| `pins.schema` | the schema of `pins.json` after the run, or null when there is no file |
+| `pins.sorted`, `pins.unplaced` | the v1 pins sorted into a table, and those whose kind is unknown (still read) |
+
+It is idempotent: a second run moves nothing, writes nothing and is `unchanged`. Nothing runs it
+by itself; an install, update, remove or pin reads both layouts, so a machine that never runs it
+keeps working.
+
+**Rollback.** An older core reads only the former folders and a v1 `pins.json`. To go back, move
+`plugins/profile/*.json` to `plugins/profiles/` and `plugins/dataset/*.json` to
+`plugins/datasets/`; an older core reads a v2 `pins.json` as no pins, so pin again. The catalog
+cannot be rolled back in place: the core refuses a catalog whose `revision` is lower than its
+copy's (section 12), so a rollback of the community catalog republishes the older index under a
+higher revision (`CORE_REVISION`).
+
 ## 4. The three changes and the source rules
 
 ```text
@@ -225,7 +270,9 @@ vth plugins remove <name>
 > Changed by CCR-37-14 (built by PLG-19; `contracts.NAMESPACED_FOLDER_PATTERN` holds the rule).
 > `install` takes an id: `vth plugins install kimnt93.ppo [--version V]` (also `kimnt93/ppo`)
 > installs from the default repository, and the click does the same. The developer path is
-> `--url <repo> --folder execution/kimnt93.ppo`. For a namespaced package the `--folder` regex is
+> `--url <repo> --folder execution/kimnt93.ppo` (CCR-37-17: or the version folder of a v2
+> catalog, `<kind>/<owner>/<name>/<version>` with `<kind>` `connector`, `dataset` or `execution`,
+> `contracts.KIND_FOLDER_PATTERN`). For a namespaced package the `--folder` regex is
 > `^(data|execution|broker)/[a-z0-9][a-z0-9.-]*$` (still no `.` or `..` segment, no second slash, no
 > leading dot), the folder is `<kind folder>/<id>`, and the inspect step also demands that
 > `[project].name` equals the id and that the package holds the import path
@@ -410,76 +457,15 @@ commit vth inspected and records it as `commit_id` in `direct_url.json`.
 source, or a commit that is gone from the remote, and the environment is broken in between.
 Staging changes nothing until the build has passed.
 
-### 6.1 A prebuilt wheel (CCR-37-16)
+### 6.1 A prebuilt wheel (CCR-37-16, withdrawn)
 
-> Added by CCR-37-16 ([Spec 41](41_EXTENSION_INTERFACES.md) sections 5.1, 15.2 and 17.7; built by
-> PLG-36 in `services/plugin_wheel.py`). A package that ships compiled code is **never built on
-> the person's machine**: no toolchain, build script or build backend runs there, and the person
-> needs no compiler.
-
-When the catalog line of the chosen version lists `wheels` (Spec 41 section 15.2), an install or
-an update of that `<owner>.<slug>` package from the default repository takes this path in place
-of steps 3 to 8; the gate, the lock, the refusal of `frozen_sidecar`, the process seam and the
-`--dry-run` of step 1 and section 4 are unchanged. A version whose line lists no wheels keeps the
-git build above, whose build rule (7.4) admits setuptools only, so native code cannot reach the
-machine as source.
-
-The wheels are committed **only by the community repository's workflow**, at
-`wheels/<id>/<version>/<file>.whl`: it builds them from the reviewed commit of the line after the
-checker passed, keeps each file at most 15 MB (15,000,000 bytes) and the wheels of the **two
-newest versions** of an entry, and writes `wheels: [{file, platform, sha256, bytes}]` into the
-line. A pull request that changes a file under `wheels/` is refused.
-
-1. **Select** (`resolve`). The wheel of that version whose `platform`, a PEP 425 platform tag,
-   runs on this machine: the architecture, the glibc version (`manylinux_<major>_<minor>`, and the
-   legacy `manylinux1`, `manylinux2010` and `manylinux2014` names) or musl (`musllinux`), the
-   macOS version (`macosx_<major>_<minor>_<arch>`, `universal2` too), `win_amd64` or `win_arm64`;
-   `any` runs everywhere. A version with wheels but none for this machine is refused, and nothing
-   is installed: `no prebuilt wheel for <machine>: <display> <version> has wheels for <platforms>.
-   vth never builds native code on this machine; nothing was installed`. The file name must name
-   the distribution `<owner>_<slug>`, the version, the listed platform and a Python tag this
-   interpreter loads (`cp3X-abi3` up to this version, `cp3X-cp3X` of this version, or
-   `py3-none`). The notice prints the file, the platform, the size and the start of the SHA-256,
-   and that nothing is built here. A dry run stops here.
-2. **Fetch** (`inspect`). `pip --version` must succeed. One HTTPS `GET` of
-   `/<owner>/<repository>/main/<file>` from `raw.githubusercontent.com`, the default source's own
-   repository (section 12), read up to the listed `bytes` and the 15 MB cap, never cached.
-3. **Verify.** The size equals `bytes` and the SHA-256 equals `sha256`, else the install is
-   refused (the host may still serve an older file for a few minutes: try again; never trust).
-   Then **the stage rule on the file list, before pip sees the file**: the wheel holds only
-   `vth/community_<owner_>/<slug_>/**` (its native libraries included), the directory entries
-   `vth/` and `vth/community_<owner_>/`, and the one `<dist>-<version>.dist-info/` with `METADATA`,
-   `WHEEL` and `RECORD`. A second top-level folder or file (a `.data/` folder too), a
-   `vth/__init__.py` or `vth/community_<owner_>/__init__.py`, another owner's or slug's path, an
-   absolute path, a `..`, a backslash, a link, a repeated path, more than 10,000 entries or more
-   than 256 MB unpacked are `check_failed`, and nothing has changed.
-4. **Stage** (`stage`). The verified file is written to `<tmp>` and
-   `[sys.executable, "-m", "pip", "install", "--no-deps", "--no-index", "--no-input", "--disable-pip-version-check", "--target", <tmp>/stage, <file>]`
-   unpacks it (900 s): `--no-index` reads no package index, and a wheel runs no build.
-5. **Stage rule and check** (`check`). The namespaced stage rule of step 5 and the check child of
-   step 6, on that stage; the staged version must be the chosen one.
-6. **Install** (`install`). The step 4 argv with `--force-reinstall` in place of
-   `--target <tmp>/stage`, of the same verified file.
-7. **Verify** (`verify`) as step 8. `after` is `{"version", "commit": null}`: a wheel is not a
-   commit.
-
-8. **Record** (PLG-43). pip records a wheel install in `direct_url.json` with the temporary
-   `file://` URL of `<tmp>`, which names no source. After step 7 vth appends one audit line to
-   `~/.vector-trading/plugins/wheel-installs.jsonl` (mode 0600, rotated to `.1` at 1 MiB; both
-   files are read): `{time, env, kind: "wheel", id, name, version, source, repo, file, sha256}`,
-   where `env` is the first 16 hex characters of the SHA-256 of `sys.prefix` (as the plugin lock).
-   The fields are checked before step 2, so an install that cannot be recorded installs nothing.
-   A line is never rewritten: an update appends a new line and the old one stays as the audit.
-   `list` shows the newest line of this environment whose `name`, `version`, file name and
-   SHA-256 match `direct_url.json` as the `wheel` source (section 3); `update_available` is then
-   read as for a git install. `vth plugins update <id>` finds the shipped source by `source` and
-   `repo`, takes the catalog's latest or `--version` and runs steps 1 to 8 again (the same stage,
-   15 MB cap, SHA-256 and stage rule); the same version and SHA-256 again is `unchanged`. A wheel
-   source refuses `--commit`, and one whose `source` and `repo` no shipped source names is refused
-   with `vth plugins install <id> --version <V>`. A wheel installed before this record has no line
-   and keeps `source.kind` `other`: `update` refuses it as before, and `install <id> --version <V>`
-   records it. No new host and no new request: the update reads the catalog and the wheel as an
-   install does.
+> Added by CCR-37-16 (PLG-36) and withdrawn by CCR-37-17 (FINAL-02). A plugin is Python only
+> ([Spec 41](41_EXTENSION_INTERFACES.md) section 17.7): every install and update takes steps 1 to
+> 8 above and builds the package from its source at the catalog's commit, under the build rule of
+> section 7.4. A catalog line that still lists `wheels` is read, and its wheels are ignored; no
+> wheel is fetched, and `services/plugin_wheel.py` and the wheel record are removed. A package
+> installed from a wheel before this shows `source.kind` `other`; `vth plugins install <id>
+> --version <V>` builds it again from its source.
 
 ## 7. The environment rule, the git settings and the build rule
 
@@ -639,7 +625,7 @@ Every row is a `ConfigError` (exit 1) except the last six, which are `DataError`
 |---|---|
 | a free `--url` or `--path` not typed on the person's own terminal (CCR-37-10) | `vth plugins <action> runs only when a person types it on their own terminal (Linux or macOS); the gateway, the desktop app, bots, the phone and programs that start vth cannot change plugins. On Windows, install with pip as docs/cli/14_plugins.md shows, then run: vth plugins list` |
 | unknown name | `unknown plugin package '<name>'; known: vector-trading-connectors, vector-trading-exec; any other package needs --folder and a [tool.vth] manifest` (CCR-37-1) |
-| bad `--folder` (CCR-37-2) | `--folder must look like data/<name>, execution/<name> or broker/<name>` |
+| bad `--folder` (CCR-37-2, CCR-37-17) | `--folder must look like data/<name>, execution/<name>, broker/<name> or <kind>/<owner>/<name>/<version>` |
 | `--folder` with a folder source, or `--dry-run` without `--url` | `--folder and --dry-run work only with a git URL` |
 | no manifest or a bad one (CCR-37-3) | `<source> has no valid [tool.vth] manifest: <the manifest rule that failed>` |
 | the manifest's kind and the folder differ (CCR-37-3) | `<source> is in <folder>, which holds <kind> packages, but its manifest says <manifest kind>` |
@@ -698,7 +684,7 @@ following redirects, submodules, Git LFS) needs a new outbound sentence from the
 > (`~/.vector-trading/plugins/cache`): a `304` costs no body. The host is pinned (no other host is
 > read, and no proxy setting moves it) and a redirect is refused, never followed. Each read is
 > capped: 1 MB for
-> the catalog, 400 KB for an image, 20 KB for a text, 15 MB for a wheel, and 10 s per request. A
+> the catalog, 400 KB for an image, 20 KB for a text, and 10 s per request. A
 > copy checked less than 10 minutes ago is used without a request, at most one request a minute is
 > sent after a failure, and when the host cannot be read the last copy is served marked offline; a
 > catalog whose `revision` is lower than the copy's is refused. The request carries vth's fixed
@@ -712,16 +698,9 @@ following redirects, submodules, Git LFS) needs a new outbound sentence from the
 > of the default repository. An install of a Python package from a default repository then sends
 > what (1) to (3) above allow for a `--url` source.
 
-> **CCR-37-16: the prebuilt wheel, one new read.** An install or update of a version whose
-> catalog line lists wheels (section 6.1) adds **one HTTPS `GET` to `raw.githubusercontent.com`**,
-> the read-only host the catalog read above already uses: the path
-> `/<owner>/<repository>/main/wheels/<id>/<version>/<file>.whl` of the default repository, under
-> the same rules (pinned host, verified TLS, no redirect, no cookie or credential, vth's fixed
-> User-Agent, 10 s), read up to the listed size and at most 15 MB, never cached. It carries the
-> path and the machine's IP address; the choice of the file reveals the machine's platform tag to
-> the host, as any download of a platform build does. Nothing else leaves the machine for it: no
-> git, and pip runs with `--no-deps --no-index` on the local file, so it contacts no index; no
-> build runs. Loading the installed package then runs its code, as (3) covers.
+> **CCR-37-16: the prebuilt wheel read, withdrawn by CCR-37-17.** No wheel is fetched: the
+> `GET` of `wheels/<id>/<version>/<file>.whl` is removed, and an install sends only what the
+> catalog read and the git build above send. `vth plugins migrate` sends nothing.
 
 > **CCR-37-15: no new outbound path.** One default source, its catalog read as above. A **dataset
 > install** is a download job the person already starts from the Datasets page, to the source hosts
@@ -896,6 +875,12 @@ gateway.` (or that change's name), with `_run` never called; `/api/v1/cli/stream
 `"plugins update": (("vector-trading-exec",), None)`,
 `"plugins remove": (("vector-trading-exec",), None)`. The changes refuse before any process
 starts; `list` starts none while nothing is installed.
+
+**Migrate** (CCR-37-17, `tests/python/test_plugin_migrate.py`, and the row `"plugins migrate":
+((), None)`): the profile and dataset records and a v1 `pins.json` are moved; a second run is
+`unchanged` and changes no byte; a new machine has nothing to move; a former record whose name the
+new folder holds with other bytes is `kept`; a v1 pin is read before and after; `vth plugins list`
+shows the same ids under the new kinds; the text output; the command is terminal only.
 
 **Checklist**
 

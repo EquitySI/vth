@@ -1,21 +1,28 @@
 """The entry template of a community catalog entry (Spec 41 section 17).
 
-Every entry of the community repository (a JS plugin, a package, a market profile, a dataset
-recipe) has ``entry.json`` (``vth.entry.v1``), ``DESCRIPTION.txt``, ``CHANGELOG.md``, a cover and
-two to six screenshots under ``assets/``. The catalog parser takes the fields of a catalog line
-from here and the validator of the community repository calls ``check_entry``, so the rules exist
-once. The module is pure (bytes and text in, no disk, no network). Images are checked by their
-**file headers** only; nothing is decoded and there is no imaging dependency. No SVG, no animated
-WebP or APNG, no remote image: 1280x720, at most 300 KB (cover) or 400 KB (screenshot).
+Every entry of the community repository (a page, a package, a market profile, a dataset) describes
+itself one of two ways:
+
+* **version 2**: ``README.md``, whose YAML front matter holds the listing (``kind``, ``title``,
+  ``summary``, ``tags``, ``license``, ``support_url``, an optional cover and screenshots, and the
+  ``changelog``) and whose body is the description, markdown that may show the entry's own
+  ``assets/`` images and nothing else (``parse_readme``);
+* **version 1**: ``entry.json`` (``vth.entry.v1``), ``DESCRIPTION.txt``, ``CHANGELOG.md``, a cover
+  and two to six screenshots under ``assets/``.
+
+A profile version is a ``profile.yaml`` (``profile_file``), and the images are read by ``images``.
+The catalog parser takes the fields of a catalog line from here and the validator of the community
+repository calls ``check_entry``, so the rules exist once. The module is pure (bytes and text in, no
+disk, no network). Images are checked by their **file headers** only; nothing is decoded and there
+is no imaging dependency. No SVG, no animated WebP or APNG, no remote image: a cover or screenshot
+is 1280x720, at most 300 KB (cover) or 400 KB (screenshot).
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
-import struct
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -30,17 +37,16 @@ from vector_trading.extensions.contracts import (
     ENTRY_SCHEMA,
     FILE_MAX_BYTES,
     IMAGE_EXTENSIONS,
-    IMAGE_HEIGHT,
-    IMAGE_WIDTH,
     LICENSES,
     MAX_SHOTS,
-    MAX_WHEELS,
     MIN_SHOTS,
+    PLUGIN_KINDS,
     SHOT_MAX_BYTES,
     TIERS,
-    WHEEL_MAX_BYTES,
     parse_dataset,
+    plugin_kind,
 )
+from vector_trading.extensions.images import Image, check_image, image_header
 from vector_trading.lazy import yaml
 
 __all__ = [
@@ -50,14 +56,14 @@ __all__ = [
     "Image",
     "ImageRef",
     "Listing",
-    "Wheel",
+    "Readme",
     "check_entry",
     "check_image",
     "check_profile_text",
     "image_header",
     "parse_entry",
     "parse_listing",
-    "parse_wheels",
+    "parse_readme",
     "tier_of",
 ]
 
@@ -69,16 +75,21 @@ _URL = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%/-]*
 _ORIGIN = re.compile(r"(?:https|wss)://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%/-]*)?")
 _PERMISSION = re.compile(r"[a-z]{2,12}\.[a-z]{2,12}")
 _HTML = re.compile(r"</?[A-Za-z!?]")
-_PLATFORM = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 _FILE = re.compile(r"assets/[a-z0-9][a-z0-9._-]{0,63}")
 _ENTRY_KEYS = frozenset(
     {"schema", "kind", "title", "summary", "tags", "license", "support_url", "cover", "screenshots"}
 )
 _LISTING_KEYS = ("summary", "tags", "license", "support_url", "cover", "screenshots")
-_STOCK_FUTURE = frozenset((
-    "settlement_days", "sell_tax_bps", "contract_multiplier", "initial_margin_pct",
-    "maintenance_margin_pct", "fee_per_contract", "at_expiry",
-))  # fmt: skip
+_README_KEYS = frozenset(
+    {"kind", "title", "summary", "tags", "license", "support_url", "cover", "screenshots",
+     "changelog"}
+)  # fmt: skip
+_README_REQUIRED = _README_KEYS - {"cover", "screenshots"}
+_FRONT = re.compile(r"\A---[ \t]*\r?\n(?P<front>.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
+#: A markdown image or link: ``![alt](target)`` or ``[text](target)``.
+_MD_TARGET = re.compile(r"(?P<image>!?)\[[^\]\n]*\]\(\s*(?P<target><[^>\n]*>|[^)\s]*)[^)\n]*\)")
+_MD_REFERENCE = re.compile(r"^\s{0,3}\[[^\]\n]+\]:\s*(?P<target>\S+)", re.MULTILINE)
+_VERSION_KEY = re.compile(r"\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.-]{1,32})?")
 
 Fail = Callable[[str], ConfigError]
 
@@ -94,38 +105,18 @@ def _entry_fail(message: str) -> ConfigError:
 
 
 @dataclass(frozen=True)
-class Image:
-    """An image of a catalog line; a cover has no ``alt`` (it is in ``entry.json``)."""
-
-    path: str
-    sha256: str
-    bytes: int
-    alt: str | None = None
-
-
-@dataclass(frozen=True)
 class Listing:
-    """The entry fields of a catalog line; ``hosts`` and ``permissions`` are advisory copies."""
+    """The entry fields of a catalog line; ``hosts`` and ``permissions`` are advisory copies.
+    ``cover`` is ``None`` only on a version 2 line, whose images are optional."""
 
     summary: str
     tags: tuple[str, ...]
     license: str
     support_url: str
-    cover: Image
+    cover: Image | None
     screenshots: tuple[Image, ...]
     hosts: tuple[str, ...] = ()
     permissions: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class Wheel:
-    """A prebuilt wheel of a package version: a repo-relative ``file``, the ``platform`` it is for,
-    its SHA-256 and its size (Spec 41 section 15.2). Written by the repository's workflow."""
-
-    file: str
-    platform: str
-    sha256: str
-    bytes: int
 
 
 @dataclass(frozen=True)
@@ -138,7 +129,8 @@ class ImageRef:
 
 @dataclass(frozen=True)
 class Entry:
-    """The content of an ``entry.json``."""
+    """The listing of an entry: an ``entry.json``, or the front matter of a ``README.md`` (whose
+    cover is optional)."""
 
     kind: str
     title: str
@@ -146,8 +138,18 @@ class Entry:
     tags: tuple[str, ...]
     license: str
     support_url: str
-    cover: ImageRef
+    cover: ImageRef | None
     screenshots: tuple[ImageRef, ...]
+
+
+@dataclass(frozen=True)
+class Readme:
+    """A ``README.md``: its listing, its description (the markdown body) and its change log, one
+    note per released version."""
+
+    entry: Entry
+    description: str
+    changelog: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -156,126 +158,6 @@ class Checked:
 
     entry: Entry
     listing: Listing
-
-
-# ----------------------------------------------------------------------------- the images
-
-
-def image_header(data: bytes) -> tuple[str, int, int]:
-    """``(type, width, height)`` of a WebP, PNG or JPEG from its header; ``type`` is ``webp``,
-    ``png`` or ``jpg``. Nothing is decoded. SVG and other markup, an animated WebP and an animated
-    PNG (APNG) are refused, and so is anything else that is not one of the three types."""
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return ("webp", *_webp_size(data))
-    if data[:8] == b"\x89PNG\r\n\x1a\n":
-        return ("png", *_png_size(data))
-    if data[:2] == b"\xff\xd8":
-        return ("jpg", *_jpeg_size(data))
-    if data.lstrip()[:1] == b"<":
-        raise ConfigError("an SVG or other markup is not an image here; use WebP, PNG or JPEG.")
-    raise ConfigError("the file is not a WebP, PNG or JPEG image.")
-
-
-def _webp_size(data: bytes) -> tuple[int, int]:
-    found: tuple[int, int] | None = None
-    animated = False
-    at = 12
-    end = min(len(data), 8 + struct.unpack("<I", data[4:8])[0])
-    while at + 8 <= end:
-        name = data[at : at + 4]
-        length = struct.unpack("<I", data[at + 4 : at + 8])[0]
-        body = data[at + 8 : min(end, at + 8 + length)]
-        if len(body) < length:
-            raise ConfigError("the WebP file is cut short.")
-        if name in (b"ANIM", b"ANMF"):
-            animated = True
-        elif name == b"VP8X" and len(body) >= 10:
-            animated = animated or bool(body[0] & 0x02)
-            found = found or (
-                1 + int.from_bytes(body[4:7], "little"),
-                1 + int.from_bytes(body[7:10], "little"),
-            )
-        elif name == b"VP8 " and len(body) >= 10 and body[3:6] == b"\x9d\x01\x2a":
-            found = found or (
-                struct.unpack("<H", body[6:8])[0] & 0x3FFF,
-                struct.unpack("<H", body[8:10])[0] & 0x3FFF,
-            )
-        elif name == b"VP8L" and len(body) >= 5 and body[0] == 0x2F:
-            bits = int.from_bytes(body[1:5], "little")
-            found = found or ((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1)
-        at += 8 + length + (length & 1)
-    if animated:
-        raise ConfigError("an animated WebP is not allowed.")
-    if found is None:
-        raise ConfigError("the WebP file has no readable size.")
-    return found
-
-
-def _png_size(data: bytes) -> tuple[int, int]:
-    if data[12:16] != b"IHDR" or len(data) < 24:
-        raise ConfigError("the PNG file has no header chunk.")
-    width, height = struct.unpack(">II", data[16:24])
-    at = 8
-    while at + 8 <= len(data):
-        length = struct.unpack(">I", data[at : at + 4])[0]
-        name = data[at + 4 : at + 8]
-        if name == b"acTL":
-            raise ConfigError("an animated PNG (APNG) is not allowed.")
-        if name in (b"IDAT", b"IEND"):
-            break
-        at += 12 + length
-    return width, height
-
-
-def _jpeg_size(data: bytes) -> tuple[int, int]:
-    at = 2
-    while at + 4 <= len(data):
-        if data[at] != 0xFF:
-            raise ConfigError("the JPEG file is damaged.")
-        marker = data[at + 1]
-        if marker == 0xFF:
-            at += 1
-            continue
-        if marker in (0x01, 0xD8, *range(0xD0, 0xD8)):
-            at += 2
-            continue
-        length = struct.unpack(">H", data[at + 2 : at + 4])[0]
-        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
-            if length < 8 or at + 9 > len(data):
-                raise ConfigError("the JPEG file is cut short.")
-            height, width = struct.unpack(">HH", data[at + 5 : at + 9])
-            return width, height
-        if marker == 0xDA:
-            break
-        at += 2 + length
-    raise ConfigError("the JPEG file has no readable size.")
-
-
-def check_image(path: str, data: bytes, *, cap: int) -> Image:
-    """The ``Image`` of the file ``path`` holding ``data``, or ``ConfigError``.
-
-    The extension is ``.webp``, ``.png`` or ``.jpg`` and the **magic bytes must match it** (a PNG
-    renamed ``.webp`` is refused); the size is exactly 1280x720 and at most ``cap`` bytes; no
-    SVG, no animation."""
-    name = path.rsplit("/", 1)[-1]
-    suffix = name[name.rfind(".") :] if "." in name else ""
-    if suffix == ".svg":
-        raise ConfigError(f"{path}: an SVG is not allowed; use WebP, PNG or JPEG.")
-    if suffix not in IMAGE_EXTENSIONS:
-        raise ConfigError(f"{path}: the extension must be .webp, .png or .jpg.")
-    try:
-        kind, width, height = image_header(data)
-    except ConfigError as exc:
-        raise ConfigError(f"{path}: {exc}") from exc
-    if kind != IMAGE_EXTENSIONS[suffix]:
-        raise ConfigError(f"{path}: the content is {kind}, not {IMAGE_EXTENSIONS[suffix]}.")
-    if (width, height) != (IMAGE_WIDTH, IMAGE_HEIGHT):
-        raise ConfigError(
-            f"{path}: must be exactly {IMAGE_WIDTH}x{IMAGE_HEIGHT}; found {width}x{height}."
-        )
-    if len(data) > cap:
-        raise ConfigError(f"{path}: {len(data)} bytes is over the limit of {cap} bytes.")
-    return Image(path, hashlib.sha256(data).hexdigest(), len(data))
 
 
 # ------------------------------------------------------------------- the fields of an entry
@@ -359,84 +241,77 @@ def _strings(fail: Fail, label: str, value: Any, pattern: re.Pattern[str]) -> tu
 
 
 def parse_listing(
-    item: Mapping[str, Any], fail: Fail, base: str, *, js: bool = False
+    item: Mapping[str, Any],
+    fail: Fail,
+    base: str,
+    *,
+    js: bool = False,
+    images_optional: bool = False,
 ) -> Listing | None:
     """The ``Listing`` of a catalog line, or ``None`` when the line has none of the entry fields.
 
     ``summary``, ``tags``, ``license``, ``support_url``, ``cover`` and ``screenshots`` come
-    together or not at all (a catalog written before the template still reads). ``cover`` is
-    ``{path, sha256, bytes}`` and a screenshot adds ``alt``; each path is a file of
-    ``<base>/assets/`` (``base`` is the entry's folder), never a URL. ``hosts`` and
-    ``permissions`` are optional lists copied from the manifest: ``https://`` URLs, and for a JS
-    plugin (``js``) also the ``wss://`` origins of its ``connect``."""
+    together or not at all (a catalog written before the template still reads); with
+    ``images_optional`` (a version 2 line) ``cover`` and ``screenshots`` may be left out and
+    ``screenshots`` may be empty. ``cover`` is ``{path, sha256, bytes}`` and a screenshot adds
+    ``alt``; each path is a file of ``<base>/assets/`` (``base`` is the entry's folder), never a
+    URL. ``hosts`` and ``permissions`` are optional lists copied from the manifest: ``https://``
+    URLs, and for a page (``js``) also the ``wss://`` origins of its ``connect``."""
+    images = ("cover", "screenshots")
+    keys = [k for k in _LISTING_KEYS if not (images_optional and k in images)]
     present = [key for key in _LISTING_KEYS if key in item]
     if not present:
         if "hosts" in item or "permissions" in item:
             raise fail("hosts and permissions need the entry fields (summary, tags, cover ...).")
         return None
-    missing = [key for key in _LISTING_KEYS if key not in item]
+    missing = [key for key in keys if key not in item]
     if missing:
         raise fail(f"is missing {', '.join(missing)}; the entry fields come together.")
     summary, tags, license_id, url = _text_fields(fail, item)
-    cover = _listing_image(fail, item["cover"], "cover", base, cap=COVER_MAX_BYTES, alt=False)
-    raw_shots = item["screenshots"]
-    if not isinstance(raw_shots, list) or not MIN_SHOTS <= len(raw_shots) <= MAX_SHOTS:
-        raise fail(f"screenshots must be a list of {MIN_SHOTS} to {MAX_SHOTS} images.")
+    cover = (
+        _listing_image(fail, item["cover"], "cover", base, cap=COVER_MAX_BYTES, alt=False)
+        if "cover" in item
+        else None
+    )
+    raw_shots = item.get("screenshots", [])
+    low = 0 if images_optional else MIN_SHOTS
+    if not isinstance(raw_shots, list) or not low <= len(raw_shots) <= MAX_SHOTS:
+        raise fail(f"screenshots must be a list of {low} to {MAX_SHOTS} images.")
     shots = tuple(
         _listing_image(fail, raw, f"screenshots[{n}]", base, cap=SHOT_MAX_BYTES, alt=True)
         for n, raw in enumerate(raw_shots)
     )
-    images = (cover, *shots)
-    if len({image.path for image in images}) != len(images):
+    shown = (*((cover,) if cover else ()), *shots)
+    if len({image.path for image in shown}) != len(shown):
         raise fail("cover and screenshots repeat a file.")
-    if sum(image.bytes for image in images) > ENTRY_IMAGES_MAX_BYTES:
+    if sum(image.bytes for image in shown) > ENTRY_IMAGES_MAX_BYTES:
         raise fail(f"the images are over {ENTRY_IMAGES_MAX_BYTES} bytes in total.")
     hosts = _strings(fail, "hosts", item.get("hosts", []), _ORIGIN if js else _URL)
     permissions = _strings(fail, "permissions", item.get("permissions", []), _PERMISSION)
     return Listing(summary, tags, license_id, url, cover, shots, hosts, permissions)
 
 
-def parse_wheels(raw: Any, fail: Fail, entry_id: str, versions: Sequence[str]) -> tuple[Wheel, ...]:
-    """The ``Wheel`` list of a package line: at most 16 ``{file, platform, sha256, bytes}``.
+def _same_kind(found: Any, kind: str) -> bool:
+    """``found`` (what a file says) names the kind ``kind`` names, in either spelling."""
+    try:
+        return isinstance(found, str) and plugin_kind(found) == plugin_kind(kind)
+    except ConfigError:
+        return False
 
-    ``file`` is ``wheels/<id>/<version>/<name>.whl`` for a released ``version`` of the entry; a
-    file, and a platform of one version, appear once; ``bytes`` is at most 15 MB."""
-    if not isinstance(raw, list) or len(raw) > MAX_WHEELS:
-        raise fail(f"wheels must be a list of at most {MAX_WHEELS} wheels.")
-    keys = frozenset({"file", "platform", "sha256", "bytes"})
-    out: list[Wheel] = []
-    for n, item in enumerate(raw):
-        label = f"wheels[{n}]"
-        item = _image_fields(fail, item, label, keys)
-        match = re.fullmatch(
-            rf"wheels/{re.escape(entry_id)}/([^/]+)/[A-Za-z0-9][A-Za-z0-9._+-]{{0,127}}\.whl",
-            str(item["file"]),
-        )
-        if match is None or match.group(1) not in versions:
-            raise fail(f"{label}: file must be wheels/{entry_id}/<version>/<name>.whl.")
-        platform, digest, size = item["platform"], item["sha256"], item["bytes"]
-        if not isinstance(platform, str) or not _PLATFORM.fullmatch(platform):
-            raise fail(f"{label}: platform must be 1 to 64 characters of [A-Za-z0-9_.-].")
-        if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
-            raise fail(f"{label}: sha256 must be 64 lower-case hex characters.")
-        if isinstance(size, bool) or not isinstance(size, int) or not 1 <= size <= WHEEL_MAX_BYTES:
-            raise fail(f"{label}: bytes must be an integer from 1 to {WHEEL_MAX_BYTES}.")
-        out.append(Wheel(item["file"], platform, digest, size))
-    if len({w.file for w in out}) != len(out) or len(
-        {(w.file.rsplit("/", 2)[-2], w.platform) for w in out}
-    ) != len(out):
-        raise fail("wheels repeats a file, or a platform of one version.")
-    return tuple(out)
+
+def _check_kind(kind: str) -> None:
+    if kind not in CATALOG_KINDS and kind not in PLUGIN_KINDS:
+        raise _entry_fail(f"kind must be one of {', '.join(PLUGIN_KINDS)}; found {kind!r}.")
 
 
 def parse_entry(text: str, *, kind: str) -> Entry:
     """The ``Entry`` of an ``entry.json`` (``vth.entry.v1``) in the folder of ``kind``.
 
-    ``kind`` is the kind the folder holds, and the file must say the same. ``title`` is 1 to 60
-    characters; ``summary`` 1 to 140; every ``alt`` 10 to 140. There is **no install command
-    field**: what an item sends and needs comes from its own manifest. Any other key is refused."""
-    if kind not in CATALOG_KINDS:
-        raise _entry_fail(f"kind must be one of {', '.join(CATALOG_KINDS)}; found {kind!r}.")
+    ``kind`` is the kind the folder holds, and the file must say the same (``js`` and ``page``
+    are one kind, and so are ``source`` and ``dataset``). ``title`` is 1 to 60 characters;
+    ``summary`` 1 to 140; every ``alt`` 10 to 140. There is **no install command field**: what an
+    item sends and needs comes from its own manifest. Any other key is refused."""
+    _check_kind(kind)
     try:
         item = json.loads(text)
     except ValueError as exc:
@@ -453,19 +328,26 @@ def parse_entry(text: str, *, kind: str) -> Entry:
         )
     if item["schema"] != ENTRY_SCHEMA:
         raise _entry_fail(f"schema must be {ENTRY_SCHEMA!r}; found {item['schema']!r}.")
-    if item["kind"] != kind:
+    if not _same_kind(item["kind"], kind):
         raise _entry_fail(f"kind must be {kind} (the folder's kind); found {item['kind']!r}.")
     title = _plain(_entry_fail, "title", item["title"], 1, 60)
     summary, tags, license_id, url = _text_fields(_entry_fail, item)
     cover = _entry_image(item["cover"], "cover")
-    raw_shots = item["screenshots"]
-    if not isinstance(raw_shots, list) or not MIN_SHOTS <= len(raw_shots) <= MAX_SHOTS:
-        raise _entry_fail(f"screenshots must be a list of {MIN_SHOTS} to {MAX_SHOTS} images.")
-    shots = tuple(_entry_image(raw, f"screenshots[{n}]") for n, raw in enumerate(raw_shots))
-    files = [cover.file, *(shot.file for shot in shots)]
+    shots = _shots(item["screenshots"], MIN_SHOTS)
+    _distinct((cover, *shots))
+    return Entry(kind, title, summary, tags, license_id, url, cover, shots)
+
+
+def _shots(raw: Any, low: int) -> tuple[ImageRef, ...]:
+    if not isinstance(raw, list) or not low <= len(raw) <= MAX_SHOTS:
+        raise _entry_fail(f"screenshots must be a list of {low} to {MAX_SHOTS} images.")
+    return tuple(_entry_image(item, f"screenshots[{n}]") for n, item in enumerate(raw))
+
+
+def _distinct(images: Sequence[ImageRef]) -> None:
+    files = [image.file for image in images]
     if len(set(files)) != len(files):
         raise _entry_fail("cover and screenshots repeat a file.")
-    return Entry(kind, title, summary, tags, license_id, url, cover, shots)
 
 
 def _entry_image(raw: Any, label: str) -> ImageRef:
@@ -486,6 +368,86 @@ def _entry_image(raw: Any, label: str) -> ImageRef:
     return ImageRef(path, _alt(_entry_fail, label, item["alt"]))
 
 
+# ------------------------------------------------------------------- README.md and markdown
+
+
+def _changelog(fail: Fail, raw: Any, label: str) -> dict[str, str]:
+    """A change log: a mapping of ``major.minor.patch[-pre]`` to one note of plain text, at most
+    ``CHANGELOG_MAX`` characters in all. A version written unquoted that YAML reads as a number
+    is refused, so quote it."""
+    if not isinstance(raw, dict) or not raw:
+        raise fail(f"{label} must map each released version to its note.")
+    out: dict[str, str] = {}
+    for version, note in raw.items():
+        if not isinstance(version, str) or not _VERSION_KEY.fullmatch(version):
+            raise fail(f'{label}: {version!r} is not a version such as "1.0.0" (quote it).')
+        out[version] = _plain(fail, f"{label} {version}", note, 1, CHANGELOG_MAX, lines=True)
+    if sum(len(note) for note in out.values()) > CHANGELOG_MAX:
+        raise fail(f"{label} is over {CHANGELOG_MAX} characters.")
+    return out
+
+
+def check_markdown(fail: Fail, label: str, text: Any, assets: Collection[str]) -> str:
+    """A markdown description of at most ``DESCRIPTION_MAX`` characters, shown as markdown only:
+    no HTML tag and no control character, every image a file of ``assets`` (the entry's own
+    ``assets/`` files, never a URL), and every link an ``https://`` URL or one of those files."""
+    body = _plain(fail, label, text, 1, DESCRIPTION_MAX, lines=True)
+    targets = [(m["image"], m["target"].strip("<>")) for m in _MD_TARGET.finditer(body)]
+    targets += [("", m["target"]) for m in _MD_REFERENCE.finditer(body)]
+    for image, target in targets:
+        if target in assets:
+            continue
+        if image:
+            raise fail(f"{label}: the image {target[:80]!r} is not a file of assets/.")
+        if not _URL.fullmatch(target):
+            raise fail(f"{label}: the link {target[:80]!r} is not an https:// URL or an asset.")
+    return body
+
+
+def _front_matter(text: str, name: str) -> tuple[dict[str, Any], str]:
+    match = _FRONT.match(text)
+    if match is None:
+        raise _entry_fail(f"{name} must start with front matter between two --- lines.")
+    try:
+        front = yaml.safe_load(match["front"])
+    except yaml.YAMLError as exc:
+        raise _entry_fail(f"the front matter of {name} is not valid YAML ({exc}).") from exc
+    if not isinstance(front, dict):
+        raise _entry_fail(f"the front matter of {name} must be a mapping.")
+    return front, text[match.end() :]
+
+
+def parse_readme(text: str, *, kind: str, assets: Collection[str] = ()) -> Readme:
+    """The ``Readme`` of a ``README.md`` in the folder of ``kind`` (the version 2 listing).
+
+    The front matter (YAML between two ``---`` lines) has ``kind`` (the folder's), ``title`` (1 to
+    60 characters), ``summary`` (1 to 140), ``tags``, ``license``, ``support_url`` and
+    ``changelog`` (each released version to its note), and optionally ``cover`` and 0 to 6
+    ``screenshots`` (``{file, alt}`` of ``assets/``). Any other key is refused. The body is the
+    description (``check_markdown``); ``assets`` are the entry's ``assets/`` files it may show."""
+    _check_kind(kind)
+    front, body = _front_matter(text, "README.md")
+    extra = sorted(str(k) for k in set(front) - _README_KEYS)
+    missing = sorted(_README_REQUIRED - set(front))
+    if extra or missing:
+        raise _entry_fail(
+            "README.md front matter "
+            + (f"has unknown key {', '.join(extra)}. " if extra else "")
+            + (f"is missing {', '.join(missing)}." if missing else "")
+        )
+    if not _same_kind(front["kind"], kind):
+        raise _entry_fail(f"kind must be {kind} (the folder's kind); found {front['kind']!r}.")
+    title = _plain(_entry_fail, "title", front["title"], 1, 60)
+    summary, tags, license_id, url = _text_fields(_entry_fail, front)
+    cover = _entry_image(front["cover"], "cover") if "cover" in front else None
+    shots = _shots(front.get("screenshots", []), 0)
+    _distinct((*((cover,) if cover else ()), *shots))
+    changelog = _changelog(_entry_fail, front["changelog"], "changelog")
+    description = check_markdown(_entry_fail, "README.md", body, assets)
+    entry = Entry(plugin_kind(kind), title, summary, tags, license_id, url, cover, shots)
+    return Readme(entry, description, changelog)
+
+
 # ----------------------------------------------------------------------------- the files
 
 
@@ -500,6 +462,41 @@ def _text(fail: Fail, name: str, data: bytes, limit: int) -> str:
     return text
 
 
+def _decoded(name: str, data: bytes, limit: int) -> str:
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise _entry_fail(f"{name} is not UTF-8 text.") from None
+    if len(text) > limit:
+        raise _entry_fail(f"{name} is over {limit} characters.")
+    return text
+
+
+def _listing_v1(files: Mapping[str, bytes], kind: str, versions: Sequence[str]) -> Entry:
+    for name in ("entry.json", "DESCRIPTION.txt", "CHANGELOG.md"):
+        if name not in files:
+            raise _entry_fail(f"{name} is missing.")
+    entry = parse_entry(_text(_entry_fail, "entry.json", files["entry.json"], 20_000), kind=kind)
+    _text(_entry_fail, "DESCRIPTION.txt", files["DESCRIPTION.txt"], DESCRIPTION_MAX)
+    changelog = _text(_entry_fail, "CHANGELOG.md", files["CHANGELOG.md"], CHANGELOG_MAX)
+    for number in versions:
+        if not re.search(rf"^## {re.escape(number)}(?:\s.*)?$", changelog, re.MULTILINE):
+            raise _entry_fail(f"CHANGELOG.md has no section '## {number}'.")
+    return entry
+
+
+def _listing_v2(files: Mapping[str, bytes], kind: str, versions: Sequence[str]) -> Entry:
+    assets = [name for name in files if name.startswith("assets/")]
+    limit = DESCRIPTION_MAX + CHANGELOG_MAX + 4_000
+    readme = parse_readme(
+        _decoded("README.md", files["README.md"], limit), kind=kind, assets=assets
+    )
+    for number in versions:
+        if number not in readme.changelog:
+            raise _entry_fail(f"README.md changelog has no note for {number}.")
+    return readme.entry
+
+
 def check_entry(
     kind: str,
     files: Mapping[str, bytes],
@@ -511,32 +508,37 @@ def check_entry(
 ) -> Checked:
     """Every file rule of one entry (Spec 41 section 17), or the first ``ConfigError``.
 
-    ``files`` maps a path inside the entry's folder (``entry.json``, ``assets/cover.webp``,
-    ``1.0.0/profile.yaml``) to its bytes; ``versions`` are the released versions; ``built_in``
-    marks a profile whose version is a built-in locator; ``base`` is the entry's folder in the
-    repository, put before the image paths of the returned ``Listing``. Checks the text files
-    (8000 and 20000 characters, a ``## <version>`` section for each version), the images, that
-    ``assets/`` holds exactly the files ``entry.json`` names (3 MB in all, 5 MB a file), and,
-    unless ``files_only`` (the checker reads them), the profile or dataset of each version."""
-    for name in ("entry.json", "DESCRIPTION.txt", "CHANGELOG.md"):
-        if name not in files:
-            raise _entry_fail(f"{name} is missing.")
+    ``kind`` is the entry's kind (one of the five, or a version 1 name). ``files`` maps a path
+    inside the entry's folder (``README.md``, ``assets/cover.webp``, ``1.0.0/profile.yaml``) to
+    its bytes; ``versions`` are the released versions; ``built_in`` marks a profile whose version
+    is a built-in locator; ``base`` is the entry's folder in the repository, put before the image
+    paths of the returned ``Listing``. A version 2 entry has ``README.md`` (``parse_readme``, a
+    change log note for each version); a version 1 entry has ``entry.json``, ``DESCRIPTION.txt``
+    and ``CHANGELOG.md`` (8000 and 20000 characters, a ``## <version>`` section for each version).
+    Checks the images, that ``assets/`` holds exactly the files the listing or the description
+    names (3 MB of cover and screenshots, 5 MB a file), and, unless ``files_only`` (the checker
+    reads them), the profile or dataset of each version."""
     for name, data in files.items():
         if len(data) > FILE_MAX_BYTES:
             raise _entry_fail(f"{name} is over {FILE_MAX_BYTES} bytes.")
-    entry = parse_entry(_text(_entry_fail, "entry.json", files["entry.json"], 20_000), kind=kind)
-    _text(_entry_fail, "DESCRIPTION.txt", files["DESCRIPTION.txt"], DESCRIPTION_MAX)
-    changelog = _text(_entry_fail, "CHANGELOG.md", files["CHANGELOG.md"], CHANGELOG_MAX)
-    for number in versions:
-        if not re.search(rf"^## {re.escape(number)}(?:\s.*)?$", changelog, re.MULTILINE):
-            raise _entry_fail(f"CHANGELOG.md has no section '## {number}'.")
-    cover = _file_image(files, entry.cover, COVER_MAX_BYTES, base)
+    v2 = "README.md" in files and "entry.json" not in files
+    entry = _listing_v2(files, kind, versions) if v2 else _listing_v1(files, kind, versions)
+    cover = _file_image(files, entry.cover, COVER_MAX_BYTES, base) if entry.cover else None
     shots = tuple(_file_image(files, ref, SHOT_MAX_BYTES, base) for ref in entry.screenshots)
-    named = {entry.cover.file, *(ref.file for ref in entry.screenshots)}
+    named = {ref.file for ref in (entry.cover, *entry.screenshots) if ref is not None}
+    if v2:
+        body = _decoded("README.md", files["README.md"], DESCRIPTION_MAX + CHANGELOG_MAX + 4_000)
+        named |= {m["target"].strip("<>") for m in _MD_TARGET.finditer(body) if m["image"]}
+        for name in sorted(n for n in named if n not in files):
+            raise _entry_fail(f"{name} is shown by README.md but is missing.")
+        for name in sorted(n for n in named if n.startswith("assets/")):
+            if entry.cover is None or name != entry.cover.file:
+                check_image(name, files[name], cap=SHOT_MAX_BYTES, exact=False)
     loose = sorted(n for n in files if n.startswith("assets/") and n not in named)
     if loose:
-        raise _entry_fail(f"{', '.join(loose)} in assets/ is not named by entry.json.")
-    if sum(image.bytes for image in (cover, *shots)) > ENTRY_IMAGES_MAX_BYTES:
+        raise _entry_fail(f"{', '.join(loose)} in assets/ is not named by the listing.")
+    shown = (*((cover,) if cover else ()), *shots)
+    if sum(image.bytes for image in shown) > ENTRY_IMAGES_MAX_BYTES:
         raise _entry_fail(f"the images are over {ENTRY_IMAGES_MAX_BYTES} bytes in total.")
     if not files_only:
         _check_versions(kind, files, versions, built_in)
@@ -547,7 +549,7 @@ def check_entry(
 
 def _file_image(files: Mapping[str, bytes], ref: ImageRef, cap: int, base: str) -> Image:
     if ref.file not in files:
-        raise _entry_fail(f"{ref.file} is named by entry.json but is missing.")
+        raise _entry_fail(f"{ref.file} is named by the listing but is missing.")
     try:
         image = check_image(ref.file, files[ref.file], cap=cap)
     except ConfigError as exc:
@@ -559,38 +561,32 @@ def _file_image(files: Mapping[str, bytes], ref: ImageRef, cap: int, base: str) 
 def _check_versions(
     kind: str, files: Mapping[str, bytes], versions: Sequence[str], built_in: bool
 ) -> None:
-    if kind == "profile" and built_in:
+    from vector_trading.extensions.profile_file import check_profile_version
+
+    family = plugin_kind(kind)
+    if family == "profile" and built_in:
         copies = sorted(n for n in files if n.endswith("profile.yaml"))
         if copies:
             raise _entry_fail(f"a built-in profile has no profile.yaml; found {copies[0]}.")
-    elif kind in ("profile", "dataset"):
-        name = "profile.yaml" if kind == "profile" else "dataset.json"
+    elif family == "profile" or kind == "dataset":
+        name = "profile.yaml" if family == "profile" else "dataset.json"
         for number in versions:
             path = f"{number}/{name}"
             if path not in files:
                 raise _entry_fail(f"{path} is missing.")
             text = files[path].decode("utf-8", errors="replace")
-            check_profile_text(text) if kind == "profile" else parse_dataset(text)
+            if family == "profile":
+                prefix = f"{number}/"
+                own = {n.removeprefix(prefix): d for n, d in files.items() if n.startswith(prefix)}
+                check_profile_version(text, number, own)
+            else:
+                parse_dataset(text)
 
 
 def check_profile_text(text: str) -> str:
-    """The ``market_id`` of a profile file the catalog may carry: the simplest ``spot`` profile, a
-    mapping with no ``extends`` and none of the ``stock`` or ``future`` fields. The engine's own
-    loader (``vth profiles validate``) still runs before anything is installed."""
-    try:
-        document = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
-        raise _entry_fail(f"profile.yaml is not valid YAML ({exc}).") from exc
-    if not isinstance(document, dict):
-        raise _entry_fail("profile.yaml must be a mapping.")
-    if "extends" in document:
-        raise _entry_fail("a catalog profile is self-contained: extends is not allowed.")
-    if document.get("kind", "spot") != "spot":
-        raise _entry_fail("a catalog profile is kind spot; stock and future profiles wait.")
-    extra = sorted(_STOCK_FUTURE & set(document))
-    if extra:
-        raise _entry_fail(f"profile.yaml has stock or future fields: {', '.join(extra)}.")
-    market = document.get("market_id")
-    if not isinstance(market, str) or not BUILT_IN_ID.fullmatch(market):
-        raise _entry_fail("profile.yaml needs a market_id of [a-z0-9_] (Spec 07 section 2.1).")
-    return market
+    """The ``market_id`` of a profile file the catalog may carry (``parse_profile_file`` of
+    ``profile_file``). The engine's own loader (``vth profiles validate``) still runs before
+    anything is installed."""
+    from vector_trading.extensions.profile_file import parse_profile_file
+
+    return parse_profile_file(text).market_id

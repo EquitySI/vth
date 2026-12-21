@@ -1,0 +1,7 @@
+{
+  "type": "execution",
+  "files": {
+    "native/Cargo.toml": "[package]\nname = \"demo-native\"\nversion = \"1.0.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n",
+    "native/src/lib.rs": "pub fn slice_qty(total: u64, parts: u64) -> u64 {\n    total / parts.max(1)\n}\n"
+  }
+}

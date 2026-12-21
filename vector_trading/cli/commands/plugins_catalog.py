@@ -1,7 +1,7 @@
 """``vth plugins catalog``: every item of the plugin catalog next to what is installed, the same
 listing as ``GET /api/v1/plugins/catalog`` (``vt.plugins.catalog.v1``, Spec 41 section 16.1): its
-id, kind, tier, whether and which version is installed, the latest version and the hosts it
-reaches.
+id, kind (one of the five plugin kinds), tier, whether and which version is installed, the
+latest version and the hosts it reaches.
 
 It changes nothing. It reads the catalog of the shipped sources through the same local copy as
 the Plugins page (at most one read of the catalog's host a minute, none for a copy younger than
@@ -25,7 +25,11 @@ SCHEMA = "vt.plugins.catalog.v1"
 Kind = Annotated[
     str,
     typer.Option(
-        "--kind", help="js, python (every package), connector, profile, dataset or all (default)."
+        "--kind",
+        help=(
+            "profile, connector, dataset, execution, page or all (default); the former js, "
+            "source and python (every package) still work."
+        ),
     ),
 ]
 
@@ -34,7 +38,7 @@ def _row(entry: dict[str, Any]) -> dict[str, Any]:
     latest = str(entry["latest"])
     return {
         "id": entry["id"],
-        "kind": entry["kind"],
+        "kind": entry["plugin_kind"],
         "tier": entry["tier"],
         "installed": "yes" if entry["installed"] else "no",
         "current": entry["current"] or "",

@@ -452,12 +452,14 @@ def test_plugin_manager_a_pin_holds_update_and_moves_with_a_named_version(world:
         False,
     )
     assert list(pinned) == list(contracts.PLUGINS_CHANGE_FIELDS)
-    assert plugin_pins.pinned("python", "equitysi.exec") == "1.0.0"
+    assert plugin_pins.pinned("equitysi.exec") == "1.0.0"
     stored = json.loads(plugin_pins.pins_path().read_text())
     assert stored == {
-        "schema": "vt.plugins.pins.v1",
-        "python": {"equitysi.exec": "1.0.0"},
-        "js": {},
+        "schema": "vt.plugins.pins.v2",
+        "connector": {},
+        "dataset": {},
+        "execution": {"equitysi.exec": "1.0.0"},
+        "page": {},
     }
     item = _exec_item()
     assert (item["pinned"], item["update_available"], item["latest"]) == (True, False, "1.1.0")
@@ -468,11 +470,11 @@ def test_plugin_manager_a_pin_holds_update_and_moves_with_a_named_version(world:
         "--version"
     )
     assert _update(version="1.1.0")["after"]["version"] == "1.1.0"
-    assert plugin_pins.pinned("python", "equitysi.exec") == "1.1.0"
+    assert plugin_pins.pinned("equitysi.exec") == "1.1.0"
     assert plugin_packages.pin_package(EXEC, "1.1.0", notice=_say)["status"] == "unchanged"
     unpinned = plugin_packages.unpin_package("equitysi/exec", notice=_say)
     assert (unpinned["action"], unpinned["status"]) == ("unpin", "changed")
-    assert plugin_pins.pinned("python", "equitysi.exec") is None
+    assert plugin_pins.pinned("equitysi.exec") is None
     assert plugin_packages.unpin_package(EXEC, notice=_say)["status"] == "unchanged"
 
 
@@ -484,7 +486,7 @@ def test_plugin_manager_pin_refuses_a_version_that_is_not_installed(world: World
         f"{EXEC} 1.0.0 is installed, not 1.1.0; install that version first: vth plugins "
         f"install {EXEC} --version 1.1.0"
     )
-    assert plugin_pins.pinned("python", "equitysi.exec") is None
+    assert plugin_pins.pinned("equitysi.exec") is None
 
 
 def test_plugin_manager_a_broken_pins_file_is_no_pins(world: World) -> None:
@@ -493,9 +495,9 @@ def test_plugin_manager_a_broken_pins_file_is_no_pins(world: World) -> None:
     for text in ("{", "[]", '{"schema": "other", "python": {"equitysi.exec": "1.0.0"}}',
                  '{"schema": "vt.plugins.pins.v1", "python": {"equitysi.exec": 5, "../x": "1"}}'):  # fmt: skip
         path.write_text(text)
-        assert plugin_pins.pinned("python", "equitysi.exec") is None
-    assert plugin_pins.pin("python", "equitysi.exec", "1.0.0") is True
-    assert plugin_pins.pinned("python", "equitysi.exec") == "1.0.0"
+        assert plugin_pins.pinned("equitysi.exec") is None
+    assert plugin_pins.pin("execution", "equitysi.exec", "1.0.0") is True
+    assert plugin_pins.pinned("equitysi.exec") == "1.0.0"
 
 
 # ---------------------------------------------------------------------- the old paths stay
@@ -593,6 +595,8 @@ def test_plugin_manager_cli_verbs_are_terminal_only(verb: tuple[str, str], world
 
 def test_plugin_manager_pins_reject_a_bad_key() -> None:
     with pytest.raises(ValueError, match="not a pin key"):
-        plugin_pins.pinned("python", "../etc")
+        plugin_pins.pinned("../etc")
     with pytest.raises(ValueError, match="not a version"):
-        plugin_pins.pin("python", "equitysi.exec", "1.0.0\n")
+        plugin_pins.pin("execution", "equitysi.exec", "1.0.0\n")
+    with pytest.raises(ValueError, match="not a pin kind"):
+        plugin_pins.pin("python", "equitysi.exec", "1.0.0")

@@ -57,8 +57,8 @@ host and credential of the new version, and `files` and `size_bytes` are 0.
 reads the catalog again and refuses when the repository moved to another commit (`commit_moved`),
 when the version became yanked and was not chosen with `allow_yanked` (`yanked_not_allowed`), or,
 for `use` and `remove`, when the plugin is no longer at the reviewed version (`state_moved`). For a
-package, profile or dataset it also refuses when the catalog line of the version (its commit, yank
-flag and wheels) is not the reviewed one (`commit_moved`), and when the session's pairing ended
+package, profile or dataset it also refuses when the catalog line of the version (its commit and
+yank flag) is not the reviewed one (`commit_moved`), and when the session's pairing ended
 (`not_ui_session`). The job runs `vth plugins install` of exactly the reviewed version (an install
 or update), or `js-use` or `js-remove` (a package, profile or dataset: the same functions as
 `vth plugins install` and `remove`, on the reviewed catalog line), under the same plugin lock as
@@ -184,6 +184,21 @@ it may trace), or that runs `vth serve` under a terminal it controls; it can equ
 `vth plugins install` into a terminal it controls. Nothing here gives it more than the terminal
 path does.
 
+## The catalog listing
+
+`GET /api/v1/plugins/catalog?kind=<kind>` answers `vt.plugins.catalog.v1`, the catalog's items
+next to what is installed; it changes nothing and needs no pairing. `kind` is one of the five
+plugin kinds, `profile`, `connector`, `dataset`, `execution` or `page`, or `all`; the former names
+still work: `js` (the default, the same as `page`), `source` (the data source packages alone) and
+`python` (every package). Any other value is `INVALID` (422).
+
+Each entry keeps `kind`, the catalog kind the page has always read (`js`, `source`, `execution`,
+`connector`, `profile` or `dataset`), and adds `plugin_kind`, one of the five kinds: a `js` entry
+is a `page`, and a `source` package and a dataset recipe are both a `dataset`. `wheels` is always
+an empty list: every package is built from its source. The core reads a version 1 and a version
+2 catalog alike ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §15.6), so the listing is the
+same for both.
+
 ## What this machine offers
 
 `GET /api/v1/plugins/changes`:
@@ -226,6 +241,5 @@ to `audit.jsonl.1` at 5 MiB.
 
 The same requests as `vth plugins install` of the same item; pairing sends nothing. An HTTPS GET
 of the catalog from `raw.githubusercontent.com` (at most one a minute) and git over HTTPS to
-`github.com` for the version's folder or commit and the head commit; a package's prebuilt wheel
-from `raw.githubusercontent.com`; a dataset's download job to the hosts its recipe lists, which
+`github.com` for the version's folder or commit and the head commit; a dataset's download job to the hosts its recipe lists, which
 the review shows. Nothing else.

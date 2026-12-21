@@ -4,10 +4,10 @@ roll back, pin and prune JS plugins (Spec 37, Spec 41 section 8.2).
 ``list``, ``catalog``, ``js-list``, ``js-outdated`` and ``source list`` run everywhere and change
 nothing, as do the other reads of the Plugins page and a JS plugin's tab in ``plugins_desktop.py``;
 ``js-versions`` reads a plugin catalog from its repository and runs only when a person types it.
-``install``, ``update``, ``remove``, ``js-install``, ``js-remove``, ``js-update``, ``js-use``,
-``js-pin``, ``js-unpin`` and ``js-prune`` change the code that live, paper and exec runs load or
-the app shows, so each first checks that a person typed it on their own terminal and refuses
-before it imports the service. The services,
+``install``, ``update``, ``remove``, ``migrate``, ``js-install``, ``js-remove``, ``js-update``,
+``js-use``, ``js-pin``, ``js-unpin`` and ``js-prune`` change the code that live, paper and exec
+runs load or the app shows, or the files that say what is installed, so each first checks that a
+person typed it on their own terminal and refuses before it imports the service. The services,
 ``services.plugin_manager``, ``services.plugin_js``, ``services.plugin_js_versions`` and
 ``services.plugin_js_update``, do the work.
 
@@ -25,6 +25,7 @@ from vector_trading.cli.commands.plugins_text import (
     _js_change_text,
     _js_list_text,
     _list_text,
+    _migrate_text,
     _outdated_text,
     _state_text,
     _versions_text,
@@ -35,7 +36,10 @@ from vector_trading.errors import ConfigError
 __all__ = ["add"]
 
 plugins_app = typer.Typer(
-    help="Plugin packages (sources, execution, brokers) and JS plugins: list, install, remove.",
+    help=(
+        "Plugins of five kinds (profile, connector, dataset, execution, page): list, install, "
+        "remove."
+    ),
     no_args_is_help=True,
 )
 
@@ -311,6 +315,17 @@ def add(app: typer.Typer) -> None:
                 name, settings=env.settings, notice=env.notice, progress=env.progress
             )
         )
+
+    @cmd(plugins_app, "migrate", "vt.plugins.migrate.v1", group="plugins", gateway=False)
+    def plugins_migrate(env: Env) -> Result:
+        """Move this machine's plugin records and pins to the kind names (terminal only): the
+        profile and dataset install records and pins.json. Sends nothing; a second run changes
+        nothing."""
+        _typed_on_terminal("migrate", "migrate")
+        from vector_trading.services import plugin_install
+
+        data = plugin_install.migrate(notice=env.notice)
+        return Result("vt.plugins.migrate.v1", data, lambda: _migrate_text(data))
 
     @cmd(plugins_app, "js-list", "vt.plugins.js.list.v1", group="plugins")
     def plugins_js_list(env: Env) -> Result:
