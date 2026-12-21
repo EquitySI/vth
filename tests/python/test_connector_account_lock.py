@@ -10,7 +10,8 @@ import os
 import stat
 import time
 from collections.abc import Callable, Coroutine
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from multiprocessing.queues import Queue
 from multiprocessing.synchronize import Barrier, Event
 from pathlib import Path
@@ -20,6 +21,7 @@ import httpx
 import pytest
 
 from vector_trading.connectors import account_files, trail
+from vector_trading.connectors.credentials import AccountDocument, FileStore
 from vector_trading.connectors.errors import (
     ConnectorConfigError,
     ConnectorError,
@@ -27,7 +29,7 @@ from vector_trading.connectors.errors import (
     RateLimited,
 )
 from vector_trading.connectors.fake import FakeConnector, FakeSharedHostConnector
-from vector_trading.connectors.models import ConnectorConfig, OrderAck, OrderRequest
+from vector_trading.connectors.models import AuthStep, ConnectorConfig, OrderAck, OrderRequest
 from vector_trading.connectors.service import AccountRef, ConnectorService, OrderAudit
 from vector_trading.services import drift
 from vector_trading.services.bots._lock import FileLock
@@ -639,3 +641,203 @@ def test_a_sandbox_account_stays_halted_after_the_move(tmp_path: Path) -> None:
     assert svc.halted(target)
     assert (root / f"{own}.halt").is_file() and (root / f"{own}.enc").is_file()
     assert not list(root.glob("bybit-sandbox-Desk-1.*"))
+
+
+# ------------------------------------------------- document changes hold the account lock
+
+T_FIRST = T0 + timedelta(hours=1)
+T_SECOND = T0 + timedelta(hours=2)
+#: How long the first process holds the lock between its read and its save.
+SAVE_HOLD = 1.0
+
+
+class SlowSaveStore(FileStore):
+    """A file store whose first save says so and then waits before it writes.
+
+    A second process that read the document during that wait, outside the lock, would save over
+    the first process's change.
+    """
+
+    def __init__(self, root: Path, inside: Event) -> None:
+        super().__init__(root)
+        self._inside = inside
+
+    def save(self, document: AccountDocument) -> None:
+        if not self._inside.is_set():
+            self._inside.set()
+            time.sleep(SAVE_HOLD)
+        super().save(document)
+
+
+def _change(svc: ConnectorService, command: str) -> None:
+    if command == "enable":
+        svc.enable_live(TARGET, max_order_value="500", max_orders_per_day=3, caps_currency="USDT")
+    elif command == "disable":
+        svc.disable(TARGET)
+    elif command == "halt":
+        svc.halt(TARGET, "stop")
+    else:
+
+        async def sign_in() -> None:
+            async with svc:
+                await svc.auth(TARGET)
+
+        asyncio.run(sign_in())
+
+
+def _change_process(
+    home: str,
+    book: str,
+    command: str,
+    first: bool,
+    start: Barrier,
+    inside: Event,
+    results: Queue[tuple[str, str]],
+) -> None:
+    root = Path(home) / "connectors"
+    store = SlowSaveStore(root, inside) if first else FileStore(root)
+    at = T_FIRST if first else T_SECOND
+    svc = ConnectorService(
+        Path(home), store=store, clock=lambda: at, connectors={"fake": venue_class(Path(book))}
+    )
+    start.wait(PROCESS_TIMEOUT)
+    if not first:
+        inside.wait(PROCESS_TIMEOUT)
+    try:
+        _change(svc, command)
+    except ConnectorError as error:
+        results.put((command, error.code))
+        return
+    results.put((command, "ok"))
+
+
+def run_two(home: Path, book: Path, first: str, second: str) -> dict[str, str]:
+    """``first`` reads and saves slowly under the lock; ``second`` starts inside that window."""
+    context = multiprocessing.get_context("spawn")
+    start = context.Barrier(2)
+    inside = context.Event()
+    results: Queue[tuple[str, str]] = context.Queue()
+    processes = [
+        context.Process(
+            target=_change_process,
+            args=(str(home), str(book), command, command == first, start, inside, results),
+        )
+        for command in (first, second)
+    ]
+    for process in processes:
+        process.start()
+    try:
+        outcomes = dict(results.get(timeout=PROCESS_TIMEOUT) for _ in processes)
+        for process in processes:
+            process.join(PROCESS_TIMEOUT)
+            assert process.exitcode == 0
+    finally:
+        for process in processes:
+            if process.is_alive():
+                process.kill()
+    return outcomes
+
+
+@pytest.fixture
+def private_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """HOME and VT_HOME of the test and of its processes are the temporary folder."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("VT_HOME", str(tmp_path / "home"))
+    return tmp_path
+
+
+@pytest.mark.parametrize(("first", "second"), [("enable", "disable"), ("disable", "enable")])
+def test_two_processes_enable_and_disable_each_keep_their_change(
+    private_home: Path, first: str, second: str
+) -> None:
+    home, book = private_home / "home", private_home / "venue"
+    asyncio.run(ready(home, book))
+    service(home, book).enable_live(TARGET, max_order_value="100", caps_currency="USDT")
+
+    assert run_two(home, book, first, second) == {first: "ok", second: "ok"}
+
+    document = FileStore(home / "connectors").load("fake", "main")
+    assert document is not None
+    assert (document.max_order_value, document.max_orders_per_day) == (Decimal("500"), 3)
+    assert document.caps_currency == "USDT"
+    assert document.live_enabled is (second == "enable")
+    assert document.updated_at == T_SECOND
+    assert document.authenticated_at == T0
+
+
+@pytest.mark.parametrize(("first", "second"), [("auth", "halt"), ("halt", "auth")])
+def test_two_processes_auth_and_halt_each_keep_their_change(
+    private_home: Path, first: str, second: str
+) -> None:
+    home, book = private_home / "home", private_home / "venue"
+    service(home, book).add_account(
+        TARGET, environment="sandbox", fields=CREDS, caps_currency="USDT", max_order_value="100"
+    )
+
+    assert run_two(home, book, first, second) == {first: "ok", second: "ok"}
+
+    document = FileStore(home / "connectors").load("fake", "main")
+    assert document is not None
+    signed_in = T_FIRST if first == "auth" else T_SECOND
+    assert document.authenticated_at == signed_in
+    assert document.session["method"] == "credentials"
+    assert document.updated_at == T_SECOND
+    assert service(home, book).halted(TARGET)
+    events = trail.read_events(trail.events_path(home / "connectors", "fake", "main"))
+    assert sorted(event["kind"] for event in events) == ["halt", "sign_in"]
+
+
+class GatedVenue(LatencyVenue):
+    """A venue whose sign-in answers only once the test opens the gate."""
+
+    gate: ClassVar[asyncio.Event]
+    asked: ClassVar[asyncio.Event]
+
+    async def auth(self, inputs: dict[str, str]) -> AuthStep | None:
+        self.asked.set()
+        await self.gate.wait()
+        return await super().auth(inputs)
+
+
+@sync
+async def test_auth_does_not_hold_the_lock_across_the_venue_call(tmp_path: Path) -> None:
+    home, book = tmp_path / "home", tmp_path / "venue"
+    venue = type("Gated", (GatedVenue,), {"book": book, "gate": asyncio.Event()})
+    venue.asked = asyncio.Event()
+    book.mkdir(parents=True)
+    svc = ConnectorService(home, clock=lambda: T0, connectors={"fake": venue})
+    svc.add_account(TARGET, environment="sandbox", fields=CREDS)
+    async with svc:
+        signing_in = asyncio.create_task(svc.auth(TARGET))
+        await asyncio.wait_for(venue.asked.wait(), 5.0)
+        other = FileLock(lock_path(home))
+        assert other.try_acquire(), "the lock is held while the venue answers"
+        other.release()
+        venue.gate.set()
+        result = await signing_in
+    assert result["authenticated"] is True
+
+
+class RefreshingVenue(LatencyVenue):
+    """A venue whose stored session renews without a person: the sign-in a submit makes."""
+
+    async def refresh(self) -> bool:
+        self._mark_authenticated()
+        return True
+
+
+@sync
+async def test_a_submit_whose_sign_in_saves_does_not_wait_for_itself(tmp_path: Path) -> None:
+    home, book = tmp_path / "home", tmp_path / "venue"
+    book.mkdir(parents=True)
+    venue = type("Refreshing", (RefreshingVenue,), {"book": book})
+    svc = ConnectorService(home, clock=lambda: T0, connectors={"fake": venue}, lock_wait=0.2)
+    svc.add_account(
+        TARGET, environment="sandbox", fields=CREDS, caps_currency="USDT", max_order_value="1000"
+    )
+    async with svc:
+        result = await svc.submit(TARGET, BUY, dry_run=False)
+    assert result["ack"]["duplicate"] is False
+    document = svc.store.load("fake", "main")
+    assert document is not None and document.session["method"] == "refresh"
+    assert venue_log(book) == ["submit c1", "submitted c1"]

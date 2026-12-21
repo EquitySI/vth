@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Any, TypeVar
+from decimal import Decimal
+from typing import Any, ClassVar, TypeVar
 
 import pytest
 
@@ -25,6 +28,7 @@ from vector_trading.connectors.errors import (
     AuthRequired,
     ChallengeExpired,
     ConnectorConfigError,
+    RateLimited,
 )
 from vector_trading.connectors.fake import OTP_CODE, FakeConnector, FakeOtpConnector
 from vector_trading.connectors.models import AuthKind, AuthStep, ConnectorConfig, Environment
@@ -473,3 +477,77 @@ def test_resend_on_a_step_without_an_optional_code_is_unsupported() -> None:
     assert error.code == "RESEND_UNSUPPORTED"
     assert error.exit_code == 1
     assert error.details == {"step": "otp"}
+
+
+# ---------------------------------------------------------------------- the account lock
+
+
+class Lock:
+    """The account lock a service hands the machine, recording who holds it and when."""
+
+    def __init__(self) -> None:
+        self.held = False
+        self.entries: list[tuple[str, str]] = []
+
+    @contextlib.contextmanager
+    def __call__(self, connector: str, account: str) -> Iterator[None]:
+        assert not self.held
+        self.held = True
+        self.entries.append((connector, account))
+        try:
+            yield
+        finally:
+            self.held = False
+
+
+class LockWatchingOtp(FakeOtpConnector):
+    lock: ClassVar[Lock]
+    seen: ClassVar[list[bool]]
+
+    async def auth(self, inputs: dict[str, str]) -> AuthStep | None:
+        self.seen.append(self.lock.held)
+        return await super().auth(inputs)
+
+
+def test_each_save_holds_the_lock_and_the_venue_call_does_not(
+    store: MemoryStore, clock: Clock
+) -> None:
+    lock = Lock()
+    venue = type("Watching", (LockWatchingOtp,), {"lock": lock, "seen": []})
+    machine = AuthMachine(store, clock, locked=lock)
+    store.save(_document("fake-otp"))
+    connector = _connect(venue, clock)
+    step, document = run(machine.advance(connector, _document("fake-otp"), CREDS))
+    assert step is not None and step.id == "otp"
+    step, document = run(machine.advance(connector, document, {"otp": OTP_CODE}))
+    assert step is None and document.authenticated_at == T0
+    assert venue.seen == [False, False]
+    assert lock.entries == [("fake-otp", "main"), ("fake-otp", "main")]
+
+
+def test_a_save_applies_its_change_to_the_stored_document(store: MemoryStore, clock: Clock) -> None:
+    """Another command changed the document after this one read it: both changes stay."""
+    machine = AuthMachine(store, clock, locked=Lock())
+    read_before = _document()
+    store.save(replace(read_before, live_enabled=True, max_order_value=Decimal("500")))
+    clock.advance(minutes=1)
+    step, document = run(machine.advance(_connect(FakeConnector, clock), read_before, CREDS))
+    assert step is None
+    stored = store.load("fake", "main")
+    assert stored is not None and stored == document
+    assert (stored.live_enabled, stored.max_order_value) == (True, Decimal("500"))
+    assert stored.authenticated_at == T0 + timedelta(minutes=1)
+    assert stored.fields == CREDS
+
+
+def test_a_refused_lock_saves_nothing(store: MemoryStore, clock: Clock) -> None:
+    @contextlib.contextmanager
+    def busy(connector: str, account: str) -> Iterator[None]:
+        raise RateLimited("another call is using account 'fake:main'.", retry_after=1)
+        yield
+
+    machine = AuthMachine(store, clock, locked=busy)
+    store.save(_document())
+    with pytest.raises(RateLimited):
+        run(machine.advance(_connect(FakeConnector, clock), _document(), CREDS))
+    assert store.load("fake", "main") == _document()

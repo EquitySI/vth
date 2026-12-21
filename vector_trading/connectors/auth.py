@@ -27,6 +27,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Literal
@@ -233,6 +234,8 @@ class AuthMachine:
     ``ChallengeExpired`` is raised, so the caller never persists half a transition. ``on_sign_in``
     is called with the document once a plan has finished, that is a successful ``connectors auth``
     (Spec 33 section 14.6); a session restored or refreshed by ``ensure_authenticated`` is not one.
+    ``locked(connector, account)`` holds the account lock for one save: the save reads the stored
+    document under it and applies its change to that one, never across a venue call.
     """
 
     def __init__(
@@ -241,15 +244,22 @@ class AuthMachine:
         clock: Callable[[], datetime],
         on_alert: OnAlert | None = None,
         on_sign_in: Callable[[AccountDocument], None] | None = None,
+        locked: Callable[[str, str], AbstractContextManager[None]] | None = None,
     ) -> None:
         self._store = store
         self._clock = clock
         self._on_alert = on_alert
         self._on_sign_in = on_sign_in
+        self._locked = locked
 
     def _save(self, document: AccountDocument, **changes: Any) -> AccountDocument:
-        updated = replace(document, updated_at=self._clock(), **changes)
-        self._store.save(updated)
+        """Apply ``changes`` to the stored document (else ``document``) and save it, as one step
+        under the account lock."""
+        lock = self._locked(document.connector, document.account) if self._locked else nullcontext()
+        with lock:
+            current = self._store.load(document.connector, document.account) or document
+            updated = replace(current, updated_at=self._clock(), **changes)
+            self._store.save(updated)
         return updated
 
     def _restore_pending(self, connector: Connector, pending: PendingStep) -> AuthStep | None:
