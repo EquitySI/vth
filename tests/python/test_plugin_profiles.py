@@ -424,7 +424,7 @@ def _png() -> bytes:
 
 
 def test_the_profile_file_has_a_markdown_description_a_change_log_and_assets() -> None:
-    from vector_trading.extensions.entry import check_profile_version, parse_profile_file
+    from vector_trading.extensions.profile_file import check_profile_version, parse_profile_file
 
     found = parse_profile_file(FUTURE)
     assert (found.market_id, found.kind) == ("vn30_futures", "future")
@@ -457,7 +457,7 @@ def test_the_profile_file_has_a_markdown_description_a_change_log_and_assets() -
 def test_a_description_shows_markdown_and_its_own_assets_only(
     old: str, new: str, problem: str
 ) -> None:
-    from vector_trading.extensions.entry import parse_profile_file
+    from vector_trading.extensions.profile_file import parse_profile_file
 
     assert old in FUTURE
     with pytest.raises(ConfigError, match=problem):
@@ -465,7 +465,7 @@ def test_a_description_shows_markdown_and_its_own_assets_only(
 
 
 def test_a_version_1_profile_is_still_the_simplest_spot_one() -> None:
-    from vector_trading.extensions.entry import parse_profile_file
+    from vector_trading.extensions.profile_file import parse_profile_file
 
     found = parse_profile_file(SPOT)
     assert (found.market_id, found.kind, found.setup) == ("my_spot", "spot", SPOT)

@@ -10,22 +10,18 @@ itself one of two ways:
 * **version 1**: ``entry.json`` (``vth.entry.v1``), ``DESCRIPTION.txt``, ``CHANGELOG.md``, a cover
   and two to six screenshots under ``assets/``.
 
-A profile version is a ``profile.yaml``: the ``MarketProfile`` setup object under ``profile``, with
-its markdown ``description``, ``changelog`` and optional ``assets`` (``parse_profile_file``); a
-version 1 file is the simplest ``spot`` profile alone. The catalog parser takes the fields of a
-catalog line from here and the validator of the community repository calls ``check_entry``, so the
-rules exist once. The module is pure (bytes and text in, no disk, no network). Images are checked
-by their **file headers** only; nothing is decoded and there is no imaging dependency. No SVG, no
-animated WebP or APNG, no remote image: a cover or screenshot is 1280x720, at most 300 KB (cover)
-or 400 KB (screenshot).
+A profile version is a ``profile.yaml`` (``profile_file``), and the images are read by ``images``.
+The catalog parser takes the fields of a catalog line from here and the validator of the community
+repository calls ``check_entry``, so the rules exist once. The module is pure (bytes and text in, no
+disk, no network). Images are checked by their **file headers** only; nothing is decoded and there
+is no imaging dependency. No SVG, no animated WebP or APNG, no remote image: a cover or screenshot
+is 1280x720, at most 300 KB (cover) or 400 KB (screenshot).
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
-import struct
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
@@ -41,8 +37,6 @@ from vector_trading.extensions.contracts import (
     ENTRY_SCHEMA,
     FILE_MAX_BYTES,
     IMAGE_EXTENSIONS,
-    IMAGE_HEIGHT,
-    IMAGE_WIDTH,
     LICENSES,
     MAX_SHOTS,
     MIN_SHOTS,
@@ -52,18 +46,16 @@ from vector_trading.extensions.contracts import (
     parse_dataset,
     plugin_kind,
 )
+from vector_trading.extensions.images import Image, check_image, image_header
 from vector_trading.lazy import yaml
 
 __all__ = [
     "BUILT_IN_ID",
-    "PROFILE_KINDS",
-    "PROFILE_SCHEMA",
     "Checked",
     "Entry",
     "Image",
     "ImageRef",
     "Listing",
-    "ProfileFile",
     "Readme",
     "check_entry",
     "check_image",
@@ -71,7 +63,6 @@ __all__ = [
     "image_header",
     "parse_entry",
     "parse_listing",
-    "parse_profile_file",
     "parse_readme",
     "tier_of",
 ]
@@ -89,10 +80,6 @@ _ENTRY_KEYS = frozenset(
     {"schema", "kind", "title", "summary", "tags", "license", "support_url", "cover", "screenshots"}
 )
 _LISTING_KEYS = ("summary", "tags", "license", "support_url", "cover", "screenshots")
-_STOCK_FUTURE = frozenset((
-    "settlement_days", "sell_tax_bps", "contract_multiplier", "initial_margin_pct",
-    "maintenance_margin_pct", "fee_per_contract", "at_expiry",
-))  # fmt: skip
 _README_KEYS = frozenset(
     {"kind", "title", "summary", "tags", "license", "support_url", "cover", "screenshots",
      "changelog"}
@@ -103,13 +90,6 @@ _FRONT = re.compile(r"\A---[ \t]*\r?\n(?P<front>.*?)\r?\n---[ \t]*(?:\r?\n|\Z)",
 _MD_TARGET = re.compile(r"(?P<image>!?)\[[^\]\n]*\]\(\s*(?P<target><[^>\n]*>|[^)\s]*)[^)\n]*\)")
 _MD_REFERENCE = re.compile(r"^\s{0,3}\[[^\]\n]+\]:\s*(?P<target>\S+)", re.MULTILINE)
 _VERSION_KEY = re.compile(r"\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.-]{1,32})?")
-#: The ``schema`` of a version 2 ``profile.yaml``.
-PROFILE_SCHEMA: Final = "vth.profile.v1"
-#: The ``kind`` of ``MarketProfile`` a catalog profile may have (Spec 07 section 2.6).
-PROFILE_KINDS: Final = ("spot", "stock", "future")
-_PROFILE_FILE_KEYS = frozenset({"schema", "profile", "description", "changelog", "assets"})
-_PROFILE_ASSET_MAX_BYTES: Final = SHOT_MAX_BYTES
-_PROFILE_ASSETS_MAX: Final = 8
 
 Fail = Callable[[str], ConfigError]
 
@@ -122,16 +102,6 @@ def tier_of(owner: str) -> str:
 
 def _entry_fail(message: str) -> ConfigError:
     return ConfigError(f"entry: {message}")
-
-
-@dataclass(frozen=True)
-class Image:
-    """An image of a catalog line; a cover has no ``alt`` (it is in ``entry.json``)."""
-
-    path: str
-    sha256: str
-    bytes: int
-    alt: str | None = None
 
 
 @dataclass(frozen=True)
@@ -183,145 +153,11 @@ class Readme:
 
 
 @dataclass(frozen=True)
-class ProfileFile:
-    """A ``profile.yaml``: ``market_id``, the ``MarketProfile`` kind, the setup object as the text
-    the core's loader reads and the profiles folder gets, and (version 2) the description, change
-    log and assets. A version 1 file has no ``schema``: its setup is the whole file."""
-
-    market_id: str
-    kind: str
-    setup: str
-    description: str | None = None
-    changelog: dict[str, str] | None = None
-    assets: tuple[ImageRef, ...] = ()
-
-
-@dataclass(frozen=True)
 class Checked:
     """What ``check_entry`` read: the entry and the catalog fields the generator writes."""
 
     entry: Entry
     listing: Listing
-
-
-# ----------------------------------------------------------------------------- the images
-
-
-def image_header(data: bytes) -> tuple[str, int, int]:
-    """``(type, width, height)`` of a WebP, PNG or JPEG from its header; ``type`` is ``webp``,
-    ``png`` or ``jpg``. Nothing is decoded. SVG and other markup, an animated WebP and an animated
-    PNG (APNG) are refused, and so is anything else that is not one of the three types."""
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return ("webp", *_webp_size(data))
-    if data[:8] == b"\x89PNG\r\n\x1a\n":
-        return ("png", *_png_size(data))
-    if data[:2] == b"\xff\xd8":
-        return ("jpg", *_jpeg_size(data))
-    if data.lstrip()[:1] == b"<":
-        raise ConfigError("an SVG or other markup is not an image here; use WebP, PNG or JPEG.")
-    raise ConfigError("the file is not a WebP, PNG or JPEG image.")
-
-
-def _webp_size(data: bytes) -> tuple[int, int]:
-    found: tuple[int, int] | None = None
-    animated = False
-    at = 12
-    end = min(len(data), 8 + struct.unpack("<I", data[4:8])[0])
-    while at + 8 <= end:
-        name = data[at : at + 4]
-        length = struct.unpack("<I", data[at + 4 : at + 8])[0]
-        body = data[at + 8 : min(end, at + 8 + length)]
-        if len(body) < length:
-            raise ConfigError("the WebP file is cut short.")
-        if name in (b"ANIM", b"ANMF"):
-            animated = True
-        elif name == b"VP8X" and len(body) >= 10:
-            animated = animated or bool(body[0] & 0x02)
-            found = found or (
-                1 + int.from_bytes(body[4:7], "little"),
-                1 + int.from_bytes(body[7:10], "little"),
-            )
-        elif name == b"VP8 " and len(body) >= 10 and body[3:6] == b"\x9d\x01\x2a":
-            found = found or (
-                struct.unpack("<H", body[6:8])[0] & 0x3FFF,
-                struct.unpack("<H", body[8:10])[0] & 0x3FFF,
-            )
-        elif name == b"VP8L" and len(body) >= 5 and body[0] == 0x2F:
-            bits = int.from_bytes(body[1:5], "little")
-            found = found or ((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1)
-        at += 8 + length + (length & 1)
-    if animated:
-        raise ConfigError("an animated WebP is not allowed.")
-    if found is None:
-        raise ConfigError("the WebP file has no readable size.")
-    return found
-
-
-def _png_size(data: bytes) -> tuple[int, int]:
-    if data[12:16] != b"IHDR" or len(data) < 24:
-        raise ConfigError("the PNG file has no header chunk.")
-    width, height = struct.unpack(">II", data[16:24])
-    at = 8
-    while at + 8 <= len(data):
-        length = struct.unpack(">I", data[at : at + 4])[0]
-        name = data[at + 4 : at + 8]
-        if name == b"acTL":
-            raise ConfigError("an animated PNG (APNG) is not allowed.")
-        if name in (b"IDAT", b"IEND"):
-            break
-        at += 12 + length
-    return width, height
-
-
-def _jpeg_size(data: bytes) -> tuple[int, int]:
-    at = 2
-    while at + 4 <= len(data):
-        if data[at] != 0xFF:
-            raise ConfigError("the JPEG file is damaged.")
-        marker = data[at + 1]
-        if marker == 0xFF:
-            at += 1
-            continue
-        if marker in (0x01, 0xD8, *range(0xD0, 0xD8)):
-            at += 2
-            continue
-        length = struct.unpack(">H", data[at + 2 : at + 4])[0]
-        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
-            if length < 8 or at + 9 > len(data):
-                raise ConfigError("the JPEG file is cut short.")
-            height, width = struct.unpack(">HH", data[at + 5 : at + 9])
-            return width, height
-        if marker == 0xDA:
-            break
-        at += 2 + length
-    raise ConfigError("the JPEG file has no readable size.")
-
-
-def check_image(path: str, data: bytes, *, cap: int, exact: bool = True) -> Image:
-    """The ``Image`` of the file ``path`` holding ``data``, or ``ConfigError``.
-
-    The extension is ``.webp``, ``.png`` or ``.jpg`` and the **magic bytes must match it** (a PNG
-    renamed ``.webp`` is refused); the size is at most ``cap`` bytes and, when ``exact`` (a cover
-    or a screenshot), exactly 1280x720; no SVG, no animation."""
-    name = path.rsplit("/", 1)[-1]
-    suffix = name[name.rfind(".") :] if "." in name else ""
-    if suffix == ".svg":
-        raise ConfigError(f"{path}: an SVG is not allowed; use WebP, PNG or JPEG.")
-    if suffix not in IMAGE_EXTENSIONS:
-        raise ConfigError(f"{path}: the extension must be .webp, .png or .jpg.")
-    try:
-        kind, width, height = image_header(data)
-    except ConfigError as exc:
-        raise ConfigError(f"{path}: {exc}") from exc
-    if kind != IMAGE_EXTENSIONS[suffix]:
-        raise ConfigError(f"{path}: the content is {kind}, not {IMAGE_EXTENSIONS[suffix]}.")
-    if exact and (width, height) != (IMAGE_WIDTH, IMAGE_HEIGHT):
-        raise ConfigError(
-            f"{path}: must be exactly {IMAGE_WIDTH}x{IMAGE_HEIGHT}; found {width}x{height}."
-        )
-    if len(data) > cap:
-        raise ConfigError(f"{path}: {len(data)} bytes is over the limit of {cap} bytes.")
-    return Image(path, hashlib.sha256(data).hexdigest(), len(data))
 
 
 # ------------------------------------------------------------------- the fields of an entry
@@ -725,6 +561,8 @@ def _file_image(files: Mapping[str, bytes], ref: ImageRef, cap: int, base: str) 
 def _check_versions(
     kind: str, files: Mapping[str, bytes], versions: Sequence[str], built_in: bool
 ) -> None:
+    from vector_trading.extensions.profile_file import check_profile_version
+
     family = plugin_kind(kind)
     if family == "profile" and built_in:
         copies = sorted(n for n in files if n.endswith("profile.yaml"))
@@ -745,109 +583,10 @@ def _check_versions(
                 parse_dataset(text)
 
 
-# ------------------------------------------------------------------------------ profile.yaml
-
-
-def _profile_v1(document: dict[str, Any], text: str) -> ProfileFile:
-    """A version 1 ``profile.yaml``: the simplest ``spot`` profile alone."""
-    if "extends" in document:
-        raise _entry_fail("a catalog profile is self-contained: extends is not allowed.")
-    if document.get("kind", "spot") != "spot":
-        raise _entry_fail(
-            f"a profile.yaml with no schema is kind spot; a stock or future profile names "
-            f"schema: {PROFILE_SCHEMA} and puts its fields under profile."
-        )
-    extra = sorted(_STOCK_FUTURE & set(document))
-    if extra:
-        raise _entry_fail(f"profile.yaml has stock or future fields: {', '.join(extra)}.")
-    market = document.get("market_id")
-    if not isinstance(market, str) or not BUILT_IN_ID.fullmatch(market):
-        raise _entry_fail("profile.yaml needs a market_id of [a-z0-9_] (Spec 07 section 2.1).")
-    return ProfileFile(market, "spot", text)
-
-
-def _profile_assets(raw: Any) -> tuple[ImageRef, ...]:
-    if not isinstance(raw, list) or len(raw) > _PROFILE_ASSETS_MAX:
-        raise _entry_fail(f"profile.yaml assets must be a list of at most {_PROFILE_ASSETS_MAX}.")
-    out = tuple(_entry_image(item, f"assets[{n}]") for n, item in enumerate(raw))
-    _distinct(out)
-    return out
-
-
-def parse_profile_file(text: str) -> ProfileFile:
-    """The ``ProfileFile`` of a catalog ``profile.yaml`` (Spec 41 section 17.3).
-
-    **Version 2** (``schema: vth.profile.v1``): ``profile`` is the ``MarketProfile`` setup object
-    of Spec 07 (its fields, of kind ``spot``, ``stock`` or ``future``; no ``extends``: it is
-    self-contained), ``description`` is markdown that may show the files of ``assets`` and nothing
-    else, ``changelog`` maps each version to its note and ``assets`` (optional) lists
-    ``{file, alt}`` images of the version's ``assets/`` folder. Any other key is refused. The
-    fields of the setup object are the core's own loader's to check (``vth profiles validate``),
-    which runs before anything is installed.
-
-    **Version 1** (no ``schema``): the simplest ``spot`` profile, a mapping with no ``extends`` and
-    none of the ``stock`` or ``future`` fields."""
-    try:
-        document = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
-        raise _entry_fail(f"profile.yaml is not valid YAML ({exc}).") from exc
-    if not isinstance(document, dict):
-        raise _entry_fail("profile.yaml must be a mapping.")
-    if "schema" not in document:
-        return _profile_v1(document, text)
-    if document["schema"] != PROFILE_SCHEMA:
-        raise _entry_fail(f"profile.yaml schema must be {PROFILE_SCHEMA!r}.")
-    extra = sorted(str(k) for k in set(document) - _PROFILE_FILE_KEYS)
-    missing = sorted({"profile", "description", "changelog"} - set(document))
-    if extra or missing:
-        raise _entry_fail(
-            "profile.yaml "
-            + (f"has unknown key {', '.join(extra)}. " if extra else "")
-            + (f"is missing {', '.join(missing)}." if missing else "")
-        )
-    setup = document["profile"]
-    if not isinstance(setup, dict) or not setup:
-        raise _entry_fail("profile.yaml profile must be the MarketProfile setup object.")
-    if "extends" in setup:
-        raise _entry_fail("a catalog profile is self-contained: extends is not allowed.")
-    kind = setup.get("kind", "spot")
-    if kind not in PROFILE_KINDS:
-        raise _entry_fail(
-            f"profile kind must be one of {', '.join(PROFILE_KINDS)}; found {kind!r}."
-        )
-    market = setup.get("market_id")
-    if not isinstance(market, str) or not BUILT_IN_ID.fullmatch(market):
-        raise _entry_fail("profile.yaml needs a market_id of [a-z0-9_] (Spec 07 section 2.1).")
-    assets = _profile_assets(document.get("assets", []))
-    files = {asset.file for asset in assets}
-    description = check_markdown(_entry_fail, "description", document["description"], files)
-    changelog = _changelog(_entry_fail, document["changelog"], "changelog")
-    body = yaml.safe_dump(setup, sort_keys=False, allow_unicode=True)
-    return ProfileFile(market, str(kind), body, description, changelog, assets)
-
-
-def check_profile_version(text: str, version: str, files: Mapping[str, bytes]) -> ProfileFile:
-    """``parse_profile_file`` of a version folder: a version 2 file has a change log note for
-    ``version`` and every asset it names is an image of the folder (``files``, relative to it),
-    at most 400 KB; ``assets/`` holds nothing it does not name."""
-    found = parse_profile_file(text)
-    if found.changelog is not None and version not in found.changelog:
-        raise _entry_fail(f"profile.yaml changelog has no note for {version}.")
-    named = {asset.file for asset in found.assets}
-    for name in sorted(named):
-        if name not in files:
-            raise _entry_fail(f"{version}/{name} is named by profile.yaml but is missing.")
-        try:
-            check_image(name, files[name], cap=_PROFILE_ASSET_MAX_BYTES, exact=False)
-        except ConfigError as exc:
-            raise _entry_fail(f"{version}/{exc}") from exc
-    loose = sorted(n for n in files if n.startswith("assets/") and n not in named)
-    if loose:
-        raise _entry_fail(f"{version}/{loose[0]} is not named by profile.yaml.")
-    return found
-
-
 def check_profile_text(text: str) -> str:
-    """The ``market_id`` of a profile file the catalog may carry (``parse_profile_file``). The
-    engine's own loader (``vth profiles validate``) still runs before anything is installed."""
+    """The ``market_id`` of a profile file the catalog may carry (``parse_profile_file`` of
+    ``profile_file``). The engine's own loader (``vth profiles validate``) still runs before
+    anything is installed."""
+    from vector_trading.extensions.profile_file import parse_profile_file
+
     return parse_profile_file(text).market_id

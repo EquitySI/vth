@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from vector_trading.errors import ConfigError
-from vector_trading.extensions import contracts, entry, ids
+from vector_trading.extensions import contracts, entry, ids, images
 from vector_trading.extensions.entry import check_entry, check_image, image_header
 
 # ----------------------------------------------------------------------- image fixtures
@@ -158,10 +158,11 @@ def test_the_limits_are_300_kb_for_a_cover_and_400_kb_for_a_screenshot() -> None
 
 
 def test_no_imaging_library_is_imported() -> None:
-    source = entry.__loader__.get_source(entry.__name__)  # type: ignore[union-attr]
-    assert source is not None
-    for name in ("PIL", "Pillow", "imghdr", "cv2", "numpy", "pandas"):
-        assert f"import {name}" not in source and f"from {name}" not in source
+    for module in (entry, images):
+        source = module.__loader__.get_source(module.__name__)  # type: ignore[union-attr]
+        assert source is not None
+        for name in ("PIL", "Pillow", "imghdr", "cv2", "numpy", "pandas"):
+            assert f"import {name}" not in source and f"from {name}" not in source
 
 
 # ----------------------------------------------------------------------------- entry.json

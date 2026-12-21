@@ -1814,7 +1814,7 @@ re-reads the manifest at the pinned commit, so the catalog is advisory.
 
 ### 17.2 Images and text
 
-* **Types** by the file header, never decoded (`entry.image_header`, no imaging dependency):
+* **Types** by the file header, never decoded (`images.image_header`, no imaging dependency):
   `.webp`, `.png`, `.jpg`; the **magic bytes must match the extension** (a PNG renamed `.webp` is
   refused). **No SVG** (an SVG can carry script), **no animated WebP** (a `VP8X` animation flag, or
   an `ANIM` or `ANMF` chunk), **no APNG** (an `acTL` chunk before the first `IDAT`), no GIF.
@@ -1853,8 +1853,8 @@ re-reads the manifest at the pinned commit, so the catalog is advisory.
   (`vth profiles validate`) before anything is installed, so a field it does not know (an
   `overnight` key among them) is refused there. The version folder holds `profile.yaml` and
   `assets/` only; each asset is a WebP, PNG or JPEG of at most 400 KB that the file names, and
-  `assets/` holds nothing it does not name (`entry.parse_profile_file`,
-  `entry.check_profile_version`). A file with no `schema` is version 1: the simplest
+  `assets/` holds nothing it does not name (`profile_file.parse_profile_file`,
+  `profile_file.check_profile_version`). A file with no `schema` is version 1: the simplest
   self-contained `kind: spot` profile with no `extends`, no `stock` or `future` field and no other
   file (`entry.check_profile_text`). A **built-in profile** has the locator `built_in` and **no
   `profile.yaml`**, so a copy cannot drift from the core.

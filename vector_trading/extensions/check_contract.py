@@ -23,8 +23,8 @@ import httpx
 
 from vector_trading.extensions.check_stream import replay_stream
 from vector_trading.extensions.contracts import GROUP_OF_KIND, DownloadRequest, Http, parse_dataset
-from vector_trading.extensions.entry import parse_profile_file
 from vector_trading.extensions.manifest import parse_js_manifest
+from vector_trading.extensions.profile_file import parse_profile_file
 from vector_trading.extensions.rules import KIND_OF, PACKAGE_FORMS, Finding
 
 if TYPE_CHECKING:

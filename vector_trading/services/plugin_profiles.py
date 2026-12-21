@@ -2,12 +2,12 @@
 
 A profile install runs no code and sends nothing after the catalog read and the git read of the
 version's ``profile.yaml``. A version 2 file (``schema: vth.profile.v1``) holds the
-``MarketProfile`` setup object of Spec 07 under ``profile`` (kind ``spot``, ``stock`` or
-``future``, self-contained), with its markdown description, change log and assets; a version 1
-file is the setup object itself, of kind ``spot`` only (``entry.parse_profile_file``). The core's
-own loader (``profiles.validate_yaml``, the one behind ``vth profiles validate``) must accept the
-setup object. The install writes it to ``<profiles_dir>/<market_id>.yaml`` and nothing else, with a
-first comment line that names where it came from, and keeps its record in
+``MarketProfile`` setup object of Spec 07 under ``profile`` (kind ``spot``, ``stock`` or ``future``,
+self-contained), with its markdown description, change log and assets; a version 1 file is the setup
+object itself, of kind ``spot`` only (``profile_file.parse_profile_file``). The core's own loader
+(``profiles.validate_yaml``, the one behind ``vth profiles validate``) must accept the setup object.
+The install writes it to ``<profiles_dir>/<market_id>.yaml`` and nothing else, with a first comment
+line that names where it came from, and keeps its record in
 ``~/.vector-trading/plugins/profile/<market_id>.json`` (``records_dir``; a record in the former
 ``plugins/profiles/`` folder is still read until ``vth plugins migrate`` moves it). It refuses a
 built-in's ``market_id`` and a user file of that id that vth did not install from this item.
@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from vector_trading.errors import ConfigError
 from vector_trading.extensions.catalog import CatalogVersion
-from vector_trading.extensions.entry import parse_profile_file
+from vector_trading.extensions.profile_file import parse_profile_file
 from vector_trading.services import profiles
 from vector_trading.services.settings import Settings
 

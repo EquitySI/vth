@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from vector_trading.extensions import check, rules, scan
+from vector_trading.extensions import check, check_repo, rules, scan
 
 FIXTURES = check.FIXTURES
 IDS = [item.id for item in rules.RULES]
@@ -96,7 +96,7 @@ def test_the_good_fixture_passes_every_rule(rule_id: str, side: str, tmp_path: P
 
 @pytest.mark.parametrize("type_", rules.FORMS)
 def test_each_base_entry_passes_in_full_and_static_mode(type_: str, tmp_path: Path) -> None:
-    entry = tmp_path / check._FIXTURE_ENTRY[type_]
+    entry = tmp_path / check_repo.FIXTURE_ENTRY[type_]
     shutil.copytree(FIXTURES / "_base" / type_, entry)
     for static in (False, True):
         report = check.run(type_, entry, static=static)
@@ -149,12 +149,12 @@ def test_the_types_of_the_checker_are_the_five_kinds_and_the_former_names_map() 
 def test_the_command_takes_a_kind_and_reads_a_dataset_package_by_its_pyproject(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    entry = tmp_path / check._FIXTURE_ENTRY["data"]
+    entry = tmp_path / check_repo.FIXTURE_ENTRY["data"]
     shutil.copytree(FIXTURES / "_base" / "data", entry)
     for kind in ("dataset", "data", "source"):
         assert check.main(["--type", kind, "--entry", str(entry), "--static"]) == 0
     assert "0 failed" in capsys.readouterr().out
-    page = tmp_path / check._FIXTURE_ENTRY["plugin"]
+    page = tmp_path / check_repo.FIXTURE_ENTRY["plugin"]
     shutil.copytree(FIXTURES / "_base" / "plugin", page)
     assert check.main(["--type", "page", "--entry", str(page), "--static"]) == 0
 

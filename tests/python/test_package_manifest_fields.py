@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from vector_trading.errors import ConfigError
-from vector_trading.extensions import check
+from vector_trading.extensions import check, check_repo
 from vector_trading.extensions.manifest import parse_package_manifest
 
 SOURCE = """
@@ -24,7 +24,7 @@ EXECUTION = '[tool.vth]\nkind = "execution"\ncontract_revision = 1\n'
 
 
 def _base(type_: str, tmp_path: Path) -> Path:
-    folder = tmp_path / check._FIXTURE_ENTRY[type_]
+    folder = tmp_path / check_repo.FIXTURE_ENTRY[type_]
     shutil.copytree(check.FIXTURES / "_base" / type_, folder)
     return folder
 
