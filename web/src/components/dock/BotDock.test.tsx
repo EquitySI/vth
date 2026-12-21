@@ -15,7 +15,7 @@ beforeAll(() => configure({ asyncUtilTimeout: 5000 }));
 
 vi.mock("../../api/desktop", () => ({
   isDesktop: () => false,
-  appStatus: vi.fn(async () => ({ pbt: null, home: "/tmp/vt-home", version: null })),
+  appStatus: vi.fn(async () => ({ home: "/tmp/vt-home", version: null })),
   appSetConfig: vi.fn(async () => undefined),
   pickFile: vi.fn(async () => null),
   pickFolder: vi.fn(async () => null),
