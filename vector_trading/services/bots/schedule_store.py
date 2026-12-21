@@ -58,7 +58,9 @@ from vector_trading.services.bots.schedule_model import (
     UNSET,
     Unset,
     check_catchup_minutes,
+    check_command,
     check_harness,
+    check_kind,
     check_misfire,
     check_model,
     check_name,
@@ -458,13 +460,48 @@ class ScheduleStore:
 
     # -- mutations -----------------------------------------------------------------------------
 
+    def _check_kind_options(
+        self,
+        bot_id: str,
+        kind: str,
+        *,
+        prompt: str | None,
+        command: str | None,
+        harness: str | None,
+        model: str | None,
+        reasoning: str | None,
+    ) -> tuple[str, str | None, str | None]:
+        """The checked ``kind``, prompt and command of a new schedule (section 7.2)."""
+        chosen = check_kind(kind)
+        if chosen == "agent":
+            if command is not None:
+                raise ScheduleInvalid(
+                    "an agent schedule runs a prompt, not a command", reason="kind"
+                )
+            if prompt is None:
+                raise ScheduleInvalid("an agent schedule needs a prompt", reason="prompt")
+            return chosen, check_prompt(prompt), None
+        if prompt is not None or harness is not None or model is not None or reasoning is not None:
+            raise ScheduleInvalid(
+                "a command schedule takes no prompt, harness, model or reasoning", reason="kind"
+            )
+        if command is None:
+            raise ScheduleInvalid("a command schedule needs a registered command", reason="command")
+        name = check_command(command)
+        from vector_trading.services.bots.commands import CommandRegistry
+
+        CommandRegistry(self.home, self._clock).get(bot_id, name)
+        return chosen, None, name
+
     def add(
         self,
         bot_id: str,
         schedule_id: str | None,
         *,
-        prompt: str,
+        prompt: str | None = None,
         trigger: TriggerInput,
+        kind: str = "agent",
+        command: str | None = None,
         name: str | None = None,
         harness: str | None = None,
         model: str | None = None,
@@ -478,7 +515,8 @@ class ScheduleStore:
         """Create one schedule and return its ScheduleDetail plus ``saved`` (section 10.6).
 
         Without ``schedule_id`` the id is made from ``name``, under the lock of the write
-        (section 5.9).
+        (section 5.9). An agent schedule takes ``prompt``; a command schedule (``kind`` command)
+        takes the name of a command registered for the bot and no prompt or harness options.
         """
         self._require_bot(bot_id)
         if schedule_id is not None:
@@ -488,7 +526,15 @@ class ScheduleStore:
             raise ScheduleInvalid("give the schedule a name or an id", reason="name")
         else:
             display_name = check_name(name)
-        prompt_text = check_prompt(prompt)
+        kind_value, prompt_text, command_name = self._check_kind_options(
+            bot_id,
+            kind,
+            prompt=prompt,
+            command=command,
+            harness=harness,
+            model=model,
+            reasoning=reasoning,
+        )
         harness_value = check_harness(harness)
         model_value = check_model(model)
         reasoning_value = check_reasoning(reasoning)
@@ -503,7 +549,9 @@ class ScheduleStore:
             record = self._new_record(
                 schedule_id,
                 name=display_name,
+                kind=kind_value,
                 prompt=prompt_text,
+                command=command_name,
                 trigger=build_trigger(
                     trigger, now=now, default_timezone=settings["default_timezone"]
                 ),
@@ -539,7 +587,9 @@ class ScheduleStore:
             record = self._new_record(
                 schedule_id,
                 name=display_name,
+                kind=kind_value,
                 prompt=prompt_text,
+                command=command_name,
                 trigger=build_trigger(
                     trigger, now=now, default_timezone=settings["default_timezone"]
                 ),
@@ -567,7 +617,9 @@ class ScheduleStore:
         schedule_id: str,
         *,
         name: str,
-        prompt: str,
+        kind: str,
+        prompt: str | None,
+        command: str | None,
         trigger: Mapping[str, Any],
         harness: str | None,
         model: str | None,
@@ -585,7 +637,9 @@ class ScheduleStore:
         return {
             "id": schedule_id,
             "name": name,
+            "kind": kind,
             "prompt": prompt,
+            "command": command,
             "trigger": dict(trigger),
             "enabled": not paused,
             "harness": harness,
@@ -617,9 +671,14 @@ class ScheduleStore:
         misfire: str | None = None,
         catchup_minutes: int | None = None,
         timeout_minutes: int | None = None,
+        command: str | None = None,
         dry_run: bool = False,
     ) -> dict[str, Any]:
-        """Change one schedule and return its ScheduleDetail plus ``saved`` (section 10.7)."""
+        """Change one schedule and return its ScheduleDetail plus ``saved`` (section 10.7).
+
+        ``command`` changes the command of a command schedule; a prompt or harness option of a
+        command schedule, and a command of an agent schedule, are refused with reason ``kind``.
+        """
         self._require_bot(bot_id)
         check_schedule_id(schedule_id)
         if harness is not UNSET and clear_harness:
@@ -645,8 +704,14 @@ class ScheduleStore:
             or misfire is not None
             or catchup_minutes is not None
             or timeout_minutes is not None
+            or command is not None
         ):
             raise ScheduleInvalid("give at least one change", reason="nothing")
+        if command is not None:
+            command = check_command(command)
+            from vector_trading.services.bots.commands import CommandRegistry
+
+            CommandRegistry(self.home, self._clock).get(bot_id, command)
         if dry_run:
             schedules = self._read_schedules(bot_id)
             index = self._require_schedule(schedules, bot_id, schedule_id)
@@ -667,6 +732,7 @@ class ScheduleStore:
                 misfire=misfire,
                 catchup_minutes=catchup_minutes,
                 timeout_minutes=timeout_minutes,
+                command=command,
             )
             return self._detail_of(bot_id, updated, saved=False)
         with bots_lock(self.root):
@@ -690,6 +756,7 @@ class ScheduleStore:
                 misfire=misfire,
                 catchup_minutes=catchup_minutes,
                 timeout_minutes=timeout_minutes,
+                command=command,
             )
             schedules[index] = updated
             self._write_schedules(bot_id, schedules)
@@ -714,8 +781,24 @@ class ScheduleStore:
         misfire: str | None,
         catchup_minutes: int | None,
         timeout_minutes: int | None,
+        command: str | None = None,
     ) -> dict[str, Any]:
         updated = copy.deepcopy(schedule)
+        if updated["kind"] == "command":
+            if (
+                prompt is not None
+                or harness not in (UNSET, None)
+                or model not in (UNSET, None)
+                or reasoning not in (UNSET, None)
+            ):
+                raise ScheduleInvalid(
+                    "a command schedule takes no prompt, harness, model or reasoning",
+                    reason="kind",
+                )
+            if command is not None:
+                updated["command"] = command
+        elif command is not None:
+            raise ScheduleInvalid("an agent schedule runs a prompt, not a command", reason="kind")
         if prompt is not None:
             updated["prompt"] = check_prompt(prompt)
         if name is not None:

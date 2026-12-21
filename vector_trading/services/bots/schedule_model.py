@@ -3,6 +3,9 @@
 
 Schedules are stored as plain JSON objects with the exact key order of section 7.2. Every object is
 closed: an unknown key is refused with ``SCHEDULE_INVALID`` reason ``file`` and ``details.field``.
+The file is written as ``vt.schedules.v2``, where a schedule has a ``kind`` (``agent`` runs a
+prompt as a chat turn, ``command`` runs a registered command); a ``vt.schedules.v1`` file is read
+as agent schedules and written back as v2 on its next change.
 The functions here never touch disk except :func:`read_prompt_file`, which confines a
 ``--prompt-file`` path through :func:`vector_trading.services.bots.paths.confine`.
 """
@@ -34,14 +37,19 @@ from vector_trading.services.bots.triggers import (
 )
 from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
 
-#: The schema of ``bots/<bot_id>.json`` (Spec 32 section 7.2).
-SCHEMA: Final = "vt.schedules.v1"
+#: The schema of ``bots/<bot_id>.json`` this build writes (Spec 32 section 7.2).
+SCHEMA: Final = "vt.schedules.v2"
+#: The schema of a file written before the command kind; read as agent schedules.
+SCHEMA_V1: Final = "vt.schedules.v1"
+READ_SCHEMAS: Final = (SCHEMA_V1, SCHEMA)
 
 #: The schema of ``settings.json`` (Spec 32 section 7.6).
 SETTINGS_SCHEMA: Final = "vt.schedules.settings.v1"
 
-#: The schema of one line of ``runs/<bot_id>.jsonl`` (Spec 32 section 8.6).
-RUN_SCHEMA: Final = "vt.schedules.run.v1"
+#: The schema of one line of ``runs/<bot_id>.jsonl`` this build writes (Spec 32 section 8.6).
+RUN_SCHEMA: Final = "vt.schedules.run.v2"
+#: The run line schema before the command kind; read with ``kind`` agent.
+RUN_SCHEMA_V1: Final = "vt.schedules.run.v1"
 
 #: Limits of section 7.2 and 13.2.
 MAX_SCHEDULES_PER_BOT: Final = 20
@@ -67,6 +75,7 @@ MAX_RUN_LINES: Final = 1_000
 KEEP_RUN_LINES: Final = 500
 
 #: Valid values of the schedule fields.
+KINDS: Final = ("agent", "command")
 MISFIRES: Final = ("run-once", "skip")
 STATUSES: Final = ("all", "active", "paused", "done", "bot-disabled", "scheduler-paused")
 RUN_STATUSES: Final = ("running", "ok", "failed", "timeout", "skipped")
@@ -77,7 +86,9 @@ RUN_REASONS: Final = ("missed", "overlap")
 SCHEDULE_FIELDS: Final = (
     "id",
     "name",
+    "kind",
     "prompt",
+    "command",
     "trigger",
     "enabled",
     "harness",
@@ -116,12 +127,20 @@ RUN_FIELDS: Final = (
     "message_id",
     "error",
     "duration_ms",
+    "kind",
+    "exit_code",
+    "log",
 )
 
 _TIMESTAMP_RE: Final = re.compile(r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z", re.ASCII)
 _ACTOR_RE: Final = re.compile(r"\A(?:user|father|bot:[a-z][a-z0-9-]{0,30}[a-z0-9])\Z", re.ASCII)
 _RUN_ID_RE: Final = re.compile(
     r"\A[a-z][a-z0-9-]{0,62}\.[0-9]{8}T[0-9]{6}Z(?:\.[0-9]+)?\Z", re.ASCII
+)
+_LOG_RE: Final = re.compile(
+    r"\Alogs/[a-z][a-z0-9-]{0,30}[a-z0-9]/[a-z][a-z0-9-]{0,62}\.[0-9]{8}T[0-9]{6}Z"
+    r"(?:\.[0-9]+)?\.log\Z",
+    re.ASCII,
 )
 _SECRET_ASSIGNMENT_RE: Final = re.compile(
     r"(?i)(api[_-]?key|secret|password|passwd|token)\s*[=:]\s*\S+"
@@ -273,6 +292,23 @@ def check_prompt(value: Any, *, reason: str = "prompt") -> str:
                 reason="secret",
             )
     return prompt
+
+
+def check_kind(value: Any, *, reason: str = "kind") -> str:
+    """Validate a schedule ``kind``: ``agent`` or ``command``."""
+    if isinstance(value, str) and value in KINDS:
+        return value
+    raise ScheduleInvalid("the schedule kind must be 'agent' or 'command'", reason=reason)
+
+
+def check_command(value: Any, *, reason: str = "command") -> str:
+    """Validate the command name of a command schedule (the registry's name rule)."""
+    from vector_trading.services.bots.commands import check_command_name
+
+    try:
+        return check_command_name(value)
+    except ConfigError as exc:
+        raise ScheduleInvalid(str(exc), reason=reason) from None
 
 
 def check_misfire(value: Any, *, reason: str = "misfire") -> str:
@@ -461,15 +497,39 @@ def _check_optional_text(value: Any, field: str) -> str | None:
     return value
 
 
-def validate_schedule(value: Any) -> dict[str, Any]:
-    """Validate one schedule object of a stored file (closed schema, section 7.2)."""
+def _check_kind_fields(value: Mapping[str, Any]) -> tuple[str, str | None, str | None]:
+    """The ``kind``, ``prompt`` and ``command`` of a v2 schedule, checked against each other."""
+    kind = _checked("kind", check_kind, value["kind"])
+    if kind == "agent":
+        if value["command"] is not None:
+            raise _file_field_error("command", "an agent schedule names no command")
+        return kind, _checked("prompt", check_prompt, value["prompt"]), None
+    if value["prompt"] is not None:
+        raise _file_field_error("prompt", "a command schedule has no prompt")
+    for key in ("harness", "model", "reasoning"):
+        if value[key] is not None:
+            raise _file_field_error(key, "a command schedule has no harness options")
+    return kind, None, _checked("command", check_command, value["command"])
+
+
+def validate_schedule(value: Any, *, schema: str = SCHEMA) -> dict[str, Any]:
+    """Validate one schedule object of a stored file (closed schema, section 7.2).
+
+    ``schema`` is the file's: a ``vt.schedules.v1`` schedule has no ``kind`` and no ``command``
+    and is returned as an agent schedule.
+    """
     if not isinstance(value, dict):
         raise _file_error("a schedule must be an object")
     value = _without(value, "session")
+    if schema == SCHEMA_V1:
+        _check_keys(
+            value, tuple(k for k in SCHEDULE_FIELDS if k not in ("kind", "command")), "schedule"
+        )
+        value = {**value, "kind": "agent", "command": None}
     _check_keys(value, SCHEDULE_FIELDS, "schedule")
     schedule_id = _checked("id", check_schedule_id, value["id"])
     name = _checked("name", check_name, value["name"])
-    prompt = _checked("prompt", check_prompt, value["prompt"])
+    kind, prompt, command = _check_kind_fields(value)
     trigger = check_trigger_file(value["trigger"])
     enabled = value["enabled"]
     if not isinstance(enabled, bool):
@@ -489,7 +549,9 @@ def validate_schedule(value: Any) -> dict[str, Any]:
     return {
         "id": schedule_id,
         "name": name,
+        "kind": kind,
         "prompt": prompt,
+        "command": command,
         "trigger": trigger,
         "enabled": enabled,
         "harness": harness,
@@ -515,9 +577,10 @@ def load_schedules_file(raw: bytes, *, bot_id: str) -> list[dict[str, Any]]:
         raise _file_error(f"the schedules file is not valid JSON: {exc}") from None
     if not isinstance(payload, dict):
         raise _file_error("the schedules file must hold an object")
-    if payload.get("schema") != SCHEMA:
+    schema = payload.get("schema")
+    if schema not in READ_SCHEMAS:
         raise ScheduleInvalid(
-            f"the schedules file has schema {payload.get('schema')!r}; expected {SCHEMA!r}",
+            f"the schedules file has schema {schema!r}; expected {SCHEMA!r}",
             reason="version",
         )
     _check_keys(payload, ("schema", "bot_id", "schedules"), "file")
@@ -531,7 +594,7 @@ def load_schedules_file(raw: bytes, *, bot_id: str) -> list[dict[str, Any]]:
     seen: set[str] = set()
     checked: list[dict[str, Any]] = []
     for item in schedules:
-        schedule = validate_schedule(item)
+        schedule = validate_schedule(item, schema=str(schema))
         if schedule["id"] in seen:
             raise _file_error(f"the schedules file repeats the id '{schedule['id']}'")
         seen.add(schedule["id"])
@@ -555,7 +618,9 @@ def _canonical_schedule(value: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "id": value["id"],
         "name": value["name"],
+        "kind": value["kind"],
         "prompt": value["prompt"],
+        "command": value["command"],
         "trigger": _canonical_trigger(value["trigger"]),
         "enabled": value["enabled"],
         "harness": value["harness"],
@@ -693,10 +758,13 @@ def schedule_info(
     status: str,
     recent_runs: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
-    """Build the ScheduleInfo object of Spec 32 section 10.3."""
+    """Build the ScheduleInfo object of Spec 32 section 10.3.
+
+    A command schedule adds ``kind`` and ``command``; an agent schedule's object is unchanged.
+    """
     state = schedule["state"]
     trigger = schedule["trigger"]
-    return {
+    info = {
         "bot_id": bot_id,
         "id": schedule["id"],
         "name": schedule["name"],
@@ -719,6 +787,10 @@ def schedule_info(
         "updated_at": schedule["updated_at"],
         "created_by": schedule["created_by"],
     }
+    if schedule.get("kind", "agent") == "command":
+        info["kind"] = "command"
+        info["command"] = schedule["command"]
+    return info
 
 
 def schedule_detail(
@@ -780,11 +852,20 @@ def validate_run_record(record: Mapping[str, Any]) -> dict[str, Any]:
     for key in ("run_id", "bot_id", "schedule_id", "trigger", "actor", "started_at", "status"):
         if key not in record or record[key] is None:
             raise _file_error(f"the run record is missing the field '{key}'", key)
-    if "schema" in record and record["schema"] != RUN_SCHEMA:
+    if "schema" in record and record["schema"] not in (RUN_SCHEMA_V1, RUN_SCHEMA):
         raise ScheduleInvalid(
             f"the run record has schema {record['schema']!r}; expected {RUN_SCHEMA!r}",
             reason="version",
         )
+    kind = record.get("kind") or "agent"
+    if kind not in KINDS:
+        raise _file_error("field 'kind': must be 'agent' or 'command'", "kind")
+    exit_code = record.get("exit_code")
+    if exit_code is not None and (not isinstance(exit_code, int) or isinstance(exit_code, bool)):
+        raise _file_error("field 'exit_code': must be a whole number or null", "exit_code")
+    log = record.get("log")
+    if log is not None and (not isinstance(log, str) or _LOG_RE.match(log) is None):
+        raise _file_error("field 'log': must be logs/<bot_id>/<run_id>.log or null", "log")
     run_id = record["run_id"]
     if not isinstance(run_id, str) or _RUN_ID_RE.match(run_id) is None:
         raise _file_error("field 'run_id': is not a run id", "run_id")
@@ -822,6 +903,9 @@ def validate_run_record(record: Mapping[str, Any]) -> dict[str, Any]:
         "message_id": _check_optional_text(record.get("message_id"), "message_id"),
         "error": _check_error(record.get("error")),
         "duration_ms": duration_ms,
+        "kind": kind,
+        "exit_code": exit_code,
+        "log": log,
     }
 
 
@@ -834,8 +918,11 @@ def dump_run_record(record: Mapping[str, Any]) -> str:
 
 
 def run_info(record: Mapping[str, Any]) -> dict[str, Any]:
-    """RunInfo: a stored run line without its ``schema`` field."""
-    return {key: record.get(key) for key in RUN_FIELDS}
+    """RunInfo: a stored run line without its ``schema`` field (a v1 line has ``kind`` agent)."""
+    info = {key: record.get(key) for key in RUN_FIELDS}
+    if info["kind"] is None:
+        info["kind"] = "agent"
+    return info
 
 
 def merge_run_lines(lines: Iterable[str]) -> list[dict[str, Any]]:
@@ -886,6 +973,7 @@ __all__ = [
     "DEFAULT_TIMEOUT_MINUTES",
     "DEFAULT_TIMEZONE",
     "KEEP_RUN_LINES",
+    "KINDS",
     "MAX_FILE_BYTES",
     "MAX_PROMPT_FILE_BYTES",
     "MAX_PROMPT_LENGTH",
@@ -893,11 +981,14 @@ __all__ = [
     "MAX_SCHEDULES_PER_BOT",
     "MAX_SCHEDULES_TOTAL",
     "MISFIRES",
+    "READ_SCHEMAS",
     "RUN_FIELDS",
     "RUN_SCHEMA",
+    "RUN_SCHEMA_V1",
     "RUN_STATUSES",
     "SCHEDULE_FIELDS",
     "SCHEMA",
+    "SCHEMA_V1",
     "SETTINGS_SCHEMA",
     "STATE_FIELDS",
     "STATUSES",
@@ -907,7 +998,9 @@ __all__ = [
     "RunRequest",
     "Unset",
     "check_catchup_minutes",
+    "check_command",
     "check_harness",
+    "check_kind",
     "check_misfire",
     "check_model",
     "check_name",

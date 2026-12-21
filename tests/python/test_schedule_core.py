@@ -254,3 +254,205 @@ def test_timezone_is_validated_when_given_for_once_and_interval() -> None:
     with pytest.raises(errors.ConfigError) as caught:
         _core.schedule_check("interval", "30", "Mars/Base")
     assert str(caught.value).startswith("timezone: "), str(caught.value)
+
+
+# -- schedules file v2 (Spec 32 section 7.2) -----------------------------------------------------
+
+#: The last commit whose ``schedule_model.py`` reads only ``vt.schedules.v1``.
+V1_COMMIT = "ef2e43a934cd2d90965f2cb62fbeba1c084cf507"
+
+V1_FILE = {
+    "schema": "vt.schedules.v1",
+    "bot_id": "analyst",
+    "schedules": [
+        {
+            "id": "morning-report",
+            "name": "Morning report",
+            "prompt": "Write the morning report of yesterday's runs into files/reports/.",
+            "trigger": {
+                "kind": "repeat",
+                "repeat": "weekdays",
+                "time": "09:00",
+                "days": [],
+                "month_day": None,
+                "timezone": HANOI,
+            },
+            "enabled": True,
+            "harness": "claude",
+            "model": "sonnet",
+            "reasoning": None,
+            "misfire": "run-once",
+            "catchup_minutes": 360,
+            "timeout_minutes": 30,
+            "created_at": "2026-11-22T05:00:00Z",
+            "updated_at": "2026-11-22T05:00:00Z",
+            "created_by": "user",
+            "state": {
+                "next_run_at": "2026-11-23T02:00:00Z",
+                "done": False,
+                "last_run_id": None,
+                "last_status": None,
+                "last_started_at": None,
+                "last_finished_at": None,
+            },
+        }
+    ],
+}
+
+
+def _v1_loader(monkeypatch: pytest.MonkeyPatch) -> Callable[..., object]:
+    """The ``load_schedules_file`` of the v1 build, taken from the history of this repository."""
+    import shutil
+    import subprocess
+    import sys
+    import types
+    from pathlib import Path
+
+    git = shutil.which("git")
+    root = Path(__file__).resolve().parents[2]
+    if git is None:
+        pytest.skip("git is not installed")
+    shown = subprocess.run(
+        [git, "show", f"{V1_COMMIT}:vector_trading/services/bots/schedule_model.py"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if shown.returncode != 0:
+        pytest.skip("the v1 commit is not in this checkout's history")
+    module = types.ModuleType("schedule_model_v1")
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    exec(compile(shown.stdout, "schedule_model_v1.py", "exec"), module.__dict__)  # noqa: S102
+    loader = module.__dict__["load_schedules_file"]
+    assert callable(loader)
+    return loader  # type: ignore[no-any-return]
+
+
+def test_a_v1_file_reads_and_is_written_back_as_v2_with_identical_agent_fields() -> None:
+    import json
+
+    from vector_trading.services.bots.schedule_model import (
+        SCHEDULE_FIELDS,
+        dump_schedules_file,
+        load_schedules_file,
+    )
+
+    raw = json.dumps(V1_FILE).encode("utf-8")
+    schedules = load_schedules_file(raw, bot_id="analyst")
+    assert schedules[0]["kind"] == "agent" and schedules[0]["command"] is None
+    written = json.loads(dump_schedules_file("analyst", schedules))
+    assert written["schema"] == "vt.schedules.v2"
+    stored = written["schedules"][0]
+    assert list(stored) == list(SCHEDULE_FIELDS)
+    original = V1_FILE["schedules"][0]
+    assert isinstance(original, dict)
+    assert {key: stored[key] for key in original} == original
+    assert set(stored) - set(original) == {"kind", "command"}
+    again = load_schedules_file(dump_schedules_file("analyst", schedules), bot_id="analyst")
+    assert again == schedules
+
+
+def test_the_v1_loader_refuses_a_v2_file_with_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    from vector_trading.services.bots.errors import ScheduleInvalid
+    from vector_trading.services.bots.schedule_model import dump_schedules_file, load_schedules_file
+
+    loader = _v1_loader(monkeypatch)
+    v1_raw = json.dumps(V1_FILE).encode("utf-8")
+    assert loader(v1_raw, bot_id="analyst")
+    v2_raw = dump_schedules_file("analyst", load_schedules_file(v1_raw, bot_id="analyst"))
+    with pytest.raises(ScheduleInvalid) as caught:
+        loader(v2_raw, bot_id="analyst")
+    assert caught.value.reason == "version"
+    future = json.loads(v2_raw)
+    future["schema"] = "vt.schedules.v3"
+    with pytest.raises(ScheduleInvalid) as caught:
+        load_schedules_file(json.dumps(future).encode("utf-8"), bot_id="analyst")
+    assert caught.value.reason == "version"
+
+
+def _command_schedule(**changes: object) -> dict[str, object]:
+    schedule = dict(V1_FILE["schedules"][0])  # type: ignore[index]
+    schedule.update(
+        {"kind": "command", "prompt": None, "command": "dnse-login", "harness": None, "model": None}
+    )
+    schedule.update(changes)
+    return schedule
+
+
+@pytest.mark.parametrize(
+    ("changes", "field"),
+    [
+        ({}, None),
+        ({"prompt": "Do it."}, "prompt"),
+        ({"harness": "claude"}, "harness"),
+        ({"command": None}, "command"),
+        ({"command": "Bad Name"}, "command"),
+        ({"kind": "shell"}, "kind"),
+        ({"kind": "agent"}, "command"),
+    ],
+)
+def test_a_v2_schedule_checks_kind_prompt_and_command(
+    changes: dict[str, object], field: str | None
+) -> None:
+    from vector_trading.services.bots.errors import ScheduleInvalid
+    from vector_trading.services.bots.schedule_model import validate_schedule
+
+    if field is None:
+        checked = validate_schedule(_command_schedule())
+        assert (checked["kind"], checked["command"], checked["prompt"]) == (
+            "command",
+            "dnse-login",
+            None,
+        )
+        return
+    with pytest.raises(ScheduleInvalid) as caught:
+        validate_schedule(_command_schedule(**changes))
+    assert caught.value.reason == "file"
+    assert caught.value.details["field"] == field
+
+
+def test_a_v1_schedule_with_v2_keys_is_refused() -> None:
+    from vector_trading.services.bots.errors import ScheduleInvalid
+    from vector_trading.services.bots.schedule_model import validate_schedule
+
+    with pytest.raises(ScheduleInvalid) as caught:
+        validate_schedule(_command_schedule(), schema="vt.schedules.v1")
+    assert caught.value.details["field"] == "command"
+
+
+def test_run_lines_of_v1_read_as_agent_runs_and_v2_lines_carry_the_command_fields() -> None:
+    from vector_trading.services.bots.schedule_model import (
+        dump_run_record,
+        merge_run_lines,
+        validate_run_record,
+    )
+
+    v1 = (
+        '{"schema":"vt.schedules.run.v1","run_id":"daily.20261122T050000Z","bot_id":"analyst",'
+        '"schedule_id":"daily","trigger":"manual","actor":"user","started_at":'
+        '"2026-11-22T05:00:00Z","status":"ok"}'
+    )
+    assert merge_run_lines([v1])[0]["kind"] == "agent"
+    record = validate_run_record(
+        {
+            "run_id": "login.20261122T050000Z",
+            "bot_id": "ops",
+            "schedule_id": "login",
+            "trigger": "schedule",
+            "actor": "scheduler",
+            "started_at": "2026-11-22T05:00:00Z",
+            "status": "ok",
+            "kind": "command",
+            "exit_code": 0,
+            "log": "logs/ops/login.20261122T050000Z.log",
+        }
+    )
+    line = dump_run_record(record)
+    assert line.startswith('{"schema":"vt.schedules.run.v2"')
+    assert merge_run_lines([line])[0]["exit_code"] == 0
+    for bad in ({"kind": "shell"}, {"exit_code": "0"}, {"log": "../../etc/passwd"}):
+        with pytest.raises(Exception, match="field"):
+            validate_run_record({**record, **bad})

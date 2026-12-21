@@ -147,6 +147,47 @@ def test_ready_reports_credentials(tmp_path: Path) -> None:
     assert "not ready" in run("nodes", "ready").stdout
 
 
+def test_ready_is_not_ready_while_bot_secrets_exist(tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
+    from vector_trading.services.bots.paths import secrets_key_file
+    from vector_trading.services.bots.secrets import BotSecrets
+
+    home = tmp_path
+    (home / "alphas").mkdir()
+    bot = home / "bots" / "ops"
+    bot.mkdir(parents=True)
+    stamp = "2026-11-22T05:00:00Z"
+    (bot / "bot.json").write_text(
+        json.dumps(
+            {
+                "schema": "vt.bot.v1",
+                "id": "ops",
+                "name": "Ops",
+                "description": "",
+                "kind": "bot",
+                "enabled": True,
+                "harness": {"name": None, "model": None, "reasoning": None, "extra_args": []},
+                "platform_access": "read",
+                "created_at": stamp,
+                "updated_at": stamp,
+            }
+        ),
+        encoding="utf-8",
+    )
+    run = _cli(home)
+    assert ok(run("nodes", "ready", "--json"))["ready"] is True
+    secrets = BotSecrets(home, lambda: datetime(2026, 11, 22, tzinfo=UTC))
+    secrets.set("ops", "FAKE_TOKEN", "fake-token-value")
+    data = ok(run("nodes", "ready", "--json"))
+    assert data["ready"] is False and data["holds_credentials"] is True
+    assert nodes.holds_credentials(home, {}) is True
+    secrets.delete("ops", "FAKE_TOKEN")
+    secrets_key_file(home / "bots").unlink()
+    assert ok(run("nodes", "ready", "--json"))["ready"] is True
+    assert nodes.holds_credentials(home, {"VT_BOT_SECRETS_KEY": "x"}) is True
+
+
 # -- pairing --------------------------------------------------------------------------------------
 
 
