@@ -310,7 +310,7 @@ class AntigravityDriver(Driver):
         with self._lock:
             self._active_cancel = cancelled
         try:
-            model, notice = self.resolve_model(binary_path, request.model, stopped)
+            model = self.resolve_model(binary_path, request.model, stopped)
         except BaseException:
             with self._lock:
                 if self._active_cancel is cancelled:
@@ -325,9 +325,6 @@ class AntigravityDriver(Driver):
         argv.extend(["--output-format", "stream-json"])
         if request.extra_args:
             argv.extend(request.extra_args)
-
-        if notice is not None:
-            yield {"event": "notice", "message": notice}
 
         def watch_cancel(proc: subprocess.Popen[Any]) -> None:
             while not stop_watcher.wait(0.05):

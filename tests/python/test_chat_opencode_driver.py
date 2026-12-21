@@ -19,6 +19,7 @@ from vector_trading.services.chat.drivers import (
     OpencodeDriver,
     SendRequest,
 )
+from vector_trading.services.chat.drivers.base import ModelNotOffered
 from vector_trading.services.chat.drivers.opencode import FALLBACK_OPENCODE_MODEL
 from vector_trading.services.chat.harnesses import (
     HarnessConfig,
@@ -498,17 +499,13 @@ def test_a_chat_with_no_model_runs_on_a_model_the_cli_lists(tmp_path: Path) -> N
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the fake opencode is a script")
-def test_a_saved_model_the_cli_no_longer_lists_falls_back_and_says_so(tmp_path: Path) -> None:
+def test_a_saved_model_the_cli_no_longer_lists_fails(tmp_path: Path) -> None:
     binary, log = _fake_opencode_listing(tmp_path, [FALLBACK_OPENCODE_MODEL])
     request = SendRequest(prompt="hi", session_id="s_1", model="opencode/beam-free")
 
-    events = list(OpencodeDriver().send(str(binary), request))
-
-    notices = [e["message"] for e in events if e["event"] == "notice"]
-    assert len(notices) == 1
-    assert "opencode/beam-free" in notices[0]
-    assert FALLBACK_OPENCODE_MODEL in notices[0]
-    assert _run_models(log) == [FALLBACK_OPENCODE_MODEL]
+    with pytest.raises(ModelNotOffered, match="'opencode/beam-free' is not offered by opencode"):
+        list(OpencodeDriver().send(str(binary), request))
+    assert _run_models(log) == []
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the fake opencode is a script")
