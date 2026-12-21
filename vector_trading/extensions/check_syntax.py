@@ -175,6 +175,8 @@ def _copy_manifests(subject: Subject) -> list[Finding]:
     if subject.built_in is not None:
         return []  # the core's own profile: the contract step loads it
     if not subject.versions:
+        if subject.skipped:
+            return []  # every version folder is yanked: none is left to check
         return [Finding(".", 0, "MAN-PARSE", "no version folder <major.minor.patch>/.")]
     name = {"plugin": "vth-plugin.json", "profile": "profile.yaml", "dataset": "dataset.json"}
     out: list[Finding] = []
