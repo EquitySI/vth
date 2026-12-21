@@ -250,9 +250,10 @@ all of them.
   file created later starts at 0. Only complete lines are read, at most 4 MiB per poll; a changed
   inode or a size below the offset restarts at 0; a malformed line, or one longer than 4 MiB, is
   skipped and counted. A journal that is a link, or not a regular file, is never read; a link is
-  logged once, without its path. The account of an execution file is found by matching
-  `<connector>-<account>.exec.jsonl` against the known account keys, then by its first `plan` row; a
-  file with neither is skipped.
+  logged once, without its path. The account of an execution file is the known account key whose
+  `<stem>.exec.jsonl` ([Spec 33](33_LIVE_CONNECTORS.md) section 5.6) is its name, else the account
+  its first `plan` row names when that account's `<stem>.exec.jsonl` is its name; a file with
+  neither is skipped.
 * **SQLite** is opened read-only, `sqlite3.connect(f"file:{path}?mode=ro", uri=True,
   timeout=1.0)`, and closed after each poll. The export never calls `services/paper.connect()` or
   opens `services/store.Store`, because both write. Paper rows are read by `rowid` above the
