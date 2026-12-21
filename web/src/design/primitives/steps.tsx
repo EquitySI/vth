@@ -1,5 +1,6 @@
 import { Icon, type IconName } from "./icons";
 import css from "./steps.module.css";
+import { Spinner } from "./spinner";
 
 export type StepState = "waiting" | "running" | "done" | "failed" | "skipped";
 
@@ -21,6 +22,8 @@ export interface StepsProps {
   steps: readonly StepItem[];
   /** Fewer lines per step: for a long list. */
   dense?: boolean | undefined;
+  /** One column at every width: the steps are a sequence read from the top (a change that runs). */
+  single?: boolean | undefined;
 }
 
 const WORD: Record<StepState, string> = {
@@ -40,13 +43,13 @@ const ICON: Record<Exclude<StepState, "running">, IconName> = {
 
 /** A checklist of steps with a state each: the state is always written (Waiting, Running, Done, Failed,
  * Skipped) as well as drawn, so it never rests on colour alone. */
-export function Steps({ label, steps, dense = false }: StepsProps) {
+export function Steps({ label, steps, dense = false, single = false }: StepsProps) {
   return (
-    <ol className={css.steps} aria-label={label} data-dense={dense || undefined}>
+    <ol className={css.steps} aria-label={label} data-dense={dense || undefined} data-single={single || undefined}>
       {steps.map((step, at) => (
         <li key={step.id} className={css.step} data-state={step.state} aria-current={step.state === "running" ? "step" : undefined}>
           <span className={css.marker} aria-hidden="true">
-            {step.state === "running" ? <span className={css.spinner} /> : <Icon name={ICON[step.state]} size={16} />}
+            {step.state === "running" ? <Spinner /> : <Icon name={ICON[step.state]} size={16} />}
           </span>
           <span className={css.number} aria-hidden="true">
             {at + 1}

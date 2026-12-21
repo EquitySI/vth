@@ -233,7 +233,7 @@ describe("the header: Version, Duplicate, Archive and Copy id", () => {
     openPage("/research/alphas/setup_mom", { versions: VERSIONS });
     await ready();
     expect(callsOf("alphas versions")).toEqual([["alphas", "versions", "setup_mom"]]);
-    fireEvent.click(screen.getByRole("button", { name: /^Version/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Version$/ }));
     const items = await screen.findAllByRole("menuitemcheckbox");
     expect(items.map((item) => item.getAttribute("aria-checked"))).toEqual(["true", "false"]);
     expect(items[0]).toHaveTextContent("v2");
@@ -247,7 +247,7 @@ describe("the header: Version, Duplicate, Archive and Copy id", () => {
   it("draws no Version menu when the store holds no source of the alpha", async () => {
     openPage();
     await ready();
-    expect(screen.queryByRole("button", { name: /^Version/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Version$/ })).toBeNull();
   });
 
   it("offers Show the code, Duplicate, Archive and Copy id, and Copy id copies the name", async () => {

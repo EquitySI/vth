@@ -261,7 +261,7 @@ describe("the footer", () => {
     fireEvent.click(within(pages).getByRole("button", { name: /^Next/ }));
     await waitFor(() => expect(address()).toBe("/research/alphas?page=2"), { timeout: 4000 });
     expect(shownNames(region)[0]).toBe("alpha_20");
-    fireEvent.click(within(pages).getByRole("button", { name: /^Rows per page/ }));
+    fireEvent.click(within(pages).getByRole("button", { name: /Rows per page$/ }));
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "50" }));
     await waitFor(() => expect(address()).toBe("/research/alphas?size=50"), { timeout: 4000 });
     expect(shownNames(region)).toHaveLength(45);

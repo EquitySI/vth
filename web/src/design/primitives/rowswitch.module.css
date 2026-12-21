@@ -27,7 +27,7 @@
   display: block;
   height: 18px;
   position: relative;
-  width: 32px;
+  width: var(--space-7);
 }
 
 .target[aria-checked="true"] .track {
@@ -38,12 +38,12 @@
 .thumb {
   background: var(--color-text-default);
   border-radius: var(--radius-pill);
-  height: 12px;
+  height: var(--space-4);
   inset-block-start: 2px;
   inset-inline-start: 2px;
   position: absolute;
   transition: transform var(--duration-fast);
-  width: 12px;
+  width: var(--space-4);
 }
 
 .target[aria-checked="true"] .thumb {
@@ -56,24 +56,14 @@
   cursor: progress;
 }
 
-.target[aria-busy="true"] .thumb::after {
-  animation: spin 800ms linear infinite;
-  border: 2px solid var(--color-text-faint);
-  border-block-start-color: transparent;
-  border-radius: var(--radius-pill);
-  content: "";
-  inset: 1px;
-  position: absolute;
+/* The ring is the shared spinner, in the colour that shows on the thumb. */
+.thumb {
+  align-items: center;
+  color: var(--color-bg-surface);
+  display: flex;
+  justify-content: center;
 }
 
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .target[aria-busy="true"] .thumb::after {
-    animation: none;
-  }
+.target[aria-checked="true"] .thumb {
+  color: var(--color-action-primary);
 }

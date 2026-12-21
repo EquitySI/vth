@@ -28,6 +28,7 @@
 .text[data-tone="warning"] { color: var(--color-status-warning); }
 .text[data-tone="danger"] { color: var(--color-status-danger); }
 .text[data-tone="info"] { color: var(--color-status-info); }
+.text[data-tone="accent"] { color: var(--color-text-link); }
 
 /* Text takes the weight around it unless it asks for one: "regular" inside a button that is medium. */
 .text[data-weight="regular"] { font-weight: var(--font-weight-regular); }

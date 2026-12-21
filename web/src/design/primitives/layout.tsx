@@ -55,10 +55,10 @@ export function Screen({ title, subtitle, back, aside, large, status, host, view
     }
   }, [focused, title, t]);
   const slots = useShellSlots();
-  const big = platform === "app" && !classic && Boolean(large);
   // On the PC a page of a section draws its title with the section's tabs under it (SectionHeader).
   const nav = useSectionNav();
   const tabbed = platform === "pc" && tabs && !own && nav !== null && nav.tabs.length > 0;
+  const big = platform === "app" && !classic && Boolean(large);
   const titled = focused ? <h1 className={css.title} dir="auto">{title}</h1> : <h2 className={css.title} dir="auto">{title}</h2>;
   const header = big ? (
     <header className={css.largeHeader}>
@@ -151,6 +151,8 @@ export interface StackProps {
   align?: "start" | "center" | "end" | "stretch" | "baseline" | undefined;
   justify?: "start" | "center" | "end" | "between" | undefined;
   wrap?: boolean | undefined;
+  /** Takes the room that is left in a row. */
+  grow?: boolean | undefined;
   /** A form: on the PC the column is no wider than `layout.form` (640 px), on the start edge. The app keeps the full width. */
   readable?: boolean | undefined;
   children: ReactNode;
@@ -167,11 +169,12 @@ const flex = {
 
 /** Flex layout, the same model as React Native: a column by default. */
 export function Stack(props: StackProps) {
-  const { gap = 3, direction = "column", align = "stretch", justify = "start", wrap = false, readable = false, children } = props;
+  const { gap = 3, direction = "column", align = "stretch", justify = "start", wrap = false, grow = false, readable = false, children } = props;
   const { platform } = useDevice();
   return (
     <div
       className={css.stack}
+      data-grow={grow || undefined}
       data-readable={(readable && platform === "pc") || undefined}
       style={{
         gap: `var(--space-${gap})`,
@@ -193,17 +196,22 @@ export function Spacer() {
 
 export interface GridProps {
   /** The narrowest a column gets, in px; columns are added as the width allows. */
-  min: number;
+  min?: number | undefined;
+  /** Instead of `min`: exactly this many equal columns, however wide the room (a plugin's view, which asks for them). */
+  columns?: number | undefined;
   gap?: Space | undefined;
   children: ReactNode;
 }
 
 /** Equal columns as wide as the container allows: cards of a dashboard. */
-export function Grid({ min, gap = 3, children }: GridProps) {
+export function Grid({ min = 240, columns, gap = 3, children }: GridProps) {
   return (
     <div
       className={css.grid}
-      style={{ gridTemplateColumns: `repeat(auto-fit, minmax(min(${min}px, 100%), 1fr))`, gap: `var(--space-${gap})` }}
+      style={{
+        gridTemplateColumns: columns ? `repeat(${columns}, minmax(0, 1fr))` : `repeat(auto-fit, minmax(min(${min}px, 100%), 1fr))`,
+        gap: `var(--space-${gap})`,
+      }}
     >
       {children}
     </div>

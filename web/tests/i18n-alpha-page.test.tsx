@@ -96,7 +96,7 @@ describe("every text of the alpha page has a Vietnamese entry", () => {
     ];
     openPage("/research/alphas/setup_mom", { versions, runs: [runRow("r_latest00", { created: "2026-01-02T00:00:00Z" })] });
     await screen.findByText("No runs in the last 7 days");
-    fireEvent.click(screen.getByRole("button", { name: /^Version/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Version$/ }));
     await screen.findAllByRole("menuitemcheckbox");
     expect(missing()).toBe("");
     fireEvent.click(screen.getAllByRole("menuitemcheckbox")[1] as HTMLElement);

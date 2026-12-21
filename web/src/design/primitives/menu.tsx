@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { breakpoint } from "../tokens/tokens";
-import { useT } from "../../i18n";
+import { useT, type Translate } from "../../i18n";
 import { useBusy, useSlowTitle } from "./busy";
 import { useDevice, useViewportWidth } from "./device";
 import { Icon, type IconName } from "./icons";
@@ -447,6 +447,15 @@ export interface MenuProps {
   tab?: 0 | -1 | undefined;
 }
 
+/** The name of a trigger that shows `text` in place of its label. A name must hold what is drawn on the button: the
+ * label when it says the text ("Halt an account" for "Halt"), the text when it says the label ("Sort: Name, A to Z"),
+ * else both ("20 per page, Rows per page"). */
+function nameOf(t: Translate, label: string, text: string, badge: string | undefined): string {
+  const low = { label: label.toLowerCase(), text: text.toLowerCase() };
+  const said = low.label.includes(low.text) ? t(label) : low.text.includes(low.label) ? t(text) : `${t(text)}, ${t(label)}`;
+  return badge ? `${said}, ${t(badge)}` : said;
+}
+
 export function Menu(props: MenuProps) {
   const t = useT();
   const { label, groups, onPick, text, icon, iconOnly, look = "button", header, side = "bottom", align = "start", badge, disabled } = props;
@@ -515,7 +524,7 @@ export function Menu(props: MenuProps) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? `${id}-menu` : undefined}
-        aria-label={iconOnly || text ? (badge ? `${t(label)}, ${t(badge)}` : label) : undefined}
+        aria-label={iconOnly ? (badge ? `${t(label)}, ${t(badge)}` : label) : text ? nameOf(t, label, text, badge) : undefined}
         title={slowTitle ?? (iconOnly ? label : undefined)}
         disabled={disabled}
         aria-busy={working || undefined}

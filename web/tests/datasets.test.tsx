@@ -352,7 +352,7 @@ describe("the pager, the Sort menu and the Columns menu", () => {
     open("/research/datasets", many);
     await table();
     // The column headers sort a wide list; the Sort menu shows on a narrow one.
-    fireEvent.click(screen.getByRole("button", { name: "Sort", hidden: true }));
+    fireEvent.click(screen.getByRole("button", { name: /^Sort: /, hidden: true }));
     fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Largest first", hidden: true }));
     await waitFor(() => expect(address()).toBe("/research/datasets?sort=size&dir=desc"));
     expect((await named())[0]).toBe("set_24");

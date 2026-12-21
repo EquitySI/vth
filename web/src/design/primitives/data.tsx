@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useT } from "../../i18n";
 import { Checkbox } from "./controls";
 import css from "./data.module.css";
@@ -33,6 +33,9 @@ export interface Column<T> {
   hint?: string | undefined;
   /** A line of figures that is its own label: the whole width of the card, with no column name before it. */
   line?: boolean | undefined;
+  /** The share of the table's width, in percent. When any column has one the layout is fixed, so the tables of
+   * a list that is split in groups put their columns at the same places; a column without a share takes the rest. */
+  share?: number | undefined;
 }
 
 export interface TableProps<T> {
@@ -43,6 +46,9 @@ export interface TableProps<T> {
   rowKey: (row: T) => string;
   onOpen?: ((row: T) => void) | undefined;
   openLabel?: ((row: T) => string) | undefined;
+  /** A press anywhere on the row opens it, except on a control inside it (a button, a link, a menu). The row has no
+   * name or focus of its own: the screen puts a link in the primary cell, which is what a keyboard and a screen reader use. */
+  onRowPress?: ((row: T) => void) | undefined;
   selection?: {
     selected: readonly string[];
     onToggle: (key: string) => void;
@@ -62,6 +68,18 @@ export interface TableProps<T> {
 }
 
 const scrollable = { tabIndex: 0 } as const;
+
+/** A press on the row itself or on its text; a press on a control, a link, a field or an open menu is that control's own. */
+function pressRow(event: MouseEvent<HTMLTableRowElement>, open: () => void) {
+  const target = event.target instanceof Element ? event.target : null;
+  if (target?.closest("button, a, input, select, textarea, label, [role='menu'], [role='menuitem']")) {
+    return;
+  }
+  if (window.getSelection()?.toString()) {
+    return;
+  }
+  open();
+}
 
 /** Whether the table fits its box. A table that fits does not scroll, so its header can stick to the page;
  * one that does not scrolls sideways, and the box takes the focus so the keyboard can scroll it. */
@@ -109,13 +127,13 @@ function HeaderContent<T>({ column, sort }: { column: Column<T>; sort: TableProp
 
 /** A data table on a wide container; on a narrow one every row becomes a card (the primary cell as its title). */
 export function Table<T>(props: TableProps<T>) {
-  const { label, columns, rows, rowKey, onOpen, selection, highlight, sort, muted, dense = false } = props;
+  const { label, columns, rows, rowKey, onOpen, onRowPress, selection, highlight, sort, muted, dense = false } = props;
   const { platform } = useDevice();
   const { box, fits } = useFits();
   return (
     <div className={css.tableWrap}>
       <div ref={box} className={css.scroll} role="region" aria-label={label} data-fits={fits || undefined} {...(fits ? {} : scrollable)}>
-        <table className={css.table} data-dense={dense || undefined} data-touch={platform === "app" || undefined}>
+        <table className={css.table} data-dense={dense || undefined} data-fixed={columns.some((column) => column.share !== undefined) || undefined} data-touch={platform === "app" || undefined}>
           <caption className={css.caption}>{label}</caption>
           <thead>
             <tr>
@@ -132,6 +150,7 @@ export function Table<T>(props: TableProps<T>) {
                   data-align={column.align}
                   data-optional={column.optional || undefined}
                   data-hide={column.hideBelow}
+                  style={column.share === undefined ? undefined : { width: `${column.share}%` }}
                   aria-sort={sort?.key === column.key ? (sort.asc ? "ascending" : "descending") : undefined}
                 >
                   <HeaderContent column={column} sort={sort} />
@@ -152,6 +171,8 @@ export function Table<T>(props: TableProps<T>) {
                   data-selected={checked || undefined}
                   data-muted={muted?.(row) || undefined}
                   data-pick={selection?.fillRow || undefined}
+                  data-press={onRowPress ? true : undefined}
+                  onClick={onRowPress ? (event) => pressRow(event, () => onRowPress(row)) : undefined}
                 >
                   {selection ? (
                     <td className={css.selectCell} data-select>
@@ -322,6 +343,9 @@ export interface LineChartProps {
   /** Times marked with a thin vertical line (the fold starts of a walk-forward). The chart's `label` or a note
    * beside it says what they are. */
   marks?: readonly number[] | undefined;
+  /** A further figure of the picked time that is not a line of the chart (the premium beside a basis in points): its
+   * name, and its words at a time, or null where there is none. */
+  extra?: { label: string; at: (t: number) => string | null } | undefined;
 }
 
 export const colorVar: Record<SeriesColor, string> = {
@@ -459,6 +483,7 @@ export function LineChart(props: LineChartProps) {
           const v = point?.v ?? null;
           return { series: s, v, text: v === null ? EMPTY_VALUE : valueFormat(v), reason };
         });
+  const extra = picked === undefined || props.extra === undefined ? null : props.extra.at(picked);
   const x = picked === undefined ? 0 : ((picked - scale.t0) / (scale.t1 - scale.t0)) * 100;
   const heights = readings.flatMap((reading) => (reading.v === null ? [] : [y(reading.v)]));
   // The readout takes the half of the plot the lines are not in.
@@ -547,13 +572,19 @@ export function LineChart(props: LineChartProps) {
                     {reading.reason ? <span className={css.readoutPoint}>{reading.reason}</span> : null}
                   </span>
                 ))}
+                {extra === null ? null : (
+                  <span className={css.readoutRow}>
+                    <span className={css.readoutName}>{props.extra?.label}</span>
+                    <span className={css.readoutValue}>{extra}</span>
+                  </span>
+                )}
               </div>
             </>
           )}
           <span className={css.visuallyHidden} aria-live="polite">
             {picked === undefined
               ? ""
-              : `${head.join(", ")}. ${readings.map((reading) => `${t(reading.series.label)} ${reading.text}${reading.reason ? ` ${t(reading.reason)}` : ""}`).join("; ")}`}
+              : `${head.join(", ")}. ${readings.map((reading) => `${t(reading.series.label)} ${reading.text}${reading.reason ? ` ${t(reading.reason)}` : ""}`).join("; ")}${extra === null || props.extra === undefined ? "" : `; ${t(props.extra.label)} ${extra}`}`}
           </span>
         </div>
       </div>

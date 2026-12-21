@@ -18,6 +18,11 @@
 .badge[data-tone="warning"] { background: var(--color-status-warning-bg); border-color: transparent; color: var(--color-status-warning); }
 .badge[data-tone="danger"] { background: var(--color-status-danger-bg); border-color: transparent; color: var(--color-status-danger); }
 .badge[data-tone="info"] { background: var(--color-status-info-bg); border-color: transparent; color: var(--color-status-info); }
+.badge[data-tone="accent"] { color: var(--color-text-link); border-color: currentcolor; }
+
+/* A label that may be any length (a plugin's): never wider than the room, the rest behind an ellipsis. */
+.badge[data-fit] { max-width: 100%; min-width: 0; }
+.badge[data-fit] > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .badge[data-quiet] {
   background: transparent;
@@ -28,8 +33,8 @@
   background: currentcolor;
   border-radius: var(--radius-pill);
   flex: none;
-  height: 6px;
-  width: 6px;
+  height: var(--space-2);
+  width: var(--space-2);
 }
 
 .notice {
@@ -73,7 +78,7 @@
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-half);
   min-width: 0;
 }
 
@@ -109,6 +114,11 @@
   justify-content: center;
   margin-block-end: var(--space-1);
   width: var(--space-7);
+}
+
+/* The PC's empty state is a sentence and the action under it, with no picture: the one look of every PC page. */
+:global([data-platform="pc"]) .emptyIcon {
+  display: none;
 }
 
 .emptyText {
@@ -168,7 +178,7 @@
   overflow: hidden;
 }
 
-/* A wide dialog keeps its title and its buttons in view and scrolls its body. */
+/* A wide or medium dialog keeps its title and its buttons in view and scrolls its body. */
 .dialog[data-size] .dialogBody {
   flex: 1 1 auto;
   min-height: 0;
@@ -177,7 +187,7 @@
 }
 
 .dialog[data-size] .dialogBody:focus-visible {
-  outline-offset: calc(-1 * var(--border-width-focus));
+  outline-offset: var(--focus-inset);
 }
 
 .dialogHead {

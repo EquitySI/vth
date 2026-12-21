@@ -23,6 +23,11 @@
   width: 100%;
 }
 
+/* The columns keep the shares they are given, whatever their cells hold. */
+.table[data-fixed] {
+  table-layout: fixed;
+}
+
 .caption {
   clip-path: inset(50%);
   height: 1px;
@@ -90,6 +95,10 @@
   background: var(--color-bg-hover);
 }
 
+.row[data-press] {
+  cursor: pointer;
+}
+
 .row[data-selected] {
   background: var(--color-bg-highlight);
 }
@@ -125,7 +134,7 @@
 
 /* A table with many columns: less room at the sides of a cell, so they fit without a sideways scroll. */
 .table[data-dense] .cell {
-  padding-block: 2px;
+  padding-block: var(--space-half);
 }
 
 .table[data-dense] .cell,
@@ -375,7 +384,7 @@
 .pair {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-half);
   min-width: 0;
 }
 
@@ -462,7 +471,7 @@
   border-radius: var(--radius-md);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-half);
   min-width: 0;
   padding: var(--space-2) var(--space-3);
 }
@@ -604,8 +613,8 @@
 
 .swatch {
   border-radius: var(--radius-pill);
-  height: 4px;
-  width: 16px;
+  height: var(--space-1);
+  width: var(--space-5);
 }
 
 .picture {
@@ -711,7 +720,7 @@
 .spark {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-half);
   min-width: 0;
 }
 
