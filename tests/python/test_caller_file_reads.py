@@ -763,6 +763,9 @@ COVERED_ELSEWHERE: dict[tuple[str, str], str] = {
     ("backtest", "book"): "--book FILE: common.local_file_text (NEXT-24; tests/python/test_book_cmd.py)",
     ("backtest", "book_json"): "@FILE: common._option_file (NEXT-24; tests/python/test_book_cmd.py)",
     ("optimize", "experiment"): "stdin only",
+    **{(c, "fields_env_file"): "--fields-env-file PATH: common.local_file (FINAL-12; "
+       "tests/cli/test_connectors_env_file.py)"
+       for c in ("connectors add", "connectors auth", "connectors test")},
     ("worker", "stdio"): "a switch for its own stdin and stdout; opens no file; gateway=False (NEXT-26)",
     ("alphas new", "data"): "@FILE: common._option_file (issue 456)",
     ("alphas setup", "profile"): "a listed profile id only; any other value is a refused check (UX-08g)",
