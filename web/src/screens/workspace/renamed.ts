@@ -98,8 +98,8 @@ export function renamedAddress(address: string): string | null {
     return `/live/connectors${queryOf(new URLSearchParams([["view", "export"], ...query]))}${fragment}`;
   }
   if (path === "/paper") {
-    // The paper sessions are runs of the kind paper (plan decision 3): the Runs list filtered to them.
-    return `/research/runs?kind=paper${fragment}`;
+    // The paper session folds into the research lists (plan decision 3).
+    return `/research/alphas${fragment}`;
   }
   if (path === "/settings" && query.has("section")) {
     const section = query.get("section");

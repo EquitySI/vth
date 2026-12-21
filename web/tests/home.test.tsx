@@ -121,7 +121,7 @@ describe("the figures", () => {
     fireEvent.click(figures().getByRole("button", { name: /^Paper/ }));
     fireEvent.click(figures().getByRole("button", { name: /^Jobs running/ }));
     expect(open).toHaveBeenNthCalledWith(1, "/live");
-    expect(open).toHaveBeenNthCalledWith(2, "/paper");
+    expect(open).toHaveBeenNthCalledWith(2, "/research/runs?kind=paper");
     expect(jobs).toHaveBeenCalledTimes(1);
   });
 
@@ -184,11 +184,12 @@ describe("the accounts and the latest runs", () => {
     expect(figures).toEqual(["-", "-", "-", "-/ -", "-"]);
   });
 
-  it("opens a run and All runs", async () => {
+  it("opens a run, and Runs from the card's Open link", async () => {
     const { open } = renderHome();
     const list = await screen.findByRole("list", { name: "Latest runs" });
     fireEvent.click(within(list).getByRole("button", { name: /Open run r_67341871/ }));
-    fireEvent.click(screen.getByRole("button", { name: /^All runs/ }));
+    expect(screen.queryByRole("button", { name: /^All runs/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Open\b.*Runs/ }));
     expect(open).toHaveBeenNthCalledWith(1, "/research/runs/r_67341871");
     expect(open).toHaveBeenNthCalledWith(2, "/research/runs");
   });

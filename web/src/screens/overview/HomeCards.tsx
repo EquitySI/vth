@@ -1,8 +1,9 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { RecentRun } from "../../design/contract/overview";
-import { Badge, Button, RowList, Stack, Text } from "../../design/primitives";
+import { Badge, RowList, Stack, Text } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import { formatAgo } from "../shared/format";
+import { OpenLink } from "../research-home/parts";
 import { ResultLine } from "../runs/metricColumns";
 import { CardFrame } from "./CardFrame";
 import { runState } from "./format";
@@ -33,7 +34,7 @@ export function HomeRunsCard({
       onRetry={onRetry}
       updated={updated}
       skeleton={{ shape: "rows", rows: 4 }}
-      actions={<Button label="All runs" variant="ghost" size="sm" icon="arrowRight" onPress={() => onOpen("/research/runs")} />}
+      actions={<OpenLink context="Runs" address="/research/runs" onOpen={onOpen} />}
       empty={<Text tone="muted">No runs yet. Start a backtest from Alpha Studio.</Text>}
     >
       {(runs) => (

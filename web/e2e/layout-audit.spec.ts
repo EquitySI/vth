@@ -126,3 +126,28 @@ test.describe("Runs and Datasets scroll with the page", () => {
     });
   }
 });
+
+test.describe("the top bar and the dock edge", () => {
+  test("every control at the top bar's end is one 28 px chip (SH-03)", async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await openPage(page, "/");
+    const heights = await page.evaluate(() =>
+      [...document.querySelectorAll("header > div:last-child > :is(button, a[href])")].map((element) => `${element.getAttribute("aria-label") ?? element.textContent}: ${Math.round(element.getBoundingClientRect().height)}`),
+    );
+    expect(heights.length).toBeGreaterThan(1);
+    for (const height of heights) expect(height).toMatch(/: 28$/);
+  });
+
+  test("the dock's edge shows the focus ring when the keyboard is on it (SH-21)", async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await openPage(page, "/");
+    await page.getByRole("button", { name: "Agent Dock" }).click();
+    const edge = page.getByRole("separator", { name: "Chat panel width" });
+    await expect(edge).toBeVisible();
+    await edge.focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect(edge).toBeFocused();
+    const outline = await edge.evaluate((element) => getComputedStyle(element).outlineStyle);
+    expect(outline).not.toBe("none");
+  });
+});
