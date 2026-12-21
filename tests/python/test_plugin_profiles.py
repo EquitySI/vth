@@ -321,3 +321,154 @@ def test_the_front_sends_a_js_item_and_a_package_to_their_own_installers(
     assert list(result) == list(contracts.PLUGINS_CHANGE_FIELDS)
     _install(shelf, "alice/ppo")
     assert calls == [("js", "equitysi/chart 1.0.0"), ("package", "alice.ppo 1.0.0")]
+
+
+# ------------------------------------------------------------------ profile.yaml version 2
+
+#: The setup object of a VN30 futures profile (Spec 07 section 2.6): margin 5.88 %, a price
+#: step of 0.1 point and whole-contract lots. No "overnight holding" field: it is not a field.
+FUTURE_SETUP = """\
+  market_id: vn30_futures
+  kind: future
+  description: VN30 index futures, VND per contract
+  currency: VND
+  timezone: Asia/Ho_Chi_Minh
+  trading_sessions: ["09:00-11:30", "13:00-14:45"]
+  weekmask: "1111100"
+  trading_days_per_year: 250
+  allow_short: true
+  lot_size: 1
+  tick_size: 0.1
+  contract_multiplier: 100000
+  initial_margin_pct: 0.0588
+  maintenance_margin_pct: 0.047
+  at_expiry: roll
+  taker_fee_bps: 0.5
+  maker_fee_bps: 0.5
+"""
+FUTURE = f"""\
+schema: vth.profile.v1
+profile:
+{FUTURE_SETUP}description: |
+  # VN30 futures
+
+  Margin **5.88 %** of the contract value, one point is 100,000 VND.
+
+  ![The two sessions](assets/sessions.png)
+changelog:
+  "1.0.0": First release.
+assets:
+  - file: assets/sessions.png
+    alt: The morning and the afternoon session
+"""
+FUTURE_ITEM = "equitysi/vn30-futures"
+
+
+def test_a_version_2_future_profile_installs_its_setup_object_only(shelf: Shelf) -> None:
+    commit = shelf.release(
+        "profile", "vn30-futures", "1.0.0",
+        {"profile.yaml": FUTURE, "assets/sessions.png": "not read by the install"},
+    )  # fmt: skip
+    result = _install(shelf, FUTURE_ITEM)
+    assert result["manifest"] == {
+        "kind": "profile", "market_id": "vn30_futures", "file": "vn30_futures.yaml",
+    }  # fmt: skip
+    written = (shelf.settings.profiles_dir / "vn30_futures.yaml").read_text()
+    assert written.startswith(f"# installed from {FUTURE_ITEM} 1.0.0 {commit}\n")
+    assert "changelog" not in written and "assets/" not in written and "schema" not in written
+    from vector_trading.services import profiles
+
+    loaded = profiles.validate_yaml(written, shelf.settings)
+    assert (loaded["valid"], loaded["kind"]) == (True, "future"), loaded["problems"]
+    assert loaded["profile"]["initial_margin_pct"] == 0.0588
+    assert loaded["profile"]["contract_multiplier"] == 100000
+    assert _install(shelf, FUTURE_ITEM)["status"] == "unchanged"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problem"),
+    [
+        ("  at_expiry: roll\n", "  at_expiry: roll\n  overnight_holding: hold\n", "does not load"),
+        ("  at_expiry: roll\n", "", "does not load"),
+        ("  initial_margin_pct: 0.0588\n", "  initial_margin_pct: 58.8\n", "does not load"),
+        ("  kind: future\n", "  kind: option\n", "profile kind must be one of"),
+        ("  kind: future\n", "  kind: future\n  extends: vn_futures_vn30\n", "extends"),
+        ("schema: vth.profile.v1\n", "schema: vth.profile.v9\n", "schema must be"),
+        ("changelog:\n", "overnight: hold\nchangelog:\n", "unknown key overnight"),
+    ],
+)
+def test_a_version_2_profile_that_breaks_a_rule_is_refused(
+    shelf: Shelf, old: str, new: str, problem: str
+) -> None:
+    assert old in FUTURE
+    shelf.release("profile", "vn30-futures", "1.0.0", {"profile.yaml": FUTURE.replace(old, new, 1)})
+    with pytest.raises(ConfigError, match=problem):
+        _install(shelf, FUTURE_ITEM)
+    assert _files(shelf) == []
+    assert plugin_profiles.record_of(FUTURE_ITEM) is None
+
+
+def test_a_version_2_folder_holds_profile_yaml_and_assets_only(shelf: Shelf) -> None:
+    shelf.release("profile", "vn30-futures", "1.0.0", {"profile.yaml": FUTURE, "README.txt": "no"})
+    with pytest.raises(ConfigError, match=r"must hold profile\.yaml and nothing else"):
+        _install(shelf, FUTURE_ITEM)
+
+
+# ------------------------------------------------------------- profile.yaml, read alone
+
+
+def _png() -> bytes:
+    from test_entry_template import png
+
+    return png(640, 360)
+
+
+def test_the_profile_file_has_a_markdown_description_a_change_log_and_assets() -> None:
+    from vector_trading.extensions.entry import check_profile_version, parse_profile_file
+
+    found = parse_profile_file(FUTURE)
+    assert (found.market_id, found.kind) == ("vn30_futures", "future")
+    assert found.description.startswith("# VN30 futures\n")
+    assert found.changelog == {"1.0.0": "First release."}
+    assert [(a.file, a.alt) for a in found.assets] == [
+        ("assets/sessions.png", "The morning and the afternoon session"),
+    ]
+    assert "description: VN30 index futures" in found.setup and "changelog" not in found.setup
+    files = {"assets/sessions.png": _png()}
+    assert check_profile_version(FUTURE, "1.0.0", files).market_id == "vn30_futures"
+    with pytest.raises(ConfigError, match=r"no note for 1\.1\.0"):
+        check_profile_version(FUTURE, "1.1.0", files)
+    with pytest.raises(ConfigError, match=r"named by profile\.yaml but is missing"):
+        check_profile_version(FUTURE, "1.0.0", {})
+    with pytest.raises(ConfigError, match=r"not named by profile\.yaml"):
+        check_profile_version(FUTURE, "1.0.0", {**files, "assets/extra.png": _png()})
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problem"),
+    [
+        ("![The two sessions](assets/sessions.png)", "<img src=x>", "HTML"),
+        ("![The two sessions](assets/sessions.png)", "![x](https://example.com/a.png)", "image"),
+        ("![The two sessions](assets/sessions.png)", "![x](assets/other.png)", "image"),
+        ("  - file: assets/sessions.png\n", "  - file: ../sessions.png\n", "assets/"),
+        ('  "1.0.0": First release.\n', '  "one": First release.\n', "changelog"),
+    ],
+)
+def test_a_description_shows_markdown_and_its_own_assets_only(
+    old: str, new: str, problem: str
+) -> None:
+    from vector_trading.extensions.entry import parse_profile_file
+
+    assert old in FUTURE
+    with pytest.raises(ConfigError, match=problem):
+        parse_profile_file(FUTURE.replace(old, new, 1))
+
+
+def test_a_version_1_profile_is_still_the_simplest_spot_one() -> None:
+    from vector_trading.extensions.entry import parse_profile_file
+
+    found = parse_profile_file(SPOT)
+    assert (found.market_id, found.kind, found.setup) == ("my_spot", "spot", SPOT)
+    assert found.changelog is None and found.assets == ()
+    with pytest.raises(ConfigError, match=r"names schema: vth\.profile\.v1"):
+        parse_profile_file(SPOT.replace("kind: spot", "kind: future"))

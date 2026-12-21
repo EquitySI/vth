@@ -38,7 +38,6 @@ from vector_trading.services.plugin_sources.base import (
     PluginSource,
     SourceCatalog,
     StagedFolder,
-    WheelFetcher,
 )
 from vector_trading.services.plugin_sources.index import read_index
 from vector_trading.services.plugin_sources.install import js_install_from_catalog
@@ -47,7 +46,6 @@ from vector_trading.services.plugin_sources.raw_http import (
     IMAGE_BYTES,
     RAW_HOST,
     TEXT_BYTES,
-    WHEEL_BYTES,
     RawHttp,
     Reply,
     raw_path,
@@ -400,10 +398,12 @@ def test_a_host_other_than_raw_githubusercontent_is_refused(tmp_path: Path) -> N
         raw_path(REPO, "../etc/passwd")
 
 
-def test_the_raw_source_serves_prebuilt_wheels_under_the_cap(source: RawSource) -> None:
-    assert WHEEL_BYTES == 15_000_000
+def test_the_raw_source_fetches_no_prebuilt_wheel(source: RawSource) -> None:
+    from vector_trading.services.plugin_sources import raw_http
+
     assert (CATALOG_BYTES, IMAGE_BYTES, TEXT_BYTES) == (1_000_000, 400_000, 20_000)
-    assert isinstance(source, WheelFetcher)  # PLG-36: plugin_wheel fetches the one wheel
+    assert not hasattr(raw_http, "WHEEL_BYTES")
+    assert not hasattr(source, "fetch_wheel")  # a package is built from its source, never a wheel
 
 
 def test_the_pinned_host_is_a_constant_and_no_repository_url_is_in_the_code() -> None:
@@ -852,9 +852,9 @@ def test_the_catalog_listing_follows_the_published_schema(store: Path, source: R
     assert views.catalog_listing("all", sources=[source])["entries"] == [entry]
     assert views.catalog_listing("profile", sources=[source])["entries"] == []
     assert views.catalog_listing("connector", sources=[source])["entries"] == []
-    with pytest.raises(
-        ConfigError, match="kind must be js, python, connector, profile, dataset or all"
-    ):
+    assert views.catalog_listing("page", sources=[source])["entries"] == [entry]
+    assert entry["kind"] == "js" and entry["plugin_kind"] == "page" and entry["wheels"] == []
+    with pytest.raises(ConfigError, match="kind must be one of profile, connector, dataset"):
         views.catalog_listing("ruby", sources=[source])
 
 
