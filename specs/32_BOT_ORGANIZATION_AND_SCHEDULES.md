@@ -413,13 +413,15 @@ caller's id (Spec 31 `bound_positional=0`).
 |---|---|---|---|
 | `bots schedules list` | 1 (`bot_id`) | `--status str` | pos 0 |
 | `bots schedules show` | 2 (`bot_id`, `schedule_id`) | none | pos 0 |
-| `bots schedules add` | 1 to 3 (`bot_id`, optional `schedule_id`, optional `-`) | `--prompt-file str`, `--name str`, `--at str`, `--every str`, `--repeat str`, `--time str`, `--days str`, `--month-day int`, `--cron str`, `--tz str`, `--harness str`, `--model str`, `--reasoning str`, `--misfire str`, `--catchup str`, `--timeout str`, `--paused flag`, `--dry-run flag` | pos 0 |
+| `bots schedules add` | 1 to 3 (`bot_id`, optional `schedule_id`, optional `-`) | `--prompt-file str`, `--name str`, `--at str`, `--every str`, `--repeat str`, `--time str`, `--days str`, `--month-day int`, `--cron str`, `--tz str`, `--harness str`, `--model str`, `--reasoning str`, `--misfire str`, `--catchup str`, `--timeout str`, `--paused flag`, `--dry-run flag`, `--command str` (10.6) | pos 0 |
 | `bots schedules edit` | 2 to 3 | the options of `add` without `--paused`, plus `--clear-harness flag`, `--clear-model flag`, `--clear-reasoning flag` | pos 0 |
 | `bots schedules pause` | 2 | none | pos 0 |
 | `bots schedules resume` | 2 | none | pos 0 |
 | `bots schedules delete` | 2 | none | pos 0 |
 | `bots schedules run` | 2 | `--ndjson flag` | pos 0 |
 | `bots schedules runs` | 1 to 2 (`bot_id`, optional `schedule_id`) | `--limit int`, `--status str` | pos 0 |
+| `bots schedules log` | 2 (`bot_id`, `run_id`) | `--tail int` | pos 0 |
+| `bots commands list` | 1 (`bot_id`) | none | pos 0 |
 | `bots schedules preview` | 0 | `--at str`, `--every str`, `--repeat str`, `--time str`, `--days str`, `--month-day int`, `--cron str`, `--tz str`, `--count int` | - |
 | `bots schedules status` | 0 | none | - |
 | `bots schedules config` | 0 | none (read only) | - |
@@ -429,6 +431,13 @@ Origin rules for workers (applied after parsing and binding, in this order):
 1. Origin `schedule`: `bots schedules run` -> `BOT_FORBIDDEN` reason `schedule`;
    `bots schedules add`, `edit`, `delete`, `resume` -> `BOT_CONFIRM_REQUIRED` reason `schedule`.
 2. Origin `remote`: `bots schedules add`, `edit`, `delete` -> `BOT_CONFIRM_REQUIRED` reason `remote`.
+
+**Terminal-only commands (D-141, 10.16).** `bots commands add` and `bots secrets set` are refused
+for every bot role (worker, head and chief), at every origin, before the argv is parsed:
+`BOT_CONFIRM_REQUIRED` reason `terminal`, message `'<path>' works only on a command the person
+types on their own terminal; ask the user to type: vth <quoted argv>`, details `{"command",
+"reason"}`. The other `bots commands` and `bots secrets` paths are in no worker or head table
+(`BOT_FORBIDDEN` reason `command`), except `bots commands list` above.
 
 ### 5.4 The head scope (`services/bots/scopes.py: HEAD`, `check_head`)
 
@@ -475,6 +484,8 @@ head's id), **member** (in the department and not the head), **self-or-member**,
 | `bots schedules edit` | 2 to 3 | as 5.3 | pos 0 self-or-member |
 | `bots schedules run` | 2 | `--ndjson flag` | pos 0 self-or-member |
 | `bots schedules runs` | 1 to 2 | `--limit int`, `--status str` | pos 0 self-or-member |
+| `bots schedules log` | 2 | `--tail int` | pos 0 self-or-member |
+| `bots commands list` | 1 | none | pos 0 self-or-member |
 | `bots schedules preview`, `status`, `config` | 0 | as 5.3 | - |
 
 Plus `PLATFORM_READ` (Spec 31 5.2) when the head's `platform_access` is `read`.
@@ -496,8 +507,8 @@ Rules applied by `check_head` after the table, in order:
    `bots list`, `departments show`, `bots show`, `bots agent show`, `bots skills list`,
    `bots skills show`, `bots memory list`, `bots memory show`, `bots files list`,
    `bots files read`, `bots audit`, `chat sessions list`, `chat sessions show`,
-   `bots schedules list`, `show`, `runs`, `pause`, `resume`, `run`, `preview`, `status`,
-   `config`; everything else -> `BOT_CONFIRM_REQUIRED` reason `remote` with the Spec 31 remote
+   `bots schedules list`, `show`, `runs`, `log`, `pause`, `resume`, `run`, `preview`, `status`,
+   `config`, `bots commands list`; everything else -> `BOT_CONFIRM_REQUIRED` reason `remote` with the Spec 31 remote
    message.
 6. Return the path.
 
@@ -512,10 +523,13 @@ itself); give any bot `--platform-access`, `--arg` or `--clear-args`; `bots sche
 
 | Set | Added paths |
 |---|---|
-| `FATHER_ALLOWED` | `bots schedules list`, `show`, `add`, `edit`, `pause`, `resume`, `delete`, `run`, `runs`, `board`, `preview`, `status`, `config` |
-| `FATHER_DENY` | `bots schedules run-due`, `bots schedules daemon` |
-| `FATHER_CONFIRM` | none (the rules below are option rules) |
-| `REMOTE_ALLOWED` | `bots schedules list`, `show`, `runs`, `board`, `pause`, `resume`, `run`, `status`, `preview`, `config` |
+| `FATHER_ALLOWED` | `bots schedules list`, `show`, `add`, `edit`, `pause`, `resume`, `delete`, `run`, `runs`, `log`, `board`, `preview`, `status`, `config`; `bots commands list` |
+| `FATHER_DENY` | `bots schedules run-due`, `bots schedules daemon`, `bots secrets list` |
+| `FATHER_CONFIRM` | `bots commands add`, `bots commands remove`, `bots secrets set`, `bots secrets delete` (the first and third are refused by step 1a first) |
+| `REMOTE_ALLOWED` | `bots schedules list`, `show`, `runs`, `log`, `board`, `pause`, `resume`, `run`, `status`, `preview`, `config`; `bots commands list` |
+
+New step 1a of `check_father` (right after the path is resolved): a terminal-only command (5.3)
+-> `BOT_CONFIRM_REQUIRED` reason `terminal` with the message of 5.3.
 
 New steps of `check_father` (inserted after Spec 31 step 5, before step 6):
 
@@ -549,7 +563,8 @@ scheduled run (schedule)`, details `{"command","reason","bot"}`); `bots schedule
 `guard.py` may import `services.bots.authority` and `services.bots.departments` in addition to the
 Spec 31 list. `vth --help` with `VT_BOT_ID` set to a head still starts in under 0.25 s (median of 5).
 `_TARGET_POS0_COMMANDS` gains every `bots schedules` path that takes a bot id as positional 0
-(`list`, `show`, `add`, `edit`, `pause`, `resume`, `delete`, `run`, `runs`); `bots list` and
+(`list`, `show`, `add`, `edit`, `pause`, `resume`, `delete`, `run`, `runs`, `log`) and every
+`bots commands` and `bots secrets` path (10.16); `bots list` and
 `bots schedules list` with `--department` record the department id as target; `bots audit` records
 `--target`.
 
@@ -690,6 +705,8 @@ Always first: show the user the exact command and wait for the user's yes in thi
 - Triggers: `--at "2026-12-01 09:00" --tz <zone>` (once), `--every 30m` (5m to 30d, also `2h`, `1d`), `--cron "<minute> <hour> <day> <month> <weekday>" --tz <zone>`.
 - Change: `vth bots schedules edit {id} <schedule> --every 2h`. Pause, resume, delete: `vth bots schedules pause {id} <schedule>` (same for `resume` and `delete`).
 - Run once now: `vth bots schedules run {id} <schedule> --json`; history: `vth bots schedules runs {id} <schedule> --json`.
+- A command schedule runs a program the user registered for a bot, with no chat turn: list the commands with `vth bots commands list {id} --json`, then add with `--command <command>` instead of the prompt (no `-`, `--prompt-file`, `--harness`, `--model` or `--reasoning`). Its output: `vth bots schedules log {id} <run_id> --json`.
+- Only the user registers a command or stores a secret, on their own terminal (`vth bots commands add`, `vth bots secrets set`): vth refuses you with BOT_CONFIRM_REQUIRED and shows the command to give the user. Never ask for a secret value in this chat.
 Zones are IANA names such as Asia/Ho_Chi_Minh; ask the user when you do not know it (`vth bots schedules config --json` shows the default).
 A schedule that fires more than 24 times a day needs the user: vth refuses it with BOT_CONFIRM_REQUIRED and shows the command.
 ```
@@ -1684,17 +1701,26 @@ standard input (`-`) or from `--prompt-file`.
 | `bots schedules delete <bot_id> <schedule_id>` | G | | `vt.bots.schedules.delete.v1` |
 | `bots schedules run <bot_id> <schedule_id>` | G | S | `vt.bots.schedules.run.v1` |
 | `bots schedules runs <bot_id> [<schedule_id>] [--limit N] [--status S]` | G | | `vt.bots.schedules.runs.v1` |
+| `bots schedules log <bot_id> <run_id> [--tail N]` | G | | `vt.bots.schedules.log.v1` |
 | `bots schedules board [--range 24h\|7d] [--bot B] [--status S]` | G | | `vt.bots.schedules.board.v1` |
 | `bots schedules preview (--at T \| --every D \| --repeat R --time HH:MM [--days L] [--month-day N] \| --cron E) [--tz Z] [--count N]` | G | | `vt.bots.schedules.preview.v1` |
 | `bots schedules status` | G | | `vt.bots.schedules.status.v1` |
 | `bots schedules config [--max-concurrent N] [--timezone Z]` | G | | `vt.bots.schedules.config.v1` |
 | `bots schedules run-due [--now T]` | | | `vt.bots.schedules.run_due.v1` |
 | `bots schedules daemon` | | | `vt.bots.schedules.daemon.v1` |
+| `bots commands add <bot_id> <name> --program P [options]` | G (refused, 10.16) | | `vt.bots.commands.add.v1` |
+| `bots commands list <bot_id>` | G | | `vt.bots.commands.list.v1` |
+| `bots commands remove <bot_id> <name>` | G | | `vt.bots.commands.remove.v1` |
+| `bots secrets set <bot_id> <NAME>` | G (refused, 10.16) | | `vt.bots.secrets.set.v1` |
+| `bots secrets list <bot_id>` | G | | `vt.bots.secrets.list.v1` |
+| `bots secrets delete <bot_id> <NAME>` | G | | `vt.bots.secrets.delete.v1` |
 
 `cli/commands/schedules.py` (ORG-07) creates `schedules_app` (help `Schedules: prompts that run
 as chat turns of a bot at set times.`) and the commands above except `run`, `runs`, `board`,
-`run-due`, `daemon`, which `cli/commands/schedule_runs.py` (ORG-08; `board` ORG-17) adds to the
-same Typer object.
+`run-due`, `daemon`, which `cli/commands/schedule_runs.py` (ORG-08; `board` ORG-17; `log`
+FINAL-03) adds to the same Typer object. `schedules.add(bots_app)` also adds the `commands` group
+of `cli/commands/bot_commands.py` and the `secrets` group of `cli/commands/bot_secrets.py`
+(FINAL-03), so the word `bots` keeps the modules `bots`, `schedules`, `schedule_runs`.
 `cli/main.py` calls `schedules.add(bots.bots_app)` and `schedule_runs.add(schedules.schedules_app)`.
 
 ### 10.2 Input parsing (`services/bots/triggers.py`)
@@ -1802,15 +1828,27 @@ now, regardless of `enabled`; empty for a done `once`).
 `data`: ScheduleDetail. Text: a record (`bot`, `id`, `name`, `trigger`, `status`, `harness`,
 `model`, `misfire`, `catchup`, `timeout`, `next run`, `last run`, `created by`), a blank
 line, `Next runs:` and one line per time (`2026-11-23 09:00 (Asia/Ho_Chi_Minh)`), a blank line, and
-the prompt.
+the prompt. A `command` schedule has `kind` (`command`) and `command` (its name) in place of
+`harness` and `model`, and no prompt block (it never prints `None`).
 
 ### 10.6 `add`
 
 Options: `--prompt-file P`, `--name S`, `--at T` | `--every D` | `--repeat R` with `--time HH:MM`
 (and `--days L` or `--month-day N`) | `--cron E`, `--tz Z`, `--harness H`, `--model M`,
 `--reasoning R`, `--misfire run-once|skip` (default `run-once`), `--catchup D` (default `6h`),
-`--timeout D` (default `30m`), `--paused`, `--dry-run`. The positionals are the bot, the schedule id
-(optional since D-130) and `-`; a second positional `-` is the standard-input marker, not an id.
+`--timeout D` (default `30m`), `--paused`, `--dry-run`, `--command NAME` (D-141). The positionals
+are the bot, the schedule id (optional since D-130) and `-`; a second positional `-` is the
+standard-input marker, not an id.
+
+`--command NAME` makes a schedule of kind `command` (7.2): it runs the command `NAME` registered for
+the bot (10.16), with no chat turn. It is refused together with `-`, `--prompt-file`, `--harness`,
+`--model` or `--reasoning` (`SCHEDULE_INVALID` reason `kind`, message `--command runs a registered
+command with no agent, so it takes no prompt and no harness options; drop <option>`), before the
+prompt is read; a name the bot has not registered is `COMMAND_NOT_FOUND` (also with `--dry-run`).
+Step 2 is skipped. The scopes take it like every other `add` option: the person, a bot on itself
+(and a head on a member, the chief on any bot), the gateway and the `operator` scope; the phone has
+no `add` (Spec 30 4.2). From the `remote` and `schedule` origins `add` is `BOT_CONFIRM_REQUIRED`
+(5.3 to 5.5), so a chat from the phone or a scheduled turn cannot make one.
 
 Rules, in order:
 
@@ -1837,7 +1875,9 @@ Rules, in order:
 ### 10.7 `edit`
 
 Options: those of `add` without `--paused`, plus `--clear-harness`, `--clear-model`,
-`--clear-reasoning`; the positional `-` or `--prompt-file` replaces the prompt.
+`--clear-reasoning`; the positional `-` or `--prompt-file` replaces the prompt. `--command NAME`
+changes the command of a `command` schedule (refused on an `agent` schedule with reason `kind`) and
+is refused with the prompt and harness options and their `--clear-*` flags as in `add`.
 
 - At least one change (reason `nothing`); `--harness` with `--clear-harness` (and the model and
   reasoning pairs): reason `options`.
@@ -1968,8 +2008,9 @@ New classes in `services/bots/errors.py` (subclasses of `BotError`, exit 1), add
 | `ScheduleLimit` | `SCHEDULE_LIMIT` | `details.limit` = `per-bot` or `total` |
 | `ScheduleBusy` | `SCHEDULE_BUSY` | `overlap`, `capacity`, `scheduler` |
 
-New reasons of existing codes: `BOT_FORBIDDEN` `department`, `self`, `schedule`;
-`BOT_CONFIRM_REQUIRED` `frequency`, `schedule`; `BOT_INVALID` `builtin`. Run-record error codes
+New reasons of existing codes: `BOT_FORBIDDEN` `department`, `self`, `schedule`, `terminal`
+(10.16); `BOT_CONFIRM_REQUIRED` `frequency`, `schedule`, `terminal` (5.3); `BOT_INVALID` `builtin`;
+`SCHEDULE_INVALID` `kind`, `command` (7.2, 10.6), `run`, `log` (10.17). Run-record error codes
 that are not exceptions: `SCHEDULE_TIMEOUT`, `SCHEDULE_INTERRUPTED`, `SCHEDULE_FAILED`.
 
 ### 10.15 `board` (D-129)
@@ -2012,6 +2053,56 @@ no lock and changes nothing.
    "bot_name": "Analyst", "schedule_name": "Daily report"}],
  "upcoming": [], "more": false}}
 ```
+
+### 10.16 `bots commands`, `bots secrets` (D-141, FINAL-03)
+
+The person registers a command (7.8) and stores a secret (7.9) on their own terminal. Both
+commands check the caller with `runner._typed_local` (the #459 rule of every setting that picks a
+program vth runs): no gateway call, no `VT_BOT_ID`, the bot id and the name typed in this
+process's own argv, and the process in the foreground of its terminal. Any other caller (the web
+and desktop apps through the gateway, the server and its jobs, a program that starts vth, a bot)
+gets `BOT_FORBIDDEN` reason `terminal`, details `{"command", "reason"}`, with the message
+`'<path>' works only on a command the person types on their own terminal; the gateway, the web and
+desktop apps, the server, bots and the phone cannot run it. Type it there: vth <argv>`. Nothing is
+read, stored or run before the check. The bot scopes refuse both first (5.3, `BOT_CONFIRM_REQUIRED`
+reason `terminal`), and every device scope refuses them with `FORBIDDEN_COMMAND` reason `terminal`
+and the message `'<path>' works only on a command the person types on the PC's own terminal; type
+it there: vth <argv>` (Spec 30 4.2).
+
+- `bots commands add <bot> <name> --program P [--arg A]... [--cwd D] [--file F]...
+  [--timeout-seconds N] [--env NAME]... [--secret-env NAME]... [--secret-out NAME]... [--replace]`:
+  `CommandRegistry.register` (7.8). An argument that starts with `-` is written `--arg=-x`.
+  `data`: the command as `command_info` shows it (the file hashes left out) plus `bot_id`. Text:
+  `Registered command <name> of <bot>: <program> <args>`.
+- `bots commands list <bot>`: `data` `{"bot_id", "items", "total"}`; each item is the command plus
+  `bot_id`, `state` (`ok`, or `changed` when `verify` fails) and `problem` (the `COMMAND_CHANGED`
+  message or null). Text: table `Name`, `Program`, `Timeout (s)`, `Secrets in`, `Secrets out`,
+  `Pins`. Who: the person, the gateway, the `operator` scope, the chief, a bot on itself, a head on
+  itself or a member.
+- `bots commands remove <bot> <name>`: `CommandRegistry.remove` (`COMMAND_IN_USE` while a schedule
+  runs it). `data` `{"bot_id", "name", "removed": true}`. The person and the gateway; the chief is
+  asked to give the command to the person (`FATHER_CONFIRM`); no other scope.
+- `bots secrets set <bot> <NAME>`: the value is read from standard input (one trailing line break
+  dropped), or from a hidden prompt when standard input is a terminal; never from an argument.
+  `data` `{"bot_id", "name", "stored": true}`, never the value.
+- `bots secrets list <bot>`: `data` `{"bot_id", "names", "total"}`, never a value. The person and
+  the gateway only (`FATHER_DENY`).
+- `bots secrets delete <bot> <NAME>`: `data` `{"bot_id", "name", "deleted": bool}`. The person and
+  the gateway; the chief gets `BOT_CONFIRM_REQUIRED`.
+
+### 10.17 `bots schedules log` (FINAL-03)
+
+`bots schedules log <bot> <run_id> [--tail N]` shows the run log of one command run (8.11). The
+callers that may read `bots schedules runs` of that bot may read its logs: the person, the gateway,
+the `operator` scope, the chief (also from the `remote` origin), a worker on itself and a head on
+itself or a member. The phone may not (a log can hold a script's output; `REFUSED`, Spec 30 4.2).
+
+- The bot exists (`BOT_NOT_FOUND`); `--tail` 1 to 2 000 (reason `limit`).
+- The run is one of the bot's newest 500 runs (`runs`); else `SCHEDULE_INVALID` reason `run`. A run
+  with no `log` (an agent run, a skip, a run that never started) or whose log was pruned (the newest
+  200 per bot are kept): reason `log`.
+- `data`: `{"bot_id", "run_id", "schedule_id", "status", "exit_code", "lines": [...], "tail": N or
+  null}`; `lines` are the log's lines, already redacted when it was written. Text: the lines.
 
 ---
 

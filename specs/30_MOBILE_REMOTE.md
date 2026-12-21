@@ -597,6 +597,8 @@ later is refused until someone adds it to one of the two lists on purpose; a tes
 
 > Amended by [Spec 31](31_BOT_MODE.md) section 9.1 and by [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 11.1 (`bots schedules add`, `edit`, `delete`, `preview`, `config`, `run-due`, `daemon` are refused).
 
+> Amended by [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 10.16 and 10.17 (FINAL-03): `bots schedules log` (a run log can hold a script's output), `bots commands add`, `list`, `remove` and `bots secrets set`, `list`, `delete` are refused. `bots commands add` and `bots secrets set` work only on a command the person types on the PC's own terminal: every device scope (`mobile` and `operator`) refuses them with reason `terminal` and the message `'<path>' works only on a command the person types on the PC's own terminal; type it there: vth <argv>`. The `operator` scope gains `bots schedules log` and `bots commands list`, and `bots schedules add` and `edit` take `--command` there.
+
 ### 4.3 Questions the epic left open
 
 | Question | Decision | Reason |

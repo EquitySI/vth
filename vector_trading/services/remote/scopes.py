@@ -452,6 +452,13 @@ REFUSED: frozenset[str] = frozenset(
         "bots schedules preview",
         "bots schedules run-due",
         "bots schedules daemon",
+        "bots schedules log",
+        "bots commands add",
+        "bots commands list",
+        "bots commands remove",
+        "bots secrets set",
+        "bots secrets list",
+        "bots secrets delete",
     ]
 )
 
@@ -485,7 +492,11 @@ def parse(argv: list[str], rules: Mapping[str, Rule]) -> Parsed:
         raise CommandForbidden("", "command")
     matched_path, k = resolved
 
-    # 3. Scope
+    # 3. Scope; a terminal-only command names the command to type instead
+    from vector_trading.services.remote.scopes_nodes import TERMINAL_ONLY, terminal_only
+
+    if matched_path in TERMINAL_ONLY:
+        raise terminal_only(matched_path, argv)
     if matched_path not in rules:
         raise CommandForbidden(matched_path, "command")
 

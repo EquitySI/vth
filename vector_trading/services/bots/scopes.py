@@ -11,7 +11,14 @@ from typing import Any, Final
 from vector_trading.cli import runner
 from vector_trading.services.bots.errors import BotConfirmRequired, BotForbidden
 from vector_trading.services.remote.errors import CommandForbidden
-from vector_trading.services.remote.scopes import MOBILE, OptionKind, Parsed, Rule, parse
+from vector_trading.services.remote.scopes import (
+    MOBILE,
+    OptionKind,
+    Parsed,
+    Rule,
+    parse,
+)
+from vector_trading.services.remote.scopes_nodes import TERMINAL_ONLY
 
 #: The bindings of the head scope (Spec 32 section 5.4).
 BIND_SELF: Final = "self"
@@ -39,6 +46,7 @@ _SCHEDULE_ADD_OPTIONS: Mapping[str, OptionKind] = {
     "--timeout": "str",
     "--paused": "flag",
     "--dry-run": "flag",
+    "--command": "str",
 }
 
 #: Options of ``bots schedules edit``: the add options without ``--paused`` plus the clear flags.
@@ -190,9 +198,18 @@ BOT_SELF: Mapping[str, Rule] = {
         {"--limit": "int", "--status": "str"},
         bound_positional=0,
     ),
+    "bots schedules log": Rule(
+        "bots schedules log",
+        2,
+        2,
+        {"--tail": "int"},
+        bound_positional=0,
+    ),
     "bots schedules preview": Rule("bots schedules preview", 0, 0, _SCHEDULE_PREVIEW_OPTIONS),
     "bots schedules status": Rule("bots schedules status", 0, 0, {}),
     "bots schedules config": Rule("bots schedules config", 0, 0, {}),
+    # Spec 32 section 10.16: a bot reads the commands registered for it, never registers one.
+    "bots commands list": Rule("bots commands list", 1, 1, {}, bound_positional=0),
 }
 
 _MOBILE_PLATFORM_PATHS: tuple[str, ...] = (
@@ -465,11 +482,19 @@ HEAD: Mapping[str, HeadRule] = {
         ),
         positional=BIND_SELF_OR_MEMBER,
     ),
+    "bots schedules log": HeadRule(
+        Rule("bots schedules log", 2, 2, {"--tail": "int"}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
     "bots schedules preview": HeadRule(
         Rule("bots schedules preview", 0, 0, _SCHEDULE_PREVIEW_OPTIONS)
     ),
     "bots schedules status": HeadRule(Rule("bots schedules status", 0, 0, {})),
     "bots schedules config": HeadRule(Rule("bots schedules config", 0, 0, {})),
+    "bots commands list": HeadRule(
+        Rule("bots commands list", 1, 1, {}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
 }
 
 #: Paths a head may run while the user is on a phone when the target is a member or the department
@@ -492,12 +517,14 @@ HEAD_REMOTE_MEMBER_ALLOWED: Final = frozenset(
         "bots schedules list",
         "bots schedules show",
         "bots schedules runs",
+        "bots schedules log",
         "bots schedules pause",
         "bots schedules resume",
         "bots schedules run",
         "bots schedules preview",
         "bots schedules status",
         "bots schedules config",
+        "bots commands list",
     }
 )
 
@@ -590,6 +617,8 @@ FATHER_DENY: frozenset[str] = frozenset(
         "profiles init",
         "bots schedules daemon",
         "bots schedules run-due",
+        # Spec 32 section 10.16: the names of a bot's secrets stay with the person.
+        "bots secrets list",
         "alphas auto-eval",
         "alphas eval-run",
         "alphas eval-step",
@@ -642,6 +671,12 @@ FATHER_CONFIRM: frozenset[str] = frozenset(
         "bots shared-skills approve",
         "jobs cancel",
         "jobs import",
+        # Spec 32 section 10.16: registration works only on the person's terminal (the
+        # TERMINAL_ONLY refusal names the command to type); removal is the person's too.
+        "bots commands add",
+        "bots commands remove",
+        "bots secrets set",
+        "bots secrets delete",
     }
 )
 
@@ -712,8 +747,10 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "bots schedules resume",
         "bots schedules run",
         "bots schedules runs",
+        "bots schedules log",
         "bots schedules show",
         "bots schedules status",
+        "bots commands list",
         "bots avatar",
         "bots needs",
         "bots shared-skills deny",
@@ -821,9 +858,11 @@ REMOTE_ALLOWED: frozenset[str] = frozenset(
         "bots schedules resume",
         "bots schedules run",
         "bots schedules runs",
+        "bots schedules log",
         "bots schedules show",
         "bots schedules status",
         "bots schedules config",
+        "bots commands list",
     }
 )
 
@@ -959,6 +998,7 @@ def parse_bot(
     """Parse and authorize ``argv`` in the bot scope for ``bot`` (Spec 31 sections 5.2 and 5.4,
     Spec 32 section 5.3)."""
     bot_id = _bot_id_of(bot)
+    _refuse_terminal_only(argv)
     access = platform_access if platform_access is not None else _platform_access_of(bot)
     rules = bot_rules(access)
     try:
@@ -1006,6 +1046,27 @@ def remote_confirm(path: str) -> BotConfirmRequired:
         "ask the user to run it at the PC",
         details={"command": path, "reason": "remote"},
     )
+
+
+def terminal_confirm(path: str, argv: list[str]) -> BotConfirmRequired:
+    """Build the refusal of a command that works only on the person's terminal (Spec 32 10.16).
+
+    ``BOT_CONFIRM_REQUIRED`` reason ``terminal``: the message names the command for the person to
+    type. No secret value is in ``argv`` (a secret is read from standard input).
+    """
+    quoted = " ".join(shlex.quote(elem) for elem in argv)
+    return BotConfirmRequired(
+        f"'{path}' works only on a command the person types on their own terminal; "
+        f"ask the user to type: vth {quoted}",
+        details={"command": path, "reason": "terminal"},
+    )
+
+
+def _refuse_terminal_only(argv: list[str]) -> None:
+    """Refuse a :data:`TERMINAL_ONLY` command for every bot, naming the command to type."""
+    path, _ = resolve_command_path(argv)
+    if path in TERMINAL_ONLY:
+        raise terminal_confirm(path, argv)
 
 
 def schedule_confirm(path: str, argv: list[str]) -> BotConfirmRequired:
@@ -1151,6 +1212,7 @@ def check_head(
     :class:`BotConfirmRequired`.
     """
     head_id = _bot_id_of(bot)
+    _refuse_terminal_only(argv)
     access = _platform_access_of(bot)
     rules = head_rules(access)
     try:
@@ -1305,6 +1367,10 @@ def check_father(argv: list[str], origin: str = "local") -> str:
 
     tail = argv[k:]
 
+    # 1a. Registration works only on the person's terminal (Spec 32 section 10.16).
+    if path in TERMINAL_ONLY:
+        raise terminal_confirm(path, argv)
+
     # 2. Any element --home or starting with --home=: BOT_FORBIDDEN reason option.
     if _option_before_dd(tail, frozenset({"--home"})) is not None:
         raise bot_forbidden("father", path, "option", option="--home")
@@ -1432,4 +1498,5 @@ __all__ = [
     "remote_confirm",
     "resolve_command_path",
     "schedule_confirm",
+    "terminal_confirm",
 ]

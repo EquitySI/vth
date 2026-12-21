@@ -456,6 +456,8 @@ def test_father_sets_partition_registry_and_remote_allowed_is_subset() -> None:
         "bots schedules preview",
         "bots schedules config",
         "bots schedules board",
+        "bots schedules log",
+        "bots commands list",
     }
     assert expected_remote == set(REMOTE_ALLOWED)
 
@@ -1763,3 +1765,114 @@ def test_no_bot_or_head_reads_the_account_trail(access: str) -> None:
         check_bot(argv, _make_bot("analyst", platform_access=access))
     with pytest.raises(BotForbidden):
         check_head(argv, "lead", "research", ["analyst"], "local")
+
+
+# -- command schedules, run logs and registration (Spec 32 sections 5.3, 5.5, 10.16, 10.17) -------
+
+TERMINAL_ARGVS = [
+    ["bots", "commands", "add", "analyst", "login", "--program", "/bin/true"],
+    ["bots", "commands", "add", "analyst", "login", "--program=/bin/true", "--json"],
+    ["bots", "secrets", "set", "analyst", "API_KEY"],
+]
+
+
+@pytest.mark.parametrize("origin", ["local", "remote", "schedule"])
+@pytest.mark.parametrize("argv", TERMINAL_ARGVS)
+def test_no_bot_registers_a_command_or_a_secret(argv: list[str], origin: str) -> None:
+    """Worker and chief alike: BOT_CONFIRM_REQUIRED reason terminal, with the command to type."""
+    path = " ".join(argv[:3])
+    for check in (
+        lambda: check_bot(argv, _make_bot("analyst"), origin=origin),
+        lambda: check_bot(argv, _make_bot("analyst", platform_access="none"), origin=origin),
+        lambda: check_father(argv, origin),
+    ):
+        with pytest.raises(BotConfirmRequired) as caught:
+            check()
+        assert caught.value.details == {"command": path, "reason": "terminal"}
+        assert str(caught.value).endswith(f"ask the user to type: vth {' '.join(argv)}")
+
+
+def test_the_chief_reads_commands_and_logs_and_asks_for_removals() -> None:
+    root_command()
+    assert {"bots commands list", "bots schedules log"} <= FATHER_ALLOWED & REMOTE_ALLOWED
+    assert "bots secrets list" in FATHER_DENY
+    assert {
+        "bots commands add",
+        "bots commands remove",
+        "bots secrets set",
+        "bots secrets delete",
+    } <= FATHER_CONFIRM
+    assert check_father(["bots", "commands", "list", "analyst"]) == "bots commands list"
+    log = ["bots", "schedules", "log", "analyst", "r.20260105T090000Z", "--tail", "9"]
+    assert check_father(log, "remote") == "bots schedules log"
+    add = ["bots", "schedules", "add", "analyst", "login", "--command", "x-y", "--every", "1d"]
+    assert check_father(add) == "bots schedules add"
+    for argv, origin, reason in (
+        (["bots", "commands", "remove", "analyst", "login"], "local", "confirm"),
+        (["bots", "secrets", "delete", "analyst", "API_KEY"], "local", "confirm"),
+        (add, "remote", "remote"),
+        (add, "schedule", "schedule"),
+    ):
+        with pytest.raises(BotConfirmRequired) as caught:
+            check_father(argv, origin)
+        assert caught.value.details["reason"] == reason
+    with pytest.raises(BotForbidden):
+        check_father(["bots", "secrets", "list", "analyst"])
+
+
+def test_a_worker_adds_a_command_schedule_only_for_itself_and_only_at_the_pc() -> None:
+    bot = _make_bot("analyst")
+    add = ["bots", "schedules", "add", "analyst", "login", "--command", "x-y", "--every", "1d"]
+    assert check_bot(add, bot) == "bots schedules add"
+    assert check_bot([*add, "--dry-run"], bot) == "bots schedules add"
+    edit = ["bots", "schedules", "edit", "analyst", "login", "--command", "x-z"]
+    assert check_bot(edit, bot) == "bots schedules edit"
+    with pytest.raises(BotForbidden) as caught:
+        check_bot(["bots", "schedules", "add", "scout", "login", "--command", "x-y"], bot)
+    assert caught.value.details["reason"] == "bound"
+    for origin in ("remote", "schedule"):
+        for argv in (add, [*add, "--dry-run"]):
+            with pytest.raises(BotConfirmRequired) as confirm:
+                check_bot(argv, bot, origin=origin)
+            assert confirm.value.details["reason"] == origin
+
+
+def test_a_worker_reads_its_own_commands_and_logs_only() -> None:
+    bot = _make_bot("analyst", platform_access="none")
+    log = ["bots", "schedules", "log", "analyst", "r.20260105T090000Z", "--tail", "3"]
+    assert check_bot(log, bot) == "bots schedules log"
+    assert check_bot(log, bot, origin="remote") == "bots schedules log"
+    assert check_bot(["bots", "commands", "list", "analyst"], bot) == "bots commands list"
+    for argv in (
+        ["bots", "schedules", "log", "scout", "r.20260105T090000Z"],
+        ["bots", "commands", "list", "scout"],
+    ):
+        with pytest.raises(BotForbidden) as caught:
+            check_bot(argv, bot)
+        assert caught.value.details["reason"] == "bound"
+    for argv in (
+        ["bots", "commands", "remove", "analyst", "login"],
+        ["bots", "secrets", "list", "analyst"],
+        ["bots", "secrets", "delete", "analyst", "API_KEY"],
+    ):
+        with pytest.raises(BotForbidden) as caught:
+            check_bot(argv, bot)
+        assert caught.value.details["reason"] == "command"
+
+
+def test_the_new_paths_are_classified_in_every_scope() -> None:
+    root_command()
+    new = {
+        "bots schedules log",
+        "bots commands add",
+        "bots commands list",
+        "bots commands remove",
+        "bots secrets set",
+        "bots secrets list",
+        "bots secrets delete",
+    }
+    assert new <= set(runner.REGISTRY)
+    assert new <= set(REFUSED)
+    assert not new & set(MOBILE)
+    assert all(runner.REGISTRY[path].gateway for path in new)
+    assert {"bots schedules log", "bots commands list"} <= set(BOT_SELF) & set(HEAD)

@@ -1353,3 +1353,117 @@ def test_bot_actor_gate_repeats_the_command_without_an_id(
     assert json.loads(out.stdout)["error"]["message"].endswith(
         "vth bots schedules add father --every 5m --prompt-file prompts/scan.md --name Scan"
     )
+
+
+# -- command schedules: --command (Spec 32 sections 10.5 to 10.7, D-141) ---------------------------
+
+
+def _register_command(home: Path, name: str = "fake-login") -> None:
+    """Register a fake command of ``analyst`` the way the person's terminal does."""
+    from datetime import UTC, datetime
+
+    from vector_trading.services.bots.commands import CommandRegistry
+
+    CommandRegistry(home, lambda: datetime.now(UTC)).register("analyst", name, program="/bin/true")
+
+
+def test_schedules_add_a_command_schedule_with_dry_run_show_and_list(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    make_bot(pbt, "analyst")
+    _register_command(home)
+    options = (
+        "bots", "schedules", "add", "analyst", "login", "--command", "fake-login",
+        "--repeat", "daily", "--time", "08:30", "--tz", "Asia/Ho_Chi_Minh",
+    )  # fmt: skip
+    dry = ok(pbt(*options, "--dry-run", "--json"))
+    assert dry["saved"] is False
+    assert (dry["kind"], dry["command"], dry["prompt"]) == ("command", "fake-login", None)
+    assert len(dry["next_runs"]) == 5
+    assert not _schedules_file(home, "analyst").exists()
+    text = pbt(*options, "--dry-run")
+    assert text.stdout.startswith("Dry run: schedule login of analyst would run at:")
+    assert text.stdout.count("(Asia/Ho_Chi_Minh)") == 5
+
+    added = ok(pbt(*options, "--json"))
+    assert added["saved"] is True
+    assert (added["kind"], added["command"], added["harness"]) == ("command", "fake-login", None)
+    stored = _load_schedules(home, "analyst")["schedules"][0]
+    assert (stored["kind"], stored["command"], stored["prompt"]) == ("command", "fake-login", None)
+
+    shown = pbt("bots", "schedules", "show", "analyst", "login")
+    assert shown.code == 0, shown.stderr
+    lines = shown.stdout.splitlines()
+    assert "None" not in shown.stdout
+    assert any(line.startswith("kind") and line.endswith("command") for line in lines)
+    assert any(line.startswith("command") and line.endswith("fake-login") for line in lines)
+    assert not any(line.startswith("harness") for line in lines)
+    assert shown.stdout.rstrip().endswith(")")  # the last next-run line, no prompt block
+
+    items = ok(pbt("bots", "schedules", "list", "analyst", "--json"))["items"]
+    assert [(i["id"], i["kind"], i["command"]) for i in items] == [
+        ("login", "command", "fake-login")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("extra", "stdin", "dropped"),
+    [
+        (("-",), "Write the report.", "-"),
+        (("--prompt-file", "prompts/p.md"), None, "--prompt-file"),
+        (("--harness", "claude"), None, "--harness"),
+        (("--model", "sonnet"), None, "--model"),
+        (("--reasoning", "high"), None, "--reasoning"),
+    ],
+    ids=["stdin", "prompt-file", "harness", "model", "reasoning"],
+)
+def test_schedules_add_refuses_command_with_a_prompt_or_harness_option(
+    pbt: Callable[..., Out], home: Path, extra: tuple[str, ...], stdin: str | None, dropped: str
+) -> None:
+    make_bot(pbt, "analyst")
+    _register_command(home)
+    found = error(
+        pbt(
+            "bots", "schedules", "add", "analyst", "login", "--command", "fake-login",
+            "--every", "1d", *extra, "--json", input=stdin,
+        )
+    )  # fmt: skip
+    assert found["code"] == "SCHEDULE_INVALID"
+    assert found["details"]["reason"] == "kind"
+    assert found["message"].endswith(f"drop {dropped}")
+    assert not _schedules_file(home, "analyst").exists()
+
+
+def test_schedules_add_command_that_is_not_registered(pbt: Callable[..., Out], home: Path) -> None:
+    make_bot(pbt, "analyst")
+    for dry in ((), ("--dry-run",)):
+        found = error(
+            pbt("bots", "schedules", "add", "analyst", "login", "--command", "nope",
+                "--every", "1d", *dry, "--json")
+        )  # fmt: skip
+        assert "command 'nope' of bot 'analyst' is not registered" in found["message"]
+    assert not _schedules_file(home, "analyst").exists()
+
+
+def test_schedules_edit_changes_the_command_of_a_command_schedule(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    make_bot(pbt, "analyst")
+    _register_command(home, "fake-login")
+    _register_command(home, "fake-other")
+    ok(pbt("bots", "schedules", "add", "analyst", "login", "--command", "fake-login",
+           "--every", "1d", "--json"))  # fmt: skip
+    edited = ok(pbt("bots", "schedules", "edit", "analyst", "login", "--command", "fake-other",
+                    "--json"))  # fmt: skip
+    assert edited["command"] == "fake-other"
+    for extra, stdin in ((("-",), "a prompt"), (("--clear-harness",), None)):
+        found = error(
+            pbt("bots", "schedules", "edit", "analyst", "login", "--command", "fake-login",
+                *extra, "--json", input=stdin)
+        )  # fmt: skip
+        assert found["details"]["reason"] == "kind"
+    ok(add_schedule(pbt, "analyst", "daily", "--every", "1d"))
+    on_agent = error(
+        pbt("bots", "schedules", "edit", "analyst", "daily", "--command", "fake-login", "--json")
+    )
+    assert on_agent["details"]["reason"] == "kind"
