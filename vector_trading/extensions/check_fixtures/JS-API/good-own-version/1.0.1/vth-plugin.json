@@ -1,0 +1,14 @@
+{
+  "schema": "vth.plugin.v1",
+  "name": "demo",
+  "title": "Demo chart",
+  "version": "1.0.1",
+  "entry": "index.html",
+  "icon": "chart",
+  "host_api": 1,
+  "permissions": [
+    "market.read"
+  ],
+  "connect": [],
+  "sends": "Nothing: it reads local datasets only."
+}
