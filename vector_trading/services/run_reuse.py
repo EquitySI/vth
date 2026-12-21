@@ -1,8 +1,8 @@
 """Which stored runs a later run with the same ``config_hash`` may reuse (Spec 12 section 5.2).
 
-A backtest started with ``unsafe_imports`` is never reused: the modules its alpha imports are
-not part of its ``config_hash``. It stores the never-reuse mark when it ends
-(:func:`unsafe_run` gives the reason) and takes no stored result.
+A run started with ``unsafe_imports`` (a backtest or an optimization) is never reused: the
+modules its alpha imports are not part of its ``config_hash``. It stores the never-reuse mark when
+it ends (:func:`unsafe_run` gives the reason) and takes no stored result.
 """
 
 from __future__ import annotations

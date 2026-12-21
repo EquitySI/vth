@@ -675,9 +675,7 @@ def test_cli_jobs_above_max_jobs_runs_capped_with_a_warning(vth: Callable[..., A
 def test_cli_the_experiment_file_accepts_jobs(home: Path, local: Callable[..., Any]) -> None:
     path = home / "sweep.yaml"
     path.write_text("alpha: probe\ndata: jobs_panel\njobs: 3\ngrid:\n  window: '[5,10,20]'\n")
-    from_file = _data(
-        local("optimize", "--config", str(path), "--json", "--rerun", "--unsafe-imports")
-    )
+    from_file = _data(local("optimize", "--config", str(path), "--json", "--unsafe-imports"))
     by_flag = _data(
         local(
             "optimize",
@@ -691,7 +689,10 @@ def test_cli_the_experiment_file_accepts_jobs(home: Path, local: Callable[..., A
             "--unsafe-imports",
         )
     )
-    assert by_flag["run_id"] == from_file["run_id"] and by_flag["reused"] is True
+    # Both runs need --unsafe-imports (the probe alpha imports threading), so neither is reused.
+    assert "reused" not in by_flag and by_flag["run_id"] != from_file["run_id"]
+    assert by_flag["summary"] == from_file["summary"]
+    assert by_flag["best_params"] == from_file["best_params"]
 
 
 @pytest.mark.parametrize("value", ["1.5", "true", "'2'"])
