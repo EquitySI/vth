@@ -95,9 +95,11 @@ def listing() -> dict[str, Any]:
 
 @catalog.get("/catalog", response_model=None)
 def plugin_catalog(kind: str = Query("js")) -> Any:
-    """``vt.plugins.catalog.v1``: the items of the catalog next to what is installed. It reads the
-    local copy of the catalog first and asks the source at most once per minute, never for a copy
-    younger than ten minutes (Spec 41 section 15)."""
+    """``vt.plugins.catalog.v1``: the items of the catalog next to what is installed. ``kind`` is
+    one of the five plugin kinds (``profile``, ``connector``, ``dataset``, ``execution``,
+    ``page``), ``all``, or a former name (``js``, the default, ``source``, ``python``); any other
+    is ``INVALID``. It reads the local copy of the catalog first and asks the source at most once
+    per minute, never for a copy younger than ten minutes (Spec 41 section 15)."""
     from vector_trading.errors import ConfigError, DataError
     from vector_trading.services.plugin_sources import views
 

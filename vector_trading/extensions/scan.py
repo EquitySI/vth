@@ -1,5 +1,5 @@
-"""The HARD-CODE and SECRET scans of the community checker (Spec 41 section 17, rules ``HC-*`` and
-``SEC-*`` of ``rules.py``).
+"""The HARD-CODE, SECRET and Python-only scans of the community checker (Spec 41 section 17, rules
+``HC-*``, ``SEC-*`` and ``PY-ONLY`` of ``rules.py``).
 
 Text in, findings out: no disk, network, clock or environment, and nothing here imports or runs the
 code it reads. A secret is never echoed: a finding shows its first four characters and its length.
@@ -19,11 +19,13 @@ import ast
 import ipaddress
 import math
 import re
+import tomllib
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Final
+from typing import Any, Final
 
+from vector_trading.extensions.contracts import COMPILED_SUFFIXES
 from vector_trading.extensions.rules import Finding
 
 __all__ = [
@@ -32,6 +34,7 @@ __all__ = [
     "SECRET_FILES",
     "Context",
     "Secret",
+    "compiled_findings",
     "hardcode_findings",
     "redact",
     "secret_file",
@@ -55,9 +58,7 @@ SECRET_FILES: Final = (
 )
 
 _FIXTURE_DIRS = ("tests/fixtures/", "tests/data/")
-_DOCS = re.compile(
-    r"(?:.+\.(?:md|txt|rst)|LICENSE.*|entry\.json|pyproject\.toml|Cargo\.(?:toml|lock))"
-)
+_DOCS = re.compile(r"(?:.+\.(?:md|txt|rst)|LICENSE.*|entry\.json|pyproject\.toml)")
 
 _PATTERNS: Final = (
     ("an AWS access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
@@ -515,4 +516,77 @@ def _url_findings(path: str, text: str, lines: list[str], ctx: Context) -> list[
                 Finding(path, number, "HC-URL",
                         f"names {shown}, a host the manifest does not declare.")
             )  # fmt: skip
+    return out
+
+
+# ----------------------------------------------------------------------------- PY-ONLY
+
+#: Build files of compiled code, by name: Rust, CMake, Meson, node-gyp and a setuptools script.
+_BUILD_FILES: Final = frozenset(
+    {"Cargo.toml", "Cargo.lock", "build.rs", "CMakeLists.txt", "meson.build", "binding.gyp",
+     "setup.py"}
+)  # fmt: skip
+#: The first bytes of a native executable or library (ELF, Mach-O, Windows PE) and WebAssembly.
+_BINARY_MAGIC: Final = (
+    b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"MZ", b"\0asm"
+)  # fmt: skip
+#: ``[tool.*]`` tables of builders of compiled extensions.
+_NATIVE_TOOLS: Final = ("maturin", "scikit-build", "cibuildwheel", "setuptools-rust")
+_SETUPTOOLS_BACKEND: Final = "setuptools.build_meta"
+
+
+def _table(document: dict[str, Any], key: str) -> dict[str, Any]:
+    found = document.get(key)
+    return found if isinstance(found, dict) else {}
+
+
+def _pyproject_findings(path: str, text: str) -> list[Finding]:
+    try:
+        document: dict[str, Any] = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return []
+    out: list[Finding] = []
+    tool = _table(document, "tool")
+    vth = _table(tool, "vth")
+    native = sorted(key for key in ("native", "languages") if key in vth)
+    if native:
+        out.append(Finding(path, 0, "PY-ONLY", f"[tool.vth] {', '.join(native)}: a package is "
+                           "Python only; compiled code is not installed."))  # fmt: skip
+    setuptools = _table(tool, "setuptools")
+    if "ext-modules" in setuptools:
+        out.append(Finding(path, 0, "PY-ONLY", "[tool.setuptools] ext-modules builds a compiled "
+                           "extension; a package is Python only."))  # fmt: skip
+    for name in sorted(set(tool) & set(_NATIVE_TOOLS)):
+        out.append(Finding(path, 0, "PY-ONLY", f"[tool.{name}] builds compiled code; a package "
+                           "is Python only."))  # fmt: skip
+    system = document.get("build-system")
+    backend = system.get("build-backend") if isinstance(system, dict) else None
+    if backend is not None and backend != _SETUPTOOLS_BACKEND:
+        out.append(Finding(path, 0, "PY-ONLY", f"build-backend {str(backend)[:60]!r}: a package "
+                           f"builds with {_SETUPTOOLS_BACKEND} alone."))  # fmt: skip
+    return out
+
+
+def compiled_findings(files: Mapping[str, bytes]) -> list[Finding]:
+    """``PY-ONLY``: every file of an entry (relative path to bytes) that is compiled code or builds
+    it. A plugin is Python, or HTML and JS for a page: a native library, object or executable (by
+    its suffix or its first bytes), a wheel or egg, WebAssembly, the source of a compiled language
+    (``contracts.COMPILED_SUFFIXES``), a build file of one (``Cargo.toml``, ``CMakeLists.txt``,
+    ``build.rs``, ``setup.py`` ...) and a ``pyproject.toml`` that declares ``native``, builds an
+    extension or names a backend other than setuptools are refused. Nothing is run."""
+    out: list[Finding] = []
+    for path, data in sorted(files.items()):
+        name = path.rsplit("/", 1)[-1]
+        lower = name.lower()
+        if name in _BUILD_FILES:
+            out.append(Finding(path, 0, "PY-ONLY", "builds compiled code; a plugin is Python, or "
+                               "HTML and JS for a page."))  # fmt: skip
+        elif lower.endswith(COMPILED_SUFFIXES) or ".so." in lower:
+            out.append(Finding(path, 0, "PY-ONLY", "is compiled code or its source; a plugin is "
+                               "Python, or HTML and JS for a page."))  # fmt: skip
+        elif data.startswith(_BINARY_MAGIC) and b"\0" in data[:4096]:
+            out.append(Finding(path, 0, "PY-ONLY", "is a native binary; a plugin holds no "
+                               "compiled code."))  # fmt: skip
+        elif name == "pyproject.toml":
+            out.extend(_pyproject_findings(path, data.decode("utf-8", errors="replace")))
     return out

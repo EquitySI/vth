@@ -12,38 +12,66 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final, Literal
 
-from vector_trading.extensions.contracts import Kind
+from vector_trading.extensions.contracts import (
+    PACKAGE_PLUGIN_KINDS,
+    PLUGIN_KINDS,
+    PluginKind,
+    plugin_kind,
+)
 
 __all__ = [
     "CATALOG_KIND_OF",
     "COMMUNITY_TAG",
+    "FORMS",
     "KIND_OF",
+    "KIND_OF_FORM",
     "LEVELS",
+    "PACKAGE_FORMS",
     "PACKAGE_TYPES",
     "PLACEHOLDER_MARK",
     "RULES",
     "STEPS",
     "TYPES",
     "Finding",
+    "Form",
     "Rule",
     "Step",
     "Type",
+    "form_of",
     "rule",
 ]
 
-Type = Literal["execution", "data", "broker", "plugin", "profile", "dataset"]
+#: The type of an entry is its kind: one of the five (``contracts.PLUGIN_KINDS``).
+Type = PluginKind
+#: The form of an entry, what the steps read: a page is ``plugin`` (a folder per version with
+#: ``vth-plugin.json``), a connector ``broker``, an execution package ``execution``, a dataset
+#: ``data`` (a Python package) or ``dataset`` (a recipe, ``dataset.json`` per version) and a
+#: profile ``profile``. The form is the base entry of a checker fixture (``_base/<form>/``).
+Form = Literal["execution", "data", "broker", "plugin", "profile", "dataset"]
 Step = Literal["entry", "manifest", "syntax", "contract", "hardcode", "secret"]
 Level = Literal["fail", "warn"]
 
-#: The entry types, in the order of Spec 41 section 17: three package kinds and three copy kinds.
-TYPES: Final[tuple[Type, ...]] = ("execution", "data", "broker", "plugin", "profile", "dataset")
-#: The types that are Python packages (``pyproject.toml`` and ``src/``).
-PACKAGE_TYPES: Final[tuple[Type, ...]] = ("execution", "data", "broker")
+#: The entry types: the five kinds.
+TYPES: Final[tuple[Type, ...]] = PLUGIN_KINDS
+#: The kinds whose entry is a Python package (``pyproject.toml`` and ``src/``).
+PACKAGE_TYPES: Final[tuple[Type, ...]] = PACKAGE_PLUGIN_KINDS
+FORMS: Final[tuple[Form, ...]] = ("execution", "data", "broker", "plugin", "profile", "dataset")
+#: The forms that are Python packages.
+PACKAGE_FORMS: Final[tuple[Form, ...]] = ("execution", "data", "broker")
 #: The steps in the order they run. ``--static`` skips ``contract``: no author code runs.
 STEPS: Final[tuple[Step, ...]] = ("entry", "manifest", "syntax", "contract", "hardcode", "secret")
 LEVELS: Final[tuple[Level, ...]] = ("fail", "warn")
-#: The catalog kind of each entry type.
-CATALOG_KIND_OF: Final = {
+#: The kind of each form.
+KIND_OF_FORM: Final[dict[Form, PluginKind]] = {
+    "execution": "execution",
+    "data": "dataset",
+    "broker": "connector",
+    "plugin": "page",
+    "profile": "profile",
+    "dataset": "dataset",
+}
+#: The version 1 catalog kind of each form (the kind an ``entry.json`` and a v1 catalog line say).
+CATALOG_KIND_OF: Final[dict[Form, str]] = {
     "execution": "execution",
     "data": "source",
     "broker": "connector",
@@ -51,25 +79,46 @@ CATALOG_KIND_OF: Final = {
     "profile": "profile",
     "dataset": "dataset",
 }
-#: The extension kind of each package type.
-KIND_OF: Final[dict[str, Kind]] = {
+#: The kind of each package form: what its ``[tool.vth] kind`` must say.
+KIND_OF: Final[dict[str, PluginKind]] = {
     "execution": "execution",
-    "data": "source",
+    "data": "dataset",
     "broker": "connector",
 }
-#: The tag every entry that is not official carries in ``entry.json`` (Spec 41 section 17).
+_FORM_OF_KIND: Final[dict[PluginKind, Form]] = {
+    "execution": "execution",
+    "connector": "broker",
+    "page": "plugin",
+    "profile": "profile",
+}
+
+
+def form_of(name: str, *, package: bool) -> Form:
+    """The form of an entry named by its kind (``dataset`` is ``data`` when the entry is a Python
+    ``package`` and ``dataset``, a recipe, when not), by a former kind name (``source`` is a
+    dataset package) or by its form. ``ConfigError`` for a name that is none of them."""
+    if name == "dataset":
+        return "data" if package else "dataset"
+    if name in FORMS:
+        return name
+    kind = plugin_kind(name)
+    return "data" if kind == "dataset" else _FORM_OF_KIND[kind]
+
+
+#: The tag every entry that is not official carries in its listing (Spec 41 section 17).
 COMMUNITY_TAG: Final = "vth-community"
 #: The text the template's placeholder files hold (its images too): a file that holds it is not
 #: real content yet, and the checker refuses it outside the ``_template`` folder.
 PLACEHOLDER_MARK: Final = "vth-template-placeholder"
 
 _ALL = TYPES
-_CODE: Final[tuple[Type, ...]] = ("execution", "data", "broker", "plugin")
+_CODE: Final[tuple[Type, ...]] = ("connector", "dataset", "execution", "page")
 
 
 @dataclass(frozen=True)
 class Rule:
-    """One rule: ``id`` (``AREA-NAME``), ``step``, ``level``, ``types`` and ``summary``."""
+    """One rule: ``id`` (``AREA-NAME``), ``step``, ``level``, ``types`` (the kinds it applies
+    to) and ``summary``."""
 
     id: str
     step: Step
@@ -105,8 +154,8 @@ RULES: Final[tuple[Rule, ...]] = (
         "ENT-FILE",
         "entry",
         _ALL,
-        "entry.json, DESCRIPTION.txt, CHANGELOG.md or the images break "
-        "the entry template (entry.check_entry).",
+        "README.md (or the version 1 entry.json, DESCRIPTION.txt, CHANGELOG.md) or the images "
+        "break the entry template (entry.check_entry).",
     ),
     _r(
         "ENT-OWNER",
@@ -120,7 +169,7 @@ RULES: Final[tuple[Rule, ...]] = (
         "ENT-TAG",
         "entry",
         _ALL,
-        "an entry whose owner is not the official one lacks the tag vth-community in entry.json.",
+        "an entry whose owner is not the official one lacks the tag vth-community in its listing.",
     ),
     _r(
         "ENT-LICENSE",
@@ -146,14 +195,14 @@ RULES: Final[tuple[Rule, ...]] = (
         "MAN-KIND",
         "manifest",
         PACKAGE_TYPES,
-        "[tool.vth] kind is not the kind of the type "
-        "(data: source, execution: execution, broker: connector).",
+        "[tool.vth] kind is not the entry's kind (connector, dataset or execution; the former "
+        "source is a dataset).",
     ),
     _r(
         "MAN-ADJUSTED",
         "manifest",
-        ("data",),
-        "a data source does not declare adjusted = true or false in [tool.vth].",
+        ("dataset",),
+        "a dataset package does not declare adjusted = true or false in [tool.vth].",
     ),
     _r(
         "MAN-NAME",
@@ -169,27 +218,24 @@ RULES: Final[tuple[Rule, ...]] = (
         "no entry point in the group of the kind, or one outside the package's import path.",
     ),
     _r(
-        "NAT-LOCK",
+        "PY-ONLY",
         "manifest",
-        PACKAGE_TYPES,
-        "a native crate (Cargo.toml) has no Cargo.lock in its folder or above it.",
-    ),
-    _r(
-        "NAT-DEPS",
-        "manifest",
-        PACKAGE_TYPES,
-        "a crate dependency is not from crates.io: a git, registry or outside path dependency, a "
-        "[patch] or [replace], a non crates.io source in Cargo.lock, or a .cargo/config.",
+        _ALL,
+        "the entry holds compiled code: a native library or object (.so, .pyd, .dll, .dylib, "
+        "a binary file), a wheel, WebAssembly, the source or build file of a compiled language "
+        "(Rust, C, C++, Cython, Go; Cargo.toml, CMakeLists.txt, build.rs, setup.py), or a "
+        "pyproject.toml that builds an extension (native, ext-modules, a backend other than "
+        "setuptools). A plugin is Python, or HTML and JS for a page.",
     ),
     # (3) syntax
     _r("SYN-PYTHON", "syntax", _CODE, "a .py file does not parse."),
     _r("SYN-JSON", "syntax", _ALL, "a .json file does not parse."),
     _r("SYN-YAML", "syntax", _ALL, "a .yaml or .yml file does not parse."),
-    _r("SYN-JS", "syntax", ("plugin",), "node --check refuses a .js file."),
+    _r("SYN-JS", "syntax", ("page",), "node --check refuses a .js file."),
     _r(
         "SYN-HTML",
         "syntax",
-        ("plugin",),
+        ("page",),
         "an HTML file has an inline script or loads a file from a URL.",
     ),
     _r(
@@ -202,36 +248,36 @@ RULES: Final[tuple[Rule, ...]] = (
     _r(
         "JS-API",
         "syntax",
-        ("plugin",),
+        ("page",),
         "the plugin calls a host API namespace its permissions do not open.",
     ),
     _r(
         "JS-NET",
         "syntax",
-        ("plugin",),
+        ("page",),
         "the plugin uses fetch, WebSocket, XMLHttpRequest, "
         "EventSource, sendBeacon, import() or window.open with an empty connect (a worker "
         "plugin's network calls are HC-NET's).",
     ),
     # (4) the input to output contract, offline (runs author code; skipped by --static)
-    _r("CON-SOURCE", "contract", ("data",), "check_source refuses the source class."),
+    _r("CON-SOURCE", "contract", ("dataset",), "check_source refuses the source class."),
     _r(
         "CON-FRAME",
         "contract",
-        ("data",),
+        ("dataset",),
         "load on the fixture transport does not return the "
         "DataFrame contract (testing.check_frame), or there is no fixture.",
     ),
     _r(
         "CON-STREAM",
         "contract",
-        ("data",),
+        ("dataset",),
         "a source with streams = True records no stream in its fixture, or the recorded updates, "
         "replayed through append_bars into a temporary dataset of the fixture load, are refused, "
         "write no row or leave a dataset that breaks the DataFrame contract.",
     ),
     _r("CON-ALGO", "contract", ("execution",), "check_algo refuses the algorithm."),
-    _r("CON-CONNECTOR", "contract", ("broker",), "check_connector refuses the connector class."),
+    _r("CON-CONNECTOR", "contract", ("connector",), "check_connector refuses the connector class."),
     _r(
         "CON-PROFILE",
         "contract",
@@ -248,7 +294,7 @@ RULES: Final[tuple[Rule, ...]] = (
     _r(
         "CON-PLUGIN",
         "contract",
-        ("plugin",),
+        ("page",),
         "a plugin version never calls vth.ui.setStatus, or calls it with a string or a state "
         "other than running or disconnected (the community mock host reports its run here too); "
         "a worker plugin does not start in the worker mock host, draws no view within 2 s, calls "
@@ -257,16 +303,9 @@ RULES: Final[tuple[Rule, ...]] = (
     _r(
         "HC-VIEW",
         "contract",
-        ("plugin",),
+        ("page",),
         "a worker plugin calls vth.view.render, in the worker mock host, with a tree that "
         "vth.view.v1 refuses: an unknown component, prop or key, a URL-bearing key, a cap.",
-    ),
-    _r(
-        "NAT-BUILD",
-        "contract",
-        PACKAGE_TYPES,
-        "native code fails cargo check, cargo clippy -- -D warnings or cargo test (Rust), or the "
-        "CMake build or ctest (C++), offline.",
     ),
     # (5) hard-coded environment values
     _r(
@@ -305,13 +344,13 @@ RULES: Final[tuple[Rule, ...]] = (
     _r(
         "HC-PROC",
         "hardcode",
-        ("execution", "data"),
+        ("execution", "dataset"),
         "subprocess, os.system, eval, exec, pickle.loads or socket in the package.",
     ),
     _r(
         "HC-NET",
         "hardcode",
-        ("data", "plugin"),
+        ("dataset", "page"),
         "a direct HTTP client (requests, urllib.request, httpx, "
         "aiohttp): a source reads the network through self.http; a worker plugin uses "
         "importScripts, import(, new Worker, SharedWorker or sendBeacon, or fetch, "
@@ -320,62 +359,48 @@ RULES: Final[tuple[Rule, ...]] = (
     _r(
         "HC-PANDAS",
         "hardcode",
-        ("data",),
+        ("dataset",),
         "the source imports pandas: the data contract is a polars DataFrame.",
     ),
     _r(
         "HC-ORDER",
         "hardcode",
-        ("plugin",),
+        ("page",),
         "a plugin calls submit, cancel or an order function: plugins are read only.",
     ),
     _r(
         "HC-WORKER-DOM",
         "hardcode",
-        ("plugin",),
+        ("page",),
         "a worker plugin names document, window, localStorage, location. or innerHTML, which a "
         "worker does not have: it draws through vth.view.",
     ),
     _r(
         "HC-WORKER-BUNDLE",
         "hardcode",
-        ("plugin",),
+        ("page",),
         "a worker plugin is not one classic script: its entry is over 1 MB or has an import or "
         "export statement, or its version folder holds another script, page or style file.",
     ),
     _r(
         "HC-WORKER-BROKER",
         "hardcode",
-        ("plugin",),
+        ("page",),
         "a worker plugin of an owner other than the official one holds broker.read, which stays "
         "with the official owner (Spec 41 section 8.7).",
     ),
     _r(
         "HC-IFRAME-READ",
         "hardcode",
-        ("plugin",),
+        ("page",),
         "an iframe plugin of an owner other than the official one lists system.read, usage.read "
         "or broker.read, which the host serves to such a plugin only as a worker (broker.read: to "
         "the official owner only; Spec 41 sections 8.6 and 8.7).",
     ),
     _r(
-        "HC-BUILDNET",
-        "hardcode",
-        PACKAGE_TYPES,
-        "a build script or CMake file reaches the network (build.rs with a socket, HTTP crate or "
-        "download tool; FetchContent, ExternalProject_Add, file(DOWNLOAD), curl, wget).",
-    ),
-    _r(
-        "HC-NATIVE-NET",
-        "hardcode",
-        PACKAGE_TYPES,
-        "native code opens sockets (std::net, reqwest, socket(), curl_easy) in an entry that is "
-        "not a data source or broker with non-empty hosts.",
-    ),
-    _r(
         "W-BUILTIN-SOURCE",
         "hardcode",
-        ("data",),
+        ("dataset",),
         "the source has the id or the hosts of a core source; prefer the built-in.",
         "warn",
     ),

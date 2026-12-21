@@ -138,7 +138,7 @@ def test_the_text_is_one_aligned_table(host: Memory) -> None:
     assert result.exit_code == 0, result.output
     lines = result.stdout.splitlines()
     assert lines[0].split() == ["Id", "Kind", "Tier", "Installed", "Current", "Latest", "Hosts"]
-    assert lines[1].split() == ["equitysi/demo", "js", "official", "no", "1.0.0"]
+    assert lines[1].split() == ["equitysi/demo", "page", "official", "no", "1.0.0"]
     assert BROKER_HOST in lines[2] and lines[2].split()[3] == "no"
     assert lines[3].split()[:6] == [
         "kimnt93/vn30-1d", "dataset", "community", "yes", "1.0.0", "1.1.0",
@@ -238,11 +238,11 @@ def test_a_package_pin_reaches_the_catalog_row(
     assert (row["installed"], row["current"], row["latest"]) == (True, "0.9.0", "1.0.0")
     assert (row["pinned"], row["update_available"]) == (False, True)
 
-    plugin_pins.pin("python", "equitysi.connectors", "0.9.0")
+    plugin_pins.pin("connector", "equitysi.connectors", "0.9.0")
     row = _broker_row()
     assert (row["pinned"], row["update_available"]) == (True, False)
 
-    plugin_pins.unpin("python", "equitysi.connectors")
+    plugin_pins.unpin("equitysi.connectors")
     assert (_broker_row()["pinned"], _broker_row()["update_available"]) == (False, True)
 
 
@@ -252,7 +252,7 @@ def test_a_pin_of_a_package_that_is_not_installed_offers_no_update(
     from vector_trading.services import plugin_manager, plugin_pins
 
     monkeypatch.setattr(plugin_manager, "_distribution", lambda name: None)
-    plugin_pins.pin("python", "equitysi.connectors", "0.9.0")
+    plugin_pins.pin("connector", "equitysi.connectors", "0.9.0")
     row = _broker_row()
     assert (row["installed"], row["pinned"], row["update_available"]) == (False, True, False)
 
@@ -350,11 +350,10 @@ WHEEL_SHA = "d" * 64
 
 
 def _wheel_install(tmp_path: Path) -> Any:
-    """The broker package 0.9.0 as an install from a catalog wheel leaves it: a dist-info with
-    ``direct_url.json`` of the staged wheel, and the line of the wheel record."""
+    """The broker package 0.9.0 as an install from a catalog wheel left it, before packages
+    became Python only and built from their source: a dist-info with ``direct_url.json`` of the
+    staged wheel."""
     from importlib import metadata
-
-    from vector_trading.services import plugin_wheel_record
 
     info = tmp_path / "site" / "equitysi_connectors-0.9.0.dist-info"
     info.mkdir(parents=True)
@@ -364,15 +363,10 @@ def _wheel_install(tmp_path: Path) -> Any:
     staged = (tmp_path / "stage" / WHEEL_FILE.rpartition("/")[2]).as_uri()
     direct = {"url": staged, "archive_info": {"hashes": {"sha256": WHEEL_SHA}}}
     (info / "direct_url.json").write_text(json.dumps(direct))
-    line = plugin_wheel_record.make_record(
-        package_id="equitysi.connectors", version="0.9.0", source="github", repo=REPO,
-        file=WHEEL_FILE, sha256=WHEEL_SHA,
-    )  # fmt: skip
-    plugin_wheel_record.write_record(line)
     return metadata.PathDistribution(info)
 
 
-def test_an_installed_package_says_it_came_from_a_catalog_wheel(
+def test_a_package_installed_from_a_former_catalog_wheel_still_lists_as_other(
     host: Memory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from vector_trading.extensions import manifest
@@ -384,10 +378,9 @@ def test_an_installed_package_says_it_came_from_a_catalog_wheel(
     assert code == 0, document
     rows = {row["id"]: row for row in document["data"]["entries"]}
     assert rows["equitysi.connectors"]["installed_from"] == {
-        "kind": "wheel", "id": "equitysi.connectors", "name": "equitysi.connectors",
-        "version": "0.9.0", "source": "github", "repo": REPO, "file": WHEEL_FILE,
-        "sha256": WHEEL_SHA,
+        "kind": "other", "url": f"file://{tmp_path}/stage/{WHEEL_FILE.rpartition('/')[2]}",
     }  # fmt: skip
+    assert rows["equitysi.connectors"]["current"] == "0.9.0", "it stays installed"
     assert rows["equitysi.connectors"]["source"] == "github", "the catalog source id stays"
     assert rows["equitysi/demo"]["installed_from"] is None, "a JS plugin"
     dataset = rows["kimnt93/vn30-1d"]
@@ -411,9 +404,7 @@ def test_the_route_gives_the_same_field_and_null_once_the_package_is_gone(
         answer = client.get("/api/v1/plugins/catalog", params={"kind": "connector"})
         assert answer.status_code == 200, answer.text
         [row] = answer.json()["entries"]
-        assert (row["installed_from"]["kind"], row["installed_from"]["sha256"]) == (
-            "wheel", WHEEL_SHA,
-        )  # fmt: skip
+        assert row["installed_from"]["kind"] == "other"
         found.clear()
         [row] = client.get("/api/v1/plugins/catalog", params={"kind": "connector"}).json()[
             "entries"

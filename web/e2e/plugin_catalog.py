@@ -17,23 +17,20 @@ spec installs by click goes there and never into the repository's own. The datas
 is the one thing that does not run: it would reach the vendor.
 
 The repository holds an official and a community JS plugin of several versions (one withdrawn,
-one that asks for more), a Python package with its prebuilt wheel, a built-in and a community
+one that asks for more), a Python package (its source, which pip builds), a built-in and a community
 profile and a dataset. The description of the official plugin holds ``<script>``: the page must
 show it as text.
 """
 
 from __future__ import annotations
 
-import base64
 import hashlib
-import io
 import json
 import os
 import struct
 import subprocess
 import sys
 import sysconfig
-import zipfile
 import zlib
 from pathlib import Path
 from typing import Any
@@ -53,6 +50,16 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "kimnt93.twap"
 version = "1.0.0"
+
+[project.entry-points."vector_trading.execution"]
+kimnt93-twap = "vth.community_kimnt93.twap:Twap"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.vth]
+kind = "execution"
+contract_revision = 1
 """
 PROFILE = (
     "market_id: tight_spot\nkind: spot\ncurrency: USDT\ntimezone: UTC\n"
@@ -115,32 +122,6 @@ def _png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
 
     header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", raw) + chunk(b"IEND", b"")
-
-
-def _wheel() -> bytes:
-    """The prebuilt wheel of ``kimnt93.twap`` 1.0.0, as the repository's workflow builds it: the
-    package's import tree, a real execution algorithm, and its dist-info."""
-    tree, info = "vth/community_kimnt93/twap/", "kimnt93_twap-1.0.0.dist-info/"
-    files = {
-        f"{tree}__init__.py": TWAP.encode(),
-        f"{info}METADATA": b"Metadata-Version: 2.1\nName: kimnt93.twap\nVersion: 1.0.0\n",
-        f"{info}WHEEL": (
-            b"Wheel-Version: 1.0\nGenerator: e2e\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
-        ),
-        f"{info}entry_points.txt": (
-            b"[vector_trading.execution]\nkimnt93-twap = vth.community_kimnt93.twap:Twap\n"
-        ),
-    }  # fmt: skip
-    record = []
-    for name, data in sorted(files.items()):
-        digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
-        record.append(f"{name},sha256={digest},{len(data)}")
-    files[f"{info}RECORD"] = ("\n".join([*record, f"{info}RECORD,,"]) + "\n").encode()
-    out = io.BytesIO()
-    with zipfile.ZipFile(out, "w") as archive:
-        for name, data in files.items():
-            archive.writestr(name, data)
-    return out.getvalue()
 
 
 def _asset(path: str, data: bytes, **over: str) -> dict[str, object]:
@@ -265,9 +246,7 @@ def build(work: Path) -> Path:
         ),
     ]  # fmt: skip
     files["execution/kimnt93.twap/pyproject.toml"] = PYPROJECT
-    wheel = _wheel()
-    wheel_file = "wheels/kimnt93.twap/1.0.0/kimnt93_twap-1.0.0-py3-none-any.whl"
-    files[wheel_file] = wheel
+    files["execution/kimnt93.twap/src/vth/community_kimnt93/twap/__init__.py"] = TWAP
     files["profiles/kimnt93/tight-spot/1.0.0/profile.yaml"] = PROFILE
     files["datasets/kimnt93/vn30/1.0.0/dataset.json"] = json.dumps(RECIPE, indent=1)
     repo.mkdir(parents=True)
@@ -279,10 +258,6 @@ def build(work: Path) -> Path:
             "owner": "kimnt93", "slug": "twap", "name": "kimnt93.twap", "title": "TWAP orders",
             "kind": "execution", "folder": "execution/kimnt93.twap", "latest": "1.0.0",
             "versions": [{"version": "1.0.0", "commit": first}],
-            "wheels": [
-                {"file": wheel_file, "platform": "any",
-                 "sha256": hashlib.sha256(wheel).hexdigest(), "bytes": len(wheel)},
-            ],
             **_entry(
                 files, "execution/kimnt93.twap", "TWAP orders",
                 "Child orders spread evenly over time.", (217, 119, 6),

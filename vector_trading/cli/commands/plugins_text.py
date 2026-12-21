@@ -9,6 +9,7 @@ __all__ = [
     "_js_change_text",
     "_js_list_text",
     "_list_text",
+    "_migrate_text",
     "_outdated_text",
     "_reviews_text",
     "_source_text",
@@ -24,8 +25,6 @@ def _source_text(source: dict[str, Any] | None) -> str | None:
         commit = source.get("commit") or "?"
         where = f" ({source['folder']})" if source.get("folder") else ""
         return f"git {source['url']} at {commit[:12]}{where}"
-    if source["kind"] == "wheel":
-        return f"wheel {source['repo']} {source['file'].rsplit('/', 1)[-1]}"
     if source["kind"] == "catalog":
         return f"catalog {source['id']} {source['url']}"
     if source["kind"] == "folder":
@@ -216,3 +215,34 @@ def _outdated_text(data: dict[str, Any]) -> str:
         ],
     )
     return render.join(f"checked at {data['checked_at']}", sources, items)
+
+
+def _migrate_text(data: dict[str, Any]) -> str:
+    rows = [
+        {"kind": row["kind"], "file": row["file"], "action": action, "where": row["to"]}
+        for action, key in (("moved", "moved"), ("kept", "kept"))
+        for row in data[key]
+    ]
+    table = (
+        render.table(
+            rows,
+            [
+                ("kind", "Kind", "l"),
+                ("file", "File", "l"),
+                ("action", "Action", "l"),
+                ("where", "Folder of the kind", "l"),
+            ],
+        )
+        if rows
+        else ""
+    )
+    pins = data["pins"]
+    record = render.record(
+        [
+            ("status", data["status"]),
+            ("pins", pins["schema"]),
+            ("pins sorted", ", ".join(pins["sorted"]) or None),
+            ("pins unplaced", ", ".join(pins["unplaced"]) or None),
+        ]
+    )
+    return render.join(table, record)

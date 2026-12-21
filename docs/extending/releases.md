@@ -23,6 +23,14 @@ A package's distribution name is its id (`kimnt93.ppo`); a `-` in the slug is `_
 path. A plugin name alone, such as `yahoo-chart`, means `equitysi/yahoo-chart`. The seven
 packages that predate owners keep their names (`vector-trading-exec` is `equitysi.exec`).
 
+Every entry has one of five kinds: `profile`, `connector` (a broker), `dataset` (a data source
+package or a dataset recipe), `execution` and `page` (a JS plugin). In a version 2 catalog every
+version sits at `<kind>/<owner>/<name>/<version>/`, and the entry's listing (kind, title, summary,
+tags, license, support URL, change log, optional cover and screenshots) is the front matter of its
+`README.md`, whose body is the description in markdown; vth reads both catalog versions, so the
+folders above keep working. After an upgrade, `vth plugins migrate` moves the install records and
+the pins of this machine to the five kinds ([`vth plugins`](../cli/14_plugins.md) section 11).
+
 ## 2. Publish under your login
 
 Fork the repository, start the entry from its template and check it, as each first-entry guide
@@ -83,11 +91,11 @@ vth plugins unpin kimnt93.ppo
 package moves only to a version named with `--version`. Installing an older version with
 `--version` is the rollback.
 
-A package with compiled code installs from the prebuilt wheel the catalog lists for your machine;
-nothing is built there. `list` shows its source as `wheel` (the catalog repository and the wheel
-file), and `update` takes the newer version's wheel with the same size, SHA-256 and stage checks.
-A wheel installed before vth recorded that source shows as `other` and `update` refuses it: run
-`vth plugins install <id> --version <version>` once.
+Every package is built from its source at the catalog's commit: a plugin is Python, or HTML and JS
+for a page, and the checker's `PY-ONLY` rule refuses compiled code (a native library, a wheel, the
+source or build file of a compiled language). A package an older vth installed from a prebuilt
+wheel shows its source as `other`: run `vth plugins install <id> --version <version>` once to
+build it from its source.
 
 A JS plugin keeps every version it installed, one of them current:
 

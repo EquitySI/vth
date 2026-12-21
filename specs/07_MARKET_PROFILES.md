@@ -291,6 +291,37 @@ max_leverage: 2.0
 > loader above has validated it. The six built-in profiles are listed there as official entries
 > with a built-in locator and nothing to install. Nothing in the model, the fields or the
 > validation of this spec changes.
+>
+> Note (CCR-41-16, [Spec 41](41_EXTENSION_INTERFACES.md) section 17.3). A catalog `profile.yaml`
+> of version 2 (`schema: vth.profile.v1`) holds the setup object of this spec under `profile`, of
+> kind `spot`, `stock` or `future` (section 10.2), self-contained (no `extends`), beside a markdown
+> `description`, a `changelog` and optional `assets` that only the catalog shows. A futures profile
+> brings its margin, price step and lot with it, for example:
+>
+> ```yaml
+> schema: vth.profile.v1
+> profile:
+>   market_id: vn30_futures
+>   kind: future
+>   currency: VND
+>   timezone: Asia/Ho_Chi_Minh
+>   trading_sessions: ["09:00-11:30", "13:00-14:45"]
+>   tick_size: 0.1
+>   lot_size: 1
+>   contract_multiplier: 100000
+>   initial_margin_pct: 0.0588
+>   maintenance_margin_pct: 0.047
+>   at_expiry: roll
+>   # ... the other fields of section 2
+> description: |
+>   Margin 5.88 % of the contract value.
+> changelog:
+>   "1.0.0": First release.
+> ```
+>
+> The install writes the `profile` object alone into the profiles folder, after the loader of
+> section 3 validated it; a field this spec does not define is refused there. The fields, the
+> validation and the kinds of this spec are unchanged.
 
 ## 7. CLI
 

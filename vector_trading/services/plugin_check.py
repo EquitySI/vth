@@ -24,7 +24,6 @@ from urllib.parse import unquote, urlsplit
 
 from vector_trading.errors import DataError
 from vector_trading.services.plugin_sources import _clean, _normalize, namespaced_id
-from vector_trading.services.plugin_wheel_record import wheel_source
 
 if TYPE_CHECKING:
     from vector_trading.services.plugin_manager import PluginSpec
@@ -32,18 +31,21 @@ if TYPE_CHECKING:
 CHECK_TIMEOUT = 60.0
 NO_REPORT = "the check printed no report"
 STATUSES = ("ok", "broken", "not_installed")
-#: The entry-point groups of the three kinds (Spec 41 section 4) and the ``kind`` of a list item.
-#: ``extensions.contracts`` names the same three; a test keeps them in step.
-GROUP_KIND: dict[str, Literal["connectors", "execution", "source"]] = {
-    "vector_trading.connectors": "connectors",
+#: The entry-point groups of the three package kinds (Spec 41 section 4) and the ``kind`` of a
+#: list item. ``extensions.contracts.KIND_OF_GROUP`` names the same three; a test keeps them in
+#: step.
+GROUP_KIND: dict[str, Literal["connector", "execution", "dataset"]] = {
+    "vector_trading.connectors": "connector",
     "vector_trading.execution": "execution",
-    "vector_trading.sources": "source",
+    "vector_trading.sources": "dataset",
 }
-#: The manifest ``kind`` to the ``kind`` of a list item.
-MANIFEST_KIND: dict[str, Literal["connectors", "execution", "source"]] = {
-    "connector": "connectors",
+#: The manifest ``kind`` (``source`` is the former name of ``dataset``) to the ``kind`` of a list
+#: item.
+MANIFEST_KIND: dict[str, Literal["connector", "execution", "dataset"]] = {
+    "connector": "connector",
     "execution": "execution",
-    "source": "source",
+    "dataset": "dataset",
+    "source": "dataset",
 }
 
 _GIT_CONFIG_VARIABLE = re.compile(r"GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+)")
@@ -129,8 +131,7 @@ def _strip_url(url: str) -> str:
 
 
 def _source(dist: metadata.Distribution) -> dict[str, Any] | None:
-    """The ``source`` of a ``vt.plugins.list.v1`` item, from ``direct_url.json``; a wheel install
-    with a matching record line (``plugin_wheel_record``) is a ``wheel`` source."""
+    """The ``source`` of a ``vt.plugins.list.v1`` item, from ``direct_url.json``."""
     try:
         text = dist.read_text("direct_url.json")
         document = json.loads(text) if text else None
@@ -152,14 +153,6 @@ def _source(dist: metadata.Distribution) -> dict[str, Any] | None:
         parts = urlsplit(url)
         path = unquote(parts.path) if parts.scheme == "file" else _strip_url(url)
         return {"kind": "folder", "path": path, "editable": folder.get("editable") is True}
-    if isinstance(document.get("archive_info"), dict):
-        try:
-            name = str(dist.metadata["Name"] or "")
-        except (KeyError, OSError, ValueError):
-            name = ""
-        recorded = wheel_source(name, dist.version, document)
-        if recorded is not None:
-            return recorded
     return {"kind": "other", "url": _strip_url(url)}
 
 
@@ -425,7 +418,7 @@ def _check_item(spec: PluginSpec, conform: bool = False) -> dict[str, Any]:
         problem = _namespace_problem(spec.name, entries)
         if problem is not None:
             return {**item, "status": "broken", "error": _clean(problem)}
-        if spec.kind == "connectors":
+        if spec.kind == "connector":
             provides = _connector_provides(entries, conform)
         elif spec.kind == "execution":
             provides = _algo_provides(spec, conform)

@@ -57,7 +57,9 @@ def test_a_normalized_name_cannot_skip_the_namespace_rule(tmp_path: Path) -> Non
 
 
 def test_the_kind_is_one_of_the_three_manifest_kinds(tmp_path: Path) -> None:
-    with pytest.raises(ConfigError, match="kind must be one of connector, execution, source"):
+    with pytest.raises(
+        ConfigError, match="kind must be one of connector, dataset, execution, source"
+    ):
         check_stage("kimnt93.demo", _stage(tmp_path), kind="connectors")
     wrong = check_stage("kimnt93.demo", _stage(tmp_path / "x"), kind="source")
     assert wrong.error is not None and "entry points outside" in wrong.error

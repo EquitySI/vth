@@ -29,7 +29,6 @@ __all__ = [
     "PluginSource",
     "SourceCatalog",
     "StagedFolder",
-    "WheelFetcher",
 ]
 
 
@@ -143,16 +142,6 @@ class PluginSource(Protocol):
     def stage(self, listing: Listing, version: str, into: Path) -> StagedFolder: ...
 
     def read_file(self, path: str, *, limit: int, sha256: str | None = None) -> bytes: ...
-
-
-@runtime_checkable
-class WheelFetcher(Protocol):
-    """A source that serves prebuilt wheels (``RawSource``). ``fetch_wheel`` gives the bytes of
-    the wheel at the repository-relative ``path``, read up to ``size`` and the 15 MB cap; the
-    caller (``plugin_wheel``) checks its size, its SHA-256 ``sha256`` and its file list before
-    pip sees it."""
-
-    def fetch_wheel(self, path: str, *, sha256: str, size: int) -> bytes: ...
 
 
 def asset_map(catalog: SourceCatalog) -> Mapping[str, Asset]:

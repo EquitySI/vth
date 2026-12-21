@@ -1,0 +1,6 @@
+{
+  "type": "execution",
+  "files": {
+    "src/vth/community_kimnt93/demo/slicing.py": "\"\"\"How a parent order is cut, in Python.\"\"\"\n\n\ndef slice_qty(total: int, parts: int) -> int:\n    return total // max(parts, 1)\n"
+  }
+}

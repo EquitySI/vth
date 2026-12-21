@@ -19,6 +19,7 @@ from typing import Any
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.extensions import ids
 from vector_trading.extensions.catalog import CatalogEntry, version_key
+from vector_trading.extensions.contracts import PLUGIN_KINDS, V1_KIND_OF, plugin_kind
 from vector_trading.extensions.manifest import parse_js_manifest
 from vector_trading.services.plugin_js_store import _host, _pm, _root
 from vector_trading.services.plugin_review_facts import PACKAGE_KINDS, restart_pending
@@ -177,22 +178,26 @@ def _python_pinned(name: str) -> bool:
     id as ``pin`` writes it."""
     from vector_trading.services import plugin_packages, plugin_pins
 
-    return plugin_pins.pinned("python", plugin_packages.identity(name).id) is not None
+    return plugin_pins.pinned(plugin_packages.identity(name).id) is not None
 
 
-#: The kinds of ``GET /api/v1/plugins/catalog?kind=``: ``python`` is every package kind,
-#: ``connector`` the broker packages alone (CCR-41-13) and ``all`` every kind of the catalog
-#: (Spec 41 section 16.1).
-LISTING_KINDS = ("js", "python", "connector", "profile", "dataset", "all")
-_PACKAGE_KINDS = ("source", "execution", "connector")
+#: The kinds of ``GET /api/v1/plugins/catalog?kind=`` (Spec 41 section 16.1): one of the five
+#: plugin kinds (``dataset`` is source packages and dataset recipes alike, ``connector`` the
+#: connector packages alone, CCR-41-13), ``all`` every kind, and the former names that keep
+#: working: ``js`` is ``page``, ``source`` the source packages alone and ``python`` every
+#: package kind.
+LISTING_KINDS = (*PLUGIN_KINDS, "all", "js", "source", "python")
 
 
 def _wanted(entry_kind: str, kind: str) -> bool:
+    """Whether a line of the version 1 catalog kind ``entry_kind`` is listed for ``kind``."""
     if kind == "all":
         return True
     if kind == "python":
-        return entry_kind in _PACKAGE_KINDS
-    return entry_kind == kind
+        return entry_kind in PACKAGE_KINDS
+    if kind == "source":
+        return entry_kind == "source"
+    return V1_KIND_OF[entry_kind] == plugin_kind(kind)  # type: ignore[index]
 
 
 def _record(kind: str, item_id: str) -> dict[str, Any] | None:
@@ -284,7 +289,8 @@ def _listed(source: PluginSource, catalog: SourceCatalog, listing: Any) -> dict[
             "url": files.asset_url(source.id, catalog.revision, cover.path), "alt": cover.alt,
         },
         "source": source.id, "repo_url": source.url, "folder": entry.folder,
-        "wheels": [{"platform": w.platform, "file": w.file} for w in entry.wheels],
+        "plugin_kind": entry.plugin_kind,
+        "wheels": [],
         "latest": entry.latest,
         "versions": [
             {
@@ -302,16 +308,18 @@ def _listed(source: PluginSource, catalog: SourceCatalog, listing: Any) -> dict[
 
 
 def catalog_listing(kind: str, *, sources: Sequence[PluginSource] | None = None) -> dict[str, Any]:
-    """``vt.plugins.catalog.v1`` for ``kind`` ``js``, ``python`` (every package kind),
-    ``connector``, ``profile``, ``dataset`` or ``all``: the catalog's items next to what is
-    installed, with the id, the owner, the tier and the entry fields, as the Plugins page lists
-    them, and what the place that installs it needs (CCR-41-14): ``adds``, ``icon`` and
+    """``vt.plugins.catalog.v1`` for ``kind`` (``LISTING_KINDS``): the catalog's items next to
+    what is installed, with the id, the owner, the tier and the entry fields, as the Plugins page
+    lists them, and what the place that installs it needs (CCR-41-14): ``adds``, ``icon`` and
     ``restart_pending``; ``installed_from`` says how an installed package came here (CCR-41-15).
+    ``kind`` of an item is its catalog kind under the version 1 names (``js``, ``source``,
+    ``execution``, ``connector``, ``profile``, ``dataset``) and ``plugin_kind`` one of the five
+    kinds; ``wheels`` is always empty (no package installs from a prebuilt wheel).
 
     ``revision`` and ``checked_at`` are those of the first source's catalog; ``reason`` says
     ``as of <time>, offline`` when that catalog is the last good copy of a failed read."""
     if kind not in LISTING_KINDS:
-        raise ConfigError("kind must be js, python, connector, profile, dataset or all")
+        raise ConfigError(f"kind must be one of {', '.join(LISTING_KINDS)}")
     chosen = registry.sources() if sources is None else sources
     first: SourceCatalog | None = None
     failure: CatalogUnavailable | None = None

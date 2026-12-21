@@ -395,6 +395,7 @@ REFUSED: frozenset[str] = frozenset(
         "plugins remove",
         "plugins pin",
         "plugins unpin",
+        "plugins migrate",
         "plugins js-list",
         "plugins js-install",
         "plugins js-remove",

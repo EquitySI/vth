@@ -81,7 +81,7 @@ class PluginSpec:
     """One catalog row (Spec 37 section 2)."""
 
     name: str
-    kind: Literal["connectors", "execution", "source"]
+    kind: Literal["connector", "execution", "dataset"]
     group: str
     package: str
 
@@ -89,7 +89,7 @@ class PluginSpec:
 CATALOG: tuple[PluginSpec, ...] = (
     PluginSpec(
         "vector-trading-connectors",
-        "connectors",
+        "connector",
         "vector_trading.connectors",
         "vector_trading_connectors",
     ),
@@ -135,18 +135,22 @@ def _folder_spec(name: str, folder: str | None = None) -> PluginSpec:
     """A package outside the catalog, named with ``--folder`` (CCR-37-1): its kind and group
     come from the manifest, its package from the stage. A namespaced id (``kimnt93.ppo`` or
     ``kimnt93/ppo``) whose folder is ``<top>/<id>`` keeps the dot form, and its package is the
-    import path ``vth.community_<owner_>.<slug_>`` (CCR-37-14)."""
+    import path ``vth.community_<owner_>.<slug_>`` (CCR-37-14); in a version 2 repository the
+    folder is ``<kind>/<owner>/<name>/<version>``."""
     if (parts := namespaced_id(name)) is not None:
-        if folder is None or folder.partition("/")[2] != ".".join(parts):
+        if folder is None or (
+            folder.partition("/")[2] != ".".join(parts) and tuple(folder.split("/")[1:3]) != parts
+        ):
             raise ConfigError(
                 f"unknown plugin package '{_clean(name, 100)}': a package id needs --folder "
-                f"<kind>/{'.'.join(parts)} (data, execution or broker)"
+                f"<kind>/{'.'.join(parts)} (data, execution or broker) or "
+                f"<kind>/{'/'.join(parts)}/<version>"
             )
-        return PluginSpec(".".join(parts), "source", "", ids.import_path(*parts))
+        return PluginSpec(".".join(parts), "dataset", "", ids.import_path(*parts))
     wanted = _normalize(name)
     if len(wanted) > 100 or not _NAME.fullmatch(wanted):
         find(name)
-    return PluginSpec(wanted, "source", "", "")
+    return PluginSpec(wanted, "dataset", "", "")
 
 
 def _installed_spec(name: str) -> PluginSpec:
@@ -351,7 +355,7 @@ def _build(
                 return _result(action, spec, before, before, "unchanged")
     _require_pip()
     progress("inspect", 15.0, "reading the source")
-    required = {"connectors": "connector", "execution": "execution"}.get(spec.kind)
+    required = spec.kind if spec.kind in ("connector", "execution") else None
     try:
         found = _inspect(
             spec, url=url, commit=commit, path=path, folder=folder,
@@ -460,7 +464,8 @@ def install(
 ) -> dict[str, Any]:
     """``vth plugins install``: from an https git URL (``commit`` or ``HEAD``) or a folder.
 
-    ``folder`` (``data/<name>``, ``execution/<name>`` or ``broker/<name>`` of the repository)
+    ``folder`` (``data/<name>``, ``execution/<name>``, ``broker/<name>`` or a version 2
+    ``<kind>/<owner>/<name>/<version>`` of the repository)
     makes any package name valid that has a ``[tool.vth]`` manifest there (CCR-37-1 to
     CCR-37-3); ``dry_run`` shows the manifest and the commit and installs nothing."""
     spec = _catalog(name) or (_folder_spec(name, folder) if folder is not None else find(name))
@@ -514,11 +519,6 @@ def update(name: str, *, commit: str | None, notice: Notice, progress: Progress)
             raise ConfigError(
                 f"{spec.name} is installed in editable mode from {source['path']}; its changes "
                 "apply after a restart, so there is nothing to update"
-            )
-        if source is not None and source["kind"] == "wheel":
-            raise ConfigError(
-                f"{spec.name} was installed from a prebuilt wheel of {source['repo']}; run: vth "
-                f"plugins install {spec.name} --version <version>"
             )
         if source is None or source["kind"] == "other":
             raise ConfigError(

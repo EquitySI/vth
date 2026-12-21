@@ -1860,10 +1860,11 @@
       ],
       "properties": {
         "kind": {
+          "description": "A package kind; a [tool.vth] kind = \"source\" reads as dataset.",
           "enum": [
-            "source",
-            "execution",
-            "connector"
+            "connector",
+            "dataset",
+            "execution"
           ]
         },
         "contract_revision": {
@@ -2337,12 +2338,15 @@
         },
         "kind": {
           "enum": [
-            "js",
-            "python",
-            "connector",
             "profile",
+            "connector",
             "dataset",
-            "all"
+            "execution",
+            "page",
+            "all",
+            "js",
+            "source",
+            "python"
           ]
         },
         "revision": {
@@ -2379,6 +2383,7 @@
               "name",
               "title",
               "kind",
+              "plugin_kind",
               "summary",
               "tags",
               "license",
@@ -2426,6 +2431,7 @@
                 "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
               },
               "kind": {
+                "description": "The catalog kind under its version 1 name.",
                 "enum": [
                   "js",
                   "source",
@@ -2433,6 +2439,16 @@
                   "connector",
                   "profile",
                   "dataset"
+                ]
+              },
+              "plugin_kind": {
+                "description": "One of the five plugin kinds: js is page, source is dataset.",
+                "enum": [
+                  "profile",
+                  "connector",
+                  "dataset",
+                  "execution",
+                  "page"
                 ]
               },
               "summary": {
@@ -2517,7 +2533,9 @@
                 "maxLength": 300
               },
               "wheels": {
+                "description": "Always empty: no package installs from a prebuilt wheel.",
                 "type": "array",
+                "maxItems": 0,
                 "items": {
                   "type": "object",
                   "additionalProperties": false,
@@ -2652,21 +2670,6 @@
                   {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["kind", "id", "name", "version", "source", "repo", "file", "sha256"],
-                    "properties": {
-                      "kind": {"const": "wheel"},
-                      "id": {"type": "string"},
-                      "name": {"type": "string"},
-                      "version": {"type": "string"},
-                      "source": {"type": "string", "pattern": "^[a-z0-9-]{1,32}$"},
-                      "repo": {"type": "string"},
-                      "file": {"type": "string", "pattern": "^wheels/.+\\.whl$"},
-                      "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
-                    }
-                  },
-                  {
-                    "type": "object",
-                    "additionalProperties": false,
                     "required": ["kind", "url"],
                     "properties": {
                       "kind": {"const": "other"},
@@ -2679,7 +2682,7 @@
           }
         }
       },
-      "description": "GET /api/v1/plugins/catalog?kind=js|python|profile|dataset|all (python: every package kind). entries come from the default repository's catalog with the id, the owner, the tier (official exactly when the owner is equitysi) and the entry fields (Spec 41 section 17); cover.url is the core's asset route. changes and reason are the fields of vt.plugins.list.v1 (Spec 37 section 3) so the page knows whether it may offer a click. CCR-41-14: an entry gains adds (the dataset, profile or venue id the install adds to its place's list, null when this machine cannot tell), icon (the installed JS manifest's, else the kind's) and restart_pending (a package changed after the answering process started). CCR-41-15: an entry gains installed_from (how an installed package came here, the source of its vt.plugins.list.v1 item; null for any other entry)."
+      "description": "GET /api/v1/plugins/catalog?kind=profile|connector|dataset|execution|page|all, or a former name: js (page), source (the source packages) or python (every package kind). An entry's kind is its catalog kind under the version 1 names and plugin_kind one of the five kinds. entries come from the default repository's catalog with the id, the owner, the tier (official exactly when the owner is equitysi) and the entry fields (Spec 41 section 17); cover.url is the core's asset route. changes and reason are the fields of vt.plugins.list.v1 (Spec 37 section 3) so the page knows whether it may offer a click. CCR-41-14: an entry gains adds (the dataset, profile or venue id the install adds to its place's list, null when this machine cannot tell), icon (the installed JS manifest's, else the kind's) and restart_pending (a package changed after the answering process started). CCR-41-15: an entry gains installed_from (how an installed package came here, the source of its vt.plugins.list.v1 item; null for any other entry)."
     },
     "auditLine": {
       "type": "object",

@@ -1,8 +1,12 @@
-"""The three extension contracts in one place (Spec 41).
+"""The plugin kinds and the three extension contracts in one place (Spec 41).
+
+The core knows exactly five plugin kinds (``PLUGIN_KINDS``): ``profile``, ``connector``,
+``dataset``, ``execution`` and ``page``. Every other spelling a former document used (``js``,
+``source``, ``broker``, ...) is read through ``plugin_kind`` and never written again.
 
 A package that extends vth imports its types from here. The types are not defined here: the data
 types live in ``services/sources/base.py``, the execution types in ``services/execution`` and the
-broker types in ``connectors``. This module names them, fixes the entry-point groups and the
+connector types in ``connectors``. This module names them, fixes the entry-point groups and the
 contract revisions, and holds ``append_bars``, the one place where a realtime update is written.
 """
 
@@ -14,13 +18,42 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Final, Protocol, runtime_checkable
 
 from vector_trading.connectors.base import CONTRACT_REVISION as CONNECTOR_CONTRACT_REVISION
 from vector_trading.connectors.base import MIN_CONTRACT_REVISION as CONNECTOR_MIN_CONTRACT_REVISION
 from vector_trading.connectors.base import Connector
 from vector_trading.connectors.models import Constraints
 from vector_trading.errors import ConfigError, DataError
+from vector_trading.extensions.kinds import (
+    CATALOG_KIND_FOLDER,
+    CATALOG_KIND_LABELS,
+    CATALOG_KINDS,
+    CATALOG_PATH,
+    COMPILED_SUFFIXES,
+    CONNECTOR_GROUP,
+    COPY_KINDS,
+    EXECUTION_GROUP,
+    FOLDER_OF_KIND,
+    FOLDER_PATTERN,
+    FORMER_KINDS,
+    GROUP_OF_KIND,
+    KIND_FOLDER_PATTERN,
+    KIND_OF_GROUP,
+    KINDS,
+    NAMESPACED_FOLDER_PATTERN,
+    PACKAGE_PLUGIN_KINDS,
+    PLUGIN_KIND_LABELS,
+    PLUGIN_KINDS,
+    RESERVED_KINDS,
+    SOURCE_GROUP,
+    TIERS,
+    V1_KIND_OF,
+    CatalogKind,
+    Kind,
+    PluginKind,
+    plugin_kind,
+)
 from vector_trading.intervals import INTERVAL_SECONDS
 from vector_trading.services.sources.base import (
     SOURCE_CONTRACT_REVISION,
@@ -99,6 +132,7 @@ __all__ = [
     "CATALOG_KIND_LABELS",
     "CATALOG_PATH",
     "CHANGELOG_MAX",
+    "COMPILED_SUFFIXES",
     "CONNECTOR_CONTRACT_REVISION",
     "CONNECTOR_GROUP",
     "CONNECTOR_MIN_CONTRACT_REVISION",
@@ -115,28 +149,33 @@ __all__ = [
     "FILE_MAX_BYTES",
     "FOLDER_OF_KIND",
     "FOLDER_PATTERN",
+    "FORMER_KINDS",
     "GROUP_OF_KIND",
     "IMAGE_EXTENSIONS",
     "IMAGE_HEIGHT",
     "IMAGE_WIDTH",
     "JS_LIST_ITEM_FIELDS",
     "KINDS",
+    "KIND_FOLDER_PATTERN",
+    "KIND_OF_GROUP",
     "LICENSES",
     "MAX_SHOTS",
-    "MAX_WHEELS",
     "MIN_SHOTS",
     "NAMESPACED_FOLDER_PATTERN",
+    "PACKAGE_PLUGIN_KINDS",
     "PLUGINS_CHANGE_FIELDS",
     "PLUGINS_LIST_FIELDS",
     "PLUGINS_LIST_ITEM_FIELDS",
     "PLUGINS_LIST_ITEM_KINDS",
+    "PLUGIN_KINDS",
+    "PLUGIN_KIND_LABELS",
     "RESERVED_KINDS",
     "SHOT_MAX_BYTES",
     "SOURCE_CONTRACT_REVISION",
     "SOURCE_GROUP",
     "SOURCE_MIN_CONTRACT_REVISION",
     "TIERS",
-    "WHEEL_MAX_BYTES",
+    "V1_KIND_OF",
     "Bar",
     "CatalogKind",
     "Chunk",
@@ -153,6 +192,7 @@ __all__ = [
     "Market",
     "ParentOrder",
     "ParentState",
+    "PluginKind",
     "PluginSource",
     "Refuse",
     "Send",
@@ -167,77 +207,9 @@ __all__ = [
     "no_duplicate_keys",
     "parse_dataset",
     "parse_source_list",
+    "plugin_kind",
     "supported_revisions",
 ]
-
-Kind = Literal["source", "execution", "connector"]
-KINDS: Final[tuple[Kind, ...]] = ("source", "execution", "connector")
-
-#: The entry-point group of each kind (Spec 41 section 4). The last two are the groups that
-#: ``connectors.registry.ENTRY_POINT_GROUP`` and ``services.execution.plugins.ENTRY_POINT_GROUP``
-#: name; a test keeps the three in step.
-SOURCE_GROUP: Final = "vector_trading.sources"
-EXECUTION_GROUP: Final = "vector_trading.execution"
-CONNECTOR_GROUP: Final = "vector_trading.connectors"
-GROUP_OF_KIND: Final[dict[Kind, str]] = {
-    "source": SOURCE_GROUP,
-    "execution": EXECUTION_GROUP,
-    "connector": CONNECTOR_GROUP,
-}
-
-#: The top folder of each kind in a community repository, and the ``--folder`` rule of
-#: ``vth plugins install`` (Spec 37 section 4).
-FOLDER_OF_KIND: Final[dict[Kind, str]] = {
-    "source": "data",
-    "execution": "execution",
-    "connector": "broker",
-}
-FOLDER_PATTERN: Final = r"^(data|execution|broker)/[a-z0-9][a-z0-9-]*$"
-#: The folder of a namespaced package, ``execution/kimnt93.ppo`` (Spec 37 section 4, CCR-37-14), and
-#: the installer's ``--folder`` rule; ``FOLDER_PATTERN`` stays the rule of a catalog line with no
-#: owner.
-NAMESPACED_FOLDER_PATTERN: Final = r"^(data|execution|broker)/[a-z0-9][a-z0-9.-]*$"
-
-#: Where the catalog of the community repository is: ``index.json`` at the repository root
-#: (Spec 41 section 15.1).
-CATALOG_PATH: Final = "index.json"
-
-#: The kinds of a catalog entry (Spec 41 section 15, CCR-41-7): the three package kinds above, a JS
-#: plugin, a market profile and a dataset recipe. The last three are copy kinds: a version is an
-#: immutable folder of plain files (a profile may instead be built in), never code that pip builds.
-CatalogKind = Literal["js", "source", "execution", "connector", "profile", "dataset"]
-CATALOG_KINDS: Final[tuple[CatalogKind, ...]] = (
-    "js",
-    "source",
-    "execution",
-    "connector",
-    "profile",
-    "dataset",
-)
-COPY_KINDS: Final[tuple[CatalogKind, ...]] = ("js", "profile", "dataset")
-#: Kinds the catalog reserves and refuses until a card builds them (Bot Dock templates, Spec 39).
-RESERVED_KINDS: Final = ("bot-template",)
-#: The top folder of each catalog kind in the community repository: ``plugins/<owner>/<name>/
-#: <version>`` for a copy kind and ``data|execution|broker/<owner>.<slug>`` for a package.
-CATALOG_KIND_FOLDER: Final[dict[CatalogKind, str]] = {
-    "js": "plugins",
-    "profile": "profiles",
-    "dataset": "datasets",
-    "source": FOLDER_OF_KIND["source"],
-    "execution": FOLDER_OF_KIND["execution"],
-    "connector": FOLDER_OF_KIND["connector"],
-}
-#: What the page writes on a kind chip.
-CATALOG_KIND_LABELS: Final[dict[CatalogKind, str]] = {
-    "js": "Plugin",
-    "source": "Data",
-    "execution": "Execution",
-    "connector": "Broker",
-    "profile": "Profile",
-    "dataset": "Dataset",
-}
-#: ``official`` exactly when the owner is ``equitysi``; derived, never a field an author sets.
-TIERS: Final = ("official", "community")
 
 #: The JSON of ``vth plugins list`` (``vt.plugins.list.v1``) and of the changes
 #: (``vt.plugins.change.v1``), fixed here so that the command and the Plugins page agree
@@ -263,7 +235,9 @@ PLUGINS_LIST_ITEM_FIELDS: Final = (
     "display",
     "tier",
 )
-PLUGINS_LIST_ITEM_KINDS: Final = ("connectors", "execution", "source", "profile", "dataset")
+#: The ``kind`` of a ``vth plugins list`` item: the kinds that install through ``vth plugins``
+#: (a page lists through ``vth plugins js-list``).
+PLUGINS_LIST_ITEM_KINDS: Final = ("connector", "execution", "dataset", "profile")
 PLUGINS_CHANGE_FIELDS: Final = (
     "action",
     "name",
@@ -297,9 +271,10 @@ if TYPE_CHECKING:
     EXECUTION_CONTRACT_REVISION: Final = EXEC_CONTRACT_REVISION
 
 
-def supported_revisions(kind: Kind) -> tuple[int, int]:
-    """The ``(lowest, highest)`` ``contract_revision`` this core accepts for ``kind``."""
-    if kind == "source":
+def supported_revisions(kind: str) -> tuple[int, int]:
+    """The ``(lowest, highest)`` ``contract_revision`` this core accepts for the package kind
+    ``kind`` (``dataset``, ``execution`` or ``connector``; the former ``source`` is ``dataset``)."""
+    if kind in ("dataset", "source"):
         return SOURCE_MIN_CONTRACT_REVISION, SOURCE_CONTRACT_REVISION
     if kind == "execution":
         revision: int = __getattr__("EXEC_CONTRACT_REVISION")
@@ -467,8 +442,6 @@ FILE_MAX_BYTES: Final = 5_000_000
 DESCRIPTION_MAX: Final = 8_000
 CHANGELOG_MAX: Final = 20_000
 MIN_SHOTS: Final = 2
-MAX_WHEELS: Final = 16
-WHEEL_MAX_BYTES: Final = 15_000_000
 MAX_SHOTS: Final = 6
 IMAGE_EXTENSIONS: Final = {".webp": "webp", ".png": "png", ".jpg": "jpg"}
 

@@ -38,11 +38,21 @@ ERROR_LIMIT = 500
 _URL = re.compile(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)+/?")
 _HOST_LABEL = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
-#: ``--folder`` (Spec 37 section 4, CCR-37-2 and CCR-37-14): a namespaced package's folder is its
-#: id (``data/kimnt93.ppo``); ``extensions.contracts.NAMESPACED_FOLDER_PATTERN`` is the same.
+#: ``--folder`` (Spec 37 section 4, CCR-37-2 and CCR-37-14). A version 1 repository: a
+#: namespaced package's folder is its id (``data/kimnt93.ppo``);
+#: ``extensions.contracts.NAMESPACED_FOLDER_PATTERN`` is the same. A version 2 repository: the
+#: version folder ``<kind>/<owner>/<name>/<version>``
+#: (``extensions.contracts.KIND_FOLDER_PATTERN``).
 _FOLDER = re.compile(r"(data|execution|broker)/[a-z0-9][a-z0-9.-]*")
-#: The kind of package each top folder of a community repository holds (Spec 41 section 5.3).
-_FOLDER_KIND = {"data": "source", "execution": "execution", "broker": "connector"}
+#: The kind of package each top folder of a community repository holds (Spec 41 section 5.3):
+#: the version 1 folder names and the version 2 kind names.
+_FOLDER_KIND = {
+    "data": "dataset",
+    "execution": "execution",
+    "broker": "connector",
+    "connector": "connector",
+    "dataset": "dataset",
+}
 _GIT_VERSION = re.compile(r"git version (\d+)\.(\d+)")
 _REDIRECT = re.compile(r"returned error: 3\d\d\b")
 #: Spaces and tabs only, as pip's requirement parser allows: no line end can hide in a value.
@@ -126,10 +136,20 @@ def _check_commit(commit: str) -> str:
 
 
 def _check_folder_name(folder: str) -> str:
-    """``--folder``: ``data/<name>``, ``execution/<name>`` or ``broker/<name>``; a ``<name>``
-    with a dot is a package id (``kimnt93.ppo``)."""
-    bad = ConfigError("--folder must look like data/<name>, execution/<name> or broker/<name>")
-    if len(folder) > 100 or not _FOLDER.fullmatch(folder):
+    """``--folder``: ``data/<name>``, ``execution/<name>`` or ``broker/<name>``, where a
+    ``<name>`` with a dot is a package id (``kimnt93.ppo``); or a version 2 version folder
+    ``<kind>/<owner>/<name>/<version>`` of a ``connector``, ``dataset`` or ``execution``."""
+    from vector_trading.extensions.contracts import KIND_FOLDER_PATTERN
+
+    bad = ConfigError(
+        "--folder must look like data/<name>, execution/<name>, broker/<name> or "
+        "<kind>/<owner>/<name>/<version>"
+    )
+    if len(folder) > 100:
+        raise bad
+    if re.fullmatch(KIND_FOLDER_PATTERN, folder):
+        return folder
+    if not _FOLDER.fullmatch(folder):
         raise bad
     name = folder.partition("/")[2]
     if "." in name and namespaced_id(name) is None:

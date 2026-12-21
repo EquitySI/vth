@@ -15,7 +15,7 @@ import polars as pl
 import pytest
 
 from vector_trading.errors import ConfigError
-from vector_trading.extensions import check, check_worker, rules, scan, testing
+from vector_trading.extensions import check, check_repo, check_worker, rules, scan, testing
 from vector_trading.extensions.contracts import DATASET_SCHEMA, Bar, StreamBar
 
 REPO = Path(__file__).resolve().parents[2]
@@ -35,7 +35,7 @@ def _cli(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 def _base(type_: str, tmp_path: Path) -> Path:
-    folder = tmp_path / check._FIXTURE_ENTRY[type_]
+    folder = tmp_path / check_repo.FIXTURE_ENTRY[type_]
     shutil.copytree(FIXTURES / "_base" / type_, folder)
     return folder
 
