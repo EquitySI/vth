@@ -22,8 +22,7 @@ import { useJobRows, useRefreshWhenJobsFinish } from "./JobsTray";
 import { UpdateDialog } from "./UpdateDialog";
 import { HaltSheet } from "./halt/HaltSheet";
 import { useAlertsBar } from "./alerts/useAlertsBar";
-import { BotDock } from "./dock/BotDock";
-import { NewBotFromTemplateDialog } from "./dock/NewBotFromTemplateDialog";
+import { useBotDock } from "./dock/BotDock";
 import { useDockState } from "./dock/useDockState";
 import { usePageContext } from "./dock/usePageContext";
 import { HaltAccountsContext } from "../screens/command-palette/haltAccounts";
@@ -70,7 +69,8 @@ function Workspace() {
   const [jobsOpen, setJobsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [updateOpen, setUpdateOpen] = useState(false);
-  const [creating, setCreating] = useState(false);
+  // Maximized lasts until Restore, Escape or the dock closes.
+  const [dockMaximized, setDockMaximized] = useState(false);
   // Halt from the top bar (Spec 16 section 18.19): the one sheet asks first; the answer tells the views that show the account.
   const qc = useQueryClient();
   const [haltAsking, setHaltAsking] = useState<string | null>(null);
@@ -143,6 +143,20 @@ function Workspace() {
     }
   };
 
+  useEffect(() => {
+    if (!dock.open) {
+      setDockMaximized(false);
+    }
+  }, [dock.open]);
+  const dockPanel = useBotDock({
+    state: dock,
+    patch: patchDock,
+    page,
+    onBusyChange: setBusyBot,
+    maximized: dockMaximized && !narrow,
+    onMaximize: narrow ? undefined : () => setDockMaximized((was) => !was),
+  });
+
   const botsShown = bots.data ? { ...bots, data: withBusy(bots.data, busyBot ? [busyBot] : []) } : bots;
   return (
     <div className="flex h-full min-w-0">
@@ -172,7 +186,12 @@ function Workspace() {
           plugins={(link) => <LeftBarPlugins address={address} link={link} />}
           // The period of the Research views, at the end of their page's actions; Strategies says what it filters.
           periodPicker={<PeriodControl note={view === "strategies" ? STRATEGIES_PERIOD_NOTE : undefined} />}
+          dock={location.pathname === "/setup" ? undefined : dockPanel}
           dockOpen={dock.open}
+          dockWidth={dock.width}
+          onDockWidth={(width) => patchDock({ width })}
+          dockMaximized={dockMaximized && !narrow}
+          onDockRestore={() => setDockMaximized(false)}
           dockBusy={busyBot !== null && !dock.open}
           onToggleDock={() => patchDock((state) => ({ open: !state.open }))}
           onBot={(id) => {
@@ -181,7 +200,6 @@ function Workspace() {
               patchDock({ open: true, bot: id });
             }
           }}
-          onNewBot={() => setCreating(true)}
           onTheme={setTheme}
           onOpen={open}
           onPalette={() => setPaletteOpen(true)}
@@ -204,7 +222,6 @@ function Workspace() {
           </main>
         </WorkspaceView>
       </div>
-      {location.pathname === "/setup" ? null : <BotDock state={dock} patch={patchDock} page={page} onBusyChange={setBusyBot} />}
       {paletteOpen ? (
         <HaltAccountsContext.Provider value={{ accounts: shell.data?.accounts ?? [], onHalted: haltedHere }}>
           <PaletteHost
@@ -231,9 +248,6 @@ function Workspace() {
         />
       ) : null}
       {updateOpen ? <UpdateDialog onClose={() => setUpdateOpen(false)} /> : null}
-      {creating ? (
-        <NewBotFromTemplateDialog onClose={() => setCreating(false)} onCreated={(bot) => patchDock({ open: true, bot })} />
-      ) : null}
     </div>
   );
 }

@@ -101,7 +101,7 @@ function renderHome(api: HomeApi = fakeApi(), more: HomeMoreApi | null = fakeMor
   const view = render(
     <NowProvider now={NOW}>
       <UpdatingMark />
-      <Overview api={api} more={more ?? undefined} now={() => NOW.toISOString()} onOpen={calls.open} onGenerate={calls.generate} onShowJobs={calls.jobs} {...props} />
+      <Overview api={api} more={more ?? undefined} now={() => NOW.toISOString()} onOpen={calls.open} onShowJobs={calls.jobs} {...props} />
     </NowProvider>,
   );
   return { ...calls, ...view };

@@ -159,6 +159,8 @@ function renderApp(initial: string) {
 
 beforeEach(() => {
   localStorage.clear();
+  // The dock starts closed (SH-19); these tests open it the way the top bar's toggle leaves it.
+  localStorage.setItem(DOCK_KEY, JSON.stringify({ open: true, width: 560, bot: "father", sessionByBot: {}, sendContext: true }));
   sessions = [];
   runs = [];
   streams = [];
@@ -212,13 +214,14 @@ describe("Bot Dock on every page", () => {
     await waitFor(() => expect(selectControl("Session")).toHaveTextContent("Home"));
   });
 
-  it("never opens by itself: a closed dock is the button, and a click opens it", async () => {
+  it("never opens by itself: a closed dock is the top bar's toggle, and a click opens it", async () => {
     localStorage.setItem(DOCK_KEY, JSON.stringify({ open: false, width: 380, bot: "father", sessionByBot: {}, sendContext: true }));
     renderApp("/research/alphas/x");
     await screen.findByText("page /research/alphas/:name");
     expect(screen.queryByTestId("bot-dock")).toBeNull();
     expect(runs.some((argv) => argv[0] === "chat" && ["home", "show"].includes(argv[2] ?? ""))).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Open Bot Dock" }));
+    expect(screen.queryByRole("button", { name: "Open Bot Dock" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Agent Dock" }));
     expect(await dock()).toBeInTheDocument();
     await waitFor(() => expect(runs).toContainEqual(["chat", "sessions", "home", "--bot", "father"]));
   });

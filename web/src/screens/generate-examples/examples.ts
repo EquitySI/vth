@@ -92,6 +92,6 @@ export const WHAT_IT_CREATES: readonly { label: string; value: string }[] = [
   { label: "Runs", value: "4 backtests and 1 comparison of demo_trend, raw and risk-managed" },
   { label: "Optimizations", value: "2: train and test for demo_momentum, walk-forward for demo_reversion" },
   { label: "Book", value: "a two-leg example book, long stocks hedged by a short future, on two simulated profiles and the dataset example_fut" },
-  { label: "Bots", value: "the department research and 3 bots from templates; they are created, not started" },
+  { label: "Agents", value: "the department research and 3 agents from templates; they are created, not started" },
   { label: "Guide", value: "EXAMPLES.md in your home folder: what was made and how to open it" },
 ];

@@ -85,7 +85,7 @@ function renderHome(api: OverviewApi & { alerts: () => Promise<AlertsCounts> } =
   const view = render(
     <NowProvider now={NOW}>
       <UpdatingMark />
-      <Overview api={api} now={() => NOW.toISOString()} onOpen={calls.open} onGenerate={calls.generate} onShowJobs={calls.jobs} {...props} />
+      <Overview api={api} now={() => NOW.toISOString()} onOpen={calls.open} onShowJobs={calls.jobs} {...props} />
     </NowProvider>,
   );
   return { ...calls, ...view };
@@ -131,7 +131,7 @@ describe("the figures", () => {
     view.rerender(
       <NowProvider now={NOW}>
         <UpdatingMark />
-        <Overview api={fakeApi()} now={() => NOW.toISOString()} onOpen={view.open} onGenerate={view.generate} onShowJobs={view.jobs} jobs={{ running: 0, queued: 0 }} />
+        <Overview api={fakeApi()} now={() => NOW.toISOString()} onOpen={view.open} onShowJobs={view.jobs} jobs={{ running: 0, queued: 0 }} />
       </NowProvider>,
     );
     await waitFor(() => expect(figures().getByRole("button", { name: /^Jobs running/ })).toHaveTextContent("0"));
@@ -247,13 +247,15 @@ describe("each source loads and fails on its own", () => {
 describe("the empty home", () => {
   const empty = { counts: async () => ({ alphas: 0, runs: 0, datasets: 0 }), recentRuns: async () => [], live: async () => [], paper: async () => ({ ...PAPER, state: "none" as const, session_id: null, alpha: null, equity: null, drawdown: null, last_bar: null }) };
 
-  it("is shown when the three counts are 0 and generated is false, and Generate examples opens its screen", async () => {
-    const { generate } = renderHome(fakeApi(empty));
+  it("is shown when the three counts are 0 and generated is false, and Generate examples asks over Home (SH-31)", async () => {
+    const { open } = renderHome(fakeApi(empty));
     expect(await screen.findByText("Nothing here yet.")).toBeInTheDocument();
     expect(screen.getByText("vth data sample")).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Now" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Generate examples" }));
-    expect(generate).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("dialog", { name: "Generate examples" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(open).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -298,7 +300,7 @@ describe("the empty home", () => {
 
 describe("the ways into the other views", () => {
   it("offers the quick actions of the screens that exist, and Generate examples while nothing was generated", async () => {
-    const { open, generate } = renderHome(fakeApi(), { exists: (address) => ["/research/alphas/new", "/research/datasets/download"].includes(address) });
+    const { open } = renderHome(fakeApi(), { exists: (address) => ["/research/alphas/new", "/research/datasets/download"].includes(address) });
     await loaded();
     expect(screen.getByRole("button", { name: "New alpha" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New backtest" })).toBeNull();
@@ -306,7 +308,8 @@ describe("the ways into the other views", () => {
     fireEvent.click(screen.getByRole("button", { name: "Download data" }));
     expect(open).toHaveBeenCalledWith("/research/datasets/download");
     fireEvent.click(await screen.findByRole("button", { name: "Generate examples" }));
-    expect(generate).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("dialog", { name: "Generate examples" })).toBeInTheDocument();
+    expect(open).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -501,7 +504,7 @@ describe("the routes of Home", () => {
     expect(screenEntries(table).some((entry) => entry.address === "/examples")).toBe(false);
     const actions = actionEntries(table).filter((entry) => entry.label === "Generate examples");
     expect(actions).toHaveLength(1);
-    expect(actions[0]).toMatchObject({ kind: "action", address: "/examples" });
+    expect(actions[0]).toMatchObject({ kind: "action", address: "/examples/generate" });
   });
 });
 
