@@ -936,6 +936,46 @@ it. The order audit already holds the orders; the account events have no record 
   `by` and `at` ([Spec 40](40_STRATEGIES.md) section 11); the view merges them. A raw file or line number is never
   shown.
 
+### 14.7 Demo-only mode (built, issue #1083)
+
+> Built (FINAL-11). It adds a mode that only refuses; with the mode off, nothing in sections 1 to
+> 14.6 changes.
+
+`VT_DEMO_ONLY=1` (`Settings.demo_only`, shown by `vth config show`) turns on demo-only mode: every
+venue call goes to a demo endpoint or none. Unset, empty, `0`, `false`, `no` and `off` leave it
+off (the default); any other value turns it on. `ConnectorService(demo_only=True)` turns it on
+too, and `demo_only=False` cannot turn off what `VT_DEMO_ONLY` turned on.
+
+- **The allowlist** is the constant `DEMO_ENDPOINTS` of `vector_trading/connectors/demo_guard.py`:
+  `binance-sandbox` at `testnet.binance.vision` and `dnse-sandbox` at `openapi-uat.dnse.com.vn`.
+  No environment variable, account field, option or base URL adds to it; the environment only turns
+  the mode on.
+- **The proof** (`require_demo_endpoint(connector_id, environment, cls, base_url)`): (1) the
+  account is `SANDBOX` and its connector id is in the allowlist; (2) the class declares only
+  `SANDBOX`; (3) the class is core's own class for that id, from `vector_trading.connectors.venues`
+  (compared by identity, so a class registered through `VT_CONNECTORS` or an entry point under a
+  demo id is refused whatever its `__module__` says); (4) the URL is `https`, carries no user
+  information, uses port 443 or none, and its host, lower case, equals the allowlisted host (a
+  trailing dot, another port, an IP address, `localhost`, an IDN look-alike or a longer name is
+  another host). `httpx` and `urllib` must both read the URL that way.
+- **The refusal** is `CONNECTOR_HALTED` (exit 1) with `details.reason = "demo_only"` and
+  `details.guard = "demo_endpoint"`, raised before any socket opens; nothing is sent, no send journal
+  line is written, and a `submit` or `cancel` still writes its audit row.
+- **The seams** in `ConnectorService`: before a connector is built and again before `connect()`
+  (on the class's default URL, then on the URL the built connector resolves); the connector's HTTP
+  client, whose transport refuses every request, redirects included, that is not `https` to the
+  allowlisted host on port 443; `submit`, whose first risk check is `demo_endpoint` (a dry run that
+  fails it returns `would_submit: false` without building a connector); right before the send, on
+  the stored account and the open connector as they are then; `cancel` (a `demo_endpoint` check in
+  the row); `add_account`, which refuses a `LIVE` account as `CONNECTOR_CONFIG` with field
+  `environment` and any other connector with field `connector`; `enable_live`, which refuses an
+  account that fails the proof (a `LIVE` account's `--live`). The fake connectors are refused too.
+  `live run`, `exec run`, the order route of the API and every read reach a venue only through these
+  seams.
+- **Not covered.** A connector built outside `ConnectorService` is not checked: `vth connectors
+  test`, which signs in once to check a set of credentials and sends no order, and the contract
+  suite, which runs on mock transports.
+
 ## 15. More brokers and exchanges (planned, issue #583)
 
 > Planned ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. Every venue here follows the split of
