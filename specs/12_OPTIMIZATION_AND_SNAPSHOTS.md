@@ -305,7 +305,9 @@ Kinds of [Spec 40](40_STRATEGIES.md) section 9.1: `strategy_fit` and `strategy_h
 Reuse: before running, `vth backtest` and `vth optimize` look up `config_hash`. If a run with the
 same hash exists, the stored result is printed with a notice (`reused run 3fa2...`) and nothing is
 recomputed. `--rerun` forces a new run. A run stored before version 2 has no `config_hash`, so it
-is never reused.
+is never reused. An optimization (grid or walk-forward) started with `--unsafe-imports` is never
+reused, as a backtest started with it: it looks up no stored result, stores the never-reuse mark
+`diagnostics.reuse` and carries `not_reused` with the reason (`services/run_reuse.py`).
 
 **Custom operators in `config_hash` (built).** `config_json` has one more key, `operators`, for
 every kind (backtest, optimization, compare; `services/backtest.py` `run_inputs`):

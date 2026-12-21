@@ -141,9 +141,10 @@ Development alternative: `cd web && npm install && npm run dev`.
 
 # Part C. Signal and paper trading (M5)
 
-Safety statement ([Spec 15](../../specs/15_PAPER_TRADING.md) §1, decision D-26): **this project never sends an order
-to any exchange**, including a test network. `signal` places nothing; `paper` fills orders in a
-simulator. Only public market data is ever downloaded.
+Safety statement ([Spec 15](../../specs/15_PAPER_TRADING.md) §1, decisions D-26 and D-110): `signal`
+places nothing; `paper` fills orders in a simulator. `vth connectors` sends an order to a venue only
+under the gates of [Spec 33](../../specs/33_LIVE_CONNECTORS.md) (section 14.4). `signal` and `paper`
+download only public market data.
 
 ## C1. `vth signal`
 

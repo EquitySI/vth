@@ -4,7 +4,8 @@ The modules an alpha imports with ``--unsafe-imports`` are not part of ``config_
 a run stores the never-reuse mark (``diagnostics.reuse``), as a run whose custom operators
 changed does, and says why in ``not_reused``. A later run with the same config runs again, with
 or without the flag, and a run with the flag never takes a stored result. Runs without the flag
-keep reusing each other as before.
+keep reusing each other as before. A book, a blend (``--combine``) and a strategy version take
+no ``--unsafe-imports``: they are refused.
 """
 
 from __future__ import annotations
@@ -14,18 +15,24 @@ import shutil
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
 pytest.importorskip(
     "vector_trading._core", reason="the Rust extension is not built (see crates/vt-py)"
 )
 
 import vector_trading
+from vector_trading.cli.main import app
+from vector_trading.errors import ConfigError
+from vector_trading.examples import book as example_book
 from vector_trading.host import registry
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services import data as data_service
+from vector_trading.services import strategy_run
 from vector_trading.services.run_reuse import UNSAFE_IMPORTS, never_reuse, unsafe_run
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.store import Store
@@ -170,3 +177,42 @@ def test_an_alpha_that_imports_a_module_is_never_reused(settings: Settings, stor
     _restart()  # a new process loads the file again
     second = _backtest(settings, store, "imports", unsafe=True)
     _ran(second, first)
+
+
+# ---- book, blend and strategy runs take no --unsafe-imports ------------------------------------
+
+
+def _cli(settings: Settings, *args: str) -> tuple[int, str]:
+    result = CliRunner().invoke(app, [*args, "--home", str(settings.home), "--json"])
+    return result.exit_code, result.output
+
+
+def test_a_book_backtest_refuses_unsafe_imports(settings: Settings, tmp_path: Path) -> None:
+    path = tmp_path / "book.yaml"
+    path.write_text(example_book.BOOK_YAML, encoding="utf-8")
+    code, out = _cli(settings, "backtest", "--book", str(path), "--unsafe-imports")
+    assert code == 1, out
+    assert "--book cannot be used with --unsafe-imports" in json.loads(out)["error"]["message"]
+
+
+def test_a_combine_backtest_refuses_unsafe_imports(settings: Settings) -> None:
+    code, out = _cli(
+        settings, "backtest", "--combine", "plain=1", "-d", DATASET, "--unsafe-imports"
+    )
+    assert code == 1, out
+    assert "--combine runs only alphas that pass" in json.loads(out)["error"]["message"]
+
+
+def test_a_strategy_backtest_refuses_unsafe_imports(
+    settings: Settings, store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code, out = _cli(settings, "backtest", "--strategy", "blend@1", "--unsafe-imports")
+    assert code == 1, out
+    assert "--strategy cannot be used with --unsafe-imports" in json.loads(out)["error"]["message"]
+    version = SimpleNamespace(
+        name="blend@1", dataset=DATASET, profile_id="binance_spot", risk={}, config={}
+    )
+    monkeypatch.setattr(strategy_run, "load", lambda _settings, _ref: version)
+    request = {"strategy": "blend@1", "unsafe_imports": True}
+    with pytest.raises(ConfigError, match="take out: unsafe_imports"):
+        backtest_service.run_backtest(settings, store, request, reuse=True)
