@@ -356,16 +356,20 @@ def _prompt_field(spec: "FieldSpec") -> str:
     label = spec.label
     if spec.options:
         label = f"{label} ({'/'.join(spec.options)})"
+    # An optional field takes an empty answer: it is then left out.
+    default = spec.default if spec.default is not None or spec.required else ""
     while True:
         value = str(
             typer.prompt(
                 label,
-                default=spec.default,
+                default=default,
                 hide_input=spec.secret,
                 err=True,
                 show_default=not spec.secret,
             )
         )
+        if not value and not spec.required:
+            return value
         if spec.options and value not in spec.options:
             typer.echo(f"{spec.name} must be one of {', '.join(spec.options)}.", err=True)
             continue
@@ -383,23 +387,35 @@ def _complete(
     what: str,
     step: Mapping[str, Any] | None = None,
 ) -> dict[str, str]:
-    """Prompt for the required fields not in ``present``, or fail naming them on a pipe."""
+    """Prompt for the required fields not in ``present``, or fail naming them on a pipe.
+
+    At a terminal an optional one-time code is asked for too (DNSE ``passcode``): an empty answer
+    leaves it out, which asks the venue to send one where the step allows it.
+    """
+    from vector_trading.connectors.models import FieldKind
+
+    if _can_prompt(env):
+        asked = [
+            spec
+            for spec in specs
+            if spec.name not in present and (spec.required or spec.kind is FieldKind.OTP)
+        ]
+        answers = {spec.name: _prompt_field(spec) for spec in asked}
+        return {name: value for name, value in answers.items() if value}
     missing = [spec for spec in specs if spec.required and spec.name not in present]
     if not missing:
         return {}
-    if not _can_prompt(env):
-        names = [spec.name for spec in missing]
-        details: dict[str, Any] = {"missing": names}
-        if step is not None:
-            details["step"] = dict(step)
-        raise _config_error(
-            f"{what} needs the field(s) {', '.join(names)}. Stdin is not a terminal, so nothing "
-            "is prompted: pass them with --fields-file PATH (a 0600 JSON object) or "
-            "--fields-file - on stdin.",
-            names[0],
-            **details,
-        )
-    return {spec.name: _prompt_field(spec) for spec in missing}
+    names = [spec.name for spec in missing]
+    details: dict[str, Any] = {"missing": names}
+    if step is not None:
+        details["step"] = dict(step)
+    raise _config_error(
+        f"{what} needs the field(s) {', '.join(names)}. Stdin is not a terminal, so nothing "
+        "is prompted: pass them with --fields-file PATH (a 0600 JSON object) or "
+        "--fields-file - on stdin.",
+        names[0],
+        **details,
+    )
 
 
 def _read_order(env: Env, value: str) -> Any:
