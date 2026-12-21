@@ -266,7 +266,7 @@ describe("sort, filters and page live in the address", () => {
   it("takes another page size from the footer", async () => {
     open("/research/runs", Array.from({ length: 45 }, (_, i) => run(`r_${String(i).padStart(8, "0")}`)));
     await table();
-    fireEvent.click(within(screen.getByRole("group", { name: "Pages" })).getByRole("button", { name: /^Rows per page/ }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Pages" })).getByRole("button", { name: /Rows per page$/ }));
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "50" }));
     await waitFor(() => expect(address()).toBe("/research/runs?size=50"), { timeout: 4000 });
     await waitFor(() => expect(listCalls().at(-1)).toEqual(["runs", "list", "--sort", "created", "--page", "1", "--page-size", "50"]));
