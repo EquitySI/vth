@@ -16,7 +16,12 @@ from importlib import resources
 from typing import Any, Final, cast
 
 from vector_trading.errors import ConfigError
-from vector_trading.extensions.contracts import KINDS, Kind, supported_revisions
+from vector_trading.extensions.contracts import (
+    GROUP_OF_KIND,
+    PACKAGE_PLUGIN_KINDS,
+    PluginKind,
+    supported_revisions,
+)
 
 __all__ = [
     "HOST_API_VERSION",
@@ -73,19 +78,9 @@ _ORIGIN = re.compile(
 )
 _PATH = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
 
-_TOOL_KEYS = frozenset(
-    {
-        "kind",
-        "contract_revision",
-        "hosts",
-        "sends",
-        "credentials",
-        "adjusted",
-        "native",
-        "languages",
-    }
-)
-_LANGUAGE = re.compile(r"[a-z][a-z0-9+#-]{0,31}")
+_TOOL_KEYS = frozenset({"kind", "contract_revision", "hosts", "sends", "credentials", "adjusted"})
+#: Keys of the compiled-code packages this core no longer installs: refused by name.
+_NATIVE_KEYS = ("native", "languages")
 _JS_KEYS = frozenset(
     {
         "schema",
@@ -134,18 +129,22 @@ def _strings(where: str, value: Any, key: str, pattern: re.Pattern[str]) -> tupl
 class PackageManifest:
     """``[tool.vth]`` of a Python package: what the package is and what it may reach.
 
-    ``hosts`` is a declaration the person reviews, not a wall (Spec 41 section 5.2).
-    ``adjusted`` is ``None`` when a source does not declare it; ``to_dict`` writes ``adjusted``
-    only when declared and ``native`` and ``languages`` only for a native package."""
+    ``kind`` is ``connector``, ``dataset`` or ``execution`` (a package that still writes the
+    former ``source`` reads as ``dataset``); ``group`` is its entry-point group. ``hosts`` is a
+    declaration the person reviews, not a wall (Spec 41 section 5.2). ``adjusted`` is ``None``
+    when a dataset does not declare it; ``to_dict`` writes ``adjusted`` only when declared."""
 
-    kind: Kind
+    kind: PluginKind
     contract_revision: int
     hosts: tuple[str, ...]
     sends: str
     credentials: tuple[str, ...]
     adjusted: bool | None = None
-    native: bool = False
-    languages: tuple[str, ...] = ()
+
+    @property
+    def group(self) -> str:
+        """The entry-point group of the package's kind."""
+        return GROUP_OF_KIND[self.kind]
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -157,34 +156,31 @@ class PackageManifest:
         }
         if self.adjusted is not None:
             out["adjusted"] = self.adjusted
-        if self.native:
-            out["native"] = True
-            out["languages"] = list(self.languages)
         return out
 
 
-def _native(where: str, table: dict[str, Any]) -> tuple[bool, tuple[str, ...]]:
-    native = table.get("native", False)
-    if not isinstance(native, bool):
-        raise _reject(where, "native must be true or false.")
-    if "languages" in table and not native:
-        raise _reject(where, "languages needs native = true.")
-    if not native:
-        return False, ()
-    languages = _strings(where, table.get("languages", []), "languages", _LANGUAGE)
-    if not languages:
-        raise _reject(where, 'a native package names at least one language, e.g. ["rust"].')
-    return True, languages
+def _package_kind(where: str, kind: Any) -> PluginKind:
+    """The kind of ``[tool.vth] kind``: one of the package kinds, or ``source`` read as
+    ``dataset`` so that a package released before the five kinds still installs."""
+    if kind == "source":
+        return "dataset"
+    if kind not in PACKAGE_PLUGIN_KINDS:
+        raise _reject(
+            where, f"kind must be one of {', '.join(PACKAGE_PLUGIN_KINDS)}; found {kind!r}."
+        )
+    return cast(PluginKind, kind)
 
 
 def parse_package_manifest(pyproject: str) -> PackageManifest:
     """The ``[tool.vth]`` table of a ``pyproject.toml`` text.
 
-    Rules (Spec 41 section 5.1): unknown keys are refused; ``kind`` is ``source``, ``execution``
-    or ``connector``; ``contract_revision`` is an integer this core supports for that kind;
-    ``hosts`` are lower-case host names (``source`` and ``connector`` name at least one,
-    ``execution`` none); ``sends`` is one line saying what data leaves (required for ``source``
-    and ``connector``); ``credentials`` are upper-case field names (``execution`` has none)."""
+    Rules (Spec 41 section 5.1): unknown keys are refused, and ``native`` and ``languages`` by
+    name (a package is Python only); ``kind`` is ``connector``, ``dataset`` or ``execution``
+    (``source`` reads as ``dataset``); ``contract_revision`` is an integer this core supports for
+    that kind; ``hosts`` are lower-case host names (``dataset`` and ``connector`` name at least
+    one, ``execution`` none); ``sends`` is one line saying what data leaves (required for
+    ``dataset`` and ``connector``); ``credentials`` are upper-case field names (``execution`` has
+    none)."""
     where = "pyproject.toml [tool.vth]"
     try:
         document = tomllib.loads(pyproject)
@@ -194,14 +190,19 @@ def parse_package_manifest(pyproject: str) -> PackageManifest:
     table = tool.get("vth") if isinstance(tool, dict) else None
     if not isinstance(table, dict):
         raise _reject(where, "the table is missing; add [tool.vth] with kind, contract_revision.")
+    native = [key for key in _NATIVE_KEYS if key in table]
+    if native:
+        raise _reject(
+            where,
+            f"{', '.join(native)}: compiled code is not installed; a package is Python only. "
+            "Remove the key and ship the package as Python.",
+        )
     extra = sorted(set(table) - _TOOL_KEYS)
     if extra:
         raise _reject(
             where, f"unknown key {', '.join(extra)}; known: {', '.join(sorted(_TOOL_KEYS))}."
         )
-    kind = table.get("kind")
-    if kind not in KINDS:
-        raise _reject(where, f"kind must be one of {', '.join(KINDS)}; found {kind!r}.")
+    kind = _package_kind(where, table.get("kind"))
     revision = table.get("contract_revision")
     if not isinstance(revision, int) or isinstance(revision, bool):
         raise _reject(where, "contract_revision must be an integer.")
@@ -216,9 +217,8 @@ def parse_package_manifest(pyproject: str) -> PackageManifest:
     adjusted = table.get("adjusted")
     if adjusted is not None and not isinstance(adjusted, bool):
         raise _reject(where, "adjusted must be true or false.")
-    if adjusted is not None and kind != "source":
-        raise _reject(where, "adjusted is a field of a source only.")
-    native, languages = _native(where, table)
+    if adjusted is not None and kind != "dataset":
+        raise _reject(where, "adjusted is a field of a dataset package only.")
     credentials = _strings(where, table.get("credentials", []), "credentials", _FIELD)
     if kind == "execution":
         if hosts:
@@ -232,9 +232,7 @@ def parse_package_manifest(pyproject: str) -> PackageManifest:
         if "sends" not in table:
             raise _reject(where, "sends is required: one sentence saying what data leaves.")
         sends = _text(where, table["sends"], "sends", limit=_MAX_SENDS)
-    return PackageManifest(
-        cast(Kind, kind), revision, hosts, sends, credentials, adjusted, native, languages
-    )
+    return PackageManifest(kind, revision, hosts, sends, credentials, adjusted)
 
 
 @dataclass(frozen=True)

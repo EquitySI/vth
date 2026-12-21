@@ -1,8 +1,12 @@
-"""The three extension contracts in one place (Spec 41).
+"""The plugin kinds and the three extension contracts in one place (Spec 41).
+
+The core knows exactly five plugin kinds (``PLUGIN_KINDS``): ``profile``, ``connector``,
+``dataset``, ``execution`` and ``page``. Every other spelling a former document used (``js``,
+``source``, ``broker``, ...) is read through ``plugin_kind`` and never written again.
 
 A package that extends vth imports its types from here. The types are not defined here: the data
 types live in ``services/sources/base.py``, the execution types in ``services/execution`` and the
-broker types in ``connectors``. This module names them, fixes the entry-point groups and the
+connector types in ``connectors``. This module names them, fixes the entry-point groups and the
 contract revisions, and holds ``append_bars``, the one place where a realtime update is written.
 """
 
@@ -99,6 +103,7 @@ __all__ = [
     "CATALOG_KIND_LABELS",
     "CATALOG_PATH",
     "CHANGELOG_MAX",
+    "COMPILED_SUFFIXES",
     "CONNECTOR_CONTRACT_REVISION",
     "CONNECTOR_GROUP",
     "CONNECTOR_MIN_CONTRACT_REVISION",
@@ -115,28 +120,33 @@ __all__ = [
     "FILE_MAX_BYTES",
     "FOLDER_OF_KIND",
     "FOLDER_PATTERN",
+    "FORMER_KINDS",
     "GROUP_OF_KIND",
     "IMAGE_EXTENSIONS",
     "IMAGE_HEIGHT",
     "IMAGE_WIDTH",
     "JS_LIST_ITEM_FIELDS",
     "KINDS",
+    "KIND_FOLDER_PATTERN",
+    "KIND_OF_GROUP",
     "LICENSES",
     "MAX_SHOTS",
-    "MAX_WHEELS",
     "MIN_SHOTS",
     "NAMESPACED_FOLDER_PATTERN",
+    "PACKAGE_PLUGIN_KINDS",
     "PLUGINS_CHANGE_FIELDS",
     "PLUGINS_LIST_FIELDS",
     "PLUGINS_LIST_ITEM_FIELDS",
     "PLUGINS_LIST_ITEM_KINDS",
+    "PLUGIN_KINDS",
+    "PLUGIN_KIND_LABELS",
     "RESERVED_KINDS",
     "SHOT_MAX_BYTES",
     "SOURCE_CONTRACT_REVISION",
     "SOURCE_GROUP",
     "SOURCE_MIN_CONTRACT_REVISION",
     "TIERS",
-    "WHEEL_MAX_BYTES",
+    "V1_KIND_OF",
     "Bar",
     "CatalogKind",
     "Chunk",
@@ -153,6 +163,7 @@ __all__ = [
     "Market",
     "ParentOrder",
     "ParentState",
+    "PluginKind",
     "PluginSource",
     "Refuse",
     "Send",
@@ -167,28 +178,91 @@ __all__ = [
     "no_duplicate_keys",
     "parse_dataset",
     "parse_source_list",
+    "plugin_kind",
     "supported_revisions",
 ]
 
+#: The five plugin kinds of the core (Spec 41 section 1), the one kind list: a market profile, a
+#: connector to a broker, a dataset (a Python data source or a recipe the core downloads), an
+#: execution algorithm and a page (HTML and JS, and Python only when it needs a server).
+PluginKind = Literal["profile", "connector", "dataset", "execution", "page"]
+PLUGIN_KINDS: Final[tuple[PluginKind, ...]] = (
+    "profile",
+    "connector",
+    "dataset",
+    "execution",
+    "page",
+)
+#: The kinds whose entry may be a Python package (``pyproject.toml`` with ``[tool.vth]``). A package
+#: is Python only: no compiled code (the checker's ``PY-ONLY`` rule, the installer's build rule).
+PACKAGE_PLUGIN_KINDS: Final[tuple[PluginKind, ...]] = ("connector", "dataset", "execution")
+#: What the page writes on a kind chip.
+PLUGIN_KIND_LABELS: Final[dict[PluginKind, str]] = {
+    "profile": "Profile",
+    "connector": "Connector",
+    "dataset": "Dataset",
+    "execution": "Execution",
+    "page": "Page",
+}
+#: Every name a former document gave a kind, read as the kind: the catalog kind ``js`` and the
+#: checker type ``plugin`` are pages; a ``source`` package, the checker type ``data`` and the folder
+#: ``data/`` are datasets; the folder ``broker/`` and the list kind ``connectors`` are connectors.
+#: Read only: the core writes the five names.
+FORMER_KINDS: Final[dict[str, PluginKind]] = {
+    "js": "page",
+    "plugin": "page",
+    "source": "dataset",
+    "data": "dataset",
+    "broker": "connector",
+    "connectors": "connector",
+}
+
+
+def plugin_kind(name: str) -> PluginKind:
+    """The kind ``name`` names: one of ``PLUGIN_KINDS``, or a former name of one
+    (``FORMER_KINDS``); ``ConfigError`` for any other text."""
+    if name in PLUGIN_KINDS:
+        return name
+    found = FORMER_KINDS.get(name)
+    if found is None:
+        raise ConfigError(
+            f"kind must be one of {', '.join(PLUGIN_KINDS)}; found {str(name)[:40]!r}."
+        )
+    return found
+
+
+#: The ``[tool.vth] kind`` a package wrote before the five kinds, kept so that a released package
+#: still installs: ``source`` is read as ``dataset``. ``supported_revisions`` takes both spellings.
 Kind = Literal["source", "execution", "connector"]
 KINDS: Final[tuple[Kind, ...]] = ("source", "execution", "connector")
 
-#: The entry-point group of each kind (Spec 41 section 4). The last two are the groups that
-#: ``connectors.registry.ENTRY_POINT_GROUP`` and ``services.execution.plugins.ENTRY_POINT_GROUP``
-#: name; a test keeps the three in step.
+#: The entry-point group of each package kind (Spec 41 section 4). The groups keep their names, so
+#: every installed package, source id, algorithm name and connector id stays valid. The last two
+#: are the groups that ``connectors.registry.ENTRY_POINT_GROUP`` and
+#: ``services.execution.plugins.ENTRY_POINT_GROUP`` name; a test keeps the three in step.
 SOURCE_GROUP: Final = "vector_trading.sources"
 EXECUTION_GROUP: Final = "vector_trading.execution"
 CONNECTOR_GROUP: Final = "vector_trading.connectors"
-GROUP_OF_KIND: Final[dict[Kind, str]] = {
-    "source": SOURCE_GROUP,
+#: The group of a package kind, by its kind and by the former ``[tool.vth]`` spelling ``source``.
+GROUP_OF_KIND: Final[dict[str, str]] = {
+    "dataset": SOURCE_GROUP,
     "execution": EXECUTION_GROUP,
     "connector": CONNECTOR_GROUP,
+    "source": SOURCE_GROUP,
+}
+#: The kind of the packages of each entry-point group.
+KIND_OF_GROUP: Final[dict[str, PluginKind]] = {
+    SOURCE_GROUP: "dataset",
+    EXECUTION_GROUP: "execution",
+    CONNECTOR_GROUP: "connector",
 }
 
-#: The top folder of each kind in a community repository, and the ``--folder`` rule of
-#: ``vth plugins install`` (Spec 37 section 4).
-FOLDER_OF_KIND: Final[dict[Kind, str]] = {
+#: The top folder of each package kind in a version 1 community repository, and the version 1
+#: ``--folder`` rule of ``vth plugins install`` (Spec 37 section 4). A version 2 repository puts
+#: every entry under its kind's own name (``KIND_FOLDER_PATTERN``).
+FOLDER_OF_KIND: Final[dict[str, str]] = {
     "source": "data",
+    "dataset": "data",
     "execution": "execution",
     "connector": "broker",
 }
@@ -197,14 +271,20 @@ FOLDER_PATTERN: Final = r"^(data|execution|broker)/[a-z0-9][a-z0-9-]*$"
 #: the installer's ``--folder`` rule; ``FOLDER_PATTERN`` stays the rule of a catalog line with no
 #: owner.
 NAMESPACED_FOLDER_PATTERN: Final = r"^(data|execution|broker)/[a-z0-9][a-z0-9.-]*$"
+#: A version folder of a package in a version 2 repository: ``<kind>/<owner>/<name>/<version>``.
+KIND_FOLDER_PATTERN: Final = (
+    r"^(connector|dataset|execution)/[a-z0-9]+(?:-[a-z0-9]+)*/[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
+    r"/\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.-]{1,32})?$"
+)
 
 #: Where the catalog of the community repository is: ``index.json`` at the repository root
 #: (Spec 41 section 15.1).
 CATALOG_PATH: Final = "index.json"
 
-#: The kinds of a catalog entry (Spec 41 section 15, CCR-41-7): the three package kinds above, a JS
-#: plugin, a market profile and a dataset recipe. The last three are copy kinds: a version is an
-#: immutable folder of plain files (a profile may instead be built in), never code that pip builds.
+#: The kind of a line of a version 1 catalog (Spec 41 section 15, CCR-41-7) and the ``kind`` the
+#: change API and the Plugins page still read: a JS plugin (``js``), a Python package (``source``,
+#: ``execution``, ``connector``), a market profile and a dataset recipe.
+#: ``CatalogEntry.plugin_kind`` is the kind of the five; a version 2 line names only those.
 CatalogKind = Literal["js", "source", "execution", "connector", "profile", "dataset"]
 CATALOG_KINDS: Final[tuple[CatalogKind, ...]] = (
     "js",
@@ -214,30 +294,46 @@ CATALOG_KINDS: Final[tuple[CatalogKind, ...]] = (
     "profile",
     "dataset",
 )
+#: The version 1 kinds whose versions are folders of plain files: a JS plugin, a profile (which may
+#: instead be built in) and a dataset recipe; never code that pip builds.
 COPY_KINDS: Final[tuple[CatalogKind, ...]] = ("js", "profile", "dataset")
 #: Kinds the catalog reserves and refuses until a card builds them (Bot Dock templates, Spec 39).
 RESERVED_KINDS: Final = ("bot-template",)
-#: The top folder of each catalog kind in the community repository: ``plugins/<owner>/<name>/
-#: <version>`` for a copy kind and ``data|execution|broker/<owner>.<slug>`` for a package.
+#: The top folder of each version 1 catalog kind: ``plugins/<owner>/<name>/<version>`` for a copy
+#: kind and ``data|execution|broker/<owner>.<slug>`` for a package.
 CATALOG_KIND_FOLDER: Final[dict[CatalogKind, str]] = {
     "js": "plugins",
     "profile": "profiles",
     "dataset": "datasets",
-    "source": FOLDER_OF_KIND["source"],
-    "execution": FOLDER_OF_KIND["execution"],
-    "connector": FOLDER_OF_KIND["connector"],
+    "source": "data",
+    "execution": "execution",
+    "connector": "broker",
 }
-#: What the page writes on a kind chip.
+#: The kind of each version 1 catalog kind.
+V1_KIND_OF: Final[dict[CatalogKind, PluginKind]] = {
+    "js": "page",
+    "source": "dataset",
+    "execution": "execution",
+    "connector": "connector",
+    "profile": "profile",
+    "dataset": "dataset",
+}
+#: What the page writes on a kind chip, by version 1 catalog kind.
 CATALOG_KIND_LABELS: Final[dict[CatalogKind, str]] = {
-    "js": "Plugin",
-    "source": "Data",
-    "execution": "Execution",
-    "connector": "Broker",
-    "profile": "Profile",
-    "dataset": "Dataset",
+    kind: PLUGIN_KIND_LABELS[plugin] for kind, plugin in V1_KIND_OF.items()
 }
 #: ``official`` exactly when the owner is ``equitysi``; derived, never a field an author sets.
 TIERS: Final = ("official", "community")
+
+#: Compiled code no plugin may hold (the checker's ``PY-ONLY`` rule): native libraries, objects,
+#: archives of built code and the sources and build files of compiled languages. A plugin is Python,
+#: or HTML and JS for a page.
+COMPILED_SUFFIXES: Final = (
+    ".so", ".pyd", ".dll", ".dylib", ".o", ".obj", ".a", ".lib", ".exe", ".whl", ".egg",
+    ".wasm", ".node", ".jar", ".class",
+    ".rs", ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".pyx", ".pxd", ".cu",
+    ".go", ".zig", ".f90", ".cmake",
+)  # fmt: skip
 
 #: The JSON of ``vth plugins list`` (``vt.plugins.list.v1``) and of the changes
 #: (``vt.plugins.change.v1``), fixed here so that the command and the Plugins page agree
@@ -263,7 +359,9 @@ PLUGINS_LIST_ITEM_FIELDS: Final = (
     "display",
     "tier",
 )
-PLUGINS_LIST_ITEM_KINDS: Final = ("connectors", "execution", "source", "profile", "dataset")
+#: The ``kind`` of a ``vth plugins list`` item: the kinds that install through ``vth plugins``
+#: (a page lists through ``vth plugins js-list``).
+PLUGINS_LIST_ITEM_KINDS: Final = ("connector", "execution", "dataset", "profile")
 PLUGINS_CHANGE_FIELDS: Final = (
     "action",
     "name",
@@ -297,9 +395,10 @@ if TYPE_CHECKING:
     EXECUTION_CONTRACT_REVISION: Final = EXEC_CONTRACT_REVISION
 
 
-def supported_revisions(kind: Kind) -> tuple[int, int]:
-    """The ``(lowest, highest)`` ``contract_revision`` this core accepts for ``kind``."""
-    if kind == "source":
+def supported_revisions(kind: str) -> tuple[int, int]:
+    """The ``(lowest, highest)`` ``contract_revision`` this core accepts for the package kind
+    ``kind`` (``dataset``, ``execution`` or ``connector``; the former ``source`` is ``dataset``)."""
+    if kind in ("dataset", "source"):
         return SOURCE_MIN_CONTRACT_REVISION, SOURCE_CONTRACT_REVISION
     if kind == "execution":
         revision: int = __getattr__("EXEC_CONTRACT_REVISION")
@@ -467,8 +566,6 @@ FILE_MAX_BYTES: Final = 5_000_000
 DESCRIPTION_MAX: Final = 8_000
 CHANGELOG_MAX: Final = 20_000
 MIN_SHOTS: Final = 2
-MAX_WHEELS: Final = 16
-WHEEL_MAX_BYTES: Final = 15_000_000
 MAX_SHOTS: Final = 6
 IMAGE_EXTENSIONS: Final = {".webp": "webp", ".png": "png", ".jpg": "jpg"}
 

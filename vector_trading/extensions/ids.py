@@ -85,7 +85,9 @@ _PIP_SEPARATORS = re.compile(r"[-_.]+")
 @dataclass(frozen=True)
 class LegacyPackage:
     """One of the seven packages that shipped before the namespace: it keeps its distribution
-    name, module and version, and is owned by ``equitysi``; ``slug`` is the folder name."""
+    name, module and version, and is owned by ``equitysi``; ``slug`` is the folder name. ``kind``
+    and ``folder`` are those of a version 1 catalog line; ``plugin_kind`` is its kind and
+    ``entry_folder`` its folder in a version 2 repository (``dataset/equitysi/okx``)."""
 
     name: str
     slug: str
@@ -99,6 +101,14 @@ class LegacyPackage:
     @property
     def id(self) -> str:
         return f"{MAINTAINER_OWNER}.{self.slug}"
+
+    @property
+    def plugin_kind(self) -> str:
+        return "dataset" if self.kind == "source" else self.kind
+
+    @property
+    def entry_folder(self) -> str:
+        return f"{self.plugin_kind}/{MAINTAINER_OWNER}/{self.slug}"
 
 
 def _legacy(

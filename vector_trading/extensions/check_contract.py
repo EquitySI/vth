@@ -23,8 +23,9 @@ import httpx
 
 from vector_trading.extensions.check_stream import replay_stream
 from vector_trading.extensions.contracts import GROUP_OF_KIND, DownloadRequest, Http, parse_dataset
+from vector_trading.extensions.entry import parse_profile_file
 from vector_trading.extensions.manifest import parse_js_manifest
-from vector_trading.extensions.rules import KIND_OF, PACKAGE_TYPES, Finding
+from vector_trading.extensions.rules import KIND_OF, PACKAGE_FORMS, Finding
 
 if TYPE_CHECKING:
     from vector_trading.extensions.check import Subject
@@ -244,6 +245,8 @@ def _run_profile(subject: Subject) -> list[Finding]:
             path = f"built_in {subject.built_in}"
             text = (BUILTIN_DIR / f"{subject.built_in}.yaml").read_text(encoding="utf-8")
         try:
+            if subject.built_in is None:
+                text = parse_profile_file(text).setup  # the setup object the core loads
             profile = parse_profile(text)
             days = _core.TradingCalendar(profile).trading_days(*_CALENDAR_WEEK)
         except Exception as exc:  # the core's loader reports every problem in its message
@@ -355,7 +358,7 @@ def _run_plugin(subject: Subject) -> list[Finding]:
 def step_contract(subject: Subject) -> list[Finding]:
     if not subject.manifest_ok or not subject.syntax_ok:
         return []
-    if subject.type in PACKAGE_TYPES:
+    if subject.type in PACKAGE_FORMS:
         return _run_package(subject)
     if subject.type == "profile":
         return _run_profile(subject)

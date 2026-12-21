@@ -98,7 +98,51 @@ def test_the_entry_point_groups_are_the_ones_core_reads() -> None:
     assert CONNECTOR_GROUP == registry.ENTRY_POINT_GROUP
     assert EXECUTION_GROUP == execution_plugins.ENTRY_POINT_GROUP
     assert SOURCE_GROUP == "vector_trading.sources"
-    assert set(GROUP_OF_KIND) == set(KINDS) == {"source", "execution", "connector"}
+    assert set(KINDS) == {"source", "execution", "connector"}
+    assert set(GROUP_OF_KIND) == {"dataset", "source", "execution", "connector"}
+    assert GROUP_OF_KIND["dataset"] == GROUP_OF_KIND["source"] == SOURCE_GROUP
+    assert contracts.KIND_OF_GROUP == {
+        SOURCE_GROUP: "dataset", EXECUTION_GROUP: "execution", CONNECTOR_GROUP: "connector",
+    }  # fmt: skip
+
+
+# ------------------------------------------------------------------------- the five kinds
+
+
+def test_the_core_knows_exactly_five_plugin_kinds() -> None:
+    assert contracts.PLUGIN_KINDS == ("profile", "connector", "dataset", "execution", "page")
+    assert contracts.PACKAGE_PLUGIN_KINDS == ("connector", "dataset", "execution")
+    assert list(contracts.PLUGIN_KIND_LABELS) == list(contracts.PLUGIN_KINDS)
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        ("js", "page"),
+        ("plugin", "page"),
+        ("source", "dataset"),
+        ("data", "dataset"),
+        ("broker", "connector"),
+        ("connectors", "connector"),
+        *[(kind, kind) for kind in ("profile", "connector", "dataset", "execution", "page")],
+    ],
+)
+def test_every_former_kind_name_maps_to_one_of_the_five(name: str, kind: str) -> None:
+    assert contracts.plugin_kind(name) == kind
+
+
+@pytest.mark.parametrize("name", ["", "python", "bot-template", "Page", "brokers", "wheel"])
+def test_any_other_kind_name_is_refused(name: str) -> None:
+    with pytest.raises(ConfigError, match="kind must be one of profile, connector, dataset"):
+        contracts.plugin_kind(name)
+
+
+def test_every_catalog_kind_of_version_1_has_one_plugin_kind() -> None:
+    assert contracts.V1_KIND_OF == {
+        "js": "page", "source": "dataset", "execution": "execution",
+        "connector": "connector", "profile": "profile", "dataset": "dataset",
+    }  # fmt: skip
+    assert set(contracts.V1_KIND_OF) == set(contracts.CATALOG_KINDS)
 
 
 def test_the_revisions_are_the_ones_core_enforces() -> None:
@@ -373,7 +417,7 @@ credentials = ["API_KEY"]
 def test_a_manifest_is_read() -> None:
     parsed = parse_package_manifest(GOOD)
     assert parsed.to_dict() == {
-        "kind": "source",
+        "kind": "dataset",
         "contract_revision": 1,
         "hosts": ["api.example.com", "data.example.com:8443"],
         "sends": "The symbol list, to api.example.com.",
@@ -1100,6 +1144,7 @@ def test_the_catalog_listing_is_the_one_of_the_page() -> None:
         "name": "yahoo-chart",
         "title": "Yahoo chart",
         "kind": "js",
+        "plugin_kind": "page",
         "summary": "Candles from Yahoo.",
         "tags": ["chart"],
         "license": "MIT",
@@ -1488,9 +1533,19 @@ def test_the_spec_folder_rule_is_the_code_rule() -> None:
         assert not re.fullmatch(contracts.FOLDER_PATTERN, bad)
     assert contracts.FOLDER_OF_KIND == {
         "source": "data",
+        "dataset": "data",
         "execution": "execution",
         "connector": "broker",
     }
+    version = "connector/kimnt93/okx-live/1.2.0"
+    assert re.fullmatch(contracts.KIND_FOLDER_PATTERN, version)
+    for bad in (
+        "broker/kimnt93/okx/1.0.0",
+        "page/kimnt93/x/1.0.0",
+        "dataset/kimnt93/x",
+        "dataset/k/x/1.0",
+    ):
+        assert not re.fullmatch(contracts.KIND_FOLDER_PATTERN, bad), bad
 
 
 # ------------------------------------------------------------------ names loaded on first use
