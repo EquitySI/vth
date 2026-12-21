@@ -475,6 +475,11 @@ describe("the shared base at the design's commit", () => {
     fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
     expect(screen.queryByRole("dialog", { name: "Jobs" })).toBeNull();
     expect(trigger).toHaveFocus();
+    // Escape is the layer's, as for every popup: it still closes it and gives the focus back.
+    fireEvent.click(trigger);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Open all jobs" }), { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Jobs" })).toBeNull();
+    expect(trigger).toHaveFocus();
   });
 
   it("SB-10: draws steps in one column, a stack that grows and a grid of so many columns", () => {
