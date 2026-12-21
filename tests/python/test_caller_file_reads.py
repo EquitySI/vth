@@ -798,6 +798,10 @@ COVERED_ELSEWHERE: dict[tuple[str, str], str] = {
     ("chat files add", "encoded"): "a switch: stdin holds base64 (UX11-38)",
     ("chat send", "files"): "names of files already in the session folder: services.chat.files (UX11-38)",
     ("chat harnesses set", "path"): "a program to run later, not a file read",
+    **{("bots commands add", p): "runner._typed_local: only a person's own terminal; the gateway,"
+       " bots and the phone are refused (FINAL-03; tests/cli/test_bot_commands_cmd.py)"
+       for p in ("program", "cwd", "files")},
+    ("bots commands add", "replace"): "a flag",
     ("chat harnesses set", "harness_home"): "a folder searched for a program, not a file read",
     ("tui", "binary"): "a program to run; gateway=False",
     ("sources groups", "source"): "a source id",

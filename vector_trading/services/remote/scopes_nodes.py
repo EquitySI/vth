@@ -17,10 +17,17 @@ input (Spec 30 section 3.9).
 from __future__ import annotations
 
 import functools
+import shlex
 from collections.abc import Mapping
 from typing import Any
 
+from vector_trading.product import PROG
+from vector_trading.services.remote.errors import CommandForbidden
 from vector_trading.services.remote.scopes import MOBILE, SCOPES, OptionKind, Rule
+
+#: Commands that run only when the person types them on the PC's own terminal (Spec 32 section
+#: 10.16): every device scope refuses them, and so do the bot scopes.
+TERMINAL_ONLY: frozenset[str] = frozenset({"bots commands add", "bots secrets set"})
 
 WORKER: Mapping[str, Rule] = {
     "version": Rule("version", 0, 0, {}),
@@ -175,12 +182,25 @@ def rules_for(scope: str) -> Mapping[str, Rule]:
     return NODE_SCOPES.get(scope, {})
 
 
+def terminal_only(command: str, argv: list[str]) -> CommandForbidden:
+    """The refusal of a :data:`TERMINAL_ONLY` command (reason ``terminal``): it names the command
+    for the person to type on the PC."""
+    refusal = CommandForbidden(command, "terminal")
+    refusal.args = (
+        f"'{command}' works only on a command the person types on the PC's own terminal; "
+        f"type it there: {shlex.join([PROG, *argv])}",
+    )
+    return refusal
+
+
 __all__ = [
     "NODE_SCOPES",
     "OPERATOR_COMMANDS",
     "OPERATOR_DENIED_OPTIONS",
     "OPERATOR_NEVER",
+    "TERMINAL_ONLY",
     "WORKER",
     "operator_rules",
     "rules_for",
+    "terminal_only",
 ]

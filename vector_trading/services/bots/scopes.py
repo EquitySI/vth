@@ -13,12 +13,12 @@ from vector_trading.services.bots.errors import BotConfirmRequired, BotForbidden
 from vector_trading.services.remote.errors import CommandForbidden
 from vector_trading.services.remote.scopes import (
     MOBILE,
-    TERMINAL_ONLY,
     OptionKind,
     Parsed,
     Rule,
     parse,
 )
+from vector_trading.services.remote.scopes_nodes import TERMINAL_ONLY
 
 #: The bindings of the head scope (Spec 32 section 5.4).
 BIND_SELF: Final = "self"

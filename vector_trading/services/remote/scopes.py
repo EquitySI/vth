@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
 from vector_trading.cli import runner
-from vector_trading.product import PROG
 from vector_trading.services.remote import scopes_refused as refused
 from vector_trading.services.remote.audit_command import resolve
 from vector_trading.services.remote.errors import CommandForbidden
@@ -38,24 +36,6 @@ class Parsed:
 
 
 GLOBAL_FLAGS: Mapping[str, OptionKind] = {"--json": "flag", "--quiet": "flag"}
-
-#: Commands that work only on a command the person types on the PC's own terminal (Spec 32
-#: section 10.16): no device scope, bot scope or gateway call runs them.
-TERMINAL_ONLY: frozenset[str] = frozenset({"bots commands add", "bots secrets set"})
-
-
-class TerminalOnly(CommandForbidden):
-    """The refusal of a :data:`TERMINAL_ONLY` command: reason ``terminal``, naming the command
-    for the person to type on the PC."""
-
-    def __init__(self, command: str, argv: list[str]) -> None:
-        super().__init__(command, "terminal")
-        typed = " ".join(shlex.quote(word) for word in [PROG, *argv])
-        self.args = (
-            f"'{command}' works only on a command the person types on the PC's own terminal; "
-            f"type it there: {typed}",
-        )
-
 
 # The allowed command paths from Spec 30 section 4.1
 MOBILE: Mapping[str, Rule] = {
@@ -471,8 +451,6 @@ REFUSED: frozenset[str] = frozenset(
         "bots schedules preview",
         "bots schedules run-due",
         "bots schedules daemon",
-        # Spec 32 section 10.16: a log can hold a script's output; commands and secrets are set
-        # on the PC's own terminal.
         "bots schedules log",
         "bots commands add",
         "bots commands list",
@@ -514,8 +492,10 @@ def parse(argv: list[str], rules: Mapping[str, Rule]) -> Parsed:
     matched_path, k = resolved
 
     # 3. Scope; a terminal-only command names the command to type instead
+    from vector_trading.services.remote.scopes_nodes import TERMINAL_ONLY, terminal_only
+
     if matched_path in TERMINAL_ONLY:
-        raise TerminalOnly(matched_path, list(argv))
+        raise terminal_only(matched_path, argv)
     if matched_path not in rules:
         raise CommandForbidden(matched_path, "command")
 
@@ -606,11 +586,9 @@ __all__ = [
     "MOBILE",
     "REFUSED",
     "SCOPES",
-    "TERMINAL_ONLY",
     "OptionKind",
     "Parsed",
     "Rule",
-    "TerminalOnly",
     "check",
     "parse",
 ]

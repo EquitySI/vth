@@ -690,7 +690,7 @@ Add `--json` to read results as data. Errors print `Error [CODE]: message`.
 ```markdown
 ---
 name: schedules
-description: Create, change, pause, resume, delete and run schedules that start a chat turn of a bot, or a command the user registered, at set times.
+description: Create, change, pause, resume, delete and run schedules that start a chat turn of a bot at set times.
 ---
 
 # Schedules

@@ -962,12 +962,9 @@ def test_a_registered_command_outside_the_scope_keeps_its_path() -> None:
 def test_no_device_registers_and_the_refusal_names_the_command(
     argv: list[str], path: str, scope: str
 ) -> None:
-    from vector_trading.services.remote.scopes import TerminalOnly
-
     root_command()
-    with pytest.raises(TerminalOnly) as caught:
+    with pytest.raises(CommandForbidden) as caught:
         check(argv, scope)
-    assert isinstance(caught.value, CommandForbidden)
     assert (caught.value.command, caught.value.reason) == (path, "terminal")
     assert str(caught.value) == (
         f"'{path}' works only on a command the person types on the PC's own terminal; "

@@ -33,7 +33,7 @@ SCHEDULES_SKILL: Final = (
     "---\n"
     "name: schedules\n"
     "description: Create, change, pause, resume, delete and run schedules that start a"
-    " chat turn of a bot, or a command the user registered, at set times.\n"
+    " chat turn of a bot at set times.\n"
     "---\n"
     "\n"
     "# Schedules\n"
