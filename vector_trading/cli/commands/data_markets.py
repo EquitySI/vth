@@ -54,6 +54,19 @@ def _http(env: Env) -> "Iterator[Http]":
         own.close()
 
 
+def _for(http: "Http", market_id: str) -> "Http":
+    """``http`` bound to the hosts of the source that ranks ``market_id`` (Spec 41 section 5.2);
+    a market whose source is not installed reaches no host."""
+    from vector_trading.services import markets
+    from vector_trading.services.sources import SOURCES
+
+    broker = markets.get(market_id).broker
+    cls = SOURCES.get(broker)
+    if cls is None:
+        return http.bound(broker, (), 0.0)
+    return http.bound(cls.id, cls.hosts or (), cls.min_delay)
+
+
 def _value(value: float | None) -> str:
     return "" if value is None else f"{value:,.0f}"
 
@@ -126,7 +139,9 @@ def markets_list(env: Env) -> Result:
     from vector_trading.services import markets, symbol_lists
 
     with _http(env) as http:
-        items = [symbol_lists.get(env.settings, m.id, http) for m in markets.available()]
+        items = [
+            symbol_lists.get(env.settings, m.id, _for(http, m.id)) for m in markets.available()
+        ]
     return Result("vt.data.markets.v1", {"items": items}, lambda: _list_text(items))
 
 
@@ -145,7 +160,7 @@ def markets_set(
     if not names:
         raise ConfigError(f"give the symbols of {market} as a comma-separated list.")
     with _http(env) as http:
-        found = symbol_lists.save(env.settings, market, names, http)
+        found = symbol_lists.save(env.settings, market, names, _for(http, market))
     return Result("vt.data.markets.market.v1", found, lambda: _market_text(found))
 
 
@@ -155,7 +170,7 @@ def markets_reset(env: Env, market: _MARKET) -> Result:
     from vector_trading.services import symbol_lists
 
     with _http(env) as http:
-        found = symbol_lists.reset(env.settings, market, http)
+        found = symbol_lists.reset(env.settings, market, _for(http, market))
     return Result("vt.data.markets.market.v1", found, lambda: _market_text(found))
 
 
@@ -169,6 +184,6 @@ def markets_find(
     from vector_trading.services import symbol_lists
 
     with _http(env) as http:
-        items = symbol_lists.find(env.settings, market, query, http)
+        items = symbol_lists.find(env.settings, market, query, _for(http, market))
     text = _entries_table(items) if items else f"No symbol of {market} holds that text."
     return Result("vt.data.markets.find.v1", {"items": items}, text)

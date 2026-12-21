@@ -112,7 +112,7 @@ class BinanceSource(Source):
 
     def rank(self, market: Market, http: Http) -> list[Ranked]:
         """Every tradable pair by its quote volume of the 24-hour tickers."""
-        self.http = http
+        self.http = self._bound(http)
         listed = self.symbols(market, limit=100_000)
         url = (
             f"{FUTURES}/fapi/v1/ticker/24hr"
@@ -121,7 +121,7 @@ class BinanceSource(Source):
         )
         values = {
             str(row.get("symbol")): traded_value(row.get("quoteVolume"))
-            for row in http.get_json(url) or []
+            for row in self.http.get_json(url) or []
             if isinstance(row, dict)
         }
         return by_value(listed, values)

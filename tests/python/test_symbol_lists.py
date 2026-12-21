@@ -758,3 +758,50 @@ def test_a_person_whose_network_is_down_gets_the_source_named_and_no_list(person
     error = person.error("data", "markets", "reset", "binance_spot")
     assert error["code"] != "INTERNAL" and error["message"]
     assert not person.file("binance_spot").exists()
+
+
+class Moving(Vendors):
+    """The recorded vendors, except that each read in ``moves`` answers a redirect."""
+
+    def __init__(self, moves: dict[tuple[str, str], str]) -> None:
+        super().__init__()
+        self.moves = moves
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        target = self.moves.get((request.url.host, request.url.path))
+        if target is None:
+            return super().__call__(request)
+        self.requests.append(request)
+        return httpx.Response(302, headers={"Location": target})
+
+
+@pytest.mark.parametrize(
+    ("market", "read", "target", "message"),
+    [
+        ("binance_spot", ("data-api.binance.vision", "/api/v3/ticker/24hr"),
+         "https://api.dnse.com.vn/chart-api/symbols", "asked for api.dnse.com.vn"),
+        ("binance_perp", ("fapi.binance.com", "/fapi/v1/ticker/24hr"),
+         "http://fapi.binance.com/fapi/v1/ticker/24hr", "left https"),
+        ("dnse_stock", ("api.dnse.com.vn", "/chart-api/symbols"),
+         "https://data-api.binance.vision/api/v3/ticker/24hr",
+         "asked for data-api.binance.vision"),
+        ("dnse_stock", ("api.dnse.com.vn", "/chart-api/symbols"),
+         "http://api.dnse.com.vn/chart-api/symbols", "left https"),
+    ],
+)  # fmt: skip
+def test_ranking_reaches_only_the_hosts_of_the_source_that_ranks(
+    tmp_path: Path, market: str, read: tuple[str, str], target: str, message: str
+) -> None:
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    data_cache.clear()
+    home = Home(settings, Moving({read: target}))
+    error = home.error("data", "markets", "reset", market)
+    assert message in error["message"]
+    assert not home.file(market).exists()
+    broker = market.partition("_")[0]
+    own = {"binance": {"data-api.binance.vision", "fapi.binance.com"},
+           "dnse": {"api.dnse.com.vn", "datafeed-krx.dnse.com.vn"}}[broker]  # fmt: skip
+    sent = [(r.url.scheme, r.url.host) for r in home.vendors.requests]
+    assert sent and {host for _, host in sent} <= own
+    assert {scheme for scheme, _ in sent} == {"https"}
+    data_cache.clear()

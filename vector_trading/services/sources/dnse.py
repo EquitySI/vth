@@ -276,7 +276,7 @@ class DnseSource(Source):
     def rank(self, market: Market, http: Http) -> list[Ranked]:
         """The default stocks are the VN100 basket in DNSE's order (HOSE only), and the default
         futures every contract; DNSE serves no traded values."""
-        self.http = http
+        self.http = self._bound(http)
         if market.id == "futures":
             return [Ranked(symbol, name) for symbol, name in _FUTURES]
         if market.id == "hose":

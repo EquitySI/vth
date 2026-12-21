@@ -20,7 +20,7 @@ from importlib import metadata
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal
-from urllib.parse import unquote, urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit
 
 from vector_trading.errors import DataError
 from vector_trading.services.plugin_sources import _clean, _normalize, namespaced_id
@@ -111,12 +111,21 @@ def _child_env(base: Mapping[str, str]) -> dict[str, str]:
 
 
 def _strip_url(url: str) -> str:
-    """``url`` without a user or password."""
+    """``url`` as its scheme, host (with port) and path only: no user, password, query or
+    fragment. A URL that does not parse keeps its cleaned text up to the first ``?`` or ``#``."""
     try:
         parts = urlsplit(url)
+        host = parts.hostname or ""
+        port = parts.port
     except ValueError:
-        return _clean(url)
-    return _clean(urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2])))
+        return _clean(re.split(r"[?#]", url, maxsplit=1)[0])
+    if ":" in host:
+        host = f"[{host}]"  # an IPv6 address
+    netloc = host if port is None else f"{host}:{port}"
+    rest = url.strip()[len(parts.scheme) + 1 :] if parts.scheme else url.strip()
+    slashes = "//" if parts.netloc or rest.startswith("//") else ""
+    scheme = f"{parts.scheme}:" if parts.scheme else ""
+    return _clean(f"{scheme}{slashes}{netloc}{parts.path}")
 
 
 def _source(dist: metadata.Distribution) -> dict[str, Any] | None:
