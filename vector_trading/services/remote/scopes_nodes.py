@@ -4,8 +4,10 @@
   ``nodes ready``. Dispatched compute jobs go through the node routes of ``vth serve --node``
   (``server/node_routes.py``), checked by ``services/dispatch/rules.py``.
 - ``operator``: a laptop or desktop paired with the main. Everything the ``mobile`` scope reads,
-  plus starting backtests, optimizations and data downloads, paper control, schedules, halting an
-  account and the job list. Never a live run, a key, an account's setup, pairing or devices.
+  plus starting backtests, optimizations and data downloads, paper control, schedules (a command
+  schedule of a registered command included), run logs, halting an account and the job list.
+  Never a live run, a key, an account's setup, pairing or devices, and never registering a command
+  or a secret.
 
 An operator command takes the options of the command itself, less :data:`OPERATOR_DENIED_OPTIONS`
 (another home, or a file on the main named by path), and the gateway runs it with no standard
@@ -50,7 +52,9 @@ OPERATOR_COMMANDS: frozenset[str] = frozenset(
         "bots schedules status",
         "bots schedules run",
         "bots schedules runs",
+        "bots schedules log",
         "bots schedules board",
+        "bots commands list",
         "connectors halt",
         "jobs list",
         "jobs show",
@@ -88,6 +92,12 @@ OPERATOR_NEVER: frozenset[str] = frozenset(
         "connectors cancel",
         "jobs retry",
         "jobs import",
+        # Spec 32 section 10.16: registered and removed on the main's own terminal only.
+        "bots commands add",
+        "bots commands remove",
+        "bots secrets set",
+        "bots secrets list",
+        "bots secrets delete",
     }
 )
 

@@ -55,6 +55,8 @@ SELF_ALLOWED = frozenset(
         "bots schedules delete",
         "bots schedules run",
         "bots schedules runs",
+        "bots schedules log",
+        "bots commands list",
     }
 )
 
@@ -621,3 +623,83 @@ def test_property_accepted_head_argv_stays_in_the_department() -> None:
             assert path in SELF_ALLOWED, (argv, path)
 
     assert accepted >= 100
+
+
+# -- command schedules, run logs and registration (Spec 32 sections 5.3, 5.4, 10.16, 10.17) -------
+
+
+@pytest.mark.parametrize("target", ["lead", "scout"])
+def test_a_head_reads_logs_and_commands_and_adds_a_command_schedule_in_its_department(
+    target: str,
+) -> None:
+    head = _make_bot(HEAD_ID)
+    for argv, path in (
+        (["bots", "schedules", "log", target, "login.20260105T090000Z"], "bots schedules log"),
+        (["bots", "schedules", "log", target, "r.20260105T090000Z", "--tail", "5"], "bots schedules log"),
+        (["bots", "commands", "list", target], "bots commands list"),
+        (
+            ["bots", "schedules", "add", target, "login", "--command", "broker-login",
+             "--every", "1d"],
+            "bots schedules add",
+        ),
+    ):  # fmt: skip
+        assert check_head(argv, head, DEPARTMENT, MEMBERS) == path
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["bots", "schedules", "log", "runner", "r.20260105T090000Z"],
+        ["bots", "commands", "list", "father"],
+        ["bots", "schedules", "add", "runner", "login", "--command", "x-y", "--every", "1d"],
+    ],
+)
+def test_a_head_is_refused_another_department(argv: list[str]) -> None:
+    with pytest.raises(BotForbidden) as caught:
+        check_head(argv, _make_bot(HEAD_ID), DEPARTMENT, MEMBERS)
+    assert caught.value.details["reason"] == "department"
+
+
+@pytest.mark.parametrize("origin", ["local", "remote", "schedule"])
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["bots", "commands", "add", "scout", "login", "--program", "/bin/true"],
+        ["bots", "commands", "add", "lead", "login", "--program", "/bin/true"],
+        ["bots", "secrets", "set", "scout", "API_KEY"],
+    ],
+)
+def test_a_head_never_registers_and_is_told_the_command_to_give(
+    argv: list[str], origin: str
+) -> None:
+    with pytest.raises(BotConfirmRequired) as caught:
+        check_head(argv, _make_bot(HEAD_ID), DEPARTMENT, MEMBERS, origin=origin)
+    assert caught.value.details == {"command": " ".join(argv[:3]), "reason": "terminal"}
+    assert f"ask the user to type: vth {' '.join(argv)}" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["bots", "commands", "remove", "scout", "login"],
+        ["bots", "secrets", "list", "scout"],
+        ["bots", "secrets", "delete", "scout", "API_KEY"],
+    ],
+)
+def test_a_head_has_no_other_command_or_secret_path(argv: list[str]) -> None:
+    with pytest.raises(BotForbidden) as caught:
+        check_head(argv, _make_bot(HEAD_ID), DEPARTMENT, MEMBERS)
+    assert caught.value.details["reason"] == "command"
+
+
+def test_a_head_on_a_phone_reads_a_members_log_but_adds_no_command_schedule() -> None:
+    head = _make_bot(HEAD_ID)
+    log = ["bots", "schedules", "log", "scout", "r.20260105T090000Z"]
+    assert check_head(log, head, DEPARTMENT, MEMBERS, origin="remote") == "bots schedules log"
+    add = ["bots", "schedules", "add", "lead", "login", "--command", "x-y", "--every", "1d"]
+    with pytest.raises(BotConfirmRequired) as caught:
+        check_head(add, head, DEPARTMENT, MEMBERS, origin="remote")
+    assert caught.value.details["reason"] == "remote"
+    with pytest.raises(BotConfirmRequired) as caught:
+        check_head(add, head, DEPARTMENT, MEMBERS, origin="schedule")
+    assert caught.value.details["reason"] == "schedule"

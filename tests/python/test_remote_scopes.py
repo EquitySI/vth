@@ -943,3 +943,71 @@ def test_a_registered_command_outside_the_scope_keeps_its_path() -> None:
         check(["runs", "delete", TYPED_WORD])
     assert (exc.value.reason, exc.value.command) == ("command", "runs delete")
     assert TYPED_WORD not in str(exc.value)
+
+
+# -- command schedules, run logs and registration (Spec 32 sections 10.16, 10.17) ----------------
+
+
+@pytest.mark.parametrize("scope", ["mobile", "operator"])
+@pytest.mark.parametrize(
+    ("argv", "path"),
+    [
+        (
+            ["bots", "commands", "add", "ops", "login", "--program", "/bin/true"],
+            "bots commands add",
+        ),
+        (["bots", "secrets", "set", "ops", "API_KEY"], "bots secrets set"),
+    ],
+)
+def test_no_device_registers_and_the_refusal_names_the_command(
+    argv: list[str], path: str, scope: str
+) -> None:
+    from vector_trading.services.remote.scopes import TerminalOnly
+
+    root_command()
+    with pytest.raises(TerminalOnly) as caught:
+        check(argv, scope)
+    assert isinstance(caught.value, CommandForbidden)
+    assert (caught.value.command, caught.value.reason) == (path, "terminal")
+    assert str(caught.value) == (
+        f"'{path}' works only on a command the person types on the PC's own terminal; "
+        f"type it there: vth {' '.join(argv)}"
+    )
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["bots", "schedules", "log", "ops", "login.20260105T090000Z"],
+        ["bots", "commands", "list", "ops"],
+        ["bots", "commands", "remove", "ops", "login"],
+        ["bots", "secrets", "list", "ops"],
+        ["bots", "secrets", "delete", "ops", "API_KEY"],
+        ["bots", "schedules", "add", "ops", "login", "--command", "x-y", "--every", "1d"],
+    ],
+)
+def test_the_phone_reads_no_log_and_no_command(argv: list[str]) -> None:
+    root_command()
+    with pytest.raises(CommandForbidden) as caught:
+        check(argv)
+    assert caught.value.reason == "command"
+
+
+def test_the_operator_adds_a_command_schedule_and_reads_logs_and_commands() -> None:
+    root_command()
+    add = ["bots", "schedules", "add", "ops", "login", "--command", "x-y", "--every", "1d"]
+    assert check(add, "operator") == "bots schedules add"
+    assert check([*add, "--dry-run"], "operator") == "bots schedules add"
+    edit = ["bots", "schedules", "edit", "ops", "login", "--command", "x-z"]
+    assert check(edit, "operator") == "bots schedules edit"
+    log = ["bots", "schedules", "log", "ops", "login.20260105T090000Z", "--tail", "5"]
+    assert check(log, "operator") == "bots schedules log"
+    assert check(["bots", "commands", "list", "ops"], "operator") == "bots commands list"
+    for argv in (
+        ["bots", "commands", "remove", "ops", "login"],
+        ["bots", "secrets", "list", "ops"],
+        ["bots", "secrets", "delete", "ops", "API_KEY"],
+    ):
+        with pytest.raises(CommandForbidden) as caught:
+            check(argv, "operator")
+        assert caught.value.reason == "command"
