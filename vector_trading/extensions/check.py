@@ -8,14 +8,14 @@
 ``plugins/<owner>/<name>``, ...). The steps run in this order, each rule of ``rules.py`` in its
 step: (1) layout and ``entry.json``; (2) the manifest; (3) syntax; (4) the input to output contract
 on the entry's fixtures, offline, and the build and tests of native code (``check_native.py``);
-(5) the HARD-CODE scan; (6) the SECRET scan, and with ``--base``
-over every line added since ``REF``. ``--static`` skips step 4: **nothing of the author is imported
-or run**, which is the mode for an untrusted contribution. Step 4 imports and runs the author's code
-in this process: run it only on code you trust, or in a sandbox.
+(5) the HARD-CODE scan; (6) the SECRET scan, and with ``--base`` over every line added since
+``REF``. ``--static`` skips step 4: **nothing of the author is imported or run**, which is the mode
+for an untrusted contribution. Step 4 imports and runs the author's code in this process: run it
+only on code you trust, or in a sandbox.
 
 **Versions.** Each version folder is checked against its own manifest. Steps 1 to 5 skip the folder
 of a version ``--catalog INDEX`` (``index.json``) marks yanked, or ``--yanked VERSION`` names; the
-secret scan still reads it, and the summary says how many were skipped.
+secret scan still reads it. The summary names them; an entry with no version left to check passes.
 
 Output: one line per finding, ``RULE-ID path:line message``, secrets redacted to their first four
 characters and their length, then a summary line. Exit 0 when no ``fail`` rule fired (warnings
@@ -159,6 +159,8 @@ class Subject:
     plugins: dict[str, JsPluginManifest] = field(default_factory=dict)
     #: The ``market_id`` of a built-in profile: the core's own profile the entry stands for.
     built_in: str | None = None
+    #: The yanked version folders the steps skip.
+    skipped: tuple[str, ...] = ()
     manifest_ok: bool = False
     syntax_ok: bool = True
 
@@ -275,8 +277,7 @@ def _loose_entry(text: str | None) -> tuple[tuple[str, ...] | None, str | None]:
         return None, None
     if not isinstance(document, dict):
         return None, None
-    tags = document.get("tags")
-    license_id = document.get("license")
+    tags, license_id = document.get("tags"), document.get("license")
     return (
         tuple(t for t in tags if isinstance(t, str)) if isinstance(tags, list) else None,
         license_id if isinstance(license_id, str) else None,
@@ -361,13 +362,9 @@ def _git(entry: Path, *args: str) -> subprocess.CompletedProcess[str]:
     if git is None:
         raise ConfigError("--base needs git, which is not installed.")
     env = {
-        "PATH": os.environ.get("PATH", ""),
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_TERMINAL_PROMPT": "0",
-        "HOME": str(entry),
-        "LC_ALL": "C",
-    }
+        "PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
+        "GIT_CONFIG_GLOBAL": os.devnull, "HOME": str(entry), "LC_ALL": "C",
+    }  # fmt: skip
     return subprocess.run(  # noqa: S603
         [git, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", str(entry),
          *args],
@@ -414,8 +411,9 @@ class Report:
     """The findings of one run, in the order of the steps, and the exit code."""
 
     findings: tuple[Finding, ...]
-    #: The yanked versions the run skipped.
+    #: The yanked versions the run skipped; ``all_yanked``: they were every version of the entry.
     skipped: tuple[str, ...] = ()
+    all_yanked: bool = False
 
     @property
     def failed(self) -> tuple[Finding, ...]:
@@ -438,6 +436,8 @@ class Report:
             lines.append(
                 f"skipped yanked versions ({len(self.skipped)}): {', '.join(self.skipped)}."
             )
+        if self.all_yanked:
+            lines.append("every version of the entry is yanked: no version folder was checked.")
         lines.append(f"{len(self.failed)} failed, {len(self.warnings)} warnings.")
         return "\n".join(lines) + "\n"
 
@@ -461,7 +461,7 @@ def run(
         raise ConfigError(f"--entry {entry} is not a folder.")
     files = _read(entry)
     skipped = yanked_folders(type_, entry, yanked, catalog)
-    subject = Subject(type_, entry, _read(entry, skipped) if skipped else files)
+    subject = Subject(type_, entry, _read(entry, skipped) if skipped else files, skipped=skipped)
     wanted: set[str] = set(STEPS) if only is None else {"contract" if only == "frame" else only}
     if only == "frame" and type_ != "data":
         raise ConfigError("--only frame checks a data source.")
@@ -488,7 +488,7 @@ def run(
             findings.extend(sorted(set(found)))
     order = {item.id: n for n, item in enumerate(RULES)}
     findings.sort(key=lambda f: (STEPS.index(rule(f.rule).step), order[f.rule], f))
-    return Report(tuple(findings), skipped)
+    return Report(tuple(findings), skipped, all_yanked=bool(skipped) and not subject.versions)
 
 
 # ---------------------------------------------------------------------------------- fixtures
