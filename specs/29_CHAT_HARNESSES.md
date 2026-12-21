@@ -43,7 +43,7 @@ The first implemented driver is **Antigravity (`agy`)**. All other drivers follo
 | `glm` | None | No standalone CLI (via other harnesses) | Reached via supported harnesses (e.g. `claude`, `opencode`) configuring Z.ai provider/base URL |
 | `grok` | `grok` | Implemented | Print mode (`grok -p --output-format streaming-json [-m <model>] [--reasoning-effort <effort>] [--resume <session_id>] [extra_args...] [--] <prompt>`) |
 | `omp` | `omp` | Implemented | Print mode (`omp -p "<text>" --model <m> [--resume <id>] --mode json`) |
-| `opencode` | `opencode` | Implemented | Run mode (`opencode run --format json [-m <model>] [--session <id>] [--] <prompt>`) |
+| `opencode` | `opencode` | Implemented | Run mode (`opencode run --format json [--standalone] [-m <model>] [--session <id>] [--] <prompt>`; `--standalone` only for a model of the custom provider, section 2.4) |
 | `pi` | `pi` | Implemented | JSON mode (`pi --mode json [--model <provider/id>] [--thinking <level>] [--session <id>] [extra_args...] -- <prompt>`) |
 | `qwen` | `qwen` | Implemented | Print mode (`qwen -p "<text>" [--model <m>] [--resume <id>] --output-format stream-json --include-partial-messages`) |
 
@@ -61,7 +61,7 @@ Event stream format:
 
 Model and reasoning discovery:
 - **Models**: `agy models` outputs `id<TAB>Display name` lines (live). Stored in the model cache. If the command fails or times out, falls back to the built-in static models with a explanatory note.
-- **Default model**: the one `agy` accepts, read from `agy models` at run time and kept for the life of the process (a failed call is asked again after a minute). It is the built-in fallback `gemini-4-hydrogen-low` when the CLI still lists it, else the first model the CLI lists; with no list from the CLI it is that fallback. `agy` rejects a model its own list does not hold, so a new chat never starts on a name vth made up. A saved model (the session's, a bot's or the harness's) that the list no longer holds is replaced by the default for that turn: the stream carries a `notice` event that names both, the result event carries the model used, and the session keeps that model, so the notice comes once.
+- **Default model**: the one `agy` accepts, read from `agy models` at run time and kept for the life of the process (a failed call is asked again after a minute). It is the built-in fallback `gemini-4-hydrogen-low` when the CLI still lists it, else the first model the CLI lists; with no list from the CLI it is that fallback. `agy` rejects a model its own list does not hold, so a new chat never starts on a name vth made up. A named model (this turn's `--model`, or one saved on the session, the bot or the harness) that the list does not hold fails the turn before the harness runs: an `error` event with code `MODEL_NOT_OFFERED` (exit 1) and the message `The model '<m>' is not offered by <harness>. See the models it offers with: vth chat models <harness> --refresh`. vth never runs a turn on another model than the one named, and the session keeps its model; the person chooses another (`chat send --model`, `chat sessions harness <id> --model`). Only a turn that names no model takes the default, which is always a listed one. With no list from the CLI (it failed or timed out) the named model is passed as it is and the CLI answers for itself.
 - **Reasoning**: `--effort <level>` supports `low`, `medium`, `high`, `xhigh`, `max` (`source: "static"` from CLI flag specification). If a model ID already encodes effort (e.g. `gemini-3.8-flash-high`) and no explicit reasoning is passed, `--effort` is omitted so the model ID's intrinsic effort is respected. When `--reasoning <level>` is specified, `--effort <level>` is passed.
 
 ---
@@ -117,15 +117,44 @@ Event stream format (line-delimited JSON on stdout):
    Parsed into descriptive error messages on non-zero exit or error event.
 6. **Model Discovery**:
    `opencode models` prints one `provider/model` identifier per line (live). Falls back to static list if the command fails.
-   The default model is chosen the same way as for `agy` (section 2.1): the built-in fallback `opencode/big-pickle` when the CLI lists it, else the first listed model of the free `opencode` provider, else the first listed model; a saved model that is no longer listed is replaced and a `notice` event says so.
+   The default model is chosen the same way as for `agy` (section 2.1): the built-in fallback `opencode/big-pickle` when the CLI lists it, else the first listed model of the free `opencode` provider, else the first listed model. A named model the CLI does not list is `MODEL_NOT_OFFERED`, as for `agy`; a model of the harness's custom provider (`<name>/<id>`, section 2.4) is not looked up in the list, because the turn's own configuration offers it.
 7. **Reasoning Variants**:
    Variants are represented as `#<variant>` suffixes on the model identifier (`provider/model#variant`). Supported static levels are `low`, `medium`, `high` (`source: "static"`).
 8. **Cancellation**:
    Process tree is terminated cleanly when cancelled (`VT_CANCEL_FILE` or `cancel_token`).
+9. **Custom provider**: a model of the harness's custom provider runs as `opencode run --format json --standalone -m <name>/<id> ...` with the provider block in `OPENCODE_CONFIG_CONTENT` and the key in `VT_PROVIDER_API_KEY` (section 2.4).
 
 ---
 
-### 2.4 GLM Code / Z.ai Protocol & Investigation
+### 2.4 Custom provider and GLM Code / Z.ai
+
+#### Custom provider (an OpenAI-compatible endpoint)
+
+A harness that `accepts_provider` (today `opencode`) can reach the person's own OpenAI-compatible endpoint, such as Ollama on this computer or behind an HTTPS proxy that asks for a bearer key, for the models `<name>/<id>`.
+
+**Settings** (`chat harnesses set opencode`, stored as `custom_provider` in `harnesses.json`, section 3):
+- `--provider-name NAME`: the part of a model id before `/` (`ollama`); 1 to 40 of `a-z 0-9 . _ -`. An empty value removes the provider.
+- `--provider-url URL`: the base URL of the OpenAI-compatible API (`https://host/v1`). `https` to any host, or `http` only to this computer (`localhost`, `127.0.0.1`, `::1`); no user or password, no query, no fragment, one line of at most 2 048 characters. A refused URL is never repeated in the message.
+- `--provider-key-secret REF`: the name of the key in the bot secret store ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 7.9), `NAME` (a secret of the `father` bot) or `BOT/NAME`, such as `OLLAMA_API_KEY`, stored first with `vth bots secrets set father OLLAMA_API_KEY` (the value from standard input or a hidden prompt). Never the key itself: a value that is not a reference is refused without being repeated. An empty value removes the reference (an endpoint without a key).
+- The three choose where prompts and the key go, so they work only on a command a person types on their own terminal, like `--path` (section 3 rule 5); every other caller gets `CONFIG_ERROR` before anything is stored. `chat harnesses list` and `set` show `custom_provider` as `{name, base_url, key_secret}` (the reference, never a value) or null. A harness that does not accept a provider refuses the options with `CONFIG_ERROR`.
+
+**A turn on `<name>/<id>`**:
+1. Before the harness runs, `chat send` reads the key from the secret store; a missing secret, or one that does not decrypt, is `SECRET_MISSING` (exit 1) and nothing runs. A turn on any other model reads no secret.
+2. The driver runs `opencode run --format json --standalone -m <name>/<id>[#variant] ...` with two variables added to that process only: `OPENCODE_CONFIG_CONTENT`, one provider block `{"provider": {"<name>": {"npm": "@ai-sdk/openai-compatible", "name": "<name>", "options": {"baseURL": "<url>", "apiKey": "{env:VT_PROVIDER_API_KEY}"}, "models": {"<id>": {"name": "<id>"}}}}}` (no `apiKey` without a key), and `VT_PROVIDER_API_KEY`, the key. The key is in no argument, file, log, event, stored message or error: the configuration names the variable, `repr` of the request leaves the key out, and any text the driver passes on (deltas, the reply, an error from the provider or from stderr) has each occurrence of the key replaced by `[redacted]` before the usual redaction.
+3. The model is not looked up in `opencode models`: the block offers it. A model the endpoint does not have is the endpoint's error (an `error` event, exit 1), never another model.
+4. opencode retries an unreachable provider for about 90 seconds; the driver ends the turn at the first `retry` event instead: `Harness 'opencode' failed: the provider '<name>' did not answer at its base URL (<error type>)` (exit 1), where the error type is opencode's (`provider.transport`) and never its text.
+5. A wrong key is the endpoint's 401: opencode prints an `error` event (`provider.auth`) and exits 1, so the turn fails with `Harness 'opencode' exited with code 1: <redacted detail>`.
+6. Cancel ends the process tree (the private server included) and exits 4 (`CANCELLED`), as for every turn.
+
+**What was proved** (opencode v2.4.6 on Linux, an isolated home and a fake OpenAI-compatible server on loopback; the container release v2.5.1 was not run):
+- `opencode run` and `opencode models` talk to a shared background service (`opencode serve --service`) that keeps the environment of the process that started it. A later `OPENCODE_CONFIG` or `OPENCODE_CONFIG_CONTENT` is never read, so the custom provider is not listed and `run -m <name>/<id>` says the model is unavailable: this is why the config route did not work as first written. With `--standalone` each run starts its own private server from its own environment: the block is read, `opencode models --standalone` lists `<name>/<id>`, and the run answers through the endpoint.
+- `apiKey: "{env:VT_PROVIDER_API_KEY}"` sends `Authorization: Bearer <key>`; opencode wrote the key to no file of its home, and no process kept it after the run. A run without `--standalone` would leave the key in the shared service's environment for its whole life, which is a second reason for `--standalone`.
+- A session started with `--standalone` resumes with `--session <id>` in a later standalone run. The `@ai-sdk/openai-compatible` provider is built into opencode (nothing was downloaded). For a provider named `ollama` opencode also asks `GET <host>/api/tags` of the same host.
+- Outbound: the harness reaches the configured base URL and nothing new; vth itself never calls the endpoint.
+
+**Known limit**: the key is in the harness's environment, so a tool the agent runs (a shell command) inherits it, as with any provider key given by a variable.
+
+#### GLM Code / Z.ai investigation
 
 An investigation was conducted (Issue #40) to determine whether an official standalone agent CLI exists for GLM Code / Z.ai.
 
@@ -150,7 +179,7 @@ An investigation was conducted (Issue #40) to determine whether an official stan
 - **No standalone agent CLI exists**: Z.ai does not provide an official standalone coding agent CLI equivalent to `agy`, `claude`, `codex`, `omp`, or `opencode`.
 - **Harness routing**: GLM models (such as `glm-5.3`, `glm-5.3-flash`, `glm-5.2`) are reached in Vector Trading Harness by configuring already-supported agent harnesses:
   - Through **Claude Code (`claude`)**: set `ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic` and `ANTHROPIC_API_KEY=<key>`.
-  - Through **OpenCode (`opencode`)**: configure Z.ai provider endpoints (`https://api.z.ai/api/coding/paas/v4`).
+  - Through **OpenCode (`opencode`)**: set the custom provider (section 2.4) to the Z.ai OpenAI-compatible endpoint (`https://api.z.ai/api/coding/paas/v4`) with the key in the secret store.
 - Per the decision rule in the task brief, no dedicated `drivers/glm.py` wrapper is invented. The entry `glm` is recorded in the driver inventory as "No standalone CLI (via other harnesses)".
 
 #### Verification Status
@@ -300,6 +329,17 @@ Per-harness configuration is persisted in JSON format at `<home>/chat/harnesses.
       "enabled": true,
       "default_model": "gemini-4-hydrogen-low",
       "extra_args": ["--dangerously-skip-permissions"]
+    },
+    "opencode": {
+      "path": null,
+      "enabled": true,
+      "default_model": "ollama/qwen2.5:0.5b",
+      "extra_args": [],
+      "custom_provider": {
+        "name": "ollama",
+        "base_url": "https://llm.example/v1",
+        "key_secret": "OLLAMA_API_KEY"
+      }
     }
   }
 }
@@ -314,6 +354,7 @@ Per-harness configuration is persisted in JSON format at `<home>/chat/harnesses.
 6. **Harness home**: `home` (`chat harnesses set <name> --harness-home DIR`; an empty value removes it) or the variable `VT_<NAME>_HOME` (`VT_CLAUDE_HOME`, `VT_CODEX_HOME`, `VT_AGY_HOME`, ...; the variable wins) names a folder the harness is installed in or keeps its settings in. When no `path` is configured and nothing is found by itself, detection looks inside it, in this order: `bin/`, `local/`, `.local/bin/`, `local/node_modules/.bin/`, `node_modules/.bin/` and the folder itself. For `claude` and `codex` the folder is also given to the harness process as `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. `home` chooses a program vth runs, so it works only on a person's own terminal like `--path`. A file without `home` keeps its shape. The default folder of an install is `~/.vth` (`VT_HOME`), so the file is `~/.vth/chat/harnesses.json` ([docs/docker.md](../docs/docker.md)).
 7. **Model and reasoning words**: a `--model` or `--reasoning` value of `chat send`, `chat sessions new` or `chat harnesses set` that starts with `-` is refused for every caller, and a stored one is refused before the send: the value is a word of the harness's command line, where it would read as a flag.
 8. **The prompt word**: `agy`, `claude`, `qwen`, `codex` (both send forms) and `omp` pass the prompt as a bare argument of the harness's command line, through `drivers.base.prompt_word`: a prompt that starts with `-` gets one leading newline there, so the harness reads it as text and not as one of its options. `devin`, `grok`, `opencode` and `pi` put `--` before the prompt and pass it as it is (`pi` puts one newline in front of a prompt that starts with `@`, because pi reads such a word as a file name even after `--`; section 2.8). Nothing is refused, every other prompt is passed unchanged, and what vth stores and shows (messages, titles, search, events) stays what the person typed. Known limit, not verified on real harnesses: for those four, extra arguments the person set can take the place of the `--` (an option that takes a value placed last, or a `--` given as an option's value in `opencode`).
+9. **Custom provider** (`custom_provider`, section 2.4): `{name, base_url, key_secret}`, written only when set and checked when the file is read (a bad name, URL or reference is `CONFIG_ERROR`). `key_secret` is a secret-store reference or null, never a key. Set by `chat harnesses set --provider-name/--provider-url/--provider-key-secret` on a person's own terminal only.
 
 ### 3.1 Model and Reasoning Cache Contract
 
@@ -480,7 +521,7 @@ When `--context-url` is given, the `start` event and the result `data` also carr
 
 `evaluation` is the summary of section 9 (`{turn_id, state, alphas: [{alpha, file, state, reason}]}`), or `null` when the switch is off, nothing changed, or the turn came from the phone.
 
-A `notice` event (`{"event": "notice", "message": "..."}`) can come before the first `delta`: the model that was saved is not offered by the harness any more and the turn runs on its default (sections 2.1 and 2.3).
+A `notice` event (`{"event": "notice", "message": "..."}`) can come before the first `delta` (for example the bot's instruction file was rewritten). A model the harness does not offer is never replaced by another: the turn ends with `MODEL_NOT_OFFERED` (sections 2.1 and 2.3).
 
 A turn belongs to the server, not to the request that started it. A client that goes away (a reload, a closed tab, a dropped connection) does not stop it: the harness process runs on and the reply is stored when it ends. A turn that fails stores a reply that starts with `The reply failed` and gives the reason as a vth sentence (`Harness 'agy' exited with code 1`) or the error code, never the harness's own error text and never the words of a stop. Only the cancel route (the Stop button), a revoked device and the server's shutdown end a running turn; the shutdown cancels every call that still runs and waits for it, so no harness process is left behind.
 
@@ -649,7 +690,7 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 | Command | Schema | G | S | Description |
 |---|---|---|---|---|
 | `vth chat harnesses` | `vt.chat.harnesses.v1` | G | | List detected and configured harnesses |
-| `vth chat harnesses set <name>` | `vt.chat.harness_set.v1` | G | | Configure harness path, default model, enabled state, extra args (path and extra args only on a person's own terminal, section 3 rule 5) |
+| `vth chat harnesses set <name>` | `vt.chat.harness_set.v1` | G | | Configure harness path, default model, enabled state, extra args and the custom provider (`--provider-name`, `--provider-url`, `--provider-key-secret`, section 2.4); path, extra args and the provider only on a person's own terminal, section 3 rule 5 |
 | `vth chat models <harness> [--refresh]` | `vt.chat.models.v1` | G | | List models supported by the harness |
 | `vth chat reasoning <harness> [--model M] [--refresh]` | `vt.chat.reasoning.v1` | G | | List reasoning levels supported by the harness |
 | `vth chat sessions list` | `vt.chat.sessions.list.v1` | G | | List stored chat sessions |
@@ -689,6 +730,7 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 - [x] DRV-03: pi driver (`pi --mode json`, `pi --offline --list-models`, session resume with `--session`, sign-in errors with no secret, unit and CLI tests) (Issue #742)
 - [x] HUI-01a/HUI-01b: `login_hint` and `last_turn` on harness rows, `harness_status.json`, `delta` on every gateway stream (§4.1, §6, D-99; Issues #504, #505)
 - [x] CHATDIFF-03 to CHATDIFF-06: the evaluation of alpha changes after a turn, its records, the supervisor and its limited steps, the turn hook and the Eval Delta card (section 9, Issue #253)
+- [x] FINAL-18: custom provider URL and key for `opencode` (`--standalone`, the key from the secret store in the environment only) and `MODEL_NOT_OFFERED` instead of a fallback to another model (sections 2.1, 2.3, 2.4; Issue #1101)
 - [ ] HUI-01c/HUI-01d: web, desktop and phone chat that show these fields and send without `--ndjson` from the web (Issue #278)
 
 ---

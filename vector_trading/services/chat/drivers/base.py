@@ -27,7 +27,9 @@ __all__ = [
     "DriverResult",
     "ListResult",
     "ModelInfo",
+    "ModelNotOffered",
     "PlannedDriver",
+    "ProviderEndpoint",
     "SendRequest",
     "choose_default_model",
     "fetch_model_ids",
@@ -75,6 +77,24 @@ class ListResult:
         }
 
 
+# The Rust error class is ``Any`` to mypy, so subclassing it needs the ignore.
+class ModelNotOffered(ConfigError):  # type: ignore[misc]
+    """The model a turn names is not one the harness offers (``MODEL_NOT_OFFERED``)."""
+
+
+@dataclass(frozen=True)
+class ProviderEndpoint:
+    """An OpenAI-compatible endpoint a harness reaches for the models of one provider name.
+
+    ``key`` is the value read from the secret store for this turn only: it goes into the
+    harness process's environment and never into ``repr``, an argument, a file or an event.
+    """
+
+    name: str
+    base_url: str
+    key: str | None = field(default=None, repr=False)
+
+
 @dataclass
 class SendRequest:
     """A request to send a prompt to an agent harness."""
@@ -87,10 +107,13 @@ class SendRequest:
     extra_args: list[str] = field(default_factory=list)
     cancel_token: Any = None
     cwd: Path | None = None
-    env: Mapping[str, str] | None = None
+    env: Mapping[str, str] | None = field(default=None, repr=False)
     #: Files the person attached to this message (absolute paths, already checked); only a
     #: driver whose ``accepts_files`` is true gets any.
     files: list[Path] = field(default_factory=list)
+    #: The endpoint of the harness's custom provider; only a driver whose ``accepts_provider``
+    #: is true gets one.
+    provider: ProviderEndpoint | None = None
 
 
 @dataclass
@@ -271,6 +294,9 @@ class Driver(ABC):
     #: True when the driver hands ``SendRequest.files`` to its harness.
     accepts_files: bool = False
 
+    #: True when the driver can point its harness at a custom provider (``SendRequest.provider``).
+    accepts_provider: bool = False
+
     @abstractmethod
     def detect(self, configured_path: str | None = None) -> tuple[str | None, str | None]:
         """Detect binary path and version. Returns (path, version)."""
@@ -299,13 +325,19 @@ class Driver(ABC):
         return ListResult(items=[], source="static")
 
     def live_model_ids(
-        self, binary_path: str, stop: Callable[[], bool] | None = None, *, ask: bool = True
+        self,
+        binary_path: str,
+        stop: Callable[[], bool] | None = None,
+        *,
+        ask: bool = True,
+        fresh: bool = False,
     ) -> list[str] | None:
         """The ids of ``<cli> models``, asked once per process for one program.
 
         A list is kept for the life of the process. A call that failed is asked again after a
         minute, so one bad moment does not hide the list for good and a hung CLI is not asked on
         every turn. With ``ask`` false the CLI is never run: only a list already known is given.
+        With ``fresh`` a known list is asked again.
         """
         if not self.live_default:
             return None
@@ -316,7 +348,7 @@ class Driver(ABC):
         key = (self.name, binary_path, stamp)
         now = time.monotonic()
         with _LIVE_LOCK:
-            known = _LIVE_IDS.get(key)
+            known = None if fresh else _LIVE_IDS.get(key)
             if known is not None and (known[0] is not None or now - known[1] < _LIST_RETRY_SECONDS):
                 return known[0]
         if not ask:
@@ -343,24 +375,32 @@ class Driver(ABC):
 
     def resolve_model(
         self, binary_path: str, requested: str | None, stop: Callable[[], bool] | None = None
-    ) -> tuple[str, str | None]:
-        """The model a turn runs on, and a sentence for the person when it is not the saved one.
+    ) -> str:
+        """The model a turn runs on.
 
-        No saved model takes the default. A saved model the CLI no longer lists takes the default
-        and the sentence says so. With no list from the CLI the saved model, else the constant, is
-        used as it is: the CLI answers for itself. ``stop`` ends the wait for the list.
+        No model named takes the default. A named model (this turn's, or one saved on the
+        session, the bot or the harness) that the CLI does not list, asked once more in case the
+        kept list is old, is ``ModelNotOffered``: the turn never runs on another model than the
+        one named. With no list from the CLI the named model, else the constant, is used as it is:
+        the CLI answers for itself. ``stop`` ends the wait for the list.
         """
         listed = self.live_model_ids(binary_path, stop)
         if listed is None:
-            return requested or self.default_model, None
-        default = choose_default_model(listed, self.default_model, self.prefers_model)
+            return requested or self.default_model
         if not requested:
-            return default, None
+            return choose_default_model(listed, self.default_model, self.prefers_model)
         if requested.split("#", 1)[0] in listed:
-            return requested, None
-        return default, (
-            f"The model '{requested}' is not offered by {self.display_name} any more; "
-            f"using '{default}'."
+            return requested
+        again = self.live_model_ids(binary_path, stop, fresh=True)
+        if again is None or requested.split("#", 1)[0] in again:
+            return requested
+        raise ModelNotOffered(self.not_offered_message(requested))
+
+    def not_offered_message(self, model: str) -> str:
+        """The sentence of ``ModelNotOffered``: the model and how to choose another."""
+        return (
+            f"The model '{model}' is not offered by {self.display_name}. See the models it "
+            f"offers with: vth chat models {self.name} --refresh"
         )
 
     @abstractmethod
