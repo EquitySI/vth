@@ -307,9 +307,9 @@ test("agents: the dock's width is 560 at first, the arrow keys move it by 16 or 
   await expect(dock).toHaveAttribute("data-mode", "beside");
   await expect(edge).toHaveAttribute("aria-valuenow", "560");
 
-  // Under 900 px the dock is a sheet over the page, with no edge and no Maximize.
+  // Below 1 024 px the web is the app (SH-13): Chat and Agents, and no dock.
   await page.setViewportSize({ width: 800, height: 900 });
-  await expect(dock).toHaveAttribute("data-mode", "sheet");
+  await expect(page).toHaveURL(/\/chat$/);
+  await expect(dock).toHaveCount(0);
   await expect(edge).toHaveCount(0);
-  await expect(dock.getByRole("button", { name: "Maximize" })).toHaveCount(0);
 });

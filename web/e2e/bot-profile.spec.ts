@@ -15,32 +15,33 @@ interface Profile {
 
 const purge = (request: APIRequestContext, id: string) => cli(request, ["bots", "delete", "--purge", "--", id]);
 
-/** Opens the settings popup of the bot the dock shows. */
-async function openConfig(page: Page, botLabel: RegExp) {
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: botLabel }).first().click();
-  const dock = page.getByTestId("bot-dock");
-  await expect(dock.getByRole("combobox", { name: "Session" })).toBeVisible();
-  await dock.getByRole("button", { name: "Agent settings" }).click();
+/** Opens the settings dialog of an agent from its page (the dock's settings open that page, SH-20). */
+async function openConfig(page: Page, id: string) {
+  await page.goto(`/agents/${id}?tab=profile`);
+  await page.getByRole("button", { name: /^Edit/ }).first().click();
   // the footer (Save, Close) sits beside the test id of the body, so the dialog is found by its role
   const dialog = page.getByRole("dialog");
+  await dialog.getByRole("tab", { name: "General" }).click();
   await expect(dialog.getByTestId("config-template")).toBeVisible();
   return dialog;
 }
 
-test("create bot from template: the nav lists it, the dock opens on its Home", async ({ page, request }) => {
+test("create an agent from a template: New agent opens the Agents page's dialog, the nav lists it", async ({ page, request }) => {
   // No id is typed: the command makes it from the template's name (D-130).
   const id = "quant-researcher";
   await purge(request, id);
   try {
+    // New agent opens `/agents?new=1` (SH-07); the dock stays closed (SH-19).
     await page.goto("/");
     await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "New agent" }).click();
-    await page.getByRole("radio", { name: /Quant Researcher/ }).click();
-    await expect(page.getByLabel("Bot id")).toHaveCount(0);
-    await page.getByRole("button", { name: "Create bot" }).click();
+    await expect(page).toHaveURL(/\/agents\?new=1$/);
+    const dialog = page.getByRole("dialog", { name: "New agent" });
+    await dialog.getByRole("radio", { name: /Quant Researcher/ }).click();
+    await expect(dialog.getByLabel("Bot id")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Create", exact: true }).click();
 
-    const dock = page.getByTestId("bot-dock");
-    await expect(dock).toBeVisible();
-    await expect(dock.getByRole("combobox", { name: "Session" })).toContainText("Home");
+    await expect(page).toHaveURL(new RegExp(`/agents/${id}\\?created=1`));
+    await expect(page.getByTestId("bot-dock")).toHaveCount(0);
     await expect(page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: /Quant Researcher/ })).toBeVisible();
 
     const profile = await data<Profile>(request, ["bots", "profile", "show", "--", id]);
@@ -60,7 +61,7 @@ test("edit in popup: AGENTS.md, SOUL.md and a skill are saved; a second tab's ed
   await data(request, ["bots", "create", id, "--name", "Config E2E"]);
   try {
     await page.goto("/");
-    let dialog = await openConfig(page, /Config E2E/);
+    let dialog = await openConfig(page, id);
 
     await dialog.getByRole("tab", { name: "AGENTS.md" }).click();
     const agents = dialog.getByRole("textbox", { name: "AGENTS.md" });
@@ -81,7 +82,7 @@ test("edit in popup: AGENTS.md, SOUL.md and a skill are saved; a second tab's ed
     // reopening shows the edits
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
-    dialog = await openConfig(page, /Config E2E/);
+    dialog = await openConfig(page, id);
     await dialog.getByRole("tab", { name: "SOUL.md" }).click();
     await expect(dialog.getByRole("textbox", { name: "SOUL.md" })).toHaveValue("Dry and exact.");
 
@@ -91,7 +92,7 @@ test("edit in popup: AGENTS.md, SOUL.md and a skill are saved; a second tab's ed
     await mine.fill("My text from the first tab.");
     const other = await context.newPage();
     await other.goto("/");
-    const otherDialog = await openConfig(other, /Config E2E/);
+    const otherDialog = await openConfig(other, id);
     await otherDialog.getByRole("tab", { name: "AGENTS.md" }).click();
     await otherDialog.getByRole("textbox", { name: "AGENTS.md" }).fill("Text from the second tab.");
     await otherDialog.getByRole("button", { name: "Save", exact: true }).click();
@@ -120,25 +121,23 @@ async function engineLists(page: Page, dialog: ReturnType<Page["getByRole"]>) {
   return { title: await dialog.getByRole("heading", { level: 2 }).textContent(), modelKind, models, levels };
 }
 
-test("the bot's page and the dock's gear open the same Settings dialog with the same model and reasoning lists", async ({ page, request }) => {
+test("the dock's gear opens the agent's page, whose Settings dialog has the model and reasoning lists", async ({ page, request }) => {
   const id = "cfg-same-e2e";
   await purge(request, id);
   await data(request, ["bots", "create", id, "--name", "Same Dialog E2E", "--harness", "claude"]);
   try {
-    // The dock's gear.
+    // The dock's gear opens the agent's page, not a popup (SH-20).
     await page.goto("/");
-    const fromDock = await engineLists(page, await openConfig(page, /Same Dialog E2E/));
-    await page.keyboard.press("Escape");
+    await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: /Same Dialog E2E/ }).first().click();
+    const dock = page.getByTestId("bot-dock");
+    await expect(dock.getByRole("combobox", { name: "Session" })).toBeVisible();
+    await dock.getByRole("button", { name: "Agent settings" }).click();
+    await expect(page).toHaveURL(new RegExp(`/agents/${id}`));
+    await expect(page.getByRole("dialog")).toHaveCount(0);
 
-    // The bot's page: Settings, Profile, Edit opens the dialog; its General tab holds the lists.
-    await page.goto(`/agents/${id}?tab=profile`);
-    await page.getByRole("button", { name: /^Edit/ }).first().click();
-    const dialog = page.getByRole("dialog");
-    await dialog.getByRole("tab", { name: "General" }).click();
-    await expect(dialog.getByTestId("config-template")).toBeVisible();
-    const fromPage = await engineLists(page, dialog);
+    // The agent's page: Settings, Profile, Edit opens the dialog; its General tab holds the lists.
+    const fromPage = await engineLists(page, await openConfig(page, id));
 
-    expect(fromPage).toEqual(fromDock);
     // Model is a list unless the harness cannot name its models; a fixed low, medium, high is never the reasoning list.
     if (fromPage.modelKind === "select") expect(fromPage.models.length).toBeGreaterThan(1);
     expect(fromPage.levels).not.toEqual(["Platform default", "low", "medium", "high"]);
