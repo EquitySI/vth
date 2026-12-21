@@ -16,10 +16,15 @@ in a throwaway environment ``<work>/venv`` that sees this repository's packages,
 spec installs by click goes there and never into the repository's own. The dataset's download job
 is the one thing that does not run: it would reach the vendor.
 
-The repository holds an official and a community JS plugin of several versions (one withdrawn,
+The repository holds an official and a community page plugin of several versions (one withdrawn,
 one that asks for more), a Python package (its source, which pip builds), a built-in and a community
 profile and a dataset. The description of the official plugin holds ``<script>``: the page must
 show it as text.
+
+With ``VTH_E2E_CATALOG=v2`` the same entries are written as catalog index version 2
+(``vth.plugin.catalog.v2``): every entry under ``<kind>/<owner>/<name>/``, every version in its own
+folder, the package line with ``package`` and a commit per version. The listing the page reads is
+the same for both.
 """
 
 from __future__ import annotations
@@ -36,6 +41,15 @@ from pathlib import Path
 from typing import Any
 
 REPO = "https://github.com/test/community"
+#: The catalog index version the repository is written in: 1 (the default) or 2.
+V2 = os.environ.get("VTH_E2E_CATALOG") == "v2"
+#: Where an entry of each kind lives, ``{owner}`` and ``{name}`` filled in.
+BASE = {
+    "js": "page/{owner}/{name}" if V2 else "plugins/{owner}/{name}",
+    "profile": "profile/{owner}/{name}" if V2 else "profiles/{owner}/{name}",
+    "dataset": "dataset/{owner}/{name}" if V2 else "datasets/{owner}/{name}",
+}
+TWAP_DIR = "execution/kimnt93/twap/1.0.0" if V2 else "execution/kimnt93.twap"
 STAMP = "2026-12-14T09:30:00Z"
 DESCRIPTION = (
     "Candles of any Yahoo symbol, read through the host.\n"
@@ -150,7 +164,7 @@ def _js(
     summary: str,
     colour: tuple[int, int, int],
 ) -> dict[str, object]:
-    base = f"plugins/{owner}/{name}"
+    base = BASE["js"].format(owner=owner, name=name)
     for version, (_yanked, permissions, connect) in versions.items():
         files[f"{base}/{version}/vth-plugin.json"] = _manifest(
             name, title, version, permissions, connect
@@ -160,7 +174,8 @@ def _js(
     files[f"{base}/CHANGELOG.md"] = CHANGELOG
     _yanked, permissions, connect = versions[latest]
     return {
-        "owner": owner, "name": name, "title": title, "kind": "js", "latest": latest,
+        "owner": owner, "name": name, "title": title, "kind": "page" if V2 else "js",
+        "latest": latest,
         "versions": [
             {"version": v, "folder": f"{base}/{v}", "yanked": y}
             for v, (y, _p, _c) in versions.items()
@@ -183,7 +198,7 @@ def _entry(
     files[f"{base}/assets/cover.png"] = cover
     for n, shot in enumerate(shots, 1):
         files[f"{base}/assets/shot-{n}.png"] = shot
-    owner = base.split("/")[1].split(".")[0]
+    owner = base.split("/")[1].split(".")[0]  # both layouts put the owner second
     return {
         "summary": summary, "tags": ["community"], "license": "MIT",
         "support_url": f"https://github.com/{owner}/vth-plugins/issues",
@@ -245,24 +260,36 @@ def build(work: Path) -> Path:
             "1.2.0", "OHLCV explorer for DNSE datasets.", (22, 163, 74),
         ),
     ]  # fmt: skip
-    files["execution/kimnt93.twap/pyproject.toml"] = PYPROJECT
-    files["execution/kimnt93.twap/src/vth/community_kimnt93/twap/__init__.py"] = TWAP
-    files["profiles/kimnt93/tight-spot/1.0.0/profile.yaml"] = PROFILE
-    files["datasets/kimnt93/vn30/1.0.0/dataset.json"] = json.dumps(RECIPE, indent=1)
+    tight, vn30 = (BASE[kind].format(owner="kimnt93", name=n) for kind, n in
+                   (("profile", "tight-spot"), ("dataset", "vn30")))  # fmt: skip
+    files[f"{TWAP_DIR}/pyproject.toml"] = PYPROJECT
+    files[f"{TWAP_DIR}/src/vth/community_kimnt93/twap/__init__.py"] = TWAP
+    files[f"{tight}/1.0.0/profile.yaml"] = PROFILE
+    files[f"{vn30}/1.0.0/dataset.json"] = json.dumps(RECIPE, indent=1)
     repo.mkdir(parents=True)
     _git(repo, "init", "-q")
     _write(repo, files)
     first = _commit(repo, "the entries")
-    lines += [
-        {
-            "owner": "kimnt93", "slug": "twap", "name": "kimnt93.twap", "title": "TWAP orders",
-            "kind": "execution", "folder": "execution/kimnt93.twap", "latest": "1.0.0",
+    twap_base = "execution/kimnt93/twap" if V2 else TWAP_DIR
+    twap: dict[str, object] = {
+        "owner": "kimnt93", "title": "TWAP orders", "kind": "execution", "latest": "1.0.0",
+        **_entry(
+            files, twap_base, "TWAP orders",
+            "Child orders spread evenly over time.", (217, 119, 6),
+        ),
+    }  # fmt: skip
+    if V2:
+        twap |= {
+            "name": "twap", "package": "kimnt93.twap",
+            "versions": [{"version": "1.0.0", "folder": TWAP_DIR, "commit": first}],
+        }  # fmt: skip
+    else:
+        twap |= {
+            "slug": "twap", "name": "kimnt93.twap", "folder": TWAP_DIR,
             "versions": [{"version": "1.0.0", "commit": first}],
-            **_entry(
-                files, "execution/kimnt93.twap", "TWAP orders",
-                "Child orders spread evenly over time.", (217, 119, 6),
-            ),
-        },
+        }  # fmt: skip
+    lines += [
+        twap,
         {
             "owner": "equitysi", "name": "binance-spot", "title": "Binance spot",
             "kind": "profile", "latest": "1.0.0",
@@ -271,26 +298,33 @@ def build(work: Path) -> Path:
         {
             "owner": "kimnt93", "name": "tight-spot", "title": "Tight spot", "kind": "profile",
             "latest": "1.0.0",
-            "versions": [{"version": "1.0.0", "folder": "profiles/kimnt93/tight-spot/1.0.0"}],
+            "versions": [{"version": "1.0.0", "folder": f"{tight}/1.0.0"}],
             **_entry(
-                files, "profiles/kimnt93/tight-spot", "Tight spot",
+                files, tight, "Tight spot",
                 "A spot market with a 2 bps taker fee.", (147, 51, 234),
             ),
         },
         {
             "owner": "kimnt93", "name": "vn30", "title": "VN30 daily", "kind": "dataset",
             "latest": "1.0.0",
-            "versions": [{"version": "1.0.0", "folder": "datasets/kimnt93/vn30/1.0.0"}],
+            "versions": [{"version": "1.0.0", "folder": f"{vn30}/1.0.0"}],
             **_entry(
-                files, "datasets/kimnt93/vn30", "VN30 daily",
+                files, vn30, "VN30 daily",
                 "Daily bars of the VN30 basket.", (220, 38, 38),
             ),
             "hosts": ["https://api.dnse.com.vn"],
         },
     ]  # fmt: skip
-    index = {
-        "schema": "vth.plugin.catalog.v1", "revision": 1, "generated_at": STAMP, "plugins": lines,
-    }  # fmt: skip
+    if V2:
+        index = {
+            "schema": "vth.plugin.catalog.v2", "revision": 1, "generated_at": STAMP,
+            "entries": lines,
+        }  # fmt: skip
+    else:
+        index = {
+            "schema": "vth.plugin.catalog.v1", "revision": 1, "generated_at": STAMP,
+            "plugins": lines,
+        }  # fmt: skip
     _write(repo, {**files, "index.json": json.dumps(index, indent=1)})
     _commit(repo, "the catalog")
     _git(repo, "config", "uploadpack.allowFilter", "true")
