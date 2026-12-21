@@ -35,7 +35,9 @@ Every ``submit`` and ``cancel`` appends one row to ``<home>/connectors/<stem>.or
 (0600; ``account_files.account_stem``). One lock per account serializes ``submit`` and
 ``cancel``: a file lock under ``<home>/connectors/locks/`` across processes, and an
 ``asyncio.Lock`` inside one. A call that waits ``lock_wait`` seconds for the lock is refused as
-``CONNECTOR_RATE_LIMITED`` with nothing sent. A call cancelled or interrupted mid-way still
+``CONNECTOR_RATE_LIMITED`` with nothing sent. Each change of the account document
+(``enable_live``, ``disable``, the stamp of ``halt``, each save of ``auth``) holds the file lock
+too (``document_lock``). A call cancelled or interrupted mid-way still
 writes its row, as ``ORDER_UNKNOWN`` with ``sent`` as it was.
 A submit whose caller has left (``abandoned``, ``connectors.caller``) is refused as
 ``CANCELLED`` up to its last read right before the send journal line; a cancel never asks.
@@ -68,6 +70,7 @@ import os
 import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -92,6 +95,7 @@ from vector_trading.connectors.credentials import (
     caps_currency_code,
     check_names,
 )
+from vector_trading.connectors.document_lock import DocumentLock
 from vector_trading.connectors.errors import (
     AccountHalted,
     AuthRequired,
@@ -462,7 +466,8 @@ class ConnectorService:
     ``overrides`` maps a connector id to field values the caller resolved (the CLI reads
     ``VT_CONNECTORS_<ID>_<FIELD>``); they win over stored values and are never written. Use the
     service as an async context manager, or call ``aclose()``, to close the connectors it opened.
-    ``lock_wait`` is how many seconds a ``submit`` or ``cancel`` waits for the account lock.
+    ``lock_wait`` is how many seconds a ``submit``, a ``cancel`` or a document change waits for the
+    account lock.
     ``abandoned`` is the default ``gone`` predicate of every ``submit`` (``connectors.caller``).
     ``actor`` is who the calls of this service are for (``user``, ``export``, ``bot:<id>`` or
     ``device:<id>``, Spec 33 section 14.6): it is written in every audit row and in every account
@@ -497,10 +502,15 @@ class ConnectorService:
         self._overrides = {key: dict(value) for key, value in (overrides or {}).items()}
         self._classes = dict(connectors) if connectors is not None else None
         self._on_alert = on_alert
-        self._machine = AuthMachine(self.store, clock, on_alert, self._signed_in)
         self._open: dict[str, Connector] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._lock_wait = lock_wait
+        self._documents = DocumentLock(
+            self.root, lock_wait=lock_wait, monotonic=monotonic, tasks=self._locks
+        )
+        self._machine = AuthMachine(
+            self.store, clock, on_alert, self._signed_in, self._documents.hold
+        )
         self._abandoned = abandoned
         account_files.migrate(
             self.root,
@@ -583,6 +593,10 @@ class ConnectorService:
         updated = replace(document, updated_at=self._clock(), **changes)
         self.store.save(updated)
         return updated
+
+    def _document_locked(self, ref: AccountRef) -> AbstractContextManager[None]:
+        """The account lock for one load-change-save of the document (``document_lock``)."""
+        return self._documents.hold(ref.connector, ref.account)
 
     def halt_path(self, ref: AccountRef) -> Path:
         """``<home>/connectors/<stem>.halt``; its presence stops every submit."""
@@ -729,7 +743,8 @@ class ConnectorService:
                 return
             await asyncio.sleep(_LOCK_POLL_SECONDS)
         try:
-            yield None
+            with self._documents.marked(ref.connector, ref.account):
+                yield None
         finally:
             lock.release()
 
@@ -993,15 +1008,17 @@ class ConnectorService:
                 "such as USDT or VND.",
                 field="caps_currency",
             )
-        document = self._document(AccountRef.parse(target))
-        document = self._save(
-            document,
-            live_enabled=True,
-            max_order_value=cap,
-            max_orders_per_day=_count_arg("max_orders_per_day", max_orders_per_day),
-            max_notional_per_day=_decimal_arg("max_notional_per_day", max_notional_per_day),
-            caps_currency=currency,
-        )
+        ref = AccountRef.parse(target)
+        self._document(ref)
+        with self._document_locked(ref):
+            document = self._save(
+                self._document(ref),
+                live_enabled=True,
+                max_order_value=cap,
+                max_orders_per_day=_count_arg("max_orders_per_day", max_orders_per_day),
+                max_notional_per_day=_decimal_arg("max_notional_per_day", max_notional_per_day),
+                caps_currency=currency,
+            )
         logger.warning("account %s: live submits enabled, cap %s %s", document.key, cap, currency)
         self._record(
             document,
@@ -1021,7 +1038,10 @@ class ConnectorService:
 
     def disable(self, target: str) -> dict[str, Any]:
         """Clear ``live_enabled``; caps are kept. A ``SANDBOX`` account with a cap still sends."""
-        document = self._save(self._document(AccountRef.parse(target)), live_enabled=False)
+        ref = AccountRef.parse(target)
+        self._document(ref)
+        with self._document_locked(ref):
+            document = self._save(self._document(ref), live_enabled=False)
         logger.info("account %s: live submits disabled", document.key)
         self._record(document, "disable")
         return self._view(document)
@@ -1043,10 +1063,11 @@ class ConnectorService:
         atomic_write(self.halt_path(ref), (json.dumps(body) + "\n").encode())
         logger.warning("account %s halted", ref.key)
         if not already:
-            try:  # read fresh: the stamp changes nothing else of the document
-                current = self.store.load(ref.connector, ref.account)
-                if current is not None:
-                    self.store.save(replace(current, updated_at=now))
+            try:  # read under the account lock: the stamp changes nothing else of the document
+                with self._document_locked(ref):
+                    current = self.store.load(ref.connector, ref.account)
+                    if current is not None:
+                        self.store.save(replace(current, updated_at=now))
             except Exception as exc:
                 logger.warning("the halt time of %s was not saved: %s", ref.key, type(exc).__name__)
         self._record(document, "halt", reason)

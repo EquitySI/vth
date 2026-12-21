@@ -9,6 +9,8 @@ import json
 import stat
 import subprocess
 import sys
+import threading
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -67,6 +69,7 @@ from vector_trading.connectors.venues.bybit.sandbox import BybitSandbox
 from vector_trading.connectors.venues.okx.wire import (
     venue_client_order_id as okx_client_order_id,
 )
+from vector_trading.services.bots._lock import FileLock
 
 MARKER = "S3CR3T-MARKER-c0de"
 T0 = datetime(2026, 11, 24, 9, 0, tzinfo=UTC)
@@ -1965,3 +1968,182 @@ async def test_the_guard_and_the_audit_are_the_same_with_and_without_on_alert(
     (row,) = audit_rows(svc)
     assert row["sent"] is False and row["error"]["code"] == "CONNECTOR_HALTED"
     assert [alert.kind for alert in seen] == ["live_halted"]
+
+
+# ---------------------------------------------------------------------- the document lock
+
+
+def locked_service(home: Path, store: MemoryStore, clock: Clock, wait: float) -> ConnectorService:
+    """A service on the real monotonic clock, so a wait for the account lock runs out."""
+    return ConnectorService(
+        home,
+        store=store,
+        clock=clock,
+        connectors={"fake": FakeConnector, "fake-otp": FakeOtpConnector},
+        lock_wait=wait,
+    )
+
+
+def account_lock(home: Path) -> FileLock:
+    return FileLock(home / "connectors" / "locks" / "fake-main.lock")
+
+
+def wait_until(condition: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + 5.0
+    while not condition():
+        assert time.monotonic() < deadline, "the condition never held"
+        time.sleep(0.01)
+
+
+@sync
+async def test_a_held_lock_past_lock_wait_refuses_every_document_change_and_changes_nothing(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc = locked_service(tmp_path, store, clock, wait=0.2)
+    svc.add_account("fake:main", environment="sandbox", fields=CREDS)
+    before = store.load("fake", "main")
+    clock.advance(hours=1)
+    holder = account_lock(tmp_path)
+    assert holder.try_acquire()
+    caught: list[RateLimited] = []
+    try:
+        for change in (
+            lambda: svc.enable_live("fake:main", max_order_value="500", caps_currency="USDT"),
+            lambda: svc.disable("fake:main"),
+        ):
+            with pytest.raises(RateLimited) as refused:
+                change()
+            caught.append(refused.value)
+        with pytest.raises(RateLimited) as refused:
+            await svc.auth("fake:main")
+        caught.append(refused.value)
+    finally:
+        holder.release()
+        await svc.aclose()
+    for error in caught:
+        assert error.code == "CONNECTOR_RATE_LIMITED"
+        assert error.details == {"retry_after": 1}
+        assert str(error) == "another call is using account 'fake:main'. Retry in a second."
+    assert store.load("fake", "main") == before
+    assert not (tmp_path / "connectors" / "fake-main.events.jsonl").exists()
+
+
+def test_halt_writes_its_file_at_once_and_its_stamp_waits_for_the_lock(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc = locked_service(tmp_path, store, clock, wait=10.0)
+    svc.add_account("fake:main", environment="live")
+    clock.advance(hours=1)
+    holder = account_lock(tmp_path)
+    assert holder.try_acquire()
+    done: list[dict[str, Any]] = []
+    halting = threading.Thread(target=lambda: done.append(svc.halt("fake:main", "now")))
+    halting.start()
+    try:
+        wait_until(svc.halt_path(service_module.AccountRef("fake", "main")).is_file)
+        time.sleep(0.2)
+        assert halting.is_alive() and not done
+        stamped = store.load("fake", "main")
+        assert stamped is not None and stamped.updated_at == T0
+    finally:
+        holder.release()
+        halting.join(10.0)
+    assert done == [{"key": "fake:main", "halted": True, "reason": "now"}]
+    stamped = store.load("fake", "main")
+    assert stamped is not None and stamped.updated_at == T0 + timedelta(hours=1)
+
+
+def test_a_halt_whose_stamp_waits_past_lock_wait_stands_and_is_logged(
+    tmp_path: Path, store: MemoryStore, clock: Clock, caplog: pytest.LogCaptureFixture
+) -> None:
+    svc = locked_service(tmp_path, store, clock, wait=0.2)
+    svc.add_account("fake:main", environment="live")
+    clock.advance(hours=1)
+    holder = account_lock(tmp_path)
+    assert holder.try_acquire()
+    try:
+        with caplog.at_level("WARNING", logger=service_module.__name__):
+            assert svc.halt("fake:main", "now")["halted"] is True
+    finally:
+        holder.release()
+    assert svc.halted("fake:main")
+    stamped = store.load("fake", "main")
+    assert stamped is not None and stamped.updated_at == T0
+    assert "the halt time of fake:main was not saved: RateLimited" in caplog.text
+
+
+def test_enable_applies_its_change_to_the_document_read_under_the_lock(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc = locked_service(tmp_path, store, clock, wait=10.0)
+    svc.add_account("fake:main", environment="sandbox", fields=CREDS)
+    holder = account_lock(tmp_path)
+    assert holder.try_acquire()
+    enabling = threading.Thread(
+        target=lambda: svc.enable_live("fake:main", max_order_value="500", caps_currency="USDT")
+    )
+    enabling.start()
+    try:
+        time.sleep(0.2)
+        # Another process signs in while it holds the lock.
+        current = store.load("fake", "main")
+        assert current is not None
+        store.save(replace(current, authenticated_at=T0, session={"method": "credentials"}))
+    finally:
+        holder.release()
+        enabling.join(10.0)
+    document = store.load("fake", "main")
+    assert document is not None
+    assert (document.live_enabled, document.max_order_value) == (True, Decimal("500"))
+    assert (document.authenticated_at, document.session) == (T0, {"method": "credentials"})
+
+
+class HeldVenue(FakeConnector):
+    """A venue whose order waits until the test lets it go."""
+
+    gate: ClassVar[asyncio.Event]
+    sending: ClassVar[asyncio.Event]
+
+    async def submit(self, order: OrderRequest) -> OrderAck:
+        self.sending.set()
+        await self.gate.wait()
+        return await super().submit(order)
+
+
+@sync
+async def test_a_document_change_on_the_loop_of_a_submit_holding_the_account_is_refused_at_once(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    venue = type("Held", (HeldVenue,), {"gate": asyncio.Event(), "sending": asyncio.Event()})
+    svc = ConnectorService(
+        tmp_path, store=store, clock=clock, connectors={"fake": venue}, lock_wait=10.0
+    )
+    await ready(svc, max_order_value="1000")
+    before = store.load("fake", "main")
+    sending = asyncio.create_task(svc.submit("fake:main", BUY, dry_run=False))
+    await asyncio.wait_for(venue.sending.wait(), 5.0)
+    started = time.monotonic()
+    with pytest.raises(RateLimited):
+        svc.disable("fake:main")
+    assert time.monotonic() - started < 1.0
+    venue.gate.set()
+    result = await sending
+    await svc.aclose()
+    assert result["ack"]["duplicate"] is False
+    assert store.load("fake", "main") == before
+
+
+def test_a_monotonic_clock_that_does_not_move_still_ends_the_wait(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc = make(tmp_path, store, clock, lock_wait=0.2)
+    svc.add_account("fake:main", environment="sandbox")
+    holder = account_lock(tmp_path)
+    assert holder.try_acquire()
+    started = time.monotonic()
+    try:
+        with pytest.raises(RateLimited):
+            svc.disable("fake:main")
+    finally:
+        holder.release()
+    assert time.monotonic() - started < 2.0

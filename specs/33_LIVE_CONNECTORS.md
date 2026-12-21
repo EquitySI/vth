@@ -224,6 +224,12 @@ the file is new) before `connector.submit` runs. A line is
 service clock in UTC written `YYYY-MM-DDTHH:MM:SS.mmmZ` (for example `2026-11-24T09:00:00.000Z`),
 whose date is the cap day, `order_value` the trusted value of D8 (a decimal string, never negative),
 `request` the order document. The file is append-only: nothing rewrites, truncates or deletes it.
+The changes of the account document (`enable`, `disable`, the `updated_at` stamp of `halt` and each
+save of `auth`) hold the same account lock: each reads the stored document, applies its one change
+and saves it as one step, never across a venue call; a wait over `lock_wait` is
+`CONNECTOR_RATE_LIMITED` with `retry_after` 1 and changes nothing, a call that already holds the
+lock (the sign-in inside `submit`) does not take it again, and `halt` writes its halt file first,
+without waiting.
 
 - **Repeat.** An id found in the journal, or in an intact audit `submit` row with `sent: true`
   written before the journal existed, is never handed to the connector again. An audit row that is
