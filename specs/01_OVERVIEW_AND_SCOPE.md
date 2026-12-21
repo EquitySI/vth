@@ -12,8 +12,11 @@
 
 Vector Trading Harness is a Rust library and command-line tool (`vth`), installed as a Python wheel, for
 researching, simulating and paper trading bar-based strategies. Alphas are written in Python; the
-indicators, the backtest, paper trading and the CLI are Rust. It simulates; it never sends an order to an
-exchange.
+indicators, the backtest, paper trading and the CLI are Rust. The backtest and paper trading simulate.
+`vth connectors` can send an order to a venue, and only through the connector service and its gates:
+the halt file (kill switch), the caps (`max_order_value` and the daily caps), the confirm step of
+`vth export actions confirm`, and the send journal and order audit ([Spec 33](33_LIVE_CONNECTORS.md),
+[D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 A user writes one Python function, called an **alpha**. The alpha reads a table of price bars and
 returns a **target weight** for every symbol at every bar. Everything else is done by the platform:
@@ -133,8 +136,8 @@ been accepted yet ([Spec 22](22_ROADMAP_AND_MILESTONES.md)).
 | Tick or order-book strategies, sub-second latency | The design is bar-based. |
 | Multi-tenant cloud service, billing, user accounts | Different product. The core must stay usable by one person on one machine. |
 | Managing several investor accounts from one signal | Legal and operational scope is too large for this project. |
-| Real accounts: settlement locks, margin calls, liquidation, funding, taxes, tax lots, corporate actions | This is a simulator ([D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A custom account can implement the `Account` protocol later. |
-| Sending orders to any exchange, including a test network | Out of scope; custom brokers are a later extension ([Spec 15](15_PAPER_TRADING.md), section 10). |
+| Real accounts: settlement locks, margin calls, liquidation, funding, taxes, tax lots, corporate actions | The backtest and paper accounts are a simulator ([D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A custom account can implement the `Account` protocol later. |
+| An order sent by the backtest, by paper trading or by an alpha; an order to a venue that is not one of the connectors | The backtest and paper trading simulate, and an alpha returns target weights only. Orders to a venue go through `vth connectors` under the gates of the connector service: the halt file, the caps, the confirm step and the send journal and order audit ([Spec 33](33_LIVE_CONNECTORS.md) section 14.4, [D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Custom brokers are a later extension ([Spec 15](15_PAPER_TRADING.md), section 10). |
 | Options and bonds; the margin, funding and daily settlement of futures and perpetual contracts | Need different pricing and margin models. The built-in `vn_futures_vn30` and `binance_perp` profiles trade futures and perpetuals as plain instruments without them ([Spec 07](07_MARKET_PROFILES.md), section 5; [D-60](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-95](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | Execution algorithms beyond market orders in v1 | Limit orders, TWAP and similar need quote data and a scheduler; revisit later. |
 | A security sandbox for untrusted strategy code | The import check ([Spec 11](11_ALPHA_REGISTRY_AND_PLAYBOOK.md)) catches mistakes. It is not a security boundary. Run untrusted code in a container. |

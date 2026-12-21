@@ -35,6 +35,7 @@ from vector_trading.services import data as data_service
 from vector_trading.services import instruments as instruments_service
 from vector_trading.services import profiles as profile_service
 from vector_trading.services import window as window_service
+from vector_trading.services.run_reuse import unsafe_run
 from vector_trading.services.settings import Settings
 from vector_trading.services.store import STEP_METRICS, STEP_TEST_METRICS, Store, new_run_id
 
@@ -975,10 +976,12 @@ def _walk_forward(
     }
 
 
-def _reuse_note(inputs: Any, run_id: str, diagnostics: dict[str, Any]) -> str | None:
+def _reuse_note(request: Any, inputs: Any, run_id: str, diagnostics: dict[str, Any]) -> str | None:
     """Mark ``diagnostics`` never to be reused when the custom operators changed during the run
-    (written by the same ``finish_run`` that ends it) and say why the run is not reusable."""
-    changed = backtest_service.operators_changed((inputs or {}).get("operators"), run_id)
+    or it was started with ``unsafe_imports`` (written by the same ``finish_run`` that ends it)
+    and say why the run is not reusable."""
+    operators = (inputs or {}).get("operators")
+    changed = backtest_service.operators_changed(operators, run_id) or unsafe_run(request)
     if changed:
         diagnostics["reuse"] = f"never: {changed}"
     return changed or backtest_service.operators_problem(inputs)
@@ -1043,7 +1046,7 @@ def _finish_walk_forward(
     }
     if warnings:
         diagnostics["warnings"] = warnings
-    note = _reuse_note(inputs, run_id, diagnostics)
+    note = _reuse_note(request, inputs, run_id, diagnostics)
     store.finish_run(
         run_id,
         "succeeded",
@@ -1166,7 +1169,7 @@ def run_optimization(
         key = backtest_service.config_key(fields)
     except Exception as exc:  # recorded as the run's failure below
         failure = exc
-    if reuse and key is not None:
+    if reuse and key is not None and unsafe_run(request) is None:
         found = _reused(store, key[0])
         if found is not None:
             report("done", 100.0, f"reused run {found['run_id']}")
@@ -1374,7 +1377,7 @@ def run_optimization(
         }
         if warnings:
             diagnostics["warnings"] = warnings
-        note = _reuse_note(inputs, run_id, diagnostics)
+        note = _reuse_note(request, inputs, run_id, diagnostics)
         store.finish_run(
             run_id,
             "succeeded",
