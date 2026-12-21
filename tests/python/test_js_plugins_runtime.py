@@ -297,7 +297,7 @@ def test_runtime_is_a_field_of_a_js_line_only() -> None:
         "versions": [{"version": "1.0.0", "folder": "profiles/acme/fees/1.0.0"}],
     }  # fmt: skip
     text = json.dumps({"schema": CATALOG_SCHEMA, "plugins": [row]})
-    with pytest.raises(ConfigError, match="runtime is a field of a JS plugin line only"):
+    with pytest.raises(ConfigError, match="runtime is a field of a page line only"):
         parse_catalog(text, source_id="community", revision="r", manifest_of=lambda _f: None)
 
 

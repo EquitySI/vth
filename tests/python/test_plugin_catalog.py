@@ -17,6 +17,8 @@ from vector_trading.extensions import catalog as catalog_module
 from vector_trading.extensions import contracts, ids, manifest
 from vector_trading.extensions.catalog import (
     CATALOG_SCHEMA,
+    CATALOG_SCHEMA_V2,
+    CATALOG_SCHEMAS,
     Catalog,
     PluginSource,
     Staged,
@@ -241,7 +243,7 @@ def test_latest_must_be_listed() -> None:
 @pytest.mark.parametrize(
     ("edit", "match"),
     [
-        (lambda d: d.update(schema="vth.plugin.catalog.v2"), "schema must be"),
+        (lambda d: d.update(schema="vth.plugin.catalog.v3"), "schema must be"),
         (lambda d: d.pop("schema"), "missing schema"),
         (lambda d: d.pop("plugins"), "missing plugins"),
         (lambda d: d.update(extra=1), "unknown key extra"),
@@ -1085,8 +1087,8 @@ def test_the_catalog_kinds_are_the_six_of_the_plan_and_bot_template_is_reserved(
         "connector": "broker",
     }
     assert list(contracts.CATALOG_KIND_LABELS.values()) == [
-        "Plugin", "Data", "Execution", "Broker", "Profile", "Dataset",
-    ]  # fmt: skip
+        "Page", "Dataset", "Execution", "Connector", "Profile", "Dataset",
+    ]  # fmt: skip  # each v1 kind shows the label of its plugin kind
 
 
 def test_a_profile_and_a_dataset_entry_are_read() -> None:
@@ -1525,90 +1527,19 @@ def test_the_catalog_line_has_no_install_command_field() -> None:
     kinds_refused({**copy_row("js"), "command": "x"}, "unknown key command")
 
 
-# ------------------------------------------------------------------------ wheels and owners
+# ------------------------------------------------------------------------- wheels and owners
 
 
-def wheel(
-    version: str = "0.1.0", platform: str = "manylinux_2_28_x86_64", **change: Any
-) -> dict[str, Any]:
-    item: dict[str, Any] = {
-        "file": f"wheels/kimnt93.ppo/{version}/kimnt93_ppo-{version}-{platform}.whl",
-        "platform": platform,
-        "sha256": SHA,
-        "bytes": 4_000_000,
-    }
-    item.update(change)
-    return item
-
-
-def wheel_row(*wheels: dict[str, Any]) -> dict[str, Any]:
+def test_a_wheels_list_of_a_version_1_line_is_read_as_nothing() -> None:
+    """No package installs from a prebuilt wheel: a v1 line that still lists some parses, and
+    the entry keeps no trace of them."""
     row = py_owned_row("kimnt93", "ppo")
     row["versions"] = [py_version("0.1.0", C1)]
-    row["wheels"] = list(wheels)
-    return row
-
-
-def test_a_package_line_may_list_prebuilt_wheels() -> None:
-    (entry,) = py_parse(py_index(wheel_row(wheel(), wheel(platform="win_amd64")))).plugins
-    assert [(w.platform, w.bytes, w.sha256) for w in entry.wheels] == [
-        ("manylinux_2_28_x86_64", 4_000_000, SHA),
-        ("win_amd64", 4_000_000, SHA),
-    ]
-    assert (
-        entry.wheels[0].file
-        == "wheels/kimnt93.ppo/0.1.0/kimnt93_ppo-0.1.0-manylinux_2_28_x86_64.whl"
-    )
-    assert py_parse(py_index(wheel_row())).plugins[0].wheels == ()
-    assert py_parse(py_index(py_row())).plugins[0].wheels == ()  # the key is optional
-
-
-@pytest.mark.parametrize(
-    ("item", "match"),
-    [
-        (
-            {"file": "wheels/kimnt93.ppo/0.2.0/x.whl"},
-            "file must be wheels/kimnt93.ppo/<version>/<name>.whl",
-        ),
-        ({"file": "wheels/other.ppo/0.1.0/x.whl"}, "file must be wheels/"),
-        ({"file": "wheels/kimnt93.ppo/0.1.0/../x.whl"}, "file must be wheels/"),
-        ({"file": "wheels/kimnt93.ppo/0.1.0/x.zip"}, "file must be wheels/"),
-        ({"file": "https://example.test/x.whl"}, "file must be wheels/"),
-        ({"file": 5}, "file must be wheels/"),
-        ({"platform": ""}, "platform must be"),
-        ({"platform": "a b"}, "platform must be"),
-        ({"sha256": "A" * 64}, "sha256 must be"),
-        ({"bytes": 15_000_001}, "bytes must be an integer from 1 to 15000000"),
-        ({"bytes": 0}, "bytes must be"),
-        ({"bytes": True}, "bytes must be"),
-        ({"extra": 1}, "exactly bytes, file, platform, sha256"),
-    ],
-)
-def test_a_wheel_that_breaks_a_rule_is_refused(item: dict[str, Any], match: str) -> None:
-    if "platform" in item:  # keep the file valid so only the platform is wrong
-        item = {"file": wheel()["file"], **item}
-    py_refused(py_index(wheel_row(wheel(**item))), match)
-
-
-def test_wheels_repeat_no_file_and_no_platform_of_one_version() -> None:
-    py_refused(py_index(wheel_row(wheel(), wheel())), "repeats a file")
-    twice = wheel(file="wheels/kimnt93.ppo/0.1.0/other.whl")
-    py_refused(py_index(wheel_row(wheel(), twice)), "repeats a file, or a platform")
-
-
-def test_wheels_are_a_list_of_at_most_sixteen_and_only_for_packages() -> None:
-    py_refused(py_index({**wheel_row(), "wheels": "x"}), "wheels must be a list")
-    many = [wheel(platform=f"p{n}") for n in range(17)]
-    py_refused(py_index(wheel_row(*many)), "at most 16")
+    row["wheels"] = [{"file": "wheels/kimnt93.ppo/0.1.0/x.whl", "platform": "any"}]
+    (entry,) = py_parse(py_index(row)).plugins
+    assert not hasattr(entry, "wheels")
+    assert entry.versions[0].commit == C1
     kinds_refused({**copy_row("js"), "wheels": []}, "unknown key wheels")
-    kinds_refused({**copy_row("profile"), "wheels": []}, "unknown key wheels")
-
-
-def test_a_wheel_is_a_file_of_a_released_version() -> None:
-    row = wheel_row(wheel(version="0.2.0"))
-    py_refused(py_index(row), "file must be wheels/kimnt93.ppo/<version>/<name>.whl")
-    row["versions"].append(py_version("0.2.0", C2))
-    row["latest"] = "0.2.0"
-    assert py_parse(py_index(row)).plugins[0].wheels[0].file.split("/")[2] == "0.2.0"
 
 
 def test_vth_is_reserved_for_everyone_and_the_official_owner_is_for_the_maintainers() -> None:
@@ -1688,9 +1619,9 @@ def test_a_package_pin_is_read_by_the_id_pin_writes(name: str, key: str, no_cata
     from vector_trading.services.plugin_sources import views
 
     assert views._python_pinned(name) is False
-    plugin_pins.pin("python", key, "1.0.0")
+    plugin_pins.pin("execution", key, "1.0.0")
     assert views._python_pinned(name) is True
-    plugin_pins.unpin("python", key)
+    plugin_pins.unpin(key)
     assert views._python_pinned(name) is False
 
 
@@ -1783,16 +1714,6 @@ def _wheel_direct(tmp_path: Path) -> dict[str, Any]:
     return {"url": url, "archive_info": {"hashes": {"sha256": WHEEL_SHA}}}
 
 
-def _record_wheel() -> None:
-    from vector_trading.services import plugin_wheel_record
-
-    line = plugin_wheel_record.make_record(
-        package_id=WHEEL_ID, version="1.0.0", source="github",
-        repo="https://github.com/o/community", file=WHEEL_FILE, sha256=WHEEL_SHA,
-    )  # fmt: skip
-    plugin_wheel_record.write_record(line)
-
-
 def _state_of(dist: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     from vector_trading.services import plugin_manager
     from vector_trading.services.plugin_sources import views
@@ -1801,26 +1722,11 @@ def _state_of(dist: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     return views._python_state(WHEEL_ID)
 
 
-def test_a_package_from_a_catalog_wheel_says_wheel_repo_file_and_sha(
-    tmp_path: Path, no_catalog: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _record_wheel()
-    dist = _installed(tmp_path, _wheel_direct(tmp_path))
-    installed, current, installed_from = _state_of(dist, monkeypatch)
-    assert (installed, current) == (True, "1.0.0")
-    assert installed_from == {
-        "kind": "wheel", "id": WHEEL_ID, "name": WHEEL_ID, "version": "1.0.0",
-        "source": "github", "repo": "https://github.com/o/community", "file": WHEEL_FILE,
-        "sha256": WHEEL_SHA,
-    }  # fmt: skip
-
-
 def test_installed_from_is_the_source_plugins_list_gives(
     tmp_path: Path, no_catalog: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from vector_trading.services import plugin_check
 
-    _record_wheel()
     kinds = []
     for direct in (
         _wheel_direct(tmp_path),
@@ -1834,7 +1740,7 @@ def test_installed_from_is_the_source_plugins_list_gives(
         assert installed_from == plugin_check._source(dist)
         assert installed_from is not None and "secret" not in json.dumps(installed_from)
         kinds.append(installed_from["kind"])
-    assert kinds == ["wheel", "git", "folder", "other"]
+    assert kinds == ["other", "git", "folder", "other"]
     dist = _installed(tmp_path / "index", None)
     assert _state_of(dist, monkeypatch) == (True, "1.0.0", None), "no direct_url.json"
 
@@ -1879,9 +1785,6 @@ def _entry_check() -> jsonschema.Draft202012Validator:
     "value",
     [
         None,
-        {"kind": "wheel", "id": WHEEL_ID, "name": WHEEL_ID, "version": "1.0.0",
-         "source": "github", "repo": "https://github.com/o/c", "file": WHEEL_FILE,
-         "sha256": WHEEL_SHA},
         {"kind": "git", "url": "https://example.com/r.git", "commit": "e" * 40, "folder": None},
         {"kind": "folder", "path": "/src/pkg", "editable": False},
         {"kind": "other", "url": "https://files.example.com/x.whl"},
@@ -1895,6 +1798,9 @@ def test_the_schema_takes_each_source_of_plugins_list(value: Any) -> None:
     "value",
     [
         "wheel",
+        {"kind": "wheel", "id": WHEEL_ID, "name": WHEEL_ID, "version": "1.0.0",
+         "source": "github", "repo": "https://github.com/o/c", "file": WHEEL_FILE,
+         "sha256": WHEEL_SHA},
         {"kind": "wheel", "repo": "https://github.com/o/c"},
         {"kind": "wheel", "id": WHEEL_ID, "name": WHEEL_ID, "version": "1.0.0",
          "source": "github", "repo": "https://github.com/o/c", "file": WHEEL_FILE,
@@ -1911,3 +1817,129 @@ def test_the_spec_names_the_field_in_its_change_table_and_in_16_1() -> None:
     assert "| CCR-41-15 | Section 16.1 (BACK-51" in SPEC
     section = SPEC.split("### 16.1 The documents", 1)[1].split("\n### ", 1)[0]
     assert "CCR-41-15: an entry also carries `installed_from`" in section
+
+
+# ---------------------------------------------------------------------- catalog version 2
+
+
+def v2_line(kind: str, owner: str, name: str, **extra: Any) -> dict[str, Any]:
+    """A version 2 line of ``kind`` with one version at ``<kind>/<owner>/<name>/1.0.0``; a
+    ``package`` in ``extra`` adds the version's commit."""
+    version: dict[str, Any] = {"version": "1.0.0", "folder": f"{kind}/{owner}/{name}/1.0.0"}
+    if "package" in extra:
+        version["commit"] = C1
+    return {
+        "owner": owner, "name": name, "title": f"A {kind}", "kind": kind, "latest": "1.0.0",
+        "versions": [version], **extra,
+    }  # fmt: skip
+
+
+def v2_index(*entries: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "schema": CATALOG_SCHEMA_V2, "revision": 7, "generated_at": "2026-12-20T00:00:00Z",
+        "entries": list(entries),
+    }  # fmt: skip
+
+
+def v2_parse(document: Any) -> Catalog:
+    def manifest_of(folder: str) -> str | None:
+        kind, _owner, name, version = folder.split("/")
+        return plugin_manifest(name, version) if kind == "page" else None
+
+    return parse_catalog(
+        json.dumps(document), source_id="github", revision="c" * 40, manifest_of=manifest_of
+    )
+
+
+def v2_refused(document: Any, match: str) -> None:
+    with pytest.raises(ConfigError, match=rf"catalog: .*{match}"):
+        v2_parse(document)
+
+
+FIVE = (
+    v2_line("profile", "kimnt93", "vn30-futures"),
+    v2_line("connector", "kimnt93", "okx-live", package="kimnt93.okx-live"),
+    v2_line("dataset", "kimnt93", "vn30-1d"),
+    v2_line("dataset", "kimnt93", "dnse", package="kimnt93.dnse"),
+    v2_line("execution", "equitysi", "exec", package="vector-trading-exec"),
+    v2_line("page", "kimnt93", "dnse-chart"),
+)
+
+
+def test_a_version_2_catalog_of_the_five_kinds_is_read() -> None:
+    catalog = v2_parse(v2_index(*FIVE))
+    assert catalog.schema == CATALOG_SCHEMA_V2
+    rows = [
+        (e.id, e.plugin_kind, e.kind, e.name, e.versions[0].folder, e.versions[0].commit)
+        for e in catalog.plugins
+    ]
+    assert rows == [
+        ("kimnt93/vn30-futures", "profile", "profile", "vn30-futures",
+         "profile/kimnt93/vn30-futures/1.0.0", None),
+        ("kimnt93.okx-live", "connector", "connector", "kimnt93.okx-live",
+         "connector/kimnt93/okx-live/1.0.0", C1),
+        ("kimnt93/vn30-1d", "dataset", "dataset", "vn30-1d", "dataset/kimnt93/vn30-1d/1.0.0",
+         None),
+        ("kimnt93.dnse", "dataset", "source", "kimnt93.dnse", "dataset/kimnt93/dnse/1.0.0", C1),
+        ("equitysi.exec", "execution", "execution", "vector-trading-exec",
+         "execution/equitysi/exec/1.0.0", C1),
+        ("kimnt93/dnse-chart", "page", "js", "dnse-chart", "page/kimnt93/dnse-chart/1.0.0", None),
+    ]  # fmt: skip
+    assert [e.package for e in catalog.plugins] == [False, True, False, True, True, False]
+    assert {e.plugin_kind for e in catalog.plugins} == set(contracts.PLUGIN_KINDS)
+    assert [e.label for e in catalog.plugins] == [
+        "Profile", "Connector", "Dataset", "Dataset", "Execution", "Page",
+    ]  # fmt: skip
+    assert catalog.plugins[4].folder == "execution/equitysi/exec", "the entry's own folder"
+
+
+def test_both_catalog_versions_are_read_and_name_the_same_kinds() -> None:
+    v1 = py_parse(py_index(py_row(), py_row("vth-data-okx", "source", "data/okx")))
+    assert v1.schema == CATALOG_SCHEMA
+    assert [(e.kind, e.plugin_kind) for e in v1.plugins] == [
+        ("execution", "execution"), ("source", "dataset"),
+    ]  # fmt: skip
+    v2 = v2_parse(v2_index(FIVE[3], FIVE[4]))
+    assert [(e.kind, e.plugin_kind) for e in v2.plugins] == [
+        ("source", "dataset"), ("execution", "execution"),
+    ]  # fmt: skip
+    assert CATALOG_SCHEMAS == (CATALOG_SCHEMA, CATALOG_SCHEMA_V2)
+
+
+def test_a_version_2_profile_may_be_built_in() -> None:
+    line = v2_line("profile", OFFICIAL, "binance-spot")
+    line["versions"] = [{"version": "1.0.0", "built_in": "binance_spot"}]
+    (entry,) = v2_parse(v2_index(line)).plugins
+    assert entry.built_in and entry.versions[0].built_in == "binance_spot"
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        (lambda d: d["entries"][0].update(kind="js"), "kind must be one of profile, connector"),
+        (lambda d: d["entries"][0].update(kind="broker"), "kind must be one of profile"),
+        (lambda d: d["entries"][0].update(kind="bot-template"), "reserved"),
+        (lambda d: d["entries"][1].pop("package"), "a connector entry is a Python package"),
+        (lambda d: d["entries"][0].update(package="kimnt93.vn30-futures"), "package is a field"),
+        (lambda d: d["entries"][1].update(package="other.okx-live"), "package must be the id"),
+        (
+            lambda d: d["entries"][2]["versions"][0].update(
+                folder="datasets/kimnt93/vn30-1d/1.0.0"
+            ),
+            "folder must be dataset/kimnt93/vn30-1d/1.0.0",
+        ),
+        (
+            lambda d: d["entries"][1]["versions"][0].update(folder="broker/kimnt93.okx-live"),
+            "folder must be connector/kimnt93/okx-live/1.0.0",
+        ),
+        (lambda d: d["entries"][1]["versions"][0].pop("commit"), "missing commit"),
+        (lambda d: d.pop("generated_at"), "generated_at"),
+        (lambda d: d.update(plugins=[]), "unknown key plugins"),
+        (lambda d: d["entries"][0].update(wheels=[]), "unknown key wheels"),
+    ],
+)
+def test_a_version_2_catalog_that_breaks_a_rule_is_refused(change: Any, match: str) -> None:
+    document = v2_index(*[json.loads(json.dumps(line)) for line in FIVE])
+    v2_parse(document)
+    change(document)
+    v2_refused(document, match)

@@ -716,6 +716,7 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "plugins remove": (("vector-trading-exec",), None),
     "plugins pin": (("vector-trading-exec",), None),
     "plugins unpin": (("vector-trading-exec",), None),
+    "plugins migrate": ((), None),
     "plugins js-list": ((), None),
     "plugins js-install": (("nope", "--path", "nope"), None),
     "plugins js-remove": (("nope",), None),

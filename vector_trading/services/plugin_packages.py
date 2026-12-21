@@ -9,12 +9,10 @@ child and the lock are those of any ``--url`` install, and the version ``pyproje
 that commit must be the catalog's. ``update`` moves a package that came from the catalog to the
 latest version, or to ``--version``; a pinned package moves only with ``--version``, and the pin
 moves with it. A rollback is an install of an older version. A yanked version installs only with
-``--allow-yanked``. ``pin`` and ``unpin`` write ``pins.json``. Nothing runs by itself. A version
-whose catalog line lists prebuilt wheels installs the one for this machine instead
-(``plugin_wheel``): nothing is built here.
-
-A package installed from a wheel has a ``wheel`` source (``plugin_wheel_record``): ``update``
-finds its catalog by that record's source id and repository and takes the same path again.
+``--allow-yanked``. ``pin`` and ``unpin`` write ``pins.json``. Nothing runs by itself. A package
+is Python only: a version is always built from its folder at its commit, never from a prebuilt
+wheel. A catalog v2 line names the folder of each version (``<kind>/<owner>/<name>/<version>``);
+a v1 line names one folder for all its versions.
 
 ``list`` reads only the local copy of a catalog (``cached``): it sends nothing.
 """
@@ -30,7 +28,7 @@ from typing import Any
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import ids
 from vector_trading.extensions.catalog import CatalogEntry, CatalogVersion, version_key
-from vector_trading.services import plugin_pins, plugin_wheel
+from vector_trading.services import plugin_pins
 from vector_trading.services import plugin_sources as rules
 from vector_trading.services.plugin_sources import registry
 from vector_trading.services.plugin_sources.base import (
@@ -59,7 +57,7 @@ __all__ = [
     "version_fields",
 ]
 
-#: The catalog kinds that are Python packages.
+#: The catalog kinds (v1 names, ``CatalogEntry.kind``) that are Python packages.
 PACKAGE_KINDS = frozenset({"source", "execution", "connector"})
 _TEXT_MAX = 120
 
@@ -233,27 +231,20 @@ def _change(
     entry = package.entry
     spec = _spec(entry)
     pm._refuse_frozen()
-    folder = rules._check_folder_name(str(entry.folder))
+    folder = rules._check_folder_name(str(chosen.folder or entry.folder))
     key = identity(entry.name).id
     _announce(package, chosen, notice)
     with contextlib.nullcontext() if dry_run else pm._locked():
         dist = pm._distribution(spec.name)
-        result: dict[str, Any]
-        if plugin_wheel.wheels_of(entry, chosen.version):
-            result = plugin_wheel.install_wheel(
-                action, spec, pm._state(dist), source=package.source, entry=entry, chosen=chosen,
-                dry_run=dry_run, notice=notice, progress=progress,
-            )  # fmt: skip
-        else:
-            result = pm._build(
-                action, spec, pm._state(dist),
-                url=git_url(package.source), commit=chosen.commit, path=None, folder=folder,
-                dry_run=dry_run, installed=pm._source(dist) if dist is not None else None,
-                notice=notice, progress=progress, expect_version=chosen.version,
-            )  # fmt: skip
-        pinned = plugin_pins.pinned("python", key)
+        result: dict[str, Any] = pm._build(
+            action, spec, pm._state(dist),
+            url=git_url(package.source), commit=chosen.commit, path=None, folder=folder,
+            dry_run=dry_run, installed=pm._source(dist) if dist is not None else None,
+            notice=notice, progress=progress, expect_version=chosen.version,
+        )  # fmt: skip
+        pinned = plugin_pins.pinned(key)
         if result["status"] == "changed" and pinned not in (None, chosen.version):
-            plugin_pins.pin("python", key, chosen.version)
+            plugin_pins.pin(entry.plugin_kind, key, chosen.version)
             notice(f"{entry.display}: the pin moved from {pinned} to {chosen.version}")
     return result
 
@@ -285,24 +276,19 @@ def install_package(
 
 def _catalog_source(source: dict[str, Any] | None) -> PluginSource | None:
     """The shipped source whose repository an installed package's record names, if any: a
-    ``git`` source by its git URL, a ``wheel`` source by its source id and catalog repository."""
-    if source is None:
-        return None
-    if source.get("kind") == "wheel":
-        return next(
-            (s for s in registry.sources() if (s.id, s.url) == (source["source"], source["repo"])),
-            None,
-        )
-    if source.get("kind") != "git":
+    ``git`` source by its git URL."""
+    if source is None or source.get("kind") != "git":
         return None
     return next((s for s in registry.sources() if git_url(s) == source.get("url")), None)
 
 
 def _same_entry(source: dict[str, Any] | None, entry: CatalogEntry) -> bool:
-    """The installed record names ``entry``: its folder (a git build) or its id (a wheel)."""
-    if source is not None and source.get("kind") == "wheel":
-        return bool(source.get("id") == entry.name)
-    return bool((source or {}).get("folder") == entry.folder)
+    """The installed record names ``entry``: the entry's folder, or for a v2 line one of its
+    version folders."""
+    folder = (source or {}).get("folder")
+    if folder is None:
+        return False
+    return folder == entry.folder or any(v.folder == folder for v in entry.versions)
 
 
 def update_package(
@@ -325,16 +311,6 @@ def update_package(
     dist = pm._distribution(spec.name)
     recorded = pm._source(dist) if dist is not None else None
     source = _catalog_source(recorded) if commit is None else None
-    if source is None and recorded is not None and recorded["kind"] == "wheel":
-        why, then = (
-            ("a wheel has no commit", f"vth plugins update {spec.name} without --commit")
-            if commit is not None
-            else ("no shipped source reads it now", f"vth plugins install {spec.name} --version V")
-        )
-        raise ConfigError(
-            f"{spec.name} was installed from a prebuilt wheel of {recorded['repo']} and {why}; "
-            f"run: {then}"
-        )
     if source is None:
         if version is not None or allow_yanked:
             raise ConfigError(
@@ -353,7 +329,7 @@ def update_package(
             f"({package.entry.folder}); install it again with: vth plugins install {spec.name}"
         )
     key = identity(package.entry.name).id
-    pinned = plugin_pins.pinned("python", key)
+    pinned = plugin_pins.pinned(key)
     if pinned is not None and version is None:
         raise ConfigError(
             f"{spec.name} is pinned at {pinned}: run vth plugins unpin {spec.name}, or name the "
@@ -386,7 +362,7 @@ def pin_package(name: str, version: str | None, *, notice: Notice) -> dict[str, 
             f"{rules._clean(version, 64)}"
         )
     key = identity(dist.metadata["Name"] or spec.name).id
-    changed = plugin_pins.pin("python", key, dist.version)
+    changed = plugin_pins.pin(spec.kind, key, dist.version)
     notice(f"{spec.name}: pinned at {dist.version}")
     return _pin_doc("pin", spec.name, pm._state(dist), "changed" if changed else "unchanged")
 
@@ -398,7 +374,7 @@ def unpin_package(name: str, *, notice: Notice) -> dict[str, Any]:
     dist = pm._distribution(spec.name)
     raw = dist.metadata["Name"] if dist is not None else None
     key = identity(raw or spec.name).id
-    changed = plugin_pins.unpin("python", key)
+    changed = plugin_pins.unpin(key)
     notice(f"{spec.name}: " + ("unpinned" if changed else "was not pinned"))
     state = pm._state(dist)
     return _pin_doc("unpin", spec.name, state, "changed" if changed else "unchanged")
@@ -409,7 +385,7 @@ def version_fields(name: str, version: str | None, source: dict[str, Any] | None
     from the local copy of the catalog only. ``update_available`` is true only for a package that
     was installed from that repository, is not pinned and has a newer latest version."""
     who = identity(name)
-    pinned = plugin_pins.pinned("python", who.id) is not None
+    pinned = plugin_pins.pinned(who.id) is not None
     entry = cached_entry(name)
     if entry is None:
         return {"latest": None, "update_available": False, "pinned": pinned, "yanked": False}

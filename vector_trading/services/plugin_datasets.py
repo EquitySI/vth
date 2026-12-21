@@ -6,8 +6,10 @@ behind ``vth data download`` and the Datasets page) into the dataset named like 
 host: every request's host must be the one the core knows for its source (``contracts.
 DATASET_HOSTS``, and Binance perpetual futures' own), a recipe that names any other host is refused
 before anything runs, at most 4 requests and 200 symbols, one interval, and no live feed starts.
-The record of the install is kept in ``~/.vector-trading/plugins/datasets/<dataset id>.json``; a
-dataset of that id that vth did not install from this item is never written over.
+The record of the install is kept in ``~/.vector-trading/plugins/dataset/<dataset id>.json``
+(``records_dir``; a record in the former ``plugins/datasets/`` folder is still read until ``vth
+plugins migrate`` moves it); a dataset of that id that vth did not install from this item is never
+written over.
 
 ``remove`` deletes only the dataset vth installed from the item, and its record.
 """
@@ -34,6 +36,7 @@ if TYPE_CHECKING:
 __all__ = [
     "ALLOWED_HOSTS",
     "RECIPE_BYTES",
+    "former_records_dir",
     "install_dataset",
     "pin_record",
     "record_of",
@@ -58,6 +61,12 @@ Progress = Callable[..., None]
 
 
 def records_dir() -> Path:
+    """Where install records are written: the folder of the ``dataset`` kind."""
+    return Path.home() / ".vector-trading" / "plugins" / "dataset"
+
+
+def former_records_dir() -> Path:
+    """The folder of the records written before the kinds were renamed; read, never written."""
     return Path.home() / ".vector-trading" / "plugins" / "datasets"
 
 
@@ -68,10 +77,25 @@ def _write(path: Path, data: bytes) -> None:
     os.replace(scratch, path)
 
 
+def _save(dataset_id: str, record: dict[str, Any]) -> None:
+    """Write the record to ``records_dir`` and drop a copy left in the former folder."""
+    _write(records_dir() / f"{dataset_id}.json", json.dumps(record, indent=1).encode("utf-8"))
+    (former_records_dir() / f"{dataset_id}.json").unlink(missing_ok=True)
+
+
+def _record_paths() -> list[Path]:
+    """The record files, sorted by name: a file of ``records_dir`` hides the one of the same name
+    in the former folder."""
+    found: dict[str, Path] = {}
+    for folder in (former_records_dir(), records_dir()):
+        for path in folder.glob("*.json") if folder.is_dir() else []:
+            found[path.name] = path
+    return [found[name] for name in sorted(found)]
+
+
 def _records() -> list[dict[str, Any]]:
-    folder = records_dir()
     out = []
-    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+    for path in _record_paths():
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -225,7 +249,7 @@ def install_dataset(
         "pinned": bool(mine and mine.get("pinned")),
         "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }  # fmt: skip
-    _write(records_dir() / f"{dataset_id}.json", json.dumps(record, indent=1).encode("utf-8"))
+    _save(dataset_id, record)
     rows = result.get("rows") if isinstance(result, dict) else None
     notice(f"{dataset_id}: downloaded" + (f", {rows} rows" if rows is not None else ""))
     return _doc(action, item.id, _state(mine), after, "changed", manifest)
@@ -239,7 +263,8 @@ def remove_dataset(item_id: str, *, settings: Settings, notice: Notice) -> dict[
     dataset_id = str(record["dataset_id"])
     if _exists(settings, dataset_id):
         data_service.delete_dataset(settings, dataset_id)
-    (records_dir() / f"{dataset_id}.json").unlink(missing_ok=True)
+    for folder in (records_dir(), former_records_dir()):
+        (folder / f"{dataset_id}.json").unlink(missing_ok=True)
     notice(f"{item_id}: removed the dataset {dataset_id}")
     return _doc("remove", item_id, _state(record), None, "changed")
 
@@ -258,6 +283,6 @@ def pin_record(
     if bool(record.get("pinned")) == pinned:
         return _doc(action, item_id, state, state, "unchanged")
     record["pinned"] = pinned
-    _write(records_dir() / f"{record['dataset_id']}.json", json.dumps(record, indent=1).encode())
+    _save(str(record["dataset_id"]), record)
     notice(f"{item_id}: " + (f"pinned at {record['version']}" if pinned else "unpinned"))
     return _doc(action, item_id, state, state, "changed")

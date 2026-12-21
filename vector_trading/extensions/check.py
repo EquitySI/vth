@@ -1,17 +1,20 @@
 """The community checker: one command that verifies an entry of any type (Spec 41 sections 6, 17).
 
-    python -m vector_trading.extensions.check --type <type> --entry <path> [--base REF] [--static]
+    python -m vector_trading.extensions.check --type <kind> --entry <path> [--base REF] [--static]
                                               [--only STEP] [--catalog INDEX] [--yanked VERSION]
 
-``<type>`` is ``execution``, ``data``, ``broker``, ``plugin``, ``profile`` or ``dataset``;
-``<path>`` is the entry's folder in the community repository (``data/<owner>.<slug>``,
-``plugins/<owner>/<name>``, ...). The steps run in this order, each rule of ``rules.py`` in its
-step: (1) layout and ``entry.json``; (2) the manifest; (3) syntax; (4) the input to output contract
-on the entry's fixtures, offline, and the build and tests of native code (``check_native.py``);
-(5) the HARD-CODE scan; (6) the SECRET scan, and with ``--base`` over every line added since
-``REF``. ``--static`` skips step 4: **nothing of the author is imported or run**, which is the mode
-for an untrusted contribution. Step 4 imports and runs the author's code in this process: run it
-only on code you trust, or in a sandbox.
+``<kind>`` is one of the five kinds, ``profile``, ``connector``, ``dataset``, ``execution`` or
+``page`` (a former name is read as its kind: ``plugin`` and ``js`` are ``page``, ``data`` and
+``source`` are ``dataset``, ``broker`` is ``connector``). A ``dataset`` entry with a
+``pyproject.toml`` is a Python package, else a recipe. ``<path>`` is the entry's folder in the
+community repository (``page/<owner>/<name>``, ``dataset/<owner>/<name>``, or a version 1 folder
+such as ``data/<owner>.<slug>``). The steps run in this order, each rule of ``rules.py`` in its
+step: (1) layout and the listing (``README.md`` or ``entry.json``); (2) the manifest, and the
+Python-only rule (``PY-ONLY``: no compiled code); (3) syntax; (4) the input to output contract on
+the entry's fixtures, offline; (5) the HARD-CODE scan; (6) the SECRET scan, and with ``--base`` over
+every line added since ``REF``. ``--static`` skips step 4: **nothing of the author is imported or
+run**, which is the mode for an untrusted contribution. Step 4 imports and runs the author's code in
+this process: run it only on code you trust, or in a sandbox.
 
 **Versions.** Each version folder is checked against its own manifest. Steps 1 to 5 skip the folder
 of a version ``--catalog INDEX`` (``index.json``) marks yanked, or ``--yanked VERSION`` names; the
@@ -23,11 +26,11 @@ allowed), 1 when one did, 2 on a usage error. Nothing here opens a network conne
 runs use a transport that serves only the entry's fixture, and ``git`` (for ``--base``) reads the
 local repository.
 
-**Fixtures of the checker.** ``check_fixtures/<rule id>/{bad,good}/fixture.json`` names a base
-entry (``check_fixtures/_base/<type>/``) and the files to add, change or remove (a file's text may
-be a list of parts, joined, so that no secret pattern is written whole in this repository), and
-optionally commits to make after the base (``history``). ``materialize`` builds one in a folder;
-the command builds one when ``--entry`` is such a fixture folder.
+**Fixtures of the checker.** ``check_fixtures/<rule id>/{bad,good}/fixture.json`` names a base entry
+by its form (``check_fixtures/_base/<form>/``, ``rules.FORMS``) and the files to add, change or
+remove (a file's text may be a list of parts, joined, so that no secret pattern is written whole in
+this repository), and optionally commits to make after the base (``history``). ``materialize``
+builds one in a folder; the command builds one when ``--entry`` is such a fixture folder.
 """
 
 from __future__ import annotations
@@ -36,8 +39,6 @@ import argparse
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
 import tempfile
 import tomllib
@@ -50,28 +51,37 @@ from vector_trading.errors import ConfigError
 from vector_trading.extensions import entry as entries
 from vector_trading.extensions import ids, scan
 from vector_trading.extensions.check_contract import step_contract
-from vector_trading.extensions.check_native import native_build, native_hardcode, native_manifest
+from vector_trading.extensions.check_repo import FIXTURE_FILE, FIXTURES, materialize
+from vector_trading.extensions.check_repo import git as _git
 from vector_trading.extensions.check_syntax import step_manifest, step_syntax, yanked_folders
 from vector_trading.extensions.check_worker import worker_contract, worker_hardcode
-from vector_trading.extensions.contracts import DATASET_HOSTS, FILE_MAX_BYTES
+from vector_trading.extensions.contracts import (
+    DATASET_HOSTS,
+    FILE_MAX_BYTES,
+    FORMER_KINDS,
+    plugin_kind,
+)
 from vector_trading.extensions.manifest import JsPluginManifest, PackageManifest
 from vector_trading.extensions.rules import (
     CATALOG_KIND_OF,
     COMMUNITY_TAG,
-    PACKAGE_TYPES,
+    FORMS,
+    KIND_OF_FORM,
+    PACKAGE_FORMS,
     PLACEHOLDER_MARK,
     RULES,
     STEPS,
     TYPES,
     Finding,
+    Form,
     Step,
+    form_of,
     rule,
 )
+from vector_trading.lazy import yaml
 
 __all__ = ["BUILT_IN_VERSION", "FIXTURES", "Report", "main", "materialize", "run"]
 
-#: The fixtures of the checker's own rules.
-FIXTURES: Final = Path(__file__).with_name("check_fixtures")
 #: The one version of a built-in profile entry (Spec 41 section 17.3): it has no version folder.
 BUILT_IN_VERSION: Final = "1.0.0"
 
@@ -85,17 +95,6 @@ _CORE_HOSTS: Final = frozenset(
         "scanner.tradingview.com",
     }
 )
-_GIT_TIMEOUT: Final = 60
-_FIXTURE_FILE: Final = "fixture.json"
-#: Where a fixture of each type sits in a community repository, unless it names its own folder.
-_FIXTURE_ENTRY: Final = {
-    "execution": "execution/kimnt93.demo",
-    "data": "data/kimnt93.demo",
-    "broker": "broker/kimnt93.demo",
-    "plugin": "plugins/kimnt93/demo",
-    "profile": "profiles/kimnt93/demo",
-    "dataset": "datasets/kimnt93/demo",
-}
 
 
 # ------------------------------------------------------------------------------------- reading
@@ -144,9 +143,10 @@ def _read(entry: Path, skip: Collection[str] = ()) -> Files:
 
 @dataclass
 class Subject:
-    """What the checker knows of the entry so far."""
+    """What the checker knows of the entry so far. ``type`` is its form (``rules.FORMS``), which
+    the steps read; ``kind`` is its kind."""
 
-    type: str
+    type: Form
     entry: Path
     files: Files
     owner: str | None = None
@@ -168,6 +168,10 @@ class Subject:
     def official(self) -> bool:
         return self.owner == ids.MAINTAINER_OWNER
 
+    @property
+    def kind(self) -> str:
+        return KIND_OF_FORM[self.type]
+
 
 # ------------------------------------------------------------------------------- (1) the entry
 
@@ -175,7 +179,7 @@ class Subject:
 def _owner_and_name(subject: Subject) -> list[Finding]:
     name = subject.entry.name
     try:
-        if subject.type in PACKAGE_TYPES:
+        if subject.type in PACKAGE_FORMS:
             owner, dot, slug = name.partition(".")
             if dot:
                 ids.check_owner(owner, maintainer=owner == ids.MAINTAINER_OWNER)
@@ -198,7 +202,7 @@ def _owner_and_name(subject: Subject) -> list[Finding]:
 
 
 def _versions(subject: Subject) -> None:
-    if subject.type in PACKAGE_TYPES:
+    if subject.type in PACKAGE_FORMS:
         text = subject.files.text("pyproject.toml")
         try:
             project = tomllib.loads(text or "").get("project", {})
@@ -244,17 +248,17 @@ def _step_entry(subject: Subject) -> list[Finding]:
         tags: tuple[str, ...] | None = checked.entry.tags
         license_id: str | None = checked.entry.license
     except ConfigError as exc:
-        out.append(Finding("entry.json", 0, "ENT-FILE", str(exc)))
-        tags, license_id = _loose_entry(subject.files.text("entry.json"))
+        out.append(Finding(_listing_file(subject), 0, "ENT-FILE", str(exc)))
+        tags, license_id = _loose_entry(subject)
     if subject.owner is not None and not subject.official:
         if tags is not None and COMMUNITY_TAG not in tags:
             out.append(
-                Finding("entry.json", 0, "ENT-TAG",
+                Finding(_listing_file(subject), 0, "ENT-TAG",
                         f"a community entry carries the tag {COMMUNITY_TAG} in tags.")
             )  # fmt: skip
         if license_id == "Proprietary":
             out.append(
-                Finding("entry.json", 0, "ENT-LICENSE",
+                Finding(_listing_file(subject), 0, "ENT-LICENSE",
                         "Proprietary is for official entries; pick an open license.")
             )  # fmt: skip
     if "_template" not in subject.entry.resolve().parts:
@@ -269,12 +273,27 @@ def _step_entry(subject: Subject) -> list[Finding]:
     return out
 
 
-def _loose_entry(text: str | None) -> tuple[tuple[str, ...] | None, str | None]:
-    """The tags and license of an ``entry.json`` the template refused, when they are readable."""
-    try:
-        document = json.loads(text or "")
-    except ValueError:
-        return None, None
+def _listing_file(subject: Subject) -> str:
+    """``README.md`` for a version 2 entry, ``entry.json`` for a version 1 one."""
+    data = subject.files.data
+    return "README.md" if "README.md" in data and "entry.json" not in data else "entry.json"
+
+
+def _loose_entry(subject: Subject) -> tuple[tuple[str, ...] | None, str | None]:
+    """The tags and license of a listing the template refused, when they are readable."""
+    text = subject.files.text(_listing_file(subject)) or ""
+    document: Any = None
+    if _listing_file(subject) == "README.md":
+        match = re.match(r"\A---[ \t]*\r?\n(.*?)\r?\n---", text, re.DOTALL)
+        try:
+            document = yaml.safe_load(match.group(1)) if match else None
+        except yaml.YAMLError:
+            return None, None
+    else:
+        try:
+            document = json.loads(text)
+        except ValueError:
+            return None, None
     if not isinstance(document, dict):
         return None, None
     tags, license_id = document.get("tags"), document.get("license")
@@ -357,22 +376,6 @@ def _step_secret(subject: Subject, files: Files, base: str | None) -> list[Findi
     return out
 
 
-def _git(entry: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    git = shutil.which("git")
-    if git is None:
-        raise ConfigError("--base needs git, which is not installed.")
-    env = {
-        "PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
-        "GIT_CONFIG_GLOBAL": os.devnull, "HOME": str(entry), "LC_ALL": "C",
-    }  # fmt: skip
-    return subprocess.run(  # noqa: S603
-        [git, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", str(entry),
-         *args],
-        capture_output=True, text=True, timeout=_GIT_TIMEOUT, env=env, check=False,
-        encoding="utf-8", errors="replace",
-    )  # fmt: skip
-
-
 def _history(entry: Path, base: str, present: set[str]) -> list[Finding]:
     """``SEC-HISTORY``: the secret rules over every line added by a commit of ``base..HEAD`` under
     the entry; a secret that is still in a file is already reported there."""
@@ -452,33 +455,29 @@ def run(
     yanked: Collection[str] = (),
     catalog: Path | None = None,
 ) -> Report:
-    """Check the entry folder ``entry`` of ``type_``. ``static`` runs no author code; ``only``
-    runs one step (``frame`` is the data contract step); ``base`` adds the history scan. Only the
-    secret scan reads a version folder ``yanked`` names or the catalog ``catalog`` marks yanked."""
-    if type_ not in TYPES:
+    """Check the entry folder ``entry`` of the kind ``type_`` (one of the five, a former kind name
+    or a form). ``static`` runs no author code; ``only`` runs one step (``frame`` is the data
+    contract step); ``base`` adds the history scan. Only the secret scan reads a version folder
+    ``yanked`` names or the catalog ``catalog`` marks yanked."""
+    if type_ not in TYPES and type_ not in FORMER_KINDS and type_ not in FORMS:
         raise ConfigError(f"--type must be one of {', '.join(TYPES)}; found {type_!r}.")
     if not entry.is_dir() or entry.is_symlink():
         raise ConfigError(f"--entry {entry} is not a folder.")
+    type_ = form_of(type_, package=(entry / "pyproject.toml").is_file())
     files = _read(entry)
     skipped = yanked_folders(type_, entry, yanked, catalog)
     subject = Subject(type_, entry, _read(entry, skipped) if skipped else files, skipped=skipped)
     wanted: set[str] = set(STEPS) if only is None else {"contract" if only == "frame" else only}
     if only == "frame" and type_ != "data":
-        raise ConfigError("--only frame checks a data source.")
+        raise ConfigError("--only frame checks a dataset package (a data source).")
     if static and only in ("contract", "frame"):
         raise ConfigError("--static runs no author code, so it has no contract step.")
     steps: dict[Step, Callable[[], list[Finding]]] = {
         "entry": lambda: _step_entry(subject),
-        "manifest": lambda: step_manifest(subject) + native_manifest(subject),
+        "manifest": lambda: step_manifest(subject) + scan.compiled_findings(subject.files.data),
         "syntax": lambda: step_syntax(subject),
-        "contract": lambda: (
-            []
-            if static
-            else step_contract(subject) + native_build(subject) + worker_contract(subject)
-        ),
-        "hardcode": lambda: (
-            _step_hardcode(subject) + native_hardcode(subject) + worker_hardcode(subject)
-        ),
+        "contract": lambda: [] if static else step_contract(subject) + worker_contract(subject),
+        "hardcode": lambda: _step_hardcode(subject) + worker_hardcode(subject),
         "secret": lambda: _step_secret(subject, files, base),
     }
     findings: list[Finding] = []
@@ -491,72 +490,16 @@ def run(
     return Report(tuple(findings), skipped, all_yanked=bool(skipped) and not subject.versions)
 
 
-# ---------------------------------------------------------------------------------- fixtures
-
-
-def _apply(root: Path, change: dict[str, Any]) -> None:
-    for rel in change.get("remove", []):
-        target = root / rel
-        if target.is_dir() and not target.is_symlink():
-            shutil.rmtree(target)
-        else:
-            target.unlink(missing_ok=True)
-    for rel, content in change.get("files", {}).items():
-        target = root / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        text = "".join(content) if isinstance(content, list) else str(content)
-        target.write_text(text, encoding="utf-8")
-    for rel, size in change.get("pad", {}).items():
-        target = root / rel
-        line = "// " + "x" * 96 + "\n"
-        missing = max(0, int(size) - target.stat().st_size)
-        target.write_text(
-            target.read_text(encoding="utf-8") + line * (missing // len(line) + 1), encoding="utf-8"
-        )
-
-
-def materialize(fixture: Path, dest: Path) -> tuple[str, Path, str | None]:
-    """Build the fixture folder ``fixture`` under ``dest``: ``(type, entry folder, base ref)``.
-
-    ``fixture.json`` is ``{"type", "entry", "files", "remove", "pad", "history"}``: the base entry
-    ``_base/<type>/`` is copied to ``dest/<entry>`` (by default the folder of ``kimnt93``'s
-    ``demo`` of that type), then the files beside ``fixture.json`` and the ``files`` and
-    ``remove`` of the document are applied, and each file of ``pad`` grows by comment lines to at
-    least its size in bytes (no large file sits in this repository). With ``history`` (a list of
-    such changes) ``dest`` becomes a git repository whose first commit is the base ref, and each
-    change is one more commit."""
-    document = json.loads((fixture / _FIXTURE_FILE).read_text(encoding="utf-8"))
-    type_ = str(document["type"])
-    entry = dest / str(document.get("entry") or _FIXTURE_ENTRY[type_])
-    shutil.copytree(FIXTURES / "_base" / type_, entry)
-    for item in sorted(fixture.rglob("*")):
-        rel = item.relative_to(fixture)
-        if item.is_file() and rel.as_posix() != _FIXTURE_FILE:
-            (entry / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(item, entry / rel)
-    _apply(entry, document)
-    history = document.get("history")
-    if not history:
-        return type_, entry, None
-    ident = ["-c", "user.name=vth-check", "-c", "user.email=check@vth.invalid"]
-    _git(dest, "init", "-q")
-    _git(dest, "add", "-A")
-    _git(dest, *ident, "commit", "-q", "-m", "base")
-    base = _git(dest, "rev-parse", "HEAD").stdout.strip()
-    for n, change in enumerate(history):
-        _apply(entry, change)
-        _git(dest, "add", "-A")
-        _git(dest, *ident, "commit", "-q", "-m", f"change {n + 1}")
-    return type_, entry, base
-
-
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m vector_trading.extensions.check",
         description="Check a community entry: layout, manifest, syntax, contract, hard-coded "
         "values and secrets (Spec 41 section 17).",
     )
-    parser.add_argument("--type", required=True, choices=TYPES, dest="type_")
+    parser.add_argument(
+        "--type", required=True, choices=(*TYPES, *FORMER_KINDS), dest="type_",
+        help="The entry's kind; a former name (plugin, data, broker, js, source) is its kind.",
+    )  # fmt: skip
     parser.add_argument("--entry", required=True, type=Path, help="The entry's folder.")
     parser.add_argument("--base", help="Also scan every line added since this git ref.")
     parser.add_argument(
@@ -579,10 +522,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         with tempfile.TemporaryDirectory(prefix="vth-check-") as scratch:
             entry: Path = args.entry
             base = args.base
-            if (entry / _FIXTURE_FILE).is_file() and entry.resolve().is_relative_to(FIXTURES):
-                kind, entry, made = materialize(entry, Path(scratch))
-                if kind != args.type_:
-                    raise ConfigError(f"the fixture is a {kind} entry, not {args.type_}.")
+            if (entry / FIXTURE_FILE).is_file() and entry.resolve().is_relative_to(FIXTURES):
+                form, entry, made = materialize(entry, Path(scratch))
+                if KIND_OF_FORM[form] != plugin_kind(args.type_):  # type: ignore[index]
+                    raise ConfigError(
+                        f"the fixture is a {KIND_OF_FORM[form]} entry, "  # type: ignore[index]
+                        f"not {args.type_}."
+                    )
                 base = base or made
             report = run(
                 args.type_, entry, base=base, static=args.static, only=args.only,

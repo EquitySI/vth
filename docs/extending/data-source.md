@@ -51,7 +51,7 @@ it installs anything. Say what is true:
 
 ```toml
 [tool.vth]
-kind = "source"                      # "source" | "execution" | "connector"
+kind = "dataset"                     # "dataset" | "execution" | "connector"
 contract_revision = 1
 hosts = ["api.acme.com"]             # the hosts it contacts, lower case, no scheme
 sends = "The symbols you download and the time range, to api.acme.com."

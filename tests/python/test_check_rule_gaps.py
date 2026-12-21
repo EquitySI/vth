@@ -20,7 +20,7 @@ import polars as pl
 import pytest
 
 from vector_trading.errors import DataError
-from vector_trading.extensions import check, check_contract, check_stream, scan, testing
+from vector_trading.extensions import check, check_contract, check_repo, check_stream, scan, testing
 from vector_trading.extensions.contracts import Bar, DownloadRequest, StreamBar
 
 FIXTURES = check.FIXTURES
@@ -222,7 +222,7 @@ def test_a_relative_check_json_reaches_the_source_as_dates(tmp_path: Path) -> No
 
 
 def _package(type_: str, tmp_path: Path, init: str, target: str) -> check.Report:
-    entry = tmp_path / check._FIXTURE_ENTRY[type_]
+    entry = tmp_path / check_repo.FIXTURE_ENTRY[type_]
     shutil.copytree(FIXTURES / "_base" / type_, entry)
     module = entry / "src/vth/community_kimnt93/demo/__init__.py"
     module.write_text(module.read_text() + init)

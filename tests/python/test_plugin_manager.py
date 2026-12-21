@@ -335,7 +335,7 @@ def test_the_catalog_has_two_rows_with_the_loader_groups() -> None:
     ]
     connectors, execution = pm.CATALOG
     assert (connectors.kind, connectors.group, connectors.package) == (
-        "connectors",
+        "connector",
         registry.ENTRY_POINT_GROUP,
         "vector_trading_connectors",
     )

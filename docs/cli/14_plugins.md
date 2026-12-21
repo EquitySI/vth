@@ -15,9 +15,16 @@ Schemas: [07 §4.49 and §4.50](07_json_schemas.md).
 
 | Package | Kind | What it adds |
 |---|---|---|
-| `vector-trading-connectors` | `connectors` | The LIVE halves of the venue connectors (entry point group `vector_trading.connectors`). Live runs place orders through them. |
+| `vector-trading-connectors` | `connector` | The LIVE halves of the venue connectors (entry point group `vector_trading.connectors`). Live runs place orders through them. |
 | `vector-trading-exec` | `execution` | External execution algorithms (entry point group `vector_trading.execution`). Exec runs choose child orders with them. |
-| any other name, with `--folder` | `source`, `execution` or `connectors` | A package in a folder of a community repository (section 2.1): a data source (group `vector_trading.sources`), an execution algorithm or a broker connector. |
+| any other name, with `--folder` | `dataset`, `execution` or `connector` | A package in a folder of a community repository (section 2.1): a data source (group `vector_trading.sources`), an execution algorithm or a broker connector. |
+
+A plugin has one of five kinds: `profile` (a market profile), `connector` (a broker),
+`dataset` (a data source package or a dataset recipe), `execution` (an algorithm) and `page` (a
+JS plugin). The former names still work where you type a kind: `js` and `plugin` mean `page`,
+`source` and `data` mean `dataset`, `broker` and `connectors` mean `connector`. Connector ids,
+source ids, algorithm names and package names did not change. A plugin is Python, or HTML and JS
+for a page: vth installs no compiled code.
 
 The two catalog names need no `--folder`. Any other name is accepted only with `--url` and
 `--folder` and a valid `[tool.vth]` manifest in the folder's `pyproject.toml`; otherwise it is an
@@ -37,10 +44,9 @@ its connectors, the names of its algorithms, or the ids of its data sources. The
 packages come first, then every other installed distribution that registers an entry point in
 `vector_trading.connectors`, `vector_trading.execution` or `vector_trading.sources`, sorted by name
 (one item per distribution and group). A `git` source also shows its `folder`, or null when the
-package was built from the repository root. A package installed from a catalog's prebuilt wheel
-(section 10) has a `wheel` source: its id, version, source id, catalog repository (`repo`), the
-wheel's path there (`file`) and its `sha256`; the text form prints `wheel <repo> <file name>`. A
-wheel installed before vth recorded that source shows as `other`.
+package was built from the repository root. A package installed from a prebuilt wheel by an
+older vth shows as `other`; `vth plugins install <id> --version <version>` builds it again from its
+source. An item's `kind` is `connector`, `execution`, `dataset` or `profile` (section 11).
 
 `list` sends nothing itself. When a package is installed, it starts one new Python process that
 loads the installed packages, so their code runs. It never imports plugin code in its own process.
@@ -54,6 +60,7 @@ packages). `cli` is the `vth` of this Python environment; start a copied command
 ```text
 vth plugins install <name> --url https://<host>/<owner>/<repo> [--commit <40-hex commit>]
 vth plugins install <name> --url https://<host>/<owner>/<repo> --folder <data|execution|broker>/<name> [--commit <40-hex commit>] [--dry-run]
+vth plugins install <name> --url https://<host>/<owner>/<repo> --folder <kind>/<owner>/<name>/<version> [--commit <40-hex commit>] [--dry-run]
 vth plugins install <name> --path <folder>
 ```
 
@@ -88,21 +95,24 @@ vth plugins install vth-data-example --url https://<host>/<owner>/<community> --
 ```
 
 * `--folder` must match `^(data|execution|broker)/[a-z0-9][a-z0-9-]*$`, with no `.` or `..` and no
-  second slash. It works only with `--url`. pip gets
+  second slash, or be the version folder of a version 2 catalog,
+  `<connector|dataset|execution>/<owner>/<name>/<version>`. It works only with `--url`. pip gets
   `"<name> @ git+<url>@<commit>^0#subdirectory=<folder>"`.
 * The folder's `pyproject.toml` must hold a `[tool.vth]` manifest:
 
   ```toml
   [tool.vth]
-  kind = "source"                      # "source" | "execution" | "connector"
+  kind = "dataset"                     # "dataset" | "execution" | "connector"
   contract_revision = 1
   hosts = ["api.example.com"]          # the hosts it contacts
   sends = "The symbol list, to api.example.com."
   credentials = ["API_KEY"]            # the fields it asks for
   ```
 
-  The kind must be the one the folder holds (`data` holds `source`, `execution` holds
-  `execution`, `broker` holds `connector`).
+  The kind must be the one the folder holds (`data` holds `dataset`, `execution` holds
+  `execution`, `broker` holds `connector`; a version folder holds the kind it starts with). The
+  former `kind = "source"` is read as `dataset`. `native` and `languages` are refused: a package
+  is Python only and builds with setuptools.
 * vth reads `<folder>/pyproject.toml` and the files under the folder, not the repository root. The
   build rule of section 5 applies to that file. The whole commit is still checked: a `.gitmodules`
   anywhere, a submodule anywhere, a `filter=lfs` in any `.gitattributes`, and a symbolic link
@@ -129,8 +139,8 @@ vth plugins remove <name>
 
 * `update` installs a git source again at its default branch head, or at `--commit`, and rebuilds
   a folder source from its folder. A package from a catalog moves to its latest version (section
-  10), a `wheel` source too. An editable install, an install by hand or from a package index, a
-  wheel with no recorded source, and a package that is not installed are refused.
+  10). An editable install, an install by hand or from a package index, and a package that is
+  not installed are refused.
 * The same URL and commit as installed, when the package loads, is `unchanged`: nothing is cloned
   or built. Removing a package that is not installed is `unchanged` too.
 * `remove` runs `pip uninstall` and checks that a new Python process no longer finds the package.
@@ -303,7 +313,7 @@ vth plugins install <id> [--version <version>] [--allow-yanked] [--dry-run]
 vth plugins update <id> [--version <version>]
 vth plugins pin <id> [<version>]
 vth plugins unpin <id>
-vth plugins catalog [--kind js|python|connector|profile|dataset|all]
+vth plugins catalog [--kind profile|connector|dataset|execution|page|all]
 vth plugins js-versions <owner>/<name>
 vth plugins js-outdated
 vth plugins js-use <owner>/<name> <version>
@@ -324,16 +334,59 @@ vth plugins js-prune <owner>/<name>
   the old version for `js-use`; `js-update --all` updates every plugin that is not pinned and
   reports each one, with its own error when one could not be updated.
 * `catalog` lists every entry of the catalog, of every kind or of one `--kind` (`connector` for
-  the broker packages alone), with its id, tier (`official` or `community`), whether it is
-  installed and at which version, its latest version and the hosts it reaches; it is the listing
-  of the Plugins page (`GET /api/v1/plugins/catalog`). It changes nothing and reads the catalog
+  the broker packages alone; the former `js`, `source` and `python` still work), with its id,
+  kind, tier (`official` or `community`), whether it is installed and at which version, its
+  latest version and the hosts it reaches; it is the listing of the Plugins page (`GET /api/v1/plugins/catalog`). It changes nothing and reads the catalog
   through the same local copy, so it reaches no host but the catalog's.
 * `js-outdated` compares every installed JS plugin with the catalog (latest, yanked, whether an
   update adds a permission or a host). It changes nothing and runs from any terminal or program.
 * A yanked version installs only when named with `--version` and `--allow-yanked`.
-* A package with compiled code installs from the prebuilt wheel the catalog lists for this machine
-  (nothing is built here); vth records where the wheel came from (an audit line per install in
-  `~/.vector-trading/plugins/wheel-installs.jsonl`), so `list` shows the `wheel` source and
-  `update` takes the next version's wheel through the same checks.
+* Every package is built from its source at the catalog's commit. A catalog line that still lists
+  prebuilt wheels is read, and the wheels are ignored: nothing compiled is fetched or installed.
+* vth reads both versions of the catalog: version 1 and version 2, whose entries sit at
+  `<kind>/<owner>/<name>/<version>/` and whose listing comes from each entry's `README.md`.
 * By click: the change API runs these changes for the page on this machine (section 4); the
   Plugins page's buttons for it are not built yet, so the page shows the command to copy.
+
+## 11. Migrate to the five kinds
+
+```text
+vth plugins migrate [--json]
+```
+
+`migrate` moves what an older vth wrote to the names of the five kinds:
+
+* the install records of profiles from `~/.vector-trading/plugins/profiles/` to `plugins/profile/`,
+  and of datasets from `plugins/datasets/` to `plugins/dataset/`;
+* `pins.json` from `vt.plugins.pins.v1` (`python` and `js` tables) to `vt.plugins.pins.v2`
+  (`connector`, `dataset`, `execution` and `page` tables). A pin whose package is neither installed
+  nor in the local copy of the catalog stays where it is and is still read (`unplaced`).
+
+It runs on a terminal only, under the plugin lock, sends nothing and changes no installed package.
+Run it twice and the second run says `unchanged`. You do not have to run it: vth reads the former
+folders and the v1 file too. When the new folder already holds another file of the same name, the
+former one is `kept` and named, and you delete the one you do not want.
+
+```text
+$ vth plugins migrate
+profile record vn30_futures.json: moved to /home/me/.vector-trading/plugins/profile/vn30_futures.json
+dataset record vn30-daily.json: moved to /home/me/.vector-trading/plugins/dataset/vn30-daily.json
+pins: /home/me/.vector-trading/plugins/pins.json is vt.plugins.pins.v2
+Kind     File               Action  Folder of the kind
+profile  vn30_futures.json  moved   /home/me/.vector-trading/plugins/profile/vn30_futures.json
+dataset  vn30-daily.json    moved   /home/me/.vector-trading/plugins/dataset/vn30-daily.json
+
+status         changed
+pins           vt.plugins.pins.v2
+pins sorted    -
+pins unplaced  -
+```
+
+The lines before the table are the notices, on stderr. `--json` gives `vt.plugins.migrate.v1`:
+`{status, moved, kept, pins: {schema, sorted, unplaced}}`, where each row of `moved` and `kept` is
+`{kind, file, from, to}` ([07 §4](07_json_schemas.md)).
+
+To go back to an older vth, move the files back (`plugins/profile/*.json` to `plugins/profiles/`,
+`plugins/dataset/*.json` to `plugins/datasets/`) and pin again: an older vth reads a v2
+`pins.json` as no pins. The catalog cannot be rolled back in place, because vth refuses a catalog
+whose revision is lower than the one it has.

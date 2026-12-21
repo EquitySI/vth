@@ -11,10 +11,19 @@ removal reads no catalog. Each result is a ``vt.plugins.change.v1`` document.
 The files of a profile or dataset version are read by ``read_payload``: git over https to the
 repository's host, anonymous, with the settings of Spec 37 section 7, at the head of the
 repository; the folder must hold that one plain file and nothing else.
+
+``vth plugins migrate`` (``migrate``) moves what this machine holds to the kind names: the
+install records of profiles and datasets from ``plugins/profiles/`` and ``plugins/datasets/`` to
+``plugins/profile/`` and ``plugins/dataset/``, and ``pins.json`` from ``vt.plugins.pins.v1`` to
+``vt.plugins.pins.v2``. It reads no catalog copy but the local one, sends nothing, and a second
+run changes nothing.
 """
 
 from __future__ import annotations
 
+import contextlib
+import filecmp
+import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -34,7 +43,19 @@ from vector_trading.services.plugin_sources.base import (
 from vector_trading.services.plugin_sources.lookup import read_all
 from vector_trading.services.settings import Settings
 
-__all__ = ["Item", "find_item", "install", "pin", "read_payload", "remove", "update"]
+__all__ = [
+    "MIGRATE_SCHEMA",
+    "Item",
+    "find_item",
+    "install",
+    "migrate",
+    "pin",
+    "read_payload",
+    "remove",
+    "update",
+]
+
+MIGRATE_SCHEMA = "vt.plugins.migrate.v1"
 
 Notice = Callable[[str], None]
 Progress = Callable[..., None]
@@ -101,16 +122,25 @@ def choose(item: Item, version: str | None, allow_yanked: bool) -> CatalogVersio
     return plugin_packages.choose(item.entry, version, allow_yanked)
 
 
-def read_payload(item: Item, folder: str, filename: str, limit: int) -> tuple[str, str]:
+def read_payload(
+    item: Item, folder: str, filename: str, limit: int, *, beside: frozenset[str] = frozenset()
+) -> tuple[str, str]:
     """``(text, commit)``: the one file ``filename`` of ``folder``, read with git at the head of
     the item's repository (the files of a released version never change). The folder holds that
-    plain file and nothing else, no link and no Git LFS file; at most ``limit`` bytes of UTF-8."""
+    plain file and nothing else but the folders ``beside`` names (a version 2 profile's
+    ``assets``, which are never read here), no link and no Git LFS file; at most ``limit`` bytes
+    of UTF-8."""
     url = plugin_packages.git_url(item.source)
     rules._require_git(url)
     commit = rules._resolve_head(url)
     where = f"{url} at {commit}"
     with rules._clone(url, commit, folder) as (look, tree, blob):
-        if tree.links or set(tree.root) != {filename} or tree.root[filename] not in _REGULAR:
+        others = {name: mode for name, mode in tree.root.items() if name != filename}
+        if (
+            tree.links
+            or tree.root.get(filename) not in _REGULAR
+            or any(name not in beside or mode != "040000" for name, mode in others.items())
+        ):
             raise ConfigError(f"{folder} of {where} must hold {filename} and nothing else")
         rules._refuse_lfs(where, tree, blob)
         oid = tree.blobs[filename]
@@ -316,3 +346,87 @@ def pin(
     module: Any = plugin_profiles if kind == "profile" else plugin_datasets
     result: dict[str, Any] = module.pin_record(key, version, pinned=not unpin, notice=notice)
     return result
+
+
+# ---------------------------------------------------------------------- migrate
+
+
+def _pin_kind(key: str) -> Any:
+    """The kind of the package a v1 pin names: its installed distribution's, else its line in
+    the local copy of a catalog, else ``None``."""
+    from vector_trading.services import plugin_manager as pm
+
+    name = plugin_packages.dist_name(key)
+    spec = pm._installed_or_none(name)
+    if spec is not None:
+        return spec.kind
+    entry = plugin_packages.cached_entry(name)
+    return None if entry is None else entry.plugin_kind
+
+
+def _move_records(kind: str, module: Any) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """Move the record files of ``kind`` from the former folder to ``records_dir``: ``(moved,
+    kept)``. A file whose name is already in the new folder with the same bytes is dropped; with
+    other bytes the new one wins and the former stays where it is, reported as kept."""
+    former, folder = module.former_records_dir(), module.records_dir()
+    moved: list[dict[str, str]] = []
+    kept: list[dict[str, str]] = []
+    if not former.is_dir():
+        return moved, kept
+    for path in sorted(former.glob("*.json")):
+        target = folder / path.name
+        if target.exists():
+            if target.is_file() and filecmp.cmp(path, target, shallow=False):
+                path.unlink()
+                moved.append(
+                    {"kind": kind, "file": path.name, "from": str(path), "to": str(target)}
+                )
+            else:
+                kept.append({"kind": kind, "file": path.name, "from": str(path), "to": str(target)})
+            continue
+        folder.mkdir(parents=True, exist_ok=True)
+        os.replace(path, target)
+        moved.append({"kind": kind, "file": path.name, "from": str(path), "to": str(target)})
+    with contextlib.suppress(OSError):
+        former.rmdir()  # only when nothing is left in it
+    return moved, kept
+
+
+def migrate(*, notice: Notice) -> dict[str, Any]:
+    """``vth plugins migrate``: ``vt.plugins.migrate.v1``. Moves the profile and dataset install
+    records to the folders of their kinds and writes ``pins.json`` as v2. ``status`` is
+    ``changed`` when a file moved or was written, else ``unchanged``. ``kept`` lists the former
+    records left in place because the new folder holds another file of that name; ``unplaced``
+    the v1 pins whose package is neither installed nor in a local catalog copy (still read)."""
+    from vector_trading.services import plugin_datasets, plugin_pins, plugin_profiles
+    from vector_trading.services import plugin_manager as pm
+
+    with pm._locked():
+        return _migrate(notice, plugin_profiles, plugin_datasets, plugin_pins)
+
+
+def _migrate(notice: Notice, profiles: Any, datasets: Any, pins: Any) -> dict[str, Any]:
+    moved: list[dict[str, str]] = []
+    kept: list[dict[str, str]] = []
+    for kind, module in (("profile", profiles), ("dataset", datasets)):
+        done, left = _move_records(kind, module)
+        moved += done
+        kept += left
+    for row in moved:
+        notice(f"{row['kind']} record {row['file']}: moved to {row['to']}")
+    for row in kept:
+        notice(
+            f"{row['kind']} record {row['file']}: kept in {row['from']}, because {row['to']} "
+            "is another file; delete the one you do not want"
+        )
+    pins_changed, sorted_ids, unplaced = pins.upgrade(_pin_kind)
+    if pins_changed:
+        notice(f"pins: {pins.pins_path()} is {pins.PINS_SCHEMA}")
+    for key in unplaced:
+        notice(f"pin {key}: its kind is unknown (not installed, not in a catalog copy); kept")
+    return {
+        "status": "changed" if moved or pins_changed else "unchanged",
+        "moved": moved,
+        "kept": kept,
+        "pins": {"schema": pins.PINS_SCHEMA, "sorted": sorted_ids, "unplaced": unplaced},
+    }

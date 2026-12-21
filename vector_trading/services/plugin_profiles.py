@@ -1,14 +1,17 @@
 """Market profiles from the catalog (Spec 41 section 17.3, Spec 37 CCR-37-15, Spec 07 note).
 
 A profile install runs no code and sends nothing after the catalog read and the git read of the
-version's ``profile.yaml``. Only the simplest supported profile is taken: a self-contained
-``kind: spot`` mapping with no ``extends`` and none of the stock or future fields
-(``entry.check_profile_text``), which the core's own loader (``profiles.validate_yaml``, the one
-behind ``vth profiles validate``) then accepts. The install writes
-``<profiles_dir>/<market_id>.yaml`` and nothing else, with a first comment line that names where it
-came from, and keeps its record in
-``~/.vector-trading/plugins/profiles/<market_id>.json``. It refuses a built-in's ``market_id`` and a
-user file of that id that vth did not install from this item. Nothing is written when a check fails.
+version's ``profile.yaml``. A version 2 file (``schema: vth.profile.v1``) holds the
+``MarketProfile`` setup object of Spec 07 under ``profile`` (kind ``spot``, ``stock`` or ``future``,
+self-contained), with its markdown description, change log and assets; a version 1 file is the setup
+object itself, of kind ``spot`` only (``profile_file.parse_profile_file``). The core's own loader
+(``profiles.validate_yaml``, the one behind ``vth profiles validate``) must accept the setup object.
+The install writes it to ``<profiles_dir>/<market_id>.yaml`` and nothing else, with a first comment
+line that names where it came from, and keeps its record in
+``~/.vector-trading/plugins/profile/<market_id>.json`` (``records_dir``; a record in the former
+``plugins/profiles/`` folder is still read until ``vth plugins migrate`` moves it). It refuses a
+built-in's ``market_id`` and a user file of that id that vth did not install from this item.
+Nothing is written when a check fails.
 
 ``remove`` deletes only the file vth installed, and only while it is what vth wrote.
 """
@@ -25,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from vector_trading.errors import ConfigError
 from vector_trading.extensions.catalog import CatalogVersion
-from vector_trading.extensions.entry import check_profile_text
+from vector_trading.extensions.profile_file import parse_profile_file
 from vector_trading.services import profiles
 from vector_trading.services.settings import Settings
 
@@ -36,6 +39,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "PROFILE_BYTES",
+    "former_records_dir",
     "install_profile",
     "origin_of",
     "pin_record",
@@ -51,6 +55,12 @@ _MARKET = re.compile(r"[a-z0-9_]{1,48}")
 
 
 def records_dir() -> Path:
+    """Where install records are written: the folder of the ``profile`` kind."""
+    return Path.home() / ".vector-trading" / "plugins" / "profile"
+
+
+def former_records_dir() -> Path:
+    """The folder of the records written before the kinds were renamed; read, never written."""
     return Path.home() / ".vector-trading" / "plugins" / "profiles"
 
 
@@ -61,10 +71,25 @@ def _write(path: Path, data: bytes) -> None:
     os.replace(scratch, path)
 
 
+def _record_paths() -> list[Path]:
+    """The record files, sorted by name: a file of ``records_dir`` hides the one of the same name
+    in the former folder."""
+    found: dict[str, Path] = {}
+    for folder in (former_records_dir(), records_dir()):
+        for path in folder.glob("*.json") if folder.is_dir() else []:
+            found[path.name] = path
+    return [found[name] for name in sorted(found)]
+
+
+def _save(market_id: str, record: dict[str, Any]) -> None:
+    """Write the record to ``records_dir`` and drop a copy left in the former folder."""
+    _write(records_dir() / f"{market_id}.json", json.dumps(record, indent=1).encode("utf-8"))
+    (former_records_dir() / f"{market_id}.json").unlink(missing_ok=True)
+
+
 def _records() -> list[dict[str, Any]]:
-    folder = records_dir()
     out = []
-    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+    for path in _record_paths():
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -97,20 +122,22 @@ def _builtin_ids() -> set[str]:
     return {pid for pid, f in profiles.profile_files(None).items() if f.builtin}
 
 
-def validate(text: str, settings: Settings) -> str:
-    """The ``market_id`` of a catalog profile, after every check; ``ConfigError`` with the
-    problems when one fails."""
-    market_id = check_profile_text(text)
-    checked = profiles.validate_yaml(text, settings)
+def validate(text: str, settings: Settings) -> tuple[str, str]:
+    """``(market_id, setup)`` of a catalog ``profile.yaml``, after every check: ``setup`` is the
+    YAML of the setup object the profiles folder gets. ``ConfigError`` with the problems when one
+    fails."""
+    found = parse_profile_file(text)
+    checked = profiles.validate_yaml(found.setup, settings)
     if not checked["valid"]:
         raise ConfigError("the profile does not load: " + "; ".join(checked["problems"])[:500])
-    if checked.get("kind") != "spot":
-        raise ConfigError("a catalog profile is kind spot")
-    if market_id in _builtin_ids():
+    if checked.get("kind") != found.kind:
+        raise ConfigError(f"the profile loads as kind {checked.get('kind')}, not {found.kind}")
+    if found.market_id in _builtin_ids():
         raise ConfigError(
-            f"{market_id} is the id of a built-in profile; a catalog profile cannot replace it"
+            f"{found.market_id} is the id of a built-in profile; a catalog profile cannot "
+            "replace it"
         )
-    return market_id
+    return found.market_id, found.setup
 
 
 def _doc(
@@ -144,8 +171,10 @@ def install_profile(
         raise ConfigError(f"{item.id} is built in ({chosen.built_in}): there is nothing to install")
     if chosen.folder is None:
         raise ConfigError(f"{item.id} {chosen.version} has no folder")
-    text, commit = read_payload(item, chosen.folder, "profile.yaml", PROFILE_BYTES)
-    market_id = validate(text, settings)
+    text, commit = read_payload(
+        item, chosen.folder, "profile.yaml", PROFILE_BYTES, beside=frozenset({"assets"})
+    )
+    market_id, setup = validate(text, settings)
     target = settings.profiles_dir / f"{market_id}.yaml"
     mine = record_of(item.id)
     held = profiles.profile_files(settings).get(market_id)
@@ -176,7 +205,7 @@ def install_profile(
     notice(f"writes: {target}")
     if dry_run:
         return _doc(action, item.id, before, after, "dry_run", manifest)
-    content = f"# installed from {item.id} {chosen.version} {commit}\n{text}"
+    content = f"# installed from {item.id} {chosen.version} {commit}\n{setup}"
     if (
         mine is not None
         and mine.get("version") == chosen.version
@@ -193,7 +222,7 @@ def install_profile(
         "pinned": bool(mine and mine.get("pinned")),
         "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }  # fmt: skip
-    _write(records_dir() / f"{market_id}.json", json.dumps(record, indent=1).encode("utf-8"))
+    _save(market_id, record)
     notice(f"{market_id}: installed; check it with vth profiles validate {market_id}")
     return _doc(action, item.id, before, after, "changed", manifest)
 
@@ -214,7 +243,8 @@ def remove_profile(
                 "by hand if you no longer want it"
             )
         target.unlink()
-    (records_dir() / f"{record['market_id']}.json").unlink(missing_ok=True)
+    for folder in (records_dir(), former_records_dir()):
+        (folder / f"{record['market_id']}.json").unlink(missing_ok=True)
     notice(f"{item_id}: removed {target.name}")
     return _doc("remove", item_id, before, None, "changed")
 
@@ -233,6 +263,6 @@ def pin_record(
     if bool(record.get("pinned")) == pinned:
         return _doc(action, item_id, state, state, "unchanged")
     record["pinned"] = pinned
-    _write(records_dir() / f"{record['market_id']}.json", json.dumps(record, indent=1).encode())
+    _save(str(record["market_id"]), record)
     notice(f"{item_id}: " + (f"pinned at {record['version']}" if pinned else "unpinned"))
     return _doc(action, item_id, state, state, "changed")

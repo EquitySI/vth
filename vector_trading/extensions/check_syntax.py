@@ -27,9 +27,14 @@ from vector_trading.errors import ConfigError
 from vector_trading.extensions import entry as entries
 from vector_trading.extensions import ids
 from vector_trading.extensions.check_worker import worker_file
-from vector_trading.extensions.contracts import GROUP_OF_KIND, no_duplicate_keys, parse_dataset
+from vector_trading.extensions.contracts import (
+    GROUP_OF_KIND,
+    no_duplicate_keys,
+    parse_dataset,
+    plugin_kind,
+)
 from vector_trading.extensions.manifest import parse_js_manifest, parse_package_manifest
-from vector_trading.extensions.rules import CATALOG_KIND_OF, KIND_OF, PACKAGE_TYPES, Finding
+from vector_trading.extensions.rules import KIND_OF, KIND_OF_FORM, PACKAGE_FORMS, Finding
 
 if TYPE_CHECKING:
     from vector_trading.extensions.check import Subject
@@ -62,8 +67,8 @@ def yanked_folders(
     sorted; each must be a version folder of a plugin, profile or dataset entry (a plain folder,
     not a link), else ``ConfigError``."""
     yanked = set(named) | (_catalog_yanked(catalog, type_, entry) if catalog else set())
-    if yanked and type_ in PACKAGE_TYPES:
-        raise ConfigError(f"a {type_} entry has no version folder to skip as yanked.")
+    if yanked and type_ in PACKAGE_FORMS:
+        raise ConfigError(f"a {type_} package entry has no version folder to skip as yanked.")
     for version in yanked:
         folder = entry / version
         if not _VERSION_FOLDER.fullmatch(version) or folder.is_symlink() or not folder.is_dir():
@@ -72,8 +77,9 @@ def yanked_folders(
 
 
 def _catalog_yanked(catalog: Path, type_: str, entry: Path) -> set[str]:
-    """The versions the catalog marks yanked on the line of the entry ``<owner>/<name>`` of
-    ``type_`` (a plugin, profile or dataset); none when it has no such line."""
+    """The versions the catalog (version 1 or 2) marks yanked on the line of the entry
+    ``<owner>/<name>`` of the form ``type_`` (a page, profile or dataset recipe); none when it has
+    no such line."""
     try:
         with catalog.open("rb") as handle:
             raw = handle.read(_CATALOG_MAX_BYTES + 1)
@@ -82,15 +88,17 @@ def _catalog_yanked(catalog: Path, type_: str, entry: Path) -> set[str]:
         document = json.loads(raw, object_pairs_hook=no_duplicate_keys)
     except (OSError, ValueError) as exc:
         raise ConfigError(f"--catalog {catalog} is not a readable catalog ({exc}).") from exc
-    lines = document.get("plugins") if isinstance(document, dict) else None
+    lines = None
+    if isinstance(document, dict):
+        lines = document.get("entries", document.get("plugins"))
     if not isinstance(lines, list):
-        raise ConfigError(f"--catalog {catalog} has no list of plugins.")
+        raise ConfigError(f"--catalog {catalog} has no list of entries.")
     out: set[str] = set()
-    if type_ in PACKAGE_TYPES:
+    if type_ in PACKAGE_FORMS:
         return out
-    kind, owner = CATALOG_KIND_OF[type_], entry.parent.name
+    kind, owner = KIND_OF_FORM[type_], entry.parent.name  # type: ignore[index]
     for line in lines:
-        if not isinstance(line, dict) or line.get("kind", "js") != kind:
+        if not isinstance(line, dict) or "package" in line or _kind(line) != kind:
             continue
         if line.get("name") != entry.name or line.get("owner", ids.MAINTAINER_OWNER) != owner:
             continue
@@ -99,6 +107,14 @@ def _catalog_yanked(catalog: Path, type_: str, entry: Path) -> set[str]:
             if isinstance(item, dict) and item.get("yanked") is True:
                 out.add(str(item.get("version")))
     return out
+
+
+def _kind(line: dict[str, object]) -> str | None:
+    """The kind a catalog line names (absent: a version 1 JS line), or ``None``."""
+    try:
+        return plugin_kind(str(line.get("kind", "js")))
+    except ConfigError:
+        return None
 
 
 # ---------------------------------------------------------------------------- (2) the manifest
@@ -113,12 +129,11 @@ def _package_manifest(subject: Subject) -> list[Finding]:
     except ConfigError as exc:
         return [Finding("pyproject.toml", 0, "MAN-PARSE", str(exc))]
     out: list[Finding] = []
-    wanted = CATALOG_KIND_OF[subject.type]
+    wanted = KIND_OF[subject.type]
     if subject.package.kind != wanted:
         out.append(
             Finding("pyproject.toml", 0, "MAN-KIND",
-                    f"[tool.vth] kind is {subject.package.kind}; a {subject.type} entry is "
-                    f"{wanted}.")
+                    f"[tool.vth] kind is {subject.package.kind}; this entry is a {wanted}.")
         )  # fmt: skip
     if subject.type == "data" and subject.package.adjusted is None:
         out.append(
@@ -208,7 +223,7 @@ def _copy_manifests(subject: Subject) -> list[Finding]:
 
 def step_manifest(subject: Subject) -> list[Finding]:
     found = (
-        _package_manifest(subject) if subject.type in PACKAGE_TYPES else _copy_manifests(subject)
+        _package_manifest(subject) if subject.type in PACKAGE_FORMS else _copy_manifests(subject)
     )
     subject.manifest_ok = not found
     return found

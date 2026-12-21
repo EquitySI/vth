@@ -84,7 +84,7 @@ class FixtureSource(Source):
         return []
 """
 MANIFEST = {
-    "kind": "source",
+    "kind": "dataset",
     "contract_revision": 1,
     "hosts": ["api.fixture.test"],
     "sends": "The symbol list, to api.fixture.test.",
@@ -178,7 +178,8 @@ def test_a_folder_that_does_not_match_the_rule_is_refused_before_any_process(
     with pytest.raises(ConfigError) as error:
         _install(folder=folder)
     assert str(error.value) == (
-        "--folder must look like data/<name>, execution/<name> or broker/<name>"
+        "--folder must look like data/<name>, execution/<name>, broker/<name> or "
+        "<kind>/<owner>/<name>/<version>"
     )
 
 
@@ -204,10 +205,11 @@ def test_the_folder_rule_is_the_one_of_the_contracts_module() -> None:
 
 def test_the_groups_of_the_check_are_the_contracts_groups() -> None:
     assert plugin_check.GROUP_KIND == {
-        contracts.CONNECTOR_GROUP: "connectors",
+        contracts.CONNECTOR_GROUP: "connector",
         contracts.EXECUTION_GROUP: "execution",
-        contracts.SOURCE_GROUP: "source",
+        contracts.SOURCE_GROUP: "dataset",
     }
+    assert plugin_check.GROUP_KIND == contracts.KIND_OF_GROUP
     assert {plugin_check.MANIFEST_KIND[k]: contracts.GROUP_OF_KIND[k] for k in contracts.KINDS} == {
         kind: group for group, kind in plugin_check.GROUP_KIND.items()
     }
@@ -438,7 +440,7 @@ def test_a_manifest_kind_that_the_folder_does_not_hold_is_refused(
     repo = _repo(tmp_path / "main", _files(extra={f"{FOLDER}/pyproject.toml": text}))
     _refused(
         repo,
-        f"is in {FOLDER}, which holds source packages, but its manifest says execution",
+        f"is in {FOLDER}, which holds dataset packages, but its manifest says execution",
     )
 
 
@@ -723,7 +725,7 @@ def test_list_shows_the_catalog_then_every_distribution_that_registers_a_group(
     item = data["items"][2]
     assert list(item) == list(contracts.PLUGINS_LIST_ITEM_FIELDS)
     assert item == {
-        "name": NAME, "kind": "source", "group": GROUP, "package": "vth_data_fixture",
+        "name": NAME, "kind": "dataset", "group": GROUP, "package": "vth_data_fixture",
         "installed": True, "version": "1.0.0",
         "source": {"kind": "git", "url": "https://git.example.test/o/community",
                    "commit": "c" * 40, "folder": FOLDER},
@@ -757,8 +759,8 @@ def test_a_distribution_with_two_groups_gives_one_item_per_group(
     installed(files)
     items = pm.list_plugins()["items"][2:]
     assert [(i["name"], i["kind"], i["group"]) for i in items] == [
-        (NAME, "connectors", contracts.CONNECTOR_GROUP),
-        (NAME, "source", GROUP),
+        (NAME, "connector", contracts.CONNECTOR_GROUP),
+        (NAME, "dataset", GROUP),
     ]
     assert items[1]["status"] == "ok"
     assert items[0]["status"] == "broken"
@@ -836,7 +838,7 @@ def test_dry_run_shows_the_manifest_and_the_commit_and_installs_nothing(
     notices = [text for kind, text in events if kind == "notice"]
     assert notices[0] == f"{NAME}: {url} at {head}"
     shown = "\n".join(notices)
-    for needle in (FOLDER, "source (contract revision 1)", "api.fixture.test",
+    for needle in (FOLDER, "dataset (contract revision 1)", "api.fixture.test",
                    "The symbol list, to api.fixture.test.", "API_KEY",
                    "Install only from a repository you trust"):  # fmt: skip
         assert needle in shown
@@ -899,7 +901,7 @@ def test_a_real_install_prints_the_manifest_before_pip_and_pins_the_commit(
     assert item["status"] == "ok"
     assert item["provides"] == ["fixture-feed"]
     assert item["source"] == {"kind": "git", "url": url, "commit": head, "folder": FOLDER}
-    assert (item["kind"], item["group"], item["package"]) == ("source", GROUP, "vth_data_fixture")
+    assert (item["kind"], item["group"], item["package"]) == ("dataset", GROUP, "vth_data_fixture")
     # stage rule: the install holds the one package, never vector_trading/
     assert not (real.site / "vector_trading").exists()
 
