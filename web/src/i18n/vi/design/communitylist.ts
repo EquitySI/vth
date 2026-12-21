@@ -24,6 +24,7 @@ export const communitylist: Readonly<Record<string, string>> = {
   "Search the catalog": "Tìm trong danh mục",
   "Update available (to {})": "Có bản cập nhật (lên {})",
   "Kind: {}": "Loại: {}",
+  "Page": "Trang",
   "Owner: {}": "Chủ sở hữu: {}",
   "Search: {}": "Tìm: {}",
   "No entry matches these filters": "Không có mục nào khớp các bộ lọc này",

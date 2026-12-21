@@ -1,4 +1,4 @@
-import { CATALOG_KINDS, type CatalogKind } from "../../api/plugins";
+import { CATALOG_KINDS, PLUGIN_KINDS, pluginKindOfCatalog, type PluginKind } from "../../api/plugins";
 import { changeText, parseChange, type ChangeAddress } from "./change";
 
 // The addresses of the Plugins pages: the URL and its query are the view, so a reload or a pasted link brings it back.
@@ -10,11 +10,13 @@ import { changeText, parseChange, type ChangeAddress } from "./change";
 //   /plugins?change=remove:kimnt93/demo         a remove has no version
 //   /plugins?item=equitysi/yahoo-chart&version=1.0.0     the detail of one plugin
 //   /plugins/marketplace                        every entry of the catalog, as cards (UX-06)
-//   /plugins/marketplace?q=dnse&kind=js,dataset&source=community&installed=1&sort=installed&page=2
+//   /plugins/marketplace?q=dnse&kind=page,dataset&source=community&installed=1&sort=installed&page=2
 //   /plugins/marketplace?item=kimnt93/dnse-data  the detail of one entry; the change modal opens over either
 //
-// The old tabs of one Plugins page (`?tab=js|python|profile|dataset|all`) replace themselves: the JS tab is the list,
-// the others are the marketplace with the filters they had.
+// `kind=` takes the five kinds (profile, connector, dataset, execution, page); a link of before them that names a
+// catalog kind (`js`, `source`) reads as the kind it is. The old tabs of one Plugins page
+// (`?tab=js|python|profile|dataset|all`) replace themselves: the JS tab is the list, the others are the marketplace with
+// the filters they had.
 
 export const PLUGINS_PATH = "/plugins";
 export const MARKETPLACE_PATH = "/plugins/marketplace";
@@ -27,7 +29,7 @@ export const TIER_FILTERS: readonly TierFilter[] = ["all", "official", "communit
 
 /** The filters of the marketplace. An empty `kinds` is every kind. */
 export interface ListFilters {
-  kinds: CatalogKind[];
+  kinds: PluginKind[];
   tier: TierFilter;
   installed: boolean;
   q: string;
@@ -69,11 +71,17 @@ export const NO_ADDRESS: PluginsAddress = {
   version: null,
 };
 
+/** The five kinds a `kind=` names, in chip order: a catalog kind of before them is the kind it is. */
+function kindsOf(text: string): PluginKind[] {
+  const words = text.split(",");
+  const named = new Set<PluginKind>([...PLUGIN_KINDS.filter((kind) => words.includes(kind)), ...CATALOG_KINDS.filter((kind) => words.includes(kind)).map(pluginKindOfCatalog)]);
+  return PLUGIN_KINDS.filter((kind) => named.has(kind));
+}
+
 function filtersOf(query: URLSearchParams): ListFilters {
-  const named = (query.get("kind") ?? "").split(",");
   const tier = query.get("source") ?? query.get("tier");
   return {
-    kinds: CATALOG_KINDS.filter((kind) => named.includes(kind)),
+    kinds: kindsOf(query.get("kind") ?? ""),
     tier: TIER_FILTERS.find((candidate) => candidate === tier) ?? "all",
     installed: query.get("installed") === "1",
     q: query.get("q") ?? "",
@@ -113,7 +121,7 @@ export function pluginsAddress(view: Partial<PluginsAddress> = {}): string {
     item && version ? `version=${encodeURIComponent(version)}` : null,
     !market && create ? "create=1" : null,
     text === "" ? null : `q=${encodeURIComponent(text)}`,
-    shown.kinds.length > 0 ? `kind=${CATALOG_KINDS.filter((kind) => shown.kinds.includes(kind)).join(",")}` : null,
+    shown.kinds.length > 0 ? `kind=${PLUGIN_KINDS.filter((kind) => shown.kinds.includes(kind)).join(",")}` : null,
     shown.tier === "all" ? null : `source=${shown.tier}`,
     shown.installed ? "installed=1" : null,
     market && sort !== "name" ? `sort=${sort}` : null,
@@ -143,6 +151,6 @@ export function movedPluginsAddress(pathname: string, search: string): string | 
   if (tab === "js" && !oldFilters) {
     return pluginsAddress({ ...kept, page: "list", filters: NO_FILTERS, sort: "name", pageNo: 1 });
   }
-  const kinds: CatalogKind[] = tab === "python" ? ["source", "execution", "connector"] : tab === "profile" ? ["profile"] : tab === "dataset" ? ["dataset"] : tab === "js" ? ["js"] : kept.filters.kinds;
+  const kinds: PluginKind[] = tab === "python" ? ["connector", "dataset", "execution"] : tab === "profile" ? ["profile"] : tab === "dataset" ? ["dataset"] : tab === "js" ? ["page"] : kept.filters.kinds;
   return marketAddress({ ...kept, filters: { ...kept.filters, kinds } });
 }

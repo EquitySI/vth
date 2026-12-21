@@ -87,15 +87,15 @@ export function ChipFilter({ label, options, selected, onToggle }: ChipFilterPro
   );
 }
 
-const MARKET_KIND_ICON: Record<MarketKind, string> = { plugin: "puzzle", data: "database", execution: "layers", board: "monitor" };
+const MARKET_KIND_ICON: Record<MarketKind, string> = { profile: "sliders", connector: "plug", dataset: "database", execution: "layers", page: "puzzle" };
 
 export interface MarketKindChipProps {
   kind: MarketKind;
-  /** What the kind is exactly, after the word: a Data entry is a "dataset" or a "profile". */
+  /** A word after the kind: a page that adds a tab says "board". */
   note?: string | undefined;
 }
 
-/** The kind of a marketplace entry: Plugin, Data, Execution or Board, a word and a shape. */
+/** The kind of a marketplace entry: one of the five kinds, a word and a shape. */
 export function MarketKindChip({ kind, note }: MarketKindChipProps) {
   const icon = MARKET_KIND_ICON[kind];
   return (

@@ -14,17 +14,17 @@ import type { IsoTime } from "./common";
 import type { JsPermission } from "./jsPlugins";
 import type { ChangeJob, ChangeRequest, ChangeReview, CatalogSource } from "./pluginCatalog";
 
-/** The four kinds a person filters by. GAP: the community catalog has six (`CatalogKind`); the marketplace folds the
- * data sources, the profiles and the datasets into Data and leaves the broker kind to the Packages tab. */
-export type MarketKind = "plugin" | "data" | "execution" | "board";
+/** The kinds a person filters by: the five plugin kinds (Spec 41 CCR-41-16). A board is a page that adds a tab. */
+export type MarketKind = "profile" | "connector" | "dataset" | "execution" | "page";
 
-export const MARKET_KINDS: readonly MarketKind[] = ["plugin", "data", "execution", "board"];
+export const MARKET_KINDS: readonly MarketKind[] = ["profile", "connector", "dataset", "execution", "page"];
 
 export const MARKET_KIND_LABEL: Record<MarketKind, string> = {
-  plugin: "Plugin",
-  data: "Data",
+  profile: "Profile",
+  connector: "Connector",
+  dataset: "Dataset",
   execution: "Execution",
-  board: "Board",
+  page: "Page",
 };
 
 /** What a Data entry is: a dataset, or a profile (a market's trading rules). Null for the other kinds. */

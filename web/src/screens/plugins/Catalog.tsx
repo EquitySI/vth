@@ -1,4 +1,4 @@
-import type { CatalogItem } from "../../api/plugins";
+import { pluginKindOf, type CatalogItem } from "../../api/plugins";
 import { EmptyState, Stack, Text, type Chip } from "../../design/primitives";
 import type { ListFilters, TierFilter } from "./address";
 import { displayId, KIND_LABEL } from "./model";
@@ -14,7 +14,7 @@ const TIER_LABEL: Record<TierFilter, string> = { all: "All owners", official: "O
 export function filterCatalog(items: readonly CatalogItem[], filters: ListFilters): CatalogItem[] {
   const words = filters.q.trim().toLowerCase().split(/\s+/).filter((word) => word !== "");
   return items.filter((item) => {
-    if (filters.kinds.length > 0 && !filters.kinds.includes(item.kind)) {
+    if (filters.kinds.length > 0 && !filters.kinds.includes(pluginKindOf(item))) {
       return false;
     }
     if (filters.tier !== "all" && item.tier !== filters.tier) {
