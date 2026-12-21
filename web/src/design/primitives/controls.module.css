@@ -481,7 +481,7 @@
 /* The box stays above the label round it, so a press on the box is the box's own. */
 .toggle[data-pad] .checkbox {
   position: relative;
-  z-index: 1;
+  z-index: var(--z-raised);
 }
 
 .padLabel {
