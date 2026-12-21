@@ -71,9 +71,25 @@ def test_a_damaged_or_foreign_record_reads_unchecked(tmp_path: Path) -> None:
     assert health.read(tmp_path, "fake:main", CREATED) is None
     path.write_text(json.dumps({"key": "fake:main", "created_at": CREATED, "at": "x"}))
     assert health.read(tmp_path, "fake:main", CREATED) is None
-    # Two keys can share a file name; the record names its own.
+    # A record names its own key: a file given another account's name reads as unchecked.
     health.record(tmp_path, "fake:a-b", CREATED, T0, CHECKS)
+    health.health_path(tmp_path, "fake:a-b").rename(health.health_path(tmp_path, "fake-a:b"))
     assert health.read(tmp_path, "fake-a:b", CREATED) is None
+
+
+def test_the_record_is_named_from_the_account_stem(tmp_path: Path) -> None:
+    assert health.health_path(tmp_path, "fake:main") == tmp_path / "fake-main.health.json"
+    otp = health.health_path(tmp_path, "fake-otp:main")
+    other = health.health_path(tmp_path, "fake:otp-main")
+    assert (otp.name, other.name) == ("fake%2Dotp-main.health.json", "fake-otp%2Dmain.health.json")
+
+
+def test_two_accounts_that_once_shared_a_record_name_keep_their_own(tmp_path: Path) -> None:
+    first = health.record(tmp_path, "fake-otp:main", CREATED, T0, CHECKS)
+    second = health.record(tmp_path, "fake:otp-main", CREATED, T0, CHECKS[:1])
+    assert health.read(tmp_path, "fake-otp:main", CREATED) == first
+    assert health.read(tmp_path, "fake:otp-main", CREATED) == second
+    assert not (tmp_path / "fake-otp-main.health.json").exists()
 
 
 def test_failed_names_are_bounded(tmp_path: Path) -> None:

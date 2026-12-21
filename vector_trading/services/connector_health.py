@@ -1,9 +1,9 @@
 """The last health check of each connector account (UX11-15).
 
-``connectors doctor`` keeps what it found in ``<connector>-<account>.health.json`` of the home's
-``connectors`` folder: when it ran, whether every check passed and the names of the checks that
-failed. Never a detail, a fix text or a field value, so the file holds nothing a doctor answer
-would not show.
+``connectors doctor`` keeps what it found in ``<stem>.health.json`` of the home's ``connectors``
+folder, with the stem of ``account_files.account_stem``: when it ran, whether every check passed
+and the names of the checks that failed. Never a detail, a fix text or a field value, so the file
+holds nothing a doctor answer would not show.
 
 A record names the account's key and ``created_at``: an account removed and added again under the
 same name reads as never checked, and a file that cannot be read, or that belongs to another
@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from vector_trading.connectors.account_files import account_file
 from vector_trading.services.bots.atomic import atomic_write
 
 __all__ = ["Health", "health_path", "read", "record", "row"]
@@ -44,7 +45,7 @@ class Health:
 def health_path(root: Path, key: str) -> Path:
     """The record of ``<connector>:<account>`` under ``root`` (the home's ``connectors`` folder)."""
     connector, _, account = key.partition(":")
-    return root / f"{connector}-{account}{SUFFIX}"
+    return account_file(root, connector, account, SUFFIX)
 
 
 def record(

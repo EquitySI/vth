@@ -1,7 +1,8 @@
 """The file names of one connector account, and the one-time move to them (Spec 33 D7).
 
 Every file of ``<connector>:<account>`` under ``<home>/connectors`` (its credential document,
-halt file, send journal, order audit, events, fill journal and account locks) is named
+halt file, send journal, order audit, events, fill journal, execution journal, doctor record, the
+fake venue's order book and the account locks) is named
 ``<stem><suffix>``, with ``stem = escape(connector) + "-" + escape(account)``. ``escape`` keeps
 ``a-z``, ``0-9`` and ``_`` and writes every other UTF-8 byte as ``%XX`` (upper-case hex), so:
 
@@ -15,7 +16,9 @@ halt file, send journal, order audit, events, fill journal and account locks) is
 
 An account whose ids hold only ``a-z``, ``0-9`` and ``_`` keeps the name ``<connector>-<account>``.
 
-:func:`migrate` moves the files an account had under ``<connector>-<account>`` to its stem.
+:func:`migrate` moves the files an account had under ``<connector>-<account>`` to its stem and
+raises :class:`MoveRefused` when it cannot. :func:`write_halt` writes the halt file from the
+account key alone, which ``vth connectors halt`` does while the move is refused.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import hashlib
+import json
 import logging
 import os
 import re
@@ -33,15 +37,18 @@ from typing import Final
 
 from vector_trading.connectors.errors import ConnectorConfigError, RateLimited
 from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.bots.atomic import atomic_write
 
 __all__ = [
     "ACCOUNT_SUFFIXES",
     "MAX_STEM",
+    "MoveRefused",
     "account_file",
     "account_stem",
     "earlier_files",
     "lock_file",
     "migrate",
+    "write_halt",
 ]
 
 logger = logging.getLogger(__name__)
@@ -56,6 +63,9 @@ ACCOUNT_SUFFIXES: Final = (
     ".events.jsonl",
     ".fills.jsonl",
     ".fills.state.json",
+    ".exec.jsonl",
+    ".health.json",
+    ".fake.json",
     ".enc",
 )
 
@@ -140,8 +150,12 @@ def _candidates(root: Path) -> list[tuple[str, str]]:
     return found
 
 
-def _refused(message: str) -> ConnectorConfigError:
-    return ConnectorConfigError(
+class MoveRefused(ConnectorConfigError):
+    """:func:`migrate` refused: two accounts had one earlier name, or a new name is taken."""
+
+
+def _refused(message: str) -> MoveRefused:
+    return MoveRefused(
         f"the connector account files were not renamed: {message} No file was changed.",
         field="account",
     )
@@ -284,3 +298,15 @@ def migrate(
             logger.info("renamed %s to %s (%s:%s)", earlier.name, target.name, *pair)
         _sync(root)
     return done
+
+
+def write_halt(root: Path, connector: str, account: str, at: str, reason: str) -> bool:
+    """Write ``<root>/<stem>.halt`` as ``{"at": at, "reason": reason}``; ``True`` when it was there.
+
+    The halt file needs the account key only: no credential document is read.
+    """
+    path = account_file(root, connector, account, ".halt")
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    already = path.exists()
+    atomic_write(path, (json.dumps({"at": at, "reason": reason}) + "\n").encode())
+    return already

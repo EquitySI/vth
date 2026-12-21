@@ -486,6 +486,45 @@ def test_executions_accounts_error_falls_back_to_the_plan_row(
     assert "RuntimeError" in caplog.text
 
 
+def test_executions_of_two_accounts_that_once_shared_a_name_stay_apart(home: Path) -> None:
+    root = home / "connectors"
+    keys = ["fake-otp:main", "fake:otp-main"]
+    source = ExecutionsSource(root, lambda: keys)
+    source.poll(NOW)
+    for key in keys:
+        _exec_row(home, key, "run_started")
+    _plan(home, "fake:otp-main")
+
+    changes = source.poll(NOW)
+    assert sorted((kind, data["account"]) for kind, _, data in changes) == [
+        ("exec.plan", "fake:otp-main"),
+        ("exec.run_started", "fake-otp:main"),
+        ("exec.run_started", "fake:otp-main"),
+    ]
+    assert sorted(path.name for path in root.glob("*.exec.jsonl")) == [
+        "fake%2Dotp-main.exec.jsonl",
+        "fake-otp%2Dmain.exec.jsonl",
+    ]
+    assert [data["account"] for _, _, data in source.recent(10, "fake-otp:main")] == [
+        "fake-otp:main"
+    ]
+    assert len(source.recent(10, "fake:otp-main")) == 2
+
+
+def test_executions_read_a_journal_only_under_its_account_name(home: Path) -> None:
+    """A journal under a name that is not its account's own is held, whatever its plan names."""
+    root = home / "connectors"
+    _plan(home, "fake-otp:main")
+    (root / "fake%2Dotp-main.exec.jsonl").rename(root / "fake-otp-main.exec.jsonl")
+    source = ExecutionsSource(root, lambda: ["fake-otp:main", "fake:otp-main"])
+
+    assert source.poll(NOW) == []
+    assert source.recent(10, None) == []
+    assert source.recent(10, "fake-otp:main") == []
+    (root / "fake-otp-main.exec.jsonl").rename(root / "fake%2Dotp-main.exec.jsonl")
+    assert [kind for kind, _, _ in source.recent(10, "fake-otp:main")] == ["exec.plan"]
+
+
 def test_executions_recent_by_account_and_bad_accounts(home: Path) -> None:
     root = home / "connectors"
     _plan(home, "fake:main")

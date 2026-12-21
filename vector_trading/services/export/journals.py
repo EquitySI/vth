@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Final
 
+from vector_trading.connectors.account_files import account_stem
 from vector_trading.connectors.errors import ConnectorConfigError
 from vector_trading.connectors.service import AccountRef
 from vector_trading.connectors.trail import orders_path
@@ -364,19 +365,24 @@ def _plan_account(path: Path) -> str | None:
         if not isinstance(connector, str) or not isinstance(account, str):
             return None
         ref = _parse_account(f"{connector}:{account}")
-        if ref is None or path.name != f"{ref.connector}-{ref.account}{_EXEC}":
+        if ref is None or path.name != _exec_name(ref):
             return None
         return ref.key
     return None
 
 
+def _exec_name(ref: AccountRef) -> str:
+    """``<stem>.exec.jsonl``: the execution journal's name (``account_files.account_stem``)."""
+    return f"{account_stem(ref.connector, ref.account)}{_EXEC}"
+
+
 class ExecutionsSource:
     """``executions``: every ``<home>/connectors/*.exec.jsonl``.
 
-    The account of a file is the key from ``accounts()`` whose ``<connector>-<account>.exec.jsonl``
-    is its name (names may contain ``-``), else the one its first ``plan`` row names. A file with
-    neither is held, not read, until one of them appears. ``accounts`` is called only while a
-    file is unresolved.
+    The account of a file is the key from ``accounts()`` whose ``<stem>.exec.jsonl`` is its name,
+    else the one its first ``plan`` row names when that account's ``<stem>.exec.jsonl`` is its
+    name too. A file with neither is held, not read, until one of them appears. ``accounts`` is
+    called only while a file is unresolved.
     """
 
     topic = "executions"
@@ -405,7 +411,7 @@ class ExecutionsSource:
         for key in sorted(keys):
             ref = _parse_account(key)
             if ref is not None:
-                by_name.setdefault(f"{ref.connector}-{ref.account}{_EXEC}", ref.key)
+                by_name.setdefault(_exec_name(ref), ref.key)
         return by_name
 
     def _resolve(self, names: Iterable[str]) -> dict[str, str]:
@@ -457,7 +463,7 @@ class ExecutionsSource:
             ref = _parse_account(account)
             if ref is None:
                 return []
-            own = f"{ref.connector}-{ref.account}{_EXEC}"
+            own = _exec_name(ref)
             names = [name for name in names if name == own]
         by_name = self._keys_by_name() if names else {}
         changes: list[Change] = []
