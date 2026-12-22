@@ -33,6 +33,7 @@ from vector_trading.services import dataset_query, downloads, ohlcv
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.sources import SOURCES, Http
 from vector_trading.services.sources.base import Bar, Quote, Source, StreamBar
+from vector_trading.services.sources.binance import BinanceSource
 from vector_trading.services.sources.synthetic import SyntheticSource
 
 PANEL = ["datetime", "symbol", "open", "high", "low", "close", "volume"]
@@ -581,6 +582,29 @@ def test_quotes_of_a_composite_dataset_use_names_and_scales(
     assert set(rows) == {"BTC_BINANCE", "BTC_SYNTH"}
     assert rows["BTC_BINANCE"]["price"] == 100_000.0
     assert rows["BTC_BINANCE"]["change_pct"] == 1.5 and rows["BTC_SYNTH"]["price"] > 0
+
+
+def test_a_dataset_of_several_legs_is_polled_at_the_pace_of_its_slowest_source(
+    settings: Settings, venue: Venue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    downloads.run_download(settings, two_venues(), http=venue.http())
+    monkeypatch.setattr(BinanceSource, "poll_seconds", lambda self, interval: 20.0)
+    monkeypatch.setattr(SyntheticSource, "poll_seconds", lambda self, interval: 90.0)
+    slept: list[float] = []
+    downloads.run_live(
+        settings,
+        "venues",
+        _core.CancelToken(),
+        lambda kind, payload: None,
+        http=venue.http(),
+        max_polls=2,
+        sleep=slept.append,
+    )
+    assert sum(slept) == 90.0
+    # one leg that only loads history keeps the whole dataset from a feed
+    monkeypatch.setattr(BinanceSource, "modes", ("offline",))
+    with pytest.raises(ConfigError, match="'binance', which only loads history"):
+        downloads.check_live(settings, "venues")
 
 
 def test_live_polls_every_leg_and_reports_panel_names(

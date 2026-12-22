@@ -25,6 +25,7 @@ import {
 } from "../../design/primitives";
 import { formatCount } from "../shared/format";
 import { menuLabel, rowMenuOf, statusText, type RowAction } from "./entries";
+import { canFollow, followTrouble, type Followed, type FollowItem } from "./follow";
 import { formatBytes, formatMegabytes, formatRange, missingOf, venueFull, venueLabel } from "./format";
 import {
   countsOf,
@@ -68,6 +69,8 @@ export interface DatasetsHandlers {
 
 export interface DatasetsViewProps extends DatasetsHandlers {
   state: ScreenState<DatasetsData>;
+  /** The follow list was read, so a row can offer its Follow switch. */
+  follows: boolean;
   model: ListModel;
   view: ListView;
   /** What is working: "<action> <id>" of a row whose action is on its way. */
@@ -122,7 +125,17 @@ function Source({ row, tab }: { row: DatasetRow & Sourced; tab: 0 | -1 }) {
   );
 }
 
-function columnsOf(props: DatasetsViewProps): DataColumn<DatasetRow & Sourced>[] {
+/** A followed dataset: Following while its feed runs, else why no bars arrive. */
+function FollowMark({ item, tab }: { item: FollowItem; tab: 0 | -1 }) {
+  const trouble = followTrouble(item);
+  return trouble === null ? (
+    <Badge label="Following" tone="success" dot quiet />
+  ) : (
+    <StatusChip label="Not updating" tone="warning" icon="alert" reason={trouble} reasonTitle="Why this followed dataset gets no new bars" tab={tab} />
+  );
+}
+
+function columnsOf(props: DatasetsViewProps): DataColumn<DatasetRow & Sourced & Followed>[] {
   const fresh = props.model.fresh;
   return [
     {
@@ -138,7 +151,7 @@ function columnsOf(props: DatasetsViewProps): DataColumn<DatasetRow & Sourced>[]
           <CellLink mono keep tab={cell.tab} label={`Open ${row.id}`} onPress={() => props.onOpen(row)}>
             {row.id}
           </CellLink>
-          {row.live ? <Badge label="Live" tone="success" dot quiet /> : null}
+          {row.follow ? <FollowMark item={row.follow} tab={cell.tab} /> : row.live ? <Badge label="Live" tone="success" dot quiet /> : null}
           {fresh.includes(row.id) ? <StatusChip label="New" tone="info" icon="sparkles" /> : null}
         </CellLine>
       ),
@@ -240,16 +253,22 @@ const ICON_OF: Record<RowAction, MenuItem["icon"]> = {
   refresh: "refresh",
   symbols: "tag",
   plugin: "puzzle",
+  follow: "clock",
   export: "upload",
   delete: "trash",
 };
 
-function menuOf(row: DatasetRow & Sourced, busy: readonly string[]): MenuGroup[] {
-  const items = rowMenuOf(row).map((action) => ({
+function menuOf(row: DatasetRow & Sourced & Followed, busy: readonly string[], follows: boolean): MenuGroup[] {
+  const verbs = rowMenuOf(row);
+  // The switch sits after what brings the data up to date, before Export and Delete.
+  const ends = (action: RowAction) => action === "export" || action === "delete";
+  const actions: RowAction[] = follows && canFollow(row) ? [...verbs.filter((action) => !ends(action)), "follow", ...verbs.filter(ends)] : verbs;
+  const items = actions.map((action) => ({
     id: action,
     label: menuLabel(row, action),
     icon: ICON_OF[action],
     ...(action === "delete" ? { danger: true } : {}),
+    ...(action === "follow" ? { checked: row.follow !== undefined } : {}),
     ...(busy.includes(`${action} ${row.id}`) ? { busy: true, disabled: true } : {}),
   }));
   return items.length > 0 ? [{ id: "verbs", items }] : [];
@@ -402,7 +421,7 @@ export function DatasetsView(props: DatasetsViewProps) {
               asc: view.dir !== "desc",
               onSort: (key) => props.onView(view.sort === key ? { dir: view.dir === "desc" ? "asc" : "desc", page: 1 } : { sort: key as SortColumn, dir: "asc", page: 1 }),
             }}
-            rowMenu={(row) => menuOf(row, props.busy)}
+            rowMenu={(row) => menuOf(row, props.busy, props.follows)}
             onRowAction={(row, action) => props.onRow(action as RowAction, row)}
             copyId={(row) => row.id}
             footer={

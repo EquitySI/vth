@@ -22,6 +22,7 @@ from vector_trading.extensions.contracts import (
     PluginKind,
     supported_revisions,
 )
+from vector_trading.services.sources.base import MODES
 
 __all__ = [
     "HOST_API_VERSION",
@@ -68,6 +69,7 @@ JS_PERMISSIONS: Final = JS_MARKET_PERMISSIONS | JS_LOCAL_PERMISSIONS | JS_BROKER
 _HOST = re.compile(
     r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::[0-9]{1,5})?"
 )
+_MODE = re.compile("|".join(MODES))
 _FIELD = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 _VERSION = re.compile(r"\d{1,9}\.\d{1,9}\.\d{1,9}(?:[-+][0-9A-Za-z.-]{1,32})?")
@@ -78,7 +80,9 @@ _ORIGIN = re.compile(
 )
 _PATH = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
 
-_TOOL_KEYS = frozenset({"kind", "contract_revision", "hosts", "sends", "credentials", "adjusted"})
+_TOOL_KEYS = frozenset(
+    {"kind", "contract_revision", "hosts", "sends", "credentials", "adjusted", "modes"}
+)
 #: Keys of the compiled-code packages this core no longer installs: refused by name.
 _NATIVE_KEYS = ("native", "languages")
 _JS_KEYS = frozenset(
@@ -131,8 +135,9 @@ class PackageManifest:
 
     ``kind`` is ``connector``, ``dataset`` or ``execution`` (a package that still writes the
     former ``source`` reads as ``dataset``); ``group`` is its entry-point group. ``hosts`` is a
-    declaration the person reviews, not a wall (Spec 41 section 5.2). ``adjusted`` is ``None``
-    when a dataset does not declare it; ``to_dict`` writes ``adjusted`` only when declared."""
+    declaration the person reviews, not a wall (Spec 41 section 5.2). ``adjusted`` and ``modes``
+    are ``None`` when a dataset does not declare them; ``to_dict`` writes each only when
+    declared."""
 
     kind: PluginKind
     contract_revision: int
@@ -140,6 +145,7 @@ class PackageManifest:
     sends: str
     credentials: tuple[str, ...]
     adjusted: bool | None = None
+    modes: tuple[str, ...] | None = None
 
     @property
     def group(self) -> str:
@@ -156,7 +162,22 @@ class PackageManifest:
         }
         if self.adjusted is not None:
             out["adjusted"] = self.adjusted
+        if self.modes is not None:
+            out["modes"] = list(self.modes)
         return out
+
+
+def _modes(where: str, table: dict[str, Any], kind: PluginKind) -> tuple[str, ...] | None:
+    """``modes`` of a dataset package: ``offline``, which every dataset has because it loads its
+    history, and ``realtime`` when its source is pushed or polled; ``None`` when not declared."""
+    if "modes" not in table:
+        return None
+    if kind != "dataset":
+        raise _reject(where, "modes is a field of a dataset package only.")
+    found = _strings(where, table["modes"], "modes", _MODE)
+    if "offline" not in found:
+        raise _reject(where, "modes must hold offline: every dataset package loads its history.")
+    return found
 
 
 def _package_kind(where: str, kind: Any) -> PluginKind:
@@ -180,7 +201,7 @@ def parse_package_manifest(pyproject: str) -> PackageManifest:
     that kind; ``hosts`` are lower-case host names (``dataset`` and ``connector`` name at least
     one, ``execution`` none); ``sends`` is one line saying what data leaves (required for
     ``dataset`` and ``connector``); ``credentials`` are upper-case field names (``execution`` has
-    none)."""
+    none); ``modes`` (a ``dataset`` only, optional) holds ``offline`` and may hold ``realtime``."""
     where = "pyproject.toml [tool.vth]"
     try:
         document = tomllib.loads(pyproject)
@@ -232,7 +253,8 @@ def parse_package_manifest(pyproject: str) -> PackageManifest:
         if "sends" not in table:
             raise _reject(where, "sends is required: one sentence saying what data leaves.")
         sends = _text(where, table["sends"], "sends", limit=_MAX_SENDS)
-    return PackageManifest(kind, revision, hosts, sends, credentials, adjusted)
+    modes = _modes(where, table, kind)
+    return PackageManifest(kind, revision, hosts, sends, credentials, adjusted, modes)
 
 
 @dataclass(frozen=True)

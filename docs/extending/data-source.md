@@ -57,11 +57,17 @@ hosts = ["api.acme.com"]             # the hosts it contacts, lower case, no sch
 sends = "The symbols you download and the time range, to api.acme.com."
 credentials = []                     # the fields it asks for, upper case
 adjusted = false                     # true: prices adjusted for splits and dividends
+modes = ["offline", "realtime"]      # history, and new bars while a dataset is followed
 ```
 
 `adjusted` says whether the prices are adjusted for splits and dividends (`true`) or as traded
 (`false`). Only a source declares it; `vth plugins install` accepts a source without it, but the
 community checker refuses one (`MAN-ADJUSTED`), so every source you publish declares it.
+
+`modes` says what your source can do. `offline` is loading history, which every source does. Add
+`realtime` when a person may follow a dataset of yours, so that `vth serve` keeps it current; leave
+it out when your vendor has no fresh bars. Write the same modes on the source class (step 4), and
+say in `sends` that a followed dataset is asked for again and again.
 
 `hosts` is a declaration the reader reviews, not a wall: vth does not compare it with what the code
 does, and a package is arbitrary code that can open a socket itself. The build is setuptools alone
@@ -79,6 +85,20 @@ currency, an IANA time zone, the intervals) and write two methods:
 * `plan(request)` splits a request into `Chunk`s, the progress unit.
 * `fetch(chunk, request)` reads one chunk and returns `Bar`s. `Bar.end` is the **end** of the bar,
   in UTC, timezone-aware.
+
+When the manifest's `modes` hold `realtime`, say how the new bars come:
+
+```python
+class AcmeSource(Source):
+    modes = ("offline", "realtime")  # the default; ("offline",) for history only
+
+    def poll_seconds(self, interval: str) -> float:
+        return 60.0 if interval == "1m" else 300.0
+```
+
+`poll_seconds` is the wait between two polls of a followed dataset, from 15 to 300 seconds, for every
+interval of your markets. The checker refuses a polled source without it (`CON-POLL`). A vendor that
+pushes bars sets `streams = True` and writes `stream` instead.
 
 Read the network only through `self.http`: it retries, spaces your requests by `min_delay`
 (seconds between two requests of your source, also when a download shares one client among

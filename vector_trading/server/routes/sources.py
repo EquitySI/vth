@@ -71,7 +71,7 @@ def _start_download(ctx: Context, body: dict[str, Any], label: str) -> Any:
             ctx.settings, body, cancel=job.cancel_token, progress=progress, log=log, http=http
         )
         if result.get("live"):
-            result["live_job_id"] = _start_live(ctx, result["dataset_id"]).id
+            result["live_job_id"] = start_feed(ctx, result["dataset_id"]).id
         return result
 
     return ctx.jobs.submit("download", label, work)
@@ -79,14 +79,13 @@ def _start_download(ctx: Context, body: dict[str, Any], label: str) -> Any:
 
 def _live_job(ctx: Context, dataset_id: str) -> Any:
     job = ctx.jobs.get(ctx.live.get(dataset_id, ""))
-    return job if job is not None and job.state in ("queued", "running") else None
+    if job is None or job.cancel_token.cancelled:  # a feed on its way out keeps nothing current
+        return None
+    return job if job.state in ("queued", "running") else None
 
 
-def _start_live(ctx: Context, dataset_id: str, poll: float | None = None) -> Any:
+def start_feed(ctx: Context, dataset_id: str, poll: float | None = None) -> Any:
     """The running live feed of a dataset, started if there is none."""
-    running = _live_job(ctx, dataset_id)
-    if running is not None:
-        return running
 
     def work(job: Any) -> dict[str, Any]:
         def log(message: str) -> None:
@@ -102,9 +101,13 @@ def _start_live(ctx: Context, dataset_id: str, poll: float | None = None) -> Any
             poll=poll,
         )
 
-    job = ctx.jobs.submit("live", f"live {dataset_id}", work, dedicated=True)
-    ctx.live[dataset_id] = job.id
-    return job
+    with ctx.live_lock:
+        running = _live_job(ctx, dataset_id)
+        if running is not None:
+            return running
+        job = ctx.jobs.submit("live", f"live {dataset_id}", work, dedicated=True)
+        ctx.live[dataset_id] = job.id
+        return job
 
 
 @router.post("/downloads", response_model=DownloadStarted, status_code=202)
@@ -131,8 +134,8 @@ def start_live(
     ctx: Context = Depends(get_context),
 ) -> LiveStatus:
     """Keep the dataset current: new closed bars are merged into the file and streamed as events."""
-    downloads.refresh_body(ctx.settings, dataset_id)  # raises when there is no source record
-    job = _start_live(ctx, dataset_id, poll_seconds)
+    downloads.check_live(ctx.settings, dataset_id)  # raises when no feed can keep it current
+    job = start_feed(ctx, dataset_id, poll_seconds)
     return LiveStatus(dataset_id=dataset_id, running=True, job_id=job.id)
 
 

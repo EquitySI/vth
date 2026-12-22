@@ -69,6 +69,7 @@ the **file**, so the same bars with a different compression give a different val
 | `data preview NAME` | M2 | no | no |
 | `data refresh NAME` | M2 | **yes** | yes |
 | `data anomalies NAME --a A --b B` | CDATA-04 | no | no |
+| `data follow ID`, `data follow --list`, `data unfollow ID` | FINAL-06 | no; `vth serve` then fetches | no |
 
 Extra flag for the dataset commands (not a global option) **[proposed]**: `--data-dir DIR` (default
 `./data`) on `list`, `show`, `preview`, `refresh`.
@@ -611,6 +612,46 @@ market's. JSON (`vt.data.anomalies.v1`): `coverage`, `spread`, `volume`, `health
 `threshold_pct`, `z_threshold`, `max_points`, `max_anomalies`) and returns the same document. Who may
 run it is the same as for `data query`: the desktop app, the web app and the Father may; a paired
 phone and ordinary bots may not (in remote mode the route is a 404, like `/stats`).
+
+## 11a. `vth data follow ID`, `vth data unfollow ID`
+
+**Purpose.** Keep a downloaded dataset current all the time. `vth serve` starts a feed for every
+followed dataset, starts it again when it ends, and starts the same feeds after a restart. New bars
+are merged into the dataset, so a bar is never stored twice.
+
+Every follow is **off** until you run this command or turn on Follow in the row menu of the Datasets
+page. While a dataset is followed and the server runs, its source is asked for new bars every 15 s
+to 5 min, or holds one push connection: it gets the symbols, the interval and the time window, as in
+a download.
+
+| Command | Meaning |
+|---|---|
+| `vth data follow ID` | Follow a dataset. It must be downloaded, from a source that can keep it current. |
+| `vth data follow --list` | The followed datasets and the state of each feed. |
+| `vth data unfollow ID` | Stop following it. Its data stays. |
+
+```console
+$ vth data download --id btc_1h --source binance --market spot-usdt --symbols BTCUSDT --interval 1h
+$ vth data follow btc_1h
+$ vth serve
+$ vth data follow --list --json
+{"ok": true, "schema": "vt.data.follow.v1",
+ "data": {"running": true,
+          "items": [{"dataset": "btc_1h", "since": "2026-12-22T08:00:00Z", "state": "running",
+                     "restarts": 0, "error": null, "next_try": null}],
+          "dataset": null, "following": null}}
+```
+
+| `state` | Meaning |
+|---|---|
+| `running` | Its feed runs. |
+| `starting` | The server starts its feed within a second. |
+| `waiting` | The feed ended (`error`); it starts again at `next_try`: after 15 s, then twice as long each time, up to 5 min. |
+| `missing` | The dataset is not downloaded. |
+| `stopped` | No `vth serve` runs on this home (`running` is false), so no new bars arrive. |
+
+Cancelling the feed's job or deleting the dataset also stops following it. To update a dataset only
+at set times, do not follow it: schedule `vth data refresh ID` instead.
 
 ---
 

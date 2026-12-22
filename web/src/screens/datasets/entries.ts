@@ -26,7 +26,7 @@ export const STATUS_TONE: Record<DatasetRow["state"], Tone> = {
   not_downloaded: "default",
 };
 
-export type RowAction = "cancel" | "download" | "open" | "refresh" | "symbols" | "plugin" | "export" | "delete";
+export type RowAction = "cancel" | "download" | "open" | "refresh" | "symbols" | "plugin" | "follow" | "export" | "delete";
 
 /** What a row offers (Spec 16 section 18.12), in the order it is drawn. A market row is downloaded by its id; a dataset
  * of another kind keeps Open, Refresh, Export and Delete. */
@@ -57,6 +57,8 @@ export function actionLabel(row: DatasetRow, action: RowAction): string {
       return "Symbols";
     case "plugin":
       return "Plugin";
+    case "follow":
+      return "Follow";
     case "export":
       return "Export";
     case "delete":
