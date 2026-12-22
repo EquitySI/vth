@@ -1,14 +1,15 @@
-"""``vth examples generate`` and ``examples status`` (Spec 18 section 8).
+"""``vth examples generate``, ``status``, ``list``, ``setup`` and ``undo`` (Spec 18 section 8).
 
-Every call runs on a temporary home. The two full runs start real ``vth`` children; the others
+Every call runs on a temporary home. The full runs start real ``vth`` children; the others
 replace the children with a fake.
 """
 
 import json
 import os
+import shutil
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from typer.testing import CliRunner
 
 from vector_trading.cli.main import app, root_command
 from vector_trading.cli.runner import Shared, run_in_process
+from vector_trading.connectors.models import SECRET_MASK
 from vector_trading.errors import CancelledError
 from vector_trading.examples import book as example_book
 from vector_trading.services import examples as service
@@ -175,7 +177,9 @@ def test_status_then_a_second_call_and_force(
 ) -> None:
     home, lines = generated
     first = lines[-1]["data"]
-    assert data(home, "examples", "status") == {
+    status = data(home, "examples", "status")
+    assert status.pop("fund")["phase"] == "not_set_up"
+    assert status == {
         "generated": True,
         "at": first["finished"],
         "done": 15,
@@ -244,7 +248,7 @@ def fake_children(
     calls: list[list[str]] = []
 
     def spawner(_settings: Any, _cancel: Any) -> service.Spawn:
-        def spawn(args: Sequence[str]) -> service.Outcome:
+        def spawn(args: Sequence[str], text: str | None = None) -> service.Outcome:
             calls.append(list(args))
             chosen = answer(args)
             if chosen is not None:
@@ -327,7 +331,9 @@ def test_a_second_call_while_one_runs_is_busy(
         assert data(tmp_path, "examples", "status")["running"] is True
     assert calls == []
     assert not (tmp_path / ".examples-seeded").exists()
-    assert data(tmp_path, "examples", "status") == {
+    status = data(tmp_path, "examples", "status")
+    assert status.pop("fund")["phase"] == "not_set_up"
+    assert status == {
         "generated": False,
         "at": None,
         "done": 0,
@@ -484,3 +490,173 @@ def test_the_example_book_step_keeps_the_files_a_person_changed(
     assert mine.read_text("utf-8").startswith("# mine")
     assert book.read_text("utf-8") == "# mine\n"
     assert (settings.data_dir / f"{example_book.FUTURES_DATASET}.parquet").read_bytes() == before
+
+
+# -- the example fund (Spec 18 sections 8.6 to 8.9) --------------------------------------------
+
+
+def events(home: Path, *args: str) -> list[dict[str, Any]]:
+    code, out = vth(home, *args, "--ndjson")
+    assert code == 0, out
+    return [json.loads(line) for line in out.splitlines() if line.strip()]
+
+
+def files(home: Path) -> set[str]:
+    return {str(path.relative_to(home)) for path in home.rglob("*") if path.is_file()}
+
+
+@pytest.fixture(scope="module")
+def fund(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Path, list[dict[str, Any]]]]:
+    """A home whose example fund was set up by real child processes, without credentials."""
+    with pytest.MonkeyPatch.context() as patch:
+        for name in [*os.environ]:
+            if name.startswith("VT_CONNECTORS") or name == "VT_DEMO_ONLY":
+                patch.delenv(name)
+        home = tmp_path_factory.mktemp("fund") / "home"
+        yield home, events(home, "examples", "setup")
+
+
+def test_a_setup_returns_twelve_bots_in_five_departments_and_fifteen_steps(
+    fund: tuple[Path, list[dict[str, Any]]],
+) -> None:
+    home, lines = fund
+    assert lines[-1]["schema"] == "vt.examples.setup.v1"
+    result = lines[-1]["data"]
+    assert result["phase"] == "set_up"
+    assert len(result["steps"]) == result["done"] == result["total"] == 15
+    assert len(result["created"]["bots"]) == 12
+    assert len(result["created"]["departments"]) == 5
+    assert (len(result["created"]["runs"]), len(result["created"]["optimizations"])) == (6, 2)
+
+    bots = {row["id"]: row for row in data(home, "bots", "list")["items"]}
+    assert set(result["created"]["bots"]) == set(bots) - {"father"}
+    assert not {"compliance", "execution-trader"} & set(bots)
+    departments = {row["id"]: row for row in data(home, "departments", "list")["items"]}
+    assert departments["investment"]["head"] == "demo-cio"
+    schedules = data(home, "bots", "schedules", "list")["items"]
+    assert sorted(row["id"] for row in schedules) == sorted(result["created"]["schedules"])
+    assert all(row["enabled"] is False for row in schedules)
+    [account] = data(home, "connectors", "accounts")["accounts"]
+    assert (account["key"], account["environment"], account["live_enabled"]) == (
+        "fake:demo",
+        "SANDBOX",
+        False,
+    )
+
+
+def test_the_stream_of_a_setup_carries_the_job_the_step_and_its_items(
+    fund: tuple[Path, list[dict[str, Any]]],
+) -> None:
+    home, lines = fund
+    sent = [line for line in lines if line["event"] == "step"]
+    job = lines[-1]["data"]["job"]
+    assert {row["schema"] for row in sent} == {"vt.examples.fund_step.v1"}
+    assert {row["job_id"] for row in sent} == {job["id"]}
+    last = {row["step"]["index"]: row["step"] for row in sent}
+    assert [last[index] for index in range(1, 16)] == lines[-1]["data"]["steps"]
+    told = {(item["kind"], item["id"]): item for row in sent for item in row["items"]}
+    assert len(told) == 38  # every item but the two agents that are not available
+    percents = [line["percent"] for line in lines if line["event"] == "progress"]
+    assert percents == sorted(percents)
+    assert percents[-1] == 99.9  # the most a progress line says: the result is the end
+    found = data(home, "jobs", "show", job["id"])
+    assert (found["command"], found["state"]) == ("examples setup", "succeeded")
+    status = data(home, "examples", "status")
+    assert status["generated"] is False
+    assert status["fund"] == lines[-1]["data"]
+
+
+def test_an_undo_returns_the_home_to_its_state_before(
+    fund: tuple[Path, list[dict[str, Any]]], tmp_path: Path
+) -> None:
+    before = tmp_path / "before"
+    data(before, "bots", "list")
+    data(before, "connectors", "accounts")
+    data(before, "jobs", "list")
+    home = tmp_path / "home"
+    shutil.copytree(fund[0], home)
+
+    result = data(home, "examples", "undo")
+
+    assert result["phase"] == "undone"
+    assert [step["state"] for step in result["steps"]] == ["done"] * 15
+    assert result["created"] == {kind: [] for kind in result["created"]}
+    assert [row["id"] for row in data(home, "bots", "list")["items"]] == ["father"]
+    assert data(home, "departments", "list")["items"] == []
+    assert data(home, "bots", "schedules", "list")["items"] == []
+    assert data(home, "connectors", "accounts")["accounts"] == []
+    assert data(home, "runs", "list")["items"] == []
+    # What no command removes: the record, the bars every download leaves in the shared store,
+    # the audit log and the empty list of departments, the key of the connector store, and the
+    # databases with their logs.
+    left = {
+        name
+        for name in files(home) - files(before)
+        if not name.startswith(("data/store/", "data/.lock/")) and "sqlite" not in name
+    }
+    assert left <= {
+        ".examples-fund.json",
+        ".examples.lock",
+        "bots/audit.log",
+        "bots/departments.json",
+        "connectors/key",
+        "data/.dataset-v2.json",
+    }
+
+
+def test_the_list_shows_the_credentials_masked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dummy = "dummy-value-for-a-test"
+    monkeypatch.setenv("VT_CONNECTORS_BINANCE_SANDBOX_API_KEY", dummy)
+    monkeypatch.delenv("VT_CONNECTORS_BINANCE_SANDBOX_API_SECRET", raising=False)
+    code, out = vth(tmp_path, "examples", "list", "--json")
+    assert code == 0
+    assert dummy not in out
+    answer = json.loads(out)
+    assert answer["schema"] == "vt.examples.manifest.v1"
+    fields = answer["data"]["accounts"][1]["fields"]
+    assert [(field["name"], field["set"]) for field in fields] == [
+        ("api_key", True),
+        ("api_secret", False),
+    ]
+    assert {field["value"] for field in fields} == {SECRET_MASK}
+    assert len(answer["data"]["steps"]) == len(answer["data"]["undo_steps"]) == 15
+
+    code, text = vth(tmp_path, "examples", "list")
+    assert code == 0
+    assert dummy not in text
+    assert "api_key set, api_secret not set" in text
+    assert "vth connectors add binance-sandbox --account demo" in text
+
+
+def test_the_text_of_a_setup_names_what_failed_and_what_waits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in [*os.environ]:
+        if name.startswith("VT_CONNECTORS"):
+            monkeypatch.delenv(name)
+    calls = fake_children(monkeypatch, lambda args: envelope("DATA_ERROR", "no disk space"))
+    code, text = vth(tmp_path, "examples", "setup")
+    assert code == 0
+    assert text.startswith("partial: 15 of 15 steps ended (job jb_")
+    assert "no disk space" in text
+    assert "dnse-sandbox:demo: credentials not set on this PC" in text
+    # What needs a failed item is not tried: no run, agent or schedule.
+    assert {tuple(call[:2]) for call in calls} == {
+        ("data", "download"),
+        ("departments", "create"),
+        ("connectors", "add"),
+    }
+    [alert] = alerts(tmp_path)
+    assert alert["kind"] == "examples_done"
+
+
+def test_a_setup_while_a_generate_runs_is_busy(tmp_path: Path) -> None:
+    with service.home_lock(tmp_path):
+        for word in ("setup", "undo"):
+            code, out = vth(tmp_path, "examples", word, "--json")
+            assert code == 1
+            assert json.loads(out)["error"]["code"] == "EXAMPLES_BUSY"
+        assert data(tmp_path, "examples", "status")["fund"]["busy"] is True
+    assert data(tmp_path, "examples", "status")["fund"]["phase"] == "not_set_up"
