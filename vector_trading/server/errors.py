@@ -36,7 +36,10 @@ _AMBIGUOUS_RUN = re.compile(r"run id '.*' matches more than one run \(", re.DOTA
 
 
 def _status(kind: str, exc: Exception) -> int:
-    """The HTTP status of a library error; every class not in ``_STATUS`` is a 422."""
+    """The HTTP status of a library error: a 404 for an unknown id, else by its class; every
+    class not in ``_STATUS`` is a 422."""
+    if getattr(exc, "unknown_id", False):
+        return 404
     if kind == "StoreError" and _AMBIGUOUS_RUN.match(str(exc)):
         return 422
     return _STATUS.get(kind, 422)
@@ -44,11 +47,22 @@ def _status(kind: str, exc: Exception) -> int:
 
 #: Connector error code -> HTTP status (Spec 33); every other connector code is a 422.
 _CONNECTOR_STATUS = {
+    "CONNECTOR_NOT_FOUND": 404,
     "CONNECTOR_AUTH_REQUIRED": 401,
     "CONNECTOR_CHALLENGE_EXPIRED": 401,
     "CONNECTOR_RATE_LIMITED": 429,
     "VENUE_UNAVAILABLE": 503,
 }
+
+
+#: The ``CONNECTOR_CONFIG`` of an account that nobody added: an unknown id.
+_NO_ACCOUNT = re.compile(r"account '[^']*' does not exist\.")
+
+
+def _connector_status(exc: ConnectorError) -> int:
+    if exc.code == "CONNECTOR_CONFIG" and _NO_ACCOUNT.match(str(exc)):
+        return 404
+    return _CONNECTOR_STATUS.get(exc.code, 422)
 
 
 def _retry_after(details: dict[str, Any]) -> str | None:
@@ -128,7 +142,7 @@ def install(app: FastAPI) -> None:
         request_id = "q_" + uuid.uuid4().hex[:10]
         if isinstance(exc, ConnectorError):
             # kind is the stable code and details stay JSON-native (Spec 33 section 6).
-            code_status = _CONNECTOR_STATUS.get(exc.code, 422)
+            code_status = _connector_status(exc)
             headers: dict[str, str] = {}
             wait = _retry_after(exc.details)
             if wait is not None and code_status in (429, 503):

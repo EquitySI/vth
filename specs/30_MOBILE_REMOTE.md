@@ -575,6 +575,7 @@ later is refused until someone adds it to one of the two lists on purpose; a tes
 | `alphas pool` | no phone screen uses it; it computes correlations over many runs |
 | `editor complete`, `editor hover`, `editor signature` | alpha editor support (non-goal) |
 | `data download`, `data refresh`, `data live`, `data quotes` | network access to vendors (non-goal) |
+| `data follow` (with `--list` too), `data unfollow` | turning a 24/7 feed on or off is the person's choice at the PC ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 4.2); a followed dataset is standing vendor traffic |
 | `data import`, `data merge`, `data delete`, `data sample` | change datasets (non-goal) |
 | `data inspect`, `data validate` | read any path (already CLI only) |
 | `data query` | free-form `--filters` and `--sort` expressions evaluated on the PC; `data preview` covers the phone's need |

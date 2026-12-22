@@ -439,7 +439,7 @@ def test_a_legacy_request_writes_the_same_sidecar_and_refresh(settings: Settings
     body = downloads.refresh_body(settings, "one")
     assert set(body) == {
         "source", "market", "interval", "symbols", "start", "end", "scale", "dataset_id",
-        "mode", "live",
+        "mode", "live", "refresh",
     }  # fmt: skip
     assert body["symbols"] == ["ALPHA", "BRAVO"] and body["mode"] == "merge"
 

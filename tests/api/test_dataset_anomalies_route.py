@@ -103,7 +103,7 @@ def test_bad_requests_are_clear_errors(
 
 def test_an_unknown_dataset_is_an_error(api: TestClient) -> None:
     r = api.get("/api/v1/datasets/missing/anomalies", params={"a": "A", "b": "B"})
-    assert r.status_code == 422
+    assert r.status_code == 404
     assert "not found" in r.json()["error"]["message"]
 
 

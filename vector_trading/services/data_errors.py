@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from vector_trading.errors import DataError
+from vector_trading.errors import DataError, unknown_id
 from vector_trading.lazy import polars as pl
 
 __all__ = ["collected", "not_found", "plain", "reading", "unreadable"]
@@ -34,7 +34,7 @@ def plain(reason: object) -> str:
 def not_found(dataset_id: str, data_dir: Path) -> DataError:
     """``dataset_id`` is not in ``data_dir``; the folder is in the log, not in the message."""
     log.info("dataset %r was not found in %s", dataset_id, data_dir)
-    return DataError(f"dataset '{dataset_id}' was not found.")
+    return unknown_id(DataError(f"dataset '{dataset_id}' was not found."))
 
 
 def unreadable(shown: Path, path: Path, exc: BaseException, advice: str) -> DataError:
