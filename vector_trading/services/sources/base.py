@@ -23,6 +23,12 @@ from vector_trading.services.sources.http import NotFound as NotFound  # re-expo
 SOURCE_CONTRACT_REVISION = 1
 SOURCE_MIN_CONTRACT_REVISION = 1
 
+#: What a source can do (Spec 41 section 2.2): ``offline`` loads history, which every source does;
+#: ``realtime`` keeps a downloaded dataset current, by push (``streams``) or by polling.
+MODES = ("offline", "realtime")
+#: The least and the most seconds between two polls of a dataset, whatever a source declares.
+POLL_MIN_SECONDS, POLL_MAX_SECONDS = 15.0, 300.0
+
 #: The one dataset format a download writes (Spec 27 sections 2 and 10.2): built by
 #: :func:`dataset_schema` on first use, so importing this module does not import polars.
 DATASET_SCHEMA: dict[str, Any]
@@ -272,6 +278,8 @@ class Source:
     #: ``self.http`` refuses any other host, also as the target of a redirect; ``None``, like
     #: ``()``, names none, so the client reaches no host until the class names some.
     hosts: tuple[str, ...] | None = None
+    #: What the source can do, from ``MODES``. One without ``realtime`` is never followed.
+    modes: tuple[str, ...] = MODES
 
     def __init__(self, http: Http | None = None) -> None:
         self.http = self._bound(http or Http())
@@ -347,6 +355,12 @@ class Source:
     #: Whether the vendor pushes bars (``stream``) instead of being polled.
     streams: bool = False
 
+    def poll_seconds(self, interval: str) -> float | None:
+        """Seconds between two polls of a dataset of ``interval`` bars. ``None`` (the default)
+        takes core's four polls per bar; core keeps any answer within ``POLL_MIN_SECONDS`` and
+        ``POLL_MAX_SECONDS`` (``poll_wait``)."""
+        return None
+
     def stream(
         self, market: Market, symbols: list[str], interval: str, cancel: Any
     ) -> Iterator[list[StreamBar]]:
@@ -380,6 +394,15 @@ class Source:
             _require_aware(chunk.symbol, bars)
             rows += [(chunk.symbol, bar) for bar in bars if bar.end <= closed]
         return bars_frame(rows, scale)
+
+
+def poll_wait(source: Source, interval: str) -> float:
+    """The seconds a feed waits between two polls of ``source``: what it declares, else a
+    quarter of a bar, never outside ``POLL_MIN_SECONDS`` to ``POLL_MAX_SECONDS``."""
+    declared = source.poll_seconds(interval)
+    if declared is None or not math.isfinite(declared):
+        declared = INTERVAL_SECONDS.get(interval, 60) // 4
+    return float(min(POLL_MAX_SECONDS, max(POLL_MIN_SECONDS, declared)))
 
 
 def _require_aware(symbol: str, bars: Iterable[Bar]) -> None:

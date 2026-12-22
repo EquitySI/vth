@@ -65,6 +65,7 @@ from vector_trading.services.dispatch.node_server import NodeJobs
 from vector_trading.services.export import Feed
 from vector_trading.services.export.sources import default_sources
 from vector_trading.services.export_keys import export_dir
+from vector_trading.services.follows import FollowSupervisor
 from vector_trading.services.jobs import JobManager
 from vector_trading.services.origins import (
     OAUTH_DISCOVERY_PREFIXES,
@@ -154,7 +155,8 @@ def create_app(
     never, and ``None`` only when the environment sets ``VT_SCHEDULER=1`` (``vth serve`` does).
 
     ``checks`` starts the server's own loops, which do not depend on the scheduler: the spool
-    replay and the worker check of a main, and the 60 s sign-in check of Spec 30 section 14.5.
+    replay, the worker check and the feeds of the followed datasets (Spec 27 section 4.2) of a
+    main, and the 60 s sign-in check of Spec 30 section 14.5.
     ``True`` always, ``False`` never, and ``None`` when the scheduler starts or ``VT_SCHEDULER``
     is ``1`` or ``0``: ``vth serve`` writes ``0`` for ``--no-scheduler``.
 
@@ -224,6 +226,7 @@ def create_app(
         alert_check: AlertCheckThread | None = None
         replay: recovery.Replay | None = None
         watch: NodeWatch | None = None
+        follows: FollowSupervisor | None = None
         if start_scheduler:
             scheduler_thread = SchedulerThread(cfg.home, host="serve")
             scheduler_thread.start()
@@ -233,6 +236,9 @@ def create_app(
                 replay.start()
                 watch = NodeWatch(cfg.home)  # and asks its workers every 30 s (UX11-02)
                 watch.start()
+                # Every follow is off until a person turns it on: a fresh home starts no feed.
+                follows = FollowSupervisor(cfg, lambda name: sources.start_feed(ctx, name))
+                follows.start()
             # The 60 s check of Spec 30 section 14.5 runs with or without the scheduler.
             alert_check = AlertCheckThread(cfg.home, AlertStore(cfg.db_path, utc_now))
             alert_check.start()
@@ -249,6 +255,8 @@ def create_app(
             # A chat turn can outlive its client: end the programs of the turns still running.
             await run_in_threadpool(stop_running_calls, app)
             feed.stop()
+            if follows is not None:  # before the jobs end: a feed it stops keeps its follow
+                await run_in_threadpool(follows.stop)
             if alert_check is not None:
                 alert_check.stop()
             if node_jobs is not None:

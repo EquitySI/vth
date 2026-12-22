@@ -8,12 +8,13 @@ import { DatasetsView } from "./DatasetsView";
 import { DeleteDialog } from "./DeleteDialog";
 import { ImportDialog } from "./ImportDialog";
 import { DOWNLOAD_ADDRESS, datasetAddress, downloadAddress, pluginAddress, symbolListAddress, type RowAction } from "./entries";
+import { readFollows, setFollow, withFollows, type Followed } from "./follow";
 import { withJob, type ListView } from "./list";
 import { initialListModel, isEmptyData, listReducer, type DatasetsData } from "./model";
 import { Storage, type StorageApi } from "./storage/Storage";
 
 // The container of S-12: reads `data list --all`, lays the downloads that run in this window over the rows, and runs the
-// row actions and the dialogs. Download opens the download form with the dataset picked. The view draws it all.
+// row actions and the dialogs. The follow list is read beside the rows, again every 15 s. Download opens the download form with the dataset picked. The view draws it all.
 
 export interface DatasetsProps {
   api: DatasetsCalls;
@@ -34,6 +35,7 @@ export interface DatasetsProps {
 type Dialog = { kind: "delete"; id: string } | { kind: "import" } | null;
 
 const RUNNING = ["queued", "running"];
+const FOLLOWS_AGAIN_MS = 15_000;
 
 /** The running download or refresh of a dataset, as the row's job, and the live feed this window keeps for it. */
 function jobsOver(items: DatasetRow[], jobs: readonly Job[]): DatasetRow[] {
@@ -48,6 +50,7 @@ function jobsOver(items: DatasetRow[], jobs: readonly Job[]): DatasetRow[] {
 
 export function Datasets({ api, jobs, now, view, onView, navigate, storage, installs }: DatasetsProps) {
   const resource = useResource<DatasetsData>(async (signal) => ({ items: await api.list(signal) }), { now, isEmpty: isEmptyData });
+  const follows = useResource(readFollows, { now, refreshMs: FOLLOWS_AGAIN_MS });
   const [model, dispatch] = useReducer(listReducer, undefined, initialListModel);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [busy, setBusy] = useState<string[]>([]);
@@ -75,7 +78,13 @@ export function Datasets({ api, jobs, now, view, onView, navigate, storage, inst
     return run().finally(() => setBusy((keys) => keys.filter((entry) => entry !== key)));
   };
 
-  const onRow = (action: RowAction, row: DatasetRow) => {
+  const follow = async (id: string, on: boolean) => {
+    const list = await setFollow(id, on);
+    follows.patch(() => list);
+    say("success", on ? `${id} is followed: vth serve adds its new bars until you turn Follow off.` : `${id} is no longer followed. Its data stays.`);
+  };
+
+  const onRow = (action: RowAction, row: DatasetRow & Followed) => {
     switch (action) {
       case "open":
         navigate(datasetAddress(row.id));
@@ -105,17 +114,20 @@ export function Datasets({ api, jobs, now, view, onView, navigate, storage, inst
         return undefined;
       case "refresh":
         return working(`refresh ${row.id}`, () => api.refresh(row.id, ended(row.id, "refresh"))).catch(failed(`${row.id} was not refreshed`));
+      case "follow":
+        return working(`follow ${row.id}`, () => follow(row.id, row.follow === undefined)).catch(failed(`Follow of ${row.id} was not changed`));
       case "export":
         return working(`export ${row.id}`, () => api.save(row.id)).catch(failed(`${row.id} was not exported`));
     }
   };
 
-  const rows = resource.state.data ? { ...resource.state, data: { items: jobsOver(resource.state.data.items, jobs) } } : resource.state;
+  const rows = resource.state.data ? { ...resource.state, data: { items: withFollows(jobsOver(resource.state.data.items, jobs), follows.state.data) } } : resource.state;
   const open = dialog && dialog.kind !== "import" ? (rows.data?.items.find((row) => row.id === dialog.id) ?? null) : null;
 
   return (
     <DatasetsView
       state={rows}
+      follows={follows.state.data !== null}
       model={model}
       view={view}
       busy={busy}

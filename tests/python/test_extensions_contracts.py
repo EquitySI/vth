@@ -25,6 +25,7 @@ from vector_trading.connectors import registry
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.extensions import contracts, manifest
+from vector_trading.extensions.check_stream import poll_problems
 from vector_trading.extensions.contracts import (
     CONNECTOR_GROUP,
     EXECUTION_GROUP,
@@ -425,6 +426,15 @@ def test_a_manifest_is_read() -> None:
     }
 
 
+def test_the_modes_of_a_dataset_manifest_are_read_and_written_only_when_declared() -> None:
+    parsed = parse_package_manifest(GOOD + 'modes = ["offline", "realtime"]\n')
+    assert parsed.modes == ("offline", "realtime")
+    assert parsed.to_dict()["modes"] == ["offline", "realtime"]
+    assert parse_package_manifest(GOOD + 'modes = ["offline"]\n').modes == ("offline",)
+    undeclared = parse_package_manifest(GOOD)
+    assert undeclared.modes is None and "modes" not in undeclared.to_dict()
+
+
 def test_an_execution_manifest_has_no_hosts_and_says_nothing_leaves() -> None:
     parsed = parse_package_manifest('[tool.vth]\nkind = "execution"\ncontract_revision = 1\n')
     assert (parsed.hosts, parsed.credentials, parsed.sends) == ((), (), "Nothing.")
@@ -461,6 +471,11 @@ def test_an_execution_manifest_has_no_hosts_and_says_nothing_leaves() -> None:
         (lambda t: t.replace('"API_KEY"', '"api_key"'), "not allowed"),
         (lambda t: t.replace('credentials = ["API_KEY"]', 'credentials = ["A", "A"]'), "repeats"),
         (lambda t: t + "extra = 1\n", "unknown key extra"),
+        (lambda t: t + 'modes = ["realtime"]\n', "must hold offline"),
+        (lambda t: t + "modes = []\n", "must hold offline"),
+        (lambda t: t + 'modes = ["offline", "live"]\n', "not allowed"),
+        (lambda t: t + 'modes = ["offline", "offline"]\n', "repeats"),
+        (lambda t: t + 'modes = "offline"\n', "modes"),
         (lambda t: "[tool.vth\n", "not valid TOML"),
     ],
 )
@@ -475,6 +490,8 @@ def test_an_execution_manifest_with_a_host_or_a_credential_is_refused() -> None:
         parse_package_manifest(base + 'hosts = ["a.example.com"]\n')
     with pytest.raises(ConfigError, match="no credentials"):
         parse_package_manifest(base + 'credentials = ["KEY"]\n')
+    with pytest.raises(ConfigError, match="modes is a field of a dataset"):
+        parse_package_manifest(base + 'modes = ["offline"]\n')
 
 
 def test_a_connector_manifest_follows_the_connector_range() -> None:
@@ -1312,6 +1329,75 @@ def test_a_source_that_breaks_the_contract_lists_every_problem() -> None:
         "notes must be a tuple",
     ):
         assert expected in text
+
+
+@pytest.mark.parametrize("modes", [("realtime",), (), ("offline", "live"), ["offline"], "offline"])
+def test_the_modes_of_a_source_class_are_checked(modes: Any) -> None:
+    assert "modes" in problems_of(check_source, broken_source(modes=modes))
+
+
+def test_a_pushed_source_names_the_realtime_mode() -> None:
+    text = problems_of(
+        check_source,
+        broken_source(modes=("offline",), streams=True, stream=lambda self, *a: iter(())),
+    )
+    assert "modes does not name realtime" in text
+
+
+def _paced(answer: Any) -> Source:
+    def poll_seconds(self: Source, interval: str) -> Any:
+        return answer(interval) if callable(answer) else answer
+
+    return broken_source(poll_seconds=poll_seconds)(Http())
+
+
+@pytest.mark.parametrize(
+    ("answer", "wait"),
+    [
+        (None, 300.0),  # a quarter of a day, kept within five minutes
+        (20, 20.0),
+        (1, sources_base.POLL_MIN_SECONDS),
+        (0, sources_base.POLL_MIN_SECONDS),
+        (9000, sources_base.POLL_MAX_SECONDS),
+        (float("nan"), 300.0),
+        (float("inf"), 300.0),
+    ],
+)
+def test_a_feed_polls_at_the_declared_pace_within_the_bounds(answer: Any, wait: float) -> None:
+    assert sources_base.poll_wait(_paced(answer), "1d") == wait
+
+
+def test_a_source_that_declares_no_pace_is_polled_four_times_a_bar() -> None:
+    assert [sources_base.poll_wait(_paced(None), i) for i in ("1m", "5m", "60m")] == [15, 75, 300]
+
+
+BOTH = ("offline", "realtime")
+
+
+@pytest.mark.parametrize("answer", [None, 5, 301, float("nan"), float("inf"), "60", True, [60]])
+def test_a_polled_dataset_without_an_interval_breaks_con_poll(answer: Any) -> None:
+    (problem,) = poll_problems(_paced(answer), BOTH)
+    assert "poll_seconds('1d')" in problem and "15 to 300" in problem
+
+
+def test_con_poll_asks_only_a_declared_realtime_package_that_is_polled() -> None:
+    assert poll_problems(_paced(60), BOTH) == []
+    assert poll_problems(_paced(None), None) == []  # a package released before the field
+    assert poll_problems(broken_source(streams=True)(Http()), BOTH) == []  # pushed
+    assert poll_problems(broken_source(modes=("offline",))(Http()), ("offline",)) == []
+
+
+def test_con_poll_refuses_a_manifest_and_a_class_that_differ() -> None:
+    (problem,) = poll_problems(_paced(60), ("offline",))
+    assert "name the same modes in both" in problem
+
+
+def test_con_poll_names_a_pace_that_raises() -> None:
+    def broken(interval: str) -> float:
+        raise KeyError(interval)
+
+    (problem,) = poll_problems(_paced(broken), BOTH)
+    assert "raised KeyError" in problem
 
 
 def test_a_source_must_implement_plan_fetch_and_stream() -> None:

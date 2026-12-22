@@ -75,6 +75,9 @@ class Source:
     def fetch(self, chunk) -> list[Bar]                           # normalized, bar end in UTC
     def load(self, request, cancel=None) -> polars.DataFrame      # CCR-27-1: the request as one dataset frame
     contract_revision: int = 1                                    # CCR-27-1
+    modes: tuple[str, ...] = ("offline", "realtime")              # CCR-27-2: what it can do
+    streams: bool = False                                         # realtime: pushed (True) or polled
+    def poll_seconds(self, interval) -> float | None              # CCR-27-2: the pace of a polled source
 ```
 
 > Changed by CCR-27-1 ([Spec 41](41_EXTENSION_INTERFACES.md) section 2.1). `load` is new: by default
@@ -85,6 +88,14 @@ class Source:
 HTTP layer retries 429 and 5xx with exponential back-off, honours `Retry-After`, spaces requests by a
 per-source minimum delay and checks the job's `CancelToken` between requests. A symbol with no data
 is **skipped** and reported; the job fails only when no symbol produced data.
+
+> Changed by CCR-27-2 (FINAL-06). `modes` says what a source can do: `offline` loads history (every
+> source does), `realtime` can also keep a dataset current. A realtime source is **pushed**
+> (`streams = True`, `stream`) or **polled**, and `poll_seconds(interval)` is the wait between two
+> polls. `None`, the default, is four polls per bar. Core keeps every answer between 15 s and
+> 5 min (`base.poll_wait`), and a dataset with several legs is polled at the pace of its slowest
+> source. A feed on a dataset of a source without `realtime` is refused with the command that
+> updates it (`vth data refresh ID`).
 
 ## 4. Download jobs
 
@@ -114,7 +125,8 @@ its close would still change (look-ahead). Every downloaded dataset has a realti
 
 `live` (default true) starts a **feed job** when the download succeeds (`result.live_job_id`).
 The feed runs on its own thread until cancelled, so it never takes a worker from the job pool, and
-polls four times per bar (between 15 s and 5 min). Each poll
+polls four times per bar, or as often as its source declares (section 3), always between 15 s and
+5 min. Each poll
 
 1. merges the bars that closed since the last one into `{id}.parquet` (nothing is written when nothing
    changed) and emits `bar` `{new_bars, last, bars[...]}`;
@@ -130,8 +142,57 @@ polls four times per bar (between 15 s and 5 min). Each poll
 
 A failed poll is logged and retried; five in a row end the feed. `POST /datasets/{id}/live` starts a
 feed (one per dataset), `GET` reports it, `DELETE` stops it, `GET /datasets/{id}/quotes` returns the
-latest prices once. Deleting a dataset stops its feed. A feed does not survive a server restart; the
-dataset keeps its `live` flag and the UI offers **Go live**.
+latest prices once. Deleting a dataset stops its feed. A feed started by a download or by this route
+does not survive a server restart; the dataset keeps its `live` flag. A followed dataset's feed does
+(section 4.2).
+
+The feed of a pushed source downloads the bars that closed while it was not connected before every
+connection (at least 15 s apart), then reads the push. A bar that closes in the seconds between
+that download and the connection is filled in by the next one.
+
+### 4.2 The follow list and its supervisor (CCR-27-2, FINAL-06)
+
+A person can **follow** a downloaded dataset: `vth serve` then keeps it current 24 hours a day, until
+the person turns it off. Every follow is **off by default**. Only `vth data follow ID` or the Follow
+switch in the row menu of the Datasets page turns one on. A download, a sample, an installed plugin
+and a server start turn on none, and a home where nobody followed anything starts no feed.
+
+| Command | Effect |
+|---|---|
+| `vth data follow ID` | Puts a downloaded dataset on the list. Refuses a dataset that is not downloaded, that has no source, or whose source has no `realtime` mode |
+| `vth data unfollow ID` | Takes it off the list; its feed stops, its data stays |
+| `vth data follow --list` | The list, and what each feed is doing |
+
+All three answer `vt.data.follow.v1`: `running` (a server supervises this home now), `items`
+(`dataset`, `since`, `state`, `restarts`, `error`, `next_try`), and `dataset` and `following` for the
+one a command changed. `state` is `starting`, `running`, `waiting` (the feed ended and starts again
+at `next_try`), `missing` (the dataset is not downloaded) or `stopped` (no server runs). The commands
+change a file and need no server.
+
+The list is `<data dir>/.follows/list.json` (`vt.follows.v1`), written by a rename under a lock.
+`services/follows.py` holds it, and `FollowSupervisor` runs inside `vth serve`. It runs
+with or without the scheduler, and a compute worker (`vth serve --node`) runs none. Once a second it compares the list with its feeds:
+
+1. a followed dataset without a feed gets one, the same feed job as section 4.1, one per dataset;
+2. a feed that ended starts again after 15 s, then 30 s, 60 s and so on up to 5 min. A feed that
+   ran for 10 minutes was healthy, and its next failure waits 15 s again;
+3. a dataset taken off the list has its feed cancelled;
+4. a followed dataset whose feed a person cancelled (the jobs list, `DELETE /datasets/{id}/live`, a
+   deleted dataset) leaves the list, so that nothing starts it again;
+5. what changed goes to `status.json` beside the list, which `--list` reads.
+
+One server at a time supervises a home (`supervisor.lock`, freed by the system when the server
+dies). After a restart or a kill the next server reads the list and starts the same feeds. Each feed
+first loads from the last stored bar, and every write is the upsert on `(symbol, datetime)` of
+section 4.1, so a restart leaves no gap and no duplicate row. The clock is injected, so the tests
+drive the pauses without waiting.
+
+**Outbound.** A followed dataset is standing traffic: every 15 s to 5 min, or one open push
+connection, its own source gets the symbols, the interval and the time window of a download. It
+reaches the hosts of that source only.
+
+**A scheduled refresh of an offline dataset** is not part of the supervisor: a command schedule runs
+`vth data refresh ID` at the times of a cron expression.
 
 ## 5. Dataset tools (`dataset_query.py`)
 
@@ -445,6 +506,9 @@ Sources are tested with `httpx.MockTransport` (no network): pagination, units an
 retry on 429 and 5xx, skipped symbols, cancellation. Services and routes are tested with the offline
 `synthetic` source. `scripts/smoke_sources.py` calls the real vendors (run by hand, not in CI).
 
+`tests/services/test_follows.py` drives the supervisor with a fake clock and fake feeds, and once with
+a real `vth serve` that is killed and started again on a temporary home (section 4.2).
+
 ## 9. Tasks
 
 | ID | Task |
@@ -456,6 +520,7 @@ retry on 429 and 5xx, skipped symbols, cancellation. Services and routes are tes
 | DATA-05 | Routes, schemas, OpenAPI |
 | DATA-06 | Vietnamese profiles |
 | DATA-07 | Realtime: quotes, closed-bar rule, live feed job |
+| FINAL-06 | Source `modes`, `poll_seconds`, the follow list and its supervisor (section 4.2) |
 | CDATA-01 | `okx`, `bybit`, `hyperliquid` and `dex` sources (section 6c) |
 | CDATA-02 | Download legs, `symbol_map`, `symbol_template` and merge `rename_map` (section 6d) |
 | WEB-D1 | Download page, jobs tray |

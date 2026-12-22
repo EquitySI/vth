@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.data.follow.v1.json",
+  "title": "vt.data.follow.v1",
+  "description": "The followed datasets: `vth data follow --list --json`, and the list after `vth data follow ID` and `vth data unfollow ID`.",
+  "type": "object",
+  "required": [
+    "ok",
+    "schema",
+    "data"
+  ],
+  "properties": {
+    "ok": {
+      "const": true
+    },
+    "schema": {
+      "const": "vt.data.follow.v1"
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "running",
+        "items",
+        "dataset",
+        "following"
+      ],
+      "properties": {
+        "running": {
+          "type": "boolean",
+          "description": "A `vth serve` supervises the follows of this home."
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "dataset",
+              "since",
+              "state",
+              "restarts",
+              "error",
+              "next_try"
+            ],
+            "properties": {
+              "dataset": {
+                "type": "string"
+              },
+              "since": {
+                "type": "string",
+                "description": "When a person turned the follow on, UTC."
+              },
+              "state": {
+                "enum": [
+                  "starting",
+                  "running",
+                  "waiting",
+                  "missing",
+                  "stopped"
+                ],
+                "description": "`starting`: the server has not started the feed yet. `running`: the feed keeps the dataset current. `waiting`: the feed ended and starts again at `next_try`. `missing`: the dataset is not downloaded. `stopped`: no `vth serve` runs on this home."
+              },
+              "restarts": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "How often this server started the feed again."
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why the feed ended, while it waits."
+              },
+              "next_try": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "When a waiting feed starts again, UTC."
+              }
+            }
+          }
+        },
+        "dataset": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The dataset the command changed; null for `--list`."
+        },
+        "following": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether `dataset` is followed now; null for `--list`."
+        }
+      }
+    }
+  }
+}

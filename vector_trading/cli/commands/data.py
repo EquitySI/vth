@@ -120,6 +120,29 @@ def _plan_text(plan: dict[str, Any]) -> str:
     return render.join(table if rows else "", render.record(pairs), note)
 
 
+def _follow_result(env: Env, dataset_id: str | None, note: str = "") -> Result:
+    """The follow list as ``vt.data.follow.v1``; ``dataset_id`` is the one a command changed."""
+    from vector_trading.services import follows
+
+    data = follows.listing(env.settings)
+    names = [item["dataset"] for item in data["items"]]
+    data.update(dataset=dataset_id, following=None if dataset_id is None else dataset_id in names)
+    columns = [
+        ("dataset", "Dataset", "l"),
+        ("since", "Since", "l"),
+        ("state", "State", "l"),
+        ("restarts", "Restarts", "r"),
+        ("error", "Last error", "l"),
+    ]
+    idle = data["items"] and not data["running"]
+    text = render.join(
+        note,
+        render.table(data["items"], columns) if names else "No dataset is followed.",
+        "No server runs on this home: start `vth serve` to keep them current." if idle else "",
+    )
+    return Result("vt.data.follow.v1", data, text)
+
+
 def _held_info(env: Env, dataset_id: str) -> dict[str, Any]:
     from vector_trading.services import data as data_service
 
@@ -468,10 +491,11 @@ def add(app: typer.Typer) -> None:
 
     @cmd(data_app, "delete", "vt.data.delete.v1", group="data")
     def data_delete(env: Env, dataset_id: str) -> Result:
-        """Delete a dataset and its provenance file."""
-        from vector_trading.services import data
+        """Delete a dataset and its provenance file; it is no longer followed."""
+        from vector_trading.services import data, follows
 
         data.delete_dataset(env.settings, dataset_id)
+        follows.unfollow(env.settings, dataset_id)
         return Result("vt.data.delete.v1", {"deleted": dataset_id}, f"Deleted {dataset_id}")
 
     @cmd(data_app, "sample", "vt.data.sample.v1", group="data")
@@ -782,6 +806,34 @@ def add(app: typer.Typer) -> None:
             max_polls=max_polls,
         )
         return Result("vt.data.live.v1", result, render.generic(result))
+
+    @cmd(data_app, "follow", "vt.data.follow.v1", group="data")
+    def data_follow(
+        env: Env,
+        dataset_id: Annotated[str | None, typer.Argument(help="The dataset to follow.")] = None,
+        listed: Annotated[
+            bool, typer.Option("--list", help="List the followed datasets and their feeds.")
+        ] = False,
+    ) -> Result:
+        """Keep a dataset current 24/7 while `vth serve` runs, until `data unfollow`."""
+        from vector_trading.services import follows
+
+        if listed == (dataset_id is not None):
+            raise ConfigError("name one dataset to follow, or give --list.")
+        if dataset_id is None:
+            return _follow_result(env, None)
+        new = follows.follow(env.settings, dataset_id)
+        said = "Following" if new else "Already following"
+        return _follow_result(env, dataset_id, f"{said} {dataset_id}")
+
+    @cmd(data_app, "unfollow", "vt.data.follow.v1", group="data")
+    def data_unfollow(env: Env, dataset_id: str) -> Result:
+        """Stop following a dataset; its data stays."""
+        from vector_trading.services import follows
+
+        gone = follows.unfollow(env.settings, dataset_id)
+        said = "No longer following" if gone else "Was not following"
+        return _follow_result(env, dataset_id, f"{said} {dataset_id}")
 
     @cmd(data_app, "quotes", "vt.data.quotes.v1", group="data")
     def data_quotes(env: Env, dataset_id: str) -> Result:
