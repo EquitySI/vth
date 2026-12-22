@@ -10,6 +10,32 @@
   width: 100%;
 }
 
+/* First in the tab order, seen only while it has the focus. */
+.skip {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elevation-popover);
+  color: var(--color-text-default);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  inset-block-start: var(--space-3);
+  inset-inline-start: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  position: absolute;
+  text-decoration: none;
+  transform: translateY(-200%);
+  z-index: var(--z-tooltip);
+}
+
+.skip:focus {
+  transform: none;
+}
+
+.dock:focus {
+  outline: none;
+}
+
 .column {
   display: flex;
   flex: 1 1 auto;
@@ -21,6 +47,17 @@
 .banner {
   flex: none;
   padding: var(--space-2) var(--space-4) 0;
+}
+
+/* The last copy of a page a remote cannot refresh (UX-10 W4): grey, the words as they were. */
+.view[data-stale] {
+  filter: grayscale(1);
+}
+
+/* The section's tabs the shell draws straight in the view, at its whole width: the view has no side padding for the
+   strip to take back, so the strip keeps its margins at 0 and never scrolls the page sideways. */
+.view > nav:first-child {
+  margin-inline: 0;
 }
 
 .body {
@@ -39,17 +76,6 @@
   position: relative;
 }
 
-/* The section's tabs the shell draws straight in the view, at its whole width: the view has no side padding for the
-   strip to take back, so the strip keeps its margins at 0 and never scrolls the page sideways. */
-/* The last copy of a page that cannot be refreshed (UX-10 W4): grey, the words as they were. */
-.view[data-stale] {
-  filter: grayscale(1);
-}
-
-.view > nav:first-child {
-  margin-inline: 0;
-}
-
 .dock {
   background: var(--color-bg-surface);
   border-inline-start: var(--border-width-thin) solid var(--color-border-default);
@@ -57,7 +83,74 @@
   flex: none;
   flex-direction: column;
   min-height: 0;
+  position: relative;
   width: var(--layout-dock-default);
+}
+
+/* Maximized: the panel fills the area beside the sidebar, over the page, which stays where it was. */
+.dock[data-maximized] {
+  border-inline-start: 0;
+  inset: 0;
+  position: absolute;
+  width: auto;
+  z-index: var(--z-dock);
+}
+
+/* The panel's left edge, the sidebar's strip on the other side: 8 px, wider on a hover or the focus. */
+.edge {
+  cursor: col-resize;
+  inset-block: 0;
+  inset-inline-start: 0;
+  position: absolute;
+  touch-action: none;
+  width: var(--space-2);
+  z-index: var(--z-raised);
+}
+
+.edge:hover,
+.edge:focus-visible {
+  background: var(--color-border-strong);
+}
+
+.edge:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-inset);
+}
+
+/* The dock header's Maximize and Restore: an icon, and its word while the pointer or the focus is on it. */
+.sizeButton {
+  align-items: center;
+  background: transparent;
+  border: var(--border-width-thin) solid transparent;
+  border-radius: var(--radius-md);
+  box-sizing: border-box;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+  justify-content: center;
+  min-height: var(--target-control);
+  min-width: var(--target-control);
+  padding: 0 var(--space-2);
+  white-space: nowrap;
+}
+
+.sizeButton:hover,
+.sizeButton:focus-visible {
+  background: var(--color-bg-hover);
+  color: var(--color-text-default);
+}
+
+.sizeWord {
+  display: none;
+}
+
+.sizeButton:hover .sizeWord,
+.sizeButton:focus-visible .sizeWord {
+  display: inline;
 }
 
 /* Below the window breakpoint (900 px) the dock is a sheet over the view. */
@@ -85,38 +178,63 @@
   padding: 0 var(--space-3);
 }
 
-.barButton {
+/* One chip for everything at the bar's end: 28 px high, an icon and a word, the same gap, hover and pressed state.
+ * The controls of other primitives (a popover's trigger, the alerts bell) are drawn the same way from here, so the
+ * bar reads as one row whoever draws the control. */
+.barButton,
+.barItem,
+.end > button[type],
+.end > a[href] {
   align-items: center;
   background: transparent;
-  border: 0;
-  border-radius: var(--radius-sm);
+  border: var(--border-width-thin) solid transparent;
+  border-radius: var(--radius-md);
+  box-sizing: border-box;
   color: var(--color-text-muted);
   cursor: pointer;
   display: inline-flex;
   flex: none;
-  height: var(--target-control);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
   justify-content: center;
-  padding: 0;
+  min-height: var(--target-control);
+  min-width: var(--target-control);
+  padding: 0 var(--space-2);
   position: relative;
-  width: var(--target-control);
+  text-decoration: none;
+  white-space: nowrap;
 }
 
-.barButton[aria-pressed="true"] {
+.barButton[aria-pressed="true"],
+.end > button[type][aria-pressed="true"] {
   background: var(--color-bg-highlight);
   color: var(--color-text-default);
 }
 
-.busy {
-  background: var(--color-status-info-fill);
-  border-radius: var(--radius-pill);
-  height: var(--space-2);
-  inset-block-start: var(--space-1);
-  inset-inline-end: var(--space-1);
-  position: absolute;
-  width: var(--space-2);
+.end > button[type][aria-expanded="true"] {
+  background: var(--color-bg-hover);
+  color: var(--color-text-default);
 }
 
-.barButton:hover {
+.end > button[type][data-tone="danger"] {
+  color: var(--color-status-danger);
+}
+
+.busy {
+  background: var(--color-bg-surface);
+  border-radius: var(--radius-pill);
+  color: var(--color-status-info-fill);
+  display: inline-flex;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  position: absolute;
+}
+
+.barButton:hover,
+.barItem:hover,
+.end > button[type]:hover,
+.end > a[href]:hover {
   background: var(--color-bg-hover);
   color: var(--color-text-default);
 }
@@ -130,7 +248,7 @@
 .copyAnswer {
   background: var(--color-bg-raised);
   border: var(--border-width-thin) solid var(--color-border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   box-shadow: var(--elevation-popover);
   display: flex;
   flex-direction: column;
@@ -141,7 +259,7 @@
   padding: var(--space-2) var(--space-3);
   position: absolute;
   white-space: nowrap;
-  z-index: var(--z-sidebar);
+  z-index: calc(var(--z-dock) + 1);
 }
 
 .copyValue {
@@ -173,23 +291,6 @@
   gap: var(--space-1);
   margin-inline-start: auto;
   max-width: 100%;
-}
-
-.barItem {
-  align-items: center;
-  border-radius: var(--radius-md);
-  color: var(--color-text-muted);
-  display: inline-flex;
-  min-height: var(--target-control);
-  min-width: var(--target-control);
-  justify-content: center;
-  padding: 0 var(--space-2);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.barItem:hover {
-  background: var(--color-bg-hover);
 }
 
 .tone {

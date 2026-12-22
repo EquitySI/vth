@@ -10,7 +10,7 @@
 }
 
 .palette {
-  background: var(--color-bg-surface);
+  background: var(--color-bg-raised);
   border: var(--border-width-thin) solid var(--color-border-default);
   border-radius: var(--radius-lg);
   box-shadow: var(--elevation-dialog);
@@ -54,67 +54,38 @@
 }
 
 .search:focus-within {
-  outline: var(--border-width-focus) solid var(--color-border-focus);
-  outline-offset: calc(-1 * var(--border-width-focus));
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-inset);
 }
 
 .input::placeholder {
   color: var(--color-text-muted);
 }
 
+/* The options are the menu's: one height, radius, padding, hover and group label for every list that drops down. */
 .list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--space-2);
+  composes: list from "./menu.module.css";
 }
 
 .group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  composes: group from "./menu.module.css";
 }
 
 .groupLabel {
-  color: var(--color-text-muted);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-medium);
-  letter-spacing: 0.04em;
-  padding: var(--space-1) var(--space-2);
-  text-transform: uppercase;
+  composes: groupLabel from "./menu.module.css";
 }
 
 .option {
-  align-items: center;
-  border-radius: var(--radius-md);
-  color: var(--color-text-default);
-  cursor: pointer;
-  display: flex;
-  gap: var(--space-3);
-  min-height: var(--target-control);
-  padding: var(--space-1) var(--space-2);
-  position: relative;
+  composes: item from "./menu.module.css";
 }
 
 .option:focus-visible {
-  outline: var(--border-width-focus) solid var(--color-border-focus);
-  outline-offset: calc(-1 * var(--border-width-focus));
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-inset);
 }
 
 .option[data-selected] {
   background: var(--color-bg-highlight);
-}
-
-.option[data-selected]::before {
-  background: var(--color-status-info-fill);
-  border-radius: var(--radius-pill);
-  content: "";
-  inset-block: 6px;
-  inset-inline-start: 0;
-  position: absolute;
-  width: 3px;
 }
 
 .icon {
@@ -146,7 +117,7 @@
 }
 
 .kind {
-  background: var(--color-bg-raised);
+  background: var(--color-bg-surface);
   border-radius: var(--radius-pill);
   color: var(--color-text-muted);
   flex: none;

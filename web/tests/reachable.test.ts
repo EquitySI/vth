@@ -32,7 +32,6 @@ const KEPT: Record<string, string> = {
   "design/contract/downloads.ts": "design contract copied with the design system (UX-08c): UX-08f (Download data) builds the screen that reads it",
   "design/contract/liveHome.ts": "design contract copied with the design system (UX-08c): UX-08f (the Live summary) builds the screen that reads it",
   "design/contract/orderIntent.ts": "design contract copied with the design system (UX-08c): UX-08m (a design sketch held for the owner) builds the screen that reads it",
-  "design/contract/pluginData.ts": "design contract copied with the design system (UX-08c): UX-08m (the plugin host API) builds the screen that reads it",
   "design/contract/runSlot.ts": "design contract copied with the design system (UX-08c): UX-08l (the Run slot) builds the screen that reads it",
   "design/contract/viewTree.ts": "design contract copied with the design system (UX-08c): UX-08m (the worker plugin view) builds the screen that reads it",
   "components/paper/DriftCard.tsx": PAPER,

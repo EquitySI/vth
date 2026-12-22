@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { keys as connectorKeys } from "../api/connectors";
@@ -16,14 +16,14 @@ import { withBusy } from "../screens/workspace/sidebar";
 import { NowProvider } from "../screens/shared/clock";
 import { PeriodControl } from "../screens/research-home/PeriodControl";
 import { WorkspaceView } from "../screens/workspace/WorkspaceView";
+import { AppShellView, appAddressOf, connectionOf } from "../screens/app-shell/AppShellView";
 import { useMainLinkWatch } from "../screens/workspace/mainLink";
 import { usePluginsAvailable } from "../plugins/available";
 import { useJobRows, useRefreshWhenJobsFinish } from "./JobsTray";
 import { UpdateDialog } from "./UpdateDialog";
 import { HaltSheet } from "./halt/HaltSheet";
 import { useAlertsBar } from "./alerts/useAlertsBar";
-import { BotDock } from "./dock/BotDock";
-import { NewBotFromTemplateDialog } from "./dock/NewBotFromTemplateDialog";
+import { useBotDock } from "./dock/BotDock";
 import { useDockState } from "./dock/useDockState";
 import { usePageContext } from "./dock/usePageContext";
 import { HaltAccountsContext } from "../screens/command-palette/haltAccounts";
@@ -70,7 +70,8 @@ function Workspace() {
   const [jobsOpen, setJobsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [updateOpen, setUpdateOpen] = useState(false);
-  const [creating, setCreating] = useState(false);
+  // Maximized lasts until Restore, Escape or the dock closes.
+  const [dockMaximized, setDockMaximized] = useState(false);
   // Halt from the top bar (Spec 16 section 18.19): the one sheet asks first; the answer tells the views that show the account.
   const qc = useQueryClient();
   const [haltAsking, setHaltAsking] = useState<string | null>(null);
@@ -143,6 +144,20 @@ function Workspace() {
     }
   };
 
+  useEffect(() => {
+    if (!dock.open) {
+      setDockMaximized(false);
+    }
+  }, [dock.open]);
+  const dockPanel = useBotDock({
+    state: dock,
+    patch: patchDock,
+    page,
+    onBusyChange: setBusyBot,
+    maximized: dockMaximized && !narrow,
+    onMaximize: narrow ? undefined : () => setDockMaximized((was) => !was),
+  });
+
   const botsShown = bots.data ? { ...bots, data: withBusy(bots.data, busyBot ? [busyBot] : []) } : bots;
   return (
     <div className="flex h-full min-w-0">
@@ -172,7 +187,12 @@ function Workspace() {
           plugins={(link) => <LeftBarPlugins address={address} link={link} />}
           // The period of the Research views, at the end of their page's actions; Strategies says what it filters.
           periodPicker={<PeriodControl note={view === "strategies" ? STRATEGIES_PERIOD_NOTE : undefined} />}
+          dock={location.pathname === "/setup" ? undefined : dockPanel}
           dockOpen={dock.open}
+          dockWidth={dock.width}
+          onDockWidth={(width) => patchDock({ width })}
+          dockMaximized={dockMaximized && !narrow}
+          onDockRestore={() => setDockMaximized(false)}
           dockBusy={busyBot !== null && !dock.open}
           onToggleDock={() => patchDock((state) => ({ open: !state.open }))}
           onBot={(id) => {
@@ -181,7 +201,6 @@ function Workspace() {
               patchDock({ open: true, bot: id });
             }
           }}
-          onNewBot={() => setCreating(true)}
           onTheme={setTheme}
           onOpen={open}
           onPalette={() => setPaletteOpen(true)}
@@ -204,7 +223,6 @@ function Workspace() {
           </main>
         </WorkspaceView>
       </div>
-      {location.pathname === "/setup" ? null : <BotDock state={dock} patch={patchDock} page={page} onBusyChange={setBusyBot} />}
       {paletteOpen ? (
         <HaltAccountsContext.Provider value={{ accounts: shell.data?.accounts ?? [], onHalted: haltedHere }}>
           <PaletteHost
@@ -231,23 +249,88 @@ function Workspace() {
         />
       ) : null}
       {updateOpen ? <UpdateDialog onClose={() => setUpdateOpen(false)} /> : null}
-      {creating ? (
-        <NewBotFromTemplateDialog onClose={() => setCreating(false)} onCreated={(bot) => patchDock({ open: true, bot })} />
-      ) : null}
     </div>
   );
 }
 
-/** Setup is the desktop app's first page, with no sidebar or bar around it: it runs before the CLI is ready. */
+function subscribeOnline(listener: () => void): () => void {
+  window.addEventListener("online", listener);
+  window.addEventListener("offline", listener);
+  return () => {
+    window.removeEventListener("online", listener);
+    window.removeEventListener("offline", listener);
+  };
+}
+
+/** Whether the browser has a network; a browser that cannot tell is online. */
+function useOnline(): boolean {
+  return useSyncExternalStore(subscribeOnline, () => navigator.onLine !== false);
+}
+
+/** The app below 1 024 px (UX-06): Chat and Agents in a tab bar or a side rail, the theme and language menu, and the
+ * connection to the PC as a banner and the line under a large title. Any other address is replaced by Chat in the
+ * history, so Back does not return to it. */
+function AppWorkspace() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const address = `${location.pathname}${location.search}`;
+  const { shell, failures, retry } = useShell();
+  const [theme, setTheme] = useThemePref();
+  const online = useOnline();
+  const clock = useMinuteClock();
+  // When the server stopped answering: "Reconnecting" for a while, then "Cannot reach" with Retry.
+  const down = failures.server !== undefined;
+  const [downSince, setDownSince] = useState<number | null>(null);
+  useEffect(() => {
+    setDownSince((was) => (down ? (was ?? Date.now()) : null));
+  }, [down]);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (downSince === null) {
+      return undefined;
+    }
+    const timer = setTimeout(() => tick((count) => count + 1), 30_000);
+    return () => clearTimeout(timer);
+  }, [downSince]);
+  const connection = connectionOf({ online, checking: shell.status === "loading" && shell.data === null, downSince, now: Date.now() });
+  const lands = appAddressOf(address);
+  if (lands !== address) {
+    return <Navigate to={lands} replace />;
+  }
+  return (
+    <NowProvider now={clock}>
+      <AppShellView
+        address={address}
+        onOpen={(to) => (to === address ? undefined : navigate(to))}
+        connection={connection}
+        serverName={shell.data?.server_name ?? window.location.hostname}
+        host={window.location.host}
+        onRetry={retry}
+        shell={shell.data}
+        theme={theme}
+        onTheme={setTheme}
+      >
+        <Outlet />
+      </AppShellView>
+    </NowProvider>
+  );
+}
+
+/** Setup is the desktop app's first page, with no sidebar or bar around it: it runs before the CLI is ready. From the
+ * desktop width (1 024 px) up the PC workspace; below it the app. */
 export function Layout() {
   const location = useLocation();
   const clock = useMinuteClock();
+  const app = useViewportWidth() < breakpoint.desktop;
   if (location.pathname === "/setup" && isDesktop()) {
     return (
       <main className="h-full overflow-auto">
         <Outlet />
       </main>
     );
+  }
+  if (app) {
+    return <AppWorkspace />;
   }
   // The sidebar's ages and the schedules' countdowns are measured against this clock; without one they read the epoch.
   return (

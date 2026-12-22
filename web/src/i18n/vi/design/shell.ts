@@ -198,6 +198,7 @@ export const shell: Readonly<Record<string, string>> = {
   ", replying": ", đang trả lời",
   "All agents": "Tất cả agent",
   "Agents views": "Các trang Agent",
+  "Schedules views": "Các trang Lịch chạy",
   "New agent": "Agent mới",
   "Loading agents": "Đang tải agent",
   "Agents did not load": "Không tải được agent",
@@ -217,4 +218,5 @@ export const shell: Readonly<Record<string, string>> = {
   "Restore": "Thu lại",
   "{n} pixels, the narrowest": "{} pixel, hẹp nhất",
   "{n} pixels, the widest": "{} pixel, rộng nhất",
+  "Chat panel width": "Độ rộng khung chat",
 };

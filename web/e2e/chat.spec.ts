@@ -72,12 +72,13 @@ test("the Bot Dock sends and streams, hides with Ctrl+Shift+D and opens its sess
 });
 
 const LOCALES = [
-  { locale: "en", send: "Send", message: "Message", dock: "Open Bot Dock" },
-  { locale: "vi", send: "Gửi", message: "Tin nhắn", dock: "Mở Bot Dock" },
+  { locale: "en", send: "Send", message: "Message" },
+  { locale: "vi", send: "Gửi", message: "Tin nhắn" },
 ] as const;
 
-for (const { locale, send, message, dock } of LOCALES) {
-  test(`phone width (${locale}): a real click on Send sends, and the Open Bot Dock button stays clear of the composer`, async ({ page, request }) => {
+// Below 1 024 px the web is the app (SH-13): Chat with no dock and no floating button over the composer (SH-19).
+for (const { locale, send, message } of LOCALES) {
+  test(`phone width (${locale}): a real click on Send sends, and no dock button covers the composer`, async ({ page, request }) => {
     const id = await newChat(request, `Phone ${locale}`);
     await page.addInitScript((value) => localStorage.setItem("vt-locale", value), locale);
     await page.setViewportSize({ width: 390, height: 844 });
@@ -87,17 +88,7 @@ for (const { locale, send, message, dock } of LOCALES) {
 
     const text = `phone ping ${locale}`;
     await box.fill(text);
-    // The button of the dock is on the page and does not overlap the composer (the message box with its tools and Send).
-    const open = page.getByRole("button", { name: dock });
-    await expect(open).toBeVisible();
-    const composer = await chat(page).getByRole("button", { name: send }).evaluate((button) => {
-      const area = button.closest("div")?.parentElement?.getBoundingClientRect();
-      return area ? { x: area.x, y: area.y, w: area.width, h: area.height } : null;
-    });
-    expect(composer).not.toBeNull();
-    const button = (await open.boundingBox())!;
-    const overlaps = button.x < composer!.x + composer!.w && button.x + button.width > composer!.x && button.y < composer!.y + composer!.h && button.y + button.height > composer!.y;
-    expect(overlaps, "the Open Bot Dock button covers the composer").toBe(false);
+    await expect(page.getByRole("button", { name: /Bot Dock|Agent Dock/ })).toHaveCount(0);
 
     // A real click, not Enter and not forced: Playwright refuses it when another element receives the pointer.
     await chat(page).getByRole("button", { name: send }).click();
@@ -106,80 +97,48 @@ for (const { locale, send, message, dock } of LOCALES) {
     const shown = await data<{ messages: { role: string; content: string }[] }>(request, ["chat", "sessions", "show", id]);
     expect(shown.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
 
-    // The first and the last message of a chat with several: the button covers neither bubble nor any text of the page (QA-05 N-01).
+    // A second message: still no dock on the app.
     await box.fill(`${text} again`);
     await chat(page).getByRole("button", { name: send }).click();
     await expect(chat(page).getByText(`${text} again`).first()).toBeVisible();
     await expect(chat(page).getByText("echo:", { exact: false })).toHaveCount(2, { timeout: 30_000 });
-    const gutter = (await open.boundingBox())!;
-    for (const bubble of [chat(page).getByText(text, { exact: true }), chat(page).getByText(`${text} again`, { exact: true }), chat(page).getByText("echo:", { exact: false }).first(), chat(page).getByText("echo:", { exact: false }).last()]) {
-      expect(intersects(gutter, (await bubble.boundingBox())!), "the Open Bot Dock button covers a message").toBe(false);
-    }
-    expect(await textUnder(page, gutter), "text under the Open Bot Dock button").toEqual([]);
-
-    // And the dock is still reachable: the button opens it.
-    await open.click();
-    await expect(page.getByTestId("bot-dock")).toBeVisible();
+    await expect(page.getByTestId("bot-dock")).toHaveCount(0);
   });
 }
 
-type Box = { x: number; y: number; width: number; height: number };
-const intersects = (a: Box, b: Box) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
-
-/** The visible text of the page that lies under `box` (the lines of every text node that a rectangle of it touches). */
-async function textUnder(page: Page, box: Box): Promise<string[]> {
-  return page.evaluate((b) => {
-    const found: string[] = [];
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const text = node.textContent?.trim() ?? "";
-      const element = node.parentElement;
-      if (!text || !element || element.closest("button, [aria-hidden=true]") || getComputedStyle(element).visibility === "hidden") continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      for (const r of Array.from(range.getClientRects())) {
-        if (r.width > 0 && r.x < b.x + b.width && r.x + r.width > b.x && r.y < b.y + b.height && r.y + r.height > b.y) found.push(text.slice(0, 40));
-      }
-    }
-    return found;
-  }, box);
-}
-
-// The phone pages with text at the bottom right under the old floating button: it is not drawn there (the top bar has the Agent Dock button).
+// The pages with text at the bottom right under the old floating button: none is drawn (SH-19); the top bar has the
+// Agent Dock button. At the narrowest PC window: below it the web is the app, where these pages land on Chat.
 for (const [name, address] of [["New alpha", "/research/alphas/new"], ["Settings", "/settings"], ["Download data", "/research/datasets/download"]] as const) {
-  test(`phone width: ${name} has no Open Bot Dock button over its text, and the top bar button opens the dock`, async ({ page }) => {
+  test(`narrowest PC window: ${name} has no floating dock button over its text, and the top bar button opens the dock`, async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 380, bot: "father", sessionByBot: {}, sendContext: true })));
-    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setViewportSize({ width: 1024, height: 768 });
     await page.goto(address);
     const toggle = page.getByRole("button", { name: "Agent Dock", exact: true });
     await expect(toggle).toBeVisible();
-    for (const floating of await page.getByRole("button", { name: "Open Bot Dock" }).all()) {
-      expect(await textUnder(page, (await floating.boundingBox())!), "text under the Open Bot Dock button").toEqual([]);
-    }
+    await expect(page.getByRole("button", { name: /^Open (Bot|Agent) Dock/ })).toHaveCount(0);
     await toggle.click();
     await expect(page.getByTestId("bot-dock")).toBeVisible();
   });
 }
 
-test("a wide window keeps the Open Bot Dock button at the bottom right of Chat", async ({ page, request }) => {
+// The dock never sits beside Chat (SH-09, SH-19): a wide Chat has no floating button and no top bar toggle.
+test("a wide window has no dock button on Chat", async ({ page, request }) => {
   const id = await newChat(request, "Wide");
-  // a wide window opens the dock by itself; a closed one is the button
   await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 380, bot: "father", sessionByBot: {}, sendContext: true })));
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`/chat?session=${id}`);
-  const button = (await page.getByRole("button", { name: "Open Bot Dock" }).boundingBox())!;
-  // fixed at 1rem from the right and bottom edges
-  expect(Math.round(button.x + button.width)).toBe(1280 - 16);
-  expect(Math.round(button.y + button.height)).toBe(800 - 16);
+  await expect(chat(page).getByRole("textbox", { name: "Message", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: /^Open (Bot|Agent) Dock/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Agent Dock/ })).toHaveCount(0);
 });
 
-test("a wide window keeps the Open Bot Dock button at the bottom right of the other pages too", async ({ page }) => {
+test("a wide window opens the dock from the top bar on the other pages, with no floating button", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 380, bot: "father", sessionByBot: {}, sendContext: true })));
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/settings");
-  const button = (await page.getByRole("button", { name: "Open Bot Dock" }).boundingBox())!;
-  expect(Math.round(button.x + button.width)).toBe(1280 - 16);
-  expect(Math.round(button.y + button.height)).toBe(800 - 16);
+  await expect(page.getByRole("button", { name: /^Open (Bot|Agent) Dock/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Agent Dock", exact: true }).click();
+  await expect(page.getByTestId("bot-dock")).toBeVisible();
 });
 
 // QA-05 N-03: Send is at least 32 px wide at phone width, and what it was (28 px) at the PC's.

@@ -68,7 +68,7 @@ vi.mock("../src/api/desktop", () => ({
 const TREE: [string, string, ComponentType][] = [
   ["/", "/", Overview],
   ["/examples", "/examples", Examples],
-  ["/examples/generate", "/examples/generate", Examples],
+  ["/examples/generate", "/examples/generate", Overview],
   ["/research/summary", "/research/summary", ResearchSummary],
   ["/research/alphas", "/research/alphas", Alphas],
   ["/research/alphas/new", "/research/alphas/new", NewAlpha],

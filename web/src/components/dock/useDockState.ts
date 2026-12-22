@@ -13,14 +13,9 @@ export const CHIEF_ID = "father";
 /** The stored width within the dock's own bounds; the room beside the page narrows what is drawn, not what is kept. */
 const clampWidth = (n: number) => Math.min(DOCK_MAX_WIDTH, Math.max(DOCK_MIN_WIDTH, Math.round(n)));
 
+/** The dock starts closed at every width: the top bar's toggle opens it (the design's workspace). */
 function defaults(): DockState {
-  let wide = true;
-  try {
-    wide = window.innerWidth >= DOCK_SHEET_BELOW;
-  } catch {
-    wide = true;
-  }
-  return { open: wide, width: DOCK_DEFAULT_WIDTH, bot: CHIEF_ID, sessionByBot: {}, sendContext: true };
+  return { open: false, width: DOCK_DEFAULT_WIDTH, bot: CHIEF_ID, sessionByBot: {}, sendContext: true };
 }
 
 /** Reads the stored state; anything that is missing or of the wrong type falls back to its default. */

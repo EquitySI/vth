@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <!-- A JS plugin's sandboxed frame may not navigate: the browser checks this page's frame-src before the request leaves,
          so `location=`, a link or a refresh in the frame reaches no address (Spec 41 section 8.6). The plugin frame is
          `srcdoc`, which frame-src does not govern. -->
@@ -14,9 +14,15 @@
          The app replaces the placeholder when it draws. This file has no on... attribute and no style attribute: the desktop
          app's content security policy allows only the inline script and style elements, whose hashes its build adds. -->
     <style>
-      #boot, #boot-note, #boot-script { --bg: #ffffff; --side: #f5f5f5; --bar: #eeeeee; --line: #e4e4e4; --text: #1a1a1a; --shine: rgba(26, 26, 26, 0.06); }
-      @media (prefers-color-scheme: dark) { html:not([data-theme="light"]) :is(#boot, #boot-note, #boot-script) { --bg: #161616; --side: #202020; --bar: #2b2b2b; --line: #2e2e2e; --text: #ececec; --shine: rgba(236, 236, 236, 0.06); } }
-      html[data-theme="dark"] :is(#boot, #boot-note, #boot-script) { --bg: #161616; --side: #202020; --bar: #2b2b2b; --line: #2e2e2e; --text: #ececec; --shine: rgba(236, 236, 236, 0.06); }
+      #boot, #boot-note, #boot-script { --bg: #ffffff; --side: #f5f5f5; --card: #ffffff; --bar: #eeeeee; --line: #e4e4e4; --text: #1a1a1a; --shine: rgba(26, 26, 26, 0.06); }
+      @media (prefers-color-scheme: dark) { html:not([data-theme="light"]) :is(#boot, #boot-note, #boot-script) { --bg: #161616; --side: #202020; --card: #161616; --bar: #2b2b2b; --line: #2e2e2e; --text: #ececec; --shine: rgba(236, 236, 236, 0.06); } }
+      html[data-theme="dark"] :is(#boot, #boot-note, #boot-script) { --bg: #161616; --side: #202020; --card: #161616; --bar: #2b2b2b; --line: #2e2e2e; --text: #ececec; --shine: rgba(236, 236, 236, 0.06); }
+      /* Below 1 024 px the app: its page, card, fill and line colours (the tokens' app colours). */
+      @media (max-width: 1023px) {
+        #boot, #boot-note { --bg: #f2f2f5; --card: #ffffff; --bar: #e8e8ec; --line: #e3e3e7; }
+        html[data-theme="dark"] :is(#boot, #boot-note) { --bg: #0b0b0c; --card: #1c1c1e; --bar: #2c2c2e; --line: #343437; }
+      }
+      @media (max-width: 1023px) and (prefers-color-scheme: dark) { html:not([data-theme="light"]) :is(#boot, #boot-note) { --bg: #0b0b0c; --card: #1c1c1e; --bar: #2c2c2e; --line: #343437; } }
       #boot { position: fixed; inset: 0; display: flex; overflow: hidden; background: var(--bg); }
       #boot * { box-sizing: border-box; }
       #boot i { display: block; flex: none; height: 12px; border-radius: 4px; background: var(--bar) linear-gradient(90deg, transparent, var(--shine), transparent) no-repeat; background-size: 40% 100%; animation: boot 1.8s ease-in-out infinite; }
@@ -27,8 +33,10 @@
       #boot .top { height: 40px; flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 0 12px; border-bottom: 1px solid var(--line); }
       #boot .page { flex: 1; display: flex; flex-direction: column; gap: 20px; padding: 20px 16px; }
       #boot .title { height: 22px; width: 160px; }
-      #boot .card { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; }
-      #boot .card span { display: flex; align-items: center; gap: 16px; height: 36px; padding: 0 16px; }
+      #boot .figures { display: flex; gap: 32px; }
+      #boot .figures i { width: 140px; height: 36px; }
+      #boot .card { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+      #boot .card span { display: flex; align-items: center; gap: 16px; height: 44px; padding: 0 16px; }
       #boot .card span + span { border-top: 1px solid var(--line); }
       #boot .card i:first-child { width: 40%; }
       #boot .card i:last-child { width: 18%; margin-left: auto; }
@@ -41,9 +49,23 @@
       #boot .w70 { width: 70%; }
       #boot .w75 { width: 75%; }
       #boot .w80 { width: 80%; }
-      @media (max-width: 899px) { #boot .side { display: none; } }
+      #boot .tabs, #boot .rail { display: none; }
+      #boot .tabs i, #boot .rail i { width: 24px; height: 24px; border-radius: 8px; }
+      /* The app: a side rail from 700 px, a tab bar under it; no sidebar, top bar or figures. */
+      @media (max-width: 1023px) {
+        #boot .side, #boot .top, #boot .figures { display: none; }
+        #boot .page { padding-top: calc(20px + env(safe-area-inset-top)); }
+        #boot .title { height: 28px; }
+        #boot .card { border: 0; border-radius: 20px; }
+        #boot .card span { height: 62px; }
+        #boot .rail { display: flex; width: 72px; flex: none; flex-direction: column; align-items: center; gap: 32px; padding-top: calc(24px + env(safe-area-inset-top)); background: var(--side); border-right: 1px solid var(--line); }
+      }
+      @media (max-width: 699px) {
+        #boot .rail { display: none; }
+        #boot .tabs { display: flex; flex: none; justify-content: space-around; align-items: center; height: calc(57px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); background: var(--card); border-top: 1px solid var(--line); }
+      }
       #boot .word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-      #boot-note { position: fixed; left: 16px; right: 16px; bottom: 80px; z-index: 100; margin: 0 auto; max-width: 420px; padding: 12px 16px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 12px; font: 14px/1.5 system-ui, sans-serif; text-align: center; }
+      #boot-note { position: fixed; left: 16px; right: 16px; bottom: calc(80px + env(safe-area-inset-bottom)); z-index: 100; margin: 0 auto; max-width: 420px; padding: 12px 16px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 12px; font: 14px/1.5 system-ui, sans-serif; text-align: center; }
       #boot-note[role="alert"] { top: 35%; bottom: auto; }
       #boot-note button { display: block; margin: 8px auto 0; min-height: 32px; padding: 0 20px; font: inherit; font-weight: 600; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 8px; cursor: pointer; }
       #boot-script { position: fixed; inset: 0 0 auto; margin: 0; padding: 16px; background: var(--bg); color: var(--text); font: 14px system-ui, sans-serif; text-align: center; }
@@ -119,13 +141,16 @@
       <div id="boot">
         <p class="word" role="status">Loading</p>
         <div class="side" aria-hidden="true"><i class="w60"></i><i class="w80"></i><i class="w50"></i><i class="w70"></i><i class="w65"></i><i class="w75"></i><i class="w45"></i></div>
+        <div class="rail" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
         <div class="main" aria-hidden="true">
           <div class="top"><i class="w120"></i><i class="w24"></i><i class="w24"></i></div>
           <div class="page">
             <i class="title"></i>
+            <div class="figures"><i></i><i></i><i></i><i></i></div>
             <div class="card"><span><i></i><i></i></span><span><i></i><i></i></span><span><i></i><i></i></span></div>
             <div class="card"><span><i></i><i></i></span><span><i></i><i></i></span><span><i></i><i></i></span><span><i></i><i></i></span></div>
           </div>
+          <div class="tabs"><i></i><i></i><i></i><i></i><i></i></div>
         </div>
       </div>
     </div>

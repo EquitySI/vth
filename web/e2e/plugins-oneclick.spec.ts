@@ -222,8 +222,10 @@ for (const [device, width, height, touch] of [
     const page = await browser.newPage({ viewport: { width, height }, hasTouch: touch });
     const seen = watch(page);
     await page.goto(`${base}/plugins?change=install:equitysi/yahoo-chart@1.0.0`);
-    await expect(page).toHaveURL(new RegExp(`^${base}/$`));
-    await expect(page.locator("main[data-platform]")).toBeVisible();
+    // Below 1 024 px the web is the app, where every other address lands on Chat (SH-14); from it, Home.
+    const app = width < 1024;
+    await expect(page).toHaveURL(new RegExp(`^${base}/${app ? "chat" : ""}$`));
+    await expect(page.locator(app ? "[data-platform='app']" : "main[data-platform]").first()).toBeVisible();
     await expect(page.getByRole("button", { name: /^(Install|Update|Version of|Remove)/ })).toHaveCount(0);
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(seen.applies()).toBe(0);

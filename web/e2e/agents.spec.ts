@@ -270,10 +270,12 @@ test("agents: the dock's width is 560 at first, the arrow keys move it by 16 or 
   }, BOT);
   await page.goto("/");
   const dock = page.getByTestId("bot-dock");
+  // The workspace draws the panel (SH-01): its width is the dock's, border included.
+  const panel = page.getByRole("complementary", { name: "Agent Dock" });
   const edge = page.getByRole("separator", { name: "Chat panel width" });
   await expect(edge).toHaveAttribute("aria-valuenow", "560");
   await expect(edge).toHaveAttribute("aria-valuemin", "360");
-  expect(Math.round((await dock.boundingBox())!.width)).toBe(560);
+  expect(Math.round((await panel.boundingBox())!.width)).toBe(560);
 
   await edge.focus();
   await page.keyboard.press("ArrowLeft");
@@ -282,7 +284,7 @@ test("agents: the dock's width is 560 at first, the arrow keys move it by 16 or 
   await expect(edge).toHaveAttribute("aria-valuenow", "640");
   await page.keyboard.press("ArrowRight");
   await expect(edge).toHaveAttribute("aria-valuenow", "624");
-  expect(Math.round((await dock.boundingBox())!.width)).toBe(624);
+  expect(Math.round((await panel.boundingBox())!.width)).toBe(624);
 
   // The width is kept for the next visit.
   await page.reload();
@@ -307,9 +309,9 @@ test("agents: the dock's width is 560 at first, the arrow keys move it by 16 or 
   await expect(dock).toHaveAttribute("data-mode", "beside");
   await expect(edge).toHaveAttribute("aria-valuenow", "560");
 
-  // Under 900 px the dock is a sheet over the page, with no edge and no Maximize.
+  // Below 1 024 px the web is the app (SH-13): Chat and Agents, and no dock.
   await page.setViewportSize({ width: 800, height: 900 });
-  await expect(dock).toHaveAttribute("data-mode", "sheet");
+  await expect(page).toHaveURL(/\/chat$/);
+  await expect(dock).toHaveCount(0);
   await expect(edge).toHaveCount(0);
-  await expect(dock.getByRole("button", { name: "Maximize" })).toHaveCount(0);
 });

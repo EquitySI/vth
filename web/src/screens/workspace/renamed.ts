@@ -2,6 +2,9 @@
 // it). A link, a bookmark, an alert or a reply of an agent that still names an old address opens the same page: the
 // route of the old address replaces itself with the new one, its query and fragment kept.
 
+import { isEssentialName } from "../../design/contract/pluginData";
+import { OFFICIAL_OWNER } from "../../design/contract/pluginIds";
+
 /** The query of `params` as a string with its `?`, empty when it has none. */
 function queryOf(params: URLSearchParams): string {
   const text = params.toString();
@@ -17,6 +20,20 @@ function tabOfPanel(panel: string): string {
     return "optimize";
   }
   return ["problems", "validate", "output", "code", "lint"].includes(panel) ? "code" : "setup";
+}
+
+/** The page of the plugin that added an old board (`/research/boards/<id>`, `/live/boards/<id>`): a board id is the
+ * plugin's, `<owner>.<name>` or an official `<name>`, written with `_` where the plugin's name has `-`. A board no plugin
+ * names opens Plugins. */
+export function boardPage(id: string): string {
+  const dot = id.indexOf(".");
+  const owner = dot === -1 ? OFFICIAL_OWNER : id.slice(0, dot);
+  const name = (dot === -1 ? id : id.slice(dot + 1)).replace(/_/g, "-");
+  const word = /^[a-z0-9][a-z0-9-]*$/;
+  if (!word.test(owner) || !word.test(name) || (dot === -1 && !isEssentialName(name))) {
+    return "/plugins";
+  }
+  return `/plugins/${owner}/${name}`;
 }
 
 /** The address an old one is now served at, with its query and fragment kept: `/alphas` became `/research/alphas`,
@@ -97,9 +114,9 @@ export function renamedAddress(address: string): string | null {
     }
     return `/settings${queryOf(query)}${fragment}`;
   }
-  if (/^\/(?:research|live)\/boards\/[^/]+$/.test(path)) {
-    // A board of the old Research and Live pages: its plugin's page is found on Plugins.
-    return `/plugins${fragment}`;
+  const board = /^\/(?:research|live)\/boards\/([^/]+)$/.exec(path);
+  if (board) {
+    return `${boardPage(decodeURIComponent(board[1] ?? ""))}${fragment}`;
   }
   return null;
 }

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import functools
 import shlex
+import threading
 from collections.abc import Mapping
 from typing import Any
 
@@ -109,22 +110,25 @@ OPERATOR_NEVER: frozenset[str] = frozenset(
 )
 
 
-def _click_command(path: str) -> Any:
-    from vector_trading.cli.main import root_command
+def _click_command(path: str, root: Any = None) -> Any:
+    """The click command of ``path`` in ``root``, or in a tree built for this one call."""
+    if root is None:
+        from vector_trading.cli.main import root_command
 
-    command = root_command()
+        root = root_command()
+    command = root
     for word in path.split():
         command = command.commands[word]
     return command
 
 
-def _derived(path: str) -> Rule:
+def _derived(path: str, root: Any) -> Rule:
     """The rule of ``path`` from the command's own parameters, less the denied options.
 
     Typer ships its own copy of click, so parameters are read by their attributes."""
     options: dict[str, OptionKind] = {}
     low = high = 0
-    for param in _click_command(path).params:
+    for param in _click_command(path, root).params:
         kind_name = getattr(param, "param_type_name", "")
         if kind_name == "argument":
             nargs = 64 if param.nargs == -1 else param.nargs
@@ -144,13 +148,25 @@ def _derived(path: str) -> Rule:
     return Rule(path, low, high, options)
 
 
+_OPERATOR_LOCK = threading.Lock()
+
+
 @functools.cache
-def operator_rules() -> Mapping[str, Rule]:
-    """Built on first use: the CLI tree is imported only when an operator calls."""
+def _operator_rules() -> Mapping[str, Rule]:
+    from vector_trading.cli.main import root_command
+
+    root = root_command()
     rules: dict[str, Rule] = dict(MOBILE)
     for path in sorted(OPERATOR_COMMANDS - OPERATOR_NEVER):
-        rules[path] = _derived(path)
+        rules[path] = _derived(path, root)
     return rules
+
+
+def operator_rules() -> Mapping[str, Rule]:
+    """Built on first use: the CLI tree is imported only when an operator calls. It is built once,
+    from one tree: the first calls of a laptop arrive together, and the others wait for it."""
+    with _OPERATOR_LOCK:
+        return _operator_rules()
 
 
 class _NodeScopes(Mapping[str, Mapping[str, Rule]]):

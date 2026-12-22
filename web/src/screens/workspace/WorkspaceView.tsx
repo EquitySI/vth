@@ -114,8 +114,12 @@ export interface WorkspaceViewProps {
   onToggleDock: () => void;
   /** A press on an agent's row, besides opening its page. */
   onBot?: ((id: string) => void) | undefined;
-  /** Pressing "New agent" opens the dialog in place; the address `/agents?new=1` stays the link. */
-  onNewBot?: (() => void) | undefined;
+  /** The width the viewer gave the dock beside the page, and its edge moved; the default when left out. */
+  dockWidth?: number | undefined;
+  onDockWidth?: ((width: number) => void) | undefined;
+  /** The dock fills the page area; Escape (or its Restore button) ends it. */
+  dockMaximized?: boolean | undefined;
+  onDockRestore?: (() => void) | undefined;
   /** The system menu open from the start: the gallery draws it so. */
   menuOpen?: boolean | undefined;
   onTheme: (theme: ThemeChoice) => void;
@@ -219,7 +223,12 @@ export function navOf(
   };
 }
 
-const onChatPage = (path: string): boolean => path === "/chat";
+/** The chat itself: the Chat page, and the Sessions tab of an agent's page (the same chat, narrowed to the agent). The
+ * dock is neither drawn nor offered there. */
+export function onChatPage(address: string): boolean {
+  const path = pathOf(address);
+  return path === "/chat" || (/^\/agents\/[^/]+$/.test(path) && new URLSearchParams(address.split("?")[1] ?? "").get("tab") === "sessions");
+}
 
 export function WorkspaceView(props: WorkspaceViewProps) {
   const { address, shell, failures = {}, bots, sidebar, onSidebar, narrow, sections } = props;
@@ -251,7 +260,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
   const agentsOpen = sectionOpen(sidebar, "agents");
   const markedId = markedAgent(address, bots.data ?? []);
   // The tabs of the open address's section, for the page to draw under its title; none on the chat itself.
-  const nav = onChatPage(path) ? null : withMainOnly(navOf(sections, place, path, data, link, { address, picker: props.periodPicker }));
+  const nav = path === "/chat" ? null : withMainOnly(navOf(sections, place, path, data, link, { address, picker: props.periodPicker }));
   const node = props.node ?? null;
   const mainLink = node && node.link.state !== "connected" ? node.link : null;
   const blocked = node ? linkBlocked(node.link, node.role) : null;
@@ -264,7 +273,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
   const accounts = data?.accounts ?? [];
   const live = trading(accounts);
   const halted = data?.live.halted ?? 0;
-  const onChat = onChatPage(path);
+  const onChat = onChatPage(address);
 
   const side = shown ? (
     <Sidebar
@@ -348,7 +357,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
             }}
           />
         }
-        add={{ label: "New agent", href: href("/agents?new=1"), onPress: () => (props.onNewBot ? props.onNewBot() : open("/agents?new=1")) }}
+        add={{ label: "New agent", ...link("/agents?new=1") }}
       >
         {bots.status === "loading" ? (
           <SidebarBlock>
@@ -420,7 +429,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
       >
         <JobsList state={props.jobs} fresh={props.freshJobs} onOpen={props.onOpen} onCancel={props.onCancelJob} onRetry={props.onRetry} />
       </Popover>
-      {paper ? <BarLink icon="paper" text={paper.text} short={paper.short} tone={paper.tone} title={paper.title} {...plain("/paper")} /> : null}
+      {paper ? <BarLink icon="paper" text={paper.text} short={paper.short} tone={paper.tone} title={paper.title} {...plain("/research/runs?kind=paper")} /> : null}
       {failures.live ? (
         <BarLink icon="zap" text="Accounts -" short="-" tone="warning" title={`Accounts -, not available: ${failures.live}`} {...plain("/live/accounts")} />
       ) : live.length > 0 ? (
@@ -488,6 +497,11 @@ export function WorkspaceView(props: WorkspaceViewProps) {
         viewKey={props.viewKey ?? address}
         sectionNav={nav}
         dock={props.dockOpen && !onChat ? props.dock : undefined}
+        onCloseDock={props.onToggleDock}
+        dockWidth={props.dockWidth}
+        onDockWidth={props.onDockWidth}
+        dockMaximized={props.dockMaximized}
+        onDockRestore={props.onDockRestore}
         toasts={
           props.toasts || props.halted || (props.linkBack && node) ? (
             <ToastStack label={props.linkBack ? "Notices" : "New alerts"} toasts={items} more={moreLine(props.toasts?.more ?? 0) ?? undefined} />

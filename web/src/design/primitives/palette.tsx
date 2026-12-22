@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "./controls";
 import { Icon, type IconName } from "./icons";
+import { useLayer, useScrim } from "./layers";
 import css from "./palette.module.css";
 import { Kbd } from "./text";
 
@@ -93,10 +94,6 @@ export function Palette({
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-        return;
-      }
       if (event.key !== "Tab" || !dialog.current) {
         return;
       }
@@ -120,6 +117,9 @@ export function Palette({
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  useLayer(true, { onEscape: onClose });
+  const scrim = useScrim(onClose, () => true);
+
   useEffect(() => {
     current.current?.scrollIntoView?.({ block: "nearest" });
   }, [selected]);
@@ -138,7 +138,7 @@ export function Palette({
   };
 
   return (
-    <div className={css.scrim}>
+    <div className={css.scrim} {...scrim}>
       <div ref={dialog} className={css.palette} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>
         <div className={css.search}>
           <Icon name="search" size={20} />

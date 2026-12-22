@@ -49,14 +49,17 @@ function recordCommands(page: Page): string[][] {
   return sent;
 }
 
-test("the System menu opens Workers and Jobs", async ({ page }) => {
+// The System menu has Workers; Jobs is reached from the Workers header (SH-11).
+test("the System menu opens Workers, whose header opens Jobs", async ({ page }) => {
   await page.goto("/");
   await systemMenu(page).click();
   await page.getByRole("menuitem", { name: "Workers", exact: true }).click();
   await expect(page).toHaveURL(/\/workers$/);
   await expect(page.getByRole("heading", { level: 1, name: "Workers" })).toBeVisible();
   await systemMenu(page).click();
-  await page.getByRole("menuitem", { name: "Jobs", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Jobs", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "All jobs" }).first().click();
   await expect(page).toHaveURL(/\/jobs$/);
   await expect(page.getByRole("heading", { level: 1, name: "Jobs" })).toBeVisible();
 });
