@@ -96,8 +96,8 @@ class Outcome:
     stderr: str
 
 
-#: Runs ``vth <args>`` and says how it ended.
-Spawn = Callable[[Sequence[str]], Outcome]
+#: Runs ``vth <args>``, with an optional text on its standard input, and says how it ended.
+Spawn = Callable[..., Outcome]
 
 
 def steps() -> tuple[Step, ...]:
@@ -198,11 +198,11 @@ def _spawner(settings: Settings, cancel: Any) -> Spawn:
     """Runs a step as a child process and stops it when this job is cancelled."""
     env = child_env(settings)
 
-    def spawn(args: Sequence[str]) -> Outcome:
+    def spawn(args: Sequence[str], text: str | None = None) -> Outcome:
         child = subprocess.Popen(  # noqa: S603 - the vth program and fixed arguments
             child_argv(args),
             env=env,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL if text is None else subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -212,9 +212,10 @@ def _spawner(settings: Settings, cancel: Any) -> Spawn:
         try:
             while True:
                 try:
-                    out, err = child.communicate(timeout=_POLL_SECONDS)
+                    out, err = child.communicate(text, timeout=_POLL_SECONDS)
                     return Outcome(child.returncode, out, err)
                 except subprocess.TimeoutExpired:
+                    text = None  # sent already
                     _stop_if_cancelled(cancel)
         finally:
             _end(child)
@@ -349,15 +350,15 @@ def status(home: Path) -> dict[str, Any]:
 # -- the steps ------------------------------------------------------------------------------------
 
 
-def copy_demo_alphas(alphas_dir: Path) -> list[str]:
+def copy_demo_alphas(alphas_dir: Path, names: Sequence[str] = DEMOS) -> list[str]:
     """Writes the demo alphas the folder does not hold; a file that exists stays as it is."""
     alphas_dir.mkdir(parents=True, exist_ok=True)
     shipped = resources.files("vector_trading.examples.alphas")
-    for name in DEMOS:
+    for name in names:
         content = shipped.joinpath(f"{name}.py").read_bytes()
         with contextlib.suppress(FileExistsError), (alphas_dir / f"{name}.py").open("xb") as file:
             file.write(content)
-    return list(DEMOS)
+    return list(names)
 
 
 def _answer(stdout: str) -> dict[str, Any]:

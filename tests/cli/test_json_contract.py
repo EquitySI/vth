@@ -737,6 +737,9 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "plugins offers": ((), None),
     "examples generate": ((), None),
     "examples status": ((), None),
+    "examples list": ((), None),
+    "examples setup": ((), None),
+    "examples undo": ((), None),
 }  # fmt: skip
 
 

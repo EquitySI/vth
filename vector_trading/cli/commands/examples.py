@@ -1,6 +1,8 @@
 """``vth examples``: example alphas, data, runs and bots in one job (Spec 18 section 8)."""
 
 # Typer reads the annotation objects: no ``from __future__ import annotations``.
+import os
+from collections.abc import Callable
 from typing import Annotated, Any
 
 import typer
@@ -49,9 +51,105 @@ def _generate_text(data: dict[str, Any], home: Any) -> str:
     return render.join(head, table, f"guide  {home / data['guide']}")
 
 
+def _fund_text(data: dict[str, Any]) -> str:
+    """The end of a setup or an undo: its steps, then what waits for the person."""
+    steps = [
+        {**row, "note": row["error"]["message"] if row["error"] else row["reason"] or ""}
+        for row in data["steps"]
+    ]
+    table = render.table(
+        steps,
+        [
+            ("index", "#", "r"),
+            ("label", "Step", "l"),
+            ("state", "State", "l"),
+            ("note", "Note", "l"),
+        ],
+    )
+    head = (
+        f"{data['phase']}: {data['done']} of {data['total']} steps ended (job {data['job']['id']})."
+    )
+    waiting = [item for item in data["items"] if item["state"] in ("needs_secret", "needs_otp")]
+    needs = [f"{item['id']}: {item['reason']}" for item in waiting]
+    if needs:
+        needs.append("vth examples list shows the command to type for each account.")
+    return render.join(head, table, "\n".join(needs))
+
+
+def _list_text(data: dict[str, Any]) -> str:
+    """The manifest as tables: the agents, the schedules and the accounts."""
+    agents = [{**row, "note": row["reason"] or ""} for row in data["agents"]]
+    accounts = [
+        {
+            "key": row["key"],
+            "credentials": ", ".join(
+                f"{field['name']} {'set' if field['set'] else 'not set'}" for field in row["fields"]
+            ),
+            "command": row["command"],
+        }
+        for row in data["accounts"]
+    ]
+    return render.join(
+        render.record(
+            [
+                ("departments", ", ".join(row["id"] for row in data["departments"])),
+                ("alphas", ", ".join(data["alphas"])),
+                ("datasets", ", ".join(data["datasets"])),
+                ("strategy", data["strategy"]["name"]),
+                ("runs", ", ".join(data["runs"])),
+                ("guide", data["guide"]),
+            ]
+        ),
+        render.table(
+            agents,
+            [
+                ("id", "Agent", "l"),
+                ("department", "Department", "l"),
+                ("template", "Template", "l"),
+                ("note", "Note", "l"),
+            ],
+        ),
+        render.table(
+            data["schedules"],
+            [("id", "Schedule, paused", "l"), ("agent", "Agent", "l"), ("cron", "Cron, UTC", "l")],
+        ),
+        render.table(
+            accounts,
+            [
+                ("key", "Account", "l"),
+                ("credentials", "Credentials", "l"),
+                ("command", "Command", "l"),
+            ],
+        ),
+    )
+
+
+def _run_fund(env: Env, name: str, run: Callable[..., dict[str, Any]]) -> Result:
+    """Run a setup or an undo: each event is a ``step`` line and moves the progress bar."""
+
+    def on_event(event: dict[str, Any]) -> None:
+        env.event("step", schema="vt.examples.fund_step.v1", **event)
+        step = event["step"]
+        ended = step["index"] - (step["state"] == "running")
+        env.progress("examples", 100.0 * ended / 15, step["label"])
+
+    shared = env.shared
+    data = run(
+        _settings(env),
+        env.store,
+        env=os.environ,
+        on_event=on_event,
+        cancel=env.cancel,
+        registry=shared.extra.get("job_registry") if shared is not None else None,
+    )
+    return Result(f"vt.examples.{name}.v1", data, lambda: _fund_text(data))
+
+
 def add(app: typer.Typer) -> None:
     examples_app = typer.Typer(
-        name="examples", help="Example alphas, data, runs and bots.", no_args_is_help=True
+        name="examples",
+        help="Example alphas, data, runs and bots, and the example fund.",
+        no_args_is_help=True,
     )
     app.add_typer(examples_app, name="examples")
 
@@ -77,8 +175,45 @@ def add(app: typer.Typer) -> None:
 
     @cmd(examples_app, "status", "vt.examples.status.v1", group="examples")
     def status(env: Env) -> Result:
-        """Say whether the examples were generated and whether a generate is running."""
+        """Say whether the examples were generated and where the example fund is."""
         from vector_trading.services import examples as service
+        from vector_trading.services import examples_state
 
-        data = service.status(_settings(env).home)
-        return Result("vt.examples.status.v1", data, lambda: render.record(list(data.items())))
+        home = _settings(env).home
+        generated = service.status(home)
+        fund = examples_state.status(home)
+        data = {**generated, "fund": fund}
+
+        def text() -> str:
+            job = fund["job"]
+            rows = [
+                *generated.items(),
+                ("fund", fund["phase"]),
+                ("fund_steps", f"{fund['done']} of {fund['total']}"),
+                ("fund_job", job["id"] if job else None),
+            ]
+            return render.record(rows)
+
+        return Result("vt.examples.status.v1", data, text)
+
+    @cmd(examples_app, "list", "vt.examples.manifest.v1", group="examples")
+    def list_cmd(env: Env) -> Result:
+        """List what the example fund holds and which account credentials are set."""
+        from vector_trading.services import examples_state
+
+        data = examples_state.listing(_settings(env), os.environ)
+        return Result("vt.examples.manifest.v1", data, lambda: _list_text(data))
+
+    @cmd(examples_app, "setup", "vt.examples.setup.v1", group="examples", stream=True)
+    def setup(env: Env) -> Result:
+        """Set up the example fund: alphas, runs, a book, 12 agents, schedules, demo accounts."""
+        from vector_trading.services import examples_fund
+
+        return _run_fund(env, "setup", examples_fund.setup)
+
+    @cmd(examples_app, "undo", "vt.examples.undo.v1", group="examples", stream=True)
+    def undo(env: Env) -> Result:
+        """Remove what the setup made and nobody changed since."""
+        from vector_trading.services import examples_fund
+
+        return _run_fund(env, "undo", examples_fund.undo)

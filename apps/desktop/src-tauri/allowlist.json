@@ -640,8 +640,20 @@
     "stream": true
   },
   {
+    "name": "examples list",
+    "stream": false
+  },
+  {
+    "name": "examples setup",
+    "stream": true
+  },
+  {
     "name": "examples status",
     "stream": false
+  },
+  {
+    "name": "examples undo",
+    "stream": true
   },
   {
     "name": "exec run",

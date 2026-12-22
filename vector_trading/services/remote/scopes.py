@@ -264,7 +264,10 @@ MOBILE: Mapping[str, Rule] = {
 REFUSED: frozenset[str] = frozenset(
     [
         "examples generate",
+        "examples list",
+        "examples setup",
         "examples status",
+        "examples undo",
         "connectors add",
         "connectors auth",
         "connectors enable",
