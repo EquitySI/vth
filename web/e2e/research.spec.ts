@@ -106,7 +106,7 @@ test("the Optimize list shows an optimization with its best trial, and its page 
   // Start again opens the Optimize tab of the alpha with these settings.
   await page.getByRole("button", { name: "Start again" }).click();
   await expect(page).toHaveURL(new RegExp(`/research/alphas/sample_momentum\\?tab=optimize&from=${id}$`));
-  await expect(page.getByText(`The settings of optimization ${id}. Change any of them, then Start.`)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(`Settings of ${id}`)).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("button", { name: "Start", exact: true })).toBeVisible();
 });
 

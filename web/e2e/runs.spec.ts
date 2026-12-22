@@ -54,17 +54,19 @@ test("Runs lists the runs of the PC with their metrics line, and two picked runs
   await expect(compare).toBeEnabled();
   await compare.click();
 
-  await expect(page).toHaveURL(/\/runs\?compare=/);
-  const dialog = page.getByRole("dialog", { name: "Compare runs" });
-  await expect(dialog.getByText("Equity, rebased to 1.00")).toBeVisible({ timeout: 30_000 });
-  const key = dialog.getByRole("list", { name: "Runs in this chart" });
+  // Compare is a page of its own, with no dialog over the list
+  await expect(page).toHaveURL(new RegExp(`/research/runs/compare\\?ids=(${first}(,|%2C)${second}|${second}(,|%2C)${first})$`));
+  await expect(page.getByRole("heading", { level: 1, name: "Compare runs" })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByText("Equity, rebased to 1.00")).toBeVisible({ timeout: 30_000 });
+  const key = page.getByRole("list", { name: "Runs in this chart" });
   await expect(key).toContainText(first ?? "");
   await expect(key).toContainText(second ?? "");
-  await expect(dialog.getByRole("region", { name: "Metrics of the compared runs, one column per run" })).toBeVisible();
-  const slider = dialog.getByRole("slider", { name: "Values of Equity of the runs" });
+  await expect(page.getByRole("region", { name: "Metrics of the compared runs, one column per run" })).toBeVisible();
+  const slider = page.getByRole("slider", { name: "Values of Equity of the runs" });
   await slider.focus();
   await slider.press("End");
-  await expect(dialog.locator('[aria-live="polite"]').filter({ hasText: first ?? "" }).first()).toContainText(/\d\.\d\d/);
+  await expect(page.locator('[aria-live="polite"]').filter({ hasText: first ?? "" }).first()).toContainText(/\d\.\d\d/);
 });
 
 test("Runs finds a run with the search, keeps it in the address, and a row menu opens its alpha", async ({ page, request }) => {
@@ -96,16 +98,17 @@ test("Compare says an optimization has no equity curve, leaves it out and compar
   await page.getByRole("button", { name: /Compare/ }).click();
 
   // One backtest and one optimization: the sentence, and no empty line.
-  const dialog = page.getByRole("dialog", { name: "Compare runs" });
-  await expect(dialog.getByText(`Run ${optimization} is an optimization`)).toBeVisible({ timeout: 30_000 });
-  await expect(dialog.getByText(/An optimization has no equity curve/)).toBeVisible();
-  await expect(dialog.getByText(/ends at -/)).toHaveCount(0);
+  await expect(page.getByText(`Run ${optimization} is an optimization`)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/An optimization has no equity curve/)).toBeVisible();
+  await expect(page.getByText(/ends at -/)).toHaveCount(0);
 
-  // Two backtests and the optimization: the backtests are drawn, the optimization is named.
+  // Two backtests and the optimization: the backtests are drawn, the optimization is named. A link to the list that names
+  // runs, as an earlier build wrote it, opens the page.
   await page.goto(`/research/runs?compare=${[first, optimization, second].join(",")}`);
-  await expect(dialog.getByText(/An optimization has no equity curve/)).toBeVisible({ timeout: 30_000 });
-  await expect(dialog.getByText("Equity, rebased to 1.00")).toBeVisible();
-  const key = dialog.getByRole("list", { name: "Runs in this chart" });
+  await expect(page).toHaveURL(/\/research\/runs\/compare\?ids=/);
+  await expect(page.getByText(/An optimization has no equity curve/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Equity, rebased to 1.00")).toBeVisible();
+  const key = page.getByRole("list", { name: "Runs in this chart" });
   await expect(key).toContainText(first ?? "");
   await expect(key).toContainText(second ?? "");
   await expect(key).not.toContainText(optimization);
