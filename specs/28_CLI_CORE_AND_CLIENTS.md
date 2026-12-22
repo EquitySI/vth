@@ -169,8 +169,9 @@ operator adds a worker and recovers a lost one: [`docs/distributed_mode.md`](../
   outside the main's range is refused the same way by the main.
 - **Commands.** `nodes pair-code` and `nodes ready` (this home's report: node id, version,
   protocol and range, `holds_credentials`, `ready` and `reasons`; a home with a connectors key, an
-  account file or `VT_CONNECTORS_KEY` is not ready as a worker) at the worker; `nodes add`,
-  `nodes list`, `nodes status [ID]` (asks each worker for `nodes ready`; states `connected`,
+  account file or `VT_CONNECTORS_KEY` (`holds venue credentials`) or with a bot secret, the bot
+  secrets key or `VT_BOT_SECRETS_KEY` (`holds bot secrets`) is not ready as a worker) at the
+  worker; `nodes add`, `nodes list`, `nodes status [ID]` (asks each worker for `nodes ready`; states `connected`,
   `incompatible`, `revoked`, `unverifiable`: one that does not answer is unverifiable, never
   stopped; `verified` moves only on a good answer), `nodes revoke ID` (unpairs at the worker when
   it answers, `worker_confirmed`; forgets the token; cancels the jobs placed on it that did not
@@ -226,7 +227,9 @@ The main sends compute jobs to its workers and takes the results back into its o
 - **Job spec.** `kind`, `argv`, the alpha files of `--alpha`/`--combine` (flat files of the alphas
   folder, at most 16 of 1 MiB), the datasets read (id, `vt1:` fingerprint, size) and the plugin
   distributions the alpha files import, with versions. Never a credential, a token or a path on
-  the main.
+  the main. The fifth kind, `bots command`, is placed by its schedule and never by `--on` of a
+  command here; its spec, checks and result are
+  [Spec 42](42_DISTRIBUTED_MODE.md) section 4.1.
 - **At the worker.** One job at a time (`BUSY`), each in a child process
   (`python -m vector_trading.services.dispatch.job_child`) with the worker's environment less every
   `VT_` variable, `VT_HOME` the worker's home and `VT_ALPHAS_DIR` the job's alpha files, a data
@@ -247,7 +250,8 @@ The main sends compute jobs to its workers and takes the results back into its o
 - **Readiness.** `nodes ready` adds `datasets` (id, file, size, `fingerprint`: the `vt1:` hash of
   Spec 14 section 5, from the sidecar when it is current), `plugins` (each installed distribution
   that registers a plugin group: name, version, kind), `accepts` (the allow-list under
-  `serve --node`, else empty) and `max_dataset_bytes`. Before placing, the main compares them with
+  `serve --node`, with `bots command` only under `--accept-commands`; else empty) and
+  `max_dataset_bytes`. Before placing, the main compares them with
   the spec: a dataset missing or with another fingerprint is sent, unless it is over 4 GiB; a
   plugin missing or at another version refuses the worker with the reason (plugins are installed
   at the worker's own console).
@@ -395,8 +399,8 @@ exists, has its text and JSON form and a test.
 | bots schedules | `bots schedules list`, `show`, `add`, `edit`, `pause`, `resume`, `delete`, `preview`, `status`, `config` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10) | G | | [x] |
 | bots schedules | `bots schedules run`, `runs` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.10; `run` streams) | G | S | [x] |
 | bots schedules | `bots schedules run-due`, `daemon` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.12; not gateway commands) | | | [x] |
-| bots schedules | `bots schedules add`, `edit` take `--command NAME`: a schedule of kind `command` runs a command registered for the bot with no chat turn, refused with `-`, `--prompt-file`, `--harness`, `--model` or `--reasoning` (`SCHEDULE_INVALID` reason `kind`); `bots schedules log BOT RUN_ID [--tail N]` (`vt.bots.schedules.log.v1`): the run log of one command run, for the callers that may read `runs` of that bot, not in the `mobile` scope ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 10.6, 10.17) | G | | [x] |
-| bots commands, bots secrets | `bots commands add BOT NAME --program P [--arg A]... [--file F]... [--secret-env N]... [--secret-out N]...` (`vt.bots.commands.add.v1`), `bots commands list BOT` (`vt.bots.commands.list.v1`, each item with `state` `ok` or `changed`), `bots commands remove BOT NAME` (`vt.bots.commands.remove.v1`); `bots secrets set BOT NAME` (`vt.bots.secrets.set.v1`, the value on standard input or a hidden prompt), `bots secrets list BOT` (`vt.bots.secrets.list.v1`, names only), `bots secrets delete BOT NAME` (`vt.bots.secrets.delete.v1`). `add` and `set` work only on a command the person types on their own terminal: the gateway and the server get `BOT_FORBIDDEN` reason `terminal`, bots `BOT_CONFIRM_REQUIRED` reason `terminal`, the `mobile` and `operator` scopes `FORBIDDEN_COMMAND` reason `terminal`, each naming the command to type ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.16) | G | | [x] |
+| bots schedules | `bots schedules add`, `edit` take `--command NAME`: a schedule of kind `command` runs a command registered for the bot with no chat turn, refused with `-`, `--prompt-file`, `--harness`, `--model` or `--reasoning` (`SCHEDULE_INVALID` reason `kind`), and `--on WORKER` (default `main`; refused with reason `on` for `auto`, a prompt, or a command that uses secrets or a working directory; [Spec 42](42_DISTRIBUTED_MODE.md) section 4.1); `bots schedules log BOT RUN_ID [--tail N]` (`vt.bots.schedules.log.v1`): the run log of one command run, for the callers that may read `runs` of that bot, not in the `mobile` scope ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 10.6, 10.17) | G | | [x] |
+| bots commands, bots secrets | `bots commands add BOT NAME --program P [--arg A]... [--file F]... [--secret-env N]... [--secret-out N]...` (`vt.bots.commands.add.v1`), `bots commands list BOT` (`vt.bots.commands.list.v1`, each item with `state` `ok` or `changed`), `bots commands remove BOT NAME` (`vt.bots.commands.remove.v1`); `bots secrets set BOT NAME` (`vt.bots.secrets.set.v1`, the value on standard input or a hidden prompt), `bots secrets list BOT` (`vt.bots.secrets.list.v1`, names only), `bots secrets delete BOT NAME` (`vt.bots.secrets.delete.v1`). `add` and `set` work only on a command the person types on their own terminal: the gateway and the server get `BOT_FORBIDDEN` reason `terminal`, bots `BOT_CONFIRM_REQUIRED` reason `terminal`, the `mobile` and `operator` scopes `FORBIDDEN_COMMAND` reason `terminal`, each naming the command to type ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.16). Error codes, exit 1: `COMMAND_NOT_FOUND` (not registered), `COMMAND_CHANGED` (a pinned file or the definition changed), `COMMAND_INVALID` (a bad definition, name, argument or secret value), `COMMAND_IN_USE` (a schedule runs it), `SECRET_MISSING` (a secret is not stored or does not decrypt) | G | | [x] |
 | bots schedules | `bots schedules board` (`vt.bots.schedules.board.v1`): the runs and the fire times to come of every schedule over 24 hours or 7 days ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.15; not in the `mobile` scope or a worker's or head's) | G | | [x] |
 | connectors | `connectors list`, `show`, `add`, `accounts`, `auth`, `enable`, `disable`, `halt`, `resume`, `remove`, `doctor`, `account`, `instruments`, `submit`, `cancel`, `orders`, `fills` ([Spec 33](33_LIVE_CONNECTORS.md) section 10) | G | | [x] |
 | connectors | `connectors log` (`vt.connectors.log.v1`): an account's orders and events, newest first ([Spec 33](33_LIVE_CONNECTORS.md) section 14.6, CCR-33-7; read-only, not in the `mobile` scope) | G | | [x] |

@@ -152,20 +152,28 @@ def check_protocol(peer: int, peer_role: str, own_role: str) -> None:
         )
 
 
-def holds_credentials(home: Path, env: dict[str, str]) -> bool:
-    """True when this home holds a credential a worker must not: a connectors key or account file
-    that could sign in to a venue, or a bot secret (a secret file or the bot secrets key, Spec 32
-    section 7.9)."""
+def credential_reasons(home: Path, env: dict[str, str]) -> list[str]:
+    """Why this home cannot be a worker, one line per kind of credential it holds: a connectors
+    key or account file that could sign in to a venue, and a bot secret (a secret file or the bot
+    secrets key, Spec 32 section 7.9)."""
     from vector_trading.services.bots.secrets import KEY_ENV, any_bot_secrets
 
     folder = home / "connectors"
-    if env.get("VT_CONNECTORS_KEY") or env.get(KEY_ENV):
-        return True
-    if (folder / "key").is_file():
-        return True
-    if folder.is_dir() and any(folder.glob("*.enc")):
-        return True
-    return any_bot_secrets(home)
+    reasons: list[str] = []
+    if (
+        env.get("VT_CONNECTORS_KEY")
+        or (folder / "key").is_file()
+        or (folder.is_dir() and any(folder.glob("*.enc")))
+    ):
+        reasons.append("this home holds venue credentials; a worker keeps none")
+    if env.get(KEY_ENV) or any_bot_secrets(home):
+        reasons.append("this home holds bot secrets; a worker keeps none")
+    return reasons
+
+
+def holds_credentials(home: Path, env: dict[str, str]) -> bool:
+    """True when this home holds a credential a worker must not (:func:`credential_reasons`)."""
+    return bool(credential_reasons(home, env))
 
 
 def _now() -> str:
@@ -378,6 +386,7 @@ __all__ = [
     "NodeStore",
     "VersionRefused",
     "check_protocol",
+    "credential_reasons",
     "facts_of",
     "fingerprint_ok",
     "holds_credentials",

@@ -22,12 +22,14 @@ import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from vector_trading.errors import ConfigError
 from vector_trading.services import data_fingerprint
 from vector_trading.services.dispatch import client, importer
+from vector_trading.services.dispatch.command_spec import COMMAND_KIND
 from vector_trading.services.dispatch.facts import Facts
 from vector_trading.services.job_log import MAX_STARTS, JobLog
 from vector_trading.services.job_registry import JobRegistry
@@ -87,6 +89,7 @@ class Hooks:
     poll: float = POLL_SECONDS
     lost_after: float = LOST_SECONDS
     start_wait: float = START_WAIT_SECONDS
+    wall: Callable[[], datetime] = lambda: datetime.now(UTC)
 
     def cancelled(self) -> bool:
         return bool(self.cancel is not None and self.cancel.cancelled)
@@ -272,7 +275,11 @@ def take_result(
         whole = part.with_suffix("")
         os.replace(part, whole)
         try:
-            if spec["kind"] == "data download":
+            if spec["kind"] == COMMAND_KIND:
+                from vector_trading.services.dispatch import command_run
+
+                imported = command_run.take(home, hooks.wall, whole, job_id, spec["argv"])
+            elif spec["kind"] == "data download":
                 argv = spec["argv"]
                 dataset_id = argv[argv.index("--id") + 1]
                 imported = importer.import_dataset(settings, whole, dataset_id, expected)

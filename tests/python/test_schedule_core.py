@@ -344,7 +344,7 @@ def test_a_v1_file_reads_and_is_written_back_as_v2_with_identical_agent_fields()
     written = json.loads(dump_schedules_file("analyst", schedules))
     assert written["schema"] == "vt.schedules.v2"
     stored = written["schedules"][0]
-    assert list(stored) == list(SCHEDULE_FIELDS)
+    assert list(stored) == [k for k in SCHEDULE_FIELDS if k != "on"]  # absent: main
     original = V1_FILE["schedules"][0]
     assert isinstance(original, dict)
     assert {key: stored[key] for key in original} == original

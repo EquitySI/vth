@@ -3,7 +3,8 @@ with no agent, at set times (Spec 32 section 10).
 
 ``add`` and ``edit`` take ``--command NAME`` for a schedule of kind ``command``: the name of a
 command the person registered for the bot (``bots commands add``); it takes no prompt and no
-harness options. :func:`add` also registers the ``bots commands`` and ``bots secrets`` groups.
+harness options. ``--on WORKER`` runs it on one worker that accepts commands (Spec 42 section 4.1).
+:func:`add` also registers the ``bots commands`` and ``bots secrets`` groups.
 
 The management commands read and change the schedule store and re-check their target under the
 bots lock (section 5.8). A bot actor creating or changing a schedule that fires more than 24 times
@@ -166,7 +167,11 @@ def _detail_text(detail: Mapping[str, Any], settings: Mapping[str, Any]) -> str:
     next_at = detail["next_run_at"]
     is_command = detail.get("kind") == "command"
     runs_with: list[tuple[str, Any]] = (
-        [("kind", "command"), ("command", detail.get("command"))]
+        [
+            ("kind", "command"),
+            ("command", detail.get("command")),
+            ("runs on", detail.get("on") or "main"),
+        ]
         if is_command
         else [("harness", detail["harness"]), ("model", detail["model"])]
     )
@@ -286,6 +291,15 @@ _Command = Annotated[
 ]
 
 
+_On = Annotated[
+    str | None,
+    typer.Option(
+        "--on",
+        help="Where a --command schedule runs: main (default), or one worker by name or node id.",
+    ),
+]
+
+
 def _gate(
     env: Env,
     command: str,
@@ -343,12 +357,15 @@ def _add_argv(
     timeout: str | None,
     paused: bool,
     command: str | None = None,
+    on: str | None = None,
 ) -> list[str]:
     """The argv to suggest to the user for a schedule that needs confirmation."""
     ids = [bot_id] if schedule_id is None else [bot_id, schedule_id]
     argv = ["bots", "schedules", "add", *ids, *_trigger_options(trigger)]
     if command is not None:
         argv.extend(["--command", command])
+    if on is not None:
+        argv.extend(["--on", on])
     if prompt_file is not None:
         argv.extend(["--prompt-file", prompt_file])
     elif on_stdin:
@@ -387,11 +404,14 @@ def _edit_argv(
     catchup: str | None,
     timeout: str | None,
     command: str | None = None,
+    on: str | None = None,
 ) -> list[str]:
     """The argv to suggest to the user for an edit that needs confirmation."""
     argv = ["bots", "schedules", "edit", bot_id, schedule_id, *_trigger_options(trigger)]
     if command is not None:
         argv.extend(["--command", command])
+    if on is not None:
+        argv.extend(["--on", on])
     if prompt_file is not None:
         argv.extend(["--prompt-file", prompt_file])
     elif on_stdin:
@@ -621,6 +641,7 @@ def add(app: typer.Typer) -> None:
             bool, typer.Option("--dry-run", help="Show the result without saving it.")
         ] = False,
         command: _Command = None,
+        on: _On = None,
     ) -> Result:
         """Create a schedule of one bot: a prompt, or a registered command with --command."""
         from vector_trading.services.bots.authority import authorized
@@ -710,6 +731,7 @@ def add(app: typer.Typer) -> None:
                 timeout=timeout,
                 paused=paused,
                 command=command,
+                on=on,
             ),
             trigger_object,
             dry_run=dry_run,
@@ -727,6 +749,7 @@ def add(app: typer.Typer) -> None:
                 trigger=trigger,
                 kind="agent" if command is None else "command",
                 command=command,
+                on="main" if on is None else on,
                 name=name,
                 harness=harness_value,
                 model=model_value,
@@ -805,6 +828,7 @@ def add(app: typer.Typer) -> None:
             bool, typer.Option("--dry-run", help="Show the result without saving it.")
         ] = False,
         command: _Command = None,
+        on: _On = None,
     ) -> Result:
         """Change a schedule; --command changes the command of a command schedule."""
         from vector_trading.services.bots.authority import authorized
@@ -893,6 +917,7 @@ def add(app: typer.Typer) -> None:
                     catchup=catchup,
                     timeout=timeout,
                     command=command,
+                    on=on,
                 ),
                 trigger_object,
                 dry_run=dry_run,
@@ -922,6 +947,7 @@ def add(app: typer.Typer) -> None:
                 catchup_minutes=catchup_value,
                 timeout_minutes=timeout_value,
                 command=command,
+                on=on,
                 dry_run=dry_run,
             )
         if dry_run:

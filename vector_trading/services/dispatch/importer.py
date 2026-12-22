@@ -6,7 +6,9 @@ A bundle is an uncompressed tar file with a ``manifest.json`` and either:
   ``run_steps``, ``run_artifacts`` and its ``alpha_sources`` row), byte values as base64; or
 - ``run.json`` with 1 to :data:`MAX_RUNS` runs (manifest kind ``runs``, UX11-27: the matrix of an
   alpha's setup), whose manifest lists each run with the SHA-256 of its rows; or
-- ``dataset/<file>`` and ``dataset/meta.json``: a downloaded dataset and its sidecar.
+- ``dataset/<file>`` and ``dataset/meta.json``: a downloaded dataset and its sidecar; or
+- ``command.json``: the outcome of a bot's command (manifest kind ``command``, FINAL-09): its
+  ``status``, ``exit_code``, ``error``, ``log``, ``cut`` and ``duration_ms``.
 
 The worker makes it in the job's own process from the store that process already holds, so no
 second process opens a store with a running run. The main checks the SHA-256 and size of the whole
@@ -39,6 +41,10 @@ MAX_RUN_JSON_BYTES = 1 << 30
 MAX_RUNS = 5000
 #: A manifest lists each run of a bundle with its hash: about 110 bytes a run.
 MAX_MANIFEST_BYTES = 1 << 20
+#: ``command.json``: 1 MiB of output, at most six JSON characters a byte.
+MAX_COMMAND_JSON_BYTES = 8 << 20
+#: The error codes a command's outcome has; any other is read as the first.
+COMMAND_ERRORS = ("SCHEDULE_FAILED", "SCHEDULE_TIMEOUT", "CANCELLED")
 
 
 def _encode(value: Any) -> Any:
@@ -304,6 +310,47 @@ def import_run(store: Any, bundle: Path) -> dict[str, Any]:
     return {"runs": done, "imported": any(x["imported"] for x in done)}
 
 
+def read_command(bundle: Path, bot_id: str, command_id: str, run_id: str) -> dict[str, Any]:
+    """The outcome of the command run the job was made for; a bundle of another bot, command or
+    run is refused."""
+    found = manifest(bundle)
+    named = (found.get("kind"), found.get("bot_id"), found.get("command_id"), found.get("run_id"))
+    if named != ("command", bot_id, command_id, run_id):
+        raise ConfigError(f"the result bundle is not the one of run {run_id} of bot '{bot_id}'")
+    with tarfile.open(bundle, "r:") as tar:
+        body = json.loads(_member(tar, "command.json", MAX_COMMAND_JSON_BYTES))
+    if not isinstance(body, dict):
+        raise ConfigError("the result bundle holds no command outcome")
+    status, exit_code, log = body.get("status"), body.get("exit_code"), body.get("log")
+    duration, error = body.get("duration_ms"), body.get("error")
+    error_ok = error is None or (
+        isinstance(error, dict)
+        and isinstance(error.get("code"), str)
+        and isinstance(error.get("message"), str)
+    )
+    if (
+        status not in ("ok", "failed", "timeout")
+        or not (exit_code is None or type(exit_code) is int)
+        or type(duration) is not int
+        or not isinstance(log, str)
+        or not error_ok
+        or (status == "ok") != (error is None)
+    ):
+        raise ConfigError("the command outcome of the result bundle is malformed")
+    return {
+        "status": status,
+        "exit_code": exit_code,
+        "error": error
+        and {
+            "code": error["code"] if error["code"] in COMMAND_ERRORS else "SCHEDULE_FAILED",
+            "message": error["message"][:500],
+        },
+        "log": log,
+        "cut": body.get("cut") is True,
+        "duration_ms": max(0, duration),
+    }
+
+
 def import_dataset(
     settings: Any, bundle: Path, dataset_id: str, expected: str | None
 ) -> dict[str, Any]:
@@ -369,4 +416,5 @@ __all__ = [
     "import_dataset",
     "import_run",
     "manifest",
+    "read_command",
 ]

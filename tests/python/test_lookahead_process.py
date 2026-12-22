@@ -414,6 +414,7 @@ def test_every_vt_variable_the_app_reads_is_kept_or_dropped_on_purpose() -> None
         "VT_PLUGINS_JS_DIR", "VT_PORT", "VT_REMOTE_HOST", "VT_REMOTE_NAME", "VT_REMOTE_PORT", "VT_SCHEDULER",
         "VT_EXAMPLES_RUN",  # read by the process that ends a run, never by the check's child
         "VT_NODE",  # set by `serve --node` for its own app, never needed by the check's child
+        "VT_NODE_COMMANDS",  # set by `serve --node --accept-commands` for its own app only
         "VT_DATA_CACHE_MB", "VT_SQL_MEMORY_MB", "VT_SQL_TIMEOUT_S",  # the child is given its panel
         "VT_CHAT_PICTURES_DIR",  # set for a chat harness, never read by the app (UX11-38)
         "VT_PROVIDER_API_KEY",  # set for a chat harness's custom provider only (FINAL-18)

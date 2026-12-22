@@ -5,7 +5,9 @@ Schedules are stored as plain JSON objects with the exact key order of section 7
 closed: an unknown key is refused with ``SCHEDULE_INVALID`` reason ``file`` and ``details.field``.
 The file is written as ``vt.schedules.v2``, where a schedule has a ``kind`` (``agent`` runs a
 prompt as a chat turn, ``command`` runs a registered command); a ``vt.schedules.v1`` file is read
-as agent schedules and written back as v2 on its next change.
+as agent schedules and written back as v2 on its next change. ``on`` says where a command schedule
+runs: ``main``, or the node id of one worker; it is written only for a worker, and a schedule
+without it runs on the main.
 The functions here never touch disk except :func:`read_prompt_file`, which confines a
 ``--prompt-file`` path through :func:`vector_trading.services.bots.paths.confine`.
 """
@@ -80,7 +82,10 @@ MISFIRES: Final = ("run-once", "skip")
 STATUSES: Final = ("all", "active", "paused", "done", "bot-disabled", "scheduler-paused")
 RUN_STATUSES: Final = ("running", "ok", "failed", "timeout", "skipped")
 RUN_TRIGGERS: Final = ("schedule", "manual")
-RUN_REASONS: Final = ("missed", "overlap")
+RUN_REASONS: Final = ("missed", "overlap", "placement")
+
+#: Where a schedule runs when it names no worker.
+ON_MAIN: Final = "main"
 
 #: The closed key sets and their order (Spec 32 sections 7.2 and 8.6).
 SCHEDULE_FIELDS: Final = (
@@ -89,6 +94,7 @@ SCHEDULE_FIELDS: Final = (
     "kind",
     "prompt",
     "command",
+    "on",
     "trigger",
     "enabled",
     "harness",
@@ -130,6 +136,8 @@ RUN_FIELDS: Final = (
     "kind",
     "exit_code",
     "log",
+    "node_id",
+    "job_id",
 )
 
 _TIMESTAMP_RE: Final = re.compile(r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z", re.ASCII)
@@ -142,6 +150,8 @@ _LOG_RE: Final = re.compile(
     r"(?:\.[0-9]+)?\.log\Z",
     re.ASCII,
 )
+_NODE_ID_RE: Final = re.compile(r"\An_[0-9a-f]{16}\Z", re.ASCII)
+_JOB_ID_RE: Final = re.compile(r"\Ajb_[0-9a-f]{12}\Z", re.ASCII)
 _SECRET_ASSIGNMENT_RE: Final = re.compile(
     r"(?i)(api[_-]?key|secret|password|passwd|token)\s*[=:]\s*\S+"
 )
@@ -309,6 +319,15 @@ def check_command(value: Any, *, reason: str = "command") -> str:
         return check_command_name(value)
     except ConfigError as exc:
         raise ScheduleInvalid(str(exc), reason=reason) from None
+
+
+def check_on(value: Any, *, reason: str = "on") -> str:
+    """Validate a stored ``on``: ``main`` or the node id of a worker."""
+    if value == ON_MAIN or (isinstance(value, str) and _NODE_ID_RE.match(value) is not None):
+        return str(value)
+    raise ScheduleInvalid(
+        "a schedule runs on 'main' or on one named worker, never on 'auto'", reason=reason
+    )
 
 
 def check_misfire(value: Any, *, reason: str = "misfire") -> str:
@@ -523,13 +542,19 @@ def validate_schedule(value: Any, *, schema: str = SCHEMA) -> dict[str, Any]:
     value = _without(value, "session")
     if schema == SCHEMA_V1:
         _check_keys(
-            value, tuple(k for k in SCHEDULE_FIELDS if k not in ("kind", "command")), "schedule"
+            value,
+            tuple(k for k in SCHEDULE_FIELDS if k not in ("kind", "command", "on")),
+            "schedule",
         )
         value = {**value, "kind": "agent", "command": None}
+    value = {"on": ON_MAIN, **value}
     _check_keys(value, SCHEDULE_FIELDS, "schedule")
     schedule_id = _checked("id", check_schedule_id, value["id"])
     name = _checked("name", check_name, value["name"])
     kind, prompt, command = _check_kind_fields(value)
+    on = _checked("on", check_on, value["on"])
+    if kind == "agent" and on != ON_MAIN:
+        raise _file_field_error("on", "an agent schedule runs on the main")
     trigger = check_trigger_file(value["trigger"])
     enabled = value["enabled"]
     if not isinstance(enabled, bool):
@@ -552,6 +577,7 @@ def validate_schedule(value: Any, *, schema: str = SCHEMA) -> dict[str, Any]:
         "kind": kind,
         "prompt": prompt,
         "command": command,
+        "on": on,
         "trigger": trigger,
         "enabled": enabled,
         "harness": harness,
@@ -615,12 +641,14 @@ def _canonical_trigger(value: Mapping[str, Any]) -> dict[str, Any]:
 
 def _canonical_schedule(value: Mapping[str, Any]) -> dict[str, Any]:
     state = value["state"]
+    on = value.get("on", ON_MAIN)
     return {
         "id": value["id"],
         "name": value["name"],
         "kind": value["kind"],
         "prompt": value["prompt"],
         "command": value["command"],
+        **({} if on == ON_MAIN else {"on": on}),
         "trigger": _canonical_trigger(value["trigger"]),
         "enabled": value["enabled"],
         "harness": value["harness"],
@@ -760,7 +788,8 @@ def schedule_info(
 ) -> dict[str, Any]:
     """Build the ScheduleInfo object of Spec 32 section 10.3.
 
-    A command schedule adds ``kind`` and ``command``; an agent schedule's object is unchanged.
+    A command schedule adds ``kind``, ``command`` and ``on``; an agent schedule's object is
+    unchanged.
     """
     state = schedule["state"]
     trigger = schedule["trigger"]
@@ -790,6 +819,7 @@ def schedule_info(
     if schedule.get("kind", "agent") == "command":
         info["kind"] = "command"
         info["command"] = schedule["command"]
+        info["on"] = schedule.get("on", ON_MAIN)
     return info
 
 
@@ -882,7 +912,13 @@ def validate_run_record(record: Mapping[str, Any]) -> dict[str, Any]:
         raise _file_error("field 'status': is not a run status", "status")
     reason = record.get("reason")
     if reason is not None and reason not in RUN_REASONS:
-        raise _file_error("field 'reason': must be 'missed', 'overlap' or null", "reason")
+        raise _file_error(
+            "field 'reason': must be 'missed', 'overlap', 'placement' or null", "reason"
+        )
+    node_id, job_id = record.get("node_id"), record.get("job_id")
+    for key, item, pattern in (("node_id", node_id, _NODE_ID_RE), ("job_id", job_id, _JOB_ID_RE)):
+        if item is not None and (not isinstance(item, str) or pattern.match(item) is None):
+            raise _file_error(f"field '{key}': is not an id of a worker's run", key)
     late_seconds = _check_int(record.get("late_seconds", 0), 0, 10**9, "file", "late seconds")
     missed_count = _check_int(record.get("missed_count", 0), 0, 10**9, "file", "missed count")
     duration_ms = _check_int(record.get("duration_ms", 0), 0, 10**12, "file", "duration")
@@ -906,6 +942,8 @@ def validate_run_record(record: Mapping[str, Any]) -> dict[str, Any]:
         "kind": kind,
         "exit_code": exit_code,
         "log": log,
+        "node_id": node_id,
+        "job_id": job_id,
     }
 
 
@@ -981,6 +1019,7 @@ __all__ = [
     "MAX_SCHEDULES_PER_BOT",
     "MAX_SCHEDULES_TOTAL",
     "MISFIRES",
+    "ON_MAIN",
     "READ_SCHEMAS",
     "RUN_FIELDS",
     "RUN_SCHEMA",
@@ -1004,6 +1043,7 @@ __all__ = [
     "check_misfire",
     "check_model",
     "check_name",
+    "check_on",
     "check_prompt",
     "check_reasoning",
     "check_timeout_minutes",

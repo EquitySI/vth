@@ -15,6 +15,9 @@ belongs to the paired main that submitted it; another device of the worker canno
 The ``cell`` events of an alpha setup's matrix (UX11-27) are kept as each cell's last state, at
 most :data:`MAX_CELLS` cells, and shown in the job's view with ``cell_seq``, the number of cell
 events seen, so the main forwards each change once.
+
+A ``bots command`` job (FINAL-09) is taken only by a worker started with ``--accept-commands``; its
+files go to the job's private ``work`` folder and ``command_job`` runs its program.
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ from typing import Any
 
 from vector_trading.errors import ConfigError
 from vector_trading.services import job_log
+from vector_trading.services.dispatch import command_job, command_spec, readiness
 from vector_trading.services.job_registry import JOB_ID_RE
 
 JOB_SECONDS = 6 * 3600
@@ -153,6 +157,14 @@ class NodeJobs:
     def submit(self, job_id: str, spec: dict[str, Any], device_id: str) -> dict[str, Any]:
         """Start a job; the same job id again returns the job as it is."""
         folder = self._dir(job_id)
+        is_command = spec["kind"] == command_spec.COMMAND_KIND
+        if is_command and not readiness.accepts_commands():
+            raise NodeRefused(
+                "COMMANDS_REFUSED",
+                "this worker runs no bot commands: its owner did not start it with "
+                "--accept-commands",
+                403,
+            )
         self.prune()
         with self._lock:
             known = self._jobs.get(job_id)
@@ -174,16 +186,21 @@ class NodeJobs:
             if folder.exists():  # left by a start that did not finish; not a known job
                 shutil.rmtree(folder)
             folder.mkdir(parents=True)
-            alphas = folder / "alphas"
-            alphas.mkdir()
-            for name, text in spec["files"].items():
-                (alphas / name).write_text(text, encoding="utf-8")
             job_file = {
                 "kind": spec["kind"],
-                "argv": spec["argv"],
                 "memory_mib": self.memory_mib,
                 "max_bundle_bytes": self.spool_bytes - used,
             }
+            if is_command:
+                folder.chmod(0o700)
+                command_spec.write_files(spec, folder / "work")
+                job_file["command"] = {k: v for k, v in spec.items() if k != "files"}
+            else:
+                alphas = folder / "alphas"
+                alphas.mkdir()
+                for name, text in spec["files"].items():
+                    (alphas / name).write_text(text, encoding="utf-8")
+                job_file["argv"] = spec["argv"]
             (folder / "job.json").write_text(json.dumps(job_file), encoding="utf-8")
             now = self.clock()
             job: dict[str, Any] = {
@@ -252,6 +269,7 @@ class NodeJobs:
                     job["heartbeat"] = _stamp(self.clock())
         code = proc.wait()
         timer.cancel()
+        command_job.kill_left(self.folder / job_id)
         self._keep_log(job_id, lines, code)
         self._settle(job_id, code)
 
