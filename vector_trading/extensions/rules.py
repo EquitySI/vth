@@ -276,6 +276,14 @@ RULES: Final[tuple[Rule, ...]] = (
         "replayed through append_bars into a temporary dataset of the fixture load, are refused, "
         "write no row or leave a dataset that breaks the DataFrame contract.",
     ),
+    _r(
+        "CON-POLL",
+        "contract",
+        ("dataset",),
+        "a dataset package whose modes hold realtime polls its vendor (streams = False) but its "
+        "poll_seconds(interval) gives no number of seconds from 15 to 300 for an interval of its "
+        "markets, or the modes of its manifest and of its source class differ.",
+    ),
     _r("CON-ALGO", "contract", ("execution",), "check_algo refuses the algorithm."),
     _r("CON-CONNECTOR", "contract", ("connector",), "check_connector refuses the connector class."),
     _r(

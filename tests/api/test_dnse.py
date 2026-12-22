@@ -421,6 +421,42 @@ def test_a_late_correction_of_a_stored_bar_replaces_it_and_a_repeat_adds_nothing
     assert rows["datetime"].is_unique().all()
 
 
+def test_a_pushed_feed_loads_what_it_missed_before_every_connection(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    downloads.run_download(
+        settings,
+        {"source": "dnse", "market": "hose", "symbols": ["FPT"], "interval": "1m",
+         "start": (now - timedelta(days=5)).isoformat(), "dataset_id": "gap1m"},
+        http=http(chart),
+    )  # fmt: skip
+    order: list[str] = []
+    real = downloads.run_download
+
+    def counted(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        order.append("load")
+        return real(*args, **kwargs)
+
+    def broken(self: Any, *args: Any) -> Iterator[list[StreamBar]]:
+        order.append("connect")
+        raise MqttError("the link broke")
+        yield []
+
+    monkeypatch.setattr(downloads, "run_download", counted)
+    monkeypatch.setattr(type(get_source("dnse", http(chart))), "stream", broken)
+    slept: list[float] = []
+    before = ohlcv.catalog(settings)["rows"]
+    with pytest.raises(MqttError):
+        downloads.run_live(
+            settings, "gap1m", Cancel(10_000), lambda kind, payload: None,
+            http=http(chart), sleep=slept.append,
+        )  # fmt: skip
+    assert order == ["load", "connect"] * 5
+    assert sum(slept) >= 4 * 14  # history is asked for no faster than a poll
+    assert ohlcv.catalog(settings)["rows"] == before  # the same bars again add nothing
+
+
 # ---- the connector after an unknown outcome (Spec 33 section 5.6) -------------------------------
 
 ORDERS = f"/accounts/{ACCOUNT_NO}/orders"

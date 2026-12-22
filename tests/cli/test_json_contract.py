@@ -295,6 +295,7 @@ SCHEMA_RUNS: dict[str, tuple[str, ...]] = {
     "vt.data.validate.v1": ("data", "validate", "sample_panel"),
     "vt.data.list.v1": ("data", "list"),
     "vt.data.show.v1": ("data", "show", "sample_panel"),
+    "vt.data.follow.v1": ("data", "follow", "--list"),
     # a home whose lists are saved (_seed_market_lists), and DNSE's futures, which read no network
     "vt.data.markets.v1": ("data", "markets", "list"),
     "vt.data.markets.market.v1": ("data", "markets", "set", "dnse_futures", "VN30F1M,VN30F1Q"),
@@ -527,6 +528,8 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "data refresh": (("sample_panel",), None),
     "data live": (("sample_panel", "--max-polls", "1"), None),
     "data quotes": (("sample_panel",), None),
+    "data follow": (("--list",), None),
+    "data unfollow": (("sample_panel",), None),
     "ohlcv catalog": ((), None),
     "ohlcv query": (("--limit", "2"), None),
     "ohlcv bars": (("nope", "1h"), None),

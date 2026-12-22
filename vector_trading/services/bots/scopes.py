@@ -657,6 +657,8 @@ FATHER_CONFIRM: frozenset[str] = frozenset(
         "data download",
         "data refresh",
         "data live",
+        "data follow",
+        "data unfollow",
         "data quotes",
         "data import",
         "data delete",

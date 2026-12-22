@@ -532,6 +532,10 @@
     "stream": false
   },
   {
+    "name": "data follow",
+    "stream": false
+  },
+  {
     "name": "data import",
     "stream": false
   },
@@ -593,6 +597,10 @@
   },
   {
     "name": "data stats",
+    "stream": false
+  },
+  {
+    "name": "data unfollow",
     "stream": false
   },
   {
