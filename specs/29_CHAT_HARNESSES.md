@@ -373,7 +373,7 @@ Live model and reasoning lists discovered from agent CLIs are cached under `<hom
 
 A turn names its harness when the person gives `--harness`, the schedule has one, or the bot has a `harness.name`. A named harness is strict: when it is not installed or is disabled the turn fails with `CONFIG_ERROR` and the command that fixes it, and vth never runs another one. A named model is strict in the same way: it is passed to the chosen harness as it is and is never replaced (section 2.1).
 
-When nothing names a harness, `harnesses.default_harness` chooses the first that is **ready** (enabled, and its program found on this computer) in this fixed order:
+When nothing names a harness, `default_harness` (`services/chat/default_harness.py`) chooses the first that is **ready** (enabled, and its program found on this computer) in this fixed order:
 
 1. the saved chat default, `default_harness` in `harnesses.json`;
 2. the known drivers: `agy`, `claude`, `codex`, `devin`, `grok`, `omp`, `opencode`, `pi`, `qwen`.

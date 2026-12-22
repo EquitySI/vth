@@ -21,12 +21,11 @@ from vector_trading.cli.main import app
 from vector_trading.errors import ConfigError
 from vector_trading.services.bots.schedule_store import ScheduleStore
 from vector_trading.services.bots.store import BotStore
+from vector_trading.services.chat.default_harness import chat_default, default_harness
 from vector_trading.services.chat.harnesses import (
     KNOWN_DRIVERS,
     ChatConfig,
     HarnessConfig,
-    chat_default,
-    default_harness,
     get_config_path,
     load_config,
     save_config,

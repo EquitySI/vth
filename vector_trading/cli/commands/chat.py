@@ -108,7 +108,7 @@ def _resolve_new_session_params(
     """The harness, model and reasoning of a new session. The one place where a harness that
     neither the person nor the bot names gets its name; a named one is taken as it is."""
     from vector_trading.services.chat import get_driver
-    from vector_trading.services.chat.harnesses import chat_default, default_harness
+    from vector_trading.services.chat.default_harness import chat_default, default_harness
 
     own = bot_obj.harness.name if bot_obj is not None else None
     h_name = harness or own or default_harness(cfg)
