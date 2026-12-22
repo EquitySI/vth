@@ -15,13 +15,27 @@
  *  every change call is refused before it reaches anything, as `plugins offers` tells the page. */
 import { ApiError, type ErrorView } from "../design/contract/common";
 import { ApiError as CliError, run } from "./cli";
+import type { ProfileRow } from "../design/contract/profiles";
+import { profilesList, rowOf, type ProfileSource } from "./profiles";
 import { isDesktop } from "./desktop";
 import * as desktop from "./plugins-desktop";
 
-/** The six kinds of the catalog. */
+/** The catalog kind of an entry under its version 1 name (`kind` of the listing): the change API reads it. */
 export type CatalogKind = "js" | "source" | "execution" | "connector" | "profile" | "dataset";
 
 export const CATALOG_KINDS: readonly CatalogKind[] = ["js", "source", "execution", "connector", "profile", "dataset"];
+
+/** The five plugin kinds (`plugin_kind` of the listing, Spec 41 CCR-41-16): every page shows these. */
+export type PluginKind = "profile" | "connector" | "dataset" | "execution" | "page";
+
+export const PLUGIN_KINDS: readonly PluginKind[] = ["profile", "connector", "dataset", "execution", "page"];
+
+/** The plugin kind a catalog kind is: `js` is `page`, `source` is `dataset`; the others keep their name. */
+export const pluginKindOfCatalog = (kind: CatalogKind | PluginKind): PluginKind => (kind === "js" ? "page" : kind === "source" ? "dataset" : kind);
+
+/** An entry's plugin kind: the server's `plugin_kind`, else the one its catalog kind maps to. */
+export const pluginKindOf = (item: Pick<CatalogItem, "kind"> & { plugin_kind?: PluginKind | undefined }): PluginKind =>
+  item.plugin_kind ?? pluginKindOfCatalog(item.kind);
 
 /** Official exactly when the owner is `equitysi` (the server derives it from the owner, never from the author). */
 export type CatalogTier = "official" | "community";
@@ -45,7 +59,10 @@ export interface CatalogItem {
   tier: CatalogTier;
   name: string;
   title: string;
+  /** The catalog kind under its version 1 name. */
   kind: CatalogKind;
+  /** One of the five plugin kinds: `js` is `page`, `source` is `dataset`. */
+  plugin_kind: PluginKind;
   summary: string;
   tags: string[];
   license: string | null;
@@ -59,6 +76,7 @@ export interface CatalogItem {
   repo_url: string;
   /** A package: its folder in the repository. */
   folder: string | null;
+  /** Always empty: no package installs from a prebuilt wheel. */
   wheels: { platform: string; file: string }[];
   latest: string;
   /** Oldest first, as the catalog lists them. */
@@ -73,9 +91,11 @@ export interface CatalogItem {
   icon?: string | undefined;
   /** A package that changed on disk after the server started: it loads after a restart. */
   restart_pending?: boolean | undefined;
+  /** How an installed package came here (CCR-41-15); null for any other entry. */
+  installed_from?: { kind: "git"; url: string; commit: string | null; folder: string | null } | { kind: "folder"; path: string; editable: boolean } | { kind: "other"; url: string } | null | undefined;
 }
 
-/** `vt.plugins.catalog.v1` */
+/** `vt.plugins.catalog.v1`: the same document whether the repository's catalog index is version 1 or 2. */
 export interface CatalogListing {
   schema: "vt.plugins.catalog.v1";
   kind: string;
@@ -115,9 +135,12 @@ export interface ChangeOffers {
   confirm_seconds: number;
 }
 
-/** `vt.plugins.entry.v1`: the description and the changelog as plain text, and the images by the asset route. */
+/** `vt.plugins.entry.v1`: the description (markdown, drawn without HTML) and the changelog, and the images by the
+ *  asset route. `source` and `revision` name the catalog copy the asset route serves the entry's pictures from. */
 export interface CatalogEntryText {
   id: string;
+  source?: string | undefined;
+  revision?: string | undefined;
   kind: CatalogKind;
   title: string;
   description: string | null;
@@ -229,8 +252,8 @@ const post = <T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> 
 export const readCatalog = (signal?: AbortSignal): Promise<CatalogListing> =>
   isDesktop() ? desktop.desktopCatalog() : call<CatalogListing>("/api/v1/plugins/catalog?kind=all", null, signal);
 
-/** The kinds a place lists: `python` is every package kind. */
-export type ListingKind = "js" | "python" | "connector" | "profile" | "dataset";
+/** The kinds a place lists: the five kinds, and `python` for every package kind. */
+export type ListingKind = PluginKind | "python";
 
 /** A refused command of the desktop app, as the screens show errors. */
 const desktopError = (error: unknown, command: string): ApiError =>
@@ -298,6 +321,9 @@ export const pairSession = (): Promise<{ pairing: "terminal"; expires_at: string
 export const confirmSession = (code: string): Promise<UiSession & { paired: true }> =>
   isDesktop() ? desktop.refuseChange() : post("/api/v1/plugins/session/confirm", { code });
 
+/** The profiles of this PC (`vth profiles list`): a catalog profile's detail shows the fields of its installed file. */
+export const readProfiles = async (): Promise<(ProfileRow & ProfileSource)[]> => (await profilesList()).map(rowOf);
+
 /** The calls of the Plugins page, one object so a test gives the screen fakes. */
 export interface PluginsApi {
   catalog: typeof readCatalog;
@@ -311,6 +337,7 @@ export interface PluginsApi {
   pair: typeof pairSession;
   confirm: typeof confirmSession;
   installedJs: () => Promise<JsPluginItem[]>;
+  profiles: typeof readProfiles;
 }
 
 export const pluginsApi: PluginsApi = {
@@ -325,6 +352,7 @@ export const pluginsApi: PluginsApi = {
   pair: pairSession,
   confirm: confirmSession,
   installedJs: () => listJsPlugins(),
+  profiles: readProfiles,
 };
 
 // ---- JS plugins (Spec 41 section 8): the list, the install command and the two market reads of the host API ----

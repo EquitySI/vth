@@ -211,7 +211,7 @@ test.describe("Plugins", () => {
   test("the old tab addresses open the plugins page or the marketplace", async ({ page }) => {
     for (const [from, to] of [
       ["/plugins?tab=js", /\/plugins$/],
-      ["/plugins?tab=python", /\/plugins\/marketplace\?kind=source,execution,connector$/],
+      ["/plugins?tab=python", /\/plugins\/marketplace\?kind=connector,dataset,execution$/],
       ["/plugins?tab=profile", /\/plugins\/marketplace\?kind=profile$/],
       ["/plugins?tab=all&tier=community", /\/plugins\/marketplace\?source=community$/],
     ] as const) {

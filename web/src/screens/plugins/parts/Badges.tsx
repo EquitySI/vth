@@ -1,6 +1,6 @@
-import type { CatalogKind, CatalogTier } from "../../../api/plugins";
+import type { CatalogKind, CatalogTier, PluginKind } from "../../../api/plugins";
 import { Icon, type IconName } from "../../../design/primitives";
-import { KIND_ICON, KIND_LABEL } from "../model";
+import { KIND_ICON, KIND_LABEL, shownKind } from "../model";
 import kindCss from "./kindchip.module.css";
 import css from "./ownerbadge.module.css";
 
@@ -33,22 +33,24 @@ export function PluginId({ owner, name }: { owner: string | null; name: string }
   );
 }
 
-export function KindChip({ kind }: { kind: CatalogKind }) {
+/** One of the five kinds; a catalog kind under its version 1 name is shown as the kind it is (`js` as Page). */
+export function KindChip({ kind }: { kind: PluginKind | CatalogKind }) {
+  const shown = shownKind(kind);
   return (
-    <span className={kindCss.chip} data-kind={kind}>
-      <Icon name={KIND_ICON[kind]} size={14} />
-      <span>{KIND_LABEL[kind]}</span>
+    <span className={kindCss.chip} data-kind={shown}>
+      <Icon name={KIND_ICON[shown]} size={14} />
+      <span>{KIND_LABEL[shown]}</span>
     </span>
   );
 }
 
 export interface KindFilterProps {
   label: string;
-  kinds: readonly CatalogKind[];
+  kinds: readonly PluginKind[];
   /** None on means every kind. */
-  selected: readonly CatalogKind[];
-  counts?: Partial<Record<CatalogKind, number>> | undefined;
-  onToggle: (kind: CatalogKind) => void;
+  selected: readonly PluginKind[];
+  counts?: Partial<Record<PluginKind, number>> | undefined;
+  onToggle: (kind: PluginKind) => void;
 }
 
 /** The kinds as a row of toggle buttons: a kind that is on says so with a check as well as its fill. */

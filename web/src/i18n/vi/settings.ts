@@ -68,10 +68,10 @@ export const settings: Readonly<Record<string, string>> = {
     "Trang này không phải trang trên PC chạy vth nên không thể thay đổi plugin. Hãy mở Plugin trên PC đó.",
   "One-click install for this kind is not available yet; run this command in a terminal on this PC.":
     "Chưa thể cài loại này bằng một cú bấm; hãy chạy lệnh này trong terminal trên PC này.",
-  "JS plugins need git 2.43 or newer, and no git was found on this PC. Install git, then reload this page.":
-    "Plugin JS cần git 2.43 trở lên, và không tìm thấy git trên PC này. Hãy cài git rồi tải lại trang.",
-  "JS plugins need git 2.43 or newer; this PC has git {n}. Update git, then reload this page.":
-    "Plugin JS cần git 2.43 trở lên; PC này có git {}. Hãy cập nhật git rồi tải lại trang.",
+  "Page plugins need git 2.43 or newer, and no git was found on this PC. Install git, then reload this page.":
+    "Plugin loại Trang cần git 2.43 trở lên, và không tìm thấy git trên PC này. Hãy cài git rồi tải lại trang.",
+  "Page plugins need git 2.43 or newer; this PC has git {n}. Update git, then reload this page.":
+    "Plugin loại Trang cần git 2.43 trở lên; PC này có git {}. Hãy cập nhật git rồi tải lại trang.",
   "The desktop app changes no plugin: run this command in a terminal on this PC.": "App máy tính không thay đổi plugin nào: hãy chạy lệnh này trong terminal trên PC này.",
   "The desktop app cannot install Python packages. Run this command in a terminal on this PC.":
     "App máy tính không cài được gói Python. Hãy chạy lệnh này trong terminal trên PC này.",
@@ -118,7 +118,7 @@ export const settings: Readonly<Record<string, string>> = {
   "I accept the added permissions and hosts": "Tôi chấp nhận các quyền và host được thêm",
   "No download: this version is in the plugin folder already, so this only switches to it.":
     "Không cần tải: phiên bản này đã có trong thư mục plugin, nên thao tác này chỉ chuyển sang nó.",
-  "JS plugin": "Plugin JS",
+  "Connector, dataset or execution package": "Package connector, dataset hoặc thực thi",
   "Python package": "Gói Python",
   "Owner": "Chủ sở hữu",
   "Commit": "Commit",
@@ -212,7 +212,7 @@ export const settings: Readonly<Record<string, string>> = {
   "Its market profile in your profiles folder: a backtest that names its market no longer runs":
     "Hồ sơ thị trường của nó trong thư mục hồ sơ: backtest nào dùng thị trường đó sẽ không chạy được nữa",
   "The dataset it made, and its bars: a backtest that reads it no longer runs": "Dataset nó tạo ra và các bar của nó: backtest nào đọc dataset đó sẽ không chạy được nữa",
-  "What it adds to vth: its data source, execution algorithms or broker connector": "Những gì nó thêm vào vth: nguồn dữ liệu, thuật toán khớp lệnh hoặc kết nối broker",
+  "What it adds to vth: its connector, dataset source or execution algorithms": "Những gì nó thêm vào vth: connector, nguồn dataset hoặc thuật toán khớp lệnh",
   "The package in the Python environment of vth": "Gói trong môi trường Python của vth",
   "The market rules your backtests read for {}: sessions, lot size, fees and shorting.": "Các quy tắc thị trường mà backtest của bạn đọc cho {}: phiên giao dịch, lô, phí và bán khống.",
   // Plugins (PLG-30): the catalog's filters and the detail of one item, in the words of the PLG-29 design.
@@ -254,7 +254,8 @@ export const settings: Readonly<Record<string, string>> = {
   "Read {} of the community repository at commit {}: the command above runs one vth data download for each request it lists.": "Đọc {} của kho cộng đồng ở commit {}: lệnh ở trên chạy một lần vth data download cho mỗi yêu cầu tệp liệt kê.",
   "Download the wheel for your platform ({}) from {} of the community repository, then run": "Tải wheel cho nền tảng của bạn ({}) từ {} của kho cộng đồng, rồi chạy",
   "Changelog": "Nhật ký thay đổi",
-  "Plain text, up to {n} characters. Nothing in it is run or linked.": "Văn bản thuần, tối đa {n} ký tự. Không có gì trong đó được chạy hay thành liên kết.",
+  "Markdown, up to {n} characters. No HTML or script in it is run; a link opens only an https address.":
+    "Markdown, tối đa {} ký tự. Không HTML hay script nào trong đó được chạy; liên kết chỉ mở địa chỉ https.",
   "Plain text, up to {n} characters in all.": "Văn bản thuần, tổng cộng tối đa {n} ký tự.",
   "The description did not load": "Phần mô tả không tải được",
   "The author wrote no description.": "Tác giả không viết mô tả.",

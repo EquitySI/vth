@@ -112,7 +112,7 @@ describe("what the page says around its list", () => {
 
   it("gives `git --version` to copy when this PC has no git", async () => {
     const { copy } = view(fakeApi({ offers: NO_GIT }));
-    const notice = (await screen.findByText(/JS plugins need git 2.43 or newer, and no git was found/)).closest("[role=status], [role=alert], section, div") as HTMLElement;
+    const notice = (await screen.findByText(/Page plugins need git 2.43 or newer, and no git was found/)).closest("[role=status], [role=alert], section, div") as HTMLElement;
     expect(notice).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Copy.*Command that shows the git version|Command that shows the git version/ }));
     expect(copy).toHaveBeenCalledExactlyOnceWith("git --version");

@@ -1,8 +1,8 @@
-import { CATALOG_KINDS, type CatalogItem, type CatalogKind } from "../../api/plugins";
+import { pluginKindOf, type CatalogItem, type PluginKind } from "../../api/plugins";
 import { Badge, Button, Checkbox, CopyCode, MarketCard, MarketCell, MarketGrid, Menu, Segmented, Stack, Text, ToolbarSearch, type MenuGroup } from "../../design/primitives";
 import { isFiltered, marketAddress, MARKET_SORTS, NO_FILTERS, TIER_FILTERS, type ListFilters, type MarketSort, type PluginsAddress, type TierFilter } from "./address";
 import { filterCatalog, NoMatch } from "./Catalog";
-import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, ownerOf, primaryOf, slugOf, statusOf, versionChoices } from "./model";
+import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, KINDS, ownerOf, primaryOf, slugOf, statusOf, versionChoices } from "./model";
 import { KindChip, KindFilter, OwnerBadge, PluginId } from "./parts/Badges";
 import { Cover } from "./parts/Pictures";
 import { Strip } from "./PluginList";
@@ -49,8 +49,8 @@ export function MarketBody({ items, address, context, navigate, onToggleYanked, 
   const go = (next: Partial<PluginsAddress>) => navigate(marketAddress({ ...address, change: null, ...next }), { replace: true });
   const set = (next: Partial<ListFilters>) => go({ filters: { ...filters, ...next }, pageNo: 1 });
   const anyKind = filterCatalog(items, { ...filters, kinds: [] });
-  const counts = Object.fromEntries(CATALOG_KINDS.map((kind) => [kind, anyKind.filter((item) => item.kind === kind).length])) as Record<CatalogKind, number>;
-  const toggle = (kind: CatalogKind) => set({ kinds: CATALOG_KINDS.filter((candidate) => (candidate === kind ? !filters.kinds.includes(kind) : filters.kinds.includes(candidate))) });
+  const counts = Object.fromEntries(KINDS.map((kind) => [kind, anyKind.filter((item) => pluginKindOf(item) === kind).length])) as Record<PluginKind, number>;
+  const toggle = (kind: PluginKind) => set({ kinds: KINDS.filter((candidate) => (candidate === kind ? !filters.kinds.includes(kind) : filters.kinds.includes(candidate))) });
   return (
     <Stack gap={3}>
       <Stack direction="row" gap={3} align="center" wrap>
@@ -74,7 +74,7 @@ export function MarketBody({ items, address, context, navigate, onToggleYanked, 
         </Text>
       </Stack>
       <Stack direction="row" gap={4} align="center" wrap>
-        <KindFilter label="Kind" kinds={CATALOG_KINDS} selected={filters.kinds} counts={counts} onToggle={toggle} />
+        <KindFilter label="Kind" kinds={KINDS} selected={filters.kinds} counts={counts} onToggle={toggle} />
         <Checkbox label="Installed only" checked={filters.installed} onChange={(installed) => set({ installed })} />
       </Stack>
       {kept.length === 0 ? (
@@ -127,7 +127,7 @@ function EntryCard({ item, address, context, navigate, onToggleYanked, onOpen }:
       badges={
         <>
           <OwnerBadge tier={item.tier} />
-          <KindChip kind={item.kind} />
+          <KindChip kind={pluginKindOf(item)} />
         </>
       }
       summary={item.summary}

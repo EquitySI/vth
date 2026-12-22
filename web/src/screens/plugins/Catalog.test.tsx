@@ -27,21 +27,34 @@ describe("the filters", () => {
     expect(filterCatalog(ALL, { ...NO_FILTERS, q: "chart" }).map((one) => one.id)).toContain(YAHOO.id);
   });
 
+  it("keep a kind by its plugin kind: Page holds the JS entries, Dataset the package datasets too", () => {
+    const source = item({ id: "kimnt93.dnse", kind: "source", title: "DNSE source" });
+    expect(source.plugin_kind).toBe("dataset");
+    expect(filterCatalog([...ALL, source], { ...NO_FILTERS, kinds: ["page"] }).map((one) => one.id)).toEqual([YAHOO.id, DNSE.id]);
+    expect(filterCatalog([...ALL, source], { ...NO_FILTERS, kinds: ["dataset"] }).map((one) => one.id)).toEqual([VN30.id, source.id]);
+  });
+
   it("are chips that each take themselves off", () => {
-    const on = { kinds: ["js" as const], tier: "official" as const, installed: true, q: "yahoo" };
-    expect(chipsOf(on).map((chip) => chip.label)).toEqual(["Kind: Plugin", "Owner: Official - EquitySI", "Installed only", "Search: yahoo"]);
-    expect(without(on, "kind:js").kinds).toEqual([]);
+    const on = { kinds: ["page" as const], tier: "official" as const, installed: true, q: "yahoo" };
+    expect(chipsOf(on).map((chip) => chip.label)).toEqual(["Kind: Page", "Owner: Official - EquitySI", "Installed only", "Search: yahoo"]);
+    expect(without(on, "kind:page").kinds).toEqual([]);
     expect(without(on, "tier").tier).toBe("all");
     expect(without(on, "installed").installed).toBe(false);
     expect(without(on, "q").q).toBe("");
   });
 
   it("travel in the marketplace's address, with the item and its version; the list has none", () => {
-    const view = { ...NO_ADDRESS, page: "market" as const, filters: { kinds: ["js" as const, "dataset" as const], tier: "community" as const, installed: true, q: "dnse" }, item: DNSE.id, version: "1.0.0" };
+    const view = { ...NO_ADDRESS, page: "market" as const, filters: { kinds: ["dataset" as const, "page" as const], tier: "community" as const, installed: true, q: "dnse" }, item: DNSE.id, version: "1.0.0" };
     const text = pluginsAddress(view);
-    expect(text).toBe("/plugins/marketplace?item=kimnt93/dnse-data&version=1.0.0&q=dnse&kind=js,dataset&source=community&installed=1");
+    expect(text).toBe("/plugins/marketplace?item=kimnt93/dnse-data&version=1.0.0&q=dnse&kind=dataset,page&source=community&installed=1");
     expect(readPluginsAddress(new URLSearchParams(text.split("?")[1]), "/plugins/marketplace")).toEqual(view);
     expect(pluginsAddress({ page: "list", filters: view.filters })).toBe("/plugins");
+  });
+
+  it("read a link of before the five kinds as the kinds it names", () => {
+    const read = (query: string) => readPluginsAddress(new URLSearchParams(query), "/plugins/marketplace").filters.kinds;
+    expect(read("kind=js,source")).toEqual(["dataset", "page"]);
+    expect(read("kind=connector,broker,nothing")).toEqual(["connector"]);
   });
 
   it("say which filters emptied the list, with one button that clears them", () => {
@@ -228,10 +241,10 @@ describe("the detail", () => {
   });
 
   it("says an id the catalog does not list, and goes back", async () => {
-    detail("/plugins/marketplace?item=nobody/nothing&kind=js");
+    detail("/plugins/marketplace?item=nobody/nothing&kind=page");
     expect(await screen.findByText("This item is not in the catalog")).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "Back to the list" })[0] as HTMLElement);
-    expect(where()).toBe("/plugins/marketplace?kind=js");
+    expect(where()).toBe("/plugins/marketplace?kind=page");
   });
 });
 

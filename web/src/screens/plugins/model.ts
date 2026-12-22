@@ -1,4 +1,4 @@
-import type { CatalogItem, CatalogKind, CatalogVersion, ChangeAction, ChangeOffers, KindOffer } from "../../api/plugins";
+import { PLUGIN_KINDS, pluginKindOf, pluginKindOfCatalog, type CatalogItem, type CatalogKind, type CatalogVersion, type ChangeAction, type ChangeOffers, type KindOffer, type PluginKind } from "../../api/plugins";
 
 // What the Plugins page does with the catalog (PLG-15, PLG-29 design): the id as a person reads it, the kind's family
 // and chip, what this machine offers per kind, how a row stands, which versions the menu offers and what each one does,
@@ -20,7 +20,9 @@ export function slugOf(id: string): string {
   return /^[a-z0-9-]+[/.](.+)$/.exec(id)?.[1] ?? id;
 }
 
-/** The four groups a kind belongs to, and the four tabs after All. */
+/** The four groups the change API knows a catalog kind by (`kinds` of `plugins/changes`, `kind` of a change): `js` is
+ * a page, `python` every package (a connector, a package dataset, an execution algorithm). Never shown: the page shows
+ * the five kinds. */
 export type Family = "js" | "python" | "profile" | "dataset";
 
 export function familyOf(kind: CatalogKind): Family {
@@ -36,25 +38,30 @@ export function familyOf(kind: CatalogKind): Family {
   }
 }
 
+/** The five kinds the page shows, in chip order. */
+export const KINDS: readonly PluginKind[] = PLUGIN_KINDS;
+
 /** The word on a kind's chip. */
-export const KIND_LABEL: Record<CatalogKind, string> = {
-  js: "Plugin",
-  source: "Data",
-  execution: "Execution",
-  connector: "Broker",
+export const KIND_LABEL: Record<PluginKind, string> = {
   profile: "Profile",
+  connector: "Connector",
   dataset: "Dataset",
+  execution: "Execution",
+  page: "Page",
 };
 
 /** The icon beside it: a shape as well as the word, never colour alone. */
 export const KIND_ICON = {
-  js: "puzzle",
-  source: "database",
-  execution: "layers",
-  connector: "plug",
   profile: "sliders",
-  dataset: "grid",
-} as const satisfies Record<CatalogKind, string>;
+  connector: "plug",
+  dataset: "database",
+  execution: "layers",
+  page: "puzzle",
+} as const satisfies Record<PluginKind, string>;
+
+/** The kind an item or a catalog kind is shown as: one of the five. */
+export const shownKind = (of: CatalogKind | PluginKind | Pick<CatalogItem, "kind" | "plugin_kind">): PluginKind =>
+  typeof of === "string" ? pluginKindOfCatalog(of) : pluginKindOf(of);
 
 export type PluginsTab = "all" | Family;
 
@@ -87,8 +94,8 @@ export const DESKTOP_APP = "The desktop app changes no plugin: run this command 
 
 function gitReason(offers: ChangeOffers): string {
   return offers.git === null
-    ? "JS plugins need git 2.43 or newer, and no git was found on this PC. Install git, then reload this page."
-    : `JS plugins need git 2.43 or newer; this PC has git ${offers.git}. Update git, then reload this page.`;
+    ? "Page plugins need git 2.43 or newer, and no git was found on this PC. Install git, then reload this page."
+    : `Page plugins need git 2.43 or newer; this PC has git ${offers.git}. Update git, then reload this page.`;
 }
 
 function reasonOf(offer: KindOffer, offers: ChangeOffers): string {

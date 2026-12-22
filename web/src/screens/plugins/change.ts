@@ -1,7 +1,7 @@
-import { reasonOf as refusalReason, type ChangeAction, type ChangeJobState, type ChangeKind, type ChangePrepared, type ChangeStage } from "../../api/plugins";
+import { pluginKindOf, reasonOf as refusalReason, type CatalogItem, type ChangeAction, type ChangeJobState, type ChangeKind, type ChangePrepared, type ChangeStage } from "../../api/plugins";
 import type { ErrorView } from "../../design/contract/common";
 import { formatCount, plural } from "../shared/format";
-import { displayId, shortCommit } from "./model";
+import { displayId, KIND_LABEL, shortCommit } from "./model";
 import { pairingStep, type Pairing, type PairingAction } from "./pairing";
 
 // The change modal's data (PLG-15, the PLG-05 design): the title and the main button, what must be ticked before the
@@ -77,21 +77,25 @@ export function stopsOf(kind: string): readonly string[] {
     case "dataset":
       return ["The dataset it made, and its bars: a backtest that reads it no longer runs"];
     default:
-      return ["What it adds to vth: its data source, execution algorithms or broker connector", "The package in the Python environment of vth"];
+      return ["What it adds to vth: its connector, dataset source or execution algorithms", "The package in the Python environment of vth"];
   }
 }
 
-/** The kind of a review, in words: every package kind is a Python package. */
-export function kindText(kind: string): string {
+/** The kind of a review, in words: one of the five kinds, the item's own when the page knows the item. A package the
+ * page does not know (the review names only `python`) is a connector, a dataset or an execution algorithm. */
+export function kindText(kind: string, item?: Pick<CatalogItem, "kind"> & Partial<Pick<CatalogItem, "plugin_kind">> | null): string {
+  if (item) {
+    return KIND_LABEL[pluginKindOf(item)];
+  }
   switch (kind) {
     case "js":
-      return "JS plugin";
+      return KIND_LABEL.page;
     case "profile":
-      return "Market profile";
+      return KIND_LABEL.profile;
     case "dataset":
-      return "Dataset";
+      return KIND_LABEL.dataset;
     default:
-      return "Python package";
+      return "Connector, dataset or execution package";
   }
 }
 

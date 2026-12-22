@@ -21,9 +21,9 @@ also streams with `--ndjson`.
 |---|---|---|
 | `list` | Registered connectors with fields, auth steps and capabilities | `vt.connectors.list.v1` |
 | `show <id>` | One connector descriptor | `vt.connectors.show.v1` |
-| `add <id> --account NAME --env sandbox\|live [--fields-file PATH\|-] [--field k=v ...] [--caps-currency C]` | Create an account and store its fields encrypted | `vt.connectors.change.v1` |
+| `add <id> --account NAME --env sandbox\|live [--fields-file PATH\|-] [--fields-env-file PATH] [--field k=v ...] [--caps-currency C]` | Create an account and store its fields encrypted | `vt.connectors.change.v1` |
 | `accounts` | Every account of the home, redacted | `vt.connectors.accounts.v1` |
-| `auth <id>:<account> [--fields-file PATH\|-] [--field k=v ...]` | Complete the pending auth step; print the next one | `vt.connectors.auth.v1` |
+| `auth <id>:<account> [--fields-file PATH\|-] [--fields-env-file PATH] [--field k=v ...]` | Complete the pending auth step; print the next one | `vt.connectors.auth.v1` |
 | `enable <id>:<account> --max-order-value N --caps-currency C [--max-orders-per-day N] [--max-notional-per-day N] [--live --i-understand-live-risk]` | Set the caps, their currency and `live_enabled` | `vt.connectors.change.v1` |
 | `disable <id>:<account>` | Clear `live_enabled`; the caps stay | `vt.connectors.change.v1` |
 | `halt <id>:<account> [--reason TEXT]` | Write the halt file: every submit is refused | `vt.connectors.change.v1` |
@@ -46,6 +46,7 @@ form. Remote (phone) mode cannot send stdin, so it cannot complete a secret step
 |---|---|---|
 | `--fields-file PATH` | Secrets | A JSON object of strings, `{"api_key": "...", "api_secret": "..."}`. The file must be `0600`; a file other users can read is refused. |
 | `--fields-file -` | Secrets from a program | The same object on stdin. |
+| `--fields-env-file PATH` | The demo connectors' keys from an env file | `binance-sandbox` and `dnse-sandbox` only; see [2.1](#21-the-sandbox-keys-from-an-env-file). |
 | `VT_CONNECTORS_<ID>_<FIELD>` | Secrets from the environment | `fake-otp` field `api_key` is `VT_CONNECTORS_FAKE_OTP_API_KEY`. Used, never stored; shown as `source: "env"`. |
 | `--field name=value` | Tests and non-secret values | Visible in the process list and shell history; a secret field passed this way prints a notice on stderr. `--field name=@-` is not supported. |
 | A prompt | A person at a terminal | Only when stdin is a terminal. Secret fields are read without echo; a `select` field accepts only its `options` and a `pattern` is enforced. |
@@ -59,6 +60,40 @@ such as `***7890`.
 
 The credential store is `$VT_HOME/connectors/<connector>-<account>.enc`, AES-GCM encrypted with the key
 `VT_CONNECTORS_KEY` (base64 of 32 bytes) when it is set, else `$VT_HOME/connectors/key` (created `0600`).
+
+### 2.1 The sandbox keys from an env file
+
+`connectors add`, `auth` and `test` take `--fields-env-file PATH` for the two demo connectors only.
+It reads fixed names from the file and nothing else:
+
+| Connector | `api_key` from | `api_secret` from |
+|---|---|---|
+| `binance-sandbox` | `BINANCE_API_KEY` | `BINANCE_API_SECRET` |
+| `dnse-sandbox` | `DNSE_API_KEY` | `DNSE_API_SECRET` |
+
+```sh
+chmod 600 sandbox.env
+vth connectors add binance-sandbox --account demo --env sandbox --fields-env-file sandbox.env
+vth connectors add dnse-sandbox --account demo --env sandbox --fields-env-file sandbox.env
+vth connectors auth dnse-sandbox:demo        # type the OTP method and the code at the prompt
+```
+
+- Every other connector is refused (`CONNECTOR_CONFIG`, `details.field: "fields_env_file"`) before the
+  file is opened: those generic names may hold a live key.
+- The id must resolve to core's own sandbox class at its sandbox host (`testnet.binance.vision`,
+  `openapi-uat.dnse.com.vn`), the same proof demo-only mode uses ([demo_only.md](../demo_only.md));
+  otherwise the option is refused with `details.reason: "sandbox_endpoint"` and nothing is read.
+- The file is named only on a command a person types on their own terminal, as `--fields-file PATH`:
+  the gateway, the web and desktop apps, the phone and bots are refused. It must be `0600`; a file
+  other users can read is refused.
+- Lines are `NAME=value`, `export NAME=value` or a quoted value; `#` starts a comment. Lines with other
+  names are skipped without reading their values; when a name repeats, the last one wins. Both names
+  must have a value, else the error lists the missing names in `details.missing`.
+- No value is printed, logged or put in an error. The values are stored encrypted as with
+  `--fields-file`; `connectors accounts` shows them as `present`, never their value.
+- It does not combine with `--fields-file`; `--field` values still replace its values.
+- The DNSE one-time code is never read from a file: `auth` refuses the option while the account waits
+  for the `otp` step, and `connectors auth dnse-sandbox:demo` prompts for the code at the terminal.
 
 ## 3. Authentication steps
 

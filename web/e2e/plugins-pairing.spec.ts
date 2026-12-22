@@ -9,8 +9,9 @@ import { fileURLToPath } from "node:url";
 // Pairing the Plugins page (PLG-45, docs/api/plugins-changes.md "Pairing the page"), on a server of its own that can
 // pair (plugin_catalog.py serve-paired): its terminal is a file, where the spec reads the code as a person reads it.
 // A Python package, a profile and a dataset are installed by click, each through the same review modal, after the page
-// was paired with the code; then each is removed. The package is a real prebuilt wheel, installed by pip into the
-// fixture's own Python environment. No network.
+// was paired with the code; then each is removed. The package is built by pip from its source and installed into the
+// fixture's own Python environment. First, a second server reads the same entries from a catalog index of version 2:
+// the page shows the same cards with the same five kinds. No network.
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
@@ -32,6 +33,35 @@ let base = "";
 
 test.describe.configure({ mode: "serial" });
 
+/** `plugin_catalog.py <folder> <mode> <port>` on a free port, once it answers `/healthz`. */
+async function start(folder: string, mode: "serve" | "serve-paired", env: Record<string, string> = {}): Promise<{ child: ChildProcess; at: string }> {
+  const port = await freePort();
+  const child = spawn(python(), [join(here, "plugin_catalog.py"), folder, mode, String(port)], {
+    cwd: root,
+    env: { ...process.env, PYTHONPATH: root, ...env },
+    stdio: "ignore",
+  });
+  const at = `http://127.0.0.1:${port}`;
+  for (let attempt = 0; attempt < 600; attempt += 1) {
+    try {
+      if ((await fetch(`${at}/healthz`)).ok) return { child, at };
+    } catch {
+      // not up yet
+    }
+    await new Promise((wait) => setTimeout(wait, 100));
+  }
+  throw new Error("the server did not answer /healthz");
+}
+
+async function stop(child: ChildProcess | undefined) {
+  if (child && child.exitCode === null) {
+    const gone = new Promise((done) => child.once("exit", done));
+    child.kill("SIGTERM");
+    await Promise.race([gone, new Promise((wait) => setTimeout(wait, 5_000))]);
+    if (child.exitCode === null) child.kill("SIGKILL");
+  }
+}
+
 test.beforeAll(async () => {
   test.setTimeout(180_000);
   work = mkdtempSync(join(tmpdir(), "vth-plugins-pairing-"));
@@ -39,31 +69,13 @@ test.beforeAll(async () => {
     const built = spawnSync("npm", ["run", "build"], { cwd: join(root, "web"), encoding: "utf8" });
     if (built.status !== 0) throw new Error(`npm run build failed: ${built.stderr}`);
   }
-  const port = await freePort();
-  server = spawn(python(), [join(here, "plugin_catalog.py"), work, "serve-paired", String(port)], {
-    cwd: root,
-    env: { ...process.env, PYTHONPATH: root },
-    stdio: "ignore",
-  });
-  base = `http://127.0.0.1:${port}`;
-  for (let attempt = 0; attempt < 600; attempt += 1) {
-    try {
-      if ((await fetch(`${base}/healthz`)).ok) return;
-    } catch {
-      // not up yet
-    }
-    await new Promise((wait) => setTimeout(wait, 100));
-  }
-  throw new Error("the server did not answer /healthz");
+  const started = await start(work, "serve-paired");
+  server = started.child;
+  base = started.at;
 });
 
 test.afterAll(async () => {
-  if (server && server.exitCode === null) {
-    const gone = new Promise((done) => server?.once("exit", done));
-    server.kill("SIGTERM");
-    await Promise.race([gone, new Promise((wait) => setTimeout(wait, 5_000))]);
-    if (server.exitCode === null) server.kill("SIGKILL");
-  }
+  await stop(server);
   if (work) rmSync(work, { recursive: true, force: true });
 });
 
@@ -135,9 +147,59 @@ function installedTwap(): boolean {
 /** What a page keeps in the browser's storage. */
 const kept = (page: Page) => page.evaluate(() => `${JSON.stringify({ ...localStorage })} ${JSON.stringify({ ...sessionStorage })}`.toUpperCase());
 
+/** What the page shows of each card of the marketplace: its title and its kind's word, in the page's order. */
+async function cards(page: Page): Promise<string[]> {
+  await expect(page.getByRole("article").first()).toBeVisible({ timeout: 30_000 });
+  return page.getByRole("article").evaluateAll((articles) =>
+    articles.map((article) => `${article.querySelector("h2, h3")?.textContent ?? ""} | ${article.querySelector("[data-kind]")?.textContent ?? ""}`),
+  );
+}
+
+/** The fields of a listing entry both catalog versions must give alike (the folders and the revision differ). */
+type Entry = { id: string; title: string; kind: string; plugin_kind: string; latest: string; summary: string; tags: string[]; versions: { version: string; yanked: boolean }[] };
+const fields = ({ id, title, kind, plugin_kind, latest, summary, tags, versions }: Entry): Entry => ({
+  id,
+  title,
+  kind,
+  plugin_kind,
+  latest,
+  summary,
+  tags,
+  versions: versions.map(({ version, yanked }) => ({ version, yanked })),
+});
+
+test("a catalog index of version 2 and one of version 1 with the same entries show the same marketplace", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const other = mkdtempSync(join(tmpdir(), "vth-plugins-v2-"));
+  const v2 = await start(other, "serve", { VTH_E2E_CATALOG: "v2" });
+  try {
+    const read = async (at: string) => ((await (await fetch(`${at}/api/v1/plugins/catalog?kind=all`, { headers: { "X-Requested-By": "vth-ui" } })).json()) as { entries: Entry[] }).entries.map(fields);
+    const [one, two] = [await read(base), await read(v2.at)];
+    expect(one.map((entry) => entry.id).sort()).toEqual(["equitysi/binance-spot", "equitysi/yahoo-chart", "kimnt93.twap", "kimnt93/dnse-data", "kimnt93/tight-spot", "kimnt93/vn30"]);
+    expect(two).toEqual(one);
+    expect(new Set(two.map((entry) => entry.plugin_kind))).toEqual(new Set(["page", "execution", "profile", "dataset"]));
+    const shown: string[][] = [];
+    for (const at of [base, v2.at]) {
+      const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+      await page.goto(`${at}/plugins/marketplace`);
+      await expect(page.getByRole("heading", { level: 1, name: "Marketplace" })).toBeVisible();
+      const kinds = page.getByRole("group", { name: "Kind" }).getByRole("button");
+      expect((await kinds.allTextContents()).map((word) => word.replace(/\d+$/, ""))).toEqual(["Profile", "Connector", "Dataset", "Execution", "Page"]);
+      shown.push(await cards(page));
+      await page.close();
+    }
+    expect(shown[0]!.length).toBe(6);
+    expect(shown[1]).toEqual(shown[0]);
+    expect(shown[0]!.map((card) => card.split(" | ")[1])).toEqual(expect.arrayContaining(["Page", "Execution", "Profile", "Dataset"]));
+  } finally {
+    await stop(v2.child);
+    rmSync(other, { recursive: true, force: true });
+  }
+});
+
 test("a package: pair with the terminal's code, install by click through the review, then remove", async ({ browser }) => {
   test.setTimeout(420_000);
-  const { page, seen } = await plugins(browser, "source,execution,connector");
+  const { page, seen } = await plugins(browser, "connector,dataset,execution");
   await expect(page.getByText("Packages, profiles and datasets ask for a code first")).toBeVisible({ timeout: 30_000 });
   await row(page, "TWAP orders").getByRole("button", { name: "Install TWAP orders" }).click();
   const dialog = page.getByRole("dialog");
@@ -188,7 +250,7 @@ test("a profile and a dataset: one pairing, install each by click through the re
   await row(page, "Tight spot").getByRole("button", { name: "Install Tight spot" }).click();
   const code = await pair(dialog, before);
   await expect(dialog.getByText("What it changes")).toBeVisible({ timeout: 60_000 });
-  await expect(dialog.getByText("Market profile", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Profile", { exact: true })).toBeVisible();
   await expect(dialog.getByText("tight_spot", { exact: true })).toBeVisible();
   await confirm(dialog, /^Install kimnt93\/tight-spot 1\.0\.0 \([0-9a-f]{7}\)$/, "Installed kimnt93/tight-spot 1.0.0");
   await expect(row(page, "Tight spot").getByText("Installed 1.0.0")).toBeVisible({ timeout: 30_000 });

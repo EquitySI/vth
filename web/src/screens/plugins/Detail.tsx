@@ -1,5 +1,7 @@
 import { useState } from "react";
-import type { CatalogItem, CatalogVersion, PluginsApi } from "../../api/plugins";
+import { pluginKindOf, type CatalogItem, type CatalogVersion, type PluginsApi } from "../../api/plugins";
+import type { ProfileSource } from "../../api/profiles";
+import type { ProfileRow } from "../../design/contract/profiles";
 import { Badge, Button, Card, Columns, EmptyState, Heading, KeyValue, Notice, Screen, Select, Skeleton, Stack, Text } from "../../design/primitives";
 import { ErrorNotice } from "../overview/ErrorNotice";
 import { useResource } from "../shared/resource";
@@ -11,12 +13,12 @@ import type { PluginsContext } from "./Plugins";
 import { KindChip, OwnerBadge, PluginId } from "./parts/Badges";
 import { HostChips, IconLine } from "./parts/Hosts";
 import { Cover, ShotViewer, type ShotItem } from "./parts/Pictures";
-import { ExtLink, PlainText } from "./parts/Words";
+import { ExtLink, MarkdownText, PlainText, pictureResolver } from "./parts/Words";
 
 // The detail of one catalog item (PLG-30, the PLG-29 design; `/plugins?item=<id>&version=<v>`). The left column says
 // what it is (its pictures, the owner's badge, the kind, the id, the summary) and, directly under that, how it is
-// installed: the command the click runs and the same thing by hand. Then the description and the changelog as plain
-// text, and what it needs. The right column is the install card (one primary action by state and the version) and the
+// installed: the command the click runs and the same thing by hand. Then the description in markdown (no HTML, pictures
+// only from the asset route), a profile's fields, the changelog as plain text, and what it needs. The right column is the install card (one primary action by state and the version) and the
 // facts. A kind that does not change by click here says why and keeps its command; nothing is a dead button.
 
 export const DESCRIPTION_LIMIT = 8_000;
@@ -26,7 +28,8 @@ const BACK = "Back to the list";
 
 export interface DetailProps {
   context: PluginsContext;
-  api: Pick<PluginsApi, "entry">;
+  /** `profiles` reads the fields of an installed profile; left out, a profile's detail says where to see them. */
+  api: Pick<PluginsApi, "entry"> & Partial<Pick<PluginsApi, "profiles">>;
   id: string;
   /** The version the address names; null: the latest. */
   version: string | null;
@@ -119,7 +122,7 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
         ) : null}
         <Stack direction="row" gap={2} align="center" wrap>
           <OwnerBadge tier={item.tier} />
-          <KindChip kind={item.kind} />
+          <KindChip kind={pluginKindOf(item)} />
           <Standing item={item} broken={context.broken.has(item.id)} />
         </Stack>
         <Text variant="mono" size="lg">
@@ -131,13 +134,21 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
       {text.state.error && !text.state.data ? <ErrorNotice tone="warning" title="The description did not load" error={text.state.error} onRetry={text.retry} /> : null}
       <Stack gap={2}>
         <Heading level={2}>Description</Heading>
-        <Text size="sm" tone="muted">{`Plain text, up to ${DESCRIPTION_LIMIT.toLocaleString("en-US")} characters. Nothing in it is run or linked.`}</Text>
+        <Text size="sm" tone="muted">{`Markdown, up to ${DESCRIPTION_LIMIT.toLocaleString("en-US")} characters. No HTML or script in it is run; a link opens only an https address.`}</Text>
         {text.state.data === null && !text.state.error ? <Skeleton label="Loading the description" shape="text" rows={3} /> : null}
         {text.state.data && description === null ? <Text tone="muted">The author wrote no description.</Text> : null}
         {description !== null ? (
-          <PlainText label="Description" text={description} limit={DESCRIPTION_LIMIT} expanded={open.description} onToggle={() => setOpen({ ...open, description: !open.description })} />
+          <MarkdownText
+            label="Description"
+            text={description}
+            limit={DESCRIPTION_LIMIT}
+            pictureOf={pictureResolver(pictures.flatMap((picture) => (picture.url ? [picture.url] : [])))}
+            expanded={open.description}
+            onToggle={() => setOpen({ ...open, description: !open.description })}
+          />
         ) : null}
       </Stack>
+      {pluginKindOf(item) === "profile" ? <ProfileFacts item={item} read={props.api.profiles} now={props.now} /> : null}
       <Stack gap={2}>
         <Heading level={2}>Changelog</Heading>
         <Text size="sm" tone="muted">{`Plain text, up to ${CHANGELOG_LIMIT.toLocaleString("en-US")} characters in all.`}</Text>
@@ -311,6 +322,64 @@ function Side(props: DetailProps & { item: CatalogItem; row: CatalogVersion; cli
           ]}
         />
       </Card>
+    </Stack>
+  );
+}
+
+/** The row of `vth profiles list` that a catalog profile installed: the built-in market it names, else the file whose
+ * plugin is this item. Null when this PC has none. */
+export function profileRowOf(item: CatalogItem, rows: readonly (ProfileRow & ProfileSource)[]): (ProfileRow & ProfileSource) | null {
+  const builtIn = item.versions.find((row) => row.built_in !== null)?.built_in ?? null;
+  return rows.find((row) => (builtIn !== null ? row.builtin && row.id === builtIn : row.plugin === item.id)) ?? null;
+}
+
+const number = (value: number): string => value.toLocaleString("en-US", { maximumFractionDigits: 10 });
+
+/** The fields of a profile's `profile.yaml` as this PC's installed file holds them (`vth profiles list`). */
+export function profileFields(row: ProfileRow): { label: string; value: string; mono?: boolean }[] {
+  const fields = row.profile;
+  if (fields === null) {
+    return [{ label: "Market", value: row.id, mono: true }];
+  }
+  return [
+    { label: "Market", value: fields.market_id || row.id, mono: true },
+    { label: "Kind", value: row.kind },
+    ...(row.settlement_days === null ? [] : [{ label: "Settlement", value: `T+${row.settlement_days}` }]),
+    { label: "Currency", value: fields.currency, mono: true },
+    { label: "Time zone", value: fields.timezone, mono: true },
+    { label: "Quantity step", value: number(fields.lot_size) },
+    { label: "Smallest order", value: number(fields.min_qty) },
+    { label: "Smallest value", value: number(fields.min_notional) },
+    { label: "Price step", value: fields.tick_size === null ? "None" : number(fields.tick_size) },
+    { label: "Taker fee", value: `${number(fields.taker_fee_bps)} bps` },
+    { label: "Maker fee", value: `${number(fields.maker_fee_bps)} bps` },
+    { label: "Short selling", value: fields.allow_short ? "Allowed" : "Not allowed" },
+    { label: "Max leverage", value: `${number(fields.max_leverage)}x` },
+  ];
+}
+
+/** A profile's fields, read from the profile file this PC installed from it; its change log is the Changelog below. */
+function ProfileFacts({ item, read, now }: { item: CatalogItem; read: PluginsApi["profiles"] | undefined; now: () => string }) {
+  const builtIn = item.versions.some((row) => row.built_in !== null);
+  const rows = useResource((_signal) => (read && (item.installed || builtIn) ? read() : Promise.resolve([])), { now });
+  const row = rows.state.data ? profileRowOf(item, rows.state.data) : null;
+  return (
+    <Stack gap={2}>
+      <Heading level={2}>Profile</Heading>
+      <Text size="sm" tone="muted">
+        The fields of its profile.yaml, as the profile file on this PC holds them. The changelog below lists what each version changed.
+      </Text>
+      {rows.state.data === null && !rows.state.error ? <Skeleton label="Loading the profile" shape="text" rows={3} /> : null}
+      {rows.state.error && !rows.state.data ? <ErrorNotice tone="warning" title="The profile did not load" error={rows.state.error} onRetry={rows.retry} /> : null}
+      {rows.state.data && row === null ? (
+        <Text tone="muted">{item.installed || builtIn ? "This PC has no profile file of it." : "Its fields show here once it is installed. The review before the install names its market."}</Text>
+      ) : null}
+      {row ? <KeyValue columns="auto" items={profileFields(row)} /> : null}
+      {row && row.problems.length > 0 ? (
+        <Notice tone="warning" title="The profile file does not load">
+          {row.problems.map((problem) => `${problem.field}: ${problem.message}`).join("; ")}
+        </Notice>
+      ) : null}
     </Stack>
   );
 }

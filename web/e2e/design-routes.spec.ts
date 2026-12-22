@@ -146,7 +146,7 @@ const WEB_LANDS: Record<string, [now: string, why: string]> = {
   "/schedules": ["/schedules", SCHEDULES],
   "/schedules?schedule=father%3Amorning-brief": ["/schedules?schedule=father%3Amorning-brief", SCHEDULES],
   "/plugins?tab=all": ["/plugins/marketplace", PLUGINS],
-  "/plugins?tab=python": ["/plugins/marketplace?kind=source,execution,connector", PLUGINS],
+  "/plugins?tab=python": ["/plugins/marketplace?kind=connector,dataset,execution", PLUGINS],
   "/plugins?tab=profile": ["/plugins/marketplace?kind=profile", PLUGINS],
   "/plugins?tab=dataset&q=vn30": ["/plugins/marketplace?q=vn30&kind=dataset", PLUGINS],
   "/plugins?item=kimnt93/dnse-data&tab=all": ["/plugins/marketplace?item=kimnt93/dnse-data", PLUGINS],
