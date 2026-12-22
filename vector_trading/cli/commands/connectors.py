@@ -7,8 +7,10 @@ output form and reads the process environment, which no connector module does (S
 
 Secrets come from ``--fields-file PATH`` (a 0600 JSON object) or ``--fields-file -`` (stdin), so
 they stay out of the process list and the shell history; ``--field name=value`` is for tests and
-non-secret values. A missing field is prompted for only when stdin is a terminal; otherwise the
-command fails with ``CONNECTOR_CONFIG`` naming the missing fields. No value is ever printed.
+non-secret values. ``--fields-env-file PATH`` (a 0600 env file) gives the API key and secret of the
+two demo connectors only, from the fixed names of ``connectors.env_aliases``. A missing field is
+prompted for only when stdin is a terminal; otherwise the command fails with ``CONNECTOR_CONFIG``
+naming the missing fields. No value is ever printed.
 
 This module does not use ``from __future__ import annotations``: Typer reads the real
 annotation objects.
@@ -61,6 +63,15 @@ FieldsFile = Annotated[
         "--fields-file",
         help="A JSON object of field values: a 0600 file (on your own terminal only), or - "
         "for stdin.",
+    ),
+]
+FieldsEnvFile = Annotated[
+    str | None,
+    typer.Option(
+        "--fields-env-file",
+        help="An env file (0600, on your own terminal only) holding BINANCE_API_KEY and "
+        "BINANCE_API_SECRET for binance-sandbox, or DNSE_API_KEY and DNSE_API_SECRET for "
+        "dnse-sandbox. Only those names are read; every other connector is refused.",
     ),
 ]
 
@@ -282,6 +293,24 @@ def _parse_field_items(items: Sequence[str] | None) -> dict[str, str]:
     return values
 
 
+def _private_text(path: str, what: str, field: str) -> str:
+    """The text of a file other users cannot read; the mode is read from the open file."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            if os.name == "posix" and os.fstat(handle.fileno()).st_mode & 0o077:
+                raise _config_error(
+                    f"the {what} {path} can be read by other users. Run 'chmod 600 "
+                    f"{path}' and retry.",
+                    field,
+                )
+            return handle.read()
+    except OSError:
+        raise _config_error(f"cannot read the {what} {path}. Check the path.", field) from None
+    except UnicodeDecodeError:
+        # Dropped, not chained: the decode error quotes bytes of the file.
+        raise _config_error(f"the {what} {path} is not UTF-8 text.", field) from None
+
+
 def _read_fields_file(env: Env, path: str) -> dict[str, str]:
     """The JSON object of ``--fields-file``; a file must not be readable by other users."""
     if path == "-":
@@ -290,20 +319,7 @@ def _read_fields_file(env: Env, path: str) -> dict[str, str]:
     else:
         c.local_file(path, "--fields-file", "PATH", "Pass the fields as - on standard input.")
         origin = path
-        file = Path(path)
-        try:
-            mode = file.stat().st_mode
-            if os.name == "posix" and mode & 0o077:
-                raise _config_error(
-                    f"the fields file {path} can be read by other users. Run 'chmod 600 "
-                    f"{path}' and retry.",
-                    "fields_file",
-                )
-            text = file.read_text(encoding="utf-8")
-        except OSError:
-            raise _config_error(
-                f"cannot read the fields file {path}. Check the path.", "fields_file"
-            ) from None
+        text = _private_text(path, "fields file", "fields_file")
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
@@ -334,6 +350,53 @@ def _file_fields(env: Env, fields_file: str | None) -> dict[str, str]:
     return _read_fields_file(env, fields_file) if fields_file is not None else {}
 
 
+def _env_file_fields(
+    env: Env,
+    path: str | None,
+    connector_id: str,
+    environment: str | None,
+    fields_file: str | None,
+) -> dict[str, str]:
+    """The ``--fields-env-file`` values (none without the option): the demo connectors only.
+
+    The connector, its class and its endpoint are checked before the file is touched: the id
+    must be in the alias map, and ``demo_guard.require_demo_endpoint`` must accept the class the
+    id resolves to in ``environment`` (the stored account's, or the add's) at its default URL.
+    """
+    from vector_trading.connectors import demo_guard
+    from vector_trading.connectors.env_aliases import env_aliases, fields_from_env_text
+    from vector_trading.connectors.errors import AccountHalted
+    from vector_trading.connectors.registry import default_environment
+
+    if path is None:
+        return {}
+    if fields_file is not None:
+        raise _config_error("pass --fields-file or --fields-env-file, not both.", "fields_env_file")
+    env_aliases(connector_id)
+    chosen = default_environment(connector_id) if environment is None else _environment(environment)
+    cls = _connector_class(connector_id, chosen)
+    try:
+        base_url = demo_guard.class_base_url(cls, chosen)
+        demo_guard.require_demo_endpoint(connector_id, chosen, cls, base_url)
+    except AccountHalted:
+        host = demo_guard.DEMO_ENDPOINTS[connector_id]
+        raise _config_error(
+            f"--fields-env-file gives keys only to core's {connector_id} connector in sandbox "
+            f"at https://{host}, and '{connector_id}' {chosen.value} does not resolve to it. "
+            "Nothing was read.",
+            "fields_env_file",
+            reason="sandbox_endpoint",
+        ) from None
+    if path == "-":
+        raise _config_error(
+            "--fields-env-file takes a file path; for standard input use --fields-file -.",
+            "fields_env_file",
+        )
+    c.local_file(path, "--fields-env-file", "PATH", "Pass the fields with --fields-file -.")
+    text = _private_text(path, "env file", "fields_env_file")
+    return fields_from_env_text(connector_id, text)
+
+
 def _inputs(
     env: Env, cls: type["Connector"], items: Sequence[str] | None, from_file: dict[str, str]
 ) -> dict[str, str]:
@@ -356,16 +419,20 @@ def _prompt_field(spec: "FieldSpec") -> str:
     label = spec.label
     if spec.options:
         label = f"{label} ({'/'.join(spec.options)})"
+    # An optional field takes an empty answer: it is then left out.
+    default = spec.default if spec.default is not None or spec.required else ""
     while True:
         value = str(
             typer.prompt(
                 label,
-                default=spec.default,
+                default=default,
                 hide_input=spec.secret,
                 err=True,
                 show_default=not spec.secret,
             )
         )
+        if not value and not spec.required:
+            return value
         if spec.options and value not in spec.options:
             typer.echo(f"{spec.name} must be one of {', '.join(spec.options)}.", err=True)
             continue
@@ -383,23 +450,35 @@ def _complete(
     what: str,
     step: Mapping[str, Any] | None = None,
 ) -> dict[str, str]:
-    """Prompt for the required fields not in ``present``, or fail naming them on a pipe."""
+    """Prompt for the required fields not in ``present``, or fail naming them on a pipe.
+
+    At a terminal an optional one-time code is asked for too (DNSE ``passcode``): an empty answer
+    leaves it out, which asks the venue to send one where the step allows it.
+    """
+    from vector_trading.connectors.models import FieldKind
+
+    if _can_prompt(env):
+        asked = [
+            spec
+            for spec in specs
+            if spec.name not in present and (spec.required or spec.kind is FieldKind.OTP)
+        ]
+        answers = {spec.name: _prompt_field(spec) for spec in asked}
+        return {name: value for name, value in answers.items() if value}
     missing = [spec for spec in specs if spec.required and spec.name not in present]
     if not missing:
         return {}
-    if not _can_prompt(env):
-        names = [spec.name for spec in missing]
-        details: dict[str, Any] = {"missing": names}
-        if step is not None:
-            details["step"] = dict(step)
-        raise _config_error(
-            f"{what} needs the field(s) {', '.join(names)}. Stdin is not a terminal, so nothing "
-            "is prompted: pass them with --fields-file PATH (a 0600 JSON object) or "
-            "--fields-file - on stdin.",
-            names[0],
-            **details,
-        )
-    return {spec.name: _prompt_field(spec) for spec in missing}
+    names = [spec.name for spec in missing]
+    details: dict[str, Any] = {"missing": names}
+    if step is not None:
+        details["step"] = dict(step)
+    raise _config_error(
+        f"{what} needs the field(s) {', '.join(names)}. Stdin is not a terminal, so nothing "
+        "is prompted: pass them with --fields-file PATH (a 0600 JSON object) or "
+        "--fields-file - on stdin.",
+        names[0],
+        **details,
+    )
 
 
 def _read_order(env: Env, value: str) -> Any:
@@ -849,6 +928,7 @@ def add(app: typer.Typer) -> None:
         ] = None,
         field: FieldOpt = None,
         fields_file: FieldsFile = None,
+        fields_env_file: FieldsEnvFile = None,
         caps_currency: Annotated[
             str | None,
             typer.Option(
@@ -869,6 +949,9 @@ def add(app: typer.Typer) -> None:
         from vector_trading.connectors.registry import default_environment
 
         from_file = _file_fields(env, fields_file)
+        from_file.update(
+            _env_file_fields(env, fields_env_file, connector_id, environment, fields_file)
+        )
         chosen = (
             default_environment(connector_id) if environment is None else _environment(environment)
         )
@@ -931,6 +1014,7 @@ def add(app: typer.Typer) -> None:
         target: Target,
         field: FieldOpt = None,
         fields_file: FieldsFile = None,
+        fields_env_file: FieldsEnvFile = None,
         resend: Annotated[
             bool,
             typer.Option(
@@ -947,8 +1031,22 @@ def add(app: typer.Typer) -> None:
         service = _service(env)
         view = service.get_account(ref.key)
         cls = _account_class(ref.connector, _environment(str(view["environment"])))
-        inputs = _inputs(env, cls, field, from_file)
+        from_file.update(
+            _env_file_fields(
+                env, fields_env_file, ref.connector, str(view["environment"]), fields_file
+            )
+        )
         step = None if resend else _step_to_complete(cls, view)
+        not_credentials = step is not None and step.kind.value != "credentials"
+        if fields_env_file is not None and (resend or not_credentials):
+            waiting = "a new code" if step is None else f"step '{step.id}'"
+            raise _config_error(
+                f"--fields-env-file gives the API key and secret of the credentials step, and "
+                f"'{ref.key}' waits for {waiting}. Run 'vth connectors auth {ref.key}' without "
+                "it and type the code at the prompt.",
+                "fields_env_file",
+            )
+        inputs = _inputs(env, cls, field, from_file)
         if step is not None:
             present = set(inputs)
             if step.kind.value == "credentials":
