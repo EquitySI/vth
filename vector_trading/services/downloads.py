@@ -29,6 +29,7 @@ from vector_trading.services.settings import Settings
 from vector_trading.services.sources import SOURCES, Http, get_source
 from vector_trading.services.sources.base import (
     INTERVAL_SECONDS,
+    POLL_MIN_SECONDS,
     STORED,
     Bar,
     DownloadRequest,
@@ -37,6 +38,7 @@ from vector_trading.services.sources.base import (
     StreamBar,
     clean,
     parse_day,
+    poll_wait,
 )
 
 Progress = Callable[[float, str, dict[str, Any]], None]
@@ -831,9 +833,10 @@ def _keys(settings: Settings, dataset_id: str) -> pl.DataFrame:
     return _utc(data_service._read(settings.data_dir / f"{dataset_id}.parquet"))
 
 
-def poll_seconds(interval: str) -> float:
-    """How often a live dataset is checked: four times per bar, between 15 s and 5 min."""
-    return float(min(300, max(15, INTERVAL_SECONDS.get(interval, 60) // 4)))
+def _poll_seconds(meta: dict[str, Any], http: Http | None) -> float:
+    """How often a live dataset is checked: at the pace of its slowest source (``poll_wait``)."""
+    sources = {leg["source"] for leg in _meta_legs(meta)}
+    return max(poll_wait(get_source(source, http), meta["interval"]) for source in sources)
 
 
 def quotes(settings: Settings, dataset_id: str, http: Http | None = None) -> list[dict[str, Any]]:
@@ -903,6 +906,7 @@ def run_stream(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     sleep: Callable[[float], None] = time.sleep,
     max_batches: int | None = None,
+    catch_up: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Keep a downloaded dataset current from the vendor's realtime stream (Spec 27 section 5.2).
 
@@ -912,7 +916,8 @@ def run_stream(
     and into the dataset file through ``append_bars`` (Spec 41 section 2.2: a bar that ends
     before the dataset's first bar is not written there), and a ``bar`` event reports them; a
     bar still forming is never stored. ``quote`` events carry the latest prices. A broken link
-    is retried; five failures in a row end the feed."""
+    is retried; five failures in a row end the feed. ``catch_up`` runs before every connection:
+    a push carries only what happens from now on, so it loads the bars that closed meanwhile."""
     from vector_trading.extensions.contracts import append_bars
     from vector_trading.services.sources.mqtt import MqttError
 
@@ -1008,6 +1013,8 @@ def run_stream(
     while True:
         cancel.check()
         try:
+            if catch_up is not None:
+                catch_up()
             for batch in source.stream(market, symbols, interval, cancel):
                 failures = 0
                 batches += 1
@@ -1039,6 +1046,27 @@ def run_stream(
                 sleep(1.0)
 
 
+def check_live(settings: Settings, dataset_id: str) -> dict[str, Any]:
+    """The recipe of a dataset that a feed can keep current, or an error that says why not: it
+    came from no source, or a source of it only loads history (``modes``)."""
+    meta = _source_meta(settings, dataset_id, "to keep live")
+    for source in dict.fromkeys(leg["source"] for leg in _meta_legs(meta)):
+        if "realtime" not in get_source(source).modes:
+            raise ConfigError(
+                f"dataset '{dataset_id}' comes from the source '{source}', which only loads "
+                f"history. Bring it up to date with `vth data refresh {dataset_id}`."
+            )
+    return meta
+
+
+def _wait(seconds: float, cancel: Any, sleep: Callable[[float], None]) -> None:
+    """Sleep ``seconds`` a second at a time, so that a cancel is seen at once."""
+    while seconds > 0:
+        cancel.check()
+        sleep(min(1.0, seconds))
+        seconds -= 1.0
+
+
 def run_live(
     settings: Settings,
     dataset_id: str,
@@ -1057,12 +1085,23 @@ def run_live(
     logged and retried at the next poll; five in a row end the feed. A dataset with several legs
     is always polled, even when a vendor of one of them can push bars."""
     say = log or (lambda message: None)
-    meta = _source_meta(settings, dataset_id, "to keep live")
+    meta = check_live(settings, dataset_id)
     if not meta.get("legs"):
         pushed = get_source(meta["source"], http)
         if pushed.streams:
-            return run_stream(settings, dataset_id, meta, pushed, cancel, emit, say)
-    wait = max(1.0, poll if poll is not None else poll_seconds(meta["interval"]))
+            loaded = float("-inf")
+
+            def catch_up() -> None:
+                nonlocal loaded  # a link that keeps breaking asks for history no faster than a poll
+                _wait(POLL_MIN_SECONDS - (time.monotonic() - loaded), cancel, sleep)
+                body = refresh_body(settings, dataset_id)
+                run_download(settings, body, cancel=cancel, log=say, http=http)
+                loaded = time.monotonic()
+
+            return run_stream(
+                settings, dataset_id, meta, pushed, cancel, emit, say, catch_up=catch_up
+            )
+    wait = max(1.0, poll if poll is not None else _poll_seconds(meta, http))
     failures = 0
     polls = 0
     total_new = 0
@@ -1098,11 +1137,7 @@ def run_live(
         polls += 1
         if max_polls is not None and polls >= max_polls:
             return {"dataset_id": dataset_id, "polls": polls, "new_bars": total_new}
-        remaining = wait
-        while remaining > 0:
-            cancel.check()
-            sleep(min(1.0, remaining))
-            remaining -= 1.0
+        _wait(wait, cancel, sleep)
 
 
 def sync_ohlcv(settings: Settings) -> dict[str, Any]:

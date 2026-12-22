@@ -21,10 +21,11 @@ from vector_trading.errors import DataError
 from vector_trading.host import registry
 from vector_trading.server.app import create_app
 from vector_trading.services import data as data_service
-from vector_trading.services import downloads
+from vector_trading.services import downloads, follows
 from vector_trading.services.jobs import JobManager
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.sources import Http
+from vector_trading.services.sources.synthetic import SyntheticSource
 
 
 @pytest.fixture
@@ -99,6 +100,65 @@ def test_a_live_feed_survives_a_failed_poll_but_not_five(settings: Settings) -> 
             http=down, max_polls=50, sleep=lambda s: None,
         )  # fmt: skip
     assert sum("live update failed" in m for m in messages) == 5
+
+
+def test_a_feed_waits_as_long_as_its_source_asks(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    synthetic(settings, "slow", days_ago=3)
+
+    def waited() -> float:
+        slept: list[float] = []
+        downloads.run_live(
+            settings, "slow", _core.CancelToken(), lambda n, d: None,
+            max_polls=2, sleep=slept.append,
+        )  # fmt: skip
+        return sum(slept)
+
+    assert waited() == 300.0  # core's own pace for daily bars
+    monkeypatch.setattr(SyntheticSource, "poll_seconds", lambda self, interval: 40.0)
+    assert waited() == 40.0
+    monkeypatch.setattr(SyntheticSource, "poll_seconds", lambda self, interval: 0.0)
+    assert waited() == 15.0  # a source cannot make core spin
+
+
+def test_no_feed_starts_on_a_dataset_whose_source_only_loads_history(
+    api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wait_job(api, download(api, live=False, dataset_id="past")["job_id"])
+    monkeypatch.setattr(SyntheticSource, "modes", ("offline",))
+    refused = api.post("/api/v1/datasets/past/live")
+    assert refused.status_code == 422 and "only loads history" in refused.text
+    assert api.get("/api/v1/datasets/past/live").json()["running"] is False
+
+
+def test_a_server_starts_the_feed_of_a_followed_dataset_and_of_no_other(tmp_path: Path) -> None:
+    registry.clear()
+    home = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    synthetic(home, "wanted", days_ago=3)
+    synthetic(home, "other", days_ago=3, live=True)  # its flag alone starts nothing
+    follows.follow(home, "wanted")
+    app = create_app(home, web_dist=tmp_path / "none", scheduler=False, checks=True)
+
+    def live(name: str) -> bool:
+        return bool(client.get(f"/api/v1/datasets/{name}/live").json()["running"])
+
+    def until(check: Any) -> None:
+        deadline = time.monotonic() + 30
+        while not check():
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+
+    with TestClient(app) as client:
+        until(lambda: live("wanted"))
+        assert not live("other")
+        assert follows.listing(home)["items"][0]["state"] == "running"
+        # a person stops the feed: the supervisor does not start it again
+        client.delete("/api/v1/datasets/wanted/live")
+        until(lambda: follows.followed(home) == [])
+        assert not live("wanted")
+    assert follows.listing(home)["running"] is False
+    registry.clear()
 
 
 def test_live_needs_a_downloaded_dataset(settings: Settings) -> None:
