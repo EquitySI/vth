@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 
@@ -667,6 +668,7 @@ def test_the_program_cannot_raise_its_memory_limit(fund: Fund) -> None:
 # -- the flag at the worker ------------------------------------------------------------------------
 
 
+@mock.patch.dict(os.environ)  # serve sets VT_REMOTE and more for its own process
 def test_only_the_flag_at_the_worker_turns_commands_on(
     fund: Fund, monkeypatch: pytest.MonkeyPatch
 ) -> None:
