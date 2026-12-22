@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from vector_trading import _core
-from vector_trading.errors import ConfigError, ProfileValidationError
+from vector_trading.errors import ConfigError, ProfileValidationError, unknown_id
 from vector_trading.lazy import yaml
 from vector_trading.services.settings import Settings
 
@@ -256,7 +256,7 @@ def profile_path(settings: Settings, reference: str, *, any_path: bool = False) 
             "put it there and give its id or its path."
         )
     if not path.is_file():
-        raise ConfigError(f"profile file '{reference}' was not found.")
+        raise unknown_id(ConfigError(f"profile file '{reference}' was not found."))
     return path.resolve()
 
 
@@ -266,8 +266,10 @@ def find_profile(settings: Settings, reference: str, *, any_path: bool = False) 
         return ProfileFile(profile_path(settings, reference, any_path=any_path), builtin=False)
     files = profile_files(settings)
     if reference not in files:
-        raise ConfigError(
-            f"profile '{reference}' was not found. Available: {', '.join(files) or 'none'}."
+        raise unknown_id(
+            ConfigError(
+                f"profile '{reference}' was not found. Available: {', '.join(files) or 'none'}."
+            )
         )
     return files[reference]
 

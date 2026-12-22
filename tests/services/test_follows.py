@@ -22,6 +22,7 @@ import polars as pl
 import pytest
 from typer.testing import CliRunner
 
+from vector_trading import _core
 from vector_trading.cli.main import app as cli_app
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.services import data as data_service
@@ -289,6 +290,41 @@ def test_a_list_broken_while_the_server_runs_leaves_the_feeds_alone(desk: Desk) 
 
 
 # ---- the commands and a real server ----------------------------------------------------------
+
+
+def test_a_followed_short_dataset_never_grows_backwards(settings: Settings) -> None:
+    """Each start of the feed asks for the overlap of two days; the dataset is one hour old."""
+    first = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=3)
+    downloads.run_download(
+        settings,
+        {
+            "source": "synthetic", "market": "random-walk", "symbols": ["ALPHA"],
+            "interval": "1m", "start": first.isoformat(),
+            "end": (first + timedelta(hours=1)).isoformat(), "dataset_id": "demo",
+        },
+    )  # fmt: skip
+    file = settings.data_dir / "demo.parquet"
+    old = pl.read_parquet(file)
+    assert old.height == 60
+
+    def feed(dataset_id: str) -> Job:
+        job = Job("live", f"live {dataset_id}")
+        downloads.run_live(
+            settings, dataset_id, _core.CancelToken(), lambda kind, payload: None, max_polls=1
+        )
+        job.error = {"code": "DATA_ERROR", "message": "the venue is down"}
+        job.set_state("failed")
+        return job
+
+    clock = itertools.count(0, 1000)
+    supervisor = follows.FollowSupervisor(settings, feed, clock=lambda: float(next(clock)))
+    follows.follow(settings, "demo", NOW)
+    for _ in range(3):  # the feed, and two starts after it ended
+        supervisor.tick()
+    supervisor.stop()
+    new = pl.read_parquet(file)
+    assert new.height > old.height and new["datetime"].min() == first + timedelta(minutes=1)
+    assert new.head(old.height).equals(old), "the stored bars changed"
 
 
 def test_the_commands_follow_list_and_unfollow(settings: Settings) -> None:

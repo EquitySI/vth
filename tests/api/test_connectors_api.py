@@ -81,7 +81,7 @@ def test_list_and_show(client: TestClient) -> None:
     shown = client.get(f"{BASE}/fake").json()
     assert shown["id"] == "fake" and "fields" in shown
     missing = client.get(f"{BASE}/nope")
-    assert missing.status_code == 422
+    assert missing.status_code == 404
     assert missing.json()["error"]["kind"] == "CONNECTOR_NOT_FOUND"
     assert client.get(f"{BASE}/accounts").json() == []
 
@@ -309,7 +309,7 @@ def test_delete_account(client: TestClient) -> None:
     gone = client.delete(acct())
     assert gone.status_code == 200 and gone.json()["removed"] is True
     again = client.delete(acct())
-    assert again.status_code == 422 and again.json()["error"]["kind"] == "CONNECTOR_CONFIG"
+    assert again.status_code == 404 and again.json()["error"]["kind"] == "CONNECTOR_CONFIG"
 
 
 @pytest.mark.parametrize(

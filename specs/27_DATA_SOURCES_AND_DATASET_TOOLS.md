@@ -50,14 +50,17 @@ Vietnamese daily bar ends at 07:45 UTC (14:45 Hanoi), and an UPCOM one at 08:00 
 dataset stores `datetime` as `Datetime("ns", "UTC")`
 ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 10).
 
-**The `synthetic` source** serves two offline markets, both reproducible (the same request gives the same
-bars, with no network). `random-walk` is a geometric random walk with volatility regimes: no structure, for
-tests and for trying the platform. `factor-sim` ("Simulated market with structure") is calibrated for daily
-bars: eight symbols (`ALPHA` to `HOTEL`) share one market factor with a calm and a stress regime, and each
-has its own beta and strength, a slow trend (a latent daily drift with a half-life of about 34 bars, so
-momentum and trend following earn) and a fast gap (a mean-reverting term with a half-life of about two
-bars, so short-term reversal earns). The demo alphas `demo_momentum`, `demo_reversion`, `demo_trend` and
-`demo_blend` in `alphas/` are written for it. It is not market data.
+**The `synthetic` source** serves offline markets, all reproducible with no network: the same symbol, bar size
+and time give the same bar in any request window, so a refresh or a second download agrees with the stored
+bars. A series is anchored at 2021-01-01 (the first day of the example data) and walks to both sides of it;
+bars shorter than a day are drawn inside their daily bar and open and close with it; bars sit on the clock (a
+`60m` bar ends on the hour) wherever the request starts. `random-walk` is a geometric random walk with
+volatility regimes: no structure, for tests and for trying the platform. `factor-sim` ("Simulated market with
+structure") is calibrated for daily bars: eight symbols (`ALPHA` to `HOTEL`) share one market factor with a
+calm and a stress regime, and each has its own beta and strength, a slow trend (a latent daily drift with a
+half-life of about 34 bars, so momentum and trend following earn) and a fast gap (a mean-reverting term with a
+half-life of about two bars, so short-term reversal earns). The demo alphas `demo_momentum`, `demo_reversion`,
+`demo_trend` and `demo_blend` in `alphas/` are written for it. It is not market data.
 
 `scale` (request field) multiplies prices: **VN30 futures are quoted in index points**; a contract is
 worth `points x 100,000 VND`, and Spec 07 has no contract multiplier, so a download of a futures
@@ -114,8 +117,11 @@ Returns `202 {job_id, dataset_id}`. The job emits `progress` events
 skipped symbols and retries, and a `result` event
 `{dataset_id, rows, symbols, start, end, skipped, size_bytes}`. `mode` is `replace` or `merge`
 (upsert on `(symbol, datetime)`, new rows win). Cancelling discards the partial download.
-`POST /api/v1/datasets/{id}/refresh` re-runs the recorded request from the last stored bar to now, in
-`merge` mode.
+`POST /api/v1/datasets/{id}/refresh` re-runs the recorded request from two days before the last stored bar
+to now, in `merge` mode, so that a late correction of a recent bar is merged too. These two days are cut at
+the first stored bar: a refresh never adds a bar before the first bar of its symbol, and a symbol that is
+new in the dataset (a market's list, section 15.4) starts at the dataset's first bar. Only a `merge`
+download that a person asks for with an earlier `start` extends a dataset backwards.
 
 Only **closed** bars are stored: a bar whose end is after the time of the download is dropped, because
 its close would still change (look-ahead). Every downloaded dataset has a realtime feed by default
@@ -128,8 +134,9 @@ The feed runs on its own thread until cancelled, so it never takes a worker from
 polls four times per bar, or as often as its source declares (section 3), always between 15 s and
 5 min. Each poll
 
-1. merges the bars that closed since the last one into `{id}.parquet` (nothing is written when nothing
-   changed) and emits `bar` `{new_bars, last, bars[...]}`;
+1. merges the bars that closed since the last one into `{id}.parquet`, with the request and the first-bar
+   limit of a refresh (section 4; nothing is written when nothing changed), and emits `bar`
+   `{new_bars, last, bars[...]}`;
 2. emits `quote` `{quotes: [{symbol, price, change_pct, volume, session, at}]}` with the vendor's
    latest prices (the Vietnam market uses the exchange snapshot in VND, Binance the 24-hour ticker,
    OKX, Bybit, Hyperliquid and DEX the snapshots of section 6c, the others the close of the newest

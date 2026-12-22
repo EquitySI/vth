@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import math
 import random
+from collections.abc import Callable
+from copy import copy
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from vector_trading.services.sources.base import (
     INTERVAL_SECONDS,
@@ -41,14 +43,17 @@ _TREND_PERSISTENCE = 0.98  # of the latent daily drift (a half-life of about 34 
 _TREND_SHOCK = 0.00035  # volatility of its daily shock, times the strength of the symbol
 _GAP_PERSISTENCE = 0.7  # of the mean-reverting gap (a half-life of about two bars)
 _GAP_SHOCK = 0.0095  # volatility of its shock, times the strength of the symbol
-_MAX_BARS = 200_000
+_MAX_BARS = 200_000  # of one request
+_DAY = timedelta(days=1)
+#: Where every series starts to walk, forwards and backwards: the first day of the example data.
+_ANCHOR = datetime(2021, 1, 1, tzinfo=UTC)
 
 
 class SyntheticSource(Source):
     id = "synthetic"
     name = "Synthetic (offline)"
     description = (
-        "Random-walk bars for any symbol. No network; the same request gives the same data."
+        "Random-walk bars for any symbol. No network; the same symbol and time give the same bar."
     )
     notes = ("Not market data. Use it to try the platform and to write tests.",)
     hosts = ()
@@ -107,108 +112,185 @@ class SyntheticSource(Source):
         return [Chunk(s, request.start, request.end) for s in request.symbols]
 
     def fetch(self, chunk: Chunk, request: DownloadRequest) -> list[Bar]:
-        if request.market == "factor-sim":
-            return self._fetch_factor_sim(chunk, request)
-        if request.market == "futures-sim":
-            return self._fetch_futures_sim(chunk, request)
+        """The bars of ``chunk``, cut out of the one endless series of its symbol."""
         step = timedelta(seconds=INTERVAL_SECONDS[request.interval])
-        seed = int(hashlib.sha256(chunk.symbol.encode()).hexdigest()[:8], 16)
-        rng = random.Random(seed)  # noqa: S311 - synthetic data, not security
-        price = rng.uniform(20, 400)
-        drift = rng.uniform(-0.00002, 0.00008)
-        vol = rng.uniform(0.003, 0.012)
+        first = -((_ANCHOR - chunk.start) // step)  # the first whole bar at or after the start
+        last = min((chunk.end - _ANCHOR) // step, first + _MAX_BARS)
+        if last <= first:
+            return []
+        walk = _WALKS[request.market](chunk.symbol)
+        if step == _DAY:
+            return walk.days(first, last)
+        per_day = _DAY // step
+        day = first // per_day
         bars: list[Bar] = []
-        index = 0
-        cursor = chunk.start
-        while cursor + step <= chunk.end and index < _MAX_BARS:
+        for shape in walk.days(day, -(-last // per_day)):
+            bars += walk.inside(shape, step, f"{request.interval}:{day}")
+            day += 1
+        skip = first % per_day
+        return bars[skip : skip + last - first]
+
+
+@dataclass(frozen=True)
+class _Step:
+    """One bar relative to its open: the log return, the wicks as factors, and the volume."""
+
+    change: float
+    above: float
+    below: float
+    volume: float
+
+
+class _Walk:
+    """The one series of a symbol: the same bar at the same time for any window.
+
+    Daily bars walk from ``_ANCHOR`` to both sides. The bars of a shorter size are drawn day by
+    day and bent to the open and the close of their daily bar, so that a window needs only its
+    own days. A subclass sets the first price and draws the steps."""
+
+    key: str
+    price: float
+    rng: random.Random  # after the draws of the constructor; the days from the anchor go on
+
+    def steps(self, rng: random.Random, count: int, part: str) -> list[_Step]:
+        """``count`` steps drawn from ``rng``. Symbols share the market factor of a ``part``."""
+        raise NotImplementedError
+
+    def bar(self, end: datetime, open_: float, close: float, step: _Step) -> Bar:
+        high = max(open_, close) * step.above
+        return Bar(end, open_, high, min(open_, close) * step.below, close, step.volume)
+
+    def days(self, first: int, last: int) -> list[Bar]:
+        """The daily bars ``first`` to ``last - 1``, counted from the anchor."""
+        bars: list[Bar] = []
+        price = self.price
+        before = self.steps(_rng(f"{self.key}:before"), max(0, -first), "before")
+        for index, step in enumerate(before):
+            close, price = price, price / math.exp(step.change)
+            bars.append(self.bar(_ANCHOR - index * _DAY, price, close, step))
+        bars = bars[max(0, -last) :][::-1]
+        price = self.price
+        for index, step in enumerate(self.steps(copy(self.rng), max(0, last), "")):
+            open_, price = price, price * math.exp(step.change)
+            if index >= first:
+                bars.append(self.bar(_ANCHOR + (index + 1) * _DAY, open_, price, step))
+        return bars
+
+    def inside(self, day: Bar, step: timedelta, part: str) -> list[Bar]:
+        """The bars of ``step`` inside the daily bar ``day``."""
+        count = _DAY // step
+        steps = self.steps(_rng(f"{self.key}:{part}"), count, part)
+        bend = (math.log(day.close / day.open) - sum(s.change for s in steps)) / count
+        bars: list[Bar] = []
+        price = day.open
+        for left, item in zip(range(count - 1, -1, -1), steps, strict=True):
+            open_ = price
+            price = open_ * math.exp(item.change + bend) if left else day.close
+            bars.append(self.bar(day.end - left * step, open_, price, item))
+        return bars
+
+
+class _RandomWalk(_Walk):
+    """``random-walk``: a geometric random walk with volatility regimes."""
+
+    def __init__(self, symbol: str) -> None:
+        self.key = symbol
+        self.rng = _rng(symbol)
+        self.price = self.rng.uniform(20, 400)
+        self.drift = self.rng.uniform(-0.00002, 0.00008)
+        self.vol = self.rng.uniform(0.003, 0.012)
+
+    def steps(self, rng: random.Random, count: int, part: str) -> list[_Step]:
+        vol = self.vol
+        out: list[_Step] = []
+        for index in range(count):
             if index % 200 == 0:
                 vol = max(0.002, min(0.03, vol * math.exp(rng.gauss(0, 0.3))))
-            open_ = price
-            price = open_ * math.exp(drift + vol * rng.gauss(0, 1))
-            high = max(open_, price) * (1 + abs(rng.gauss(0, vol / 3)))
-            low = min(open_, price) * (1 - abs(rng.gauss(0, vol / 3)))
-            bars.append(Bar(cursor + step, open_, high, low, price, rng.uniform(500, 5000)))
-            cursor += step
-            index += 1
-        return bars
+            change = self.drift + vol * rng.gauss(0, 1)
+            above = 1 + abs(rng.gauss(0, vol / 3))
+            below = 1 - abs(rng.gauss(0, vol / 3))
+            out.append(_Step(change, above, below, rng.uniform(500, 5000)))
+        return out
 
-    def _fetch_factor_sim(self, chunk: Chunk, request: DownloadRequest) -> list[Bar]:
-        """Bars of the ``factor-sim`` market: the same request always gives the same bars.
 
-        Each bar's log return is ``beta * market + trend + (gap_now - gap_before) + noise``. The
-        trend persists for weeks, so past returns predict the next ones (momentum and trend
-        following earn). The gap reverts within a few bars, so the last few days predict the
-        opposite (reversal earns). The market factor is the same for every symbol of the request.
-        """
-        step = timedelta(seconds=INTERVAL_SECONDS[request.interval])
-        count = 0
-        cursor = chunk.start
-        while cursor + step <= chunk.end and count < _MAX_BARS:
-            count += 1
-            cursor += step
-        market = _market_factor(count)
-        rng = random.Random(_seed("factor-sim:" + chunk.symbol))  # noqa: S311 - synthetic data
-        beta = rng.uniform(0.6, 1.2)
-        strength = rng.uniform(0.6, 1.4)
-        noise = rng.uniform(0.004, 0.008)
-        price = rng.uniform(20, 400)
+class _FactorSim(_Walk):
+    """``factor-sim``: a stock of a simulated market.
+
+    Each bar's log return is ``beta * market + trend + (gap_now - gap_before) + noise``. The
+    trend persists for weeks, so past returns predict the next ones (momentum and trend
+    following earn). The gap reverts within a few bars, so the last few days predict the
+    opposite (reversal earns). The market factor is the same for every symbol.
+    """
+
+    def __init__(self, symbol: str) -> None:
+        self.key = "factor-sim:" + symbol
+        self.rng = _rng(self.key)
+        self.beta = self.rng.uniform(0.6, 1.2)
+        self.strength = self.rng.uniform(0.6, 1.4)
+        self.noise = self.rng.uniform(0.004, 0.008)
+        self.price = self.rng.uniform(20, 400)
+
+    def steps(self, rng: random.Random, count: int, part: str) -> list[_Step]:
         trend = 0.0
         gap = 0.0
-        bars: list[Bar] = []
-        cursor = chunk.start
-        for factor in market:
-            open_ = price
-            trend = _TREND_PERSISTENCE * trend + _TREND_SHOCK * strength * rng.gauss(0, 1)
-            new_gap = _GAP_PERSISTENCE * gap + _GAP_SHOCK * strength * rng.gauss(0, 1)
-            move = beta * factor + trend + (new_gap - gap) + noise * rng.gauss(0, 1)
+        out: list[_Step] = []
+        for factor in _market_factor(count, part):
+            trend = _TREND_PERSISTENCE * trend + _TREND_SHOCK * self.strength * rng.gauss(0, 1)
+            new_gap = _GAP_PERSISTENCE * gap + _GAP_SHOCK * self.strength * rng.gauss(0, 1)
+            change = self.beta * factor + trend + (new_gap - gap) + self.noise * rng.gauss(0, 1)
             gap = new_gap
-            price = open_ * math.exp(move)
-            high = max(open_, price) * (1 + abs(rng.gauss(0, noise / 2)))
-            low = min(open_, price) * (1 - abs(rng.gauss(0, noise / 2)))
-            volume = rng.uniform(500, 5000) * (1 + 30 * abs(move))
-            cursor += step
-            bars.append(Bar(cursor, open_, high, low, price, volume))
-        return bars
+            above = 1 + abs(rng.gauss(0, self.noise / 2))
+            below = 1 - abs(rng.gauss(0, self.noise / 2))
+            volume = rng.uniform(500, 5000) * (1 + 30 * abs(change))
+            out.append(_Step(change, above, below, volume))
+        return out
 
-    def _fetch_futures_sim(self, chunk: Chunk, request: DownloadRequest) -> list[Bar]:
-        """Bars of ``futures-sim``: the same request always gives the same bars.
 
-        The index follows the shared market factor of ``factor-sim`` (the same request length
-        gives the same factor), so a short position in it hedges a long book of ``factor-sim``
-        stocks. Each bar is quoted on its month's contract, which sits ``_basis`` away from the
-        index, so the quoted price jumps on the first bar of a month and the jump is no gain.
-        """
-        step = timedelta(seconds=INTERVAL_SECONDS[request.interval])
-        count = 0
-        cursor = chunk.start
-        while cursor + step <= chunk.end and count < _MAX_BARS:
-            count += 1
-            cursor += step
-        rng = random.Random(_seed("futures-sim:" + chunk.symbol))  # noqa: S311 - synthetic data
-        noise = rng.uniform(0.001, 0.003)
-        index = _FUTURES_POINTS
-        bars: list[Bar] = []
-        cursor = chunk.start
-        for factor in _market_factor(count):
-            open_ = index
-            index = open_ * math.exp(factor + noise * rng.gauss(0, 1))
-            high = max(open_, index) * (1 + abs(rng.gauss(0, noise / 2)))
-            low = min(open_, index) * (1 - abs(rng.gauss(0, noise / 2)))
-            cursor += step
-            contract = _contract_name(chunk.symbol, cursor - step)
-            quote = 1 + _basis(contract)
-            bars.append(
-                ContractBar(
-                    cursor,
-                    open_ * quote,
-                    high * quote,
-                    low * quote,
-                    index * quote,
-                    rng.uniform(5000, 50000),
-                    contract,
-                )
-            )
-        return bars
+class _FuturesSim(_Walk):
+    """``futures-sim``: an index future.
+
+    The index follows the shared market factor of ``factor-sim``, so a short position in it
+    hedges a long book of ``factor-sim`` stocks. Each bar is quoted on its month's contract,
+    which sits ``_basis`` away from the index, so the quoted price jumps on the first bar of a
+    month and the jump is no gain.
+    """
+
+    def __init__(self, symbol: str) -> None:
+        self.symbol = symbol
+        self.key = "futures-sim:" + symbol
+        self.rng = _rng(self.key)
+        self.noise = self.rng.uniform(0.001, 0.003)
+        self.price = _FUTURES_POINTS
+
+    def steps(self, rng: random.Random, count: int, part: str) -> list[_Step]:
+        out: list[_Step] = []
+        for factor in _market_factor(count, part):
+            change = factor + self.noise * rng.gauss(0, 1)
+            above = 1 + abs(rng.gauss(0, self.noise / 2))
+            below = 1 - abs(rng.gauss(0, self.noise / 2))
+            out.append(_Step(change, above, below, rng.uniform(5000, 50000)))
+        return out
+
+    def bar(self, end: datetime, open_: float, close: float, step: _Step) -> Bar:
+        index = super().bar(end, open_, close, step)
+        contract = _contract_name(self.symbol, end - _DAY)
+        quote = 1 + _basis(contract)
+        return ContractBar(
+            end,
+            open_ * quote,
+            index.high * quote,
+            index.low * quote,
+            close * quote,
+            step.volume,
+            contract,
+        )
+
+
+_WALKS: dict[str, Callable[[str], _Walk]] = {
+    "random-walk": _RandomWalk,
+    "factor-sim": _FactorSim,
+    "futures-sim": _FuturesSim,
+}
 
 
 def _contract_name(symbol: str, when: datetime) -> str:
@@ -226,9 +308,14 @@ def _seed(text: str) -> int:
     return int(hashlib.sha256(text.encode()).hexdigest()[:8], 16)
 
 
-def _market_factor(count: int) -> list[float]:
-    """The shared factor: one return per bar, with a calm and a stress regime."""
-    rng = random.Random(_seed("factor-sim:market"))  # noqa: S311 - synthetic data
+def _rng(text: str) -> random.Random:
+    return random.Random(_seed(text))  # noqa: S311 - synthetic data, not security
+
+
+def _market_factor(count: int, part: str) -> list[float]:
+    """The shared factor: one return per bar, with a calm and a stress regime. ``part`` names
+    the stretch of time; the days from the anchor on are the empty one."""
+    rng = _rng("factor-sim:market" + part)
     stress = False
     returns: list[float] = []
     for _ in range(count):
