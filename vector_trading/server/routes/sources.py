@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 
-from vector_trading.errors import AlphaNotFoundError
+from vector_trading.errors import AlphaNotFoundError, ConfigError, unknown_id
 from vector_trading.server.context import Context, get_context
 from vector_trading.server.schemas import (
     DownloadRequestModel,
@@ -22,8 +22,9 @@ from vector_trading.server.schemas import (
     SymbolModel,
     ValueCount,
 )
-from vector_trading.services import dataset_compare, dataset_query, downloads
+from vector_trading.services import data, dataset_compare, dataset_query, downloads
 from vector_trading.services.sources import describe_sources, get_source
+from vector_trading.services.sources.base import Source
 
 router = APIRouter(tags=["data sources"])
 
@@ -33,11 +34,25 @@ def list_sources() -> list[dict[str, Any]]:
     return describe_sources()
 
 
+def _source(ctx: Context, source_id: str) -> Source:
+    """The source the path names. Only here is an unknown source an unknown id: elsewhere it is
+    the source of a known dataset, or of a request body."""
+    try:
+        return get_source(source_id, ctx.make_http())
+    except ConfigError as exc:
+        raise unknown_id(exc) from None
+
+
+def _known(ctx: Context, dataset_id: str) -> None:
+    """Refuse a dataset that does not exist, before its missing sidecar or feed is reported."""
+    data._path(ctx.settings, dataset_id)
+
+
 @router.get("/sources/{source_id}/groups", response_model=list[GroupModel])
 def groups(
     source_id: str, market: str, ctx: Context = Depends(get_context)
 ) -> list[dict[str, Any]]:
-    source = get_source(source_id, ctx.make_http())
+    source = _source(ctx, source_id)
     return [
         {"id": g.id, "name": g.name, "count": g.count} for g in source.groups(source.market(market))
     ]
@@ -52,7 +67,7 @@ def symbols(
     limit: int = Query(200, ge=1, le=2000),
     ctx: Context = Depends(get_context),
 ) -> list[dict[str, Any]]:
-    source = get_source(source_id, ctx.make_http())
+    source = _source(ctx, source_id)
     found = source.symbols(source.market(market), group, q, limit)
     return [s.to_dict() for s in found]
 
@@ -122,6 +137,7 @@ def start_download(
 
 @router.post("/datasets/{dataset_id}/refresh", response_model=DownloadStarted, status_code=202)
 def refresh(dataset_id: str, ctx: Context = Depends(get_context)) -> DownloadStarted:
+    _known(ctx, dataset_id)
     request = downloads.refresh_body(ctx.settings, dataset_id)
     job = _start_download(ctx, request, f"refresh {dataset_id}")
     return DownloadStarted(job_id=job.id, dataset_id=dataset_id)
@@ -134,6 +150,7 @@ def start_live(
     ctx: Context = Depends(get_context),
 ) -> LiveStatus:
     """Keep the dataset current: new closed bars are merged into the file and streamed as events."""
+    _known(ctx, dataset_id)
     downloads.check_live(ctx.settings, dataset_id)  # raises when no feed can keep it current
     job = start_feed(ctx, dataset_id, poll_seconds)
     return LiveStatus(dataset_id=dataset_id, running=True, job_id=job.id)
@@ -142,6 +159,8 @@ def start_live(
 @router.get("/datasets/{dataset_id}/live", response_model=LiveStatus)
 def live_status(dataset_id: str, ctx: Context = Depends(get_context)) -> LiveStatus:
     job = _live_job(ctx, dataset_id)
+    if job is None:
+        _known(ctx, dataset_id)
     return LiveStatus(
         dataset_id=dataset_id, running=job is not None, job_id=job.id if job else None
     )
@@ -150,7 +169,9 @@ def live_status(dataset_id: str, ctx: Context = Depends(get_context)) -> LiveSta
 @router.delete("/datasets/{dataset_id}/live", response_model=LiveStatus)
 def stop_live(dataset_id: str, ctx: Context = Depends(get_context)) -> LiveStatus:
     job = _live_job(ctx, dataset_id)
-    if job is not None:
+    if job is None:
+        _known(ctx, dataset_id)
+    else:
         ctx.jobs.cancel(job.id)
     return LiveStatus(dataset_id=dataset_id, running=False, job_id=None)
 
@@ -158,6 +179,7 @@ def stop_live(dataset_id: str, ctx: Context = Depends(get_context)) -> LiveStatu
 @router.get("/datasets/{dataset_id}/quotes", response_model=list[QuoteModel])
 def dataset_quotes(dataset_id: str, ctx: Context = Depends(get_context)) -> list[dict[str, Any]]:
     """Latest prices of the dataset's symbols from the vendor (realtime snapshot)."""
+    _known(ctx, dataset_id)
     return downloads.quotes(ctx.settings, dataset_id, ctx.make_http())
 
 
