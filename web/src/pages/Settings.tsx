@@ -1,13 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { Navigate, useSearchParams } from "react-router-dom";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { chatHarnessesList, chatModels, type HarnessInfo } from "../api/chat";
 import { run } from "../api/cli";
+import { exampleFundApi } from "../api/examples";
 import { installState, installUpdate, versionInfo, viewed, asScreenError } from "../api/settings";
 import { appRestart, isDesktop } from "../api/desktop";
 import type { HarnessRow, SettingsView, UpdateInfo } from "../design/contract/settings";
 import { UpdatingMark } from "../design/primitives";
 import { copyText } from "../screens/connections/copyText";
+import { ExamplesTab } from "../screens/settings/ExamplesTab";
 import { type SettingsCalls, Settings as SettingsScreen } from "../screens/settings/Settings";
 import { movedAddress, readSettingsAddress, writeSettingsAddress, type ShellCheck } from "../screens/settings/settings";
 import { UPDATE_KEY, type UpdateInfo as ShellUpdate, checkForUpdate } from "../components/UpdateDialog";
@@ -51,14 +53,15 @@ const setHarness = (name: string, change: { enabled?: boolean | undefined; defau
     ...(change.enabled === true ? ["--enable"] : change.enabled === false ? ["--disable"] : []),
   ]);
 
-/** Settings and update (S-31, Spec 16 section 18.28, `/settings?tab=general|theme|language|harnesses`): the version and
- * the update, the theme, the language and the harnesses. It sends no check when it opens: it shows the answer of the
+/** Settings and update (S-31, Spec 16 section 18.28, `/settings?tab=general|theme|language|harnesses|examples`): the
+ * version and the update, the theme, the language, the harnesses and the example fund. It sends no check when it opens: it shows the answer of the
  * shell's one check per page load (`useUpdateCheck`, without `--force`). The old Data tab is the Storage panel of the
  * datasets page now: its address lands there. */
 export function Settings() {
   const [theme, setTheme] = useThemePref();
   const { locale, setLocale } = useI18n();
   const queries = useQueryClient();
+  const navigate = useNavigate();
   const [query, setQuery] = useSearchParams();
   const address = useMemo(() => readSettingsAddress(query), [query]);
   const moved = movedAddress(query);
@@ -122,6 +125,7 @@ export function Settings() {
         address={address}
         onTab={(tab) => setQuery(writeSettingsAddress({ tab, harness: null }).split("?")[1] ?? "", { replace: true })}
         onHarnessOpen={(harness) => setQuery(writeSettingsAddress({ tab: "harnesses", harness }).split("?")[1] ?? "", { replace: true })}
+        examples={<ExamplesTab api={exampleFundApi} now={now} copy={copyText} onOpen={navigate} onEnded={() => void queries.invalidateQueries()} />}
       />
     </>
   );
