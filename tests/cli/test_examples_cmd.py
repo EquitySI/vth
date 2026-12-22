@@ -15,6 +15,7 @@ from typing import Any
 
 import polars as pl
 import pytest
+from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
 from vector_trading.cli.main import app, root_command
@@ -22,6 +23,7 @@ from vector_trading.cli.runner import Shared, run_in_process
 from vector_trading.connectors.models import SECRET_MASK
 from vector_trading.errors import CancelledError
 from vector_trading.examples import book as example_book
+from vector_trading.server.app import create_app
 from vector_trading.services import examples as service
 from vector_trading.services.settings import load_settings
 
@@ -660,3 +662,19 @@ def test_a_setup_while_a_generate_runs_is_busy(tmp_path: Path) -> None:
             assert json.loads(out)["error"]["code"] == "EXAMPLES_BUSY"
         assert data(tmp_path, "examples", "status")["fund"]["busy"] is True
     assert data(tmp_path, "examples", "status")["fund"]["phase"] == "not_set_up"
+
+
+def test_a_gateway_stream_runs_as_the_job_the_gateway_opened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_children(monkeypatch, lambda args: envelope("DATA_ERROR", "not in this test"))
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    with TestClient(create_app(settings, web_dist=tmp_path / "none")) as client:
+        answer = client.post("/api/v1/cli/stream", json={"argv": ["examples", "setup"]})
+        assert answer.status_code == 200, answer.text
+        sent = [json.loads(line) for line in answer.text.splitlines() if line.strip()]
+        jobs = client.post("/api/v1/cli", json={"argv": ["jobs", "list"]}).json()["data"]["items"]
+    [job] = [row for row in jobs if row["command"] == "examples setup"]
+    told = {event["job_id"] for event in sent if event.get("event") == "step"}
+    assert told == {job["id"]}
+    assert job["state"] == "succeeded"
