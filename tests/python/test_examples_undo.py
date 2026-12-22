@@ -224,6 +224,12 @@ def test_an_undo_leaves_what_the_person_had_and_what_they_changed(tmp_path: Path
     assert item(result, "agent", "demo-researcher")["reason"] == examples_fund.NOT_OURS
     assert item(result, "department", "data")["reason"] == "still has agents: my-bot"
 
+    home.data("bots", "delete", "my-bot")
+    again = home.job("undo")
+    assert home.has()["departments"] == ["research"]
+    assert home.has()["alphas"] == ["demo_blend.py", "demo_trend.py"]
+    assert item(again, "alpha", "demo_blend")["reason"] == examples_fund.CHANGED
+
 
 def test_an_agent_someone_used_goes_to_the_trash(home: Home) -> None:
     (home.root / "bots" / "demo-pm" / "notes.md").write_text("my notes\n", encoding="utf-8")

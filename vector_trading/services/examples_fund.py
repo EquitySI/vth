@@ -344,12 +344,13 @@ class Fund:
         if now is None:
             item.update(self._gone())
             return
-        if not item["owned"]:
-            item.update(state="skipped", reason=NOT_OURS, mark=now)
-            return
-        reason = CHANGED if now != item["mark"] else self._in_use(item)
-        if reason is not None:
+        if not item["owned"] or now != item["mark"]:
+            changed = item["owned"] or item["reason"] == CHANGED
+            reason = CHANGED if changed else NOT_OURS
             item.update(state="skipped", reason=reason, owned=False, mark=now)
+            return
+        if in_use := self._in_use(item):  # still ours: an undo after those agents are gone takes it
+            item.update(state="skipped", reason=in_use)
             return
         self._remove(item)
         if self.mark(item) is not None:
