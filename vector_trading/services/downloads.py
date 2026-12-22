@@ -47,6 +47,8 @@ MAX_SYMBOLS = 500
 COMPOSITE, MULTI = "composite", "multi"
 #: What a name given by a ``symbol_map``, a ``symbol_template`` or a merge rename may look like.
 SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9_.-]{0,63}$")
+#: How far before the last bar a refresh reads again, to merge a late correction of a recent bar.
+OVERLAP = timedelta(days=2)
 _PLACEHOLDERS = ("{symbol}", "{source}", "{market}")
 _LEG_KEYS = ("source", "market", "symbols", "symbol_map", "symbol_template", "scale", "start")
 _ONE_SOURCE_KEYS = ("source", "market", "symbols", "symbol_map", "scale")
@@ -520,14 +522,14 @@ def _refresh_legs(
     from the dataset's first bar. Symbols that start on the same day share a leg."""
     frame = _utc(data_service._read(target))
     ends = dict(frame.group_by("symbol").agg(pl.col("datetime").max()).iter_rows())
-    first: datetime = frame.select(pl.col("datetime").min()).item()
-    first -= timedelta(seconds=INTERVAL_SECONDS[bar])  # the first bar begins then
+    first = min(_first_bars(frame).values()) - timedelta(seconds=INTERVAL_SECONDS[bar])
     groups: dict[tuple[str, datetime], list[str]] = {}
     for entry in entries:
         newest = ends.get(entry["symbol"])
         start = first
         if newest is not None:
-            start = (newest - timedelta(days=2)).replace(hour=0, minute=0, second=0, microsecond=0)
+            start = (newest - OVERLAP).replace(hour=0, minute=0, second=0, microsecond=0)
+            start = max(start, first)
         groups.setdefault((entry["source_market"], start), []).append(entry["symbol"])
     return [
         {"source": broker, "market": market, "symbols": symbols, "start": start.isoformat()}
@@ -567,7 +569,7 @@ def _by_list(settings: Settings, body: dict[str, Any], http: Http) -> dict[str, 
             for source_market in market.source_markets
             if (symbols := [e["symbol"] for e in entries if e["source_market"] == source_market])
         ]
-    rest = {k: body.get(k) for k in ("dataset_id", "start", "end", "mode")}
+    rest = {k: body.get(k) for k in ("dataset_id", "start", "end", "mode", "refresh")}
     return {**rest, "interval": bar, "legs": legs, "market_id": market_id}
 
 
@@ -717,6 +719,8 @@ def _download(
     with data_service.locked(target):
         previous, kept, old, held = _present(settings, dataset_id, mode, claimed, interval)
         if old is not None:
+            if body.get("refresh"):
+                frame = _from_first_bar(frame, old)
             old = old.select(frame.columns).cast(frame.schema).sort(["symbol", "datetime"])
             frame = pl.concat([old, frame]).unique(
                 subset=["symbol", "datetime"], keep="last", maintain_order=True
@@ -785,37 +789,55 @@ def _download(
     }
 
 
+def _first_bars(frame: pl.DataFrame) -> dict[str, datetime]:
+    """The end of each symbol's first bar."""
+    return dict(frame.group_by("symbol").agg(pl.col("datetime").min()).iter_rows())
+
+
+def _from_first_bar(frame: pl.DataFrame, old: pl.DataFrame) -> pl.DataFrame:
+    """The refreshed bars ``frame`` without those that end before the symbol's first bar in
+    ``old``, or before the first bar of all for a symbol that ``old`` does not hold."""
+    firsts = _first_bars(old)
+    floor = pl.col("symbol").replace_strict(
+        firsts, default=min(firsts.values()), return_dtype=_SCHEMA["datetime"]
+    )
+    return frame.filter(pl.col("datetime") >= floor)
+
+
 def refresh_body(settings: Settings, dataset_id: str) -> dict[str, Any]:
-    """The request that brings a downloaded dataset up to date (merge mode, from the last bar).
-    A market's dataset follows its symbol list, never the stored request."""
+    """The request that brings a downloaded dataset up to date: merge mode, from ``OVERLAP``
+    before the last bar and never from before the first one. ``refresh`` makes the merge hold
+    each symbol to its own first bar. A market's dataset follows its symbol list, never the
+    stored request."""
     data_migrate.ensure(settings)
     target = meta_path(settings, dataset_id).with_name(f"{dataset_id}.parquet")
     if target.is_file() and _market_kind(target):
         return {"dataset_id": dataset_id, "by_list": True, "refresh": True, "mode": "merge"}
     meta = _source_meta(settings, dataset_id, "to refresh from")
-    info = data_service.dataset_info(settings, dataset_id)
-    last = parse_day(info["end"], datetime.now(UTC))
+    keys = _utc(data_service._read(data_service._path(settings, dataset_id)))
+    firsts = _first_bars(keys)
+    ends = dict(keys.group_by("symbol").agg(pl.col("datetime").max()).iter_rows())
+    size = timedelta(seconds=INTERVAL_SECONDS[meta["interval"]])
+
+    def resume(names: Iterable[str]) -> str:
+        held = [name for name in names if name in ends] or list(ends)
+        newest = max(ends[name] for name in held)
+        return max(newest - OVERLAP, min(firsts[name] for name in held) - size).isoformat()
+
     common = {
         "interval": meta["interval"],
         "end": None,
         "dataset_id": dataset_id,
         "mode": "merge",
+        "refresh": True,
         "live": meta.get("live", False),
     }
     if meta.get("legs"):
         # each leg continues from its own last bar: a venue that lags the others gets no gap
-        ends = dict(
-            _keys(settings, dataset_id).group_by("symbol").agg(pl.col("datetime").max()).iter_rows()
-        )
-        legs = []
-        for leg in meta["legs"]:
-            newest = max((ends[n] for n in leg["assigned_symbols"] if n in ends), default=last)
-            legs.append(
-                {
-                    **{k: leg.get(k) for k in _ONE_SOURCE_KEYS},
-                    "start": (newest - timedelta(days=2)).isoformat(),
-                }
-            )
+        legs = [
+            {**{k: leg.get(k) for k in _ONE_SOURCE_KEYS}, "start": resume(leg["assigned_symbols"])}
+            for leg in meta["legs"]
+        ]
         first = min((leg["start"] for leg in legs), key=datetime.fromisoformat)
         return {**common, "legs": legs, "start": first}
     return {
@@ -824,7 +846,7 @@ def refresh_body(settings: Settings, dataset_id: str) -> dict[str, Any]:
         "market": meta["market"],
         "symbols": meta["symbols"],
         **({"symbol_map": meta["symbol_map"]} if meta.get("symbol_map") else {}),
-        "start": (last - timedelta(days=2)).isoformat(),
+        "start": resume(ends),
         "scale": meta.get("scale"),
     }
 
