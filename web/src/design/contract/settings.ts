@@ -251,7 +251,7 @@ export interface ExampleError {
 
 export interface ExampleItem {
   kind: ExampleItemKind;
-  /** The manifest's id: "demo-cio", "binance-sandbox:demo", "backtest-demo_trend". */
+  /** The manifest's id: "demo-cio", "binance-demo:demo", "backtest-demo_trend". */
   id: string;
   name: string;
   state: ExampleItemState;

@@ -548,7 +548,7 @@ const LEAK = "leaked-credential";
 /** `examples list` as the server builds it from its manifest. `set`: the credentials of both sandboxes are on this PC. */
 function listing(set = false, there = false): ExampleFund {
   const field = (name: string, label: string) => ({ name, label, set, value: LEAK });
-  const pick = { "fake:demo": [], "binance-sandbox:demo": [field("api_key", "API key"), field("api_secret", "API secret")], "dnse-sandbox:demo": [field("api_key", "API key")] } as Record<string, ReturnType<typeof field>[]>;
+  const pick = { "fake:demo": [], "binance-demo:demo": [field("api_key", "API key"), field("api_secret", "API secret")], "dnse-sandbox:demo": [field("api_key", "API key")] } as Record<string, ReturnType<typeof field>[]>;
   return {
     ...manifest,
     datasets: manifest.datasets.map((row) => row.id),
@@ -602,7 +602,7 @@ const EMPTY = fundStatus("not_set_up", 0);
 const SET_UP = fundStatus("set_up", 16);
 const NEEDS = {
   ...SET_UP,
-  items: withItem(withItem(SET_UP.items, "binance-sandbox:demo", { state: "needs_secret", reason: "credentials not set on this PC", owned: false }), "dnse-sandbox:demo", { state: "needs_otp", reason: "asks for a one-time code: vth connectors auth dnse-sandbox:demo" }),
+  items: withItem(withItem(SET_UP.items, "binance-demo:demo", { state: "needs_secret", reason: "credentials not set on this PC", owned: false }), "dnse-sandbox:demo", { state: "needs_otp", reason: "asks for a one-time code: vth connectors auth dnse-sandbox:demo" }),
 };
 
 interface World {
@@ -723,10 +723,10 @@ describe("the Examples tab: secrets", () => {
   it("shows a credential that is not set without a mask, and the terminal command to copy", async () => {
     const { copy } = await drawTab(NEEDS);
     expect(screen.queryByText("••••••••")).toBeNull();
-    const row = rowOf("binance-sandbox:demo");
+    const row = rowOf("binance-demo:demo");
     expect(within(row).getAllByText("Not set")).toHaveLength(2);
     press(/^Copy/, row);
-    expect(copy).toHaveBeenCalledWith("vth connectors add binance-sandbox --account demo");
+    expect(copy).toHaveBeenCalledWith("vth connectors add binance-demo --account demo");
     expect(within(row).getByRole("button", { name: /^Copied/ })).toBeInTheDocument();
     expect(within(rowOf("dnse-sandbox:demo")).getByText("The terminal asks for the one-time code: it is never entered here.")).toBeInTheDocument();
     expect(rowOf("fake:demo")).not.toHaveTextContent("terminal");
@@ -1059,7 +1059,7 @@ describe("every text of the example fund has a Vietnamese entry", () => {
   it("the reasons the server gives", () => {
     const reasons = [
       "a step it needs did not succeed", "demo-only mode (VT_DEMO_ONLY) adds no fake account", "there before the setup; left as it is", "changed since the setup; left as it is",
-      "still has agents: my-agent", "demo-cio is yours: nothing is added to it", "2 of 3 accounts need a secret: binance-sandbox:demo, dnse-sandbox:demo", ...manifest.undo_steps, ...manifest.steps,
+      "still has agents: my-agent", "demo-cio is yours: nothing is added to it", "2 of 3 accounts need a secret: binance-demo:demo, dnse-sandbox:demo", ...manifest.undo_steps, ...manifest.steps,
     ];
     expect(missingWords(reasons)).toEqual([]);
   });
