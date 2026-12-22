@@ -24,6 +24,45 @@ export type ScheduleTrigger =
   | ({ kind: "repeat" } & RepeatRule)
   | { kind: "cron"; cron: string; timezone: string };
 
+/** What a schedule runs (Spec 32 section 7.2): a prompt as a chat turn, or a registered command with no agent. The form's
+ * field is `scheduleKind`, because its `kind` is the trigger's. */
+export type ScheduleKind = "agent" | "command";
+
+/** A secret a command reads or stores: its name, never a value. `set` is null when this device may not list the names. */
+export interface SecretRef {
+  name: string;
+  set: boolean | null;
+}
+
+/** A command registered for a bot on the person's own terminal and pinned by hash (Spec 32 section 7.8). */
+export interface BotCommand {
+  name: string;
+  program: string;
+  args: string[];
+  /** Null: the bot's own directory. */
+  cwd: string | null;
+  /** The pinned files, the program first. */
+  files: string[];
+  timeout_seconds: number;
+  /** The environment variables it reads, by name. */
+  env: string[];
+  secret_env: SecretRef[];
+  secret_out: SecretRef[];
+  registered_at: IsoTime;
+  /** Whether every pinned file still matches; `changed` stops every run. */
+  state: "ok" | "changed";
+  /** Why it is `changed`, in the PC's words. */
+  problem: string | null;
+}
+
+/** Why every run of a command schedule fails before its program starts. */
+export interface ScheduleProblem {
+  code: "COMMAND_CHANGED" | "COMMAND_NOT_FOUND" | "SECRET_MISSING";
+  message: string;
+  /** The line to type on the terminal; null when the client cannot know it (a command that is gone). */
+  fix: string | null;
+}
+
 export type ScheduleStatus = "active" | "paused" | "done" | "bot-disabled" | "scheduler-paused";
 export type RunStatus = "running" | "ok" | "failed" | "timeout" | "skipped";
 
@@ -40,7 +79,10 @@ export interface ScheduleItem {
   bot_name: string;
   id: string;
   name: string;
-  /** The prompt a run sends; at most 8 000 characters. */
+  kind: ScheduleKind;
+  /** The name of the registered command; null for an agent schedule. */
+  command: string | null;
+  /** The prompt a run sends; at most 8 000 characters. Empty for a command schedule. */
   prompt: string;
   trigger: ScheduleTrigger;
   /** The server's words with the time zone: `Every weekday at 08:00 (Asia/Ho_Chi_Minh)`, `Every hour`,
@@ -67,12 +109,19 @@ export interface ScheduleItem {
 /** `bots schedules show`: the item and the next fire times, up to 5. */
 export interface ScheduleDetail extends ScheduleItem {
   next_runs: IsoTime[];
+  /** What `bots commands list` says of the command; null for an agent schedule, and when it is not known. */
+  registered: BotCommand | null;
+  /** Why the command could not be read; null when it was. */
+  registered_error: string | null;
+  /** What stops every run now; null when nothing does. */
+  problem: ScheduleProblem | null;
 }
 
 export interface RunInfo {
   run_id: string;
   bot_id: string;
   schedule_id: string;
+  kind: ScheduleKind;
   trigger: "schedule" | "manual";
   /** `scheduler`, or who pressed Run now: `user`, `father`, `bot:<id>`. */
   actor: string;
@@ -88,7 +137,20 @@ export interface RunInfo {
   message_id: string | null;
   error: { code: string; message: string } | null;
   duration_ms: number;
+  /** A command's exit code when it ended by itself; null otherwise. */
+  exit_code: number | null;
+  /** Whether the run kept a log: a command run that started and has ended. */
+  has_log: boolean;
 }
+
+/** The last lines of a command run (`bots schedules log`); a secret's value reads `[secret]`. */
+export interface RunLog {
+  run_id: string;
+  lines: string[];
+}
+
+/** The most lines the log viewer asks for. */
+export const LOG_LINES = 200;
 
 export interface SchedulesRuns {
   bot_id: string;
@@ -164,7 +226,12 @@ export interface ScheduleInput {
   /** The schedule being edited; null for a new one, whose id the command makes from the name (D-130). */
   id: string | null;
   name: string;
+  /** Fixed once the schedule exists. */
+  scheduleKind: ScheduleKind;
+  /** Empty for a command schedule, which takes none. */
   prompt: string;
+  /** The registered command; null for an agent schedule. */
+  command: string | null;
   /** Null keeps the trigger a schedule has: a cron trigger, which the form does not offer. */
   trigger: TriggerInput | null;
   harness: string | null;
@@ -211,5 +278,9 @@ export interface SchedulesApi {
   status(signal?: AbortSignal): Promise<SchedulerStatus>;
   /** PC: the harnesses a schedule can name (`chat harnesses list`, status ready). The form needs them; no schedules command lists them. */
   harnesses(signal?: AbortSignal): Promise<string[]>;
+  /** PC: the commands registered for a bot (`bots commands list`). None is registered from here: only a terminal can. */
+  commands(botId: string, signal?: AbortSignal): Promise<BotCommand[]>;
+  /** PC: the last lines of a command run's log. */
+  log(botId: string, runId: string, signal?: AbortSignal): Promise<RunLog>;
   subscribe(onEvent: (event: SchedulesEvent) => void): () => void;
 }

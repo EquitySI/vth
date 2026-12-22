@@ -5,7 +5,9 @@ import { type Envelope, setTransport, type Transport } from "../src/api/transpor
 import { DeviceProvider } from "../src/design/primitives";
 import { pickValue, selectControl } from "../src/design/primitives/testing";
 import { Schedules } from "../src/pages/Schedules";
+import type { BotCommandInfo } from "../src/api/bot-commands";
 import { FIXTURE_BOTS_LIST } from "./fixtures/bots";
+import { missing, textsOf } from "./i18n-words";
 import {
   FIXTURE_RUN,
   FIXTURE_SCHEDULE_DELETE,
@@ -443,5 +445,140 @@ describe("the schedule form", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Change" }));
     expect(within(dialog).getByRole("radiogroup", { name: "When" })).toBeInTheDocument();
     expect(selectControl("Repeats", dialog)).toBeInTheDocument();
+  });
+});
+
+describe("a command schedule", () => {
+  const LOGIN: BotCommandInfo = {
+    bot_id: "analyst", name: "login", program: "/usr/bin/python3", args: ["/srv/login.py"], cwd: null, files: ["/usr/bin/python3", "/srv/login.py"],
+    timeout_seconds: 120, env: [], secret_env: ["API_KEY"], secret_out: [], registered_at: "2026-12-21T05:00:00Z", state: "ok", problem: null,
+  };
+  const SCHEDULE: ScheduleInfo = { ...FIXTURE_SCHEDULE_REPEAT, id: "daily-login", name: "Daily login", kind: "command", command: "login", prompt: null };
+  const RUN = { ...FIXTURE_RUN, bot_id: "analyst", schedule_id: "daily-login", run_id: "daily-login.1", kind: "command" as const, session_id: null, exit_code: 3, log: "logs/analyst/daily-login.1.log", error: { code: "SCHEDULE_FAILED", message: "command 'login' exited with code 3; see its run log" } };
+
+  /** The texts with no Vietnamese, less the fixtures' own words and the address the probe shows. */
+  const DATA = ["Daily login", "login", "Analyst", "Asia/Ho_Chi_Minh", RUN.error.message];
+  const untranslated = (root: ParentNode) => missing(textsOf(root)).filter((text) => !DATA.includes(text) && !text.startsWith("/schedules"));
+
+  /** The PC's answers with these registered commands and stored secrets. */
+  const pc = (commands: BotCommandInfo[] | Envelope, secrets: string[] = ["API_KEY"]): Options => ({
+    items: [SCHEDULE],
+    answer: (argv) => {
+      if (starts(argv, "bots", "commands", "list")) return Array.isArray(commands) ? ok({ bot_id: "analyst", items: commands, total: commands.length }) : commands;
+      if (starts(argv, "bots", "secrets", "list")) return ok({ bot_id: "analyst", names: secrets, total: secrets.length });
+      if (starts(argv, "bots", "schedules", "runs")) return ok({ bot_id: "analyst", schedule_id: "daily-login", items: [RUN], total: 1 });
+      if (starts(argv, "bots", "schedules", "log")) return ok({ bot_id: "analyst", run_id: "daily-login.1", schedule_id: "daily-login", status: "failed", exit_code: 3, lines: ["key [secret]", "refused"], tail: 200 });
+      return undefined;
+    },
+  });
+  const openDetail = async (options: Options) => {
+    renderPage("/schedules?schedule=analyst:daily-login", options);
+    await screen.findByRole("heading", { level: 1, name: "Daily login" });
+  };
+  const openForm = async (options: Options) => {
+    renderPage("/schedules", options);
+    await screen.findByRole("table", { name: "Schedules" });
+    fireEvent.click(screen.getByRole("button", { name: "New schedule" }));
+    const dialog = await screen.findByRole("dialog", { name: "New schedule" });
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Daily login" } });
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Command" }));
+    return dialog;
+  };
+
+  it("shows its command in place of the task, and that the pinned files match", async () => {
+    await openDetail(pc([LOGIN]));
+    expect(screen.getByRole("heading", { level: 2, name: "Command" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2, name: "Task" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Harness")).not.toBeInTheDocument();
+    expect(screen.getByText("Matches")).toBeInTheDocument();
+    expect(screen.getByText("All match")).toBeInTheDocument();
+    expect(screen.getByText("2 min")).toBeInTheDocument();
+    expect(screen.queryByText("COMMAND_CHANGED")).not.toBeInTheDocument();
+    expect(untranslated(document.body)).toEqual([]);
+  });
+
+  it("says that the script changed, with the line that registers it again", async () => {
+    await openDetail(pc([{ ...LOGIN, state: "changed", problem: "/srv/login.py changed since it was registered" }]));
+    expect(screen.getByText("The script changed")).toBeInTheDocument();
+    expect(screen.getByText("COMMAND_CHANGED")).toBeInTheDocument();
+    expect(screen.getByText("Changed")).toBeInTheDocument();
+    expect(screen.getByText(/^vth bots commands add analyst login .*--replace$/)).toBeInTheDocument();
+  });
+
+  it("says which secret is not set, with the line that stores it and no field for it", async () => {
+    await openDetail(pc([LOGIN], []));
+    expect(screen.getByText("SECRET_MISSING")).toBeInTheDocument();
+    expect(screen.getByText("vth bots secrets set analyst API_KEY")).toBeInTheDocument();
+    expect(screen.getByText("Not set")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("says that a command is gone, and does not say so when the list cannot be read", async () => {
+    await openDetail(pc([]));
+    expect(screen.getByText("COMMAND_NOT_FOUND")).toBeInTheDocument();
+    expect(screen.getByText("Not registered")).toBeInTheDocument();
+    cleanup();
+    await openDetail(pc(fail("COMMAND_INVALID", "the commands file cannot be read")));
+    expect(screen.getByText("the commands file cannot be read")).toBeInTheDocument();
+    expect(screen.queryByText("Not registered")).not.toBeInTheDocument();
+    expect(screen.queryByText("COMMAND_NOT_FOUND")).not.toBeInTheDocument();
+  });
+
+  it("gives a run its exit code and its log, and no chat", async () => {
+    await openDetail(pc([LOGIN]));
+    const table = await screen.findByRole("table", { name: "Runs" });
+    expect(within(table).getByRole("columnheader", { name: "Exit" })).toBeInTheDocument();
+    expect(within(table).getByText("3")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Open chat/ })).not.toBeInTheDocument();
+    fireEvent.click(within(table).getByRole("button", { name: /^Log of Daily login/ }));
+    const viewer = await screen.findByRole("dialog", { name: "Log of Daily login" });
+    expect(await within(viewer).findByText("refused")).toBeInTheDocument();
+    expect(within(viewer).getByText("Secret values are removed from logs.")).toBeInTheDocument();
+    expect(untranslated(viewer)).toEqual([]);
+  });
+
+  it("is made with a picked command and no prompt", async () => {
+    const dialog = await openForm(pc([LOGIN]));
+    expect(within(dialog).queryByLabelText("Task")).not.toBeInTheDocument();
+    expect(within(dialog).getByText("Pick the agent first: its registered commands show here.")).toBeInTheDocument();
+    pickValue("Agent", "analyst", dialog);
+    await waitFor(() => expect(selectControl("Command", dialog)).toBeInTheDocument());
+    expect(within(dialog).getByRole("button", { name: "Create" })).toBeDisabled();
+    pickValue("Command", "login", dialog);
+    expect(untranslated(dialog)).toEqual([]);
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Create" })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(callsOf("bots", "schedules", "add")).toHaveLength(1));
+    const add = callsOf("bots", "schedules", "add")[0]!;
+    expect(add.argv.slice(0, 7)).toEqual(["bots", "schedules", "add", "--name", "Daily login", "--command", "login"]);
+    expect(add.argv.slice(-2)).toEqual(["--", "analyst"]);
+    expect(add.stdin).toBeUndefined();
+  });
+
+  it("shows the terminal line when the agent has no command, and finds the new one with Check again", async () => {
+    const commands: BotCommandInfo[] = [];
+    const dialog = await openForm(pc(commands));
+    pickValue("Agent", "analyst", dialog);
+    expect(await within(dialog).findByText("No command is registered for Analyst")).toBeInTheDocument();
+    expect(within(dialog).getByText(/^vth bots commands add analyst my-script /)).toBeInTheDocument();
+    expect(within(dialog).getByText("Register a command on your terminal first.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Create" })).toBeDisabled();
+    expect(untranslated(dialog)).toEqual([]);
+    commands.push(LOGIN);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(selectControl("Command", dialog)).toBeInTheDocument());
+  });
+
+  it("edits only the command, and does not offer another kind", async () => {
+    renderPage("/schedules", pc([LOGIN, { ...LOGIN, name: "other" }]));
+    await screen.findByRole("table", { name: "Schedules" });
+    editRow("analyst:daily-login");
+    const dialog = await screen.findByRole("dialog", { name: "Edit schedule" });
+    expect(within(dialog).queryByRole("radiogroup", { name: "What runs" })).not.toBeInTheDocument();
+    await waitFor(() => expect(selectControl("Command", dialog)).toBeInTheDocument());
+    pickValue("Command", "other", dialog);
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(callsOf("bots", "schedules", "edit").map((call) => call.argv)).toEqual([["bots", "schedules", "edit", "--command", "other", "--", "analyst", "daily-login"]]));
   });
 });

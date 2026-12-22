@@ -255,7 +255,7 @@ describe("Home and the runs", () => {
     expect(within(table).getByText("Failed")).toBeInTheDocument();
 
     // A run opens the chat it started.
-    fireEvent.click(within(table).getAllByRole("button", { name: /Open the chat of the run/ })[0]!);
+    fireEvent.click(within(table).getAllByRole("button", { name: /^Open chat of Weekly digest/ })[0]!);
     expect(screen.getByTestId("location")).toHaveTextContent("/chat?session=s_5d6e7f80");
   });
 

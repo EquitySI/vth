@@ -1,4 +1,7 @@
-/** Types for `vth bots schedules` commands (Spec 32, sections 7.3, 10.3, 10.15 and 12.2). */
+/** Types for `vth bots schedules` commands (Spec 32, sections 7.3, 10.3, 10.15, 10.17 and 12.2). */
+
+/** What a schedule runs: a prompt as a chat turn, or a command registered for the bot, with no agent (Spec 32 section 7.2). */
+export type ScheduleKind = "agent" | "command";
 
 export type ScheduleMisfire = "run-once" | "skip";
 export type ScheduleStatus = "active" | "paused" | "done" | "bot-disabled" | "scheduler-paused";
@@ -53,7 +56,12 @@ export interface ScheduleInfo {
   bot_id: string;
   id: string;
   name: string;
-  prompt: string;
+  /** Left out for an `agent` schedule, whose answer is unchanged. */
+  kind?: ScheduleKind;
+  /** The name of the registered command, for a `command` schedule only. */
+  command?: string;
+  /** Null for a `command` schedule. */
+  prompt: string | null;
   trigger: ScheduleTrigger;
   trigger_text: string;
   enabled: boolean;
@@ -122,6 +130,8 @@ export interface RunInfo {
   run_id: string;
   bot_id: string;
   schedule_id: string;
+  /** Left out by a PC older than the command schedules: `agent`. */
+  kind?: ScheduleKind;
   trigger: "schedule" | "manual";
   actor: string;
   due_at: string | null;
@@ -135,6 +145,21 @@ export interface RunInfo {
   message_id: string | null;
   error: RunError | null;
   duration_ms: number;
+  /** The program's exit code when a command run ended by itself; null otherwise. */
+  exit_code?: number | null;
+  /** The run log of a command run that started; null otherwise. */
+  log?: string | null;
+}
+
+/** `bots schedules log` (`vt.bots.schedules.log.v1`): the last lines of one command run, secrets already removed. */
+export interface ScheduleRunLog {
+  bot_id: string;
+  run_id: string;
+  schedule_id: string;
+  status: RunStatus;
+  exit_code: number | null;
+  lines: string[];
+  tail: number | null;
 }
 
 export interface SchedulesRuns {
@@ -208,7 +233,10 @@ export interface ScheduleAddInput {
   bot: string;
   /** Left out: the command makes the id from the name (D-130). */
   id?: string;
-  prompt: string;
+  /** What the agent does; left out with `command`, which refuses it. */
+  prompt?: string;
+  /** The registered command to run: makes a `command` schedule. */
+  command?: string;
   name?: string;
   trigger: TriggerInput;
   harness?: string;
@@ -223,6 +251,8 @@ export interface ScheduleAddInput {
 
 export interface ScheduleEditInput {
   prompt?: string;
+  /** Another registered command, for a `command` schedule only. */
+  command?: string;
   name?: string;
   trigger?: TriggerInput;
   harness?: string;
