@@ -11,13 +11,13 @@ import type { JsPlugin, JsPermission } from "./jsPlugins";
 import type { PluginSource } from "./plugins";
 import type { BoardManifest } from "./marketplace";
 
-/** The two kinds of plugin, and the two tabs of the page. */
+/** The two groups a change names (`kind` of the change API): `js` is a page, `python` every package. The page shows
+ * the five plugin kinds (`CatalogKind` in `communityCatalog.ts`), never these words. */
 export type PluginKindName = "js" | "python";
 
-/** What a Python package adds, and so the heading its row sits under. GAP: the plan's catalog document has `kind`
- * only; this design needs the three headings (Connectors, Execution algorithms, Data sources), so it assumes the
- * Python catalog entry says which one it is. A JS entry has none. */
-export type PythonGroup = "connectors" | "execution" | "data";
+/** The plugin kind of a Python package, and so the heading its row sits under: a connector, an execution algorithm or
+ * a dataset source (`plugin_kind` of the listing, Spec 41 CCR-41-16). A page has none. */
+export type PythonGroup = "connector" | "execution" | "dataset";
 
 /** One version of a catalog entry, `vth.plugin.catalog.v1`: `{version, yanked, folder|commit}`. */
 export interface CatalogVersion {

@@ -1,4 +1,4 @@
-// The community catalog of one repository (PLG-29, the accepted plan's addendum 3 as changed by addendum 4): six kinds
+// The community catalog of one repository (PLG-29, the accepted plan's addendum 3 as changed by addendum 4): five kinds
 // of entry, each with a cover, a summary, versions and what it needs. The Plugins page lists them and a detail page
 // shows one. What this machine has of an entry (installed, current, pinned, update) stays in PLG-05's `CatalogEntry`;
 // these fields are merged with it by `id` (`CommunityEntry` for the listing and the detail, `CatalogEntry` for the
@@ -9,40 +9,39 @@
 import type { IsoTime } from "./common";
 import type { JsPermission } from "./jsPlugins";
 
-/** The six kinds, one chip each: a JS plugin, a data source, an execution algorithm, a broker connector, a market
- * profile and a dataset recipe. GAP: the plan's catalog line has `kind` for plugin, data, execution, broker, profile and
- * dataset; this design names the broker kind `connector` as PLG-05's Python group does, and draws it as `Broker`. */
-export type CatalogKind = "js" | "source" | "execution" | "connector" | "profile" | "dataset";
+/** The five plugin kinds, one chip each (Spec 41 CCR-41-16, `plugin_kind` of the listing): a market profile, a
+ * connector, a dataset (a recipe or a source package), an execution algorithm and a page. The catalog index of version
+ * 1 named a page `js` and a source package `source`; the listing still gives that name as `kind`, and the page shows
+ * the plugin kind. */
+export type CatalogKind = "profile" | "connector" | "dataset" | "execution" | "page";
 
-/** The six, in chip order. */
-export const CATALOG_KINDS: readonly CatalogKind[] = ["js", "source", "execution", "connector", "profile", "dataset"];
+/** The five, in chip order. */
+export const CATALOG_KINDS: readonly CatalogKind[] = ["profile", "connector", "dataset", "execution", "page"];
 
 /** The word on a kind's chip. */
 export const KIND_LABEL: Record<CatalogKind, string> = {
-  js: "Plugin",
-  source: "Data",
-  execution: "Execution",
-  connector: "Broker",
   profile: "Profile",
+  connector: "Connector",
   dataset: "Dataset",
+  execution: "Execution",
+  page: "Page",
 };
 
 /** The icon of a kind's chip (a name of this design's icon set): a shape beside the word, never colour alone. */
 export const KIND_ICON: Record<CatalogKind, string> = {
-  js: "puzzle",
-  source: "database",
-  execution: "layers",
-  connector: "plug",
   profile: "sliders",
-  dataset: "grid",
+  connector: "plug",
+  dataset: "database",
+  execution: "layers",
+  page: "puzzle",
 };
 
-/** The tab a kind sits in: plugins, packages (data, execution, broker), profiles, datasets. */
+/** The group the change API knows a kind by: a page is `js`, a connector and an execution algorithm are Python
+ * packages, a profile and a dataset recipe their own (a source package of the dataset kind changes as `python`). */
 export function kindFamily(kind: CatalogKind): "js" | "python" | "profile" | "dataset" {
   switch (kind) {
-    case "js":
+    case "page":
       return "js";
-    case "source":
     case "execution":
     case "connector":
       return "python";
@@ -88,7 +87,7 @@ export interface EntryVersion {
  * carries the cover, the tags, the license, the support link, the hosts and the permissions, so the list needs no
  * second read per row. */
 export interface CommunityEntry {
-  /** `<owner>/<name>` (JS, profile, dataset) or `<owner>.<slug>` (package); the owner and the tier come from `pluginIds.ts`. */
+  /** `<owner>/<name>` (page, profile, dataset) or `<owner>.<slug>` (package); the owner and the tier come from `pluginIds.ts`. */
   id: string;
   kind: CatalogKind;
   /** At most 60 characters. */

@@ -68,7 +68,7 @@ export interface ChangeDialogProps {
   /** When this page's pairing ends, for a package, a profile or a dataset; null for a JS plugin. */
   pairedUntil: string | null;
   /** The catalog item, for where an installed profile or dataset is listed. */
-  item?: Pick<CatalogItem, "kind" | "title" | "tier"> | null | undefined;
+  item?: (Pick<CatalogItem, "kind" | "title" | "tier"> & Partial<Pick<CatalogItem, "plugin_kind">>) | null | undefined;
   /** Go to another page of the app (Open Datasets). */
   onGo?: ((address: string) => void) | undefined;
   /** Stop the running job; refused as too late once it installs. */
@@ -104,7 +104,7 @@ export function ChangeDialog(props: ChangeDialogProps) {
       ) : phase.step === "job" ? (
         <JobProgress review={phase.review} job={phase.job} item={props.item ?? null} onOpen={props.onOpen} onGo={props.onGo ?? (() => undefined)} />
       ) : (
-        <ReviewBody review={phase.review} ticks={phase.ticks} tier={props.tier} busy={phase.step === "applying"} onTick={props.onTick} />
+        <ReviewBody review={phase.review} ticks={phase.ticks} tier={props.tier} item={props.item ?? null} busy={phase.step === "applying"} onTick={props.onTick} />
       )}
     </Dialog>
   );
@@ -213,7 +213,7 @@ function ReviewNote({ review, ticks, expired, pairedUntil }: { review: Review; t
   );
 }
 
-function ReviewBody({ review, ticks, tier, busy, onTick }: { review: Review; ticks: Ticks; tier: CatalogTier | null; busy: boolean; onTick: (need: Need, on: boolean) => void }) {
+function ReviewBody({ review, ticks, tier, item, busy, onTick }: { review: Review; ticks: Ticks; tier: CatalogTier | null; item: ChangeDialogProps["item"]; busy: boolean; onTick: (need: Need, on: boolean) => void }) {
   const needs = needsOf(review);
   const tick = (need: Need) => <Checkbox label={NEED_TEXT[need]} checked={ticks[need]} disabled={busy} onChange={(on) => onTick(need, on)} />;
   return (
@@ -238,7 +238,7 @@ function ReviewBody({ review, ticks, tier, busy, onTick }: { review: Review; tic
       {review.widened ? <Widened review={review} tick={tick("widened")} /> : null}
       {review.action === "use" ? <Text tone="muted">No download: this version is in the plugin folder already, so this only switches to it.</Text> : null}
       <Stack gap={2}>
-        <Facts review={review} tier={tier} />
+        <Facts review={review} tier={tier} item={item} />
         <Text size="sm" tone="muted">
           {OWNER_NOTE}
         </Text>
@@ -248,12 +248,12 @@ function ReviewBody({ review, ticks, tier, busy, onTick }: { review: Review; tic
   );
 }
 
-function Facts({ review, tier }: { review: Review; tier: CatalogTier | null }) {
+function Facts({ review, tier, item }: { review: Review; tier: CatalogTier | null; item: ChangeDialogProps["item"] }) {
   return (
     <KeyValue
       columns={1}
       items={[
-        { label: "Kind", value: kindText(review.kind) },
+        { label: "Kind", value: kindText(review.kind, item) },
         { label: "Name", value: slugOf(review.id), mono: true },
         {
           label: "Owner",

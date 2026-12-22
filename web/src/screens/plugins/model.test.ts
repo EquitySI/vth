@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { NO_ADDRESS, NO_FILTERS, pluginsAddress, readPluginsAddress } from "./address";
-import { actionFor, changeLine, cliLine, compareVersions, displayId, familyOf, NO_TERMINAL, NOT_LOCAL, offerOf, ownerOf, primaryOf, slugOf, statusOf, versionChoices } from "./model";
-import { BUILT_IN, DNSE, EXEC, item, offers, pairable, TIGHT, YAHOO } from "./testing";
+import { CATALOG_KINDS, pluginKindOf } from "../../api/plugins";
+import { actionFor, changeLine, cliLine, compareVersions, displayId, familyOf, KIND_LABEL, KINDS, NO_TERMINAL, NOT_LOCAL, offerOf, ownerOf, primaryOf, shownKind, slugOf, statusOf, versionChoices } from "./model";
+import { BUILT_IN, DNSE, EXEC, item, listing, offers, pairable, TIGHT, YAHOO } from "./testing";
 
 describe("an id as a person reads it", () => {
   it("turns the package dot into a slash and keeps a plugin id", () => {
@@ -13,6 +14,24 @@ describe("an id as a person reads it", () => {
   it("puts every Python kind under Packages", () => {
     expect(["source", "execution", "connector"].map((kind) => familyOf(kind as never))).toEqual(["python", "python", "python"]);
     expect(familyOf("js")).toBe("js");
+  });
+});
+
+describe("the five kinds", () => {
+  it("are the only kinds the page names, with one word each", () => {
+    expect(KINDS).toEqual(["profile", "connector", "dataset", "execution", "page"]);
+    expect(Object.keys(KIND_LABEL).sort()).toEqual([...KINDS].sort());
+    expect(Object.values(KIND_LABEL)).toEqual(["Profile", "Connector", "Dataset", "Execution", "Page"]);
+  });
+  it("read every catalog kind of version 1 as one of the five", () => {
+    expect(CATALOG_KINDS.map(shownKind)).toEqual(["page", "dataset", "execution", "connector", "profile", "dataset"]);
+    expect(new Set(listing().entries.map(pluginKindOf))).toEqual(new Set(["page", "execution", "profile", "dataset"]));
+  });
+  it("take the server's plugin_kind, and the same kind from an entry of an older server that sends none", () => {
+    const { plugin_kind: _dropped, ...older } = item({ id: "kimnt93.dnse", kind: "source" });
+    expect(item({ kind: "source" }).plugin_kind).toBe("dataset");
+    expect(pluginKindOf(older)).toBe("dataset");
+    expect(pluginKindOf({ ...older, plugin_kind: "connector" })).toBe("connector");
   });
 });
 

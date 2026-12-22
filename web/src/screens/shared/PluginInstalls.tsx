@@ -8,6 +8,7 @@ import {
   readCatalogKind,
   readJob,
   readOffers,
+  pluginKindOf,
   reasonOf,
   type CatalogItem,
   type CatalogListing,
@@ -84,7 +85,7 @@ export const RESTART_TEXT = "Restart vth serve to load it.";
 // ---- what the section makes of the catalog and the job ----
 
 export function itemView(item: CatalogItem): InstallItemView {
-  const icon: IconName = item.icon && isIconName(item.icon) ? item.icon : KIND_ICON[item.kind];
+  const icon: IconName = item.icon && isIconName(item.icon) ? item.icon : KIND_ICON[pluginKindOf(item)];
   return {
     id: item.id,
     title: item.title,

@@ -22,10 +22,19 @@ export const catalogdetail: Readonly<Record<string, string>> = {
   "How to install": "Cách cài",
   "Python packages are changed with pip, by hand, on Windows. This page cannot do it.":
     "Trên Windows, package Python được thay đổi bằng pip, làm thủ công. Trang này không làm được.",
-  "JS plugins need git {n} or newer; this PC has git {n}": "Plugin JS cần git {} trở lên; PC này có git {}",
+  "Page plugins need git {n} or newer; this PC has git {n}": "Plugin loại Trang cần git {} trở lên; PC này có git {}",
   "Unpin {}": "Bỏ ghim {}",
   "Use {n}": "Dùng {}",
   "Use {n} (withdrawn)": "Dùng {} (đã thu hồi)",
+
+  // a profile's fields
+  "The fields of its profile.yaml, as the profile file on this PC holds them. The changelog below lists what each version changed.":
+    "Các trường trong profile.yaml của nó, theo file profile trên PC này. Nhật ký thay đổi bên dưới ghi những gì mỗi phiên bản thay đổi.",
+  "This PC has no profile file of it.": "PC này không có file profile của nó.",
+  "Its fields show here once it is installed. The review before the install names its market.":
+    "Các trường hiện ở đây sau khi cài. Phần xem lại trước khi cài có ghi thị trường của nó.",
+  "The profile file does not load": "Không tải được file profile",
+  "Picture not shown: {}": "Không hiện ảnh: {}",
 
   // description, changelog, recipe
   "Plain text, a section for each version, up to {n} characters in all.": "Văn bản thuần, mỗi phiên bản một phần, tối đa {} ký tự.",

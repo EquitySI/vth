@@ -150,7 +150,7 @@ const WEB_LANDS: Record<string, [now: string, why: string]> = {
   "/live/boards/market_board?sort=change": ["/plugins", BOARD],
   "/live/boards/kimnt93.dnse_dashboard": ["/plugins", BOARD],
   "/plugins?tab=all": ["/plugins/marketplace", PLUGINS],
-  "/plugins?tab=python": ["/plugins/marketplace?kind=source,execution,connector", PLUGINS],
+  "/plugins?tab=python": ["/plugins/marketplace?kind=connector,dataset,execution", PLUGINS],
   "/plugins?tab=profile": ["/plugins/marketplace?kind=profile", PLUGINS],
   "/plugins?tab=dataset&q=vn30": ["/plugins/marketplace?q=vn30&kind=dataset", PLUGINS],
   "/plugins?item=kimnt93/dnse-data&tab=all": ["/plugins/marketplace?item=kimnt93/dnse-data", PLUGINS],

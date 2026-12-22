@@ -287,7 +287,7 @@ describe("the old addresses", () => {
     expect(movedPluginsAddress("/plugins/marketplace", "?tab=js")).toBeNull();
     expect(movedPluginsAddress("/plugins", "?tab=js")).toBe("/plugins");
     expect(movedPluginsAddress("/plugins", "?tab=js&item=equitysi/yahoo-chart")).toBe("/plugins?item=equitysi/yahoo-chart");
-    expect(movedPluginsAddress("/plugins", "?tab=python")).toBe("/plugins/marketplace?kind=source,execution,connector");
+    expect(movedPluginsAddress("/plugins", "?tab=python")).toBe("/plugins/marketplace?kind=connector,dataset,execution");
     expect(movedPluginsAddress("/plugins", "?tab=profile")).toBe("/plugins/marketplace?kind=profile");
     expect(movedPluginsAddress("/plugins", "?tab=dataset")).toBe("/plugins/marketplace?kind=dataset");
     expect(movedPluginsAddress("/plugins", "?tab=all&tier=community&q=dnse")).toBe("/plugins/marketplace?q=dnse&source=community");
