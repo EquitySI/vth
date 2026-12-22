@@ -1368,7 +1368,7 @@ def test_a_feed_polls_at_the_declared_pace_within_the_bounds(answer: Any, wait: 
 
 
 def test_a_source_that_declares_no_pace_is_polled_four_times_a_bar() -> None:
-    assert [sources_base.poll_wait(_paced(None), i) for i in ("1m", "5m", "1h")] == [15, 75, 300]
+    assert [sources_base.poll_wait(_paced(None), i) for i in ("1m", "5m", "60m")] == [15, 75, 300]
 
 
 BOTH = ("offline", "realtime")

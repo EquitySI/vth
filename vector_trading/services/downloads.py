@@ -1099,7 +1099,15 @@ def run_live(
                 loaded = time.monotonic()
 
             return run_stream(
-                settings, dataset_id, meta, pushed, cancel, emit, say, catch_up=catch_up
+                settings,
+                dataset_id,
+                meta,
+                pushed,
+                cancel,
+                emit,
+                say,
+                sleep=sleep,
+                catch_up=catch_up,
             )
     wait = max(1.0, poll if poll is not None else _poll_seconds(meta, http))
     failures = 0

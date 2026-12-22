@@ -39,13 +39,13 @@ def settings(tmp_path: Path) -> Settings:
 
 
 def download(settings: Settings, dataset_id: str = "demo", days_ago: int = 3) -> None:
-    now = datetime.now(UTC)
+    today = datetime.now(UTC).date()
     downloads.run_download(
         settings,
         {
             "source": "synthetic", "market": "random-walk", "symbols": ["ALPHA", "BRAVO"],
-            "interval": "1d", "start": (now - timedelta(days=days_ago + 20)).isoformat(),
-            "end": (now - timedelta(days=days_ago)).isoformat(), "dataset_id": dataset_id,
+            "interval": "1d", "start": (today - timedelta(days=days_ago + 20)).isoformat(),
+            "end": (today - timedelta(days=days_ago)).isoformat(), "dataset_id": dataset_id,
         },
     )  # fmt: skip
 
@@ -336,6 +336,7 @@ def test_a_killed_server_comes_back_to_its_follows_and_appends_without_duplicate
 
     download(settings)
     old = rows()
+    saved = {path: path.read_bytes() for path in settings.data_dir.glob("demo.*")}
     assert vth(settings, "data", "follow", "demo")[0] == 0
     first = _serve(settings.home)
     try:
@@ -351,8 +352,9 @@ def test_a_killed_server_comes_back_to_its_follows_and_appends_without_duplicate
     assert code == 0 and out["data"]["running"] is False
     assert [i["dataset"] for i in out["data"]["items"]] == ["demo"]
 
-    download(settings)  # the dataset as it was before: the server missed these bars
-    assert rows().height == old.height
+    for path, content in saved.items():  # as it was before: the server missed these bars
+        path.write_bytes(content)
+    assert rows().equals(old)
     second = _serve(settings.home)
     try:
         _until("the feed adds what it missed", lambda: rows().height >= full.height, second)
@@ -364,5 +366,7 @@ def test_a_killed_server_comes_back_to_its_follows_and_appends_without_duplicate
         second.wait(60)
     after = rows()
     assert after.select("symbol", "datetime").is_duplicated().sum() == 0
-    assert after.join(full, on=["symbol", "datetime"], how="anti").height <= 2  # a new day at most
+    assert full.join(after, on=["symbol", "datetime"], how="anti").is_empty()
+    steps = after.sort("symbol", "datetime").select(pl.col("datetime").diff().over("symbol"))
+    assert set(steps["datetime"].drop_nulls()) == {timedelta(days=1)}  # no gap, no second copy
     assert follows.followed(settings)[0].dataset == "demo"  # a stop keeps the follow
