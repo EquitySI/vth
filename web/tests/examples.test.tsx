@@ -201,7 +201,7 @@ describe("the progress of each step", () => {
     expect(jobs).toHaveBeenCalledTimes(1);
   });
 
-  it("ends with Examples ready and links to the runs and the bots", async () => {
+  it("ends with Examples ready and links to the runs and the agents", async () => {
     const { hooks, run, open, guide } = setup();
     fireEvent.click(within(await confirmation()).getByRole("button", { name: "Generate" }));
     await act(async () => {
@@ -210,12 +210,12 @@ describe("the progress of each step", () => {
     });
     expect(await screen.findByText("Examples ready")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open the runs" }));
-    fireEvent.click(screen.getByRole("button", { name: "Open the bots" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open the agents" }));
     fireEvent.click(screen.getByRole("button", { name: "Open the guide" }));
     expect(open).toHaveBeenNthCalledWith(1, "/research/runs");
     expect(open).toHaveBeenNthCalledWith(2, "/agents");
     expect(guide).toHaveBeenCalledTimes(1);
-    expect(screen.getByText(/All 15 steps are done: 1 alpha, 1 dataset, 1 run, 1 optimization, 1 department, 1 bot/)).toBeInTheDocument();
+    expect(screen.getByText(/All 15 steps are done: 1 alpha, 1 dataset, 1 run, 1 optimization, 1 department, 1 agent/)).toBeInTheDocument();
   });
 
   it("leaves out Open the guide where the app cannot show a file, and names the file", async () => {

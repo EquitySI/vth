@@ -45,7 +45,7 @@ function createdLine(created: ExamplesCreated | null): string {
     plural(created.runs.length, "run"),
     plural(created.optimizations.length, "optimization"),
     plural(created.departments.length, "department"),
-    plural(created.bots.length, "bot"),
+    plural(created.bots.length, "agent"),
   ].join(", ");
 }
 
@@ -114,7 +114,7 @@ function DoneCard({ view, actions }: { view: ExamplesView; actions: ExamplesActi
         <Stack direction="row" gap={2} wrap>
           {actions.onOpenGuide ? <Button label="Open the guide" icon="book" onPress={actions.onOpenGuide} /> : null}
           <Button label="Open the runs" variant="secondary" icon="runs" onPress={() => actions.onOpen("/research/runs")} />
-          <Button label="Open the bots" variant="secondary" icon="bot" onPress={() => actions.onOpen("/agents")} />
+          <Button label="Open the agents" variant="secondary" icon="bot" onPress={() => actions.onOpen("/agents")} />
         </Stack>
         <Text size="sm" tone="muted">{guideLine(view)}</Text>
       </Stack>

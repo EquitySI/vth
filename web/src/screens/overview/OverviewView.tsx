@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import type { ExamplesView } from "../../design/contract/overview";
 import { Button, Card, EmptyState, Screen, Text } from "../../design/primitives";
-import { ExamplesStatus, type ExamplesActions } from "../generate-examples/ExamplesLayer";
+import { ExamplesConfirm, ExamplesStatus, type ExamplesActions } from "../generate-examples/ExamplesLayer";
 import { canGenerate } from "../generate-examples/examples";
 import { QuickActions, TwoColumns, UpdatedLine } from "../research-home/parts";
 import { useNow } from "../shared/clock";
@@ -42,8 +42,6 @@ export interface OverviewViewProps {
   onOpen: (address: string) => void;
   /** A Halt button of a live account was pressed: the container asks. */
   onHaltAsk: (key: string) => void;
-  /** Open Generate examples (`/examples`). */
-  onGenerate: () => void;
   /** Where the Live accounts figure opens: Live (`/live`), or the account center while Live is not built. */
   liveAddress?: string | undefined;
   /** Whether the app has a screen at this address; a quick action to a view not built yet is left out. */
@@ -51,7 +49,7 @@ export interface OverviewViewProps {
 }
 
 export function OverviewView(props: OverviewViewProps) {
-  const { examples, examplesActions, onOpen, onRetry, onRefresh, onGenerate } = props;
+  const { examples, examplesActions, onOpen, onRetry, onRefresh } = props;
   const now = useNow();
   const more = props.more ?? false;
   const sources = more ? ALL_CARDS : CARDS;
@@ -73,7 +71,7 @@ export function OverviewView(props: OverviewViewProps) {
     body = (
       <>
         {model ? <ExamplesStatus examples={model} actions={examplesActions} /> : null}
-        <Empty onGenerate={onGenerate} disabled={model ? !canGenerate(model) : false} />
+        <Empty onGenerate={examplesActions.onAsk} disabled={model ? !canGenerate(model) : false} />
       </>
     );
   } else {
@@ -114,9 +112,11 @@ export function OverviewView(props: OverviewViewProps) {
   }
 
   const generate = model && !model.status?.generated ? (
-    <Button label="Generate examples" icon="sparkles" size="sm" variant="secondary" disabled={!canGenerate(model)} needsMain={false} onPress={onGenerate} />
+    <Button label="Generate examples" icon="sparkles" size="sm" variant="secondary" popup="dialog" disabled={!canGenerate(model)} needsMain={false} onPress={examplesActions.onAsk} />
   ) : null;
+  // Generate examples asks here, over Home (S-35): the confirmation is a dialog, the run is a card of Home.
   return (
+    <>
     <Screen
       title="Home"
       large
@@ -147,6 +147,8 @@ export function OverviewView(props: OverviewViewProps) {
     >
       {body}
     </Screen>
+    {model?.phase === "confirm" ? <ExamplesConfirm actions={examplesActions} /> : null}
+    </>
   );
 }
 
@@ -159,7 +161,7 @@ function Empty({ onGenerate, disabled }: { onGenerate: () => void; disabled: boo
     <Card padding={5}>
       <EmptyState icon="sparkles" title="Nothing here yet." action={disabled ? undefined : { label: "Generate examples", onPress: onGenerate }}>
         <Text tone="muted">
-          Generate examples makes demo alphas, simulated data, runs and bots on this PC, so there is something to open. Nothing leaves this PC.
+          Generate examples makes demo alphas, simulated data, runs and agents on this PC, so there is something to open. Nothing leaves this PC.
         </Text>
         <Text tone="muted">
           or run <Text variant="mono">vth data sample</Text>, then a backtest from Alpha Studio

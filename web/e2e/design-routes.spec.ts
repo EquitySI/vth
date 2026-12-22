@@ -137,7 +137,6 @@ const OLD: [string, string][] = [
 // them is an error: each one opens a page.
 const KEPT = "the web keeps the query as it was written, where the design writes it again (%2C, %3A)";
 const SCHEDULES = "Schedules is a place of its own on the web (UX11-b7), at /schedules";
-const BOARD = "a board opens the Plugins page, where the design names the board's plugin";
 const PLUGINS = "the web's Plugins page turns ?tab= into the marketplace and its kinds itself";
 const WEB_LANDS: Record<string, [now: string, why: string]> = {
   "/alphas?view=pool&pool=a,b": ["/research/alphas?view=pool&pool=a,b", KEPT],
@@ -146,9 +145,6 @@ const WEB_LANDS: Record<string, [now: string, why: string]> = {
   "/connectors?account=binance:main&ticket=1": ["/live/accounts?account=binance:main&ticket=1", KEPT],
   "/schedules": ["/schedules", SCHEDULES],
   "/schedules?schedule=father%3Amorning-brief": ["/schedules?schedule=father%3Amorning-brief", SCHEDULES],
-  "/research/boards/usage_cost": ["/plugins", BOARD],
-  "/live/boards/market_board?sort=change": ["/plugins", BOARD],
-  "/live/boards/kimnt93.dnse_dashboard": ["/plugins", BOARD],
   "/plugins?tab=all": ["/plugins/marketplace", PLUGINS],
   "/plugins?tab=python": ["/plugins/marketplace?kind=connector,dataset,execution", PLUGINS],
   "/plugins?tab=profile": ["/plugins/marketplace?kind=profile", PLUGINS],

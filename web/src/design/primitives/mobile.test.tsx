@@ -15,7 +15,7 @@ describe("the large title", () => {
   const draw = (platform: "app" | "pc") =>
     render(
       <DeviceProvider value={{ platform, widthClass: platform === "app" ? "phone" : "tabletWide" }}>
-        <Screen title="Bots" large subtitle="As of now" back={{ label: "Back to list", onPress: noop }} dock={<span>floating</span>}>
+        <Screen title="Agents" large subtitle="As of now" back={{ label: "Back to list", onPress: noop }} dock={<span>floating</span>}>
           body
         </Screen>
       </DeviceProvider>,
@@ -24,7 +24,7 @@ describe("the large title", () => {
   it("marks the app's screen as large and holds what floats", () => {
     draw("app");
     expect(screen.getByRole("main")).toHaveAttribute("data-large");
-    expect(screen.getByRole("heading", { level: 1, name: "Bots" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Agents" })).toBeInTheDocument();
     expect(screen.getByText("floating")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Back to list" })).toBeInTheDocument();
   });
@@ -35,27 +35,23 @@ describe("the large title", () => {
     expect(screen.queryByText("floating")).toBeNull();
   });
 
-  it("draws the tab's views and the paired PC under the title when the shell lends them", () => {
+  it("draws the paired PC under the title when the shell lends it", () => {
     window.innerWidth = 390;
     render(
       <AppShell
-        destinations={[{ id: "bots", label: "Bots", icon: "bot" }]}
+        destinations={[{ id: "bots", label: "Agents", icon: "bot" }]}
         active="bots"
         onNavigate={noop}
         menu={null}
-        viewsUnderTitle
-        views={{ label: "Bots views", links: [{ id: "chat", label: "Chat", current: false, href: "/chat", onPress: noop }] }}
         host={{ name: "workstation", word: "Connected", tone: "success" }}
       >
-        <Screen title="Bots" large host views>
+        <Screen title="Agents" large host>
           body
         </Screen>
       </AppShell>,
     );
     const main = screen.getByRole("main");
-    expect(within(main).getByRole("navigation", { name: "Bots views" })).toBeInTheDocument();
     expect(main).toHaveTextContent("workstation · Connected");
-    expect(screen.getAllByRole("navigation", { name: "Bots views" })).toHaveLength(1);
   });
 });
 
@@ -95,17 +91,17 @@ describe("a grouped list", () => {
   it("marks a chosen row, a row that cannot be chosen and the open one", () => {
     render(
       <GroupList
-        label="Bots"
+        label="Agents"
         rows={[
           { id: "a", title: "Researcher", checked: true, onPress: noop },
           { id: "b", title: "Risk", disabled: true, checked: false },
-          { id: "c", title: "Open bot", current: true, onPress: noop },
+          { id: "c", title: "Open agent", current: true, onPress: noop },
         ]}
       />,
     );
     expect(screen.getByRole("button", { name: "Researcher" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Risk" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Open bot" })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("button", { name: "Open agent" })).toHaveAttribute("aria-current", "true");
   });
 
   it("draws a fact as text, not a button", () => {
@@ -127,9 +123,17 @@ describe("a status dot and a monogram", () => {
     expect(screen.getByText("Failed")).toBeInTheDocument();
   });
 
-  it("takes the first letter, also outside the basic plane", () => {
-    const { container } = render(<Monogram name=" 𝒜lpha" />);
-    expect(container).toHaveTextContent("𝒜");
+  it("draws the agent's rounded square, the same for the same name and hidden from a screen reader", () => {
+    const { container } = render(
+      <>
+        <Monogram name="Alpha" />
+        <Monogram name="Alpha" />
+      </>,
+    );
+    const marks = container.querySelectorAll("[data-size='40']");
+    expect(marks).toHaveLength(2);
+    expect(marks[0]?.innerHTML).toBe(marks[1]?.innerHTML);
+    expect(marks[0]).toHaveAttribute("aria-hidden", "true");
   });
 });
 
@@ -138,9 +142,9 @@ describe("what floats", () => {
     const onChange = vi.fn();
     const onAdd = vi.fn();
     const onFilter = vi.fn();
-    const { rerender } = render(<FloatingBar search={{ label: "Find a bot", value: "", onChange }} />);
+    const { rerender } = render(<FloatingBar search={{ label: "Find an agent", value: "", onChange }} />);
     expect(screen.queryByRole("button")).toBeNull();
-    fireEvent.change(screen.getByRole("searchbox", { name: "Find a bot" }), { target: { value: "risk" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Find an agent" }), { target: { value: "risk" } });
     expect(onChange).toHaveBeenCalledWith("risk");
     rerender(<FloatingBar filter={{ label: "Filters", onPress: onFilter }} add={{ label: "New chat", onPress: onAdd }} />);
     expect(screen.queryByRole("searchbox")).toBeNull();

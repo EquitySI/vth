@@ -128,11 +128,12 @@ test("two venue-named symbols merged into one dataset: the page lists both", asy
   await page.goto("/research/datasets/e2e_venues");
   await expect(page.getByText(/^Holds 2 symbols: BTC_BINANCE, BTC_HL\.$/)).toBeVisible();
   await shot(page, "venue-named");
-  await page.setViewportSize({ width: 390, height: 844 });
+  // The narrowest PC window: below it the web is the app, where this page lands on Chat (SH-14).
+  await page.setViewportSize({ width: 1024, height: 768 });
   await expect(page.getByRole("heading", { level: 1, name: "e2e_venues" })).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
-  await shot(page, "venue-named-phone");
+  await shot(page, "venue-named-1024");
   for (const id of ["e2e_cmp_a", "e2e_cmp_b", "e2e_venues"]) await cli(request, ["data", "delete", id]);
 });
 
@@ -230,15 +231,16 @@ test("download source cards keep a readable width at 1400 px with the dock open 
   await shot(page, "download-cards-1400-dock");
 });
 
-test("download source cards fill one column at 390 px, each at least 220 px wide, with no sideways scroll", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+// The narrowest PC window: below it the web is the app, where this page lands on Chat (SH-14).
+test("download source cards at 1024 px are each at least 220 px wide, with no sideways scroll", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
   await page.goto("/research/datasets/download");
   await page.getByRole("button", { name: "Synthetic (offline)" }).click();
   const widths = await cardWidths(page);
   expect(widths.length).toBeGreaterThanOrEqual(2);
   for (const width of widths) expect(width).toBeGreaterThanOrEqual(220);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await shot(page, "download-cards-390");
+  await shot(page, "download-cards-1024");
 });
 
 test("the list's source and filters, the Storage panel, and a dataset's explore bar with its candles", async ({ page, request }) => {

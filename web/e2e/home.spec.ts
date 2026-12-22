@@ -64,8 +64,9 @@ test("an empty home offers Generate examples; the steps finish and Home then sho
   await expect(page.getByText("Nothing here yet.")).toBeVisible();
   await expect(page.getByRole("list", { name: "Now" })).toHaveCount(0);
 
+  // Generate examples asks over Home (SH-31): the page stays where it is.
   await page.getByRole("button", { name: "Generate examples" }).first().click();
-  await expect(page).toHaveURL(`${base}/examples`);
+  await expect(page).toHaveURL(`${base}/`);
 
   const confirm = page.getByRole("dialog");
   await expect(confirm).toBeVisible();

@@ -9,9 +9,9 @@ import { DOCK_KEY, readDockState } from "../src/components/dock/useDockState";
 import { I18nProvider } from "../src/lib/i18n";
 import { FIXTURE_BOTS_LIST } from "./fixtures/bots";
 
-// The Agent Dock beside the page (UX-08j, design dock): 560 px by default, 360 to 960 by its left edge (the sidebar's
-// separator), 16 px an arrow key and 64 px with Shift, the page keeps 640 px, Maximize and Escape, a sheet under 900 px,
-// and "Ask now" that opens it on an agent with a draft.
+// The Agent Dock beside the page (UX-08j, design dock), drawn by the workspace in its body (SH-01): 560 px by default, 360
+// to 960 by its left edge, 16 px an arrow key and 64 px with Shift, the page keeps 640 px, Maximize and Escape, and "Ask
+// now" that opens it on an agent with a draft. Below 1 024 px the app shell has no dock.
 
 vi.setConfig({ testTimeout: 30_000 });
 beforeAll(() => configure({ asyncUtilTimeout: 5000 }));
@@ -59,15 +59,19 @@ function renderApp(width: number) {
 }
 
 const dock = () => screen.getByTestId("bot-dock");
-const widthOf = () => dock().style.getPropertyValue("--dock-w");
+const panel = () => screen.getByRole("complementary", { name: "Agent Dock" });
+const widthOf = () => panel().style.width;
+const OPEN = { open: true, width: 560, bot: "father", sessionByBot: {}, sendContext: true };
 const edge = () => screen.getByRole("separator", { name: "Chat panel width" });
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem(DOCK_KEY, JSON.stringify(OPEN));
   setTransport(transport);
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   setTransport(null);
   Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1024 });
 });
@@ -103,7 +107,9 @@ describe("the dock's width", () => {
   });
 
   it("resized-wide in a narrow window: the page keeps 640 px", async () => {
-    localStorage.setItem(DOCK_KEY, JSON.stringify({ open: true, width: 900, bot: "father", sessionByBot: {}, sendContext: true }));
+    localStorage.setItem(DOCK_KEY, JSON.stringify({ ...OPEN, width: 900 }));
+    // jsdom lays nothing out: the workspace's body (the room beside the sidebar) is measured 1 200 px wide.
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
     renderApp(1200);
     await waitFor(() => expect(dock()).toBeInTheDocument());
     expect(widthOf()).toBe("560px");
@@ -116,24 +122,33 @@ describe("the dock's width", () => {
     await waitFor(() => expect(dock()).toBeInTheDocument());
     fireEvent.click(await screen.findByRole("button", { name: "Maximize" }));
     expect(dock()).toHaveAttribute("data-mode", "maximized");
-    expect(widthOf()).toBe("1600px");
+    expect(panel()).toHaveAttribute("data-maximized");
+    expect(widthOf()).toBe("");
+    // The page under it is inert while the dock fills the body.
+    expect(document.getElementById("view")).toHaveAttribute("inert");
     expect(screen.queryByRole("separator", { name: "Chat panel width" })).toBeNull();
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(dock()).toHaveAttribute("data-mode", "beside"));
+    expect(document.getElementById("view")).not.toHaveAttribute("inert");
     expect(screen.getByRole("button", { name: "Maximize" })).toBeInTheDocument();
   });
 
-  it("narrow-window: under 900 px the dock is a sheet with no edge and no Maximize", async () => {
-    localStorage.setItem(DOCK_KEY, JSON.stringify({ open: true, width: 560, bot: "father", sessionByBot: {}, sendContext: true }));
-    renderApp(800);
+  it("closed by default: no panel until the top bar's toggle opens it", async () => {
+    localStorage.clear();
+    renderApp(1600);
+    await screen.findByText("page");
+    expect(screen.queryByRole("complementary", { name: "Agent Dock" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Open (Bot|Agent) Dock/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Agent Dock" }));
     await waitFor(() => expect(dock()).toBeInTheDocument());
-    expect(dock()).toHaveAttribute("data-mode", "sheet");
-    expect(screen.queryByRole("separator", { name: "Chat panel width" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Maximize" })).toBeNull();
+    // The dock is in the workspace's body, under the top bar: the bar runs over it.
+    const bar = screen.getByRole("banner");
+    expect(bar.compareDocumentPosition(panel()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(panel().parentElement).toBe(document.getElementById("view")?.parentElement);
   });
 
   it("Ask now: the dock opens on that agent with the prompt in its composer", async () => {
-    localStorage.setItem(DOCK_KEY, JSON.stringify({ open: false, width: 560, bot: "father", sessionByBot: {}, sendContext: true }));
+    localStorage.setItem(DOCK_KEY, JSON.stringify({ ...OPEN, open: false }));
     renderApp(1600);
     await screen.findByText("page");
     act(() => askInDock({ bot: "analyst", draft: "Install a skill named fees with this SKILL.md:" }));

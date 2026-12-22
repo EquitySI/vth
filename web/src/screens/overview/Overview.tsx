@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
 import type { AlertsCounts } from "../../design/contract/alerts";
 import type { AccountHead } from "../../design/contract/connectors";
 import type { JobCounts, OverviewApi } from "../../design/contract/overview";
@@ -46,8 +46,8 @@ export interface OverviewProps {
   onOpen: (address: string) => void;
   /** Show the jobs list. */
   onShowJobs: () => void;
-  /** Open Generate examples. */
-  onGenerate: () => void;
+  /** Open with Generate examples' question asked (`/examples/generate`, the palette's command). */
+  ask?: boolean | undefined;
   /** The jobs as the shell counts them now: a change shows in the figure at once, without a read. */
   jobs?: JobCounts | undefined;
   liveAddress?: string | undefined;
@@ -60,7 +60,7 @@ export interface OverviewProps {
   more?: HomeMoreApi | undefined;
 }
 
-export function Overview({ api, now, onOpen, onShowJobs, onGenerate, jobs: shownJobs, liveAddress, exists, onOpenGuide, onHalted, more }: OverviewProps) {
+export function Overview({ api, now, onOpen, onShowJobs, ask = false, jobs: shownJobs, liveAddress, exists, onOpenGuide, onHalted, more }: OverviewProps) {
   const reads = more ?? NO_MORE;
   const counts = useResource((signal) => api.counts(signal), { now });
   const recent = useResource((signal) => api.recentRuns(signal).then((runs) => runs.slice(0, RECENT_LIMIT)), {
@@ -149,6 +149,16 @@ export function Overview({ api, now, onOpen, onShowJobs, onGenerate, jobs: shown
     }
   };
   const examples = useExamples(api.examples, { now, onGenerated: refreshAll });
+  // `/examples/generate` and the palette's command: Home with the question asked, once it can be.
+  const askedOnce = useRef(false);
+  const offered = examples.state.data?.phase === "offer";
+  const askNow = useEffectEvent(() => examples.ask());
+  useEffect(() => {
+    if (ask && offered && !askedOnce.current) {
+      askedOnce.current = true;
+      askNow();
+    }
+  }, [ask, offered]);
 
   const retry = (card: CardKey | "all") => {
     for (const key of card === "all" ? sources : [card]) {
@@ -190,7 +200,6 @@ export function Overview({ api, now, onOpen, onShowJobs, onGenerate, jobs: shown
         onRefresh={refreshAll}
         onOpen={onOpen}
         onHaltAsk={setAsking}
-        onGenerate={onGenerate}
         liveAddress={liveAddress}
         exists={exists}
       />

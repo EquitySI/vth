@@ -90,7 +90,7 @@
   display: flex;
   flex-direction: column;
   font: inherit;
-  gap: 2px;
+  gap: var(--space-half);
   justify-content: center;
   min-height: var(--layout-tab-bar);
   padding: var(--space-1) var(--space-1);
@@ -121,58 +121,6 @@
   position: relative;
 }
 
-/* A tint with a border of the fill colour, like a Badge: its text colour is the one the tokens check on the tint. */
-.navBadge {
-  background: var(--color-status-danger-bg);
-  border: var(--border-width-thin) solid var(--color-status-danger-fill);
-  border-radius: var(--radius-pill);
-  color: var(--color-status-danger);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-bold);
-  inset-block-start: var(--space-1);
-  inset-inline-start: calc(50% + var(--space-1));
-  line-height: 1.2;
-  padding: 0 var(--space-1);
-  position: absolute;
-}
-
-.navBadge[data-tone="warning"] {
-  background: var(--color-status-warning-bg);
-  border-color: var(--color-status-warning-fill);
-  color: var(--color-status-warning);
-}
-
-.navBadge[data-tone="info"] {
-  background: var(--color-status-info-bg);
-  border-color: var(--color-status-info-fill);
-  color: var(--color-status-info);
-}
-
-/* The last count of a connection that is down: no colour, so it cannot pass for a live one. */
-.navBadge[data-tone="muted"] {
-  background: var(--color-bg-raised);
-  border-color: var(--color-border-default);
-  color: var(--color-text-muted);
-}
-
-/* The bell sits above the system menu, centred in the rail. */
-.railBell {
-  align-items: center;
-  display: flex;
-  justify-content: center;
-  margin-block-end: var(--space-2);
-}
-
-/* Read out after the label and the count; never drawn. */
-.hidden {
-  block-size: 1px;
-  clip-path: inset(50%);
-  inline-size: 1px;
-  overflow: hidden;
-  position: absolute;
-  white-space: nowrap;
-}
-
 /* A long name ("Nghiên cứu") takes a second line before it would be cut off. */
 .navLabel {
   font-size: var(--app-tab-label);
@@ -182,107 +130,14 @@
   text-align: center;
 }
 
-/* Five on a phone's bar: the names have the whole width of their button. */
+/* Two tabs and the small menu on a phone's bar. */
 .tabBar .navButton {
   padding-inline: 0;
 }
 
-/* The bell and the system menu sit at the bottom left of the rail. */
+/* The system menu sits at the foot of the rail. */
 .railFoot {
   margin-block-start: auto;
-}
-
-/* The views of the destination, as a segmented control: they scroll inside their own row, never the page. */
-.views {
-  background: var(--color-bg-canvas);
-  min-width: 0;
-  overflow-x: auto;
-  padding: var(--space-3) var(--space-5);
-  position: sticky;
-  scrollbar-width: none;
-  top: 0;
-  z-index: calc(var(--z-tabs) - 1);
-}
-
-.views[data-under] {
-  padding: 0;
-  position: static;
-}
-
-.viewList {
-  background: var(--color-app-fill);
-  border-radius: var(--radius-xl);
-  display: flex;
-  gap: 2px;
-  list-style: none;
-  margin: 0;
-  min-width: 100%;
-  padding: 2px;
-  width: max-content;
-}
-
-.viewList li {
-  display: flex;
-  flex: 1 1 auto;
-}
-
-.viewLink {
-  align-items: center;
-  border-radius: var(--radius-lg);
-  color: var(--color-text-muted);
-  display: flex;
-  flex: 1 1 auto;
-  gap: var(--space-2);
-  justify-content: center;
-  min-height: var(--target-touch);
-  min-width: var(--target-touch);
-  padding: 0 var(--space-4);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.viewLink:focus-visible {
-  outline-offset: calc(-1 * var(--border-width-focus));
-}
-
-.viewLink[aria-current] {
-  background: var(--color-app-card);
-  color: var(--color-text-default);
-  font-weight: var(--font-weight-bold);
-}
-
-.viewCount {
-  background: var(--color-bg-raised);
-  border: var(--border-width-thin) solid var(--color-border-default);
-  border-radius: var(--radius-pill);
-  color: var(--color-text-default);
-  font-size: var(--font-size-xs);
-  font-variant-numeric: tabular-nums;
-  padding: 0 var(--space-2);
-}
-
-.viewCount[data-tone="danger"] {
-  background: var(--color-status-danger-bg);
-  border-color: var(--color-status-danger-fill);
-  color: var(--color-status-danger);
-}
-
-.viewCount[data-tone="warning"] {
-  background: var(--color-status-warning-bg);
-  border-color: var(--color-status-warning-fill);
-  color: var(--color-status-warning);
-}
-
-.chatPanel {
-  background: var(--color-bg-surface);
-  border-inline-start: var(--border-width-thin) solid var(--color-border-default);
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  height: 100dvh;
-  position: sticky;
-  top: 0;
-  width: var(--layout-dock-default);
 }
 
 /* Two panes that scroll on their own, as a tablet's mail or files app does. */
@@ -311,11 +166,6 @@
   height: calc(100dvh - env(safe-area-inset-top));
 }
 
-/* Under the row of views, two panes have that much less of the window. */
-.app[data-views] .listDetail {
-  height: calc(100dvh - var(--target-touch) - 2 * var(--space-3) - 4px - env(safe-area-inset-top));
-}
-
 .listPane:has(> [data-large]),
 .detailPane:has(> [data-large]) {
   display: flex;
@@ -323,10 +173,6 @@
 }
 
 /* The gallery lays a screen out whole (html[data-capture]): the bars sit in the flow, not over the content. */
-:global(:root[data-capture]) .views {
-  position: static;
-}
-
 :global(:root[data-capture]) .tabBar {
   position: static;
 }
@@ -335,4 +181,11 @@
   align-self: stretch;
   height: auto;
   position: static;
+}
+
+/* The menu button at the end of a phone's bar: one icon, not a tab. */
+.menuItem {
+  align-items: stretch;
+  display: flex;
+  flex: 0 0 var(--target-touch);
 }

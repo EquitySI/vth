@@ -157,9 +157,9 @@ describe("ready", () => {
       "runs steps opt_bbbb0002 --sort rank --page 1 --page-size 1",
     ]);
     expect(screen.getByText(/^2 optimizations\. Updated/)).toBeInTheDocument();
-    // The period picker of Research, and the period as a chip of the bar.
+    // The period as a chip of the bar; Optimize has no period picker of its own (SH-35: Summary, Alphas, Strategies, Runs).
     expect(screen.getByRole("button", { name: "Period: Last 7 days, remove filter" })).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /Last 7 days/ }).length).toBeGreaterThan(1);
+    expect(screen.queryByRole("button", { name: /change the period/ })).toBeNull();
   });
 
   it("opens with the best test Sharpe ratio first, and that sort is not written to the address", async () => {

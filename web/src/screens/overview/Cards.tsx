@@ -1,6 +1,6 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { LiveAccount } from "../../design/contract/overview";
-import { Badge, Button, Notice, RowList, Stack, StatBar, Text, type BarStat } from "../../design/primitives";
+import { Badge, Button, FigureStrip, Notice, RowList, Stack, Text, type BarStat } from "../../design/primitives";
 import { formatCount, formatMoney, formatPercent, plural } from "../shared/format";
 import { alertsForbidden } from "./alertsModel";
 import { CardFrame } from "./CardFrame";
@@ -64,7 +64,7 @@ export function Figures({
         value: PAPER_STATE[paper.state].label,
         note: paper.state === "none" ? undefined : `equity ${formatMoney(paper.equity)}, drawdown ${formatPercent(paper.drawdown)}`,
       })),
-      onPress: () => onOpen("/paper"),
+      onPress: () => onOpen("/research/runs?kind=paper"),
       openLabel: "Open Paper",
     },
     {
@@ -97,7 +97,7 @@ export function Figures({
   ];
   return (
     <Stack gap={2}>
-      <StatBar label="Now" items={items} tiles />
+      <FigureStrip label="Now" items={items} />
       {failed.map((key) => (
         <ErrorNotice
           key={key}

@@ -24,8 +24,9 @@ function useMinute(): Date {
   return now;
 }
 
-/** Home (S-03): the simple dashboard of D-128 over the PC's own commands. */
-export function Overview() {
+/** Home (S-03): the simple dashboard of D-128 over the PC's own commands. `ask`: Generate examples' question is asked
+ * over it (`/examples/generate`). */
+export function Overview({ ask = false }: { ask?: boolean }) {
   const navigate = useNavigate();
   const table = useRouteTable();
   const jobs = useJobs();
@@ -55,7 +56,7 @@ export function Overview() {
         now={() => new Date().toISOString()}
         onOpen={navigate}
         onShowJobs={showJobs}
-        onGenerate={() => navigate("/examples")}
+        ask={ask}
         onHalted={announceHalted}
         jobs={counted}
         liveAddress={hasScreen(table, "/live") ? "/live" : "/live/accounts"}

@@ -54,7 +54,7 @@
   display: inline-flex;
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-bold);
-  gap: 2px;
+  gap: var(--space-half);
   inset-block-start: 2px;
   inset-inline-start: calc(50% + 2px);
   line-height: var(--line-height-tight);

@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Avatar } from "./avatar";
 import { Button, Checkbox } from "./controls";
 import { Icon, type IconName } from "./icons";
+import { useLayer, useScrim } from "./layers";
 import css from "./mobile.module.css";
 
 // The pieces of the phone and tablet look: a labelled section, a grouped list of rows, a status dot with its word,
@@ -39,13 +41,9 @@ export function Inline({ children }: { children: ReactNode }) {
   return <span className={css.inline}>{children}</span>;
 }
 
-/** Our own mark of a bot: the first letter of its name. */
+/** The mark of an agent in a list of the app: the rounded square the sidebar draws, larger. */
 export function Monogram({ name }: { name: string }) {
-  return (
-    <span className={css.monogram} aria-hidden="true" translate="no">
-      {Array.from(name.trim())[0]?.toUpperCase() ?? "?"}
-    </span>
-  );
+  return <Avatar name={name} size={40} />;
 }
 
 export interface SectionProps {
@@ -341,18 +339,12 @@ export function BottomSheet({ title, subtitle, onClose, back, done, search, foot
       }
     };
   }, []);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && dismissible) {
-        onClose();
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose, dismissible]);
+  useLayer(true, { onEscape: onClose, canClose: dismissible });
+  const behind = useScrim(onClose, () => dismissible);
+  const beside = useScrim(onClose, () => dismissible);
   return (
-    <div className={css.scrim}>
-      <div className={css.outside} role="presentation" onClick={dismissible ? onClose : undefined} />
+    <div className={css.scrim} {...behind}>
+      <div className={css.outside} role="presentation" {...beside} />
       <div ref={ref} className={css.sheet} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
         <span className={css.grab} aria-hidden="true" />
         <div className={css.sheetHead}>

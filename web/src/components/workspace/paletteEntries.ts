@@ -36,7 +36,8 @@ const SYSTEM_PAGES: readonly { id: string; label: string; address: string; detai
 
 /** The views and the pages: each route with a handle, then the system menu's pages whose screens exist. */
 export function screenEntries(table: RouteTable): PaletteItem[] {
-  const order = ["home", "research", "live", "agents"];
+  // The design's order of the Go to rows: Home, Live, Research, Agents, Schedules.
+  const order = ["home", "live", "research", "agents", "schedules"];
   const views = [...table.views].sort((a, b) => order.indexOf(a.section) - order.indexOf(b.section) || a.order - b.order);
   return [
     ...views.map((view) => make({ id: `screen:${view.view}`, kind: "screen", group: "go", label: view.label, detail: where(view.section), address: view.address })),
@@ -53,7 +54,7 @@ export function actionEntries(table: RouteTable): PaletteItem[] {
   return [
     ...(hasScreen(table, "/research/alphas/new") ? [make({ id: "action:new_alpha", kind: "action", group: "run", label: "New alpha", detail: "Open Alpha Studio on a template", action: "new_alpha" })] : []),
     ...go("strategy", "New strategy", "Combine alphas, fit the weights and save a version", "/research/strategies/new"),
-    ...go("generate", "Generate examples", "Alphas, data, runs and bots to start from", "/examples"),
+    ...go("generate", "Generate examples", "Alphas, data, runs and agents to start from", "/examples/generate"),
     ...go("book", "New book backtest", "Several legs on several profiles", "/research/runs/book"),
     ...go("download", "Download data", "A broker's market at 1m or 1d, the symbols of its list", "/research/datasets/download"),
     ...(hasScreen(table, "/devices") ? [make({ id: "action:pair_phone", kind: "action", group: "run", label: "Pair a phone", detail: "Make a code to pair a phone with this PC", action: "pair_phone" })] : []),
@@ -64,22 +65,26 @@ export function actionEntries(table: RouteTable): PaletteItem[] {
   ];
 }
 
-/** One entry for each account of the shell: its page. */
+/** Two entries for each account of the shell: its page, and a new order on it (the page with its order ticket open). */
 export function accountEntries(accounts: readonly LiveAccount[], table: RouteTable): PaletteItem[] {
   if (!hasScreen(table, "/live/accounts")) {
     return [];
   }
-  return accounts.map((account) =>
-    make({
-      id: `go:account:${account.key}`,
-      kind: "screen",
-      group: "account",
-      label: `Account ${account.key}`,
-      detail: account.environment === "LIVE" ? "Live, real money" : "Sandbox, test money",
-      address: `/live/accounts?account=${encodeURIComponent(account.key)}`,
-      account: account.key,
-    }),
-  );
+  return accounts.flatMap((account) => {
+    const page = `/live/accounts?account=${encodeURIComponent(account.key)}`;
+    return [
+      make({
+        id: `go:account:${account.key}`,
+        kind: "screen",
+        group: "account",
+        label: `Account ${account.key}`,
+        detail: account.environment === "LIVE" ? "Live, real money" : "Sandbox, test money",
+        address: page,
+        account: account.key,
+      }),
+      make({ id: `go:order:${account.key}`, kind: "action", group: "account", label: `New order on ${account.key}`, detail: "Opens the order ticket", address: `${page}&ticket=1`, account: account.key }),
+    ];
+  });
 }
 
 const object = (kind: PaletteKind, id: string, detail: string | null, address: string): PaletteItem => make({ id: `${kind}:${id}`, kind, group: "go", label: id, detail, address });

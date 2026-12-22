@@ -13,6 +13,12 @@ export const home: Readonly<Record<string, string>> = {
   "{n} ready": "{} sẵn sàng",
 
   // Generate examples: what the real command words and what its screen adds to the design's
+  "Demo alphas, simulated data, runs and agents, made on this PC": "Alpha mẫu, dữ liệu mô phỏng, lượt chạy và agent, tạo trên PC này",
+  "Alphas, data, runs and agents to start from": "Alpha, dữ liệu, lượt chạy và agent để bắt đầu",
+  "the department research and {n} agents from templates; they are created, not started": "phòng ban research và {} agent từ mẫu; chỉ tạo, chưa khởi động",
+  "{n} alphas, {n} dataset, {n} runs, {n} optimizations, {n} department, {n} agents.": "{} alpha, {} dataset, {} lượt chạy, {} lần tối ưu, {} phòng ban, {} agent.",
+  "Generate examples makes demo alphas, simulated data, runs and agents on this PC, so there is something to open. Nothing leaves this PC.":
+    "Tạo ví dụ sẽ sinh alpha mẫu, dữ liệu mô phỏng, lượt chạy và agent trên PC này để bạn có thứ để mở. Không có gì rời khỏi PC này.",
   "download the simulated dataset {}": "tải dataset mô phỏng {}",
   "backtest the example book {}": "backtest sổ ví dụ {}",
   "a two-leg example book, long stocks hedged by a short future, on two simulated profiles and the dataset example_fut":

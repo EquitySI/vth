@@ -213,8 +213,9 @@ test("a phone (390 px) has no install control, on the list or on a detail", asyn
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     const seen = watch(page);
     await page.goto(`${base}${at}`);
-    await expect(page).toHaveURL(new RegExp(`^${base}/$`));
-    await expect(page.locator("main[data-platform]")).toBeVisible();
+    // Below 1 024 px the web is the app: every address other than its own lands on Chat (SH-14).
+    await expect(page).toHaveURL(new RegExp(`^${base}/chat$`));
+    await expect(page.locator("[data-platform='app']").first()).toBeVisible();
     await expect(page.getByRole("button", { name: /^(Install|Update|Use|Version|Remove|Pin)/ })).toHaveCount(0);
     await expect(page.getByLabel("Install command", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("dialog")).toHaveCount(0);
