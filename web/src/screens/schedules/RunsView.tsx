@@ -4,7 +4,7 @@ import type { RunRange, RunsBoard } from "../../design/contract/schedules";
 import { Button, ChoiceSheet, EmptyState, ListToolbar, Notice, RunLegend, RunTimeline, Screen, Segmented, Skeleton, Stack, Tabs, Text, useDevice, useSectionNav } from "../../design/primitives";
 import { formatCount, plural } from "../shared/format";
 import { RUN_LABEL } from "./format";
-import { RunList } from "./RunList";
+import { RunList, type RunListProps } from "./RunList";
 import { RANGES, RUN_STATES, nowPlace, ticksOf, timelineRows, type RunStateFilter, type TimelineHandlers } from "./timeline";
 
 // The runs of every schedule (S-23): a timeline over the last 24 hours or 7 days and a little ahead, one row a
@@ -33,6 +33,8 @@ export interface RunsViewProps {
   onView: (view: "list" | "runs") => void;
   onOpenSession: TimelineHandlers["onOpenSession"];
   onOpenSchedule: NonNullable<TimelineHandlers["onOpenSchedule"]>;
+  /** Reads a command run's log. */
+  onLog?: RunListProps["onLog"];
 }
 
 /** The two views of Schedules: what is set up, and what ran. On the PC they are the tabs of the Schedules section, under
@@ -124,7 +126,7 @@ function Body({ board, props }: { board: RunsBoard; props: RunsViewProps }) {
       {runs.length === 0 ? (
         <Text tone="muted">{filters.state === "all" ? "No run in this range." : `No ${RUN_LABEL[filters.state].toLowerCase()} run in this range.`}</Text>
       ) : (
-        <RunList label="Runs" runs={shownRuns} onOpenSession={props.onOpenSession} onOpenSchedule={props.onOpenSchedule} />
+        <RunList label="Runs" runs={shownRuns} onOpenSession={props.onOpenSession} onOpenSchedule={props.onOpenSchedule} onLog={props.onLog} />
       )}
       {board.more ? <Text tone="muted" announce>1,000 runs shown</Text> : null}
       {runs.length > shownRuns.length ? (

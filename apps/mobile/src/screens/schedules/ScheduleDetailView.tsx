@@ -23,7 +23,8 @@ import { useNow } from "../shared/clock";
 import { RUN_LABEL, RUN_TONE, STATUS_LABEL, durationText, harnessText, lastRunText, misfireText, nextText, problemText, triggerKindText, utcText } from "./format";
 
 // One schedule on the phone and tablet (Spec 32 section 12.4): its settings, its next runs, its task and its latest
-// runs, each with the chat it opened. A switch pauses and resumes it with no question; Run now asks first.
+// runs, each with the chat it opened. A command schedule shows its command in place of the task, and each of its runs the
+// exit code; its log is read on the PC. A switch pauses and resumes it with no question; Run now asks first.
 
 const TONE: Record<string, DotTone> = { success: "success", warning: "warning", danger: "danger", info: "info" };
 
@@ -74,6 +75,7 @@ export function ScheduleDetailView(props: ScheduleDetailViewProps) {
     );
   }
   const { detail, runs, bot } = view;
+  const command = detail.kind === "command" ? (detail.command ?? "") : null;
   return (
     <>
       <Screen
@@ -110,9 +112,11 @@ export function ScheduleDetailView(props: ScheduleDetailViewProps) {
                 { id: "when", title: "When", value: detail.trigger_text },
                 { id: "next", title: "Next run", value: detail.status === "paused" ? "Paused" : nextText(detail) },
                 { id: "last", title: "Last run", value: lastRunText(detail.last_run) },
-                { id: "answers", title: "Answers with", value: harnessText(detail) },
+                { id: "kind", title: "What runs", value: command === null ? "Agent task" : "Command" },
+                ...(command === null ? [{ id: "answers", title: "Answers with", value: harnessText(detail) }] : []),
                 { id: "misfire", title: "If missed", value: misfireText(detail) },
-                { id: "timeout", title: "Stops after", value: `${detail.timeout_minutes} min` },
+                // A command stops at its own time limit, set when it was registered; the phone does not read it.
+                ...(command === null ? [{ id: "timeout", title: "Stops after", value: `${detail.timeout_minutes} min` }] : []),
               ]}
             />
           </Section>
@@ -125,10 +129,8 @@ export function ScheduleDetailView(props: ScheduleDetailViewProps) {
               <GroupList label="Next runs" rows={detail.next_runs.map((at) => ({ id: at, title: utcText(at) }))} />
             )}
           </Section>
-          <Section label="Task">
-            <GroupCard>
-              <Text>{detail.prompt}</Text>
-            </GroupCard>
+          <Section label={command === null ? "Task" : "Command"}>
+            <GroupCard>{command === null ? <Text>{detail.prompt ?? ""}</Text> : <Text variant="mono">{command}</Text>}</GroupCard>
           </Section>
           <Section label="Last runs" count={runs.length}>
             {runs.length === 0 ? (
@@ -140,11 +142,12 @@ export function ScheduleDetailView(props: ScheduleDetailViewProps) {
                 label="Last runs"
                 rows={runs.map((run) => {
                   const session = run.session_id;
+                  const exit = run.kind === "command" && typeof run.exit_code === "number" ? `Exit ${run.exit_code}` : null;
                   return {
                     id: run.run_id,
                     lead: <Dot bare tone={TONE[RUN_TONE[run.status]] ?? "muted"} label={RUN_LABEL[run.status]} />,
                     title: utcText(run.started_at),
-                    second: <Parts items={[RUN_LABEL[run.status], triggerKindText(run), durationText(run)]} />,
+                    second: <Parts items={[RUN_LABEL[run.status], exit, triggerKindText(run), durationText(run)]} />,
                     meta: problemText(run) ?? undefined,
                     time: shortAgo(run.started_at, now),
                     onPress: session ? () => props.onOpenSession(session) : undefined,
@@ -171,7 +174,9 @@ export function ScheduleDetailView(props: ScheduleDetailViewProps) {
             </>
           }
         >
-          <Text>{`It opens a new chat with ${bot.name} and runs the task now, as well as at its times.`}</Text>
+          <Text>
+            {command === null ? `It opens a new chat with ${bot.name} and runs the task now, as well as at its times.` : `It runs ${command} now, as well as at its times.`}
+          </Text>
         </Dialog>
       ) : null}
     </>

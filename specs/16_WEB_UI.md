@@ -2418,7 +2418,10 @@ Sources ([D-129](24_DECISIONS_AND_OPEN_QUESTIONS.md),
 "list"]` (`{items: ScheduleInfo[], total, scheduler}`, every bot's), `["bots", "list"]` (the bots'
 names), `["bots", "schedules", "show", BOT, ID]` and `["bots", "schedules", "runs", BOT, ID, "--limit",
 "20"]` (one schedule), `["bots", "schedules", "preview", ...]` and `["chat", "harnesses", "list"]`
-(the form), and `["bots", "schedules", "board", "--range", R]` (the runs board). Actions: pause,
+(the form), and `["bots", "schedules", "board", "--range", R]` (the runs board). For a command schedule
+([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 7.8, 10.16 and 10.17) also `["bots",
+"commands", "list", BOT]`, `["bots", "secrets", "list", BOT]` (names only) and `["bots", "schedules",
+"log", BOT, RUN_ID, "--tail", "200"]`. Actions: pause,
 resume and run now on every platform; add, edit, delete, pause all and resume all on the PC only. The
 app keeps the screens of Spec 32 section 11.3 in the look of [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md):
 the schedules as grouped rows, each with a switch for pause and resume, which ask nothing; Run now,
@@ -2438,15 +2441,41 @@ only, the harness, misfire, catch-up and timeout) and its last 20 runs (`RunInfo
 duration, late seconds, the error, and Open chat for a run with a `session_id`). Every run opened a new
 session (D-129): the screen offers no session to reuse.
 
-**The form** (New schedule, Edit; PC): the bot, the name (the id is made from it, D-130), the prompt
-(at most 8,000 characters), the trigger and its options, the harness (those of `chat harnesses list`
+**A command schedule** (`kind: "command"`) runs a program registered for the bot, with no agent and no
+chat. Its page has a **Command** card in place of the prompt: the command's name, `Matches` or
+`Changed` (`state` of `bots commands list`), the program, its arguments, the pinned files, the secrets
+it reads and stores by name (each Set or Not set when this device may list them, never a value), the
+working folder and when it was registered. Its settings show no harness, and the timeout is the
+command's. A list that cannot be read is said on the card, and is never shown as a command that is gone.
+What stops every run is said above, with its code, the reason and the line to type on the terminal:
+
+| Code | When | The line |
+|---|---|---|
+| `COMMAND_CHANGED` | a pinned file or the definition no longer matches | `vth bots commands add ... --replace` with every option the command has |
+| `SECRET_MISSING` | a secret it reads is not stored | `vth bots secrets set BOT NAME` |
+| `COMMAND_NOT_FOUND` | the bot has no such command | none |
+
+The web registers no command and stores no secret, and has no field for either. A run of a command has
+**Exit** (its `exit_code`, `killed` after a timeout, a dash when the program did not end by itself) and
+**Log** in place of Open chat: a dialog with how the run ended and the last 200 lines of its log, for a
+run whose `log` is not null. A run that did not start shows its code before its message. The runs board
+and the bot's page show the same two columns when one of their runs is a command's; the bot's page lists
+the newest 10 runs of the board, those with no session included. The app shows what runs, the command's
+name and each run's exit code, read only; the phone may not read the commands or a log.
+
+**The form** (New schedule, Edit; PC): **What runs** (Agent task or Command; fixed once the schedule
+exists, so Edit shows it as text), the bot, the name (the id is made from it, D-130), the prompt
+(at most 8,000 characters) or, for Command, one of the bot's registered commands, the trigger and its options, the harness (those of `chat harnesses list`
 that are ready, or the bot's own), misfire, catch-up and timeout, and Start paused. The trigger offers
 **Once** (a date and time and a time zone: `--at`, `--tz`), **Every** (a number and minutes or hours:
 `--every`) and **Repeats** (a time and a time zone, and daily, weekdays, chosen days or one day of the
 month: `--repeat`, `--time`, `--days`, `--month-day`, `--tz`). A `cron` trigger is shown read only,
 with its words and "Set at the terminal" ([D-133](24_DECISIONS_AND_OPEN_QUESTIONS.md)); Edit keeps it
 unless the person picks another kind. While the trigger changes, `preview` gives the words, the fires
-per day and the next fire times; a trigger it refuses shows its reason under the field. Save runs
+per day and the next fire times; a trigger it refuses shows its reason under the field. With Command there is no prompt, harness or
+timeout (`--command` refuses the first two, and the timeout is the command's). A bot with no command shows the
+line that registers one, with Check again; Save stays off while no command is picked or the picked one is
+`Changed`; a missing secret is a warning. Save runs
 `bots schedules add` or `edit`; more than 24 fires a day asks again, as the command does (Spec 32
 section 10.6).
 

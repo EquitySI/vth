@@ -1,4 +1,9 @@
 import { type APIRequestContext, expect, test } from "@playwright/test";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 /**
  * The schedules screens against a real backend (Spec 16 section 18.23, Spec 32 sections 12.2 and 14.4).
@@ -8,6 +13,10 @@ import { type APIRequestContext, expect, test } from "@playwright/test";
  * harness program can only be chosen on a person's own terminal, never through the gateway. In the browser it adds a
  * repeating schedule (no id typed), runs it now, opens the new session from the run, and finds the run on the runs
  * board (with the next fire time) and on the bot's page.
+ *
+ * A second test makes a command schedule. Its command is a fake script the test writes to a temporary directory: it prints
+ * lines, reaches no network and reads no key. A command is registered only on a person's own terminal, so the test
+ * registers it through the service, as `scripts/web_e2e.py` does for the harness program.
  */
 
 const DEPARTMENT = "schedwork";
@@ -15,6 +24,40 @@ const BOT_NAME = "Schedule Bot";
 const BOT = "schedule-bot";
 const SCHEDULE_NAME = "Daily note";
 const PROMPT = "Write the daily note.";
+
+const COMMAND = "fake-login";
+const COMMAND_SCHEDULE = "Fake login";
+/** Fails with exit code 3 on every run after the first: a file beside it remembers that it ran. */
+const FAKE_SCRIPT = `import pathlib, sys
+mark = pathlib.Path(__file__).with_name("ran")
+if mark.exists():
+    print("the fake broker refused", file=sys.stderr)
+    sys.exit(3)
+mark.write_text("")
+print("logged in to the fake broker")
+`;
+const REGISTER = `import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from vector_trading.services.bots.commands import CommandRegistry
+home, bot, name, script = sys.argv[1:]
+CommandRegistry(Path(home), lambda: datetime.now(UTC)).register(
+    bot, name, program=sys.executable, args=[script], files=[script], timeout_seconds=30, replace=True)
+`;
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const venvPython = join(root, ".venv", "bin", "python3");
+const python = existsSync(venvPython) ? venvPython : "python3";
+let scripts = "";
+
+function register(home: string): void {
+  const done = spawnSync(python, ["-c", REGISTER, home, BOT, COMMAND, join(scripts, "fake_login.py")], {
+    cwd: root,
+    env: { ...process.env, PYTHONPATH: root },
+    encoding: "utf8",
+  });
+  expect(done.status, done.stderr).toBe(0);
+}
 
 async function call(
   request: APIRequestContext,
@@ -64,6 +107,7 @@ test.beforeAll(async ({ request }) => {
 });
 
 test.afterAll(async ({ request }) => {
+  if (scripts) rmSync(scripts, { recursive: true, force: true });
   await quietly(request, ["bots", "delete", BOT, "--purge"]);
   await quietly(request, ["departments", "delete", DEPARTMENT, "--force"]);
 });
@@ -139,4 +183,86 @@ test("schedules: add a repeating schedule, run it now, open its session, see it 
   await page.getByRole("tab", { name: /^Schedules/ }).click();
   const botRuns = page.getByTestId("bot-runs");
   await expect(botRuns.getByRole("table", { name: "Schedule runs" }).getByText(SCHEDULE_NAME)).toBeVisible();
+});
+
+test("schedules: add a command schedule with a fake command, run it, read its exit code and its log, see a changed script", async ({
+  page,
+  request,
+}) => {
+  await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 560, bot: "father", sessionByBot: {}, sendContext: true })));
+  scripts = mkdtempSync(join(tmpdir(), "vth-fake-command-"));
+  writeFileSync(join(scripts, "fake_login.py"), FAKE_SCRIPT);
+  const home = String((await ok(request, ["config", "show", "--json"])).home);
+
+  // With no command registered the form says what to type on a terminal, and Create stays off.
+  await page.goto("/schedules");
+  await page.getByRole("button", { name: "New schedule" }).first().click();
+  const form = page.getByRole("dialog", { name: "New schedule" });
+  await form.getByRole("radio", { name: "Command" }).click();
+  await expect(form.getByLabel("Task")).toHaveCount(0);
+  await form.getByRole("combobox", { name: "Agent" }).click();
+  await page.getByRole("option", { name: BOT_NAME }).click();
+  await expect(form.getByText(`No command is registered for ${BOT_NAME}`)).toBeVisible();
+  await expect(form.getByText(new RegExp(`^vth bots commands add ${BOT} `))).toBeVisible();
+  await form.getByLabel("Name").fill(COMMAND_SCHEDULE);
+  await expect(form.getByRole("button", { name: "Create" })).toBeDisabled();
+
+  register(home);
+  await form.getByRole("button", { name: "Check again" }).click();
+  await form.getByRole("combobox", { name: "Command" }).click();
+  await page.getByRole("option", { name: COMMAND }).click();
+  await form.getByLabel("Time zone").fill("UTC");
+  await form.getByRole("button", { name: "Create" }).click();
+  await expect(form).toHaveCount(0);
+
+  // Its page: the command in place of the task, and its pinned files match.
+  await expect(page.getByRole("heading", { name: COMMAND_SCHEDULE, level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Command", level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Task", level: 2 })).toHaveCount(0);
+  await expect(page.getByText("Matches", { exact: true })).toBeVisible();
+
+  // The first run ends with 0, and its log holds what the script printed.
+  const run = page.getByRole("button", { name: "Run now", exact: true }).first();
+  await run.click();
+  const rows = page.getByRole("table", { name: "Runs" }).locator("tbody tr");
+  await expect(rows).toHaveCount(1, { timeout: 30_000 });
+  await expect(rows.first().getByText("OK", { exact: true })).toBeVisible();
+  await expect(rows.first().getByText("0", { exact: true })).toBeVisible();
+  await expect(rows.first().getByRole("button", { name: /^Open chat/ })).toHaveCount(0);
+  await rows.first().getByRole("button", { name: /^Log of/ }).click();
+  const viewer = page.getByRole("dialog", { name: `Log of ${COMMAND_SCHEDULE}` });
+  await expect(viewer.getByRole("log")).toContainText("logged in to the fake broker");
+  await viewer.getByRole("button", { name: "Close" }).last().click();
+  await expect(viewer).toHaveCount(0);
+
+  // The second run fails with the script's own exit code.
+  await run.click();
+  await expect(rows).toHaveCount(2, { timeout: 30_000 });
+  await expect(rows.first().getByText("Failed", { exact: true })).toBeVisible();
+  await expect(rows.first().getByText("3", { exact: true })).toBeVisible();
+  await rows.first().getByRole("button", { name: /^Log of/ }).click();
+  await expect(viewer.getByRole("log")).toContainText("the fake broker refused");
+  await viewer.getByRole("button", { name: "Close" }).last().click();
+
+  // The runs board and the agent's page list the runs, which opened no chat, with the same exit code and log.
+  await page.goto("/schedules/runs");
+  const board = page.getByRole("table", { name: "Runs" }).locator("tr", { hasText: COMMAND_SCHEDULE });
+  await expect(board).toHaveCount(2);
+  await board.first().getByRole("button", { name: /^Log of/ }).click();
+  await expect(viewer.getByRole("log")).toContainText("the fake broker refused");
+  await page.goto(`/agents/${BOT}`);
+  await page.getByRole("tab", { name: /^Schedules/ }).click();
+  const latest = page.getByTestId("bot-runs").getByRole("table", { name: "Schedule runs" }).locator("tr", { hasText: COMMAND_SCHEDULE });
+  await expect(latest).toHaveCount(2);
+  await expect(latest.first().getByRole("button", { name: /^Log of/ })).toBeVisible();
+
+  // The script changes after it was registered: the page says so with the line to type, and a run starts nothing.
+  writeFileSync(join(scripts, "fake_login.py"), `${FAKE_SCRIPT}# changed\n`);
+  await page.goto(`/schedules?schedule=${BOT}:fake-login`);
+  await expect(page.getByText("The script changed", { exact: true })).toBeVisible();
+  await expect(page.getByText(new RegExp(`^vth bots commands add ${BOT} ${COMMAND} .*--replace$`))).toBeVisible();
+  await run.click();
+  await expect(rows).toHaveCount(3, { timeout: 30_000 });
+  await expect(rows.first().getByText("COMMAND_CHANGED", { exact: true })).toBeVisible();
+  await expect(rows.first().getByRole("button", { name: /^Log of/ })).toHaveCount(0);
 });

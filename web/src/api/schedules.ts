@@ -10,6 +10,7 @@ import type {
   ScheduleDetail,
   ScheduleEditInput,
   SchedulePreview,
+  ScheduleRunLog,
   ScheduleSaveResult,
   SchedulesList,
   SchedulesRuns,
@@ -68,13 +69,15 @@ export async function scheduleShow(bot: string, id: string): Promise<ScheduleDet
   return run<ScheduleDetail>(["bots", "schedules", "show", "--", bot, id]);
 }
 
-/** `vth bots schedules add <bot_id> [<schedule_id>] - [options]`; without an id the command makes it from the name. */
+/** `vth bots schedules add <bot_id> [<schedule_id>] - [options]`; without an id the command makes it from the name. With
+ * `command` it takes no prompt: no `-` and nothing on standard input. */
 export async function scheduleAdd(input: ScheduleAddInput): Promise<ScheduleSaveResult> {
   const argv = [
     "bots",
     "schedules",
     "add",
     ...opt("name", input.name),
+    ...opt("command", input.command),
     ...triggerOptionArgs(input.trigger),
     ...opt("harness", input.harness),
     ...opt("model", input.model),
@@ -87,8 +90,9 @@ export async function scheduleAdd(input: ScheduleAddInput): Promise<ScheduleSave
     "--",
     input.bot,
     ...(input.id ? [input.id] : []),
-    "-",
   ];
+  if (input.command !== undefined) return run<ScheduleSaveResult>(argv);
+  argv.push("-");
   return run<ScheduleSaveResult>(argv, input.prompt);
 }
 
@@ -103,6 +107,7 @@ export async function scheduleEdit(
     "schedules",
     "edit",
     ...opt("name", input.name),
+    ...opt("command", input.command),
     ...triggerOptionArgs(input.trigger),
     ...opt("harness", input.harness),
     ...opt("model", input.model),
@@ -173,6 +178,11 @@ export async function scheduleRuns(
   ];
   if (id) argv.push(id);
   return run<SchedulesRuns>(argv);
+}
+
+/** `vth bots schedules log <bot_id> <run_id> --tail N`: the last lines of a command run. */
+export async function scheduleRunLog(bot: string, runId: string, tail: number): Promise<ScheduleRunLog> {
+  return run<ScheduleRunLog>(["bots", "schedules", "log", ...opt("tail", tail), "--", bot, runId]);
 }
 
 /** `vth bots schedules preview (--at T | --every D | --repeat R --time HH:MM [--days L] [--month-day N] | --cron E) [--tz Z] [--count N]` */

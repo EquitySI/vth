@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SchedulesBoard } from "../src/api/schedules-types";
+import type { BoardRun, SchedulesBoard } from "../src/api/schedules-types";
 import { type Envelope, setTransport, type Transport } from "../src/api/transport";
 import { DeviceProvider } from "../src/design/primitives";
 import { BotRuns } from "../src/screens/schedules/BotRuns";
@@ -9,7 +9,7 @@ import { FIXTURE_BOTS_LIST } from "./fixtures/bots";
 import { FIXTURE_SCHEDULES_BOARD } from "./fixtures/schedules";
 
 // The bot page's latest runs (Spec 16 section 18.22): `bots schedules board --bot ID --range 7d`, each run with the
-// chat it opened.
+// chat it opened, or the exit code and the log of a command run.
 
 const ok = <T,>(data: T): Envelope => ({ ok: true, schema: "vt.ok.v1", data });
 const fail = (message: string): Envelope => ({ ok: false, schema: "vt.error.v1", error: { code: "SCHEDULE_INVALID", message } });
@@ -20,6 +20,7 @@ function renderRuns(board: () => Promise<Envelope> | Envelope, handlers = { onOp
     async run(argv) {
       seen.push(argv);
       if (argv[2] === "board") return board();
+      if (argv[2] === "log") return ok({ bot_id: "scout", run_id: argv.at(-1), schedule_id: "login", status: "failed", exit_code: 3, lines: ["asked the fake broker", "refused"], tail: 200 });
       if (argv[1] === "list") return ok(FIXTURE_BOTS_LIST);
       return ok({});
     },
@@ -59,10 +60,33 @@ describe("the runs on the bot's page", () => {
   it("opens the chat of a run, and all the runs from the link", async () => {
     const handlers = renderRuns(() => ok(FIXTURE_SCHEDULES_BOARD));
     const table = await screen.findByRole("table", { name: "Schedule runs" });
-    fireEvent.click(within(table).getAllByRole("button", { name: /Open the chat of the run started/ })[0]!);
+    fireEvent.click(within(table).getAllByRole("button", { name: /^Open chat of Weekly digest/ })[0]!);
     await waitFor(() => expect(handlers.onOpenSession).toHaveBeenCalledWith("s_5d6e7f80"));
     fireEvent.click(screen.getByRole("button", { name: "All runs and schedules" }));
     expect(handlers.onAllRuns).toHaveBeenCalled();
+  });
+
+  it("lists a run without a session: a command run with its exit code and its log, a skipped one with neither", async () => {
+    const base = FIXTURE_SCHEDULES_BOARD.runs[1]!;
+    const command: BoardRun = { ...base, run_id: "login.1", schedule_name: "Daily login", kind: "command", session_id: null, exit_code: 3, log: "logs/scout/login.1.log", error: { code: "SCHEDULE_FAILED", message: "command 'login' exited with code 3; see its run log" } };
+    const stopped: BoardRun = { ...command, run_id: "login.2", schedule_name: "Changed login", exit_code: null, log: null, error: { code: "COMMAND_CHANGED", message: "the script changed" } };
+    const skipped: BoardRun = { ...base, run_id: "scan.3", schedule_name: "Skipped scan", kind: "agent", status: "skipped", reason: "missed", session_id: null, error: null };
+    renderRuns(() => ok({ ...FIXTURE_SCHEDULES_BOARD, runs: [command, stopped, skipped] }));
+    const table = await screen.findByRole("table", { name: "Schedule runs" });
+    const row = (name: string) => within(within(table).getByText(name).closest("tr")!);
+
+    expect(within(table).getByRole("columnheader", { name: "Exit" })).toBeInTheDocument();
+    expect(row("Daily login").getByText("3")).toBeInTheDocument();
+    expect(row("Changed login").getByText("COMMAND_CHANGED")).toBeInTheDocument();
+    expect(row("Changed login").queryByRole("button")).not.toBeInTheDocument();
+    expect(row("Skipped scan").getByText("Missed while the PC was off")).toBeInTheDocument();
+    expect(row("Skipped scan").queryByRole("button")).not.toBeInTheDocument();
+    expect(within(table).queryByRole("button", { name: /Open chat/ })).not.toBeInTheDocument();
+
+    fireEvent.click(row("Daily login").getByRole("button", { name: /^Log of Daily login/ }));
+    const viewer = await screen.findByRole("dialog", { name: "Log of Daily login" });
+    expect(await within(viewer).findByText("refused")).toBeInTheDocument();
+    expect(seen.at(-1)).toEqual(["bots", "schedules", "log", "--tail", "200", "--", "scout", "login.1"]);
   });
 
   it("says when no run opened a chat in 7 days", async () => {
