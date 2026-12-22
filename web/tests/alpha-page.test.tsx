@@ -128,7 +128,9 @@ describe("Results", () => {
     const heads = within(table).getAllByRole("columnheader").map((cell) => cell.textContent ?? "");
     expect(heads.filter((head) => /^(Return|Sharpe|MDD)/.test(head))).toHaveLength(3);
     expect(heads.some((head) => head.startsWith("Profile"))).toBe(false);
-    expect(within(table).getAllByRole("button", { name: /^About / }).length).toBeGreaterThanOrEqual(3);
+    for (const head of within(table).getAllByRole("columnheader").filter((cell) => /^(Return|Sharpe|MDD)/.test(cell.textContent ?? ""))) {
+      expect(head).toHaveAttribute("title");
+    }
     expect(within(table).getByText("Optimization")).toBeInTheDocument();
   });
 

@@ -56,7 +56,7 @@ const DATA = [
   "r_", "o_", "setup_mom", "sample_panel", "binance_spot", "bybit_spot", "binance", "USDT", "BTCUSDT", "96786eea6d99ed9c", "register_alpha", "alphas/",
   ".py", "momentum", "A momentum alpha", "Buys when the close", "window", "scale", "side", "long", "short", "YYYY-MM-DD", "the store is locked",
   "The end is before the start.", "funding not modelled", "next_open", "bar end, UTC", "checked before every backtest", "UTC", "not modelled", "2026-12-06T",
-  "0a1b2c3d4e5f6a7b", "setup_mom_copy", "df.open", "def setup_mom",
+  "0a1b2c3d4e5f6a7b", "setup_mom_copy", "df.open", "def setup_mom", "open, high, low, close, volume", "banned",
 ];
 /** A name of the fake PC that is all of a text. */
 const NAMES = new Set(["other", "gone", "v1", "v2"]);

@@ -76,7 +76,7 @@ describe("what the code declares", () => {
     const answer = setupAnswer();
     const perp = { ...answer.spec.profiles[0]!, name: "binance_perp", fee_bps: -0.5, funding_bps: 1, leverage_cap: 20, perp: true, close_rule: "flat before the funding" };
     openPage(SETUP, { setup: () => ok({ ...answer, spec: { ...answer.spec, profiles: [perp] }, setup: { ...answer.setup, profiles: ["binance_perp"] } }) });
-    const card = (await screen.findByRole("heading", { level: 3, name: "binance_perp" })).closest("section") as HTMLElement;
+    const card = (await screen.findByRole("heading", { level: 3, name: "binance_perp" })).closest("[data-tone]") as HTMLElement;
     expect(within(card).getByText("-0.5 bps (a rebate)")).toBeInTheDocument();
     expect(within(card).getByText("1 bps per 8 h")).toBeInTheDocument();
     expect(within(card).getByText("20x")).toBeInTheDocument();
@@ -87,7 +87,7 @@ describe("what the code declares", () => {
   it("a target names its instrument and has Trade live off, and each card opens its place in the code", async () => {
     openPage(SETUP);
     await ready();
-    const card = screen.getByRole("heading", { level: 3, name: "BTCUSDT" }).closest("section") as HTMLElement;
+    const card = screen.getByRole("heading", { level: 3, name: "BTCUSDT" }).closest("[data-tone]") as HTMLElement;
     expect(within(card).getByText("Instrument")).toBeInTheDocument();
     expect(within(card).getByRole("button", { name: "Trade live BTCUSDT" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "In the code Profiles" }));

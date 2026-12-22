@@ -83,6 +83,8 @@ export const alphas: Readonly<Record<string, string>> = {
   "{} and no warnings. An error blocks Run.": "{} và không có cảnh báo. Có lỗi thì không chạy được.",
   "{} and {}. An error blocks Run.": "{} và {}. Có lỗi thì không chạy được.",
   "The engine stopped before the end.": "Engine dừng trước khi kết thúc.",
+  "Best of {n} trial: Sharpe ratio {} at {}": "Tốt nhất trong {n} lượt thử: Sharpe ratio {} tại {}",
+  "Best of {n} trials: Sharpe ratio {} at {}": "Tốt nhất trong {n} lượt thử: Sharpe ratio {} tại {}",
   "The run did not start.": "Lượt chạy chưa bắt đầu.",
   "The run was refused: {}": "Lượt chạy bị từ chối: {}",
   "The run did not finish. {}": "Lượt chạy không hoàn tất. {}",

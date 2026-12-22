@@ -14,7 +14,6 @@ import { chartMembers, extremePairs, hasGrid, leftOut } from "../src/screens/alp
 // their own block, the correlation heat map from two members, the members and the suggestions, the empty pool and the pool
 // of one member, the loading parts and "Updating" on a second read.
 
-vi.mock("../src/components/Chart", () => ({ Chart: () => <div data-testid="chart" /> }));
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
   appStatus: vi.fn(async () => ({ pbt: null, home: "/tmp/vt-home", version: null })),

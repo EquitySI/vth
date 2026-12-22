@@ -437,7 +437,7 @@ describe("the paper kind (`?kind=paper`)", () => {
   it("is a value of the Filter menu, and a PC with no session has no run of that kind", async () => {
     open("/research/runs?period=all");
     await table();
-    filterBy("Paper");
+    filterBy("Paper The session now");
     await waitFor(() => expect(address()).toContain("kind=paper"), { timeout: 4000 });
     expect(await screen.findByText("No runs match these filters")).toBeInTheDocument();
     expect(pc.calls.some((argv) => key(argv) === "paper status")).toBe(true);
@@ -454,9 +454,19 @@ describe("the empty texts", () => {
   });
 
   it("says No runs match these filters when a filter leaves none", async () => {
-    open("/research/runs?state=cancelled");
+    open("/research/runs?state=cancelled&period=all");
     expect(await screen.findByText("No runs match these filters")).toBeInTheDocument();
     fireEvent.click(within(screen.getByText("No runs match these filters").closest("div") as HTMLElement).getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(address()).toBe("/research/runs?period=all"), { timeout: 4000 });
+  });
+});
+
+describe("a filter that leaves none inside a period", () => {
+  it("offers both ways out: a wider period, and no filters", async () => {
+    open("/research/runs?state=cancelled");
+    const none = (await screen.findByText("No runs in the last 7 days")).closest("div") as HTMLElement;
+    expect(within(none).getByRole("button", { name: "Widen the period" })).toBeInTheDocument();
+    fireEvent.click(within(none).getByRole("button", { name: "Clear filters" }));
     await waitFor(() => expect(address()).toBe("/research/runs"), { timeout: 4000 });
   });
 });

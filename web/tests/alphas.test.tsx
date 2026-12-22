@@ -448,7 +448,8 @@ describe("the detail of an alpha", () => {
 
   it("shows the description, the parameters, the source, the latest metrics and the last runs", async () => {
     const box = pane("mom_demo");
-    expect(await within(box).findByText("mom_demo description")).toBeInTheDocument();
+    // Once in its row of the library, once in the pane.
+    expect(await within(box).findAllByText("mom_demo description")).toHaveLength(2);
     const parameters = within(box).getByRole("region", { name: "Parameters" });
     expect(cells(within(parameters).getByText("mode").closest("tr") as HTMLElement)).toEqual(["mode", "str", '"fast"', '"fast", "slow"']);
     expect(within(box).getByRole("button", { name: "Open run r_67341871" })).toBeInTheDocument();
@@ -480,14 +481,13 @@ describe("the detail of an alpha", () => {
     await waitFor(() => expect(address()).toBe("/research/alphas"), { timeout: 4000 });
   });
 
-  it("names the data of an alpha with a universe and sends a missing dataset to the datasets list", async () => {
+  it("names the data of an alpha with a universe and the symbols that are not downloaded", async () => {
     const box = pane("uni_demo");
     expect(await within(box).findByText("binance_spot_1d, bybit_spot_1d")).toBeInTheDocument();
     expect(callsOf("data markets")).toEqual([["data", "markets", "list"]]);
     // top 2 of each market: BTC, ETH on Binance (held) and BTC, TON on Bybit (the dataset is not downloaded).
     expect(await within(box).findByText("2 symbols are not downloaded")).toBeInTheDocument();
-    fireEvent.click(within(box).getByRole("button", { name: "Download bybit_spot_1d" }));
-    await waitFor(() => expect(address()).toBe("/research/datasets?q=bybit_spot_1d"));
+    expect(within(box).getByText("bybit_spot_1d: BTCUSDT, TONUSDT")).toBeInTheDocument();
   });
 
   it("keeps the detail whole when the symbol lists do not load", async () => {
@@ -541,7 +541,7 @@ describe("loading, updating and errors", () => {
     // It was not in the last read: marked New, and only it.
     expect(within(await rowOf("late_demo")).getByText("New")).toBeInTheDocument();
     expect(screen.getAllByText("New")).toHaveLength(1);
-    pc.library = [...LIBRARY.map((one) => (one.name === "mom_demo" ? { ...one, last_run: { ...(one.last_run as object), id: "r_newer0000" } } : one)), row("late_demo")];
+    pc.library = [...LIBRARY.map((one) => (one.name === "mom_demo" ? { ...one, metrics_run: "r_newer0000" } : one)), row("late_demo")];
     await act(async () => void (await vi.advanceTimersByTimeAsync(LIBRARY_REREAD_MS + 500)));
     await waitFor(async () => expect(within(await rowOf("mom_demo")).getByText("Updated")).toBeInTheDocument());
   });

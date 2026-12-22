@@ -14,7 +14,6 @@ vi.mock("../src/api/desktop", () => ({
   pickFile: vi.fn(async () => null),
   pickFolder: vi.fn(async () => null),
 }));
-vi.mock("../src/components/Chart", () => ({ Chart: () => null }));
 
 const ok = (data: unknown): Envelope => ({ ok: true, schema: "vt.ok.v1", data });
 const METRICS = { sharpe_ratio: 1.25 };

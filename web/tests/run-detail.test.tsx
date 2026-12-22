@@ -323,13 +323,13 @@ describe("the cards of a run", () => {
   it("holds the metrics of a run in one card with its title", async () => {
     open();
     const strip = await screen.findByRole("group", { name: "Result of r_aaaaaaaa" });
-    expect(within(strip.closest("section") as HTMLElement).getByRole("heading", { name: "Metrics" })).toBeInTheDocument();
+    expect(within(strip.closest("[data-tone]") as HTMLElement).getByRole("heading", { name: "Metrics" })).toBeInTheDocument();
   });
 
   it("holds the book's result in one card with its title", async () => {
     open({ run: run("r_book0000", { alpha: "book", book: { name: "Cash and carry", legs: 2 } }), book: BOOK });
     const strip = await screen.findByRole("group", { name: "Result of the book of r_book0000" });
-    expect(within(strip.closest("section") as HTMLElement).getByRole("heading", { name: "Book" })).toBeInTheDocument();
+    expect(within(strip.closest("[data-tone]") as HTMLElement).getByRole("heading", { name: "Book" })).toBeInTheDocument();
   });
 
   it("a leg whose curve failed offers Try again, which reads that leg alone and draws it", async () => {
@@ -500,7 +500,7 @@ describe("the curves card on its own (Performance)", () => {
     expect(screen.getByText("This run spans one trading day: there is no curve to draw.")).toBeInTheDocument();
     cleanup();
     draw({ ...base, status: "full", data: { ...one, days: 0, date: [], equity: [], return: [] } });
-    expect(screen.getByText("This run has no curve: its equity was not stored.")).toBeInTheDocument();
+    expect(screen.getByText("This run has no curve: it made no trades, or its series was not stored.")).toBeInTheDocument();
   });
 
   it("draws a run of several years with month ticks and every day under the crosshair", () => {

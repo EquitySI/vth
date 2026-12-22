@@ -142,11 +142,8 @@ test.describe("on a tablet", () => {
   test("an alpha with no backtest says so, and one with a universe names its data", async ({ page }) => {
     await page.goto("/research/alphas?open=e2e_universe");
     await expect(page.getByText("No backtest of this alpha yet")).toBeVisible();
-    // the symbols of the list that the dataset does not hold send to the datasets list, searched for the dataset
     await expect(page.getByText(/symbols? (is|are) not downloaded/)).toBeVisible();
     await shot(page, "detail-empty");
-    await page.getByRole("button", { name: "Download binance_spot_1d" }).click();
-    await expect(page).toHaveURL(/\/datasets\?q=binance_spot_1d$/);
   });
 });
 

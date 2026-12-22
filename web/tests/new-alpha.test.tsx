@@ -140,7 +140,7 @@ describe("what New alpha sends", () => {
     open();
     fireEvent.change(await name(), { target: { value: "gap_fade" } });
     await tickMarket(/Binance Spot/);
-    await pick("First by value", "10 per market");
+    await pick("First by value", "10 per dataset");
     // The four symbols of the list, by traded value, a null value last.
     const list = await screen.findByRole("table", { name: "Symbols found" });
     const symbols = within(list).getAllByText(/^[A-Z]+USDT$/).map((cell) => cell.textContent);
@@ -184,7 +184,7 @@ describe("what New alpha sends", () => {
     expect(await screen.findByText(/preview of new_alpha \(blank\)/)).toBeInTheDocument();
     fireEvent.change(await name(), { target: { value: "gap_fade" } });
     await tickMarket(/Binance Spot/);
-    await pick("First by value", "10 per market");
+    await pick("First by value", "10 per dataset");
     expect(await screen.findByText(/preview of gap_fade \(blank\)/)).toBeInTheDocument();
     const last = previews().at(-1);
     expect(last?.slice(0, 5)).toEqual(["alphas", "new", "gap_fade", "--template", "blank"]);

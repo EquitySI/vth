@@ -65,6 +65,9 @@ function placeOfReason(reason: string): string {
   return /^(?:named by you|only ready worker): (.+)$/.exec(reason)?.[1] ?? "the main";
 }
 
+/** "gpu-box (n_1a2b)" as the command names a worker: the name alone, the id is on its job's page. */
+const nameOfWhere = (where: string): string => where.replace(/ \(n_[^)]*\)$/, "");
+
 /** The `dispatch` block of a command's answer, or the "placement: REASON (job ID)" notice it streams first. */
 export function dispatchedOf(value: unknown): Dispatched | null {
   if (typeof value === "string") {
@@ -74,7 +77,7 @@ export function dispatchedOf(value: unknown): Dispatched | null {
   if (value && typeof value === "object") {
     const block = value as Record<string, unknown>;
     if (typeof block.job_id === "string" && typeof block.placement === "string") {
-      return { job_id: block.job_id, where: typeof block.where === "string" ? block.where : "", reason: block.placement, ended: true };
+      return { job_id: block.job_id, where: typeof block.where === "string" ? nameOfWhere(block.where) : "", reason: block.placement, ended: true };
     }
   }
   return null;

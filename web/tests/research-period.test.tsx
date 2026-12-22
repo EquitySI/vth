@@ -202,7 +202,7 @@ describe("the period of Runs", () => {
     expect(await screen.findByText("No runs in the last 7 days")).toBeInTheDocument();
     // The page stays whole: its search, its Filter and the period are still there to change.
     expect(screen.getByRole("searchbox", { name: "Search runs" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Filter/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Filter" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Widen the period" }));
     await waitFor(() => expect(address()).toContain("period=30d"));
     expect(address()).not.toContain("page=");

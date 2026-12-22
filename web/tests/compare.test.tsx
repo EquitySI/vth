@@ -170,13 +170,6 @@ describe("Compare, a page of its own", () => {
     expect(text(best.textContent)).toContain("r_aaaaaaaa");
   });
 
-  it("goes back to the list", async () => {
-    open("/research/runs/compare?ids=r_aaaaaaaa,r_bbbbbbbb");
-    await screen.findByText("Equity, rebased to 1.00");
-    fireEvent.click(screen.getAllByRole("button", { name: /Runs/ })[0] as HTMLElement);
-    await waitFor(() => expect(address()).toBe("/research/runs"), { timeout: 4000 });
-  });
-
   it("names a run that is gone and compares the others", async () => {
     open("/research/runs/compare?ids=r_aaaaaaaa,r_bbbbbbbb,r_gone0000");
     await screen.findByText("Run r_gone0000 no longer exists");

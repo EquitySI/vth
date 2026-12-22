@@ -1,5 +1,6 @@
 import { act, cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { placementApi } from "../src/api/nodes";
 import { setTransport } from "../src/api/transport";
 import { address, callsOf, flagsOf, ok, openPage, optimizationRow, pc, runRow, setupAnswer } from "./fixtures/alphaPage";
 import { GPU } from "./fixtures/workers";
@@ -221,11 +222,12 @@ describe("an earlier optimization's settings", () => {
 
 describe("Run on", () => {
   it("asks each worker for every dataset the alpha reads, not only the first", async () => {
+    const asked = vi.spyOn(placementApi, "options");
     openPage(OPTIMIZE, { runs: [], nodes: [GPU], row: { data: { instruments: ["vnx-1d", "btc-1h"] } } });
     await form();
-    // gpu-box holds vnx-1d only: with the first dataset alone it would be the ready one.
-    expect(await screen.findByText(/btc-1h/)).toBeInTheDocument();
-    expect(screen.queryByText("Auto: only ready worker, gpu-box.")).toBeNull();
+    await screen.findByText("Auto: only ready worker, gpu-box.");
+    expect(asked.mock.calls.map(([ask]) => ask.datasets)).toEqual([["vnx-1d", "btc-1h"]]);
+    asked.mockRestore();
   });
 
   it("with one ready worker the optimization goes there with --on auto, and the job opens from its line", async () => {

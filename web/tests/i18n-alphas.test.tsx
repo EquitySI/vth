@@ -15,7 +15,6 @@ import { body } from "./fixtures/research";
 // every text of the screens has a Vietnamese entry unless it is a quant, trading or platform term or data. The texts are read
 // from the page in English and looked up as the Vietnamese page would look them up.
 
-vi.mock("../src/components/Chart", () => ({ Chart: () => <div data-testid="chart" /> }));
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
   appStatus: vi.fn(async () => ({ pbt: null, home: "/tmp/vt-home", version: null })),
