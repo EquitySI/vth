@@ -12,6 +12,8 @@ import { join, resolve } from "node:path";
 
 const ROOT = resolve(process.cwd(), "..");
 const NO_NETWORK = "http://127.0.0.1:9";
+/** A page that opens reads its data first (Settings looks for every harness), which takes seconds on a busy computer. */
+const OPENS = { timeout: 30_000 };
 
 let home = "";
 let server: ChildProcess | null = null;
@@ -75,8 +77,8 @@ const ended = (value: number) => new RegExp(`^${value} of 15 steps$`);
 test("an empty home shows the welcome; one click sets up the example, a reload follows it, and Undo clears it", async ({ page }) => {
   test.setTimeout(600_000);
   await page.goto(`${base}/`);
-  await expect(page).toHaveURL(`${base}/welcome`);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Welcome to Vector Trading");
+  await expect(page).toHaveURL(`${base}/welcome`, OPENS);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Welcome to Vector Trading", OPENS);
 
   await page.getByRole("button", { name: "Set up full example" }).click();
   const bar = page.getByRole("progressbar", { name: "Setup progress" });
@@ -86,7 +88,7 @@ test("an empty home shows the welcome; one click sets up the example, a reload f
 
   // The job is the server's: the page that comes back follows the same one.
   await page.reload();
-  await expect(page.getByText(`Job ${job}`)).toBeVisible();
+  await expect(page.getByText(`Job ${job}`)).toBeVisible(OPENS);
   await expect(page.getByText("Continuing this job: it does not start again.")).toBeVisible();
   expect((await fundOf(page)).phase).toBe("running");
 
@@ -98,7 +100,7 @@ test("an empty home shows the welcome; one click sets up the example, a reload f
 
   await page.getByRole("button", { name: "See what was made" }).click();
   await expect(page).toHaveURL(`${base}/settings?tab=examples`);
-  await expect(page.getByText(ended(15))).toBeVisible();
+  await expect(page.getByText(ended(15))).toBeVisible(OPENS);
   await expect(bar).toHaveAttribute("aria-valuenow", "100");
   await expect(page.getByText("Needs secret").first()).toBeVisible();
   await expect(page.getByText("Not available", { exact: true }).first()).toBeVisible();
@@ -111,10 +113,10 @@ test("an empty home shows the welcome; one click sets up the example, a reload f
 
   // Home is Home now, and the example is undone from Settings.
   await page.goto(`${base}/`);
-  await expect(page.getByRole("list", { name: "Latest runs" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Latest runs" })).toBeVisible(OPENS);
   await expect(page).toHaveURL(`${base}/`);
   await page.goto(`${base}/settings?tab=examples`);
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.getByRole("button", { name: "Undo", exact: true }).click(OPENS);
   await page.getByRole("dialog").getByRole("button", { name: "Undo the example" }).click();
   await expect(page.getByText("Removed: all 15 steps of the undo ended")).toBeVisible({ timeout: 180_000 });
   await expect(page.getByRole("progressbar", { name: "Undo progress" })).toHaveAttribute("aria-valuenow", "100");
