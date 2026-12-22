@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useReducer, useState, type ReactNode } from "react";
 import type {
   HarnessChange,
   HarnessRow,
@@ -55,9 +55,11 @@ export interface SettingsProps {
   onTab: (tab: SettingsTab) => void;
   /** Open or close a harness's row. */
   onHarnessOpen: (name: string | null) => void;
+  /** The Examples tab. */
+  examples?: ReactNode | undefined;
 }
 
-export function Settings({ api, now, theme, onTheme, locale, onLocale, shell, copy, onRestart, address, onTab, onHarnessOpen }: SettingsProps) {
+export function Settings({ api, now, theme, onTheme, locale, onLocale, shell, copy, onRestart, address, onTab, onHarnessOpen, examples }: SettingsProps) {
   const [ui, dispatch] = useReducer(settingsUi, initialSettingsUi);
   // "Worked 2 min ago" is measured against a clock that moves once a minute.
   const clock = useTicker(now, 60_000);
@@ -171,7 +173,7 @@ export function Settings({ api, now, theme, onTheme, locale, onLocale, shell, co
     : resource.state;
   return (
     <NowProvider now={clock}>
-      <SettingsView state={shown} ui={ui} theme={theme} address={{ tab: place.tab, harness: address.harness }} actions={actions} />
+      <SettingsView state={shown} ui={ui} theme={theme} address={{ tab: place.tab, harness: address.harness }} actions={actions} examples={examples} />
     </NowProvider>
   );
 }

@@ -6,6 +6,7 @@ import { Settings } from "../pages/Settings";
 import { Setup } from "../pages/Setup";
 import { Tutorial } from "../pages/Tutorial";
 import { AddWorkerPage, JobPage, JobsPage, WorkerPage, WorkersPage } from "../pages/Workers";
+import { WelcomePage } from "../screens/generate-examples/WelcomePage";
 import { Renamed } from "./redirects";
 
 // The system menu's pages carry no `handle`: the left bar lists Home, Research, Live and Agents, and these are in the
@@ -28,6 +29,8 @@ export const systemRoutes: RouteObject[] = [
       { path: "js/:name", element: <JsPluginRedirect /> },
     ],
   },
+  // The first run of an empty home: Home sends it here once.
+  { path: "/welcome", element: <WelcomePage /> },
   { path: "/tutorial", element: <Tutorial /> },
   { path: "/setup", element: <Setup /> },
   // The main's workers and the jobs it placed (DIST-06): `/workers/add` before `/workers/:id`.

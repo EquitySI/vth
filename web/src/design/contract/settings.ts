@@ -235,3 +235,101 @@ export interface SettingsApi {
   /** `POST /api/v1/remote/unpair`: the phone forgets this PC. */
   unpair(signal?: AbortSignal): Promise<void>;
 }
+
+// The Examples tab and the first-run welcome: the example fund of `vth examples list|status|setup|undo` (Spec 18
+// sections 8.6 to 8.9). A credential is never here: an account's field says only whether it is set, and the constant
+// mask the server sends with it is dropped by the client.
+
+export type ExampleItemState = "waiting" | "done" | "skipped" | "needs_secret" | "needs_otp" | "not_available" | "failed";
+
+export type ExampleItemKind = "department" | "agent" | "schedule" | "strategy" | "alpha" | "dataset" | "run" | "account" | "guide";
+
+export interface ExampleError {
+  code: string;
+  message: string;
+}
+
+export interface ExampleItem {
+  kind: ExampleItemKind;
+  /** The manifest's id: "demo-cio", "binance-demo:demo", "backtest-demo_trend". */
+  id: string;
+  name: string;
+  state: ExampleItemState;
+  /** Why it was skipped, waits or is not available. */
+  reason: string | null;
+  error: ExampleError | null;
+  /** The setup step (1 to 15) that makes it. */
+  step: number;
+  /** An undo would remove it: the setup made it and nobody changed it since. */
+  owned: boolean;
+  /** The id of the run a `run` item made, for its link. */
+  ref: string | null;
+}
+
+export type ExampleStepState = "waiting" | "running" | "done" | "skipped" | "needs_secret" | "failed";
+
+export interface ExampleStep {
+  /** 1 to 15. */
+  index: number;
+  label: string;
+  state: ExampleStepState;
+  reason: string | null;
+  error: ExampleError | null;
+}
+
+export type ExamplePhase = "not_set_up" | "running" | "set_up" | "partial" | "undoing" | "undone";
+
+/** `fund` of `examples status`; a setup and an undo answer the same object. */
+export interface ExampleStatus {
+  phase: ExamplePhase;
+  /** The job that runs or ran last; its id is the same after a reload. */
+  job: { id: string; kind: "setup" | "undo"; started_at: IsoTime } | null;
+  /** Always the 15 of the last job, or of a setup before the first one. */
+  steps: ExampleStep[];
+  items: ExampleItem[];
+  total: number;
+  /** Another examples command (`examples generate`) holds the home. */
+  busy: boolean;
+  finished_at: IsoTime | null;
+}
+
+export interface ExampleAccount {
+  key: string;
+  venue: string;
+  kind: "fake" | "sandbox";
+  /** The credentials it reads from this PC: whether each is set, never a value. */
+  fields: { name: string; label: string; set: boolean }[];
+  needs_otp: boolean;
+  /** What the person types at the terminal, which asks for the secrets. */
+  command: string | null;
+}
+
+/** `examples list`: what the example holds. */
+export interface ExampleFund {
+  steps: string[];
+  undo_steps: string[];
+  departments: { id: string; name: string; head: string | null }[];
+  agents: { id: string; name: string; department: string; template: string | null; available: boolean; reason: string | null }[];
+  schedules: { id: string; name: string; agent: string; cron: string; paused: boolean }[];
+  strategy: { name: string; alphas: string[] };
+  alphas: string[];
+  datasets: string[];
+  runs: string[];
+  accounts: ExampleAccount[];
+  guide: string;
+}
+
+/** One `vt.examples.fund_step.v1` line: the step as it is now and the items it changed. */
+export interface ExampleEvent {
+  job_id: string;
+  step: ExampleStep;
+  items: ExampleItem[];
+}
+
+export interface ExampleFundApi {
+  status(): Promise<ExampleStatus>;
+  list(): Promise<ExampleFund>;
+  /** Streams its steps to `onEvent` and answers how the fund is at the end. Leaving the page does not stop it. */
+  setup(onEvent: (event: ExampleEvent) => void): Promise<ExampleStatus>;
+  undo(onEvent: (event: ExampleEvent) => void): Promise<ExampleStatus>;
+}
