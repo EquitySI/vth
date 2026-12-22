@@ -236,7 +236,7 @@ def register_all(obj: Any) -> list[type[Connector]]:
 
 
 def _load_builtins() -> None:
-    """Register the built-in connectors: the fakes and core's four sandbox halves.
+    """Register the built-in connectors: the fakes and core's sandbox halves.
 
     The venue halves are the core side of Spec 34's split; their live halves are installed
     separately and take the ``LIVE`` key. Importing them here is deliberate: ``discover()`` is
@@ -244,6 +244,7 @@ def _load_builtins() -> None:
     leave the id looking uninstalled.
     """
     from vector_trading.connectors import fake
+    from vector_trading.connectors.venues.binance.demo import BinanceDemo
     from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
     from vector_trading.connectors.venues.bybit.sandbox import BybitSandbox
     from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
@@ -253,6 +254,7 @@ def _load_builtins() -> None:
     register(fake.FakeOtpConnector)
     register(fake.FakeSharedHostConnector)
     register(BinanceSandbox)
+    register(BinanceDemo)
     register(OkxSandbox)
     register(DnseSandbox)
     register(BybitSandbox)
@@ -462,7 +464,7 @@ def default_environment(
 
 def fill_venue(connector_id: str) -> str:
     """The id whose fill-claim rules an account follows: a core sandbox connector's venue,
-    else ``connector_id`` unchanged. Read from ``LEGACY_SANDBOX``, never cut from the id."""
+    else ``connector_id`` unchanged. Read from ``split.VENUE_OF``, never cut from the id."""
     return split.VENUE_OF.get(connector_id, connector_id)
 
 

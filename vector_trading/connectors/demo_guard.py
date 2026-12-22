@@ -1,4 +1,4 @@
-"""Demo-only mode: every venue call goes to the Binance spot testnet or the DNSE sandbox, or none.
+"""Demo-only mode: every venue call goes to a Binance or DNSE demo endpoint, or none.
 
 With ``VT_DEMO_ONLY=1`` (``Settings.demo_only``) the connector service calls
 ``require_demo_endpoint`` before it builds a connector, before ``connect()``, before every
@@ -44,6 +44,7 @@ __all__ = [
 #: The only endpoints demo-only mode lets a request reach: connector id -> host. Fixed in code.
 DEMO_ENDPOINTS: Final[Mapping[str, str]] = MappingProxyType(
     {
+        "binance-demo": "demo-api.binance.com",
         "binance-sandbox": "testnet.binance.vision",
         "dnse-sandbox": "openapi-uat.dnse.com.vn",
     }
@@ -52,6 +53,7 @@ DEMO_ENDPOINTS: Final[Mapping[str, str]] = MappingProxyType(
 #: The class that serves each demo id: its module and name. Compared by identity.
 _DEMO_CLASSES: Final[Mapping[str, tuple[str, str]]] = MappingProxyType(
     {
+        "binance-demo": ("vector_trading.connectors.venues.binance.demo", "BinanceDemo"),
         "binance-sandbox": ("vector_trading.connectors.venues.binance.sandbox", "BinanceSandbox"),
         "dnse-sandbox": ("vector_trading.connectors.venues.dnse.sandbox", "DnseSandbox"),
     }
@@ -75,9 +77,8 @@ def demo_refusal(connector_id: str, why: str) -> AccountHalted:
 
 
 def _allowed_text() -> str:
-    return " and ".join(
-        f"{connector_id} at https://{host}" for connector_id, host in sorted(DEMO_ENDPOINTS.items())
-    )
+    *first, last = (f"{name} at https://{host}" for name, host in sorted(DEMO_ENDPOINTS.items()))
+    return f"{', '.join(first)} and {last}"
 
 
 def _url_problem(connector_id: str, url: object) -> str | None:

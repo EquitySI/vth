@@ -1,9 +1,10 @@
 """The fixed variable names ``connectors add|auth|test --fields-env-file`` reads, per connector.
 
-Only the two demo connectors have names here: ``binance-sandbox`` reads ``BINANCE_API_KEY`` and
-``BINANCE_API_SECRET``, ``dnse-sandbox`` reads ``DNSE_API_KEY`` and ``DNSE_API_SECRET``. Every
-other connector is refused, because those generic names may hold a live key. The map is a
-constant: no option, field or environment variable adds to it.
+Only the demo connectors have names here: ``binance-demo`` and ``binance-sandbox`` read
+``BINANCE_API_KEY`` and ``BINANCE_API_SECRET`` (the person names the connector the key was made
+for), ``dnse-sandbox`` reads ``DNSE_API_KEY`` and ``DNSE_API_SECRET``. Every other connector is
+refused, because those generic names may hold a live key. The map is a constant: no option, field
+or environment variable adds to it.
 
 ``fields_from_env_text`` takes the text of an env file (``NAME=value`` lines, ``export NAME=value``
 and quoted values allowed) and returns the connector's fields. A line whose name is not one of the
@@ -20,12 +21,15 @@ from vector_trading.connectors.errors import ConnectorConfigError
 
 __all__ = ["SANDBOX_ENV_ALIASES", "env_aliases", "fields_from_env_text"]
 
+_BINANCE: Final[Mapping[str, str]] = MappingProxyType(
+    {"api_key": "BINANCE_API_KEY", "api_secret": "BINANCE_API_SECRET"}
+)
+
 #: Connector id -> field name -> the variable of the env file that holds it. Fixed in code.
 SANDBOX_ENV_ALIASES: Final[Mapping[str, Mapping[str, str]]] = MappingProxyType(
     {
-        "binance-sandbox": MappingProxyType(
-            {"api_key": "BINANCE_API_KEY", "api_secret": "BINANCE_API_SECRET"}
-        ),
+        "binance-demo": _BINANCE,
+        "binance-sandbox": _BINANCE,
         "dnse-sandbox": MappingProxyType(
             {"api_key": "DNSE_API_KEY", "api_secret": "DNSE_API_SECRET"}
         ),
@@ -39,10 +43,11 @@ def env_aliases(connector_id: str) -> Mapping[str, str]:
     """The field -> variable map of ``connector_id``; any connector without one is refused."""
     aliases = SANDBOX_ENV_ALIASES.get(connector_id)
     if aliases is None:
-        allowed = " and ".join(sorted(SANDBOX_ENV_ALIASES))
+        *first, last = sorted(SANDBOX_ENV_ALIASES)
         raise ConnectorConfigError(
-            f"--fields-env-file works only for {allowed}: the names it reads may hold a live "
-            f"key, so connector '{connector_id}' is refused. Use --fields-file for it.",
+            f"--fields-env-file works only for {', '.join(first)} and {last}: the names it "
+            f"reads may hold a live key, so connector '{connector_id}' is refused. Use "
+            "--fields-file for it.",
             field=_FIELD,
         )
     return aliases

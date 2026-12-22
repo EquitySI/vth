@@ -314,6 +314,7 @@ class TestRegistry:
         documents = registry.describe_all()
         assert [item["id"] for item in documents] == [
             "binance",
+            "binance-demo",
             "binance-sandbox",
             "bybit",
             "bybit-sandbox",
@@ -380,6 +381,7 @@ class TestRegistry:
         with pytest.raises(ConnectorNotFound) as caught:
             registry.get("nope")
         assert caught.value.details["known"] == [
+            "binance-demo",
             "binance-sandbox",
             "bybit-sandbox",
             "dnse-sandbox",
