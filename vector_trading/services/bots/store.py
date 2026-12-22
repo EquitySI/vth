@@ -72,8 +72,10 @@ from vector_trading.services.bots.paths import (
     SKILLS_PARTS,
     SOUL_FILE,
     bots_root,
+    commands_file,
     list_bot_ids,
     lock_path,
+    logs_dir,
     runs_file,
     schedule_file,
 )
@@ -98,6 +100,18 @@ _MEMORY_NAME_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,63}\.md\Z", re.ASCII)
 #: ``.vt/origin.json``: the template a bot was made from (Spec 39 section 1); read when present.
 ORIGIN_SCHEMA: Final = "vt.bot_origin.v1"
 _MAX_ORIGIN_BYTES: Final = 1024
+
+#: What a deleted bot leaves in its trashed ``.vt/`` directory and a restore puts back.
+_TRASHED_FILES: Final[tuple[tuple[str, Callable[[Path, str], Path]], ...]] = (
+    ("schedules.json", schedule_file),
+    ("schedule-runs.jsonl", runs_file),
+    ("commands.json", commands_file),
+    ("logs", logs_dir),
+)
+_TRASH_NAME_RE = re.compile(
+    r"\A(?P<bot>[a-z][a-z0-9-]{0,62})\.(?P<stamp>[0-9]{8}T[0-9]{6}Z)(?:\.(?P<count>[0-9]+))?\Z",
+    re.ASCII,
+)
 
 
 class DepartmentsPort(Protocol):
@@ -551,20 +565,10 @@ class BotStore:
         with bots_lock(self.root):
             if _path_exists(target):
                 raise BotExists(f"bot '{bot_id}' already exists")
-            existing = list_bot_ids(self.root)
-            others = len(existing) - (1 if FATHER_ID in existing else 0)
-            if others >= MAX_BOTS_BESIDES_FATHER:
-                raise BotLimit(
-                    f"at most {MAX_BOTS_BESIDES_FATHER} bots are allowed "
-                    "besides the chief of staff",
-                    reason="limit",
-                    limit="bots",
-                )
+            self._check_bot_limit()
             temporary = self.root / f".{bot_id}.creating.{os.getpid()}"
             self._remove_path(temporary)
-            self._remove_path(schedule_file(self.root, bot_id))
-            self._remove_path(runs_file(self.root, bot_id))
-            self._remove_path(lock_path(self.root, f"run-{bot_id}"))
+            self._remove_schedule_files(bot_id)
             try:
                 self._write_new_bot(temporary, bot, template)
                 try:
@@ -580,6 +584,16 @@ class BotStore:
                 departments.add_member(department, bot_id)
         self._audit("bots create", bot_id)
         return self.info(self.get(bot_id))
+
+    def _check_bot_limit(self) -> None:
+        existing = list_bot_ids(self.root)
+        others = len(existing) - (1 if FATHER_ID in existing else 0)
+        if others >= MAX_BOTS_BESIDES_FATHER:
+            raise BotLimit(
+                f"at most {MAX_BOTS_BESIDES_FATHER} bots are allowed besides the chief of staff",
+                reason="limit",
+                limit="bots",
+            )
 
     def _write_new_bot(self, directory: Path, bot: Bot, template: Template | None) -> None:
         directory.mkdir(mode=0o700)
@@ -740,8 +754,6 @@ class BotStore:
         stamp = self._now().strftime("%Y%m%dT%H%M%SZ")
         trash = None if purge else self._trash_path(bot_id, stamp)
         departments = self._departments
-        schedules = schedule_file(self.root, bot_id)
-        runs = runs_file(self.root, bot_id)
         run_lock = lock_path(self.root, f"run-{bot_id}")
         with bots_lock(self.root):
             directory = self._existing_dir(bot_id)
@@ -759,25 +771,78 @@ class BotStore:
                 self._ensure_dir(self.root / ".trash")
                 os.rename(directory, trash)
                 trash_field = f"bots/.trash/{trash.name}"
-            if trash is None:
-                self._remove_path(schedules)
-                self._remove_path(runs)
-            else:
-                self._move_schedule_files(schedules, runs, trash)
-            self._remove_path(run_lock)
+                self._move_schedule_files(bot_id, trash)
+            self._remove_schedule_files(bot_id)
         self._audit("bots delete", bot_id)
         return {"id": bot_id, "deleted": True, "purged": purge, "trash": trash_field}
 
-    def _move_schedule_files(self, schedules: Path, runs: Path, trash: Path) -> None:
-        """Move the schedule files of a deleted bot into its trashed directory."""
-        directory = trash / ".vt"
-        for source, name in ((schedules, "schedules.json"), (runs, "schedule-runs.jsonl")):
-            if not _path_exists(source):
+    def restore(self, bot_id: str, *, trash: str | None = None) -> dict[str, Any]:
+        """Bring a deleted bot back from ``.trash`` (Spec 32 section 7.7).
+
+        ``trash`` is the directory name in ``.trash``; the newest one of the bot when omitted. The
+        bot comes back with its schedules, run history, registered commands and run logs; files a
+        deleted bot of the same id left in ``.schedules`` are removed first. Department membership
+        ended with the delete and is not restored.
+        """
+        check_bot_id(bot_id, creating=True)
+        target = self.root / bot_id
+        with bots_lock(self.root):
+            source = self._trashed(bot_id, trash)
+            if _path_exists(target):
+                raise BotExists(f"bot '{bot_id}' already exists")
+            self._check_bot_limit()
+            os.rename(source, target)
+            try:
+                load_bot(target)
+            except BaseException:
+                os.rename(target, source)
+                raise
+            self._remove_schedule_files(bot_id)
+            kept = target / ".vt"
+            if not _is_link_or_junction(kept):
+                for name, place in _TRASHED_FILES:
+                    if _path_exists(kept / name):
+                        destination = place(self.root, bot_id)
+                        self._ensure_dir(destination.parent)
+                        os.replace(kept / name, destination)
+        self._audit("bots restore", bot_id)
+        return self.info(self.get(bot_id))
+
+    def _trashed(self, bot_id: str, name: str | None) -> Path:
+        """The trashed directory ``name`` of ``bot_id``, or its newest one."""
+        directory = self.root / ".trash"
+        found: list[tuple[str, int, str]] = []
+        for entry in _entries(directory):
+            match = _TRASH_NAME_RE.match(entry.name)
+            if match is None or match["bot"] != bot_id or not entry.is_dir(follow_symlinks=False):
                 continue
-            self._ensure_dir(directory)
-            target = directory / name
-            self._remove_path(target)
-            os.replace(source, target)
+            if name is None or entry.name == name:
+                found.append((match["stamp"], int(match["count"] or 1), entry.name))
+        if not found:
+            shown = f"bot '{bot_id}'" if name is None else f"'{name}' of bot '{bot_id}'"
+            raise BotNotFound(f"{shown} is not in bots/.trash")
+        return directory / max(found)[2]
+
+    def _remove_schedule_files(self, bot_id: str) -> None:
+        """Remove every file kept for ``bot_id`` in ``.schedules``, its run lock included."""
+        for _name, place in _TRASHED_FILES:
+            self._remove_path(place(self.root, bot_id))
+        self._remove_path(lock_path(self.root, f"run-{bot_id}"))
+
+    def _move_schedule_files(self, bot_id: str, trash: Path) -> None:
+        """Move the schedule files, commands and run logs of a deleted bot into its trashed
+        directory. A file of the same name that the bot itself wrote there is removed, so a
+        restore only brings back what vth kept."""
+        directory = trash / ".vt"
+        if _is_link_or_junction(directory) or not directory.is_dir():
+            self._remove_path(directory)
+        for name, place in _TRASHED_FILES:
+            kept = directory / name
+            self._remove_path(kept)
+            source = place(self.root, bot_id)
+            if _path_exists(source):
+                self._ensure_dir(directory)
+                os.replace(source, kept)
 
     def _trash_path(self, bot_id: str, stamp: str) -> Path:
         trash_dir = self.root / ".trash"

@@ -144,6 +144,7 @@ def test_ready_reports_credentials(tmp_path: Path) -> None:
     (home / "connectors" / "key").write_text("k")
     data = ok(run("nodes", "ready", "--json"))
     assert data["ready"] is False and data["holds_credentials"] is True
+    assert data["reasons"] == ["this home holds venue credentials; a worker keeps none"]
     assert "not ready" in run("nodes", "ready").stdout
 
 
@@ -181,6 +182,7 @@ def test_ready_is_not_ready_while_bot_secrets_exist(tmp_path: Path) -> None:
     secrets.set("ops", "FAKE_TOKEN", "fake-token-value")
     data = ok(run("nodes", "ready", "--json"))
     assert data["ready"] is False and data["holds_credentials"] is True
+    assert data["reasons"] == ["this home holds bot secrets; a worker keeps none"]
     assert nodes.holds_credentials(home, {}) is True
     secrets.delete("ops", "FAKE_TOKEN")
     secrets_key_file(home / "bots").unlink()

@@ -1097,14 +1097,14 @@ given; validated by Rust.
 
 | Event | Effect |
 |---|---|
-| `bots create <id>` | under the lock, any leftover `bots/<id>.json`, `runs/<id>.jsonl` and `locks/run-<id>.lock` are removed first (they belonged to a deleted bot) |
+| `bots create <id>` | under the lock, any leftover `bots/<id>.json`, `runs/<id>.jsonl`, `commands/<id>.json`, `logs/<id>/` and `locks/run-<id>.lock` are removed first (they belonged to a deleted bot), so a new bot never inherits a schedule, a run, a registered command or a run log |
 | `bots disable` | its schedules are not evaluated (8.4); their state is untouched; status `bot-disabled` |
 | `bots enable` | evaluation resumes; fire times missed meanwhile follow the misfire rule |
 | `bots move`, department or head changes | no effect on schedules; who may manage them changes (section 5) |
-| `bots delete` (to trash) | refused with `SCHEDULE_BUSY` reason `overlap` while `locks/run-<id>.lock` is held (message `bot '<id>' is running a scheduled turn; try again when it ends`); otherwise `bots/<id>.json` and `runs/<id>.jsonl` move into the trashed directory as `.vt/schedules.json` and `.vt/schedule-runs.jsonl`, and the run lock file is removed |
-| `bots delete --purge` | the two files and the run lock file are removed |
+| `bots delete` (to trash) | refused with `SCHEDULE_BUSY` reason `overlap` while `locks/run-<id>.lock` is held (message `bot '<id>' is running a scheduled turn; try again when it ends`); otherwise `bots/<id>.json`, `runs/<id>.jsonl`, `commands/<id>.json` and `logs/<id>/` move into the trashed directory as `.vt/schedules.json`, `.vt/schedule-runs.jsonl`, `.vt/commands.json` and `.vt/logs/` (a path of one of these names that the bot itself wrote is removed first), and the run lock file is removed. The secrets move with the bot directory (`.secrets/` is inside it) |
+| `bots delete --purge` | the same files, the run logs and the run lock file are removed; the secrets go with the bot directory |
+| `BotStore.restore(id, trash=None)` | under the lock, the newest `bots/.trash/<id>.<stamp>` (or the one named) becomes `bots/<id>` again and the `.vt/` files above go back to `.schedules/` over any leftover; `BOT_EXISTS` when a bot has the id, `BOT_NOT_FOUND` when the trash has no such bot. Department membership is not restored. It has no CLI command: moving the directory back by hand restores the bot without its schedules, commands and logs |
 | a bot directory removed by hand | its schedule files are ignored by every command and by the scheduler |
-| `bots delete` and the bot's commands and secrets | the secrets move with the bot directory (`.secrets/` is inside it); `commands/<id>.json` and `logs/<id>/` stay in `.schedules/` |
 | rename | bot ids never change (Spec 31) |
 
 ### 7.8 Commands (`commands/<bot_id>.json`, schema `vt.bot.commands.v1`, D-141)
@@ -1224,7 +1224,9 @@ def any_bot_secrets(home: Path) -> bool
 - `any_bot_secrets(home)` is true while the key file exists or any bot directory, a trashed one
   included, holds a `.secrets/*.enc` file. A home where it is true is not ready to be a worker:
   `nodes.holds_credentials` (D-140) counts it with the connectors key and account files, and
-  `VT_BOT_SECRETS_KEY` in the environment counts like `VT_CONNECTORS_KEY`.
+  `VT_BOT_SECRETS_KEY` in the environment counts like `VT_CONNECTORS_KEY`. The reason `nodes ready`
+  gives is `this home holds bot secrets; a worker keeps none`; a connectors key or an account file
+  gives `this home holds venue credentials; a worker keeps none`, and a home with both gives both.
 
 ---
 
@@ -2036,6 +2038,11 @@ no lock and changes nothing.
 - Text: a table `Started (UTC)`, `Bot`, `Schedule`, `Status`, `Duration`, `Session`, one row per
   run, then `Next:` and one line per fire time to come (`2026-12-09 01:00 UTC  analyst  daily-report`).
 - Who may run it: the user and the chief (`FATHER_ALLOWED`, `REMOTE_ALLOWED`, 5.5). A worker or a
+| `CommandNotFound` | `COMMAND_NOT_FOUND` | message `command '<name>' of bot '<bot>' is not registered` |
+| `CommandChanged` | `COMMAND_CHANGED` | `file` (`details.file`), `definition` (7.8) |
+| `CommandInvalid` | `COMMAND_INVALID` | `name`, `program`, `args`, `cwd`, `files`, `timeout`, `env`, `secret_env`, `secret_out`, `secret`, `exists`, `limit`, `file`, `version`, `value`, `key` (7.8, 7.9) |
+| `CommandInUse` | `COMMAND_IN_USE` | `details.schedule` names the schedule that runs it |
+| `SecretMissing` | `SECRET_MISSING` | `missing` (`details.name`), `key`, `file` (7.9) |
   head reads `runs` (`board` is in neither `BOT_SELF` nor `HEAD`), and the phone is refused (11.1).
 
 ```json
