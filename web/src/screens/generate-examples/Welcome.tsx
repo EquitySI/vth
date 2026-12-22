@@ -108,6 +108,9 @@ function NeedsYou({ data: { status, fund }, ui, actions }: PartProps) {
             </Stack>
           );
         })}
+        <Stack direction="row">
+          <Button label="Set up again" variant="secondary" icon="refresh" onPress={actions.onSetup} />
+        </Stack>
         <Text tone="muted" size="sm">
           Secrets are never shown here and never typed here.
         </Text>

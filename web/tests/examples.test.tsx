@@ -925,6 +925,7 @@ describe("the first-run welcome", () => {
     expect(screen.getByText(/^12 agents, 5 departments, 3 paused schedules, 1 strategy, 2 demo accounts/)).toBeInTheDocument();
     expect(screen.getByText("2 accounts need a secret or a one-time code. The rest of the example works without.")).toBeInTheDocument();
     expect(onFirstRunOver).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Set up again" })).toBeEnabled();
     press("See what was made");
     expect(onOpen).toHaveBeenCalledWith("/settings?tab=examples");
   });
