@@ -42,6 +42,8 @@ __all__ = [
     "ChatConfig",
     "HarnessConfig",
     "HarnessInfo",
+    "chat_default",
+    "default_harness",
     "failed_reply",
     "get_chat_dir",
     "get_config_path",
@@ -297,11 +299,16 @@ class ChatConfig:
     """Overall chat configuration file structure."""
 
     harnesses: dict[str, HarnessConfig] = field(default_factory=dict)
+    #: The saved chat default (Spec 29 section 3.2), or None when the person saved none.
+    default_harness: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "harnesses": {k: v.to_dict() for k, v in self.harnesses.items()},
         }
+        if self.default_harness is not None:
+            data["default_harness"] = self.default_harness
+        return data
 
 
 @dataclass(frozen=True)
@@ -369,7 +376,13 @@ def load_config(config_path: Path) -> ChatConfig:
         if isinstance(item, dict):
             parsed[name] = HarnessConfig.from_dict(item)
 
-    return ChatConfig(harnesses=parsed)
+    saved = raw.get("default_harness")
+    if saved is not None and not isinstance(saved, str):
+        raise ConfigError(
+            f"Invalid harness configuration file: {config_path}. "
+            "'default_harness' must be a harness name or null."
+        )
+    return ChatConfig(harnesses=parsed, default_harness=saved or None)
 
 
 def save_config(config_path: Path, config: ChatConfig) -> None:
@@ -457,6 +470,29 @@ def get_driver(name: str) -> Driver:
             f"Unknown harness '{name}'. Available: {', '.join(sorted(KNOWN_DRIVERS))}."
         )
     return driver
+
+
+def chat_default(config: ChatConfig) -> str:
+    """The chat default before anything is checked: the saved one, else the first known driver."""
+    return config.default_harness or next(iter(KNOWN_DRIVERS))
+
+
+def default_harness(config: ChatConfig) -> str:
+    """The harness of a turn when neither the person nor the bot names one (Spec 29 section 3.2).
+
+    The saved chat default, then the known drivers in the order of ``KNOWN_DRIVERS``: the first
+    that is enabled and found on this computer. With none ready it is ``chat_default``, whose
+    send then fails with the command that sets it up. A named harness never comes here.
+    """
+    first = chat_default(config)
+    for name in dict.fromkeys((first, *KNOWN_DRIVERS)):
+        driver = KNOWN_DRIVERS.get(name)
+        h_cfg = config.harnesses.get(name)
+        if driver is None or isinstance(driver, PlannedDriver) or (h_cfg and not h_cfg.enabled):
+            continue
+        if detect_harness(driver, h_cfg)[0] is not None:
+            return name
+    return first
 
 
 def list_harnesses(

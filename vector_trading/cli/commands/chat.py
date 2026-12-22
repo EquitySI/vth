@@ -105,11 +105,16 @@ def _resolve_new_session_params(
     reasoning: str | None,
     bot_obj: Any,
 ) -> tuple[str, Any, Any, str, str | None]:
+    """The harness, model and reasoning of a new session. The one place where a harness that
+    neither the person nor the bot names gets its name; a named one is taken as it is."""
     from vector_trading.services.chat import get_driver
+    from vector_trading.services.chat.harnesses import chat_default, default_harness
 
-    bot_harness = (bot_obj.harness.name or "agy") if bot_obj is not None else "agy"
-    h_name = harness or bot_harness
-    use_bot = bot_obj is not None and h_name == bot_harness
+    own = bot_obj.harness.name if bot_obj is not None else None
+    h_name = harness or own or default_harness(cfg)
+    # The bot's model and reasoning go with the bot's harness. Beside a harness the person names,
+    # an unset one counts as the chat default, whether or not that one is ready.
+    use_bot = bot_obj is not None and (harness is None or harness == (own or chat_default(cfg)))
     driver = get_driver(h_name)
     h_cfg = cfg.harnesses.get(h_name)
     bot_model = bot_obj.harness.model if use_bot else None
