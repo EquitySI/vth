@@ -60,9 +60,9 @@ goes to ``binance-demo`` at ``demo-api.binance.com``, ``binance-sandbox`` at
 checks the account before it builds a connector and before ``connect()``, gives the connector an
 HTTP client that refuses any other scheme, host or port, and checks again in ``submit`` (check
 ``demo_endpoint``), right before the send, in ``cancel``, ``add_account`` and ``enable_live``. A
-refusal is ``CONNECTOR_HALTED`` with
-``details.reason = "demo_only"`` and ``details.guard = "demo_endpoint"``; an ``add_account``
-refusal is ``CONNECTOR_CONFIG``. Off, the default, nothing here changes.
+refusal is ``CONNECTOR_HALTED`` with ``details.reason = "demo_only"`` and ``details.guard =
+"demo_endpoint"``; an ``add_account`` refusal is ``CONNECTOR_CONFIG``. Off, the default, nothing
+here changes.
 
 Reach: one home and one ``<connector>:<account>`` name, across its processes, restarts and kills.
 Another home, another machine, a deleted or older restored home, or a second account name with

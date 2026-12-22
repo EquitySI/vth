@@ -24,11 +24,10 @@ from vector_trading.connectors.models import (
     Environment,
     FieldKind,
     FieldSpec,
-    OrderType,
-    TimeInForce,
 )
 
 from .base import BinanceBase
+from .sandbox import BinanceSandbox
 from .wire import DEMO_HOSTS
 
 if TYPE_CHECKING:
@@ -79,24 +78,8 @@ class BinanceDemo(BinanceBase):
             fields=_CREDENTIAL_FIELDS,
         ),
     )
-    capabilities: ClassVar[Capabilities] = Capabilities(
-        markets=("spot",),
-        order_types=(OrderType.MARKET, OrderType.LIMIT),
-        tifs=(TimeInForce.GTC, TimeInForce.IOC, TimeInForce.FOK),
-        environments=(Environment.SANDBOX,),
-        supports_cancel=True,
-        supports_partial_fill=True,
-        supports_stream=False,
-        supports_quote=True,
-        instrument_source="venue",
-        notes=(
-            "Spot has no day order: tif DAY is sent as GTC and the ack says so. "
-            "The touch is GET /api/v3/ticker/bookTicker (public, no venue timestamp: the "
-            "caller's reading is Quote.at). "
-            "Options: quote_asset (default USDT), symbols (fills polling), recv_window_ms, "
-            "fills_page_size."
-        ),
-    )
+    #: The same flow over the same ``/api/v3`` requests, so the same capabilities.
+    capabilities: ClassVar[Capabilities] = BinanceSandbox.capabilities
     #: Demo Trading's own table: the testnet is a foreign host here, as this host is there.
     hosts = DEMO_HOSTS
     base_urls: ClassVar[dict[Environment, str]] = {Environment.SANDBOX: _BASE_URL}
