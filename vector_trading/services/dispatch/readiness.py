@@ -25,11 +25,14 @@ from typing import Any
 
 from vector_trading.errors import ConfigError
 from vector_trading.services import data_fingerprint
+from vector_trading.services.dispatch.command_spec import COMMAND_KIND
 
 #: The largest dataset a main sends to a worker, and a worker takes.
 MAX_DATASET_BYTES = 4 << 30
 #: The largest piece of one call.
 CHUNK_BYTES = 8 << 20
+#: Set by ``vth serve --node --accept-commands`` for its own process.
+COMMANDS_ENV = "VT_NODE_COMMANDS"
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -55,14 +58,27 @@ def node_mode() -> bool:
     return os.environ.get("VT_NODE") == "1"
 
 
-def report(settings: Any) -> dict[str, Any]:
-    """The readiness part of ``nodes ready``: datasets, plugins and what this home runs."""
+def accepts_commands() -> bool:
+    """True in the process of ``vth serve --node --accept-commands``: this worker's owner lets its
+    paired main run a bot's registered command here (FINAL-09)."""
+    return node_mode() and os.environ.get(COMMANDS_ENV) == "1"
+
+
+def accepts() -> list[str]:
+    """The kinds of job this process runs for a paired main."""
     from vector_trading.services.dispatch.rules import DISPATCHABLE
 
+    if not node_mode():
+        return []
+    return sorted(k for k in DISPATCHABLE if k != COMMAND_KIND or accepts_commands())
+
+
+def report(settings: Any) -> dict[str, Any]:
+    """The readiness part of ``nodes ready``: datasets, plugins and what this home runs."""
     return {
         "datasets": data_fingerprint.datasets(settings),
         "plugins": installed_plugins(),
-        "accepts": sorted(DISPATCHABLE) if node_mode() else [],
+        "accepts": accepts(),
         "max_dataset_bytes": MAX_DATASET_BYTES,
         "spool": spool(settings.home),
     }
@@ -108,8 +124,9 @@ def verdict(spec: dict[str, Any], ready: dict[str, Any] | None) -> dict[str, Any
         return {"ok": False, "send": [], "reasons": ["the worker gave no ready report"]}
     reasons = list(ready.get("reasons") or [])
     if spec["kind"] not in (ready.get("accepts") or []):
+        flag = " --accept-commands" if spec["kind"] == COMMAND_KIND else ""
         reasons.append(
-            f"the worker does not run {spec['kind']} jobs: start it with vth serve --node"
+            f"the worker does not run {spec['kind']} jobs: start it with vth serve --node{flag}"
         )
     have = {d.get("id"): d for d in ready.get("datasets") or [] if isinstance(d, dict)}
     limit = min(MAX_DATASET_BYTES, int(ready.get("max_dataset_bytes") or MAX_DATASET_BYTES))
@@ -270,8 +287,11 @@ class Incoming:
 
 __all__ = [
     "CHUNK_BYTES",
+    "COMMANDS_ENV",
     "MAX_DATASET_BYTES",
     "Incoming",
+    "accepts",
+    "accepts_commands",
     "installed_plugins",
     "node_mode",
     "report",

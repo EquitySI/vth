@@ -9,6 +9,10 @@ with a login stays on the main); a broker market's dataset stays on the main wit
 ``alphas setup NAME --run`` (UX11-27) travels as one job with its whole matrix: the alpha name is
 its one positional argument, and a setup that is only read (no ``--run``) never travels.
 
+``bots command`` (FINAL-09) is a registered command of a bot, placed by its schedule and never by
+an argv: its spec and its checks are in ``services/dispatch/command_spec``. A worker runs one only
+when its owner started it with ``--accept-commands``.
+
 The job spec holds the argv, the alpha source files the command loads, the datasets it reads (id
 and fingerprint) and the plugin versions its alphas import. It never holds a credential.
 """
@@ -24,15 +28,18 @@ from pathlib import Path
 from typing import Any
 
 from vector_trading.errors import ConfigError
+from vector_trading.services.dispatch.command_spec import COMMAND_KIND, check_command_spec
 
 #: The commands a main may dispatch, each added by name after a check that it cannot touch an
-#: account: a backtest, an optimization, a download from a source that needs no login and the
-#: run of an alpha's setup (stored backtests only).
+#: account: a backtest, an optimization, a download from a source that needs no login, the
+#: run of an alpha's setup (stored backtests only) and a bot's registered command that uses no
+#: secret, on a worker whose owner accepts commands.
 DISPATCHABLE: Mapping[str, str] = {
     "backtest": "vt.backtest.v1",
     "optimize": "vt.optimize.v1",
     "data download": "vt.data.download.v1",
     "alphas setup": "vt.alphas.setup.v1",
+    COMMAND_KIND: "vt.bots.command.v1",
 }
 #: The positional arguments of a dispatchable command, by parameter name, in order.
 ARGUMENTS: Mapping[str, tuple[str, ...]] = {"alphas setup": ("name",)}
@@ -82,8 +89,14 @@ def _click_command(path: str) -> Any:
     return find(path)
 
 
+def _not_a_command(kind: str) -> None:
+    if kind == COMMAND_KIND:
+        raise ConfigError("a bot's command is placed by its schedule, not by arguments")
+
+
 def options(kind: str) -> dict[str, Option]:
     """The options of a dispatchable command that may travel, by long name."""
+    _not_a_command(kind)
     if kind not in DISPATCHABLE:
         raise ConfigError(f"'{kind}' cannot run on a worker; it runs on the main only")
     found: dict[str, Option] = {}
@@ -144,6 +157,7 @@ def build_argv(kind: str, given: Mapping[str, Any]) -> list[str]:
 
 def parse_argv(kind: str, argv: list[str]) -> dict[str, list[str] | bool]:
     """The options of a dispatched argv; refuses anything outside the allow-list."""
+    _not_a_command(kind)
     if kind not in DISPATCHABLE:
         raise ConfigError(f"'{kind}' is not a dispatchable command")
     words = kind.split()
@@ -349,6 +363,8 @@ def job_spec(settings: Any, kind: str, argv: list[str]) -> dict[str, Any]:
 def check_spec(spec: Mapping[str, Any]) -> dict[str, Any]:
     """The worker's check of a spec it received; returns the clean spec or raises."""
     kind = str(spec.get("kind") or "")
+    if kind == COMMAND_KIND:
+        return check_command_spec(spec)
     argv = spec.get("argv")
     if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
         raise ConfigError("argv is a list of strings")
@@ -376,6 +392,7 @@ def check_spec(spec: Mapping[str, Any]) -> dict[str, Any]:
 
 __all__ = [
     "ARGUMENTS",
+    "COMMAND_KIND",
     "DISPATCHABLE",
     "NO_LOGIN_SOURCES",
     "REFUSED_OPTIONS",

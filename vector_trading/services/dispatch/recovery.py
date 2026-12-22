@@ -20,6 +20,9 @@ A lost, failed or cancelled compute job may then be retried, on the same or anot
 confirmed. :class:`Replay` runs :func:`check` over every job no call follows any more, in the
 background of ``vth serve``: results a worker kept while the main was away come in when it
 returns. A job that ran on the main, a live run or a paper session is never touched here.
+
+The job of a bot's command (FINAL-09) also has a schedule run: when the job ends here, its run ends
+with it (``command_run.end_run``). It is never retried: a command may have effects.
 """
 
 from __future__ import annotations
@@ -34,9 +37,9 @@ from pathlib import Path
 from typing import Any
 
 from vector_trading.errors import ConfigError
-from vector_trading.services.dispatch import client, dispatcher
+from vector_trading.services.dispatch import client, command_run, dispatcher
 from vector_trading.services.dispatch.facts import Facts
-from vector_trading.services.dispatch.rules import DISPATCHABLE
+from vector_trading.services.dispatch.rules import COMMAND_KIND, DISPATCHABLE
 from vector_trading.services.job_registry import TERMINAL, JobRegistry, pid_alive
 from vector_trading.services.remote import node_client
 from vector_trading.services.remote.nodes import node_store
@@ -46,6 +49,8 @@ log = logging.getLogger(__name__)
 REPLAY_SECONDS = 15.0
 IMPORT_FAILED = "IMPORT_FAILED"
 _FMT = "%Y-%m-%dT%H:%M:%SZ"
+#: One check of a command's job at a time: the replay and the scheduler may both ask about it.
+_commands = threading.Lock()
 
 
 @dataclass
@@ -118,6 +123,23 @@ def _node(main: Main, job: dict[str, Any]) -> dict[str, Any] | None:
 
 def check(main: Main, job_id: str) -> Answer:
     """Ask the job's worker about it now and settle the job on its answer."""
+    if _job(main, job_id)["command"] != COMMAND_KIND:
+        return _check(main, job_id)
+    with _commands:
+        answer = _check(main, job_id)
+        _end_run(main, job_id)
+    return answer
+
+
+def _end_run(main: Main, job_id: str) -> None:
+    """End the schedule run of a command's job that has ended."""
+    job = main.registry.get(job_id)
+    if job is not None and job["command"] == COMMAND_KIND and job["state"] in TERMINAL:
+        outcome = command_run.outcome_of(job)
+        command_run.end_run(main.home, main.clock, job_id, job["argv"], outcome)
+
+
+def _check(main: Main, job_id: str) -> Answer:
     job = _job(main, job_id)
     retry_import = _retry_import(job)
     if job["state"] in TERMINAL and not retry_import:
@@ -246,7 +268,7 @@ def _take(
             spec,
             view,
             expected,
-            dispatcher.Hooks(),
+            dispatcher.Hooks(wall=main.clock),
         )
     except dispatcher.ResultWaiting as exc:
         return Answer(job_id, "waiting", str(exc))
@@ -265,6 +287,9 @@ def _take(
         "placement": job["placement"],
         "imported": imported,
     }
+    if kind == COMMAND_KIND:
+        ended = main.registry.finish(job_id, command_run.envelope(argv, imported, data["dispatch"]))
+        return Answer(job_id, "imported", f"command of job {job_id} {ended} on {node['name']}")
     main.registry.finish(job_id, {"ok": True, "schema": DISPATCHABLE[kind], "data": data})
     ref = f": {data['run_id']}" if isinstance(data.get("run_id"), str) else ""
     return Answer(job_id, "imported", f"took the result of job {job_id} from {node['name']}{ref}")
@@ -305,6 +330,7 @@ def mark_lost(main: Main, job_id: str) -> dict[str, Any]:
         f"worker {job['worker_id']} is unverifiable"
     )
     main.registry.settle(job_id, "lost", "MARKED_LOST", message)
+    _end_run(main, job_id)
     return {"job_id": job_id, "state": "lost", "marked_lost": True}
 
 

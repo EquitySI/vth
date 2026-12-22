@@ -6,6 +6,8 @@ the worker's home (``VT_HOME``) with the alpha files of the job (``VT_ALPHAS_DIR
 event as one JSON line, and writes ``SPOOL/result.json`` with the envelope and, for a stored run or
 a downloaded dataset, the bundle ``SPOOL/result.tar`` with its SHA-256 and size. SIGTERM cancels the
 command; the worker kills the process when it outlives its time.
+
+A job of kind ``bots command`` runs no vth command: ``command_job`` starts its program instead.
 """
 
 from __future__ import annotations
@@ -17,11 +19,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from vector_trading.services.dispatch.command_spec import COMMAND_KIND
+
 NICE = 5
 
 
-def limit_memory(mib: int) -> str | None:
-    """Lower this process's data limit (Linux) to ``mib``; returns a problem or None."""
+def limit_memory(mib: int, *, hard_too: bool = False) -> str | None:
+    """Lower this process's data limit (Linux) to ``mib``; returns a problem or None. With
+    ``hard_too`` a program this process starts cannot raise it again."""
     if not sys.platform.startswith("linux") or mib <= 0:
         return None
     import resource
@@ -31,7 +36,7 @@ def limit_memory(mib: int) -> str | None:
         wanted = mib * 1024 * 1024
         if hard != resource.RLIM_INFINITY:
             wanted = min(wanted, hard)
-        resource.setrlimit(resource.RLIMIT_DATA, (wanted, hard))
+        resource.setrlimit(resource.RLIMIT_DATA, (wanted, wanted if hard_too else hard))
         os.nice(NICE)
     except (OSError, ValueError) as exc:
         return f"the memory limit could not be set: {exc}"
@@ -80,11 +85,14 @@ def run(spool: Path) -> int:
     from vector_trading.services.store import Store
 
     job = json.loads((spool / "job.json").read_text(encoding="utf-8"))
-    problem = limit_memory(int(job.get("memory_mib") or 0))
+    is_command = job["kind"] == COMMAND_KIND
+    problem = limit_memory(int(job.get("memory_mib") or 0), hard_too=is_command)
     if problem is not None:
         envelope = runner.error_envelope({"code": "LIMITS", "message": problem, "details": {}})
         _finish(spool, envelope, None)
         return 1
+    if is_command:
+        return _run_command(spool, job)
     token = _core.CancelToken()
     signal.signal(signal.SIGTERM, lambda *_: token.cancel())
     settings = load_settings().ensure()
@@ -118,6 +126,27 @@ def run(spool: Path) -> int:
         store.close()
     _finish(spool, envelope, bundle)
     return 0 if envelope.get("ok") else 1
+
+
+def _run_command(spool: Path, job: dict[str, Any]) -> int:
+    """Run a bot's command; the job succeeded when its outcome could be handed back."""
+    from vector_trading.services import data_fingerprint
+    from vector_trading.services.dispatch import command_job
+
+    out = spool / "result.tar"
+    outcome = command_job.run(job["command"], spool / "work")
+    command_job.export(job["command"], outcome, out)
+    data = {
+        "bot_id": job["command"]["bot_id"],
+        "command_id": job["command"]["command_id"],
+        "schedule_run_id": job["command"]["run_id"],
+        "status": outcome["status"],
+        "exit_code": outcome["exit_code"],
+        "duration_ms": outcome["duration_ms"],
+    }
+    bundle = {"sha256": data_fingerprint.content_sha256(out), "size": out.stat().st_size}
+    _finish(spool, {"ok": True, "schema": "vt.bots.command.v1", "data": data}, bundle)
+    return 0
 
 
 def _in_thread(work: Any) -> dict[str, Any]:
