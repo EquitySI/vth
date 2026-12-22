@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
-import type { RunRange, ScheduleDetail, SchedulesRuns } from "../../design/contract/schedules";
+import type { RunRange, ScheduleDetail, ScheduleProblem, SchedulesRuns, SecretRef } from "../../design/contract/schedules";
 import {
   Badge,
   Button,
@@ -16,6 +16,7 @@ import {
   Segmented,
   Skeleton,
   Stack,
+  StatusChip,
   Text,
   useDevice,
   GroupList,
@@ -23,12 +24,14 @@ import {
 } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import { formatCount } from "../shared/format";
-import { STATUS_LABEL, STATUS_TONE, harnessText, lastRunText, misfireText, nextText, utcText, zoneOf } from "./format";
-import { RunList } from "./RunList";
+import { STATUS_LABEL, STATUS_TONE, WHAT_RUNS, harnessText, lastRunText, limitText, misfireText, nextText, utcText, zoneOf } from "./format";
+import { RunList, type RunListProps } from "./RunList";
+import { TerminalLine } from "./ScheduleForm";
 import { RANGES, boardOfOne, nowPlace, ticksOf, timelineRows } from "./timeline";
 
 // One schedule (Spec 32 section 12.4): its run history on a timeline and as a list, each run with the chat it
-// opened, beside its settings, its next runs and its task. Pause or Resume and Run now are anyone's; Edit and Delete
+// opened or the log it kept, beside its settings, its next runs and its task, or the command it runs with whether the
+// files pinned at its registration still match. Pause or Resume and Run now are anyone's; Edit and Delete
 // are the PC's.
 
 export interface DetailUi {
@@ -69,6 +72,8 @@ export interface ScheduleDetailViewProps {
   onRange: (range: RunRange) => void;
   onMore: () => void;
   onOpenSession: (sessionId: string) => void;
+  /** Reads a command run's log. */
+  onLog?: RunListProps["onLog"];
 }
 
 /** Runs shown first, and added by "Show more". */
@@ -103,7 +108,7 @@ function History({ detail, props }: { detail: ScheduleDetail; props: ScheduleDet
         <RunLegend states={["ok", "running", "failed", "timeout", "skipped", "upcoming"]} />
         <Text size="xs" tone="muted">Times are UTC.</Text>
       </Stack>
-      <RunList label="Runs" runs={shown} onOpenSession={props.onOpenSession} />
+      <RunList label="Runs" runs={shown} onOpenSession={props.onOpenSession} onLog={props.onLog} />
       {all.length > shown.length ? (
         <Stack direction="row" gap={3} align="center" wrap>
           <Text tone="muted" announce>{`Showing ${formatCount(shown.length)} of ${formatCount(all.length)} runs`}</Text>
@@ -114,13 +119,104 @@ function History({ detail, props }: { detail: ScheduleDetail; props: ScheduleDet
   );
 }
 
+const PROBLEM_TITLE: Record<ScheduleProblem["code"], string> = {
+  COMMAND_CHANGED: "The script changed",
+  COMMAND_NOT_FOUND: "The command is not registered",
+  SECRET_MISSING: "A secret is not set",
+};
+
+/** What stops every run, and the one line to type on the terminal. */
+function ProblemNotice({ problem }: { problem: ScheduleProblem }) {
+  return (
+    <Notice tone="danger" title={PROBLEM_TITLE[problem.code]}>
+      <Stack gap={2} align="start">
+        <Badge label={problem.code} tone="danger" quiet verbatim />
+        <Text>{problem.message}</Text>
+      </Stack>
+      {problem.fix ? <TerminalLine label={problem.code === "SECRET_MISSING" ? "Set the secret" : "Register the command again"} value={problem.fix} /> : null}
+      {problem.code === "COMMAND_CHANGED" ? <Text size="sm">Every run fails at once until you register it again. Check the change first.</Text> : null}
+      {problem.code === "SECRET_MISSING" ? <Text size="sm">The value is asked at the prompt and kept in the encrypted store; it never appears here.</Text> : null}
+    </Notice>
+  );
+}
+
+/** Each secret by its name, and whether it is stored when this device may know. */
+function Secrets({ secrets }: { secrets: readonly SecretRef[] }) {
+  if (secrets.length === 0) {
+    return "None";
+  }
+  return (
+    <Stack gap={1}>
+      {secrets.map((secret) => (
+        <Stack key={secret.name} direction="row" gap={2} align="center" wrap>
+          <Text variant="mono" size="sm" verbatim>{secret.name}</Text>
+          {secret.set === null ? null : <Badge label={secret.set ? "Set" : "Not set"} tone={secret.set ? "success" : "warning"} quiet />}
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+
+const mono = (text: string) => <Text variant="mono" size="sm" verbatim>{text}</Text>;
+
+/** The registered command a command schedule runs, in place of the Task card. Read only: a terminal changes it. */
+function CommandCard({ detail }: { detail: ScheduleDetail }) {
+  const command = detail.registered;
+  return (
+    <Card title="Command" headingLevel={2}>
+      <Stack gap={3}>
+        <Stack direction="row" gap={2} align="center" wrap>
+          <Text variant="mono" weight="medium" verbatim>{detail.command ?? ""}</Text>
+          {command ? (
+            <StatusChip label={command.state === "ok" ? "Matches" : "Changed"} tone={command.state === "ok" ? "success" : "danger"} />
+          ) : detail.registered_error === null ? (
+            <StatusChip label="Not registered" tone="danger" />
+          ) : null}
+        </Stack>
+        {detail.registered_error === null ? null : (
+          <Notice tone="warning" title="The command did not load">
+            {detail.registered_error}
+          </Notice>
+        )}
+        {command ? (
+          <KeyValue
+            columns={1}
+            items={[
+              { label: "Program", value: mono(command.program) },
+              { label: "Arguments", value: command.args.length === 0 ? "None" : mono(command.args.join(" ")) },
+              {
+                label: "Pinned files",
+                value: (
+                  <Stack gap={1}>
+                    <Text size="sm">{command.state === "ok" ? "All match" : "They do not match what was registered"}</Text>
+                    {command.files.map((file) => (
+                      <Text key={file} variant="mono" size="sm" verbatim>{file}</Text>
+                    ))}
+                  </Stack>
+                ),
+              },
+              { label: "Uses secrets", value: <Secrets secrets={command.secret_env} /> },
+              { label: "Writes secrets", value: <Secrets secrets={command.secret_out} /> },
+              { label: "Working folder", value: command.cwd === null ? "The agent's own" : mono(command.cwd) },
+              { label: "Registered", value: utcText(command.registered_at) },
+            ]}
+          />
+        ) : null}
+        <Text size="sm" tone="muted">To change a command, register it again on your terminal.</Text>
+      </Stack>
+    </Card>
+  );
+}
+
 function Body({ detail, props }: { detail: ScheduleDetail; props: ScheduleDetailViewProps }) {
   const { ui } = props;
   const { platform } = useDevice();
   const pc = platform === "pc";
   const zone = zoneOf(detail.trigger);
+  const command = detail.kind === "command";
   return (
     <Stack gap={4}>
+      {detail.problem ? <ProblemNotice problem={detail.problem} /> : null}
       {detail.status === "bot-disabled" ? (
         <Notice tone="warning" title={`${detail.bot_name} is off`}>
           Its schedules do not fire until the agent is turned on. Missed runs follow the rule below.
@@ -164,13 +260,18 @@ function Body({ detail, props }: { detail: ScheduleDetail; props: ScheduleDetail
                 columns={1}
                 items={[
                   { label: "Agent", value: detail.bot_name },
+                  { label: "What runs", value: WHAT_RUNS[detail.kind] },
                   { label: "When", value: zone && !detail.trigger_text.includes(`(${zone})`) ? `${detail.trigger_text} (${zone})` : detail.trigger_text },
                   { label: "Next run", value: nextText(detail) },
                   { label: "Last run", value: lastRunText(detail.last_run) },
-                  { label: "Chat", value: "A new one each run" },
-                  { label: "Harness", value: harnessText(detail) },
+                  ...(command
+                    ? []
+                    : [
+                        { label: "Chat", value: "A new one each run" },
+                        { label: "Harness", value: harnessText(detail) },
+                      ]),
                   { label: "Missed runs", value: misfireText(detail) },
-                  { label: "Timeout", value: `${formatCount(detail.timeout_minutes)} min` },
+                  { label: "Timeout", value: !command ? `${formatCount(detail.timeout_minutes)} min` : detail.registered ? limitText(detail.registered.timeout_seconds) : "The command's own" },
                   { label: "Created by", value: detail.created_by },
                 ]}
               />
@@ -180,15 +281,19 @@ function Body({ detail, props }: { detail: ScheduleDetail; props: ScheduleDetail
                 <RowList label="Next runs" items={detail.next_runs.map((time) => ({ id: time, primary: utcText(time) }))} />
               </Card>
             ) : null}
-            <Card title="Task" headingLevel={2}>
-              <Stack gap={1}>
-                {detail.prompt.split("\n").map((line, at) => (
-                  <Text key={`${at}:${line}`} size="sm">
-                    {line === "" ? " " : line}
-                  </Text>
-                ))}
-              </Stack>
-            </Card>
+            {command ? (
+              <CommandCard detail={detail} />
+            ) : (
+              <Card title="Task" headingLevel={2}>
+                <Stack gap={1}>
+                  {detail.prompt.split("\n").map((line, at) => (
+                    <Text key={`${at}:${line}`} size="sm">
+                      {line === "" ? " " : line}
+                    </Text>
+                  ))}
+                </Stack>
+              </Card>
+            )}
           </Stack>
         }
       />
@@ -225,7 +330,11 @@ function Body({ detail, props }: { detail: ScheduleDetail; props: ScheduleDetail
             </>
           }
         >
-          <Text>It opens a new chat with {detail.bot_name} and runs the task now, as well as at its times.</Text>
+          {command ? (
+            <Text>{`It runs ${detail.command ?? ""} now, as well as at its times. Its log is kept with the run.`}</Text>
+          ) : (
+            <Text>It opens a new chat with {detail.bot_name} and runs the task now, as well as at its times.</Text>
+          )}
         </Dialog>
       ) : null}
     </Stack>

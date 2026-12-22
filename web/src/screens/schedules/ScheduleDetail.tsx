@@ -100,6 +100,7 @@ export function ScheduleDetail({ api, now, bot, id, form, confirmRun, refreshTok
       onCancel={() => dispatch({ type: "cancel" })}
       onDismiss={() => dispatch({ type: "dismiss" })}
       onOpenSession={onOpenSession}
+      onLog={api.log}
     />
   );
 }

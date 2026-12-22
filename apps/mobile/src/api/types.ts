@@ -402,6 +402,9 @@ export type ScheduleRepeat = "daily" | "weekdays" | "weekly" | "monthly";
 
 export type ScheduleMisfire = "run-once" | "skip";
 
+/** What a schedule runs: a prompt as a chat turn, or a command registered on the PC, with no agent (Spec 32 section 7.2). */
+export type ScheduleKind = "agent" | "command";
+
 export interface ScheduleOnceTrigger {
   kind: "once";
   at: string;
@@ -450,7 +453,12 @@ export interface ScheduleInfo {
   bot_id: string;
   id: string;
   name: string;
-  prompt: string;
+  /** Left out for an `agent` schedule. */
+  kind?: ScheduleKind;
+  /** The name of the registered command, for a `command` schedule only. */
+  command?: string;
+  /** Null for a `command` schedule. */
+  prompt: string | null;
   trigger: ScheduleTrigger;
   trigger_text: string;
   enabled: boolean;
@@ -495,6 +503,8 @@ export interface RunInfo {
   run_id: string;
   bot_id: string;
   schedule_id: string;
+  /** Left out by a PC older than the command schedules: `agent`. */
+  kind?: ScheduleKind;
   trigger: "schedule" | "manual";
   actor: string;
   due_at: string | null;
@@ -508,6 +518,8 @@ export interface RunInfo {
   message_id: string | null;
   error: RunError | null;
   duration_ms: number;
+  /** The program's exit code when a command run ended by itself; null otherwise. */
+  exit_code?: number | null;
 }
 
 export interface SchedulesRuns {

@@ -8,6 +8,7 @@ import {
   schedulesBoard,
   scheduleResume,
   scheduleRun,
+  scheduleRunLog,
   scheduleRuns,
   scheduleShow,
   schedulerConfig,
@@ -16,7 +17,13 @@ import {
   schedulesPauseAll,
   schedulesResumeAll,
 } from "../src/api/schedules";
+import { botCommandsList, botSecretsList } from "../src/api/bot-commands";
 import { type CliEvent, type Envelope, setTransport, type Transport } from "../src/api/transport";
+
+import type { BotCommand } from "../src/design/contract/schedules";
+import { changesOf, createSchedulesApi, problemOf } from "../src/screens/schedules/client";
+import { exitOf, limitText, registerLine } from "../src/screens/schedules/format";
+import { emptyForm, formProblems, inputOfForm, type ScheduleFormState } from "../src/screens/schedules/schedules";
 
 const seen: { argv: string[]; stdin?: string }[] = [];
 const streamed: { argv: string[]; events: CliEvent[] }[] = [];
@@ -421,5 +428,112 @@ describe("schedules API wrapper", () => {
       "--timezone",
       "UTC",
     ]);
+  });
+});
+
+const LOGIN: BotCommand = {
+  name: "login",
+  program: "/usr/bin/python3",
+  args: ["/srv/my scripts/login.py", "--sandbox"],
+  cwd: null,
+  files: ["/usr/bin/python3", "/srv/my scripts/login.py"],
+  timeout_seconds: 120,
+  env: ["BROKER_USER"],
+  secret_env: [{ name: "API_KEY", set: true }],
+  secret_out: [{ name: "TOKEN", set: false }],
+  registered_at: "2026-12-21T05:00:00Z",
+  state: "ok",
+  problem: null,
+};
+
+describe("command schedules API", () => {
+  it("adds one with --command, no prompt marker and nothing on standard input", async () => {
+    setTransport(fakeTransport());
+    await scheduleAdd({ bot: "ops", name: "Daily login", command: "login", trigger: { repeat: "daily", time: "08:30", tz: "UTC" } });
+    expect(call(0)).toEqual({
+      argv: ["bots", "schedules", "add", "--name", "Daily login", "--command", "login", "--repeat", "daily", "--time", "08:30", "--tz", "UTC", "--", "ops"],
+      stdin: undefined,
+    });
+  });
+
+  it("edits the command, reads a run's log, and lists commands and the names of secrets", async () => {
+    setTransport(fakeTransport());
+    await scheduleEdit("ops", "daily-login", { command: "other" });
+    await scheduleRunLog("ops", "daily-login.1", 200);
+    await botCommandsList("ops");
+    await botSecretsList("ops");
+    expect(seen.map((entry) => entry.argv)).toEqual([
+      ["bots", "schedules", "edit", "--command", "other", "--", "ops", "daily-login"],
+      ["bots", "schedules", "log", "--tail", "200", "--", "ops", "daily-login.1"],
+      ["bots", "commands", "list", "--", "ops"],
+      ["bots", "secrets", "list", "--", "ops"],
+    ]);
+  });
+
+  it("reads the commands of a device that may not list the secrets, and says nothing of whether they are set", async () => {
+    setTransport({
+      ...fakeTransport(),
+      async run(argv) {
+        return argv[1] === "commands"
+          ? { ok: true, schema: "vt.ok.v1", data: { bot_id: "ops", items: [{ ...LOGIN, bot_id: "ops", secret_env: ["API_KEY"], secret_out: [] }], total: 1 } }
+          : { ok: false, schema: "vt.error.v1", error: { code: "FORBIDDEN_COMMAND", message: "not from this device" } };
+      },
+    });
+    const [command] = await createSchedulesApi().commands("ops");
+    expect(command?.secret_env).toEqual([{ name: "API_KEY", set: null }]);
+    expect(problemOf("ops", "login", command ?? null)).toBeNull();
+  });
+});
+
+describe("what stops a command schedule", () => {
+  it("is a changed script, a secret that is not stored or a command that is gone, with the line to type", () => {
+    expect(problemOf("ops", "login", LOGIN)).toBeNull();
+    // A secret the command writes may be missing: its first run stores it.
+    expect(problemOf("ops", "login", { ...LOGIN, secret_env: [{ name: "API_KEY", set: false }] })).toMatchObject({ code: "SECRET_MISSING", fix: "vth bots secrets set ops API_KEY" });
+    expect(problemOf("ops", "login", { ...LOGIN, state: "changed", problem: "login.py changed" })).toMatchObject({ code: "COMMAND_CHANGED", message: "login.py changed" });
+    expect(problemOf("ops", "login", null)).toMatchObject({ code: "COMMAND_NOT_FOUND", fix: null });
+  });
+
+  it("registers the command again with every option it had, quoted for a shell", () => {
+    expect(registerLine("ops", LOGIN)).toBe(
+      "vth bots commands add ops login --program /usr/bin/python3 '--arg=/srv/my scripts/login.py' --arg=--sandbox --file '/srv/my scripts/login.py' --timeout-seconds 120 --env BROKER_USER --secret-env API_KEY --secret-out TOKEN --replace",
+    );
+    expect(registerLine("ops", { ...LOGIN, args: ["it's; rm x"], files: ["/usr/bin/python3"] })).toContain(`'--arg=it'"'"'s; rm x'`);
+  });
+
+  it("words an exit and a time limit", () => {
+    expect(exitOf({ kind: "command", status: "ok", exit_code: 0 })).toEqual({ label: "0", tone: "success" });
+    expect(exitOf({ kind: "command", status: "failed", exit_code: 3 })).toEqual({ label: "3", tone: "danger" });
+    expect(exitOf({ kind: "command", status: "timeout", exit_code: null })).toEqual({ label: "killed", tone: "danger" });
+    expect(exitOf({ kind: "command", status: "failed", exit_code: null })).toBeNull();
+    expect(exitOf({ kind: "agent", status: "ok", exit_code: null })).toBeNull();
+    expect([90, 300, 7200].map(limitText)).toEqual(["90 s", "5 min", "2 h"]);
+  });
+});
+
+describe("the form's rules for each kind", () => {
+  const form = (change: Partial<ScheduleFormState>): ScheduleFormState => ({ ...emptyForm("ops", "UTC"), name: "Daily login", ...change });
+  const loaded = (items: BotCommand[]) => ({ status: "ok" as const, items, message: "" });
+  const fields = (change: Partial<ScheduleFormState>) => formProblems(form(change)).map((problem) => `${problem.field}: ${problem.message}`);
+
+  it("asks an agent task for its prompt and never for a command", () => {
+    expect(fields({})).toEqual(["prompt: Write what the agent should do."]);
+    expect(fields({ prompt: "Go." })).toEqual([]);
+  });
+
+  it("asks a command schedule for a registered command that still matches, and never for a prompt", () => {
+    const command = { scheduleKind: "command" as const };
+    expect(fields({ ...command, commands: loaded([]) })).toEqual(["command: Register a command on your terminal first."]);
+    expect(fields({ ...command, commands: loaded([LOGIN]) })).toEqual(["command: Pick the command it runs."]);
+    expect(fields({ ...command, command: "gone", commands: loaded([LOGIN]) })).toEqual(["command: Pick the command it runs."]);
+    expect(fields({ ...command, command: "login", commands: loaded([{ ...LOGIN, state: "changed" }]) })).toEqual(["command: Its script changed since it was registered: register it again first."]);
+    expect(fields({ ...command, command: "login", commands: loaded([LOGIN]) })).toEqual([]);
+  });
+
+  it("sends neither the prompt nor the harness typed before the switch to Command, and only what an edit changed", () => {
+    const input = inputOfForm(form({ scheduleKind: "command", command: "login", prompt: "Typed before.", harness: "claude" }))!;
+    expect(input).toMatchObject({ scheduleKind: "command", command: "login", prompt: "", harness: null });
+    expect(changesOf({ ...input, command: "other" }, input)).toEqual({ command: "other" });
+    expect(inputOfForm(form({ command: "login", prompt: "Go." }))).toMatchObject({ scheduleKind: "agent", command: null, prompt: "Go." });
   });
 });

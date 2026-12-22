@@ -14,7 +14,7 @@ import { RunsView, DEFAULT_RUNS_FILTERS, type RunsFilters } from "./RunsView";
 import { ScheduleDetail } from "./ScheduleDetail";
 import { ScheduleForm } from "./ScheduleForm";
 import { SchedulesView, type ScheduleChange } from "./SchedulesView";
-import { NO_PREVIEW, emptyForm, formOf, formProblems, initialSchedulesUi, inputOfForm, isFiltered, previewOk, schedulesReducer, triggerOfForm } from "./schedules";
+import { NO_COMMANDS, NO_PREVIEW, emptyForm, formOf, formProblems, initialSchedulesUi, inputOfForm, isFiltered, previewOk, schedulesReducer, triggerOfForm } from "./schedules";
 import { runsAddress, scheduleAddress, splitSchedule, SCHEDULES_ADDRESS as LIST } from "./addresses";
 
 // The container of S-23: the schedules (`/schedules`, filters in the query), their runs (`/schedules/runs`)
@@ -74,6 +74,7 @@ export function Runs({ api, now, navigate, filters = DEFAULT_RUNS_FILTERS }: Run
       }}
       onMore={(what) => setPages((earlier) => ({ ...earlier, [what]: earlier[what] + 1 }))}
       onRetry={board.retry}
+      onLog={api.log}
       onView={(view) => navigate(view === "runs" ? runsAddress(filters) : LIST)}
       onOpenSession={(session) => navigate(chatAddress(session))}
       onOpenSchedule={(bot, id) => navigate(scheduleAddress(bot, id))}
@@ -155,6 +156,22 @@ export function Schedules({ api, now, navigate, selected, filters = NO_SCHEDULE_
       controller.abort();
     };
   }, [api, triggerKey, formOpen]);
+
+  // The registered commands of the form's agent, read when What runs is Command and again at Check again.
+  const commandsBot = ui.form?.scheduleKind === "command" && ui.form.bot !== "" ? ui.form.bot : null;
+  const commandReads = ui.form?.commandReads ?? 0;
+  useEffect(() => {
+    if (commandsBot === null) {
+      return undefined;
+    }
+    const controller = new AbortController();
+    dispatch({ type: "commands", commands: { ...NO_COMMANDS, status: "loading" } });
+    api.commands(commandsBot, controller.signal).then(
+      (items) => !controller.signal.aborted && dispatch({ type: "commands", commands: { status: "ok", items, message: "" } }),
+      (error: unknown) => !controller.signal.aborted && dispatch({ type: "commands", commands: { status: "error", items: [], message: toErrorView(error).message } }),
+    );
+    return () => controller.abort();
+  }, [api, commandsBot, commandReads]);
 
   const loadHarnesses = () => {
     if (harnesses.length === 0) {

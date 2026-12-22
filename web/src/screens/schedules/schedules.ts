@@ -1,9 +1,11 @@
 import type { ErrorView } from "../../design/contract/common";
 import {
   NO_SCHEDULE_FILTERS,
+  type BotCommand,
   type Repeat,
   type ScheduleDetail,
   type ScheduleInput,
+  type ScheduleKind,
   type SchedulePreview,
   type SchedulesFilters,
   type TriggerInput,
@@ -33,13 +35,29 @@ export interface PreviewState {
 
 export const NO_PREVIEW: PreviewState = { status: "idle", text: "", times: [], message: "" };
 
+/** The registered commands of the form's bot, read when What runs is Command. */
+export interface CommandsState {
+  status: "idle" | "loading" | "ok" | "error";
+  items: BotCommand[];
+  message: string;
+}
+
+export const NO_COMMANDS: CommandsState = { status: "idle", items: [], message: "" };
+
 export interface ScheduleFormState {
   mode: "add" | "edit";
+  /** What runs: an agent task or a registered command. Fixed once the schedule exists. */
+  scheduleKind: ScheduleKind;
   bot: string;
   /** The schedule being edited; empty for a new one. */
   id: string;
   name: string;
   prompt: string;
+  /** The name of the picked command; empty while none is. */
+  command: string;
+  commands: CommandsState;
+  /** Counts the presses of Check again, each of which reads the commands anew. */
+  commandReads: number;
   kind: TriggerKind;
   at: string;
   timezone: string;
@@ -70,10 +88,14 @@ export interface ScheduleFormState {
 export function emptyForm(bot: string, timezone: string): ScheduleFormState {
   return {
     mode: "add",
+    scheduleKind: "agent",
     bot,
     id: "",
     name: "",
     prompt: "",
+    command: "",
+    commands: NO_COMMANDS,
+    commandReads: 0,
     kind: "repeat",
     at: "",
     timezone,
@@ -105,9 +127,11 @@ export function formOf(detail: ScheduleDetail): ScheduleFormState {
   const common = {
     ...base,
     mode: "edit" as const,
+    scheduleKind: detail.kind,
     id: detail.id,
     name: detail.name,
     prompt: detail.prompt,
+    command: detail.command ?? "",
     harness: detail.harness ?? "",
     misfire: detail.misfire,
     catchup: `${detail.catchup_minutes % 60 === 0 ? detail.catchup_minutes / 60 : detail.catchup_minutes}${detail.catchup_minutes % 60 === 0 ? "h" : "m"}`,
@@ -175,6 +199,19 @@ export function triggerOfForm(form: ScheduleFormState): TriggerInput | null {
   return everyMinutes(form) === null ? null : { kind: "interval", every: `${form.every}${form.unit}` };
 }
 
+/** Why the picked command cannot be saved: none is picked, it is gone, or its script changed. */
+function commandProblem(form: ScheduleFormState): string | null {
+  const { status, items } = form.commands;
+  if (status === "ok" && items.length === 0) {
+    return "Register a command on your terminal first.";
+  }
+  const picked = items.find((command) => command.name === form.command);
+  if (form.command === "" || (status === "ok" && !picked)) {
+    return "Pick the command it runs.";
+  }
+  return picked?.state === "changed" ? "Its script changed since it was registered: register it again first." : null;
+}
+
 export function formProblems(form: ScheduleFormState): { field: string; message: string }[] {
   const problems: { field: string; message: string }[] = [];
   if (form.mode === "add" && form.bot === "") {
@@ -183,7 +220,12 @@ export function formProblems(form: ScheduleFormState): { field: string; message:
   if (form.name.trim() === "") {
     problems.push({ field: "name", message: "Give the schedule a name." });
   }
-  if (form.prompt.trim() === "") {
+  if (form.scheduleKind === "command") {
+    const command = commandProblem(form);
+    if (command !== null) {
+      problems.push({ field: "command", message: command });
+    }
+  } else if (form.prompt.trim() === "") {
     problems.push({ field: "prompt", message: "Write what the agent should do." });
   } else if (form.prompt.length > PROMPT_LIMIT) {
     problems.push({ field: "prompt", message: `Use at most ${PROMPT_LIMIT.toLocaleString("en-US")} characters.` });
@@ -207,13 +249,17 @@ export function inputOfForm(form: ScheduleFormState): ScheduleInput | null {
   if (trigger === null && form.kind !== "cron") {
     return null;
   }
+  const command = form.scheduleKind === "command";
   return {
     bot: form.bot,
     id: form.mode === "edit" ? form.id : null,
     name: form.name.trim(),
-    prompt: form.prompt,
+    scheduleKind: form.scheduleKind,
+    // `--command` refuses a prompt and a harness: what was typed before the switch to Command is not sent.
+    prompt: command ? "" : form.prompt,
+    command: command ? form.command : null,
     trigger,
-    harness: form.harness === "" ? null : form.harness,
+    harness: command || form.harness === "" ? null : form.harness,
     misfire: form.misfire,
     catchup: form.catchup.trim() || "6h",
     timeout: form.timeout.trim() || "30m",
@@ -252,6 +298,7 @@ export type SchedulesAction =
   | { type: "openForm"; form: ScheduleFormState }
   | { type: "field"; change: Partial<ScheduleFormState> }
   | { type: "preview"; preview: PreviewState }
+  | { type: "commands"; commands: CommandsState }
   | { type: "sending" }
   | { type: "formRefused"; error: ErrorView }
   | { type: "closeForm" };
@@ -289,6 +336,8 @@ export function schedulesReducer(ui: SchedulesUi, action: SchedulesAction): Sche
       return editForm(ui, (form) => ({ ...form, ...action.change, problems: [], refusal: null }));
     case "preview":
       return editForm(ui, (form) => ({ ...form, preview: action.preview }));
+    case "commands":
+      return editForm(ui, (form) => ({ ...form, commands: action.commands }));
     case "sending":
       return editForm(ui, (form) => ({ ...form, sending: true, problems: [], refusal: null }));
     case "formRefused":
