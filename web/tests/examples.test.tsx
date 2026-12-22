@@ -756,11 +756,14 @@ describe("the Examples tab: a job", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText("Starting...")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Set up full example" })).toBeDisabled();
+    // The bar stays the same element, so it is looked up once: a search by role reads the whole page.
+    const drawn = bar();
     for (let at = 1; at <= 15; at += 1) {
       await emit(event(at, "running", manifest.steps));
       expect(screen.getByText(`Step ${at} of 15: ${manifest.steps[at - 1]}`)).toBeInTheDocument();
       await emit(event(at, "done", manifest.steps, at === 7 ? [item("department", "risk", "Risk", { state: "done", owned: true })] : []));
-      expect(bar()).toHaveAttribute("aria-valuenow", String(Math.round((at / 15) * 100)));
+      expect(drawn).toBeInTheDocument();
+      expect(drawn).toHaveAttribute("aria-valuenow", String(Math.round((at / 15) * 100)));
     }
     expect(screen.getByText("Job ex_42")).toBeInTheDocument();
     world.status = SET_UP;
@@ -771,7 +774,7 @@ describe("the Examples tab: a job", () => {
     expect(onEnded).toHaveBeenCalledTimes(1);
     expect(api.setup).toHaveBeenCalledTimes(1);
     expect(api.list).toHaveBeenCalledTimes(2);
-  });
+  }, 20_000);
 
   it("follows a job it finds after a reload by reading its status, and never starts it again", async () => {
     vi.useFakeTimers();
