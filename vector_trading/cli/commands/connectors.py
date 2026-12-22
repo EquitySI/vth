@@ -8,7 +8,7 @@ output form and reads the process environment, which no connector module does (S
 Secrets come from ``--fields-file PATH`` (a 0600 JSON object) or ``--fields-file -`` (stdin), so
 they stay out of the process list and the shell history; ``--field name=value`` is for tests and
 non-secret values. ``--fields-env-file PATH`` (a 0600 env file) gives the API key and secret of the
-two demo connectors only, from the fixed names of ``connectors.env_aliases``. A missing field is
+demo connectors only, from the fixed names of ``connectors.env_aliases``. A missing field is
 prompted for only when stdin is a terminal; otherwise the command fails with ``CONNECTOR_CONFIG``
 naming the missing fields. No value is ever printed.
 
@@ -70,8 +70,9 @@ FieldsEnvFile = Annotated[
     typer.Option(
         "--fields-env-file",
         help="An env file (0600, on your own terminal only) holding BINANCE_API_KEY and "
-        "BINANCE_API_SECRET for binance-sandbox, or DNSE_API_KEY and DNSE_API_SECRET for "
-        "dnse-sandbox. Only those names are read; every other connector is refused.",
+        "BINANCE_API_SECRET for binance-demo or binance-sandbox, or DNSE_API_KEY and "
+        "DNSE_API_SECRET for dnse-sandbox. Only those names are read; every other connector is "
+        "refused.",
     ),
 ]
 

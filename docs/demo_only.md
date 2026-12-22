@@ -1,12 +1,18 @@
 # Demo-only mode
 
-`VT_DEMO_ONLY=1` makes `vth` talk only to two demo endpoints, and refuse everything else before a
+`VT_DEMO_ONLY=1` makes `vth` talk only to three demo endpoints, and refuse everything else before a
 connection opens:
 
 | Connector | Host |
 |---|---|
+| `binance-demo` | `demo-api.binance.com` (Binance Demo Trading, spot) |
 | `binance-sandbox` | `testnet.binance.vision` (the Binance spot testnet) |
 | `dnse-sandbox` | `openapi-uat.dnse.com.vn` (the DNSE sandbox) |
+
+Binance Demo Trading and the Spot Testnet are separate systems with separate keys. A key made on the
+[Demo Trading API page](https://demo.binance.com/en/my/settings/api-management) works only with
+`binance-demo`, and a key made at [testnet.binance.vision](https://testnet.binance.vision) only with
+`binance-sandbox`; the wrong one fails to sign in with `-2015`.
 
 The list is fixed in the code (`vector_trading/connectors/demo_guard.py`). No setting, account
 field or environment variable adds a host to it; the variable only turns the mode on. Spec 33
@@ -29,10 +35,10 @@ read when a command, the server or a live session starts: set it before you star
 Every refusal is `CONNECTOR_HALTED` (exit code 1, HTTP 422 from the API) with
 `details.reason = "demo_only"` and `details.guard = "demo_endpoint"`. Nothing is sent.
 
-- **Any account that is not one of the two connectors above**, in `SANDBOX`: a `LIVE` account, the
+- **Any account that is not one of the connectors above**, in `SANDBOX`: a `LIVE` account, the
   other sandboxes (`okx-sandbox`, `bybit-sandbox`) and the `fake` connectors. Orders, cancels, sign-in
   and every read are refused.
-- **Any other URL**, even for those two connectors: `http://`, a port other than 443, a user name in
+- **Any other URL**, even for those connectors: `http://`, a port other than 443, a user name in
   the URL, a trailing dot, an IP address, `localhost`, a longer or look-alike name, and a redirect to
   another host.
 - **A connector class that is not the one `vth` ships** for those ids, for example one loaded

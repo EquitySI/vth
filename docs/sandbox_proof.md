@@ -5,6 +5,10 @@ supervised live order. `tests/python/test_sandbox_proof.py` holds one scenario f
 `binance-sandbox`, `okx-sandbox`, `bybit-sandbox` and `dnse-sandbox`. It runs offline on recorded
 answers in every test run. Only a person runs it against a sandbox.
 
+`binance-demo` (Binance Demo Trading, `demo-api.binance.com`) has no scenario here. Its offline tests
+are `tests/python/test_binance_demo.py`, and the same steps against Demo Trading are
+[at the end of this page](#binance-demo-trading).
+
 ## What a sandbox run does
 
 In a temporary home, through `ConnectorService`:
@@ -101,3 +105,23 @@ the sandbox half or `wire.py`.
 or an order id of the venue**: not in a fixture, a log, a screenshot, the pull request or a chat
 (Spec 33 section 14.4, rule 7). Replace each with a placeholder, as the notes of each venue do.
 The proof's own output leaves them out; a venue's screen or a raw request log does not.
+
+## Binance Demo Trading
+
+`binance-demo` is not part of the proof. A person checks it by hand, on their own terminal, with a key
+made on the [Demo Trading API page](https://demo.binance.com/en/my/settings/api-management) in a `0600`
+file that sets `BINANCE_API_KEY` and `BINANCE_API_SECRET`:
+
+```bash
+export VT_DEMO_ONLY=1
+vth connectors add binance-demo --account demo --env sandbox --fields-env-file sandbox.env
+vth connectors auth binance-demo:demo
+vth connectors doctor binance-demo:demo
+vth connectors enable binance-demo:demo --max-order-value 20 --caps-currency USDT
+vth connectors submit binance-demo:demo --order order.json          # the plan; nothing is sent
+vth connectors submit binance-demo:demo --order order.json --live   # a simulated order
+vth connectors cancel binance-demo:demo --client-order-id ID
+```
+
+`order.json` holds a BUY LIMIT about 20 % below the bid, so it rests until the cancel. Every request goes
+to `https://demo-api.binance.com`. The rules of [What to record](#what-to-record) hold here too.

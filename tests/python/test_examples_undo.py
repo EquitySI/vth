@@ -26,8 +26,8 @@ from vector_trading.services.store import Store
 #: Made-up values: what a test must never find in an answer or in a file of the record.
 DUMMY = "dummy-value-for-a-test"
 CREDENTIALS = {
-    "VT_CONNECTORS_BINANCE_SANDBOX_API_KEY": DUMMY,
-    "VT_CONNECTORS_BINANCE_SANDBOX_API_SECRET": DUMMY,
+    "VT_CONNECTORS_BINANCE_DEMO_API_KEY": DUMMY,
+    "VT_CONNECTORS_BINANCE_DEMO_API_SECRET": DUMMY,
 }
 
 
@@ -162,7 +162,7 @@ def test_a_setup_makes_every_item_and_the_accounts_say_what_they_need(
     assert (result["done"], result["total"]) == (15, 15)
     assert [step["state"] for step in result["steps"]] == [*["done"] * 13, "needs_secret", "done"]
     assert result["steps"][13]["reason"] == (
-        "2 of 3 accounts need a secret: binance-sandbox:demo, dnse-sandbox:demo"
+        "2 of 3 accounts need a secret: binance-demo:demo, dnse-sandbox:demo"
     )
     assert result["needs"] == {"secrets": 2, "otp": 1}
     assert item(result, "account", "fake:demo")["state"] == "done"
@@ -246,10 +246,10 @@ def test_an_account_with_its_credentials_set_is_added_and_no_value_is_kept(
     for name, value in CREDENTIALS.items():
         monkeypatch.setenv(name, value)
     result = home.job("setup")
-    assert item(result, "account", "binance-sandbox:demo")["state"] == "done"
+    assert item(result, "account", "binance-demo:demo")["state"] == "done"
     assert item(result, "account", "dnse-sandbox:demo")["state"] == "needs_secret"
     [add] = [args for args in home.commands if args[:2] == ["connectors", "add"]]
-    assert add[2:7] == ["binance-sandbox", "--account", "demo", "--env", "sandbox"]
+    assert add[2:7] == ["binance-demo", "--account", "demo", "--env", "sandbox"]
     with_values = [
         path
         for path in home.root.rglob("*")
