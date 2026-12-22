@@ -123,11 +123,15 @@ def add(app: typer.Typer) -> None:
         ] = None,
         field: cc.FieldOpt = None,
         fields_file: cc.FieldsFile = None,
+        fields_env_file: cc.FieldsEnvFile = None,
     ) -> Result:
         """Sign in once with the given fields and keep nothing: no account, no secret, no draft."""
         from vector_trading.connectors.registry import default_environment
 
         from_file = cc._file_fields(env, fields_file)
+        from_file.update(
+            cc._env_file_fields(env, fields_env_file, connector_id, environment, fields_file)
+        )
         chosen = (
             default_environment(connector_id)
             if environment is None
