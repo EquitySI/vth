@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Ready, built (DIST-01 to DIST-08). This spec is the addendum of [Spec 30](30_MOBILE_REMOTE.md) and [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 3 for distributed mode; where Spec 30 and this spec differ, this spec holds. |
-| **Decisions** | [D-140](24_DECISIONS_AND_OPEN_QUESTIONS.md) (one main, compute workers, remotes), [D-143](24_DECISIONS_AND_OPEN_QUESTIONS.md) (a bot's command on a worker that accepts commands), [D-75](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the phone as a remote), [D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the gateway) |
+| **Decisions** | [D-140](24_DECISIONS_AND_OPEN_QUESTIONS.md) (one main, compute workers, remotes), [D-144](24_DECISIONS_AND_OPEN_QUESTIONS.md) (a bot's command on a worker that accepts commands), [D-75](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the phone as a remote), [D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the gateway) |
 | **Code** | `vector_trading/services/remote/` (`store.py`, `nodes.py`, `node_client.py`, `scopes_nodes.py`, `scopes_refused.py`), `vector_trading/services/dispatch/`, `vector_trading/services/job_registry.py`, `vector_trading/server/remote.py`, `remote_access.py`, `laptop_page.py`, `remote_nodes.py`, `node_routes.py`, `vector_trading/cli/commands/remote.py`, `nodes.py`, `jobs.py`, `dispatch_on.py`, `serve.py`, `apps/desktop/src-tauri/src/remote/`, `web/src/screens/workers/`, `web/src/screens/devices/` |
 | **Operator guide** | [`docs/distributed_mode.md`](../docs/distributed_mode.md): add a worker, pair a laptop or the desktop app, recover a lost worker |
 | **Related** | [26 Server](26_PYTHON_API_AND_VITE_UI.md) section 4.7 (the guard), [33 Live connectors](33_LIVE_CONNECTORS.md), [14 Data](14_DATA_LOADING_AND_INGESTION.md) section 5 (the `vt1:` fingerprint) |
@@ -24,7 +24,7 @@ Three roles, and each talks only to the main.
 - A remote pairs with the main only. Pairing, revoking and every key stay at the main's own
   console; no remote can make a code, list the codes or revoke a device.
 - Live trading, accounts, keys, schedules and paper sessions run on the main only. No command
-  places them on a worker (Spec 28 section 3.3, allow-list). One exception, D-143: the main still
+  places them on a worker (Spec 28 section 3.3, allow-list). One exception, D-144: the main still
   keeps and fires every schedule, but the program of a `command` schedule that uses no secret may
   run on one worker whose owner started it with `--accept-commands` (section 4.1). An agent turn
   never does.
@@ -51,7 +51,7 @@ In short:
 8. A compute worker never runs a download whose source needs a login: those stay on the main.
 9. The desktop app is a remote of a main in version 1; it never hosts a main.
 10. A command schedule may name one worker that accepts commands
-    ([D-143](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 4.1). It is never moved to another node
+    ([D-144](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 4.1). It is never moved to another node
     and never retried.
 
 ## 3. Addendum to Spec 30
@@ -177,7 +177,7 @@ failure handling; this section adds only what spans them.
   `/jobs/:id`) and Run on (the `--on` choice) on the Optimize and Download forms, all on the same
   commands; Devices pairs a laptop, a phone or the desktop app.
 
-### 4.1 A bot's command on a worker (FINAL-09, D-143)
+### 4.1 A bot's command on a worker (FINAL-09, D-144)
 
 A `command` schedule ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 7.2 and 8.12) has
 `on`: `main` (the default) or the node id of one worker. Code: `services/dispatch/command_spec.py`

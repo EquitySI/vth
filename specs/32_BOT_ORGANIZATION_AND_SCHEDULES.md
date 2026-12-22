@@ -1656,7 +1656,7 @@ the outcome into the final line. Steps:
    `0600`; each bot keeps the logs of its newest 200 runs (`run_logs.prune`, by modification
    time).
 
-### 8.12 A command run on a worker (`services/dispatch/command_run.py`, D-143)
+### 8.12 A command run on a worker (`services/dispatch/command_run.py`, D-144)
 
 When `on` of a `command` schedule is a worker, `Runner.finish` calls `CommandDispatch.run` instead
 of 8.11. The contract (what may leave the main, the job spec, the worker's checks, the failure
@@ -1861,7 +1861,7 @@ Options: `--prompt-file P`, `--name S`, `--at T` | `--every D` | `--repeat R` wi
 (and `--days L` or `--month-day N`) | `--cron E`, `--tz Z`, `--harness H`, `--model M`,
 `--reasoning R`, `--misfire run-once|skip` (default `run-once`), `--catchup D` (default `6h`),
 `--timeout D` (default `30m`), `--paused`, `--dry-run`, `--command NAME` (D-141), `--on main|WORKER`
-(D-143). The positionals
+(D-144). The positionals
 are the bot, the schedule id (optional since D-130) and `-`; a second positional `-` is the
 standard-input marker, not an id.
 

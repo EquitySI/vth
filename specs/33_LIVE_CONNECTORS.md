@@ -153,7 +153,8 @@ class Connector(ABC):
   `x-simulated-trading: 1`; it declares
   `hosts={LIVE: ("openapi.okx.com",), SANDBOX: ("openapi.okx.com",)}` and
   `sandbox_headers={"x-simulated-trading": "1"}`. Binance declares distinct hosts
-  (`api.binance.com` / `testnet.binance.vision`) and an empty `sandbox_headers`.
+  (`api.binance.com` / `testnet.binance.vision`, and `demo-api.binance.com` for `binance-demo`) and an
+  empty `sandbox_headers`.
 - `check_constraints(instrument, request, reference_price=None)` raises `ConstraintViolation` for off-step
   quantity, below `min_qty`, above `max_qty`, off-tick limit price and a notional below `min_notional`.
   A `MARKET` order is valued at `qty x reference_price` (`Decimal` or `None`; a float is refused). Without
@@ -750,10 +751,11 @@ output.
 - [ ] `pytest tests/python/test_connector_contract.py -q` passes for `fake`, `fake-otp`,
   `fake-shared` and `fake-no-echo`, and `pytest tests/python/test_venue_halves.py -q` passes each
   core sandbox half.
-- [ ] With only core installed, `describe_all()` ids are exactly `binance`, `binance-sandbox`,
-  `bybit`, `bybit-sandbox`, `dnse`, `dnse-sandbox`, `fake`, `fake-otp`, `fake-shared`, `okx`,
-  `okx-sandbox` and `ssi`: the three fakes are `kind: "test"` and serve both environments
-  (`side: "core"` for each half), each `<venue>-sandbox` is `SANDBOX` only, and each `<venue>` is
+- [ ] With only core installed, `describe_all()` ids are exactly `binance`, `binance-demo`,
+  `binance-sandbox`, `bybit`, `bybit-sandbox`, `dnse`, `dnse-sandbox`, `fake`, `fake-otp`,
+  `fake-shared`, `okx`, `okx-sandbox` and `ssi`: the three fakes are `kind: "test"` and serve both
+  environments (`side: "core"` for each half), `binance-demo` and each `<venue>-sandbox` are
+  `SANDBOX` only, and each `<venue>` is
   `installed: false` with its `install` until the package is installed
   (`tests/python/test_venue_halves.py::test_describe_all_lists_the_fakes_the_sandbox_halves_and_the_live_ids`
   and `::test_every_core_venue_connector_serves_sandbox_only_and_says_so`).
@@ -793,7 +795,7 @@ Five venues have a live half; none has been proven against a real venue.
 
 | Venue (`id`) | Market | Sandbox half (core) | Live half (`vector-trading-connectors`) | Authentication | Proof |
 |---|---|---|---|---|---|
-| Binance Spot (`binance`) | crypto spot | the spot testnet host | yes | API key and secret (HMAC-SHA256) | recorded fixtures only |
+| Binance Spot (`binance`) | crypto spot | the spot testnet host; Demo Trading's host as `binance-demo` | yes | API key and secret (HMAC-SHA256) | recorded fixtures only |
 | OKX Spot (`okx`) | crypto spot | the production host with the demo marker | yes | API key, secret and passphrase | recorded fixtures only |
 | Bybit v5 Spot (`bybit`) | crypto spot | the demo trading host | yes | API key and secret (HMAC-SHA256) | recorded fixtures only |
 | DNSE OpenAPI (`dnse`) | Vietnam equities | the UAT host | yes | API key and secret, then an email or Smart OTP that mints an 8-hour trading token | recorded fixtures only |
@@ -806,7 +808,8 @@ transport with no network test.
 
 [D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md) is built ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section
 12): each sandbox half is its own connector, `<venue>-sandbox` (`binance-sandbox`, `okx-sandbox`,
-`bybit-sandbox`, `dnse-sandbox`), and the venue id names the live connector only. Step 1 of 14.3
+`bybit-sandbox`, `dnse-sandbox`), and the venue id names the live connector only. Binance has a second
+one, `binance-demo` ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12.8). Step 1 of 14.3
 runs on the sandbox connectors, and step 2 adds new accounts on the live connectors: no sandbox
 account is ever turned into a live one.
 
@@ -947,7 +950,8 @@ off (the default); any other value turns it on. `ConnectorService(demo_only=True
 too, and `demo_only=False` cannot turn off what `VT_DEMO_ONLY` turned on.
 
 - **The allowlist** is the constant `DEMO_ENDPOINTS` of `vector_trading/connectors/demo_guard.py`:
-  `binance-sandbox` at `testnet.binance.vision` and `dnse-sandbox` at `openapi-uat.dnse.com.vn`.
+  `binance-demo` at `demo-api.binance.com`, `binance-sandbox` at `testnet.binance.vision` and
+  `dnse-sandbox` at `openapi-uat.dnse.com.vn`. `api.binance.com` and its other names are not on it.
   No environment variable, account field, option or base URL adds to it; the environment only turns
   the mode on.
 - **The proof** (`require_demo_endpoint(connector_id, environment, cls, base_url)`): (1) the
@@ -994,7 +998,7 @@ The account center ([Spec 16](16_WEB_UI.md) section 18.18) shows every venue in 
 | Stock brokers | SSI | `ssi` | none: no test host | Vietnam | built, live only |
 | Stock brokers | Alpaca Markets | `alpaca` | `alpaca-sandbox` | United States | planned |
 | Stock brokers | Interactive Brokers | `ibkr` | `ibkr-sandbox` | many markets | planned |
-| Crypto exchanges | Binance | `binance` | `binance-sandbox` | global | built |
+| Crypto exchanges | Binance | `binance` | `binance-sandbox`; also `binance-demo` ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12.8) | global | built |
 | Crypto exchanges | OKX | `okx` | `okx-sandbox` | global | built |
 | Crypto exchanges | Bybit | `bybit` | `bybit-sandbox` | global | built, spot |
 | Crypto exchanges | Bitget | `bitget` | `bitget-sandbox` | global | planned |

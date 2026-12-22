@@ -291,7 +291,7 @@ twelve agents in five departments. `vector_trading/examples/manifest.json`
 | agents | `demo-cio`, `demo-pm`; `demo-researcher`, `demo-analyst`, `demo-backtester`, `demo-perf`; `demo-risk`, `demo-risk-manager`; `demo-data-engineer`, `demo-data-steward`; `demo-paper`, `demo-ops`, each from a template of the package |
 | not available | `execution-trader` and `compliance`: shown with a reason and never hired, because orders and sign-off stay with the person |
 | schedules | the morning brief, the dataset check and the risk review, all paused |
-| accounts | `fake:demo`, `binance-sandbox:demo`, `dnse-sandbox:demo` |
+| accounts | `fake:demo`, `binance-demo:demo` (Binance Demo Trading), `dnse-sandbox:demo` |
 | guide | `<home>/EXAMPLES.md` |
 
 **Nothing in it can trade.** An account is `fake` or a connector of the demo allowlist, proved to be
@@ -308,9 +308,9 @@ always the constant mask and a value is in no answer, event, log or file. `comma
 types at the terminal, where the secrets are asked for:
 
 ```json
-{"key": "binance-sandbox:demo", "venue": "binance-sandbox", "kind": "sandbox", "needs_otp": false,
+{"key": "binance-demo:demo", "venue": "binance-demo", "kind": "sandbox", "needs_otp": false,
  "fields": [{"name": "api_key", "label": "API key", "set": false, "value": "***"}],
- "command": "vth connectors add binance-sandbox --account demo"}
+ "command": "vth connectors add binance-demo --account demo"}
 ```
 
 `vth examples setup` (`vt.examples.setup.v1`) makes the items in fifteen steps, and `vth examples undo`
@@ -322,7 +322,7 @@ followed by a `progress` line whose `percent` never goes back:
 ```json
 {"event": "step", "schema": "vt.examples.fund_step.v1", "job_id": "jb_0f3a91c27d4e",
  "step": {"index": 14, "label": "add the three example accounts", "state": "needs_secret",
-          "reason": "2 of 3 accounts need a secret: binance-sandbox:demo, dnse-sandbox:demo", "error": null},
+          "reason": "2 of 3 accounts need a secret: binance-demo:demo, dnse-sandbox:demo", "error": null},
  "items": [{"kind": "account", "id": "dnse-sandbox:demo", "name": "dnse-sandbox:demo",
             "state": "needs_secret", "reason": "credentials not set on this PC", "error": null,
             "step": 14, "owned": false, "ref": null}]}

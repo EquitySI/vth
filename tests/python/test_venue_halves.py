@@ -3,7 +3,8 @@
 Spec 34 sections 3, 6, 10 and 11. Each sandbox half runs the whole ``ConnectorContract``; the
 tests below add the split's own rules: one definition of every sealed name, no narrowing of the
 host data, the install hint as pure data, and a half whose flow override is the code that runs.
-Section 12 (D-115) adds: each core venue connector is ``<venue>-sandbox``, serves ``SANDBOX``
+Section 12 (D-115) adds: each core venue connector is ``<venue>-sandbox`` (or ``binance-demo``,
+Binance's second test system, whose own rules are in ``test_binance_demo.py``), serves ``SANDBOX``
 only, and its base refuses a request to any other host before a socket opens.
 """
 
@@ -43,6 +44,7 @@ from vector_trading.connectors.models import (
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.connectors.venues import KNOWN_LIVE, install_for
 from vector_trading.connectors.venues.binance.base import BinanceBase
+from vector_trading.connectors.venues.binance.demo import BinanceDemo
 from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
 from vector_trading.connectors.venues.binance.testing import BinanceMock
 from vector_trading.connectors.venues.binance.testing import ContractCase as BinanceContractCase
@@ -342,13 +344,14 @@ def test_every_core_venue_connector_serves_sandbox_only_and_says_so() -> None:
     found = {
         key: cls for key, cls in registry.discover().items() if cls.__module__.startswith(prefix)
     }
-    assert found == {(f"{venue}-sandbox", Environment.SANDBOX): half for half, _, venue in HALVES}
+    halves = {(f"{venue}-sandbox", Environment.SANDBOX): half for half, _, venue in HALVES}
+    assert found == {**halves, ("binance-demo", Environment.SANDBOX): BinanceDemo}
     packages = Path(registry.__file__).parent / "venues"
     assert {path.parent.name for path in packages.glob("*/sandbox.py")} == set(HALVES_BY_ID)
     assert not list(packages.rglob("live.py"))
     for (connector_id, _), cls in found.items():
         assert cls.id == connector_id
-        assert cls.id.endswith("-sandbox")
+        assert cls.id.endswith("-sandbox") or cls is BinanceDemo
         assert cls.capabilities.environments == (Environment.SANDBOX,)
 
 
@@ -357,7 +360,8 @@ def test_every_registered_class_keeps_the_id_rule() -> None:
         if connector_id == "fake" or connector_id.startswith("fake-"):
             continue
         assert cls.capabilities.environments == (environment,), connector_id
-        assert connector_id.endswith("-sandbox") == (environment is Environment.SANDBOX)
+        says_sandbox = connector_id.endswith("-sandbox") or connector_id == "binance-demo"
+        assert says_sandbox == (environment is Environment.SANDBOX)
 
 
 def test_each_half_is_registered_for_sandbox_only() -> None:
@@ -456,7 +460,7 @@ def test_a_live_only_class_with_no_sandbox_names_no_live_account(
 def test_describe_all_lists_the_fakes_the_sandbox_halves_and_the_live_ids() -> None:
     rows = registry.describe_all()
     assert [row["id"] for row in rows] == sorted(
-        ["fake", "fake-otp", "fake-shared", *KNOWN_LIVE]
+        ["fake", "fake-otp", "fake-shared", "binance-demo", *KNOWN_LIVE]
         + [f"{venue}-sandbox" for venue in HALVES_BY_ID]
     )
     by_id = {row["id"]: row for row in rows}

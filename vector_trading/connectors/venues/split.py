@@ -19,6 +19,7 @@ from vector_trading.connectors.venues import KNOWN_LIVE, LIVE_NAMES, install_for
 __all__ = [
     "LEGACY_SANDBOX",
     "SANDBOX_SUFFIX",
+    "SECOND_SANDBOX",
     "VENUE_OF",
     "advice",
     "is_test",
@@ -28,8 +29,13 @@ __all__ = [
     "validate",
 ]
 
-#: An id ends with this exactly when its class serves ``SANDBOX`` only (Spec 34, section 12.2).
+#: An id ends with this, or is in ``SECOND_SANDBOX``, exactly when its class serves ``SANDBOX``
+#: only (Spec 34, section 12.2).
 SANDBOX_SUFFIX: Final = "-sandbox"
+
+#: The connector of a venue's second test system, and its venue (section 12.8). Fixed in code: any
+#: other id must end with ``SANDBOX_SUFFIX`` to serve ``SANDBOX``.
+SECOND_SANDBOX: Final[Mapping[str, str]] = MappingProxyType({"binance-demo": "binance"})
 
 #: The venue ids an account made before the split may carry with ``SANDBOX``, and the core
 #: sandbox connector that serves such a document (section 12.4). A fixed table: it grows with no
@@ -43,10 +49,15 @@ LEGACY_SANDBOX: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
-#: ``LEGACY_SANDBOX`` read backwards: a core sandbox connector and its venue.
+#: Every core sandbox connector and its venue.
 VENUE_OF: Final[Mapping[str, str]] = MappingProxyType(
-    {sandbox: venue for venue, sandbox in LEGACY_SANDBOX.items()}
+    {sandbox: venue for venue, sandbox in LEGACY_SANDBOX.items()} | dict(SECOND_SANDBOX)
 )
+
+
+def _names_sandbox(connector_id: str) -> bool:
+    """Whether an id says its class serves ``SANDBOX``."""
+    return connector_id.endswith(SANDBOX_SUFFIX) or connector_id in SECOND_SANDBOX
 
 
 def is_test(cls: type[Connector]) -> bool:
@@ -70,11 +81,12 @@ def validate(cls: type[Connector]) -> None:
             "as '<venue>'. Upgrade the package that ships it."
         )
     sandbox = Environment.SANDBOX in environments
-    if sandbox != cls.id.endswith(SANDBOX_SUFFIX):
+    if sandbox != _names_sandbox(cls.id):
         rule = (
             f"serves SANDBOX, so its id must end with '{SANDBOX_SUFFIX}'"
             if sandbox
-            else f"serves LIVE, so its id must not end with '{SANDBOX_SUFFIX}'"
+            else f"serves LIVE, so its id must not end with '{SANDBOX_SUFFIX}' or be one of "
+            f"{', '.join(sorted(SECOND_SANDBOX))}"
         )
         raise ConnectorConfigError(
             f"connector '{cls.id}' from {where} {rule}. Upgrade the package that ships it."
@@ -85,8 +97,8 @@ def kind_and_venue(cls: type[Connector]) -> tuple[str, str]:
     """The ``kind`` and ``venue`` of a registered connector's row (section 12.3)."""
     if is_test(cls):
         return "test", cls.id
-    if cls.id.endswith(SANDBOX_SUFFIX):
-        return "sandbox", cls.id.removesuffix(SANDBOX_SUFFIX)
+    if _names_sandbox(cls.id):
+        return "sandbox", SECOND_SANDBOX.get(cls.id, cls.id.removesuffix(SANDBOX_SUFFIX))
     return "live", cls.id
 
 

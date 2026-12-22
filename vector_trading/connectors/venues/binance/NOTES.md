@@ -7,7 +7,8 @@ No secret, signature, account number or real key appears in this file or in `fix
 | Environment | Base URL | Source |
 |---|---|---|
 | `LIVE` | `https://api.binance.com` | [General API information](https://developers.binance.com/en/docs/products/spot/rest-api) |
-| `SANDBOX` | `https://testnet.binance.vision` | [Binance Spot Test Network](https://testnet.binance.vision/) |
+| `SANDBOX` (`binance-sandbox`) | `https://testnet.binance.vision` | [Binance Spot Test Network](https://testnet.binance.vision/) |
+| `SANDBOX` (`binance-demo`) | `https://demo-api.binance.com` | [Demo Mode for SPOT Trading](https://developers.binance.com/docs/binance-spot-api-docs/demo-mode/general-info) |
 
 Binance also documents `api-gcp.binance.com` and `api1`..`api4.binance.com` for live traffic. `hosts`
 declares all six under `LIVE` and only `testnet.binance.vision` under `SANDBOX`; `sandbox_headers` is
@@ -17,6 +18,22 @@ The core constructor refuses any config whose resolved host is not in `hosts[env
 account cannot be pointed at the testnet. Every request is built with `request_headers(extra)`, which
 merges the HMAC key header (when signed) and then any active sandbox markers. The testnet serves only
 `/api/*` (not `/sapi/*`), and its data is periodically reset, including open orders.
+
+### Demo Trading (`binance-demo`)
+
+Read on **2026-12-22** from the Demo Mode page above; no request was sent to the host to check it.
+
+- The page gives `https://demo-api.binance.com/api` as the one REST URL in place of every
+  `https://api*.binance.com/api`, and tells you to follow the Spot API documentation otherwise. This
+  connector therefore sends the same `/api/v3` requests as the testnet connector.
+- Its keys are made on <https://demo.binance.com/en/my/settings/api-management>. They are not Testnet keys;
+  a key of the other system is refused with `-2015`.
+- The page does not say whether `/sapi` paths exist there. None is called.
+- It says that limits and exchange filters are exactly those of the live exchange, that prices and order
+  books are similar to it, and that a balance is reset by its owner in the UI. During maintenance no order
+  can be placed or canceled.
+- `hosts` is `wire.DEMO_HOSTS`: only `demo-api.binance.com` under `SANDBOX`. The class refuses any other
+  `base_url`, port or scheme, and `binance-sandbox` refuses this host.
 
 ## Pinned source
 
@@ -326,6 +343,7 @@ HMAC signature, the timestamp window, the lot/tick filters and the duplicate-id 
 ```bash
 make check                                       # network-free, including this venue's contract case
 pytest -q tests/python/test_venue_halves.py -k binance
+pytest -q tests/python/test_binance_demo.py
 vth connectors show binance-sandbox --json | jq -e '.data.fields'
 ```
 

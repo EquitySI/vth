@@ -34,6 +34,7 @@ from vector_trading.connectors.errors import AccountHalted, ConnectorConfigError
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import ConnectorConfig, Environment
 from vector_trading.connectors.service import ConnectorService
+from vector_trading.connectors.venues.binance.demo import BinanceDemo
 from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
 from vector_trading.connectors.venues.binance.testing import BinanceMock
 from vector_trading.connectors.venues.binance.testing import ContractCase as BinanceCase
@@ -56,6 +57,7 @@ LIMIT_BUY = {
     "tif": "GTC",
 }
 BINANCE = "https://testnet.binance.vision"
+BINANCE_DEMO = "https://demo-api.binance.com"
 DNSE = "https://openapi-uat.dnse.com.vn"
 
 
@@ -386,6 +388,87 @@ def test_dg07_to_dg12_the_url_rules(url: str | None, allowed: bool) -> None:
 
 
 @pytest.mark.parametrize(
+    ("url", "allowed"),
+    [
+        (BINANCE_DEMO, True),
+        (f"{BINANCE_DEMO}/", True),
+        ("https://demo-api.binance.com:443", True),
+        ("https://DEMO-API.Binance.COM", True),
+        ("http://demo-api.binance.com", False),
+        ("https://demo-api.binance.com:8443", False),
+        ("https://demo-api.binance.com.", False),
+        ("https://user:pw@demo-api.binance.com", False),
+        ("https://demo-api.binance.com@evil.example", False),
+        ("https://demo-api.binance.com.evil.example", False),
+        ("https://demo.binance.com", False),
+        ("https://api.binance.com", False),
+        ("https://api-gcp.binance.com", False),
+        ("https://api1.binance.com", False),
+        ("https://api2.binance.com", False),
+        ("https://api3.binance.com", False),
+        ("https://api4.binance.com", False),
+        (BINANCE, False),
+        ("wss://demo-api.binance.com", False),
+        (None, False),
+    ],
+)
+def test_the_url_rules_of_binance_demo(url: str | None, allowed: bool) -> None:
+    def run() -> None:
+        require_demo_endpoint("binance-demo", Environment.SANDBOX, BinanceDemo, url)
+
+    if allowed:
+        run()
+        return
+    with pytest.raises(AccountHalted) as caught:
+        run()
+    assert_demo_refusal(caught.value)
+
+
+def test_the_two_binance_demo_connectors_do_not_stand_in_for_each_other() -> None:
+    for connector_id, cls, url in (
+        ("binance-demo", BinanceSandbox, BINANCE_DEMO),
+        ("binance-sandbox", BinanceDemo, BINANCE),
+        ("binance-sandbox", BinanceSandbox, BINANCE_DEMO),
+    ):
+        with pytest.raises(AccountHalted) as caught:
+            require_demo_endpoint(connector_id, Environment.SANDBOX, cls, url)
+        assert_demo_refusal(caught.value)
+
+    class Copy(BinanceDemo):
+        """Core's class under another name, claiming core's module."""
+
+    Copy.__module__ = BinanceDemo.__module__
+    Copy.__qualname__ = "BinanceDemo"
+    with pytest.raises(AccountHalted):
+        require_demo_endpoint("binance-demo", Environment.SANDBOX, Copy, BINANCE_DEMO)
+    with pytest.raises(AccountHalted):
+        require_demo_endpoint("binance-demo", Environment.LIVE, BinanceDemo, BINANCE_DEMO)
+
+
+@sync
+async def test_the_transport_of_binance_demo_sends_to_its_host_only() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(307, headers={"Location": "https://api.binance.com/api/v3/order"})
+
+    network = Recording(answer)
+    refused = [
+        "https://api.binance.com/api/v3/time",
+        f"{BINANCE}/api/v3/time",
+        "http://demo-api.binance.com/api/v3/time",
+        "https://demo-api.binance.com:8443/api/v3/time",
+        "https://demo-api.binance.com./api/v3/time",
+    ]
+    async with demo_client("binance-demo", network) as client:
+        for url in refused:
+            with pytest.raises(AccountHalted):
+                await client.get(url)
+        assert network.urls == []
+        with pytest.raises(AccountHalted):
+            await client.post(f"{BINANCE_DEMO}/api/v3/order", follow_redirects=True)
+    assert network.urls == [f"{BINANCE_DEMO}/api/v3/order"]
+
+
+@pytest.mark.parametrize(
     "url",
     [
         "http://testnet.binance.vision/api/v3/time",
@@ -428,6 +511,7 @@ async def test_a_redirect_to_another_host_is_refused_before_it_is_followed() -> 
 
 def test_the_allowlist_is_fixed_and_cannot_be_widened(monkeypatch: pytest.MonkeyPatch) -> None:
     assert dict(DEMO_ENDPOINTS) == {
+        "binance-demo": "demo-api.binance.com",
         "binance-sandbox": "testnet.binance.vision",
         "dnse-sandbox": "openapi-uat.dnse.com.vn",
     }
@@ -609,8 +693,9 @@ def test_dg16_add_account_refuses_live_with_field_environment(tmp_path: Path, ta
     assert store.list() == []
 
 
-def test_dg16_add_account_takes_the_two_demo_connectors(tmp_path: Path) -> None:
+def test_dg16_add_account_takes_the_demo_connectors(tmp_path: Path) -> None:
     service = ConnectorService(tmp_path, store=MemoryStore(), demo_only=True)
+    assert service.add_account("binance-demo:demo")["environment"] == "SANDBOX"
     assert service.add_account("binance-sandbox:demo")["environment"] == "SANDBOX"
     assert service.add_account("dnse-sandbox:demo")["environment"] == "SANDBOX"
     with pytest.raises(ConnectorConfigError) as caught:
