@@ -138,7 +138,7 @@ checklist asks for the venue's host table to be quoted from its documentation.
 | `default_environment(id)` | The environment a connector gives a new account: the one it serves (`SANDBOX` for a fake), `LIVE` for a venue id that is not installed, else `ConnectorNotFound`. |
 | `get(id, config)` | `resolve(config.connector_id, config.environment)`, then build the instance. The no-config form is introspection only and uses `default_environment`. |
 | `describe_all()` | One row per id, sorted, with `halves` and the fields of section 12.3. |
-| `fill_venue(id)` | The venue whose fill-claim rules an account follows (Spec 33 section 5.7): a core sandbox connector's venue, read from `LEGACY_SANDBOX` and never cut from the id; any other id unchanged. |
+| `fill_venue(id)` | The venue whose fill-claim rules an account follows (Spec 33 section 5.7): a core sandbox connector's venue, read from the fixed table `VENUE_OF` and never cut from the id; any other id unchanged. |
 
 Callers that change with the key:
 
@@ -366,6 +366,7 @@ and that `quote()` returns `None`; the runtime's `EXEC_NO_QUOTE` is the refusal 
 | CCR-34-2 | Sandbox halves are Python in core under `connectors/venues/`; the live half is an external package; the alpha-host seam keeps the same boundaries. | [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 |
 | D3 replaced | Spec 33's "no venue in core" becomes D13; section 1, the error table, the registry, the suite count and the checklist follow. | [Spec 33](33_LIVE_CONNECTORS.md) sections 1, 2, 6, 7, 9, 10, 13 |
 | CCR-34-3 | [D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 12: a venue's sandbox connector is `<venue>-sandbox` and serves `SANDBOX` only; the venue id is the live connector. Registration enforces the id rule; `KNOWN_HALVES` becomes `KNOWN_LIVE`; connector rows gain `kind`, `venue`, `installed` and `install`; old accounts resolve through `LEGACY_SANDBOX`; a sandbox base refuses any other host before a socket opens; a `LIVE` account is refused over a sandbox's records. | Sections 2, 4, 5, 9 and 12; [Spec 33](33_LIVE_CONNECTORS.md) sections 1, 6, 13 |
+| CCR-34-4 | [D-143](24_DECISIONS_AND_OPEN_QUESTIONS.md): Binance has a second sandbox connector, `binance-demo`, for Demo Trading. The id rule of 12.2 gains this one fixed id; `VENUE_OF` maps it to `binance`; nothing else of the split changes. | Section 12.8; [Spec 33](33_LIVE_CONNECTORS.md) sections 4, 13, 14 and 15.1 |
 
 Checklist:
 
@@ -397,7 +398,7 @@ Checklist:
 | | Sandbox connector | Live connector |
 |---|---|---|
 | What it reaches | the venue's test environment, test money only | the venue's real environment, real money |
-| Id | `<venue>-sandbox`: `binance-sandbox`, `okx-sandbox`, `bybit-sandbox`, `dnse-sandbox` | `<venue>`: `binance`, `okx`, `bybit`, `dnse`, `ssi` |
+| Id | `<venue>-sandbox`: `binance-sandbox`, `okx-sandbox`, `bybit-sandbox`, `dnse-sandbox`; and `binance-demo` (12.8) | `<venue>`: `binance`, `okx`, `bybit`, `dnse`, `ssi` |
 | Environment | `SANDBOX` only | `LIVE` only |
 | Where the code lives | in vth, under `vector_trading/connectors/venues/<venue>/` | in the connector package (`vector-trading-connectors`), installed at the PC's terminal ([Spec 37](37_PLUGIN_PACKAGES.md)) |
 | Found and added from | `vth connectors list` and the app's Add account, always present | the same list once the package is installed; before that, listed as not installed with the install step |
@@ -416,9 +417,9 @@ environments and reach no network; they are listed with `kind: "test"`.
 - **One venue connector, one environment.** A venue connector class declares exactly one environment
   in `capabilities.environments`. The registry key stays `(id, environment)`: `binance-sandbox`
   registers `(binance-sandbox, SANDBOX)` and the live package registers `(binance, LIVE)`.
-- **The name says it.** An id ends with `-sandbox` exactly when its class serves `SANDBOX` only;
-  registration refuses any other combination with `CONNECTOR_CONFIG` naming the module (the fakes are
-  exempt, `kind: "test"`).
+- **The name says it.** An id ends with `-sandbox`, or is `binance-demo` (12.8), exactly when its class
+  serves `SANDBOX` only; registration refuses any other combination with `CONNECTOR_CONFIG` naming the
+  module (the fakes are exempt, `kind: "test"`).
 - **The account takes the connector's environment.** `vth connectors add <id> --account <name>`
   stores the connector's environment in the account document. `--env` stays accepted for scripts and
   must equal it; anything else is `CONNECTOR_ENVIRONMENT_UNAVAILABLE` with the connector to use
@@ -436,7 +437,7 @@ one entry):
 | Field | Type | Meaning |
 |---|---|---|
 | `kind` | `"sandbox"`, `"live"` or `"test"` | from the id rule of 12.2 |
-| `venue` | string | the venue the connector belongs to: `binance` for both `binance` and `binance-sandbox` |
+| `venue` | string | the venue the connector belongs to: `binance` for `binance`, `binance-sandbox` and `binance-demo` |
 | `installed` | bool | false for a live connector named in `KNOWN_LIVE` (below) whose package is not installed |
 
 ```json
@@ -493,7 +494,7 @@ needs a new name.
    live one (12.2).
 4. **No live code in vth.** vth ships no class that serves `LIVE` for a real venue. The contract
    suite asserts that every core venue connector serves `SANDBOX` only and that its id ends with
-   `-sandbox`.
+   `-sandbox` or is `binance-demo`.
 5. **The live guard is unchanged.** Every `LIVE` account goes through the guard of Spec 33 D8;
    nothing about a sandbox connector weakens it.
 6. **Tests stay offline.** As today: every automated test replays fixtures through a mock transport;
@@ -531,3 +532,34 @@ class, checked by the base before any socket opens (12.5, rule 2). The contract 
 aimed at the venue's live host and expects `CONNECTOR_CONFIG` with no socket. The Add account dialog lists
 the new sandbox connectors under **Sandbox (test money)** and their live connectors under **Live (real
 money)**, as in 12.3.
+
+### 12.8 Binance's second test system: `binance-demo`
+
+> Built ([D-143](24_DECISIONS_AND_OPEN_QUESTIONS.md), CCR-34-4, FINAL-34).
+
+Binance runs two test systems for spot. They have separate accounts, keys and hosts, and a key of one is
+refused by the other (`-2015`), so each has its own connector:
+
+| | `binance-sandbox` | `binance-demo` |
+|---|---|---|
+| System | Spot Testnet | Demo Trading (Binance's "Demo Mode") |
+| Its only host | `testnet.binance.vision` | `demo-api.binance.com` |
+| Keys made at | `https://testnet.binance.vision` | `https://demo.binance.com/en/my/settings/api-management` |
+| Prices | its own order book | similar to the live exchange's |
+
+- **Same flow, own host table.** `binance-demo` is core's `BinanceDemo` over `BinanceBase` and `wire.py`:
+  the orders, statuses, errors and fills cursor are the ones of the testnet connector. Its `hosts` are
+  `wire.DEMO_HOSTS`, so the testnet is a foreign host for it, and its host is foreign for
+  `binance-sandbox`.
+- **The host is a constant of the class.** A config that names any other `base_url` is
+  `CONNECTOR_CONFIG` (field `base_url`). Every request, in demo-only mode or not, must be `https` to
+  that host on port 443 with no user information, checked right before the send; redirects are not
+  followed. No field, option or environment variable changes it.
+- **The id is fixed in code** (`split.SECOND_SANDBOX`). Another `-demo` id that serves `SANDBOX` is
+  refused, and so is a class that serves `LIVE` as `binance-demo`. `LEGACY_SANDBOX` gains nothing.
+- **Only `/api/v3` paths are called.** Binance's Demo Mode page lists `https://demo-api.binance.com/api`
+  and does not say whether `/sapi` paths exist there; vth calls none. There is no withdrawal in any
+  connector.
+- **A `-2015` answer** of either connector says that the two kinds of key differ and where each is made,
+  with no key in the text.
+- The venue table of Spec 33 section 15.5 keeps one sandbox id per venue, `binance-sandbox`.
