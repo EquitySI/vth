@@ -11,18 +11,29 @@ temporary home, never the person's, and replays the batches through the core's `
 call per batch with ``now`` at the latest ``end`` seen so far, as a running stream appends. The
 recorded updates are data: the source's ``stream`` is never called, so the check opens no link.
 A source with ``streams = False`` may record a stream too, and it is replayed the same way.
+
+``CON-POLL`` (:func:`poll_problems`) is the other half: a source that polls instead of pushing says
+how long it waits between two polls.
 """
 
 from __future__ import annotations
 
+import math
 import tempfile
 from datetime import UTC, datetime
 from typing import Any, Final
 
 from vector_trading.errors import VectorTradingError
-from vector_trading.extensions.contracts import Bar, DownloadRequest, StreamBar, append_bars
+from vector_trading.extensions.contracts import (
+    Bar,
+    DownloadRequest,
+    Source,
+    StreamBar,
+    append_bars,
+)
+from vector_trading.services.sources.base import POLL_MAX_SECONDS, POLL_MIN_SECONDS
 
-__all__ = ["STREAM_DATASET", "replay_stream"]
+__all__ = ["STREAM_DATASET", "poll_problems", "replay_stream"]
 
 #: The id of the temporary dataset the replay writes into.
 STREAM_DATASET: Final = "check-stream"
@@ -122,3 +133,33 @@ def replay_stream(stream: Any, request: DownloadRequest, frame: Any, *, streams:
     if problems:
         return problems[:_PROBLEMS_MAX]
     return _replay(frame, batches)[:_PROBLEMS_MAX]
+
+
+def poll_problems(source: Source, modes: tuple[str, ...] | None) -> list[str]:
+    """What breaks ``CON-POLL``: ``modes`` are the manifest's, ``None`` when it declares none (a
+    package released before the field, which core polls at its own pace)."""
+    if modes is None:
+        return []
+    if set(modes) != set(source.modes):
+        return [
+            f"the manifest declares modes {', '.join(sorted(modes))} and the source class "
+            f"{', '.join(sorted(source.modes))}; name the same modes in both."
+        ]
+    if "realtime" not in modes or source.streams:
+        return []
+    problems = []
+    for interval in dict.fromkeys(i for market in source.markets for i in market.intervals):
+        try:
+            seconds = source.poll_seconds(interval)
+        except Exception as exc:  # the author's code: any failure is a finding
+            problems.append(f"poll_seconds({interval!r}) raised {type(exc).__name__}: {exc}")
+            continue
+        number = _number(seconds)
+        if number is None or not (
+            math.isfinite(number) and POLL_MIN_SECONDS <= number <= POLL_MAX_SECONDS
+        ):
+            problems.append(
+                f"poll_seconds({interval!r}) gives {seconds!r}: a source that is polled declares "
+                f"the seconds between two polls, {POLL_MIN_SECONDS:g} to {POLL_MAX_SECONDS:g}."
+            )
+    return problems[:_PROBLEMS_MAX]

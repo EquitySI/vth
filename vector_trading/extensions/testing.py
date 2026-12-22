@@ -39,7 +39,7 @@ from vector_trading.intervals import INTERVAL_SECONDS
 from vector_trading.services.execution import plugins as execution_plugins
 from vector_trading.services.execution.algos import BUILTIN_ALGOS
 from vector_trading.services.execution.errors import ExecutionPluginError
-from vector_trading.services.sources.base import bars_frame
+from vector_trading.services.sources.base import MODES, bars_frame
 
 __all__ = [
     "FRAME_MAX_ROWS",
@@ -264,6 +264,16 @@ def check_source(
         problems.append("streams must be a bool.")
     elif cls.streams and cls.stream is Source.stream:
         problems.append("streams is True but stream is not implemented.")
+    modes = cls.modes
+    if (
+        not isinstance(modes, tuple)
+        or len(set(modes)) != len(modes)
+        or "offline" not in modes
+        or not set(modes) <= set(MODES)
+    ):
+        problems.append(f"modes {modes!r} must be a tuple of offline and, optionally, realtime.")
+    elif cls.streams is True and "realtime" not in modes:
+        problems.append("streams is True but modes does not name realtime.")
     if cls.load is not Source.load:
         names = list(inspect.signature(cls.load).parameters)
         if names[:3] != ["self", "request", "cancel"]:

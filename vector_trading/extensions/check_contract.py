@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 import httpx
 
-from vector_trading.extensions.check_stream import replay_stream
+from vector_trading.extensions.check_stream import poll_problems, replay_stream
 from vector_trading.extensions.contracts import GROUP_OF_KIND, DownloadRequest, Http, parse_dataset
 from vector_trading.extensions.manifest import parse_js_manifest
 from vector_trading.extensions.profile_file import parse_profile_file
@@ -143,9 +143,11 @@ def _run_source(subject: Subject, cls: Any) -> list[Finding]:
         testing.check_source(cls)
     except testing.ExtensionCheckError as exc:
         return [Finding("src", 0, "CON-SOURCE", p) for p in exc.problems]
+    modes = subject.package.modes if subject.package is not None else None
+    out.extend(Finding("src", 0, "CON-POLL", p) for p in poll_problems(cls(_offline()), modes))
     built = _fixture_http(subject.entry)
     if isinstance(built, str):
-        return [Finding(_CHECK_FIXTURE, 0, "CON-FRAME", built)]
+        return [*out, Finding(_CHECK_FIXTURE, 0, "CON-FRAME", built)]
     http, wanted, stream = built
     today = datetime.now(UTC).date()
     try:
@@ -159,12 +161,13 @@ def _run_source(subject: Subject, cls: Any) -> list[Finding]:
         )
         frame = cls(http).load(request, None)
     except Exception as exc:  # the author's code: any failure is a finding
-        return [
+        out.append(
             Finding(_CHECK_FIXTURE, 0, "CON-FRAME", f"load failed: {type(exc).__name__}: {exc}")
-        ]
-    for problem in testing.check_frame(frame):
-        out.append(Finding(_CHECK_FIXTURE, 0, "CON-FRAME", problem))
-    if not out:
+        )
+        return out
+    broken = testing.check_frame(frame)
+    out.extend(Finding(_CHECK_FIXTURE, 0, "CON-FRAME", problem) for problem in broken)
+    if not broken:
         streams = cls.streams is True
         for problem in replay_stream(stream, request, frame, streams=streams):
             out.append(Finding(_CHECK_FIXTURE, 0, "CON-STREAM", problem))
