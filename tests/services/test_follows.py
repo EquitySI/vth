@@ -158,13 +158,26 @@ def desk(settings: Settings) -> Desk:
     return Desk(settings)
 
 
-def test_a_home_where_nobody_followed_starts_no_feed_and_gets_no_file(settings: Settings) -> None:
+def test_a_home_where_nobody_followed_starts_no_feed(settings: Settings) -> None:
     download(settings)
     desk = Desk(settings)
     desk.run(100)
+    assert desk.started == [] and follows.followed(settings) == []
     desk.supervisor.stop()
-    assert desk.started == []
-    assert not (settings.data_dir / follows.FOLDER).exists()
+
+
+def test_the_first_follow_of_a_home_is_answered_with_the_server_that_runs(
+    settings: Settings,
+) -> None:
+    download(settings)
+    desk = Desk(settings)
+    desk.run(1)  # the server was up before anybody followed anything
+    code, out = vth(settings, "data", "follow", "demo")
+    assert code == 0 and out["data"]["running"] is True
+    assert out["data"]["items"][0]["state"] == "starting"
+    desk.run(1)
+    assert desk.item()["state"] == "running"
+    desk.supervisor.stop()
 
 
 def test_a_dead_feed_is_started_again_after_a_pause(desk: Desk) -> None:

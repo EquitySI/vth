@@ -198,9 +198,9 @@ class FollowSupervisor:
         self._thread: threading.Thread | None = None
 
     def tick(self) -> None:
-        """Bring the feeds in line with the list once. Writes nothing on a home without one."""
-        listed = (_folder(self.settings) / "list.json").is_file()
-        if not (listed or self._entries) or not self._lock.try_acquire():
+        """Bring the feeds in line with the list once. The status is written with an empty list
+        too, so that the first follow is answered with a server that runs."""
+        if not self._lock.try_acquire():
             return
         try:
             wanted = [item.dataset for item in followed(self.settings)]
