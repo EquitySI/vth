@@ -167,10 +167,10 @@ describe("the accounts and the latest runs", () => {
     const line = (row: HTMLElement) =>
       [...within(row).getByRole("group", { name: /^Result of / }).querySelectorAll("dt, dd:nth-of-type(1)")].map((node) => node.textContent?.replace(/\s+/g, " ").trim()).join("|");
     // Return, Sharpe, MDD, Fee rate / Turnover, Win rate of the round trips: the order of metrics_line.KEYS.
-    expect(line(rows[0]!)).toBe("Return|+18.3 %|Sharpe|1.42|MDD|-9.1 %|Fee rate / Turnover|0.42 %/ 12.3x|Win rate|54 % of 132");
+    expect(line(rows[0]!)).toBe("Return|+18.3 %|Sharpe|1.42|MDD|-9.1 %|Fee rate / Turnover|0.42 % / 12.3x|Win rate|54 % of 132");
     // A Sharpe that could not be computed is "-", never 0; so is a turnover.
-    expect(line(rows[1]!)).toBe("Return|0.0 %|Sharpe|-|MDD|0.0 %|Fee rate / Turnover|0.00 %/ -|Win rate|-");
-    expect(line(rows[3]!)).toContain("1.00 %/ 150x");
+    expect(line(rows[1]!)).toBe("Return|0.0 %|Sharpe|-|MDD|0.0 %|Fee rate / Turnover|0.00 % / -|Win rate|-");
+    expect(line(rows[3]!)).toContain("1.00 % / 150x");
     expect(rows[2]).toHaveTextContent("Failed");
     expect(within(rows[2]!).queryByRole("group", { name: /^Result of / })).toBeNull();
     expect(rows[0]).toHaveTextContent("demo_momentum, 1 h ago");
@@ -181,7 +181,7 @@ describe("the accounts and the latest runs", () => {
     renderHome(fakeApi({ recentRuns: async () => [{ ...RUNS[0]!, id: "r_6", kind: "optimization" as const, ...none }] }));
     const row = within(await screen.findByRole("list", { name: "Latest runs" })).getAllByRole("listitem")[0]!;
     const figures = [...within(row).getByRole("group", { name: "Result of r_6" }).querySelectorAll("dd:nth-of-type(1)")].map((node) => node.textContent?.replace(/\s+/g, " ").trim());
-    expect(figures).toEqual(["-", "-", "-", "-/ -", "-"]);
+    expect(figures).toEqual(["-", "-", "-", "- / -", "-"]);
   });
 
   it("opens a run, and Runs from the card's Open link", async () => {
@@ -537,7 +537,7 @@ function textsOf(root: ParentNode): string[] {
 const PHRASES = [...TERMS].sort((a, b) => b.length - a.length).map((term) => new RegExp(`(?<![\\p{L}\\p{N}_-])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`, "giu"));
 
 /** What is data, not words: a figure with its unit, an id, a command in a code font. */
-const DATA = /^(?:[-+]?[\d.,]+ ?x|[a-z0-9]+(?:[:_.-][a-z0-9]+)*|vth [a-z ]+)$/;
+const DATA = /^(?:[-+]?[\d.,]+ ?(?:% \/ [\d.,]+)?x|[a-z0-9]+(?:[:_.-][a-z0-9]+)*|vth [a-z ]+)$/;
 
 /** A text with no Vietnamese entry that is not a term, a number or a name of the data. */
 function missing(texts: readonly string[]): string[] {
