@@ -6,6 +6,7 @@ import { Button, Card, CellLink, CellText, DataTable, EmptyState, Notice, Skelet
 import { ErrorNotice } from "../../overview/ErrorNotice";
 import { runAddress } from "../../optimize/address";
 import { STATE_TONE, STATE_WORD, humanize } from "../../optimize/format";
+import { figureOf } from "../../optimize/list";
 import type { DraftField, FormModel, ParamField } from "../../optimize/form";
 import { figureText } from "../../optimize/trials";
 import type { OptimizeRunRow } from "../../optimize/types";
@@ -72,6 +73,9 @@ export function OptimizeTabView(props: OptimizeTabViewProps) {
         <Card title={`Optimize runs of ${name}`}>
           <Skeleton label="Loading the optimizations of this alpha" shape="table" rows={3} slow={state.slow} />
         </Card>
+        <Card title="Settings">
+          <Skeleton label="Loading the settings" shape="rows" rows={3} />
+        </Card>
       </Stack>
     );
   }
@@ -114,15 +118,15 @@ function pastColumns(onOpen: (address: string) => void, now: Date): DataColumn<O
     { id: "started", label: "Started", align: "end", priority: 1, width: 96, title: (row) => row.started, render: (row) => <CellText tone="muted">{formatAgo(row.started, now)}</CellText> },
     { id: "objective", label: "Objective", priority: 2, width: 140, render: (row) => <CellText tone="muted">{humanize(row.objective)}</CellText> },
     {
-      id: "best",
-      label: "Best objective",
+      id: "sharpe",
+      label: "Best Sharpe ratio",
       align: "end",
       priority: 1,
       width: 130,
       hint: "Of the best trial, on bars the search did not see; on the train side when the split is off",
       render: (row) => {
-        const value = row.best_objective.test ?? row.best_objective.train;
-        return <CellText number tone={value === null ? "muted" : undefined}>{figureText(value, row.objective)}</CellText>;
+        const value = figureOf(row, "test", "sharpe_ratio") ?? figureOf(row, "train", "sharpe_ratio");
+        return <CellText number tone={value === null ? "muted" : undefined}>{figureText(value, "sharpe_ratio")}</CellText>;
       },
     },
     { id: "trials", label: "Trials", align: "end", priority: 2, width: 72, render: (row) => <CellText number>{row.trials === null ? "-" : formatCount(row.trials)}</CellText> },
@@ -197,12 +201,16 @@ function Loaded(props: OptimizeTabViewProps & { loaded: OptimizeLoaded; model: F
       {local.studioOpen ? (
         <Card title="Settings">
           <Stack gap={3}>
-            {loaded.from ? <Text size="sm" tone="muted">{`The settings of optimization ${loaded.from}. Change any of them, then Start.`}</Text> : null}
+            {loaded.from ? (
+              <Notice tone="info" title={`Settings of ${loaded.from}`}>
+                These are the settings of that optimization. Change what you need and start again; the old one stays as it is.
+              </Notice>
+            ) : null}
             <StudioForm params={loaded.params} options={loaded.options} model={model} on={on} placement={props.placement} />
           </Stack>
         </Card>
       ) : null}
-      {props.placement ? <PlacedLine model={props.placement.model} on={props.placement.on} /> : null}
+      {props.placement ? <PlacedLine model={props.placement.model} on={props.placement.on} ended={local.currentEnded} /> : null}
       {props.run}
       {local.capAsk !== null ? <CapDialog trials={local.capAsk} onChange={on.onCloseCap} onRun={on.onRunCapped} /> : null}
     </Stack>

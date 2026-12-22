@@ -26,6 +26,12 @@ export interface TrialsQuery {
 
 export const initialTrialsQuery: TrialsQuery = { show: "all", search: "", sort: { key: "rank", asc: true }, page: 1, pageSize: 20 };
 
+/** A run that is going shows its newest trial first: nothing is ranked yet. */
+export const RUNNING_SORT: TrialSort = { key: "id", asc: false };
+
+/** The order the table has before the person picks one: newest first while the run goes, by rank once it is done. */
+export const sortFor = (running: boolean): TrialSort => (running ? RUNNING_SORT : initialTrialsQuery.sort);
+
 /** The figures of a trial's two sides, in the order the columns draw them: the test side first. */
 export const FIGURES = [
   { key: "total_return", label: "Return" },
@@ -145,6 +151,12 @@ export function sortTrials(trials: readonly Trial[], sort: TrialSort): Trial[] {
     const order = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
     return sort.asc ? order : -order;
   });
+}
+
+/** The trials of `now` that were not in `before`: the ones to mark New. */
+export function newTrials(before: readonly Trial[], now: readonly Trial[]): Set<string> {
+  const known = new Set(before.map((trial) => trial.id));
+  return new Set(now.filter((trial) => !known.has(trial.id)).map((trial) => trial.id));
 }
 
 export function showLimit(show: TrialShow): number {

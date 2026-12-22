@@ -42,6 +42,8 @@ export interface TrialsTableProps {
   trials: readonly Trial[];
   query: TrialsQuery;
   onQuery: (change: Partial<TrialsQuery> | { sortBy: string }) => void;
+  /** The trials that came in while the table was open: marked New. */
+  fresh?: ReadonlySet<string> | undefined;
   loading?: boolean | undefined;
   slow?: boolean | undefined;
   /** The run is still going: its trials are stored when it ends. */
@@ -60,6 +62,7 @@ const SHOW_OPTIONS: { value: TrialShow; label: string }[] = [
 const SORT_CHOICES: { value: string; label: string; key: string; asc: boolean }[] = [
   { value: "rank", label: "Rank, best first", key: "rank", asc: true },
   { value: "id", label: "Trial, first tried first", key: "id", asc: true },
+  { value: "newest", label: "Trial, newest first", key: "id", asc: false },
   { value: "test_sharpe_ratio", label: "Test Sharpe ratio, highest first", key: "test_sharpe_ratio", asc: false },
   { value: "test_total_return", label: "Test Return, highest first", key: "test_total_return", asc: false },
   { value: "test_max_drawdown", label: "Test MDD, shallowest first", key: "test_max_drawdown", asc: false },
@@ -153,6 +156,7 @@ function columnsOf(props: TrialsTableProps, withTest: boolean): DataColumn<Trial
       render: (trial, cell) => (
         <CellLine>
           <DetailsPopover mono tab={cell.tab} text={trial.id} {...trialDetails(trial, objective)} defaultOpen={props.detailsOpen === trial.id} />
+          {props.fresh?.has(trial.id) ? <StatusChip label="New" tone="info" icon="sparkles" /> : null}
         </CellLine>
       ),
     },
@@ -243,6 +247,7 @@ export function TrialsTable(props: TrialsTableProps) {
         loading={props.loading}
         slow={props.slow}
         empty={empty}
+        fresh={(trial) => props.fresh?.has(trial.id) === true}
         sort={{ key: query.sort.key, asc: query.sort.asc, onSort: (key) => onQuery({ sortBy: key }) }}
         copyId={(trial) => trial.id}
         footer={

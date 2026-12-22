@@ -35,6 +35,8 @@ const SPLITS: { value: SplitMode; label: string }[] = [
   { value: "off", label: "Off" },
 ];
 
+const TRUE_FALSE = ["true", "false"].map((value) => ({ value, label: value }));
+
 function sentence(text: string): string {
   const first = `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
   return /[.!?]$/.test(first) ? first : `${first}.`;
@@ -123,7 +125,8 @@ function ParamValues({ param, problems, on }: { param: ParamDraft; problems: Rec
   return (
     <Stack gap={1}>
       <Stack direction="row" gap={2} align="end" wrap>
-        {param.mode === "fixed" ? <TextField compact label={`Value of ${param.name}`} mono inputMode={inputMode} value={param.fixed} error={error("fixed")} onChange={set("fixed")} /> : null}
+        {param.mode === "fixed" && param.type === "bool" ? <Select label={`Value of ${param.name}`} inline value={param.fixed} options={TRUE_FALSE} onChange={set("fixed")} /> : null}
+        {param.mode === "fixed" && param.type !== "bool" ? <TextField compact label={`Value of ${param.name}`} mono inputMode={inputMode} value={param.fixed} error={error("fixed")} onChange={set("fixed")} /> : null}
         {param.mode === "list" ? <TextField compact label={`Values of ${param.name}`} mono placeholder="10, 20, 30" value={param.list} error={error("list")} onChange={set("list")} /> : null}
         {param.mode === "range" && numeric ? (
           <>
@@ -186,7 +189,8 @@ function GridEditor({ params, model, on, problems }: { params: readonly SetupPar
 export function CapDialog({ trials, onChange, onRun }: { trials: number; onChange: () => void; onRun: () => void }) {
   return (
     <Dialog
-      title={`Run ${formatCount(trials)} trials?`}
+      title="This grid is above the cap"
+      tone="danger"
       icon="alert"
       onClose={onChange}
       actions={
@@ -198,7 +202,7 @@ export function CapDialog({ trials, onChange, onRun }: { trials: number; onChang
     >
       <Stack gap={2}>
         <Text>{`The grid makes ${plural(trials, "trial")}, above the cap of ${formatCount(TRIAL_CAP)} that runs without asking.`}</Text>
-        <Text tone="muted" size="sm">Narrow a range, or add a constraint, to try fewer. Every trial is stored, and the best five keep their curves.</Text>
+        <Text tone="muted" size="sm">{`Run tries all ${formatCount(trials)}: the engine cannot keep only the first ${formatCount(TRIAL_CAP)}. Narrow a range, or add a constraint, to stay within the cap.`}</Text>
       </Stack>
     </Dialog>
   );

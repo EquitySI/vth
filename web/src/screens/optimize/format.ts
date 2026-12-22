@@ -9,7 +9,7 @@ export const STATE_WORD: Record<OptimizeState, string> = {
   running: "Running",
   succeeded: "Finished",
   failed: "Failed",
-  cancelled: "Cancelled",
+  cancelled: "Stopped",
 };
 
 export const STATE_TONE: Record<OptimizeState, Tone> = {

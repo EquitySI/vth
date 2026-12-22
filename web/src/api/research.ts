@@ -8,8 +8,6 @@ import type { RunRow } from "./runs-types";
 
 /** The most trials one optimization page reads (the design's cap: a grid above it asks first). */
 export const TRIAL_CAP = 200;
-/** The most optimizations the list reads for one period; the list says when the period holds more. */
-export const OPTIMIZE_LIST_CAP = 200;
 /** The trials whose equity curve an optimization keeps (`--top-k-artifacts`, default 5). */
 export const CURVED_TRIALS = 5;
 
@@ -150,12 +148,27 @@ export interface RawTrials {
   page: number;
   page_size: number;
   objective: string;
+  /** How many trials have finished; equal to `total` once the run has. */
+  done?: number;
   steps: RawTrial[];
 }
 
 /** `runs steps ID --sort rank --page-size N`: the trials best first, at most `size`. */
 export const optimizationTrials = (id: string, size = TRIAL_CAP) =>
   run<RawTrials>(["runs", "steps", id, "--sort", "rank", "--page", 1, "--page-size", size]);
+
+/** The newest trials of a run that is going, at most twice TRIAL_CAP: its last page and the one before. While it runs,
+ * `runs steps` answers the trials it has finished in the order it tried them, with how many those are (`done`). */
+export async function newestTrials(id: string): Promise<RawTrials> {
+  const page = (number: number) => run<RawTrials>(["runs", "steps", id, "--sort", "rank", "--page", number, "--page-size", TRIAL_CAP]);
+  const first = await page(1);
+  const last = Math.ceil((first.done ?? first.steps.length) / TRIAL_CAP);
+  if (last <= 1) {
+    return first;
+  }
+  const [before, end] = await Promise.all([last === 2 ? first : page(last - 1), page(last)]);
+  return { ...end, steps: [...before.steps, ...end.steps] };
+}
 
 /** The equity curve a trial of the best few keeps: `runs export ID --what equity --step RANK --variant V --format json`. */
 export async function trialCurve(id: string, rank: number, variant: string): Promise<Record<string, (string | number | null)[]>> {

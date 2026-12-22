@@ -42,6 +42,8 @@ export interface OptimizeRunRow {
   dataset: string;
   /** The size of the grid: how many trials the run makes; null while it is not known. */
   trials: number | null;
+  /** How many trials a running one has finished; null when that is not known, or once it has ended. */
+  done: number | null;
   split: Split;
   best_params: Record<string, unknown> | null;
   /** The objective of the best trial on each side, as the run stores it. */
@@ -73,8 +75,6 @@ export interface OptimizeListPage {
   items: OptimizeRunRow[];
   /** The alphas that have an optimization in the period, for the filter. */
   alphas: string[];
-  /** More optimizations are in the period than the list reads: it holds the newest OPTIMIZE_LIST_CAP. */
-  capped: boolean;
   /** How many optimizations the store holds in all, when the period has none; null otherwise. */
   store_total: number | null;
 }
