@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import type { SettingsView as SettingsData, ThemePref } from "../../design/contract/settings";
 import { Button, Dialog, Screen, Skeleton, Stack, Tabs, Text } from "../../design/primitives";
@@ -8,8 +9,8 @@ import type { SettingsActions } from "./SettingsActions";
 import { UpdateCard } from "./UpdateCard";
 import { RESTART_APP_TEXT, RESTART_TEXT, TABS, isTab, newerOf, type SettingsAddress, type SettingsUi } from "./settings";
 
-// S-31: Settings and update (Spec 16 section 18.28), as tight rows in four tabs: General (the version and the
-// update), Theme, Language and Harnesses (Spec 16 row 27). The data cache settings are the Storage panel of the
+// S-31: Settings and update (Spec 16 section 18.28), as tight rows in tabs: General (the version and the update), Theme,
+// Language, Harnesses (Spec 16 row 27) and Examples, which reads and runs on its own (ExamplesTab.tsx). The data cache settings are the Storage panel of the
 // datasets page.
 
 export interface SettingsViewProps {
@@ -20,6 +21,8 @@ export interface SettingsViewProps {
   /** The tab the address names and the harness that is open. */
   address: SettingsAddress;
   actions: SettingsActions;
+  /** The Examples tab, drawn only while it is open; without it there is no such tab. */
+  examples?: ReactNode | undefined;
 }
 
 export function SettingsView(props: SettingsViewProps) {
@@ -60,8 +63,8 @@ function Body(props: SettingsViewProps) {
   return <Loaded {...props} view={state.data} />;
 }
 
-function Loaded({ view: data, ui, theme, actions, address }: SettingsViewProps & { view: SettingsData }) {
-  const tabs = TABS.filter((tab) => tab.id !== "harnesses" || data.harnesses);
+function Loaded({ view: data, ui, theme, actions, address, examples }: SettingsViewProps & { view: SettingsData }) {
+  const tabs = TABS.filter((tab) => (tab.id === "harnesses" ? data.harnesses : tab.id === "examples" ? examples : true));
   const active = tabs.some((tab) => tab.id === address.tab) ? address.tab : "general";
   return (
     <Tabs
@@ -78,6 +81,7 @@ function Loaded({ view: data, ui, theme, actions, address }: SettingsViewProps &
       {active === "theme" ? <ThemeCard theme={theme} actions={actions} /> : null}
       {active === "language" ? <LanguageCard locale={data.locale} actions={actions} /> : null}
       {active === "harnesses" && data.harnesses ? <HarnessTable rows={data.harnesses} ui={ui} actions={actions} open={address.harness} /> : null}
+      {active === "examples" ? examples : null}
     </Tabs>
   );
 }

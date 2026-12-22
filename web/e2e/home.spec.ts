@@ -60,6 +60,7 @@ test.afterAll(() => {
 
 test("an empty home offers Generate examples; the steps finish and Home then shows runs and datasets", async ({ page }) => {
   test.setTimeout(420_000);
+  await page.addInitScript(() => localStorage.setItem("vt-first-run", "over"));
   await page.goto(`${base}/`);
   await expect(page.getByText("Nothing here yet.")).toBeVisible();
   await expect(page.getByRole("list", { name: "Now" })).toHaveCount(0);

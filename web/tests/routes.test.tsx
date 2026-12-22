@@ -55,6 +55,7 @@ import { schedulesRoutes } from "../src/routes/schedules";
 import { strategiesRoutes } from "../src/routes/strategies";
 import { systemRoutes } from "../src/routes/system";
 import { tradingRoutes } from "../src/routes/trading";
+import { WelcomePage } from "../src/screens/generate-examples/WelcomePage";
 
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
@@ -102,6 +103,7 @@ const TREE: [string, string, ComponentType][] = [
   ["/chat", "/chat", Chat],
   ["/plugins", "/plugins", Plugins],
   ["/tutorial", "/tutorial", Tutorial],
+  ["/welcome", "/welcome", WelcomePage],
   ["/setup", "/setup", Setup],
   ["/devices", "/devices", Devices],
   // The pair page of a phone's link opens Devices (Spec 30 section 12.6).

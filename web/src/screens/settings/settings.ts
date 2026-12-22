@@ -137,13 +137,14 @@ export function canChooseModel(row: HarnessRow): boolean {
 
 // ------------------------------------------------------------------------------------------------ address
 
-export type SettingsTab = "general" | "theme" | "language" | "harnesses";
+export type SettingsTab = "general" | "theme" | "language" | "harnesses" | "examples";
 
 export const TABS: { id: SettingsTab; label: string }[] = [
   { id: "general", label: "General" },
   { id: "theme", label: "Theme" },
   { id: "language", label: "Language" },
   { id: "harnesses", label: "Harnesses" },
+  { id: "examples", label: "Examples" },
 ];
 
 /** What the address keeps: the tab that is open and the harness that is open in it. */
