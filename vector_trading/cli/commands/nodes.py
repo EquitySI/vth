@@ -48,15 +48,14 @@ def _public(node: dict[str, Any]) -> dict[str, Any]:
 
 
 def ready_report(env: Env) -> dict[str, Any]:
-    """This home as a worker: identity, protocol, whether it holds any venue credential, and
-    its datasets (with fingerprints), plugin versions and the jobs it runs (DIST-05)."""
+    """This home as a worker: identity, protocol, whether it holds any credential, and its
+    datasets (with fingerprints), plugin versions and the jobs it runs (DIST-05)."""
     from vector_trading.services.dispatch import readiness
     from vector_trading.services.remote import nodes
     from vector_trading.version import __version__
 
     me = nodes.identity(env.settings.home)
-    credentials = nodes.holds_credentials(env.settings.home, dict(os.environ))
-    reasons = ["this home holds venue credentials; a worker keeps none"] if credentials else []
+    reasons = nodes.credential_reasons(env.settings.home, dict(os.environ))
     return {
         "node_id": me.node_id,
         "name": nodes.node_name(),
@@ -65,8 +64,8 @@ def ready_report(env: Env) -> dict[str, Any]:
         "protocol_range": [nodes.MIN_PROTOCOL, nodes.MAX_PROTOCOL],
         "os": nodes.os_name(),
         "capacity": nodes.CAPACITY,
-        "holds_credentials": credentials,
-        "ready": not credentials,
+        "holds_credentials": bool(reasons),
+        "ready": not reasons,
         "reasons": reasons,
         **readiness.report(env.settings),
     }

@@ -11,7 +11,8 @@ harness with ``VT_BOT_ID`` and ``VT_BOT_ORIGIN=schedule``. The runner itself nev
 harness and never writes the prompt into an argv, a log line or a run record.
 
 A command schedule runs through :class:`CommandRunner`: the same claim, run lines, state update and
-audit line, plus the command's exit code and its run log in the final line.
+audit line, plus the command's exit code and its run log in the final line. When its schedule names
+a worker (``on``), ``services/dispatch/command_run`` sends it there as a job instead.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ from vector_trading.services.bots.ids import check_bot_id
 from vector_trading.services.bots.model import Bot, load_bot
 from vector_trading.services.bots.paths import bots_root, lock_path, schedules_root
 from vector_trading.services.bots.schedule_model import (
+    ON_MAIN,
     RUN_FIELDS,
     Claim,
     RunBusy,
@@ -194,6 +196,7 @@ class Runner:
         cancel: Any = None,
         on_event: Callable[[dict[str, Any]], None] | None = None,
         commands: CommandRunner | None = None,
+        dispatch: Any = None,
     ) -> None:
         self.home = Path(home)
         self.root = bots_root(self.home)
@@ -204,6 +207,12 @@ class Runner:
         self.store = ScheduleStore(self.home, clock)
         self.audit = BotAudit(self.root, clock)
         self.commands = commands
+        self.dispatch = dispatch
+        self._detach = threading.Event()
+
+    def shutdown(self) -> None:
+        """The scheduler stops: the runs on a worker go on there and recovery takes their end."""
+        self._detach.set()
 
     def _kind_of(self, request: RunRequest) -> str:
         """The kind of the requested schedule; ``agent`` when it cannot be read."""
@@ -256,6 +265,8 @@ class Runner:
                 "kind": self._kind_of(request),
                 "exit_code": None,
                 "log": None,
+                "node_id": None,
+                "job_id": None,
             }
             started = self.store.append_run(record)
         except Exception:
@@ -299,6 +310,8 @@ class Runner:
             "kind": self._kind_of(request),
             "exit_code": None,
             "log": None,
+            "node_id": None,
+            "job_id": None,
         }
         skipped = self.store.append_run(record)
         info = run_info(skipped)
@@ -309,7 +322,10 @@ class Runner:
         return info
 
     def repair(self) -> int:
-        """Mark runs left ``running`` by a stopped process as ``failed`` (section 8.7)."""
+        """Mark runs left ``running`` by a stopped process as ``failed`` (section 8.7).
+
+        A run with a ``job_id`` is left to the recovery of dispatched jobs: its worker may still
+        run it."""
         directory = schedules_root(self.root) / "runs"
         if not directory.is_dir():
             return 0
@@ -329,6 +345,7 @@ class Runner:
                 record
                 for record in merge_run_lines(lines)
                 if record.get("status") == "running"
+                and record.get("job_id") is None
                 and isinstance(record.get("bot_id"), str)
                 and isinstance(record.get("schedule_id"), str)
                 and isinstance(record.get("started_at"), str)
@@ -402,11 +419,32 @@ class Runner:
                     }
 
         status = "failed"
+        reason: str | None = None
+        if error is None and (still := self._still_running(request, started)) is not None:
+            status, reason = "skipped", "overlap"
+            error = {
+                "code": "SCHEDULE_BUSY",
+                "message": (
+                    f"run {still['run_id']} of this bot has not ended on worker "
+                    f"{still['node_id']} (job {still['job_id']})"
+                ),
+            }
         session_id: str | None = None
         message_id: str | None = None
         exit_code: int | None = None
         log: str | None = None
         if (
+            schedule is not None
+            and bot is not None
+            and error is None
+            and schedule.get("kind") == "command"
+            and schedule.get("on", ON_MAIN) != ON_MAIN
+        ):
+            run, refused = self._on_worker(request, schedule, started)
+            if run is not None:
+                return run
+            status, reason, error = refused.status, refused.reason, refused.error
+        elif (
             schedule is not None
             and bot is not None
             and error is None
@@ -435,6 +473,7 @@ class Runner:
         final_record: dict[str, Any] = {key: started.get(key) for key in RUN_FIELDS}
         final_record["finished_at"] = finished_at
         final_record["status"] = status
+        final_record["reason"] = reason
         final_record["error"] = error
         final_record["session_id"] = session_id
         final_record["message_id"] = message_id
@@ -459,6 +498,39 @@ class Runner:
                 error["code"] if error is not None else "",
             )
         return final
+
+    def _still_running(self, request: RunRequest, started: dict[str, Any]) -> dict[str, Any] | None:
+        """An earlier run of the bot that still runs on a worker: the main stopped while it ran,
+        so the bot's lock no longer says so (section 8.5)."""
+        lines = self.store.runs(request.bot_id, limit=500, status="running")
+        if not any(run["job_id"] for run in lines if run["run_id"] != started["run_id"]):
+            return None
+        found: dict[str, Any] | None = self._dispatcher().settle_open(
+            request.bot_id, started["run_id"]
+        )
+        return found
+
+    def _dispatcher(self) -> Any:
+        from vector_trading.services.dispatch.command_run import CommandDispatch
+
+        if self.dispatch is not None:
+            return self.dispatch
+        return CommandDispatch(self.home, self._clock, cancel=self.cancel, detach=self._detach)
+
+    def _on_worker(
+        self, request: RunRequest, schedule: dict[str, Any], started: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, Any]:
+        """Run the command on the worker its schedule names: the run as it is now, or why it was
+        started nowhere."""
+        from vector_trading.services.dispatch.command_run import NotRun
+
+        try:
+            run = self._dispatcher().run(
+                request.bot_id, str(schedule["command"]), str(schedule["on"]), started
+            )
+        except NotRun as exc:
+            return None, exc
+        return run, None
 
     def _argv(self, request: RunRequest, schedule: dict[str, Any]) -> list[str]:
         """The ``chat send`` argv; every run opens a new chat session (section 8.7, D-129)."""

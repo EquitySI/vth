@@ -20,7 +20,10 @@ from typing import Any
 
 from vector_trading.errors import ConfigError
 from vector_trading.services.dispatch.placement import AUTO, MAIN
-from vector_trading.services.dispatch.rules import DISPATCHABLE
+from vector_trading.services.dispatch.rules import COMMAND_KIND, DISPATCHABLE
+
+#: The kinds a retry may place with ``--on``: a bot's command runs again only by its schedule.
+PLACEABLE = frozenset(DISPATCHABLE) - {COMMAND_KIND}
 
 _opened: ContextVar[str | None] = ContextVar("vt_retry_job", default=None)
 
@@ -48,10 +51,10 @@ def argv_on(job: dict[str, Any], on: str | None) -> list[str]:
     argv = list(job["argv"] or [])
     if on is None:
         return argv
-    if job["command"] not in DISPATCHABLE:
+    if job["command"] not in PLACEABLE:
         raise ConfigError(
             f"'{job['command']}' runs on the main only; retry it without --on "
-            f"(--on takes {', '.join(sorted(DISPATCHABLE))})"
+            f"(--on takes {', '.join(sorted(PLACEABLE))})"
         )
     if "--on" in argv:
         raise ConfigError("the job's own arguments already name a placement")
@@ -68,7 +71,7 @@ def targets(home: Any, job: dict[str, Any]) -> list[dict[str, Any]]:
         {"target": AUTO, "name": "auto", "state": None, "last": False},
         {"target": MAIN, "name": "main", "state": "connected", "last": job["worker_id"] is None},
     ]
-    if job["command"] not in DISPATCHABLE:
+    if job["command"] not in PLACEABLE:
         return found[1:]
     for node in node_store(home).list_nodes():
         if node["revoked"]:

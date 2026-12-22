@@ -960,6 +960,7 @@ Directories `0700`, files `0600`. Every write of a JSON file takes `bots_lock` a
 | `kind` | string | `agent` (a prompt run as a chat turn, 8.7) or `command` (a registered command run with no agent, 8.11) |
 | `prompt` | string or null | `agent`: 1 to 8 000 characters after trimming leading and trailing whitespace (stored trimmed), no NUL, UTF-8; must not match the secret rule of Spec 31 12.2 applied to each line (reason `secret`). `command`: null |
 | `command` | string or null | `command`: the name of a command registered for the bot (7.8), the command name rule; `agent`: null |
+| `on` | string, may be absent | where a `command` schedule runs: `main`, or the node id (`n_` and 16 hex) of one worker (8.12); `agent`: `main`. Written only when it is a worker, and absent means `main`, so a file with no placed schedule stays readable by an older build; that build refuses a file with one (reason `file`) instead of running the command on the main |
 | `trigger` | object | 7.3 |
 | `enabled` | bool | `false` = paused |
 | `harness` | string or null | a key of `KNOWN_DRIVERS` or null (the bot's harness); null for `command` |
@@ -985,8 +986,8 @@ an `agent` schedule) is `SCHEDULE_INVALID` reason `file` with `details.field`. T
 same with reason `kind`, a missing prompt with reason `prompt`, a missing command with reason
 `command`, and a command the bot has not registered with `COMMAND_NOT_FOUND`. The kind of a
 schedule never changes: delete it and add another. ScheduleInfo (10.3) of a `command` schedule
-adds `"kind": "command"` and `"command": "<name>"`; an `agent` schedule's object is unchanged, so a
-missing `kind` means `agent`.
+adds `"kind": "command"`, `"command": "<name>"` and `"on"` (`main` or a node id); an `agent`
+schedule's object is unchanged, so a missing `kind` means `agent`.
 
 **Version 1 files (D-141).** A `vt.schedules.v1` file is read with the closed schema of v1 (no
 `kind`, no `command`; either key is reason `file`) and each schedule becomes `kind: "agent"`,
@@ -1097,14 +1098,14 @@ given; validated by Rust.
 
 | Event | Effect |
 |---|---|
-| `bots create <id>` | under the lock, any leftover `bots/<id>.json`, `runs/<id>.jsonl` and `locks/run-<id>.lock` are removed first (they belonged to a deleted bot) |
+| `bots create <id>` | under the lock, any leftover `bots/<id>.json`, `runs/<id>.jsonl`, `commands/<id>.json`, `logs/<id>/` and `locks/run-<id>.lock` are removed first (they belonged to a deleted bot), so a new bot never inherits a schedule, a run, a registered command or a run log |
 | `bots disable` | its schedules are not evaluated (8.4); their state is untouched; status `bot-disabled` |
 | `bots enable` | evaluation resumes; fire times missed meanwhile follow the misfire rule |
 | `bots move`, department or head changes | no effect on schedules; who may manage them changes (section 5) |
-| `bots delete` (to trash) | refused with `SCHEDULE_BUSY` reason `overlap` while `locks/run-<id>.lock` is held (message `bot '<id>' is running a scheduled turn; try again when it ends`); otherwise `bots/<id>.json` and `runs/<id>.jsonl` move into the trashed directory as `.vt/schedules.json` and `.vt/schedule-runs.jsonl`, and the run lock file is removed |
-| `bots delete --purge` | the two files and the run lock file are removed |
+| `bots delete` (to trash) | refused with `SCHEDULE_BUSY` reason `overlap` while `locks/run-<id>.lock` is held (message `bot '<id>' is running a scheduled turn; try again when it ends`); otherwise `bots/<id>.json`, `runs/<id>.jsonl`, `commands/<id>.json` and `logs/<id>/` move into the trashed directory as `.vt/schedules.json`, `.vt/schedule-runs.jsonl`, `.vt/commands.json` and `.vt/logs/` (a path of one of these names that the bot itself wrote is removed first), and the run lock file is removed. The secrets move with the bot directory (`.secrets/` is inside it) |
+| `bots delete --purge` | the same files, the run logs and the run lock file are removed; the secrets go with the bot directory |
+| `BotStore.restore(id, trash=None)` | under the lock, the newest `bots/.trash/<id>.<stamp>` (or the one named) becomes `bots/<id>` again and the `.vt/` files above go back to `.schedules/` over any leftover; `BOT_EXISTS` when a bot has the id, `BOT_NOT_FOUND` when the trash has no such bot. Department membership is not restored. It has no CLI command: moving the directory back by hand restores the bot without its schedules, commands and logs |
 | a bot directory removed by hand | its schedule files are ignored by every command and by the scheduler |
-| `bots delete` and the bot's commands and secrets | the secrets move with the bot directory (`.secrets/` is inside it); `commands/<id>.json` and `logs/<id>/` stay in `.schedules/` |
 | rename | bot ids never change (Spec 31) |
 
 ### 7.8 Commands (`commands/<bot_id>.json`, schema `vt.bot.commands.v1`, D-141)
@@ -1224,7 +1225,9 @@ def any_bot_secrets(home: Path) -> bool
 - `any_bot_secrets(home)` is true while the key file exists or any bot directory, a trashed one
   included, holds a `.secrets/*.enc` file. A home where it is true is not ready to be a worker:
   `nodes.holds_credentials` (D-140) counts it with the connectors key and account files, and
-  `VT_BOT_SECRETS_KEY` in the environment counts like `VT_CONNECTORS_KEY`.
+  `VT_BOT_SECRETS_KEY` in the environment counts like `VT_CONNECTORS_KEY`. The reason `nodes ready`
+  gives is `this home holds bot secrets; a worker keeps none`; a connectors key or an account file
+  gives `this home holds venue credentials; a worker keeps none`, and a home with both gives both.
 
 ---
 
@@ -1449,7 +1452,8 @@ Readers keep the **last** line per `run_id`.
  "due_at": "2026-11-23T02:00:00Z", "started_at": "2026-11-23T02:00:04Z",
  "finished_at": "2026-11-23T02:03:10Z", "status": "ok", "reason": null,
  "late_seconds": 4, "missed_count": 0, "session_id": "s_8f2a1c3d", "message_id": "m_51c0aa27",
- "error": null, "duration_ms": 186000, "kind": "agent", "exit_code": null, "log": null}
+ "error": null, "duration_ms": 186000, "kind": "agent", "exit_code": null, "log": null,
+ "node_id": null, "job_id": null}
 ```
 
 | Field | Rule |
@@ -1459,7 +1463,7 @@ Readers keep the **last** line per `run_id`.
 | `actor` | `scheduler` or the caller of run now (`user`, `father`, `bot:<id>`) |
 | `due_at` | the fire time (null for manual) |
 | `status` | `running`, `ok`, `failed`, `timeout`, `skipped` |
-| `reason` | for `skipped`: `missed` or `overlap`; else null |
+| `reason` | for `skipped`: `missed`, `overlap` or `placement` (the worker of the schedule could not take the command, 8.12; `error` says why); else null |
 | `late_seconds`, `missed_count` | integers >= 0 (8.4) |
 | `session_id`, `message_id` | the new chat session the run opened and the assistant message; null when unknown (a skip, or a run that failed before its session started) |
 | `error` | null, or `{"code": str, "message": str}`; `message` at most 500 characters after redaction (13.3) |
@@ -1467,10 +1471,11 @@ Readers keep the **last** line per `run_id`.
 | `kind` | the kind of the schedule (`agent` or `command`); a `vt.schedules.run.v1` line, which has none, reads as `agent` |
 | `exit_code` | a command run that ended by itself: the program's exit code; else null (agent runs, skips, timeouts, cancels, runs that never started) |
 | `log` | a command run that started: `logs/<bot_id>/<run_id>.log` below `.schedules` (8.11); else null |
+| `node_id`, `job_id` | a command run sent to a worker: the worker's node id and the job of the job registry; else null. They are on the second `running` line, written before the job is sent |
 
-Readers accept `vt.schedules.run.v1` and `v2` lines (an older build reading a v2 line ignores the
-three new fields). A command run never writes output into its run line: the output is in its run
-log.
+Readers accept `vt.schedules.run.v1` and `v2` lines (a build ignores the fields it does not know; a
+line without `node_id` and `job_id` reads as null). A command run never writes output into its run
+line: the output is in its run log.
 
 Retention: when a file has more than 1 000 lines after an append, it is rewritten (atomic, under the
 lock) with only the lines of the newest 500 run ids (by first appearance). Output text is never
@@ -1560,7 +1565,8 @@ class Child(Protocol):
 `repair()`: for each runs file whose last line for a run id is `running` while
 `locks/run-<bot>.lock` is free (checked by `try_acquire` then `release`), append a final line
 `failed` with `{"code": "SCHEDULE_INTERRUPTED", "message": "the run stopped before it finished
-(the scheduler or the computer stopped)"}` and `finished_at = now`.
+(the scheduler or the computer stopped)"}` and `finished_at = now`. A run with a `job_id` is
+skipped: its worker may still run it, and the recovery of dispatched jobs ends it (8.12).
 
 ### 8.8 What a scheduled turn may do
 
@@ -1649,6 +1655,23 @@ the outcome into the final line. Steps:
    the `secret_out` names held before the run are replaced by `[secret]`, longest first. Mode
    `0600`; each bot keeps the logs of its newest 200 runs (`run_logs.prune`, by modification
    time).
+
+### 8.12 A command run on a worker (`services/dispatch/command_run.py`, D-144)
+
+When `on` of a `command` schedule is a worker, `Runner.finish` calls `CommandDispatch.run` instead
+of 8.11. The contract (what may leave the main, the job spec, the worker's checks, the failure
+table) is [Spec 42](42_DISTRIBUTED_MODE.md) section 4.1. In the run records:
+
+- The claim, the `running` line, the audit line and the state are those of every run. A run that was
+  sent gets a second `running` line with `node_id` and `job_id`.
+- Its last line is written once, by `end_run`, from whoever learns the end: this call or recovery
+  after a restart. It is written, with the run log, only when the bot still has that run open with
+  that job.
+- The log header ends with `, on worker <node id>`; `duration_ms` counts from the main's start of
+  the run.
+- `Runner.shutdown()` (the scheduler stops) leaves the runs on workers running there.
+- Before any run starts, an earlier run of the bot still open on a worker is asked about once; if it
+  has not ended the new run is `skipped` with reason `overlap` (`SCHEDULE_BUSY`).
 
 
 ---
@@ -1829,14 +1852,16 @@ now, regardless of `enabled`; empty for a done `once`).
 `model`, `misfire`, `catchup`, `timeout`, `next run`, `last run`, `created by`), a blank
 line, `Next runs:` and one line per time (`2026-11-23 09:00 (Asia/Ho_Chi_Minh)`), a blank line, and
 the prompt. A `command` schedule has `kind` (`command`) and `command` (its name) in place of
-`harness` and `model`, and no prompt block (it never prints `None`).
+`harness` and `model`, then `runs on` (`main` or the node id), and no prompt block (it never prints
+`None`).
 
 ### 10.6 `add`
 
 Options: `--prompt-file P`, `--name S`, `--at T` | `--every D` | `--repeat R` with `--time HH:MM`
 (and `--days L` or `--month-day N`) | `--cron E`, `--tz Z`, `--harness H`, `--model M`,
 `--reasoning R`, `--misfire run-once|skip` (default `run-once`), `--catchup D` (default `6h`),
-`--timeout D` (default `30m`), `--paused`, `--dry-run`, `--command NAME` (D-141). The positionals
+`--timeout D` (default `30m`), `--paused`, `--dry-run`, `--command NAME` (D-141), `--on main|WORKER`
+(D-144). The positionals
 are the bot, the schedule id (optional since D-130) and `-`; a second positional `-` is the
 standard-input marker, not an id.
 
@@ -1849,6 +1874,11 @@ Step 2 is skipped. The scopes take it like every other `add` option: the person,
 (and a head on a member, the chief on any bot), the gateway and the `operator` scope; the phone has
 no `add` (Spec 30 4.2). From the `remote` and `schedule` origins `add` is `BOT_CONFIRM_REQUIRED`
 (5.3 to 5.5), so a chat from the phone or a scheduled turn cannot make one.
+
+`--on WORKER` (a worker's name or node id; stored as the node id, so a later rename or a new worker
+of that name changes nothing) runs the command there (8.12). `auto`, an unknown or revoked worker, an
+`agent` schedule, and a command that must stay on the main are `SCHEDULE_INVALID` reason `on`. The
+option is the person's: no bot scope has it, so no bot places a program on another machine.
 
 Rules, in order:
 
@@ -1876,7 +1906,8 @@ Rules, in order:
 
 Options: those of `add` without `--paused`, plus `--clear-harness`, `--clear-model`,
 `--clear-reasoning`; the positional `-` or `--prompt-file` replaces the prompt. `--command NAME`
-changes the command of a `command` schedule (refused on an `agent` schedule with reason `kind`) and
+changes the command of a `command` schedule (refused on an `agent` schedule with reason `kind`);
+`--on` changes where it runs, and either one checks the pair as `add` does. `--command`
 is refused with the prompt and harness options and their `--clear-*` flags as in `add`.
 
 - At least one change (reason `nothing`); `--harness` with `--clear-harness` (and the model and
@@ -2007,11 +2038,17 @@ New classes in `services/bots/errors.py` (subclasses of `BotError`, exit 1), add
 | `ScheduleInvalid` | `SCHEDULE_INVALID` | `id`, `name`, `prompt`, `secret`, `trigger`, `interval`, `duration`, `time`, `past`, `done`, `timezone`, `cron-syntax`, `cron-field`, `cron-frequency`, `cron-never`, `repeat`, `range`, `misfire`, `harness`, `count`, `status`, `limit`, `options`, `nothing`, `file`, `version` |
 | `ScheduleLimit` | `SCHEDULE_LIMIT` | `details.limit` = `per-bot` or `total` |
 | `ScheduleBusy` | `SCHEDULE_BUSY` | `overlap`, `capacity`, `scheduler` |
+| `CommandNotFound` | `COMMAND_NOT_FOUND` | message `command '<name>' of bot '<bot>' is not registered` |
+| `CommandChanged` | `COMMAND_CHANGED` | `file` (`details.file`), `definition` (7.8) |
+| `CommandInvalid` | `COMMAND_INVALID` | `name`, `program`, `args`, `cwd`, `files`, `timeout`, `env`, `secret_env`, `secret_out`, `secret`, `exists`, `limit`, `file`, `version`, `value`, `key` (7.8, 7.9) |
+| `CommandInUse` | `COMMAND_IN_USE` | `details.schedule` names the schedule that runs it |
+| `SecretMissing` | `SECRET_MISSING` | `missing` (`details.name`), `key`, `file` (7.9) |
 
 New reasons of existing codes: `BOT_FORBIDDEN` `department`, `self`, `schedule`, `terminal`
 (10.16); `BOT_CONFIRM_REQUIRED` `frequency`, `schedule`, `terminal` (5.3); `BOT_INVALID` `builtin`;
-`SCHEDULE_INVALID` `kind`, `command` (7.2, 10.6), `run`, `log` (10.17). Run-record error codes
-that are not exceptions: `SCHEDULE_TIMEOUT`, `SCHEDULE_INTERRUPTED`, `SCHEDULE_FAILED`.
+`SCHEDULE_INVALID` `kind`, `command`, `on` (7.2, 10.6), `run`, `log` (10.17). Run-record error codes
+that are not exceptions: `SCHEDULE_TIMEOUT`, `SCHEDULE_INTERRUPTED`, `SCHEDULE_FAILED`, and for a run
+on a worker `PLACEMENT_REFUSED`, `LOST`, `IMPORT_FAILED`, `IMPORT_REFUSED`.
 
 ### 10.15 `board` (D-129)
 

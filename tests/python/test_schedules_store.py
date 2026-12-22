@@ -145,7 +145,7 @@ def test_add_writes_the_closed_schedule_and_an_audit_line(home: Path) -> None:
     assert payload["schema"] == "vt.schedules.v2"
     assert payload["bot_id"] == "analyst"
     schedule = payload["schedules"][0]
-    assert list(schedule) == list(SCHEDULE_FIELDS)
+    assert list(schedule) == [k for k in SCHEDULE_FIELDS if k != "on"]  # absent: main
     assert list(schedule["state"]) == list(STATE_FIELDS)
     assert path.read_text(encoding="utf-8").startswith('{\n  "schema"')
     entries = store.audit.read()
@@ -275,7 +275,7 @@ def test_session_keys_of_an_old_file_are_dropped_on_read_and_write(
     store.pause("analyst", "daily")
 
     written = json.loads(path.read_text(encoding="utf-8"))["schedules"][0]
-    assert list(written) == list(SCHEDULE_FIELDS)
+    assert list(written) == [k for k in SCHEDULE_FIELDS if k != "on"]  # absent: main
     assert list(written["state"]) == list(STATE_FIELDS)
     assert "session" not in written
     assert "session_id" not in written["state"]

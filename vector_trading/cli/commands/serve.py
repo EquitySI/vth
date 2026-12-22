@@ -126,19 +126,21 @@ NODE_LINE = (
     "  worker     runs backtest, optimize and data download for its paired main; pair it "
     "with: vth nodes pair-code"
 )
+COMMANDS_LINE = (
+    "  commands   ACCEPTED: its paired main may run any program of this machine as this user "
+    "(started with --accept-commands)"
+)
 
 
 def _check_node_home(env: Env, pair: bool) -> None:
-    """A worker's home holds no venue credential, and pairs with a main, not a phone."""
-    from vector_trading.services.remote.nodes import holds_credentials
+    """A worker's home holds no credential, and pairs with a main, not a phone."""
+    from vector_trading.services.remote.nodes import credential_reasons
 
     if pair:
         raise ConfigError("--pair makes a phone's code; at a worker run: vth nodes pair-code")
-    if holds_credentials(env.settings.home, dict(os.environ)):
-        raise ConfigError(
-            "this home holds venue credentials (a connectors key, an account file or "
-            "VT_CONNECTORS_KEY); a worker keeps none: serve the worker from another home"
-        )
+    reasons = credential_reasons(env.settings.home, dict(os.environ))
+    if reasons:
+        raise ConfigError(f"{'; '.join(reasons)}: serve the worker from another home")
 
 
 TLS_NETWORK_LINE = (
@@ -273,10 +275,19 @@ def add(app: typer.Typer) -> None:
                 help="Serve as a compute worker of a paired main (remote mode, no scheduler).",
             ),
         ] = False,
+        accept_commands: Annotated[
+            bool,
+            typer.Option(
+                "--accept-commands",
+                help="With --node: also run the registered bot commands the paired main sends, "
+                "as this user. Off by default.",
+            ),
+        ] = False,
     ) -> Result:
         """Start the gateway and the web UI (one process)."""
         import ipaddress
 
+        from vector_trading.services.dispatch.readiness import COMMANDS_ENV
         from vector_trading.services.remote import remote_dir
         from vector_trading.services.remote.address import auto_select_address, classify
         from vector_trading.services.remote.server_json import (
@@ -287,6 +298,11 @@ def add(app: typer.Typer) -> None:
         )
         from vector_trading.services.remote.store import PairCode, RemoteStore
 
+        if accept_commands and not node:
+            raise ConfigError("--accept-commands is only allowed with --node")
+        os.environ.pop(COMMANDS_ENV, None)  # only the flag turns it on, never the environment
+        if accept_commands:
+            os.environ[COMMANDS_ENV] = "1"
         if node:
             _check_node_home(env, pair)
             remote = no_scheduler = True
@@ -448,6 +464,8 @@ def add(app: typer.Typer) -> None:
         typer.echo(banner_text, err=True)
         if node:
             typer.echo(NODE_LINE, err=True)
+            if accept_commands:
+                typer.echo(COMMANDS_LINE, err=True)
         scheme = "https" if tls_cert is not None else "http"
         typer.echo(_export_line(scheme, advertised_host, final_port), err=True)
         if not node:

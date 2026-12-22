@@ -69,6 +69,35 @@ fingerprint.
 **A copied home.** The node id comes from `<home>/remote/node_key.pem`. A home copied from another
 has the same id, and the main refuses it: on the copy, remove that file and make a new code.
 
+## Run a bot's command on a worker
+
+A schedule of kind `command` can run its program on a worker instead of the main. It is off until
+the worker's owner turns it on **at the worker**:
+
+```
+vth serve --node --tls --accept-commands
+```
+
+From then on a main paired with this worker can run any program on the worker's `PATH`, as the user
+that runs `vth serve`. There is no sandbox. Use it only for a main you trust, and run the worker as a
+user that may do no more than its jobs need.
+
+At the main, register the command and name the worker:
+
+```
+vth bots commands add ops hello --program /usr/bin/python3 --arg=/path/hello.py --file /path/hello.py
+vth bots schedules add ops hello5 --command hello --every 5m --on worker-box
+vth bots schedules run ops hello5 --json      # node_id is the worker's
+```
+
+* The worker finds the program by its name on its own `PATH`; the pinned files travel with the run.
+* A command that uses a secret, stores one or has a working directory stays on the main. Do not write
+  a password or a key into a pinned script: vth cannot see it there and would send it.
+* When the worker is away, busy or does not accept commands, the run is `skipped` with reason
+  `placement`. No other machine takes it.
+* When the worker goes silent during a run, the run ends `failed` with `LOST`, and nothing runs it
+  again: check at the worker what the program did.
+
 ## Run a job on a worker
 
 Here `box` is the worker's name and `my_momentum` an alpha file of the main's alphas folder:

@@ -25,7 +25,8 @@ def _given(**values: Any) -> dict[str, Any]:
 
 
 def test_only_the_named_compute_commands_are_dispatchable() -> None:
-    assert set(rules.DISPATCHABLE) == {"backtest", "optimize", "data download", "alphas setup"}
+    compute = {"backtest", "optimize", "data download", "alphas setup"}
+    assert set(rules.DISPATCHABLE) == compute | {"bots command"}  # the last has no argv (FINAL-09)
     assert rules.DISPATCHABLE["alphas setup"] == "vt.alphas.setup.v1"
     for kind in ("live run", "connectors submit", "paper start", "bots schedules add", "check"):
         with pytest.raises(ConfigError, match=r"main only|not a dispatchable"):
