@@ -124,6 +124,11 @@ describe("Results", () => {
     const opened = within(table).getAllByRole("button", { name: /^Open run / }).map((link) => link.getAttribute("aria-label"));
     expect(opened).toEqual(["Open run r_latest00", "Open run o_opt00000", "Open run r_older000"]);
     expect(within(table).getByText("window=30")).toBeInTheDocument();
+    // The figures are the columns of every list of runs, each with what it means; there is no Profile column.
+    const heads = within(table).getAllByRole("columnheader").map((cell) => cell.textContent ?? "");
+    expect(heads.filter((head) => /^(Return|Sharpe|MDD)/.test(head))).toHaveLength(3);
+    expect(heads.some((head) => head.startsWith("Profile"))).toBe(false);
+    expect(within(table).getAllByRole("button", { name: /^About / }).length).toBeGreaterThanOrEqual(3);
     expect(within(table).getByText("Optimization")).toBeInTheDocument();
   });
 

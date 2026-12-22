@@ -119,7 +119,7 @@ afterEach(() => {
 });
 
 describe("what New alpha sends", () => {
-  it("creates the alpha with `alphas new --data` holding the universe it shows, and opens it in Studio", async () => {
+  it("creates the alpha with `alphas new --data` holding the universe it shows, and opens it on its Results", async () => {
     open();
     fireEvent.change(await name(), { target: { value: "gap_fade" } });
     await tickMarket(/Binance Spot/);
@@ -168,6 +168,10 @@ describe("what New alpha sends", () => {
     expect(screen.getByText("2 of 4 downloaded")).toBeInTheDocument();
     await tickMarket(/Bybit Spot/);
     expect(await screen.findByText("4 symbols are not downloaded")).toBeInTheDocument();
+    // A dataset, not a market: the word of the column and of the filter.
+    const found = screen.getByRole("table", { name: "Symbols found" });
+    expect(within(found).getByRole("columnheader", { name: "Dataset" })).toBeInTheDocument();
+    expect(within(found).queryByRole("columnheader", { name: "Market" })).toBeNull();
     // Download opens the dataset in the list, where its Download is.
     fireEvent.click(screen.getByRole("button", { name: "Download bybit_spot_1d" }));
     await waitFor(() => expect(address()).toBe("/research/datasets?q=bybit_spot_1d"));

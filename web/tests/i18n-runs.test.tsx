@@ -225,6 +225,28 @@ describe("every text of the runs screens has a Vietnamese entry", () => {
   });
 });
 
+describe("the texts of the research pages that had no entry", () => {
+  it("are in the catalogue", () => {
+    for (const english of [
+      "Alpha A to Z",
+      "Alpha Z to A",
+      "Run o_1 is an optimization",
+      "Remove run o_1",
+      "This run has no curve: it made no trades, or its series was not stored.",
+      "A paper session is not stored as a run yet",
+      "New book backtest",
+      "Widen the period",
+      "A spot leg pays no funding.",
+      "Every run stores the resolved setup, the code version and the data snapshot.",
+      "This grid is above the cap",
+      "Trial, newest first",
+      "Settings of o_1",
+    ]) {
+      expect(translate(english, "vi"), english).not.toBe(english);
+    }
+  });
+});
+
 describe("Vietnamese", () => {
   it("Runs: the heading, the filters and the table", async () => {
     renderAt("vi", "/research/runs");

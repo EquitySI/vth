@@ -200,7 +200,10 @@ describe("the period of Runs", () => {
   it("says the period holds no run and widens it on a press, the page going back to the first", async () => {
     open("/research/runs?period=7d&page=2", { runs: [run("r_older000", "2026-11-25T08:00:00Z")] });
     expect(await screen.findByText("No runs in the last 7 days")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Widen to last 30 days" }));
+    // The page stays whole: its search, its Filter and the period are still there to change.
+    expect(screen.getByRole("searchbox", { name: "Search runs" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Filter/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Widen the period" }));
     await waitFor(() => expect(address()).toContain("period=30d"));
     expect(address()).not.toContain("page=");
     expect(await screen.findByText("r_older000")).toBeInTheDocument();

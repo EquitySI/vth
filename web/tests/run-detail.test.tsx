@@ -101,6 +101,8 @@ interface Pc {
   steps: ReturnType<typeof step>[];
   trades: number;
   deleted: string[];
+  /** The leg whose curve does not load. */
+  badLeg?: string | null;
 }
 
 let pc: Pc;
@@ -117,6 +119,7 @@ const transport: Transport = {
       return argv[2] === pc.run.id ? ok({ run: pc.run, book: pc.book }) : fail("STORE_ERROR", `run '${argv[2]}' was not found. List them with: vth runs list.`);
     }
     if (key(argv) === "runs series") {
+      if (pc.badLeg && flag(argv, "--leg") === pc.badLeg) return fail("STORE_ERROR", "The leg's curve is not in the store.");
       if (flag(argv, "--what") === "returns") {
         return pc.returns ?? ok(RETURNS);
       }
@@ -309,6 +312,37 @@ describe("a book run", () => {
     expect(screen.queryByText(/Legs of/)).toBeNull();
     expect(screen.queryByRole("button", { name: /Retry leg|Try the leg/ })).toBeNull();
     expect(calls("runs series").every((argv) => !argv.includes("--leg"))).toBe(true);
+  });
+});
+
+/** The book of `runs show` with its legs: one spot leg and one that hedges it. */
+const LEG = { id: "leg_1", profile: "binance_spot", profile_hash: "h", kind: "spot", currency: "USDT", dataset: "sample_panel", alpha: "mom_demo", params: {}, weight: 0.5, days: 4, fills: 2, metrics: METRICS, rejections: {}, events: [] };
+const BOOK = { currency: "USDT", common_days: 4, days_per_year: 252, metrics: METRICS, events: [], legs: [LEG, { ...LEG, id: "leg_2" }], assumptions: [] };
+
+describe("the cards of a run", () => {
+  it("holds the metrics of a run in one card with its title", async () => {
+    open();
+    const strip = await screen.findByRole("group", { name: "Result of r_aaaaaaaa" });
+    expect(within(strip.closest("section") as HTMLElement).getByRole("heading", { name: "Metrics" })).toBeInTheDocument();
+  });
+
+  it("holds the book's result in one card with its title", async () => {
+    open({ run: run("r_book0000", { alpha: "book", book: { name: "Cash and carry", legs: 2 } }), book: BOOK });
+    const strip = await screen.findByRole("group", { name: "Result of the book of r_book0000" });
+    expect(within(strip.closest("section") as HTMLElement).getByRole("heading", { name: "Book" })).toBeInTheDocument();
+  });
+
+  it("a leg whose curve failed offers Try again, which reads that leg alone and draws it", async () => {
+    open({ run: run("r_book0000", { alpha: "book", book: { name: "Cash and carry", legs: 2 } }), book: BOOK, badLeg: "leg_2" });
+    expect(await screen.findByText("The curve of leg leg_2 did not load")).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Values of Leg leg_1 equity" })).toBeInTheDocument();
+    const legs = () => calls("runs series").filter((argv) => argv.includes("--leg")).map((argv) => flag(argv, "--leg"));
+    const before = legs().length;
+    pc.badLeg = null;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("slider", { name: "Values of Leg leg_2 equity" })).toBeInTheDocument();
+    expect(legs().slice(before)).toEqual(["leg_2"]);
+    expect(screen.queryByText("The curve of leg leg_2 did not load")).toBeNull();
   });
 });
 

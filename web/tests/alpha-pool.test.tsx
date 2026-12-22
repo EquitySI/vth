@@ -133,7 +133,11 @@ describe("the pool of the ticked alphas", () => {
     openPool("/research/alphas?view=pool&pool=mom_demo,rev_demo");
     const grid = await screen.findByRole("region", { name: "Correlation of the pool" });
     expect(within(grid).getAllByText("-0.22").length).toBeGreaterThan(0);
-    expect(screen.getByText("Most against each other: mom_demo and rev_demo, -0.22.")).toBeInTheDocument();
+    // The words are beside the grid, in one row that does not wrap.
+    const words = screen.getByText("Most against each other: mom_demo and rev_demo, -0.22.");
+    const row = [...document.querySelectorAll<HTMLElement>("div")].filter((box) => box.contains(grid) && box.contains(words)).at(-1);
+    expect(row?.style.flexDirection).toBe("row");
+    expect(row?.style.flexWrap).toBe("nowrap");
     const members = screen.getByRole("region", { name: "Members of the pool" });
     expect(within(members).getByText("mom_demo")).toBeInTheDocument();
     expect(within(members).getByText("rev_demo")).toBeInTheDocument();

@@ -369,7 +369,7 @@ test("Code shows the file read only, with Lint and Validate", async ({ page }) =
   await expect(page.getByText("Validation passed")).toBeVisible({ timeout: 60_000 });
 });
 
-test("Setup reads the declaration, refuses a period that ends before it starts, and runs the matrix", async ({ page }) => {
+test("Setup reads the declaration, refuses a period that ends before it starts, and runs the grid", async ({ page }) => {
   const outside = watchOutside(page);
   await page.goto(`/research/alphas/${DECLARED}?tab=setup`);
   const params = page.getByRole("table", { name: "Params" });
@@ -378,7 +378,8 @@ test("Setup reads the declaration, refuses a period that ends before it starts, 
   await expect(page.getByLabel("Grid of window, from")).toHaveValue("10");
   await expect(page.getByLabel("Grid of window, to")).toHaveValue("20");
   await expect(page.getByText("3 combinations")).toBeVisible();
-  await expect(page.getByRole("table", { name: "Run matrix" })).toContainText("Every symbol");
+  // every symbol under one profile is one run: the matrix is drawn only for more than one cell
+  await expect(page.getByRole("table", { name: "Run matrix" })).toHaveCount(0);
   await expect(page.getByText("Passed")).toBeVisible();
   await shot(page, "page-setup");
   // the engine refuses a period that ends before it starts: Run is off until it is put back
@@ -391,10 +392,9 @@ test("Setup reads the declaration, refuses a period that ends before it starts, 
   await end.fill(kept);
   await expect(page.getByText("Passed")).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "Run grid" }).click();
-  const matrix = page.getByRole("table", { name: "Run matrix" });
-  await expect(matrix.getByText("Best of 3 trials")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/^Best of 3 trials: Sharpe ratio /)).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText("The run is done: 3 backtests stored.")).toBeVisible();
-  await shot(page, "page-setup-matrix");
+  await shot(page, "page-setup-done");
   // the runs it stored are on Results
   await page.getByRole("tab", { name: "Results" }).click();
   await expect(page).toHaveURL(new RegExp(`/research/alphas/${DECLARED}$`));
