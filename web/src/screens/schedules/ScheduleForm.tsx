@@ -112,10 +112,12 @@ function CommandFields({ form, botName, onField }: Pick<ScheduleFormProps, "form
   if (commands.items.length === 0) {
     return (
       <Notice tone="info" title={`No command is registered for ${botName}`} icon="terminal" action={{ label: "Check again", onPress: again }}>
-        <Text>Register one on your terminal, then come back:</Text>
-        <TerminalLine label="Register a command" value={exampleRegisterLine(form.bot)} />
-        <Text size="sm" tone="muted">This line is an example: put your own program and script in it.</Text>
-        <Text size="sm">Registered commands are pinned by hash: if the script changes, it does not run until you register it again.</Text>
+        <Stack gap={1}>
+          <Text>Register one on your terminal, then come back:</Text>
+          <TerminalLine label="Register a command" value={exampleRegisterLine(form.bot)} />
+          <Text size="sm" tone="muted">This line is an example: put your own program and script in it.</Text>
+          <Text size="sm">Registered commands are pinned by hash: if the script changes, it does not run until you register it again.</Text>
+        </Stack>
       </Notice>
     );
   }
