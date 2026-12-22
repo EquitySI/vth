@@ -2,15 +2,18 @@ import { useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import type { RunsApi, RunsEvent, RunsView as RunsContent } from "../../design/contract/runs";
 import { useDevice } from "../../design/primitives";
-import { limitFor } from "../compare/model";
+import { storeTotalOf } from "../research-home/periodLists";
+import { compareAddressOf, limitFor } from "../compare/model";
 import { RunDetail } from "../run-detail/RunDetail";
 import { useAddressSync } from "../shared/addressSync";
 import { useResource } from "../shared/resource";
 import { runsAddressOf, runsPlaceOf, type RunsPlace } from "./address";
 import { RunsView, type RunsViewProps } from "./RunsView";
+import { rowAddress } from "./runsWords";
 import {
   appendPage,
   applyRunsEvent,
+  freshAfter,
   goneIds,
   hasFilters,
   heldSelection,
@@ -42,8 +45,10 @@ export interface RunsProps {
 }
 
 export const SELECT_REFRESH_MS = 30_000;
-/** A list with a run going is read again this often, with no mark: the progress and the end of a run show (Spec 16 section 18.8). */
+/** A list with a run going is read again this often: the progress and the end of a run show (Spec 16 section 18.8). */
 export const RUNNING_REREAD_MS = 10_000;
+/** A list with nothing going is read again this often: a run started elsewhere shows, marked New. */
+export const IDLE_REREAD_MS = 15_000;
 
 const emptyPage: RunsContent["page"] = { total: 0, page: 1, page_size: 0, items: [] };
 
@@ -58,6 +63,8 @@ export function Runs({ api, now, onNavigate, place, selectRefreshMs = SELECT_REF
   const picking = platform === "app" && local.selecting;
   // The list as the last load left it: what a refresh is compared with.
   const lastLoaded = useRef<RunsContent | null>(null);
+  // The New and Updated marks since the list was opened.
+  const marks = useRef<RunsModel["fresh"]>({});
   const load = (signal: AbortSignal): Promise<RunsModel> =>
     // A refresh loads every page the app's list shows, so the rows it scrolled to stay.
     Promise.all([
@@ -68,19 +75,24 @@ export function Runs({ api, now, onNavigate, place, selectRefreshMs = SELECT_REF
       const model = later.reduce(appendPage, modelOf({ page: first ?? emptyPage, filters: local.query.filters, sort: local.query.sort, alphas }));
       // A picked run that this answer no longer lists is dropped from the pick, and the list says so.
       const ids = signal.aborted ? [] : goneIds(local.selected, lastLoaded.current, model.view);
+      if (signal.aborted) {
+        return model;
+      }
+      marks.current = freshAfter(lastLoaded.current, model.view, marks.current);
       lastLoaded.current = model.view;
       if (ids.length > 0) {
         dispatch({ type: "gone", ids });
       }
-      return model;
+      return { ...model, fresh: marks.current };
     });
   const [going, setGoing] = useState(false);
   const resource = useResource<RunsModel>(
     load,
     {
       now,
-      isEmpty: (model) => model.view.page.total === 0 && !hasFilters(model.view.filters),
-      ...(going ? { refreshMs: RUNNING_REREAD_MS } : picking ? { refreshMs: selectRefreshMs } : {}),
+      // A list that is empty for its period is not an empty store: the page says how many runs the store holds.
+      isEmpty: (model) => model.view.page.total === 0 && !hasFilters(model.view.filters) && !(storeTotalOf(model.view.page) ?? 0),
+      refreshMs: going ? RUNNING_REREAD_MS : picking ? selectRefreshMs : IDLE_REREAD_MS,
     },
   );
   const { patch, refresh } = resource;
@@ -157,14 +169,15 @@ export function Runs({ api, now, onNavigate, place, selectRefreshMs = SELECT_REF
     if (platform === "app") {
       dispatch({ type: "endSelect" });
     }
-    onNavigate(`/research/runs?compare=${ids.join(",")}`);
+    onNavigate(compareAddressOf(ids));
   };
 
   const open = (id: string) => {
     if (platform === "app" && widthClass !== "phone") {
       dispatch({ type: "open", id });
     } else {
-      onNavigate(`/research/runs/${id}`);
+      const row = resource.state.data?.view.page.items.find((run) => run.id === id);
+      onNavigate(row ? rowAddress(row) : `/research/runs/${id}`);
     }
   };
 

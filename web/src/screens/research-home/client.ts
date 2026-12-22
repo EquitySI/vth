@@ -3,8 +3,10 @@ import { datasetsList } from "../../api/datasets";
 import { recentRunOf } from "../../api/home";
 import type { Job } from "../../api/jobs";
 import { type PeriodBounds, type ResearchSummary, periodBounds, researchSummary, runsInPeriod } from "../../api/research";
+import { profilesList, rowOf } from "../../api/profiles";
 import { equityOf } from "../../api/runs";
 import { strategiesList } from "../../api/strategies";
+import type { ProfileKind } from "../../design/contract/profiles";
 import type {
   BestAlpha,
   DataCoverage,
@@ -37,8 +39,17 @@ export interface ResearchHomeSources {
   profiles(period: Period, signal?: AbortSignal): Promise<ProfileUse[]>;
 }
 
+/** What each profile trades, by id; no answer leaves the rows without the badge, never without the card. */
+async function profileKinds(): Promise<Map<string, ProfileKind>> {
+  try {
+    return new Map((await profilesList()).map(rowOf).map((row) => [row.id, row.kind]));
+  } catch {
+    return new Map();
+  }
+}
+
 /** The profiles of `research summary`, most runs first; a row that is not one is left out. */
-export function profilesOf(summary: ResearchSummary): ProfileUse[] {
+export function profilesOf(summary: ResearchSummary, kinds: ReadonlyMap<string, ProfileKind> = new Map()): ProfileUse[] {
   const rows = (summary as ResearchSummary & { profiles?: unknown }).profiles;
   if (!Array.isArray(rows)) {
     return [];
@@ -46,7 +57,7 @@ export function profilesOf(summary: ResearchSummary): ProfileUse[] {
   return rows
     .flatMap((row: unknown) => {
       const entry = row as { id?: unknown; runs?: unknown; strategies?: unknown } | null;
-      return typeof entry?.id === "string" ? [{ id: entry.id, runs: number(entry.runs) ?? 0, strategies: number(entry.strategies) ?? 0 }] : [];
+      return typeof entry?.id === "string" ? [{ id: entry.id, kind: kinds.get(entry.id) ?? null, runs: number(entry.runs) ?? 0, strategies: number(entry.strategies) ?? 0 }] : [];
     })
     .sort((a, b) => b.runs - a.runs || b.strategies - a.strategies || a.id.localeCompare(b.id));
 }
@@ -238,9 +249,9 @@ export function createResearchHomeApi(jobs: () => readonly Job[], now: () => num
 
     profiles: (period, signal) =>
       guard(async () => {
-        const summary = await summaryOf(periodBounds(period, now()));
+        const [summary, kinds] = await Promise.all([summaryOf(periodBounds(period, now())), profileKinds()]);
         signal?.throwIfAborted();
-        return profilesOf(summary);
+        return profilesOf(summary, kinds);
       }, "research summary"),
 
     data: (signal) =>

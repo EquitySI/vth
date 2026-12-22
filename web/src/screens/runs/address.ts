@@ -1,13 +1,13 @@
 import type { RunKind, RunState, RunsQuery } from "../../design/contract/runs";
 import { DEFAULT_SORT, NO_FILTERS, PAGE_SIZE, PAGE_SIZES } from "./runsModel";
 
-// The view of the Runs list in its address: /runs?query=mom&alpha=mom_demo&state=failed&sort=alpha&dir=desc&page=2&size=50.
+// The view of the Runs list in its address: /research/runs?query=mom&alpha=mom_demo&state=failed&sort=alpha&dir=desc&page=2&size=50.
 // A column sorts smallest first; `dir=desc` turns it.
 
 export type RunsPlace = Pick<RunsQuery, "filters" | "sort" | "page"> & Partial<Pick<RunsQuery, "page_size">>;
 
 const STATES: readonly string[] = ["running", "succeeded", "failed", "cancelled"] satisfies RunState[];
-const KINDS: readonly string[] = ["backtest", "optimization"] satisfies RunKind[];
+const KINDS: readonly string[] = ["backtest", "optimization", "paper"] satisfies RunKind[];
 /** The columns `runs list --sort` takes (the others are the page's alone, and no sort of them is offered). */
 const SORTS: readonly string[] = ["created", "alpha", "dataset", "profile"];
 
