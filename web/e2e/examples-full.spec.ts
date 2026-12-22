@@ -59,8 +59,13 @@ test.beforeAll(async () => {
   await healthy(base, server);
 });
 
-test.afterAll(() => {
-  server?.kill("SIGTERM");
+test.afterAll(async () => {
+  // The home is removed once the server has ended: until then it may still write there.
+  if (server && server.exitCode === null) {
+    const stopped = new Promise((done) => server?.once("exit", done));
+    server.kill("SIGTERM");
+    await stopped;
+  }
   if (home) rmSync(home, { recursive: true, force: true });
 });
 
