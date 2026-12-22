@@ -326,7 +326,7 @@ COMMANDS: dict[str, Entry] = {
     ),
     "examples": Entry(
         modules=("examples",),
-        help="Example alphas, data, runs and bots.",
+        help="Example alphas, data, runs and bots, and the example fund.",
         short_help=None,
         hidden=False,
         deprecated=False,

@@ -1502,7 +1502,7 @@ def test_a_head_creates_a_bot_without_an_id_only_in_its_department() -> None:
         check_head(argv, head, "research", ["lead"], "remote")
 
 
-# -- generate examples (Spec 18 section 8.3) ------------------------------------------------------
+# -- the examples (Spec 18 sections 8.3 and 8.9) --------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -1511,23 +1511,39 @@ def test_a_head_creates_a_bot_without_an_id_only_in_its_department() -> None:
         ["examples", "generate"],
         ["examples", "generate", "--force"],
         ["examples", "status"],
+        ["examples", "list"],
+        ["examples", "setup"],
+        ["examples", "undo"],
     ],
 )
-def test_no_bot_head_or_father_runs_an_examples_command(argv: list[str]) -> None:
+def test_no_bot_or_head_runs_an_examples_command(argv: list[str]) -> None:
     """It creates bots and runs heavy work, which start at the PC."""
-    path = " ".join(argv[:2])
     root_command()
-    assert path in runner.REGISTRY
-    assert path in FATHER_DENY
-    assert path not in FATHER_ALLOWED | FATHER_CONFIRM | REMOTE_ALLOWED
+    assert " ".join(argv[:2]) in runner.REGISTRY
     for origin in ("local", "remote", "schedule"):
-        with pytest.raises(BotForbidden):
-            check_father(argv, origin)
         with pytest.raises(BotForbidden):
             check_head(argv, _make_bot("lead"), "research", ["analyst"], origin)
         for access in ("none", "read"):
             with pytest.raises(BotForbidden):
                 check_bot(argv, _make_bot(platform_access=access), origin=origin)
+
+
+def test_the_chief_reads_the_examples_and_hands_setup_and_undo_to_the_person() -> None:
+    for argv in (["examples", "generate"], ["examples", "generate", "--force"]):
+        for origin in ("local", "remote", "schedule"):
+            with pytest.raises(BotForbidden):
+                check_father(argv, origin)
+    for word in ("list", "status"):
+        for origin in ("local", "schedule"):
+            assert check_father(["examples", word, "--json"], origin) == f"examples {word}"
+        with pytest.raises(BotConfirmRequired) as caught:
+            check_father(["examples", word], "remote")
+        assert caught.value.details["reason"] == "remote"
+    for word in ("setup", "undo"):
+        for origin in ("local", "remote", "schedule"):
+            with pytest.raises(BotConfirmRequired) as caught:
+                check_father(["examples", word], origin)
+            assert str(caught.value).endswith(f"ask the user to run: vth examples {word}")
 
 
 def test_no_scope_table_of_a_bot_or_a_head_holds_an_examples_command() -> None:

@@ -539,7 +539,6 @@ FATHER_DENY: frozenset[str] = frozenset(
         "alerts list",
         "alerts read",
         "examples generate",
-        "examples status",
         "connectors add",
         "connectors auth",
         "connectors test",
@@ -647,6 +646,9 @@ FATHER_DENY: frozenset[str] = frozenset(
 #: Commands the Father must ask the user to run (Spec 31 section 5.3).
 FATHER_CONFIRM: frozenset[str] = frozenset(
     {
+        # Spec 18 section 8.9: it creates or removes agents and runs heavy work.
+        "examples setup",
+        "examples undo",
         "connectors halt",
         "connectors resume",
         "connectors disable",
@@ -683,6 +685,8 @@ FATHER_CONFIRM: frozenset[str] = frozenset(
 #: Explicit set of every registered command path allowed for the Father (Spec 31 section 5.3).
 FATHER_ALLOWED: frozenset[str] = frozenset(
     {
+        "examples list",
+        "examples status",
         "update check",
         "jobs list",
         "jobs show",

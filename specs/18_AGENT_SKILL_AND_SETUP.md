@@ -209,8 +209,8 @@ keeps no `contract` column yet. Its text is `vector_trading/examples/book.py`.
 `vth examples generate [--force]` runs the steps in order as one job: `--ndjson` streams one
 `vt.examples.step.v1` line per step, and the last line is the result `vt.examples.generate.v1`.
 `vth examples status` answers `vt.examples.status.v1`. Both are gateway commands in local mode and in
-the desktop allow-list; the `mobile` scope and every bot scope refuse both (they create bots and run
-heavy work, which start at the PC).
+the desktop allow-list; the `mobile` scope and every bot scope refuse `generate` (it creates bots and
+runs heavy work, which start at the PC). Who may read `status` is in section 8.9.
 
 ```json
 {"schema": "vt.examples.step.v1", "index": 3, "total": 15, "label": "backtest demo_momentum",
@@ -234,7 +234,7 @@ heavy work, which start at the PC).
 ```json
 {"ok": true, "schema": "vt.examples.status.v1", "data": {
   "generated": true, "at": "2026-12-06T10:03:12Z", "done": 13, "failed": 1, "running": false,
-  "guide": "EXAMPLES.md"}}
+  "guide": "EXAMPLES.md", "fund": {"phase": "not_set_up", "...": "section 8.8"}}}
 ```
 
 | Field | Type | Meaning |
@@ -248,6 +248,7 @@ heavy work, which start at the PC).
 | `created` | object | ids of what exists after the run, by kind; an item that existed before is listed too |
 | `running` | bool | a generate holds the home's lock |
 | `guide` | string | path of the guide, relative to the home |
+| `fund` | object | `status` only: where the example fund is (section 8.8) |
 
 ### 8.4 Rules
 
@@ -269,5 +270,119 @@ heavy work, which start at the PC).
 - `tests/cli/test_examples_cmd.py`: the fifteen steps against a temporary home; a second call is
   `already: true`; `--force` reuses the stored runs; a failing step is listed and the rest run;
   `EXAMPLES_BUSY`; the stream's lines and the final result match the schemas.
-- `tests/python/test_remote_scopes.py`: both commands are refused for the phone and every bot scope.
+- `tests/python/test_remote_scopes.py`: every examples command is refused for the phone.
 - `tests/test_seed_examples.py`: the container script calls the command and keeps the marker rule.
+
+### 8.6 The example fund: the manifest
+
+> Built (FINAL-13): `vth examples list`, `setup` and `undo` (`vector_trading/services/examples_fund.py`,
+> `examples_manifest.py`, `examples_state.py`).
+
+The example fund is a whole team to look at: the alphas, data and runs of 8.2 with one book, and
+twelve agents in five departments. `vector_trading/examples/manifest.json`
+(`vt.examples.manifest.v1`) lists every item, and nothing else is made or removed:
+
+| Items | What |
+|---|---|
+| alphas, dataset | the four demo alphas; `example_sim` |
+| runs | a backtest of each alpha, the comparison of `demo_trend`, the optimizations of `demo_momentum` and `demo_reversion`, a backtest of the book |
+| strategy | `demo_book`: a book of two legs, `demo_momentum` and `demo_reversion`, half each, kept as `<home>/demo_book.yaml`. A saved strategy version can never be deleted ([Spec 40](40_STRATEGIES.md)), so the example saves none |
+| departments | `investment` (head `demo-cio`), `research`, `risk`, `data`, `operations` |
+| agents | `demo-cio`, `demo-pm`; `demo-researcher`, `demo-analyst`, `demo-backtester`, `demo-perf`; `demo-risk`, `demo-risk-manager`; `demo-data-engineer`, `demo-data-steward`; `demo-paper`, `demo-ops`, each from a template of the package |
+| not available | `execution-trader` and `compliance`: shown with a reason and never hired, because orders and sign-off stay with the person |
+| schedules | the morning brief, the dataset check and the risk review, all paused |
+| accounts | `fake:demo`, `binance-sandbox:demo`, `dnse-sandbox:demo` |
+| guide | `<home>/EXAMPLES.md` |
+
+**Nothing in it can trade.** An account is `fake` or a connector of the demo allowlist, proved to be
+core's own class at the allowlisted host whether or not `VT_DEMO_ONLY` is on. Each change is one `vth`
+command, and `examples_manifest.check_args` refuses every command that is not one of the example's
+own, `--live`, any `--env` but `sandbox`, and a schedule that is not paused. No order is sent, no
+account is enabled, no paper session or agent is started.
+
+### 8.7 Commands
+
+`vth examples list` (`vt.examples.manifest.v1`) shows the manifest without changing anything. An
+account's `fields` say which credentials of `VT_CONNECTORS_<CONNECTOR>_<FIELD>` are set; `value` is
+always the constant mask and a value is in no answer, event, log or file. `command` is what the person
+types at the terminal, where the secrets are asked for:
+
+```json
+{"key": "binance-sandbox:demo", "venue": "binance-sandbox", "kind": "sandbox", "needs_otp": false,
+ "fields": [{"name": "api_key", "label": "API key", "set": false, "value": "***"}],
+ "command": "vth connectors add binance-sandbox --account demo"}
+```
+
+`vth examples setup` (`vt.examples.setup.v1`) makes the items in fifteen steps, and `vth examples undo`
+(`vt.examples.undo.v1`) removes them in the reverse order, also in fifteen. Both are streams and run as
+one durable job: a gateway call uses the gateway's own job, any other call opens one, so `vth jobs show`
+finds it. The labels are the manifest's `steps` and `undo_steps`. With `--ndjson` each change is one line,
+followed by a `progress` line whose `percent` never goes back:
+
+```json
+{"event": "step", "schema": "vt.examples.fund_step.v1", "job_id": "jb_0f3a91c27d4e",
+ "step": {"index": 14, "label": "add the three example accounts", "state": "needs_secret",
+          "reason": "2 of 3 accounts need a secret: binance-sandbox:demo, dnse-sandbox:demo", "error": null},
+ "items": [{"kind": "account", "id": "dnse-sandbox:demo", "name": "dnse-sandbox:demo",
+            "state": "needs_secret", "reason": "credentials not set on this PC", "error": null,
+            "step": 14, "owned": false, "ref": null}]}
+```
+
+- **A missing secret is skipped, not asked for.** The account is `needs_secret` and the rest goes on; the
+  next setup after the credentials are set adds it. A DNSE account that is there and not signed in is
+  `needs_otp`, with the command that asks for the code.
+- **A setup twice changes nothing.** An item that is there is `skipped` (`already there`). An item that
+  failed never stops the ones that do not need it, and the next setup tries it again. The command exits
+  0 with the phase `partial`; it exits 1 only when it cannot start (`EXAMPLES_BUSY`, whose details name
+  the running job, or a home that is not writable).
+- **An undo removes only what the setup made.** An item that was there before stays, one that was
+  changed since stays, a department with an agent of the person stays, each with its reason. An agent
+  that nobody used is deleted for good; one with new files goes to the trash. What no `vth` command
+  removes stays: the job's record, the audit log, the kept sources of the alphas, and the simulated bars
+  that every download leaves in the shared store (`data/store`), which another dataset may read.
+- With `VT_DEMO_ONLY` on, `fake:demo` is skipped: that mode has no fake venue.
+- `setup` records one `examples_done` alert when it made something or something failed; `undo` none.
+
+### 8.8 Where a setup is
+
+`<home>/.examples-fund.json` is written after every item, before its event is sent. A client that loads
+later, or lost the stream, reads `fund` of `vth examples status`; `setup` and `undo` return the same
+object:
+
+| Field | Meaning |
+|---|---|
+| `manifest` | `vt.examples.manifest.v1` |
+| `phase` | `not_set_up`, `running`, `set_up`, `partial`, `undoing`, `undone` |
+| `job` | `{id, kind, started_at}` of the job that runs or ran last (`kind` is `setup` or `undo`), or null |
+| `steps` | fifteen of `{index, label, state, reason, error}`; `state` is `waiting`, `running`, `done`, `skipped`, `needs_secret` or `failed` |
+| `items` | each item `{kind, id, name, state, reason, error, step, owned, ref}`; `state` adds `needs_otp` and `not_available`; `owned` says an undo would remove it; `ref` is a run's id |
+| `done`, `total` | the steps that ended, of 15 |
+| `needs` | `{secrets, otp}`: how many accounts wait for the person |
+| `created` | the ids of what the home has of the example, by kind |
+| `busy` | another examples job (`generate`) holds the home |
+| `finished_at` | when the job ended, or null |
+
+A record that says a job runs while no process holds the home's lock was left by one that stopped: the
+phase is `partial` and the running step `failed` with the code `LOST`. After a cancel the phase is
+`partial` too. In both cases the next `setup` goes on and `undo` removes what was made.
+
+### 8.9 Who may run it
+
+| Caller | `list`, `status` | `setup`, `undo` |
+|---|---|---|
+| the person at the PC | yes | yes |
+| the chief of staff, in a chat at the PC or on a schedule | yes | handed over: `BOT_CONFIRM_REQUIRED` with the command to type |
+| the chief of staff, in a chat from a phone | handed over | handed over |
+| a head, a bot, the `mobile`, `operator` and `worker` scopes | no | no |
+
+So a person can say "set up the example fund" in the chat: the chief of staff shows what it holds and
+which credentials are missing, by name only, and the person starts it.
+
+### 8.10 Tests of the example fund
+
+- `tests/python/test_examples_manifest.py`: the manifest is valid and each way to break it is named; no
+  order, live, paper or unpaused command passes; a field never shows its value.
+- `tests/python/test_examples_undo.py`: setup, setup twice, undo, what an undo leaves, a missing and a
+  set credential, `VT_DEMO_ONLY`, a failed command, a cancel, a lost process, the job id.
+- `tests/cli/test_examples_cmd.py`: a setup and an undo by real child processes on a temporary home.
+- `tests/python/test_bots_scopes.py`, `tests/python/test_remote_scopes.py`: section 8.9.

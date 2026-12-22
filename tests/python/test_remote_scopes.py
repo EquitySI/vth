@@ -645,16 +645,21 @@ def test_the_phone_is_refused_the_runs_board() -> None:
         ["examples", "generate", "--force"],
         ["examples", "generate", "--ndjson"],
         ["examples", "status"],
+        ["examples", "list"],
+        ["examples", "setup"],
+        ["examples", "setup", "--ndjson"],
+        ["examples", "undo"],
     ],
 )
-def test_the_phone_is_refused_both_examples_commands(argv: list[str]) -> None:
+def test_the_phone_is_refused_every_examples_command(argv: list[str]) -> None:
     root_command()
     path = " ".join(argv[:2])
     assert runner.REGISTRY[path].gateway is True
     assert path in REFUSED
     assert path not in MOBILE
-    with pytest.raises(CommandForbidden):
-        check(argv)
+    for scope in ("mobile", "operator", "worker"):
+        with pytest.raises(CommandForbidden):
+            check(argv, scope)
 
 
 STRATEGY_PATHS = (
