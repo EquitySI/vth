@@ -12,6 +12,7 @@ import { hasScreen, useRouteTable } from "../components/workspace/routeTable";
 import { NowProvider } from "../screens/shared/clock";
 import { createHomeMore } from "../screens/overview/more";
 import { Overview as HomeScreen } from "../screens/overview/Overview";
+import { useFirstRun } from "../screens/generate-examples/firstRun";
 import { showJobs } from "../screens/overview/showJobs";
 
 /** The time "ago" is measured against: it moves on every minute while Home is open. */
@@ -28,6 +29,7 @@ function useMinute(): Date {
  * over it (`/examples/generate`). */
 export function Overview({ ask = false }: { ask?: boolean }) {
   const navigate = useNavigate();
+  useFirstRun(!ask);
   const table = useRouteTable();
   const jobs = useJobs();
   const counted = useMemo(() => countJobs(jobs), [jobs]);

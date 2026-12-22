@@ -11,15 +11,22 @@ import { I18nProvider } from "../src/lib/i18n";
 import { Settings } from "../src/pages/Settings";
 import { Renamed } from "../src/routes/redirects";
 import { modelOptions, readSettingsAddress, turnText, writeSettingsAddress } from "../src/screens/settings/settings";
+import manifest from "../../vector_trading/examples/manifest.json";
 import { HARNESSES, MODELS } from "./fixtures/harnesses";
 import { missing, textsOf } from "./i18n-words";
 
-// The tabs of Settings (General, Theme, Language, Harnesses) and the harness table (Spec 16 row 27, Spec 29 section 3),
+// The tabs of Settings (General, Theme, Language, Harnesses, Examples) and the harness table (Spec 16 row 27, Spec 29 section 3),
 // on a fake PC: the address of each tab, the old Data tab that lands on the Storage panel, a harness turned on or off or
 // given a default model, a refused change, an open row with its commands to copy, and the Vietnamese of every text.
 
 const ok = (data: unknown): Envelope => ({ ok: true, schema: "vt.ok.v1", data });
 const fail = (code: string, message: string): Envelope => ({ ok: false, schema: "vt.error.v1", error: { code, message } });
+
+/** `fund` of `examples status` before the first setup. */
+const NO_FUND = {
+  phase: "not_set_up", job: null, items: [], total: 15, busy: false, finished_at: null,
+  steps: manifest.steps.map((label, at) => ({ index: at + 1, label, state: "waiting", reason: null, error: null })),
+};
 
 interface Pc {
   sent: string[][];
@@ -56,6 +63,10 @@ function install(partial: Partial<Pc> = {}): Pc {
         };
         state.harnesses = state.harnesses.map((item) => (item.name === row.name ? next : item));
         return ok(next);
+      }
+      if (argv.join(" ") === "examples status") return ok({ generated: false, fund: NO_FUND });
+      if (argv.join(" ") === "examples list") {
+        return ok({ ...manifest, datasets: ["example_sim"], runs: manifest.runs.map((row) => row.id), accounts: manifest.accounts.map((row) => ({ ...row, fields: [], command: null })) });
       }
       return fail("UNEXPECTED", argv.join(" "));
     },
@@ -124,10 +135,10 @@ describe("the address", () => {
     expect(writeSettingsAddress({ tab: "harnesses", harness: "codex" })).toBe("/settings?tab=harnesses&harness=codex");
   });
 
-  it("shows four tabs, General first, and keeps a pressed tab in the address", async () => {
+  it("shows its tabs, General first, and keeps a pressed tab in the address", async () => {
     install();
     await open("/settings");
-    expect(screen.getAllByRole("tab").map((item) => item.textContent)).toEqual(["General", "Theme", "Language", "Harnesses"]);
+    expect(screen.getAllByRole("tab").map((item) => item.textContent)).toEqual(["General", "Theme", "Language", "Harnesses", "Examples"]);
     expect(screen.getByRole("tab", { name: "General" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("heading", { level: 3, name: "Update the PC" })).toBeInTheDocument();
     tab("Theme");
@@ -142,6 +153,21 @@ describe("the address", () => {
     tab("General");
     await pass(10);
     expect(where()).toBe("/settings");
+  });
+
+  it("reads the example fund only when its tab opens, from a press or from the address", async () => {
+    const pc = install();
+    await open("/settings");
+    expect(pc.sent.some((argv) => argv[0] === "examples")).toBe(false);
+    tab("Examples");
+    await pass(50);
+    expect(where()).toBe("/settings?tab=examples");
+    expect(screen.getByRole("heading", { name: "Example fund" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Set up full example" })).toBeEnabled();
+    cleanup();
+    await open("/settings?tab=examples");
+    expect(screen.getByRole("tab", { name: "Examples" })).toHaveAttribute("aria-selected", "true");
+    expect(pc.sent.filter((argv) => argv[0] === "examples").map((argv) => argv.join(" "))).toEqual(["examples status", "examples list", "examples status", "examples list"]);
   });
 
   it("has no Data tab: its old addresses land on the Storage panel of the datasets page", async () => {
