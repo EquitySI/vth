@@ -338,6 +338,31 @@ export function applyAlphasEvent(model: LibraryModel, event: AlphasEvent): Libra
   }
 }
 
+/** The marks after the library was read again: an alpha that was not there is New, one with another backtest or another
+ * file is Updated, and one that no longer loads says so. The PC pushes no library events, so two reads are compared;
+ * two reads of different periods count different runs, so they are not. An alpha that is gone loses its mark. */
+export function freshAfter(before: LibraryView, after: LibraryView, held: Readonly<Record<string, AlphasMark>>): Record<string, AlphasMark> {
+  const was = new Map(before.items.map((row) => [row.name, row]));
+  const fresh: Record<string, AlphasMark> = {};
+  for (const row of after.items) {
+    const known = was.get(row.name);
+    const kept = held[row.name];
+    const changed =
+      known !== undefined &&
+      (known.metrics_run !== row.metrics_run || known.succeeded !== row.succeeded || known.source_hash !== row.source_hash || (known.error !== null && row.error === null));
+    if (row.error !== null && (known === undefined || known.error === null)) {
+      fresh[row.name] = "error";
+    } else if (known === undefined) {
+      fresh[row.name] = "new";
+    } else if (changed && row.error === null) {
+      fresh[row.name] = kept === "new" ? "new" : "updated";
+    } else if (kept !== undefined) {
+      fresh[row.name] = kept;
+    }
+  }
+  return fresh;
+}
+
 export function withAutoEval(model: LibraryModel, enabled: boolean): LibraryModel {
   return { ...model, view: { ...model.view, auto_eval: enabled } };
 }

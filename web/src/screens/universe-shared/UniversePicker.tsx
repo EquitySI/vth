@@ -29,7 +29,7 @@ import {
   type Resolved,
 } from "./resolve";
 
-// The one picker of an alpha's data: a bar size, markets across brokers and asset types, filters over their symbol
+// The one picker of an alpha's data: a bar size, dataset names, filters over their symbol
 // lists, and the symbols found, each with a tick.
 
 export interface UniversePickerProps {
@@ -105,7 +105,7 @@ export function UniversePicker({ markets, value, onChange, onAddress }: Universe
               label="First by value"
               inline
               value={String(value.filter.top ?? "")}
-              options={[{ value: "", label: "All" }, ...TOPS.map((top) => ({ value: String(top), label: `${top} per market` }))]}
+              options={[{ value: "", label: "All" }, ...TOPS.map((top) => ({ value: String(top), label: `${top} per dataset` }))]}
               onChange={(top) => filter({ top: top === "" ? null : Number(top) })}
             />
             <Select
@@ -125,7 +125,7 @@ export function UniversePicker({ markets, value, onChange, onAddress }: Universe
             />
           ) : null}
           {value.filter.min_value !== null && currencies.length > 1 ? (
-            <Text size="sm" tone="warning">{`Value is in each market's own money (${currencies.join(", ")}).`}</Text>
+            <Text size="sm" tone="warning">{`Value is in each dataset's own money (${currencies.join(", ")}).`}</Text>
           ) : null}
         </Stack>
       )}
@@ -193,7 +193,7 @@ export function Missing({ resolved, onAddress }: { resolved: Resolved; onAddress
 function Symbols({ rows, chosen, onToggle }: { rows: Instrument[]; chosen: Instrument[]; onToggle: (row: Instrument) => void }) {
   const columns: DenseColumn<Instrument>[] = [
     { key: "symbol", header: "Symbol", primary: true, cell: (row) => <Text variant="mono" weight="medium" nowrap>{row.entry.symbol}</Text> },
-    { key: "market", header: "Market", cell: (row) => <Text size="sm" nowrap>{marketLabel(row.market)}</Text> },
+    { key: "market", header: "Dataset", cell: (row) => <Text size="sm" nowrap>{marketLabel(row.market)}</Text> },
     { key: "category", header: "Category", drop: 2, cell: (row) => <Text size="sm" tone="muted" nowrap>{row.entry.category ?? "-"}</Text> },
     {
       key: "value",

@@ -7,7 +7,6 @@ import {
   Button,
   Card,
   CodeView,
-  Dialog,
   EmptyState,
   KeyValue,
   LineChart,
@@ -30,55 +29,27 @@ import { Missing } from "../universe-shared/UniversePicker";
 import { datasetsLine, filterWords, resolveUniverse } from "../universe-shared/resolve";
 import { pageAddress } from "./pageModel";
 
-// S-05: one alpha (Spec 16 section 18.5): its latest backtest, parameters, source and runs. On the PC it is a
-// dialog over the library (`/research/alphas?alpha=<name>`), on a phone its own screen (`/research/alphas/<name>`), on a tablet
-// the pane beside the list. The app only reads: Add to pool and Open in Studio are the PC's.
+// S-05: one alpha (Spec 16 section 18.5): its latest backtest, parameters, source and runs. On the PC the alpha has a
+// page of its own (alpha-detail/AlphaPage.tsx); this is the pane beside the list on a tablet and a phone's own screen
+// (`/research/alphas/<name>`). The app only reads: it opens nothing in Studio.
 
 export interface AlphaDetailViewProps {
   name: string;
   state: ScreenState<AlphaContent>;
   /** The markets with their symbol lists, to count the symbols; left out while they load. */
   markets?: readonly MarketSymbols[] | undefined;
-  /** The alpha is ticked for the pool already (PC). */
-  inPool?: boolean;
   /** The point the equity curve shows before anyone points at it, as a share along it (the gallery). */
   point?: number;
-  /** Close the dialog (PC), or go back to the library (phone). */
+  /** Close the pane (tablet), or go back to the library (phone). */
   onClose: () => void;
-  onTogglePool: () => void;
   onRetry: () => void;
   /** Go to an address of this app: a run, the runs of this alpha, Alpha Studio. */
   onAddress: (address: string) => void;
 }
 
 export function AlphaDetailView(props: AlphaDetailViewProps) {
-  const { platform, widthClass } = useDevice();
+  const { widthClass } = useDevice();
   const { name, state } = props;
-  const body = <Body {...props} />;
-  if (platform === "pc") {
-    return (
-      <Dialog
-        title={name}
-        icon="flask"
-        size="wide"
-        onClose={props.onClose}
-        actions={
-          <>
-            <Button
-              label={props.inPool ? "Remove from pool" : "Add to pool"}
-              icon={props.inPool ? "close" : "layers"}
-              variant="secondary"
-              onPress={props.onTogglePool}
-              disabled={state.status === "error" && !state.data}
-            />
-            <Button label="Open in Studio" icon="terminal" onPress={() => props.onAddress(pageAddress(name, "code"))} />
-          </>
-        }
-      >
-        {body}
-      </Dialog>
-    );
-  }
   const subtitle = state.data ? subtitleOf(state.data) : undefined;
   return (
     <Screen
@@ -88,7 +59,7 @@ export function AlphaDetailView(props: AlphaDetailViewProps) {
       {...(widthClass === "phone" ? { back: { label: "Alphas", onPress: props.onClose } } : {})}
       {...(state.stale && !state.error ? { aside: <Spinner label="Updating the alpha" /> } : {})}
     >
-      {body}
+      <Body {...props} />
     </Screen>
   );
 }

@@ -13,6 +13,8 @@ export interface Dispatched {
   where: string;
   /** The reason the main kept on the job: "only ready worker: X". */
   reason: string;
+  /** The command answered: the job is over. A "placement:" notice comes while it runs. */
+  ended: boolean;
 }
 
 export interface PlacementModel {
@@ -58,16 +60,21 @@ export function placementReducer(model: PlacementModel, action: PlacementAction)
   }
 }
 
+/** The place a reason names: "only ready worker: gpu-box" and "named by you: gpu-box" name the worker; every other reason is the main's. */
+function placeOfReason(reason: string): string {
+  return /^(?:named by you|only ready worker): (.+)$/.exec(reason)?.[1] ?? "the main";
+}
+
 /** The `dispatch` block of a command's answer, or the "placement: REASON (job ID)" notice it streams first. */
 export function dispatchedOf(value: unknown): Dispatched | null {
   if (typeof value === "string") {
     const found = /^placement: (.+) \(job ([^)\s]+)\)$/.exec(value);
-    return found?.[1] && found[2] ? { job_id: found[2], where: "", reason: found[1] } : null;
+    return found?.[1] && found[2] ? { job_id: found[2], where: placeOfReason(found[1]), reason: found[1], ended: false } : null;
   }
   if (value && typeof value === "object") {
     const block = value as Record<string, unknown>;
     if (typeof block.job_id === "string" && typeof block.placement === "string") {
-      return { job_id: block.job_id, where: typeof block.where === "string" ? block.where : "", reason: block.placement };
+      return { job_id: block.job_id, where: typeof block.where === "string" ? block.where : "", reason: block.placement, ended: true };
     }
   }
   return null;

@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
+import type { Period } from "../../design/contract/researchHome";
 import {
   Badge,
   Button,
@@ -17,17 +18,17 @@ import {
   TextField,
   type MenuGroup,
 } from "../../design/primitives";
+import { withPeriod } from "../../design/primitives/period";
 import { ErrorText } from "../alphas/parts";
 import { useNow } from "../shared/clock";
 import { formatAgo } from "../shared/format";
 import type { AlphaPageData } from "./client";
-import { ALPHA_NAME, copyName, pageAddress, pageTabs, versionLabel, type PageTab, type PageVersion } from "./pageModel";
+import { ALPHA_NAME, PAGE_TABS, copyName, pageAddress, versionLabel, type PageTab, type PageVersion } from "./pageModel";
 
 // The alpha page (`/research/alphas/:name`), PC only: its header, and under it the tabs. Results is the page (the latest
 // backtest, its three curves and the runs of the alpha); Setup and Optimize are built by the route and mounted here; Code
-// (the file, its checks and the Studio's run) shows only when the address opens it. The tab is in the address. The header
-// has the Version menu (the stored sources of `alphas versions`; an older one opens read only), and the More menu: Show the
-// code, Duplicate (`alphas duplicate`), Archive (`alphas archive`, after a confirm) and Copy id.
+// is the file, read only, with its checks. The tab is in the address. The header has the Version menu (the stored sources
+// of `alphas versions`; an older one opens read only), and the More menu: Duplicate (`alphas duplicate`), Archive (`alphas archive`, after a confirm) and Copy id.
 
 /** The run Run started was refused, or did not start: what the engine said. */
 export interface RunRefusal {
@@ -46,6 +47,10 @@ export interface AlphaPageViewProps {
   refusal: RunRefusal | null;
   /** The run Run repeats (`?from=<id>` of Run again), or null: Run takes the values the code declares. */
   again?: string | null | undefined;
+  /** Why Run is off, in words; null when it can start. */
+  block: string | null;
+  /** The period of the runs table, which Paper keeps. */
+  period?: Period | undefined;
   onTab: (tab: PageTab) => void;
   onRun: () => void;
   onMenu: (id: string) => void;
@@ -66,7 +71,6 @@ function menuOf(props: Pick<AlphaPageViewProps, "onDuplicate" | "onArchive">): M
     {
       id: "alpha",
       items: [
-        { id: "code", label: "Show the code", icon: "file" },
         ...(props.onDuplicate ? [{ id: "duplicate", label: "Duplicate", icon: "layers" as const }] : []),
         ...(props.onArchive ? [{ id: "archive", label: "Archive", icon: "trash" as const, danger: true }] : []),
         { id: "copy", label: "Copy id", icon: "copy" },
@@ -145,7 +149,6 @@ function Page(props: AlphaPageViewProps & { data: AlphaPageData; refreshing: boo
   const chip = stateChip(data, running !== null);
   const last = data.runs[0];
   const subtitle = [last ? `Last run ${last.id}, ${formatAgo(last.created, now)}` : "Never run", alpha.file ?? `alphas/${alpha.name}.py`].join(", ");
-  const tabs = pageTabs(tab);
   const [opened, setOpened] = useState<Opened>(null);
   const version = versionLabel(data.versions);
 
@@ -200,8 +203,8 @@ function Page(props: AlphaPageViewProps & { data: AlphaPageData; refreshing: boo
       aside={
         <>
           {props.refreshing ? <Spinner label="Updating the alpha" /> : null}
-          <Button label="Run" icon="play" busy={running !== null} onPress={props.onRun} />
-          <Button label="Optimize" icon="optimize" variant="secondary" onPress={() => props.onTab("optimize")} />
+          <Button label="Run" icon="play" disabled={props.block !== null} busy={running !== null} onPress={props.onRun} />
+          <Button label="Paper" icon="runs" variant="secondary" onPress={() => props.onAddress(props.period ? withPeriod("/research/runs?kind=paper", props.period) : "/research/runs?kind=paper")} />
           <Menu label="More about this alpha" icon="more" iconOnly look="button" groups={menuOf(props)} onPick={pick} align="end" />
         </>
       }
@@ -235,10 +238,11 @@ function Page(props: AlphaPageViewProps & { data: AlphaPageData; refreshing: boo
           ) : null}
           <Badge label={chip.label} tone={chip.tone} dot announce={running !== null} />
           {alpha.tags.map((tag) => (
-            <Badge key={tag} label={tag} quiet />
+            <Badge key={tag} label={tag} quiet verbatim />
           ))}
           {alpha.description !== "" ? <Text size="sm" tone="muted">{alpha.description}</Text> : null}
         </Stack>
+        {props.block !== null && running === null ? <Text size="sm" tone="warning">{`Run is off. ${props.block}`}</Text> : null}
         {props.again ? (
           <Text size="sm" tone="muted">{`Run repeats run ${props.again}: its dataset, its days, its profile and its parameter values.`}</Text>
         ) : null}
@@ -259,7 +263,7 @@ function Page(props: AlphaPageViewProps & { data: AlphaPageData; refreshing: boo
             </Stack>
           </Notice>
         ) : null}
-        <Tabs label={`${alpha.name} pages`} tabs={tabs} active={tab} onSelect={(id) => props.onTab(tabs.find((candidate) => candidate.id === id)?.id ?? "results")}>
+        <Tabs label={`${alpha.name} pages`} tabs={PAGE_TABS} active={tab} onSelect={(id) => props.onTab(PAGE_TABS.find((candidate) => candidate.id === id)?.id ?? "results")}>
           {props.body}
         </Tabs>
       </Stack>
