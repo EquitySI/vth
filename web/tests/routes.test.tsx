@@ -163,8 +163,8 @@ const OLD: [string, string][] = [
   ["/connectors?account=binance:main", "/live/accounts?account=binance:main"],
   ["/connections", "/live/connectors?view=export"],
   ["/connections?tab=acting", "/live/connectors?view=export&tab=acting"],
-  ["/paper", "/research/alphas"],
-  ["/paper?session=s1", "/research/alphas"],
+  ["/paper", "/research/runs?kind=paper"],
+  ["/paper?session=s1", "/research/runs?kind=paper"],
   // The Data section of the old Settings is the Storage panel of Datasets, in one step.
   ["/settings?section=data", "/research/datasets?panel=storage"],
   ["/settings?section=data#top", "/research/datasets?panel=storage#top"],

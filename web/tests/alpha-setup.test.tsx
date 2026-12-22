@@ -9,9 +9,6 @@ import { GPU } from "./fixtures/workers";
 // later (the checks and the size of the run are the engine's answer), a refused setup with Run off, the question above
 // the cap, and the run matrix filled cell by cell from the streamed `alphas setup NAME --run`.
 
-vi.mock("@monaco-editor/react", () => ({ default: () => <div data-testid="editor" /> }));
-vi.mock("../src/editor/monaco", () => ({ monaco: { KeyMod: { CtrlCmd: 1 }, KeyCode: { KeyS: 2, Enter: 3 } } }));
-vi.mock("../src/editor/providers", () => ({ registerProviders: vi.fn(), setMarkers: vi.fn() }));
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
   appStatus: vi.fn(async () => ({ pbt: null, home: "/tmp/vt-home", version: null })),
@@ -317,7 +314,7 @@ describe("Run on", () => {
     await waitFor(() => expect(pc.streamed).toHaveLength(1));
     expect(flagsOf(pc.streamed[0], "--on")).toEqual(["auto"]);
     await act(async () => pc.emit?.({ event: "notice", message: "placement: only ready worker: gpu-box (job j_setup0001)" }));
-    expect(await screen.findByText("Placed: only ready worker: gpu-box.")).toBeInTheDocument();
+    expect(await screen.findByText("Running on gpu-box.")).toBeInTheDocument();
     press("Open job j_setup0001");
     await waitFor(() => expect(address()).toBe("/jobs/j_setup0001"));
   });

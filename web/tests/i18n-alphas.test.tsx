@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { RouterProvider, createMemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
+import { DeviceProvider } from "../src/design/primitives";
 import { I18nBridge } from "../src/i18n";
 import { TERMS } from "../src/i18n/terms";
 import { traceTranslations, translate } from "../src/i18n/translate";
@@ -87,6 +88,7 @@ const transport: Transport = {
   },
 };
 
+/** `?open=` is the pane of a tablet; a PC opens the alpha's own page. */
 function renderAt(locale: Locale, address: string, library: Record<string, unknown>[] = LIBRARY) {
   localStorage.setItem(LOCALE_KEY, locale);
   setTransport({ ...transport, run: (argv, stdin) => (argv[0] === "alphas" && argv[1] === "library" ? Promise.resolve(ok({ items: library })) : transport.run(argv, stdin)) });
@@ -95,7 +97,9 @@ function renderAt(locale: Locale, address: string, library: Record<string, unkno
     <I18nProvider>
       <I18nBridge>
         <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-          <RouterProvider router={createMemoryRouter(list, { initialEntries: [address] })} />
+          <DeviceProvider value={address.includes("open=") ? { platform: "app", widthClass: "tablet" } : { platform: "pc", widthClass: "tabletWide" }}>
+            <RouterProvider router={createMemoryRouter(list, { initialEntries: [address] })} />
+          </DeviceProvider>
         </QueryClientProvider>
       </I18nBridge>
     </I18nProvider>,
@@ -119,13 +123,12 @@ function textsOf(root: ParentNode): string[] {
   const found = new Set<string>();
   // The words of one element are one text, as the translator reads them.
   for (const element of root.querySelectorAll<HTMLElement>("*")) {
-    // The weighted pool is the earlier pages' component: it speaks through `lib/i18n`, and its own test has both locales.
-    if (element.closest("[translate=no], script, style, [data-testid=combiner]")) continue;
+    if (element.closest("[translate=no], script, style")) continue;
     const own = [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent ?? "").join("").replace(/\s+/g, " ").trim();
     if (own !== "") found.add(own);
   }
   for (const element of root.querySelectorAll<HTMLElement>("*")) {
-    if (element.closest("[translate=no], [data-testid=combiner]")) continue;
+    if (element.closest("[translate=no]")) continue;
     for (const name of NAMED) {
       const value = element.getAttribute(name)?.trim();
       if (value) found.add(value);
@@ -206,7 +209,7 @@ describe("every text of the alpha screens has a Vietnamese entry", () => {
   it("the detail of an alpha over instruments, of one with a universe, of one with no backtest, and of one that is gone", async () => {
     const out: string[] = [];
     for (const name of ["ema_cross", "uni_alpha", "none_alpha"]) {
-      out.push(...(await findings(`/research/alphas?open=${name}`, () => screen.findByRole("dialog").then((box) => within(box).findByText(name === "none_alpha" ? "No backtest of this alpha yet" : name === "uni_alpha" ? "1 symbol is not downloaded" : "Latest backtest")))).map((text) => `${name}: ${text}`));
+      out.push(...(await findings(`/research/alphas?open=${name}`, () => screen.findByText(name === "none_alpha" ? "No backtest of this alpha yet" : name === "uni_alpha" ? "1 symbol is not downloaded" : "Latest backtest"))).map((text) => `${name}: ${text}`));
       cleanup();
     }
     expect(out.join(" | ")).toBe("");
@@ -238,9 +241,8 @@ describe("Vietnamese", () => {
 
   it("the detail is in Vietnamese and keeps names and code as they are", async () => {
     renderAt("vi", "/research/alphas?open=ema_cross");
-    const box = await screen.findByRole("dialog");
-    await waitFor(() => expect(within(box).queryByText("Latest backtest")).toBeNull());
-    expect(within(box).getByText(/register_alpha/)).toBeTruthy();
+    expect(await screen.findByText(/register_alpha/)).toBeTruthy();
+    expect(screen.queryByText("Latest backtest")).toBeNull();
     expect(body()).not.toContain("Open in Studio");
   });
 

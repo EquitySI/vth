@@ -1,7 +1,7 @@
 import { act, cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setTransport } from "../src/api/transport";
-import { address, callsOf, flagsOf, openPage, optimizationRow, pc, runRow } from "./fixtures/alphaPage";
+import { address, callsOf, flagsOf, ok, openPage, optimizationRow, pc, runRow, setupAnswer } from "./fixtures/alphaPage";
 import { GPU } from "./fixtures/workers";
 
 // The Optimize tab (`?tab=optimize`) on a fake PC: the optimizations of this alpha, and Run optimize, whose form is filled
@@ -59,7 +59,33 @@ describe("the form from the declaration", () => {
   });
 });
 
+describe("a true or false parameter", () => {
+  it("is a choice of the two, not a text", async () => {
+    const flag = { name: "invert", kind: "bool", default: false, choices: null, min: null, max: null, step: null, grid_from: null, grid_to: null };
+    openPage(OPTIMIZE, { runs: [], row: { params: [{ name: "invert", type: "bool", default: false, choices: null }] }, setup: () => ok(setupAnswer({ spec: { ...setupAnswer().spec, params: [flag] } })) });
+    await form();
+    fireEvent.click(screen.getByRole("combobox", { name: "Value of invert" }));
+    fireEvent.click(await screen.findByRole("option", { name: "true" }));
+    await waitFor(() => expect(flagsOf(previews().at(-1), "--grid")).toContain("invert=true"));
+  });
+});
+
+describe("loading", () => {
+  it("draws the list and the settings as loading parts", async () => {
+    openPage(OPTIMIZE, { gates: { "metrics list": () => new Promise<void>(() => undefined) } });
+    expect(await screen.findByRole("status", { name: "Loading the optimizations of this alpha" })).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Loading the settings" })).toBeInTheDocument();
+  });
+});
+
 describe("the optimizations of the alpha", () => {
+  it("shows the best Sharpe ratio of each, on the test side", async () => {
+    openPage(OPTIMIZE, { runs: [optimizationRow("o_newest00")] });
+    const list = await screen.findByRole("table", { name: "Optimize runs of setup_mom" });
+    expect(within(list).getByRole("columnheader", { name: /^Best Sharpe ratio/ })).toBeInTheDocument();
+    expect(within(list).getByText("0.70")).toBeInTheDocument();
+  });
+
   it("lists them, newest first, with the form closed until Run optimize", async () => {
     openPage(OPTIMIZE, { runs: [optimizationRow("o_newest00"), runRow("r_latest00")] });
     const list = await screen.findByRole("table", { name: "Optimize runs of setup_mom" });
@@ -103,11 +129,32 @@ describe("starting", () => {
     expect(pc.streamed[0]).not.toContain("--on");
     expect(flagsOf(pc.streamed[0], "--grid")).toContain("window=10..20:5");
     pc.runs = [optimizationRow("o_started0", { state: "running", metrics: null })];
-    expect(await screen.findByRole("heading", { name: "Optimization o_started0" }, { timeout: 8000 })).toBeInTheDocument();
+    expect(await screen.findByRole("progressbar", { name: "Trials tried" }, { timeout: 8000 })).toBeInTheDocument();
     expect(address()).toBe(OPTIMIZE);
     expect(screen.queryByRole("table", { name: "Parameters to search" })).toBeNull();
-    fireEvent.click(await screen.findByRole("button", { name: "Open its page optimization o_started0" }, { timeout: 8000 }));
+    // Its title, its settings and its charts are on its own page.
+    expect(screen.queryByRole("heading", { name: "Optimization o_started0" })).toBeNull();
+    expect(screen.queryByText("Settings")).toBeNull();
+    // When it ends the list above says so, and Open the page leads to the rest.
+    pc.runs = [optimizationRow("o_started0")];
+    await act(async () => pc.finish?.({ ok: true, schema: "vt.optimize.v1", data: { run_id: "o_started0" } }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open the page optimization o_started0" }, { timeout: 8000 }));
     await waitFor(() => expect(address()).toBe("/research/optimize/o_started0"));
+  });
+
+  it("the list above shows the end of the run started here", async () => {
+    openPage(OPTIMIZE, { runs: [] });
+    await form();
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    fireEvent.click(startButton());
+    await waitFor(() => expect(pc.streamed).toHaveLength(1));
+    pc.runs = [optimizationRow("o_started0", { state: "running", metrics: null })];
+    const list = await screen.findByRole("table", { name: "Optimize runs of setup_mom" }, { timeout: 8000 });
+    expect(await within(list).findByText("Running")).toBeInTheDocument();
+    await screen.findByRole("progressbar", { name: "Trials tried" }, { timeout: 8000 });
+    pc.runs = [optimizationRow("o_started0")];
+    await act(async () => pc.finish?.({ ok: true, schema: "vt.optimize.v1", data: { run_id: "o_started0" } }));
+    expect(await within(list).findByText("Finished")).toBeInTheDocument();
   });
 
   it("asks first when the grid is above the cap, and runs every trial on yes", async () => {
@@ -115,13 +162,14 @@ describe("starting", () => {
     await form();
     await waitFor(() => expect(startButton()).toBeEnabled());
     fireEvent.click(startButton());
-    const dialog = await screen.findByRole("dialog", { name: "Run 320 trials?" });
+    const dialog = await screen.findByRole("dialog", { name: "This grid is above the cap" });
+    expect(within(dialog).getByText(/^Run tries all 320: the engine cannot keep only the first 200\./)).toBeInTheDocument();
     expect(pc.streamed).toEqual([]);
     fireEvent.click(within(dialog).getByRole("button", { name: "Change the grid" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(pc.streamed).toEqual([]);
     fireEvent.click(startButton());
-    fireEvent.click(within(await screen.findByRole("dialog", { name: "Run 320 trials?" })).getByRole("button", { name: "Run 320 trials" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "This grid is above the cap" })).getByRole("button", { name: "Run 320 trials" }));
     await waitFor(() => expect(pc.streamed).toHaveLength(1));
   });
 
@@ -143,7 +191,8 @@ describe("an earlier optimization's settings", () => {
   it("?from= fills the form with its settings and says so", async () => {
     openPage(`${OPTIMIZE}&from=o_earlier0`, { runs: [earlier()] });
     await form();
-    expect(screen.getByText("The settings of optimization o_earlier0. Change any of them, then Start.")).toBeInTheDocument();
+    expect(screen.getByText("Settings of o_earlier0")).toBeInTheDocument();
+    expect(screen.getByText(/^These are the settings of that optimization\./)).toBeInTheDocument();
     expect(screen.getByLabelText("window from")).toHaveValue("15");
     expect(screen.getByLabelText("window to")).toHaveValue("35");
   });
@@ -171,6 +220,14 @@ describe("an earlier optimization's settings", () => {
 });
 
 describe("Run on", () => {
+  it("asks each worker for every dataset the alpha reads, not only the first", async () => {
+    openPage(OPTIMIZE, { runs: [], nodes: [GPU], row: { data: { instruments: ["vnx-1d", "btc-1h"] } } });
+    await form();
+    // gpu-box holds vnx-1d only: with the first dataset alone it would be the ready one.
+    expect(await screen.findByText(/btc-1h/)).toBeInTheDocument();
+    expect(screen.queryByText("Auto: only ready worker, gpu-box.")).toBeNull();
+  });
+
   it("with one ready worker the optimization goes there with --on auto, and the job opens from its line", async () => {
     openPage(OPTIMIZE, { runs: [], nodes: [GPU] });
     await form();

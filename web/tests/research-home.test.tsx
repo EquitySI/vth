@@ -385,7 +385,7 @@ describe("realtime", () => {
     expect(await screen.findByText("r_old00000")).toBeInTheDocument();
     rerender(view([job("succeeded")]));
     expect(await screen.findByText("r_new00000")).toBeInTheDocument();
-    expect(await screen.findByText("Updated: Latest runs, Best alphas")).toBeInTheDocument();
+    expect(await screen.findByText("Updated: Latest runs, Best alphas, Running and queued")).toBeInTheDocument();
     const row = screen.getByText("r_new00000").closest("li") as HTMLElement;
     expect(within(row).getByText("New")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Mark as seen" }));

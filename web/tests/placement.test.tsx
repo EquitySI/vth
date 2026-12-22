@@ -121,7 +121,7 @@ describe("the block on a form", () => {
     expect(screen.getByText("Auto: only ready worker, gpu-box.")).toBeInTheDocument();
     expect(seen.at(-1)).toEqual(["--on", "auto"]);
     fireEvent.click(screen.getByRole("button", { name: "answered" }));
-    expect(screen.getByText("Placed on gpu-box (n_gpu): only ready worker: gpu-box.")).toBeInTheDocument();
+    expect(screen.getByText("Running on gpu-box.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Open job/ })).toBeInTheDocument();
   });
 

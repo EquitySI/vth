@@ -3,7 +3,7 @@ import { alphaSetupArgv } from "../src/api/alphas";
 import type { RunRow } from "../src/api/runs-types";
 import type { OptimizeOptions } from "../src/design/contract/optimize";
 import { draftFromSpec, declaredText, initialTabLocal, needsCapAnswer, paramFromSpec, tabReducer } from "../src/screens/alpha-detail/optimize/optimizeModel";
-import { failedOf, latestOf, pageAddress, pageRunOf, pageTabOf, pageTabs, paramChips, runsPage } from "../src/screens/alpha-detail/pageModel";
+import { failedOf, latestOf, pageAddress, pageRunOf, pageTabOf, PAGE_TABS, paramChips, runsPage } from "../src/screens/alpha-detail/pageModel";
 import { askOf, cellOf, cellsOf, initialModel, planText, reducer, refusedFor, runBlock } from "../src/screens/alpha-detail/setup/setupModel";
 import { initialModel as initialForm } from "../src/screens/optimize/form";
 import { periodOf, periodRange } from "../src/screens/alpha-detail/setup/setupTime";
@@ -15,9 +15,8 @@ import { PARAMS, optimizationRow, plan, runRow, setupAnswer } from "./fixtures/a
 const row = (value: Record<string, unknown>) => value as unknown as RunRow;
 
 describe("the tabs", () => {
-  it("shows Code only when it is the tab open", () => {
-    expect(pageTabs("results").map((tab) => tab.id)).toEqual(["results", "setup", "optimize"]);
-    expect(pageTabs("code").map((tab) => tab.id)).toEqual(["results", "setup", "optimize", "code"]);
+  it("are always the four of the design, Code last", () => {
+    expect(PAGE_TABS.map((tab) => tab.id)).toEqual(["results", "setup", "optimize", "code"]);
   });
 
   it("reads the tab of the address; an old Studio address opens the code", () => {
@@ -25,7 +24,8 @@ describe("the tabs", () => {
     expect(pageTabOf(new URLSearchParams("tab=setup"))).toBe("setup");
     expect(pageTabOf(new URLSearchParams("tab=nonsense"))).toBe("results");
     expect(pageTabOf(new URLSearchParams("panel=problems"))).toBe("code");
-    expect(pageTabOf(new URLSearchParams("run=r_1"))).toBe("code");
+    expect(pageTabOf(new URLSearchParams("panel=result"))).toBe("results");
+    expect(pageTabOf(new URLSearchParams("run=r_1"))).toBe("results");
   });
 
   it("writes Results as the bare address", () => {

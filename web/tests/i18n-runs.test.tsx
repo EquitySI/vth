@@ -3,7 +3,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { RouterProvider, createMemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
-import { RiskPanel } from "../src/components/RiskPanel";
 import { I18nBridge } from "../src/i18n";
 import { TERMS } from "../src/i18n/terms";
 import { traceTranslations, translate } from "../src/i18n/translate";
@@ -11,12 +10,12 @@ import { I18nProvider, LOCALE_KEY, type Locale } from "../src/lib/i18n";
 import { runsRoutes } from "../src/routes/runs";
 import { resetOptimizeApi } from "../src/screens/optimize/client";
 import { forgetCurrencies } from "../src/screens/runs/client";
-import { body, renderIn } from "./fixtures/research";
+import { body } from "./fixtures/research";
 
 // The runs screens (S-08 to S-11) in both languages: English stays the default, the Vietnamese follows `vt-locale`, and
 // every text of the screens has a Vietnamese entry unless it is a quant, trading or platform term or data. The texts are read
 // from the page in English and looked up as the Vietnamese page would look them up. The components these screens do not own
-// (MetricsGrid, RiskPanel, JobProgress) keep their cases.
+// (MetricsGrid, JobProgress) keep their cases.
 
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
@@ -183,14 +182,6 @@ describe("English stays the default", () => {
     expect(await screen.findByRole("button", { name: "New optimize" })).toBeTruthy();
   });
 
-  it("RiskPanel", () => {
-    renderIn("en", <RiskPanel value={{}} onChange={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: /Risk controls/ }));
-    expect(screen.getByLabelText("Stop loss %")).toBeTruthy();
-    expect(screen.getByLabelText("Max gross leverage")).toBeTruthy();
-    expect(screen.getAllByPlaceholderText("off").length).toBeGreaterThan(0);
-    expect(screen.getAllByRole("option", { name: "default" }).length).toBe(2);
-  });
 });
 
 describe("every text of the runs screens has a Vietnamese entry", () => {
@@ -257,18 +248,4 @@ describe("Vietnamese", () => {
     expect(body()).toContain("Sharpe");
   });
 
-  it("RiskPanel translates its prose and keeps its terms", () => {
-    renderIn("vi", <RiskPanel value={{}} onChange={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: /Risk controls/ }));
-    expect(screen.getByLabelText("Stop-loss %")).toBeTruthy();
-    expect(screen.getByLabelText("Take-profit %")).toBeTruthy();
-    expect(screen.getByLabelText("Trailing stop %")).toBeTruthy();
-    expect(screen.getByLabelText("Max gross leverage")).toBeTruthy();
-    expect(screen.getByLabelText("Giới hạn lỗ trong ngày %")).toBeTruthy();
-    expect(screen.getByText(/Chế độ position/)).toBeTruthy();
-    expect(screen.getAllByPlaceholderText("tắt").length).toBeGreaterThan(0);
-    expect(screen.getAllByRole("option", { name: "mặc định" }).length).toBe(2);
-    expect(screen.getByRole("option", { name: "LONG_SHORT_BALANCED" })).toBeTruthy();
-    expect(body()).not.toMatch(/risk\.\w+\.(label|hint)/);
-  });
 });

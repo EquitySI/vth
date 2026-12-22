@@ -5,11 +5,8 @@ import { address, callsOf, fail, flagsOf, ok, openPage, pc, runRow } from "./fix
 
 // The alpha page (`/research/alphas/:name`) on a fake PC: Results is the default tab, with the numbers and the three
 // curves of the latest backtest and the runs of the alpha; Run starts `alphas setup NAME --run --mode one` and follows
-// it, a refusal says why; the Code tab stays hidden until the address or the menu opens it.
+// it, a refusal says why; the Code tab is always there, last (tests/studio.test.tsx covers what it holds).
 
-vi.mock("@monaco-editor/react", () => ({ default: () => <div data-testid="editor" /> }));
-vi.mock("../src/editor/monaco", () => ({ monaco: { KeyMod: { CtrlCmd: 1 }, KeyCode: { KeyS: 2, Enter: 3 } } }));
-vi.mock("../src/editor/providers", () => ({ registerProviders: vi.fn(), setMarkers: vi.fn() }));
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
   appStatus: vi.fn(async () => ({ pbt: null, home: "/tmp/vt-home", version: null })),
@@ -35,10 +32,10 @@ const ready = async () => {
 const tabNames = () => within(screen.getByRole("tablist")).getAllByRole("tab").map((tab) => tab.textContent);
 
 describe("the page and its tabs", () => {
-  it("opens on Results, with Setup and Optimize beside it and no Code tab", async () => {
+  it("opens on Results, with Setup, Optimize and Code beside it", async () => {
     openPage();
     expect(await ready()).toBeInTheDocument();
-    expect(tabNames()).toEqual(["Results", "Setup", "Optimize"]);
+    expect(tabNames()).toEqual(["Results", "Setup", "Optimize", "Code"]);
     expect(screen.getByRole("tab", { name: "Results" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("Backtested")).toBeInTheDocument();
     expect(screen.getByText(/Last run r_latest00, .*, alphas\/setup_mom\.py/)).toBeInTheDocument();
@@ -53,30 +50,32 @@ describe("the page and its tabs", () => {
     await waitFor(() => expect(address()).toBe("/research/alphas/setup_mom"));
   });
 
-  it("Optimize in the header goes to the Optimize tab", async () => {
-    openPage();
+  it("Paper in the header opens the paper runs, in the period of the page", async () => {
+    openPage("/research/alphas/setup_mom?period=30d");
     await ready();
-    fireEvent.click(screen.getByRole("button", { name: "Optimize" }));
-    await waitFor(() => expect(address()).toBe("/research/alphas/setup_mom?tab=optimize"));
+    expect(screen.queryByRole("button", { name: "Optimize" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Paper" }));
+    await waitFor(() => expect(address()).toBe("/research/runs?kind=paper&period=30d"));
   });
 
-  it("shows the Code tab only when the address asks for it, and the menu opens it", async () => {
+  it("the Code tab opens from the address and by a press", async () => {
     openPage("/research/alphas/setup_mom?tab=code");
     expect(await screen.findByRole("tab", { name: "Code" })).toHaveAttribute("aria-selected", "true");
-    expect(await screen.findByTestId("editor")).toBeInTheDocument();
+    expect(await screen.findByRole("toolbar", { name: "Code actions" })).toBeInTheDocument();
     cleanup();
     openPage();
     await ready();
-    expect(screen.queryByRole("tab", { name: "Code" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "More about this alpha" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Show the code" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Code" }));
     await waitFor(() => expect(address()).toBe("/research/alphas/setup_mom?tab=code"));
-    expect(await screen.findByRole("tab", { name: "Code" })).toBeInTheDocument();
   });
 
-  it("an address the Studio wrote (`?run=`) still opens the code", async () => {
-    openPage("/research/alphas/setup_mom?run=r_latest00");
+  it("an address the old Studio wrote opens the code on its check (`?panel=`), or Results (`?run=`)", async () => {
+    openPage("/research/alphas/setup_mom?panel=validate");
     expect(await screen.findByRole("tab", { name: "Code" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("radio", { name: "Validate" })).toBeChecked();
+    cleanup();
+    openPage("/research/alphas/setup_mom?run=r_latest00");
+    expect(await screen.findByRole("tab", { name: "Results" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("says there is no such alpha, with the way back", async () => {
@@ -250,14 +249,14 @@ describe("the header: Version, Duplicate, Archive and Copy id", () => {
     expect(screen.queryByRole("button", { name: /Version$/ })).toBeNull();
   });
 
-  it("offers Show the code, Duplicate, Archive and Copy id, and Copy id copies the name", async () => {
+  it("offers Duplicate, Archive and Copy id, and Copy id copies the name", async () => {
     const write = vi.fn(async () => undefined);
     Object.defineProperty(window.navigator, "clipboard", { value: { writeText: write }, configurable: true });
     openPage();
     await ready();
     fireEvent.click(screen.getByRole("button", { name: "More about this alpha" }));
     const items = (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
-    expect(items).toEqual(["Show the code", "Duplicate", "Archive", "Copy id"]);
+    expect(items).toEqual(["Duplicate", "Archive", "Copy id"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Copy id" }));
     expect(write).toHaveBeenCalledWith("setup_mom");
   });

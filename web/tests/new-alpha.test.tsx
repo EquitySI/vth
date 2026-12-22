@@ -18,9 +18,6 @@ vi.mock("../src/api/desktop", () => ({
   pickFile: vi.fn(async () => null),
   pickFolder: vi.fn(async () => null),
 }));
-vi.mock("@monaco-editor/react", () => ({ default: () => <div data-testid="editor" /> }));
-vi.mock("../src/editor/monaco", () => ({ monaco: { KeyMod: { CtrlCmd: 1 }, KeyCode: { KeyS: 2, Enter: 3 } } }));
-vi.mock("../src/editor/providers", () => ({ registerProviders: vi.fn(), setMarkers: vi.fn() }));
 
 const ok = (data: unknown): Envelope => ({ ok: true, schema: "vt.ok.v1", data });
 const fail = (code: string, message: string): Envelope => ({ ok: false, schema: "vt.error.v1", error: { code, message } });
@@ -130,7 +127,7 @@ describe("what New alpha sends", () => {
     expect(await screen.findByText("2 symbols from 1 dataset: Binance Spot")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: /Trend/ }));
     fireEvent.click(screen.getByRole("button", { name: "Create alpha" }));
-    await waitFor(() => expect(address()).toBe("/research/alphas/gap_fade?tab=code"));
+    await waitFor(() => expect(address()).toBe("/research/alphas/gap_fade"));
     const [made] = callsOf("alphas new");
     expect(made?.slice(0, 5)).toEqual(["alphas", "new", "gap_fade", "--template", "trend"]);
     expect(made?.[5]).toBe("--data");
@@ -215,7 +212,7 @@ describe("what New alpha sends", () => {
     fireEvent.click(create);
     await waitFor(() => expect(callsOf("alphas new")).toHaveLength(1));
     release();
-    await waitFor(() => expect(address()).toBe("/research/alphas/gap_fade?tab=code"));
+    await waitFor(() => expect(address()).toBe("/research/alphas/gap_fade"));
     expect(callsOf("alphas new")).toHaveLength(1);
   });
 
@@ -320,7 +317,7 @@ describe("New alpha with no network (QA-05 N-02)", () => {
     expect(await screen.findByText("2 symbols from 1 dataset: sample_panel (local dataset)")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Create alpha" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Create alpha" }));
-    await waitFor(() => expect(address()).toBe("/research/alphas/panel_alpha?tab=code"));
+    await waitFor(() => expect(address()).toBe("/research/alphas/panel_alpha"));
     const [made] = callsOf("alphas new");
     expect(made?.slice(0, 3)).toEqual(["alphas", "new", "panel_alpha"]);
     expect(JSON.parse(made?.[made.indexOf("--data") + 1] ?? "{}")).toEqual({ instruments: ["BTCUSDT", "ETHUSDT"], interval: "60m" });
@@ -331,7 +328,7 @@ describe("New alpha with no network (QA-05 N-02)", () => {
     fireEvent.change(await name(), { target: { value: "spot_alpha" } });
     await tickMarket(/^Binance Spot/);
     fireEvent.click(screen.getByRole("button", { name: "Create alpha" }));
-    await waitFor(() => expect(address()).toBe("/research/alphas/spot_alpha?tab=code"));
+    await waitFor(() => expect(address()).toBe("/research/alphas/spot_alpha"));
     const [made] = callsOf("alphas new");
     expect(JSON.parse(made?.[made.indexOf("--data") + 1] ?? "{}")).toEqual({
       universe: { bar: "1d", markets: ["binance_spot"], filter: { search: "", categories: [], top: null, min_value: null }, include: [], exclude: [] },
