@@ -32,7 +32,7 @@ test("flow 2: Validate checks the alpha and says what it measured", async ({ pag
   await page.goto("/research/alphas/sample_momentum?tab=code");
   await page.getByRole("toolbar", { name: "Code actions" }).getByRole("button", { name: "Validate" }).click();
   await expect(page.getByText("Validation passed")).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText("Lookback measured")).toBeVisible();
+  await expect(page.getByText(/Measured lookback: \d+ bars/)).toBeVisible();
   await shot(page, "studio-validate");
 });
 

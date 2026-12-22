@@ -123,28 +123,14 @@ test("search and sort stay in the address, and the addresses of today still work
   await expect(page.getByRole("heading", { level: 1, name: "e2e_reversion" })).toBeVisible();
 });
 
-test.describe("on a tablet", () => {
-  test.use({ viewport: { width: 1180, height: 820 }, hasTouch: true });
-
-  test("an alpha opens beside the library with its latest run and curve, its parameters, its source and its runs", async ({ page }) => {
-    const outside = watchOutside(page);
-    await page.goto("/research/alphas?open=e2e_momentum");
-    await expect(page.getByText("Latest backtest")).toBeVisible();
-    await expect(page.getByRole("img", { name: /Equity/ })).toBeVisible();
-    await expect(page.getByRole("button", { name: /^Open run [0-9a-f]{16}$/ }).first()).toBeVisible();
-    await expect(page.getByRole("region", { name: "Parameters" })).toBeVisible();
-    await expect(page.getByText("register_alpha").first()).toBeVisible();
-    await expect(page.getByRole("region", { name: "Runs of e2e_momentum" })).toBeVisible();
-    await shot(page, "detail");
-    expect(outside).toEqual([]);
-  });
-
-  test("an alpha with no backtest says so, and one with a universe names its data", async ({ page }) => {
-    await page.goto("/research/alphas?open=e2e_universe");
-    await expect(page.getByText("No backtest of this alpha yet")).toBeVisible();
-    await expect(page.getByText(/symbols? (is|are) not downloaded/)).toBeVisible();
-    await shot(page, "detail-empty");
-  });
+test("an alpha with no backtest says so on its page, and its Setup names the data of its universe", async ({ page }) => {
+  await page.goto("/research/alphas?open=e2e_universe");
+  await expect(page).toHaveURL(/\/research\/alphas\/e2e_universe$/);
+  await expect(page.getByText("This alpha has not run yet")).toBeVisible({ timeout: 30_000 });
+  await shot(page, "page-not-run");
+  await page.getByRole("button", { name: "Open Setup" }).click();
+  await expect(page).toHaveURL(/\/research\/alphas\/e2e_universe\?tab=setup$/);
+  await expect(page.getByRole("table", { name: "Data" })).toContainText("binance_spot_1d", { timeout: 30_000 });
 });
 
 test("two alphas added to the pool show the heat map and the members, and a member opens its page", async ({ page }) => {

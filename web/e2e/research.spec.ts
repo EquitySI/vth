@@ -115,7 +115,7 @@ test("New optimize asks for an alpha and opens its Optimize tab", async ({ page 
   await page.getByRole("button", { name: "New optimize" }).click();
   const dialog = page.getByRole("dialog", { name: "New optimize" });
   await expect(dialog).toBeVisible({ timeout: 30_000 });
-  await dialog.getByRole("button", { name: "Open the settings" }).click();
+  await dialog.getByRole("button", { name: "Open its Optimize tab" }).click();
   await expect(page).toHaveURL(/\/research\/alphas\/[^/?]+\?tab=optimize$/);
   await openTheForm(page);
   await expect(page.getByRole("button", { name: "Start", exact: true })).toBeVisible({ timeout: 30_000 });
