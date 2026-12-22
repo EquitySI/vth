@@ -73,6 +73,17 @@ def test_built_sandbox_connectors_are_registered_in_core() -> None:
             assert row.sandbox in ids, row.venue
 
 
+def test_binances_row_keeps_the_testnet_and_the_demo_connector_belongs_to_it() -> None:
+    row = {row.venue: row for row in VENUES}["binance"]
+    assert (row.sandbox, row.live) == ("binance-sandbox", "binance")
+    listed = {item["id"]: item for item in registry.describe_all()}
+    assert {name for name, item in listed.items() if item["venue"] == "binance"} == {
+        "binance",
+        "binance-demo",
+        "binance-sandbox",
+    }
+
+
 def test_capabilities_and_market_data_follow_section_15_2() -> None:
     by_name = {row.venue: row for row in VENUES}
     for row in VENUES:

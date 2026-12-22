@@ -54,7 +54,7 @@ def test_the_manifest_is_valid_and_holds_the_fund(document: dict[str, Any]) -> N
     assert all(shown.values())
     assert [row["key"] for row in document["accounts"]] == [
         "fake:demo",
-        "binance-sandbox:demo",
+        "binance-demo:demo",
         "dnse-sandbox:demo",
     ]
     assert all(row["paused"] is True for row in document["schedules"])
@@ -159,7 +159,7 @@ def test_the_list_gives_the_command_that_fits_each_account(document: dict[str, A
 
     assert commands(set()) == [
         None,
-        "vth connectors add binance-sandbox --account demo",
+        "vth connectors add binance-demo --account demo",
         "vth connectors add dnse-sandbox --account demo",
     ]
     assert commands({"dnse-sandbox:demo"})[2] == "vth connectors auth dnse-sandbox:demo"

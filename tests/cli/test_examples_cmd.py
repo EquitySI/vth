@@ -610,8 +610,8 @@ def test_the_list_shows_the_credentials_masked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     dummy = "dummy-value-for-a-test"
-    monkeypatch.setenv("VT_CONNECTORS_BINANCE_SANDBOX_API_KEY", dummy)
-    monkeypatch.delenv("VT_CONNECTORS_BINANCE_SANDBOX_API_SECRET", raising=False)
+    monkeypatch.setenv("VT_CONNECTORS_BINANCE_DEMO_API_KEY", dummy)
+    monkeypatch.delenv("VT_CONNECTORS_BINANCE_DEMO_API_SECRET", raising=False)
     code, out = vth(tmp_path, "examples", "list", "--json")
     assert code == 0
     assert dummy not in out
@@ -629,7 +629,33 @@ def test_the_list_shows_the_credentials_masked(
     assert code == 0
     assert dummy not in text
     assert "api_key set, api_secret not set" in text
-    assert "vth connectors add binance-sandbox --account demo" in text
+    assert "vth connectors add binance-demo --account demo" in text
+
+
+def test_the_binance_account_of_a_setup_is_the_demo_trading_one(
+    fund: tuple[Path, list[dict[str, Any]]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The command it gives the person adds it in demo-only mode; it is never enabled."""
+    home, lines = fund
+    told = [item["id"] for line in lines if line["event"] == "step" for item in line["items"]]
+    assert "binance-demo:demo" in told
+    assert not [name for name in told if name.startswith("binance-sandbox")]
+    guide = (home / "EXAMPLES.md").read_text(encoding="utf-8")
+    assert "vth connectors add binance-demo --account demo" in guide
+
+    monkeypatch.setenv("VT_DEMO_ONLY", "1")
+    added = tmp_path / "home"
+    row = data(added, "examples", "list")["accounts"][1]
+    assert row["command"] == "vth connectors add binance-demo --account demo"
+    command = [*row["command"].split()[1:], "--fields-file", "-", "--home", str(added)]
+    keys = json.dumps({"api_key": "fake-key-0001", "api_secret": "fake-secret-0001"})
+    assert CliRunner().invoke(app, command, input=keys).exit_code == 0
+    [account] = data(added, "connectors", "accounts")["accounts"]
+    assert (account["key"], account["environment"], account["live_enabled"]) == (
+        "binance-demo:demo",
+        "SANDBOX",
+        False,
+    )
 
 
 def test_the_text_of_a_setup_names_what_failed_and_what_waits(

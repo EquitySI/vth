@@ -411,8 +411,8 @@
       "needs_otp": false
     },
     {
-      "key": "binance-sandbox:demo",
-      "venue": "binance-sandbox",
+      "key": "binance-demo:demo",
+      "venue": "binance-demo",
       "kind": "sandbox",
       "needs_otp": false
     },

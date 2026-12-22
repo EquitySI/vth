@@ -359,7 +359,8 @@ class BinanceMock:
 
 
 class ContractCase(ConnectorContract):
-    """The core contract suite over ``BinanceSandbox`` and ``BinanceMock``."""
+    """The core contract suite over ``BinanceSandbox`` (or a subclass's ``connector_class``) and
+    ``BinanceMock``."""
 
     connector_class: type[Any] = BinanceSandbox
 
@@ -381,7 +382,7 @@ class ContractCase(ConnectorContract):
     def config(self) -> ConnectorConfig:
         # A page of two fills: three market fills need two pages, and a resume returns the rest.
         return ConnectorConfig(
-            connector_id="binance-sandbox",
+            connector_id=self.connector_class.id,
             account="main",
             environment=Environment.SANDBOX,
             fields=self.credentials(),

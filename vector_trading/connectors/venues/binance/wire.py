@@ -257,6 +257,13 @@ HOSTS: dict[Environment, tuple[str, ...]] = {
     ),
 }
 
+#: The host table of Demo Trading (``binance-demo``): a test system apart from the spot testnet,
+#: with its own host and keys, so neither connector's requests can reach the other's host.
+DEMO_HOSTS: dict[Environment, tuple[str, ...]] = {
+    Environment.SANDBOX: ("demo-api.binance.com",),
+    Environment.LIVE: HOSTS[Environment.LIVE],
+}
+
 #: No marker: Binance separates the testnet from production by host (C13).
 MARKERS: dict[str, str] = {}
 
@@ -322,6 +329,7 @@ def parse_fills_cursor(secret: str, account: str, cursor: str) -> dict[str, int]
 __all__ += [
     "DEFAULT_BAN_SECONDS",
     "DEFAULT_RATE_LIMIT_SECONDS",
+    "DEMO_HOSTS",
     "HOSTS",
     "MARKERS",
     "Context",
@@ -375,6 +383,15 @@ def _auth_failed(code: int) -> AuthFailed:
     if code == -2014:
         return AuthFailed(
             "Binance rejected the api_key format (-2014). Paste the whole API key and retry."
+        )
+    if code == -2015:
+        return AuthFailed(
+            "Binance rejected the API key (-2015): the key, its IP allowlist or its permissions "
+            "do not allow this call. Demo Trading keys and Spot Testnet keys are different, and "
+            "neither is a live key: 'binance-demo' takes a key made at "
+            "https://demo.binance.com/en/my/settings/api-management, 'binance-sandbox' one made "
+            "at https://testnet.binance.vision. Then add this machine's IP to the key's "
+            "allowlist, and enable reading (and Spot trading to place orders)."
         )
     return AuthFailed(
         f"Binance rejected the API key ({code}): the key, its IP allowlist or its permissions "

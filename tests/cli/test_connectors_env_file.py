@@ -1,4 +1,4 @@
-"""``connectors add|auth|test --fields-env-file``: the two demo connectors' keys from an env file.
+"""``connectors add|auth|test --fields-env-file``: the demo connectors' keys from an env file.
 
 Every value is fake and no test reaches a venue: the sign-ins run against ``BinanceMock`` and
 ``DnseMock`` behind ``httpx.MockTransport``. The one-time code is the DNSE mock's own, typed at
@@ -126,8 +126,9 @@ def stored_fields(home: Path, connector: str, account: str = "demo") -> dict[str
 # -- the alias map ---------------------------------------------------------------------------------
 
 
-def test_the_alias_map_is_the_two_demo_connectors_and_their_four_names() -> None:
+def test_the_alias_map_is_the_demo_connectors_and_their_four_names() -> None:
     assert {key: dict(value) for key, value in SANDBOX_ENV_ALIASES.items()} == {
+        "binance-demo": {"api_key": "BINANCE_API_KEY", "api_secret": "BINANCE_API_SECRET"},
         "binance-sandbox": {"api_key": "BINANCE_API_KEY", "api_secret": "BINANCE_API_SECRET"},
         "dnse-sandbox": {"api_key": "DNSE_API_KEY", "api_secret": "DNSE_API_SECRET"},
     }
@@ -362,6 +363,102 @@ def test_auth_takes_the_file_on_the_credentials_step(
     assert_no_value(out.stdout, out.stderr)
 
 
+class NowBinance(BinanceMock):
+    """The venue's time is the present, as the commands' own clock is."""
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.server_ms = int(datetime.now(UTC).timestamp() * 1000)
+        return super().handler(request)
+
+
+@pytest.fixture
+def demo_venue(monkeypatch: pytest.MonkeyPatch) -> BinanceMock:
+    """The network itself: every real HTTP transport, the demo guard's included, answers from the
+    mock, so the connector, its client and the guard are the ones a person runs."""
+    mock = NowBinance(api_key=BINANCE_KEY, api_secret=BINANCE_SECRET)
+
+    def network(*args: Any, **kwargs: Any) -> httpx.MockTransport:
+        return httpx.MockTransport(mock.handler)
+
+    monkeypatch.setattr(httpx, "AsyncHTTPTransport", network)
+    return mock
+
+
+DEMO = "binance-demo:demo"
+DEMO_ADD = ("connectors", "add", "binance-demo", "--account", "demo", "--env", "sandbox")
+PLANNED = {
+    "client_order_id": "env-file-demo-1",
+    "symbol": "BTCUSDT",
+    "side": "BUY",
+    "type": "LIMIT",
+    "qty": "0.001",
+    "limit_price": "20000",
+    "tif": "GTC",
+}
+
+
+def test_binance_demo_from_the_env_file_to_a_canceled_order_in_demo_only_mode(
+    pbt: Pbt,
+    home: Path,
+    tmp_path: Path,
+    typed: None,
+    demo_venue: BinanceMock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Add, auth, test, a planned limit order, the same order sent, its cancel: one host."""
+    monkeypatch.setenv("VT_DEMO_ONLY", "1")
+    path = str(binance_file(tmp_path))
+    texts: list[str] = []
+
+    def run(*args: str, input: str | None = None) -> dict[str, Any]:
+        out = pbt(*args, "--json", input=input)
+        texts.extend((out.stdout, out.stderr))
+        return ok(out)
+
+    assert run(*DEMO_ADD, "--fields-env-file", path)["key"] == DEMO
+    assert stored_fields(home, "binance-demo") == {
+        "api_key": BINANCE_KEY,
+        "api_secret": BINANCE_SECRET,
+    }
+    assert demo_venue.requests == []
+    assert run("connectors", "auth", DEMO)["authenticated"] is True
+    tested = run("connectors", "test", "binance-demo", "--fields-env-file", path)
+    assert (tested["accepted"], tested["kept"]) == (True, False)
+    run("connectors", "enable", DEMO, "--max-order-value", "100", "--caps-currency", "USDT")
+
+    order = json.dumps(PLANNED)
+    planned = run("connectors", "submit", DEMO, "--order", "-", input=order)
+    assert (planned["dry_run"], planned["would_submit"]) == (True, True)
+    assert demo_venue.writes == 0
+    sent = run("connectors", "submit", DEMO, "--order", "-", "--live", input=order)
+    assert sent["ack"]["client_order_id"] == "env-file-demo-1"
+    canceled = ("connectors", "cancel", DEMO, "--client-order-id", "env-file-demo-1")
+    run(*canceled)
+
+    writes = [(row.method, row.path) for row in demo_venue.requests if row.method != "GET"]
+    assert writes == [("POST", "/api/v3/order"), ("DELETE", "/api/v3/order")]
+    placed = next(row.params for row in demo_venue.requests if row.method == "POST")
+    assert (placed["side"], placed["type"], placed["price"]) == ("BUY", "LIMIT", "20000")
+    assert set(demo_venue.hosts) == {"demo-api.binance.com"}
+    assert all(row.path.startswith("/api/v3/") for row in demo_venue.requests)
+    assert_no_value(*texts)
+
+
+def test_a_testnet_key_at_binance_demo_fails_with_where_each_key_is_made(
+    pbt: Pbt, tmp_path: Path, typed: None, demo_venue: BinanceMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VT_DEMO_ONLY", "1")
+    other = env_file(tmp_path, "BINANCE_API_KEY=fake-testnet-key\nBINANCE_API_SECRET=fake-other\n")
+    ok(pbt(*DEMO_ADD, "--fields-env-file", str(other), "--json"))
+    out = pbt("connectors", "auth", DEMO, "--json")
+    error = document(out)["error"]
+    assert error["code"] == "CONNECTOR_AUTH_FAILED"
+    assert "Demo Trading keys and Spot Testnet keys are different" in error["message"]
+    assert "demo.binance.com" in error["message"] and "testnet.binance.vision" in error["message"]
+    assert "fake-testnet-key" not in out.stdout + out.stderr
+    assert "fake-other" not in out.stdout + out.stderr
+
+
 class NowClock(dnse_testing.MockClock):
     """The venue mock reads the same time as the service, which stamps the pending step."""
 
@@ -517,6 +614,7 @@ def vth(home: Path, *args: str, extra: dict[str, str] | None = None) -> Out:
 @pytest.mark.parametrize(
     ("connector", "names"),
     [
+        ("binance-demo", ("BINANCE_API_KEY", "BINANCE_API_SECRET")),
         ("binance-sandbox", ("BINANCE_API_KEY", "BINANCE_API_SECRET")),
         ("dnse-sandbox", ("DNSE_API_KEY", "DNSE_API_SECRET")),
     ],
