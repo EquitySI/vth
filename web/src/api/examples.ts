@@ -1,10 +1,12 @@
 /** The `vth examples` commands (Spec 18 section 8.3): `examples status`, and `examples generate` as a job whose step
- *  lines the screen follows. The job is the shell's too, so it is listed under Jobs while it runs. */
+ *  lines the screen follows. The job is the shell's too, so it is listed under Jobs while it runs. Then the example fund
+ *  (Spec 18 sections 8.6 to 8.9): `list`, `setup` and `undo`, whose job goes on when the page is left or reloaded. */
 import { ApiError as ViewError, type ErrorView } from "../design/contract/common";
 import type { ExamplesApi, ExamplesCreated, ExamplesResult, ExamplesStep, ExamplesView } from "../design/contract/overview";
-import { ApiError, flag, run } from "./cli";
+import type { ExampleEvent, ExampleFund, ExampleFundApi, ExampleStatus } from "../design/contract/settings";
+import { ApiError, flag, run, unwrapEnvelope } from "./cli";
 import { cancelJob, startJob } from "./jobs";
-import type { CliEvent } from "./transport";
+import { type CliEvent, type Envelope, httpTransport, REQUESTED_BY, transport } from "./transport";
 
 /** `vt.examples.status.v1`. */
 export interface ExamplesStatus {
@@ -14,6 +16,8 @@ export interface ExamplesStatus {
   failed: number;
   running: boolean;
   guide: string | null;
+  /** Where the example fund is (Spec 18 section 8.8). */
+  fund?: ExampleStatus;
 }
 
 const RETRYABLE = new Set(["NETWORK", "TIMEOUT", "CONNECTOR_RATE_LIMITED"]);
@@ -118,3 +122,94 @@ export const generateExamples: ExamplesApi["generate"] = ({ force, onStart, onSt
   });
 
 export const examplesApi: ExamplesApi = { status: () => examplesStatus(), generate: generateExamples };
+
+// ---- the example fund -----------------------------------------------------------------------------------------------
+
+/** What a remote is told: the gateway refuses every examples command to a paired laptop or phone (Spec 18 section 8.9). */
+export const MAIN_CONSOLE_ONLY = "MAIN_CONSOLE_ONLY";
+
+const refusedToRemote = (error: unknown): boolean =>
+  (error instanceof ApiError && error.kind === "FORBIDDEN_COMMAND") || (error instanceof Error && /gateway failed \(403\)/.test(error.message));
+
+async function fundCall<T>(call: () => Promise<T>, command: string): Promise<T> {
+  return viewed(async () => {
+    try {
+      return await call();
+    } catch (error) {
+      throw refusedToRemote(error) ? new ApiError(MAIN_CONSOLE_ONLY, "The example runs only at the main's own console.") : error;
+    }
+  }, command);
+}
+
+/** The lines of a gateway stream, each a JSON event. */
+async function* eventsOf(body: ReadableStream<Uint8Array>): AsyncGenerator<CliEvent> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let rest = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    const lines = (rest + decoder.decode(value, { stream: !done })).split("\n");
+    rest = done ? "" : (lines.pop() ?? "");
+    for (const line of lines.filter((text) => text.trim() !== "")) {
+      yield JSON.parse(line) as CliEvent;
+    }
+    if (done) {
+      return;
+    }
+  }
+}
+
+/** Runs a setup or an undo so that it outlives the page. The gateway stops a stream's command when its client goes away,
+ * unless the call is `durable` (Spec 28 section 3.1). In the desktop app the command is the app's own child process. */
+async function durableStream(argv: string[], onEvent: (event: CliEvent) => void): Promise<Envelope> {
+  const way = await transport();
+  if (way !== httpTransport) {
+    return way.stream(argv, onEvent).done;
+  }
+  const response = await fetch("/api/v1/cli/stream", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json", ...REQUESTED_BY },
+    body: JSON.stringify({ argv, stdin: null, durable: true }),
+  });
+  if (!response.ok || !response.body) {
+    throw new Error(`the gateway failed (${response.status})`);
+  }
+  for await (const event of eventsOf(response.body)) {
+    if (event.event === "result" || event.event === "error") {
+      return event as unknown as Envelope;
+    }
+    onEvent(event);
+  }
+  throw new Error("the command ended without a result");
+}
+
+const runFund = (kind: "setup" | "undo") => (onEvent: (event: ExampleEvent) => void) =>
+  fundCall(async () => {
+    const envelope = await durableStream(["examples", kind], (event) => {
+      if (event.event === "step") {
+        onEvent(event as unknown as ExampleEvent);
+      }
+    });
+    return unwrapEnvelope(envelope as Envelope<ExampleStatus>);
+  }, `examples ${kind}`);
+
+/** `examples list` without the masks the server sends beside a credential: the screens only learn whether it is set. */
+const fundOf = (fund: ExampleFund): ExampleFund => ({
+  ...fund,
+  accounts: fund.accounts.map((account) => ({ ...account, fields: account.fields.map(({ name, label, set }) => ({ name, label, set })) })),
+});
+
+export const exampleFundApi: ExampleFundApi = {
+  status: () =>
+    fundCall(async () => {
+      const { fund } = await run<ExamplesStatus>(["examples", "status"]);
+      if (!fund) {
+        throw new ApiError("ERROR", "This vth does not report the example fund.");
+      }
+      return fund;
+    }, "examples status"),
+  list: () => fundCall(async () => fundOf(await run<ExampleFund>(["examples", "list"])), "examples list"),
+  setup: runFund("setup"),
+  undo: runFund("undo"),
+};
