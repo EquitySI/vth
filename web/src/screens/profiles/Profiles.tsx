@@ -19,11 +19,13 @@ export interface ProfilesProps {
   onSearchTyped: (address: ProfilesAddress) => void;
   /** Start a backtest with this profile. */
   onBacktest: (id: string) => void;
+  /** Open the plugin a community profile came from (`owner/name`). */
+  onPlugin?: ((plugin: string) => void) | undefined;
   /** The profile plugins of the catalog, installed in place under the list (UX11-19). */
   installs?: PluginInstallApi | undefined;
 }
 
-export function Profiles({ api, now, address, onAddress, onSearchTyped, onBacktest, installs }: ProfilesProps) {
+export function Profiles({ api, now, address, onAddress, onSearchTyped, onBacktest, onPlugin, installs }: ProfilesProps) {
   const resource = useResource<ProfilesContent>((signal) => api.list(signal), { now, isEmpty: (content) => content.items.length === 0 });
   const [local, dispatch] = useReducer(profilesReducer, undefined, initialLocal);
   // The search follows what is typed; a new address (Back, a link) puts its own text in the field.
@@ -67,6 +69,7 @@ export function Profiles({ api, now, address, onAddress, onSearchTyped, onBackte
       onPage={(page) => dispatch({ type: "page", page })}
       onPageSize={(size) => dispatch({ type: "pageSize", size })}
       onBacktest={onBacktest}
+      onPlugin={onPlugin}
       onCheck={() => dispatch({ type: "openValidator" })}
       onCloseValidator={() => dispatch({ type: "closeValidator" })}
       onText={(text) => dispatch({ type: "text", text })}

@@ -2,6 +2,7 @@ import type { ProfileRow } from "../../design/contract/profiles";
 import { Button, Facts, Notice, Sheet, Stack, Text, type FactGroup } from "../../design/primitives";
 import { profileBadges } from "./badges";
 import { problemCount } from "./format";
+import { sourceOf } from "./model";
 import { ProblemList } from "./ProblemList";
 import { fileGroup, ruleGroups } from "./rules";
 import { limitsOf } from "./words";
@@ -18,11 +19,14 @@ export interface ProfileSheetProps {
   readOnly: boolean;
   onBacktest: (id: string) => void;
   onCheck: () => void;
+  /** Open the plugin of a community profile (PC). */
+  onPlugin?: ((plugin: string) => void) | undefined;
 }
 
-export function ProfileSheet({ row, heading, readOnly, onBacktest, onCheck }: ProfileSheetProps) {
+export function ProfileSheet({ row, heading, readOnly, onBacktest, onCheck, onPlugin }: ProfileSheetProps) {
   const profile = row.valid ? row.profile : null;
   const limits = limitsOf(row.id);
+  const { plugin } = sourceOf(row);
   const own: FactGroup[] =
     profile && limits.own.length > 0
       ? [
@@ -52,6 +56,15 @@ export function ProfileSheet({ row, heading, readOnly, onBacktest, onCheck }: Pr
             <Text size="sm" tone="muted">
               {row.profile.description}
             </Text>
+          ) : null}
+          {plugin ? (
+            <Notice
+              tone="info"
+              title={`Community profile from the plugin ${plugin}`}
+              {...(onPlugin && !readOnly ? { secondaryAction: { label: "Open its plugin", onPress: () => onPlugin(plugin) } } : {})}
+            >
+              A community profile is a YAML file of rules: fees, lot size, leverage and sessions, with no code.
+            </Notice>
           ) : null}
           {row.valid ? null : (
             <Stack gap={2}>

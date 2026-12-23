@@ -75,6 +75,8 @@ export interface ProfilesViewProps {
   onPage: (page: number) => void;
   onPageSize: (size: number) => void;
   onBacktest: (id: string) => void;
+  /** Open the plugin a community profile came from. */
+  onPlugin?: ((plugin: string) => void) | undefined;
   onCheck: () => void;
   onCloseValidator: () => void;
   onText: (text: string) => void;
@@ -111,10 +113,29 @@ export function ProfilesView(props: ProfilesViewProps) {
       <Screen title="Profiles" subtitle="Loading the profiles">
         <SplitPanel
           main={
-            <Stack gap={2}>
-              <Skeleton label="Loading the filters" shape="rows" rows={1} />
-              <Skeleton label="Loading the profiles" shape="table" rows={8} slow={state.slow} />
-            </Stack>
+            platform === "app" ? (
+              <Stack gap={2}>
+                <Skeleton label="Loading the filters" shape="rows" rows={1} />
+                <Skeleton label="Loading the profiles" shape="table" rows={8} slow={state.slow} />
+              </Stack>
+            ) : (
+              <Stack gap={2}>
+                <ListToolbar label="Search and filter the profiles" search={{ label: "Search profiles", placeholder: "Search id, description or currency", value: props.search, onChange: props.onSearch }} />
+                <ProfileTable
+                  rows={[]}
+                  address={props.address}
+                  current={null}
+                  choice={columns}
+                  onOpen={() => undefined}
+                  onPick={() => undefined}
+                  onSort={() => undefined}
+                  onClearPicks={() => undefined}
+                  onRowAction={() => undefined}
+                  loading
+                  slow={state.slow}
+                />
+              </Stack>
+            )
           }
           side={platform === "app" && widthClass === "phone" ? null : <Skeleton label="Loading the open profile" shape="detail" />}
         />
@@ -139,7 +160,11 @@ export function ProfilesView(props: ProfilesViewProps) {
     ) : null;
   const total = counts(data.items);
   const invalid = total.invalid > 0 ? `, ${total.invalid} ${total.invalid === 1 ? "does" : "do"} not load` : "";
-  const subtitle = `${formatCount(total.builtin)} built-in, ${formatCount(total.custom)} custom${invalid}. Updated ${formatAgo(state.fetched_at, now)}.`;
+  const tiers = {
+    official: data.items.filter((row) => sourceOf(row).tier === "official").length,
+    community: data.items.filter((row) => sourceOf(row).tier === "community").length,
+  };
+  const subtitle = `${formatCount(total.builtin)} built-in, ${formatCount(total.custom)} custom${invalid}. ${formatCount(tiers.official)} Official, ${formatCount(tiers.community)} Community. Updated ${formatAgo(state.fetched_at, now)}.`;
 
   if (platform === "app") {
     return <AppProfiles {...props} items={data.items} subtitle={subtitle} stale={stale} />;
@@ -166,10 +191,7 @@ export function ProfilesView(props: ProfilesViewProps) {
               total={data.items.length}
               picked={picked}
               compareOpen={panel?.kind === "compare"}
-              tiers={{
-                official: data.items.filter((row) => sourceOf(row).tier === "official").length,
-                community: data.items.filter((row) => sourceOf(row).tier === "community").length,
-              }}
+              tiers={tiers}
             />
             <ProfileTable
               rows={visible}
@@ -212,6 +234,7 @@ export function ProfilesView(props: ProfilesViewProps) {
               readOnly={false}
               onBacktest={props.onBacktest}
               onCheck={props.onCheck}
+              onPlugin={props.onPlugin}
             />
           ) : null
         }
