@@ -13,7 +13,7 @@ const web = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const src = join(web, "src");
 const entry = join(src, "main.tsx");
 
-const PAPER = "the Paper screen: /paper redirects to /research/alphas (plan decision 3) and the screen stays for the research lists that fold the paper session in (tests/paper.test.tsx draws it)";
+const PAPER = "the Paper screen: /paper redirects to /research/runs?kind=paper and the screen stays for the research lists that fold the paper session in (tests/paper.test.tsx draws it)";
 
 /** Files that stay although the program does not reach them, each with the reason. Keys are paths below `web/src/`. */
 const KEPT: Record<string, string> = {

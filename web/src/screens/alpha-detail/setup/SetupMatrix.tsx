@@ -3,18 +3,21 @@ import { Badge, Button, Card, DenseTable, Grid, KeyValue, ProgressBar, Select, S
 import { formatCount, formatPercent, formatRatio } from "../../shared/format";
 import { runAddress } from "../pageModel";
 import { bestOf, cellsOf, fmt, hasGrid, planText, type CellStatus } from "./setupModel";
+import { InTheCode } from "./SetupCards";
 import type { SectionProps } from "./SetupView";
 
 // The Legs (only when the code declares them), the Profiles and the Run matrix of the setup. The matrix is a grid of
 // symbols (rows) by profiles (columns); each cell counts the trials it will try, then shows how its run stands: queued,
 // running with a bar, done with the Sharpe ratio of its best trial, or refused with the reason.
 
-const bps = (value: number | null) => (value === null ? "-" : `${fmt(value)} bps`);
+/** A cost of a profile; a cost below zero is paid to the trader. */
+const costText = (value: number | null) => (value === null ? "-" : value < 0 ? `${fmt(value)} bps (a rebate)` : `${fmt(value)} bps`);
 
 /** The ids of the checks of one kind on a leg: `leverage:leg1` is leg1. */
 const legsOf = (answer: SectionProps["answer"], kind: string) => new Set(answer.checks.filter((check) => check.kind === kind).map((check) => check.id.split(":")[1]));
 
-export function LegsCard({ answer, model, on }: SectionProps) {
+export function LegsCard(section: SectionProps) {
+  const { answer, model, on } = section;
   const { spec } = answer;
   const { draft } = model;
   const above = legsOf(answer, "leverage");
@@ -56,26 +59,28 @@ export function LegsCard({ answer, model, on }: SectionProps) {
           </Grid>
           {perp ? (
             leg.funding !== null ? (
-              <Text size="sm" tone="muted">{`Funding from ${leg.funding}`}</Text>
+              <Text size="sm" tone="muted">{`Funding paid and received from ${leg.funding}`}</Text>
             ) : (
               <Stack direction="row" gap={2} align="center" wrap>
                 <Badge label="Funding not modelled" tone="danger" icon="alert" />
                 <Text size="sm">This leg has no funding series, so the run is refused.</Text>
               </Stack>
             )
-          ) : null}
+          ) : (
+            <Text size="sm" tone="muted">A spot leg pays no funding.</Text>
+          )}
         </Stack>
       </Card>
     );
   };
   return (
-    <Card title="Legs">
+    <Card title="Legs" actions={<InTheCode section={section} context="Legs" />}>
       <Stack gap={2}>
         <Stack direction="row" gap={2} align="center" wrap>
           <Badge label="Legs open and close together" icon="link" />
           <Text size="sm" tone="muted">The code declares each leg with its target, side, weight and bar. Each leg runs under its own profile; its leverage stays inside that profile's cap.</Text>
         </Stack>
-        <Grid min={260} gap={3}>
+        <Grid min={320} gap={3}>
           {spec.legs.map(card)}
         </Grid>
       </Stack>
@@ -83,40 +88,57 @@ export function LegsCard({ answer, model, on }: SectionProps) {
   );
 }
 
-export function ProfilesCard({ answer, model, on }: SectionProps) {
+function ProfileCard({ profile, onRemove }: { profile: SetupProfileRow; onRemove?: (() => void) | undefined }) {
+  return (
+    <Card
+      title={profile.name}
+      headingLevel={3}
+      padding={3}
+      tone="raised"
+      actions={
+        <Stack direction="row" gap={2} align="center">
+          {profile.name.includes(".") ? <Badge label="Community example" quiet /> : null}
+          {onRemove ? <Button label="Remove" context={profile.name} iconOnly icon="close" variant="ghost" size="sm" onPress={onRemove} /> : null}
+        </Stack>
+      }
+    >
+      <KeyValue
+        columns="auto"
+        items={[
+          { label: "Fee", value: costText(profile.fee_bps) },
+          { label: "Slippage", value: costText(profile.slippage_bps) },
+          { label: "Leverage cap", value: profile.leverage_cap === null ? "-" : `${fmt(profile.leverage_cap)}x` },
+          { label: "Funding", value: profile.funding_bps === null ? "Funding not modelled" : `${fmt(profile.funding_bps)} bps per 8 h` },
+          { label: "Close rule", value: profile.close_rule ?? "-" },
+        ]}
+      />
+    </Card>
+  );
+}
+
+export function ProfilesCard(section: SectionProps) {
+  const { answer, model, on } = section;
   const { spec } = answer;
   const legs = spec.legs.length > 0;
   const chosen = legs ? spec.legs.map((leg) => model.draft.legProfiles[leg.id] ?? leg.profile) : model.draft.profiles;
   const rows = spec.profiles.filter((profile) => chosen.includes(profile.name));
   const others = spec.profiles.filter((profile) => !chosen.includes(profile.name));
-  const columns: DenseColumn<SetupProfileRow>[] = [
-    { key: "name", header: "Profile", primary: true, share: 24, cell: (profile) => <Text variant="mono">{profile.name}</Text> },
-    { key: "fee", header: "Fee", align: "end", cell: (profile) => <Text size="sm" variant="number">{bps(profile.fee_bps)}</Text> },
-    { key: "slippage", header: "Slippage", align: "end", cell: (profile) => <Text size="sm" variant="number">{bps(profile.slippage_bps)}</Text>, drop: 1 },
-    { key: "leverage", header: "Leverage cap", align: "end", cell: (profile) => <Text size="sm" variant="number">{profile.leverage_cap === null ? "-" : `${fmt(profile.leverage_cap)}x`}</Text>, drop: 2 },
-    { key: "funding", header: "Funding", cell: (profile) => <Text size="sm" tone="muted">{profile.funding_bps === null ? "Not modelled" : bps(profile.funding_bps)}</Text>, drop: 2 },
-    {
-      key: "remove",
-      header: "",
-      control: true,
-      cell: (profile) =>
-        legs ? null : (
-          <Button label="Remove" context={profile.name} variant="ghost" size="sm" onPress={() => on.act({ type: "profileRemove", name: profile.name })} />
-        ),
-    },
-  ];
   return (
-    <Card title="Profiles">
+    <Card title="Profiles" actions={<InTheCode section={section} context="Profiles" />}>
       <Stack gap={2}>
         <Text size="sm" tone="muted">
           {legs
-            ? "Each leg runs under the profile the code names for it."
-            : "Each profile is a column of the run matrix: its fees differ, so every profile is read on its own. Funding is never counted as zero: a profile that does not model it says so."}
+            ? "Each leg runs under its own profile, chosen in the leg. A profile says what a trade costs."
+            : "A profile says what a trade costs: the fee and the slippage applied, the leverage cap, the funding and the close rule. Add or remove one from the list the data allows."}
         </Text>
         {rows.length === 0 ? (
           <Text tone="danger">No profile is chosen: a run needs at least one. Add a profile below.</Text>
         ) : (
-          <DenseTable label="Profiles" columns={columns} rows={rows} rowKey={(profile) => profile.name} />
+          <Grid min={300} gap={3}>
+            {rows.map((profile) => (
+              <ProfileCard key={profile.name} profile={profile} onRemove={legs ? undefined : () => on.act({ type: "profileRemove", name: profile.name })} />
+            ))}
+          </Grid>
         )}
         {!legs && others.length > 0 ? (
           <Select label="Add a profile" value="" placeholder="Choose a profile" options={others.map((profile) => ({ value: profile.name, label: profile.name }))} onChange={(name) => on.act({ type: "profileAdd", name })} />

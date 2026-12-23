@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
-import { Combiner } from "../components/alphas/Combiner";
-import { UpdatingMark } from "../design/primitives";
+import { UpdatingMark, useDevice } from "../design/primitives";
 import { createPoolApi } from "../screens/alpha-pool/client";
 import { createAlphasApi, createUniverseApi } from "../screens/alphas/client";
 import { alphasPlaceOf } from "../screens/alphas/address";
@@ -51,10 +50,10 @@ const placeParams = (params: URLSearchParams): URLSearchParams => {
   return next;
 };
 
-/** Alphas (S-04 to S-06, `/research/alphas`): the design's library over `alphas library`, the detail of the alpha in `?open=` as a
- * dialog, and the pool of the alphas in `?pool=` under `?view=pool`. The search, the sort, the view, the ticks and the open
+/** Alphas (S-04 to S-06, `/research/alphas`): the design's library over `alphas library`, the detail of the alpha in `?open=` as
+ * the pane of a tablet (a PC goes to the alpha's own page), and the pool of the alphas in `?pool=` under `?view=pool`. The search, the sort, the view, the ticks and the open
  * alpha live in the address, so reload, Back and a copied link bring the same view; `?tab=pool` of the earlier pages lands
- * on `?view=pool`. The weighted pool of the ticked alphas, as built, sits under the pool. */
+ * on `?view=pool`. */
 export function Alphas() {
   const api = useMemo(() => createAlphasApi(), []);
   const poolApi = useMemo(() => createPoolApi(), []);
@@ -62,6 +61,8 @@ export function Alphas() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const minute = useMinute();
+  const { platform } = useDevice();
+  const opened = params.get("open") ?? params.get("alpha");
   const fromTab = params.get("tab");
   const noPool = params.get("pool") === null;
 
@@ -94,6 +95,11 @@ export function Alphas() {
     [navigate],
   );
 
+  // A link of an earlier build opened the alpha over the library; on a PC the alpha has a page of its own.
+  if (platform === "pc" && opened) {
+    return <Navigate to={`/research/alphas/${encodeURIComponent(opened)}`} replace />;
+  }
+
   if (fromTab !== null) {
     const next = new URLSearchParams(params);
     next.delete("tab");
@@ -113,7 +119,6 @@ export function Alphas() {
         now={nowIso}
         onNavigate={onNavigate}
         place={alphasPlaceOf(placeParams(params))}
-        weighted={(view) => (view.alphas.length >= 2 ? <Combiner base={view} /> : null)}
       />
     </NowProvider>
   );

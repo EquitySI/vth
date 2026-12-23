@@ -35,10 +35,10 @@ export function BookSection({ data, book, updated, legBusy, onRetryLeg, point, f
   const money = (value: number) => formatMoney(value, result.currency);
   return (
     <>
-      <Stack gap={2}>
-        <SectionTitle title="Book">{updated ? <Badge label="Updated" tone="info" /> : null}</SectionTitle>
+      <Card title="Book" actions={updated ? <Badge label="Updated" tone="info" /> : null}>
         <MetricStrip
           label={`Result of the book of ${data.run.id}`}
+          plain
           items={fiveMetrics(result.metrics)}
           extra={[
             { label: "CAGR", value: formatReturn(m("cagr")) },
@@ -47,7 +47,7 @@ export function BookSection({ data, book, updated, legBusy, onRetryLeg, point, f
             { label: "Common open days", value: `${formatCount(result.common_days)}, ${formatCount(result.days_per_year)} a year, in ${result.currency}` },
           ]}
         />
-      </Stack>
+      </Card>
       <Performance
         title="Book performance"
         runId={data.run.id}

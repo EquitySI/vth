@@ -1,15 +1,15 @@
 import type { SetupAnswer } from "../../../api/alphas";
 import type { ScreenState } from "../../../design/contract/common";
-import { ActionBar, Badge, Button, Card, Code, Dialog, EmptyState, Notice, Skeleton, Spinner, Stack, Text } from "../../../design/primitives";
+import { ActionBar, Badge, Button, Card, Code, Dialog, EmptyState, Notice, ProgressBar, Skeleton, Spinner, Stack, Text } from "../../../design/primitives";
 import { ErrorNotice } from "../../overview/ErrorNotice";
 import { formatCount, formatRatio } from "../../shared/format";
 import { PlacedLine, PlacementBlock } from "../../workers/placement/PlacementBlock";
 import type { PlacementHook } from "../../workers/placement/usePlacement";
-import { pageAddress } from "../pageModel";
+import { pageAddress, runAddress } from "../pageModel";
 import { DataCard, ParamsCard, TargetsCard, TimeCard } from "./SetupCards";
 import { LegsCard, MatrixCard, ProfilesCard } from "./SetupMatrix";
 import type { SetupOpened } from "./setupClient";
-import { bestOf, cellsOf, hasGrid, planText, refusedFor, runBlock, type Action, type Model, type RunMode } from "./setupModel";
+import { bestOf, cellsOf, hasGrid, hasMatrix, planText, refusedFor, runBlock, type Action, type Model, type RunMode } from "./setupModel";
 
 // The Setup tab of one alpha: what the code declares, as sections in the order Params, Data, Targets, Time, Legs,
 // Profiles, Run matrix, then the checks and the run bar. The page frame (title, tabs) is the alpha page's.
@@ -96,7 +96,7 @@ export function SetupView(props: SetupViewProps) {
       <TimeCard {...section} />
       {opened.answer.spec.legs.length > 0 ? <LegsCard {...section} /> : null}
       <ProfilesCard {...section} />
-      <MatrixCard {...section} />
+      {hasMatrix(opened.answer.spec, model.draft) ? <MatrixCard {...section} /> : null}
       <ChecksCard answer={answer} checking={props.checking} />
       <RunBar {...section} />
       <CapDialog {...section} />
@@ -144,7 +144,7 @@ function ChecksCard({ answer, checking }: { answer: SetupAnswer; checking: boole
   );
 }
 
-function RunBar({ opened, answer, model, on, checkError, placement }: SectionProps) {
+function RunBar({ opened, answer, model, on, onOpen, checkError, placement }: SectionProps) {
   const { run, draft } = model;
   const { spec } = opened.answer;
   const grid = hasGrid(spec, draft);
@@ -154,8 +154,9 @@ function RunBar({ opened, answer, model, on, checkError, placement }: SectionPro
   const blockGrid = runBlock(refusedFor(answer, "grid"), Boolean(checkError)) ?? placed;
   const busy = run.phase === "starting" || run.phase === "running";
   const cells = cellsOf(spec, draft);
-  const done = Object.values(run.cells).filter((cell) => cell.status === "done");
-  const single = cells.length === 1 && done.length === 1 ? done[0] : undefined;
+  // One cell draws no matrix: how it went is said here.
+  const single = cells.length === 1 ? run.cells[cells[0]?.key ?? ""] : undefined;
+  const moved = Object.values(run.cells).some((cell) => cell.status !== "queued");
   const block = mode === "grid" ? blockGrid : blockOne;
   return (
     <ActionBar label="Run">
@@ -170,13 +171,18 @@ function RunBar({ opened, answer, model, on, checkError, placement }: SectionPro
           </Text>
         </Stack>
         {!grid ? <Text size="sm" tone="muted">Run grid is off: no parameter has Grid ticked. Tick Grid on a parameter to search a range of values.</Text> : null}
-        {placement && run.phase !== "idle" ? <PlacedLine model={placement.model} on={placement.on} /> : null}
-        {single && single.status === "done" ? (
-          <Text size="sm" announce>{`${bestOf(single.trials)}: Sharpe ratio ${formatRatio(single.sharpe)} at ${single.best}`}</Text>
+        {placement && run.phase !== "idle" ? <PlacedLine model={placement.model} on={placement.on} ended={!busy} /> : null}
+        {single?.status === "running" ? <ProgressBar label="Trials done" value={single.total === 0 ? 0 : single.done / single.total} /> : null}
+        {single?.status === "done" ? (
+          <Stack direction="row" gap={2} align="center" wrap>
+            <Text size="sm" announce>{`${bestOf(single.trials)}: Sharpe ratio ${formatRatio(single.sharpe)} at ${single.best}`}</Text>
+            {single.run_id ? <Button label={`Open run ${single.run_id}`} variant="link" size="sm" onPress={() => onOpen(runAddress(single.run_id ?? ""))} /> : null}
+          </Stack>
         ) : null}
+        {single?.status === "refused" ? <Text size="sm" tone="danger" announce>{`The run was refused: ${single.reason}`}</Text> : null}
         {run.phase === "done" ? <Text size="sm" announce>{`The run is done: ${formatCount(run.runs.length)} ${run.runs.length === 1 ? "backtest" : "backtests"} stored.`}</Text> : null}
-        {run.phase === "failed" && run.failure ? <Text size="sm" tone="danger" announce>{`The run did not finish. ${run.failure}`}</Text> : null}
-        <Text size="sm" tone="muted">Every run stores the resolved setup, the code version and the data it read.</Text>
+        {run.phase === "failed" && run.failure ? <Text size="sm" tone="danger" announce>{moved ? `The run did not finish. ${run.failure}` : `The run did not start. ${run.failure}`}</Text> : null}
+        <Text size="sm" tone="muted">Every run stores the resolved setup, the code version and the data snapshot.</Text>
       </Stack>
     </ActionBar>
   );

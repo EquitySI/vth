@@ -343,7 +343,7 @@ export function DataCard({ state, onRetry, onOpen, updated }: CardProps<Research
 
 // --- Profiles in use --------------------------------------------------------------------------
 
-/** The profiles the runs of the period used, most runs first: `research summary` gives no kind, so none is drawn. */
+/** The profiles the runs of the period used, most runs first, each with what it trades. */
 export function ProfilesCard({ state, onRetry, onOpen, updated }: CardProps<ProfileUse[]>) {
   return (
     <CardFrame
@@ -366,13 +366,17 @@ export function ProfilesCard({ state, onRetry, onOpen, updated }: CardProps<Prof
               </Text>
             ),
             secondary: `${plural(profile.runs, "run")}, ${plural(profile.strategies, "strategy", "strategies")}`,
+            trailing: profile.kind ? <Badge label={KIND[profile.kind]} tone="muted" quiet /> : undefined,
             onPress: () => onOpen("/research/profiles"),
+            openLabel: `Open Profiles, ${profile.id}`,
           }))}
         />
       )}
     </CardFrame>
   );
 }
+
+const KIND = { spot: "Spot", stock: "Stock", future: "Future" } as const;
 
 /** The profiles the card lists. */
 export const PROFILES_SHOWN = 5;

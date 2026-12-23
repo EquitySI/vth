@@ -43,7 +43,7 @@ export function Performance({ title, runId, returns, onRetry, actions, point, fo
   if (data.days < 2) {
     return (
       <Card title={title} actions={actions}>
-        <Text tone="muted">{data.days === 0 ? "This run has no curve: its equity was not stored." : "This run spans one trading day: there is no curve to draw."}</Text>
+        <Text tone="muted">{data.days === 0 ? "This run has no curve: it made no trades, or its series was not stored." : "This run spans one trading day: there is no curve to draw."}</Text>
       </Card>
     );
   }

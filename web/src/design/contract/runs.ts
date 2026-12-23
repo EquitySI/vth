@@ -11,7 +11,8 @@ import type { ErrorView, IsoTime } from "./common";
 // `test_metrics`.
 
 export type RunState = "running" | "succeeded" | "failed" | "cancelled";
-export type RunKind = "backtest" | "optimization";
+// A paper session is not a stored run: with the paper kind the list draws the session `paper status` holds.
+export type RunKind = "backtest" | "optimization" | "paper";
 
 export type MetricValue = number | string | boolean | null;
 

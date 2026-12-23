@@ -13,11 +13,11 @@ import {
 } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import { EMPTY, formatAgo, formatCount, formatDateTime, formatDuration, plural } from "../shared/format";
-import { MARK_WORD, STATE_TONE, STATE_WORD, metricOf } from "./format";
+import { MARK_WORD, STATE_TONE, metricOf } from "./format";
 import { listMetricColumns } from "./metricColumns";
 import { COMPARE_LIMIT, MIN_COMPARE, PAGE_SIZES, SORT_CHOICES, canCompare, hasFilters, sortChoiceOf } from "./runsModel";
 import type { RunsViewProps } from "./RunsView";
-import { KIND_OPTIONS, STATE_OPTIONS, kindLine, lineOf } from "./runsWords";
+import { KIND_OPTIONS, STATE_OPTIONS, kindLine, lineOf, stateWord } from "./runsWords";
 
 // The list of runs on the PC in the list pattern (UX-05): one bar with the search (`runs list --query`), the Filter
 // menu, the count, Columns and the selection; a dense table with a row menu (Compare with other runs, Open its alpha,
@@ -169,7 +169,7 @@ function runColumns(props: RunsViewProps, now: Date): DataColumn<Run>[] {
       width: 188,
       title: kindLine,
       render: (run) => (
-        <CellText tone="muted" icon={run.book ? "layers" : run.kind === "optimization" ? "optimize" : "chart"}>
+        <CellText tone="muted" icon={run.book ? "layers" : run.kind === "optimization" ? "optimize" : run.kind === "paper" ? "paper" : "chart"}>
           {kindLine(run)}
         </CellText>
       ),
@@ -184,13 +184,13 @@ function runColumns(props: RunsViewProps, now: Date): DataColumn<Run>[] {
       render: (run, cell) => (
         <CellLine>
           <StatusChip
-            label={STATE_WORD[run.state]}
+            label={stateWord(run)}
             tone={STATE_TONE[run.state] === "default" ? "muted" : (STATE_TONE[run.state] as StatusTone)}
             icon={STATE_ICON[run.state]}
             {...(run.state === "failed" && run.error ? { reason: run.error, reasonTitle: "Why it failed" } : {})}
             tab={cell.tab}
           />
-          {run.state === "running" ? <CellText number tone="muted">{`${run.progress ?? 0} %`}</CellText> : null}
+          {run.state === "running" && run.kind !== "paper" ? <CellText number tone="muted">{`${run.progress ?? 0} %`}</CellText> : null}
         </CellLine>
       ),
     },
@@ -211,7 +211,9 @@ export function RunsTable(props: RunsViewProps & { data: RunsContent | null; col
   const size = data?.page.page_size ?? 20;
   const full = selected.length >= COMPARE_LIMIT;
   // Compare takes at most COMPARE_LIMIT runs: past it a run that is not picked cannot be.
-  const blocked = (id: string) => !selected.includes(id) && full;
+  // A paper session is no stored run: it is neither compared nor deleted here.
+  const paper = new Set(runs.filter((run) => run.kind === "paper").map((run) => run.id));
+  const blocked = (id: string) => paper.has(id) || (!selected.includes(id) && full);
   const sortColumn = Object.entries(SORT_KEY).find(([, key]) => key === sort.key)?.[0] ?? null;
   return (
     <DataTable
@@ -242,7 +244,7 @@ export function RunsTable(props: RunsViewProps & { data: RunsContent | null; col
           items: [
             { id: "compare", label: "Compare with other runs", icon: "chart", disabled: !canCompare(run) || blocked(run.id) },
             { id: "alpha", label: "Open its alpha", icon: "flask" },
-            { id: "delete", label: "Delete", icon: "trash", danger: true },
+            ...(run.kind === "paper" ? [] : [{ id: "delete", label: "Delete", icon: "trash" as const, danger: true }]),
           ],
         },
       ]}

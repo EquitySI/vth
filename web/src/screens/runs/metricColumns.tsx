@@ -1,4 +1,4 @@
-import { CellText, HintButton, MetricStrip, Stack, Text, type Column, type DataColumn } from "../../design/primitives";
+import { CellText, HintButton, MetricsLine, Stack, Text, type Column, type DataColumn } from "../../design/primitives";
 import { EMPTY } from "../shared/format";
 import { signTone } from "./format";
 import { FIVE_HINTS, FIVE_LABELS, fiveMetrics, fiveTexts, missingReason, numberIn, type FiveKey, type Metrics } from "./metrics";
@@ -63,9 +63,9 @@ export function metricColumns<T>(
   }));
 }
 
-/** The line of one result in a card or a row. */
-export function ResultLine({ label, metrics, quiet }: { label: string; metrics: Metrics; quiet?: boolean | undefined }) {
-  return <MetricStrip label={label} items={fiveMetrics(metrics)} plain size="sm" quiet={quiet} />;
+/** The line of one result in a card or a row: the five on one line, or two short ones. */
+export function ResultLine({ label, metrics }: { label: string; metrics: Metrics; quiet?: boolean | undefined }) {
+  return <MetricsLine label={label} items={fiveMetrics(metrics)} />;
 }
 
 /** The widths of the five columns of every list that shows them, so lists stacked on one another line up. */

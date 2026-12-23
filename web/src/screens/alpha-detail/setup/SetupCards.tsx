@@ -1,6 +1,7 @@
 import type { SetupDatasetRow, SetupParamRow, SetupTargetRow } from "../../../api/alphas";
 import { Badge, Button, Card, Checkbox, DenseTable, Grid, KeyValue, NumberField, Select, SliderField, Stack, Text, TextField, type DenseColumn } from "../../../design/primitives";
 import { formatCount } from "../../shared/format";
+import { downloadAddress } from "../../datasets/entries";
 import { pageAddress } from "../pageModel";
 import { fmt, num } from "./setupModel";
 import { PERIODS, periodOf, type PeriodKey } from "./setupTime";
@@ -28,7 +29,7 @@ function gridSize(param: SetupParamRow, from: string, to: string): number {
   return Math.floor((high - low) / step + 1e-9) + 1;
 }
 
-function InTheCode({ section, context }: { section: SectionProps; context: string }) {
+export function InTheCode({ section, context }: { section: SectionProps; context: string }) {
   return <Button label="In the code" context={context} variant="link" size="sm" onPress={() => section.onOpen(pageAddress(section.opened.answer.spec.name, "code"))} />;
 }
 
@@ -94,6 +95,7 @@ export function ParamsCard(section: SectionProps) {
     { key: "min", header: "Min", cell: (param) => <Text size="sm" variant="number">{dash(param.min)}</Text>, align: "end", drop: 1 },
     { key: "max", header: "Max", cell: (param) => <Text size="sm" variant="number">{dash(param.max)}</Text>, align: "end", drop: 1 },
     { key: "step", header: "Step", cell: (param) => <Text size="sm" variant="number">{dash(param.step)}</Text>, align: "end", drop: 2 },
+    { key: "choices", header: "Choices", cell: (param) => <Text size="sm" tone="muted" variant="mono">{param.choices?.map(String).join(", ") || "-"}</Text>, drop: 2 },
     { key: "value", header: "Value", cell, control: true, share: 34 },
     {
       key: "grid",
@@ -161,16 +163,31 @@ function AlignmentCell({ dataset, refused }: { dataset: SetupDatasetRow; refused
   );
 }
 
+/** A dataset of a community plugin is named `<owner>.<name>`. */
+const isCommunity = (name: string) => name.split(".").length === 2;
+
 export function DataCard(section: SectionProps) {
   const { opened, model, on } = section;
   const { spec } = opened.answer;
   const unaligned = namesOf(section, ["alignment"]);
   const columns: DenseColumn<SetupDatasetRow>[] = [
-    { key: "name", header: "Dataset", primary: true, share: 24, cell: (dataset) => <Text variant="mono">{dataset.name}</Text> },
+    {
+      key: "name",
+      header: "Dataset",
+      primary: true,
+      share: 24,
+      cell: (dataset) => (
+        <Stack direction="row" gap={2} align="center">
+          <Text variant="mono">{dataset.name}</Text>
+          {isCommunity(dataset.name) ? <Badge label="Community example" quiet /> : null}
+        </Stack>
+      ),
+    },
     { key: "symbols", header: "Symbols", cell: (dataset) => <Text size="sm" variant="mono">{symbolsText(dataset.symbols)}</Text>, drop: 2 },
+    { key: "fields", header: "Fields", cell: (dataset) => <Text size="sm" tone="muted" variant="mono">{dataset.fields.join(", ") || "-"}</Text>, drop: 1 },
     { key: "bar", header: "Bar", cell: (dataset) => <Text size="sm" variant="number">{dataset.bar ?? "-"}</Text> },
-    { key: "days", header: "Days", cell: (dataset) => <Text size="sm" variant="number">{dataset.first ? `${dataset.first} to ${dataset.last ?? ""}` : "-"}</Text>, drop: 1 },
-    { key: "read", header: "Read at", cell: (dataset) => <Text size="sm">{dataset.read_at}</Text>, drop: 2 },
+    { key: "stamped", header: "Stamped", cell: (dataset) => <Text size="sm">{dataset.stamped}</Text>, drop: 2 },
+    { key: "read", header: "Read at", cell: (dataset) => <Text size="sm">{dataset.read_at}</Text> },
     { key: "alignment", header: "Alignment", cell: (dataset) => <AlignmentCell dataset={dataset} refused={unaligned.has(dataset.name)} /> },
     {
       key: "installed",
@@ -182,7 +199,7 @@ export function DataCard(section: SectionProps) {
         ) : (
           <Stack direction="row" gap={2} align="center">
             <Badge label="Not installed" tone="warning" icon="alert" />
-            <Button label="Get the data" context={dataset.name} variant="link" size="sm" onPress={() => section.onOpen("/research/datasets")} />
+            <Button label="Install" context={dataset.name} variant="link" size="sm" onPress={() => section.onOpen(downloadAddress(dataset.name))} />
           </Stack>
         ),
     },
@@ -224,6 +241,7 @@ function TargetCard({ target }: { target: SetupTargetRow }) {
           columns={1}
           items={[
             { label: "Venue", value: target.venue },
+            { label: "Instrument", value: perp ? "Perpetual future" : "Spot" },
             { label: "Symbol", value: target.symbol, mono: true },
             ...(target.data_symbol !== null ? [{ label: "Data symbol", value: target.data_symbol, mono: true }] : []),
             ...(target.fills_at !== null ? [{ label: "Fills at", value: target.fills_at }] : []),
@@ -235,9 +253,12 @@ function TargetCard({ target }: { target: SetupTargetRow }) {
         ) : target.live ? (
           <Text size="sm" tone="muted">{`Backtest: ${backtest}. Live: yes`}</Text>
         ) : (
-          <Stack direction="row" gap={2} align="center" wrap>
-            <Badge label="Not available yet" tone="warning" icon="alert" />
-            <Text size="sm">{`Backtest: ${backtest}. Live: not available yet`}</Text>
+          <Stack gap={1}>
+            <Stack direction="row" gap={2} align="center" wrap>
+              <Badge label="Not available yet" tone="warning" icon="alert" />
+              <Text size="sm">{`Backtest: ${backtest}. Live: not available yet`}</Text>
+            </Stack>
+            <Button label="Trade live" context={target.symbol} variant="secondary" size="sm" disabled onPress={() => undefined} />
           </Stack>
         )}
       </Stack>
@@ -249,7 +270,7 @@ export function TargetsCard(section: SectionProps) {
   return (
     <Card title="Targets" actions={<InTheCode section={section} context="Targets" />}>
       <Stack gap={2}>
-        <Text size="sm" tone="muted">The code declares what it trades, apart from the data it reads: the venue, the instrument and the symbol.</Text>
+        <Text size="sm" tone="muted">The code declares what it trades, apart from the data it reads: the venue, the instrument and the symbol. Several targets are allowed.</Text>
         <Grid min={260} gap={3}>
           {section.answer.spec.targets.map((target) => (
             <TargetCard key={target.id} target={target} />

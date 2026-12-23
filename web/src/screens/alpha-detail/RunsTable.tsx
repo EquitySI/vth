@@ -16,13 +16,14 @@ import {
 } from "../../design/primitives";
 import { dayOf, periodSentence, periodWords, widerPeriod } from "../../design/primitives/period";
 import { useNow } from "../shared/clock";
-import { formatAgo, formatCount, formatPercent, formatRatio, plural } from "../shared/format";
+import { formatAgo, formatCount, plural } from "../shared/format";
 import { STATE_TONE, STATE_WORD } from "../runs/format";
+import { listMetricColumns } from "../runs/metricColumns";
 import { COMPARE_LIMIT } from "../runs/runsModel";
 import { KIND_WORDS, RUNS_PER_PAGE, paramChips, periodText, runAddress, runsInside, runsPage, type PageRun } from "./pageModel";
 
 // "Runs of this alpha": one table, newest first, ten to a page. A row opens the run, and two to COMPARE_LIMIT ticked rows
-// open Compare. Three figures of every run: total return, Sharpe ratio and max drawdown. With a period, the table holds
+// open Compare. The five figures keep the order and the widths of every list; this one shows three of them. With a period, the table holds
 // the runs created inside it, has its own period picker, and a period that holds none offers to widen it.
 
 /** The period of the runs table: the one of the address, the day of the first run (a custom range cannot start before
@@ -33,6 +34,7 @@ export interface RunsPeriod {
   onPeriod: (period: Period) => void;
 }
 
+const SHOWN_METRICS = new Set(["total_return", "sharpe_ratio", "max_drawdown"]);
 const STATE_ICON = { running: "play", succeeded: "check", failed: "alert", cancelled: "stop" } as const;
 
 export interface RunsTableProps {
@@ -51,12 +53,8 @@ export interface RunsTableProps {
   runsPeriod?: RunsPeriod | undefined;
 }
 
-function figure(run: PageRun, key: string): number | null {
-  const value = run.metrics?.[key];
-  return typeof value === "number" ? value : null;
-}
-
 function columns(props: RunsTableProps, now: Date): DataColumn<PageRun>[] {
+  const metricColumns = listMetricColumns<PageRun>((run) => run.metrics).filter((column) => SHOWN_METRICS.has(column.id));
   return [
     {
       id: "id",
@@ -74,44 +72,38 @@ function columns(props: RunsTableProps, now: Date): DataColumn<PageRun>[] {
         </CellLine>
       ),
     },
-    { id: "kind", label: "Kind", priority: 2, width: 120, render: (run) => <CellText tone={run.kind === "backtest" ? undefined : "muted"}>{KIND_WORDS[run.kind]}</CellText> },
+    {
+      id: "kind",
+      label: "Kind",
+      priority: 1,
+      width: 132,
+      title: (run) => KIND_WORDS[run.kind],
+      render: (run) => (
+        <CellText tone={run.kind === "backtest" ? undefined : "muted"} icon={run.kind === "optimization" ? "optimize" : run.kind === "book" ? "layers" : "chart"}>
+          {KIND_WORDS[run.kind]}
+        </CellText>
+      ),
+    },
     {
       id: "params",
       label: "Parameters",
       priority: 2,
-      width: 260,
+      width: 280,
       title: (run) => paramChips(run.params).all,
       render: (run) => {
         const chips = paramChips(run.params);
         return (
           <CellLine>
             {chips.shown.map((chip) => (
-              <Badge key={chip} label={chip} quiet />
+              <Badge key={chip} label={chip} quiet verbatim fit />
             ))}
-            {chips.more > 0 ? <Badge label={`+${chips.more}`} quiet /> : null}
+            {chips.more > 0 ? <Badge label={`+${chips.more}`} quiet verbatim /> : null}
           </CellLine>
         );
       },
     },
     { id: "period", label: "Period", priority: 3, width: 188, title: (run) => periodText(run.from, run.to), render: (run) => <CellText mono>{periodText(run.from, run.to)}</CellText> },
-    { id: "profile", label: "Profile", priority: 3, width: 130, render: (run) => <CellText mono>{run.profile || "-"}</CellText> },
-    {
-      id: "total_return",
-      label: "Total return",
-      align: "end",
-      priority: 1,
-      width: 110,
-      render: (run) => <CellText number>{formatPercent(figure(run, "total_return"), { sign: true, decimals: 1 })}</CellText>,
-    },
-    { id: "sharpe_ratio", label: "Sharpe ratio", align: "end", priority: 1, width: 100, render: (run) => <CellText number>{formatRatio(figure(run, "sharpe_ratio"))}</CellText> },
-    {
-      id: "max_drawdown",
-      label: "Max drawdown",
-      align: "end",
-      priority: 2,
-      width: 116,
-      render: (run) => <CellText number>{formatPercent(figure(run, "max_drawdown"), { decimals: 1 })}</CellText>,
-    },
+    ...metricColumns,
     {
       id: "state",
       label: "Status",

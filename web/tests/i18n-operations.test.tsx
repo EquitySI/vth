@@ -23,7 +23,6 @@ import { Schedules } from "../src/pages/Schedules";
 import { FIXTURE_BOTS_LIST, FIXTURE_DEPARTMENTS_LIST, FIXTURE_MEMORY_LIST } from "./fixtures/bots";
 import { FIXTURE_SCHEDULE_HOURLY, FIXTURE_SCHEDULE_MORNING } from "./fixtures/schedules";
 
-vi.mock("../src/components/Chart", () => ({ Chart: () => null }));
 
 const ok = (data: unknown): Envelope => ({ ok: true, schema: "vt.ok.v1", data });
 

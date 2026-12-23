@@ -12,10 +12,11 @@ import {
   Spinner,
   Stack,
   Text,
+  periodSentence,
   useDevice,
   type Device,
 } from "../../design/primitives";
-import { storeTotalOf, type PeriodFilter } from "../research-home/periodLists";
+import type { PeriodFilter } from "../research-home/periodLists";
 import { useNow } from "../shared/clock";
 import { formatAgo, formatCount, plural } from "../shared/format";
 import { AppRuns } from "./AppRuns";
@@ -123,16 +124,10 @@ function RunsList(props: RunsViewProps) {
     <>
       {state.stale && !state.error ? <Spinner label="Updating the runs" /> : null}
       {props.periodFilter?.control}
+      <Button label="New book backtest" icon="layers" variant="secondary" onPress={() => props.onAddress("/research/runs/book")} />
     </>
   );
 
-  if (empty && data && props.periodFilter?.narrowing && storeTotalOf(data.page) !== 0) {
-    return (
-      <Screen title="Runs" aside={aside}>
-        {props.periodFilter.empty}
-      </Screen>
-    );
-  }
   if (empty) {
     return (
       <Screen title="Runs" aside={aside}>
@@ -157,8 +152,23 @@ function RunsList(props: RunsViewProps) {
       {`${state.error.message} Showing the list from ${formatAgo(state.fetched_at, now)}.`}
     </Notice>
   ) : null;
+  const { periodFilter } = props;
+  const filtered = data !== null && hasFilters(data.filters);
   const nothing = failed ? (
     <Text tone="muted">Nothing was read yet.</Text>
+  ) : data?.page.total === 0 && periodFilter?.narrowing && periodFilter.onWiden ? (
+    <EmptyState
+      icon="clock"
+      title={`No runs in the ${periodSentence(periodFilter.period)}`}
+      action={{ label: "Widen the period", onPress: periodFilter.onWiden, variant: "secondary" }}
+      secondaryAction={filtered ? { label: "Clear filters", onPress: props.onClearFilters } : undefined}
+    >
+      <Text tone="muted">
+        {filtered
+          ? "Runs are filtered by when they ran. Widen the period or clear the filters to see more."
+          : "Runs are filtered by when they ran. Widen the period to see more."}
+      </Text>
+    </EmptyState>
   ) : (
     <EmptyState icon="search" title="No runs match these filters" action={{ label: "Clear filters", onPress: props.onClearFilters, variant: "secondary" }}>
       <Text tone="muted">Change the search or a filter, or clear them to see every run.</Text>
@@ -169,6 +179,11 @@ function RunsList(props: RunsViewProps) {
     <Screen title="Runs" {...(subtitle ? { subtitle } : {})} aside={aside}>
       <Stack gap={2}>
         <RunsToolbar {...props} data={data} columns={columns} />
+        {(props.asked ?? data)?.filters.kind === "paper" ? (
+          <Notice tone="info" title="A paper session is not stored as a run yet" icon="paper">
+            The list shows the session the app holds now, with its result so far. Open it to see the alpha or the strategy it runs.
+          </Notice>
+        ) : null}
         <Changes fresh={props.fresh ?? {}} running={running} />
         <RunsTable {...props} data={data} columns={columns} loading={loading} banner={banner} empty={nothing} />
       </Stack>

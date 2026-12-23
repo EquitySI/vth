@@ -31,15 +31,13 @@ export interface CompareProps {
   now: () => string;
   /** Go to an address of this app: "/research/runs". */
   onNavigate: (address: string) => void;
-  /** Drawn inside the Compare dialog of Runs: going back closes it. */
-  embedded?: boolean;
 }
 
 /** Points per curve: the phone asks for fewer (Spec 30 section 6.10.5). */
 const PHONE_POINTS = 400;
 const WIDE_POINTS = 600;
 
-export function Compare({ api, ids, now, onNavigate, embedded = false }: CompareProps) {
+export function Compare({ api, ids, now, onNavigate }: CompareProps) {
   const device = useDevice();
   const limit = limitFor(device);
   const [local, dispatch] = useReducer(compareReducer, undefined, () => initialLocal(ids, limit));
@@ -87,8 +85,7 @@ export function Compare({ api, ids, now, onNavigate, embedded = false }: Compare
       onPick={(id) => dispatch({ type: "pick", id, limit })}
       onConfirmPick={() => act({ type: "confirmPick", limit })}
       onRetry={resource.retry}
-      embedded={embedded}
-      onBack={() => onNavigate(embedded ? "/research/runs?compare=" : "/research/runs")}
+      onBack={() => onNavigate("/research/runs")}
     />
   );
 }

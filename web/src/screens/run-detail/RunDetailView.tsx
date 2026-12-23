@@ -249,9 +249,7 @@ function Body(props: ReadyProps) {
     );
   }
   if (run.kind === "optimization") {
-    return (
-<OptimizationSection data={data} updated={props.updated === true} />
-    );
+    return <OptimizationSection data={data} updated={props.updated === true} />;
   }
   if (data.book) {
     return (
@@ -280,11 +278,11 @@ function Body(props: ReadyProps) {
 // ------------------------------------------------------------------------------------------ sections
 
 function BacktestMetrics({ run, updated }: { run: Run; updated: boolean }) {
-  const { platform } = useDevice();
   const m = (key: string) => metricOf(run, key);
   const strip = (
     <MetricStrip
       label={`Result of ${run.id}`}
+      plain
       items={fiveMetrics(run.metrics)}
       extra={[
         { label: "CAGR", value: formatReturn(m("cagr")) },
@@ -298,15 +296,11 @@ function BacktestMetrics({ run, updated }: { run: Run; updated: boolean }) {
     />
   );
   const badge = updated ? <Badge label="Updated" tone="info" /> : null;
-  return platform === "app" ? (
+  // One card with its title inside, as Performance and Trades under it.
+  return (
     <Card title="Metrics" actions={badge}>
       {strip}
     </Card>
-  ) : (
-    <Stack gap={2}>
-      <SectionTitle title="Metrics">{badge}</SectionTitle>
-      {strip}
-    </Stack>
   );
 }
 
@@ -512,12 +506,9 @@ function RunningSection(props: ReadyProps) {
           ]}
         />
       </Card>
-      <Stack gap={2}>
-        <SectionTitle title="Metrics" />
-        <Card>
-          <Text tone="muted">The metrics, the curves and the trades appear here when the run finishes.</Text>
-        </Card>
-      </Stack>
+      <Card title="Metrics">
+        <Text tone="muted">The metrics, the curves and the trades appear here when the run finishes.</Text>
+      </Card>
     </>
   );
 }
@@ -540,12 +531,9 @@ function FailedSection(props: ReadyProps) {
           </Text>
         </Stack>
       </Notice>
-      <Stack gap={2}>
-        <SectionTitle title="Metrics" />
-        <Card>
-          <Text tone="muted">This run has no metrics and no curve: it stopped before it finished.</Text>
-        </Card>
-      </Stack>
+      <Card title="Metrics">
+        <Text tone="muted">This run has no metrics and no curve: it stopped before it finished.</Text>
+      </Card>
     </>
   );
 }

@@ -1,17 +1,21 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useResource } from "../shared/resource";
 import { useRunReturns } from "../run-detail/useRunReturns";
+import type { CodeApi } from "../alpha-studio/client";
+import { runBlock, withLine, type CheckTab } from "../alpha-studio/studioModel";
 import { COMPARE_LIMIT } from "../runs/runsModel";
 import { AlphaPageView, type RunRefusal } from "./AlphaPageView";
 import { runIdsOf, type AlphaPageApi, type AlphaPageData, type SetupRunHandle } from "./client";
+import { CodeTab } from "./CodeTab";
 import { ResultsTab } from "./ResultsTab";
 import type { RunsPeriod } from "./RunsTable";
+import { useCode } from "./useCode";
 import { againAsk, againOf, failedOf, latestOf, pageAddress, type PageTab } from "./pageModel";
 
 // The alpha page as a container: reads the alpha and its runs, the curves of its latest backtest, and follows the
 // backtest Run starts. Run is `alphas setup NAME --run` with the values the code declares: one backtest, its setup
 // stored with the run. Opened by Run again of a run's page (`?from=<id>`), Run repeats that backtest: its dataset, its
-// days, its profile and its parameter values. The looks are in AlphaPageView; the Setup, Optimize and Code tabs are the route's.
+// days, its profile and its parameter values. The looks are in AlphaPageView; the Setup and Optimize tabs are the route's.
 
 export interface AlphaPageProps {
   api: AlphaPageApi;
@@ -23,7 +27,10 @@ export interface AlphaPageProps {
   /** The bodies of the other tabs, which the route builds. Setup is given the page's mark for the runs it stores. */
   setup: ((onStored: (ids: readonly string[]) => void) => ReactNode) | null;
   optimize: ReactNode;
-  code: ReactNode;
+  /** The file of the alpha and its checks, which the Code tab shows. */
+  studio: CodeApi;
+  /** The check an old Studio address names (`?panel=`). */
+  panel?: CheckTab | undefined;
   /** The point the charts show before anyone points at them (a test). */
   point?: number | undefined;
   /** Go to an address of this app. */
@@ -44,7 +51,7 @@ function datasetOf(data: AlphaPageData): string | null {
   return data.runs.find((run) => run.dataset !== "")?.dataset ?? null;
 }
 
-export function AlphaPage({ api, name, tab, from = null, now, setup, optimize, code, point, onNavigate, onTab, onCopy, runsPeriod }: AlphaPageProps) {
+export function AlphaPage({ api, name, tab, from = null, now, setup, optimize, studio, panel, point, onNavigate, onTab, onCopy, runsPeriod }: AlphaPageProps) {
   const resource = useResource<AlphaPageData>((signal) => api.show(name, signal), { now });
   const data = resource.state.data;
   const latest = data ? latestOf(data.runs) : null;
@@ -55,10 +62,20 @@ export function AlphaPage({ api, name, tab, from = null, now, setup, optimize, c
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
   const [running, setRunning] = useState<{ percent: number; label: string } | null>(null);
   const [refusal, setRefusal] = useState<RunRefusal | null>(null);
+  // The lines of the backtest Run started here, for the Output of the Code tab.
+  const [output, setOutput] = useState<string[]>([]);
+  const code = useCode(studio, name, {
+    open: tab === "code",
+    now,
+    panel,
+    // An alpha with no data of its own is checked on what it last ran on, else on the first dataset of this PC.
+    dataset: async () => (!data || data.alpha.data !== null || data.alpha.universe !== null ? null : (datasetOf(data) ?? (await studio.firstDataset()))),
+  });
+  const block = runBlock(code.local.problems);
   const handle = useRef<SetupRunHandle | null>(null);
   useEffect(() => () => handle.current?.cancel(), []);
 
-  // Back on Results from another tab: a run the Setup or the Code tab started is in the list.
+  // Back on Results from another tab: a run the Setup tab started is in the list.
   const shown = useRef(tab);
   const { refresh } = resource;
   useEffect(() => {
@@ -75,15 +92,19 @@ export function AlphaPage({ api, name, tab, from = null, now, setup, optimize, c
   };
 
   const run = () => {
-    if (!data || running !== null) {
+    if (!data || running !== null || block !== null) {
       return;
     }
     setRefusal(null);
     setRunning({ percent: 0, label: "" });
+    setOutput([]);
     api
       .runSetup(name, again ? againAsk(again) : { mode: "one", dataset: datasetOf(data) }, false, (event) => {
         if (event.type === "progress") {
           setRunning({ percent: event.percent, label: event.label });
+          setOutput((lines) => withLine(lines, event.label));
+        } else if (event.type === "notice") {
+          setOutput((lines) => withLine(lines, event.message));
         }
       })
       .then(
@@ -97,8 +118,11 @@ export function AlphaPage({ api, name, tab, from = null, now, setup, optimize, c
         handle.current = null;
         setRunning(null);
         if (end.ok) {
-          markFresh(runIdsOf(end.data));
+          const ids = runIdsOf(end.data);
+          markFresh(ids);
+          setOutput((lines) => ids.reduce((held, id) => withLine(held, `Saved as run ${id}.`), lines));
         } else {
+          setOutput((lines) => withLine(lines, end.message));
           setRefusal({ message: end.message, checks: end.checks.map((check) => check.text) });
         }
         resource.refresh();
@@ -138,7 +162,7 @@ export function AlphaPage({ api, name, tab, from = null, now, setup, optimize, c
     ) : tab === "optimize" ? (
       optimize
     ) : (
-      code
+      <CodeTab name={name} code={code} output={output} percent={running?.percent ?? null} />
     );
 
   return (
@@ -150,9 +174,15 @@ export function AlphaPage({ api, name, tab, from = null, now, setup, optimize, c
       running={running}
       refusal={refusal}
       again={again?.id ?? null}
+      block={block}
+      period={runsPeriod?.period}
       onTab={(next) => onTab(pageAddress(name, next, runsPeriod?.period))}
       onRun={run}
-      onMenu={(id) => (id === "copy" ? onCopy(name) : onTab(pageAddress(name, "code")))}
+      onMenu={(id) => {
+        if (id === "copy") {
+          onCopy(name);
+        }
+      }}
       onClearRefusal={() => setRefusal(null)}
       onDuplicate={(to) => api.duplicate(name, to).then((copy) => onNavigate(pageAddress(copy.name, "results")))}
       onArchive={() => api.archive(name).then(() => onNavigate("/research/alphas"))}

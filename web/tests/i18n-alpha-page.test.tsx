@@ -56,7 +56,7 @@ const DATA = [
   "r_", "o_", "setup_mom", "sample_panel", "binance_spot", "bybit_spot", "binance", "USDT", "BTCUSDT", "96786eea6d99ed9c", "register_alpha", "alphas/",
   ".py", "momentum", "A momentum alpha", "Buys when the close", "window", "scale", "side", "long", "short", "YYYY-MM-DD", "the store is locked",
   "The end is before the start.", "funding not modelled", "next_open", "bar end, UTC", "checked before every backtest", "UTC", "not modelled", "2026-12-06T",
-  "0a1b2c3d4e5f6a7b", "setup_mom_copy", "df.open", "def setup_mom",
+  "0a1b2c3d4e5f6a7b", "setup_mom_copy", "df.open", "def setup_mom", "open, high, low, close, volume", "banned",
 ];
 /** A name of the fake PC that is all of a text. */
 const NAMES = new Set(["other", "gone", "v1", "v2"]);
@@ -175,6 +175,32 @@ describe("every text of the alpha page has a Vietnamese entry", () => {
     await act(async () => pc.finish?.(ok({ run: { runs: ["r_cell0001"] } })));
     await screen.findByText(/The run is done/);
     expect(missing()).toBe("");
+  });
+
+  it("Setup of one cell: how its run went, and a run that did not start", async () => {
+    openPage("/research/alphas/setup_mom?tab=setup");
+    await screen.findByRole("table", { name: "Params" });
+    fireEvent.click(screen.getByRole("button", { name: "Run grid" }));
+    await waitFor(() => expect(pc.emit).not.toBeNull());
+    await act(async () => pc.emit?.({ event: "cell", key: "BTCUSDT|binance_spot", cell: { status: "done", sharpe: 1.2, trials: 3, best: "window=15", best_params: { window: 15 }, run_id: "r_cell0001" } }));
+    await screen.findByText(/^Best of 3 trials: /);
+    await settle();
+    expect(missing()).toBe("");
+    // The texts that hold a value of the fake PC are looked up by themselves.
+    for (const english of ["Best of 3 trials: Sharpe ratio 1.20 at fast", "The run did not start. Try later", "The run was refused: Try later"]) {
+      expect(inCatalog(english), english).toBe(true);
+    }
+  });
+
+  it("Code with a problem, its Validate and its Output", async () => {
+    openPage("/research/alphas/setup_mom?tab=code", { lint: [{ line: 2, column: 1, severity: "error", code: "banned", message: "the store is locked" }] });
+    await screen.findByRole("table", { name: "Problems" });
+    await settle();
+    expect(missing()).toBe("");
+    for (const check of ["Validate", "Output"]) {
+      fireEvent.click(screen.getByRole("radio", { name: check }));
+      expect(missing()).toBe("");
+    }
   });
 
   it("Setup of an alpha that declares nothing, and a setup that did not load", async () => {

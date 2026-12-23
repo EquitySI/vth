@@ -232,6 +232,30 @@ export function applyRunsEvent(model: RunsModel, event: RunsEvent): RunsModel {
   }
 }
 
+/** The marks after the list was read again: a run that was not there and is newer than all that were is New, one that was
+ * running and has ended is Updated. The PC pushes no run events, so two reads of the same page are compared; another
+ * query or another page has nothing to compare with and keeps the marks it had. */
+export function freshAfter(before: RunsView | null, after: RunsView, held: Readonly<Record<string, RunsMark>>): Record<string, RunsMark> {
+  const fresh = { ...held };
+  if (before === null || !sameQuery(before, after) || before.page.page !== after.page.page || before.page.page_size !== after.page.page_size) {
+    return fresh;
+  }
+  const was = new Map(before.page.items.map((run) => [run.id, run]));
+  const newest = before.page.items.reduce((last, run) => (run.created > last ? run.created : last), "");
+  for (const run of after.page.items) {
+    const known = was.get(run.id);
+    if (known === undefined) {
+      // On another page or in another order a row only moved into view.
+      if (belongsAtTop(after, run) && run.created > newest) {
+        fresh[run.id] = "new";
+      }
+    } else if (known.state === "running" && run.state !== "running" && fresh[run.id] !== "new") {
+      fresh[run.id] = "updated";
+    }
+  }
+  return fresh;
+}
+
 /** A page of the app's infinite list is added under the rows already shown. */
 export function appendPage(model: RunsModel, page: RunsView["page"]): RunsModel {
   const known = new Set(model.view.page.items.map((run) => run.id));
@@ -268,8 +292,8 @@ export function compareBlock(run: Pick<Run, "state" | "kind" | "book" | "metrics
   if (run.state !== "succeeded") {
     return run.state;
   }
-  if (run.kind === "optimization") {
-    return "optimization";
+  if (run.kind !== "backtest") {
+    return run.kind;
   }
   if (run.book !== null) {
     return "book";

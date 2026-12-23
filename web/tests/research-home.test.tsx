@@ -102,6 +102,8 @@ const transport: Transport = {
         return ok({ datetime: ["a", "b", "c"], equity: [100, 104, 103] });
       case "alphas library":
         return ok({ items: pc.library });
+      case "profiles list":
+        return ok({ items: [{ id: "binance_spot", kind: "spot", builtin: true, valid: true }, { id: "vn_stock", kind: "stock", builtin: true, valid: true }] });
       case "strategies list":
         return ok({ items: pc.strategies });
       case "data list":
@@ -194,10 +196,30 @@ describe("ready", () => {
     expect(rows[0]).toContain("7 runs, 1 strategy");
     expect(rows[1]).toContain("vn_stock");
     expect(rows[1]).toContain("0 runs, 1 strategy");
+    // What each profile trades, from `profiles list`.
+    expect(within(card).getByText("Spot")).toBeInTheDocument();
+    expect(within(card).getByText("Stock")).toBeInTheDocument();
     // One summary serves the strip, the best alphas and the profiles.
     expect(calls("research summary")).toHaveLength(1);
     fireEvent.click(within(card).getByRole("button", { name: /^binance_spot/ }));
     await waitFor(() => expect(screen.getByTestId("address").textContent).toBe("/research/profiles"));
+  });
+
+  it("puts Strategies last in the right column, as the design does", async () => {
+    open();
+    await screen.findByText("core_mix");
+    const titles = screen.getAllByRole("heading").map((heading) => heading.textContent);
+    const at = (title: string) => titles.findIndex((text) => text === title);
+    expect(at("Profiles in use")).toBeGreaterThan(-1);
+    expect(at("Strategies")).toBeGreaterThan(at("Profiles in use"));
+  });
+
+  it("draws the five figures of a run on the metrics line", async () => {
+    open();
+    const latest = await screen.findByRole("list", { name: "Latest runs" });
+    const line = within(latest).getByRole("group", { name: "Result of r_aaaa0001" });
+    // Every figure says what it means on a hover, a focus or a tap.
+    for (const figure of ["Return", "Sharpe"]) expect(within(line).getByRole("button", { name: new RegExp(`^About ${figure}`) })).toBeInTheDocument();
   });
 
   it("says no profile is used yet when the summary names none", async () => {
@@ -385,7 +407,7 @@ describe("realtime", () => {
     expect(await screen.findByText("r_old00000")).toBeInTheDocument();
     rerender(view([job("succeeded")]));
     expect(await screen.findByText("r_new00000")).toBeInTheDocument();
-    expect(await screen.findByText("Updated: Latest runs, Best alphas")).toBeInTheDocument();
+    expect(await screen.findByText("Updated: Running and queued, Latest runs, Best alphas")).toBeInTheDocument();
     const row = screen.getByText("r_new00000").closest("li") as HTMLElement;
     expect(within(row).getByText("New")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Mark as seen" }));

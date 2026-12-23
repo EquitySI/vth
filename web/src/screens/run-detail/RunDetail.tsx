@@ -9,6 +9,7 @@ import {
   initialLocal,
   modelOf,
   runDetailReducer,
+  withLegSeries,
   withProgress,
   withTrades,
   type RunDetailModel,
@@ -16,7 +17,8 @@ import {
 import { useRunReturns, type ReadReturns } from "./useRunReturns";
 
 // S-09 as a container: loads one run, reads it again every 10 s while it runs, reads its daily returns once it has a
-// result (the three curves), pages the trades and deletes the run. All the looks are in RunDetailView.
+// result (the three curves), pages the trades, asks for a
+// book leg's curve again and deletes the run. All the looks are in RunDetailView.
 
 export interface RunDetailProps {
   api: RunsApi;
@@ -79,6 +81,17 @@ export function RunDetail({ api, id, now, onNavigate, readReturns = READ_RETURNS
     );
   };
 
+  const retryLeg = (leg: string) => {
+    dispatch({ type: "legStarted", leg });
+    api.legSeries(id, leg).then(
+      (points) => {
+        patch((model) => withLegSeries(model, leg, points));
+        dispatch({ type: "legDone" });
+      },
+      () => dispatch({ type: "legDone" }),
+    );
+  };
+
   const confirmDelete = () => {
     // A second press while the first is on its way sends nothing.
     if (deleting.current) {
@@ -107,12 +120,14 @@ export function RunDetail({ api, id, now, onNavigate, readReturns = READ_RETURNS
       updated={resource.state.data?.updated ?? false}
       tradesBusy={local.tradesBusy}
       tradesFailed={local.tradesFailed}
+      legBusy={local.legBusy}
       confirmDelete={local.confirmDelete}
       deleting={local.deleting}
       onRetry={resource.retry}
       returns={returns.state}
       onRetryReturns={returns.retry}
       onTradesPage={loadTrades}
+      onRetryLeg={retryLeg}
       onRunAgain={() => onNavigate(`/research/alphas/${alpha ?? ""}?from=${id}`)}
       onAskDelete={() => dispatch({ type: "askDelete" })}
       onConfirmDelete={confirmDelete}

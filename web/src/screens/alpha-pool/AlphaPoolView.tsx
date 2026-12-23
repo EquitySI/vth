@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import type { PoolMember, PoolSuggestion, PoolView } from "../../design/contract/alphas";
 import type { ScreenState } from "../../design/contract/common";
 import {
@@ -6,7 +5,6 @@ import {
   Button,
   Card,
   EmptyState,
-  Grid,
   HeatGrid,
   LineChart,
   MetricStrip,
@@ -49,8 +47,6 @@ export interface AlphaPoolViewProps {
   /** Back to the Library tab, where alphas are ticked. */
   onLibrary: () => void;
   onRetry: () => void;
-  /** What goes under the pool's own blocks, from the pool that was read: the weighted pool, as built. */
-  extra?: ((view: PoolView) => ReactNode) | undefined;
 }
 
 const SIDE_BY_SIDE = 8;
@@ -112,7 +108,6 @@ function PoolBody(props: AlphaPoolViewProps & { view: PoolView; stale: ScreenSta
       <Correlation view={view} cell={props.cell} />
       <Members {...props} />
       <Suggestions {...props} />
-      {props.extra?.(view)}
     </Stack>
   );
 }
@@ -213,12 +208,12 @@ function Correlation({ view, cell }: { view: PoolView; cell: { row: number; colu
   );
   return (
     <Card title="Correlation">
-      {/* A few alphas make a narrow grid: the words go beside it. Many need the card's whole width. */}
+      {/* A few alphas make a narrow grid: the words go right beside it. Many need the card's whole width. */}
       {view.alphas.length <= SIDE_BY_SIDE ? (
-        <Grid min={420} gap={3}>
+        <Stack direction="row" gap={4} align="start">
           {grid}
-          {words}
-        </Grid>
+          <Stack grow>{words}</Stack>
+        </Stack>
       ) : (
         <Stack gap={2}>
           {words}

@@ -335,11 +335,25 @@ followed by a `progress` line whose `percent` never goes back:
   failed never stops the ones that do not need it, and the next setup tries it again. The command exits
   0 with the phase `partial`; it exits 1 only when it cannot start (`EXAMPLES_BUSY`, whose details name
   the running job, or a home that is not writable).
-- **An undo removes only what the setup made.** An item that was there before stays, one that was
-  changed since stays, a department with an agent of the person stays, each with its reason. An agent
-  that nobody used is deleted for good; one with new files goes to the trash. What no `vth` command
-  removes stays: the job's record, the audit log, the kept sources of the alphas, and the simulated bars
-  that every download leaves in the shared store (`data/store`), which another dataset may read.
+- **An undo removes only what the setup made and nobody changed.** What stays says why in its item, and
+  in the `reason` of its step:
+
+  | Stays | `reason` |
+  |---|---|
+  | an item that was there before the setup | `there before the setup; left as it is` |
+  | an agent whose name, description, instructions (`AGENTS.md` above its marker, `SOUL.md`, a `CLAUDE.md` or `QWEN.md` a person wrote), department, harness, model, reasoning, arguments, platform access or skills changed, or that was disabled | `changed since the setup; left as it is` |
+  | a schedule with any changed field, a resumed one included | the same |
+  | an alpha, dataset, strategy or guide whose file changed; a department or account made again under the same id | the same |
+  | an agent that still has an example schedule | `still has schedules: <ids>` |
+  | a department that still has an agent, of the example or of the person | `still has agents: <ids>` |
+
+  An agent that nobody used is deleted for good. One that was only used (new chats, notes, files or
+  schedules, no changed setting) goes to the trash. A home that was set up before the record held the
+  settings of an agent or schedule cannot always tell: there an agent goes only when nothing in its
+  folder changed and it is in its department, and a schedule only when it is what a setup adds today;
+  any other stays as changed. What no `vth` command removes stays: the job's record, the audit log, the
+  kept sources of the alphas, and the simulated bars that every download leaves in the shared store
+  (`data/store`), which another dataset may read.
 - With `VT_DEMO_ONLY` on, `fake:demo` is skipped: that mode has no fake venue.
 - `setup` records one `examples_done` alert when it made something or something failed; `undo` none.
 

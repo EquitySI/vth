@@ -47,7 +47,8 @@ import type { Trial } from "./types";
 // over the rank, the curves of the best 5 and the trials list. A stopped or failed one says so and keeps its settings.
 
 export interface OptimizeRunViewProps {
-  /** Inside the alpha's Optimize tab: a card under its list, not a page of its own. */
+  /** Inside the alpha's Optimize tab, under its list: the run without its title, its charts and its settings, which are
+   * on its page. */
   embedded?: boolean | undefined;
   /** The id the screen was opened for: it titles the screen while nothing has loaded. */
   id: string;
@@ -56,6 +57,8 @@ export interface OptimizeRunViewProps {
   trials: readonly Trial[];
   /** How many trials the run has beyond the ones read. */
   more?: number | undefined;
+  /** The trials that came in while the screen was open: marked New. */
+  fresh?: ReadonlySet<string> | undefined;
   query: TrialsQuery;
   onQuery: (change: Partial<TrialsQuery> | { sortBy: string }) => void;
   /** Reads the curve of a best trial. */
@@ -85,7 +88,7 @@ interface FrameProps {
   children: ReactNode;
 }
 
-/** The page of the optimization, or the card it is in the alpha's Optimize tab. */
+/** The page of the optimization, or its cards alone in the alpha's Optimize tab. */
 function Frame({ embedded, title, subtitle, aside, children }: FrameProps) {
   if (!embedded) {
     return (
@@ -94,14 +97,7 @@ function Frame({ embedded, title, subtitle, aside, children }: FrameProps) {
       </Screen>
     );
   }
-  return (
-    <Card title={title} actions={aside}>
-      <Stack gap={3}>
-        {subtitle ? <Text tone="muted">{subtitle}</Text> : null}
-        {children}
-      </Stack>
-    </Card>
-  );
+  return <Stack gap={3}>{children}</Stack>;
 }
 
 export function OptimizeRunView(props: OptimizeRunViewProps) {
@@ -155,7 +151,6 @@ function Loaded(props: OptimizeRunViewProps & { view: OptimizeView }) {
       aside={
         <>
           <StateBadge state={view.state} />
-          {props.embedded ? <Button label="Open its page" variant="link" size="sm" context={`optimization ${id}`} onPress={() => onOpen(runAddress(id))} /> : null}
           <Button
             label={`All optimizations of ${view.alpha}`}
             icon="optimize"
@@ -178,9 +173,7 @@ function Loaded(props: OptimizeRunViewProps & { view: OptimizeView }) {
           <Notice tone="danger" title="The optimization failed" action={{ label: "Change settings", onPress: onChangeSettings, variant: "primary" }}>
             {view.error ?? "The engine stopped without saying why."}
           </Notice>
-          <Card title="Settings">
-            <SettingsList view={view} />
-          </Card>
+          <SettingsCard {...props} />
         </>
       ) : null}
       {view.state === "cancelled" ? (
@@ -192,9 +185,7 @@ function Loaded(props: OptimizeRunViewProps & { view: OptimizeView }) {
           >
             {`Nothing was saved: the ${plural(view.progress?.done ?? 0, "trial")} tried are not kept, and there is no result. Start again keeps these settings.`}
           </Notice>
-          <Card title="Settings">
-            <SettingsList view={view} />
-          </Card>
+          <SettingsCard {...props} />
         </>
       ) : null}
       {local.confirmCancel ? <CancelDialog view={view} local={local} onKeep={props.onKeepRunning} onConfirm={props.onConfirmCancel} /> : null}
@@ -223,6 +214,15 @@ function CancelDialog({ view, local, onKeep, onConfirm }: { view: OptimizeView; 
 }
 
 // ------------------------------------------------------------------------------------------------ settings
+
+/** The settings of the run; inside its alpha's tab they are left to its page. */
+function SettingsCard({ view, embedded }: { view: OptimizeView; embedded?: boolean | undefined }) {
+  return embedded ? null : (
+    <Card title="Settings">
+      <SettingsList view={view} />
+    </Card>
+  );
+}
 
 function SettingsList({ view }: { view: OptimizeView }) {
   const items = [
@@ -276,9 +276,7 @@ function Running(props: OptimizeRunViewProps & { view: OptimizeView }) {
         </Stack>
       </Card>
       <TrialsCard {...props} />
-      <Card title="Settings">
-        <SettingsList view={view} />
-      </Card>
+      <SettingsCard {...props} />
     </>
   );
 }
@@ -286,7 +284,7 @@ function Running(props: OptimizeRunViewProps & { view: OptimizeView }) {
 // ------------------------------------------------------------------------------------------------ result
 
 function Result(props: OptimizeRunViewProps & { view: OptimizeView }) {
-  const { view, trials, updated, onChangeSettings } = props;
+  const { view, trials, updated, embedded, onOpen, onChangeSettings } = props;
   const summary = view.summary;
   const withTest = summary !== null && !summary.in_sample_only;
   const shift = summary ? formatShift(summary.best_train, summary.best_test) : null;
@@ -307,6 +305,7 @@ function Result(props: OptimizeRunViewProps & { view: OptimizeView }) {
           <Stack direction="row" gap={2} align="center" wrap>
             {updated ? <Badge label="Updated" tone="info" announce /> : null}
             {summary?.in_sample_only ? <Badge label="In-sample only" tone="warning" quiet /> : null}
+            {embedded ? <Button label="Open the page" icon="arrowRight" size="sm" variant="secondary" context={`optimization ${view.id}`} onPress={() => onOpen(runAddress(view.id))} /> : null}
             <Button label="Start again" icon="refresh" size="sm" variant="ghost" onPress={onChangeSettings} />
           </Stack>
         }
@@ -342,12 +341,14 @@ function Result(props: OptimizeRunViewProps & { view: OptimizeView }) {
           />
         </Stack>
       </Card>
-      <RankChart view={view} trials={trials} point={props.point} />
-      <TrialCurves id={view.id} trials={trials} inSampleOnly={summary?.in_sample_only === true} read={props.readCurve} />
+      {embedded ? null : (
+        <>
+          <RankChart view={view} trials={trials} point={props.point} />
+          <TrialCurves id={view.id} trials={trials} inSampleOnly={summary?.in_sample_only === true} read={props.readCurve} />
+        </>
+      )}
       <TrialsCard {...props} />
-      <Card title="Settings">
-        <SettingsList view={view} />
-      </Card>
+      <SettingsCard {...props} />
     </>
   );
 }
@@ -399,6 +400,7 @@ function TrialsCard(props: OptimizeRunViewProps & { view: OptimizeView }) {
         <TrialsTable
           label="Trials"
           trials={trials}
+          fresh={props.fresh}
           query={props.query}
           onQuery={props.onQuery}
           running={view.state === "running"}

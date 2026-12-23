@@ -19,7 +19,7 @@ export const STATE_TONE: Record<RunState, Tone> = {
   cancelled: "muted",
 };
 
-export const KIND_WORD: Record<RunKind, string> = { backtest: "Backtest", optimization: "Optimization" };
+export const KIND_WORD: Record<RunKind, string> = { backtest: "Backtest", optimization: "Optimization", paper: "Paper" };
 
 /** A number of the metrics, or null: the CLI sends a metric that cannot be computed as null. */
 export function metricOf(run: Pick<Run, "metrics">, key: string): number | null {
@@ -44,7 +44,7 @@ export type RunsMark = "new" | "updated";
 export const MARK_WORD: Record<RunsMark, string> = { new: "New", updated: "Updated" };
 
 /** Why a run cannot be picked for Compare. Compare draws finished backtests: the same rule as its Add run list. */
-export type CompareBlock = "running" | "failed" | "cancelled" | "optimization" | "book" | "no-result";
+export type CompareBlock = "running" | "failed" | "cancelled" | "optimization" | "paper" | "book" | "no-result";
 
 /** The reason in words: the card says it, the colour never does. */
 export const BLOCK_WORD: Record<CompareBlock, string> = {
@@ -52,6 +52,7 @@ export const BLOCK_WORD: Record<CompareBlock, string> = {
   failed: "Failed: nothing to compare",
   cancelled: "Cancelled: nothing to compare",
   optimization: "Optimization: Compare takes backtests",
+  paper: "Paper: Compare takes backtests",
   book: "Book run: Compare takes single backtests",
   "no-result": "No result: nothing to compare",
 };

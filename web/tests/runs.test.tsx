@@ -9,6 +9,7 @@ import { runsRoutes } from "../src/routes/runs";
 import { asScreenError, createRunsApi, pointsOf, runOf, tradesPageOf } from "../src/screens/runs/client";
 import { runsAddressOf, runsPlaceOf } from "../src/screens/runs/address";
 import { fiveTexts } from "../src/screens/runs/metrics";
+import { IDLE_REREAD_MS } from "../src/screens/runs/Runs";
 import { canCompare, compareBlock } from "../src/screens/runs/runsModel";
 import { queryOf, pathOf, appAddress } from "../src/screens/runs/links";
 
@@ -58,6 +59,8 @@ interface Pc {
   gate: (() => Promise<void>) | null;
   /** The ids `runs delete` removed. */
   deleted: string[];
+  /** What `paper status` answers; left out, no session was ever started. */
+  paper?: Envelope;
 }
 
 let pc: Pc;
@@ -80,6 +83,7 @@ const transport: Transport = {
       return ok({ total: rows.length, page, page_size: size, items: rows.slice((page - 1) * size, page * size) });
     }
     if (argv[0] === "alphas" && argv[1] === "list") return ok({ items: [{ name: "mom_demo" }, { name: "rev_demo" }] });
+    if (argv[0] === "paper" && argv[1] === "status") return pc.paper ?? fail("PAPER_ERROR", "there is no paper state");
     if (argv[0] === "runs" && argv[1] === "delete") {
       pc.deleted.push(argv[2] ?? "");
       pc.rows = pc.rows.filter((row) => row.id !== argv[2]);
@@ -287,6 +291,8 @@ describe("sort, filters and page live in the address", () => {
     expect(runsAddressOf(place)).toBe("/research/runs?query=mom&alpha=mom_demo&state=failed&kind=optimization&sort=alpha&dir=desc&page=3&size=50");
     expect(runsPlaceOf(new URLSearchParams("size=7")).page_size).toBe(20);
     expect(runsAddressOf(runsPlaceOf(new URLSearchParams("sort=total_return")))).toBe("/research/runs");
+    // The paper kind is an address too: Paper in an alpha's header and `/paper` open it.
+    expect(runsAddressOf(runsPlaceOf(new URLSearchParams("kind=paper")))).toBe("/research/runs?kind=paper");
     expect(pathOf("/research/runs?a=1")).toBe("/research/runs");
     expect(queryOf("/research/runs?compare=a,b").get("compare")).toBe("a,b");
     expect(appAddress("/research/alphas?alpha=mom_demo")).toBe("/research/alphas?open=mom_demo");
@@ -311,19 +317,18 @@ describe("picking runs for Compare", () => {
     expect(screen.getByRole("checkbox", { name: "Select run r_00000006 for Compare" })).toBeDisabled();
   });
 
-  it("opens Compare as the dialog of /runs, with `runs compare` at 600 points and a curve for each run", async () => {
+  it("opens Compare as a page of its own, with `runs compare` at 600 points and a curve for each run", async () => {
     open();
     await table();
     fireEvent.click(screen.getByRole("checkbox", { name: "Select run r_aaaaaaaa for Compare" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select run r_bbbbbbbb for Compare" }));
     press(/Compare/);
-    await waitFor(() => expect(address()).toBe("/research/runs?compare=r_aaaaaaaa%2Cr_bbbbbbbb"), { timeout: 4000 });
-    const dialog = await screen.findByRole("dialog", { name: "Compare runs" });
+    await waitFor(() => expect(decodeURIComponent(address() ?? "")).toBe("/research/runs/compare?ids=r_aaaaaaaa,r_bbbbbbbb"), { timeout: 4000 });
+    expect(await screen.findByRole("heading", { level: 1, name: "Compare runs" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(pc.calls.some((argv) => key(argv) === "runs compare")).toBe(true));
     expect(pc.calls.find((argv) => key(argv) === "runs compare")).toEqual(["runs", "compare", "r_aaaaaaaa", "r_bbbbbbbb", "--max-points", "600"]);
-    expect(await within(dialog).findByText(/equity rebased to 1.00/)).toBeInTheDocument();
-    press("Close", dialog.querySelector<HTMLElement>("[class*=dialogActions]") ?? dialog);
-    await waitFor(() => expect(address()).toBe("/research/runs"), { timeout: 4000 });
+    expect(await screen.findByText(/equity rebased to 1.00/)).toBeInTheDocument();
   });
 
   it("knows which runs Compare takes: a finished backtest with a result", () => {
@@ -391,6 +396,54 @@ describe("delete", () => {
   });
 });
 
+describe("the header", () => {
+  it("has New book backtest, which opens the book form", async () => {
+    open();
+    await table();
+    press("New book backtest");
+    await waitFor(() => expect(address()).toBe("/research/runs/book"), { timeout: 4000 });
+  });
+});
+
+describe("the paper kind (`?kind=paper`)", () => {
+  const session = (over: Record<string, unknown> = {}) =>
+    ok({
+      session: { id: "p_live0001", started_at: "2026-12-06T04:59:14Z", feed: "dataset:sample_panel:follow", profile: "binance_spot", alpha: "mom_demo", strategy: null },
+      control_state: "paused",
+      metrics: LINE,
+      counts: { bars: 10, fills: 4, decisions: 10 },
+      ...over,
+    });
+
+  it("shows the session `paper status` holds as a row, says it is not stored, and opens the alpha it runs", async () => {
+    open("/research/runs?kind=paper&period=all");
+    pc.paper = session();
+    const line = await rowOf("p_live0001");
+    expect(within(line).getByText("Paper")).toBeInTheDocument();
+    expect(within(line).getByText("Paused")).toBeInTheDocument();
+    expect(within(line).getByText("sample_panel")).toBeInTheDocument();
+    expect(figures(line)[0]).toContain("+18.3 %");
+    expect(screen.getByText("A paper session is not stored as a run yet")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Kind: Paper/ })).toBeInTheDocument();
+    // It is no stored run: it cannot be compared, and its menu has no Delete.
+    expect(screen.getByRole("checkbox", { name: "Select run p_live0001 for Compare" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Actions of p_live0001" }));
+    expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    fireEvent.click(within(line).getByRole("button", { name: "Open run p_live0001" }));
+    await waitFor(() => expect(address()).toBe("/research/alphas/mom_demo"), { timeout: 4000 });
+  });
+
+  it("is a value of the Filter menu, and a PC with no session has no run of that kind", async () => {
+    open("/research/runs?period=all");
+    await table();
+    filterBy("Paper The session now");
+    await waitFor(() => expect(address()).toContain("kind=paper"), { timeout: 4000 });
+    expect(await screen.findByText("No runs match these filters")).toBeInTheDocument();
+    expect(pc.calls.some((argv) => key(argv) === "paper status")).toBe(true);
+  });
+});
+
 describe("the empty texts", () => {
   it("says No runs yet with a way to Alpha Studio when there are none", async () => {
     open("/research/runs", []);
@@ -401,9 +454,19 @@ describe("the empty texts", () => {
   });
 
   it("says No runs match these filters when a filter leaves none", async () => {
-    open("/research/runs?state=cancelled");
+    open("/research/runs?state=cancelled&period=all");
     expect(await screen.findByText("No runs match these filters")).toBeInTheDocument();
     fireEvent.click(within(screen.getByText("No runs match these filters").closest("div") as HTMLElement).getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(address()).toBe("/research/runs?period=all"), { timeout: 4000 });
+  });
+});
+
+describe("a filter that leaves none inside a period", () => {
+  it("offers both ways out: a wider period, and no filters", async () => {
+    open("/research/runs?state=cancelled");
+    const none = (await screen.findByText("No runs in the last 7 days")).closest("div") as HTMLElement;
+    expect(within(none).getByRole("button", { name: "Widen the period" })).toBeInTheDocument();
+    fireEvent.click(within(none).getByRole("button", { name: "Clear filters" }));
     await waitFor(() => expect(address()).toBe("/research/runs"), { timeout: 4000 });
   });
 });
@@ -430,9 +493,17 @@ describe("a running row", () => {
     pc.rows = [run("r_going000")];
     await act(async () => void (await vi.advanceTimersByTimeAsync(10_500)));
     await waitFor(() => expect(within(screen.getByRole("table", { name: "Runs" })).getByText("Succeeded")).toBeInTheDocument());
+    // It ended while the list was open: the row says so.
+    expect(screen.getByText("Updated")).toBeInTheDocument();
+    // With nothing going the list is read more slowly, so a run started elsewhere still shows, marked New.
     const done = reads();
-    await act(async () => void (await vi.advanceTimersByTimeAsync(35_000)));
+    pc.rows = [run("r_elsewhere", { created: "2026-12-07T04:59:14Z" }), run("r_going000")];
+    await act(async () => void (await vi.advanceTimersByTimeAsync(IDLE_REREAD_MS - 2_000)));
     expect(reads()).toBe(done);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(3_000)));
+    await waitFor(() => expect(reads()).toBe(done + 1));
+    expect(within(await rowOf("r_elsewhere")).getByText("New")).toBeInTheDocument();
+    expect(within(await rowOf("r_going000")).queryByText("New")).toBeNull();
   });
 });
 

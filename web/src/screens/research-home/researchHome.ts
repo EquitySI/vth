@@ -1,6 +1,7 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { RecentRun } from "../../design/contract/overview";
 import type { BestAlpha, QueueRow, ResearchAlphas, ResearchData, ResearchRuns, ResearchStrategies, RunsDay } from "../../design/contract/researchHome";
+import type { ProfileKind } from "../../design/contract/profiles";
 import { DAY_MS, addDays, dayOf, dayStart } from "../../design/primitives/period";
 import { emptyState, fullState, loadingState } from "../shared/state";
 
@@ -11,6 +12,8 @@ import { emptyState, fullState, loadingState } from "../shared/state";
  * versions name it. */
 export interface ProfileUse {
   id: string;
+  /** What it trades, as `profiles list` says; null when that list does not name the profile. */
+  kind: ProfileKind | null;
   runs: number;
   strategies: number;
 }
@@ -139,4 +142,10 @@ export function withNewRun(runs: RecentRun[], run: RecentRun): RecentRun[] {
 export function newRunIds(before: readonly string[], now: readonly RecentRun[]): string[] {
   const known = new Set(before);
   return now.filter((run) => !known.has(run.id)).map((run) => run.id);
+}
+
+/** Whether a job started, waits, runs or ended since the last look: the queue card is marked Updated. Progress alone is not. */
+export function jobsMoved(before: Readonly<Record<string, string>>, now: Readonly<Record<string, string>>): boolean {
+  const ids = new Set([...Object.keys(before), ...Object.keys(now)]);
+  return [...ids].some((id) => before[id] !== now[id]);
 }

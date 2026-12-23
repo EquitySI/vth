@@ -45,11 +45,11 @@ test("new alpha: pick a market, tick a symbol off, choose a template, create it,
   await shot(page, "new-alpha-universe");
   await page.getByRole("button", { name: "Create alpha" }).click();
 
-  // Studio opens on the new alpha, with its data line
-  await expect(page).toHaveURL(new RegExp(`/research/alphas/${NAME}\\?tab=code$`));
-  await expect(page.locator(".monaco-editor").first()).toBeVisible();
-  await expect(page.getByText("binance_spot_1d", { exact: true })).toBeVisible();
-  await expect(page.getByText(/^2 symbols\./)).toBeVisible();
+  // the new alpha opens on Results: it has not run yet, and its Setup names the data it reads
+  await expect(page).toHaveURL(new RegExp(`/research/alphas/${NAME}$`));
+  await expect(page.getByText("This alpha has not run yet")).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("tab", { name: "Setup" }).click();
+  await expect(page.getByRole("table", { name: "Data" })).toContainText("binance_spot_1d", { timeout: 30_000 });
 
   // what `alphas show` gives is the universe the screen showed
   const shown = await (await cli(request, ["alphas", "show", NAME])).json();
