@@ -798,7 +798,7 @@ Five venues have a live half; none has been proven against a real venue.
 | Binance Spot (`binance`) | crypto spot | the spot testnet host; Demo Trading's host as `binance-demo` | yes | API key and secret (HMAC-SHA256) | recorded fixtures only |
 | OKX Spot (`okx`) | crypto spot | the production host with the demo marker | yes | API key, secret and passphrase | recorded fixtures only |
 | Bybit v5 Spot (`bybit`) | crypto spot | the demo trading host | yes | API key and secret (HMAC-SHA256) | recorded fixtures only |
-| DNSE OpenAPI (`dnse`) | Vietnam equities | the UAT host | yes | API key and secret, then an email or Smart OTP that mints an 8-hour trading token | recorded fixtures only |
+| DNSE OpenAPI (`dnse`) | Vietnam equities | DNSE's sandbox host, `sb-openapi.dnse.com.vn` | yes | API key and secret, then an email or Smart OTP that mints an 8-hour trading token | recorded fixtures only |
 | SSI FastConnect (`ssi`) | Vietnam equities | none: the venue publishes no test host | yes, LIVE only | consumer id, secret and RSA key, then a second factor that issues an 8-hour token | recorded fixtures only |
 
 Sources: `KNOWN_LIVE` in `vector_trading/connectors/venues/__init__.py`, the core sandbox halves in
@@ -949,11 +949,14 @@ venue call goes to a demo endpoint or none. Unset, empty, `0`, `false`, `no` and
 off (the default); any other value turns it on. `ConnectorService(demo_only=True)` turns it on
 too, and `demo_only=False` cannot turn off what `VT_DEMO_ONLY` turned on.
 
-- **The allowlist** is the constant `DEMO_ENDPOINTS` of `vector_trading/connectors/demo_guard.py`:
+- **The allowlist** (REST) is the constant `DEMO_ENDPOINTS` of `vector_trading/connectors/demo_guard.py`:
   `binance-demo` at `demo-api.binance.com`, `binance-sandbox` at `testnet.binance.vision` and
-  `dnse-sandbox` at `openapi-uat.dnse.com.vn`. `api.binance.com` and its other names are not on it.
-  No environment variable, account field, option or base URL adds to it; the environment only turns
-  the mode on.
+  `dnse-sandbox` at `sb-openapi.dnse.com.vn`. `api.binance.com` and its other names are not on it.
+  The constant `DEMO_STREAM_ENDPOINTS` holds the only WebSocket host: `dnse-sandbox` at
+  `ws-sb-openapi.dnse.com.vn`. `require_demo_stream_url` checks it by rule (4) below with `wss` for
+  `https`; neither host stands in for the other. No connector opens a WebSocket yet.
+  No environment variable, account field, option or base URL adds to either; the environment only
+  turns the mode on.
 - **The proof** (`require_demo_endpoint(connector_id, environment, cls, base_url)`): (1) the
   account is `SANDBOX` and its connector id is in the allowlist; (2) the class declares only
   `SANDBOX`; (3) the class is core's own class for that id, from `vector_trading.connectors.venues`
