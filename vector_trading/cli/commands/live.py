@@ -1,15 +1,21 @@
-"""``live``: one-shot execution through the connector service (Spec 33 D12).
+"""``live``: one-shot execution and the live session through the connector service (Spec 33 D12).
 
-The command decides one bar and sends it; there is no loop and no scheduler. The connector
+``live run`` decides one bar and sends it; there is no loop and no scheduler. The connector
 service owns the live guard, so this module contributes no switch of its own: ``--dry-run`` is
-the default and ``--live`` clears it. The command is not registered in the desktop/gateway
+the default and ``--live`` clears it. ``live run`` is not registered in the desktop/gateway
 allow-list; a live send runs on the machine that holds the credentials.
+
+``live start`` runs the one-shot run on every new bar in this process, on a demo account only
+(``services.live_session``); ``live status`` and ``live stop`` read and end that session. The
+service it gets is always in demo-only mode, whatever ``VT_DEMO_ONLY`` says.
 
 ``live drift`` only reads: the account's order audit, its fill journal and the paper state
 (``mode=ro``). It builds no connector service and calls no venue. Its ``--db`` names a file, so
 only a person at the terminal may pass it.
 """
 
+import os
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
@@ -26,7 +32,11 @@ from vector_trading.cli.runner import (
     cmd,
 )
 
-live_app = typer.Typer(help="One-shot live execution: one bar, one decision.", no_args_is_help=True)
+live_app = typer.Typer(
+    help="One-shot live execution, and live sessions on demo accounts.", no_args_is_help=True
+)
+
+Target = Annotated[str, typer.Argument(help="The account, written <connector>:<account>.")]
 
 
 def _bar(text: str | None, label: str = "--bar") -> datetime | None:
@@ -229,6 +239,62 @@ def _drift_text(data: dict[str, Any]) -> str:
     return render.join(*blocks)
 
 
+def _session_text(data: dict[str, Any]) -> str:
+    from vector_trading.cli import render
+
+    counts, bar, stop = data["counts"], data["bar"], data["stop"]
+    pairs: list[tuple[str, Any]] = [
+        ("account", data["account"]),
+        ("state", data["state"] + (" (needs a restart)" if data["needs_restart"] else "")),
+    ]
+    if stop:
+        pairs += [("reason", stop["message"]), ("code", stop["code"])]
+    if data["session"]:
+        pairs += [
+            ("session", data["session"]),
+            ("strategy" if data["strategy"] else "alpha", data["strategy"] or data["alpha"]),
+            ("dataset", data["dataset"]),
+            ("max order value", data["max_order_value"]),
+            ("evidence", data["evidence"]),
+            ("started", f"{data['started_at']} by {data['started_by']}"),
+            ("stopped", data["stopped_at"] or "-"),
+            ("last look", data["checked_at"]),
+            ("last bar", f"{bar['at']} {bar['state']}" if bar else "none yet"),
+            ("bars", f"{counts['decided']} decided, {counts['skipped']} skipped, "
+                     f"{counts['failed']} failed"),
+            ("orders", f"{counts['orders']} sent, {counts['errors']} errors"),
+        ]  # fmt: skip
+    return render.record(pairs)
+
+
+def _demo_service(env: Env) -> Callable[[Callable[[], bool]], Any]:
+    """Builds the service of a live session: demo-only mode always, actor ``live``."""
+    from vector_trading.cli.commands.connectors import _overrides
+    from vector_trading.connectors.credentials import FileStore
+    from vector_trading.connectors.service import ConnectorService, utc_now
+    from vector_trading.services.alert_check import connector_alerts
+    from vector_trading.services.alerts import AlertStore
+    from vector_trading.services.live_session import SendGate
+
+    home = Path(env.settings.home)
+    on_alert = connector_alerts(AlertStore(env.settings.db_path, utc_now))
+    overrides = _overrides()
+
+    def connect(abandoned: Callable[[], bool]) -> ConnectorService:
+        return ConnectorService(
+            home,
+            store=FileStore(home / "connectors", env=os.environ),
+            overrides=overrides,
+            abandoned=abandoned,
+            on_alert=on_alert,
+            actor="live",
+            demo_only=True,
+            demo_transport=SendGate(abandoned),
+        )
+
+    return connect
+
+
 def add(app: typer.Typer) -> None:
     @cmd(live_app, "run", "vt.live.run.v1", group="live", gateway=False)
     def live_run(
@@ -344,6 +410,69 @@ def add(app: typer.Typer) -> None:
             settings=env.settings,
         )
         return Result("vt.live.drift.v1", data, _drift_text(data))
+
+    @cmd(live_app, "start", "vt.live.session.v1", group="live", stream=True)
+    def live_start(
+        env: Env,
+        target: Target,
+        alpha: c.Alpha = None,
+        dataset: c.Dataset = None,
+        max_order_value: Annotated[
+            float | None,
+            typer.Option(help="Largest value of one order: finite and > 0 (required)."),
+        ] = None,
+        max_orders_per_bar: Annotated[int, typer.Option(help="Most orders to send on a bar.")] = 50,
+        poll: Annotated[float, typer.Option(help="Seconds between two looks for a new bar.")] = 5.0,
+    ) -> Result:
+        """Trade a demo account on every new bar until stopped (demo accounts only).
+
+        It runs the account's strategy version, or --alpha with the settings of its paper
+        session. The dataset is kept current by `vth data live`."""
+        from vector_trading.services import live_session
+
+        def emit(name: str, payload: dict[str, Any]) -> None:
+            if env.mode == "text":
+                bar = payload["bar"]
+                last = f"bar {bar['at']} {bar['state']}" if bar else ""
+                env.notice(f"{name}  {payload['account']}  {last}".rstrip())
+            else:
+                env.event(name, **payload)
+
+        data = live_session.start(
+            env.settings,
+            live_session.Options(
+                target=target,
+                max_order_value=max_order_value,
+                alpha=alpha,
+                dataset=dataset,
+                max_orders_per_bar=max_orders_per_bar,
+                poll=poll,
+            ),
+            _demo_service(env),
+            cancel=env.cancel,
+            emit=emit,
+            actor=env.actor,
+            gone=env.gone,
+        )
+        asked = (data["stop"] or {}).get("code") == live_session.STOPPED
+        code = EXIT_OK if asked else EXIT_USER
+        return Result("vt.live.session.v1", data, _session_text(data), exit_code=code)
+
+    @cmd(live_app, "status", "vt.live.session.v1", group="live")
+    def live_status(env: Env, target: Target) -> Result:
+        """The live session of a demo account: running, stopped and why, its last bar."""
+        from vector_trading.services import live_session
+
+        data = live_session.status(env.settings, target)
+        return Result("vt.live.session.v1", data, _session_text(data))
+
+    @cmd(live_app, "stop", "vt.live.session.v1", group="live")
+    def live_stop(env: Env, target: Target) -> Result:
+        """Stop the live session of an account; nothing more is sent from then on."""
+        from vector_trading.services import live_session
+
+        data = live_session.stop(env.settings, target)
+        return Result("vt.live.session.v1", data, _session_text(data))
 
     from vector_trading.cli.commands import live_slot
 

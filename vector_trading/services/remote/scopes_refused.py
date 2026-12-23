@@ -39,6 +39,10 @@ DISTRIBUTED_REFUSED: frozenset[str] = frozenset(
         # outside the phone's `chat send` options too).
         "chat files add",
         "chat pictures",
+        # Spec 33 section 14.8: a live session is started, read and stopped at the PC.
+        "live start",
+        "live status",
+        "live stop",
     }
 )
 
