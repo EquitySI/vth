@@ -78,12 +78,25 @@ def isolated(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
             del sys.modules[name]
 
 
+def installed(value: str) -> Any:
+    """The distribution of an entry point value: named as its top module, whose files it lists."""
+    top = value.partition(":")[0].partition(".")[0]
+    files = [
+        path
+        for folder in map(Path, sys.path)
+        for path in [folder / f"{top}.py", *(folder / top).rglob("*.py")]
+        if top and path.is_file()
+    ]
+    return SimpleNamespace(name=top, files=files or [Path(top)], locate_file=Path)
+
+
 def use(monkeypatch: pytest.MonkeyPatch, *values: str) -> None:
     """Install entry points ``name=value`` in the given order."""
-    entries = [
-        EntryPoint(name=f"ep{index}", value=value, group=plugins.ENTRY_POINT_GROUP)
-        for index, value in enumerate(values)
-    ]
+    entries = []
+    for index, value in enumerate(values):
+        entry = EntryPoint(name=f"ep{index}", value=value, group=plugins.ENTRY_POINT_GROUP)
+        vars(entry)["dist"] = installed(value)
+        entries.append(entry)
     monkeypatch.setattr(plugins, "_entry_points", lambda: entries)
 
 

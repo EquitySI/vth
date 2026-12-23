@@ -78,7 +78,7 @@ def _write_dist(
     info = root / f"{package}-{version}.dist-info"
     info.mkdir(parents=True, exist_ok=True)
     (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n")
-    (info / "RECORD").write_text("")
+    (info / "RECORD").write_text(f"{package}/__init__.py,,\n")
     if entry is not None:
         group, value = entry
         (info / "entry_points.txt").write_text(f"[{group}]\n{value}\n")
