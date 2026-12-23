@@ -141,3 +141,12 @@ export function barTimeText(iso: string, zone: { name: string; minutes: number }
   const utcDate = date(utc) === date(local) ? "" : `${date(utc)} `;
   return `${date(local)} ${clock(local)} ${zone.name} / ${utcDate}${clock(utc)} UTC`;
 }
+
+/** The fixed label of a Returns view: what it is not. It stays on every screen that shows one. */
+export const RETURNS_LABEL = "No profile and no combined weights. Research only. Cannot run on an account.";
+
+/** What a warning's code means, for the two a reader meets first. */
+export const WARNING_MEANING: Record<string, string> = {
+  oos_before_design: "Results dated inside the design period: they test the selection, not the members.",
+  holdout_seen: "The holdout overlaps one looked at before: it is no longer clean.",
+};

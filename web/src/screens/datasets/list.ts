@@ -1,5 +1,5 @@
 import type { DatasetJob, DatasetKind, DatasetRow, DatasetState } from "../../design/contract/datasets";
-import { heldText, missingOf, sourcesOf, venueLabel } from "./format";
+import { heldText, kindOf, missingOf } from "./format";
 
 // What the list shows of the rows: the filters and the sort that the address keeps (Spec 16 section 13.2), the header's
 // counts, and the running downloads laid over the rows. Pure functions with tests.
@@ -10,8 +10,7 @@ export const ALL = "all";
  * (`state=downloaded,failed`); none picked shows every row. `panel=storage` opens the Storage panel. */
 export type ListView = {
   state: string[];
-  venue: string[];
-  interval: string[];
+  bar: string[];
   kind: string[];
   source: string[];
   q: string;
@@ -23,13 +22,13 @@ export type ListView = {
   size: number;
 };
 
-/** How many rows a page of the list can hold; 50 is the default. */
-export const PAGE_SIZES: readonly number[] = [20, 50, 100];
+/** How many rows a page of the list can hold; 20 is the default. */
+export const PAGE_SIZES: readonly number[] = [10, 20, 50, 100];
 
-export const LIST_DEFAULTS: ListView = { state: [], venue: [], interval: [], kind: [], source: [], q: "", sort: "", dir: "asc", panel: "", page: 1, size: 50 };
+export const LIST_DEFAULTS: ListView = { state: [], bar: [], kind: [], source: [], q: "", sort: "", dir: "asc", panel: "", page: 1, size: 20 };
 
 export const STATES: readonly DatasetState[] = ["downloaded", "not_downloaded", "downloading", "failed"];
-export const KINDS: readonly DatasetKind[] = ["market", "venue", "panel", "import", "sample"];
+export const KINDS: readonly DatasetKind[] = ["ohlcv", "panel", "sample"];
 
 /** Where a dataset comes from (`tier` of its row, from the plugin that installed it): official, or community. */
 export type SourceTier = "official" | "community";
@@ -41,7 +40,7 @@ export type Sourced = { tier?: SourceTier | null; owner?: string | null; plugin?
 export const tierOf = (row: DatasetRow & Sourced): SourceTier => (row.tier === "community" ? "community" : "official");
 
 /** The columns a sort can name (`sort=<column>`). */
-export const SORT_COLUMNS = ["dataset", "venue", "bar", "symbols", "end", "size", "memory", "state"] as const;
+export const SORT_COLUMNS = ["dataset", "bar", "symbols", "end", "size", "state"] as const;
 export type SortColumn = (typeof SORT_COLUMNS)[number];
 
 /** The Sort menu of the toolbar: a column and its direction, as `<column>:<asc|desc>`. */
@@ -52,7 +51,7 @@ export const SORT_CHOICES: readonly { value: string; label: string }[] = [
   { value: "state:asc", label: "State" },
 ];
 
-const COLUMN_WORDS: Record<SortColumn, string> = { dataset: "Dataset", venue: "Venue", bar: "Bar", symbols: "Symbols", end: "Range", size: "Size", memory: "Memory", state: "State" };
+const COLUMN_WORDS: Record<SortColumn, string> = { dataset: "Dataset", bar: "Bar", symbols: "Symbols", end: "Range", size: "Size", state: "State" };
 
 /** The Sort menu's value for the view, and its choices: a sort the menu does not offer (a column header's) is added to them. */
 export function sortChoice(view: Pick<ListView, "sort" | "dir">): { value: string; options: { value: string; label: string }[] } {
@@ -101,20 +100,17 @@ const STATE_ORDER: Record<DatasetState, number> = { downloading: 0, failed: 1, d
 
 /** The part of the text a search can find a row by. */
 function searchable(row: DatasetRow): string {
-  return [row.id, venueLabel(row), row.broker_name ?? "", row.broker ?? "", row.market_id ?? "", ...row.symbols].join("\n").toLowerCase();
+  return [row.id, ...row.symbols].join("\n").toLowerCase();
 }
 
 export function matches(row: DatasetRow, view: ListView): boolean {
   if (view.state.length > 0 && !view.state.includes(row.state)) {
     return false;
   }
-  if (view.kind.length > 0 && !view.kind.includes(row.kind)) {
+  if (view.kind.length > 0 && !view.kind.includes(kindOf(row))) {
     return false;
   }
-  if (view.interval.length > 0 && !view.interval.includes(row.interval)) {
-    return false;
-  }
-  if (view.venue.length > 0 && !sourcesOf(row).some((source) => view.venue.includes(source))) {
+  if (view.bar.length > 0 && !view.bar.includes(row.interval)) {
     return false;
   }
   if (view.source.length > 0 && !view.source.includes(tierOf(row))) {
@@ -128,8 +124,6 @@ function keyOf(row: DatasetRow, column: SortColumn): string | number | null {
   switch (column) {
     case "dataset":
       return row.id;
-    case "venue":
-      return venueLabel(row);
     case "bar":
       return row.interval;
     case "symbols":
@@ -138,8 +132,6 @@ function keyOf(row: DatasetRow, column: SortColumn): string | number | null {
       return row.end;
     case "size":
       return row.size_bytes;
-    case "memory":
-      return row.memory_bytes;
     case "state":
       return STATE_ORDER[row.state];
   }
@@ -169,10 +161,10 @@ export const shown = (rows: readonly DatasetRow[], view: ListView): DatasetRow[]
 
 /** Whether any filter is on (a sort is not one). */
 export const filtered = (view: ListView): boolean =>
-  view.state.length + view.venue.length + view.interval.length + view.kind.length + view.source.length > 0 || view.q.trim() !== "";
+  view.state.length + view.bar.length + view.kind.length + view.source.length > 0 || view.q.trim() !== "";
 
 /** Every filter off, the search empty, back to the first page: the sort and the panel stay. */
-export const NO_FILTERS: Partial<ListView> = { state: [], venue: [], interval: [], kind: [], source: [], q: "", page: 1 };
+export const NO_FILTERS: Partial<ListView> = { state: [], bar: [], kind: [], source: [], q: "", page: 1 };
 
 export interface Counts {
   downloaded: number;
@@ -191,15 +183,17 @@ export function countsOf(rows: readonly DatasetRow[]): Counts {
   };
 }
 
-/** The values a filter can take, from the rows. */
-export function optionsOf(rows: readonly DatasetRow[]): { venues: string[]; intervals: string[] } {
-  const venues = new Set<string>();
-  const intervals = new Set<string>();
-  for (const row of rows) {
-    sourcesOf(row).forEach((source) => venues.add(source));
-    intervals.add(row.interval);
+/** The bar sizes the Bar filter offers, from the rows. */
+export const barsOf = (rows: readonly DatasetRow[]): string[] => [...new Set(rows.map((row) => row.interval))].sort();
+
+/** The datasets that finished between two reads of the list: one that was on its way, or not there, and now has its data.
+ * A download of another window, of the terminal or of the phone is seen here. The first read marks none. */
+export function arrived(before: readonly DatasetRow[] | null, after: readonly DatasetRow[]): string[] {
+  if (before === null) {
+    return [];
   }
-  return { venues: [...venues].sort(), intervals: [...intervals].sort() };
+  const was = new Map(before.map((row) => [row.id, row.state]));
+  return after.filter((row) => row.state === "downloaded" && was.get(row.id) !== "downloaded").map((row) => row.id);
 }
 
 /** A row with the download that runs for it: the progress and Cancel replace its action. */
@@ -212,10 +206,3 @@ export function withJob(row: DatasetRow, job: DatasetJob | null): DatasetRow {
 
 /** The "x of y" of a row's symbols. */
 export const symbolsText = (row: DatasetRow): string => (row.kind === "market" ? heldText(row) : `${row.symbols.length}`);
-
-/** The empty text of a filtered list: "Downloaded" has its own (Spec 16 section 18.12). */
-export function emptyText(view: ListView): string {
-  return view.state.length === 1 && view.state[0] === "downloaded" && !filtered({ ...view, state: [] })
-    ? "No dataset is downloaded yet. Pick one below and Download it."
-    : "No dataset matches these filters.";
-}

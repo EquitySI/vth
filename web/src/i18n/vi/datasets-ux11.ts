@@ -23,9 +23,6 @@ export const datasetsUx11: Readonly<Record<string, string>> = {
   "{}, largest first": "{}, lớn nhất trước",
   "{}, smallest first": "{}, nhỏ nhất trước",
   // the download form
-  "What to download": "Tải gì",
-  "A market's symbol list": "Danh sách symbol của một thị trường",
-  "Symbols of a venue": "Symbol của một venue",
   "The list is made at the first download": "Danh sách được tạo ở lần tải đầu tiên",
   "Nothing is downloaded yet: all of the list is downloaded.": "Chưa tải gì: toàn bộ danh sách sẽ được tải.",
   "The check did not run": "Chưa kiểm tra được",
@@ -36,5 +33,4 @@ export const datasetsUx11: Readonly<Record<string, string>> = {
   "{n} symbols, all of the list": "{} symbol, cả danh sách",
   "at most {n}": "tối đa {}",
   "The live feed keeps it current.": "Luồng live giữ dataset luôn mới.",
-  "No broker market is known here. Pick the symbols of a venue instead.": "Chưa biết thị trường broker nào ở đây. Hãy chọn symbol của một venue.",
 };

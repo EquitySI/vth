@@ -50,7 +50,7 @@ describe("the detail of a strategy", () => {
     const looked = show(3, { version: version(3, { looks: [{ run: "r_look0001", by: "web:trader", at: "2026-12-10T08:00:00Z" }] }) });
     open("/research/strategies/crypto_core", { show: () => looked });
     await header();
-    expect(await screen.findByRole("table", { name: "Metrics of the holdout" })).toBeInTheDocument();
+    expect(await screen.findByRole("table", { name: "Metrics of the holdout beside the design period" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Look at the holdout" })).toBeNull();
     expect(argvs("runs", "show").map((argv) => argv[2])).toContain("r_look0001");
     expect(argvs("strategies", "holdout")).toHaveLength(0);
@@ -97,7 +97,21 @@ describe("the detail of a strategy", () => {
     const empty = show(3, { accounts: [], paper: [], stages: [] });
     open("/research/strategies/crypto_core?view=runs", { show: () => empty });
     expect(await screen.findByText("Chưa tài khoản nào chạy phiên bản của crypto_core. Dùng Đổi cho tài khoản để gán.")).toBeInTheDocument();
-    expect(screen.getByText("@3 chưa có giai đoạn nào.")).toBeInTheDocument();
+    expect(screen.getByText("@3 chưa có giai đoạn nào. Giai đoạn Paper bắt đầu bằng Chạy Paper.")).toBeInTheDocument();
+  });
+
+  it("offers Start paper in an empty Paper sessions card, which opens its dialog", async () => {
+    const empty = show(3, { accounts: [], paper: [], stages: [] });
+    open("/research/strategies/crypto_core?view=runs", { show: () => empty });
+    await header();
+    expect(await screen.findByText("No paper session has run crypto_core.")).toBeInTheDocument();
+    press("Start paper");
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("names the dataset of a version, and no venue", () => {
+    expect(headerLine(version(3))).toContain(version(3).data.dataset);
+    expect(headerLine(version(3))).not.toMatch(/binance spot|\(/);
   });
 
   it("Compare: names the other version in the address, reads `strategies diff` once, and draws the members that changed", async () => {

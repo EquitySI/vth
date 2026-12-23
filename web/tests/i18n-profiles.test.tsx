@@ -165,7 +165,7 @@ describe("the address", () => {
 });
 
 describe("loading", () => {
-  it("draws the filters, the table and the open profile with their names, then the data", async () => {
+  it("draws the list's own search, its table busy and the open profile, then the data", async () => {
     install(pc({ delay: 500 }));
     render(
       <I18nProvider>
@@ -176,12 +176,12 @@ describe("loading", () => {
         </I18nBridge>
       </I18nProvider>,
     );
-    expect(screen.getByRole("status", { name: "Loading the filters" })).toBeInTheDocument();
-    expect(screen.getByRole("status", { name: "Loading the profiles" })).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Search profiles" })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Profiles" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByRole("status", { name: "Loading the filters" })).toBeNull();
     expect(screen.getByRole("status", { name: "Loading the open profile" })).toBeInTheDocument();
     await pass(600);
-    expect(screen.queryByRole("status", { name: "Loading the profiles" })).toBeNull();
-    expect(screen.getByRole("table", { name: "Profiles" })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Profiles" })).not.toHaveAttribute("aria-busy");
   });
 });
 
@@ -243,6 +243,22 @@ describe("the list", () => {
     expect(where).toBe("/research/profiles?source=community");
     expect(within(screen.getByRole("table", { name: "Profiles" })).queryByText("binance_spot")).toBeNull();
     expect(within(screen.getByRole("table", { name: "Profiles" })).getByText("acme_spot")).toBeInTheDocument();
+  });
+
+  it("counts the official and the community profiles under the title", async () => {
+    await open(pc({ items: [SPOT, PERP, COMMUNITY] }));
+    expect(screen.getByText(/2 built-in, 1 custom\. 2 Official, 1 Community\. Updated/)).toBeInTheDocument();
+  });
+
+  it("says which plugin a community profile came from, and opens it", async () => {
+    await open(pc({ items: [SPOT, COMMUNITY] }), "/research/profiles?profile=acme_spot");
+    const sheet = screen.getByRole("region", { name: "Rules of acme_spot" });
+    expect(within(sheet).getByText("Community profile from the plugin acme/acme-profiles")).toBeInTheDocument();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Open its plugin" }));
+    expect(where).toBe("/plugins/marketplace?item=acme/acme-profiles");
+    cleanup();
+    await open(pc({ items: [SPOT, COMMUNITY] }), "/research/profiles?profile=binance_spot");
+    expect(screen.queryByText(/^Community profile from the plugin/)).toBeNull();
   });
 
   it("says that nothing matches and clears the filters", async () => {

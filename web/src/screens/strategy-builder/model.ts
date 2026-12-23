@@ -3,6 +3,7 @@ import type { ErrorView } from "../../design/contract/common";
 import type {
   BuilderChoices,
   BuilderStep,
+  MethodSource,
   Params,
   StrategyFit,
   StrategyFitRequest,
@@ -14,6 +15,7 @@ import type {
 import type { StepLineItem } from "../../design/primitives";
 import { plural } from "../shared/format";
 import { isBare, type BuilderPlace } from "./address";
+import { BUILTIN_PARAMS, builtinProblems } from "./method";
 import type { Product } from "./returns";
 
 // What the person chose in the builder (Spec 16 section 18.37), the jobs it started and what they answered.
@@ -81,6 +83,8 @@ export const DEFAULTS: Settings = {
 export interface Problem {
   field: string;
   message: string;
+  /** What to do about it, in words. */
+  todo?: string | undefined;
   /** The candidate a `candidates[i]` problem names. */
   alpha?: string | undefined;
 }
@@ -91,6 +95,8 @@ export interface BuilderModel {
   product: Product;
   /** The one symbol the candidates of a Returns view trade. */
   target: string;
+  /** Where the combine method comes from; a fit takes the built-ins only. */
+  source: MethodSource;
   dataset: string;
   profile: string;
   /** In the order they were ticked. */
@@ -127,6 +133,7 @@ export function initialModel(choices: BuilderChoices, place: BuilderPlace, kept:
           step: "candidates",
           product: "strategy",
           target: "",
+          source: "builtin",
           dataset: choices.datasets[0]?.id ?? "",
           profile: choices.profiles[0]?.id ?? "",
           candidates: [],
@@ -176,6 +183,7 @@ export type BuilderAction =
   | { type: "step"; step: BuilderStep }
   | { type: "product"; product: Product }
   | { type: "target"; target: string }
+  | { type: "source"; source: MethodSource }
   | { type: "dataset"; id: string }
   | { type: "profile"; id: string }
   | { type: "toggle"; alpha: string }
@@ -240,6 +248,8 @@ export function builderReducer(model: BuilderModel, action: BuilderAction): Buil
       return busy(model) ? model : { ...model, product: action.product, step: action.product === "returns" ? "candidates" : model.step };
     case "target":
       return { ...model, target: action.target.toUpperCase() };
+    case "source":
+      return busy(model) ? model : { ...model, source: action.source };
     case "dataset":
       return busy(model) ? model : { ...model, dataset: action.id, refused: answered(model, "dataset", "walk_forward.window_days"), failed: null };
     case "profile":
@@ -285,12 +295,7 @@ export function builderReducer(model: BuilderModel, action: BuilderAction): Buil
       return { ...model, sending: null, job: action.job };
     case "refused": {
       const kind = model.sending?.kind ?? "fit";
-      const names = model.sending?.names ?? model.candidates;
-      const problems = action.error.problems.map((problem) => {
-        const at = /^candidates\[(\d+)\]/.exec(problem.field);
-        return { ...problem, alpha: at ? names[Number(at[1])] : undefined };
-      });
-      return { ...model, sending: null, refused: { kind, error: action.error, problems } };
+      return { ...model, sending: null, refused: refusedOf(kind, action.error, model.sending?.names ?? model.candidates) };
     }
     case "event": {
       const { event } = action;
@@ -302,7 +307,10 @@ export function builderReducer(model: BuilderModel, action: BuilderAction): Buil
       }
       const kind: JobStep = model.job.kind === "correlation" ? "correlation" : "fit";
       if (event.type === "failed") {
-        return { ...model, job: null, failed: { kind, error: event.error } };
+        // The server names the fields it refuses only at the end of the job: a refusal, not a run that broke.
+        return event.error.problems.length > 0
+          ? { ...model, job: null, refused: refusedOf(kind, event.error, model.candidates) }
+          : { ...model, job: null, failed: { kind, error: event.error } };
       }
       if (event.type === "cancelled" || event.result.kind === "holdout") {
         return { ...model, job: null };
@@ -361,8 +369,76 @@ export function settingsOf(request: StrategyFitRequest): Settings {
 
 const WHOLE: readonly (keyof Settings)[] = ["window_days", "step_days", "embargo_days", "holdout_months"];
 
-/** The request the form describes, and the fields that hold no number (which are not sent). */
-export function requestOf(model: BuilderModel, datasets: BuilderChoices["datasets"]): { request: StrategyFitRequest; problems: Problem[] } {
+const DAY = 86_400_000;
+const midnight = (date: string) => Date.parse(`${date}T00:00:00Z`);
+
+/** The days from `start` to the holdout of `months` months that ends on `end`. */
+function daysBeforeHoldout(start: string, end: string, months: number): number {
+  const after = new Date(midnight(end) + DAY);
+  after.setUTCMonth(after.getUTCMonth() - Math.max(0, months));
+  return Math.round((after.getTime() - midnight(start)) / DAY);
+}
+
+/** The days the walk-forward needs before the holdout: window, embargo and one step (Spec 40 section 5.1). */
+export const neededDays = (settings: Settings) => Number(settings.window_days) + Number(settings.embargo_days) + Number(settings.step_days);
+
+/** A refused request: each problem with what to do about it, and the candidate it is about. */
+function refusedOf(kind: JobStep, error: ErrorView, names: readonly string[]): NonNullable<BuilderModel["refused"]> {
+  const problems = error.problems.map((problem: Problem) => {
+    const at = /^candidates\[(\d+)\]/.exec(problem.field);
+    return { ...problem, todo: problem.todo ?? todoOf(problem.field), alpha: at ? names[Number(at[1])] : undefined };
+  });
+  return { kind, error, problems };
+}
+
+/** What to do about a problem the server names by its field. */
+const TODO: readonly [string, string][] = [
+  ["candidates", "Untick this candidate, or fix the alpha and try again."],
+  ["profile", "Choose another profile."],
+  ["dataset", "Choose another dataset, or download it again."],
+  ["walk_forward", "Download more history for this dataset, or choose one that starts earlier."],
+  ["holdout_months", "Download more history for this dataset, or choose one that starts earlier."],
+  ["weights", "Change the value under Method on the Combine step."],
+  ["correlation", "Change the duplicate threshold on the Correlation step."],
+];
+export const todoOf = (field: string): string | undefined => TODO.find(([start]) => field.startsWith(start))?.[1];
+
+/** What the form asks for before anything is sent: every refusal the page can know, with what to do. The days are calendar
+ * days, never fewer than the days with bars, so a dataset the page refuses the server refuses too. */
+export function refusalsOf(model: BuilderModel, choices: Pick<BuilderChoices, "datasets">, kind: JobStep): Problem[] {
+  const problems: Problem[] = [];
+  const count = model.candidates.length;
+  if (count === 0) {
+    problems.push({ field: "candidates", message: "candidates: no alpha is ticked.", todo: "Tick 1 to 40 alphas." });
+  } else if (count > MAX_CANDIDATES) {
+    problems.push({ field: "candidates", message: `candidates: ${count} are ticked; a fit takes 40 at most.`, todo: "Untick some." });
+  }
+  if (model.profile === "") {
+    problems.push({
+      field: "profile",
+      message: "profile: a Strategy needs a profile, because the fees, the slippage and the gates come from it.",
+      todo: "Choose a profile, or switch to Returns view for research without one.",
+    });
+  }
+  const dataset = choices.datasets.find((entry) => entry.id === model.dataset);
+  // The correlation check has no walk-forward: only the fit needs its days.
+  if (dataset && kind === "fit" && problems.length === 0) {
+    const { settings } = model;
+    const available = daysBeforeHoldout(dataset.start, dataset.end, Number(settings.holdout_months));
+    const needed = neededDays(settings);
+    if (available < needed) {
+      problems.push({
+        field: "dataset",
+        message: `${dataset.id} has ${available} days before the ${settings.holdout_months}-month holdout; the walk-forward needs ${needed} (${settings.window_days} + ${settings.embargo_days} + ${settings.step_days}).`,
+        todo: "Download more history for this dataset, or choose one that starts earlier.",
+      });
+    }
+  }
+  return problems;
+}
+
+/** The request the form describes, and what is wrong with it (nothing is sent while there is a problem). */
+export function requestOf(model: BuilderModel, datasets: BuilderChoices["datasets"], kind: JobStep = "fit"): { request: StrategyFitRequest; problems: Problem[] } {
   const problems: Problem[] = [];
   const { settings } = model;
   const number = (key: keyof Settings) => {
@@ -376,6 +452,14 @@ export function requestOf(model: BuilderModel, datasets: BuilderChoices["dataset
     }
     return value;
   };
+  // The method's own parameters are checked by their schema, so that one message names the range.
+  const bounds = builtinProblems({ cap: settings.cap, floor: settings.floor, max_change: settings.max_change });
+  for (const param of BUILTIN_PARAMS) {
+    const message = bounds[param.name];
+    if (message) {
+      problems.push({ field: `weights.${param.name}`, message, todo: todoOf("weights") });
+    }
+  }
   const dataset = datasets.find((entry) => entry.id === model.dataset);
   const request: StrategyFitRequest = {
     dataset: model.dataset,
@@ -385,14 +469,14 @@ export function requestOf(model: BuilderModel, datasets: BuilderChoices["dataset
     candidates: model.candidates.map((alpha) => ({ alpha, params: model.params[alpha] ?? {} })),
     // window_days, min_days, unstable_gap and warn are not on the screen: the defaults of Spec 40 section 12.
     correlation: { threshold: number("threshold"), window_days: 252, min_days: 120, unstable_gap: 0.2 },
-    weights: { method: settings.method, cap: number("cap"), floor: number("floor"), max_change: number("max_change") },
+    weights: { method: settings.method, cap: Number(settings.cap), floor: Number(settings.floor), max_change: Number(settings.max_change) },
     walk_forward: { mode: settings.mode, window_days: number("window_days"), step_days: number("step_days"), embargo_days: number("embargo_days") },
     holdout_months: number("holdout_months"),
     warn: { oos_ratio: 0.5, min_years: 2.0, unstable_share: 0.5, risk_share: 0.5 },
     backtest: { initial_cash: number("initial_cash"), fill_at: settings.fill_at, slippage_bps: number("slippage_bps") },
     risk: { max_gross_leverage: number("max_gross_leverage") },
   };
-  return { request, problems };
+  return { request, problems: [...problems, ...refusalsOf(model, { datasets }, kind)] };
 }
 
 // -------------------------------------------------------------------------------------------- what is stale

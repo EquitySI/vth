@@ -17,7 +17,7 @@ export type ReturnsReason = (typeof RETURNS_REASONS)[number];
 export const REFUSAL: Record<ReturnsReason, { title: string; todo: string }> = {
   candidates: {
     title: "The candidates or the target were refused",
-    todo: "Tick 1 to 40 alphas, each once, and type the one symbol they trade.",
+    todo: "Tick 1 to 40 alphas, each once, and choose the one symbol they trade.",
   },
   no_backtest: {
     title: "A candidate has no backtest",
@@ -83,13 +83,28 @@ export const dailyPercent = (value: number | null) => (value === null ? "—" : 
 /** A correlation with two decimals, or a dash for a pair with too few shared days. */
 export const correlationText = (value: number | null) => (value === null ? "—" : formatRatio(value));
 
+/** The symbols a Returns view can be of: what the datasets hold, each with the datasets it is in, and the one the address names. */
+export function targetsOf(datasets: readonly { id: string; symbols: readonly string[] }[], chosen: string): { symbol: string; datasets: string[] }[] {
+  const held = new Map<string, string[]>();
+  for (const dataset of datasets) {
+    for (const symbol of dataset.symbols) {
+      held.set(symbol, [...(held.get(symbol) ?? []), dataset.id]);
+    }
+  }
+  const target = chosen.trim();
+  if (target && !held.has(target)) {
+    held.set(target, []);
+  }
+  return [...held].map(([symbol, ids]) => ({ symbol, datasets: ids })).sort((a, b) => a.symbol.localeCompare(b.symbol));
+}
+
 /** Why "Show returns" is off, or null when it can be pressed. */
 export function returnsBlocked(candidates: readonly string[], target: string): string | null {
   if (candidates.length === 0) {
     return "Tick the alphas to compare.";
   }
   if (target.trim() === "") {
-    return "Type the symbol they trade, such as BTCUSDT.";
+    return "Choose the symbol they trade.";
   }
   return null;
 }

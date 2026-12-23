@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { ErrorView } from "../../design/contract/common";
 import { toErrorView } from "../shared/resource";
 import { SLOW_AFTER_MS } from "../shared/state";
+import { startReading } from "../../design/primitives/busy";
 import { startUpdating } from "../../design/primitives/updating";
 
 // One answer to one question: it asks again when the question changes, drops the answer to an old one, and
@@ -30,6 +31,8 @@ export interface AskedOptions {
   /** A second read that keeps the old answer on the page says "Updating" (Spec 16 section 17.6). A query the person
    * runs says it on its Run button instead. */
   updating?: boolean;
+  /** No press asks it (the statistics, the limits), so it never holds a control busy. */
+  background?: boolean;
 }
 
 /** `key` names the question; null asks nothing. */
@@ -72,6 +75,9 @@ export function useAsked<T>(key: string | null, load: (signal: AbortSignal) => P
   // The old answer stays and the next is on its way: the app's one mark says so.
   const rereading = (options.updating ?? false) && busy && answer.value !== null;
   useEffect(() => (rereading ? startUpdating() : undefined), [rereading]);
+  // A press that asks the next question (the view, the filters, Run) is busy until it is answered.
+  const counts = !options.background;
+  useEffect(() => (busy && counts ? startReading() : undefined), [busy, counts]);
   return {
     value: key === null ? null : answer.value,
     error: busy || key === null ? null : answer.error,

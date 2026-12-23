@@ -9,9 +9,6 @@ import { Datasets as DatasetsScreen } from "../screens/datasets/Datasets";
 import { cleanView, LIST_DEFAULTS } from "../screens/datasets/list";
 import { pluginInstallApi } from "../screens/shared/PluginInstalls";
 
-/** The `source` of a dataset downloaded from several sources or markets (its legs). */
-export const COMPOSITE = "composite";
-
 const now = () => new Date().toISOString();
 
 const storage = { dataSettings: dataSettingsView, setDataSettings, clearDataCache };

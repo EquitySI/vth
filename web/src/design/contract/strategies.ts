@@ -15,6 +15,23 @@ export interface Period {
   days: number;
 }
 
+/** Where the combine method comes from. A fit takes a `builtin` one only; `code` is checked and never run. */
+export type MethodSource = "builtin" | "plugin" | "code";
+export type MethodParamType = "int" | "float" | "bool" | "str" | "choice";
+/** One parameter of a combine method, as the page reads it. */
+export interface MethodParamSchema {
+  name: string;
+  /** The label of the field. */
+  label: string;
+  type: MethodParamType;
+  default: string | number | boolean;
+  choices?: readonly string[] | undefined;
+  min?: number | undefined;
+  /** The minimum itself is not allowed (a cap of 0 is not a cap). */
+  minExclusive?: boolean | undefined;
+  max?: number | undefined;
+  help: string;
+}
 export type WeightMethod = "equal" | "inverse_vol" | "risk_parity";
 export type WalkMode = "rolling" | "expanding";
 export type Params = Record<string, unknown>;
@@ -480,6 +497,8 @@ export interface BuilderDataset {
   start: string;
   end: string;
   venue: { source: string; market: string } | null;
+  /** The symbols its file holds: the targets a Returns view offers. */
+  symbols: string[];
 }
 
 export interface BuilderChoices {

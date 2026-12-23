@@ -7,9 +7,13 @@ import type { MarketId, MarketType } from "./universe";
 // `data show`, `query`, `sql`, `bars` and `stats` are those of Spec 16 section 18.13 and Spec 27 sections 5, 12
 // to 14. What is assumed beyond the specs is marked GAP.
 
-/** The kinds of Spec 27 section 10.4: the design's `broker` is `market` (D-131), and a download with legs, an OHLCV
- * panel and a merge are `panel`. */
-export type DatasetKind = "venue" | "panel" | "import" | "sample" | "market";
+/** What a dataset holds, as the screens say it: bars of a symbol each (ohlcv), one table over several venues (panel), or
+ * the generated sample. */
+export type DatasetKind = "ohlcv" | "panel" | "sample";
+
+/** The kinds the server writes in a dataset's sidecar (Spec 27 section 10.4): how it was made and who may update it. A
+ * screen names a dataset by its `DatasetKind` (`kindOf`, screens/datasets/format.ts), never by this. */
+export type ServedKind = "venue" | "panel" | "import" | "sample" | "market";
 
 /** One venue of a dataset: a source and one of its markets (`binance` and `spot-usdt`). */
 export interface DatasetVenue {
@@ -40,7 +44,7 @@ export interface Dataset {
   refreshable: boolean;
   /** Kept up to date by the live feed. */
   live: boolean;
-  kind: DatasetKind;
+  kind: ServedKind;
   /** The source and market of a dataset of one venue; null for a panel, a sample and an unknown venue (Spec 27 10.4). */
   source: string | null;
   market: string | null;

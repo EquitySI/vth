@@ -26,14 +26,14 @@ export interface CorrelationStepProps {
   choices: BuilderChoices;
   model: BuilderModel;
   dispatch: (action: BuilderAction) => void;
-  onRun: () => void;
+  onRun: () => unknown;
   onCandidates: () => void;
-  onNext: () => void;
+  onNext: () => unknown;
 }
 
 /** Candidates a grid shows in narrow cells, and rows before it scrolls inside itself. */
-const COMPACT_FROM = 6;
-const VISIBLE_ROWS = 20;
+export const COMPACT_FROM = 6;
+export const VISIBLE_ROWS = 20;
 
 const two = (value: number | null) => (value === null ? "unknown" : value.toFixed(2));
 
@@ -61,7 +61,6 @@ function Matrix({ fit, model, dispatch }: { fit: StrategyFit; model: BuilderMode
   return (
     <Card
       title="Correlation of daily returns"
-      padding={3}
       actions={
         <Segmented
           label="Period of the correlation"
@@ -144,7 +143,7 @@ function Outcomes({ choices, fit, model, dispatch }: { choices: BuilderChoices; 
   const context = { correlation: fit.correlation, minDays: fit.request.correlation.min_days };
   const left = choices.library.filter((row) => !row.error && !model.candidates.includes(row.name));
   return (
-    <Card title="Candidates" actions={<Text size="sm" tone="muted">Untick one, or add one, and run again</Text>} padding={3}>
+    <Card title="Candidates" actions={<Text size="sm" tone="muted">Untick one, or add one, and run again</Text>}>
       <Stack gap={2}>
         <Threshold model={model} dispatch={dispatch} />
         <DenseTable

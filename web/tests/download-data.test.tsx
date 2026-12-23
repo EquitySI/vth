@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Outlet, RouterProvider, createMemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../src/api/cli";
@@ -8,14 +8,16 @@ import type { Job } from "../src/api/jobs";
 import { setTransport, type Envelope, type Transport } from "../src/api/transport";
 import type { DatasetRow } from "../src/design/contract/datasets";
 import type { PlacementOptions } from "../src/design/contract/workers";
-import { DownloadData } from "../src/screens/download-data/DownloadData";
-import type { ListDownloadApi } from "../src/screens/download-data/ListDownload";
-import { canStart, fieldErrors, listArgv, scopeOf, type DownloadPlan } from "../src/screens/download-data/listForm";
+import type { MarketSymbols } from "../src/design/contract/universe";
+import { Download } from "../src/pages/Download";
+import { DownloadData, type DownloadApi } from "../src/screens/download-data/DownloadData";
+import { keepDates } from "../src/screens/download-data/format";
+import { canStart, fieldErrors, listArgv, planRange, planSize, scopeOf, type DownloadPlan } from "../src/screens/download-data/listForm";
 import { GPU } from "./fixtures/workers";
 
 // The download form of a broker market's dataset (S-14, `?dataset=`): the dataset picked from the address, what its list
 // lacks, Missing only, Check with the plan of `data download --check`, Start as a job, the buttons of each outcome, and
-// a placement that blocks Start. The venue form stays one click away.
+// a placement that blocks Start.
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -35,6 +37,8 @@ const SPOT_1D = market({ id: "binance_spot_1d" });
 const SPOT_1M = market({ id: "binance_spot_1m", interval: "1m", ...NOT_HELD, state: "not_downloaded" });
 const VENUE = { ...market({ id: "majors_60m", interval: "60m" }), kind: "venue", market_id: null } as DatasetRow;
 
+const LIST = { id: "binance_spot", broker: "binance", broker_name: "Binance", type: "spot", currency: "USDT", symbols: [], default_count: 100, added: ["TONUSDT"], removed: [], changed: null, downloaded: { "1d": [], "1m": [] } } as MarketSymbols;
+
 const PLAN: DownloadPlan = {
   dataset_id: "binance_spot_1d", mode: "merge", missing_only: true, interval: "1d",
   held: [{ symbol: "BTCUSDT", start: "2024-01-01T00:00:00Z", end: "2024-06-30T00:00:00Z", rows: 5 }, { symbol: "ETHUSDT", start: "2024-01-01T00:00:00Z", end: "2024-06-30T00:00:00Z", rows: 5 }],
@@ -43,7 +47,7 @@ const PLAN: DownloadPlan = {
 };
 
 interface Fake {
-  api: ListDownloadApi;
+  api: DownloadApi;
   checks: string[][];
   starts: string[][];
   cancels: string[];
@@ -61,6 +65,7 @@ function fake(rows: DatasetRow[] = [SPOT_1D, SPOT_1M, VENUE], plan: DownloadPlan
     end: (state, extra = {}) => done.splice(0).forEach((hook) => hook({ id: "j_1", kind: "download", label: "x", state, progress: 1, started: NOW, finished: NOW, result: null, error: null, meta: {}, view: {} as Job["view"], ...extra })),
     api: {
       list: async () => rows,
+      markets: async () => [LIST],
       check: async (argv) => {
         self.checks.push(argv);
         if (plan instanceof Error) throw plan;
@@ -92,10 +97,10 @@ function placementOptions(): PlacementOptions {
 let router: ReturnType<typeof createMemoryRouter>;
 
 const ok = (data: unknown): Envelope => ({ ok: true, schema: "vt.ok.v1", data });
-/** The venue form's reads: one source and market with no symbols. */
+/** What the page itself reads, for the tests that open it whole. */
 const transport: Transport = {
   async run(argv) {
-    if (argv[0] === "sources" && argv[1] === "list") return ok({ items: [{ id: "dnse", name: "DNSE", description: "", notes: [], markets: [{ id: "hose", name: "HOSE stocks", intervals: ["1d"], default_scale: null, description: "HOSE", currency: "VND", domestic: true, kind: "stock", profile: null, suffix: "", timezone: "Asia/Ho_Chi_Minh", tradable: true }] }] });
+    if (argv[0] === "data" && argv[1] === "list") return ok({ items: [VENUE, SPOT_1D, SPOT_1M] });
     return ok({ items: [] });
   },
   stream() {
@@ -105,8 +110,18 @@ const transport: Transport = {
 
 function Page({ f, placed }: { f: Fake; placed: boolean }) {
   const navigate = useNavigate();
+  const here = new URLSearchParams(useLocation().search);
   const wiring = placed ? { api: { options: async () => placementOptions() }, onOpenJob: () => undefined, copy: () => undefined } : undefined;
-  return <DownloadData navigate={(to) => navigate(to)} listApi={f.api} now={() => NOW} placement={wiring} />;
+  return (
+    <DownloadData
+      navigate={(to) => navigate(to)}
+      api={f.api}
+      now={() => NOW}
+      dataset={here.get("dataset") ?? ""}
+      onDataset={(id) => navigate(`/research/datasets/download?dataset=${id}`, { replace: true })}
+      placement={wiring}
+    />
+  );
 }
 
 function Probe() {
@@ -154,7 +169,6 @@ describe("the dataset the form downloads", () => {
 
   it("picks the first dataset when the address names none, and writes it to the address", async () => {
     open("/research/datasets/download");
-    fireEvent.click(await screen.findByRole("radio", { name: "A market's symbol list" }));
     expect(await screen.findByText("3 symbols of the list, 1 missing")).toBeInTheDocument();
     await waitFor(() => expect(address()).toBe("/research/datasets/download?dataset=binance_spot_1d"));
   });
@@ -165,13 +179,32 @@ describe("the dataset the form downloads", () => {
     expect(screen.queryByRole("radio", { name: "Missing only" })).toBeNull();
   });
 
-  it("opens the venue form with no `?dataset=`, and keeps it one press away", async () => {
-    open("/research/datasets/download");
-    expect(await screen.findByRole("radio", { name: "Symbols of a venue" })).toBeChecked();
-    fireEvent.click(screen.getByRole("radio", { name: "A market's symbol list" }));
-    await screen.findByRole("button", { name: "Check" });
-    fireEvent.click(screen.getByRole("radio", { name: "Symbols of a venue" }));
-    await waitFor(() => expect(address()).not.toMatch(/dataset=/));
+  it("opens this form on the page's own address, with its title, its subtitle and no form of a venue", async () => {
+    setTransport(transport);
+    router = createMemoryRouter([{ element: <Probe />, children: [{ path: "/research/datasets/download", element: <Download /> }, { path: "*", element: <p>elsewhere</p> }] }], { initialEntries: ["/research/datasets/download"] });
+    render(<RouterProvider router={router} />);
+    expect(await screen.findByRole("button", { name: "Check" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Download data" })).toBeInTheDocument();
+    expect(screen.getByText("Download the symbols of a list into a dataset. The download runs as a job.")).toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "Symbols of a venue" })).toBeNull();
+    await waitFor(() => expect(address()).toBe("/research/datasets/download?dataset=binance_spot_1d"));
+    press("Datasets");
+    await waitFor(() => expect(address()).toBe("/research/datasets"));
+  });
+
+  it("says which plugin the dataset comes from, and its symbol list", async () => {
+    open("/research/datasets/download?dataset=binance_spot_1d");
+    expect(await screen.findByText("Built in. No plugin adds it.")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Symbol list: Top 100, 1 added" }));
+    await waitFor(() => expect(address()).toBe("/research/datasets/lists/binance_spot"));
+    cleanup();
+    open("/research/datasets/download?dataset=binance_spot_1d", fake([{ ...SPOT_1D, plugin: "acme/vn-stock" } as DatasetRow]));
+    expect(await screen.findByText("From plugin acme/vn-stock")).toBeInTheDocument();
+  });
+
+  it("says when no dataset has a symbol list", async () => {
+    open("/research/datasets/download", fake([VENUE]));
+    expect(await screen.findByText("No dataset with a symbol list is known here. Install a dataset plugin to add one.")).toBeInTheDocument();
   });
 });
 
@@ -182,7 +215,9 @@ describe("Check, then Start", () => {
     expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
     press("Check");
     expect(await screen.findByText("1 symbol, the missing ones")).toBeInTheDocument();
-    expect(screen.getByText("at most 1,096")).toBeInTheDocument();
+    // 100 bytes a row of the file it holds, for the rows of the plan
+    expect(screen.getByText("At most 1,096 rows, about 110 kB")).toBeInTheDocument();
+    expect(screen.getByText(keepDates("2023-12-11 to 2026-12-09"))).toBeInTheDocument();
     expect(screen.getByText("2 requests")).toBeInTheDocument();
     expect(f.checks).toEqual([["data", "download", "--id", "binance_spot_1d", "--start", "2023-12-11", "--missing-only", "--check"]]);
     expect(screen.getByRole("button", { name: "Start" })).toBeEnabled();
@@ -224,8 +259,8 @@ describe("Check, then Start", () => {
   });
 });
 
-describe("what to do after the job", () => {
-  const ended = async (state: "succeeded" | "failed" | "cancelled") => {
+describe("the job", () => {
+  const ended = async (state: "running" | "succeeded" | "failed" | "cancelled") => {
     const f = fake();
     const jobs = await import("../src/api/jobs");
     const view = { state, percent: state === "succeeded" ? 100 : 40, phase: "", label: "", info: {}, log: [], result: { rows: 300, symbols: ["SOLUSDT"], start: "2023-12-11", end: "2026-12-09", skipped: [] }, error: state === "failed" ? { kind: "x", message: "binance answered 418" } : null };
@@ -240,10 +275,20 @@ describe("what to do after the job", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
+  it("says when a running download started, and keeps Cancel busy once pressed", async () => {
+    const f = await ended("running");
+    const label = await screen.findByText("Started", { selector: "dt, dt *" });
+    expect(label.closest("dt")?.nextElementSibling?.textContent).toMatch(/ago|now|\d/);
+    const cancel = screen.getByRole("button", { name: "Cancel download" });
+    fireEvent.click(cancel);
+    expect(f.cancels).toEqual(["j_test_1"]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel download" })).toHaveAttribute("aria-busy", "true"));
+  });
+
   it("a succeeded download opens the dataset, or goes back to the form", async () => {
     await ended("succeeded");
     expect(await screen.findByText("binance_spot_1d is ready")).toBeInTheDocument();
-    expect(screen.getByText("300 rows of 1 symbol, 2023-12-11 to 2026-12-09.")).toBeInTheDocument();
+    expect(screen.getByText(keepDates("300 rows of 1 symbol, 2023-12-11 to 2026-12-09."))).toBeInTheDocument();
     press("Download more");
     expect(await screen.findByRole("button", { name: "Check" })).toBeInTheDocument();
     vi.restoreAllMocks();
@@ -292,6 +337,9 @@ describe("the placement blocks Start", () => {
     expect(listArgv({ ...form.draft, end: "2025-01-01" }, SPOT_1M, NOW, { on: ["--on", "auto"] })).toEqual(["data", "download", "--id", "binance_spot_1m", "--start", "2026-12-03", "--end", "2025-01-01", "--on", "auto"]);
     expect(fieldErrors({ ...form, draft: { ...form.draft, start: "2025-02-01", end: "2025-01-01" } }, NOW)).toEqual({ end: "To is before From." });
     expect(fieldErrors({ ...form, draft: { ...form.draft, start: "soon" } }, NOW)).toEqual({ start: "Write the day as YYYY-MM-DD." });
-    expect(within(document.body).queryByText("x")).toBeNull();
+    expect(planRange(PLAN)).toEqual({ start: "2023-12-11T00:00:00Z", end: "2026-12-09T00:00:00Z" });
+    expect(planRange({ requests: [] })).toBeNull();
+    expect(planSize(PLAN, SPOT_1M)).toBeNull();
+    expect(keepDates("2026-12-05")).not.toContain("-");
   });
 });

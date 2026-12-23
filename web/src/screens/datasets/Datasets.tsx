@@ -1,4 +1,4 @@
-import { useReducer, useState } from "react";
+import { useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
 import type { DatasetRow } from "../../design/contract/datasets";
 import type { DatasetsCalls } from "../../api/datasets-types";
 import type { Job } from "../../api/jobs";
@@ -6,15 +6,15 @@ import { PluginInstalls, type PluginInstallApi } from "../shared/PluginInstalls"
 import { toErrorView, useResource } from "../shared/resource";
 import { DatasetsView } from "./DatasetsView";
 import { DeleteDialog } from "./DeleteDialog";
-import { ImportDialog } from "./ImportDialog";
 import { DOWNLOAD_ADDRESS, datasetAddress, downloadAddress, pluginAddress, symbolListAddress, type RowAction } from "./entries";
 import { readFollows, setFollow, withFollows, type Followed } from "./follow";
-import { withJob, type ListView } from "./list";
+import { arrived, withJob, type ListView } from "./list";
 import { initialListModel, isEmptyData, listReducer, type DatasetsData } from "./model";
 import { Storage, type StorageApi } from "./storage/Storage";
 
 // The container of S-12: reads `data list --all`, lays the downloads that run in this window over the rows, and runs the
-// row actions and the dialogs. The follow list is read beside the rows, again every 15 s. Download opens the download form with the dataset picked. The view draws it all.
+// row actions and the Delete dialog. The list and the follow list are read again on a timer, so a download another window, a
+// terminal or the phone started shows too, and is marked New when it ends. The view draws it all.
 
 export interface DatasetsProps {
   api: DatasetsCalls;
@@ -32,10 +32,11 @@ export interface DatasetsProps {
   installs?: PluginInstallApi | undefined;
 }
 
-type Dialog = { kind: "delete"; id: string } | { kind: "import" } | null;
-
 const RUNNING = ["queued", "running"];
 const FOLLOWS_AGAIN_MS = 15_000;
+/** How often the list is read again: sooner while a dataset is on its way. */
+export const LIST_AGAIN_MS = 15_000;
+export const LIST_RUNNING_MS = 5_000;
 
 /** The running download or refresh of a dataset, as the row's job, and the live feed this window keeps for it. */
 function jobsOver(items: DatasetRow[], jobs: readonly Job[]): DatasetRow[] {
@@ -49,12 +50,27 @@ function jobsOver(items: DatasetRow[], jobs: readonly Job[]): DatasetRow[] {
 }
 
 export function Datasets({ api, jobs, now, view, onView, navigate, storage, installs }: DatasetsProps) {
-  const resource = useResource<DatasetsData>(async (signal) => ({ items: await api.list(signal) }), { now, isEmpty: isEmptyData });
+  const [going, setGoing] = useState(false);
+  const resource = useResource<DatasetsData>(async (signal) => ({ items: await api.list(signal) }), { now, isEmpty: isEmptyData, refreshMs: going ? LIST_RUNNING_MS : LIST_AGAIN_MS });
   const follows = useResource(readFollows, { now, refreshMs: FOLLOWS_AGAIN_MS });
   const [model, dispatch] = useReducer(listReducer, undefined, initialListModel);
-  const [dialog, setDialog] = useState<Dialog>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [busy, setBusy] = useState<string[]>([]);
   const { refresh } = resource;
+
+  // Two reads compared: what was on its way, or not there, and now has its data is New.
+  const items = resource.state.data?.items ?? null;
+  const last = useRef<DatasetRow[] | null>(null);
+  const compare = useEffectEvent((now: DatasetRow[]) => {
+    arrived(last.current, now).forEach((id) => dispatch({ type: "fresh", id }));
+    last.current = now;
+    setGoing(now.some((row) => row.state === "downloading"));
+  });
+  useEffect(() => {
+    if (items) {
+      compare(items);
+    }
+  }, [items]);
 
   const say = (tone: "success" | "info" | "danger", text: string) => dispatch({ type: "announce", announcement: { tone, text } });
   const failed = (text: string) => (error: unknown) => say("danger", `${text}: ${toErrorView(error).message}`);
@@ -90,6 +106,7 @@ export function Datasets({ api, jobs, now, view, onView, navigate, storage, inst
         navigate(datasetAddress(row.id));
         return undefined;
       case "download":
+      case "missing":
         navigate(downloadAddress(row.id));
         return undefined;
       case "plugin": {
@@ -100,7 +117,7 @@ export function Datasets({ api, jobs, now, view, onView, navigate, storage, inst
         return undefined;
       }
       case "delete":
-        setDialog({ kind: "delete", id: row.id });
+        setDeleting(row.id);
         return undefined;
       case "symbols":
         if (row.market_id) {
@@ -122,7 +139,7 @@ export function Datasets({ api, jobs, now, view, onView, navigate, storage, inst
   };
 
   const rows = resource.state.data ? { ...resource.state, data: { items: withFollows(jobsOver(resource.state.data.items, jobs), follows.state.data) } } : resource.state;
-  const open = dialog && dialog.kind !== "import" ? (rows.data?.items.find((row) => row.id === dialog.id) ?? null) : null;
+  const open = rows.data?.items.find((row) => row.id === deleting) ?? null;
 
   return (
     <DatasetsView
@@ -136,13 +153,6 @@ export function Datasets({ api, jobs, now, view, onView, navigate, storage, inst
       onOpen={(row) => navigate(datasetAddress(row.id))}
       onList={(market) => navigate(symbolListAddress(market))}
       onDownloadNew={() => navigate(DOWNLOAD_ADDRESS)}
-      onImport={() => setDialog({ kind: "import" })}
-      onSample={() =>
-        api.sample().then(() => {
-          refresh();
-          say("success", "The sample was generated.");
-        }, failed("The sample was not generated"))
-      }
       onRetry={resource.retry}
       onDismiss={() => dispatch({ type: "dismiss" })}
       storage={storage ? <Storage api={storage} now={now} onClose={() => onView({ panel: "" })} /> : undefined}
@@ -155,12 +165,17 @@ export function Datasets({ api, jobs, now, view, onView, navigate, storage, inst
             title="Dataset plugins"
             subtitle="A dataset plugin adds a dataset to the list above; download its data from there."
             doneNote={(item) => `${item.adds ?? item.title} is listed with the datasets.`}
-            onInstalled={refresh}
+            onInstalled={(item) => {
+              refresh();
+              if (item.adds) {
+                dispatch({ type: "fresh", id: item.adds });
+              }
+            }}
           />
         ) : undefined
       }
     >
-      {dialog?.kind === "delete" && open ? (
+      {open ? (
         <DeleteDialog
           dataset={open}
           onConfirm={() =>
@@ -169,18 +184,7 @@ export function Datasets({ api, jobs, now, view, onView, navigate, storage, inst
               say("success", `The data of ${open.id} was deleted.`);
             })
           }
-          onClose={() => setDialog(null)}
-        />
-      ) : null}
-      {dialog?.kind === "import" ? (
-        <ImportDialog
-          onImport={(file, id, venue) =>
-            api.importFile(file, id, venue).then(() => {
-              refresh();
-              say("success", `${id} was imported.`);
-            })
-          }
-          onClose={() => setDialog(null)}
+          onClose={() => setDeleting(null)}
         />
       ) : null}
     </DatasetsView>
