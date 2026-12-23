@@ -15,6 +15,7 @@ import importlib
 import os
 import socket
 import sys
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -101,6 +102,16 @@ class TestBybitSandboxContract(BybitContractCase):
     """The full contract suite over the core Bybit sandbox half."""
 
 
+@pytest.fixture
+def forget_imports(tmp_path: Path) -> Iterator[None]:
+    """Forget what a test imported from its own folder: the folder goes when the test passes, and
+    a later import of the same name would look in it."""
+    yield
+    for name, module in list(sys.modules.items()):
+        if str(getattr(module, "__file__", None) or "").startswith(f"{tmp_path}{os.sep}"):
+            del sys.modules[name]
+
+
 def test_one_copy_of_each_mapping() -> None:
     """Behaviour 27: every sealed name is defined in exactly one module per venue."""
     for half, _, _ in HALVES:
@@ -145,6 +156,7 @@ def test_two_venue_packages_do_not_collide(tmp_path: Path, monkeypatch: pytest.M
     assert_single_source(AlphaHalf)  # type: ignore[arg-type]
 
 
+@pytest.mark.usefixtures("forget_imports")
 def test_two_external_venues_do_not_collide(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -213,6 +225,7 @@ def test_same_venue_live_half_copy_fails(tmp_path: Path, monkeypatch: pytest.Mon
     assert str(Path(binance_wire.__file__).resolve()) in message, message
 
 
+@pytest.mark.usefixtures("forget_imports")
 def test_two_definitions_in_one_file_fail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A second ``def sign`` in the same wire.py is a copy, exactly like one in another file."""
     package = tmp_path / "same_file_venue"
@@ -242,6 +255,7 @@ def test_two_definitions_in_one_file_fail(tmp_path: Path, monkeypatch: pytest.Mo
     assert f"{resolved}:4" in message, message
 
 
+@pytest.mark.usefixtures("forget_imports")
 def test_an_external_half_redefining_sign_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -264,11 +278,12 @@ def test_an_external_half_redefining_sign_fails(
         assert_single_source(module.ExternalHalf)
 
 
+@pytest.mark.usefixtures("forget_imports")
 def test_half_overriding_a_sealed_name_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Behaviour 27 is hard: a half that redefines ``sign`` fails, not merely warns."""
-    package = tmp_path / "halves_fixture"
+    package = tmp_path / "venue_halves_fixture"
     package.mkdir()
     (package / "__init__.py").write_text("", encoding="utf-8")
     (package / "wire.py").write_text(
@@ -284,8 +299,8 @@ def test_half_overriding_a_sealed_name_fails(
         encoding="utf-8",
     )
     monkeypatch.syspath_prepend(str(tmp_path))
-    module = importlib.import_module("halves_fixture.half")
-    with pytest.raises(AssertionError, match="halves_fixture"):
+    module = importlib.import_module("venue_halves_fixture.half")
+    with pytest.raises(AssertionError, match="venue_halves_fixture"):
         assert_single_source(module.Half)  # type: ignore[arg-type]
 
 
