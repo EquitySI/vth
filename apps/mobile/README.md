@@ -52,6 +52,23 @@ npm run export:android
 npm run export:ios
 ```
 
+## Check the native versions
+
+The Expo SDK lists the version of every native package it was built with. A package behind that list can
+pass the type check, lint, Jest and `expo export` and still break the iOS or Android build. After `npm ci`:
+
+```bash
+npx jest src/__tests__/nativeVersions.test.ts   # package.json against the installed SDK's own list; no network
+EXPO_OFFLINE=1 npx expo install --check         # the same comparison by Expo's tool
+```
+
+Without `EXPO_OFFLINE=1`, Expo's tool asks Expo's server, which lists newer versions than the installed SDK does.
+
+To move a package to the listed version, run `EXPO_OFFLINE=1 npx expo install <package>` (it downloads from
+the npm registry only), keep the exact version in `package.json`, read the difference of `package-lock.json`,
+and build the app for iOS and Android. Packages left behind on purpose are the exceptions in the Jest test,
+each with its reason; the test fails when an exception is no longer needed.
+
 ## Pair with the PC
 
 1. On the PC, start remote mode on a private address:

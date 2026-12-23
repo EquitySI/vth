@@ -1129,7 +1129,7 @@ apps/mobile/
   README.md                                   # #49 creates, #57 finalizes
   app/                                        # routes: thin files that render a feature screen (#49)
     _layout.tsx                               # providers (theme, connection); redirects to /pair when unpaired
-    +native-intent.tsx                        # rewrites vtpair:// URLs to /pair?link=<encoded> (#49 stub, #51)
+    +native-intent.tsx                        # rewrites a vtpair:// link to /pair?link=<encoded>; a start with no link to / (#49 stub, #51)
     pair.tsx
     (tabs)/_layout.tsx                        # tabs: Home, Runs, Paper, Connectors (only when an account exists), Chat, Settings
     (tabs)/index.tsx                          # Home
@@ -1371,6 +1371,13 @@ empty text and acceptance criteria. "Real output" examples come from `main` as s
 #### 6.10.1 Pair (`/pair`)
 
 Section 12.8 specifies this screen: the address and a typed code.
+
+**A start with no link.** A start from the launcher has no link, and the router then hands
+`+native-intent.tsx` the root address of the app's own scheme, `vtpair:///`, on Android and on iOS. A
+`vtpair://` address with nothing after it but slashes is therefore no pairing link: it goes to `/`, the
+normal start. The connection state (6.6) decides from there: a stored pairing opens Home, no pairing
+opens an empty Pair form with no error. Every other `vtpair://` address opens Pair with the address
+filled in, from a closed and from a running app, and an invalid one shows the error of 5.7.
 
 #### 6.10.2 Home (`/(tabs)/index`, issues #49, #52, #53)
 
