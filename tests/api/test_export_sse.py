@@ -152,6 +152,11 @@ def fast(monkeypatch: pytest.MonkeyPatch) -> None:
 
 # ---------------------------------------------------------------- the raw ASGI client
 
+#: The most a test waits for a frame. A wait ends with the frame, so this only ends a test that
+#: fails. The first frame needs the key check, which reads and writes a database file: seconds on
+#: a busy disk.
+FRAME_WAIT = 60.0
+
 
 @dataclass
 class Stream:
@@ -227,15 +232,15 @@ class Stream:
         finally:
             self.done = True
 
-    async def until(self, predicate: Callable[[Stream], bool], timeout: float = 5.0) -> None:
+    async def until(self, predicate: Callable[[Stream], bool], timeout: float = FRAME_WAIT) -> None:
         with anyio.fail_after(timeout):
             while not predicate(self):
                 await anyio.sleep(0.01)
 
-    async def until_text(self, needle: str, timeout: float = 5.0) -> None:
+    async def until_text(self, needle: str, timeout: float = FRAME_WAIT) -> None:
         await self.until(lambda s: needle in s.text, timeout)
 
-    async def until_done(self, timeout: float = 5.0) -> None:
+    async def until_done(self, timeout: float = FRAME_WAIT) -> None:
         await self.until(lambda s: s.done, timeout)
 
 
