@@ -63,15 +63,15 @@ export function PlacementBlock({ model, view, on, inline, open }: PlacementBlock
   );
 }
 
-/** The line a form's started state carries: where the main placed the job and why, and its page. */
-export function PlacedLine({ model, on }: { model: PlacementModel; on: PlacementHandlers }) {
+/** The line a form's started state carries: where the job runs, and its page. `ended`: the form knows the run is over. */
+export function PlacedLine({ model, on, ended = false }: { model: PlacementModel; on: PlacementHandlers; ended?: boolean }) {
   const placed = model.placed;
   if (!placed) {
     return null;
   }
   return (
     <Stack direction="row" gap={2} align="center" wrap>
-      <Text size="sm" announce>{placed.where ? `Placed on ${placed.where}: ${placed.reason}.` : `Placed: ${placed.reason}.`}</Text>
+      <Text size="sm" announce>{placed.ended || ended ? `Ran on ${placed.where || "the main"}.` : `Running on ${placed.where || "the main"}.`}</Text>
       <Button label="Open job" variant="link" context={placed.job_id} onPress={() => on.onOpenJob(placed.job_id)} />
     </Stack>
   );

@@ -87,8 +87,8 @@ function Ready({ api, name, now, loaded, reload, onNavigate, placement }: ReadyP
   const [local, dispatch] = useReducer(tabReducer, undefined, () => initialTabLocal(loaded.past.length === 0 || loaded.prefill !== null));
   const starting = useRef<AbortController | null>(null);
   useEffect(() => () => starting.current?.abort(), []);
-  const dataset = loaded.alpha.data.datasets[0];
-  const ask = useMemo(() => ({ kind: "optimize" as const, datasets: dataset ? [dataset] : [], source: null }), [dataset]);
+  const { datasets } = loaded.alpha.data;
+  const ask = useMemo(() => ({ kind: "optimize" as const, datasets, source: null }), [datasets]);
   const place = usePlacement(placement, ask);
 
   // After a change the engine counts the trials the grid and the constraint leave, or refuses them.
@@ -188,8 +188,13 @@ function Ready({ api, name, now, loaded, reload, onNavigate, placement }: ReadyP
     onChangeSettings: (id: string) => reread(id, true, (request) => dispatchForm({ type: "load", draft: draftFromRequest(request, loaded.options) })),
   };
 
+  // The list above shows how it ended, and "Running on" becomes "Ran on".
+  const ended = () => {
+    dispatch({ type: "ended" });
+    reload();
+  };
   const run = local.currentId ? (
-    <OptimizeRun key={local.currentId} api={api} id={local.currentId} now={now} onNavigate={onNavigate} embedded onChangeSettings={() => dispatch({ type: "openStudio" })} />
+    <OptimizeRun key={local.currentId} api={api} id={local.currentId} now={now} onNavigate={onNavigate} embedded onChangeSettings={() => dispatch({ type: "openStudio" })} onEnded={ended} />
   ) : null;
 
   return (

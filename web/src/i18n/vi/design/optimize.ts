@@ -119,4 +119,15 @@ export const optimize: Readonly<Record<string, string>> = {
   "Train": "Train",
   "{} was deleted, or it never existed on this computer. Open Optimize to see every optimization.":
     "{} đã bị xóa, hoặc chưa từng có trên máy này. Mở Optimize để xem mọi lượt tối ưu.",
+  // the Optimize tab of an alpha, its list and its run
+  "Train before": "Train trước ngày",
+  "This alpha has no parameters to search.": "Alpha này không có tham số nào để tìm.",
+  "{} The settings are as they were.": "{} Các thiết lập vẫn như cũ.",
+  "These are the settings of that optimization. Change what you need and start again; the old one stays as it is.":
+    "Đây là các thiết lập của lần tối ưu đó. Sửa những gì cần rồi chạy lại; lần cũ vẫn giữ nguyên.",
+  "Run tries all {n}: the engine cannot keep only the first {n}. Narrow a range, or add a constraint, to stay within the cap.":
+    "Chạy sẽ thử hết {} trial: engine không thể chỉ giữ {} trial đầu. Thu hẹp một khoảng, hoặc thêm một ràng buộc, để nằm trong giới hạn.",
+  "Open its alpha's Optimize tab": "Mở tab Tối ưu của alpha",
+  "Trial, newest first": "Trial, mới nhất trước",
+  "optimization {}": "lần tối ưu {}",
 };

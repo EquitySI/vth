@@ -5,7 +5,7 @@ import { widerPeriod, withPeriod } from "../../design/primitives/period";
 import { useResource, type Resource } from "../shared/resource";
 import type { ResearchHomeSources } from "./client";
 import { ResearchHomeView } from "./ResearchHomeView";
-import { RESEARCH_KEYS, newRunIds, type ResearchKey } from "./researchHome";
+import { RESEARCH_KEYS, jobsMoved, newRunIds, type ResearchKey } from "./researchHome";
 
 // The Research summary as a container: loads it card by card (so a slow or failed card never empties the others), follows
 // the jobs of this window (a backtest or an optimization that ends reads the runs and the alphas again, its run marked
@@ -46,12 +46,18 @@ export function ResearchHome({ api, now, onOpen, period, jobs, picker }: Researc
   const [fresh, setFresh] = useState<readonly string[]>([]);
   // The runs shown before a job ended: the ones the next read adds are marked New.
   const before = useRef<readonly string[] | null>(null);
-  const going = useRef(new Set<string>());
+  // The state of each job at the last look: a job that is still going is one of these.
+  const known = useRef<Record<string, string> | null>(null);
 
   const onJobs = useEffectEvent((list: readonly Job[]) => {
-    const ended = list.filter((job) => RUN_JOBS.has(job.kind) && going.current.has(job.id) && job.state !== "running" && job.state !== "queued");
-    going.current = new Set(list.filter((job) => job.state === "running" || job.state === "queued").map((job) => job.id));
+    const going = Object.fromEntries(list.filter((job) => job.state === "running" || job.state === "queued").map((job) => [job.id, job.state]));
+    const last = known.current;
+    known.current = going;
+    const ended = list.filter((job) => RUN_JOBS.has(job.kind) && last?.[job.id] !== undefined && going[job.id] === undefined);
     queue.refresh();
+    if (last !== null && jobsMoved(last, going)) {
+      mark({ type: "add", keys: ["queue"] });
+    }
     if (ended.length > 0) {
       before.current = runs.state.data?.latest.map((run) => run.id) ?? [];
       runs.refresh();

@@ -9,9 +9,6 @@ import { GPU } from "./fixtures/workers";
 // later (the checks and the size of the run are the engine's answer), a refused setup with Run off, the question above
 // the cap, and the run matrix filled cell by cell from the streamed `alphas setup NAME --run`.
 
-vi.mock("@monaco-editor/react", () => ({ default: () => <div data-testid="editor" /> }));
-vi.mock("../src/editor/monaco", () => ({ monaco: { KeyMod: { CtrlCmd: 1 }, KeyCode: { KeyS: 2, Enter: 3 } } }));
-vi.mock("../src/editor/providers", () => ({ registerProviders: vi.fn(), setMarkers: vi.fn() }));
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
   appStatus: vi.fn(async () => ({ pbt: null, home: "/tmp/vt-home", version: null })),
@@ -54,9 +51,54 @@ describe("what the code declares", () => {
     expect(screen.getByRole("combobox", { name: "Bar" })).toHaveTextContent("1d");
     expect(screen.getByLabelText("Start")).toHaveValue("2024-01-01");
     expect(screen.getByLabelText("End")).toHaveValue("2024-06-30");
-    expect(within(screen.getByRole("table", { name: "Profiles" })).getByText("binance_spot")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 3, name: "binance_spot" })).toBeInTheDocument();
     expect(screen.getByText("Passed")).toBeInTheDocument();
+    expect(screen.getByText("Every run stores the resolved setup, the code version and the data snapshot.")).toBeInTheDocument();
     expect(screen.getAllByText("3 trials in 1 run, about 1 s").length).toBeGreaterThan(0);
+  });
+
+  it("the Data table shows the fields and the stamp of each dataset, and one that is missing opens its download", async () => {
+    const answer = setupAnswer();
+    const missing = { ...answer.spec.datasets[0]!, name: "acme.ticks", installed: false };
+    openPage(SETUP, { setup: () => ok({ ...answer, spec: { ...answer.spec, datasets: [answer.spec.datasets[0]!, missing] } }) });
+    const data = await screen.findByRole("table", { name: "Data" });
+    const heads = within(data).getAllByRole("columnheader").map((cell) => cell.textContent);
+    expect(heads).toEqual(expect.arrayContaining(["Fields", "Stamped", "Read at"]));
+    expect(within(data).getAllByText("open, high, low, close, volume")).toHaveLength(2);
+    expect(within(data).getAllByText("bar end, UTC")).toHaveLength(2);
+    // A dataset named `<owner>.<name>` comes from a community plugin.
+    expect(within(data).getAllByText("Community example")).toHaveLength(1);
+    fireEvent.click(within(data).getByRole("button", { name: "Install acme.ticks" }));
+    await waitFor(() => expect(address()).toBe("/research/datasets/download?dataset=acme.ticks"));
+  });
+
+  it("a profile is a card with what a trade costs and when it closes", async () => {
+    const answer = setupAnswer();
+    const perp = { ...answer.spec.profiles[0]!, name: "binance_perp", fee_bps: -0.5, funding_bps: 1, leverage_cap: 20, perp: true, close_rule: "flat before the funding" };
+    openPage(SETUP, { setup: () => ok({ ...answer, spec: { ...answer.spec, profiles: [perp] }, setup: { ...answer.setup, profiles: ["binance_perp"] } }) });
+    const card = (await screen.findByRole("heading", { level: 3, name: "binance_perp" })).closest("[data-tone]") as HTMLElement;
+    expect(within(card).getByText("-0.5 bps (a rebate)")).toBeInTheDocument();
+    expect(within(card).getByText("1 bps per 8 h")).toBeInTheDocument();
+    expect(within(card).getByText("20x")).toBeInTheDocument();
+    expect(within(card).getByText("Close rule")).toBeInTheDocument();
+    expect(within(card).getByText("flat before the funding")).toBeInTheDocument();
+  });
+
+  it("a target names its instrument and has Trade live off, and each card opens its place in the code", async () => {
+    openPage(SETUP);
+    await ready();
+    const card = screen.getByRole("heading", { level: 3, name: "BTCUSDT" }).closest("[data-tone]") as HTMLElement;
+    expect(within(card).getByText("Instrument")).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Trade live BTCUSDT" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "In the code Profiles" }));
+    await waitFor(() => expect(address()).toBe("/research/alphas/setup_mom?tab=code"));
+  });
+
+  it("the params say their choices", async () => {
+    openPage(SETUP);
+    const params = await ready();
+    expect(within(params).getByRole("columnheader", { name: "Choices" })).toBeInTheDocument();
+    expect(within(params).getByText("long, short")).toBeInTheDocument();
   });
 
   it("an alpha that declares nothing says what a declaration is, and still shows its params", async () => {
@@ -190,6 +232,20 @@ describe("the run matrix", () => {
     await waitFor(() => expect(address()).toBe("/research/runs/r_cell0001"));
   });
 
+  it("is drawn only for more than one cell: one symbol under one profile says how it went in the run bar", async () => {
+    openPage(SETUP);
+    await ready();
+    expect(screen.queryByRole("table", { name: "Run matrix" })).toBeNull();
+    press("Run grid");
+    await waitFor(() => expect(pc.streamed).toHaveLength(1));
+    await act(async () => pc.emit?.({ event: "cell", key: "BTCUSDT|binance_spot", cell: { status: "running", done: 1, total: 3 } }));
+    expect(await screen.findByRole("progressbar", { name: "Trials done" })).toBeInTheDocument();
+    await act(async () => pc.emit?.({ event: "cell", key: "BTCUSDT|binance_spot", cell: { status: "done", sharpe: 1.2, trials: 3, best: "window=15", best_params: { window: 15 }, run_id: "r_cell0001" } }));
+    expect(await screen.findByText("Best of 3 trials: Sharpe ratio 1.20 at window=15")).toBeInTheDocument();
+    press("Open run r_cell0001");
+    await waitFor(() => expect(address()).toBe("/research/runs/r_cell0001"));
+  });
+
   it("the runs a finished run stored are marked New on Results", async () => {
     openPage(SETUP);
     await ready();
@@ -218,6 +274,15 @@ describe("the run matrix", () => {
     await ready();
     press("Run grid");
     await waitFor(() => expect(pc.streamed).toHaveLength(1));
+    await act(async () => pc.finish?.(fail("DATA_ERROR", "The panel has no close.", { checks: [], trials: null, needs_confirm: false })));
+    // No cell had begun: the run did not start.
+    expect(await screen.findByText("The run did not start. The panel has no close.")).toBeInTheDocument();
+    cleanup();
+    openPage(SETUP);
+    await ready();
+    press("Run grid");
+    await waitFor(() => expect(pc.streamed).toHaveLength(1));
+    await act(async () => pc.emit?.({ event: "cell", key: "BTCUSDT|binance_spot", cell: { status: "running", done: 1, total: 3 } }));
     await act(async () => pc.finish?.(fail("DATA_ERROR", "The panel has no close.", { checks: [], trials: null, needs_confirm: false })));
     expect(await screen.findByText("The run did not finish. The panel has no close.")).toBeInTheDocument();
   });
@@ -288,6 +353,7 @@ describe("time, bar, alignment and legs", () => {
     openPage(SETUP, { setup: (argv) => ok(flagsOf(argv, "--leg-leverage").length > 0 ? above : legged()) });
     await ready();
     expect(screen.getByText("Legs open and close together")).toBeInTheDocument();
+    expect(screen.getAllByText("A spot leg pays no funding.")).toHaveLength(2);
     expect(screen.getAllByText("The profile caps it at 1x")).toHaveLength(2);
     fireEvent.change(screen.getByLabelText("Leverage of the long leg"), { target: { value: "3" } });
     await waitFor(() => expect(flagsOf(callsOf("alphas setup").at(-1), "--leg-leverage")).toEqual(["leg1=3"]));
@@ -317,7 +383,7 @@ describe("Run on", () => {
     await waitFor(() => expect(pc.streamed).toHaveLength(1));
     expect(flagsOf(pc.streamed[0], "--on")).toEqual(["auto"]);
     await act(async () => pc.emit?.({ event: "notice", message: "placement: only ready worker: gpu-box (job j_setup0001)" }));
-    expect(await screen.findByText("Placed: only ready worker: gpu-box.")).toBeInTheDocument();
+    expect(await screen.findByText("Running on gpu-box.")).toBeInTheDocument();
     press("Open job j_setup0001");
     await waitFor(() => expect(address()).toBe("/jobs/j_setup0001"));
   });

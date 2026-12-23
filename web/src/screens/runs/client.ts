@@ -1,5 +1,7 @@
 import { alphasList } from "../../api/alphas";
 import { ApiError as CliApiError } from "../../api/cli";
+import { paperStatus } from "../../api/paper";
+import type { PaperStatus } from "../../api/paper-types";
 import { profilesList } from "../../api/profiles";
 import { deleteRun, equityOf, runSeries, runsList, showRun, tradesOf, optimizationSteps } from "../../api/runs";
 import type { RunRow } from "../../api/runs-types";
@@ -100,6 +102,60 @@ function ranOnOf(ran: NonNullable<RunRow["ran_on"]>): RanOn {
   return { worker_id: ran.worker_id, name: ran.name || ran.worker_id, job_id: ran.job_id };
 }
 
+/** The session `paper status` holds, as a row of the list: the PC keeps one session and stores none as a run. Its own
+ * word (`running`, `paused`, `stopped`) and the strategy it runs are in `request`. */
+export function paperRunOf(status: PaperStatus): Run | null {
+  const { session } = status;
+  if (session === null) {
+    return null;
+  }
+  return {
+    id: session.id,
+    kind: "paper",
+    alpha: session.alpha,
+    source_hash: null,
+    dataset: session.feed.replace(/^dataset:/, "").replace(/:follow$/, ""),
+    profile: session.profile,
+    state: status.control_state === "stopped" ? "succeeded" : "running",
+    created: session.started_at ?? "",
+    duration_ms: null,
+    error: null,
+    dataset_fingerprint: null,
+    request: { control_state: status.control_state, strategy: session.strategy?.name ?? null },
+    metrics: status.metrics ? { ...status.metrics, trades: status.counts.fills } : null,
+    diagnostics: null,
+    events: null,
+    progress: null,
+    book: null,
+  };
+}
+
+/** The page of the paper kind: the session, when it fits the filters and started inside the period. `store_total` counts
+ * it whatever the period, so an empty period is told from a PC with no session. */
+export async function paperPage(query: RunsQuery, bounds: { since: string | null; until: string | null } = { since: null, until: null }): Promise<RunsPage & { store_total: number }> {
+  const row = await paperStatus().then(paperRunOf, (error: unknown) => {
+    // "there is no paper state": no session was ever started here.
+    if (error instanceof CliApiError && error.kind === "PAPER_ERROR") {
+      return null;
+    }
+    throw error;
+  });
+  const { filters } = query;
+  const text = filters.query?.trim().toLowerCase() ?? "";
+  const fits =
+    row !== null &&
+    (!filters.alpha || row.alpha === filters.alpha) &&
+    (!filters.dataset || row.dataset === filters.dataset) &&
+    (!filters.profile || row.profile === filters.profile) &&
+    (!filters.state || row.state === filters.state) &&
+    (text === "" || `${row.id} ${row.alpha} ${row.dataset} ${row.profile}`.toLowerCase().includes(text));
+  // A bound that is a day covers the whole day.
+  const started = row?.created ?? "";
+  const inside = (bounds.since === null || started >= bounds.since) && (bounds.until === null || started.slice(0, bounds.until.length) <= bounds.until);
+  const items = row !== null && fits && inside ? [row] : [];
+  return { total: items.length, page: 1, page_size: query.page_size, items, store_total: fits ? 1 : 0 };
+}
+
 type Column = (string | number | null)[];
 
 /** The points of one column of a `runs series` table: a row with no value for it is left out, never drawn as 0. */
@@ -196,6 +252,9 @@ export function createRunsApi(): RunsApi {
       guard(async () => {
         signal?.throwIfAborted();
         const { filters, sort } = query;
+        if (filters.kind === "paper") {
+          return paperPage(query);
+        }
         const out = await runsList({
           ...(filters.alpha ? { alpha: filters.alpha } : {}),
           ...(filters.dataset ? { dataset: filters.dataset } : {}),
@@ -228,7 +287,7 @@ export function createRunsApi(): RunsApi {
         return { removed };
       }, "runs delete"),
 
-    // The PC pushes no run events: a running row is read again every 10 s (Spec 16 section 18.8).
+    // The PC pushes no run events: the list is read again on a timer and two reads are compared (`freshAfter`).
     subscribe: () => () => undefined,
 
     show: (id, signal) =>

@@ -86,9 +86,9 @@ export function ResearchHomeView(props: ResearchHomeViewProps) {
           right={
             <>
               <QueueCard state={cards.queue} onRetry={retry("queue")} onOpen={onOpen} updated={updated.includes("queue")} />
-              <StrategiesCard state={cards.strategies} onRetry={retry("strategies")} onOpen={onOpen} updated={updated.includes("strategies")} />
               <DataCard state={cards.data} onRetry={retry("data")} onOpen={onOpen} updated={updated.includes("data")} />
               <ProfilesCard state={cards.profiles} onRetry={retry("profiles")} onOpen={onOpen} updated={updated.includes("profiles")} />
+              <StrategiesCard state={cards.strategies} onRetry={retry("strategies")} onOpen={onOpen} updated={updated.includes("strategies")} />
             </>
           }
         />

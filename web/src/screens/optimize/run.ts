@@ -14,10 +14,14 @@ export interface RunModel {
   trials: Trial[];
   /** The run has more trials than were read. */
   more: number;
+  /** The trials that came in while the screen was open, to mark New. */
+  fresh: ReadonlySet<string>;
 }
 
-export function modelOf(view: OptimizeView, trials: Trial[] = [], updated = false, total = trials.length): RunModel {
-  return { view, updated, trials, more: Math.max(0, total - trials.length) };
+const NO_TRIALS: ReadonlySet<string> = new Set();
+
+export function modelOf(view: OptimizeView, trials: Trial[] = [], updated = false, total = trials.length, fresh: ReadonlySet<string> = NO_TRIALS): RunModel {
+  return { view, updated, trials, more: Math.max(0, total - trials.length), fresh };
 }
 
 function withProgress(model: RunModel, progress: OptimizeProgress): RunModel {

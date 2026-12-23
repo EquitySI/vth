@@ -25,7 +25,7 @@ import {
 import type { PeriodFilter } from "../research-home/periodLists";
 import { useNow } from "../shared/clock";
 import { EMPTY, formatAgo, formatCount, formatDateTime, formatDuration, formatRatio, plural } from "../shared/format";
-import { newOptimizeAddress, runAddress } from "./address";
+import { alphaOptimizeAddress, runAddress } from "./address";
 import { STATE_TONE, STATE_WORD, humanize } from "./format";
 import { figureOf, hasListFilters, type ListModel } from "./list";
 import { FIGURES, figureText, paramTexts } from "./trials";
@@ -151,11 +151,6 @@ export function OptimizeListView(props: OptimizeListViewProps) {
   return (
     <Screen title="Optimize" {...(subtitle ? { subtitle } : {})} aside={aside}>
       <Stack gap={2}>
-        {data?.page.capped ? (
-          <Text size="sm" tone="muted">
-            The list holds the newest optimizations of the period. Narrow the period to see older ones.
-          </Text>
-        ) : null}
         <ListTable {...props} data={data} loading={loading} banner={banner} />
         {props.plugins}
       </Stack>
@@ -240,7 +235,7 @@ function columnsOf(props: OptimizeListViewProps, now: Date): DataColumn<Optimize
       sortable: true,
       title: (row) => row.alpha,
       render: (row, cell) => (
-        <CellLink tab={cell.tab} label={`${row.alpha}, its page`} onPress={() => props.onOpen(`/research/alphas/${encodeURIComponent(row.alpha)}`)}>
+        <CellLink tab={cell.tab} label={`${row.alpha}, its Optimize tab`} onPress={() => props.onOpen(alphaOptimizeAddress(row.alpha))}>
           {row.alpha}
         </CellLink>
       ),
@@ -269,16 +264,21 @@ function columnsOf(props: OptimizeListViewProps, now: Date): DataColumn<Optimize
       id: "state",
       label: "Status",
       priority: 1,
-      width: 132,
+      width: 172,
       sortable: true,
       render: (row, cell) => (
-        <StatusChip
-          label={STATE_WORD[row.state]}
-          tone={statusTone(row.state)}
-          icon={STATUS_ICON[row.state]}
-          tab={cell.tab}
-          {...(row.state === "failed" ? { reason: row.error ?? "The engine stopped without saying why. Open the run to read more.", reasonTitle: "Why it failed" } : {})}
-        />
+        <CellLine>
+          <StatusChip
+            label={STATE_WORD[row.state]}
+            tone={statusTone(row.state)}
+            icon={STATUS_ICON[row.state]}
+            tab={cell.tab}
+            {...(row.state === "failed" ? { reason: row.error ?? "The engine stopped without saying why. Open the run to read more.", reasonTitle: "Why it failed" } : {})}
+          />
+          {row.state === "running" && row.done !== null && row.trials !== null ? (
+            <CellText number tone="muted">{`${formatCount(row.done)} of ${formatCount(row.trials)}`}</CellText>
+          ) : null}
+        </CellLine>
       ),
     },
     {
@@ -374,12 +374,12 @@ function ListTable(props: OptimizeListViewProps & { data: ListModel | null; load
           {
             id: "verbs",
             items: [
+              { id: "alpha", label: "Open its alpha's Optimize tab", icon: "flask" },
               { id: "again", label: "Change settings and start again", icon: "refresh" },
-              { id: "new", label: "New optimize of this alpha", icon: "optimize" },
             ],
           },
         ]}
-        onRowAction={(row, action) => props.onOpen(action === "again" ? newOptimizeAddress(row.alpha, row.id) : newOptimizeAddress(row.alpha))}
+        onRowAction={(row, action) => props.onOpen(action === "again" ? alphaOptimizeAddress(row.alpha, row.id) : alphaOptimizeAddress(row.alpha))}
         copyId={(row) => row.id}
         footer={
           page && page.total > 0
@@ -401,12 +401,12 @@ function NewDialog(props: OptimizeListViewProps & { alphas: string[] }) {
       actions={
         <>
           <Button label="Cancel" variant="secondary" onPress={props.onCancelNew} />
-          <Button label="Open the settings" variant="primary" disabled={alpha === ""} onPress={() => props.onOpen(newOptimizeAddress(alpha))} />
+          <Button label="Open its Optimize tab" variant="primary" disabled={alpha === ""} onPress={() => props.onOpen(alphaOptimizeAddress(alpha))} />
         </>
       }
     >
       <Stack gap={2}>
-        <Text>An optimization searches the parameters of one alpha. Pick the alpha; the next page holds the settings and Start.</Text>
+        <Text>An optimization searches the parameters of one alpha. Pick the alpha; its Optimize tab holds the settings and Start.</Text>
         {props.alphas.length === 0 ? (
           <Text tone="muted">No alpha can be optimized yet: create one in Alphas first.</Text>
         ) : (

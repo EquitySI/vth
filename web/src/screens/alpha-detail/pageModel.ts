@@ -12,25 +12,23 @@ export type PageTab = "results" | "setup" | "optimize" | "code";
 
 const TAB_IDS: readonly PageTab[] = ["results", "setup", "optimize", "code"];
 
-/** The tabs the page shows. Code stays hidden until the address opens it: the page is about the results first. */
-export function pageTabs(active: PageTab): { id: PageTab; label: string }[] {
-  const shown: { id: PageTab; label: string }[] = [
-    { id: "results", label: "Results" },
-    { id: "setup", label: "Setup" },
-    { id: "optimize", label: "Optimize" },
-  ];
-  return active === "code" ? [...shown, { id: "code", label: "Code" }] : shown;
-}
+/** The tabs the page shows. */
+export const PAGE_TABS: readonly { id: PageTab; label: string }[] = [
+  { id: "results", label: "Results" },
+  { id: "setup", label: "Setup" },
+  { id: "optimize", label: "Optimize" },
+  { id: "code", label: "Code" },
+];
 
-/** `?tab=` of the address; Results when it is missing or unknown. An address the Studio wrote (`?panel=`, `?run=`) opens
- * the code, as it did before the page had tabs. */
+/** `?tab=` of the address; Results when it is missing or unknown. An address the old Studio wrote opens the code for one
+ * of its checks (`?panel=`), and the results for its Result panel or its run (`?run=`). */
 export function pageTabOf(query: URLSearchParams): PageTab {
   const named = query.get("tab");
   const found = TAB_IDS.find((tab) => tab === named);
   if (found) {
     return found;
   }
-  return query.has("panel") || query.has("run") ? "code" : "results";
+  return query.has("panel") && query.get("panel") !== "result" ? "code" : "results";
 }
 
 /** The address of one tab of the alpha. Results is the page itself. The period of the runs table goes along; the

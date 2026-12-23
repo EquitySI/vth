@@ -11,7 +11,7 @@ import { NewAlphaView, type NewAlphaContent, type NewAlphaPreview } from "./NewA
 import { canCreate, initialNewAlphaLocal, newAlphaReducer, pickedTemplate, previewName, symbolCount } from "./newAlphaModel";
 
 // New alpha as a container: loads the templates and the names that exist, and creates the file; the
-// Studio of the new alpha opens when it is made. The markets list loads on its own: it asks the broker's
+// page of the new alpha opens on its Results when it is made. The markets list loads on its own: it asks the broker's
 // site, so with no network it fails late, and neither the templates nor the Data section wait for it: Data starts from the
 // datasets of this PC, and the markets list adds its entries when it arrives. All the looks are in NewAlphaView.
 
@@ -24,7 +24,7 @@ export interface NewAlphaProps {
   localMarkets?: (signal: AbortSignal) => Promise<MarketSymbols[]>;
   /** The time of the data, from the clock the app uses. */
   now: () => string;
-  /** Go to an address of this app: "/research/alphas", "/research/alphas/gap_fade?tab=code". */
+  /** Go to an address of this app: "/research/alphas", "/research/alphas/gap_fade". */
   onNavigate: (address: string) => void;
 }
 
@@ -90,7 +90,7 @@ export function NewAlpha({ api, universe, localMarkets: readLocal = readLocalMar
       return;
     }
     api.create({ name: local.name, template: template.id, universe: local.universe }).then(
-      (made) => onNavigate(pageAddress(made.name, "code")),
+      (made) => onNavigate(pageAddress(made.name, "results")),
       (error: unknown) => dispatch({ type: "failed", error: toErrorView(error) }),
     );
   };

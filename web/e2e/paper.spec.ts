@@ -20,7 +20,7 @@ let before: { datasets: string[]; alphas: string[] } | null = null;
 
 test.beforeAll(async ({ request }) => {
   test.setTimeout(600_000);
-  // the sample panel the studio spec below reads
+  // the sample panel the other specs of this home read
   await cli(request, ["data", "sample", "--bars", "240"]);
   before = { datasets: await stored(request), alphas: await alphas(request) };
   expect((await cli(request, ["examples", "generate"])).ok()).toBeTruthy();
@@ -53,27 +53,19 @@ test.afterAll(async ({ playwright }) => {
 
 const stateOf = async (request: APIRequestContext) => (await (await cli(request, ["paper", "status"])).json()).data.control_state as string;
 
-// A paper session has no page of its own (UX11-18, plan decision 3): `/paper`, and the address of a session, open the
-// research lists, where the alphas it runs are. The session itself keeps running, as the CLI says.
-test("paper: /paper and a session's address open the research lists, and the session keeps running", async ({ page, request }) => {
+// A paper session has no page of its own (UX11-18, plan decision 3): `/paper`, and the address of a session, open Runs on
+// the paper kind, where the session is a row. The session itself keeps running, as the CLI says.
+test("paper: /paper and a session's address open Runs on the paper kind, and the session keeps running", async ({ page, request }) => {
   const status = await (await cli(request, ["paper", "status"])).json();
   expect(status.data.session.alpha).toBe(ALPHA);
   await page.goto("/paper");
-  await expect(page).toHaveURL(/\/research\/alphas$/);
-  await expect(page.getByRole("heading", { level: 1, name: "Alphas" })).toBeVisible();
+  await expect(page).toHaveURL(/\/research\/runs\?kind=paper$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Runs" })).toBeVisible();
+  const row = page.getByRole("table", { name: "Runs" }).getByRole("row").filter({ hasText: ALPHA });
+  await expect(row).toContainText("Paper", { timeout: 30_000 });
+  await expect(page.getByText("A paper session is not stored as a run yet")).toBeVisible();
   await page.goto(`/paper?session=${status.data.session.id}&table=decisions`);
-  await expect(page).toHaveURL(/\/research\/alphas$/);
-  await expect(page.getByRole("navigation", { name: "Research views" }).getByRole("link", { name: "Alphas", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page).toHaveURL(/\/research\/runs\?kind=paper$/);
+  await expect(page.getByRole("navigation", { name: "Research views" }).getByRole("link", { name: "Runs", exact: true })).toHaveAttribute("aria-current", "page");
   expect(await stateOf(request)).toBe("running");
-});
-
-test("studio: risk controls and compare show raw, managed and benchmark", async ({ page }) => {
-  await page.goto("/research/alphas/sample_momentum?tab=code");
-  await expect(page.locator(".monaco-editor").first()).toBeVisible();
-  await page.getByRole("button", { name: /Risk controls/ }).click();
-  await page.getByLabel("Stop loss %").fill("3");
-  await page.getByRole("button", { name: /Compare with risk controls/ }).click();
-  await expect(page.getByRole("columnheader", { name: "managed" })).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByRole("columnheader", { name: "raw" })).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: "benchmark" })).toBeVisible();
 });

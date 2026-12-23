@@ -63,7 +63,7 @@ const ROUTE_LANDS: Record<string, string> = {
   "/agents/schedules/runs": "/schedules/runs",
   "/ohlcv": "/research/datasets",
   "/pair": "/devices",
-  "/paper": "/research/alphas",
+  "/paper": "/research/runs",
 };
 
 // The redirect table of the design: every old address and where the design serves it.
@@ -138,11 +138,14 @@ const OLD: [string, string][] = [
 const KEPT = "the web keeps the query as it was written, where the design writes it again (%2C, %3A)";
 const SCHEDULES = "Schedules is a place of its own on the web (UX11-b7), at /schedules";
 const PLUGINS = "the web's Plugins page turns ?tab= into the marketplace and its kinds itself";
+const PAPER = "A paper session is a kind of the Runs list (plan decision 3)";
 const WEB_LANDS: Record<string, [now: string, why: string]> = {
   "/alphas?view=pool&pool=a,b": ["/research/alphas?view=pool&pool=a,b", KEPT],
   "/runs/compare?ids=r_1,r_2": ["/research/runs/compare?ids=r_1,r_2", KEPT],
   "/connectors?account=binance:main": ["/live/accounts?account=binance:main", KEPT],
   "/connectors?account=binance:main&ticket=1": ["/live/accounts?account=binance:main&ticket=1", KEPT],
+  "/paper": ["/research/runs?kind=paper", PAPER],
+  "/paper?tab=history": ["/research/runs?kind=paper", PAPER],
   "/schedules": ["/schedules", SCHEDULES],
   "/schedules?schedule=father%3Amorning-brief": ["/schedules?schedule=father%3Amorning-brief", SCHEDULES],
   "/plugins?tab=all": ["/plugins/marketplace", PLUGINS],

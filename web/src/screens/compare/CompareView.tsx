@@ -58,12 +58,7 @@ export interface CompareViewProps {
   onBack: () => void;
   /** The point the chart shows before anyone points at it, as a share along it (the gallery). */
   point?: number;
-  /** Drawn inside the Compare dialog of Runs, whose own title says "Compare runs". */
-  embedded?: boolean;
 }
-
-/** The name of the screen: the dialog that holds it already says "Compare runs". */
-const headingOf = (props: Pick<CompareViewProps, "embedded">): string => (props.embedded ? "Equity and metrics" : "Compare runs");
 
 export function CompareView(props: CompareViewProps) {
   const { state, onRetry } = props;
@@ -72,7 +67,7 @@ export function CompareView(props: CompareViewProps) {
 
   if (state.status === "loading") {
     return (
-      <Screen title={headingOf(props)} large subtitle="Loading the comparison" {...(back ? { back } : {})}>
+      <Screen title="Compare runs" large subtitle="Loading the comparison" {...(back ? { back } : {})}>
         <Skeleton label="Loading the chart" shape="chart" />
         <Skeleton label="Loading the runs" shape="rows" rows={3} />
         <Skeleton label="Loading the metrics" shape="table" rows={6} slow={state.slow} />
@@ -81,7 +76,7 @@ export function CompareView(props: CompareViewProps) {
   }
   if (!state.data) {
     return (
-      <Screen title={headingOf(props)} large {...(back ? { back } : {})}>
+      <Screen title="Compare runs" large {...(back ? { back } : {})}>
         <Notice tone="danger" title="The comparison did not load" action={{ label: "Try again", onPress: onRetry }}>
           <Stack gap={2}>
             <Text>{state.error?.message ?? "The server did not answer."}</Text>
@@ -110,7 +105,7 @@ function Ready(props: CompareViewProps & { content: CompareContent; back: { labe
     : "Pick two runs to compare.";
   return (
     <Screen
-      title={headingOf(props)}
+      title="Compare runs"
       large
       subtitle={subtitle}
       {...(back ? { back } : {})}

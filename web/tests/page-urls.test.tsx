@@ -14,11 +14,6 @@ vi.mock("../src/api/desktop", () => ({
   pickFile: vi.fn(async () => null),
   pickFolder: vi.fn(async () => null),
 }));
-// Monaco does not run in jsdom; the page only needs a place for its text.
-vi.mock("@monaco-editor/react", () => ({ default: () => <div data-testid="editor" /> }));
-vi.mock("../src/editor/monaco", () => ({ monaco: { KeyMod: { CtrlCmd: 1 }, KeyCode: { KeyS: 2, Enter: 3 } } }));
-vi.mock("../src/editor/providers", () => ({ registerProviders: vi.fn(), setMarkers: vi.fn() }));
-vi.mock("../src/components/Chart", () => ({ Chart: () => null }));
 
 const ok = (data: unknown): Envelope => ({ ok: true, schema: "vt.ok.v1", data });
 const METRICS = { sharpe_ratio: 1.25 };
@@ -89,22 +84,18 @@ beforeEach(() => {
 });
 afterEach(() => setTransport(null));
 
-describe("The Code tab of the alpha page keeps the run in the address", () => {
-  it("writes ?run= when a backtest finishes", async () => {
-    mount("/research/alphas/:name", "/research/alphas/sample?tab=code");
-    const run = await screen.findByRole("button", { name: "Run backtest" });
-    await waitFor(() => expect(run).toBeEnabled());
-    expect(screen.getByTestId("address").textContent).toBe("/research/alphas/sample?tab=code");
-    fireEvent.click(run);
-    await waitFor(() => expect(screen.getByTestId("address").textContent).toBe("/research/alphas/sample?tab=code&run=run-new"));
-    expect(streamed).toHaveLength(1);
+describe("The alpha page keeps its tab in the address", () => {
+  it("writes ?tab= when a tab is opened, and starts nothing", async () => {
+    mount("/research/alphas/:name", "/research/alphas/sample");
+    fireEvent.click(await screen.findByRole("tab", { name: "Code" }));
+    await waitFor(() => expect(screen.getByTestId("address").textContent).toBe("/research/alphas/sample?tab=code"));
+    expect(await screen.findByRole("toolbar", { name: "Code actions" })).toBeInTheDocument();
+    expect(streamed).toHaveLength(0);
   });
 
-  it("reads ?run= on load and shows that run", async () => {
+  it("an address the old Studio wrote (?run=) opens Results", async () => {
     mount("/research/alphas/:name", "/research/alphas/sample?run=run-old");
-    await waitFor(() => expect(runs).toContainEqual(["runs", "show", "run-old"]));
-    expect(await screen.findByRole("button", { name: "Open run run-old" })).toBeInTheDocument();
-    expect(screen.getByTestId("address").textContent).toBe("/research/alphas/sample?run=run-old");
+    expect(await screen.findByRole("tab", { name: "Results" })).toHaveAttribute("aria-selected", "true");
     expect(streamed).toHaveLength(0);
   });
 });

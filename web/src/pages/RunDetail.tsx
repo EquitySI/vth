@@ -6,7 +6,6 @@ import { createRunsApi } from "../screens/runs/client";
 import { appAddress } from "../screens/runs/links";
 import { RunDetail as RunDetailScreen } from "../screens/run-detail/RunDetail";
 import { NowProvider } from "../screens/shared/clock";
-import { CompareRedirect } from "./Runs";
 
 /** The time "ago" and "elapsed" are measured against: it moves on every second while a run is going, every minute otherwise. */
 function useClock(): Date {
@@ -26,10 +25,6 @@ export function RunDetail() {
   const api = useMemo(() => withBook(createRunsApi()), []);
   const navigate = useNavigate();
   const now = useClock();
-  // `/research/runs/compare?ids=a,b` is the address Compare had as a page: it opens the dialog of Runs.
-  if (id === "compare") {
-    return <CompareRedirect />;
-  }
   return (
     <NowProvider now={now}>
       <UpdatingMark />

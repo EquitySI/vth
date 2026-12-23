@@ -82,10 +82,12 @@ describe("the commands", () => {
   it("the answer's dispatch block and the placement notice say where the job went", () => {
     expect(dispatchedOf({ job_id: "job_1", where: "gpu-box (n_gpu)", placement: "only ready worker: gpu-box", worker_id: "n_gpu" })).toEqual({
       job_id: "job_1",
-      where: "gpu-box (n_gpu)",
+      where: "gpu-box",
       reason: "only ready worker: gpu-box",
+      ended: true,
     });
-    expect(dispatchedOf("placement: main: no worker added (job job_2)")).toEqual({ job_id: "job_2", where: "", reason: "main: no worker added" });
+    expect(dispatchedOf("placement: only ready worker: gpu-box (job job_3)")).toEqual({ job_id: "job_3", where: "gpu-box", reason: "only ready worker: gpu-box", ended: false });
+    expect(dispatchedOf("placement: main: no worker added (job job_2)")).toEqual({ job_id: "job_2", where: "the main", reason: "main: no worker added", ended: false });
     expect(dispatchedOf("downloaded 3 symbols")).toBeNull();
   });
 });
@@ -104,6 +106,9 @@ describe("the block on a form", () => {
     return (
       <>
         <PlacementBlock model={place.model} view={place.view} on={place.on} />
+        <button type="button" onClick={() => place.placed("placement: only ready worker: gpu-box (job job_9)")}>
+          started
+        </button>
         <button type="button" onClick={() => place.placed({ job_id: "job_9", where: "gpu-box (n_gpu)", placement: "only ready worker: gpu-box" })}>
           answered
         </button>
@@ -120,8 +125,11 @@ describe("the block on a form", () => {
     });
     expect(screen.getByText("Auto: only ready worker, gpu-box.")).toBeInTheDocument();
     expect(seen.at(-1)).toEqual(["--on", "auto"]);
+    fireEvent.click(screen.getByRole("button", { name: "started" }));
+    expect(screen.getByText("Running on gpu-box.")).toBeInTheDocument();
+    // The command answers when the job is over.
     fireEvent.click(screen.getByRole("button", { name: "answered" }));
-    expect(screen.getByText("Placed on gpu-box (n_gpu): only ready worker: gpu-box.")).toBeInTheDocument();
+    expect(screen.getByText("Ran on gpu-box.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Open job/ })).toBeInTheDocument();
   });
 

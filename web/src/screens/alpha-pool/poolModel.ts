@@ -49,6 +49,12 @@ export function applyPoolEvent(model: PoolModel, event: PoolEvent): PoolModel {
   };
 }
 
+/** The members in both reads whose backtest is another one: `alphas pool` names the run each member's return comes from. */
+export function changedMembers(before: PoolView, after: PoolView): string[] {
+  const runs = new Map(before.members.map((member) => [member.alpha, member.run]));
+  return after.members.filter((member) => runs.has(member.alpha) && runs.get(member.alpha) !== member.run).map((member) => member.alpha);
+}
+
 /** The ticked alphas the pool left out: they have no backtest to take a return from. */
 export function leftOut(requested: readonly string[], view: PoolView): string[] {
   return requested.filter((name) => !view.alphas.includes(name));

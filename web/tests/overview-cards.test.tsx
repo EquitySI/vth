@@ -338,7 +338,7 @@ function textsOf(root: ParentNode): string[] {
 }
 
 const PHRASES = [...TERMS].sort((a, b) => b.length - a.length).map((term) => new RegExp(`(?<![\\p{L}\\p{N}_-])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`, "giu"));
-const DATA = /^(?:[-+]?[\d.,]+ ?x|[-+]?[\d.,]+ ?%|[a-z0-9]+(?:[:_.-][a-z0-9]+)*|vth [a-z ]+)$/;
+const DATA = /^(?:[-+]?[\d.,]+ ?(?:% \/ [\d.,]+)?x|[-+]?[\d.,]+ ?%|[a-z0-9]+(?:[:_.-][a-z0-9]+)*|vth [a-z ]+)$/;
 
 function missing(texts: readonly string[]): string[] {
   return texts

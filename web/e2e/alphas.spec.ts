@@ -115,44 +115,25 @@ test("search and sort stay in the address, and the addresses of today still work
   await page.getByRole("searchbox", { name: "Search alphas" }).fill("");
   await table(page).getByRole("button", { name: /^Sharpe/ }).click();
   await expect(page).toHaveURL(/\/alphas\?sort=sharpe_ratio&dir=desc$/);
-  // `?tab=pool` lands on `?view=pool`, and `?open=<name>` opens the detail
+  // `?tab=pool` lands on `?view=pool`, and `?open=<name>` opens the alpha's page
   await page.goto("/research/alphas?tab=pool&pool=e2e_momentum,e2e_reversion");
   await expect(page).toHaveURL(/\/alphas\?pool=e2e_momentum,e2e_reversion&view=pool$/);
   await page.goto("/research/alphas?open=e2e_reversion");
-  await expect(page.getByRole("dialog").getByText("Latest backtest")).toBeVisible();
+  await expect(page).toHaveURL(/\/research\/alphas\/e2e_reversion$/);
+  await expect(page.getByRole("heading", { level: 1, name: "e2e_reversion" })).toBeVisible();
 });
 
-test("the detail shows the description, the latest run with its curve, the parameters, the source and the runs", async ({ page }) => {
-  const outside = watchOutside(page);
-  // On the PC a row opens the alpha's page; the detail is the dialog of an `?open=` link.
-  await page.goto("/research/alphas?open=e2e_momentum");
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByText("Latest backtest")).toBeVisible();
-  await expect(dialog.getByRole("img", { name: /Equity/ })).toBeVisible();
-  await expect(dialog.getByRole("button", { name: /^Open run [0-9a-f]{16}$/ }).first()).toBeVisible();
-  await expect(dialog.getByRole("region", { name: "Parameters" })).toBeVisible();
-  await expect(dialog.getByText("register_alpha").first()).toBeVisible();
-  await expect(dialog.getByRole("region", { name: "Runs of e2e_momentum" })).toBeVisible();
-  await shot(page, "detail");
-  await page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
-  await expect(page).toHaveURL(/\/alphas$/);
-  expect(outside).toEqual([]);
-});
-
-test("an alpha with no backtest says so, with Open in Studio, and one with a universe names its data", async ({ page }) => {
+test("an alpha with no backtest says so on its page, and its Setup names the data of its universe", async ({ page }) => {
   await page.goto("/research/alphas?open=e2e_universe");
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByText("No backtest of this alpha yet")).toBeVisible();
-  await expect(dialog.getByText("binance_spot_1d").first()).toBeVisible();
-  // the symbols of the list that the dataset does not hold send to the datasets list, searched for the dataset
-  await expect(dialog.getByText(/symbols? (is|are) not downloaded/)).toBeVisible();
-  await shot(page, "detail-empty");
-  await dialog.getByRole("button", { name: "Download binance_spot_1d" }).click();
-  await expect(page).toHaveURL(/\/datasets\?q=binance_spot_1d$/);
+  await expect(page).toHaveURL(/\/research\/alphas\/e2e_universe$/);
+  await expect(page.getByText("This alpha has not run yet")).toBeVisible({ timeout: 30_000 });
+  await shot(page, "page-not-run");
+  await page.getByRole("button", { name: "Open Setup" }).click();
+  await expect(page).toHaveURL(/\/research\/alphas\/e2e_universe\?tab=setup$/);
+  await expect(page.getByRole("table", { name: "Data" })).toContainText("binance_spot_1d", { timeout: 30_000 });
 });
 
-test("two alphas added to the pool show the heat map, the members and the weighted pool", async ({ page }) => {
+test("two alphas added to the pool show the heat map and the members, and a member opens its page", async ({ page }) => {
   const outside = watchOutside(page);
   await page.goto("/research/alphas");
   await page.getByRole("checkbox", { name: "Tick alpha e2e_momentum for the pool" }).check();
@@ -164,13 +145,10 @@ test("two alphas added to the pool show the heat map, the members and the weight
   await expect(page.getByRole("region", { name: "Correlation of the pool" })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("Pool Sharpe (252-day year)")).toBeVisible();
   await expect(page.getByRole("region", { name: "Members of the pool" })).toBeVisible();
-  const combiner = page.getByTestId("combiner");
-  await expect(combiner.getByText("Risk: combined and each alpha on its own days")).toBeVisible({ timeout: 30_000 });
   await shot(page, "pool");
-  // a member opens its detail over the pool
   await page.getByRole("button", { name: /Open alpha e2e_reversion/ }).click();
-  await expect(page.getByRole("dialog").getByText("Latest backtest")).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/research\/alphas\/e2e_reversion$/);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(outside).toEqual([]);
 });
 
@@ -184,36 +162,6 @@ test("the pool of one alpha has its figures and no heat map, and an empty pool s
   await expect(page.getByText("The pool is empty")).toBeVisible();
   await expect(page.getByText("Tick alphas in the Library to add them.")).toBeVisible();
   await shot(page, "pool-empty");
-});
-
-test("Add to pool in the detail puts the alpha in the address", async ({ page }) => {
-  await page.goto("/research/alphas?open=e2e_momentum");
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByText("Latest backtest")).toBeVisible();
-  await dialog.getByRole("button", { name: "Add to pool" }).click();
-  await expect(page).toHaveURL(/pool=e2e_momentum/);
-  await expect(dialog.getByRole("button", { name: "Remove from pool" })).toBeVisible();
-});
-
-test("pool: combine with equal, Inverse Vol and custom weights", async ({ page }) => {
-  await page.goto("/research/alphas?view=pool&pool=e2e_momentum,e2e_reversion");
-  const combiner = page.getByTestId("combiner");
-  await expect(combiner.getByText("Risk: combined and each alpha on its own days")).toBeVisible({ timeout: 30_000 });
-  await expect(combiner.getByText("Diversification ratio", { exact: true })).toBeVisible();
-  await expect(combiner.getByLabel("Weight of e2e_momentum")).toHaveValue("50.0");
-  await expect(combiner.getByText(/Turnover reduction is not shown/)).toBeVisible();
-  // the preset fills the editor with the weights the server fitted, and says they are in-sample
-  await combiner.getByRole("button", { name: "Inverse Vol" }).click();
-  await expect(combiner.getByText(/in-sample, not out of sample/)).toBeVisible({ timeout: 30_000 });
-  await expect(combiner.getByLabel("Weight of e2e_momentum")).not.toHaveValue("50.0");
-  // own weights: a bad one is refused before asking, a good one is applied
-  await combiner.getByLabel("Weight of e2e_momentum").fill("-1");
-  await expect(combiner.getByRole("button", { name: "Apply custom weights" })).toBeDisabled();
-  await combiner.getByLabel("Weight of e2e_momentum").fill("3");
-  await combiner.getByLabel("Weight of e2e_reversion").fill("1");
-  await combiner.getByRole("button", { name: "Apply custom weights" }).click();
-  await expect(combiner.locator("table.grid tbody tr").filter({ hasText: "e2e_momentum" })).toContainText("75.0%", { timeout: 30_000 });
-  await expect(combiner.getByText(/in-sample, not out of sample/)).toHaveCount(0);
 });
 
 /** Answers `data markets list` the way the server does when the broker's site cannot be reached, and every other command as the
@@ -277,7 +225,7 @@ test("new alpha with no network: a local dataset is listed, a symbol is chosen a
   await expect(create).toBeEnabled();
   await shot(page, "new-alpha-offline-picked");
   await create.click();
-  await expect(page).toHaveURL(/\/alphas\/offline_panel\?tab=code$/, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/alphas\/offline_panel$/, { timeout: 30_000 });
 
   // The alpha exists, and carries the symbols picked as the instruments it reads
   const shown = (await (await cli(request, ["alphas", "show", "offline_panel"])).json()).data as { data: { instruments: string[]; interval: string } };
@@ -365,7 +313,7 @@ test("the period goes to `alphas library`, the Filter narrows the rows, and the 
   expect(outside).toEqual([]);
 });
 
-// -- the alpha page (`/research/alphas/:name`): Results, Setup and Optimize; Code hidden ---------------------------------
+// -- the alpha page (`/research/alphas/:name`): Results, Setup, Optimize and Code ---------------------------------
 
 const tabs = (page: Page) => page.getByRole("tablist");
 
@@ -375,7 +323,7 @@ test("a library row opens the alpha's page on Results: the latest backtest with 
   await page.getByRole("button", { name: /Open alpha e2e_momentum/ }).click();
   await expect(page).toHaveURL(/\/research\/alphas\/e2e_momentum$/);
   await expect(page.getByRole("heading", { level: 1, name: "e2e_momentum" })).toBeVisible();
-  await expect(tabs(page).getByRole("tab")).toHaveText(["Results", "Setup", "Optimize"]);
+  await expect(tabs(page).getByRole("tab")).toHaveText(["Results", "Setup", "Optimize", "Code"]);
   await expect(page.getByRole("tab", { name: "Results" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("group", { name: "Latest result of e2e_momentum" })).toBeVisible();
   await expect(page.getByRole("img", { name: /^Cumulative return/ })).toBeVisible({ timeout: 30_000 });
@@ -390,18 +338,21 @@ test("a library row opens the alpha's page on Results: the latest backtest with 
   expect(outside).toEqual([]);
 });
 
-test("the code stays hidden until the menu opens it", async ({ page }) => {
+test("Code shows the file read only, with Lint and Validate", async ({ page }) => {
   await page.goto("/research/alphas/e2e_momentum");
-  await expect(tabs(page)).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Code" })).toHaveCount(0);
-  await page.getByRole("button", { name: "More about this alpha" }).click();
-  await page.getByRole("menuitem", { name: "Show the code" }).click();
+  await page.getByRole("tab", { name: "Code" }).click();
   await expect(page).toHaveURL(/\/research\/alphas\/e2e_momentum\?tab=code$/);
   await expect(page.getByRole("tab", { name: "Code" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".monaco-editor").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("register_alpha").first()).toBeVisible({ timeout: 30_000 });
+  const actions = page.getByRole("toolbar", { name: "Code actions" });
+  await expect(actions.getByRole("button", { name: "Save" })).toBeDisabled();
+  await actions.getByRole("button", { name: "Lint" }).click();
+  await expect(page.getByText(/^No problems in this version of the file/)).toBeVisible({ timeout: 30_000 });
+  await actions.getByRole("button", { name: "Validate" }).click();
+  await expect(page.getByText("Validation passed")).toBeVisible({ timeout: 60_000 });
 });
 
-test("Setup reads the declaration, refuses a period that ends before it starts, and runs the matrix", async ({ page }) => {
+test("Setup reads the declaration, refuses a period that ends before it starts, and runs the grid", async ({ page }) => {
   const outside = watchOutside(page);
   await page.goto(`/research/alphas/${DECLARED}?tab=setup`);
   const params = page.getByRole("table", { name: "Params" });
@@ -410,7 +361,8 @@ test("Setup reads the declaration, refuses a period that ends before it starts, 
   await expect(page.getByLabel("Grid of window, from")).toHaveValue("10");
   await expect(page.getByLabel("Grid of window, to")).toHaveValue("20");
   await expect(page.getByText("3 combinations")).toBeVisible();
-  await expect(page.getByRole("table", { name: "Run matrix" })).toContainText("Every symbol");
+  // every symbol under one profile is one run: the matrix is drawn only for more than one cell
+  await expect(page.getByRole("table", { name: "Run matrix" })).toHaveCount(0);
   await expect(page.getByText("Passed")).toBeVisible();
   await shot(page, "page-setup");
   // the engine refuses a period that ends before it starts: Run is off until it is put back
@@ -423,10 +375,9 @@ test("Setup reads the declaration, refuses a period that ends before it starts, 
   await end.fill(kept);
   await expect(page.getByText("Passed")).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "Run grid" }).click();
-  const matrix = page.getByRole("table", { name: "Run matrix" });
-  await expect(matrix.getByText("Best of 3 trials")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/^Best of 3 trials: Sharpe ratio /)).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText("The run is done: 3 backtests stored.")).toBeVisible();
-  await shot(page, "page-setup-matrix");
+  await shot(page, "page-setup-done");
   // the runs it stored are on Results
   await page.getByRole("tab", { name: "Results" }).click();
   await expect(page).toHaveURL(new RegExp(`/research/alphas/${DECLARED}$`));
@@ -451,7 +402,7 @@ test("Optimize fills the form from the declared ranges, asks first above the cap
   await page.getByLabel("window to").fill("400");
   await expect(page.getByText("391 combinations", { exact: true })).toBeVisible({ timeout: 30_000 });
   await start.click();
-  const dialog = page.getByRole("dialog", { name: "Run 391 trials?" });
+  const dialog = page.getByRole("dialog", { name: "This grid is above the cap" });
   await expect(dialog).toBeVisible();
   await shot(page, "page-optimize-cap");
   await dialog.getByRole("button", { name: "Change the grid" }).click();
@@ -461,7 +412,7 @@ test("Optimize fills the form from the declared ranges, asks first above the cap
   await expect(start).toBeEnabled({ timeout: 30_000 });
   await start.click();
   // it opens under the list, in the tab; its own page is one click away
-  await expect(page.getByRole("button", { name: /^Open its page optimization [0-9a-f]{16}$/ })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("button", { name: /^Open the page optimization [0-9a-f]{16}$/ })).toBeVisible({ timeout: 60_000 });
   await expect(page).toHaveURL(new RegExp(`/research/alphas/${DECLARED}\\?tab=optimize$`));
   expect(outside).toEqual([]);
 });
@@ -478,7 +429,7 @@ test("Duplicate makes a copy that opens on its own page, and Archive takes it ou
   await expect(page.getByRole("menuitemcheckbox").first()).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "More about this alpha" }).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Show the code", "Duplicate", "Archive", "Copy id"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Duplicate", "Archive", "Copy id"]);
   await page.getByRole("menuitem", { name: "Duplicate" }).click();
   const dialog = page.getByRole("dialog", { name: "Duplicate e2e_momentum" });
   await dialog.getByRole("textbox", { name: "New name" }).fill(copy);

@@ -178,6 +178,8 @@ export interface Pc {
   runs: Record<string, unknown>[];
   /** Over the answer of `alphas show`. */
   shown: Record<string, unknown>;
+  /** Over the alpha's row of `alphas library`. */
+  row: Record<string, unknown>;
   /** What `alphas setup` answers for an argv. */
   setup: (argv: string[]) => Envelope;
   returns: Envelope;
@@ -190,6 +192,9 @@ export interface Pc {
   cancelled: number;
   /** What `alphas versions` lists, newest first; none is ALPHA_NOT_FOUND, as the PC answers. */
   versions: { source_hash: string; first_saved: string; origin: string }[];
+  /** What `alphas lint` finds in the file, and the file itself; a test changes them between two reads. */
+  lint: Record<string, unknown>[];
+  source: string;
   /** The workers `nodes list` holds ("Run on"); each answers `nodes ready ID` as connected and ready. */
   nodes: NodeRow[];
 }
@@ -211,13 +216,15 @@ const transport: Transport = {
       case "alphas setup":
         return pc.setup(argv);
       case "alphas library":
-        return ok({ items: [LIBRARY_ROW] });
+        return ok({ items: [{ ...LIBRARY_ROW, ...pc.row }] });
       case "alphas source":
         if (argv.includes("--hash")) {
           const hash = argv[argv.indexOf("--hash") + 1] ?? "";
           return ok({ name: argv[2], source: `# stored ${hash}\ndef setup_mom(df):\n    return df.open\n`, path: null, etag: hash });
         }
-        return ok({ name: argv[2], source: "@register_alpha()\ndef setup_mom(df):\n    return df.close\n", path: "alphas/setup_mom.py", etag: "e1" });
+        return ok({ name: argv[2], source: pc.source, path: "alphas/setup_mom.py", etag: "e1" });
+      case "alphas lint":
+        return ok({ ok: pc.lint.length === 0, diagnostics: pc.lint });
       case "alphas versions":
         return pc.versions.length > 0 ? ok({ name: argv[2], items: pc.versions }) : fail("ALPHA_NOT_FOUND", `the source store has no source of '${argv[2]}'.`);
       case "alphas duplicate":
@@ -282,6 +289,7 @@ export function openPage(address = "/research/alphas/setup_mom", over: Partial<P
     streamed: [],
     runs: [runRow("r_latest00")],
     shown: {},
+    row: {},
     setup: () => ok(setupAnswer()),
     returns: ok(RETURNS),
     combinations: 3,
@@ -291,6 +299,8 @@ export function openPage(address = "/research/alphas/setup_mom", over: Partial<P
     finish: null,
     cancelled: 0,
     versions: [],
+    lint: [],
+    source: "@register_alpha()\ndef setup_mom(df):\n    return df.close\n",
     nodes: [],
     ...over,
   };

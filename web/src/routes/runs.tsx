@@ -11,8 +11,8 @@ import { appAddress } from "../screens/runs/links";
 
 const nowIso = () => new Date().toISOString();
 
-/** Compare (`/research/runs/compare?ids=a,b`): the runs side by side as a page of Runs, a link to it kept whole. The Runs
- * list opens the same view as its dialog (`?compare=`). */
+/** Compare (`/research/runs/compare?ids=a,b`): the runs side by side, a page of its own that Compare in the
+ * Runs list opens. */
 export function RunsCompare() {
   const [params] = useSearchParams();
   const navigate = useNavigate();

@@ -1,12 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RawTrial, RawTrials } from "../src/api/research";
+import { newestTrials, type RawTrial, type RawTrials } from "../src/api/research";
+import { setTransport } from "../src/api/transport";
 import type { ScreenState } from "../src/design/contract/common";
 import type { OptimizeApi, OptimizeEvent, OptimizeView } from "../src/design/contract/optimize";
 import { I18nBridge } from "../src/i18n";
 import { I18nProvider } from "../src/lib/i18n";
-import { OptimizeRun } from "../src/screens/optimize/OptimizeRun";
+import { OptimizeRun, RUNNING_REREAD_MS, type OptimizeRunProps } from "../src/screens/optimize/OptimizeRun";
 import { OptimizeRunView, type OptimizeRunViewProps } from "../src/screens/optimize/OptimizeRunView";
 import { initialLocal, rankSeries } from "../src/screens/optimize/run";
 import { curvePoints, type CurveReader } from "../src/screens/optimize/TrialCurves";
@@ -145,8 +146,8 @@ const wrap = (child: ReactElement) =>
 
 let navigated: string[];
 
-function openRun(pc: Fake) {
-  return wrap(<OptimizeRun api={pc.api} id={ID} now={() => NOW} onNavigate={(to) => navigated.push(to)} readTrials={pc.readTrials} readCurve={pc.readCurve} />);
+function openRun(pc: Fake, props: Partial<OptimizeRunProps> = {}) {
+  return wrap(<OptimizeRun {...props} api={pc.api} id={ID} now={() => NOW} onNavigate={(to) => navigated.push(to)} readTrials={pc.readTrials} readCurve={pc.readCurve} />);
 }
 
 /** The view alone, as the gallery draws one state. */
@@ -223,6 +224,40 @@ describe("ready and result", () => {
     openRun(fake(view()));
     fireEvent.click(await screen.findByRole("button", { name: "All optimizations of mom_fast" }));
     expect(navigated).toEqual(["/research/optimize?alpha=mom_fast&period=all"]);
+  });
+});
+
+describe("inside its alpha's Optimize tab", () => {
+  it("shows the result and the trials, and leaves the charts and the settings to its page", async () => {
+    const ended = vi.fn();
+    openRun(fake(view()), { embedded: true, onEnded: ended });
+    expect(await screen.findByText("Best of 12 trials")).toBeInTheDocument();
+    await table();
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Train and test, by rank")).toBeNull();
+    expect(screen.queryByText("Curves of the best 5 trials")).toBeNull();
+    expect(screen.queryByText("Settings")).toBeNull();
+    expect(screen.queryByRole("heading", { name: `Optimization ${ID}` })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: `Open the page optimization ${ID}` }));
+    expect(navigated).toEqual([`/research/optimize/${ID}`]);
+  });
+});
+
+describe("the newest trials of a run that is going", () => {
+  it("are its last page and the one before, by how many it has done", async () => {
+    const asked: string[] = [];
+    const step = (page: number) => ({ ...raw(1), id: `${ID}#p${page}` });
+    setTransport({
+      run: async (argv) => {
+        const page = Number(argv[argv.indexOf("--page") + 1]);
+        asked.push(argv.slice(5).join(" "));
+        return { ok: true, schema: "vt.runs.steps.v1", data: { total: 900, done: 450, page, page_size: 200, objective: "sharpe_ratio", steps: [step(page)] } };
+      },
+      stream: () => ({ cancel() {}, done: new Promise(() => undefined) }),
+    });
+    expect((await newestTrials(ID)).steps.map((one) => one.id)).toEqual([`${ID}#p2`, `${ID}#p3`]);
+    expect(asked).toEqual(["--page 1 --page-size 200", "--page 2 --page-size 200", "--page 3 --page-size 200"]);
+    setTransport(null);
   });
 });
 
@@ -312,6 +347,40 @@ describe("running, realtime and stop", () => {
     expect(rows).toHaveLength(4);
     expect(reads).toEqual([ID]);
     expect(screen.queryByText(/ranked lower are kept in the run/)).toBeNull();
+  });
+
+  it("shows the newest trial first while it runs and marks the ones that came in; by rank once it is done", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const going = (count: number) => ({ ...trials(count, { rank: null, curve_run: null }), total: 12 });
+    const pc = fake(running());
+    let answer = going(2);
+    pc.readTrials = async () => answer;
+    openRun(pc);
+    await table();
+    expect(rowIds()).toEqual([`${ID}#4`, `${ID}#3`]);
+    expect(screen.queryByText("New")).toBeNull();
+    answer = going(4);
+    await act(async () => vi.advanceTimersByTimeAsync(RUNNING_REREAD_MS + 100));
+    await waitFor(() => expect(rowIds()).toEqual([`${ID}#6`, `${ID}#5`, `${ID}#4`, `${ID}#3`]));
+    expect(screen.getAllByText("New")).toHaveLength(2);
+    pc.shown = view();
+    answer = trials(12);
+    await act(async () => pc.emit?.({ type: "finished", id: ID }));
+    await waitFor(() => expect(rowIds()[0]).toBe(`${ID}#3`));
+    expect(screen.queryByText("New")).toBeNull();
+  });
+
+  it("keeps the order the person picked when the run ends", async () => {
+    const pc = fake(running(), { ...trials(3, { rank: null, curve_run: null }), total: 12 });
+    openRun(pc);
+    await table();
+    fireEvent.click(screen.getByRole("button", { name: /^Trial/ }));
+    await waitFor(() => expect(rowIds()[0]).toBe(`${ID}#3`));
+    pc.shown = view();
+    await waitFor(() => expect(pc.emit).not.toBeNull());
+    await act(async () => pc.emit?.({ type: "finished", id: ID }));
+    expect(await screen.findByText("Best of 12 trials")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /^Trial/ })).toHaveAttribute("aria-sort", "ascending");
   });
 
   it("follows the progress, then reads the result when it ends and marks it Updated", async () => {

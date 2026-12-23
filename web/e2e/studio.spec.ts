@@ -1,9 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { cli } from "./cli";
 
-const UNI = "e2e_studio_uni";
-const UNIVERSE = { universe: { bar: "1d", markets: ["binance_spot"], filter: { search: "", categories: [], top: null, min_value: null }, include: [], exclude: [] } };
-
 const shots = process.env.VT_SHOTS ?? "";
 const shot = async (page: import("@playwright/test").Page, name: string) => {
   if (shots) await page.screenshot({ path: `${shots}/${name}.png` });
@@ -11,72 +8,32 @@ const shot = async (page: import("@playwright/test").Page, name: string) => {
 
 test.beforeAll(async ({ request }) => {
   await cli(request, ["data", "sample"]);
-  // an alpha over the three symbols of the list that `scripts/web_e2e.py` writes for binance_spot
-  await cli(request, ["alphas", "new", UNI, "--template", "blank", "--data", JSON.stringify(UNIVERSE)]);
 });
 
-test.afterAll(async ({ request }) => {
-  await cli(request, ["alphas", "delete", UNI]);
-});
-
-test("flow 1: open an alpha, run it, see metrics and an equity chart", async ({ page }) => {
+test("flow 1: open an alpha, run it, see the output, the metrics and the curves", async ({ page }) => {
   await page.goto("/research/alphas/sample_momentum?tab=code");
-  await expect(page.locator(".monaco-editor").first()).toBeVisible();
-  await expect(page.getByText(/alphas\/sample_momentum\.py, version/)).toBeVisible();
-  // an alpha with no universe reads a dataset, the one it was last run on
-  await expect(page.getByRole("combobox", { name: "Dataset" })).toContainText("sample_panel");
-  await page.getByRole("button", { name: /Run backtest/ }).click();
-  await expect(page.getByText("Sharpe", { exact: true })).toBeVisible({ timeout: 40_000 });
-  // the run stays in the address
-  await expect(page).toHaveURL(/\/alphas\/sample_momentum\?tab=code&run=[0-9a-f]+/);
-  await expect(page.getByRole("button", { name: /^Open run [0-9a-f]+/ })).toBeVisible();
+  // the saved file, read only, with its checks under it
+  await expect(page.getByText("long_condition").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("radiogroup", { name: "Checks" }).getByRole("radio")).toHaveText([/^Problems/, "Validate", "Output"]);
+  await shot(page, "studio-code");
+  await page.getByRole("radiogroup", { name: "Checks" }).getByRole("radio", { name: "Output" }).click();
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByText(/Saved as run [0-9a-f]{16}\./)).toBeVisible({ timeout: 60_000 });
+  // the run is the newest of Results
+  await page.getByRole("tab", { name: "Results" }).click();
+  await expect(page).toHaveURL(/\/research\/alphas\/sample_momentum$/);
+  await expect(page.getByRole("group", { name: "Latest result of sample_momentum" })).toContainText("%");
+  await expect(page.getByRole("img", { name: /^Cumulative return/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("table", { name: "Runs of sample_momentum" }).getByText("New").first()).toBeVisible();
   await shot(page, "studio-result");
 });
 
-test("Change data: an alpha over a universe shows its data line, drops a symbol, and saves it at once", async ({ page, request }) => {
-  await page.goto(`/research/alphas/${UNI}?tab=code`);
-  await expect(page.locator(".monaco-editor").first()).toBeVisible();
-  await expect(page.getByText("binance_spot_1d", { exact: true })).toBeVisible();
-  await expect(page.getByText(/^3 symbols\./)).toBeVisible();
-  // no dataset is downloaded in this home: the symbols are missing, and the way to fetch them is offered
-  await expect(page.getByText("3 symbols are not downloaded")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Download binance_spot_1d" })).toBeVisible();
-  await shot(page, "studio-data-line");
-  await page.getByRole("button", { name: "Change data" }).click();
-  const dialog = page.getByRole("dialog", { name: `Data of ${UNI}` });
-  await shot(page, "studio-change-data");
-  await dialog.getByRole("table", { name: "Symbols found" }).getByRole("row").filter({ hasText: "SOLUSDT" }).getByRole("checkbox").uncheck();
-  await dialog.getByRole("button", { name: "Use this data" }).click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByText(/^2 symbols\./)).toBeVisible();
-  const shown = await (await cli(request, ["alphas", "show", UNI])).json();
-  expect(shown.data.universe.exclude).toEqual(["binance_spot:SOLUSDT"]);
-  // the file on disk keeps its code: only the data= changed, and the profile select offers the profiles that fit
-  await page.reload();
-  await expect(page.getByText(/^2 symbols\./)).toBeVisible();
-  await page.getByRole("combobox", { name: "Profile" }).click();
-  await expect(page.getByRole("option", { name: "binance_spot" })).toBeVisible();
-});
-
-test("flow 2: autocomplete offers ts_ema and an unknown operator is flagged", async ({ page }) => {
+test("flow 2: Validate checks the alpha and says what it measured", async ({ page }) => {
   await page.goto("/research/alphas/sample_momentum?tab=code");
-  const editor = page.locator(".monaco-editor").first();
-  await expect(editor).toBeVisible();
-  // the file arrives after the editor; text typed before it would be replaced
-  await expect(editor.getByText("long_condition").first()).toBeVisible();
-  await editor.click();
-  await page.keyboard.press("Control+End");
-  await page.keyboard.type("\n    probe = ta.ts_e");
-  // every key typed at full speed stays: nothing writes older text back over it
-  await expect(editor.locator(".view-line").filter({ hasText: "probe = ta.ts_e" })).toBeVisible();
-  await expect(page.locator(".suggest-widget .monaco-list-row", { hasText: "ts_ema" }).first()).toBeVisible({
-    timeout: 15_000,
-  });
-  await shot(page, "studio-autocomplete");
-  await page.keyboard.press("Escape");
-  await page.keyboard.type("x");
-  await expect(page.getByText(/unknown ta operator/).first()).toBeVisible({ timeout: 10_000 });
-  await shot(page, "studio-problems");
+  await page.getByRole("toolbar", { name: "Code actions" }).getByRole("button", { name: "Validate" }).click();
+  await expect(page.getByText("Validation passed")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/Measured lookback: \d+ bars/)).toBeVisible();
+  await shot(page, "studio-validate");
 });
 
 test("data and runs pages render", async ({ page }) => {
@@ -109,7 +66,7 @@ test("flow 3: optimize two parameters and read the ranked, held-out results", as
   await expect(start).toBeEnabled({ timeout: 30_000 });
   await start.click();
   // the optimization opens under the list, in the Optimize tab of the alpha
-  await expect(page.getByRole("button", { name: /^Open its page optimization / })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: /^Open the page optimization / })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("Rank correlation")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("table", { name: "Trials" }).locator("tbody tr")).toHaveCount(6);
   await shot(page, "optimize-result");

@@ -54,12 +54,14 @@ export interface TabLocal {
   capAsk: number | null;
   /** The optimization on show under the list: the one just started here. */
   currentId: string | null;
+  /** That optimization has ended. */
+  currentEnded: boolean;
   /** The settings of a past optimization are being read, for Start again or Change settings. */
   rereading: string | null;
   rereadFailed: string | null;
 }
 
-export const initialTabLocal = (studioOpen: boolean): TabLocal => ({ studioOpen, capAsk: null, currentId: null, rereading: null, rereadFailed: null });
+export const initialTabLocal = (studioOpen: boolean): TabLocal => ({ studioOpen, capAsk: null, currentId: null, currentEnded: false, rereading: null, rereadFailed: null });
 
 export type TabAction =
   | { type: "toggleStudio" }
@@ -67,6 +69,7 @@ export type TabAction =
   | { type: "askCap"; trials: number }
   | { type: "closeCap" }
   | { type: "started"; id: string }
+  | { type: "ended" }
   | { type: "reread"; id: string }
   | { type: "rereadDone"; open: boolean }
   | { type: "rereadFailed"; message: string };
@@ -83,7 +86,9 @@ export function tabReducer(local: TabLocal, action: TabAction): TabLocal {
       return { ...local, capAsk: null };
     case "started":
       // The run stays in the tab, under the list; the settings fold away until Change settings.
-      return { ...local, studioOpen: false, capAsk: null, currentId: action.id };
+      return { ...local, studioOpen: false, capAsk: null, currentId: action.id, currentEnded: false };
+    case "ended":
+      return { ...local, currentEnded: true };
     case "reread":
       return { ...local, rereading: action.id, rereadFailed: null };
     case "rereadDone":

@@ -4,7 +4,7 @@ import type { OptimizeListPage, OptimizeListQuery, OptimizeRunRow } from "./type
 
 // The state of the list of optimizations that is not the server's: the filters, the sort and the page the person asked
 // for (kept in the address), the list as it was read with the rows that changed since, and the "New optimize" question.
-// The list holds the newest optimizations of the period (at most OPTIMIZE_LIST_CAP): its search, sort and page are here.
+// The list holds every optimization of the period: its search, sort and page are here.
 
 export interface ListModel {
   page: OptimizeListPage;

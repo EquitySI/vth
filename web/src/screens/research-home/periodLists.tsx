@@ -5,7 +5,7 @@ import type { RunsApi, RunsPage } from "../../design/contract/runs";
 import type { StrategyRow } from "../../design/contract/strategies";
 import { Button, EmptyState, Stack, Text } from "../../design/primitives";
 import { QUICK_PERIODS, inPeriod, periodSentence, widerPeriod } from "../../design/primitives/period";
-import { SERVER_SORTS, guard, runOf } from "../runs/client";
+import { SERVER_SORTS, guard, paperPage, runOf } from "../runs/client";
 
 // The period of the Research lists that have it (Runs, Strategies): the runs list is asked with `--since --until`; the
 // strategies list keeps every strategy and says so when none has a version saved inside the period. Both lists get the
@@ -13,6 +13,9 @@ import { SERVER_SORTS, guard, runOf } from "../runs/client";
 
 /** What a list draws for its period: the control for its header, and the empty state when the period holds nothing. */
 export interface PeriodFilter {
+  period: Period;
+  /** To the next wider range; null from all time. */
+  onWiden: (() => void) | null;
   control: ReactNode;
   /** The period is not all time: an empty list says so, and offers a wider one. */
   narrowing: boolean;
@@ -25,6 +28,8 @@ export function periodFilterOf(period: Period, now: number, control: ReactNode, 
   const wider = widerPeriod(period, now);
   const next = wider && wider.kind === "quick" ? QUICK_PERIODS.find((entry) => entry.id === wider.id) : undefined;
   return {
+    period,
+    onWiden: wider ? () => onWiden(wider) : null,
     control,
     narrowing: !(period.kind === "quick" && period.id === "all"),
     empty: (
@@ -49,6 +54,9 @@ export function withRunsPeriod(api: RunsApi, period: Period, now: () => number =
         signal?.throwIfAborted();
         const { filters, sort } = query;
         const bounds = periodBounds(period, now());
+        if (filters.kind === "paper") {
+          return paperPage(query, bounds);
+        }
         const out = await runsInPeriod(
           {
             ...(filters.alpha ? { alpha: filters.alpha } : {}),

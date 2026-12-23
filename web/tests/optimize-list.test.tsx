@@ -74,13 +74,17 @@ const transport: Transport = {
       const size = Number(flag(argv, "--page-size") ?? 20);
       const kept = pc.rows.filter((item) => (!since || Date.parse(item.created) >= Date.parse(since)) && (!argv.includes("--kind") || item.kind === flag(argv, "--kind")));
       const ordered = argv.includes("--asc") ? kept.slice().reverse() : kept;
-      return ok({ total: kept.length, page: 1, page_size: size, items: ordered.slice(0, size) });
+      const page = Number(flag(argv, "--page") ?? 1);
+      return ok({ total: kept.length, page, page_size: size, items: ordered.slice((page - 1) * size, page * size) });
     }
     if (argv[0] === "runs" && argv[1] === "steps") {
       const id = argv[2] ?? "";
       // A row may give its best trial its own test Sharpe ratio (`metrics.best_test` with `own_figures`).
       const stored = pc.rows.find((item) => item.id === id)?.metrics as { best_test?: number; own_figures?: boolean } | undefined;
       const test = stored?.own_figures ? { ...FIGURES, sharpe_ratio: stored.best_test ?? null } : FIGURES;
+      if (pc.rows.find((item) => item.id === id)?.state === "running") {
+        return ok({ total: 240, done: 61, page: 1, page_size: 1, objective: "sharpe_ratio", steps: [] });
+      }
       const step = { id: `${id}#3`, curve_run: id, index: 3, params: { lookback: 10 }, train: 1.6, test: 0.9, trades: 120, eligible: true, rank: 1, error: null, train_metrics: { ...FIGURES, sharpe_ratio: 1.6 }, test_metrics: test };
       return ok({ total: 12, page: 1, page_size: 1, objective: "sharpe_ratio", steps: [step] });
     }
@@ -126,7 +130,7 @@ function open(address = "/research/optimize", data: Partial<Pc> = {}, shell = fa
 const address = () => screen.getByTestId("address").textContent ?? "";
 const text = (value: string | null) => (value ?? "").replace(/[  ]/g, " ");
 const table = () => screen.findByRole("table", { name: "Optimizations" });
-const listCalls = () => pc.calls.filter((argv) => argv[0] === "runs" && argv[1] === "list" && flag(argv, "--page-size") === "200");
+const listCalls = () => pc.calls.filter((argv) => argv[0] === "runs" && argv[1] === "list" && flag(argv, "--page-size") === "1000");
 const rowOf = async (id: string) => (await screen.findByRole("button", { name: `${id}, open its trials` })).closest("tr") as HTMLElement;
 
 beforeEach(() => {
@@ -148,7 +152,7 @@ describe("ready", () => {
   it("reads the optimizations of the last 7 days and draws each with its best trial", async () => {
     open(undefined, {}, true);
     const line = await rowOf("opt_aaaa0001");
-    expect(listCalls()[0]).toEqual(["runs", "list", "--kind", "optimization", "--page-size", "200", "--since", "2026-12-11T10:00:00Z"]);
+    expect(listCalls()[0]).toEqual(["runs", "list", "--kind", "optimization", "--page", "1", "--page-size", "1000", "--since", "2026-12-11T10:00:00Z"]);
     const cells = [...line.querySelectorAll("td")].map((cell) => text(cell.textContent));
     expect(cells).toEqual(expect.arrayContaining(["mom_fast", "12", "Finished", "lookback=10", "1.35", "+21.0 %"]));
     // The figures of the best trial come from its own read, once per finished row.
@@ -257,16 +261,29 @@ describe("empty", () => {
 });
 
 describe("large", () => {
-  const many = Array.from({ length: 230 }, (_, at) => row(`opt_${String(at).padStart(8, "0")}`, { created: new Date(NOW - (at + 1) * 60_000).toISOString() }));
+  const many = Array.from({ length: 500 }, (_, at) => row(`opt_${String(at).padStart(8, "0")}`, { created: new Date(NOW - (at + 1) * 60_000).toISOString() }));
 
-  it("holds the newest 200 of the period, 20 a page, and says older ones need a narrower period", async () => {
+  it("holds every optimization of the period, 20 a page", async () => {
     open("/research/optimize", { rows: many });
     await rowOf("opt_00000000");
-    expect(screen.getByText(/^200 optimizations\./)).toBeInTheDocument();
-    expect(screen.getByText("The list holds the newest optimizations of the period. Narrow the period to see older ones.")).toBeInTheDocument();
+    expect(screen.getByText(/^500 optimizations\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Narrow the period to see older ones/)).toBeNull();
     expect(document.querySelectorAll("tbody tr")).toHaveLength(20);
     // Only the rows of the page read their best trial.
     expect(pc.calls.filter((argv) => argv[1] === "steps")).toHaveLength(20);
+  });
+
+  it("opens the last of 25 pages", async () => {
+    open("/research/optimize?page=25", { rows: many });
+    await rowOf("opt_00000499");
+    expect(document.querySelectorAll("tbody tr")).toHaveLength(20);
+  });
+
+  it("reads on when the period holds more than one answer of the command", async () => {
+    const more = Array.from({ length: 1010 }, (_, at) => row(`opt_${String(at).padStart(8, "0")}`, { created: new Date(NOW - (at + 1) * 60_000).toISOString() }));
+    open("/research/optimize?page=51", { rows: more });
+    await rowOf("opt_00001009");
+    expect(listCalls().map((argv) => flag(argv, "--page"))).toEqual(["1", "2"]);
   });
 
   it("opens the page of the address", async () => {
@@ -301,6 +318,8 @@ describe("realtime", () => {
     open("/research/optimize", { rows: [row("opt_run00001", { state: "running", metrics: null, duration_ms: null }), row("opt_aaaa0001")] });
     const line = await rowOf("opt_run00001");
     expect(within(line).getByText("Running")).toBeInTheDocument();
+    // How many of its trials it has done, from `runs steps`.
+    expect(await within(line).findByText("61 of 240")).toBeInTheDocument();
     pc.rows = [row("opt_run00001"), row("opt_aaaa0001")];
     await act(async () => void (await vi.advanceTimersByTimeAsync(10_500)));
     await waitFor(() => expect(within(screen.getByRole("button", { name: "opt_run00001, open its trials" }).closest("tr") as HTMLElement).getByText("Updated")).toBeInTheDocument());
@@ -308,6 +327,31 @@ describe("realtime", () => {
     // Nothing runs now: the list is not read again.
     await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)));
     expect(listCalls()).toHaveLength(2);
+  });
+});
+
+describe("an alpha's Optimize tab", () => {
+  it("opens from the alpha of a row, and from the row's menu, with the row's settings when asked", async () => {
+    open();
+    await rowOf("opt_aaaa0001");
+    fireEvent.click(screen.getByRole("button", { name: "mom_fast, its Optimize tab" }));
+    await waitFor(() => expect(address()).toBe("/research/alphas/mom_fast?tab=optimize"));
+    for (const [item, to] of [
+      ["Open its alpha's Optimize tab", "/research/alphas/mom_fast?tab=optimize"],
+      ["Change settings and start again", "/research/alphas/mom_fast?tab=optimize&from=opt_aaaa0001"],
+    ] as const) {
+      cleanup();
+      open();
+      await rowOf("opt_aaaa0001");
+      fireEvent.click(screen.getByRole("button", { name: "Actions of opt_aaaa0001" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+      await waitFor(() => expect(address()).toBe(to));
+    }
+  });
+
+  it("says Stopped for one a person stopped", async () => {
+    open("/research/optimize", { rows: [row("opt_stop0001", { state: "cancelled", metrics: null })] });
+    expect(within(await rowOf("opt_stop0001")).getByText("Stopped")).toBeInTheDocument();
   });
 });
 
@@ -319,7 +363,7 @@ describe("new optimize", () => {
     const dialog = await screen.findByRole("dialog", { name: "New optimize" });
     fireEvent.click(within(dialog).getByRole("combobox", { name: /Alpha/ }));
     fireEvent.click(screen.getByRole("option", { name: "mom_slow" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Open the settings" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Open its Optimize tab" }));
     await waitFor(() => expect(address()).toBe("/research/alphas/mom_slow?tab=optimize"));
   });
 
