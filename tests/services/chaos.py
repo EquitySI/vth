@@ -79,6 +79,7 @@ class Link:
                 continue
             try:
                 outside = socket.create_connection(("127.0.0.1", self.target), 5)
+                outside.settimeout(None)  # the 5 s are for the connect: a slow answer is no cut
             except OSError:
                 inside.close()
                 continue
