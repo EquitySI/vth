@@ -47,8 +47,8 @@ generated on this PC: it is **not market data**. Delete it any time.
   `profiles/` and the book is `{BOOK_FILE}` in this folder; its run is on the Runs page, with each
   leg beside the book.
 - **Bots** in the `{department}` department{mark(10, 11, 12, 13)}: {bots}, made from the shipped
-  templates. None was started. They have no harness: choose one in a bot's settings to chat with
-  it.
+  templates. None was started. They name no harness, so a chat uses the first agent CLI that is
+  ready on this computer; choose another in a bot's settings.
 
 ## Read it
 

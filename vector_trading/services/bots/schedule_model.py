@@ -138,6 +138,7 @@ RUN_FIELDS: Final = (
     "log",
     "node_id",
     "job_id",
+    "harness",
 )
 
 _TIMESTAMP_RE: Final = re.compile(r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z", re.ASCII)
@@ -944,6 +945,7 @@ def validate_run_record(record: Mapping[str, Any]) -> dict[str, Any]:
         "log": log,
         "node_id": node_id,
         "job_id": job_id,
+        "harness": _check_optional_text(record.get("harness"), "harness"),
     }
 
 

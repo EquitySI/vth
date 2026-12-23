@@ -1453,7 +1453,7 @@ Readers keep the **last** line per `run_id`.
  "finished_at": "2026-11-23T02:03:10Z", "status": "ok", "reason": null,
  "late_seconds": 4, "missed_count": 0, "session_id": "s_8f2a1c3d", "message_id": "m_51c0aa27",
  "error": null, "duration_ms": 186000, "kind": "agent", "exit_code": null, "log": null,
- "node_id": null, "job_id": null}
+ "node_id": null, "job_id": null, "harness": "claude"}
 ```
 
 | Field | Rule |
@@ -1472,6 +1472,7 @@ Readers keep the **last** line per `run_id`.
 | `exit_code` | a command run that ended by itself: the program's exit code; else null (agent runs, skips, timeouts, cancels, runs that never started) |
 | `log` | a command run that started: `logs/<bot_id>/<run_id>.log` below `.schedules` (8.11); else null |
 | `node_id`, `job_id` | a command run sent to a worker: the worker's node id and the job of the job registry; else null. They are on the second `running` line, written before the job is sent |
+| `harness` | an agent run whose session started: the harness it used, named or chosen ([Spec 29](29_CHAT_HARNESSES.md) section 3.2); else null (also in a line written before this field) |
 
 Readers accept `vt.schedules.run.v1` and `v2` lines (a build ignores the fields it does not know; a
 line without `node_id` and `job_id` reads as null). A command run never writes output into its run
