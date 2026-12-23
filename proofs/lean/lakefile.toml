@@ -1,0 +1,10 @@
+name = "logic"
+defaultTargets = ["Exec", "execmodel"]
+
+[[lean_lib]]
+name = "Exec"
+roots = ["Logic.Rule", "Exec.Model", "Exec.Spec", "Exec.Proofs"]
+
+[[lean_exe]]
+name = "execmodel"
+root = "Main"

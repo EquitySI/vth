@@ -59,3 +59,7 @@ vector_trading/webui/
 # host-local compose files: made from compose.harness.example.yaml, or written by hand
 compose.harness.yaml
 compose.override.yaml
+
+# The logic gate (Spec 43): Lean build output and the example store of Hypothesis
+.lake/
+.hypothesis/
