@@ -4,30 +4,22 @@ import { datasetsUx11 } from "./datasets-ux11";
 // Only the package that takes over these screens edits this file.
 export const datasets: Readonly<Record<string, string>> = {
   // the list
-  "Download new data": "Tải dữ liệu mới",
-  "Import a file": "Nhập tệp",
   "Sample data": "Dữ liệu mẫu",
   "{n} downloaded, {n} not downloaded, {} on disk": "{} đã tải, {} chưa tải, {} trên đĩa",
   "Search datasets": "Tìm dataset",
   "Kind": "Loại",
   "All": "Tất cả",
   "Downloading": "Đang tải",
-  "Broker market": "Thị trường broker",
   "One venue": "Một venue",
   "Import": "Nhập",
   "Export": "Xuất",
   "Size": "Dung lượng",
   "Action": "Thao tác",
-  "In the data cache": "Trong bộ nhớ đệm dữ liệu",
   "List not made yet: it is made at the first download": "Chưa có danh sách: danh sách được tạo ở lần tải đầu tiên",
-  "Show every dataset": "Hiện mọi dataset",
   "No datasets": "Chưa có dataset",
   "Download data or run `vth data sample`.": "Hãy tải dữ liệu hoặc chạy `vth data sample`.",
-  "No dataset matches these filters.": "Không dataset nào khớp bộ lọc.",
-  "No dataset is downloaded yet. Pick one below and Download it.": "Chưa có dataset nào được tải. Hãy chọn một dataset bên dưới và tải xuống.",
   "Unknown venue": "Chưa rõ venue",
   "Panel: {n} venues": "Panel: {} venue",
-  "The sample was generated.": "Đã tạo dữ liệu mẫu.",
   "The sample was not generated: {}": "Chưa tạo được dữ liệu mẫu: {}",
   "{} is downloaded.": "{} đã được tải.",
   "{} is up to date.": "{} đã cập nhật.",
@@ -52,14 +44,7 @@ export const datasets: Readonly<Record<string, string>> = {
     "Danh sách của thị trường này được tạo ở lần tải đầu tiên, từ dữ liệu thị trường công khai của broker. Sau đó các symbol được tải như một tác vụ, từ ngày này đến bar đã đóng gần nhất.",
   "Write the first day as YYYY-MM-DD.": "Hãy ghi ngày đầu tiên theo dạng YYYY-MM-DD.",
   "The start is in the future.": "Ngày bắt đầu nằm trong tương lai.",
-  "Add a Parquet or CSV file of bars to the datasets. It is checked before it is kept.":
-    "Thêm tệp Parquet hoặc CSV chứa bar vào dataset. Tệp được kiểm tra trước khi giữ.",
   "Dataset id": "Mã dataset",
-  "Optional. Left empty, the dataset shows Unknown venue.": "Không bắt buộc. Để trống, dataset hiện là Unknown venue.",
-  "Pick a .parquet or .csv file.": "Hãy chọn một tệp .parquet hoặc .csv.",
-  "Use letters, digits, _, . and -, and start with a letter or a digit.": "Dùng chữ cái, chữ số, _, . và -, và bắt đầu bằng chữ cái hoặc chữ số.",
-  "Give the source and the market together, or leave both empty.": "Hãy ghi cả source và market, hoặc để trống cả hai.",
-  "Not imported": "Chưa nhập",
   // the dataset page: the venue and how the dataset was made
   "Not run: SQL is not available here": "Không chạy: SQL chưa dùng được ở đây",
   "Instruments": "Instrument",
@@ -86,10 +71,6 @@ export const datasets: Readonly<Record<string, string>> = {
   "This file has no recipe: it was copied into the data folder or made before recipes were kept.":
     "Tệp này không có công thức: nó được chép vào thư mục dữ liệu hoặc tạo trước khi công thức được lưu.",
   // the download form
-  "Loading the sources": "Đang tải các nguồn",
-  "Loading the symbols": "Đang tải các symbol",
-  "The sources did not load": "Không tải được các nguồn",
-  "The symbols did not load": "Không tải được các symbol",
   "Progress of the download of {}": "Tiến độ tải {}",
   // a market's symbol list
   "Go back to the top 100?": "Quay về top 100?",
@@ -104,7 +85,6 @@ export const datasets: Readonly<Record<string, string>> = {
   "Installed from the plugin {}.": "Được cài từ plugin {}.",
   "Installed from a plugin.": "Được cài từ một plugin.",
   "Where this dataset comes from": "Dataset này đến từ đâu",
-  "Search name, venue or symbol": "Tìm theo tên, sàn hoặc mã",
   ...datasetsUx11,
 
   // the list and the download form as the design has them (FINAL-22)
