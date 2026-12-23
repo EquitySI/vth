@@ -23,6 +23,7 @@ from vector_trading.cli.main import app
 from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
 from vector_trading.services.alpha_eval import runner as sup
+from vector_trading.services.alpha_eval import step as limits
 from vector_trading.services.alpha_eval import store as evals
 from vector_trading.services.alpha_eval import turn as hook
 from vector_trading.services.bots.paths import bots_root, schedule_file
@@ -139,7 +140,20 @@ def test_the_switch_off_records_nothing(setup: Any, home: Path) -> None:
     assert spawns.calls == []
 
 
-def test_a_plain_local_chat_is_queued_and_then_done(setup: Any, home: Path) -> None:
+def _short_check(argv: list[str], **options: Any) -> Any:
+    """Start a step as the supervisor does; a check tests 3 bars, not about 60 windows, each in a
+    process of its own (the whole check has its own tests)."""
+    path = Path(options["cwd"]) / limits.STEP_FILE
+    body = json.loads(path.read_text())
+    if body["kind"] == "check":
+        body["request"]["check"] = {"samples": 3, "lookback": False}
+        path.write_text(json.dumps(body))
+    return subprocess.Popen(argv, **options)
+
+
+def test_a_plain_local_chat_is_queued_and_then_done(
+    setup: Any, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     run, spawns = setup
     assert run("data", "sample", "--bars", "400", "--json").code == 0
     assert run("backtest", "-a", "evalprobe", "-d", "sample_panel", "--json").code == 0
@@ -166,7 +180,11 @@ def test_a_plain_local_chat_is_queued_and_then_done(setup: Any, home: Path) -> N
     folder = sup.turn_dir(home, turn)
     assert ">= 0.5" in (folder / "before" / "probe.py").read_text()
     assert ">= 0.75" in (folder / "after" / "probe.py").read_text()
-    counts = sup.run_turn(load_settings({"VT_HOME": str(home)}), turn)
+    # A step runs at nice 10, so other programs can keep it off the processor for longer than its
+    # 60 s or 120 s; the time limits have their own tests (test_alpha_eval_runner.py).
+    for limit in ("CHECK_SECONDS", "BACKTEST_SECONDS", "TURN_SECONDS"):
+        monkeypatch.setattr(limits, limit, 3600)
+    counts = sup.run_turn(load_settings({"VT_HOME": str(home)}), turn, spawn=_short_check)
     assert counts["states"] == {"done": 1}, _rows(home)
     shown = evals.public(_rows(home)[0])
     assert shown["before"] is not None and shown["after"] is not None
