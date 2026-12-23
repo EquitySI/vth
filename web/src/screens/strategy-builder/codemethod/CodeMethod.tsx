@@ -39,13 +39,13 @@ export function CodeMethod({ api: given, now = nowIso, defaultTemplate = "equal_
   const checkId = useRef(0);
   const send = () => {
     if (model.phase === "checking" || model.source.trim() === "") {
-      return;
+      return undefined;
     }
     const source = model.source;
     const mine = (checkId.current += 1);
     dispatch({ type: "send" });
     const timer = setTimeout(() => dispatch({ type: "slow" }), SLOW_AFTER_MS);
-    api.check(source).then(
+    return api.check(source).then(
       (result) => {
         clearTimeout(timer);
         if (mine === checkId.current) {

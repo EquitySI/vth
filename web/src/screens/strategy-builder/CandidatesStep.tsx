@@ -9,7 +9,6 @@ import {
   Select,
   Stack,
   Text,
-  TextField,
   Toolbar,
   ToolbarSearch,
   type DenseColumn,
@@ -19,7 +18,8 @@ import { EMPTY, formatCount, plural } from "../shared/format";
 import { dayText } from "../strategy-shared/words";
 import { Refused, StepBar, problemOf } from "./parts";
 import { ReturnsPanel, useReturnsView } from "./ReturnsPanel";
-import { returnsBlocked } from "./returns";
+import { ReturnsNote } from "./ReturnsNote";
+import { returnsBlocked, targetsOf } from "./returns";
 import {
   MAX_CANDIDATES,
   NO_FILTERS,
@@ -38,7 +38,7 @@ export interface CandidatesStepProps {
   model: BuilderModel;
   dispatch: (action: BuilderAction) => void;
   /** On to the correlation check, or past it for a strategy of one alpha. */
-  onNext: () => void;
+  onNext: () => unknown;
 }
 
 const SHARPE = ["0", "0.5", "1", "1.5"];
@@ -49,50 +49,60 @@ function facts(choices: BuilderChoices, model: BuilderModel): string {
   const profile = choices.profiles.find((entry) => entry.id === model.profile);
   return [
     dataset ? `${dataset.interval} bars, ${dayText(dataset.start)} to ${dayText(dataset.end)}` : "",
-    dataset?.venue ? `${dataset.venue.source} ${dataset.venue.market}` : "",
     profile?.currency ?? "",
   ]
     .filter(Boolean)
     .join(", ");
 }
 
-/** The dataset and the profile every candidate runs on. */
-/** What each product is, under the choice. */
+/** What each product is, in one line. */
 const MEANING = {
-  strategy: "A strategy: weights fitted walk-forward, saved as a version, and able to run on an account once its gates pass.",
-  returns: "A Returns view: the daily returns of alphas that trade one symbol, side by side. Research only: no profile, not saved, cannot run.",
+  strategy: "Profiled and walk-forward, versioned and gated. It can run on an account.",
+  returns: "The daily returns of alphas that trade one symbol, side by side.",
 } as const;
 
 function Product({ model, dispatch }: Pick<CandidatesStepProps, "model" | "dispatch">) {
   return (
     <Stack gap={1}>
-      <Segmented
-        label="What to make"
-        size="sm"
-        value={model.product}
-        options={[
-          { value: "strategy", label: "Strategy", disabled: busy(model) },
-          { value: "returns", label: "Returns view", disabled: busy(model) },
-        ]}
-        onChange={(product) => dispatch({ type: "product", product: product === "returns" ? "returns" : "strategy" })}
-      />
-      <Text size="sm" tone="muted">{MEANING[model.product]}</Text>
+      <Stack direction="row" gap={3} align="center" wrap>
+        <Segmented
+          label="What to make"
+          size="sm"
+          value={model.product}
+          options={[
+            { value: "strategy", label: "Strategy", disabled: busy(model) },
+            { value: "returns", label: "Returns view", disabled: busy(model) },
+          ]}
+          onChange={(product) => dispatch({ type: "product", product: product === "returns" ? "returns" : "strategy" })}
+        />
+        <Text size="sm" tone="muted">{MEANING[model.product]}</Text>
+      </Stack>
+      {model.product === "returns" ? <ReturnsNote /> : null}
     </Stack>
   );
 }
 
+/** The dataset and the profile every candidate runs on; for a Returns view the target symbol, and no profile. */
 function Where({ choices, model, dispatch }: Omit<CandidatesStepProps, "onNext">) {
   const locked = busy(model);
   if (model.product === "returns") {
     return (
-      <Stack direction="row" gap={2} align="end" wrap>
-        <TextField
+      <Stack direction="row" gap={2} align="center" wrap>
+        <Select
           label="Target symbol"
+          inline
+          searchable
+          disabled={locked}
           value={model.target}
-          placeholder="BTCUSDT"
-          hint="Each candidate's own backtest of this symbol alone is read."
+          placeholder="Choose a symbol"
+          options={targetsOf(choices.datasets, model.target).map((target) => ({
+            value: target.symbol,
+            label: target.symbol,
+            detail: target.datasets.length > 0 ? target.datasets.join(", ") : "In no dataset of this PC",
+          }))}
           onChange={(target) => dispatch({ type: "target", target })}
         />
+        <Text size="sm" tone="muted">Each candidate's own backtest of this symbol alone is read.</Text>
       </Stack>
     );
   }
@@ -116,6 +126,7 @@ function Where({ choices, model, dispatch }: Omit<CandidatesStepProps, "onNext">
         inline
         disabled={locked}
         value={model.profile}
+        placeholder="Choose a profile"
         error={problemOf(model, "profile")}
         options={choices.profiles.map((profile) => ({ value: profile.id, label: profile.id, detail: profile.currency }))}
         onChange={(id) => dispatch({ type: "profile", id })}
@@ -273,6 +284,7 @@ export function CandidatesStep({ choices, model, dispatch, onNext }: CandidatesS
   return (
     <>
       <Refused model={model} kind="fit" />
+      <Refused model={model} kind="correlation" />
       <Product model={model} dispatch={dispatch} />
       <Where choices={choices} model={model} dispatch={dispatch} />
       {making ? <ReturnsPanel state={returns.state} onRetry={showReturns} onMakeStrategy={() => dispatch({ type: "product", product: "strategy" })} /> : null}

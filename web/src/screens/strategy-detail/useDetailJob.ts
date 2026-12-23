@@ -46,7 +46,7 @@ export function useDetailJob(api: StrategiesClient, onDone: (kind: "reproduce" |
     cancel: () => {
       if (state?.job) {
         // A cancel that comes too late changes nothing: the job's own end arrives.
-        api.cancel(state.job.id).catch(() => undefined);
+        return api.cancel(state.job.id).catch(() => undefined);
       }
     },
     dismiss: () => dispatch({ type: "dismiss" }),

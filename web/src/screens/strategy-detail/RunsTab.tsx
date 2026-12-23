@@ -5,12 +5,14 @@ import { barTimeText, dayText } from "../strategy-shared/words";
 import { STAGE_WORD, meetsText, stageFacts, stageState } from "./model";
 
 // The `runs` view (Spec 16 section 18.38): the accounts and paper sessions on any version, and the stages of the
-// one shown with what each still lacks. A switch is asked for here and previewed in the dialog (18.39); starting paper is not built here.
+// one shown with what each still lacks. A switch is asked for here and previewed in the dialog (18.39).
 
 export interface RunsTabProps {
   show: StrategyShow;
   /** `target` is the `assign` of the address: "NAME@V", "rollback" or "none". It opens the dialog; nothing is sent from here. */
   onSwitch: (account: string, target: string) => void;
+  /** Ask for a paper session of the version shown. */
+  onStartPaper: () => void;
   onNavigate: (address: string) => void;
 }
 
@@ -89,7 +91,7 @@ function Accounts({ show, onSwitch, onNavigate }: RunsTabProps) {
     },
   ];
   return (
-    <Card title="Accounts" padding={3}>
+    <Card title="Accounts">
       {show.accounts.length > 0 ? (
         <Table label={`Accounts on a version of ${strategy}`} columns={columns} rows={show.accounts} rowKey={(row) => `${row.account} ${row.state}`} dense />
       ) : (
@@ -99,7 +101,7 @@ function Accounts({ show, onSwitch, onNavigate }: RunsTabProps) {
   );
 }
 
-function PaperSessions({ show, onNavigate }: RunsTabProps) {
+function PaperSessions({ show, onStartPaper, onNavigate }: RunsTabProps) {
   const { strategy } = show.version;
   const columns: Column<PaperRun>[] = [
     {
@@ -118,11 +120,14 @@ function PaperSessions({ show, onNavigate }: RunsTabProps) {
     { key: "since", header: "Started", cell: (row) => <Text size="sm">{dayText(row.since)}</Text> },
   ];
   return (
-    <Card title="Paper sessions" padding={3}>
+    <Card title="Paper sessions">
       {show.paper.length > 0 ? (
         <Table label={`Paper sessions of ${strategy}`} columns={columns} rows={show.paper} rowKey={(row) => row.session} dense />
       ) : (
-        <Text tone="muted">{`No paper session has run ${strategy}.`}</Text>
+        <Stack gap={2} align="start">
+          <Text tone="muted">{`No paper session has run ${strategy}.`}</Text>
+          <Button label="Start paper" variant="secondary" size="sm" popup="dialog" onPress={onStartPaper} />
+        </Stack>
       )}
     </Card>
   );
@@ -147,7 +152,7 @@ function StageItem({ stage }: { stage: Stage }) {
 function Stages({ show }: RunsTabProps) {
   const { version, refit_of } = show.version;
   return (
-    <Card title={`Stages of @${version}`} padding={3}>
+    <Card title={`Stages of @${version}`}>
       <Stack gap={2}>
         {refit_of === null ? null : (
           <Text size="sm" tone="muted">
@@ -162,7 +167,7 @@ function Stages({ show }: RunsTabProps) {
             </Stack>
           ))
         ) : (
-          <Text tone="muted">{`No stage of @${version} yet.`}</Text>
+          <Text tone="muted">{`No stage of @${version} yet. Its paper stage begins with Start paper.`}</Text>
         )}
         <Divider />
         <Text size="sm" tone="muted">

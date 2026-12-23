@@ -1,10 +1,10 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { StrategyFit, StrategySeries } from "../../design/contract/strategies";
-import { Card, Columns, Heading, Notice, Skeleton, Stack, Text } from "../../design/primitives";
+import { Card, Columns, Notice, Skeleton, Stack, Text } from "../../design/primitives";
 import { plural } from "../shared/format";
 import { Charts } from "./Charts";
 import type { HoldoutActions, HoldoutLook } from "./holdout";
-import { HoldoutBlock } from "./HoldoutBlock";
+import { HoldoutBlock, HoldoutResult } from "./HoldoutBlock";
 import { MembersTable } from "./MembersTable";
 import { MetricBlocks } from "./MetricBlocks";
 import { WarningList } from "./WarningList";
@@ -30,28 +30,33 @@ export function StrategyResults({ fit, series, onRetrySeries, look, actions, poi
   const oos = fit.periods.oos;
   return (
     <Stack gap={3}>
-      <Card title="Warnings" actions={<Text size="sm" tone="muted">{warningSummary(fit.warnings)}</Text>} padding={3}>
+      <Card title="Warnings" actions={<Text size="sm" tone="muted">{warningSummary(fit.warnings)}</Text>}>
         <WarningList warnings={fit.warnings} />
       </Card>
       {fit.metrics ? (
         <Columns
           main={
-            <Stack gap={2}>
-              <Stack direction="row" gap={2} align="baseline" wrap>
-                <Heading level={2}>Results</Heading>
-                {oos ? <Text size="sm" tone="muted">{`Out of sample ${periodText(oos)}, ${plural(fit.folds.length, "fold")}`}</Text> : null}
-              </Stack>
+            <Card
+              title="Results"
+              actions={
+                <Stack direction="row" gap={2} align="baseline" wrap>
+                  {oos ? <Text size="sm" tone="muted">{`Out of sample ${periodText(oos)}, ${plural(fit.folds.length, "fold")}`}</Text> : null}
+                  <Text size="sm" tone="muted">{`Profile ${fit.request.profile}`}</Text>
+                </Stack>
+              }
+            >
               <MetricBlocks metrics={fit.metrics} folds={fit.folds.length} />
-            </Stack>
+            </Card>
           }
           side={<HoldoutBlock fit={fit} look={look} actions={actions} />}
         />
       ) : null}
+      {look.holdout ? <HoldoutResult fit={fit} holdout={look.holdout} /> : null}
       {series.data ? (
         series.data.equity.length > 1 ? (
           <Charts fit={fit} series={series.data} point={point} />
         ) : (
-          <Card title="Charts" padding={3}>
+          <Card title="Charts">
             <Text tone="muted">This run has no series to draw.</Text>
           </Card>
         )

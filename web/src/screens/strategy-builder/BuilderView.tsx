@@ -24,12 +24,12 @@ export interface BuilderViewProps {
   results?: ReactNode | undefined;
   dispatch: (action: BuilderAction) => void;
   onSaveAction: (action: SaveAction) => void;
-  onSaveConfirm: () => void;
+  onSaveConfirm: () => unknown;
   /** Move to a step; the correlation step runs its check when it has none. */
-  onStep: (step: BuilderStep) => void;
-  onCorrelate: () => void;
-  onFit: () => void;
-  onCancel: () => void;
+  onStep: (step: BuilderStep) => unknown;
+  onCorrelate: () => unknown;
+  onFit: () => unknown;
+  onCancel: () => unknown;
   /** Load the choices again, or the fit the address names. */
   onRetry: () => void;
   onNavigate: (address: string) => void;
