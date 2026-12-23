@@ -83,7 +83,7 @@ const OLD: [string, string][] = [
   ["/connectors", "/live/accounts"],
   ["/connections", "/live/connectors?view=export"],
   ["/connections?tab=acting", "/live/connectors?view=export&tab=acting"],
-  ["/paper", "/research/alphas"],
+  ["/paper", "/research/runs?kind=paper"],
   ["/settings?section=data", "/research/datasets?panel=storage"],
   ["/research/boards/movers", "/plugins"],
   ["/live/boards/movers", "/plugins"],
