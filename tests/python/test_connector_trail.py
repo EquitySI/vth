@@ -234,11 +234,20 @@ async def test_an_unwritable_trail_never_stops_a_halt(tmp_path: Path, clock: Clo
     assert svc.halted(KEY) is False
 
 
-def test_the_live_actor_and_odd_actors_are_refused(tmp_path: Path, clock: Clock) -> None:
-    for bad in ("live", "", "root", "bot:", "bot:a b", "device:../x", "user\n", "bot:" + "a" * 65):
+def test_odd_actors_are_refused(tmp_path: Path, clock: Clock) -> None:
+    for bad in (
+        "live:x",
+        "",
+        "root",
+        "bot:",
+        "bot:a b",
+        "device:../x",
+        "user\n",
+        "bot:" + "a" * 65,
+    ):
         with pytest.raises(ValueError, match="actor"):
             build(tmp_path, clock, actor=bad)
-    for good in ("user", "export", "bot:analyst", "device:d_0123456789"):
+    for good in ("user", "export", "live", "bot:analyst", "device:d_0123456789"):
         assert build(tmp_path, clock, actor=good).actor == good
 
 

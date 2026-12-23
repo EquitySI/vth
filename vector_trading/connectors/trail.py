@@ -63,18 +63,17 @@ _LOCK_POLL: Final = 0.05
 _MASK: Final = "***"
 
 #: Who an event or an order is for: the person (``user``), ``export`` (``vth export actions
-#: confirm``), a bot (``bot:<id>``) or a paired device (``device:<id>``). ``live`` is the actor of
-#: the live sessions of step 3 of section 14: they stay blocked, and nothing here writes it.
-ACTORS: Final = re.compile(r"user|export|bot:[a-z0-9][a-z0-9-]{0,31}|device:[A-Za-z0-9_-]{1,64}")
+#: confirm``), a bot (``bot:<id>``), a paired device (``device:<id>``) or a live session on a demo
+#: account (``live``, Spec 33 section 14.8).
+ACTORS: Final = re.compile(
+    r"user|export|live|bot:[a-z0-9][a-z0-9-]{0,31}|device:[A-Za-z0-9_-]{1,64}"
+)
 
 
 def check_actor(actor: str) -> str:
-    """``actor`` when it is one a service may write; ``ValueError`` otherwise (``live`` too)."""
+    """``actor`` when it is one a service may write; ``ValueError`` otherwise."""
     if not isinstance(actor, str) or ACTORS.fullmatch(actor) is None:
-        raise ValueError(
-            "invalid actor: use 'user', 'export', 'bot:<id>' or 'device:<id>' "
-            "(the live sessions' 'live' is not written yet)"
-        )
+        raise ValueError("invalid actor: use 'user', 'export', 'live', 'bot:<id>' or 'device:<id>'")
     return actor
 
 
