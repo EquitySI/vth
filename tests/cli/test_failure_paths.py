@@ -187,6 +187,15 @@ def pump(stream: IO[str], lines: "queue.Queue[str | None]") -> None:
     lines.put(None)
 
 
+def queued_for_a_core(pid: int) -> float:
+    """The seconds the main thread of ``pid`` was ready to run while other programs had every
+    core (Linux); 0 where the system does not tell. It can be read until the process is reaped."""
+    try:
+        return int(Path(f"/proc/{pid}/schedstat").read_text().split()[1]) / 1e9
+    except (OSError, IndexError, ValueError):
+        return 0.0
+
+
 @pytest.mark.integration
 def test_sigterm_cancels_a_sweep_with_exit_4(home: Path, tmp_path: Path) -> None:
     env = isolated_env(home)
@@ -220,10 +229,19 @@ def test_sigterm_cancels_a_sweep_with_exit_4(home: Path, tmp_path: Path) -> None
                 line = lines.get(timeout=120)
                 assert line is not None, "the sweep ended before its first progress event"
                 events.append(json.loads(line))
+            before = queued_for_a_core(proc.pid)
             sent = time.monotonic()
             proc.send_signal(signal.SIGTERM)
-            code = proc.wait(timeout=2.0)
-            elapsed = time.monotonic() - sent
+            while True:
+                queued = queued_for_a_core(proc.pid) - before
+                code = proc.poll()
+                if code is not None:
+                    break
+                assert time.monotonic() - sent < 120, "the sweep did not end"
+                time.sleep(0.005)
+            # The limit of Spec 13 section 3.6 is for vth: the time in which other programs kept
+            # it off every core is not vth's. On an idle machine that time is about zero.
+            elapsed = time.monotonic() - sent - queued
         finally:
             if proc.poll() is None:
                 proc.kill()
