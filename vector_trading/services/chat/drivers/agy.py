@@ -308,6 +308,7 @@ class AntigravityDriver(Driver):
         # The cancel flag is known to ``cancel`` before the model list is asked, so a Stop never
         # waits for it.
         with self._lock:
+            self._active_proc = None
             self._active_cancel = cancelled
         try:
             model = self.resolve_model(binary_path, request.model, stopped)
@@ -354,8 +355,8 @@ class AntigravityDriver(Driver):
             raise ConfigError(f"Failed to start harness '{binary_path}': {exc}") from exc
 
         with self._lock:
-            self._active_proc = proc
-            self._active_cancel = cancelled
+            if self._active_cancel is cancelled:  # a newer send keeps its own
+                self._active_proc = proc
 
         watcher_thread = threading.Thread(
             target=watch_cancel, args=(proc,), name="agy-cancel-watch", daemon=True
@@ -433,8 +434,8 @@ class AntigravityDriver(Driver):
             stop_watcher.set()
             watcher_thread.join(timeout=0.5)
             with self._lock:
-                self._active_proc = None
                 if self._active_cancel is cancelled:
+                    self._active_proc = None
                     self._active_cancel = None
 
         proc.wait()
