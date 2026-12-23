@@ -207,6 +207,49 @@ def test_rounding_helpers() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("qty", "step", "min_qty", "min_notional", "price", "n", "expected"),
+    [
+        ("3000", "1", "1.5", "0", None, 2_000, 1_500),
+        ("30000", "1", "1.5", "0", None, 20_000, 15_000),  # 5,000 counts below the first guess
+        ("2", "1", "0", "0", None, 3, 2),  # no minimum: a slice is still one step
+        ("2", "1", "0", "0", None, 2, 2),
+        ("30000", "1", "0", "1.5", "1", 20_000, 15_000),
+        ("10", "1", "0", "10", "3", 9, 2),  # 4 x 3 clears 10, 3 x 3 does not
+        ("1", "0.001", "0.001", "0", "1000", 100, 100),
+        ("1", "1", "2", "0", None, 5, 0),
+        ("1", "1", "0", "100", "10", 5, 0),
+        ("5", "1", "1", "0", None, 0, 0),
+        # One unit of the 28th digit decides: the division is never rounded.
+        ("7", "1", "0", "3.000000000000000000000000001", "1", 7, 1),
+    ],
+)
+def test_the_largest_workable_count(
+    qty: str, step: str, min_qty: str, min_notional: str, price: str | None, n: int, expected: int
+) -> None:
+    got = largest_workable_n(
+        qty=Decimal(qty),
+        step=Decimal(step),
+        min_qty=Decimal(min_qty),
+        min_notional=Decimal(min_notional),
+        reference_price=None if price is None else Decimal(price),
+        n=n,
+    )
+    assert got == expected
+
+
+def test_the_largest_workable_count_needs_a_step() -> None:
+    with pytest.raises(ValueError, match="step must be > 0"):
+        largest_workable_n(
+            qty=Decimal("1"),
+            step=Decimal("0"),
+            min_qty=Decimal("0"),
+            min_notional=Decimal("0"),
+            reference_price=None,
+            n=1,
+        )
+
+
 def test_content_hash_is_deterministic_and_names_the_plan() -> None:
     parent = _parent()
     slices = (Slice(0, T0, Decimal("1"), PriceRule.MARKET, None),)

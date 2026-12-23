@@ -53,6 +53,13 @@ def quantize_tick(value: Decimal, tick: Decimal) -> Decimal:
     return (value / tick).to_integral_value(rounding=ROUND_HALF_UP) * tick
 
 
+def _steps_to(value: Decimal, step: Decimal) -> int:
+    """The least whole number of ``step`` that is at least ``value``. The remainder decides, so
+    nothing is rounded."""
+    whole, rest = divmod(value, step)
+    return int(whole) if rest == 0 else int(whole) + 1
+
+
 def largest_workable_n(
     *,
     qty: Decimal,
@@ -62,30 +69,17 @@ def largest_workable_n(
     reference_price: Decimal | None,
     n: int,
 ) -> int:
-    """The largest grid count whose floor-to-step slice still clears the minimums.
+    """The largest grid count up to ``n`` whose floor-to-step slice clears the minimums.
 
-    Quantity and notional give an upper bound; a bounded downward walk handles the truncation
-    of ``floor_to_step`` when ``min_qty`` is not itself on the step. Zero means none works.
+    The smallest slice that clears them is a whole number of steps, and never fewer than one: a
+    slice of 0 is no order. As many counts work as that slice fits into ``qty``. Zero means none.
     """
-    limit = n
-    if min_qty > 0:
-        limit = min(limit, int(qty // min_qty))
-    if min_notional > 0 and reference_price is not None and reference_price > 0:
-        limit = min(limit, int((qty * reference_price) // min_notional))
-    candidate = max(0, limit)
-    for _ in range(1024):
-        if candidate <= 0:
-            return 0
-        slice_qty = floor_to_step(qty / Decimal(candidate), step)
-        notional_ok = (
-            reference_price is None
-            or min_notional <= 0
-            or slice_qty * reference_price >= min_notional
-        )
-        if slice_qty >= min_qty and notional_ok:
-            return candidate
-        candidate -= 1
-    return candidate
+    if step <= 0:
+        raise ValueError(f"step must be > 0, got {step}.")
+    lots = max(1, _steps_to(min_qty, step))
+    if min_notional > 0 and reference_price is not None:
+        lots = max(lots, _steps_to(min_notional, step * reference_price))
+    return max(0, min(n, int(qty // (lots * step))))
 
 
 def canonical_parent(parent: ParentOrder) -> dict[str, Any]:

@@ -738,6 +738,29 @@ def test_a_plan_refusal_writes_no_plan_row(monkeypatch: pytest.MonkeyPatch, tmp_
     assert not journal_path(tmp_path, "fake", "main").exists()
 
 
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_parent_off_the_step_is_refused_for_a_plugin_that_accepts_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, dry_run: bool
+) -> None:
+    """``xp-halves`` never looks at the step: the core refuses before the plan row, and rounds nothing."""
+    use(monkeypatch, "xp_good:algorithms")
+    with pytest.raises(ExecutionParam, match=r"nearest multiples are 0\.301 and 0\.302") as caught:
+        execute(tmp_path, parent(qty=Decimal("0.3015")), dry_run=dry_run)
+    assert caught.value.details == {"field": "qty", "value": "0.3015"}
+    assert not journal_path(tmp_path, "fake", "main").exists()
+    service = caught.value.service  # type: ignore[attr-defined]
+    assert writes(service) == 0 and service.audit(TARGET).read() == []
+
+
+def test_a_plugin_keeps_its_own_say_over_the_limit_price(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The core's check is the step alone: a parent limit off the tick still reaches the plugin."""
+    use(monkeypatch, "xp_good:algorithms")
+    report, _service = execute(tmp_path, parent(limit_price=Decimal("31000.005")))
+    assert [row["plan_status"] for row in report["slices"]] == ["would_submit", "would_submit"]
+
+
 # ---------------------------------------------------------------------- declared options
 
 ICEBERG = """\

@@ -121,6 +121,17 @@ def validatePlan (qty start stop : Int) (slices : List Slice) : Option Why :=
   else if (slices.map (·.qty)).sum ≠ qty then some .total
   else checkSlices start stop 0 slices
 
+/-- `algos/common.py:check_parent`, for a parent of the instrument itself. -/
+def checkParent (qty step tick : Int) (limit : Option Int) : Option Why :=
+  if step ≤ 0 then some .stepSize
+  else if qty % step ≠ 0 then some .qty
+  else match limit with
+    | none => none
+    | some l =>
+      if tick ≤ 0 then some .tickSize
+      else if l % tick ≠ 0 then some .limitPrice
+      else none
+
 structure PlanCase where
   step : Int
   qty : Int
@@ -133,14 +144,15 @@ inductive Planned where
   | refused (code : Code) (why : Why)
   deriving DecidableEq
 
-/-- `runtime.py:run` up to the plan row, for an installed algorithm whose `validate` accepts every parent.
-`plugins.py:check_external_plan` turns the refusal of `validate_plan` into `EXEC_PLUGIN`.
-
-The known bug of #1140 is in here: nothing looks at `c.step`. -/
+/-- `runtime.py:run` up to the plan row, for an installed algorithm whose `validate` accepts every parent. The runtime asks
+`check_parent` itself, about the parent without its limit price. `plugins.py:check_external_plan` turns the refusal of
+`validate_plan` into `EXEC_PLUGIN`. -/
 def runPlan (c : PlanCase) : Planned :=
-  match validatePlan c.qty c.start c.stop c.slices with
-  | none => .accepted
-  | some why => .refused .plugin why
+  match checkParent c.qty c.step 1 none with
+  | some why => .refused .param why
+  | none => match validatePlan c.qty c.start c.stop c.slices with
+    | none => .accepted
+    | some why => .refused .plugin why
 
 /-! ## The largest workable number of slices -/
 
@@ -155,33 +167,18 @@ structure WorkCase where
   price : Option Int
   n : Int
 
-/-- `plan.py:largest_workable_n`: the upper bound of the walk. -/
-def bound (c : WorkCase) : Int :=
-  let limit := if c.minQty > 0 then min c.n (c.qty / c.minQty) else c.n
-  let limit := match c.price with
-    | none => limit
-    | some p => if c.minNotional > 0 ∧ p > 0 then min limit (c.qty * p / c.minNotional) else limit
-  max 0 limit
+/-- `plan.py:_steps_to`: the least whole number of steps that is at least `value`. -/
+def stepsTo (value step : Int) : Int := if value % step = 0 then value / step else value / step + 1
 
-/-- `plan.py:largest_workable_n`: the test of one candidate. The known bug of #1140 is in here: a slice of 0 passes when
-`min_qty` is 0. -/
-def clears (c : WorkCase) (candidate : Int) : Bool :=
-  let slice := floorToStep c.qty candidate c.step
-  decide (c.minQty ≤ slice) && match c.price with
-    | none => true
-    | some p => decide (c.minNotional ≤ 0) || decide (c.minNotional ≤ slice * p)
+/-- `plan.py:largest_workable_n`: the steps of the smallest slice that clears both minimums, never fewer than one. -/
+def leastLots (c : WorkCase) : Int :=
+  let lots := max 1 (stepsTo c.minQty c.step)
+  match c.price with
+    | none => lots
+    | some p => if c.minNotional > 0 then max lots (stepsTo c.minNotional (c.step * p)) else lots
 
-/-- `plan.py:largest_workable_n`: the walk down. The known bug of #1140 is in here: after the last step the candidate is
-returned unchecked. -/
-def walk (c : WorkCase) : Nat → Int → Int
-  | 0, candidate => candidate
-  | steps + 1, candidate =>
-    if candidate ≤ 0 then 0
-    else if clears c candidate then candidate
-    else walk c steps (candidate - 1)
-
-/-- `plan.py:largest_workable_n`. -/
-def largestWorkableN (c : WorkCase) : Int := walk c 1024 (bound c)
+/-- `plan.py:largest_workable_n`: how many times the smallest slice fits. -/
+def largestWorkableN (c : WorkCase) : Int := max 0 (min c.n (c.qty / (leastLots c * c.step)))
 
 /-! ## The plan of `twap` -/
 
@@ -201,17 +198,6 @@ inductive TwapPlan where
   | refused (why : Why)
   | tooSmall (maxN : Int)
   deriving DecidableEq
-
-/-- `algos/common.py:check_parent`, for a parent of the instrument itself. -/
-def checkParent (qty step tick : Int) (limit : Option Int) : Option Why :=
-  if step ≤ 0 then some .stepSize
-  else if qty % step ≠ 0 then some .qty
-  else match limit with
-    | none => none
-    | some l =>
-      if tick ≤ 0 then some .tickSize
-      else if l % tick ≠ 0 then some .limitPrice
-      else none
 
 /-- `algos/common.py:standard_slices`, the loop: `left` slices still to come, `allocated` given to those before. -/
 def sliceUp (c : TwapCase) (each : Int) : Nat → Int → Int → List Slice

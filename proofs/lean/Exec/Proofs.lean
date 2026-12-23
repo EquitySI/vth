@@ -1,6 +1,6 @@
 import Exec.Spec
-/-! Proofs of `Spec.lean`: per rule one theorem that it always holds (or that it does not), and one that some input reaches
-it. A rule the code breaks today (#1140) is refuted here with the case that was run on the real code. -/
+/-! Proofs of `Spec.lean`: per rule one theorem that it always holds, and one that some input reaches
+it. -/
 namespace Exec
 
 /-! ## The child of a slice -/
@@ -88,17 +88,22 @@ theorem on_step {qty step : Int} : OnStep qty step ↔ qty % step = 0 := by
   · rintro ⟨lots, rfl⟩; exact Int.mul_emod_left lots step
   · intro h; exact ⟨qty / step, (Int.ediv_mul_cancel (Int.dvd_of_emod_eq_zero h)).symm⟩
 
+/-- What `check_parent` says of a parent without a limit price. -/
+theorem step_checked {qty step : Int} (pos : 0 < step) :
+    (OnStep qty step → checkParent qty step 1 none = none) ∧ (¬OnStep qty step → checkParent qty step 1 none = some .qty) := by
+  have least : ¬ step ≤ 0 := by omega
+  constructor <;> intro h <;> rw [on_step] at h <;> simp [checkParent, least, h]
+
+theorem exe_r4 : EXE_R4.Always := by
+  rintro c ⟨step, _⟩
+  refine ⟨fun off => ⟨.qty, by simp only [runPlan, (step_checked step).2 off]⟩, fun on => ?_⟩
+  rw [← valid_iff]
+  simp only [runPlan, (step_checked step).1 on]
+  cases validatePlan c.qty c.start c.stop c.slices <;> simp
+
 /-- 1.05 at step 0.1, planned as 0.5 + 0.55, through an algorithm that does not look at the step. -/
 def offStep : PlanCase :=
   ⟨10, 105, 0, 60, [⟨0, 0, 50, .market, none⟩, ⟨1, 30, 55, .market, none⟩]⟩
-
-theorem exe_r4 : ¬ EXE_R4.Always := by
-  intro always
-  have accepted : runPlan offStep = .accepted := by decide
-  have off : ¬OnStep offStep.qty offStep.step := by rw [on_step]; decide
-  obtain ⟨why, refused⟩ := (always offStep (by simp [EXE_R4, offStep])).1 off
-  rw [accepted] at refused
-  cases refused
 theorem exe_r4_reached : EXE_R4.Reached := ⟨offStep, by simp [EXE_R4, offStep]⟩
 
 /-! ## The largest workable number of slices -/
@@ -121,180 +126,100 @@ theorem floor_largest {qty m step lots : Int} (pos : 0 < m) (some' : 0 < step) (
   refine (Int.le_ediv_iff_mul_le (Int.mul_pos pos some')).mpr ?_
   rw [Int.mul_comm m step, ← Int.mul_assoc]; exact fits
 
-/-- With a minimum quantity above 0 the test of the walk is the word "works" of the rule. -/
-theorem clears_iff {c : WorkCase} (sound : Sound c) (min : 0 < c.minQty) {m : Int} (pos : 0 < m) :
-    clears c m = true ↔ Works c m := by
-  obtain ⟨_, step, _, notional, _, price⟩ := sound
-  have fits := (floor_fits (qty := c.qty) pos step).1
+/-- A whole number of steps reaches `value` exactly when it is at least `stepsTo`. -/
+theorem steps_to {value step lots : Int} (pos : 0 < step) : stepsTo value step ≤ lots ↔ value ≤ lots * step := by
+  have parts := Int.mul_ediv_add_emod value step
+  have rest0 := Int.emod_nonneg value (Int.ne_of_gt pos)
+  have rest1 := Int.emod_lt_of_pos value pos
+  rw [Int.mul_comm] at parts
+  unfold stepsTo
   constructor
-  · intro ok
-    simp only [clears, floorToStep, Bool.and_eq_true] at ok
-    have least := of_decide_eq_true ok.1
-    refine ⟨pos, c.qty / (m * c.step), ?_, fits, least, ?_⟩
-    · apply Classical.byContradiction; intro none'
-      have := Int.mul_nonpos_of_nonpos_of_nonneg (a := c.qty / (m * c.step)) (b := c.step) (by omega) (by omega)
-      omega
-    · intro p is
-      have second := ok.2
-      simp only [is, Bool.or_eq_true] at second
-      rcases second with free | enough
-      · have free := of_decide_eq_true free
-        have : 0 ≤ c.qty / (m * c.step) * c.step * p := Int.mul_nonneg (by omega) (by have := price p is; omega)
-        omega
-      · exact of_decide_eq_true enough
-  · rintro ⟨_, lots, _, fit, least, worth⟩
-    have more := floor_largest pos step fit
-    have bigger : lots * c.step ≤ c.qty / (m * c.step) * c.step := Int.mul_le_mul_of_nonneg_right more (by omega)
-    simp only [clears, floorToStep, Bool.and_eq_true]
-    refine ⟨decide_eq_true (by omega), ?_⟩
-    cases is : c.price with
-    | none => rfl
-    | some p =>
-      simp only [Bool.or_eq_true]
-      right; apply decide_eq_true
-      have := worth p is
-      have := Int.mul_le_mul_of_nonneg_right bigger (Int.le_of_lt (price p is))
+  · intro enough
+    split at enough
+    · have := Int.mul_le_mul_of_nonneg_right enough (Int.le_of_lt pos); omega
+    · have := Int.mul_le_mul_of_nonneg_right enough (Int.le_of_lt pos)
+      rw [Int.add_mul] at this; omega
+  · intro reach
+    have low : value / step ≤ lots := by
+      have := Int.ediv_le_ediv pos reach
+      rwa [Int.mul_ediv_cancel _ (Int.ne_of_gt pos)] at this
+    split
+    · exact low
+    · have : value / step ≠ lots := by intro e; subst e; omega
       omega
 
-/-- What passes the two divisions is at most the bound, and the bound passes them. -/
-theorem bound_spec {c : WorkCase} (sound : Sound c) (min' : 0 < c.minQty) :
-    0 ≤ bound c ∧ bound c ≤ c.n ∧ bound c * c.minQty ≤ c.qty ∧
-      (∀ p : Int, c.price = some p → bound c * c.minNotional ≤ c.qty * p) ∧
-      ∀ m : Int, m ≤ c.n → m * c.minQty ≤ c.qty → (∀ p : Int, c.price = some p → m * c.minNotional ≤ c.qty * p) →
-        m ≤ bound c := by
-  obtain ⟨qty, _, _, notional, n, price⟩ := sound
-  have byQty : ∀ m, m ≤ c.qty / c.minQty ↔ m * c.minQty ≤ c.qty := fun m => Int.le_ediv_iff_mul_le min'
-  have q0 : 0 ≤ c.qty / c.minQty := Int.ediv_nonneg (by omega) (by omega)
+/-- A slice of `lots` steps clears both minimums exactly when it is at least the smallest slice. -/
+theorem least_lots {c : WorkCase} (sound : Sound c) {lots : Int} :
+    leastLots c ≤ lots ↔ 0 < lots ∧ c.minQty ≤ lots * c.step ∧
+      ∀ p : Int, c.price = some p → c.minNotional ≤ lots * c.step * p := by
+  obtain ⟨_, step, _, notional, _, price⟩ := sound
+  have byQty := steps_to (value := c.minQty) (lots := lots) step
   cases is : c.price with
-  | none =>
-    have eq : bound c = min c.n (c.qty / c.minQty) := by simp only [bound, is, gt_iff_lt, min', ite_true]; omega
-    refine ⟨by omega, by omega, (byQty _).mp (by omega), by simp, ?_⟩
-    intro m a b _; have := (byQty m).mpr b; omega
+  | none => simp only [leastLots, is]; simp; omega
   | some p =>
     have pos := price p is
-    have worth : 0 ≤ c.qty * p := Int.mul_nonneg (by omega) (by omega)
-    by_cases free : c.minNotional = 0
-    · have eq : bound c = min c.n (c.qty / c.minQty) := by
-        simp only [bound, is, gt_iff_lt, min', free, ite_true, Int.lt_irrefl, false_and, ite_false]; omega
-      refine ⟨by omega, by omega, (byQty _).mp (by omega), ?_, ?_⟩
-      · intro x _hx; cases _hx; rw [free, Int.mul_zero]; exact worth
-      · intro m a b _; have := (byQty m).mpr b; omega
-    · have some' : 0 < c.minNotional := by omega
-      have byWorth : ∀ m, m ≤ c.qty * p / c.minNotional ↔ m * c.minNotional ≤ c.qty * p :=
-        fun m => Int.le_ediv_iff_mul_le some'
-      have w0 : 0 ≤ c.qty * p / c.minNotional := Int.ediv_nonneg worth (by omega)
-      have eq : bound c = min (min c.n (c.qty / c.minQty)) (c.qty * p / c.minNotional) := by
-        simp only [bound, is, gt_iff_lt, min', some', pos, and_self, ite_true]; omega
-      refine ⟨by omega, by omega, (byQty _).mp (by omega), ?_, ?_⟩
-      · intro x _hx; cases _hx; exact (byWorth _).mp (by omega)
-      · intro m a b d; have := (byQty m).mpr b; have := (byWorth m).mpr (d p rfl); omega
-
-/-- A number of slices that works passes the two divisions. -/
-theorem works_passes {c : WorkCase} (sound : Sound c) {m : Int} (works : Works c m) :
-    m * c.minQty ≤ c.qty ∧ ∀ p : Int, c.price = some p → m * c.minNotional ≤ c.qty * p := by
-  obtain ⟨_, _, _, _, _, price⟩ := sound
-  obtain ⟨pos, lots, _, fit, least, worth⟩ := works
-  constructor
-  · have := Int.mul_le_mul_of_nonneg_right least (Int.le_of_lt pos)
-    rw [Int.mul_comm m]; omega
-  · intro p is
-    have a := Int.mul_le_mul_of_nonneg_right (worth p is) (Int.le_of_lt pos)
-    have b := Int.mul_le_mul_of_nonneg_right fit (Int.le_of_lt (price p is))
-    have same : lots * c.step * p * m = lots * c.step * m * p := by
-      rw [Int.mul_assoc, Int.mul_comm p m, ← Int.mul_assoc]
-    rw [Int.mul_comm m]; omega
-
-/-- There is a largest workable number of slices below any candidate above which nothing works. -/
-theorem largest_exists {c : WorkCase} (n0 : 0 ≤ c.n) : ∀ (k : Nat), (k : Int) ≤ c.n →
-    (∀ m : Int, m ≤ c.n → Works c m → m ≤ k) → ∃ w, Largest c w := by
-  intro k
-  induction k with
-  | zero => intro _ top; exact ⟨0, by omega, n0, .inl rfl, top⟩
-  | succ k down =>
-    intro small top
-    by_cases works : Works c ((k + 1 : Nat) : Int)
-    · exact ⟨_, by omega, small, .inr works, top⟩
-    · refine down (by omega) fun m a b => ?_
-      have := top m a b
-      by_cases e : m = ((k + 1 : Nat) : Int)
-      · subst e; exact absurd b works
-      · omega
-
-/-- The walk from `m` ends at the largest workable number `w` when `w` is at most `steps` below. -/
-theorem walk_ends {c : WorkCase} (sound : Sound c) (min : 0 < c.minQty) {w : Int} (largest : Largest c w) :
-    ∀ (steps : Nat) (m : Int), w ≤ m → m ≤ w + steps → m ≤ c.n → walk c steps m = w := by
-  obtain ⟨w0, _, is, top⟩ := largest
-  intro steps
-  induction steps with
-  | zero => intro m a b _; simp only [walk]; omega
-  | succ steps down =>
-    intro m a b small
-    unfold walk
-    by_cases none' : m ≤ 0
-    · rw [ite_eq_left none']; omega
-    · rw [ite_eq_right none']
-      by_cases ok : clears c m = true
-      · rw [ite_eq_left ok]
-        have := top m small ((clears_iff sound min (by omega)).mp ok); omega
-      · rw [ite_eq_right ok]
-        have : w ≠ m := by
-          intro e; subst e
-          rcases is with zero | works
-          · omega
-          · exact ok ((clears_iff sound min (by omega)).mpr works)
-        refine down (m - 1) (by omega) ?_ (by omega)
-        push_cast at b; omega
-
-theorem exe_r8 : EXE_R8.Always := by
-  rintro c ⟨sound, short, min⟩
-  obtain ⟨b0, bn, bq, bp, btop⟩ := bound_spec sound min
-  obtain ⟨w, largest⟩ := largest_exists (c := c) (by omega) c.n.toNat (by omega) (by intro m a _; omega)
-  have low : w ≤ bound c := by
-    rcases largest.2.2.1 with zero | works
+    have byWorth := steps_to (value := c.minNotional) (lots := lots) (Int.mul_pos step pos)
+    rw [← Int.mul_assoc] at byWorth
+    simp only [leastLots, is, Option.some.injEq, forall_eq']
+    split
     · omega
-    · have := works_passes sound works; exact btop w largest.2.1 this.1 this.2
-  have high := short w (bound c) largest bn bq bp
-  have ends := walk_ends sound min largest 1024 (bound c) low (by omega) bn
-  show Largest c (largestWorkableN c)
-  rw [largestWorkableN, ends]; exact largest
+    · have free : 0 < lots → 0 ≤ lots * c.step * p := fun some' =>
+        Int.mul_nonneg (Int.mul_nonneg (by omega) (by omega)) (by omega)
+      constructor
+      · intro h; have := free (by omega); omega
+      · intro h; omega
 
-/-- Quantity 3000, step 1, minimum 1.5, 2000 slices: 1500. -/
-theorem exe_r8_reached : EXE_R8.Reached := by
-  refine ⟨⟨300, 10, 15, 0, none, 20⟩, by simp [Sound], ?_, by decide⟩
-  intro w m largest small _ _
-  have := largest.1
-  simp only at small; omega
+/-- `m` slices work exactly when the smallest slice fits `m` times. -/
+theorem works_iff {c : WorkCase} (sound : Sound c) {m : Int} :
+    Works c m ↔ 0 < m ∧ m ≤ c.qty / (leastLots c * c.step) := by
+  have least := (least_lots sound).mp (Int.le_refl _)
+  have step := sound.2.1
+  have slice : 0 < leastLots c * c.step := Int.mul_pos least.1 step
+  rw [Int.le_ediv_iff_mul_le slice]
+  constructor
+  · rintro ⟨pos, lots, some', fit, clear⟩
+    have fewer := (least_lots sound).mpr ⟨some', clear⟩
+    have smaller := Int.mul_le_mul_of_nonneg_right fewer (Int.le_of_lt step)
+    have := Int.mul_le_mul_of_nonneg_right smaller (Int.le_of_lt pos)
+    refine ⟨pos, ?_⟩
+    rw [Int.mul_comm m]; omega
+  · rintro ⟨pos, fit⟩
+    rw [Int.mul_comm m] at fit
+    exact ⟨pos, leastLots c, least.1, fit, least.2⟩
 
-/-- Quantity 30000, step 1, minimum 1.5, 20000 slices: the code names 18976, where a slice is 1. -/
+/-- The answer is the largest workable number of slices, for every order there is. -/
+theorem names_largest {c : WorkCase} (sound : Sound c) : Largest c (largestWorkableN c) := by
+  have n0 : 0 ≤ c.n := sound.2.2.2.2.1
+  unfold largestWorkableN
+  refine ⟨by omega, by omega, ?_, fun m small works => ?_⟩
+  · by_cases none' : max 0 (min c.n (c.qty / (leastLots c * c.step))) = 0
+    · exact .inl none'
+    · exact .inr ((works_iff sound).mpr ⟨by omega, by omega⟩)
+  · have := (works_iff sound).mp works; omega
+
+/-- Quantity 30000, step 1, minimum 1.5, 20000 slices: 15000, 5000 below the division it starts from. -/
 def longWalk : WorkCase := ⟨300000, 10, 15, 0, none, 20000⟩
 
-theorem exe_r5 : ¬ EXE_R5.Always := by
-  intro always
-  have named : largestWorkableN longWalk = 18976 := by decide +kernel
-  have largest := always longWalk (by simp [EXE_R5, Sound, longWalk])
-  simp only [EXE_R5, named] at largest
-  rcases largest.2.2.1 with zero | ⟨_, lots, _, fit, least, _⟩
-  · omega
-  · simp only [longWalk] at fit least; omega
+/-- Quantity 2, step 1, minimum 0, 3 slices: 2, because a slice is one step at least. -/
+def noMinimum : WorkCase := ⟨2, 1, 0, 0, none, 3⟩
+
+/-- Quantity 30, step 1, minimum 1.5, 20 slices: 15. -/
+def shortWalk : WorkCase := ⟨300, 10, 15, 0, none, 20⟩
+
+theorem exe_r5 : EXE_R5.Always := fun _ sound => names_largest sound
 theorem exe_r5_reached : EXE_R5.Reached := ⟨longWalk, by simp [EXE_R5, Sound, longWalk]⟩
 
-/-- Quantity 2, step 1, minimum 0, 3 slices: the code names 3, where a slice is 0. -/
-def zeroSlice : WorkCase := ⟨2, 1, 0, 0, none, 3⟩
-
-theorem zeroSlice_short : Sound zeroSlice ∧ ShortWalk zeroSlice := by
-  refine ⟨by simp [Sound, zeroSlice], fun w m largest small _ _ => ?_⟩
+theorem exe_r7 : EXE_R7.Always := fun _ applies => names_largest applies.1
+theorem exe_r7_reached : EXE_R7.Reached := by
+  refine ⟨noMinimum, by simp [Sound, noMinimum], fun w m largest small _ _ => ?_⟩
   have := largest.1
-  simp only [zeroSlice] at small; omega
+  simp only [noMinimum] at small; omega
 
-theorem exe_r7 : ¬ EXE_R7.Always := by
-  intro always
-  have named : largestWorkableN zeroSlice = 3 := by decide +kernel
-  have largest := always zeroSlice zeroSlice_short
-  simp only [EXE_R7, named] at largest
-  rcases largest.2.2.1 with zero | ⟨_, lots, _, fit, _, _⟩
-  · omega
-  · simp only [zeroSlice] at fit; omega
-theorem exe_r7_reached : EXE_R7.Reached := ⟨zeroSlice, zeroSlice_short⟩
+theorem exe_r8 : EXE_R8.Always := fun _ applies => names_largest applies.1
+theorem exe_r8_reached : EXE_R8.Reached := by
+  refine ⟨shortWalk, by simp [Sound, shortWalk], fun w m largest small _ _ => ?_, by decide⟩
+  have := largest.1
+  simp only [shortWalk] at small; omega
 
 /-! ## The plan of `twap` -/
 

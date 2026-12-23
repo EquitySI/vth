@@ -124,8 +124,8 @@ def plan_case(rng: Draws) -> Case:
 
 
 def workable_case(rng: Draws) -> Case:
-    """An order and a count ``n`` near the largest workable one. ``n`` far above it makes the walk
-    long, which is slow, so that is rare."""
+    """An order and a count ``n`` near the largest workable one. ``n`` far above it is outside
+    EXE-R7 and EXE-R8, so that is rare."""
     step = _step(rng)
     qty = step * rng.randint(1, rng.choice((10, 1_000, 100_000)))
     min_qty = rng.choice((0, step, 2 * step, step * 3 // 2, rng.randint(1, 3 * step), qty, qty + 1))

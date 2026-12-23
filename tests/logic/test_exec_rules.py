@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from logic import saved
-from logic.every import drawn, every, known_broken
+from logic.every import drawn, every
 from logic.exec_adapter import (
     EXTERNAL,
     External,
@@ -29,12 +29,17 @@ from logic.exec_adapter import (
     units,
 )
 from logic.exec_cases import child_case, plan_case, twap_case, workable_case
-from vector_trading.connectors.models import OrderType, TimeInForce
+from vector_trading.connectors.models import Constraints, OrderType, TimeInForce
 from vector_trading.services.execution.algos import BUILTIN_ALGOS, history_planner
-from vector_trading.services.execution.errors import ExecutionError, ExecutionPluginError
+from vector_trading.services.execution.errors import (
+    ExecutionError,
+    ExecutionParam,
+    ExecutionPluginError,
+)
 from vector_trading.services.execution.models import (
     Child,
     Finish,
+    ParentOrder,
     ParentState,
     Refuse,
     Send,
@@ -47,7 +52,6 @@ from vector_trading.services.execution.runtime import ExecutionRuntime
 from vector_trading.services.execution.testing import FakeClock, ScriptedSource, run_algo
 
 Case = dict[str, Any]
-BUG = "https://github.com/EquitySI/vth/issues/1140"
 PLACES = {"q": 0, "p": 0}
 
 
@@ -159,7 +163,6 @@ def describes(slices: Sequence[Sequence[Any]], case: Case) -> bool:
 HALVES = PLACES | {"kind": "plan", "q": 2, "step": 10, "start": 0, "stop": 600}
 
 
-@known_broken(BUG)
 @every(
     drawn(plan_case),
     HALVES | {"qty": 100, "slices": [[0, 0, 50, "market", None], [1, 300, 50, "market", None]]},
@@ -172,6 +175,33 @@ def test_exe_r4_an_accepted_plan_describes_a_parent_on_the_step(case: Case) -> N
     else:
         expected = describes(case["slices"], case)
         assert (got["outcome"] == "plan accepted") == expected, text("EXE-R4", case, expected, got)
+
+
+class Unasked(External):
+    """Fails when it is asked anything: the refusal is not its own."""
+
+    def validate(self, parent: ParentOrder, constraints: Constraints) -> None:
+        raise AssertionError("the algorithm was asked about a parent off the step")
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("algo", [External, Unasked])
+def test_exe_r4_a_parent_off_the_step_leaves_no_plan_row_and_no_order(
+    tmp_path: Path, algo: type[External], dry_run: bool
+) -> None:
+    """1.05 at step 0.1, planned as 0.5 + 0.55, through the whole runtime with a journal on disk."""
+    order = PLACES | {"q": 2, "qty": 105, "step": 10, "stop": 600}
+    parent, constraints = parent_of(order, EXTERNAL), constraints_of(order)
+    halves = [[0, 0, 50, "market", None], [1, 300, 55, "market", None]]
+    market = Snapshot(at(0), constraints, None, (), Decimal(100))
+    clock, venue = FakeClock(at(0)), Venue()
+    runtime = ExecutionRuntime(venue, ScriptedSource([market]), clock, clock.sleep_until, tmp_path)
+    planned_by = algo(slices_of(order | {"slices": halves}))
+    with installed(planned_by), pytest.raises(ExecutionParam) as refused:
+        asyncio.run(runtime.run(parent, dry_run=dry_run))
+    assert (refused.value.code, refused.value.details["field"]) == ("EXEC_PARAM", "qty")
+    assert venue.submitted == []
+    assert list(tmp_path.rglob("*")) == []
 
 
 # ---------------------------------------------------------------------- the largest workable count
@@ -205,19 +235,17 @@ ORDER = PLACES | {"kind": "workable", "q": 1, "step": 10, "min_qty": 15, "min_no
 ORDER |= {"price": None}
 #: 3,000 at step 1 and minimum 1.5 over 2,000 slices: a walk of 500 steps to 1,500.
 WALK_500 = ORDER | {"qty": 30_000, "n": 2_000}
-#: 30,000 over 20,000 slices: 15,000 works, and the walk of 1,024 steps ends at 18,976.
-WALK_ENDS = ORDER | {"qty": 300_000, "n": 20_000}
-#: 2 at step 1 with no minimum quantity over 3 slices: a slice of 0 passes, so 3 is named, not 2.
+#: 30,000 over 20,000 slices: a walk of 5,000 steps to 15,000.
+WALK_5000 = ORDER | {"qty": 300_000, "n": 20_000}
+#: 2 at step 1 with no minimum quantity over 3 slices: a slice is still a step at least, so 2.
 NO_MINIMUM = ORDER | {"qty": 20, "min_qty": 0, "n": 3}
 
 
-@known_broken(BUG)
-@every(drawn(workable_case), WALK_500, WALK_ENDS)
+@every(drawn(workable_case), WALK_500, WALK_5000, NO_MINIMUM)
 def test_exe_r5_the_largest_workable_count_is_named(case: Case) -> None:
     check_largest("EXE-R5", case)
 
 
-@known_broken(BUG)
 @every(drawn(workable_case), WALK_500, NO_MINIMUM)
 def test_exe_r7_the_largest_workable_count_after_a_short_walk(case: Case) -> None:
     if walk_is_short(case):
