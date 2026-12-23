@@ -58,13 +58,14 @@ REASONS = {
     "plan deviation": "child plan deviation",
     "price rule": "child price rule",
 }
-#: The part of ``validate_plan``'s message that is only in the refusal it stands for.
+#: The part of a plan or parent refusal's message that is only in the refusal it stands for.
 WHY = {
     "planned no slice": "no slice",
     "not the parent's": "total",
     "planned slice index": "index",
     "outside the window": "due",
     "non-positive slice": "slice qty",
+    "not a multiple of step_size": "qty",
 }
 
 
