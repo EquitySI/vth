@@ -36,7 +36,7 @@ other write but its cancel and DNSE's two sign-in calls.
 | `binance-sandbox` | `testnet.binance.vision` |
 | `okx-sandbox` | `openapi.okx.com`, demo trading |
 | `bybit-sandbox` | `api-demo.bybit.com` |
-| `dnse-sandbox` | `openapi-uat.dnse.com.vn` |
+| `dnse-sandbox` | `sb-openapi.dnse.com.vn` |
 
 Each request carries the sandbox API key and its signature (OKX also the passphrase; DNSE sends
 `X-API-Key`, `X-Aux-Date`, `X-Signature` and `version`, and the trading token with its order and
@@ -45,7 +45,7 @@ cancel).
 ## The keys
 
 Use keys made for the sandbox (Binance spot testnet, OKX demo trading, Bybit demo trading, DNSE
-UAT). The proof takes keys from these variables only, and never writes their values to disk.
+sandbox). The proof takes keys from these variables only, and never writes their values to disk.
 
 | Connector | Variables |
 |---|---|
@@ -78,14 +78,18 @@ when `CI` is set, so `make check` and CI never reach a sandbox. Do not add `-n`,
 ### DNSE
 
 - Run it in a terminal, during trading hours. The run asks for the 6-digit code at a hidden
-  prompt: with `email_otp` DNSE first emails it to the account's owner; with `smart_otp` take it
-  from the DNSE app. The code mints an 8-hour trading token that stays in memory. While the
-  prompt waits, pytest may print a stack dump after 120 s; it holds no value.
+  prompt. The [DNSE sandbox](https://developers.dnse.com.vn/docs/guide/sandbox/) simulates it: no
+  email or app code arrives, and the code to type is in that guide. The code mints an 8-hour
+  trading token that stays in memory. While the prompt waits, pytest may print a stack dump after
+  120 s; it holds no value.
 - The order must lie inside the day's price band. HOSE stocks (7 %) leave no room for a 10 %
   distance, so use a UPCoM stock (15 %). With no room the run stops with `ORDER_REJECTED` and its
   floor and ceiling, and nothing is sent. Pick another symbol; the distance is not reduced.
 - The quote must be at most 5 s old, the service's own rule for a usable price. A quiet stock
   stops the run with `no usable touch ... stale`.
+- By the guide a sandbox order fills by itself; it does not say that a price far from the bid
+  prevents it. A cancel that comes after the fill fails with `ORDER_UNKNOWN` (`is FILLED at DNSE, not
+  cancelable`, or DNSE's own refusal). That is the sandbox's normal answer: record it as it is.
 
 ## If it names an order
 

@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, ClassVar, TypeVar
 
+import httpx
 import pytest
 
 from vector_trading.connectors.auth import (
@@ -34,6 +35,10 @@ from vector_trading.connectors.fake import OTP_CODE, FakeConnector, FakeOtpConne
 from vector_trading.connectors.models import AuthKind, AuthStep, ConnectorConfig, Environment
 from vector_trading.connectors.venues.dnse.base import CREDENTIALS_STEP as DNSE_CREDENTIALS
 from vector_trading.connectors.venues.dnse.base import OTP_STEP as DNSE_OTP
+from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
+from vector_trading.connectors.venues.dnse.testing import OTP_CODE as DNSE_CODE
+from vector_trading.connectors.venues.dnse.testing import ContractCase as DnseCase
+from vector_trading.connectors.venues.dnse.testing import DnseMock
 
 T = TypeVar("T")
 MARKER = "S3CR3T-MARKER-a91c"
@@ -551,3 +556,49 @@ def test_a_refused_lock_saves_nothing(store: MemoryStore, clock: Clock) -> None:
     with pytest.raises(RateLimited):
         run(machine.advance(_connect(FakeConnector, clock), _document(), CREDS))
     assert store.load("fake", "main") == _document()
+
+
+# ---------------------------------------------------------------------- the DNSE sandbox
+
+
+def test_the_dnse_sandbox_signs_in_on_its_host_with_the_typed_code_only() -> None:
+    """The sandbox's OTP is simulated, yet nothing fills the code in: no code typed, none sent."""
+    mock = DnseMock()
+    sent: list[tuple[str, str, bytes]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append((request.method, str(request.url), request.content))
+        return mock.handler(request)
+
+    config = ConnectorConfig(
+        connector_id="dnse-sandbox",
+        account="main",
+        environment=Environment.SANDBOX,
+        fields=DnseCase().credentials(),
+    )
+    host = "https://sb-openapi.dnse.com.vn"
+
+    async def sign_in() -> None:
+        async with httpx.AsyncClient(
+            base_url=DnseSandbox.base_urls[Environment.SANDBOX],
+            transport=httpx.MockTransport(answer),
+        ) as http:
+            connector = DnseSandbox(config, http=http, clock=mock.clock)
+            await connector.connect()
+            step = await connector.auth(DnseCase().credentials())
+            assert step is not None and step.id == "otp"
+            assert [spec.default for spec in step.fields if spec.name == "passcode"] == [None]
+            with pytest.raises(ConnectorConfigError) as caught:
+                await connector.auth({"otp_type": "smart_otp"})
+            assert caught.value.details["field"] == "passcode"
+            assert len(sent) == 1
+            assert await connector.auth({"otp_type": "email_otp", "passcode": DNSE_CODE}) is None
+            expires = connector.session_expires_at
+            assert expires is not None and expires - mock.clock() == timedelta(hours=8)
+
+    run(sign_in())
+    assert [(method, url) for method, url, _ in sent] == [
+        ("GET", f"{host}/accounts"),
+        ("POST", f"{host}/registration/trading-token"),
+    ]
+    assert json.loads(sent[1][2]) == {"otpType": "email_otp", "passcode": DNSE_CODE}

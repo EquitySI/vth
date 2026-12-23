@@ -181,7 +181,7 @@ VENUES: dict[str, Venue] = {
         ),
         Venue(
             DnseSandbox,
-            "openapi-uat.dnse.com.vn",
+            "sb-openapi.dnse.com.vn",
             # UPCoM, whose daily band leaves room for the distance; HOSE's 7 % does not.
             "VGI",
             "VND",
@@ -1044,6 +1044,8 @@ PLANNED = OrderRequest(
         ("binance-sandbox", "GET", "http://testnet.binance.vision/api/v3/time", "sandbox host"),
         ("bybit-sandbox", "GET", "https://api.bybit.com/v5/market/time", "sandbox host"),
         ("dnse-sandbox", "GET", "https://openapi.dnse.com.vn/accounts", "sandbox host"),
+        ("dnse-sandbox", "GET", "https://openapi-uat.dnse.com.vn/accounts", "sandbox host"),
+        ("dnse-sandbox", "GET", "https://ws-sb-openapi.dnse.com.vn/accounts", "sandbox host"),
         ("okx-sandbox", "GET", "https://openapi.okx.com/api/v5/public/time", "marker"),
         (
             "binance-sandbox",

@@ -86,7 +86,7 @@ vth connectors auth dnse-sandbox:demo        # type the OTP method and the code 
 - Every other connector is refused (`CONNECTOR_CONFIG`, `details.field: "fields_env_file"`) before the
   file is opened: those generic names may hold a live key.
 - The id must resolve to core's own sandbox class at its sandbox host (`demo-api.binance.com`,
-  `testnet.binance.vision`, `openapi-uat.dnse.com.vn`), the same proof demo-only mode uses ([demo_only.md](../demo_only.md));
+  `testnet.binance.vision`, `sb-openapi.dnse.com.vn`), the same proof demo-only mode uses ([demo_only.md](../demo_only.md));
   otherwise the option is refused with `details.reason: "sandbox_endpoint"` and nothing is read.
 - The file is named only on a command a person types on their own terminal, as `--fields-file PATH`:
   the gateway, the web and desktop apps, the phone and bots are refused. It must be `0600`; a file

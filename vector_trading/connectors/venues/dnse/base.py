@@ -107,7 +107,7 @@ CREDENTIAL_FIELDS = (
         label="API key",
         kind=FieldKind.TEXT,
         placeholder="DNSE OpenAPI key",
-        help="The API key DNSE issued for this environment (UAT and production keys differ).",
+        help="The API key DNSE issued for this environment (sandbox and production keys differ).",
     ),
     FieldSpec(
         name="api_secret",
@@ -963,7 +963,7 @@ class DnseBase(VenueBase):
                 ok=bool(key and secret) and signature_ok is True,
                 detail=("api_key and api_secret are present; " if key and secret else "")
                 + signature_detail,
-                fix="Enter the API key and secret of this environment (UAT and production keys "
+                fix="Enter the API key and secret of this environment (sandbox and production keys "
                 f"differ): {fix_auth}",
             )
         )
@@ -1057,8 +1057,8 @@ class DnseBase(VenueBase):
                 name="host",
                 ok=bool(host) and (not declared or host in declared),
                 detail=f"{self.config.environment.value} uses {host} "
-                f"({'production' if production else 'UAT/sandbox'})",
-                fix="Use the UAT host for SANDBOX and openapi.dnse.com.vn for LIVE.",
+                f"({'production' if production else 'sandbox'})",
+                fix=f"Use {SANDBOX_HOST} for SANDBOX and {PRODUCTION_HOST} for LIVE.",
             )
         )
         return checks

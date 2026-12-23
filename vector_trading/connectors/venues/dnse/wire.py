@@ -578,10 +578,12 @@ def map_error(
             details=details,
         )
     if context is Context.CANCEL:
-        return UnknownOrderState(
+        refused = UnknownOrderState(
             f"DNSE refused the cancel for {where} ({code or f'HTTP {status}'}). "
             "Reconcile with open_orders and fills_since."
         )
+        refused.details.update(details)
+        return refused
     if status == 404:
         return ConnectorConfigError(
             f"DNSE does not know the requested resource for {where} (HTTP 404). "
@@ -595,8 +597,9 @@ def map_error(
     )
 
 
-#: DNSE runs UAT and production on different hosts, so no marker is needed (C13).
-SANDBOX_HOST = "openapi-uat.dnse.com.vn"
+#: DNSE runs its sandbox and production on different hosts, so no marker is needed (C13).
+#: Source: https://developers.dnse.com.vn/docs/guide/sandbox/ (NOTES.md, "Base URLs").
+SANDBOX_HOST = "sb-openapi.dnse.com.vn"
 PRODUCTION_HOST = "openapi.dnse.com.vn"
 HOSTS: dict[Environment, tuple[str, ...]] = {
     Environment.SANDBOX: (SANDBOX_HOST,),

@@ -7,7 +7,10 @@ connection opens:
 |---|---|
 | `binance-demo` | `demo-api.binance.com` (Binance Demo Trading, spot) |
 | `binance-sandbox` | `testnet.binance.vision` (the Binance spot testnet) |
-| `dnse-sandbox` | `openapi-uat.dnse.com.vn` (the DNSE sandbox) |
+| `dnse-sandbox` | `sb-openapi.dnse.com.vn` (the [DNSE sandbox](https://developers.dnse.com.vn/docs/guide/sandbox/)); its WebSocket host is `ws-sb-openapi.dnse.com.vn` |
+
+`vth` opens no WebSocket to a broker today. The DNSE one is on the list so that a later order stream passes
+the same check: `wss`, port 443, that exact host. A WebSocket to any other host is refused.
 
 Binance Demo Trading and the Spot Testnet are separate systems with separate keys. A key made on the
 [Demo Trading API page](https://demo.binance.com/en/my/settings/api-management) works only with
