@@ -175,12 +175,14 @@ class Fund:
         blocked = any(item["reason"] == DEPENDENT for item in items)
         if blocked:
             return end("skipped", DEPENDENT)
-        if any((item["kind"], item["id"]) in self.changed for item in items):
-            return end("done")
-        reasons = {item["reason"] for item in items if item["reason"]}
-        if self.state["job"]["kind"] == "undo":
-            return end("skipped", "; ".join(sorted(reasons)) or NOTHING)
-        return end("skipped", ALREADY)
+        done = any((item["kind"], item["id"]) in self.changed for item in items)
+        if self.state["job"]["kind"] != "undo":
+            return end("done") if done else end("skipped", ALREADY)
+        reasons = {item["reason"] for item in items}
+        if not done and len(reasons) < 2:
+            return end("skipped", next(iter(reasons), None) or NOTHING)
+        left = [f"{item['id']}: {item['reason']}" for item in items if item["reason"]]
+        return end("done" if done else "skipped", "; ".join(left) or None)
 
     # -- setup
 
@@ -188,14 +190,14 @@ class Fund:
         """Make one item unless the home has it already."""
         before = self.mark(item)
         if before is not None:
+            self._check_changed(item, before)
             repair = item["state"] == "failed" and item["owned"]
-            item["owned"] = bool(item["owned"]) and before == item["mark"]
             item.update(state="skipped", reason=ALREADY, mark=before)
             if repair and item["kind"] == "agent":
                 self._lead(item)
             self._ask_code(item)
             return
-        item.update(self._gone())  # its last state says nothing about this run
+        item.update(states.GONE)  # its last state says nothing about this run
         if not all(self.items[need]["mark"] for need in self._needs(item)):
             item.update(state="waiting", reason=DEPENDENT)
             return
@@ -342,12 +344,12 @@ class Fund:
         """Remove one item the setup made and nobody changed since."""
         now = self.mark(item)
         if now is None:
-            item.update(self._gone())
+            item.update(states.GONE)
             return
-        if not item["owned"] or now != item["mark"]:
-            changed = item["owned"] or item["reason"] == CHANGED
-            reason = CHANGED if changed else NOT_OURS
-            item.update(state="skipped", reason=reason, owned=False, mark=now)
+        self._check_changed(item, now)
+        if not item["owned"]:
+            reason = CHANGED if item["changed"] else NOT_OURS
+            item.update(state="skipped", reason=reason, mark=now)
             return
         if in_use := self._in_use(item):  # still ours: an undo after those agents are gone takes it
             item.update(state="skipped", reason=in_use)
@@ -356,25 +358,26 @@ class Fund:
         if self.mark(item) is not None:
             raise CommandFailed({"code": "INTERNAL", "message": f"{item['id']} is still there"})
         self.changed.add((item["kind"], item["id"]))
-        item.update(self._gone())
+        item.update(states.GONE)
 
-    @staticmethod
-    def _gone() -> dict[str, Any]:
-        return {
-            "state": "waiting",
-            "reason": None,
-            "owned": False,
-            "ref": None,
-            "mark": None,
-            "print": None,
-        }
+    def _check_changed(self, item: dict[str, Any], now: str) -> None:
+        """An item of the setup that the person changed since is no longer the example's own."""
+        if item["owned"] and not self.marks.as_made(item, now, self.manifest):
+            item.update(owned=False, changed=True)
+        elif item["reason"] == CHANGED:  # the record of an earlier version
+            item["changed"] = True
 
     def _in_use(self, item: Mapping[str, Any]) -> str | None:
-        """Why a department stays: it has agents the example did not make."""
-        if item["kind"] != "department":
-            return None
-        members = self.marks.departments().get(item["id"]).members
-        return f"still has agents: {', '.join(members)}" if members else None
+        """Why a department or an agent stays: an agent, or an example schedule, is left in it."""
+        kind, name = item["kind"], item["id"]
+        there: list[str] = []
+        if kind == "department":
+            there = self.marks.departments().get(name).members
+        elif kind == "agent":
+            ids = [row["id"] for row in self.manifest["schedules"] if row["agent"] == name]
+            there = [one for one in ids if self.marks.schedule(name, one) is not None]
+        what = "agents" if kind == "department" else "schedules"
+        return f"still has {what}: {', '.join(there)}" if there else None
 
     def _remove(self, item: Mapping[str, Any]) -> None:
         kind, name = item["kind"], item["id"]
