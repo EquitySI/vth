@@ -6,6 +6,8 @@ returns those or a list, tuple or set of them. Every failure is ``ExecutionPlugi
 (``EXEC_PLUGIN``) naming the package and the exception class or the offending line, never a
 traceback and never the exception's own text, which a package controls.
 
+A package is linted on its own files only: ``plugin_files`` says which files those are.
+
 ``lint_algo`` is a review gate, not isolation: in-process code can still reach anything through a
 dynamic import, ``getattr``, ``exec`` or a C extension. Nothing here is a sandbox.
 """
@@ -14,11 +16,11 @@ from __future__ import annotations
 
 import ast
 import contextlib
-import importlib.util
 import inspect
 import io
 import re
-from collections.abc import Callable, Mapping
+import sys
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from importlib import metadata
 from pathlib import Path
 from typing import Any
@@ -26,6 +28,7 @@ from typing import Any
 from vector_trading.services.execution.algos.base import EXEC_CONTRACT_REVISION, ExecutionAlgo
 from vector_trading.services.execution.errors import ExecutionParam, ExecutionPluginError
 from vector_trading.services.execution.models import Slice
+from vector_trading.services.execution.plugin_files import _dotted, _find, _Own, _own_files, _real
 
 __all__ = [
     "ENTRY_POINT_GROUP",
@@ -199,26 +202,74 @@ def _finding_order(finding: str) -> tuple[str, int, str]:
     return (file, int(line) if line.isdigit() else 0, reason)
 
 
-def _tree_files(module: str) -> list[Path]:
-    """The source files of a top-level module or package, found without importing it."""
-    spec = importlib.util.find_spec(module)
-    if spec is None:
-        raise ModuleNotFoundError(f"No module named {module!r}", name=module)
-    files: set[Path] = set()
-    locations = spec.submodule_search_locations
-    if locations is not None:
-        for location in list(locations):
-            files.update(
-                item for item in Path(location).rglob("*.py") if "__pycache__" not in item.parts
-            )
-    elif spec.origin is not None and spec.origin.endswith(".py"):
-        files.add(Path(spec.origin))
-    return sorted(files)
+def _foreign(name: str, own: _Own) -> bool:
+    """Whether a dotted name below the entry point's top-level package leaves the distribution:
+    a module or a parent package on the way is another's file, or the name ends in (or is missing
+    from) a namespace that other distributions share. A name outside that package is not judged
+    here, and one that is missing from the distribution's own package only fails to import."""
+    parts = name.split(".")
+    if parts[0] != own.top:
+        return False
+    folders: Iterable[str] = sys.path
+    inside = False
+    for index in range(len(parts)):
+        spec = _find(".".join(parts[: index + 1]), folders)
+        if spec is None:
+            break
+        if spec.origin is not None:
+            if _real(spec.origin) not in own.files:
+                return True
+            inside = True
+        if spec.submodule_search_locations is None:
+            break  # a module: what follows is an attribute
+        folders = spec.submodule_search_locations
+    return not inside
 
 
-def _lint_files(package: str, algo: str | None, files: list[Path]) -> None:
+def _module_names(tree: ast.AST, package: list[str]) -> Iterator[tuple[int, str]]:
+    """``(line, dotted name)`` of every import in a source file, and of every name or attribute
+    chain: ``import vth.a`` also gives the code ``vth.b``, once anything imported it."""
+    inner: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            yield from ((node.lineno, alias.name) for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = _from_base(node, package)
+            if base:
+                yield from ((node.lineno, f"{base}.{alias.name}") for alias in node.names)
+        elif isinstance(node, ast.Call):
+            dynamic = _dynamic_target(node)
+            if dynamic is not None:
+                yield node.lineno, dynamic
+        elif isinstance(node, ast.Attribute | ast.Name):
+            if isinstance(node, ast.Attribute):
+                inner.add(id(node.value))  # ast.walk reaches a chain from its outer end
+            dotted = _dotted(node) if id(node) not in inner else None
+            if dotted is not None:
+                yield node.lineno, dotted
+
+
+def _foreign_names(file: Path, own: _Own) -> list[str]:
+    """Every ``_foreign`` name of a source file that ``lint_algo`` could parse, as findings."""
+    tree = ast.parse(file.read_text(encoding="utf-8"), filename=str(file))
+    folder = file.parent
+    package = list(folder.relative_to(own.root).parts) if folder.is_relative_to(own.root) else []
+    found = {
+        f"{file}:{line}: uses {_clean(name)}, which is not a file of this package"
+        for line, name in _module_names(tree, package)
+        if _foreign(name, own)
+    }
+    return sorted(found, key=_finding_order)
+
+
+def _lint_files(
+    package: str, algo: str | None, files: Iterable[Path], own: _Own | None = None
+) -> None:
+    """Refuse the first file with a finding; with ``own``, a ``_foreign`` name is one too."""
     for file in files:
         findings = lint_algo(file)
+        if not findings and own is not None:
+            findings = _foreign_names(file, own)
         if findings:
             raise _error(
                 package,
@@ -421,16 +472,29 @@ def _check_algo(algo: object, package: str, reserved: Mapping[str, object]) -> s
 
 
 def _load_entry(entry: metadata.EntryPoint, package: str) -> list[object]:
-    """Lint the entry point's module tree without importing it, then load and expand it."""
+    """Lint the files of the entry point's distribution without importing one, then load and
+    expand it. A module that is not one of those files is refused."""
     try:
         module = entry.module
         top = module.partition(".")[0]
-        files = _tree_files(top)
+        own = _own_files(entry.dist, package, top)
+        if _find(top, sys.path) is None:
+            raise ModuleNotFoundError(f"No module named {top!r}", name=top)
+        foreign = _foreign(module, own)
     except ExecutionPluginError:
         raise
     except (Exception, SystemExit) as error:
         raise _raised(package, None, "import", error) from None
-    _lint_files(package, None, files)
+    if foreign:
+        raise _error(
+            package,
+            None,
+            "lint",
+            f"execution algorithm package '{package}' names the module '{_clean(module)}', which "
+            "is not among the files it installed (an editable install records none of them), so "
+            "lint_algo cannot check it. Install it without editable mode; no order was sent.",
+        )
+    _lint_files(package, None, own.sources, own)
     sink = io.StringIO()
     try:
         with contextlib.redirect_stdout(sink):
