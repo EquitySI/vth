@@ -61,9 +61,10 @@ export function holdoutReducer(state: HoldoutLook, action: HoldoutAction): Holdo
 export interface HoldoutActions {
   ask: () => void;
   close: () => void;
-  confirm: () => void;
+  /** Answers when the look was sent, so its button is busy until then. */
+  confirm: () => unknown;
   /** Cancel the running look: nothing is recorded. */
-  stop: () => void;
+  stop: () => unknown;
 }
 
 /** `known` is the look the fit already had, if any. Mount it anew for another fit (key it by the run). */
@@ -92,20 +93,18 @@ export function useHoldoutLook(api: StrategiesClient, fitRun: string, known: Str
       close: () => dispatch({ type: "close" }),
       confirm: () => {
         if (sent.current) {
-          return;
+          return undefined;
         }
         sent.current = true;
         dispatch({ type: "send" });
-        api.holdout(fitRun).then(
+        return api.holdout(fitRun).then(
           (job) => dispatch({ type: "started", job }),
           (error: unknown) => dispatch({ type: "refused", error: toErrorView(error) }),
         );
       },
       stop: () => {
-        if (state.job) {
-          // A cancel that comes too late changes nothing: the job's own end arrives.
-          api.cancel(state.job.id).catch(() => undefined);
-        }
+        // A cancel that comes too late changes nothing: the job's own end arrives.
+        return state.job ? api.cancel(state.job.id).catch(() => undefined) : undefined;
       },
     },
   };

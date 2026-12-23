@@ -1,5 +1,7 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { Outlet, RouterProvider, createMemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useJobs } from "../src/api/jobs";
@@ -10,8 +12,10 @@ import { I18nProvider } from "../src/lib/i18n";
 import { strategiesRoutes } from "../src/routes/strategies";
 import { addressOf, placeOf } from "../src/screens/strategy-builder/address";
 import { forgetBuilderDraft } from "../src/screens/strategy-builder/memory";
-import { DEFAULTS, builderReducer, initialModel, requestOf } from "../src/screens/strategy-builder/model";
-import { contributionPoints, equityPoints, problemsOfMessage, weightRows } from "../src/screens/strategy-shared/client";
+import { DEFAULTS, builderReducer, initialModel, refusalsOf, requestOf } from "../src/screens/strategy-builder/model";
+import { useDetailJob } from "../src/screens/strategy-detail/useDetailJob";
+import { contributionPoints, equityPoints, problemsOfMessage, weightRows, type StrategiesClient } from "../src/screens/strategy-shared/client";
+import { useHoldoutLook } from "../src/screens/strategy-shared/holdout";
 
 // The strategy builder (S-40, Spec 16 section 18.37) on a fake PC: each step from its address, the Correlation and Combine
 // jobs (one `strategies fit` each, with a progress bar and an entry in the jobs list), the holdout behind its
@@ -189,6 +193,8 @@ interface Pc {
   saveFails: Envelope | null;
   /** Holds the answer of `runs show`. */
   showGate: (() => Promise<void>) | null;
+  datasets: unknown[];
+  profiles: unknown[];
 }
 
 let pc: Pc;
@@ -204,8 +210,8 @@ const transport: Transport = {
       if (pc.gate) await pc.gate();
       return ok({ items: LIBRARY });
     }
-    if (a === "data" && b === "list") return ok({ items: DATASETS });
-    if (a === "profiles" && b === "list") return ok({ items: PROFILES });
+    if (a === "data" && b === "list") return ok({ items: pc.datasets });
+    if (a === "profiles" && b === "list") return ok({ items: pc.profiles });
     if (a === "strategies" && b === "list") return ok({ items: pc.names.map((name) => ({ name })) });
     if (a === "runs" && b === "show") {
       if (pc.showGate) await pc.showGate();
@@ -260,7 +266,7 @@ function Probe() {
 const ADDRESS = (step: string, candidates = "mom_demo,rev_demo") => `/research/strategies/new?step=${step}&dataset=majors_1d&profile=binance_spot&candidates=${candidates}`;
 
 function open(address = "/research/strategies/new", over: Partial<Pc> = {}) {
-  pc = { calls: [], names: ["crypto_core"], fits: new Map(), hold: false, release: null, fitFails: null, gate: null, saveFails: null, showGate: null, ...over };
+  pc = { calls: [], names: ["crypto_core"], fits: new Map(), hold: false, release: null, fitFails: null, gate: null, saveFails: null, showGate: null, datasets: DATASETS, profiles: PROFILES, ...over };
   setTransport(transport);
   router = createMemoryRouter([{ element: <Probe />, children: [...strategiesRoutes, { path: "*", element: <p>another page</p> }] }], { initialEntries: [address] });
   return render(
@@ -327,8 +333,20 @@ describe("each step opens from its address", () => {
   it("Combine: the settings with their defaults, and the members the check kept", async () => {
     open(ADDRESS("combine"));
     expect(await screen.findByText("2 members kept", {}, { timeout: 5000 })).toBeInTheDocument();
-    expect(screen.getAllByText(/default, not validated/).length).toBeGreaterThan(3);
+    // The cap, the floor and the change limit of the method.
+    expect(screen.getAllByText(/default, not validated/).length).toBeGreaterThanOrEqual(3);
     expect(screen.getByRole("button", { name: "Fit" })).toBeEnabled();
+  });
+
+  it("Combine: keeps the chosen source of the method when the step is left and opened again", async () => {
+    open(ADDRESS("combine"));
+    await screen.findByText("2 members kept", {}, { timeout: 5000 });
+    fireEvent.click(screen.getByRole("radio", { name: "Code" }));
+    press(/^Candidates/);
+    await screen.findByRole("checkbox", { name: "Tick mom_demo" });
+    expect(screen.queryByRole("radio", { name: "Code" })).toBeNull();
+    press(/^Combine/);
+    expect(await screen.findByRole("radio", { name: "Code" }, { timeout: 5000 })).toBeChecked();
   });
 
   it("Results: loads the fit run of the address and its four series, and draws the blocks, the holdout and the members", async () => {
@@ -341,6 +359,35 @@ describe("each step opens from its address", () => {
     expect(argvs("runs", "series").find((argv) => flag(argv, "--what") === "equity")).toContain("--max-points");
     expect(screen.getByRole("button", { name: "Save as strategy" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Look at the holdout" })).toBeInTheDocument();
+  });
+
+  it("Results: names the profile of the fit on its card", async () => {
+    open(ADDRESS("results") + "&fit=r_fit00001", withFit());
+    expect(await screen.findByText("Profile binance_spot")).toBeInTheDocument();
+  });
+
+  it("Results: a warning about the evidence shows its code and what it means", async () => {
+    const seen = fit("r_fit00001", ["mom_demo", "rev_demo"]);
+    seen.warnings = [
+      { code: "oos_before_design", severity: "warning", message: "4 of 9 folds are before the design date.", detail: {} },
+      { code: "holdout_seen", severity: "warning", message: "Run r_old looked at these days.", detail: {} },
+      ...seen.warnings,
+    ];
+    open(ADDRESS("results") + "&fit=r_fit00001", { fits: new Map([["r_fit00001", seen]]) });
+    expect((await screen.findByText("oos_before_design")).closest("[translate=no]")).not.toBeNull();
+    expect(screen.getByText("Results dated inside the design period: they test the selection, not the members.")).toBeInTheDocument();
+    expect(screen.getByText("holdout_seen")).toBeInTheDocument();
+    expect(screen.getByText("The holdout overlaps one looked at before: it is no longer clean.")).toBeInTheDocument();
+    // A plain note keeps its words only.
+    expect(screen.queryByText("variants")).toBeNull();
+  });
+
+  it("Results: a fit without a holdout says to run a fit first, with the look off", async () => {
+    const none = fit("r_fit00001", ["mom_demo", "rev_demo"]);
+    none.periods.holdout = null;
+    open(ADDRESS("results") + "&fit=r_fit00001", { fits: new Map([["r_fit00001", none]]) });
+    expect(await screen.findByText("No holdout was kept: run a fit first")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Look at the holdout" })).toBeDisabled();
   });
 
   it("Results: a run that is gone says so, with Try again", async () => {
@@ -429,6 +476,39 @@ describe("Correlation and Combine start one job each", () => {
     expect(argvs("strategies", "fit")).toHaveLength(2);
   });
 
+  it("refuses a strategy without a profile before it sends anything, with what to do", async () => {
+    open("/research/strategies/new?step=candidates&dataset=majors_1d&candidates=mom_demo,rev_demo", { profiles: [] });
+    await screen.findByRole("checkbox", { name: "Tick mom_demo" });
+    press("Check correlation");
+    press(/Candidates/);
+    // On the page, and said to a screen reader.
+    expect((await screen.findAllByText("profile: a Strategy needs a profile, because the fees, the slippage and the gates come from it.")).length).toBeGreaterThan(0);
+    expect(screen.getByText("What to do:")).toBeInTheDocument();
+    expect(screen.getByText("Choose a profile, or switch to Returns view for research without one.")).toBeInTheDocument();
+    expect(argvs("strategies", "fit")).toHaveLength(0);
+  });
+
+  it("refuses a fit on a dataset with too few days before the holdout, and sends no fit", async () => {
+    open(ADDRESS("combine"), { datasets: [{ ...DATASETS[0], start: "2026-01-01" }] });
+    await screen.findByText("2 members kept", {}, { timeout: 5000 });
+    press("Fit");
+    expect((await screen.findAllByText(/^majors_1d has 151 days before the 6-month holdout; the walk-forward needs 315 \(252 \+ 0 \+ 63\)\.$/)).length).toBeGreaterThan(0);
+    expect(screen.getByText("Download more history for this dataset, or choose one that starts earlier.")).toBeInTheDocument();
+    expect(argvs("strategies", "fit").filter((argv) => !argv.includes("--until"))).toHaveLength(0);
+    press("Change the choices");
+    expect(await screen.findByRole("checkbox", { name: "Tick mom_demo" })).toBeInTheDocument();
+  });
+
+  it("says what to do about a refusal of the server, by the field it names", async () => {
+    open(ADDRESS("combine"));
+    await screen.findByText("2 members kept", {}, { timeout: 5000 });
+    pc.fitFails = fail("STRATEGY_INVALID", "candidates[1]: rev_demo does not load.");
+    press("Fit");
+    expect((await screen.findAllByText(/rev_demo does not load\./)).length).toBeGreaterThan(0);
+    expect(screen.getByText("What to do:")).toBeInTheDocument();
+    expect(screen.getByText("Untick this candidate, or fix the alpha and try again.")).toBeInTheDocument();
+  });
+
   it("reads the problems of a refused request back from its words, each under its field", () => {
     expect(problemsOfMessage("candidates: at least one alpha. weights.cap: must be above 0.")).toEqual([
       { field: "candidates", message: "at least one alpha." },
@@ -464,7 +544,11 @@ describe("the holdout asks first and sends one call", () => {
     fireEvent.click(confirm);
     await waitFor(() => expect(argvs("strategies", "holdout")).toHaveLength(1));
     expect(argvs("strategies", "holdout")[0]).toEqual(["strategies", "holdout", "r_fit00001"]);
-    expect(await screen.findByRole("table", { name: "Metrics of the holdout" })).toBeInTheDocument();
+    const table = await screen.findByRole("table", { name: "Metrics of the holdout beside the design period" });
+    const heads = within(table).getAllByRole("columnheader").map((head) => head.textContent ?? "");
+    for (const title of ["Holdout", "Equal weight", "Design period"]) expect(heads.some((head) => head.startsWith(title)), title).toBe(true);
+    expect(screen.getByText("Holdout result")).toBeInTheDocument();
+    expect(screen.getByText(/^Looked at .+ by web:trader, fit r_fit00001$/)).toBeInTheDocument();
     expect(argvs("strategies", "holdout")).toHaveLength(1);
     // Once looked at, the card says so and offers no second look.
     expect(screen.getByRole("button", { name: "Looked at" })).toBeDisabled();
@@ -557,7 +641,7 @@ describe("the address, the request and the series", () => {
   });
 
   it("builds the request of the form with the defaults of Spec 40 section 12 and refuses a field that holds no number", () => {
-    const choices = { datasets: [{ id: "d", interval: "1d", start: "2021-01-01", end: "2026-01-01", venue: null }], profiles: [{ id: "p", currency: "USD" }], library: [] };
+    const choices = { datasets: [{ id: "d", interval: "1d", start: "2021-01-01", end: "2026-01-01", venue: null, symbols: [] }], profiles: [{ id: "p", currency: "USD" }], library: [] };
     const model = builderReducer(initialModel(choices, placeOf(new URLSearchParams("")), null), { type: "tick", alphas: ["a", "b"] });
     const { request, problems } = requestOf(model, choices.datasets);
     expect(problems).toEqual([]);
@@ -565,6 +649,42 @@ describe("the address, the request and the series", () => {
     expect(request.start).toBe("2021-01-01");
     const bad = builderReducer(model, { type: "setting", patch: { cap: "lots", window_days: "1.5" } });
     expect(requestOf(bad, choices.datasets).problems.map((problem) => problem.field)).toEqual(["weights.cap", "walk_forward.window_days"]);
+  });
+
+  it("knows each refusal it can before sending: no candidate, too many, no profile, too few days", () => {
+    const choices = { datasets: [{ id: "d", interval: "1d", start: "2025-01-01", end: "2026-01-01", venue: null, symbols: [] }], profiles: [{ id: "p", currency: "USD" }], library: [] };
+    const empty = initialModel(choices, placeOf(new URLSearchParams("")), null);
+    expect(refusalsOf(empty, choices, "correlation").map((problem) => [problem.message, problem.todo])).toEqual([["candidates: no alpha is ticked.", "Tick 1 to 40 alphas."]]);
+    const many = { ...empty, candidates: Array.from({ length: 41 }, (_, at) => `a${at}`) };
+    expect(refusalsOf(many, choices, "correlation")[0]?.message).toBe("candidates: 41 are ticked; a fit takes 40 at most.");
+    const one = { ...empty, candidates: ["a"] };
+    expect(refusalsOf({ ...one, profile: "" }, choices, "fit").map((problem) => problem.field)).toEqual(["profile"]);
+    // The correlation check has no walk-forward, so only the fit asks for its days.
+    expect(refusalsOf(one, choices, "correlation")).toEqual([]);
+    expect(refusalsOf(one, choices, "fit").map((problem) => problem.field)).toEqual(["dataset"]);
+  });
+
+  it("answers each press with its promise, so the button is busy until it is done", async () => {
+    let answer = (): void => undefined;
+    const waits = () => new Promise<never>((_, reject) => (answer = () => reject(new Error("late"))));
+    const api = { holdout: waits, cancel: waits, subscribe: () => () => undefined, reproduce: async () => ({ id: "j_1", kind: "reproduce" }) } as unknown as StrategiesClient;
+    const holdout = renderHook(() => useHoldoutLook(api, "r_1", null));
+    let sent: unknown;
+    act(() => void (sent = holdout.result.current.actions.confirm()));
+    expect(sent).toBeInstanceOf(Promise);
+    await act(async () => answer());
+    const detail = renderHook(() => useDetailJob(api, () => undefined));
+    await act(async () => void (await detail.result.current.reproduce("x@1")));
+    act(() => void (sent = detail.result.current.cancel()));
+    expect(sent).toBeInstanceOf(Promise);
+    await act(async () => answer());
+  });
+
+  it("leaves the cards of the strategy screens at their own padding", () => {
+    for (const folder of ["strategy-shared", "strategy-detail"]) {
+      const at = join(process.cwd(), "src/screens", folder);
+      for (const file of readdirSync(at)) expect(readFileSync(join(at, file), "utf8"), file).not.toContain("padding={3}");
+    }
   });
 
   it("shapes the series tables of `runs series` without computing anything", () => {

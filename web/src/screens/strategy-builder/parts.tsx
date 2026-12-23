@@ -21,7 +21,7 @@ export function StepBar({ label, note, children }: { label: string; note: ReactN
   );
 }
 
-export function Running({ model, onCancel }: { model: BuilderModel; onCancel: () => void }) {
+export function Running({ model, onCancel }: { model: BuilderModel; onCancel: () => unknown }) {
   const { job, sending } = model;
   if (!job && !sending) {
     return null;
@@ -45,6 +45,16 @@ export function Running({ model, onCancel }: { model: BuilderModel; onCancel: ()
   );
 }
 
+/** What a person does about a refusal. */
+export function ToDo({ children }: { children: string }) {
+  return (
+    <Stack direction="row" gap={1} wrap>
+      <Text size="sm" weight="medium">What to do:</Text>
+      <Text size="sm" tone="muted">{children}</Text>
+    </Stack>
+  );
+}
+
 export function Refused({ model, kind, onCandidates }: { model: BuilderModel; kind: JobStep; onCandidates?: (() => void) | undefined }) {
   const refused = model.refused;
   if (!refused || refused.kind !== kind) {
@@ -56,16 +66,25 @@ export function Refused({ model, kind, onCandidates }: { model: BuilderModel; ki
     <Notice
       tone="danger"
       title={problems.length > 0 ? `${WHAT[kind]} was refused: ${plural(problems.length, "problem")}` : `${WHAT[kind]} was refused`}
-      {...(candidates && onCandidates ? { action: { label: "Change the candidates", onPress: onCandidates } } : {})}
+      {...(onCandidates ? { action: { label: candidates ? "Change the candidates" : "Change the choices", onPress: onCandidates } } : {})}
     >
-      <Stack gap={1}>
-        {problems.length > 0 ? problems.map((problem) => <Text key={`${problem.field} ${problem.message}`}>{problem.message}</Text>) : <Text>{error.message}</Text>}
+      <Stack gap={2}>
+        {problems.length > 0 ? (
+          problems.map((problem) => (
+            <Stack key={`${problem.field} ${problem.message}`} gap={0}>
+              <Text>{problem.message}</Text>
+              {problem.todo ? <ToDo>{problem.todo}</ToDo> : null}
+            </Stack>
+          ))
+        ) : (
+          <Text>{error.message}</Text>
+        )}
       </Stack>
     </Notice>
   );
 }
 
-export function Failed({ model, kind, onRetry }: { model: BuilderModel; kind: JobStep; onRetry: () => void }) {
+export function Failed({ model, kind, onRetry }: { model: BuilderModel; kind: JobStep; onRetry: () => unknown }) {
   if (model.failed?.kind !== kind) {
     return null;
   }

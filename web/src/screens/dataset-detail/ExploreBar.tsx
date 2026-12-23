@@ -89,7 +89,7 @@ export function ExploreBar(props: ExploreBarProps) {
             }}
           />
         ) : null}
-        {props.bar ? <Badge label={`Bar ${props.bar}`} tone="muted" quiet /> : null}
+        {props.bar ? <Badge label={`Bar ${props.bar}`} tone="muted" quiet verbatim /> : null}
         {props.count ? (
           <Text size="sm" tone="muted" variant="number" announce>
             {props.count}

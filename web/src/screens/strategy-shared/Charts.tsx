@@ -56,7 +56,6 @@ export function Charts({ fit, series, point }: ChartsProps) {
       <Card
         title="Out-of-sample equity and drawdown"
         actions={bars ? <Text size="sm" tone="muted">{`${bars} bars a point`}</Text> : undefined}
-        padding={3}
       >
         <Stack gap={2}>
           <Key series={equity} />
@@ -91,7 +90,7 @@ export function Charts({ fit, series, point }: ChartsProps) {
         </Stack>
       </Card>
       <Grid min={440}>
-        <Card title="Weights over time" padding={3} fill>
+        <Card title="Weights over time" fill>
           <Stack gap={2}>
             <Key series={weights} />
             <LineChart
@@ -108,7 +107,7 @@ export function Charts({ fit, series, point }: ChartsProps) {
             />
           </Stack>
         </Card>
-        <Card title="Cumulative contribution" padding={3} fill>
+        <Card title="Cumulative contribution" fill>
           <Stack gap={2}>
             <Key series={contributions} />
             <LineChart

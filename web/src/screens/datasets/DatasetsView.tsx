@@ -14,7 +14,6 @@ import {
   Notice,
   Screen,
   Stack,
-  StateDot,
   StatusChip,
   Text,
   useColumnChoice,
@@ -23,17 +22,16 @@ import {
   type MenuItem,
   type StatusTone,
 } from "../../design/primitives";
-import { formatCount } from "../shared/format";
+import { formatCount, plural } from "../shared/format";
 import { menuLabel, rowMenuOf, statusText, type RowAction } from "./entries";
 import { canFollow, followTrouble, type Followed, type FollowItem } from "./follow";
-import { formatBytes, formatMegabytes, formatRange, missingOf, venueFull, venueLabel } from "./format";
+import { formatBytes, formatRange, KIND_LABEL, kindOf, missingOf } from "./format";
 import {
+  barsOf,
   countsOf,
-  emptyText,
   filtered,
   KINDS,
   NO_FILTERS,
-  optionsOf,
   PAGE_SIZES,
   pageOf,
   shown,
@@ -50,9 +48,9 @@ import {
 } from "./list";
 import type { DatasetsData, ListModel } from "./model";
 
-// S-12: one list of every dataset file and every broker market at 1m and 1d, downloaded or not (D-122, D-131), in the list
-// pattern: search, filters, Sort, Columns, the symbol lists, a row menu and a pager. Its filters, sort and page are the
-// address's. The PC downloads (on the download form), updates, exports and deletes.
+// S-12: one list of every dataset, downloaded or not (D-122, D-131), in the list pattern: search, filters, Sort, Columns, the
+// symbol lists, a row menu and a pager. Its filters, sort and page are the address's. The PC downloads (on the download form),
+// updates, exports and deletes.
 
 export interface DatasetsHandlers {
   onView: (change: Partial<ListView>, options?: { replace?: boolean }) => void;
@@ -61,8 +59,6 @@ export interface DatasetsHandlers {
   /** Open the symbol list of a broker's market. */
   onList: (market: string) => void;
   onDownloadNew: () => void;
-  onImport: () => void;
-  onSample: () => unknown;
   onRetry: () => void;
   onDismiss: () => void;
 }
@@ -84,8 +80,6 @@ export interface DatasetsViewProps extends DatasetsHandlers {
 }
 
 export const TIER_WORD: Record<SourceTier, string> = { official: "Official", community: "Community" };
-export const KIND_WORD: Record<string, string> = { market: "Market", venue: "Venue", panel: "Panel", import: "Import", sample: "Sample" };
-const KIND_FILTER_WORDS: Record<string, string> = { market: "Broker market", venue: "One venue", panel: "Panel", import: "Import", sample: "Sample" };
 const STATE_WORDS: Record<string, string> = { downloaded: "Downloaded", not_downloaded: "Not downloaded", downloading: "Downloading", failed: "Failed" };
 const STATE_TONE: Record<DatasetRow["state"], StatusTone> = { downloading: "info", failed: "danger", downloaded: "success", not_downloaded: "muted" };
 const STATE_ICON = { downloading: "download", failed: "alert", downloaded: "check", not_downloaded: "circle" } as const;
@@ -95,12 +89,10 @@ export const DATASET_COLUMNS: { id: string; label: string; locked?: boolean }[] 
   { id: "dataset", label: "Dataset", locked: true },
   { id: "source", label: "Source" },
   { id: "kind", label: "Kind" },
-  { id: "venue", label: "Venue" },
   { id: "bar", label: "Bar" },
   { id: "symbols", label: "Symbols" },
   { id: "end", label: "Range" },
   { id: "size", label: "Size" },
-  { id: "memory", label: "Memory" },
   { id: "state", label: "State" },
 ];
 
@@ -119,7 +111,7 @@ function Source({ row, tab }: { row: DatasetRow & Sourced; tab: 0 | -1 }) {
     <CellLine>
       <Badge label="Community" tone="default" icon="user" />
       {row.owner ? (
-        <StatusChip label={row.owner} tone="muted" icon="info" reason={row.plugin ? `Installed from the plugin ${row.plugin}.` : "Installed from a plugin."} reasonTitle="Where this dataset comes from" tab={tab} />
+        <StatusChip label={row.owner} tone="muted" icon="info" reason={row.plugin ? `Added by plugin ${row.plugin}. Installing a dataset plugin adds its dataset here.` : "Installed from a plugin."} reasonTitle="Where this dataset comes from" tab={tab} />
       ) : null}
     </CellLine>
   );
@@ -145,7 +137,7 @@ function columnsOf(props: DatasetsViewProps): DataColumn<DatasetRow & Sourced & 
       minWidth: 200,
       sortable: true,
       primary: true,
-      title: (row) => `${row.id}, ${KIND_FILTER_WORDS[row.kind] ?? row.kind}`,
+      title: (row) => `${row.id}, ${KIND_LABEL[kindOf(row)]}`,
       render: (row, cell) => (
         <CellLine>
           <CellLink mono keep tab={cell.tab} label={`Open ${row.id}`} onPress={() => props.onOpen(row)}>
@@ -164,19 +156,7 @@ function columnsOf(props: DatasetsViewProps): DataColumn<DatasetRow & Sourced & 
       title: (row) => (row.kind === "sample" ? "Generated" : TIER_WORD[tierOf(row)]),
       render: (row, cell) => <Source row={row} tab={cell.tab} />,
     },
-    { id: "kind", label: "Kind", priority: 3, width: 72, title: (row) => KIND_FILTER_WORDS[row.kind], render: (row) => <CellText tone="muted">{KIND_WORD[row.kind] ?? row.kind}</CellText> },
-    {
-      id: "venue",
-      label: "Venue",
-      priority: 3,
-      width: 150,
-      title: (row) => venueFull(row),
-      render: (row) => (
-        <span title={venueFull(row)}>
-          <CellText tone={venueLabel(row) === "Unknown venue" ? "muted" : undefined}>{venueLabel(row)}</CellText>
-        </span>
-      ),
-    },
+    { id: "kind", label: "Kind", priority: 3, width: 72, title: (row) => KIND_LABEL[kindOf(row)], render: (row) => <CellText tone="muted">{KIND_LABEL[kindOf(row)]}</CellText> },
     { id: "bar", label: "Bar", priority: 1, width: 56, sortable: true, render: (row) => <CellText number>{row.interval}</CellText> },
     {
       id: "symbols",
@@ -209,25 +189,6 @@ function columnsOf(props: DatasetsViewProps): DataColumn<DatasetRow & Sourced & 
       render: (row) => <CellText number tone="muted">{dash(row.size_bytes === null ? null : formatBytes(row.size_bytes))}</CellText>,
     },
     {
-      id: "memory",
-      label: "Memory",
-      align: "end",
-      priority: 3,
-      width: 96,
-      sortable: true,
-      render: (row) =>
-        row.memory_bytes === null ? (
-          <CellText number tone="muted">
-            -
-          </CellText>
-        ) : (
-          <CellLine>
-            <CellText number>{formatMegabytes(row.memory_bytes)}</CellText>
-            {row.cached ? <StateDot label="In the data cache" /> : null}
-          </CellLine>
-        ),
-    },
-    {
       id: "state",
       label: "State",
       priority: 1,
@@ -249,6 +210,7 @@ function columnsOf(props: DatasetsViewProps): DataColumn<DatasetRow & Sourced & 
 const ICON_OF: Record<RowAction, MenuItem["icon"]> = {
   cancel: "stop",
   download: "download",
+  missing: "download",
   open: "arrowRight",
   refresh: "refresh",
   symbols: "tag",
@@ -288,22 +250,20 @@ function listsOf(items: readonly DatasetRow[]): MenuItem[] {
 
 function Toolbar({ items, count, props, columns }: { items: DatasetRow[]; count: number; props: DatasetsViewProps; columns: ReturnType<typeof useColumnChoice> }) {
   const { view, onView } = props;
-  const { venues, intervals } = optionsOf(items);
   const tiers = (tier: SourceTier) => items.filter((row) => row.kind !== "sample" && tierOf(row) === tier).length;
   const storage = view.panel === "storage";
   const sort = sortChoice(view);
   const lists = listsOf(items);
-  const fields: Record<string, keyof ListView> = { state: "state", venue: "venue", interval: "interval", kind: "kind", source: "source" };
+  const fields: Record<string, keyof ListView> = { state: "state", bar: "bar", kind: "kind", source: "source" };
   return (
     <ListToolbar
       label="Search and filter the datasets"
-      search={{ label: "Search datasets", placeholder: "Search name, venue or symbol", value: view.q, onChange: (q) => onView({ q, page: 1 }, { replace: true }) }}
+      search={{ label: "Search datasets", placeholder: "Search name or symbol", value: view.q, onChange: (q) => onView({ q, page: 1 }, { replace: true }) }}
       filters={{
         fields: [
           { id: "state", label: "State", multi: true, options: STATES.map((value) => ({ value, label: STATE_WORDS[value] ?? value })), values: view.state },
-          { id: "kind", label: "Kind", multi: true, options: KINDS.filter((kind) => items.some((row) => row.kind === kind)).map((value) => ({ value, label: KIND_FILTER_WORDS[value] ?? value })), values: view.kind },
-          { id: "interval", label: "Bar", multi: true, options: intervals.map((value) => ({ value, label: value })), values: view.interval },
-          { id: "venue", label: "Venue", multi: true, options: venues.map((value) => ({ value, label: value })), values: view.venue },
+          { id: "kind", label: "Kind", multi: true, options: KINDS.filter((kind) => items.some((row) => kindOf(row) === kind)).map((value) => ({ value, label: KIND_LABEL[value] })), values: view.kind },
+          { id: "bar", label: "Bar", multi: true, options: barsOf(items).map((value) => ({ value, label: value })), values: view.bar },
           { id: "source", label: "Source", multi: true, options: TIERS.map((tier) => ({ value: tier, label: `${TIER_WORD[tier]} (${tiers(tier)})` })), values: view.source },
         ],
         onChange: (field, values) => {
@@ -315,7 +275,7 @@ function Toolbar({ items, count, props, columns }: { items: DatasetRow[]; count:
         onClear: () => onView(NO_FILTERS),
       }}
       sort={{ value: sort.value, options: sort.options, onChange: (value) => onView({ ...sortOf(value), page: 1 }) }}
-      count={filtered(view) ? `${formatCount(count)} of ${formatCount(items.length)}` : `${formatCount(items.length)} datasets`}
+      count={filtered(view) ? `${formatCount(count)} of ${formatCount(items.length)}` : plural(items.length, "dataset")}
       columns={{
         items: DATASET_COLUMNS,
         visible: columns.wanted ?? DATASET_COLUMNS.map((column) => column.id),
@@ -353,7 +313,7 @@ export function DatasetsView(props: DatasetsViewProps) {
 
   if (state.status === "error" && !state.data) {
     return (
-      <Screen title="Datasets">
+      <Screen title="Data" large views>
         <Notice tone="danger" title="The datasets did not load" action={{ label: "Try again", onPress: props.onRetry }}>
           {state.error?.message ?? "The server did not answer."}
         </Notice>
@@ -363,26 +323,22 @@ export function DatasetsView(props: DatasetsViewProps) {
 
   const nothing =
     items.length === 0 ? (
-      <EmptyState title="No datasets" action={{ label: "Download new data", onPress: props.onDownloadNew }}>
+      <EmptyState title="No datasets" action={{ label: "Download data", onPress: props.onDownloadNew }}>
         Download data or run `vth data sample`.
       </EmptyState>
     ) : (
-      <EmptyState title={emptyText(view)} {...(filtered(view) ? { action: { label: "Show every dataset", onPress: () => props.onView(NO_FILTERS), variant: "secondary" as const } } : {})}>
+      <EmptyState icon="search" title="No dataset matches" action={{ label: "Clear filters", onPress: () => props.onView(NO_FILTERS), variant: "secondary" }}>
         <Text tone="muted">Change the search or a filter, or clear them to see every dataset.</Text>
       </EmptyState>
     );
 
   return (
     <Screen
-      title="Datasets"
+      title="Data"
+      large
+      views
       subtitle={loading ? "Loading datasets" : countsLine(items)}
-      aside={
-        <Stack direction="row" gap={2} align="center" wrap>
-          <Button variant="secondary" icon="flask" label="Sample data" onPress={props.onSample} />
-          <Button variant="secondary" icon="upload" label="Import a file" popup="dialog" onPress={props.onImport} />
-          <Button variant="primary" icon="download" label="Download new data" onPress={props.onDownloadNew} />
-        </Stack>
-      }
+      aside={<Button variant="primary" icon="download" label="Download data" onPress={props.onDownloadNew} />}
     >
       <Stack gap={3}>
         {state.stale && state.error ? (
@@ -400,6 +356,7 @@ export function DatasetsView(props: DatasetsViewProps) {
               </Notice>
             ))
           : null}
+        {items.length > 0 && items.every((row) => row.file === null || row.kind === "sample") ? <Notice tone="info" title="No downloaded data yet. Download a dataset below." /> : null}
         {view.panel === "storage" ? props.storage : null}
         <Stack gap={2}>
           <Toolbar items={items} count={rows.length} props={props} columns={columns} />

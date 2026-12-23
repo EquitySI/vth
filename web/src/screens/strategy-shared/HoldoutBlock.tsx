@@ -1,6 +1,6 @@
 import type { StrategyFit, StrategyHoldout } from "../../design/contract/strategies";
 import { Badge, BlockTable, Button, Card, Dialog, Notice, ProgressBar, Stack, Text } from "../../design/primitives";
-import { formatCount, formatDateTime, plural } from "../shared/format";
+import { formatDateTime, plural } from "../shared/format";
 import type { HoldoutActions, HoldoutLook } from "./holdout";
 import { blockRows } from "./metrics";
 import { WarningList } from "./WarningList";
@@ -15,22 +15,31 @@ export const LOOK_TUNED = "A change you make after looking is tuned on it: the h
 export const kept = (months: number) =>
   `The last ${months} ${months === 1 ? "month was" : "months were"} kept out of the fit. Looking at ${months === 1 ? "it is" : "them is"} recorded and can be done once per version.`;
 
-function Looked({ holdout }: { holdout: StrategyHoldout }) {
-  const { look, blocks } = holdout;
+/** "Looked at 17 Dec 2026 10:42 by web:trader, fit r_9c1e4a7b" */
+export const lookedLine = (holdout: StrategyHoldout) =>
+  `Looked at ${dayText(holdout.look.at)} ${formatDateTime(holdout.look.at).slice(11)} by ${holdout.look.by}, fit ${holdout.fit_run}`;
+
+/** What the look found, beside the design period: full width under the results, once the look is made. A look keeps no series
+ * of its own, so it has no equity chart. */
+export function HoldoutResult({ fit, holdout }: { fit: StrategyFit; holdout: StrategyHoldout }) {
+  const { blocks } = holdout;
+  const design = fit.metrics?.out_of_sample;
   return (
-    <Stack gap={2}>
-      <Stack direction="row" gap={2} align="center" wrap>
-        <Text weight="medium">{`Looked at ${formatDateTime(look.at)} UTC by ${look.by} (look ${formatCount(look.number)})`}</Text>
-        <Button label="Looked at" variant="secondary" size="sm" disabled onPress={() => undefined} />
+    <Card title="Holdout result" actions={<Text size="sm" tone="muted">{periodText(holdout.period)}</Text>}>
+      <Stack gap={2}>
+        <BlockTable
+          label="Metrics of the holdout beside the design period"
+          columns={[
+            { title: "Holdout", mark: "Result" },
+            { title: "Equal weight", note: "holdout, same members" },
+            ...(design ? [{ title: "Design period", note: "out of sample, for comparison" }] : []),
+          ]}
+          rows={blockRows([holdout.metrics.holdout, holdout.metrics.equal_weight, ...(design ? [design] : [])])}
+        />
+        <Text size="sm" tone="muted">{`${plural(blocks.length, "block")}, ending ${blocks.map((block) => dayText(block.test.end)).join(", ")}.`}</Text>
+        {holdout.warnings.length > 0 ? <WarningList warnings={holdout.warnings} /> : null}
       </Stack>
-      <BlockTable
-        label="Metrics of the holdout"
-        columns={[{ title: "Holdout", mark: "Result" }, { title: "Equal weight" }]}
-        rows={blockRows([holdout.metrics.holdout, holdout.metrics.equal_weight])}
-      />
-      <Text size="sm" tone="muted">{`${plural(blocks.length, "block")}, ending ${blocks.map((block) => dayText(block.test.end)).join(", ")}.`}</Text>
-      {holdout.warnings.length > 0 ? <WarningList warnings={holdout.warnings} /> : null}
-    </Stack>
+    </Card>
   );
 }
 
@@ -38,19 +47,25 @@ export function HoldoutBlock({ fit, look, actions }: { fit: StrategyFit; look: H
   const period = fit.periods.holdout;
   const percent = look.job?.percent ?? null;
   return (
-    <Card title="Holdout" actions={period ? <Badge label={look.holdout ? "Looked at" : look.job || look.sending ? "Looking" : "Not looked at"} /> : null} padding={3}>
+    <Card title="Holdout" actions={period ? <Badge label={look.holdout ? "Looked at" : look.job || look.sending ? "Looking" : "Not looked at"} /> : null}>
       {!period ? (
-        <Text tone="muted">
-          {fit.from_version
-            ? `A refit has no holdout. This one refits ${fit.from_version}: the procedure was judged on the holdout of the version that began the line.`
-            : "This fit has no holdout: it was set to 0 months."}
-        </Text>
+        <Stack gap={2} align="start">
+          <Text tone="muted">
+            {fit.from_version
+              ? `A refit has no holdout. This one refits ${fit.from_version}: the procedure was judged on the holdout of the version that began the line.`
+              : "No holdout was kept: run a fit first"}
+          </Text>
+          {fit.from_version ? null : <Button label="Look at the holdout" variant="secondary" disabled onPress={() => undefined} />}
+        </Stack>
       ) : (
         <Stack gap={2}>
           <Text size="sm" tone="muted">{kept(fit.request.holdout_months)}</Text>
           <Text size="sm" tone="muted">{`${periodText(period)}, kept aside from every fold.`}</Text>
           {look.holdout ? (
-            <Looked holdout={look.holdout} />
+            <Stack gap={2} align="start">
+              <Text weight="medium">{lookedLine(look.holdout)}</Text>
+              <Button label="Looked at" variant="secondary" disabled onPress={() => undefined} />
+            </Stack>
           ) : look.job || look.sending ? (
             <Stack gap={2} align="start">
               <Text announce>{`Looking at the holdout${percent === null ? "" : `, ${percent} %`}`}</Text>

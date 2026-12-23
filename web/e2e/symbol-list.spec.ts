@@ -22,7 +22,7 @@ test("the row menu of a market row opens its list, with the header, the values a
   await row.getByRole("button", { name: "Actions of dnse_futures_1d" }).click();
   await page.getByRole("menuitem", { name: "Open its symbol list" }).click();
   await expect(page).toHaveURL(/\/datasets\/lists\/dnse_futures$/);
-  await expect(page.getByRole("heading", { name: "DNSE Futures symbols" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "dnse_futures symbols" })).toBeVisible();
   await expect(page.getByText(/Default, all 2\./)).toBeVisible();
   const table = page.getByRole("table", { name: "Symbols" });
   await expect(table.getByText("VN30F2512").first()).toBeVisible();

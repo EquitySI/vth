@@ -136,9 +136,9 @@ afterEach(() => {
 });
 
 describe("the header and the rows", () => {
-  it("names the broker, the type, the currency and the symbols, and says the list is the default", async () => {
+  it("names the list, the currency and the symbols, and says the list is the default", async () => {
     open();
-    expect(await screen.findByRole("heading", { name: "Binance Spot symbols" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "binance_spot symbols" })).toBeInTheDocument();
     expect(screen.getByText(/USDT, 4 symbols\. Default top 100\./)).toBeInTheDocument();
   });
 
@@ -165,11 +165,11 @@ describe("the header and the rows", () => {
     expect(within(sol).getByText("Missing")).toBeInTheDocument();
   });
 
-  it("gives each bar size's dataset its state, Refresh when downloaded with symbols missing, Download when it is not", async () => {
+  it("gives each bar size's dataset its state, Download missing when downloaded with symbols missing, Download when it is not", async () => {
     open();
     expect(await screen.findByText("binance_spot_1d: downloaded, 2 missing")).toBeInTheDocument();
     expect(screen.getByText("binance_spot_1m: not downloaded")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Refresh binance_spot_1d" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download missing binance_spot_1d" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Download binance_spot_1m" }));
     await waitFor(() => expect(address()).toBe("/research/datasets?q=binance_spot_1m"));
   });
@@ -187,6 +187,18 @@ describe("the header and the rows", () => {
     const rows = within(await table()).getAllByRole("row");
     expect(rows.some((row) => row.textContent?.includes("ETHUSDT"))).toBe(true);
     expect(within(await table()).queryByText("BTCUSDT")).toBeNull();
+  });
+
+  it("says Add symbol searches everything the plugin lists when the search finds nothing", async () => {
+    open("/research/datasets/lists/binance_spot?q=zzzz");
+    expect(await screen.findByText("Add symbol searches everything the plugin lists.")).toBeInTheDocument();
+  });
+
+  it("names the list in the search of Add symbol", async () => {
+    open();
+    await table();
+    fireEvent.click(screen.getByRole("button", { name: /^Add symbol/ }));
+    expect(await screen.findByText("Search the symbols of binance_spot")).toBeInTheDocument();
   });
 });
 
@@ -308,7 +320,7 @@ describe("loading, updating and errors", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let release = (): void => undefined;
     pc.gates = { "data markets list": () => new Promise<void>((resolve) => (release = resolve)) };
-    fireEvent.click(screen.getByRole("button", { name: "Refresh binance_spot_1d" }));
+    fireEvent.click(screen.getByRole("button", { name: "Download missing binance_spot_1d" }));
     await act(async () => vi.advanceTimersByTimeAsync(100));
     // The old rows stay, a quick answer shows nothing.
     expect(within(screen.getByRole("table", { name: "Symbols" })).getByText("BTCUSDT")).toBeInTheDocument();

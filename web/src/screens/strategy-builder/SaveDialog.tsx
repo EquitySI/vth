@@ -9,7 +9,7 @@ export interface SaveDialogProps {
   /** The fit run being saved. */
   run: string;
   dispatch: (action: SaveAction) => void;
-  onConfirm: () => void;
+  onConfirm: () => unknown;
 }
 
 export function SaveDialog({ save, names, run, dispatch, onConfirm }: SaveDialogProps) {

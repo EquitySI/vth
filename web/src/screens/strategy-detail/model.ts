@@ -18,17 +18,12 @@ import { dayText, membersText, methodName, outcomeText, versionName } from "../s
 // What the detail of a strategy (Spec 16 section 18.38) says, as pure functions: the header line, the members
 // and candidates, Compare, the stages, the accounts that can run it, and the one job it runs at a time.
 
-/** "binance spot, 1d", or the bar size of a dataset with no venue. */
-export function venueText(data: Pick<FitData, "venue" | "interval">): string {
-  return data.venue ? `${data.venue.source} ${data.venue.market}, ${data.interval}` : data.interval;
-}
-
-/** "5 members, risk parity, binance_spot_1d (binance spot, 1d), fitted to 30 Nov 2026, refit due 1 Feb 2027" */
+/** "5 members, risk parity, binance_spot_1d, fitted to 30 Nov 2026, refit due 1 Feb 2027" */
 export function headerLine(version: StrategyVersion): string {
   return [
     membersText(version.members.length),
     methodName(version.settings.weights.method),
-    `${version.data.dataset} (${venueText(version.data)})`,
+    version.data.dataset,
     `fitted to ${dayText(version.data.as_of)}`,
     `refit due ${dayText(version.windows.refit_due)}`,
   ].join(", ");

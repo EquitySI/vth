@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { RouterProvider, createMemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
@@ -38,10 +38,6 @@ const ITEMS = [
   { ...BASE, ...HELD, id: "acme.vn_1d", kind: "venue", symbols: ["FPT"], state: "downloaded", memory_bytes: 1_000, cached: false, tier: "community", owner: "acme", plugin: "acme/vn" },
   { ...BASE, ...NOT_HELD, id: "dnse_stock_1d", kind: "market", source: "dnse", market: null, venues: [{ source: "dnse", market: "hose" }], market_id: "dnse_stock", broker: "dnse", broker_name: "DNSE", type: "stock", listed: [], state: "not_downloaded", refreshable: false, memory_bytes: null, cached: false },
 ];
-const SOURCES = [
-  { id: "dnse", name: "DNSE", description: "", notes: [], markets: [{ id: "hose", name: "HOSE stocks", intervals: ["1d"], default_scale: null, description: "HOSE", currency: "VND", domestic: true, kind: "stock", profile: null, suffix: "", timezone: "Asia/Ho_Chi_Minh", tradable: true }] },
-];
-
 const CACHE = {
   budget_bytes: 500_000_000, budget_from: "default", machine_bytes: 17_179_869_184, total_bytes: 146_000_000,
   processes: [{
@@ -57,9 +53,6 @@ const transport: Transport = {
     if (argv[0] === "data" && argv[1] === "list") return ok({ items: ITEMS });
     if (argv.join(" ") === "data cache status") return ok(CACHE);
     if (argv.join(" ") === "config show") return ok(CONFIG);
-    if (argv[0] === "sources" && argv[1] === "list") return ok({ items: SOURCES });
-    if (argv[0] === "sources" && argv[1] === "groups") return ok({ items: [] });
-    if (argv[0] === "sources" && argv[1] === "symbols") return ok({ items: [{ symbol: "FPT", name: "FPT Corp", exchange: "HOSE", kind: "stock", tradable: true }] });
     return { ok: false, schema: "vt.error.v1", error: { code: "offline", message: "offline" } };
   },
   stream() {
@@ -128,45 +121,36 @@ const DATA = ["Panel", "Server 146 MB", "dnse", "okx", "acme.vn_1d", "acme", "41
 describe("English stays the default", () => {
   it("Datasets", async () => {
     renderAt("en", "/research/datasets");
-    expect(await screen.findByRole("button", { name: "Download new data" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Sample data" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "Data" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Download data" })).toBeTruthy();
     expect(await screen.findByText("btc_1d")).toBeTruthy();
-    expect(screen.getByRole("columnheader", { name: "Memory" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Range" })).toBeTruthy();
   });
 
   it("the download form", async () => {
     renderAt("en", "/research/datasets/download");
-    expect(await screen.findByRole("heading", { level: 1, name: "Download new data" })).toBeTruthy();
-    expect(await screen.findByText("FPT")).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "Download data" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Check" })).toBeTruthy();
   });
 });
 
 describe("Vietnamese", () => {
   it("Datasets: the title, the actions, the columns and the row states", async () => {
     renderAt("vi", "/research/datasets");
-    expect(await screen.findByRole("button", { name: "Tải dữ liệu mới" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Dữ liệu mẫu" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Nhập tệp" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "Dữ liệu" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Tải dữ liệu" })).toBeTruthy();
     expect(await screen.findByText("btc_1d")).toBeTruthy();
-    for (const name of ["Sàn", "Bộ nhớ", "Trạng thái"]) expect(screen.getByRole("columnheader", { name }), name).toBeTruthy();
+    for (const name of ["Loại", "Trạng thái"]) expect(screen.getByRole("columnheader", { name }), name).toBeTruthy();
     expect(screen.getAllByText("Chưa tải").length).toBeGreaterThan(0);
     expect(screen.getByText("Lỗi")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: translate("Actions of {}", "vi").replace("{}", "okx_spot_1d") }));
     expect(await screen.findByRole("menuitem", { name: "Tải xuống" })).toBeTruthy();
   });
 
-  it("the import form", async () => {
-    renderAt("vi", "/research/datasets");
-    fireEvent.click(await screen.findByRole("button", { name: "Nhập tệp" }));
-    const form = await screen.findByRole("dialog");
-    expect(within(form).getByRole("textbox", { name: translate("Source", "vi") })).toBeTruthy();
-    expect(within(form).getByRole("textbox", { name: translate("Market", "vi") })).toBeTruthy();
-  });
-
   it("the download form", async () => {
     renderAt("vi", "/research/datasets/download");
-    expect(await screen.findByRole("heading", { level: 1, name: "Tải dữ liệu mới" })).toBeTruthy();
-    expect(await screen.findByText("FPT")).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "Tải dữ liệu" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Kiểm tra" })).toBeTruthy();
   });
 });
 
@@ -189,10 +173,6 @@ describe("every text of the screens has a Vietnamese entry", () => {
     await screen.findAllByRole("menuitem");
     texts.push(...textsOf(document.body));
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    fireEvent.click(screen.getByRole("button", { name: "Import a file" }));
-    await screen.findByRole("dialog");
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Import" }));
-    texts.push(...textsOf(document.body));
     expect(missing(texts, DATA)).toEqual([]);
   });
 
@@ -211,14 +191,6 @@ describe("every text of the screens has a Vietnamese entry", () => {
   });
 
   it("the download form", async () => {
-    renderAt("en", "/research/datasets/download");
-    await screen.findByText("FPT");
-    // The form's other texts are the pages' `t()` catalog (web/src/locales); the screen's own words are the design's.
-    const own = textsOf(document.body).filter((text) => ["Download new data", "Datasets", "Loading the sources", "Loading the symbols", "Updating"].includes(text));
-    expect(missing(own, DATA)).toEqual([]);
-  });
-
-  it("the download form of a market's dataset", async () => {
     renderAt("en", "/research/datasets/download?dataset=okx_spot_1d");
     await screen.findByRole("button", { name: "Check" });
     expect(missing(textsOf(document.body), DATA)).toEqual([]);

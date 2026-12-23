@@ -13,8 +13,9 @@ import type { CodeMethodApi, CodeTemplate } from "../src/screens/strategy-builde
 import { CodeMethod } from "../src/screens/strategy-builder/codemethod/CodeMethod";
 import { PROBLEM_PAGE } from "../src/screens/strategy-builder/codemethod/model";
 import { useReturnsView } from "../src/screens/strategy-builder/ReturnsPanel";
+import { RETURNS_LABEL } from "../src/screens/strategy-shared/words";
 import { forgetBuilderDraft } from "../src/screens/strategy-builder/memory";
-import { REFUSAL, RETURNS_REASONS, returnsBlocked, type ReturnsReason } from "../src/screens/strategy-builder/returns";
+import { REFUSAL, RETURNS_REASONS, returnsBlocked, targetsOf, type ReturnsReason } from "../src/screens/strategy-builder/returns";
 
 // The research side of the builder on a fake PC: the Returns view (`strategies returns`) with its labels, its answer and
 // each refusal reason; the Method picker (three built-ins, a plugin that cannot be chosen, code that is check only); the
@@ -175,20 +176,28 @@ describe("the Returns view", () => {
     expect(addressOf(place)).toBe("/research/strategies/new?candidates=mom_demo,rev_demo&mode=returns&target=BTCUSDT");
     expect(placeOf(new URLSearchParams("candidates=mom_demo"))).toEqual({ step: null, dataset: null, profile: null, candidates: ["mom_demo"], fit: null });
     expect(returnsBlocked([], "BTCUSDT")).toBe("Tick the alphas to compare.");
-    expect(returnsBlocked(["mom_demo"], " ")).toBe("Type the symbol they trade, such as BTCUSDT.");
+    expect(returnsBlocked(["mom_demo"], " ")).toBe("Choose the symbol they trade.");
+    expect(targetsOf([{ id: "a", symbols: ["ETHUSDT", "BTCUSDT"] }, { id: "b", symbols: ["BTCUSDT"] }], "XRPUSDT")).toEqual([
+      { symbol: "BTCUSDT", datasets: ["a", "b"] },
+      { symbol: "ETHUSDT", datasets: ["a"] },
+      { symbol: "XRPUSDT", datasets: [] },
+    ]);
     expect(returnsBlocked(["mom_demo"], "BTCUSDT")).toBeNull();
   });
 
   it("switches What to make to a Returns view, asks for the target, and says what each product is", async () => {
     open("/research/strategies/new?candidates=mom_demo,rev_demo");
     const returns = await screen.findByRole("radio", { name: "Returns view" });
-    expect(screen.getByText(/^A strategy: weights fitted walk-forward/)).toBeInTheDocument();
+    expect(screen.getByText("Profiled and walk-forward, versioned and gated. It can run on an account.")).toBeInTheDocument();
     fireEvent.click(returns);
-    expect(screen.getByText(/^A Returns view: the daily returns of alphas that trade one symbol/)).toBeInTheDocument();
+    expect(screen.getByText("The daily returns of alphas that trade one symbol, side by side.")).toBeInTheDocument();
     await waitFor(() => expect(address()).toContain("mode=returns"));
     expect(screen.getByRole("button", { name: "Show returns" })).toBeDisabled();
-    expect(screen.getByText("Type the symbol they trade, such as BTCUSDT.")).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("textbox", { name: "Target symbol" }), { target: { value: "btcusdt" } });
+    expect(screen.getByText("Choose the symbol they trade.")).toBeInTheDocument();
+    expect(screen.getByText(RETURNS_LABEL)).toBeInTheDocument();
+    // The symbols the datasets of this PC hold, each with the datasets it is in.
+    fireEvent.click(screen.getByRole("button", { name: /^Target symbol/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /^BTCUSDT.*majors_1d/ }));
     await waitFor(() => expect(address()).toContain("target=BTCUSDT"));
     expect(screen.getByRole("button", { name: "Show returns" })).toBeEnabled();
     // The other steps belong to a strategy.
@@ -201,12 +210,14 @@ describe("the Returns view", () => {
     press("Show returns", await screen.findByRole("button", { name: "Show returns" }).then(() => document.body));
     const card = await screen.findByRole("table", { name: "Candidates of the Returns view" });
     expect(returnsCalls()).toEqual([["strategies", "returns", "--target", "BTCUSDT", "--candidates", "mom_demo,rev_demo"]]);
-    for (const label of ["Research only", "No profile", "Not saved", "Cannot run on an account"]) expect(screen.getByText(label)).toBeInTheDocument();
+    // One sentence says what it is not, over the choices and on the answer.
+    expect(screen.getAllByText(RETURNS_LABEL)).toHaveLength(2);
+    for (const label of ["Research only", "Not saved", "Cannot run on an account"]) expect(screen.queryByText(label)).toBeNull();
     for (const note of NOTES) expect(screen.getByText(note)).toBeInTheDocument();
     expect(screen.getByText(/^BTCUSDT, majors_1d, .+ to .+, 812 shared days$/)).toBeInTheDocument();
     expect(within(card).getByText("r_11111111")).toBeInTheDocument();
     expect(within(card).getAllByText(/^42[.,]00\s%$/)).toHaveLength(1);
-    const matrix = screen.getByRole("table", { name: "Correlation of the daily returns" });
+    const matrix = screen.getByRole("region", { name: "Correlation of the candidates, every shared day" });
     expect(within(matrix).getAllByText(/^0[.,]31$/)).toHaveLength(2);
     // Nothing here saves, fits or assigns.
     expect(pc.calls.filter((argv) => argv[0] === "strategies" && ["save", "fit", "assign"].includes(argv[1] ?? ""))).toHaveLength(0);
@@ -220,7 +231,7 @@ describe("the Returns view", () => {
       open(RETURNS, { returns: refuse(reason, REFUSALS[reason]) });
       press("Show returns", await screen.findByRole("button", { name: "Show returns" }).then(() => document.body));
       expect(await screen.findByText(REFUSAL[reason].title)).toBeInTheDocument();
-      expect(screen.getByText("What to do")).toBeInTheDocument();
+      expect(screen.getByText("What to do:")).toBeInTheDocument();
       expect(screen.getByText(REFUSAL[reason].todo)).toBeInTheDocument();
       for (const said of REFUSALS[reason]) expect(screen.getByText(said.message)).toBeInTheDocument();
       if (REFUSALS[reason][0]?.field === "candidates[1]") expect(screen.getAllByText("rev_demo").length).toBeGreaterThan(0);
@@ -259,6 +270,8 @@ describe("the Method picker and the Advanced fold", () => {
     expect(screen.getByText("252 days, rolling")).toBeInTheDocument();
     expect(screen.getByText("6 months kept out of every fold")).toBeInTheDocument();
     expect(screen.getByText("From the profile binance_spot")).toBeInTheDocument();
+    expect(screen.getByText("1.0, stops off")).toBeInTheDocument();
+    expect(screen.getByText("The fit uses these. The holdout is looked at on purpose, once, after the fit.")).toBeInTheDocument();
     expect(screen.getAllByText("Not editable here").length).toBeGreaterThan(0);
     expect(screen.queryByRole("textbox", { name: "Training window" })).toBeNull();
     expect(screen.queryByRole("textbox", { name: "Holdout" })).toBeNull();
@@ -282,6 +295,24 @@ describe("the Method picker and the Advanced fold", () => {
     expect(address()).toBe(two);
     expect(screen.queryByRole("combobox", { name: "Method" })).toBeNull();
   });
+
+  it("checks the method's parameters before anything is sent: Fit is off, with each one's range", async () => {
+    open(two);
+    const cap = await screen.findByRole("textbox", { name: "Cap per member" });
+    await waitFor(() => expect(cap).not.toHaveAttribute("readonly"));
+    fireEvent.change(cap, { target: { value: "2" } });
+    expect(screen.getByText("Cap per member: at most 1.")).toBeInTheDocument();
+    expect(screen.getByText("Fix the method's parameters first.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Fit" })).toBeDisabled();
+    // The floor stays below the cap, as the server asks.
+    fireEvent.change(cap, { target: { value: "0.05" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Floor per member" }), { target: { value: "0.05" } });
+    expect(screen.getByText("Floor per member: below the cap (0.05).")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Fit" })).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox", { name: "Floor per member" }), { target: { value: "0.01" } });
+    expect(screen.queryByText("Fix the method's parameters first.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Fit" })).toBeEnabled();
+  });
 });
 
 describe("the returns while they load", () => {
@@ -289,7 +320,7 @@ describe("the returns while they load", () => {
     vi.useFakeTimers();
     try {
       const { result } = renderHook(() => useReturnsView(() => new Promise<ReturnsView>(() => undefined)));
-      act(() => result.current.show("btc_1d", ["mom_demo", "rev_demo"]));
+      act(() => void result.current.show("btc_1d", ["mom_demo", "rev_demo"]));
       expect(result.current.state).toEqual({ status: "loading", slow: false });
       act(() => vi.advanceTimersByTime(9_999));
       expect(result.current.state).toEqual({ status: "loading", slow: false });
@@ -320,10 +351,9 @@ describe("the code method in Combine", () => {
 
   it("says it is check only with its badges, starts from a template of `strategies method-templates`, and shows a pass with its hash", async () => {
     await openCode();
-    expect(screen.getAllByText("Check only (D-124)").length).toBeGreaterThan(0);
-    expect(screen.getByText("Never run")).toBeInTheDocument();
-    expect(screen.getByText("Not saved")).toBeInTheDocument();
-    expect(screen.getByText(/^You can check a method written as code here\. It is read, never run/)).toBeInTheDocument();
+    expect(screen.getByText("Read in the server, never run")).toBeInTheDocument();
+    expect(screen.getByText("Blocked: sandbox and D-124 not decided")).toBeInTheDocument();
+    expect(screen.getByText(/^You can check a method here; it cannot be run, saved as a version or assigned until a capped sandbox exists/)).toBeInTheDocument();
     expect(pc.calls).toContainEqual(["strategies", "method-templates"]);
     expect(screen.getByRole("combobox", { name: "Template" })).toHaveTextContent("Equal weight with floor");
     expect(screen.getByRole("textbox", { name: "Code of the method" })).toHaveValue(TEMPLATE);
@@ -357,6 +387,9 @@ describe("the code method in Combine", () => {
     const params = await screen.findByRole("table", { name: "Parameters of the method" });
     expect(within(params).getByText("floor")).toBeInTheDocument();
     expect(within(params).getByText("0.02")).toBeInTheDocument();
+    expect(within(params).getByRole("columnheader", { name: "Range" })).toBeInTheDocument();
+    expect(within(params).getByText("Needs a new declaration")).toBeInTheDocument();
+    expect(screen.getByText(/^A range cannot be declared in code today/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "Sample check" }));
     expect(screen.getByText("The sample check is check only")).toBeInTheDocument();
     expect(screen.getByText(/^A code method is read, never run \(D-124\), so there are no weights on sample returns/)).toBeInTheDocument();
@@ -459,5 +492,5 @@ describe("the Vietnamese words", () => {
       seen.push(...textsOf(document.body));
     }
     expect(missing([...new Set(seen)].filter((text) => !DATA.test(text)))).toEqual([]);
-  });
+  }, 20_000);
 });

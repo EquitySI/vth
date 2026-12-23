@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { Outlet, RouterProvider, createMemoryRouter, useLocation } from "react-router-dom";
@@ -13,12 +15,12 @@ import { I18nProvider } from "../src/lib/i18n";
 import { datasetsRoutes } from "../src/routes/datasets";
 import { exploreAddress, parseExploreAddress } from "../src/screens/dataset-detail/address";
 import { addFilter, draftError, draftFor, requestFilter } from "../src/screens/dataset-detail/filters";
-import { datasetTitle } from "../src/screens/dataset-detail/format";
 import { legsOf } from "../src/screens/dataset-detail/FactsPanel";
+import { datasetTitle } from "../src/screens/datasets/format";
 import { emptyTitle } from "../src/screens/dataset-detail/FilterPane";
 import { editorText } from "../src/screens/dataset-detail/model";
 
-// The dataset page (S-13, Spec 16 section 18.13) on a fake transport: the header with the venue and the bar size, the
+// The dataset page (S-13, Spec 16 section 18.13) on a fake transport: the header with the kind and the bar size, the
 // Venue block and how it was made, Table, Chart and SQL each from its address, a filter as `--filters`, the SQL text in
 // the address only when it runs, Cancel, the seven reasons of `data sql`, the loading parts, and a second read.
 
@@ -236,22 +238,25 @@ afterEach(async () => {
 });
 
 describe("the header", () => {
-  it("names the venue and the bar size", async () => {
+  it("names what it holds and the bar size", async () => {
     open("/research/datasets/majors_60m");
     await heading("majors_60m");
-    expect(screen.getByText(/^binance spot-usdt, 60m ·/)).toBeInTheDocument();
+    expect(screen.getByText(/^OHLCV bars, 60m ·/)).toBeInTheDocument();
   });
 
-  it("says Unknown venue for an import made without one", async () => {
-    open("/research/datasets/my_import");
-    await heading("my_import");
-    expect(screen.getByText(/^Unknown venue, 1d ·/)).toBeInTheDocument();
+  it("says the Kind in the facts, and neither a broker nor a market type", async () => {
+    open("/research/datasets/binance_spot_1d");
+    await heading("binance_spot_1d");
+    const kind = screen.getByText("Kind", { selector: "dt, dt *" }).closest("dt") as HTMLElement;
+    expect(kind.nextElementSibling).toHaveTextContent("OHLCV");
+    expect(screen.queryByText("Broker")).toBeNull();
+    expect(screen.queryByText("Market type")).toBeNull();
   });
 
   it("says Panel for a download of several venues, and lists every venue and instrument", async () => {
     open("/research/datasets/mixed");
     await heading("mixed");
-    expect(screen.getByText(/^Panel: binance spot-usdt, bybit spot-usdt, 1d ·/)).toBeInTheDocument();
+    expect(screen.getByText(/^Panel, 1d ·/)).toBeInTheDocument();
     expect(screen.getByText("A panel of 2 venues: binance spot-usdt, bybit spot-usdt.")).toBeInTheDocument();
     const venue = screen.getByRole("table", { name: "Instruments" });
     const rows = within(venue).getAllByRole("row").map((row) => row.textContent);
@@ -382,7 +387,7 @@ describe("Chart", () => {
     open("/research/datasets/majors_60m?view=chart&symbol=ETHUSDT&from=2024-03-01&to=2024-03-31");
     expect(await screen.findByRole("img", { name: /^ETHUSDT price and volume from/ })).toBeInTheDocument();
     expect(sent("data bars")[0]).toEqual([
-      "data", "bars", "majors_60m", "--symbol", "ETHUSDT", "--from", "2024-03-01", "--to", "2024-03-31", "--max-points", "160",
+      "data", "bars", "majors_60m", "--symbol", "ETHUSDT", "--from", "2024-03-01", "--to", "2024-03-31", "--max-points", "1000",
     ]);
     expect(sent("data query")).toHaveLength(1);
     expect(sent("data query")[0]).toContain("ETHUSDT");
@@ -401,6 +406,18 @@ describe("Chart", () => {
     fireEvent.click(screen.getByRole("tab", { name: "BTCUSDT" }));
     await waitFor(() => expect(address()).toBe("/research/datasets/majors_60m?view=chart&symbols=ETHUSDT,BTCUSDT&symbol=BTCUSDT"));
     expect(await screen.findByRole("img", { name: /^BTCUSDT price and volume from/ })).toBeInTheDocument();
+  });
+
+  it("replaces the history entry for a symbol pick, so Back leaves the page", async () => {
+    open("/research/datasets/majors_60m?view=chart&symbols=ETHUSDT%2CBTCUSDT");
+    fireEvent.click(await screen.findByRole("tab", { name: "BTCUSDT" }));
+    await waitFor(() => expect(address()).toMatch(/symbol=BTCUSDT$/));
+    expect(router.state.historyAction).toBe("REPLACE");
+  });
+
+  it("leaves the bar size as it is in every language", async () => {
+    open("/research/datasets/majors_60m?view=chart");
+    expect((await screen.findByText("Bar 60m")).closest("[translate=no]")).not.toBeNull();
   });
 
   it("keeps the symbols picked in the bar when the view changes", async () => {
@@ -609,6 +626,33 @@ describe("loading", () => {
   });
 });
 
+describe("what holds the page's controls busy", () => {
+  const views = () => screen.getByRole("radiogroup", { name: "How to look at the rows" });
+
+  it("keeps the picked view busy until its bars are there, and not for the statistics", async () => {
+    let release = (): void => undefined;
+    open("/research/datasets/majors_60m", { hold: { "data stats": () => new Promise<void>(() => undefined), "data bars": () => new Promise<void>((resolve) => (release = resolve)) } });
+    await screen.findByText("Rows 1 to 50 of 8,736.");
+    // The statistics never answer here: nothing waits for them.
+    expect(views()).not.toHaveAttribute("aria-busy");
+    fireEvent.click(screen.getByRole("radio", { name: "Chart" }));
+    await waitFor(() => expect(views()).toHaveAttribute("aria-busy", "true"), { timeout: 3000 });
+    await asked("data bars");
+    await act(async () => release());
+    await waitFor(() => expect(views()).not.toHaveAttribute("aria-busy"), { timeout: 3000 });
+  });
+});
+
+describe("the coverage bar", () => {
+  it("takes its 24 px in the layout, so it never lies over the row above or below", () => {
+    const css = readFileSync(join(process.cwd(), "src/design/primitives/coveragebar.module.css"), "utf8");
+    const rule = (selector: string) => css.slice(css.indexOf(`${selector} {`), css.indexOf("}", css.indexOf(`${selector} {`)));
+    expect(rule(".hit")).toContain("height: var(--target-min)");
+    expect(rule(".hit[data-touch]")).toContain("height: var(--target-touch)");
+    expect(css).not.toMatch(/margin-block/);
+  });
+});
+
 describe("a live feed", () => {
   it("marks the dataset Live while the feed of it runs, and not another's", async () => {
     open("/research/datasets/majors_60m");
@@ -661,8 +705,8 @@ describe("the pure parts", () => {
   it("names the title of an empty table, and the header of a dataset", () => {
     expect(emptyTitle(["A", "B"], false)).toBe("No rows for A, B");
     expect(emptyTitle(["A"], true)).toBe("No rows match these filters.");
-    expect(datasetTitle(MAJORS)).toBe("binance spot-usdt, 60m");
-    expect(datasetTitle(IMPORTED)).toBe("Unknown venue, 1d");
+    expect(datasetTitle(MAJORS)).toBe("OHLCV bars, 60m");
+    expect(datasetTitle(IMPORTED)).toBe("OHLCV bars, 1d");
     expect(datasetTitle(SAMPLE)).toBe("Generated sample, 60m");
   });
 
@@ -705,7 +749,7 @@ function untranslated(root: ParentNode): string[] {
   // Data is shown as it is: ids, symbols, columns, the file and its fingerprint, the venue and the address of the probe.
   // The symbol picker names itself from parts that have entries ("All symbols, Symbols"); the bar size, the chart's
   // spans (1D, 1W) and Fit stay as they are in Vietnamese.
-  const data = /^((All symbols|\d+ symbols?), Symbols$|Bar \d+[mhd]$|1[DW]$|Fit$|\/research\/datasets\/|majors_60m|mixed|broken|my_import|okx_spot_1d|vt1:|[A-Z]+USDT|symbol [A-Z]+USDT|(Panel: )?(binance|bybit|okx)\b|(binance|bybit) \/ |(open|high|low|close|volume|datetime|symbol)$|Float64$|String$|SELECT |\d+ rows have |datetime is not |(File|Fingerprint|Max|Query|Datetime \(ns, UTC\))$|\d+[mhdKM]?$)/;
+  const data = /^((All symbols|\d+ symbols?), Symbols$|Bar \d+[mhd]$|1[DW]$|Fit$|\/research\/datasets\/|majors_60m|mixed|broken|my_import|okx_spot_1d|vt1:|[A-Z]+USDT|symbol [A-Z]+USDT|(Panel: )?(binance|bybit|okx)\b|(binance|bybit) \/ |(open|high|low|close|volume|datetime|symbol)$|Float64$|String$|SELECT |\d+ rows have |datetime is not |(File|Fingerprint|Max|Panel|Query|Datetime \(ns, UTC\))$|\d+[mhdKM]?$)/;
   return [...found].filter((text) => !exempt(text) && !data.test(text) && translate(text, "vi") === text).sort();
 }
 

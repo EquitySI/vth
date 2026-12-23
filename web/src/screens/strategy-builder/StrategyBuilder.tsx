@@ -111,20 +111,21 @@ function Ready(props: StrategyBuilderProps & { state: ScreenState<BuilderOptions
   const sending = useRef(false);
   const run = (kind: JobStep) => {
     if (busy(model) || sending.current) {
-      return;
+      return undefined;
     }
     sending.current = true;
     // The correlation check reads the candidates and the threshold; what the Combine step holds does not stop it.
     const asked = kind === "correlation" ? { ...model, settings: { ...DEFAULTS, threshold: model.settings.threshold } } : model;
-    const { request, problems } = requestOf(asked, choices.datasets);
+    const { request, problems } = requestOf(asked, choices.datasets, kind);
     dispatch({ type: "send", kind, names: request.candidates.map((candidate) => candidate.alpha) });
     if (problems.length > 0) {
       const message = problems.map((problem) => problem.message).join(" ");
       dispatch({ type: "refused", error: { code: "STRATEGY_INVALID", message, problems, retryable: false, command: "strategies fit" } });
       sending.current = false;
-      return;
+      return undefined;
     }
-    (kind === "correlation" ? api.fitCorrelation(request) : api.fit(request)).then(
+    // The button is busy until the job has started.
+    return (kind === "correlation" ? api.fitCorrelation(request) : api.fit(request)).then(
       (job) => {
         sending.current = false;
         dispatch({ type: "started", job });
@@ -140,8 +141,9 @@ function Ready(props: StrategyBuilderProps & { state: ScreenState<BuilderOptions
     dispatch({ type: "step", step: to });
     // Opening the correlation step is asking for it; an out-of-date result waits for Run again.
     if (to === "correlation" && model.candidates.length > 1 && (!model.correlation || (model.step === "candidates" && correlationChanges(model).length > 0))) {
-      run("correlation");
+      return run("correlation");
     }
+    return undefined;
   };
 
   // A reload on a later step: the check that step needs is not in the address, so it runs again.
@@ -192,16 +194,16 @@ function Ready(props: StrategyBuilderProps & { state: ScreenState<BuilderOptions
   const confirmSave = () => {
     const fit = model.fit;
     if (!fit || save.saving || saving.current) {
-      return;
+      return undefined;
     }
     const problems = nameProblems(save);
     if (problems.length > 0) {
       dispatchSave({ type: "invalid", problems });
-      return;
+      return undefined;
     }
     saving.current = true;
     dispatchSave({ type: "send" });
-    api.save(fit.run, nameOf(save), save.note.trim()).then(
+    return api.save(fit.run, nameOf(save), save.note.trim()).then(
       (version) => navigate(`/research/strategies/${encodeURIComponent(version.strategy)}?version=${version.version}`),
       (error: unknown) => {
         saving.current = false;
@@ -222,12 +224,8 @@ function Ready(props: StrategyBuilderProps & { state: ScreenState<BuilderOptions
       onStep={step}
       onCorrelate={() => run("correlation")}
       onFit={() => run("fit")}
-      onCancel={() => {
-        if (model.job) {
-          // A cancel that comes too late changes nothing: the job's own end arrives.
-          api.cancel(model.job.id).catch(() => undefined);
-        }
-      }}
+      // A cancel that comes too late changes nothing: the job's own end arrives.
+      onCancel={() => (model.job ? api.cancel(model.job.id).catch(() => undefined) : undefined)}
       onRetry={() => {
         if (model.fitError) {
           setAttempt((count) => count + 1);
