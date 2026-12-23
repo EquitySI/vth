@@ -1107,7 +1107,7 @@ the events `session`, `bar` and `stopped`. The codes, each an error of `live sta
 | `LIVE_SESSION_DEMO_ONLY` | the account is not proved to be a demo account |
 | `LIVE_SESSION_RUNNING` | the account has a session |
 | `LIVE_SESSION_NO_EVIDENCE` | the paper evidence is missing or too short |
-| `LIVE_SESSION_STATE` | the account or the state file cannot be read |
+| `LIVE_SESSION_STATE` | the account is not configured, or it or the state file cannot be read |
 | `LIVE_SESSION_SIGN_IN` | the sign-in ended |
 | `LIVE_SESSION_HALTED` | the account is halted |
 | `LIVE_SESSION_STOPPED` | a stop was asked for |
