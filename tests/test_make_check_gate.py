@@ -94,7 +94,7 @@ def fake_tools(folder: Path, failing: str) -> dict[str, str]:
     """Scripts for every tool of the gate that log their arguments; `failing` exits 1."""
     log = folder / "calls.log"
     assignments = {}
-    for name in ("CARGO", "RUFF", "MYPY", "PYTEST", "BUILD_SLOT"):
+    for name in ("CARGO", "RUFF", "MYPY", "PYTEST", "BUILD_SLOT", "LOGIC"):
         script = folder / name.lower()
         status = 1 if name == failing else 0
         body = f'echo "{name} $*" >> "{log}"\n'
@@ -132,7 +132,15 @@ def test_check_runs_every_step_with_the_slot_around_the_rust_build(tmp_path: Pat
         "MYPY vector_trading",
         "PYTEST -n 4 -m not slow and not serial",
         "PYTEST -p no:xdist -m serial and not slow",
+        "LOGIC --quick",
     ]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the fake tools are shell scripts")
+def test_a_failing_logic_step_fails_check(tmp_path: Path) -> None:
+    status, calls = run_gate(tmp_path, "check", failing="LOGIC")
+    assert status != 0
+    assert calls[-1] == "LOGIC --quick"
 
 
 @pytest.mark.skipif(os.name != "posix", reason="the fake tools are shell scripts")
