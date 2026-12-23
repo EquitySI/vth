@@ -1,29 +1,63 @@
 """Fixtures for every test (Spec 26 section 4.7, Spec 20 section 6).
 
 Every ``TestClient`` calls a loopback base URL, and the ``golden`` fixture compares a value with a
-file under ``tests/golden/`` or, on request, rewrites that file.
+file under ``tests/golden/`` or, on request, rewrites that file. The temporary folders of a run are
+on disk below ``~/.cache/vth-pytest``, in a folder of its own worktree.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import warnings
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
 from starlette.testclient import TestClient
 
 GOLDEN_ROOT = Path(__file__).resolve().parent / "golden"
+WORKTREE = Path(__file__).resolve().parent.parent
+TEMP_ROOT_VARIABLE = "PYTEST_DEBUG_TEMPROOT"
 
 
 class GoldenRewrittenWarning(UserWarning):
     """A golden file was rewritten because ``--update-golden`` or ``UPDATE_GOLDEN=1`` asked."""
 
 
+def use_worktree_temp_root(worktree: Path, environ: MutableMapping[str, str]) -> None:
+    """Point pytest at ``~/.cache/vth-pytest/<hash of the worktree>``, unless the caller chose.
+
+    pytest makes one numbered, locked folder per run below it, and a ``--basetemp`` still wins.
+    The root is outside the worktree because some tests need a folder that is in no repository.
+    """
+    if environ.get(TEMP_ROOT_VARIABLE):
+        return
+    name = hashlib.sha256(str(worktree).encode()).hexdigest()[:12]
+    root = Path.home() / ".cache" / "vth-pytest" / name
+    root.mkdir(parents=True, exist_ok=True)
+    unlock_killed_runs(root)
+    environ[TEMP_ROOT_VARIABLE] = str(root)
+
+
+def unlock_killed_runs(root: Path) -> None:
+    """Remove the lock of each run whose process is gone, so the next cleanup deletes its folder.
+
+    A killed run cannot remove its lock, and pytest would keep the folder for three days.
+    """
+    for lock in root.glob("pytest-of-*/pytest-*/.lock"):
+        # ValueError: a run that starts now has made its lock and not yet written its process id.
+        with suppress(OSError, ValueError):
+            if not psutil.pid_exists(int(lock.read_text(encoding="utf-8"))):
+                lock.unlink()
+
+
 def pytest_configure(config: pytest.Config) -> None:
+    use_worktree_temp_root(WORKTREE, os.environ)
     # Registered here, not in pyproject.toml, so a run that overrides the markers option keeps it.
     config.addinivalue_line(
         "markers",
