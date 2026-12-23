@@ -47,6 +47,7 @@ LIMIT = {
     "limit_price": "30000",
 }
 DEADLINE = 15.0
+START_WAIT = 60.0  # the start of the server took over 15 s on a very busy machine
 #: How long a run without the guard waits for a refusal that never comes before it lets the order
 #: go. The refusal comes within one 50 ms poll of the lock, but the call must first reach the lock,
 #: and on a busy machine a gateway command takes seconds to get there.
@@ -172,7 +173,8 @@ def serve(app: Any) -> Iterator[Server]:
     thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     thread.start()
     try:
-        assert wait_until(lambda: server.started), "the server did not start"
+        wait_until(lambda: server.started or not thread.is_alive(), START_WAIT)
+        assert server.started, "the server did not start"
         yield Server(server, port)
     finally:
         server.should_exit = True

@@ -42,9 +42,13 @@ def free_port() -> int:
         return port
 
 
-def wait_port(port: int, seconds: float = 30.0) -> None:
+def wait_port(port: int, proc: subprocess.Popen[bytes], seconds: float = 120.0) -> None:
+    """Wait until ``proc`` listens on ``port``. A worker needs 2 s of processor time to start,
+    which took up to 23 s on a busy machine, so the limit is wide and an early end is told."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f"the worker ended with exit code {proc.returncode} at its start")
         with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), 0.5):
             return
         time.sleep(0.05)
@@ -146,7 +150,7 @@ class WorkerProcess:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        wait_port(self.port)
+        wait_port(self.port, self.proc)
 
     def children(self) -> list[int]:
         """The job children of this worker process (Linux)."""
