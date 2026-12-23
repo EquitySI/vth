@@ -183,7 +183,7 @@ function Pinned({ show }: { show: StrategyShow }) {
     },
   ];
   return (
-    <Card title={`What @${version.version} pins`} headingLevel={2} padding={3}>
+    <Card title={`What @${version.version} pins`} headingLevel={2}>
       <Facts groups={groups} />
     </Card>
   );
@@ -198,7 +198,6 @@ function Compare({ show, compare, diff, onCompare, onRetryDiff }: VersionsTabPro
   return (
     <Card
       title={`${older} compared with ${newer}`}
-      padding={3}
       actions={
         <>
           <Select

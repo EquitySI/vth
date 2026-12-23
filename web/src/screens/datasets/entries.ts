@@ -1,5 +1,6 @@
 import type { DatasetRow } from "../../design/contract/datasets";
 import type { Tone } from "../../design/primitives";
+import { missingOf } from "./format";
 
 // The state of a dataset in words, its actions, and the addresses the datasets section links to.
 
@@ -9,7 +10,8 @@ export const SYMBOL_LIST_PAGE = true;
 export function statusText(row: Pick<DatasetRow, "state" | "job">): string {
   switch (row.state) {
     case "downloading":
-      return `Downloading ${row.job?.percent ?? 0} %`;
+      // A download another window or a terminal started has no percent here.
+      return row.job ? `Downloading ${row.job.percent} %` : "Downloading";
     case "failed":
       return "Failed";
     case "downloaded":
@@ -26,10 +28,11 @@ export const STATUS_TONE: Record<DatasetRow["state"], Tone> = {
   not_downloaded: "default",
 };
 
-export type RowAction = "cancel" | "download" | "open" | "refresh" | "symbols" | "plugin" | "follow" | "export" | "delete";
+export type RowAction = "cancel" | "download" | "missing" | "open" | "refresh" | "symbols" | "plugin" | "follow" | "export" | "delete";
 
-/** What a row offers (Spec 16 section 18.12), in the order it is drawn. A market row is downloaded by its id; a dataset
- * of another kind keeps Open, Refresh, Export and Delete. */
+/** What a row offers (Spec 16 section 18.12), in the order it is drawn. A market row is downloaded by its id, and while it
+ * lacks symbols of its list it offers those in place of Update; a dataset of another kind keeps Open, Refresh, Export and
+ * Delete. */
 export function actionsOf(row: DatasetRow): RowAction[] {
   const market = row.kind === "market";
   const symbols: RowAction[] = market && SYMBOL_LIST_PAGE ? ["symbols"] : [];
@@ -41,7 +44,7 @@ export function actionsOf(row: DatasetRow): RowAction[] {
     case "failed":
       return market ? ["download", ...symbols] : row.file === null ? [] : ["open", ...(row.refreshable ? (["refresh"] as const) : []), "export", "delete"];
     case "downloaded":
-      return ["open", ...(row.refreshable ? (["refresh"] as const) : []), ...symbols, "export", "delete"];
+      return ["open", ...(market && missingOf(row).length > 0 ? (["missing"] as const) : row.refreshable ? (["refresh"] as const) : []), ...symbols, "export", "delete"];
   }
 }
 
@@ -49,6 +52,8 @@ export function actionLabel(row: DatasetRow, action: RowAction): string {
   switch (action) {
     case "cancel":
       return "Cancel";
+    case "missing":
+      return `Download ${missingOf(row).length} missing`;
     case "open":
       return "Open";
     case "refresh":
@@ -102,5 +107,5 @@ export const symbolListAddress = (market: string): string => `/research/datasets
 
 export const datasetAddress = (id: string): string => `/research/datasets/${encodeURIComponent(id)}`;
 
-/** The download form for a venue that is no broker market (S-14). */
+/** The download form (S-14). */
 export const DOWNLOAD_ADDRESS = "/research/datasets/download";

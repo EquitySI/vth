@@ -12,7 +12,7 @@ export function advancedRows(model: BuilderModel): [string, string][] {
     ["Fill at", settings.fill_at === "NEXT_OPEN" ? "Next open" : "Next close"],
     ["Fees", model.profile ? `From the profile ${model.profile}` : "From the profile you choose"],
     ["Slippage", `${settings.slippage_bps} bps`],
-    ["Max gross leverage", `${settings.max_gross_leverage}x`],
+    ["Leverage", `${settings.max_gross_leverage}, stops off`],
     ["Walk-forward window", `${settings.window_days} days, ${settings.mode}`],
     ["Walk-forward step", `${settings.step_days} days`],
     ["Embargo", `${settings.embargo_days} days`],
@@ -33,7 +33,7 @@ export function AdvancedFold({ model }: { model: BuilderModel }) {
         </SettingList>
         <Stack direction="row" gap={2} align="center" wrap>
           <Badge label="Not editable here" quiet />
-          <Text size="sm" tone="muted">The fit uses these defaults; none has been validated on data. The holdout is looked at on purpose, once, after the fit.</Text>
+          <Text size="sm" tone="muted">The fit uses these. The holdout is looked at on purpose, once, after the fit.</Text>
         </Stack>
       </Stack>
     </Disclosure>

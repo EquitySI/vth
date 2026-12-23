@@ -43,7 +43,7 @@ export function MembersTable({ fit }: { fit: StrategyFit }) {
   const left = fit.members.length - members.length;
   const total = fit.metrics?.out_of_sample.total_return ?? null;
   return (
-    <Card title="Members" actions={<Text size="sm" tone="muted">Weight and risk share of the next weights; standalone is the member alone, out of sample</Text>} padding={3}>
+    <Card title="Members" actions={<Text size="sm" tone="muted">Weight and risk share of the next weights; standalone is the member alone, out of sample</Text>}>
       <Stack gap={2}>
         {members.map((member) => (
           <Stack key={member.alpha} gap={2}>

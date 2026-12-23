@@ -19,11 +19,10 @@ import {
   useDevice,
   type DenseColumn,
 } from "../../design/primitives";
-import { TYPE_LABEL } from "../datasets/format";
 import { formatCount, formatDate, formatMoney, plural } from "../shared/format";
 import { FIND_LIMIT, LIST_LIMIT, gapsOf, headerWords, leftBehind, visibleSymbols, type Gap, type ListEdit, type SymbolListData } from "./model";
 
-// S-48: the symbols of one broker's market, shared by its 1m and 1d datasets (Spec 16 section 18.44). The PC adds, removes and
+// S-48: the symbols of one dataset name, shared by its 1m and 1d datasets (Spec 16 section 18.44). The PC adds, removes and
 // resets; the tablet and the phone only read.
 
 export interface SymbolListHandlers {
@@ -97,7 +96,7 @@ function Gaps({ data, props }: { data: SymbolListData; props: SymbolListViewProp
               {gapWords(gap)}
             </Text>
             {pc && gap.state === "downloaded" && gap.missing.length > 0 ? (
-              <Button size="sm" variant="secondary" label="Refresh" context={gap.id} disabled={props.edit.busy} onPress={() => props.onRefresh(gap.id)} />
+              <Button size="sm" variant="secondary" label="Download missing" context={gap.id} disabled={props.edit.busy} onPress={() => props.onRefresh(gap.id)} />
             ) : null}
             {pc && (gap.state === "not_downloaded" || gap.state === "failed") ? (
               <Button size="sm" variant="secondary" label="Download" context={gap.id} onPress={() => props.onDownload(gap.id)} />
@@ -207,7 +206,7 @@ export function SymbolListView(props: SymbolListViewProps) {
 
   return (
     <Screen
-      title={`${market.broker_name} ${TYPE_LABEL[market.type]} symbols`}
+      title={`${market.id} symbols`}
       subtitle={`${market.currency}, ${plural(market.symbols.length, "symbol")}. ${headerWords(market, formatDate)}. A download fetches only these.`}
       back={back}
       large
@@ -250,7 +249,7 @@ export function SymbolListView(props: SymbolListViewProps) {
                 search={{
                   query: edit.adding.query,
                   onQuery: props.onFind,
-                  note: `Search the symbols of ${market.broker_name}`,
+                  note: `Search the symbols of ${market.id}`,
                   empty: edit.adding.query === "" ? "Type a symbol or a name" : edit.adding.found === null ? "Searching..." : "Nothing found",
                 }}
                 onChange={props.onAdd}
@@ -284,7 +283,7 @@ export function SymbolListView(props: SymbolListViewProps) {
       {pc && full ? <Text size="sm" tone="warning">{`The list holds ${LIST_LIMIT} symbols, the most a download takes. Remove one to add another.`}</Text> : null}
       {rows.length === 0 ? (
         <EmptyState icon="filter" title="No symbol of the list matches" action={{ label: "Clear search", onPress: () => props.onSearch(""), variant: "secondary" }}>
-          <Text tone="muted">{pc ? "Add symbol searches everything the broker lists." : "Change the search."}</Text>
+          <Text tone="muted">{pc ? "Add symbol searches everything the plugin lists." : "Change the search."}</Text>
         </EmptyState>
       ) : (
         <Symbols market={market} rows={rows} props={props} />

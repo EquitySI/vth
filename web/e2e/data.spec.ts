@@ -1,63 +1,96 @@
 import { expect, test, type Page } from "@playwright/test";
 import { cli, download } from "./cli";
 
-// `make web-e2e` seeds this bot with the fake claude harness; its dock narrows the page.
-const BOT = process.env.VT_E2E_BOT ?? "analyst-e2e";
-
 const shots = process.env.VT_SHOTS ?? "";
 const shot = async (page: Page, name: string) => {
   if (shots) await page.screenshot({ path: `${shots}/${name}.png` });
 };
 
-async function chooseSynthetic(page: Page) {
-  await page.goto("/research/datasets/download");
-  await page.getByRole("button", { name: "Synthetic (offline)" }).click();
-  await expect(page.getByText("ALPHA", { exact: true }).first()).toBeVisible();
+/** Wide, with the Agent Dock closed: every column of the list has room. */
+async function wide(page: Page) {
+  await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 560, bot: "father", sessionByBot: {}, sendContext: true })));
+  await page.setViewportSize({ width: 1700, height: 1000 });
 }
 
-test("DNSE is offered first, with tradable and data-only markets marked", async ({ page }) => {
+test("the download form opens on a dataset with a list, and a download that cannot reach its source says why", async ({ page }) => {
   await page.goto("/research/datasets/download");
-  await expect(page.getByRole("button", { name: /DNSE/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: /^HOSE stocks/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: /^VN30 futures/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Indices \(data only\)/ })).toBeVisible();
-  await expect(page.getByText("data only", { exact: true }).first()).toBeVisible();
-  await shot(page, "download-dnse");
+  await expect(page.getByRole("heading", { level: 1, name: "Download data" })).toBeVisible();
+  // The first dataset is picked, and its id is in the address; no form of a venue is left.
+  // The first read of the list of a server that has just started takes a while.
+  await expect(page).toHaveURL(/\/datasets\/download\?dataset=[a-z0-9_]+$/, { timeout: 60_000 });
+  await expect(page.getByRole("radio", { name: "Symbols of a venue" })).toHaveCount(0);
+
+  // A dataset no other test reads: its row says Failed from here on.
+  await page.goto("/research/datasets/download?dataset=binance_perp_1m");
+  await expect(page.getByText("Built in. No plugin adds it.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Symbol list: / })).toBeVisible();
+  await page.getByRole("textbox", { name: "From" }).fill("2024-01-01");
+  await page.getByRole("textbox", { name: "To" }).fill("2024-02-01");
+  await page.getByRole("button", { name: "Check" }).click();
+  await expect(page.getByText("Rows and size", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/^At most \d[\d,]* rows$/)).toBeVisible();
+  await expect(page.getByText("Range", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByText("Download job", { exact: true })).toBeVisible();
+  await shot(page, "download-job");
+  // The server's web requests go to a closed port: the job ends as failed, with the reason and what to do next.
+  await expect(page.getByText("The download failed")).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByText("binance_perp_1m is as it was: nothing was written.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await page.getByRole("button", { name: "Change the form" }).click();
+  await expect(page.getByRole("textbox", { name: "From" })).toHaveValue("2024-01-01");
+  await shot(page, "download-failed");
 });
 
-test("download shows a progress bar with a percentage and ends with the dataset", async ({ page, request }) => {
-  await chooseSynthetic(page);
-  await page.getByRole("button", { name: /Select all shown/ }).click();
-  await page.getByRole("checkbox", { name: /Keep it live/ }).uncheck(); // not live: a 1-minute backfill to today would be huge
-  await page.locator("select").first().selectOption("1m"); // interval
-  await page.locator('input[type="date"]').first().fill("2024-01-01");
-  await page.locator('input[type="date"]').nth(1).fill("2024-02-15");
-  await page.getByRole("button", { name: /^Download \d+ symbols/ }).click();
-  const panel = page.getByLabel("download progress");
-  await expect(panel).toBeVisible();
-  await expect(panel.getByText("Downloading…")).toBeVisible();
-  await expect(panel.getByText(/^\d+%$/).first()).toBeVisible();
-  await shot(page, "download-progress");
-  await expect(panel.getByText("Download complete")).toBeVisible({ timeout: 120_000 });
-  await expect(panel.getByText("100%")).toBeVisible();
-  await shot(page, "download-done");
-  await cli(request, ["data", "delete", "synthetic_random-walk_1m"]);
-});
-
-test("jobs tray shows a running download on another page", async ({ page }) => {
-  await chooseSynthetic(page);
-  await page.getByRole("button", { name: /Select all shown/ }).click();
-  await page.getByRole("checkbox", { name: /Keep it live/ }).uncheck();
-  await page.locator("select").first().selectOption("1m");
-  await page.locator('input[type="date"]').first().fill("2024-01-01");
-  await page.locator('input[type="date"]').nth(1).fill("2024-03-01");
-  await page.getByRole("button", { name: /^Download \d+ symbols/ }).click();
+test("an update started from the list shows its percent there and in the Jobs list of another page", async ({ page, request }) => {
+  await wide(page);
+  // One minute bars from two days of a past year: the update brings them to today, which takes a while.
+  await download(request, "e2e_update", ["ALPHA", "BRAVO"], "1m", "2024-01-01", "2024-01-03");
+  await page.goto("/research/datasets?q=e2e_update");
+  const row = page.getByRole("table", { name: "Datasets" }).getByRole("row").filter({ hasText: "e2e_update" });
+  await row.getByRole("button", { name: "Actions of e2e_update" }).click();
+  await page.getByRole("menuitem", { name: "Update", exact: true }).click();
+  await expect(row.getByText(/^Downloading/)).toBeVisible();
+  await shot(page, "datasets-updating");
   await page.getByRole("navigation", { name: "Research views" }).getByRole("link", { name: "Runs", exact: true }).click();
-  // The jobs of the browser are in the top bar's Jobs list.
   await page.getByRole("button", { name: /^Jobs/ }).click();
-  await expect(page.getByText(/download synthetic/).first()).toBeVisible();
+  const jobs = page.getByRole("dialog", { name: /jobs/i });
+  await expect(jobs.getByText(/e2e_update/).first()).toBeVisible();
   await shot(page, "jobs-tray");
-  await cli(page.request, ["data", "delete", "synthetic_random-walk_1m"]);
+  const stop = jobs.getByRole("button", { name: /^(Cancel|Stop)/ }).first();
+  if (await stop.isVisible()) await stop.click().catch(() => undefined);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await cli(request, ["data", "delete", "e2e_update"])).ok(), { timeout: 60_000 }).toBe(true);
+});
+
+test("a dataset another window downloads appears in the open list, marked New", async ({ page, request }) => {
+  await wide(page);
+  await page.goto("/research/datasets?q=e2e_other");
+  await expect(page.getByText("No dataset matches")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Clear filters" }).first()).toBeVisible();
+  await download(request, "e2e_other", ["ALPHA"]);
+  const row = page.getByRole("table", { name: "Datasets" }).getByRole("row").filter({ hasText: "e2e_other" });
+  await expect(row.getByText("New", { exact: true })).toBeVisible({ timeout: 40_000 });
+  await shot(page, "datasets-new");
+  await cli(request, ["data", "delete", "e2e_other"]);
+});
+
+test("Follow keeps a dataset current from the list, and is turned off there", async ({ page, request }) => {
+  await wide(page);
+  await download(request, "e2e_follow", ["ALPHA"]);
+  await page.goto("/research/datasets?q=e2e_follow");
+  const row = page.getByRole("table", { name: "Datasets" }).getByRole("row").filter({ hasText: "e2e_follow" });
+  const follow = async () => {
+    await row.getByRole("button", { name: "Actions of e2e_follow" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Follow" }).click();
+  };
+  await follow();
+  await expect(page.getByText(/^e2e_follow is followed: /)).toBeVisible({ timeout: 30_000 });
+  await expect(row.getByText(/^(Following|Not updating)$/)).toBeVisible();
+  await shot(page, "datasets-followed");
+  await follow();
+  await expect(page.getByText(/^e2e_follow is no longer followed\./)).toBeVisible({ timeout: 30_000 });
+  await expect.poll(async () => (await cli(request, ["data", "delete", "e2e_follow"])).ok(), { timeout: 60_000 }).toBe(true);
 });
 
 test("view data: query with a filter, stats, the chart, and a merged dataset", async ({ page, request }) => {
@@ -90,36 +123,6 @@ test("view data: query with a filter, stats, the chart, and a merged dataset", a
   for (const id of ["e2e_a", "e2e_b", "e2e_ab"]) await cli(request, ["data", "delete", id]);
 });
 
-test("a download is kept live: the feed runs, shows prices and can be stopped", async ({ page, request }) => {
-    await cli(request, ["data", "delete", "synthetic_random-walk_1d"]);
-  await chooseSynthetic(page);
-  await page.getByRole("button", { name: /Select all shown/ }).click();
-  await expect(page.getByRole("checkbox", { name: /Keep it live/ })).toBeChecked(); // live is the default
-  const recent = new Date(Date.now() - 12 * 86400_000).toISOString().slice(0, 10);
-  await page.locator('input[type="date"]').first().fill(recent);
-  await page.locator('input[type="date"]').nth(1).fill(new Date(Date.now() - 3 * 86400_000).toISOString().slice(0, 10));
-  await page.getByRole("button", { name: /^Download \d+ symbols/ }).click();
-  const panel = page.getByLabel("download progress");
-  await expect(panel.getByText("Realtime feed running")).toBeVisible({ timeout: 60_000 });
-  // The running feed is a job: the top bar's Jobs list shows it.
-  await page.getByRole("button", { name: /^Jobs/ }).click();
-  await expect(page.getByRole("dialog", { name: /jobs/i }).getByText(/live/i).first()).toBeVisible();
-  await page.keyboard.press("Escape");
-  await shot(page, "live-running");
-  await page.getByRole("navigation", { name: "Research views" }).getByRole("link", { name: "Datasets", exact: true }).click();
-  await expect(page.getByText("Live", { exact: true }).first()).toBeVisible();
-  await page.getByRole("button", { name: "Open synthetic_random-walk_1d" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "synthetic_random-walk_1d" })).toBeVisible();
-  await expect(page.getByText("Live", { exact: true }).first()).toBeVisible();
-  await expect(page.getByRole("table", { name: "Rows of the dataset" }).locator("tbody tr").first()).toBeVisible({ timeout: 30_000 });
-  await shot(page, "live-prices");
-  // the feed is a job: its Cancel in the Jobs list stops it
-  await page.getByRole("button", { name: /^Jobs/ }).click();
-  await page.getByRole("dialog", { name: /jobs/i }).getByRole("button", { name: /^(Cancel|Stop)/ }).first().click();
-  await page.keyboard.press("Escape");
-    await cli(request, ["data", "delete", "synthetic_random-walk_1d"]);
-});
-
 test("two venue-named symbols merged into one dataset: the page lists both", async ({ page, request }) => {
   await download(request, "e2e_cmp_a", ["ALPHA"]);
   await download(request, "e2e_cmp_b", ["BRAVO"]);
@@ -147,12 +150,10 @@ test("the list: example datasets and every broker market, a start dialog that is
     if (/^https?:/.test(call.url()) && new URL(call.url()).origin !== origin) outside.push(call.url());
   });
   await download(request, "e2e_list", ["ALPHA", "BRAVO"]);
-  // Wide, with the Agent Dock closed: every column of the list has room.
-  await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 560, bot: "father", sessionByBot: {}, sendContext: true })));
-  await page.setViewportSize({ width: 1700, height: 1000 });
+  await wide(page);
 
   await page.goto("/research/datasets");
-  await expect(page.getByRole("heading", { level: 1, name: "Datasets" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Data" })).toBeVisible();
   const list = page.getByRole("table", { name: "Datasets" });
   await expect(list.getByText("sample_panel", { exact: true })).toBeVisible();
   await expect(list.getByText("e2e_list", { exact: true })).toBeVisible();
@@ -162,7 +163,8 @@ test("the list: example datasets and every broker market, a start dialog that is
   }
   const binance = list.getByRole("row").filter({ hasText: "binance_spot_1d" });
   await expect(binance.getByText("Not downloaded")).toBeVisible();
-  await expect(binance.getByText("binance spot-usdt")).toBeVisible();
+  await expect(binance.getByText("OHLCV")).toBeVisible();
+  for (const gone of ["Venue", "Memory"]) await expect(list.getByRole("columnheader", { name: gone })).toHaveCount(0);
   await expect(binance.getByText("0 of 3")).toBeVisible();
   await shot(page, "datasets-list");
 
@@ -208,39 +210,6 @@ test("a market row's list file is read: the symbols its dataset lacks are counte
     expect(row?.state).toBe("not_downloaded");
     expect(row?.listed.length).toBeGreaterThan(0);
   }
-});
-
-/** The width of each market card of the picked source, and the width of the page's scroll area. */
-async function cardWidths(page: Page): Promise<number[]> {
-  const cards = page.getByTestId("market-cards").getByRole("button");
-  await expect(cards.first()).toBeVisible();
-  return cards.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().width));
-}
-
-test("download source cards keep a readable width at 1400 px with the dock open (QA-04 BUG-15)", async ({ page }) => {
-  await page.setViewportSize({ width: 1400, height: 900 });
-  await page.goto("/research/datasets/download");
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: new RegExp(BOT.split("-")[0]!, "i") }).first().click();
-  await page.goBack();
-  const dock = page.getByTestId("bot-dock");
-  await expect(dock.getByLabel("Message", { exact: true })).toBeEnabled();
-  await page.getByRole("button", { name: "Synthetic (offline)" }).click();
-  const widths = await cardWidths(page);
-  expect(widths.length).toBeGreaterThanOrEqual(2);
-  for (const width of widths) expect(width).toBeGreaterThanOrEqual(220);
-  await shot(page, "download-cards-1400-dock");
-});
-
-// The narrowest PC window: below it the web is the app, where this page lands on Chat (SH-14).
-test("download source cards at 1024 px are each at least 220 px wide, with no sideways scroll", async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 768 });
-  await page.goto("/research/datasets/download");
-  await page.getByRole("button", { name: "Synthetic (offline)" }).click();
-  const widths = await cardWidths(page);
-  expect(widths.length).toBeGreaterThanOrEqual(2);
-  for (const width of widths) expect(width).toBeGreaterThanOrEqual(220);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await shot(page, "download-cards-1024");
 });
 
 test("the list's source and filters, the Storage panel, and a dataset's explore bar with its candles", async ({ page, request }) => {

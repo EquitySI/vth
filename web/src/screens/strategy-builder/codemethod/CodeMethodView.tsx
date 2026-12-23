@@ -22,8 +22,8 @@ import {
 import { formatCount, plural } from "../../shared/format";
 import type { CodeTemplate } from "./client";
 import {
+  BLOCKED_BADGE,
   CHECK_ONLY,
-  CHECK_ONLY_BADGE,
   CODE_TABS,
   NEVER_RUN,
   PROBLEM_PAGE,
@@ -58,7 +58,7 @@ export interface CodeMethodViewProps {
   onTemplate: (id: string) => void;
   onTab: (tab: CodeTab) => void;
   onSource: (source: string) => void;
-  onCheck: () => void;
+  onCheck: () => unknown;
   onLine: (line: number) => void;
   onMore: () => void;
   onRetryTemplates: () => void;
@@ -69,9 +69,8 @@ export function Warnings() {
   return (
     <Stack gap={1}>
       <Stack direction="row" gap={2} align="center" wrap>
-        <Badge label={CHECK_ONLY_BADGE} tone="warning" icon="shield" />
-        <Badge label={NEVER_RUN} tone="info" quiet />
-        <Badge label="Not saved" quiet />
+        <Badge label={NEVER_RUN} tone="info" icon="shield" />
+        <Badge label={BLOCKED_BADGE} tone="danger" quiet />
       </Stack>
       <Text size="sm" tone="muted">{CHECK_ONLY}</Text>
     </Stack>
@@ -191,7 +190,12 @@ function Params({ model }: CodeMethodViewProps) {
   }
   const params = model.result.params;
   if (params.length === 0) {
-    return <Text tone="muted">This method has no parameters: its signature is only returns and previous.</Text>;
+    return (
+      <Stack gap={2}>
+        <Text tone="muted">This method has no parameters: its signature is only returns and previous.</Text>
+        <RangeNote />
+      </Stack>
+    );
   }
   const columns: Column<Param>[] = [
     { key: "name", header: "Name", primary: true, keep: true, cell: (param) => <Text variant="mono" weight="medium" nowrap>{param.name}</Text> },
@@ -209,12 +213,21 @@ function Params({ model }: CodeMethodViewProps) {
       header: "Choices",
       cell: (param) => (param.choices && param.choices.length > 0 ? <Text variant="mono" size="sm">{param.choices.join(", ")}</Text> : <Text tone="muted">-</Text>),
     },
+    { key: "range", header: "Range", cell: () => <Text size="sm" tone="muted">Needs a new declaration</Text> },
   ];
   return (
     <Stack gap={2}>
       <Table label="Parameters of the method" columns={columns} rows={params} rowKey={(param) => param.name} dense />
-      <Text size="sm" tone="muted">The signature gives each parameter a type and a default; a range cannot be declared in code.</Text>
+      <RangeNote />
     </Stack>
+  );
+}
+
+function RangeNote() {
+  return (
+    <Text size="sm" tone="muted">
+      A range cannot be declared in code today: the signature gives a type and a default, nothing more. The Range column stays empty until a new declaration exists.
+    </Text>
   );
 }
 
@@ -224,7 +237,6 @@ function Sample({ model }: CodeMethodViewProps) {
   return (
     <Stack gap={2}>
       <Stack direction="row" gap={2} align="center" wrap>
-        <Badge label={CHECK_ONLY_BADGE} tone="warning" quiet />
         <Text size="sm" tone="muted">No sample weights</Text>
       </Stack>
       <Notice tone="info" title="The sample check is check only">

@@ -1,19 +1,26 @@
 import { useNavigate } from "react-router-dom";
 import { UpdatingMark } from "../design/primitives";
+import { useAddressState } from "../components/workspace/useAddressState";
 import { DownloadData } from "../screens/download-data/DownloadData";
 import { placementWiring } from "../screens/workers/placement/wiring";
 
-export { type BatchRow, batchLegs, batchProblems, batchRequest, panelName, templateName } from "../screens/download-data/batch";
+const now = () => new Date().toISOString();
 
-/** Download new data (S-14, Spec 16 section 18.14): the form of a venue that is no broker market. A broker market is downloaded
- * by its id from the dataset list. */
+/** Download data (S-14, Spec 16 section 18.14): the symbols of a list into a dataset, `?dataset=<id>` picks it. */
 export function Download() {
   const navigate = useNavigate();
+  const [address, setAddress] = useAddressState({ dataset: "" });
   return (
     <>
       {/* The shell does not mount the mark yet; a read again that keeps the data says "Updating" here. */}
       <UpdatingMark />
-      <DownloadData navigate={(to) => navigate(to)} placement={placementWiring(navigate)} />
+      <DownloadData
+        now={now}
+        dataset={address.dataset}
+        onDataset={(dataset) => setAddress({ dataset }, { replace: true })}
+        navigate={(to) => navigate(to)}
+        placement={placementWiring(navigate)}
+      />
     </>
   );
 }

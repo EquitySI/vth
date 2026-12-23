@@ -183,11 +183,13 @@ export interface ProfileTableProps {
   onSort: (key: string) => void;
   onClearPicks: () => void;
   onRowAction: (row: ProfileRow, action: ProfileAction) => void;
+  loading?: boolean | undefined;
+  slow?: boolean | undefined;
   empty?: ReactNode;
   footer?: DataFooter | undefined;
 }
 
-export function ProfileTable({ rows, address, current, choice, onOpen, onPick, onSort, onClearPicks, onRowAction, empty, footer }: ProfileTableProps) {
+export function ProfileTable({ rows, address, current, choice, onOpen, onPick, onSort, onClearPicks, onRowAction, loading, slow, empty, footer }: ProfileTableProps) {
   return (
     <DataTable
       label="Profiles"
@@ -195,6 +197,8 @@ export function ProfileTable({ rows, address, current, choice, onOpen, onPick, o
       rows={rows}
       rowKey={(row) => row.id}
       choice={choice}
+      loading={loading}
+      slow={slow}
       empty={empty}
       onOpen={(row) => onOpen(row.id)}
       openLabel={(row) => `Open the rules of ${row.id}`}

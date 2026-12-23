@@ -313,6 +313,7 @@ export function createStrategiesApi(): StrategiesClient {
                   start: entry.start.slice(0, 10),
                   end: entry.end.slice(0, 10),
                   venue: entry.source && entry.market ? { source: entry.source, market: entry.market } : null,
+                  symbols: entry.symbols,
                 },
               ]
             : [],

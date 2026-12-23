@@ -58,7 +58,7 @@ export interface StrategyDetailViewProps {
   onReproduce: () => unknown;
   onRefit: () => void;
   /** Start a paper session of the version shown (`paper start --strategy NAME@V`, simulated). */
-  onStartPaper?: (() => void) | undefined;
+  onStartPaper: () => void;
   /** `target` is the `assign` of the address: "NAME@V", "rollback" or "none". It opens the dialog; nothing is sent here. */
   onSwitch: (account: string, target: string) => void;
   onCancelJob: () => void;
@@ -176,7 +176,7 @@ export function StrategyDetailView(props: StrategyDetailViewProps) {
             onRetryDiff={props.onRetryDiff}
           />
         ) : null}
-        {place.view === "runs" ? <RunsTab show={show} onSwitch={props.onSwitch} onNavigate={onNavigate} /> : null}
+        {place.view === "runs" ? <RunsTab show={show} onSwitch={props.onSwitch} onStartPaper={props.onStartPaper} onNavigate={onNavigate} /> : null}
       </Tabs>
       {props.dialog}
     </Screen>
@@ -214,7 +214,7 @@ function Actions(props: StrategyDetailViewProps & { data: DetailData }) {
       <Stack direction="row" gap={2} align="center" wrap>
         <Button label="Reproduce" context={ref} variant="secondary" disabled={busy} onPress={props.onReproduce} />
         <Button label="Refit" context={ref} variant="secondary" popup="dialog" disabled={busy} onPress={props.onRefit} />
-        {props.onStartPaper ? <Button label="Start paper" context={`with ${ref}`} variant="secondary" popup="dialog" onPress={props.onStartPaper} /> : null}
+        <Button label="Start paper" context={`with ${ref}`} variant="secondary" popup="dialog" onPress={props.onStartPaper} />
         <Menu
           label="Switch an account"
           align="end"
@@ -257,7 +257,7 @@ function JobStatus({ job, onCancelJob, onDismissJob, onReproduce, onRefit }: Str
   }
   const percent = job.job?.percent ?? null;
   return (
-    <Card padding={3}>
+    <Card>
       <Stack gap={2}>
         <Stack direction="row" gap={2} align="center" justify="between" wrap>
           <Text announce>{`${what}${percent === null ? "" : `, ${percent} %`}`}</Text>

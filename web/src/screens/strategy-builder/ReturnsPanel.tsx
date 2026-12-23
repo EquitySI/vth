@@ -1,9 +1,12 @@
 import { useCallback, useRef, useState } from "react";
 import { strategiesReturns, type ReturnsCandidate, type ReturnsView } from "../../api/strategies";
-import { Badge, Button, Card, Notice, Skeleton, Stack, Table, Text } from "../../design/primitives";
+import { Badge, Button, Card, HeatGrid, Notice, Skeleton, Stack, Table, Text } from "../../design/primitives";
 import { errorText } from "../../api/cli";
 import { formatCount, formatDate, formatPercent } from "../shared/format";
 import { SLOW_AFTER_MS } from "../shared/state";
+import { COMPACT_FROM, VISIBLE_ROWS } from "./CorrelationStep";
+import { ToDo } from "./parts";
+import { ReturnsNote } from "./ReturnsNote";
 import { REFUSAL, candidateOf, correlationText, dailyPercent, periodLine, refusalOf, type ReturnsRefusal } from "./returns";
 
 // The answer of `strategies returns` under the Candidates step: the period the candidates share, each candidate's own
@@ -24,13 +27,13 @@ export function useReturnsView(ask: typeof strategiesReturns = strategiesReturns
   const show = useCallback(
     (target: string, candidates: readonly string[]) => {
       if (asking.current) {
-        return;
+        return undefined;
       }
       const asked = [...candidates];
       asking.current = true;
       setState({ status: "loading", slow: false });
       const slow = setTimeout(() => setState((now) => (now.status === "loading" ? { status: "loading", slow: true } : now)), SLOW_AFTER_MS);
-      ask(target, asked).then(
+      return ask(target, asked).then(
         (view) => setState({ status: "ready", view, asked }),
         (error: unknown) => {
           const refusal = refusalOf(error);
@@ -44,17 +47,6 @@ export function useReturnsView(ask: typeof strategiesReturns = strategiesReturns
     [ask],
   );
   return { state, show };
-}
-
-function Labels() {
-  return (
-    <Stack direction="row" gap={2} wrap>
-      <Badge label="Research only" tone="info" />
-      <Badge label="No profile" quiet />
-      <Badge label="Not saved" quiet />
-      <Badge label="Cannot run on an account" quiet />
-    </Stack>
-  );
 }
 
 function Candidates({ view }: { view: ReturnsView }) {
@@ -78,30 +70,24 @@ function Candidates({ view }: { view: ReturnsView }) {
   );
 }
 
-type MatrixRow = { name: string; values: (number | null)[] };
-
 function Correlation({ view }: { view: ReturnsView }) {
   const { names, matrix } = view.correlation;
   if (names.length < 2) {
     return <Text size="sm" tone="muted">One candidate: there is no pair to correlate.</Text>;
   }
-  const rows: MatrixRow[] = names.map((name, at) => ({ name, values: matrix[at] ?? [] }));
   return (
-    <Table
-      label="Correlation of the daily returns"
-      dense
-      rows={rows}
-      rowKey={(row: MatrixRow) => row.name}
-      columns={[
-        { key: "name", header: "Candidate", primary: true, keep: true, cell: (row: MatrixRow) => <Text weight="medium">{row.name}</Text> },
-        ...names.map((name, at) => ({
-          key: `c${at}`,
-          header: name,
-          align: "end" as const,
-          cell: (row: MatrixRow) => <Text variant="number">{correlationText(row.values[at] ?? null)}</Text>,
-        })),
-      ]}
-    />
+    <Stack gap={2}>
+      <Text weight="medium">Correlation of daily returns</Text>
+      <HeatGrid
+        label="Correlation of the candidates, every shared day"
+        names={names}
+        values={matrix}
+        format={correlationText}
+        compact={names.length > COMPACT_FROM}
+        visibleRows={names.length > VISIBLE_ROWS ? VISIBLE_ROWS : undefined}
+        missing={{ text: "unknown", reason: () => "too few shared days" }}
+      />
+    </Stack>
   );
 }
 
@@ -124,10 +110,7 @@ function Refused({ refusal, asked }: { refusal: ReturnsRefusal; asked: string[] 
           <Text>{refusal.message}</Text>
         )}
         {words ? (
-          <Stack gap={0}>
-            <Text weight="medium">What to do</Text>
-            <Text>{words.todo}</Text>
-          </Stack>
+          <ToDo>{words.todo}</ToDo>
         ) : null}
         <Text size="sm" tone="muted">Nothing was saved.</Text>
       </Stack>
@@ -166,7 +149,7 @@ export function ReturnsPanel({ state, onRetry, onMakeStrategy }: ReturnsPanelPro
       actions={<Button label="Make a strategy from this" variant="secondary" size="sm" onPress={onMakeStrategy} />}
     >
       <Stack gap={3}>
-        <Labels />
+        <ReturnsNote />
         <Text weight="medium">{periodLine(view)}</Text>
         <Stack gap={1}>
           {view.notes.map((note) => (

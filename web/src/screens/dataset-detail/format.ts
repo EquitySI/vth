@@ -1,12 +1,4 @@
-import type { DatasetRow } from "../../design/contract/datasets";
-import { venueLabel } from "../datasets/format";
 import { EMPTY, formatDateTime, formatPercent } from "../shared/format";
-
-/** What the header names (Spec 16 section 18.13): the venue and the bar size, "binance spot-usdt, 60m"; a dataset of no
- * venue says "Unknown venue", a panel "Panel", a sample "Generated sample". */
-export function datasetTitle(dataset: Pick<DatasetRow, "kind" | "venues" | "source" | "market" | "interval">): string {
-  return `${venueLabel(dataset)}, ${dataset.interval}`;
-}
 
 // How the figures of a dataset's rows and statistics read. A bar's price keeps the digits the file
 // has, up to four decimals; nothing is rounded to look tidier.

@@ -15,9 +15,9 @@ export const CODE_TABS: readonly { id: CodeTab; label: string }[] = [
 export const PROBLEM_PAGE = 10;
 
 /** The words of the badges and of the line under them. */
-export const CHECK_ONLY_BADGE = "Check only (D-124)";
-export const NEVER_RUN = "Never run";
-export const CHECK_ONLY = "You can check a method written as code here. It is read, never run, here or on the PC: it cannot be fitted, saved as a version or assigned.";
+export const BLOCKED_BADGE = "Blocked: sandbox and D-124 not decided";
+export const NEVER_RUN = "Read in the server, never run";
+export const CHECK_ONLY = "You can check a method here; it cannot be run, saved as a version or assigned until a capped sandbox exists.";
 
 export interface CodeModel {
   /** The template the source started from; null before one is chosen. */
@@ -80,14 +80,14 @@ export const isStale = (model: CodeModel) => model.result !== null && model.chec
 /** The hash holds only while the source is the one that passed. */
 export const pinnedHash = (model: CodeModel): string | null => (model.result?.hash && model.checked === model.source ? model.result.hash : null);
 
-/** Why Save is off: the hash first, then the check-only rule. */
+/** Why Save is off: the hash first, then the sandbox. */
 export function saveReason(model: CodeModel): string {
   if (pinnedHash(model) === null) {
     return model.result?.hash && model.checked !== model.source
-      ? "The source changed after the check, so its hash no longer holds. Check again."
-      : "The source has no hash yet. A hash is pinned when a check passes.";
+      ? "The source changed after the check, so its pinned hash no longer holds. Check again."
+      : "The source has no pinned hash yet. A hash is pinned when a check passes.";
   }
-  return "A code method is check only (D-124): it cannot be saved as a version.";
+  return "A version needs a capped sandbox, and none exists yet.";
 }
 
 export const errorCount = (problems: readonly MethodProblem[]) => problems.filter((problem) => problem.severity === "error").length;
