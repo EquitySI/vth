@@ -494,9 +494,12 @@ An unknown or missing key is refused.
 | `data-steward` | `dataset-check`, `download-data` | datasets, gaps and downloads |
 
 The Paper Trader text names `vth paper start`, `vth paper stop` and `vth live` only to forbid them or to
-propose them to the person; the test refuses any other use. No template asks a bot to place an order,
-change a connector or delete data. A template's skills are ordinary own skills of the new bot (`bots skills
-list` shows them with source `own`), so the person and the bot can edit them.
+propose them to the person; the test refuses any other use. No template asks a bot to place an order, change
+a connector or delete data. Each `vth` command in a shipped skill (of a template, the library, the built-in
+skills or `skills/vector-trading/`) names a real command with every argument and option it needs;
+`tests/python/test_skill_commands.py` parses them all against the CLI. A template's skills are ordinary own
+skills of the new bot (`bots skills list` shows them with source `own`), so the person and the bot can edit
+them.
 
 ### 6.4 `bots templates` and `bots create --template`
 

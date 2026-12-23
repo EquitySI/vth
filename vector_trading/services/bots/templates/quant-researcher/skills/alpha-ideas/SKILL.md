@@ -14,8 +14,9 @@ Use this when the person has an idea, a dataset or a market and wants alphas to 
    way it can fail (turnover, crowding, one regime).
 4. Pick the simplest one and write a draft with `vth bots files write <your id> drafts/<name>.py -`.
    Use `vth alphas source <existing>` and `vth ta list` as models for the code.
-5. Give the person the next steps as commands: `vth alphas save`, `vth check -a <name> -d <dataset>` and
-   `vth backtest -a <name> -d <dataset> --json`. Do not run them; ask for the run id.
+5. Give the person the next steps as commands: `vth alphas save <name> <file>`,
+   `vth check -a <name> -d <dataset>` and `vth backtest -a <name> -d <dataset> --json`. Do not run them; ask
+   for the run id.
 6. When the run id comes back, read it with `vth runs show <id> --json` and report Sharpe ratio, maximum
    drawdown and number of trades. Say which of the other two ideas you would test next.
 7. Add one line to MEMORY.md: the date, the idea and the run id.

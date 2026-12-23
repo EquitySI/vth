@@ -356,6 +356,8 @@ Per-harness configuration is persisted in JSON format at `<home>/chat/harnesses.
 8. **The prompt word**: `agy`, `claude`, `qwen`, `codex` (both send forms) and `omp` pass the prompt as a bare argument of the harness's command line, through `drivers.base.prompt_word`: a prompt that starts with `-` gets one leading newline there, so the harness reads it as text and not as one of its options. `devin`, `grok`, `opencode` and `pi` put `--` before the prompt and pass it as it is (`pi` puts one newline in front of a prompt that starts with `@`, because pi reads such a word as a file name even after `--`; section 2.8). Nothing is refused, every other prompt is passed unchanged, and what vth stores and shows (messages, titles, search, events) stays what the person typed. Known limit, not verified on real harnesses: for those four, extra arguments the person set can take the place of the `--` (an option that takes a value placed last, or a `--` given as an option's value in `opencode`).
 9. **Custom provider** (`custom_provider`, section 2.4): `{name, base_url, key_secret}`, written only when set and checked when the file is read (a bad name, URL or reference is `CONFIG_ERROR`). `key_secret` is a secret-store reference or null, never a key. Set by `chat harnesses set --provider-name/--provider-url/--provider-key-secret` on a person's own terminal only.
 
+10. **Saved chat default** (`default_harness`, top level, beside `harnesses`): the harness of a turn that names none (section 3.2). Optional: a harness name or null, written only when set, and kept by every other change of the file. A value that is not text is `CONFIG_ERROR`. No command sets it yet: a person writes it in the file.
+
 ### 3.1 Model and Reasoning Cache Contract
 
 Live model and reasoning lists discovered from agent CLIs are cached under `<home>/chat/models_cache.json`.
@@ -366,6 +368,19 @@ Live model and reasoning lists discovered from agent CLIs are cached under `<hom
 4. **Atomic Writes**: Writes to cache use a temporary file in `<home>/chat/` replaced atomically via `os.replace`.
 5. **Stale on Failure**: When a live query to the harness CLI fails or times out, an existing stale cache entry is used if available. In this case, `source` remains `"live"` while `note` reports the fallback condition (e.g. `"cached, refresh failed: <error>"`). If no cache exists, the driver falls back to built-in static models with `source: "static"`.
 6. **`pi` has no static list**: its models depend on the person's sign-ins, so a failed call without a cache gives an empty `static` list, never a made-up one (section 2.8). When pi answers `No models available.` the list is empty and is **not cached**, so a list taken after pi is signed in shows the models at once, without `--refresh` and without waiting for the TTL.
+
+### 3.2 The harness of a turn that names none
+
+A turn names its harness when the person gives `--harness`, the schedule has one, or the bot has a `harness.name`. A named harness is strict: when it is not installed or is disabled the turn fails with `CONFIG_ERROR` and the command that fixes it, and vth never runs another one. A named model is strict in the same way: it is passed to the chosen harness as it is and is never replaced (section 2.1).
+
+When nothing names a harness, `default_harness` (`services/chat/default_harness.py`) chooses the first that is **ready** (enabled, and its program found on this computer) in this fixed order:
+
+1. the saved chat default, `default_harness` in `harnesses.json`;
+2. the known drivers: `agy`, `claude`, `codex`, `devin`, `grok`, `omp`, `opencode`, `pi`, `qwen`.
+
+A disabled harness is skipped, also when it is the saved default. With none ready the harness is the saved default, else `agy`, and the send fails as if it was named: `Harness 'agy' is not installed or detected. Set path with: vth chat harnesses set agy --path <PATH>`, or for a disabled one `... Enable it with: vth chat harnesses set agy --enable`.
+
+The choice is made once, when the session is created (`chat send` with a new session, `chat sessions new`, `home` and `renew`), and is stored as the session's `harness`: a later turn of that session keeps it, also when the default or what is installed changes, and `chat sessions harness` changes it. The `start` event and the result name it, and a scheduled run stores it in its run record ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 8.6).
 
 ---
 

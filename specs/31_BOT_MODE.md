@@ -181,7 +181,7 @@ Descriptions: 0 to 500 characters, no `Cc` character except `\n`.
 | `description` | string | 2.2 |
 | `kind` | string | `"father"` for the directory `father`, `"bot"` for every other one |
 | `enabled` | bool | always `true` for the Father |
-| `harness.name` | string or null | a key of `KNOWN_DRIVERS` (Spec 29) or `null` (use the chat default, `agy`) |
+| `harness.name` | string or null | a key of `KNOWN_DRIVERS` (Spec 29) or `null` (the chat default if it is ready, else the first ready harness: [Spec 29](29_CHAT_HARNESSES.md) section 3.2) |
 | `harness.model` | string or null | 1 to 200 characters, must not start with `-` |
 | `harness.reasoning` | string or null | 1 to 32 characters, must not start with `-` |
 | `harness.extra_args` | list of strings | at most 16 elements of at most 256 characters each; appended after the harness's own `extra_args` from `harnesses.json`; refused when an element looks like a secret (section 12.2) |
@@ -783,8 +783,12 @@ instruction file name.
 
 1. New session (`--new` or `new`) with `--bot B`: `ensure_father`; load `B` (`BOT_NOT_FOUND`);
    `B` disabled: `BOT_FORBIDDEN` reason `disabled`, message `bot '<B>' is disabled; enable it with: vth bots enable <B>`.
-   Harness = `--harness`, else `bot.harness.name`, else `"agy"`. Model = `--model`, else
-   `bot.harness.model` when the harness is the bot's harness, else today's default rule. Reasoning:
+   Harness = `--harness`, else `bot.harness.name`, else the harness of a turn that names none
+   ([Spec 29](29_CHAT_HARNESSES.md) section 3.2): the saved chat default, then the known drivers in
+   order, the first that is ready. One that is named and not ready fails; nothing replaces it. Model =
+   `--model`, else `bot.harness.model` when the harness is the bot's harness, else today's default
+   rule. Beside `--harness H`, a bot with no harness counts as one whose harness is the chat default
+   (the saved one, else `agy`), ready or not. Reasoning:
    `--reasoning`, else `bot.harness.reasoning` under the same condition, else `None`. The session is
    created with `bot_id=B`.
 2. Existing session: its `bot_id` decides. `--bot` given and different from it (including a plain

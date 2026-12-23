@@ -297,11 +297,14 @@ class ChatConfig:
     """Overall chat configuration file structure."""
 
     harnesses: dict[str, HarnessConfig] = field(default_factory=dict)
+    #: The saved chat default (Spec 29 section 3.2), or None when the person saved none.
+    default_harness: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "harnesses": {k: v.to_dict() for k, v in self.harnesses.items()},
-        }
+        data: dict[str, Any] = {"harnesses": {k: v.to_dict() for k, v in self.harnesses.items()}}
+        if self.default_harness is not None:
+            data["default_harness"] = self.default_harness
+        return data
 
 
 @dataclass(frozen=True)
@@ -369,7 +372,13 @@ def load_config(config_path: Path) -> ChatConfig:
         if isinstance(item, dict):
             parsed[name] = HarnessConfig.from_dict(item)
 
-    return ChatConfig(harnesses=parsed)
+    saved = raw.get("default_harness")
+    if saved is not None and not isinstance(saved, str):
+        raise ConfigError(
+            f"Invalid harness configuration file: {config_path}. "
+            "'default_harness' must be a harness name or null."
+        )
+    return ChatConfig(harnesses=parsed, default_harness=saved or None)
 
 
 def save_config(config_path: Path, config: ChatConfig) -> None:
@@ -459,6 +468,15 @@ def get_driver(name: str) -> Driver:
     return driver
 
 
+def _status(driver: Driver, detected: bool, enabled: bool) -> str:
+    """``planned``, ``not_detected``, ``disabled`` or ``ready``."""
+    if isinstance(driver, PlannedDriver):
+        return "planned"
+    if not detected:
+        return "not_detected"
+    return "ready" if enabled else "disabled"
+
+
 def list_harnesses(
     config: ChatConfig, turns: dict[str, dict[str, Any]] | None = None, home: Path | None = None
 ) -> list[HarnessInfo]:
@@ -472,8 +490,6 @@ def list_harnesses(
     for name, driver in KNOWN_DRIVERS.items():
         h_cfg = config.harnesses.get(name)
         enabled = h_cfg.enabled if h_cfg else True
-        extra_args = h_cfg.extra_args if h_cfg else []
-        is_planned = isinstance(driver, PlannedDriver)
         path, version = detect_harness(driver, h_cfg)
         detected = path is not None
         if h_cfg and h_cfg.default_model:
@@ -483,14 +499,7 @@ def list_harnesses(
         else:
             default_model = getattr(driver, "default_model", "")
 
-        if is_planned:
-            status = "planned"
-        elif not detected:
-            status = "not_detected"
-        elif not enabled:
-            status = "disabled"
-        else:
-            status = "ready"
+        status = _status(driver, detected, enabled)
 
         result.append(
             HarnessInfo(
@@ -502,7 +511,7 @@ def list_harnesses(
                 version=version,
                 enabled=enabled,
                 default_model=default_model,
-                extra_args=extra_args,
+                extra_args=h_cfg.extra_args if h_cfg else [],
                 login_hint=LOGIN_HINTS.get(name),
                 last_turn=turns.get(name),
                 meta=_meta(driver, status, path, version, turns.get(name), h_cfg, home),
@@ -568,16 +577,7 @@ def update_harness_config(
     # Re-evaluate status
     resolved_path, version = detect_harness(driver, h_cfg)
     detected = resolved_path is not None
-    is_planned = isinstance(driver, PlannedDriver)
-
-    if is_planned:
-        status = "planned"
-    elif not detected:
-        status = "not_detected"
-    elif not h_cfg.enabled:
-        status = "disabled"
-    else:
-        status = "ready"
+    status = _status(driver, detected, h_cfg.enabled)
 
     return HarnessInfo(
         name=name,

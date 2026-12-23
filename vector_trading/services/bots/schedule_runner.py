@@ -267,6 +267,7 @@ class Runner:
                 "log": None,
                 "node_id": None,
                 "job_id": None,
+                "harness": None,
             }
             started = self.store.append_run(record)
         except Exception:
@@ -312,6 +313,7 @@ class Runner:
             "log": None,
             "node_id": None,
             "job_id": None,
+            "harness": None,
         }
         skipped = self.store.append_run(record)
         info = run_info(skipped)
@@ -431,6 +433,7 @@ class Runner:
             }
         session_id: str | None = None
         message_id: str | None = None
+        harness: str | None = None
         exit_code: int | None = None
         log: str | None = None
         if (
@@ -467,7 +470,7 @@ class Runner:
             except Exception as exc:
                 error = {"code": "SCHEDULE_FAILED", "message": str(exc)}
             else:
-                status, error, session_id, message_id = self._run_child(child, schedule)
+                status, error, session_id, message_id, harness = self._run_child(child, schedule)
 
         finished_at = _timestamp(self._clock)
         final_record: dict[str, Any] = {key: started.get(key) for key in RUN_FIELDS}
@@ -477,6 +480,7 @@ class Runner:
         final_record["error"] = error
         final_record["session_id"] = session_id
         final_record["message_id"] = message_id
+        final_record["harness"] = harness
         kind = schedule.get("kind") if schedule is not None else started.get("kind")
         final_record["kind"] = kind or "agent"
         final_record["exit_code"] = exit_code
@@ -566,7 +570,8 @@ class Runner:
         self,
         child: Child,
         schedule: dict[str, Any],
-    ) -> tuple[str, dict[str, str] | None, str | None, str | None]:
+    ) -> tuple[str, dict[str, str] | None, str | None, str | None, str | None]:
+        """The status, error, session, message and harness of the turn, from its events."""
         events: queue.Queue[dict[str, Any] | None] = queue.Queue()
 
         def read() -> None:
@@ -607,6 +612,7 @@ class Runner:
 
         session_id: str | None = None
         message_id: str | None = None
+        harness: str | None = None
         error: dict[str, str] | None = None
         result_seen = False
         while True:
@@ -617,6 +623,8 @@ class Runner:
             if event is None:
                 continue
             session = event.get("session")
+            if isinstance(session, dict) and isinstance(session.get("harness"), str):
+                harness = session["harness"]
             if session_id is None and isinstance(session, dict):
                 candidate = session.get("id")
                 if isinstance(candidate, str):
@@ -646,6 +654,7 @@ class Runner:
                 {"code": "CANCELLED", "message": "the run was cancelled"},
                 session_id,
                 message_id,
+                harness,
             )
         if timed_out:
             return (
@@ -658,16 +667,18 @@ class Runner:
                 },
                 session_id,
                 message_id,
+                harness,
             )
         if error is not None:
-            return "failed", error, session_id, message_id
+            return "failed", error, session_id, message_id, harness
         if exit_code == 0 and result_seen:
-            return "ok", None, session_id, message_id
+            return "ok", None, session_id, message_id, harness
         return (
             "failed",
             {"code": "SCHEDULE_FAILED", "message": child.stderr_tail()},
             session_id,
             message_id,
+            harness,
         )
 
     # -- final state and audit -----------------------------------------------------------------
