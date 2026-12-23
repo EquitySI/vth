@@ -19,6 +19,7 @@ from vector_trading.errors import CancelledError
 from vector_trading.host import registry
 from vector_trading.services import examples, examples_fund, examples_state
 from vector_trading.services import examples_manifest as manifests
+from vector_trading.services.bots.instructions import materialize
 from vector_trading.services.job_registry import JobRegistry
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.store import Store
@@ -112,6 +113,10 @@ class Home:
             "accounts": sorted(row["key"] for row in accounts),
             "files": sorted(p.name for p in self.root.iterdir() if p.is_file()),
         }
+
+    def change(self, *args: str, text: str | None = None) -> None:
+        outcome = self.vth(*args, text=text)
+        assert outcome.exit_code == 0, outcome.stdout + outcome.stderr
 
 
 def item(result: dict[str, Any], kind: str, name: str) -> dict[str, Any]:
@@ -224,6 +229,10 @@ def test_an_undo_leaves_what_the_person_had_and_what_they_changed(tmp_path: Path
     assert item(result, "agent", "demo-researcher")["reason"] == examples_fund.NOT_OURS
     assert item(result, "department", "data")["reason"] == "still has agents: my-bot"
 
+    notes = [step["reason"] for step in result["steps"]]
+    assert notes[8] == f"data: still has agents: my-bot; research: {examples_fund.NOT_OURS}"
+    assert f"demo_blend: {examples_fund.CHANGED}" in notes[14]
+
     home.data("bots", "delete", "my-bot")
     again = home.job("undo")
     assert home.has()["departments"] == ["research"]
@@ -238,6 +247,154 @@ def test_an_agent_someone_used_goes_to_the_trash(home: Home) -> None:
     [untouched] = [args for args in home.commands if args[:3] == ["bots", "delete", "demo-cio"]]
     assert "--purge" not in used
     assert "--purge" in untouched
+
+
+SKILL = "---\nname: my-notes\ndescription: Takes notes.\n---\nTake notes.\n"
+AGENT_CHANGES: dict[str, tuple[tuple[str, ...], str | None]] = {
+    "name": (("bots", "edit", "demo-analyst", "--name", "My analyst"), None),
+    "description": (("bots", "edit", "demo-analyst", "--description", "Mine"), None),
+    "harness": (("bots", "edit", "demo-analyst", "--harness", "claude"), None),
+    "model": (("bots", "edit", "demo-analyst", "--model", "my-model"), None),
+    "reasoning": (("bots", "edit", "demo-analyst", "--reasoning", "high"), None),
+    "disabled": (("bots", "disable", "demo-analyst"), None),
+    "department": (("bots", "move", "demo-analyst", "--department", "risk"), None),
+    "instructions": (("bots", "agent", "set", "demo-analyst", "-"), "Only read.\n"),
+    "soul": (("bots", "soul", "set", "demo-analyst", "-"), "Be short.\n"),
+    "skill": (("bots", "skills", "set", "demo-analyst", "my-notes", "-"), SKILL),
+    "skill off": (("bots", "skills", "disable", "demo-analyst", "schedules"), None),
+}
+SCHEDULE = ("bots", "schedules", "edit", "demo-cio", "morning-brief")
+SCHEDULE_CHANGES: dict[str, tuple[tuple[str, ...], str | None]] = {
+    "cron": ((*SCHEDULE, "--cron", "30 7 * * *"), None),
+    "name": ((*SCHEDULE, "--name", "My brief"), None),
+    "prompt": ((*SCHEDULE, "-"), "Write one line."),
+    "harness": ((*SCHEDULE, "--harness", "claude"), None),
+    "timeout": ((*SCHEDULE, "--timeout", "7m"), None),
+    "resumed": (("bots", "schedules", "resume", "demo-cio", "morning-brief"), None),
+}
+
+
+def without_settings(home: Home) -> None:
+    """Rewrite the record as a setup of the version before the settings were in a mark."""
+    path = home.root / examples_state.STATE_FILE
+    record = json.loads(path.read_text("utf-8"))
+    for row in record["items"]:
+        row.pop("changed", None)
+        if row["kind"] in ("agent", "schedule") and row["mark"]:
+            row["mark"] = row["mark"].split(" ")[0]
+    path.write_text(json.dumps(record), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("change", "version"),
+    [*((change, "this") for change in AGENT_CHANGES),
+     *((change, "earlier") for change in ("name", "department", "instructions", "skill"))],
+)  # fmt: skip
+def test_an_agent_the_person_changed_stays_and_so_does_its_department(
+    home: Home, change: str, version: str
+) -> None:
+    if version == "earlier":
+        without_settings(home)
+    args, text = AGENT_CHANGES[change]
+    home.change(*args, text=text)
+    kept = home.data("bots", "show", "demo-analyst")
+
+    result = home.job("undo")
+
+    assert home.has()["bots"] == ["demo-analyst"]
+    assert home.data("bots", "show", "demo-analyst") == kept
+    agent = item(result, "agent", "demo-analyst")
+    assert (agent["state"], agent["reason"]) == ("skipped", examples_fund.CHANGED)
+    department = "risk" if change == "department" else "research"
+    assert home.has()["departments"] == [department]
+    assert item(result, "department", department)["reason"] == "still has agents: demo-analyst"
+    [step] = [row for row in result["steps"] if "demo-analyst" in (row["reason"] or "")][:1]
+    assert step["state"] == "done"  # the others of the step were removed
+    assert step["reason"] == f"demo-analyst: {examples_fund.CHANGED}"
+    assert result["phase"] == "undone"
+
+
+@pytest.mark.parametrize(
+    ("change", "version"),
+    [
+        *((change, "this") for change in SCHEDULE_CHANGES),
+        ("cron", "earlier"),
+        ("timeout", "earlier"),
+    ],
+)
+def test_a_schedule_the_person_changed_stays_with_its_agent(
+    home: Home, change: str, version: str
+) -> None:
+    if version == "earlier":
+        without_settings(home)
+    args, text = SCHEDULE_CHANGES[change]
+    home.change(*args, text=text)
+    kept = home.data("bots", "schedules", "list")["items"]
+
+    result = home.job("undo")
+
+    [left] = home.data("bots", "schedules", "list")["items"]
+    assert left["updated_at"] == next(r for r in kept if r["id"] == "morning-brief")["updated_at"]
+    schedule = item(result, "schedule", "morning-brief")
+    assert (schedule["state"], schedule["reason"]) == ("skipped", examples_fund.CHANGED)
+    assert item(result, "agent", "demo-cio")["reason"] == "still has schedules: morning-brief"
+    assert home.has()["bots"] == ["demo-cio"]
+    assert home.has()["departments"] == ["investment"]
+
+    # The agent and its department are still the example's own: without the schedule they go.
+    home.change("bots", "schedules", "delete", "demo-cio", "morning-brief")
+    home.job("undo")
+    assert home.has()["bots"] == home.has()["departments"] == []
+
+
+def test_an_unchanged_fund_of_an_earlier_version_is_removed(home: Home) -> None:
+    without_settings(home)
+    result = home.job("undo")
+    assert [step["state"] for step in result["steps"]] == ["done"] * 15
+    assert home.has()["bots"] == home.has()["departments"] == []
+    assert not any(
+        "--purge" not in args for args in home.commands if args[:2] == ["bots", "delete"]
+    )
+
+
+def test_a_used_agent_of_an_earlier_version_stays(home: Home) -> None:
+    """Nothing of that setup tells its settings from what a chat wrote."""
+    without_settings(home)
+    materialize(home.root / "bots", "demo-pm", "CLAUDE.md")
+    result = home.job("undo")
+    assert home.has()["bots"] == ["demo-pm"]
+    assert item(result, "agent", "demo-pm")["reason"] == examples_fund.CHANGED
+
+
+@pytest.mark.parametrize("version", ["this", "earlier"])
+def test_a_change_is_still_one_after_another_setup(home: Home, version: str) -> None:
+    if version == "earlier":
+        without_settings(home)
+    home.change("bots", "edit", "demo-pm", "--name", "My PM")
+    home.job("setup")
+    for _again in range(2):
+        result = home.job("undo")
+        assert home.has()["bots"] == ["demo-pm"]
+        assert item(result, "agent", "demo-pm")["reason"] == examples_fund.CHANGED
+
+
+def test_an_agent_that_only_chatted_goes_to_the_trash(home: Home) -> None:
+    """A turn writes the tail of AGENTS.md, a copy for the harness and files: no setting."""
+    materialize(home.root / "bots", "demo-pm", "CLAUDE.md")
+    home.change("bots", "memory", "append", "demo-pm", "-", text="A note.")
+    home.job("undo")
+    [used] = [args for args in home.commands if args[:3] == ["bots", "delete", "demo-pm"]]
+    assert "--purge" not in used
+    assert home.has()["bots"] == []
+    assert [path.name.split(".")[0] for path in (home.root / "bots/.trash").iterdir()] == [
+        "demo-pm"
+    ]
+
+
+def test_a_copy_of_the_instructions_that_a_person_wrote_is_a_change(home: Home) -> None:
+    (home.root / "bots" / "demo-pm" / "CLAUDE.md").write_text("Mine.\n", encoding="utf-8")
+    home.job("undo")
+    assert home.has()["bots"] == ["demo-pm"]
 
 
 def test_an_account_with_its_credentials_set_is_added_and_no_value_is_kept(

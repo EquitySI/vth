@@ -606,6 +606,31 @@ def test_an_undo_returns_the_home_to_its_state_before(
     }
 
 
+def test_an_undo_leaves_the_agents_and_the_schedule_a_person_changed(
+    fund: tuple[Path, list[dict[str, Any]]], tmp_path: Path
+) -> None:
+    home = tmp_path / "home"
+    shutil.copytree(fund[0], home)
+    data(home, "bots", "move", "demo-analyst", "--department", "risk")
+    data(home, "bots", "edit", "demo-pm", "--name", "My PM")
+    data(home, "bots", "schedules", "edit", "demo-cio", "morning-brief", "--cron", "30 7 * * *")
+
+    code, text = vth(home, "examples", "undo")
+
+    assert code == 0
+    changed = "changed since the setup; left as it is"
+    for name in ("demo-analyst", "demo-pm", "morning-brief"):
+        assert f"{name}: {changed}" in text
+    assert "demo-cio: still has schedules: morning-brief" in text
+    bots = {row["id"]: row for row in data(home, "bots", "list")["items"]}
+    assert set(bots) == {"father", "demo-analyst", "demo-cio", "demo-pm"}
+    assert (bots["demo-pm"]["name"], bots["demo-analyst"]["department"]) == ("My PM", "risk")
+    [schedule] = data(home, "bots", "schedules", "list")["items"]
+    assert (schedule["id"], schedule["trigger"]["cron"]) == ("morning-brief", "30 7 * * *")
+    departments = data(home, "departments", "list")["items"]
+    assert [row["id"] for row in departments] == ["investment", "risk"]
+
+
 def test_the_list_shows_the_credentials_masked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
