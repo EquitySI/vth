@@ -296,8 +296,9 @@ def append_bars(
       identical to the stored one is not a write.
     * Only closed bars: an update whose ``bar.end`` is after ``now`` (default: the time of the
       call) is dropped, because its close would still change.
-    * Never before the dataset's first bar: an update ending before the earliest ``datetime`` of
-      the dataset is dropped, so a stream cannot extend a dataset backwards.
+    * Never before a symbol's first bar: an update ending before the earliest ``datetime`` of its
+      symbol is dropped, so a stream cannot extend a dataset backwards. A symbol that is new in
+      the dataset starts at the first bar of the dataset.
     * One writer at a time: the write takes the dataset's lock (Spec 27 section 11.5).
     * Prices are taken as they are: they are already in the units of a download.
     """
@@ -312,10 +313,10 @@ def append_bars(
     if not target.is_file():
         raise DataError(f"dataset '{dataset_id}' does not exist; download it first.")
     closed = now or datetime.now(UTC)
-    first = downloads._utc(data_service._read(target))["datetime"].min()
+    old = downloads._utc(data_service._read(target))
     frame = bars_frame([(u.symbol, u.bar) for u in updates if u.bar.end <= closed])
-    if first is not None:
-        frame = frame.filter(frame["datetime"] >= first)
+    if old.height:
+        frame = downloads._from_first_bar(frame, old)
     if not frame.height:
         return 0
     return downloads._append_to_dataset(chosen, dataset_id, frame)

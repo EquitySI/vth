@@ -314,9 +314,9 @@ def read_frame(
         key = _utc_ns_column(frame["datetime"])
         mask = pl.Series([True] * frame.height, dtype=pl.Boolean)  # Boolean with no rows too
         if start:
-            mask &= key >= int(_at(start).timestamp() * 1e9)
+            mask &= key >= _at_ns(start)
         if end:
-            mask &= key <= int(_at(end).timestamp() * 1e9)
+            mask &= key <= _at_ns(end)
         frame = frame.filter(mask)
     if frame.height == 0:
         raise DataError(
@@ -376,7 +376,18 @@ def _mixed_times(
 
 def _at(text: str) -> datetime:
     """A ``start`` or ``end`` as written; without an offset it is local time."""
-    return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(UTC)
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(UTC)
+    except (ValueError, OverflowError):
+        raise ConfigError(
+            f"'{text}' is not a date or time vth can read. Write YYYY-MM-DD or an ISO 8601 time."
+        ) from None
+
+
+def _at_ns(text: str) -> int:
+    """:func:`_at` as UTC nanoseconds, cut to what 64 bits hold (the years 1677 to 2262): no bar
+    is outside them."""
+    return max(-(2**63), min(2**63 - 1, int(_at(text).timestamp() * 1e9)))
 
 
 def preview(

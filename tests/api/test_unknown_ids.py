@@ -105,6 +105,8 @@ BAD_VALUES = [
     f"{KNOWN}/anomalies?a=ALPHA&b=ALPHA",
     f"{KNOWN}/anomalies?a=ALPHA&b=NOPE",
     f"{KNOWN}/bars?symbol=ALPHA&max_points=many",
+    f"{KNOWN}/bars?symbol=ALPHA&from_=never",
+    f"{KNOWN}/bars?symbol=ALPHA&to=2024-13-40",
     f"{KNOWN}/preview?limit=many",
     f"{KNOWN}/stats?from=never",
     f"{KNOWN}/values?column=nope",
@@ -119,6 +121,16 @@ BAD_VALUES = [
 @pytest.mark.parametrize("path", BAD_VALUES)
 def test_a_bad_value_for_a_known_id_is_a_422(client: TestClient, path: str) -> None:
     error(client.get(path), 422)
+
+
+def test_the_bars_name_the_date_they_cannot_read(client: TestClient) -> None:
+    found = error(client.get(f"{KNOWN}/bars?symbol=ALPHA&from_=never"), 422)
+    assert found["kind"] == "ConfigError" and "'never' is not a date" in found["message"]
+    window = "from_=2024-01-10&to=2024-01-20T00:00:00Z"
+    answer = client.get(f"{KNOWN}/bars?symbol=ALPHA&{window}")
+    assert answer.status_code == 200 and answer.json()["datetime"]
+    whole = client.get(f"{KNOWN}/bars?symbol=ALPHA&from_=1500-01-01&to=9999-12-30")
+    assert whole.json() == client.get(f"{KNOWN}/bars?symbol=ALPHA").json()
 
 
 def test_the_known_ids_still_answer(client: TestClient) -> None:

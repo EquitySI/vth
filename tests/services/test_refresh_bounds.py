@@ -12,6 +12,7 @@ import polars as pl
 import pytest
 
 from vector_trading import _core
+from vector_trading.extensions.contracts import StreamBar, append_bars
 from vector_trading.services import downloads, symbol_lists
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.sources.base import Bar, Chunk, DownloadRequest
@@ -123,6 +124,31 @@ def test_a_symbol_new_in_the_dataset_starts_at_the_first_bar_of_the_dataset(
     download(settings, start, start + 2 * HOUR, symbols=["AAA", "NEW"], mode="merge", refresh=True)
     first = start + HOUR + MINUTE
     assert firsts(settings) == {"AAA": first, "NEW": first}
+
+
+def test_a_push_adds_no_bar_before_the_first_one_of_its_symbol(
+    settings: Settings, start: datetime
+) -> None:
+    download(settings, start, start + HOUR)
+    late = start + 2 * HOUR
+    download(settings, late, late + HOUR, symbols=["BBB"], mode="merge")
+    before = firsts(settings)
+    assert before == {"AAA": start + MINUTE, "BBB": late + MINUTE}
+
+    def push(symbol: str, *ends: datetime) -> int:
+        updates = [StreamBar(symbol, "1m", Bar(end, 7.0, 8.0, 6.0, 7.0, 1.0)) for end in ends]
+        return append_bars("t", updates, settings=settings, now=late + 2 * HOUR)
+
+    old = rows(settings)
+    # Every one ends after the first bar of the dataset, and before the first one of BBB.
+    assert push("BBB", start + MINUTE, start + HOUR, late) == 0
+    assert push("AAA", start) == 0
+    assert rows(settings).equals(old)
+    assert push("AAA", start + HOUR + MINUTE) == 1  # AAA may have that bar
+    assert push("BBB", late + MINUTE) == 1  # the first bar itself may be corrected
+    assert push("BBB", late + HOUR + MINUTE) == 1
+    assert push("NEW", start, start + MINUTE) == 1  # a new symbol: the first bar of the dataset
+    assert firsts(settings) == {**before, "NEW": start + MINUTE}
 
 
 def test_a_refresh_by_the_list_of_a_market_keeps_the_first_bars(

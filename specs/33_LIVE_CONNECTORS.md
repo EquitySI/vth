@@ -506,7 +506,7 @@ and API report `error.code`, not the class name.
 
 | Class | `error.code` | Exit | API status | `details` |
 |---|---|---|---|---|
-| `ConnectorNotFound` | `CONNECTOR_NOT_FOUND` | 1 | 422 | `connector_id`, `known` |
+| `ConnectorNotFound` | `CONNECTOR_NOT_FOUND` | 1 | 404 | `connector_id`, `known` |
 | `ConnectorEnvironmentUnavailable` | `CONNECTOR_ENVIRONMENT_UNAVAILABLE` | 1 | 422 | `connector_id`, `environment`, `served`, `install` ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 5) |
 | `ConnectorConfigError` | `CONNECTOR_CONFIG` | 1 | 422 | `field` |
 | `SendJournalMissing` (a `ConnectorConfigError`) | `CONNECTOR_SEND_JOURNAL_MISSING` | 1 | 422 | `field` (`send_journal`), `journal`, `audit`, `state` (`missing` or `empty`), `sent_rows` (section 5.6) |
