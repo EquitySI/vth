@@ -1,6 +1,7 @@
 """The gateway runs commands in process and streams their events (Spec 28 section 3)."""
 
 import json
+import os
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -62,11 +63,11 @@ def test_chat_harnesses_through_gateway(
 ) -> None:
     """Regression test: 'chat harnesses' and 'chat harnesses list' work through gateway."""
     stand_in_harnesses(monkeypatch, agy="1.6.2")
-    started: list[object] = []
+    started: list[str] = []
     popen = subprocess.Popen
 
-    def recorded(argv: object, *args: Any, **options: Any) -> Any:
-        started.append(argv)
+    def recorded(argv: Any, *args: Any, **options: Any) -> Any:
+        started.append(argv if isinstance(argv, str) else os.fspath(argv[0]))
         return popen(argv, *args, **options)  # type: ignore[call-overload]
 
     monkeypatch.setattr(subprocess, "Popen", recorded)
@@ -85,7 +86,9 @@ def test_chat_harnesses_through_gateway(
     assert out_list["ok"] is True
     assert out_list["schema"] == "vt.chat.harnesses.v1"
     assert out_list["data"] == out["data"]
-    assert started == [], "a harness of this computer was started"
+    # The server warms up its completions in the background, with a helper in this Python.
+    others = [program for program in started if not Path(program).name.startswith("python")]
+    assert others == [], "a harness of this computer was started"
 
 
 def test_chat_send_stream_deltas_through_gateway(client: TestClient) -> None:
