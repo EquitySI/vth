@@ -21,6 +21,10 @@ if TYPE_CHECKING:
     from vector_trading.services.remote.store import PairCode
 
 
+#: Seconds an idle connection stays open, on every address. uvicorn's default of 5 s closes it
+#: just as a person taps again, and the phone app then sends on a closing connection.
+IDLE_SECONDS = 75
+
 LAPTOP_HINT = (
     "for a laptop, start vth serve --remote and pair its browser with: "
     "vth remote pair --scope operator"
@@ -76,7 +80,12 @@ def _uvicorn(host: str, port: int, **options: Any) -> None:
 
     try:
         uvicorn.run(
-            "vector_trading.server.app:create_app", host=host, port=port, factory=True, **options
+            "vector_trading.server.app:create_app",
+            host=host,
+            port=port,
+            factory=True,
+            timeout_keep_alive=IDLE_SECONDS,
+            **options,
         )
     except SystemExit as exc:
         if exc.code in (None, 0):
