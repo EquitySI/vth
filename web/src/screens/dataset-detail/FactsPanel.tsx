@@ -2,7 +2,7 @@ import type { ErrorView } from "../../design/contract/common";
 import type { DataStats, DatasetDetail, RecipeLeg } from "../../design/contract/datasets";
 import { Button, FactList, FactSection, Notice, ScrollTable, Select, Skeleton, Stack, Text, useDevice } from "../../design/primitives";
 import { SYMBOL_LIST_PAGE } from "../datasets/entries";
-import { formatBytes, formatMegabytes, heldText, missingOf, SAMPLE_LABEL, TYPE_LABEL, venueFull, venueLabel } from "../datasets/format";
+import { formatBytes, formatMegabytes, heldText, KIND_LABEL, kindOf, missingOf, venueFull, venueLabel } from "../datasets/format";
 import { EMPTY, formatCount, formatDateTime, formatMoney, formatPercent, plural } from "../shared/format";
 import { formatFigure, formatGap, formatReturn } from "./format";
 
@@ -257,8 +257,7 @@ export function FactsPanel(props: FactsPanelProps) {
       <FactSection title="Dataset">
         <FactList
           items={[
-            { label: "Broker", value: dataset.broker_name ?? (dataset.kind === "sample" ? SAMPLE_LABEL : EMPTY) },
-            { label: "Market type", value: dataset.type ? TYPE_LABEL[dataset.type] : EMPTY },
+            { label: "Kind", value: KIND_LABEL[kindOf(dataset)] },
             { label: "Bar size", value: dataset.interval },
             { label: "Rows", value: marked(formatCount(dataset.rows), "rows") },
             { label: "Symbols", value: plural(dataset.symbols.length, "symbol") },

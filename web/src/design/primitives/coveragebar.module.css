@@ -3,7 +3,8 @@
   position: relative;
 }
 
-/* The target is 24 px (44 on the app) and takes only the bar's height in the layout. */
+/* The target is 24 px (44 on the app) and takes that room in the layout, with the bar in its middle, so it never lies over
+ * the row above or below it (WCAG 2.5.8: a target needs its own 24 px, or space around it). */
 .hit {
   align-items: center;
   background: transparent;
@@ -11,14 +12,12 @@
   cursor: help;
   display: flex;
   height: var(--target-min);
-  margin-block: calc((var(--space-2) - var(--target-min)) / 2);
   padding: 0;
   width: 100%;
 }
 
 .hit[data-touch] {
   height: var(--target-touch);
-  margin-block: calc((var(--space-2) - var(--target-touch)) / 2);
 }
 
 .tip {

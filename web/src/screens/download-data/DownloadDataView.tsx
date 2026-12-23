@@ -1,13 +1,18 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { DatasetRow } from "../../design/contract/datasets";
-import { Badge, Button, Card, Checkbox, Columns, Grid, KeyValue, Notice, ProgressBar, Segmented, Select, Skeleton, Spinner, Stack, Text, TextField } from "../../design/primitives";
-import { formatCount, plural } from "../shared/format";
+import type { MarketSymbols } from "../../design/contract/universe";
+import { Badge, Button, Card, Checkbox, Columns, Grid, KeyValue, Notice, ProgressBar, Screen, Segmented, Select, Skeleton, Spinner, Stack, Text, TextField } from "../../design/primitives";
+import { useNow } from "../shared/clock";
+import { formatAgo, formatCount, plural } from "../shared/format";
+import { formatBytes, listSummary } from "../datasets/format";
+import type { Sourced } from "../datasets/list";
 import { defaultStart } from "../datasets/start";
 import { PlacedLine, PlacementBlock } from "../workers/placement/PlacementBlock";
 import type { PlacementHook } from "../workers/placement/usePlacement";
-import { canStart, fieldErrors, missingIn, scopeOf, type ListDraft, type ListForm } from "./listForm";
+import { keepDates, rangeLine } from "./format";
+import { canStart, fieldErrors, missingIn, planRange, planSize, scopeOf, type ListDraft, type ListForm } from "./listForm";
 
-// S-14 for a broker market's dataset: the form (the dataset, the symbols of its list to fetch, the range, live) beside Check
+// S-14: the form (the dataset, the symbols of its list to fetch, the range, live) beside Check
 // and Start, then the job it became with what to do next. Check says what the download would do before anything runs.
 
 /** The download that was started, as the window's job reports it. */
@@ -20,11 +25,16 @@ export interface ListJob {
   info: Record<string, unknown>;
   result: { rows?: number; symbols?: string[]; start?: string; end?: string; skipped?: string[] } | null;
   error: string | null;
+  /** When it started; null while the window does not know it. */
+  started: string | null;
+  /** Cancel was pressed and the job has not ended yet. */
+  cancelling: boolean;
   /** The request it was started with, said under the job. */
   asked: { scope: "missing" | "all"; start: string; end: string; live: boolean };
 }
 
-export interface ListDownloadHandlers {
+export interface DownloadDataHandlers {
+  onBack: () => void;
   onRetry: () => void;
   onEdit: (change: Partial<ListDraft>) => void;
   onList: (market: string) => void;
@@ -36,17 +46,19 @@ export interface ListDownloadHandlers {
   onChange: () => void;
 }
 
-export interface ListDownloadViewProps extends ListDownloadHandlers {
+export interface DownloadDataViewProps extends DownloadDataHandlers {
   state: ScreenState<DatasetRow[]>;
   model: ListForm;
   job: ListJob | null;
   now: string;
+  /** The list of the dataset picked, for the words of its link; null when it was not read. */
+  list: MarketSymbols | null;
   placement?: PlacementHook | null | undefined;
 }
 
-const day = (text: string | undefined) => (text ?? "").slice(0, 10);
+const SUBTITLE = "Download the symbols of a list into a dataset. The download runs as a job.";
 
-function FormCard({ props, rows, row }: { props: ListDownloadViewProps; rows: DatasetRow[]; row: DatasetRow }) {
+function FormCard({ props, rows, row }: { props: DownloadDataViewProps; rows: DatasetRow[]; row: DatasetRow & Sourced }) {
   const { model, now } = props;
   const errors = fieldErrors(model, now);
   const missing = missingIn(row).length;
@@ -54,12 +66,15 @@ function FormCard({ props, rows, row }: { props: ListDownloadViewProps; rows: Da
   return (
     <Card title="Dataset">
       <Stack gap={3}>
-        <Select label="Dataset" value={row.id} options={rows.map((item) => ({ value: item.id, label: item.id }))} onChange={(dataset) => props.onEdit({ dataset, scope: null })} />
+        <Stack gap={1}>
+          <Select label="Dataset" value={row.id} options={rows.map((item) => ({ value: item.id, label: item.id }))} onChange={(dataset) => props.onEdit({ dataset, scope: null })} />
+          <Text size="sm" tone="muted">{row.plugin ? `From plugin ${row.plugin}` : "Built in. No plugin adds it."}</Text>
+        </Stack>
         <Stack direction="row" gap={3} align="center" wrap>
           <Text weight="medium">
             {listed === 0 ? "The list is made at the first download" : `${plural(listed, "symbol")} of the list, ${missing === 0 ? "none" : formatCount(missing)} missing`}
           </Text>
-          {row.market_id ? <Button variant="link" label="Open the symbol list" onPress={() => props.onList(row.market_id ?? "")} /> : null}
+          {row.market_id ? <Button variant="link" label={props.list ? `Symbol list: ${listSummary(props.list)}` : "Open the symbol list"} onPress={() => props.onList(row.market_id ?? "")} /> : null}
         </Stack>
         {row.file !== null && missing > 0 ? (
           <Stack direction="row">
@@ -79,8 +94,8 @@ function FormCard({ props, rows, row }: { props: ListDownloadViewProps; rows: Da
           </Text>
         )}
         <Grid min={160} gap={3}>
-          <TextField label="From" mono placeholder={defaultStart(row.interval, now)} value={model.draft.start} {...(errors.start ? { error: errors.start } : {})} onChange={(start) => props.onEdit({ start })} />
-          <TextField label="To" mono placeholder="Latest closed bar" value={model.draft.end} {...(errors.end ? { error: errors.end } : {})} onChange={(end) => props.onEdit({ end })} />
+          <TextField label="From" mono placeholder={defaultStart(row.interval, now)} value={model.draft.start} {...(errors.start ? { error: keepDates(errors.start) } : {})} onChange={(start) => props.onEdit({ start })} />
+          <TextField label="To" mono placeholder="Latest closed bar" value={model.draft.end} {...(errors.end ? { error: keepDates(errors.end) } : {})} onChange={(end) => props.onEdit({ end })} />
         </Grid>
         <Checkbox label="Keep it live: add new bars as they close" checked={model.draft.live} onChange={(live) => props.onEdit({ live })} />
       </Stack>
@@ -88,13 +103,16 @@ function FormCard({ props, rows, row }: { props: ListDownloadViewProps; rows: Da
   );
 }
 
-function CheckCard({ props, row }: { props: ListDownloadViewProps; row: DatasetRow }) {
+function CheckCard({ props, row }: { props: DownloadDataViewProps; row: DatasetRow }) {
   const { model } = props;
   const { check } = model;
   const checking = check.status === "checking";
   const placement = props.placement ?? null;
   const blocked = placement?.view.blocked ?? null;
   const missingOnly = scopeOf(model.draft, row) === "missing";
+  const plan = check.status === "ok" ? check.plan : null;
+  const size = plan ? planSize(plan, row) : null;
+  const range = plan ? planRange(plan) : null;
   return (
     <Card title="Check and start">
       <Stack gap={3}>
@@ -130,14 +148,14 @@ function CheckCard({ props, row }: { props: ListDownloadViewProps; row: DatasetR
               columns={1}
               items={[
                 { label: "Dataset", value: check.plan.dataset_id, mono: true },
-                { label: "Held", value: plural(check.plan.held.length, "symbol") },
-                { label: "To download", value: missingOnly ? `${plural(check.plan.missing.length, "symbol")}, the missing ones` : `${plural(check.plan.requests.reduce((sum, request) => sum + request.symbols.length, 0), "symbol")}, all of the list` },
-                { label: "Rows", value: `at most ${formatCount(check.plan.rows)}` },
+                { label: "Symbols", value: missingOnly ? `${plural(check.plan.missing.length, "symbol")}, the missing ones` : `${plural(check.plan.requests.reduce((sum, request) => sum + request.symbols.length, 0), "symbol")}, all of the list` },
+                { label: "Rows and size", value: `At most ${formatCount(check.plan.rows)} rows${size === null ? "" : `, about ${formatBytes(size)}`}` },
+                ...(range ? [{ label: "Range", value: rangeLine(range.start, range.end) }] : []),
                 { label: "Requests", value: plural(check.plan.chunks, "request") },
               ]}
             />
             {check.plan.warnings.map((warning) => (
-              <Notice key={warning} tone="warning" title={warning} />
+              <Notice key={warning} tone="warning" title={keepDates(warning)} />
             ))}
           </>
         ) : null}
@@ -154,8 +172,9 @@ const BADGE: Record<string, { label: string; tone: "info" | "success" | "danger"
   cancelled: { label: "Cancelled", tone: "muted" },
 };
 
-function JobCard({ props, job }: { props: ListDownloadViewProps; job: ListJob }) {
+function JobCard({ props, job }: { props: DownloadDataViewProps; job: ListJob }) {
   const running = job.state === "queued" || job.state === "running";
+  const now = useNow();
   const badge = BADGE[job.state] ?? { label: "Running", tone: "info" as const };
   const placement = props.placement ?? null;
   const result = job.result;
@@ -173,11 +192,12 @@ function JobCard({ props, job }: { props: ListDownloadViewProps; job: ListJob })
                 { label: "Now on", value: String(job.info.symbol ?? "Starting"), mono: true },
                 { label: "Rows written", value: formatCount(Number(job.info.rows ?? 0)) },
                 { label: "Requests", value: `${formatCount(Number(job.info.chunks_done ?? 0))} of ${job.info.chunks_total === undefined ? "-" : formatCount(Number(job.info.chunks_total))}` },
+                ...(job.started ? [{ label: "Started", value: formatAgo(job.started, now) }] : []),
               ]}
             />
             <Text size="sm" tone="muted">The job keeps running if you leave this page. Jobs in the top bar lists it too.</Text>
             <Stack direction="row" gap={2}>
-              <Button label="Cancel download" variant="secondary" icon="stop" onPress={props.onCancel} />
+              <Button label="Cancel download" variant="secondary" icon="stop" busy={job.cancelling} onPress={props.onCancel} />
             </Stack>
           </>
         ) : null}
@@ -190,7 +210,7 @@ function JobCard({ props, job }: { props: ListDownloadViewProps; job: ListJob })
             secondaryAction={{ label: "Download more", onPress: props.onChange }}
           >
             <Stack gap={1}>
-              {result ? <Text>{`${formatCount(result.rows ?? 0)} rows of ${plural(result.symbols?.length ?? 0, "symbol")}, ${day(result.start)} to ${day(result.end)}.`}</Text> : null}
+              {result ? <Text>{`${formatCount(result.rows ?? 0)} rows of ${plural(result.symbols?.length ?? 0, "symbol")}${result.start && result.end ? `, ${rangeLine(result.start, result.end)}` : ""}.`}</Text> : null}
               {(result?.skipped?.length ?? 0) > 0 ? <Text tone="warning">{`${result?.skipped?.join(", ") ?? ""} had no data and was skipped.`}</Text> : null}
               {job.asked.live ? <Text tone="muted">The live feed keeps it current.</Text> : null}
             </Stack>
@@ -219,7 +239,17 @@ function JobCard({ props, job }: { props: ListDownloadViewProps; job: ListJob })
   );
 }
 
-export function ListDownloadView(props: ListDownloadViewProps) {
+/** S-14: the page, its title and what it holds now. */
+export function DownloadDataView(props: DownloadDataViewProps) {
+  const shown = props.state.data !== null && props.state.status !== "loading";
+  return (
+    <Screen title="Download data" back={{ label: "Datasets", onPress: props.onBack }} {...(shown ? { subtitle: props.job?.dataset ?? SUBTITLE } : {})}>
+      <Body {...props} />
+    </Screen>
+  );
+}
+
+function Body(props: DownloadDataViewProps) {
   const { state, job } = props;
   if (state.status === "loading") {
     return <Skeleton label="Loading the datasets" shape="rows" rows={4} slow={state.slow} />;
@@ -234,7 +264,7 @@ export function ListDownloadView(props: ListDownloadViewProps) {
     );
   }
   if (!row) {
-    return <Notice tone="info" title="No broker market is known here. Pick the symbols of a venue instead." />;
+    return <Notice tone="info" title="No dataset with a symbol list is known here. Install a dataset plugin to add one." />;
   }
   if (job) {
     return (
@@ -245,7 +275,7 @@ export function ListDownloadView(props: ListDownloadViewProps) {
             items={[
               { label: "Dataset", value: job.dataset, mono: true },
               { label: "Symbols", value: job.asked.scope === "missing" ? "Missing only" : "All of the list" },
-              { label: "Range", value: `${job.asked.start} to ${job.asked.end || "the latest closed bar"}` },
+              { label: "Range", value: job.asked.end ? rangeLine(job.asked.start, job.asked.end) : keepDates(`${job.asked.start} to the latest closed bar`) },
               { label: "Keep it live", value: job.asked.live ? "Yes" : "No" },
             ]}
           />

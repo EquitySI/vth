@@ -1,11 +1,22 @@
-import type { DatasetRow, DatasetVenue } from "../../design/contract/datasets";
-import type { MarketSymbols, MarketType } from "../../design/contract/universe";
+import type { DatasetKind, DatasetRow, DatasetVenue } from "../../design/contract/datasets";
+import type { MarketSymbols } from "../../design/contract/universe";
 import { EMPTY, formatCount, formatDate } from "../shared/format";
 
-// How a dataset names itself, its venue, its symbols, its size and its range, in one place: the list, the
-// dataset's page, the symbol list and the download form all read it.
+// How a dataset names itself, its symbols, its size and its range, in one place: the list, the dataset's page, the symbol
+// list and the download form all read it.
 
-export const TYPE_LABEL: Record<MarketType, string> = { stock: "Stocks", futures: "Futures", spot: "Spot", perpetual: "Perpetuals" };
+export const KIND_LABEL: Record<DatasetKind, string> = { ohlcv: "OHLCV", panel: "Panel", sample: "Sample" };
+
+/** What a dataset holds, from the kind the server gives: only a panel and the sample are not plain bars. */
+export function kindOf(row: Pick<DatasetRow, "kind">): DatasetKind {
+  return row.kind === "panel" || row.kind === "sample" ? row.kind : "ohlcv";
+}
+
+/** "OHLCV bars, 1d", or "Generated sample, 1m": what the dataset holds and its bar size. */
+export function datasetTitle(row: Pick<DatasetRow, "kind" | "interval">): string {
+  const kind = kindOf(row);
+  return `${kind === "sample" ? SAMPLE_LABEL : kind === "panel" ? "Panel" : "OHLCV bars"}, ${row.interval}`;
+}
 
 export const SAMPLE_LABEL = "Generated sample";
 export const UNKNOWN_VENUE = "Unknown venue";
@@ -66,18 +77,6 @@ export function venueLabel(row: Pick<DatasetRow, "kind" | "venues" | "source" | 
 /** The whole text of a venue label a panel shortens. */
 export const venueFull = (row: Pick<DatasetRow, "kind" | "venues">): string | undefined =>
   row.kind === "panel" && row.venues.length > 0 ? row.venues.map(venueText).join(", ") : undefined;
-
-/** What a filter by venue matches: the sources of the row's venues and its broker. */
-export function sourcesOf(row: Pick<DatasetRow, "venues" | "broker" | "source">): string[] {
-  const found = new Set(row.venues.map((venue) => venue.source));
-  if (row.broker) {
-    found.add(row.broker);
-  }
-  if (row.source && row.source !== "composite") {
-    found.add(row.source);
-  }
-  return [...found].sort();
-}
 
 export function formatBytes(bytes: number): string {
   if (bytes < 1000) {

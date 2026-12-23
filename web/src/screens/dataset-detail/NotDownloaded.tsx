@@ -1,7 +1,7 @@
 import type { DatasetRow } from "../../design/contract/datasets";
 import { Button, EmptyState, Notice, ProgressBar, Screen, Stack, Text, useDevice } from "../../design/primitives";
 import { SYMBOL_LIST_PAGE } from "../datasets/entries";
-import { datasetTitle } from "./format";
+import { datasetTitle } from "../datasets/format";
 import { plural } from "../shared/format";
 
 // A dataset that holds no data yet: "Not downloaded yet" with Download, which opens the form, the way to its

@@ -2,7 +2,7 @@ import type { DatasetRow } from "../../design/contract/datasets";
 import { missingOf } from "../datasets/format";
 import { defaultStart, startError } from "../datasets/start";
 
-// The download form of a broker market's dataset (S-14, `?dataset=<id>`): the dataset, which symbols of its list (the
+// The download form (S-14, `?dataset=<id>`): the dataset, which symbols of its list (the
 // missing ones or all), the range and whether it is kept live, then Check (`data download --check`) and Start. Pure
 // functions with tests.
 
@@ -132,4 +132,19 @@ export function canStart(model: ListForm, blocked: string | null): boolean {
 /** The dataset a `?dataset=` names when the form can download it, else the first one it can. */
 export function pickedRow(rows: readonly DatasetRow[], asked: string): DatasetRow | null {
   return rows.find((row) => row.id === asked) ?? rows[0] ?? null;
+}
+
+/** The first and the last day the requests of a plan ask for; null when it asks for nothing. */
+export function planRange(plan: Pick<DownloadPlan, "requests">): { start: string; end: string } | null {
+  const starts = plan.requests.map((request) => request.start).sort();
+  const ends = plan.requests.map((request) => request.end).sort();
+  const start = starts[0];
+  const end = ends.at(-1);
+  return start && end ? { start, end } : null;
+}
+
+/** The bytes the plan's rows take on disk, from what a row of the dataset's file takes now; null while there is no file to
+ * tell it from. */
+export function planSize(plan: Pick<DownloadPlan, "rows">, row: Pick<DatasetRow, "size_bytes" | "rows">): number | null {
+  return row.size_bytes === null || !row.rows ? null : Math.round((plan.rows * row.size_bytes) / row.rows);
 }

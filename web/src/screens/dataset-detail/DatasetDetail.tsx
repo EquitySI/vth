@@ -132,25 +132,25 @@ export function DatasetDetail({ api, actions, jobs, now, id, query, navigate }: 
       throw error;
     }
   });
-  const limits = useAsked(dataset && view.view === "sql" ? "limits" : null, (signal) => api.sqlLimits(signal));
+  const limits = useAsked(dataset && view.view === "sql" ? "limits" : null, (signal) => api.sqlLimits(signal), { background: true });
   const symbol = chartSymbol(view, dataset?.symbols ?? []);
   const chartQuery = {
     symbol,
     from: view.from,
     to: view.to,
-    max_points: phone ? 60 : pc ? 160 : 120,
+    max_points: phone ? 60 : pc ? 1000 : 120,
     interval: dataset?.interval ?? null,
     unit: dataset?.instruments.find((item) => item.name === symbol)?.unit ?? null,
   };
   const bars = useAsked(dataset && view.view === "chart" ? JSON.stringify([chartQuery, dataset.modified]) : null, (signal) => api.bars(id, chartQuery, signal), {
     updating: true,
   });
-  const stats = useAsked(dataset ? `stats|${dataset.modified}` : null, (signal) => api.stats(id, signal));
+  const stats = useAsked(dataset ? `stats|${dataset.modified}` : null, (signal) => api.stats(id, signal), { background: true });
   const unsupported = sql.value?.error?.reason === "unsupported";
 
-  const go = (change: Partial<ExploreAddress>) => navigate(exploreAddress(id, { ...view, ...change }));
+  const go = (change: Partial<ExploreAddress>, replace = false) => navigate(exploreAddress(id, { ...view, ...change }), replace ? { replace: true } : undefined);
   /** A change to what the table holds starts at its first page. */
-  const narrow = (change: Partial<ExploreAddress>) => go({ page: 1, ...change });
+  const narrow = (change: Partial<ExploreAddress>, replace = false) => go({ page: 1, ...change }, replace);
   const period = (from: string | null, to: string | null) => {
     dispatch({ type: "clear-period" });
     narrow({ from, to });
@@ -238,12 +238,12 @@ export function DatasetDetail({ api, actions, jobs, now, id, query, navigate }: 
       onRetry={detail.retry}
       onDismiss={() => dispatch({ type: "dismiss" })}
       onView={show}
-      onChartSymbol={(next) => go({ symbol: next })}
+      onChartSymbol={(next) => go({ symbol: next }, true)}
       onChartPeriod={(from, to) => go({ from, to })}
       onRetryBars={bars.retry}
       onFacts={(factsHidden) => go({ factsHidden })}
       onColumns={(columns) => go({ columns })}
-      onSymbols={(symbols) => narrow({ symbols })}
+      onSymbols={(symbols) => narrow({ symbols }, true)}
       onPeriod={period}
       onPeriodText={(which, text) => {
         if (text === "" || isDay(text)) {
