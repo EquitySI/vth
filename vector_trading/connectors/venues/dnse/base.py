@@ -9,7 +9,13 @@ Auth plan (Spec 33 D4):
    ``POST /registration/send-email-otp`` is called. Submitting a passcode calls
    ``POST /registration/trading-token``.
 3. ``complete``: the ``tradingToken`` is held as a session value for 8 h. When it lapses the next
-   operation raises ``AuthRequired`` naming the ``otp`` step; no OTP is ever sent on its own.
+   operation raises ``AuthRequired`` naming the ``otp`` step; no OTP is ever sent on its own. The
+   service stores it encrypted (``export_session``) and gives it to the next process
+   (``restore_session``).
+
+DNSE's sandbox has no market data: there, and only there, a 404 of ``/market/instruments`` and of
+``/price/{symbol}/secdef`` says so, and a 404 of ``/executions`` says that it lists none
+(NOTES.md, "The sandbox's own behaviour"). The rule reads the connector's environment.
 
 Every request carries ``X-API-Key``, ``X-Aux-Date``, ``X-Signature`` and ``version``; order
 writes add ``trading-token``. The signature rule and every parser live in :mod:`wire`; this module
@@ -19,6 +25,8 @@ differs.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 import re
 import uuid
@@ -26,7 +34,8 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from email.utils import format_datetime, parsedate_to_datetime
-from typing import TYPE_CHECKING, Any
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import quote, urlparse
 
 import httpx
@@ -172,6 +181,46 @@ _INSTRUMENTS_PAGE_SIZE = 100
 _TIMEOUT = httpx.Timeout(30.0, read=60.0)
 
 
+#: The price ``/ppse`` is asked at when the sandbox has no reference price: the request needs one,
+#: and ``pp0Buy``, the only field read, is an amount of VND (NOTES.md, "Buying power").
+_PPSE_PRICE = Decimal("23000")
+_NO_MARKET_DATA = "the sandbox has no market data"
+#: The shipped profiles of the three exchanges a DNSE stock can be listed on.
+_STOCK_PROFILES = ("vn_stock_hose", "vn_stock_hnx", "vn_stock_upcom")
+_STOCK_SYMBOL = re.compile(r"[A-Z0-9]{3}")
+
+
+class MarketGap(NamedTuple):
+    """Why a symbol has no market data here, and whether its price band is known all the same."""
+
+    reason: str
+    band_known: bool
+
+
+class _NotOnSandbox(ConnectorConfigError):
+    """A 404 of a read the sandbox does not serve; the same error as any 404 when not handled."""
+
+
+@lru_cache(maxsize=1)
+def _profile_rules() -> tuple[Decimal, Decimal]:
+    """Tick and lot of the shipped Vietnamese stock profiles: the coarsest of the exchanges.
+
+    Without market data the exchange of a symbol is unknown, and a multiple of the coarsest step is
+    valid on each of them. A profile of the user never counts.
+    """
+    from vector_trading.services.profiles import BUILTIN_DIR, parse_profile
+
+    found = [
+        parse_profile((BUILTIN_DIR / f"{name}.yaml").read_text(encoding="utf-8"))
+        for name in _STOCK_PROFILES
+    ]
+    tick, lot = (
+        max(Decimal(str(getattr(item, name))) for item in found)
+        for name in ("tick_size", "lot_size")
+    )
+    return Decimal(f"{tick.normalize():f}"), Decimal(f"{lot.normalize():f}")
+
+
 class DnseBase(VenueBase):
     """The DNSE OpenAPI flow both halves inherit; never registered on its own."""
 
@@ -201,6 +250,9 @@ class DnseBase(VenueBase):
         self._content: dict[str, tuple[Any, ...]] = {}
         self._venue_ids: dict[str, str] = {}
         self._client_ids: dict[str, str] = {}
+        self._remembered: dict[str, OrderRequest] = {}
+        #: Symbols whose last ``/market/instruments`` read said that the sandbox lists none.
+        self._unlisted: set[str] = set()
 
     # ---------------------------------------------------------------- plumbing
 
@@ -254,8 +306,13 @@ class DnseBase(VenueBase):
         params: Mapping[str, Any] | None = None,
         body: Any = None,
         trading: bool = False,
+        missing_on_sandbox: bool = False,
     ) -> Any:
-        """One signed request; returns the decoded body or raises a core error."""
+        """One signed request; returns the decoded body or raises a core error.
+
+        ``missing_on_sandbox`` marks a read the sandbox does not serve: its 404 is then
+        ``_NotOnSandbox``, on a ``SANDBOX`` account only and whatever the body holds.
+        """
         key, secret = self._credentials()
         now = self.now()
         date_value = format_datetime(now, usegmt=True)
@@ -332,7 +389,7 @@ class DnseBase(VenueBase):
             )
         if context is Context.TRADING_TOKEN and is_otp_not_registered(code, message):
             self._otp_unregistered = str(body.get("otpType")) if isinstance(body, dict) else "?"
-        raise map_error(
+        error = map_error(
             status=response.status_code,
             code=code,
             venue_message=message,
@@ -340,6 +397,14 @@ class DnseBase(VenueBase):
             account=self._account_key,
             retry=retry_after(response.headers, now),
         )
+        if (
+            missing_on_sandbox
+            and response.status_code == 404
+            and self.config.environment is Environment.SANDBOX
+            and isinstance(error, ConnectorConfigError)
+        ):
+            raise _NotOnSandbox(str(error), details=error.details)
+        raise error
 
     def _note_clock(self, response: httpx.Response, sent: datetime) -> None:
         raw = response.headers.get("date")
@@ -377,6 +442,75 @@ class DnseBase(VenueBase):
     def require_order_session(self) -> None:
         """The service's check before it reserves an order id: the one ``submit`` runs first."""
         self._require_session()
+
+    # ---------------------------------------------------------------- the stored session
+
+    def _key_mark(self) -> str:
+        """A digest of the API key: a token serves only the key it was minted for."""
+        key = self._key or self.config.fields.get("api_key") or ""
+        return hashlib.sha256(key.encode()).hexdigest()
+
+    def export_session(self) -> tuple[dict[str, str], datetime] | None:
+        """The trading token and its expiry for the encrypted account document, or ``None``."""
+        if self._session is None or not self.authenticated:
+            return None
+        values = {
+            "token": self._session.export(),
+            "key": self._key_mark(),
+            "otp_type": self._otp_used or "",
+        }
+        return values, self._session.expires_at
+
+    def restore_session(self, values: Mapping[str, Any], expires_at: datetime) -> bool:
+        """Take the stored trading token; ``False``, and no token held, when it cannot be used.
+
+        A token this connector already holds stays, expired or not: its own check then asks for
+        the ``otp`` step. Another one is taken only while it is live, for no longer than a token
+        lives, and for the API key it was minted with. Sends nothing.
+        """
+        self.require_connected()
+        token, key = values.get("token"), values.get("key")
+        if isinstance(token, str) and token and isinstance(key, str):
+            same_key = hmac.compare_digest(key.encode(), self._key_mark().encode())
+            held = self._session
+            if held is not None and held.export() == token and same_key and self.authenticated:
+                return True
+            left = expires_at - self.now()
+            if same_key and timedelta(0) < left <= TOKEN_TTL:
+                self._session = wire.TradingSession(token, expires_at)
+                self._otp_used = str(values.get("otp_type") or "") or None
+                self._otp_unregistered = None
+                self._mark_authenticated()
+                return True
+        self.drop_session()
+        return False
+
+    def drop_session(self) -> None:
+        """Forget the trading token; a sign-in that is still going on is left alone."""
+        self._session = None
+        if self.authenticated:
+            self.reset_pending()
+
+    def remember_orders(self, orders: Mapping[str, tuple[str, OrderRequest]]) -> None:
+        """Take the orders other processes sent: client id -> (DNSE's order id, the order).
+
+        DNSE's order body has no client id, so its order id is the only link. A name is used only
+        while DNSE's order under that id is still the one that was sent (``_is_remembered``).
+        """
+        for client_order_id, (venue_order_id, request) in orders.items():
+            if client_order_id in self._content:
+                continue
+            self._remembered[client_order_id] = request
+            self._venue_ids[client_order_id] = venue_order_id
+            self._client_ids[venue_order_id] = client_order_id
+
+    def _is_remembered(self, client_order_id: str, state: OrderState) -> bool:
+        """Whether ``state`` is the order that was sent under ``client_order_id``."""
+        sent = self._remembered.get(client_order_id)
+        return sent is None or (
+            (state.symbol, state.side, state.qty, state.limit_price)
+            == (sent.symbol, sent.side, sent.qty, sent.limit_price)
+        )
 
     async def _account_no_or_fetch(self) -> str:
         if self._account_no is None:
@@ -498,6 +632,7 @@ class DnseBase(VenueBase):
             self._key = self._secret = None
             raise
         self._account_no = self._pick_account(payload)
+        self._session = None
         challenge = self._challenge()
         self.set_pending(challenge)
         logger.info("dnse account %s: credentials accepted", self.config.account)
@@ -557,9 +692,22 @@ class DnseBase(VenueBase):
     # ---------------------------------------------------------------- reads
 
     async def instruments(self) -> list[Instrument]:
-        """Every HOSE/HNX/UPCoM stock DNSE lists, sorted by symbol."""
+        """Every HOSE/HNX/UPCoM stock DNSE lists, sorted by symbol.
+
+        On a sandbox without market data this is an error that says so, never an empty list.
+        """
         self.require_connected()
-        return await self._instruments({"securityGroupId": "ST"})
+        try:
+            return await self._instruments({"securityGroupId": "ST"})
+        except _NotOnSandbox as missing:
+            tick, lot = _profile_rules()
+            raise ConnectorConfigError(
+                f"account '{self._account_key}' has no list of instruments: {_NO_MARKET_DATA}. A "
+                f"LIMIT order still works for any stock: tick {tick} VND and lot {lot} come from "
+                "the shipped Vietnamese stock profiles.",
+                field="instruments",
+                details=missing.details,
+            ) from None
 
     async def _instruments(self, query: dict[str, str]) -> list[Instrument]:
         found: dict[str, Instrument] = {}
@@ -569,6 +717,7 @@ class DnseBase(VenueBase):
                 "GET",
                 "/market/instruments",
                 params={**query, "limit": _INSTRUMENTS_PAGE_SIZE, "page": page},
+                missing_on_sandbox=page == 1,
             )
             rows = payload.get("data") if isinstance(payload, dict) else None
             for row in rows or []:
@@ -582,7 +731,13 @@ class DnseBase(VenueBase):
         return [found[symbol] for symbol in sorted(found)]
 
     async def _instrument(self, symbol: str) -> Instrument:
-        for item in await self._instruments({"symbol": symbol}):
+        self._unlisted.discard(symbol)
+        try:
+            listed = await self._instruments({"symbol": symbol})
+        except _NotOnSandbox:
+            self._unlisted.add(symbol)
+            listed = [wire.unlisted(symbol, *_profile_rules())] if _is_stock(symbol) else []
+        for item in listed:
             if item.symbol == symbol:
                 return item
         raise ConnectorConfigError(
@@ -627,8 +782,23 @@ class DnseBase(VenueBase):
             "GET",
             f"/price/{quote(symbol, safe='')}/secdef",
             params={"boardId": "G1"},
+            missing_on_sandbox=True,
         )
         return wire.Band.from_secdef(symbol, payload)
+
+    async def market_gap(self, symbol: str) -> MarketGap | None:
+        """What the service must know before it values an order: a sandbox without market data.
+
+        ``None`` on ``LIVE``, without a read, and on a sandbox that serves both reads. It reads the
+        price band; what ``/market/instruments`` said is known from ``constraints(symbol)``.
+        """
+        if self.config.environment is not Environment.SANDBOX:
+            return None
+        try:
+            await self._band(symbol)
+        except _NotOnSandbox:
+            return MarketGap(_NO_MARKET_DATA, band_known=False)
+        return MarketGap(_NO_MARKET_DATA, band_known=True) if symbol in self._unlisted else None
 
     async def _loan_package(self, account_no: str, symbol: str) -> str:
         """``options["loan_package_id"]``, else the symbol's cash package (``initialRate`` 1)."""
@@ -671,14 +841,14 @@ class DnseBase(VenueBase):
         listed = await self._call(
             "GET", f"/accounts/{account_no}/positions", params={"marketType": "STOCK"}
         )
-        positions = tuple(
-            item
-            for item in (
-                wire.position(row)
-                for row in (listed.get("positions") if isinstance(listed, dict) else None) or []
-            )
-            if item is not None
-        )
+        try:
+            read = [wire.position(row) for row in wire.position_rows(listed)]
+        except ValueError as problem:
+            raise VenueUnavailable(
+                f"DNSE's holdings of account '{self._account_key}' cannot be read: {problem} "
+                "Nothing is shown rather than a wrong holding. Retry later."
+            ) from None
+        positions = tuple(item for item in read if item is not None)
         buying_power = await self._buying_power(account_no)
         cash = wire.dec(stock.get("availableCash", 0), "availableCash")
         total_cash = wire.dec(stock.get("totalCash", 0), "totalCash")
@@ -708,8 +878,13 @@ class DnseBase(VenueBase):
 
     async def _buying_power(self, account_no: str) -> Decimal:
         symbol = self.config.options.get("buying_power_symbol", "HPG")
-        band = await self._band(symbol)
-        if band is None:
+        price: Decimal | None
+        try:
+            band = await self._band(symbol)
+            price = None if band is None else band.reference
+        except _NotOnSandbox:
+            price = _PPSE_PRICE
+        if price is None:
             raise ConnectorConfigError(
                 f"DNSE has no security definition for the buying-power symbol '{symbol}'. "
                 "Set the account option 'buying_power_symbol' to a listed stock.",
@@ -721,7 +896,7 @@ class DnseBase(VenueBase):
             params={
                 "marketType": "STOCK",
                 "symbol": symbol,
-                "price": band.reference,
+                "price": price,
                 "loanPackageId": await self._loan_package(account_no, symbol),
             },
         )
@@ -735,6 +910,16 @@ class DnseBase(VenueBase):
 
     def _client_id(self, venue_order_id: str) -> str:
         return self._client_ids.get(venue_order_id, f"dnse-{venue_order_id}")
+
+    def _row_client_id(self, row: dict[str, Any]) -> str:
+        """The client id of one order of the book, or ``dnse-<id>`` when it is not the one sent."""
+        venue_order_id = str(row.get("id"))
+        name = self._client_id(venue_order_id)
+        if name in self._remembered and not self._is_remembered(
+            name, wire.order_state(row, name, self._clean)
+        ):
+            return f"dnse-{venue_order_id}"
+        return name
 
     async def submit(self, order: OrderRequest) -> OrderAck:
         """Translate and send one LIMIT day order; repeats of an id never reach DNSE twice."""
@@ -756,7 +941,13 @@ class DnseBase(VenueBase):
             )
         check_constraints(await self._instrument(order.symbol), order)
         assert order.limit_price is not None  # noqa: S101 - check_constraints requires it
-        band = await self._band(order.symbol)
+        try:
+            band = await self._band(order.symbol)
+        except _NotOnSandbox:
+            band = None
+            logger.info(
+                "dnse account %s: price band not checked: %s", self.config.account, _NO_MARKET_DATA
+            )
         if band is not None and band.halted:
             raise AccountHalted(
                 f"DNSE reports '{order.symbol}' halted or suspended today. Nothing was sent.",
@@ -829,12 +1020,14 @@ class DnseBase(VenueBase):
         return payload
 
     async def cancel(self, client_order_id: str) -> None:
-        """Cancel one open order of this session; unknown or terminal ids are UnknownOrderState."""
+        """Cancel one open order that was sent from this home; an unknown or terminal id, and an
+        order at DNSE that is not the one that was sent, are UnknownOrderState."""
         self._require_session()
         venue_order_id = self._venue_ids.get(client_order_id)
-        if venue_order_id is None:
+        # An id that DNSE gave again to a later order names that order, not this one.
+        if venue_order_id is None or self._client_ids.get(venue_order_id) != client_order_id:
             raise UnknownOrderState(
-                f"order '{client_order_id}' was not sent by this DNSE session. "
+                f"order '{client_order_id}' has no DNSE order id here. "
                 "Reconcile with open_orders and fills_since.",
                 client_order_id=client_order_id,
             )
@@ -842,6 +1035,14 @@ class DnseBase(VenueBase):
         state = wire.order_state(
             await self._order(account_no, venue_order_id), client_order_id, self._clean
         )
+        if state.venue_order_id != venue_order_id or not self._is_remembered(
+            client_order_id, state
+        ):
+            raise UnknownOrderState(
+                f"DNSE's order {venue_order_id} is not the order '{client_order_id}' that was "
+                "sent. Nothing was cancelled. Reconcile with open_orders and fills_since.",
+                client_order_id=client_order_id,
+            )
         if state.status not in (
             OrderStatus.PENDING,
             OrderStatus.NEW,
@@ -887,14 +1088,18 @@ class DnseBase(VenueBase):
         """Today's NORMAL STOCK orders still open (UNKNOWN included), oldest first."""
         self._require_session()
         states = [
-            wire.order_state(row, self._client_id(str(row.get("id"))), self._clean)
+            wire.order_state(row, self._row_client_id(row), self._clean)
             for row in await self._order_book()
         ]
         open_states = [state for state in states if wire.is_open(state.status)]
         return sorted(open_states, key=lambda state: (state.updated_at, state.venue_order_id or ""))
 
     async def fills_since(self, cursor: str | None) -> FillsPage:
-        """Fills of today's orders strictly after ``cursor`` (``dnse1|<at>|<fill id>``)."""
+        """Fills of today's orders strictly after ``cursor`` (``dnse1|<at>|<fill id>``).
+
+        A sandbox that lists no executions of an order gives its one fill from the order detail,
+        once the order is final (``wire.order_fill``).
+        """
         self._require_session()
         after: tuple[str, str] | None = None
         if cursor is not None:
@@ -905,13 +1110,20 @@ class DnseBase(VenueBase):
             if wire.dec(row.get("fillQuantity", 0), "fillQuantity") <= 0:
                 continue
             venue_order_id = str(row.get("id"))
-            payload = await self._call(
-                "GET",
-                f"/accounts/{account_no}/executions/{venue_order_id}",
-                params={"marketType": "STOCK", "orderCategory": "NORMAL"},
-            )
+            client_order_id = self._row_client_id(row)
+            try:
+                payload = await self._call(
+                    "GET",
+                    f"/accounts/{account_no}/executions/{venue_order_id}",
+                    params={"marketType": "STOCK", "orderCategory": "NORMAL"},
+                    missing_on_sandbox=True,
+                )
+            except _NotOnSandbox:
+                fill = await self._order_fill(account_no, venue_order_id, client_order_id)
+                fills.extend([] if fill is None else [fill])
+                continue
             if isinstance(payload, dict):
-                fills.extend(wire.parse_fills(payload, self._client_id(venue_order_id)))
+                fills.extend(wire.parse_fills(payload, client_order_id))
         ordered = sorted(fills, key=wire.fill_key)
         if after is not None:
             ordered = [fill for fill in ordered if wire.fill_key(fill) > after]
@@ -919,6 +1131,19 @@ class DnseBase(VenueBase):
         if not page:
             return FillsPage((), cursor)
         return FillsPage(tuple(page), fills_cursor(page[-1]))
+
+    async def _order_fill(
+        self, account_no: str, venue_order_id: str, client_order_id: str
+    ) -> Fill | None:
+        """The fill of a finished order from its own detail; an unreadable one is an error."""
+        detail = await self._order(account_no, venue_order_id)
+        try:
+            return wire.order_fill(detail, venue_order_id, client_order_id)
+        except ValueError as problem:
+            raise VenueUnavailable(
+                f"the fill of DNSE order {venue_order_id} cannot be read from its detail: "
+                f"{problem} No number is guessed. Check the order at DNSE."
+            ) from None
 
     def _fills_page_size(self) -> int:
         raw = self.config.options.get("fills_page_size")
@@ -1062,6 +1287,11 @@ class DnseBase(VenueBase):
             )
         )
         return checks
+
+
+def _is_stock(symbol: str) -> bool:
+    """Whether ``symbol`` has the shape of a Vietnamese stock: three capitals or digits."""
+    return _STOCK_SYMBOL.fullmatch(symbol) is not None
 
 
 def _jsonable(body: dict[str, Any]) -> dict[str, Any]:

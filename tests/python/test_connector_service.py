@@ -1813,7 +1813,11 @@ async def test_live_is_refused_over_an_old_sandbox_accounts_fill_journal(
     assert journal.state().read_through == T0
     await service.remove_account("bybit:main")
     before = _tree(service.root)
-    assert set(before) == {"bybit-main.fills.jsonl", "bybit-main.fills.state.json"}
+    assert set(before) == {
+        "bybit-main.fills.jsonl",
+        "bybit-main.fills.state.json",
+        "locks/bybit-main.lock",
+    }
 
     _refused_live(service, "bybit:main", service.root)
 

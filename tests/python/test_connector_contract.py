@@ -7,7 +7,7 @@ import importlib
 import json
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -30,6 +30,7 @@ from vector_trading.connectors.errors import (
     ConnectorNotFound,
     ConstraintViolation,
     UnknownOrderState,
+    VenueUnavailable,
 )
 from vector_trading.connectors.fake import (
     ECHO_SECRET_MARKER,
@@ -50,6 +51,7 @@ from vector_trading.connectors.models import (
     Position,
     Side,
 )
+from vector_trading.connectors.service import ConnectorService
 from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
 from vector_trading.connectors.venues.binance.testing import (
     BinanceMock,
@@ -61,7 +63,11 @@ from vector_trading.connectors.venues.bybit.sandbox import BybitSandbox
 from vector_trading.connectors.venues.bybit.testing import BybitMock
 from vector_trading.connectors.venues.bybit.testing import ContractCase as BybitCase
 from vector_trading.connectors.venues.dnse import wire as dnse_wire
+from vector_trading.connectors.venues.dnse.base import DnseBase
 from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
+from vector_trading.connectors.venues.dnse.testing import (
+    OTP_CODE as DNSE_CODE,
+)
 from vector_trading.connectors.venues.dnse.testing import (
     ContractCase as DnseCase,
 )
@@ -69,6 +75,7 @@ from vector_trading.connectors.venues.dnse.testing import (
     DnseMock,
     MockClock,
 )
+from vector_trading.connectors.venues.dnse.wire import PRODUCTION_HOST as DNSE_PRODUCTION_HOST
 from vector_trading.connectors.venues.dnse.wire import SANDBOX_HOST as DNSE_SANDBOX_HOST
 from vector_trading.connectors.venues.okx.sandbox import OkxSandbox
 from vector_trading.connectors.venues.okx.testing import ContractCase as OkxCase
@@ -912,3 +919,353 @@ def test_the_bybit_sandbox_key_help_names_sandbox_keys() -> None:
     assert "Demo Trading key for SANDBOX" in step.description
     assert "https://api-demo.bybit.com" in step.description
     assert "test money" in BybitSandbox.description
+
+
+# ------------------------------------------------- the DNSE sandbox as the live test saw it
+
+NO_BAND = "price band not checked: the sandbox has no market data"
+BUY = {
+    "client_order_id": "c1",
+    "symbol": "HPG",
+    "side": "BUY",
+    "type": "LIMIT",
+    "qty": "100",
+    "limit_price": "24500",
+}
+#: An order inside the band the document's mock publishes for HPG.
+LIVE_BUY = {**BUY, "limit_price": "1000000"}
+CAP, LIVE_CAP = "10000000", "200000000"
+
+
+class _DnseLive(DnseBase):
+    """A LIVE half for these tests: production's host, answered by the mock transport."""
+
+    id: ClassVar[str] = "dnse"
+    name: ClassVar[str] = "DNSE OpenAPI"
+    version: ClassVar[str] = DnseSandbox.version
+    description: ClassVar[str] = DnseSandbox.description
+    fields = DnseSandbox.fields
+    auth_steps = DnseSandbox.auth_steps
+    capabilities = replace(DnseSandbox.capabilities, environments=(Environment.LIVE,))
+    base_urls: ClassVar[dict[Environment, str]] = {
+        Environment.LIVE: f"https://{DNSE_PRODUCTION_HOST}"
+    }
+
+
+class _SeenDesk:
+    """An account over ``DnseMock(as_seen=True)``; ``answers`` replaces the answer of a path."""
+
+    def __init__(self, home: Path, *, live: bool = False, as_seen: bool = True) -> None:
+        self.mock = DnseMock(as_seen=as_seen)
+        self.answers: dict[str, Any] = {}
+        self.key = "dnse:main" if live else "dnse-sandbox:main"
+        half: type[DnseBase] = _DnseLive if live else DnseSandbox
+        desk = self
+
+        class OnMock(half):  # type: ignore[misc, valid-type]
+            def __init__(self, config: Any, http: Any = None, clock: Any = None) -> None:
+                client = httpx.AsyncClient(
+                    base_url=half.base_urls[config.environment],
+                    transport=httpx.MockTransport(desk.send),
+                )
+                super().__init__(config, http=client, clock=clock)
+
+        self.svc = ConnectorService(home, clock=self.mock.clock, connectors={half.id: OnMock})
+        self.svc.add_account(self.key, fields=DnseCase().credentials())
+        self.svc.enable_live(
+            self.key, max_order_value=LIVE_CAP if live else CAP, caps_currency="VND"
+        )
+
+    def send(self, request: httpx.Request) -> httpx.Response:
+        answer = self.mock.handler(request)
+        for part, wanted in self.answers.items():
+            if part in request.url.path:
+                if isinstance(wanted, Exception):
+                    raise wanted
+                return wanted(answer) if callable(wanted) else wanted
+        return answer
+
+    async def sign_in(self) -> None:
+        if (await self.svc.auth(self.key))["authenticated"]:
+            return
+        done = await self.svc.auth(self.key, {"otp_type": "email_otp", "passcode": DNSE_CODE})
+        assert done["authenticated"]
+
+    def run(self, work: Callable[[ConnectorService], Any]) -> Any:
+        async def main() -> Any:
+            async with self.svc:
+                await self.sign_in()
+                return await work(self.svc)
+
+        return asyncio.run(main())
+
+    def refusal(self, work: Callable[[ConnectorService], Any]) -> ConnectorError:
+        with pytest.raises(ConnectorError) as caught:
+            self.run(work)
+        return caught.value
+
+    def orders_sent(self) -> int:
+        return sum(row.method == "POST" and "/orders" in row.path for row in self.mock.requests)
+
+
+def _checks(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {row["name"]: row for row in result["risk"]["checks"]}
+
+
+def _not_found(body: Any = None) -> httpx.Response:
+    return httpx.Response(404, json=body or {"status": 404, "code": "OA-404", "message": "none"})
+
+
+@pytest.mark.parametrize("side", ["BUY", "SELL"])
+def test_a_dnse_sandbox_limit_order_goes_on_without_market_data(tmp_path: Path, side: str) -> None:
+    desk = _SeenDesk(tmp_path)
+    order = {**BUY, "side": side}
+    dry = desk.run(lambda svc: svc.submit(desk.key, order))
+    assert dry["would_submit"] is True, dry
+    assert _checks(dry)["price_band"] == {"name": "price_band", "ok": True, "detail": NO_BAND}
+    assert (dry["risk"]["order_value"], dry["risk"]["price_source"]) == ("2450000", "limit")
+    assert not any("quotes" in row.path for row in desk.mock.requests)
+    sent = desk.run(lambda svc: svc.submit(desk.key, order, dry_run=False))
+    assert sent["ack"]["venue_order_id"] == "1001"
+    assert _checks(sent)["price_band"]["detail"] == NO_BAND
+
+
+def test_the_dnse_sandbox_cap_uses_the_orders_own_price(tmp_path: Path) -> None:
+    desk = _SeenDesk(tmp_path)
+    error = desk.refusal(lambda svc: svc.submit(desk.key, {**BUY, "qty": "500"}, dry_run=False))
+    assert error.details["guard"] == "order_value"
+    assert "worth 12250000" in str(error)
+    assert desk.orders_sent() == 0
+
+
+def test_the_dnse_sandbox_refuses_a_market_order_with_the_reason(tmp_path: Path) -> None:
+    desk = _SeenDesk(tmp_path)
+    order = {**BUY, "type": "MARKET", "limit_price": None, "reference_price": "24500"}
+    error = desk.refusal(lambda svc: svc.submit(desk.key, order, dry_run=False))
+    assert error.details["reason"] == "no_market_data"
+    assert "the sandbox has no market data" in str(error)
+    dry = desk.run(lambda svc: svc.submit(desk.key, order))
+    assert dry["would_submit"] is False
+    assert _checks(dry)["valuation"]["detail"] == (
+        "no trusted price: the sandbox has no market data"
+    )
+    assert desk.orders_sent() == 0
+
+
+def test_the_dnse_sandbox_takes_tick_and_lot_from_the_shipped_profile(tmp_path: Path) -> None:
+    desk = _SeenDesk(tmp_path)
+    for change, field in (({"qty": "150"}, "qty"), ({"limit_price": "24550"}, "limit_price")):
+        order = {**BUY, **change}
+        error = desk.refusal(lambda svc, order=order: svc.submit(desk.key, order, dry_run=False))
+        assert [item["field"] for item in error.details["problems"]] == [field]
+    error = desk.refusal(lambda svc: svc.submit(desk.key, {**BUY, "symbol": "BTCUSDT"}))
+    assert "not a HOSE, HNX or UPCoM stock" in str(error)
+    listing = desk.refusal(lambda svc: svc.instruments(desk.key))
+    assert "the sandbox has no market data" in str(listing)
+    assert desk.orders_sent() == 0
+
+
+def test_a_dnse_404_that_looks_like_data_is_still_no_data(tmp_path: Path) -> None:
+    """The status decides: a body with a tempting band or instrument is never read."""
+    desk = _SeenDesk(tmp_path)
+    row = {"symbol": "HPG", "boardId": "G1", "floorPrice": 1, "ceilingPrice": 2, "basicPrice": 1}
+    desk.answers["secdef"] = _not_found([row])
+    desk.answers["/market/instruments"] = _not_found(
+        {"data": [{"symbol": "ZZZ", "marketId": "STO", "securityGroupId": "ST"}], "total": 1}
+    )
+    dry = desk.run(lambda svc: svc.submit(desk.key, BUY))
+    assert dry["would_submit"] is True
+    assert _checks(dry)["price_band"]["detail"] == NO_BAND
+
+
+@pytest.mark.parametrize("missing", ["/market/instruments", "secdef"])
+def test_live_still_refuses_the_order_on_a_dnse_404(tmp_path: Path, missing: str) -> None:
+    desk = _SeenDesk(tmp_path, live=True, as_seen=False)
+    dry = desk.run(lambda svc: svc.submit(desk.key, LIVE_BUY))
+    assert dry["would_submit"] is True and "price_band" not in _checks(dry)
+    desk.answers[missing] = _not_found()
+    error = desk.refusal(lambda svc: svc.submit(desk.key, LIVE_BUY, dry_run=False))
+    assert type(error) is ConnectorConfigError
+    assert "HTTP 404" in str(error)
+    assert desk.orders_sent() == 0
+
+
+@pytest.mark.parametrize("path", ["/market/instruments", "secdef"])
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        (httpx.Response(503, json={"code": "OA-009"}), "VENUE_UNAVAILABLE"),
+        (httpx.Response(404, json={"code": "OA-009"}), "VENUE_UNAVAILABLE"),
+        (httpx.Response(400, json={"code": "OA-001"}), "CONNECTOR_CONFIG"),
+        (httpx.ReadTimeout("slow"), "VENUE_UNAVAILABLE"),
+    ],
+    ids=["503", "404-system-error", "400", "timeout"],
+)
+def test_another_dnse_failure_of_the_two_reads_still_refuses(
+    tmp_path: Path, path: str, answer: Any, code: str
+) -> None:
+    desk = _SeenDesk(tmp_path)
+    desk.answers[path] = answer
+    error = desk.refusal(lambda svc: svc.submit(desk.key, BUY, dry_run=False))
+    assert error.code == code
+    assert desk.orders_sent() == 0
+
+
+@pytest.mark.parametrize("path", ["loan-packages", "balances", "/accounts/0000000001/orders"])
+def test_a_dnse_404_of_any_other_read_is_still_an_error(tmp_path: Path, path: str) -> None:
+    desk = _SeenDesk(tmp_path)
+    desk.answers[path] = _not_found()
+    reads = {
+        "loan-packages": lambda svc: svc.submit(desk.key, BUY, dry_run=False),
+        "balances": lambda svc: svc.account_snapshot(desk.key),
+        "/accounts/0000000001/orders": lambda svc: svc.open_orders(desk.key),
+    }
+    assert desk.refusal(reads[path]).code == "CONNECTOR_CONFIG"
+    assert desk.orders_sent() == 0
+
+
+def test_a_dnse_sandbox_touch_that_is_missing_is_still_an_error(tmp_path: Path) -> None:
+    """``quotes/latest`` is not one of the two reads, so its 404 means nothing new."""
+    desk = _SeenDesk(tmp_path)
+    assert desk.refusal(lambda svc: svc.quote(desk.key, "HPG")).code == "CONNECTOR_CONFIG"
+
+
+# -- holdings
+
+
+def _deal(**changes: Any) -> dict[str, Any]:
+    row = {"symbol": "HPG", "marketType": "STOCK", "status": "OPEN", "side": "NB"}
+    return {**row, "openQuantity": 100, "costPrice": 24500, "marketPrice": 24600, **changes}
+
+
+@pytest.mark.parametrize("live", [False, True])
+@pytest.mark.parametrize("name", ["deals", "positions"])
+def test_dnse_holdings_are_read_under_both_names(tmp_path: Path, name: str, live: bool) -> None:
+    desk = _SeenDesk(tmp_path, live=live, as_seen=not live)
+    desk.answers["/positions"] = httpx.Response(200, json={name: [_deal()]})
+    (held,) = desk.run(lambda svc: svc.account_snapshot(desk.key))["positions"]
+    assert (held["symbol"], held["qty"], held["avg_price"]) == ("HPG", "100", "24500")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"total": 1},
+        [],
+        {"deals": None},
+        {"deals": {"0": {}}},
+        {"deals": ["HPG"]},
+        {"deals": [_deal()], "positions": [_deal()]},
+        *({"deals": [_deal(openQuantity=bad)]} for bad in (None, "many", "NaN", "Infinity", -1)),
+        *({"deals": [_deal(costPrice=bad)]} for bad in (None, "cheap", "NaN", "-Infinity", True)),
+        {"deals": [{k: v for k, v in _deal().items() if k != "openQuantity"}]},
+        {"deals": [{k: v for k, v in _deal().items() if k != "costPrice"}]},
+        {"deals": [_deal(symbol=None)]},
+    ],
+)
+def test_a_dnse_holdings_answer_that_cannot_be_read_is_an_error(tmp_path: Path, body: Any) -> None:
+    desk = _SeenDesk(tmp_path)
+    desk.answers["/positions"] = httpx.Response(200, json=body)
+    error = desk.refusal(lambda svc: svc.account_snapshot(desk.key))
+    assert type(error) is VenueUnavailable
+    assert "holdings" in str(error)
+
+
+def test_a_dnse_holdings_answer_with_json_nan_is_an_error(tmp_path: Path) -> None:
+    desk = _SeenDesk(tmp_path)
+    body = json.dumps({"deals": [_deal(openQuantity=float("nan"))]})
+    desk.answers["/positions"] = httpx.Response(200, text=body)
+    assert "openQuantity" in str(desk.refusal(lambda svc: svc.account_snapshot(desk.key)))
+
+
+def test_an_empty_dnse_holdings_list_is_no_holding(tmp_path: Path) -> None:
+    desk = _SeenDesk(tmp_path)
+    snapshot = desk.run(lambda svc: svc.account_snapshot(desk.key))
+    assert snapshot["positions"] == []
+    assert snapshot["buying_power"] == "305167154"
+
+
+# -- fills
+
+
+def _filled(desk: _SeenDesk, **detail: Any) -> Any:
+    """Send ``BUY``, fill it at the venue with ``detail`` changed, and read the fills."""
+
+    async def work(svc: ConnectorService) -> Any:
+        order = LIVE_BUY if desk.key == "dnse:main" else BUY
+        ack = (await svc.submit(desk.key, order, dry_run=False))["ack"]
+        desk.mock.clock.advance(timedelta(seconds=5))
+        desk.mock.fill(ack["venue_order_id"])
+        desk.mock._orders[ack["venue_order_id"]].update(detail)
+        return await svc.fills(desk.key)
+
+    return desk.run(work)
+
+
+def test_a_dnse_sandbox_fill_comes_from_the_order(tmp_path: Path) -> None:
+    desk = _SeenDesk(tmp_path)
+    page = _filled(desk, averagePrice=24400, feeRate=0)
+    (fill,) = page["fills"]
+    assert {key: fill[key] for key in ("fill_id", "client_order_id", "qty", "price", "source")} == {
+        "fill_id": "1001-100",
+        "client_order_id": "c1",
+        "qty": "100",
+        "price": "24400",
+        "source": "order",
+    }
+    stored, unreadable = desk.svc.fill_journal(desk.key).read()
+    assert ([row["price"] for row in stored], unreadable) == (["24400"], 0)
+
+    again = desk.run(lambda svc: svc.fills(desk.key, page["cursor"]))
+    assert again == {"fills": [], "cursor": page["cursor"]}
+
+
+@pytest.mark.parametrize("price", [0, None])
+def test_a_dnse_sandbox_fill_without_a_price_says_it_is_unknown(tmp_path: Path, price: Any) -> None:
+    desk = _SeenDesk(tmp_path)
+    (fill,) = _filled(desk, averagePrice=price)["fills"]
+    assert (fill["qty"], fill["price"], fill["fee"]) == ("100", None, None)
+    assert desk.svc.fill_journal(desk.key).read() == ([], 0)
+
+
+@pytest.mark.parametrize(
+    "detail",
+    [
+        {"fillQuantity": 200},
+        {"averagePrice": "NaN"},
+        {"averagePrice": -1},
+        {"averagePrice": "a lot"},
+        {"modifiedDate": "yesterday"},
+    ],
+)
+def test_a_dnse_order_detail_that_cannot_be_right_is_an_error(
+    tmp_path: Path, detail: dict[str, Any]
+) -> None:
+    desk = _SeenDesk(tmp_path)
+    with pytest.raises(VenueUnavailable, match="cannot be read from its detail"):
+        _filled(desk, **detail)
+    assert desk.svc.fill_journal(desk.key).read() == ([], 0)
+
+
+def test_a_partly_filled_dnse_order_is_one_fill_once_it_is_final(tmp_path: Path) -> None:
+    """The detail holds totals: listing 50 and then 100 would count the first 50 twice."""
+    desk = _SeenDesk(tmp_path)
+    open_page = _filled(desk, orderStatus="PartiallyFilled", fillQuantity=50)
+    assert open_page == {"fills": [], "cursor": None}
+    desk.mock._orders["1001"].update(orderStatus="Canceled")
+    (fill,) = desk.run(lambda svc: svc.fills(desk.key))["fills"]
+    assert (fill["fill_id"], fill["qty"]) == ("1001-50", "50")
+
+
+def test_a_dnse_executions_404_on_live_is_still_an_error(tmp_path: Path) -> None:
+    desk = _SeenDesk(tmp_path, live=True, as_seen=False)
+    desk.answers["/executions/"] = _not_found()
+    with pytest.raises(ConnectorConfigError, match="HTTP 404"):
+        _filled(desk)
+
+
+def test_a_dnse_executions_failure_on_the_sandbox_is_not_a_fill(tmp_path: Path) -> None:
+    desk = _SeenDesk(tmp_path)
+    desk.answers["/executions/"] = httpx.Response(503, json={"code": "OA-009"})
+    with pytest.raises(VenueUnavailable):
+        _filled(desk)

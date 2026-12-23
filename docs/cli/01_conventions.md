@@ -80,7 +80,7 @@ Failure (exit code 1 to 5):
 | Rule | Detail |
 |---|---|
 | Exactly one document | `--json` prints one JSON value followed by a newline. A test asserts that stdout parses as a single document and that stderr contains no JSON. |
-| `ok` mirrors the exit code | `ok: true` if and only if the exit code is 0 **[proposed, see section 7]**. |
+| `ok` mirrors the exit code | `ok: true` if and only if the exit code is 0 **[proposed, see section 7]**. Two commands print a result and still exit with a code of their own: `connectors doctor` (3) and `connectors auth` (6). |
 | `schema` | `vt.<name>.v1` for data, `vt.error.v1` for errors. The list is in [07_json_schemas.md](07_json_schemas.md). |
 | `error.details` | Always an object (possibly empty). Content depends on the code. |
 | Formatting | UTF-8, 2-space indent, keys in the order the schema tables list them, trailing newline **[proposed]**. |
@@ -126,6 +126,7 @@ The CLI maps the class to an exit code and an `error.code`:
 | 5 | A retryable connector or venue failure: wait, reconcile, retry ([Spec 33](../../specs/33_LIVE_CONNECTORS.md) section 6, C6) | `RateLimited` | `CONNECTOR_RATE_LIMITED` | `{"retry_after"}` (seconds) |
 | 5 | | `VenueUnavailable` | `VENUE_UNAVAILABLE` | `{"retry_after"}` or `{"cause"}` (the exception class name only) |
 | 5 | | `UnknownOrderState` | `ORDER_UNKNOWN` | `{"client_order_id"}`; reconcile with `vth connectors orders` and `fills` before retrying |
+| 6 | `connectors auth` left a step that waits for a person ([11_connectors.md](11_connectors.md) section 3) | - | - | not an error: `ok: true`, and `data.step` is the step |
 
 Mapping rules:
 

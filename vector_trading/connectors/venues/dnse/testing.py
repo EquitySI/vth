@@ -146,14 +146,21 @@ class MockClock:
 
 
 class DnseMock:
-    """The DNSE sandbox venue behind ``httpx.MockTransport(mock.handler)``."""
+    """The DNSE sandbox venue behind ``httpx.MockTransport(mock.handler)``.
+
+    By default it answers like the pinned document. ``as_seen=True`` makes it answer as DNSE's
+    sandbox did in the live test: 404 for ``/market/instruments``, ``/price/...`` and
+    ``/executions``, and the holdings its own fills made, listed under ``deals``.
+    """
 
     def __init__(
         self,
         clock: MockClock | None = None,
         *,
         registered_otp: tuple[str, ...] = ("email_otp",),
+        as_seen: bool = False,
     ) -> None:
+        self.as_seen = as_seen
         self.clock = clock or MockClock()
         self.writes = 0
         self.hosts: list[str] = []
@@ -279,6 +286,8 @@ class DnseMock:
             kind, self._injected = self._injected, None
             return self._error(kind)
 
+        if self.as_seen and (path.startswith(("/market/", "/price/")) or "/executions/" in path):
+            return self._error("not_found")
         if request.method == "GET":
             if path == "/accounts":
                 return self._reply(200, fixture("accounts")["response"]["body"])
@@ -436,6 +445,21 @@ class DnseMock:
     def _positions_reply(self) -> httpx.Response:
         body = fixture("positions")["response"]["body"]
         body = dict(body)
+        if self.as_seen:
+            template = body.pop("positions")[0]
+            deals = [
+                {
+                    **template,
+                    "id": order["id"],
+                    "symbol": order["symbol"],
+                    "openQuantity": order["fillQuantity"],
+                    "costPrice": order["averagePrice"],
+                    "marketPrice": order["averagePrice"],
+                }
+                for order in self._orders.values()
+                if order["fillQuantity"]
+            ]
+            return self._reply(200, {**body, "deals": deals, "total": len(deals)})
         body["positions"] = [
             row for row in body["positions"] if row.get("marketType") in (None, "STOCK")
         ]

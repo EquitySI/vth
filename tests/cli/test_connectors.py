@@ -6,11 +6,16 @@ import logging
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+import threading
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
+import httpx
 import pytest
 
 from vector_trading.cli import runner
@@ -26,7 +31,9 @@ from vector_trading.connectors.models import (
     FieldSpec,
 )
 from vector_trading.connectors.service import ConnectorService
+from vector_trading.connectors.venues.dnse import testing as dnse_testing
 from vector_trading.errors import ConfigError
+from vector_trading.services.alerts import AlertStore
 
 MARKER = "MARKER-s3cr3t-7f1d"
 CREDENTIALS = json.dumps({"api_key": "key-0123456789", "api_secret": MARKER})
@@ -46,7 +53,7 @@ Pbt = Callable[..., Out]
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in list(os.environ):
-        if name.startswith("VT_CONNECTORS") or name == "VT_CANCEL_FILE":
+        if name.startswith("VT_CONNECTORS") or name in ("VT_CANCEL_FILE", "VT_RUN_ID"):
             monkeypatch.delenv(name)
 
 
@@ -109,6 +116,14 @@ def ok(out: Out) -> dict[str, Any]:
     document = one_document(out)
     assert out.code == 0, out.stdout + out.stderr
     assert document["ok"] is True
+    return document["data"]
+
+
+def waiting(out: Out) -> dict[str, Any]:
+    """The data of a sign-in that waits for a person: a result, with an exit code of its own."""
+    document = one_document(out)
+    assert out.code == 6, out.stdout + out.stderr
+    assert document["ok"] is True and document["data"]["authenticated"] is False
     return document["data"]
 
 
@@ -424,9 +439,7 @@ def test_no_secret_reaches_any_output_or_log(pbt: Pbt, caplog: pytest.LogCapture
 
 def test_the_two_step_auth_returns_the_challenge_then_completes(pbt: Pbt) -> None:
     add_account(pbt, "fake-otp:main")
-    data = ok(pbt("connectors", "auth", "fake-otp:main", "--json"))
-    assert data["authenticated"] is False
-    step = data["step"]
+    step = (data := waiting(pbt("connectors", "auth", "fake-otp:main", "--json")))["step"]
     assert (step["id"], step["kind"]) == ("otp", "challenge")
     assert step["expires_at"].endswith("Z")
     assert data["account"]["pending"]["step_id"] == "otp"
@@ -450,7 +463,7 @@ def test_the_two_step_auth_returns_the_challenge_then_completes(pbt: Pbt) -> Non
 def test_the_auth_text_keeps_the_expiry_with_a_countdown(pbt: Pbt) -> None:
     add_account(pbt, "fake-otp:main")
     out = pbt("connectors", "auth", "fake-otp:main")
-    assert out.code == 0
+    assert out.code == 6
     assert "otp (challenge)" in out.stdout
     assert "expires_at" in out.stdout and "(in 4m" in out.stdout
     assert "pending step" in out.stdout
@@ -458,10 +471,99 @@ def test_the_auth_text_keeps_the_expiry_with_a_countdown(pbt: Pbt) -> None:
 
 def test_auth_streams_a_step_event_then_the_result(pbt: Pbt) -> None:
     add_account(pbt, "fake-otp:main")
-    events = pbt("connectors", "auth", "fake-otp:main", "--ndjson").lines()
+    out = pbt("connectors", "auth", "fake-otp:main", "--ndjson")
+    events = out.lines()
+    assert out.code == 6
     assert [e["event"] for e in events] == ["start", "step", "result"]
     assert events[1]["step"]["id"] == "otp"
     assert events[2]["schema"] == "vt.connectors.auth.v1"
+
+
+# A schedule runs ``vth connectors auth`` with nobody to enter a code: it says so with an exit code
+# of its own and raises one alert for that run.
+
+
+def code_alerts(home: Path) -> list[dict[str, Any]]:
+    page = AlertStore(home / "data" / "vt.sqlite", lambda: datetime.now(UTC)).list()
+    return [row for row in page["items"] if row["kind"] == "needs_sign_in"]
+
+
+def expire_the_step(home: Path) -> None:
+    store = FileStore(home / "connectors")
+    document = store.load("fake-otp", "main")
+    assert document is not None and document.pending is not None
+    past = datetime.now(UTC) - timedelta(minutes=1)
+    store.save(replace(document, pending=replace(document.pending, expires_at=past)))
+
+
+def test_a_scheduled_sign_in_exits_6_and_raises_one_alert(
+    pbt: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_account(pbt, "fake-otp:main")
+    monkeypatch.setenv("VT_RUN_ID", "run-monday")
+    first = waiting(pbt("connectors", "auth", "fake-otp:main", "--json"))
+
+    (alert,) = code_alerts(home)
+    assert alert["subject"].endswith(" needs your code")
+    assert alert["link"] == "/connectors?account=fake-otp:main"
+    assert alert["severity"] == "warning"
+
+    # A retry in the same run finds the step waiting: no second challenge, no second alert.
+    again = waiting(pbt("connectors", "auth", "fake-otp:main", "--json"))
+    assert again["step"]["expires_at"] == first["step"]["expires_at"]
+    assert [row["id"] for row in code_alerts(home)] == [alert["id"]]
+    assert code_alerts(home)[0]["count"] == 1
+
+    # The next day the unanswered step is over: the run starts a new one and says so once.
+    expire_the_step(home)
+    monkeypatch.setenv("VT_RUN_ID", "run-tuesday")
+    later = waiting(pbt("connectors", "auth", "fake-otp:main", "--json"))
+    assert later["step"]["expires_at"] > first["step"]["expires_at"]
+    (newer,) = code_alerts(home)
+    assert newer["id"] != alert["id"] and newer["count"] == 2
+    for path in (home / "data").glob("vt.sqlite*"):
+        assert MARKER.encode() not in path.read_bytes()
+
+
+def test_a_scheduled_sign_in_that_needs_nobody_exits_0_without_an_alert(
+    pbt: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_account(pbt)
+    monkeypatch.setenv("VT_RUN_ID", "run-monday")
+    assert ok(pbt("connectors", "auth", "fake:main", "--json"))["authenticated"] is True
+    assert code_alerts(home) == []
+
+
+def test_a_person_who_starts_the_sign_in_raises_no_scheduled_alert(pbt: Pbt, home: Path) -> None:
+    add_account(pbt, "fake-otp:main")
+    waiting(pbt("connectors", "auth", "fake-otp:main", "--json"))
+    assert [a for a in code_alerts(home) if a["subject"].endswith("needs your code")] == []
+
+
+def test_a_fill_taken_from_the_order_says_so_and_an_unknown_price_is_unknown(
+    pbt: Pbt, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    authed(pbt)
+    row = {
+        "client_order_id": "c1",
+        "venue_order_id": "7",
+        "trade_id": "7",
+        "symbol": "VNM",
+        "side": "BUY",
+        "qty": "100",
+        "price": None,
+        "fee": None,
+        "fee_currency": "VND",
+        "at": "2026-12-23T03:00:00Z",
+        "source": "order",
+    }
+    page = {"fills": [row], "cursor": None}
+    monkeypatch.setattr(cli, "_run", lambda env, call: page)
+    text = pbt("connectors", "fills", "fake:main").stdout
+    assert "Source" in text and "unknown" in text
+    assert "taken from the order itself" in " ".join(text.split())
+    assert "Price unknown: the venue gave no price for that fill." in text
+    assert ok(pbt("connectors", "fills", "fake:main", "--json"))["fills"] == [row]
 
 
 def test_a_wrong_secret_is_auth_failed(pbt: Pbt) -> None:
@@ -1119,3 +1221,258 @@ def test_halt_then_resume_after_the_move_is_done(pbt: Pbt, home: Path) -> None:
     assert halt_kinds(home, "fake", "Desk-1") == ["resume"]
     assert ok(pbt("connectors", "halt", "fake:Desk-1", "--json"))["account"]["halted"] is True
     assert halt_kinds(home, "fake", "Desk-1") == ["resume", "halt"]
+
+
+# -- functional: the DNSE sandbox, each step its own vth process ----------------------------------
+
+DNSE = "dnse-sandbox:main"
+
+#: Loaded by every ``vth`` process of these tests (``PYTHONPATH``). It replaces the socket below
+#: ``httpx``, so the connector, its base URL and the demo guard are the shipped ones: a request to
+#: DNSE's sandbox host goes to the stand-in on this machine, any other host is refused.
+STAND_IN_SEAM = """\
+import http.client, os
+import httpx
+
+async def handle(self, request):
+    if (request.url.scheme, request.url.host) != ("https", "sb-openapi.dnse.com.vn"):
+        raise httpx.ConnectError(f"the test reaches no host {request.url.host}")
+    there = http.client.HTTPConnection("127.0.0.1", int(os.environ["STAND_IN_PORT"]), timeout=30)
+    try:
+        there.request(
+            request.method, request.url.raw_path.decode(), await request.aread() or None,
+            dict(request.headers),
+        )
+        answer = there.getresponse()
+        return httpx.Response(answer.status, headers=answer.getheaders(), content=answer.read())
+    finally:
+        there.close()
+
+httpx.AsyncHTTPTransport.handle_async_request = handle
+"""
+
+
+# A person at a terminal: runs argv[2:] on a new pseudo-terminal and types the next answer of the
+# JSON list argv[1] each time its prompt shows whole (it ends in ": "; a hidden answer typed before
+# that is dropped, as the terminal turns its echo off). Prints all that the terminal showed.
+TYPIST = """\
+import json, os, pty, sys
+answers = json.loads(sys.argv[1])
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[2], sys.argv[2:])
+shown, seen = b"", 0
+while True:
+    try:
+        chunk = os.read(fd, 65536)
+    except OSError:
+        break
+    if not chunk:
+        break
+    shown += chunk
+    if answers and answers[0][0].encode() in shown[seen:] and shown.endswith(b": "):
+        seen = len(shown)
+        os.write(fd, answers.pop(0)[1].encode() + b"\\n")
+sys.stdout.write(shown.decode())
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
+
+
+class SandboxDesk(dnse_testing.DnseMock):
+    """DNSE's sandbox as the live test saw it, on the real clock.
+
+    A buy at 23,000 or more is filled five seconds after it was placed; a lower one rests.
+    """
+
+    FILL_AFTER = timedelta(seconds=5)
+
+    def __init__(self) -> None:
+        super().__init__(cast("Any", lambda: datetime.now(UTC)), as_seen=True)
+        self.lock = threading.Lock()
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
+        with self.lock:
+            for number, row in list(self._orders.items()):
+                placed = datetime.fromisoformat(row["createdDate"])
+                due = row["orderStatus"] == "PendingNew" and row["price"] >= 23000
+                if due and datetime.now(UTC) - placed >= self.FILL_AFTER:
+                    self.fill(number)
+            return self.handler(request)
+
+
+@pytest.fixture
+def desk() -> Iterator[tuple[SandboxDesk, int]]:
+    """The stand-in, listening on a free port of the loopback interface."""
+    venue = SandboxDesk()
+
+    class Handler(BaseHTTPRequestHandler):
+        def respond(self) -> None:
+            size = int(self.headers.get("content-length") or 0)
+            reply = venue.answer(
+                httpx.Request(
+                    self.command,
+                    f"https://{self.headers['host']}{self.path}",
+                    headers=dict(self.headers.items()),
+                    content=self.rfile.read(size),
+                )
+            )
+            self.send_response_only(reply.status_code)
+            for name, value in reply.headers.items():
+                if name.lower() != "content-length":
+                    self.send_header(name, value)
+            self.send_header("content-length", str(len(reply.content)))
+            self.end_headers()
+            self.wfile.write(reply.content)
+
+        do_GET = do_POST = do_DELETE = respond
+
+        def log_message(self, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield venue, server.server_address[1]
+    server.shutdown()
+    server.server_close()
+    thread.join(timeout=10)
+
+
+@pytest.fixture
+def step(home: Path, tmp_path_factory: pytest.TempPathFactory, desk: Any) -> Pbt:
+    """One ``vth`` process in ``home`` against the stand-in: ``input`` on a pipe, or typed on a
+    terminal of its own that answers the prompts of ``typed`` in turn."""
+    from tests.cli.conftest import Out as Result
+
+    seam = tmp_path_factory.mktemp("seam")
+    (seam / "sitecustomize.py").write_text(STAND_IN_SEAM)
+    vth = str(Path(sys.executable).parent / "vth")
+
+    def run(*args: str, input: str = "", typed: Any = None, run_id: str | None = None) -> Result:
+        environ = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
+        environ |= {
+            "HOME": str(home),
+            "PYTHONPATH": str(seam),
+            "STAND_IN_PORT": str(desk[1]),
+            **({} if run_id is None else {"VT_RUN_ID": run_id}),
+        }
+        person = [] if typed is None else [sys.executable, "-c", TYPIST, json.dumps(typed)]
+        done = subprocess.run(
+            [*person, vth, *args, "--home", str(home)],
+            capture_output=True,
+            text=True,
+            env=environ,
+            input=input,
+            timeout=600,
+        )
+        assert dnse_testing.TOKEN not in done.stdout + done.stderr
+        assert dnse_testing.API_SECRET not in done.stdout + done.stderr
+        return Result(done.returncode, done.stdout, done.stderr)
+
+    return run
+
+
+def test_dnse_sandbox_from_the_sign_in_to_a_holding_each_step_its_own_process(
+    step: Pbt, home: Path, desk: tuple[SandboxDesk, int]
+) -> None:
+    venue, _ = desk
+    keys = json.dumps({"api_key": dnse_testing.API_KEY, "api_secret": dnse_testing.API_SECRET})
+    # 200 shares of VNM at 20,000 rest below the market; at 23,500 the desk fills them.
+    order = {"symbol": "VNM", "side": "BUY", "type": "LIMIT", "tif": "DAY", "qty": "200"}
+    rests = json.dumps({**order, "client_order_id": "rests", "limit_price": "20000"})
+    fills_at_once = json.dumps({**order, "client_order_id": "fills", "limit_price": "23500"})
+    submit = ("connectors", "submit", DNSE, "--order", "-", "--json")
+
+    add = ("connectors", "add", "dnse-sandbox", "--account", "main", "--env", "sandbox")
+    ok(step(*add, "--fields-file", "-", "--json", input=keys))
+
+    # Sign in: without a code the exit code is 6; a person at a terminal asks for the email with
+    # an empty code, then types the code it brought.
+    assert waiting(step("connectors", "auth", DNSE, "--json"))["step"]["id"] == "otp"
+    assert (venue.emails_sent, venue.tokens_minted) == (0, 0)
+    answers = [["OTP method", ""], ["One-time code", ""]]
+    answers += [["OTP method", ""], ["One-time code", dnse_testing.OTP_CODE]]
+    signed_in = step("connectors", "auth", DNSE, typed=answers)
+    assert signed_in.code == 0, signed_in.stdout
+    assert dnse_testing.OTP_CODE not in signed_in.stdout  # typed without an echo
+    assert (venue.emails_sent, venue.tokens_minted) == (1, 1)
+
+    # Every later step is a new process that uses the stored token: no second sign-in.
+    cap = ("--max-order-value", "10000000", "--caps-currency", "VND")
+    ok(step("connectors", "enable", DNSE, *cap, "--json"))
+    dry = ok(step(*submit, input=rests))
+    assert dry["dry_run"] is True and venue.writes == 0
+    band = next(check for check in dry["risk"]["checks"] if check["name"] == "price_band")
+    assert band["ok"] is True
+    assert "price band not checked: the sandbox has no market data" in band["detail"]
+
+    ok(step(*submit, "--live", input=rests))
+    assert venue.writes == 1
+    (resting,) = ok(step("connectors", "orders", DNSE, "--open", "--json"))["open_orders"]
+    assert (resting["client_order_id"], resting["filled_qty"]) == ("rests", "0")
+    ok(step("connectors", "cancel", DNSE, "--client-order-id", "rests", "--json"))
+    assert venue.order(resting["venue_order_id"])["orderStatus"] == "Canceled"
+
+    ok(step(*submit, "--live", input=fills_at_once))
+    deadline = time.monotonic() + 60
+    while not (fills := ok(step("connectors", "fills", DNSE, "--json"))["fills"]):
+        assert time.monotonic() < deadline, "the stand-in never filled the second order"
+    (fill,) = fills
+    assert (fill["client_order_id"], fill["qty"], fill["price"]) == ("fills", "200", "23500")
+    assert fill["source"] == "order"
+    (holding,) = ok(step("connectors", "account", DNSE, "--json"))["positions"]
+    assert (holding["symbol"], holding["qty"]) == ("VNM", "200")
+
+    # The same two answers as a person reads them.
+    shown = step("connectors", "fills", DNSE, typed=[])
+    assert shown.code == 0 and "23500" in shown.stdout and "Source" in shown.stdout
+    shown = step("connectors", "account", DNSE, typed=[])
+    assert shown.code == 0 and "VNM" in shown.stdout
+
+    assert (venue.emails_sent, venue.tokens_minted) == (1, 1)
+    assert set(venue.hosts) == {"sb-openapi.dnse.com.vn"}
+    for path in home.rglob("*"):
+        if path.is_file():
+            stored = path.read_bytes()
+            assert dnse_testing.TOKEN.encode() not in stored, path
+            assert dnse_testing.API_SECRET.encode() not in stored, path
+
+    # Removing the account ends the sign-in: the next command has no account to use.
+    ok(step("connectors", "remove", DNSE, "--yes", "--json"))
+    assert step("connectors", "account", DNSE, "--json").code != 0
+
+
+def test_the_schedule_of_a_dnse_sign_in_raises_one_alert_and_asks_for_no_code(
+    step: Pbt, home: Path, desk: tuple[SandboxDesk, int]
+) -> None:
+    keys = json.dumps({"api_key": dnse_testing.API_KEY, "api_secret": dnse_testing.API_SECRET})
+    add = ("connectors", "add", "dnse-sandbox", "--account", "main", "--env", "sandbox")
+    ok(step(*add, "--fields-file", "-", "--json", input=keys))
+    for _ in range(2):
+        waiting(step("connectors", "auth", DNSE, "--json", run_id="run-monday"))
+    (alert,) = code_alerts(home)
+    assert (alert["subject"], alert["count"]) == ("DNSE needs your code", 1)
+    assert alert["link"] == f"/connectors?account={DNSE}"
+    assert desk[0].emails_sent == 0
+
+
+def test_the_seam_of_these_tests_leaves_the_demo_guard_in_force(
+    desk: tuple[SandboxDesk, int], tmp_path: Path
+) -> None:
+    (tmp_path / "sitecustomize.py").write_text(STAND_IN_SEAM)
+    program = (
+        "import asyncio, sys\n"
+        "from vector_trading.connectors.demo_guard import demo_client\n"
+        "async def main():\n"
+        "    async with demo_client('dnse-sandbox') as client:\n"
+        "        await client.get(sys.argv[1])\n"
+        "asyncio.run(main())\n"
+    )
+    environ = {**os.environ, "PYTHONPATH": str(tmp_path), "STAND_IN_PORT": str(desk[1])}
+    for url in ("https://openapi.dnse.com.vn/accounts", "https://example.com/"):
+        done = subprocess.run(
+            [sys.executable, "-c", program, url],
+            capture_output=True, text=True, env=environ, timeout=600,
+        )  # fmt: skip
+        assert done.returncode != 0 and "AccountHalted" in done.stderr, done.stderr
+    assert desk[0].hosts == []

@@ -97,6 +97,13 @@ def ok(out: Out) -> dict[str, Any]:
     return data
 
 
+def waiting_step(out: Out) -> str:
+    """The step a sign-in stopped at: a result, with the exit code of a code that is needed."""
+    body = document(out)
+    assert out.code == 6 and body["ok"] is True, out.stdout + out.stderr
+    return str(body["data"]["step"]["id"])
+
+
 def refused(out: Out, field: str = "fields_env_file") -> dict[str, Any]:
     body = document(out)
     assert out.code == 1 and body["ok"] is False, out.stdout + out.stderr
@@ -508,7 +515,7 @@ def test_on_a_pipe_the_dnse_code_stays_optional(
     args = ("connectors", "add", "dnse-sandbox", "--account", "demo", "--env", "sandbox")
     keys = json.dumps({"api_key": dnse_testing.API_KEY, "api_secret": dnse_testing.API_SECRET})
     ok(pbt(*args, "--fields-file", "-", "--json", input=keys))
-    assert ok(pbt("connectors", "auth", "dnse-sandbox:demo", "--json"))["step"]["id"] == "otp"
+    assert waiting_step(pbt("connectors", "auth", "dnse-sandbox:demo", "--json")) == "otp"
     out = pbt("connectors", "auth", "dnse-sandbox:demo", "--json")
     error = document(out)["error"]
     assert error["details"]["missing"] == ["otp_type"], error
@@ -564,8 +571,7 @@ def test_auth_refuses_the_file_while_a_code_is_pending(
     path = str(dnse_file(tmp_path))
     args = ("connectors", "add", "dnse-sandbox", "--account", "demo", "--env", "sandbox")
     ok(pbt(*args, "--fields-env-file", path, "--json"))
-    step = ok(pbt("connectors", "auth", "dnse-sandbox:demo", "--json"))["step"]
-    assert step["id"] == "otp"
+    assert waiting_step(pbt("connectors", "auth", "dnse-sandbox:demo", "--json")) == "otp"
     out = pbt("connectors", "auth", "dnse-sandbox:demo", "--fields-env-file", path, "--json")
     assert "type the code at the prompt" in refused(out)["message"]
     assert dnse_venue.emails_sent == 0 and dnse_venue.tokens_minted == 0

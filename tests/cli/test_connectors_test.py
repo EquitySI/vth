@@ -327,11 +327,13 @@ def waiting(pbt: Pbt, connector: str) -> None:
 
 def test_resend_asks_the_venue_for_a_new_code(pbt: Pbt, sending: type[SendingFake]) -> None:
     waiting(pbt, "fake-send")
-    first = ok(pbt("connectors", "auth", "fake-send:main", "--resend", "--json"))
+    sent = pbt("connectors", "auth", "fake-send:main", "--resend", "--json")
+    first = document(sent)["data"]
+    assert sent.code == 6  # a code is needed: a result, with an exit code of its own
     assert first["step"]["id"] == "otp"
     assert first["authenticated"] is False
     again = pbt("connectors", "auth", "fake-send:main", "--resend", "--field", "way=sms", "--json")
-    ok(again)
+    assert again.code == 6 and document(again)["ok"] is True
     assert sending.sent == ["email", "sms"]
     code = json.dumps({"way": "sms", "otp": OTP_CODE})
     out = pbt("connectors", "auth", "fake-send:main", "--fields-file", "-", "--json", input=code)

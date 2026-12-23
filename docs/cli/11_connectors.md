@@ -23,7 +23,7 @@ also streams with `--ndjson`.
 | `show <id>` | One connector descriptor | `vt.connectors.show.v1` |
 | `add <id> --account NAME --env sandbox\|live [--fields-file PATH\|-] [--fields-env-file PATH] [--field k=v ...] [--caps-currency C]` | Create an account and store its fields encrypted | `vt.connectors.change.v1` |
 | `accounts` | Every account of the home, redacted | `vt.connectors.accounts.v1` |
-| `auth <id>:<account> [--fields-file PATH\|-] [--fields-env-file PATH] [--field k=v ...]` | Complete the pending auth step; print the next one | `vt.connectors.auth.v1` |
+| `auth <id>:<account> [--fields-file PATH\|-] [--fields-env-file PATH] [--field k=v ...]` | Complete the pending auth step; print the next one; exit 6 while one waits | `vt.connectors.auth.v1` |
 | `enable <id>:<account> --max-order-value N --caps-currency C [--max-orders-per-day N] [--max-notional-per-day N] [--live --i-understand-live-risk]` | Set the caps, their currency and `live_enabled` | `vt.connectors.change.v1` |
 | `disable <id>:<account>` | Clear `live_enabled`; the caps stay | `vt.connectors.change.v1` |
 | `halt <id>:<account> [--reason TEXT]` | Write the halt file: every submit is refused | `vt.connectors.change.v1` |
@@ -116,7 +116,34 @@ expired challenge is `CONNECTOR_CHALLENGE_EXPIRED` and the plan starts again at 
 credentials step falls back on the stored fields and the environment, so `auth` with no input
 re-authenticates a stored account. With `--ndjson`, a `step` event precedes the `result` event.
 
-### 3.1 Example: a two-step venue
+**Exit 6: a code is needed.** When `auth` ends with a step that still waits for a person, it prints that
+step as usual (`ok: true`, `authenticated: false`) and exits 6. Exit 0 always means signed in.
+
+**The sign-in lasts.** A token the venue gives (DNSE: 8 hours) is stored encrypted with the account and
+used by every later command and by the server until it expires; `accounts` shows only
+`session.expires_at`. While it is live, `auth` with no input changes nothing and exits 0. After it
+expires a call fails with `CONNECTOR_AUTH_REQUIRED`: sign in again. `connectors remove` deletes the
+token with the account, and sending the credentials again (`auth --fields-file`) replaces it. A one-time
+code is never stored and never filled in.
+
+### 3.1 A daily sign-in on a schedule
+
+A schedule can start the sign-in each morning; the code stays yours to enter. When the command ends
+waiting for a code it exits 6, so the scheduled run is marked failed, and it raises one alert for that
+run, "DNSE needs your code", which opens the account. No email is requested and no code is asked for:
+you do that when you open the sign-in. A token that is still live gives exit 0 and no alert.
+
+Register the command on your own terminal. Bots may not sign in, so it drops the bot's name from its
+environment, and a registered command does not get `VT_HOME`, so it names the home:
+
+```bash
+vth bots commands add desk sign-in --program /usr/bin/env --arg=-u --arg=VT_BOT_ID \
+  --arg="$(command -v vth)" --arg=connectors --arg=auth --arg=dnse-sandbox:main \
+  --arg=--home --arg="$VT_HOME"
+vth bots schedules add desk morning --command sign-in --cron "30 8 * * 1-5" --tz Asia/Ho_Chi_Minh
+```
+
+### 3.2 Example: a two-step venue
 
 A broker that asks for a login, then a one-time code sent by e-mail or SMS, would declare (field names
 are illustrative):
@@ -168,7 +195,8 @@ failing check named in `details.guard` (or `details.field`):
 | `max_order_value` | Every account needs a cap: `vth connectors enable <id>:<account> --max-order-value N --caps-currency C`. Without it the error says `has no max_order_value`. |
 | `caps_currency` | The caps are amounts in the account's `caps_currency`, and the order's symbol must be quoted in it exactly (Spec 33 D8). No currency set is `CONNECTOR_CONFIG` on field `caps_currency`, refused before any venue read; a symbol quoted in another currency (ETHBTC on an account in USDT) is `ORDER_CONSTRAINT` on field `caps_currency`. Nothing is converted: USDT, USDC and USD are three currencies. |
 | `authenticated` | A live session (`auth`). |
-| `valuation` | A trusted price (Spec 33 D8): a BUY LIMIT is valued at its limit; every other order needs a usable venue touch, which the service reads itself. A SELL LIMIT is valued at `max(limit, bid)`, a MARKET order at the ask (BUY) or bid (SELL), or at `--reference-price P` when that is higher. Without a usable touch the order is refused with `details.reason`: `unsupported` (the connector has no touch), `missing`, `symbol`, `inverted`, `stale` (more than 5 s from the clock) or `inexact`. |
+| `valuation` | A trusted price (Spec 33 D8): a BUY LIMIT is valued at its limit; every other order needs a usable venue touch, which the service reads itself. A SELL LIMIT is valued at `max(limit, bid)`, a MARKET order at the ask (BUY) or bid (SELL), or at `--reference-price P` when that is higher. Without a usable touch the order is refused with `details.reason`: `unsupported` (the connector has no touch), `missing`, `symbol`, `inverted`, `stale` (more than 5 s from the clock), `inexact` or `no_market_data` ([below](#dnses-sandbox-has-no-market-data)). |
+| `price_band` | Never fails. Listed only on a sandbox that has no price band: the band was not checked. |
 | `constraints` | Tick, step, min/max quantity and min notional of the instrument. |
 | `order_value` | `qty x` the trusted price at most the cap. |
 | `max_orders_per_day`, `max_notional_per_day` | The optional daily caps (UTC day). They count every send of the day at its own value, not each id once: an id an older release sent twice (a rejected id resent) counts twice. See Spec 33 section 5.6. |
@@ -243,6 +271,21 @@ vth connectors submit fake:main --order - --live --json <<<'{"client_order_id":"
 
 Quantities and prices are decimal strings; a JSON number such as `0.01` is refused.
 
+### DNSE's sandbox has no market data
+
+`dnse-sandbox` answers 404 to the reads of a stock's rules and of its price band. On this sandbox only:
+
+- tick and lot are those of the shipped Vietnamese stock profiles: 100 VND and 100 shares;
+- a LIMIT order is allowed and valued at its own price, so the caps are computed from it. Its checks
+  include `price band not checked: the sandbox has no market data`: DNSE may still refuse the price;
+- a MARKET order is refused (`details.reason: "no_market_data"`), and so is `instruments`.
+
+Orders sent by one command can be listed by name, cancelled and matched to their fills by the next one.
+`fills` lists a finished order as one fill taken from the order itself: its filled quantity at its
+average price, marked `Source  order` (`source: "order"` in JSON). When DNSE gives no price, the fill
+says `unknown` (`null`), and the page is not kept in the fill journal. Live accounts are unchanged: a
+rule that cannot be read refuses the order.
+
 ### The caps currency
 
 `--caps-currency C` names the currency the three caps are amounts in: 2 to 10 ASCII letters or
@@ -277,6 +320,7 @@ account file instead of ignoring the currency.
 | 3 | `doctor` found a failing check | (the `vt.connectors.doctor.v1` document, `data.ok: false`) |
 | 4 | Cancelled (Ctrl-C or `VT_CANCEL_FILE`) | `CANCELLED`; a submit or cancel cut short is in the audit as `ORDER_UNKNOWN`. Through the gateway, a `submit` (or an `exec run` child) whose HTTP caller disconnected before the send is `CANCELLED` with a `sent: false` row and nothing sent |
 | 5 | Retryable: wait, reconcile, retry | `CONNECTOR_RATE_LIMITED` (`details.retry_after`; also an account lock not free within `lock_wait`, with nothing sent), `VENUE_UNAVAILABLE`, `ORDER_UNKNOWN` |
+| 6 | `auth` left a step that waits for a person, such as a one-time code | (the `vt.connectors.auth.v1` document, `data.step`) |
 
 `CONNECTOR_AUTH_REQUIRED` carries the step to complete in `details.step`. After exit 5 on `submit` or
 `cancel`, reconcile with `orders` and `fills` before sending again: never assume the order was or was

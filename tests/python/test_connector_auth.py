@@ -9,6 +9,7 @@ from collections.abc import Coroutine, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, ClassVar, TypeVar
 
 import httpx
@@ -23,7 +24,12 @@ from vector_trading.connectors.auth import (
     try_sign_in,
 )
 from vector_trading.connectors.base import Connector
-from vector_trading.connectors.credentials import AccountDocument, MemoryStore, PendingStep
+from vector_trading.connectors.credentials import (
+    AccountDocument,
+    FileStore,
+    MemoryStore,
+    PendingStep,
+)
 from vector_trading.connectors.errors import (
     AuthFailed,
     AuthRequired,
@@ -33,10 +39,12 @@ from vector_trading.connectors.errors import (
 )
 from vector_trading.connectors.fake import OTP_CODE, FakeConnector, FakeOtpConnector
 from vector_trading.connectors.models import AuthKind, AuthStep, ConnectorConfig, Environment
+from vector_trading.connectors.service import ConnectorService
 from vector_trading.connectors.venues.dnse.base import CREDENTIALS_STEP as DNSE_CREDENTIALS
 from vector_trading.connectors.venues.dnse.base import OTP_STEP as DNSE_OTP
 from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
 from vector_trading.connectors.venues.dnse.testing import OTP_CODE as DNSE_CODE
+from vector_trading.connectors.venues.dnse.testing import TOKEN as DNSE_TOKEN
 from vector_trading.connectors.venues.dnse.testing import ContractCase as DnseCase
 from vector_trading.connectors.venues.dnse.testing import DnseMock
 
@@ -602,3 +610,267 @@ def test_the_dnse_sandbox_signs_in_on_its_host_with_the_typed_code_only() -> Non
         ("POST", f"{host}/registration/trading-token"),
     ]
     assert json.loads(sent[1][2]) == {"otpType": "email_otp", "passcode": DNSE_CODE}
+
+
+# ---------------------------------------------------------------------- the stored DNSE token
+
+DNSE = "dnse-sandbox:main"
+DNSE_OTP_INPUTS = {"otp_type": "email_otp", "passcode": DNSE_CODE}
+DNSE_ORDER = {
+    "client_order_id": "c1",
+    "symbol": "HPG",
+    "side": "BUY",
+    "type": "LIMIT",
+    "qty": "100",
+    "limit_price": "24500",
+}
+
+
+class DnseHome:
+    """One home and one DNSE stand-in; each ``process()`` is a service that shares no memory."""
+
+    def __init__(self, home: Path) -> None:
+        self.home = home
+        self.mock = DnseMock(as_seen=True)
+        self.refuse_token = False
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
+        if self.refuse_token and "trading-token" in request.headers:
+            self.mock.handler(request)
+            return httpx.Response(401, json={"code": "OA-401", "message": "token"})
+        return self.mock.handler(request)
+
+    def process(self) -> ConnectorService:
+        world = self
+
+        class OnMock(DnseSandbox):
+            def __init__(self, config: Any, http: Any = None, clock: Any = None) -> None:
+                client = httpx.AsyncClient(
+                    base_url=DnseSandbox.base_urls[Environment.SANDBOX],
+                    transport=httpx.MockTransport(lambda request: world.answer(request)),
+                )
+                super().__init__(config, http=client, clock=clock)
+
+        return ConnectorService(
+            self.home, clock=self.mock.clock, connectors={"dnse-sandbox": OnMock}, lock_wait=2.0
+        )
+
+    async def add_and_sign_in(self) -> None:
+        async with self.process() as svc:
+            svc.add_account(
+                DNSE,
+                fields=DnseCase().credentials(),
+                max_order_value="10000000",
+                caps_currency="VND",
+            )
+            assert (await svc.auth(DNSE))["step"]["id"] == "otp"
+            assert (await svc.auth(DNSE, DNSE_OTP_INPUTS))["authenticated"]
+
+    def document(self) -> AccountDocument:
+        found = FileStore(self.home / "connectors").load("dnse-sandbox", "main")
+        assert found is not None
+        return found
+
+    def trading_writes(self) -> int:
+        return sum(row.trading_token is not None for row in self.mock.requests)
+
+
+def test_the_dnse_token_is_stored_encrypted_and_used_by_a_second_process(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("DEBUG")
+    world = DnseHome(tmp_path)
+
+    async def scenario() -> None:
+        await world.add_and_sign_in()
+        async with world.process() as second:
+            view = second.get_account(DNSE)
+            assert view["session"] == {"present": True, "expires_at": "2026-03-24T11:00:00Z"}
+            sent = await second.submit(DNSE, DNSE_ORDER, dry_run=False)
+            assert sent["ack"]["venue_order_id"] == "1001"
+            rows = {row["name"]: row for row in await second.doctor(DNSE)}
+            assert (
+                rows["session"]["ok"] and rows["trading_token"]["ok"] and rows["otp_method"]["ok"]
+            )
+            assert DNSE_TOKEN not in json.dumps([view, sent, list(rows.values())])
+            assert (await second.auth(DNSE))["authenticated"]  # signed in: no new challenge
+        assert world.mock.tokens_minted == 1
+
+    run(scenario())
+    document = world.document()
+    assert document.session["values"]["token"] == DNSE_TOKEN
+    assert DNSE_CODE not in json.dumps(document.to_storage())
+    assert DNSE_TOKEN not in repr(document) + json.dumps(document.redacted()) + caplog.text
+    for path in tmp_path.rglob("*"):
+        assert not path.is_file() or DNSE_TOKEN.encode() not in path.read_bytes(), path
+
+
+def test_the_stored_dnse_token_is_refused_after_its_expiry(tmp_path: Path) -> None:
+    world = DnseHome(tmp_path)
+
+    async def scenario() -> None:
+        await world.add_and_sign_in()
+        world.mock.clock.advance(timedelta(hours=8) - timedelta(seconds=1))
+        async with world.process() as live:
+            assert await live.open_orders(DNSE) == []
+        world.mock.clock.advance(timedelta(seconds=1))
+        async with world.process() as late:
+            for call in (
+                late.submit(DNSE, DNSE_ORDER, dry_run=False),
+                late.account_snapshot(DNSE),
+                late.fills(DNSE),
+            ):
+                with pytest.raises(AuthRequired):
+                    await call
+            assert (await late.auth(DNSE))["step"]["id"] == "otp"
+
+    run(scenario())
+    assert world.trading_writes() == 0
+
+
+def test_removing_the_account_deletes_the_stored_dnse_token(tmp_path: Path) -> None:
+    world = DnseHome(tmp_path)
+
+    async def scenario() -> None:
+        await world.add_and_sign_in()
+        async with world.process() as server, world.process() as terminal:
+            await server.open_orders(DNSE)  # the server holds the token in memory
+            await terminal.remove_account(DNSE)
+            with pytest.raises(ConnectorConfigError):
+                await server.open_orders(DNSE)
+            assert not list((tmp_path / "connectors").glob("*.enc"))
+            terminal.add_account(DNSE, fields=DnseCase().credentials())
+            for svc in (server, terminal):
+                with pytest.raises(AuthRequired):
+                    await svc.open_orders(DNSE)
+
+    run(scenario())
+
+
+def test_a_sign_in_that_ends_after_a_removal_does_not_bring_the_account_back(
+    tmp_path: Path,
+) -> None:
+    world = DnseHome(tmp_path)
+
+    async def scenario() -> None:
+        await world.add_and_sign_in()
+        world.mock.clock.advance(timedelta(hours=9))
+        async with world.process() as slow, world.process() as other:
+            await slow.auth(DNSE)
+            inner = world.answer
+
+            def removed_meanwhile(request: httpx.Request) -> httpx.Response:
+                if request.url.path.endswith("trading-token"):
+                    FileStore(tmp_path / "connectors").delete("dnse-sandbox", "main")
+                return inner(request)
+
+            world.answer = removed_meanwhile  # type: ignore[method-assign]
+            with pytest.raises(ConnectorConfigError, match="removed meanwhile"):
+                await slow.auth(DNSE, DNSE_OTP_INPUTS)
+            assert other.accounts() == []
+
+    run(scenario())
+
+
+def test_a_dnse_token_the_venue_refuses_is_deleted_from_the_store(tmp_path: Path) -> None:
+    world = DnseHome(tmp_path)
+
+    async def scenario() -> None:
+        await world.add_and_sign_in()
+        world.refuse_token = True
+        async with world.process() as svc:
+            with pytest.raises(AuthRequired):
+                await svc.submit(DNSE, DNSE_ORDER, dry_run=False)
+        world.refuse_token = False
+        assert "values" not in world.document().session
+        assert not world.document().has_live_session(world.mock.clock())
+        async with world.process() as svc:
+            with pytest.raises(AuthRequired):
+                await svc.submit(DNSE, {**DNSE_ORDER, "client_order_id": "c2"}, dry_run=False)
+
+    run(scenario())
+    assert world.trading_writes() == 1
+
+
+def test_a_changed_account_file_gives_no_dnse_token(tmp_path: Path) -> None:
+    world = DnseHome(tmp_path)
+
+    async def scenario() -> None:
+        await world.add_and_sign_in()
+        (path,) = (tmp_path / "connectors").glob("*.enc")
+        blob = path.read_bytes()
+        for damaged in (blob[:-1] + bytes([blob[-1] ^ 1]), blob[:40], b""):
+            path.write_bytes(damaged)
+            async with world.process() as svc:
+                with pytest.raises(ConnectorConfigError):
+                    await svc.submit(DNSE, DNSE_ORDER, dry_run=False)
+
+    run(scenario())
+    assert world.trading_writes() == 0
+
+
+@pytest.mark.parametrize(
+    "session",
+    [
+        {"values": {"token": 7}},
+        {"values": {"token": ""}},
+        {"values": {"token": DNSE_TOKEN}},
+        {"values": {"token": DNSE_TOKEN, "key": "another key"}},
+        {"values": [DNSE_TOKEN]},
+        {"expires_at": None},
+        {"expires_at": "2099-01-01T00:00:00Z"},
+        {"expires_at": "2026-03-24T03:00:00Z"},
+    ],
+    ids=["number", "empty", "no-key", "other-key", "list", "no-expiry", "too-far", "expired"],
+)
+def test_a_stored_dnse_session_that_is_not_right_is_not_used(
+    tmp_path: Path, session: dict[str, Any]
+) -> None:
+    world = DnseHome(tmp_path)
+
+    async def scenario() -> None:
+        await world.add_and_sign_in()
+        document = world.document()
+        FileStore(tmp_path / "connectors").save(
+            replace(document, session={**document.session, **session})
+        )
+        async with world.process() as svc:
+            with pytest.raises(AuthRequired):
+                await svc.submit(DNSE, DNSE_ORDER, dry_run=False)
+
+    run(scenario())
+    assert world.trading_writes() == 0
+
+
+def test_a_server_follows_a_new_dnse_sign_in_made_elsewhere(tmp_path: Path) -> None:
+    world = DnseHome(tmp_path)
+
+    async def scenario() -> None:
+        await world.add_and_sign_in()
+        async with world.process() as server:
+            await server.open_orders(DNSE)
+            world.mock.clock.advance(timedelta(hours=9))
+            with pytest.raises(AuthRequired):
+                await server.open_orders(DNSE)
+            async with world.process() as terminal:
+                await terminal.auth(DNSE)
+                assert (await terminal.auth(DNSE, DNSE_OTP_INPUTS))["authenticated"]
+            assert await server.open_orders(DNSE) == []
+
+    run(scenario())
+
+
+def test_new_dnse_credentials_end_the_stored_token(tmp_path: Path) -> None:
+    world = DnseHome(tmp_path)
+
+    async def scenario() -> None:
+        await world.add_and_sign_in()
+        async with world.process() as svc:
+            step = (await svc.auth(DNSE, DnseCase().credentials()))["step"]
+            assert step["id"] == "otp"
+        assert world.document().session == {}
+        async with world.process() as svc:
+            with pytest.raises(AuthRequired):
+                await svc.open_orders(DNSE)
+
+    run(scenario())

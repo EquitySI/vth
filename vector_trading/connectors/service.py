@@ -86,7 +86,7 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Final, TypeVar
+from typing import TYPE_CHECKING, Any, Final, Protocol, TypeVar, runtime_checkable
 
 from vector_trading.connectors import account_files, demo_guard, registry, trail, valuation
 from vector_trading.connectors.audit_scan import (
@@ -174,6 +174,7 @@ _ORDER_KEYS: Final = frozenset(
 #: What to do about each reason an order has no trusted price (Spec 33 D8).
 _VALUATION_FIXES: Final = {
     "unsupported": "the connector reads no venue touch, so only a BUY LIMIT order can be valued.",
+    "no_market_data": "only a LIMIT order can be valued there, at its own price.",
     "missing": "the venue returned no touch. Retry when the book has a bid and an ask.",
     "symbol": "the venue's touch is for another symbol. Fix the connector.",
     "inverted": (
@@ -191,6 +192,34 @@ _VALUATION_FIXES: Final = {
 def utc_now() -> datetime:
     """Wall-clock UTC; the CLI and the API pass it, tests pass a fake clock."""
     return datetime.now(UTC)
+
+
+class MarketGap(Protocol):
+    """What a connector says about a symbol it has no market data for."""
+
+    @property
+    def reason(self) -> str:
+        """Why, for the order check: ``the sandbox has no market data``."""
+
+    @property
+    def band_known(self) -> bool:
+        """Whether the day's price band is known all the same."""
+
+
+@runtime_checkable
+class MayLackMarketData(Protocol):
+    """A connector whose sandbox may serve no market data (DNSE)."""
+
+    async def market_gap(self, symbol: str) -> MarketGap | None:
+        """The gap of ``symbol``; ``None`` when it has market data, and always on ``LIVE``."""
+
+
+@runtime_checkable
+class RemembersOrders(Protocol):
+    """A connector whose venue keeps no client id: it is told the orders this home sent."""
+
+    def remember_orders(self, orders: Mapping[str, tuple[str, OrderRequest]]) -> None:
+        """Client id -> (the venue's order id, the order as it was sent)."""
 
 
 @dataclass(frozen=True)
@@ -377,11 +406,12 @@ def _decimal_arg(name: str, value: Any) -> Decimal | None:
     return number
 
 
-def _unvalued(request: OrderRequest, reason: str) -> ConnectorConfigError:
-    """The refusal of an order without a trusted price; ``details.reason`` names why."""
+def _unvalued(request: OrderRequest, reason: str, words: str | None = None) -> ConnectorConfigError:
+    """The refusal of an order without a trusted price; ``details.reason`` names why, and
+    ``words`` says it in the message."""
     return ConnectorConfigError(
         f"order {request.client_order_id} for {request.symbol} has no trusted price "
-        f"({reason}): {_VALUATION_FIXES.get(reason, '')} Nothing was sent.",
+        f"({words or reason}): {_VALUATION_FIXES.get(reason, '')} Nothing was sent.",
         field="valuation",
         details={"reason": reason},
     )
@@ -526,6 +556,8 @@ class ConnectorService:
         self._classes = dict(connectors) if connectors is not None else None
         self._on_alert = on_alert
         self._open: dict[str, Connector] = {}
+        #: When the account of each open connector was added: one added again is another account.
+        self._opened_for: dict[str, datetime] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._lock_wait = lock_wait
         self._documents = DocumentLock(
@@ -634,11 +666,14 @@ class ConnectorService:
         """Every secret value of the account, stored or from the environment, to mask a reason."""
         cls = self._connector_class(document.connector, document.environment)
         values = {**document.fields, **self._env_fields(cls)}
-        return [
+        found = [
             values[spec.name]
             for spec in cls.fields
             if spec.kind is FieldKind.SECRET and spec.name in values
         ]
+        kept = document.session.get("values")
+        token = kept.get("token") if isinstance(kept, dict) else None
+        return [*found, token] if isinstance(token, str) and token else found
 
     def _record(
         self,
@@ -819,7 +854,10 @@ class ConnectorService:
 
     async def _connector(self, document: AccountDocument) -> Connector:
         cached = self._open.get(document.key)
-        if cached is not None and cached.environment is document.environment:
+        if cached is not None and (
+            cached.environment is document.environment
+            and self._opened_for.get(document.key) == document.created_at
+        ):
             if self.demo_only:
                 demo_guard.require_demo_connector(document.connector, cached)
             return cached
@@ -832,6 +870,7 @@ class ConnectorService:
             connector = cls(self._config(document, cls), clock=self._clock)
         await self._venue(connector.connect())
         self._open[document.key] = connector
+        self._opened_for[document.key] = document.created_at
         return connector
 
     async def _demo_connector(self, document: AccountDocument, cls: type[Connector]) -> Connector:
@@ -892,6 +931,34 @@ class ConnectorService:
             self._machine.ensure_authenticated(connector, document, overrides=self._env_fields(cls))
         )
         return connector, document
+
+    def _remember_orders(self, connector: Connector, ref: AccountRef) -> None:
+        """Tell a connector whose venue keeps no client id which orders this home sent.
+
+        The source is the order audit: a real submit with the venue's acknowledgement. A venue id
+        that several client ids were acknowledged with belongs to the last of them (a sandbox may
+        start its numbers again), and a row that is not an order is no evidence.
+        """
+        if not isinstance(connector, RemembersOrders):
+            return
+        owner: dict[str, tuple[str, OrderRequest]] = {}
+        for row in self.audit(ref.key).read():
+            ack, request = row.get("result"), row.get("request")
+            if row.get("action") != "submit" or not row.get("sent") or row.get("dry_run"):
+                continue
+            if not isinstance(ack, dict) or not isinstance(request, dict):
+                continue
+            venue_id = ack.get("venue_order_id")
+            if row.get("environment") != connector.environment.value or not venue_id:
+                continue
+            try:
+                order = _order_request(request)
+            except ConnectorConfigError:
+                continue
+            owner[str(venue_id)] = (order.client_order_id, order)
+        connector.remember_orders(
+            {order_id: (venue_id, order) for venue_id, (order_id, order) in owner.items()}
+        )
 
     # ------------------------------------------------------------------ accounts
 
@@ -1078,11 +1145,14 @@ class ConnectorService:
         return dict(sorted(fields.items()))
 
     async def remove_account(self, target: str) -> dict[str, Any]:
-        """Delete the credential document. The order audit and a halt file stay."""
+        """Delete the credential document, and with it the stored session. The order audit and a
+        halt file stay. The account lock is held, so a sign-in that is being saved does not bring
+        the account back."""
         ref = AccountRef.parse(target)
         self._document(ref)
+        with self._document_locked(ref):
+            removed = self.store.delete(ref.connector, ref.account)
         await self._drop(ref.key)
-        removed = self.store.delete(ref.connector, ref.account)
         if not removed:
             raise ConnectorConfigError(f"account '{ref.key}' does not exist.", field="account")
         logger.info("removed connector account %s", ref.key)
@@ -1267,7 +1337,9 @@ class ConnectorService:
 
     async def open_orders(self, target: str) -> list[dict[str, Any]]:
         """Orders still open at the venue, in the connector's deterministic order."""
-        connector, _ = await self._authenticated(AccountRef.parse(target))
+        ref = AccountRef.parse(target)
+        connector, _ = await self._authenticated(ref)
+        self._remember_orders(connector, ref)
         return [state.to_dict() for state in await self._venue(connector.open_orders())]
 
     async def fills(self, target: str, cursor: str | None = None) -> dict[str, Any]:
@@ -1278,6 +1350,7 @@ class ConnectorService:
         """
         ref = AccountRef.parse(target)
         connector, _ = await self._authenticated(ref)
+        self._remember_orders(connector, ref)
         read_at = self._clock()
         page = await self._venue(connector.fills_since(cursor))
         await self._keep_fills(ref, cursor, page, read_at)
@@ -1289,9 +1362,14 @@ class ConnectorService:
         """Store the page in the fill journal under its own lock; never raises.
 
         The lock is polled every 50 ms for up to ``_FILLS_LOCK_WAIT_SECONDS`` on the injected
-        monotonic clock. The write runs in a worker thread that releases the lock itself, so a
+        monotonic clock. A page with a fill whose price the venue did not give is not stored: the
+        journal holds amounts only, and it must not claim to hold every fill. The write runs in a
+        worker thread that releases the lock itself, so a
         caller cancelled meanwhile neither blocks the loop on a large journal nor cuts the write.
         """
+        if any(fill.price is None for fill in page.fills):
+            logger.warning(_NOT_STORED, ref.key, "the price of a fill is unknown")
+            return
         journal = self.fill_journal(ref.key)
         try:
             deadline = self._monotonic() + _FILLS_LOCK_WAIT_SECONDS
@@ -1714,11 +1792,21 @@ class ConnectorService:
                 f"{request.symbol} is quoted in {quoted_in}; the caps are in {currency}",
                 _other_currency(request, quoted_in, currency),
             )
+        gap = (
+            await self._venue(connector.market_gap(request.symbol))
+            if isinstance(connector, MayLackMarketData)
+            else None
+        )
+        if gap is not None and not gap.band_known:
+            check("price_band", True, f"price band not checked: {gap.reason}")
         quote: Quote | None = None
         reason: str | None = None
         # A LIMIT order without its price cannot be valued; the constraints refuse it (D10).
         unpriced = request.type is OrderType.LIMIT and request.limit_price is None
-        if not unpriced and valuation.needs_touch(request):
+        if gap is not None:
+            # No touch to read: a LIMIT order is valued at its own price, a MARKET one at none.
+            reason = "no_market_data" if request.type is OrderType.MARKET else None
+        elif not unpriced and valuation.needs_touch(request):
             if not cls.capabilities.supports_quote:
                 reason = "unsupported"
             elif not authenticated:
@@ -1746,11 +1834,12 @@ class ConnectorService:
                     reason = "inexact"
         if not unpriced:
             valued = f"valued at {price} ({source})"
+            unvalued = gap.reason if gap is not None and reason == "no_market_data" else reason
             check(
                 "valuation",
                 reason is None,
-                valued if reason is None else f"no trusted price: {reason}",
-                _unvalued(request, reason or ""),
+                valued if reason is None else f"no trusted price: {unvalued}",
+                _unvalued(request, reason or "", unvalued),
             )
 
         not_applicable = constraints.not_applicable(request, market_price=price)
@@ -1832,7 +1921,11 @@ class ConnectorService:
             result["ack"] = {**stored, "duplicate": True}
             return result
         attempt.sent = True
-        ack = await self._venue(connector.submit(request), sending=True)
+        try:
+            ack = await self._venue(connector.submit(request), sending=True)
+        except AuthRequired:
+            self._machine.forget_session(connector, document)
+            raise
         logger.info(
             "account %s order %s sent: %s%s",
             ref.key,
@@ -2154,11 +2247,16 @@ class ConnectorService:
             try:
                 if self.demo_only:
                     self._cancel_demo_check(document, attempt)
-                connector, document = await self._authenticated(ref)
+                connector, signed_in = await self._authenticated(ref)
                 # The account may have been removed during the venue round trips.
                 document = self._document(ref)
                 attempt.sent = True
-                await self._venue(connector.cancel(client_order_id))
+                self._remember_orders(connector, ref)
+                try:
+                    await self._venue(connector.cancel(client_order_id))
+                except AuthRequired:
+                    self._machine.forget_session(connector, signed_in)
+                    raise
             except ConnectorError as error:
                 self._audit_row(
                     ref,
