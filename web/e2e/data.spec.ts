@@ -20,7 +20,8 @@ test("the download form opens on a dataset with a list, and a download that cann
   await expect(page).toHaveURL(/\/datasets\/download\?dataset=[a-z0-9_]+$/, { timeout: 60_000 });
   await expect(page.getByRole("radio", { name: "Symbols of a venue" })).toHaveCount(0);
 
-  await page.goto("/research/datasets/download?dataset=binance_spot_1d");
+  // A dataset no other test reads: its row says Failed from here on.
+  await page.goto("/research/datasets/download?dataset=binance_perp_1m");
   await expect(page.getByText("Built in. No plugin adds it.")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Symbol list: / })).toBeVisible();
   await page.getByRole("textbox", { name: "From" }).fill("2024-01-01");
@@ -34,7 +35,7 @@ test("the download form opens on a dataset with a list, and a download that cann
   await shot(page, "download-job");
   // The server's web requests go to a closed port: the job ends as failed, with the reason and what to do next.
   await expect(page.getByText("The download failed")).toBeVisible({ timeout: 120_000 });
-  await expect(page.getByText("binance_spot_1d is as it was: nothing was written.")).toBeVisible();
+  await expect(page.getByText("binance_perp_1m is as it was: nothing was written.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   await page.getByRole("button", { name: "Change the form" }).click();
   await expect(page.getByRole("textbox", { name: "From" })).toHaveValue("2024-01-01");
