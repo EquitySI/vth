@@ -9,6 +9,12 @@ surface and finish it on another.
 ``ensure_authenticated`` never prompts. It uses a live stored session, calls ``refresh()``, or
 raises ``AuthRequired`` with the step to render; it never replays an interactive step (C8).
 
+A session that is more than its credentials (DNSE's 8-hour trading token) is stored too, in the
+same encrypted document (Spec 33 D7). A connector that has one offers :class:`KeptSession`: the
+machine stores what ``export_session`` gives when a plan finishes and hands it back with
+``restore_session`` before the next call, in this process or another. The document decides: a
+session that it no longer holds is dropped from an open connector as well. A code is never in it.
+
 Alerts (Spec 30 section 14.5). The package imports nothing outside itself, so a caller that wants
 the alerts of an account hands the service an ``on_alert`` callable. ``ensure_authenticated``
 calls it with a ``needs_sign_in`` event when it raises ``AuthRequired`` (``required``) or when the
@@ -29,8 +35,8 @@ import re
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
-from datetime import datetime
-from typing import Any, Literal
+from datetime import UTC, datetime
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from vector_trading.connectors.base import Connector
 from vector_trading.connectors.credentials import AccountDocument, CredentialStore, PendingStep
@@ -46,6 +52,7 @@ from vector_trading.connectors.models import AuthKind, AuthStep, Environment, Fi
 __all__ = [
     "AccountAlert",
     "AuthMachine",
+    "KeptSession",
     "OnAlert",
     "ResendUnsupported",
     "can_resend",
@@ -73,6 +80,20 @@ class AccountAlert:
     reason: str = ""
     cause: str = ""
     signed_in_at: datetime | None = None
+
+
+@runtime_checkable
+class KeptSession(Protocol):
+    """A connector whose session outlives the process: a token with its own expiry."""
+
+    def export_session(self) -> tuple[dict[str, str], datetime] | None:
+        """The session's secret values and its expiry; ``None`` when there is none."""
+
+    def restore_session(self, values: Mapping[str, Any], expires_at: datetime) -> bool:
+        """Take the stored session without a venue call; ``False`` when it cannot be used."""
+
+    def drop_session(self) -> None:
+        """Forget the session held in memory."""
 
 
 #: What a caller gives the service to hear about an account event; it is called after the change.
@@ -177,6 +198,10 @@ async def try_sign_in(connector: Connector, inputs: Mapping[str, str]) -> AuthSt
     return next_step
 
 
+def _stamp(moment: datetime) -> str:
+    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
 def _descriptor(connector: Connector, step_id: str) -> AuthStep | None:
     for step in connector.auth_steps:
         if step.id == step_id:
@@ -253,14 +278,62 @@ class AuthMachine:
         self._locked = locked
 
     def _save(self, document: AccountDocument, **changes: Any) -> AccountDocument:
-        """Apply ``changes`` to the stored document (else ``document``) and save it, as one step
-        under the account lock."""
+        """Apply ``changes`` to the stored document and save it, as one step under the account
+        lock. With that lock (the service gives it), an account that was removed meanwhile is
+        not written back."""
         lock = self._locked(document.connector, document.account) if self._locked else nullcontext()
         with lock:
-            current = self._store.load(document.connector, document.account) or document
-            updated = replace(current, updated_at=self._clock(), **changes)
+            current = self._store.load(document.connector, document.account)
+            gone = current is None or current.created_at != document.created_at
+            if gone and self._locked is not None:
+                raise ConnectorConfigError(
+                    f"account '{document.key}' was removed meanwhile. Nothing was stored.",
+                    field="account",
+                )
+            updated = replace(current or document, updated_at=self._clock(), **changes)
             self._store.save(updated)
         return updated
+
+    def _restore_session(self, connector: Connector, document: AccountDocument) -> bool:
+        """Make ``connector`` hold exactly the session ``document`` stores; no venue call.
+
+        ``True`` when it now holds one. A document without a usable session (signed in again
+        elsewhere, removed and added again, refused by the venue) takes it from the connector too.
+        """
+        if not isinstance(connector, KeptSession):
+            return False
+        values = document.session.get("values")
+        expires = document.session_expires_at()
+        if (
+            document.pending is None
+            and document.authenticated_at is not None
+            and isinstance(values, dict)
+            and expires is not None
+        ):
+            return connector.restore_session(values, expires)
+        connector.drop_session()
+        return False
+
+    def forget_session(self, connector: Connector, document: AccountDocument) -> None:
+        """Delete the stored session that the venue refused; a newer one is kept.
+
+        Called after an operation raised ``AuthRequired``: a connector that dropped its session
+        then holds none, and ``document`` is the one that session came from. The account then
+        reads as one whose session expired now.
+        """
+        if not isinstance(connector, KeptSession) or connector.export_session() is not None:
+            return
+        lock = self._locked(document.connector, document.account) if self._locked else nullcontext()
+        with lock:
+            current = self._store.load(document.connector, document.account)
+            if current is None or not current.session or current.session != document.session:
+                return
+            now = self._clock()
+            kept = {name: value for name, value in current.session.items() if name != "values"}
+            if current.has_live_session(now):
+                kept["expires_at"] = _stamp(now)
+            self._store.save(replace(current, updated_at=now, session=kept))
+        logger.info("account %s: the stored session was refused and deleted", document.key)
 
     def _restore_pending(self, connector: Connector, pending: PendingStep) -> AuthStep | None:
         """Put the stored pending step into a fresh connector; ``None`` if the plan changed."""
@@ -310,8 +383,10 @@ class AuthMachine:
                 connector.reset_pending()
                 document = self._save(document, pending=None)
         if step is None:
+            self._restore_session(connector, document)
             if connector.authenticated:
-                if not inputs:
+                expires = document.session_expires_at()
+                if not inputs and (expires is None or now < expires):
                     return None, document
                 # New inputs on an authenticated session mean "authenticate again".
                 connector.reset_pending()
@@ -350,10 +425,14 @@ class AuthMachine:
             next_step.kind is AuthKind.COMPLETE and connector.authenticated
         )
         if finished:
+            exported = connector.export_session() if isinstance(connector, KeptSession) else None
+            kept: dict[str, Any] = {"expires_at": None}
+            if exported is not None:
+                kept = {"expires_at": _stamp(exported[1]), "values": exported[0]}
             changes.update(
                 pending=None,
                 authenticated_at=now,
-                session={"expires_at": None, "method": step.kind.value, "step_id": step.id},
+                session={**kept, "method": step.kind.value, "step_id": step.id},
             )
             logger.info("account %s authenticated", document.key)
             signed_in = self._save(document, **changes)
@@ -380,7 +459,8 @@ class AuthMachine:
     ) -> AccountDocument:
         """Make ``connector`` authenticated without a human, or raise ``AuthRequired``.
 
-        1. Already authenticated: nothing to do.
+        1. Already authenticated, or a kept session (``KeptSession``) restored from the document:
+           nothing to do.
         2. A live stored session on a credentials-only plan: present the stored credentials.
         3. Otherwise ``refresh()``; ``True`` records a new ``authenticated_at``.
         4. Otherwise ``AuthRequired`` with the pending step (or the first step).
@@ -417,6 +497,7 @@ class AuthMachine:
         document: AccountDocument,
         overrides: Mapping[str, str] | None,
     ) -> AccountDocument:
+        self._restore_session(connector, document)
         if connector.authenticated:
             return document
         now = self._clock()

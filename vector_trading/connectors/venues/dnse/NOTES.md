@@ -81,8 +81,7 @@ identical with `x-aux-date` in both the header name and the signing string.
 DNSE's [authentication guide](https://developers.dnse.com.vn/docs/guide/intro/authentication/),
 read on 2026-12-23, describes the same scheme: HMAC-SHA256 over request target, date and nonce,
 base64, then percent-encoded. It differs from the pinned document in these points. The code follows
-the pinned document; no signed request has been sent to the sandbox yet, so what the sandbox accepts
-is not proven.
+the pinned document, and the sandbox took it: the live test of 2026-12-23 signed in with it.
 
 | Point | Guide | Pinned document and this code |
 |---|---|---|
@@ -92,7 +91,7 @@ is not proven.
 | Trading-token path in the sample | `/openapi/registration/trading-token` | `/registration/trading-token` |
 | Trading-token field of the answer | `trading-token` | `tradingToken` |
 
-If the first sandbox sign-in fails, look here first: a refused signature points at the date header,
+If a sign-in starts to fail, look here first: a refused signature points at the date header,
 and `DNSE returned no trading token` at the last row.
 
 ## Auth steps
@@ -107,8 +106,17 @@ and `DNSE returned no trading token` at the last row.
    - A submitted `passcode` calls `POST /registration/trading-token` with
      `{"otpType": "email_otp" | "smart_otp", "passcode": "..."}`.
    - `smart_otp` without a passcode is `CONNECTOR_CONFIG` (`field: passcode`); no OTP is sent.
-   - The response's `tradingToken` is held as a **session** value with `expires_at = now + 8 h`.
+   - The response's `tradingToken` is a **session** value with `expires_at = now + 8 h`. The service
+     stores it (below).
 3. `complete` — the token is live. There is no human-free renewal: `refresh()` returns `False`.
+
+**The stored token** (Spec 33 section 5.1). `export_session` hands the token, its expiry, the SHA-256 of
+the API key it was minted for and the OTP method to the service, which keeps them in the encrypted
+account document. `restore_session` gives them to the connector of the next process. It takes a token
+only while it is live, for at most 8 hours ahead, and only for the same API key; anything else drops
+the token and the next call asks for the `otp` step. A token DNSE refuses is deleted. There is no
+sign-out call at DNSE: removing the account, or sending new credentials to `auth`, deletes the stored
+token here, and DNSE's own copy ends after 8 hours. The code itself is never stored.
 
 Expiry: the next `account`, `submit`, `cancel`, `open_orders` or `fills_since` raises
 `AuthRequired` whose `details.step` is the `otp` descriptor (a challenge with a five-minute
@@ -147,7 +155,33 @@ card; no endpoint or field for them is used here.
 
 ## The sandbox's own behaviour
 
-From the sandbox guide; not yet seen in a run.
+Seen in the live test of 2026-12-23. These rules read the connector's environment and hold on
+`SANDBOX` only; on `LIVE` each of these answers stays the error it was.
+
+| The sandbox | This connector, on `SANDBOX` only |
+|---|---|
+| `GET /market/instruments` answers 404 | no market data: tick and lot are those of the shipped profiles `vn_stock_hose`, `vn_stock_hnx` and `vn_stock_upcom`, the coarsest of the three (100 VND, 100 shares), because the exchange is unknown (`market: "unknown"`, no `max_qty`). A symbol must have the shape of a stock: three capitals or digits. `instruments()` is an error that says so, never an empty list |
+| `GET /price/{symbol}/secdef` answers 404 | no price band: the order check says `price band not checked: the sandbox has no market data` and goes on; DNSE decides on the price |
+| `GET /accounts/{accountNo}/executions/{orderId}` answers 404 | the fill is built from the order detail (below) |
+| `GET /accounts/{accountNo}/positions` lists its rows under `deals` | read like `positions` (on `LIVE` too, below) |
+
+- Only an exact 404 of these three reads counts, whatever its body holds. A 404 of any other read, a
+  5xx, a 429 or a timeout keeps its error, and so does a 404 of the touch
+  (`/price/{symbol}/quotes/latest`): an execution that needs a quote refuses.
+- Without market data a LIMIT order, BUY or SELL, is valued at its own price, so the caps are computed
+  from it; a SELL can fill higher. A MARKET order is refused (`details.reason: no_market_data`).
+- **Holdings.** Rows are read from `positions` or `deals`. Neither name, a value that is not a list,
+  rows under both, or a row whose quantity or price is missing, not a number, `NaN` or infinite is an
+  error, never an empty list or a guessed number. The `LIVE` half reads both names too, but **no one has
+  seen a production answer**: the pinned document names `positions`, the sandbox sent `deals`.
+- **A fill from the order.** `fillQuantity` at `averagePrice`, once the order is final (`Filled`,
+  canceled or expired after a partial fill). An order that is still filling shows its filled quantity
+  in `open_orders` and gives no fill yet, because a fill id must not change its quantity. The fill
+  carries `source: "order"`; without a price in the answer its price is `null`, "unknown". The fee is
+  computed from `feeRate` as for an execution. A `fillQuantity` above the order's quantity, another
+  order's id or a value that is not a number is an error.
+
+From the sandbox guide:
 
 - The OTP is simulated: no code is sent, either `otp_type` is taken, and the guide publishes the one
   passcode that works. The person types it like any other code; no code, default or hint here fills
@@ -254,7 +288,7 @@ The `/positions/{positionId}` STOCK example in the pinned document shows `costPr
 | `stock.totalCash` | equity part: `totalCash + Σ market_value - totalDebt` |
 | `stock.totalDebt` | subtracted from equity |
 | `ppse.pp0Buy` | `AccountSnapshot.buying_power` |
-| `positions[].openQuantity` (negative for `side: NS`) | `Position.qty` |
+| `positions[].openQuantity` or `deals[].openQuantity` (negative for `side: NS`) | `Position.qty` |
 | `positions[].costPrice` | `Position.avg_price` |
 | `positions[].marketPrice` | `Position.market_price` (null when 0/absent) |
 | `openQuantity × marketPrice` | `Position.market_value` (null when the mark is unknown) |
@@ -269,6 +303,7 @@ The `/positions/{positionId}` STOCK example in the pinned document shows `costPr
 | `orderType` | `LO`/`PLO` → `LIMIT`; `MOK`/`MAK`/`MTL` → `MARKET`; anything else keeps `LIMIT` and puts the raw word in `reject_reason` |
 | `executions[].reports[].lastQuantity/lastPrice/fillQuantity/feeRate` | `Fill` |
 | `executions[].reports[].modifiedDate` | `Fill.at` (UTC) |
+| order detail `fillQuantity`, `averagePrice`, `feeRate`, `modifiedDate` (`SANDBOX`, no executions) | `Fill` with `source: "order"` |
 
 An unknown `orderType` is not silently treated as a member of the closed core vocabulary: it
 keeps `LIMIT` as the safe normalized value and the raw word is visible in `reject_reason`.
@@ -289,7 +324,9 @@ on an empty page. It is not a venue cursor.
 `/ppse` requires a symbol, a price and a `loanPackageId`, so `account()` asks for the configured
 `buying_power_symbol` (default `HPG`) at that symbol's reference price with its cash package. The
 number is the account's `pp0Buy`; this is a documented simplification, not a per-symbol maximum.
-Override it with the account options `buying_power_symbol` and `loan_package_id`.
+Override it with the account options `buying_power_symbol` and `loan_package_id`. On a sandbox without
+market data there is no reference price, so the request names 23,000 VND, the price of the pinned
+document's own example; only `pp0Buy`, an amount, is read.
 
 ## Errors
 
@@ -302,7 +339,7 @@ The error body is `{"status", "code", "message"}`. Mapping:
 | `OA-009` or 5xx | `VenueUnavailable` |
 | 429 with `Retry-After`, else `X-Ratelimit-Reset` epoch | `RateLimited`, `details.retry_after` |
 | `OA-100` on `trading-token` | `AuthFailed`, `details.field = otp_type` |
-| 404 on a read | `ConnectorConfigError` |
+| 404 on a read | `ConnectorConfigError`; three reads differ on `SANDBOX` ("The sandbox's own behaviour") |
 | cancel refused or an unknown/terminal order | `UnknownOrderState` |
 
 Both venue-controlled strings (`code` and `message`) are scrubbed by one `_clean` at the response
@@ -350,10 +387,12 @@ the signature of every request it receives.
 
 ## Known limitations
 
-- **In-memory client-id maps.** `_venue_ids`/`_client_ids` live on one connector instance. A
-  fresh process reports a venue order as `dnse-<venue id>` in `open_orders`/`fills_since` instead
-  of the original `client_order_id`; DNSE's order body has no client-supplied id to recover it.
-  The caller reconciles by venue id, symbol, side and quantity; no order is lost or resent.
+- **Client ids of other processes.** DNSE's order body has no client-supplied id. The service gives
+  the connector the orders this home sent, from the account's order audit (`remember_orders`), so a new
+  process names and cancels them. The link is DNSE's order id; the name is used only while the order
+  under that id still has the symbol, side, quantity and price that were sent. An order sent from
+  elsewhere is `dnse-<venue id>` and cannot be cancelled by a client id. This holds on both
+  environments.
 - **Hardcoded tick/lot/cap.** The pinned document publishes no per-instrument tick, lot or cap;
   the 100 VND tick, 100-share lot and 500,000-share HOSE cap are exchange-wide constants. A valid
   HOSE price below 50,000 VND on the finer 10/50 VND tick can be refused locally. Nothing off-tick

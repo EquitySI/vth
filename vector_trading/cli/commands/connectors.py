@@ -21,6 +21,7 @@ import os
 import re
 import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, TypeVar
@@ -29,7 +30,7 @@ import typer
 
 from vector_trading.cli import render
 from vector_trading.cli.commands import common as c
-from vector_trading.cli.runner import EXIT_CHECK, Env, Result, cmd
+from vector_trading.cli.runner import EXIT_CHECK, EXIT_OK, Env, Result, cmd
 
 if TYPE_CHECKING:
     from vector_trading.connectors.base import Connector
@@ -44,6 +45,9 @@ connectors_app = typer.Typer(
     help="Live connectors: accounts, authentication, the live guard and orders.",
     no_args_is_help=True,
 )
+
+#: ``connectors auth`` left a step that waits for a person: the account is not signed in yet.
+EXIT_CODE_NEEDED = 6
 
 #: Seconds between two looks at the cancel token while a venue call runs.
 _CANCEL_POLL = 0.05
@@ -1024,7 +1028,9 @@ def add(app: typer.Typer) -> None:
             ),
         ] = False,
     ) -> Result:
-        """Complete the pending auth step and print the next one (none once authenticated)."""
+        """Complete the pending auth step and print the next one (none once authenticated).
+
+        Exits 6 while a step still waits for a person, such as a one-time code."""
         from vector_trading.connectors.service import AccountRef
 
         from_file = _file_fields(env, fields_file)
@@ -1048,7 +1054,11 @@ def add(app: typer.Typer) -> None:
                 "fields_env_file",
             )
         inputs = _inputs(env, cls, field, from_file)
-        if step is not None:
+        run = os.environ.get("VT_RUN_ID", "").strip()
+        # A scheduled run has nobody to answer: it starts the sign-in, or finds it waiting.
+        scheduled = bool(run) and not inputs and not resend and not _can_prompt(env)
+        left = step if scheduled and not_credentials else None
+        if step is not None and left is None:
             present = set(inputs)
             if step.kind.value == "credentials":
                 present |= {row["name"] for row in view["fields"] if row["present"]}
@@ -1061,8 +1071,12 @@ def add(app: typer.Typer) -> None:
                     step=step.to_dict(),
                 )
             )
-        if resend:
+        if left is not None:
+            result = _still_waiting(ref.key, left, view)
+        elif resend:
             result = connectors_test.resend(env, ref.key, cls, view, inputs)
+        elif scheduled:
+            result = _start_again(env, ref.key)
         else:
             result = _auth(env, ref.key, inputs)
         # At a terminal, keep going through the challenge steps the venue sends back.
@@ -1076,6 +1090,8 @@ def add(app: typer.Typer) -> None:
             result = _auth(env, ref.key, answers)
         if result["step"] is not None:
             env.event("step", key=ref.key, step=result["step"])
+            if run:
+                _alert_code_needed(env, ref.key, str(view["environment"]), cls, result, run)
 
         def text() -> str:
             if result["authenticated"]:
@@ -1090,7 +1106,8 @@ def add(app: typer.Typer) -> None:
             blocks.append(_account_text(result["account"]))
             return render.join(*blocks)
 
-        return Result("vt.connectors.auth.v1", result, text)
+        code = EXIT_OK if result["step"] is None else EXIT_CODE_NEEDED
+        return Result("vt.connectors.auth.v1", result, text, exit_code=code)
 
     @cmd(connectors_app, "enable", "vt.connectors.change.v1", group="connectors")
     def connectors_enable(
@@ -1441,8 +1458,17 @@ def add(app: typer.Typer) -> None:
         data = {"key": key, **page}
 
         def text() -> str:
+            from_order = any(row.get("source") for row in page["fills"])
+            shown = [
+                {
+                    **row,
+                    "source": row.get("source") or "execution",
+                    **{name: row[name] or "unknown" for name in ("price", "fee")},
+                }
+                for row in page["fills"]
+            ]
             fills = render.table(
-                page["fills"],
+                shown,
                 [
                     ("at", "At", "l"),
                     ("client_order_id", "Client id", "l"),
@@ -1451,9 +1477,18 @@ def add(app: typer.Typer) -> None:
                     ("qty", "Qty", "r"),
                     ("price", "Price", "r"),
                     ("fee", "Fee", "r"),
+                    *([("source", "Source", "l")] if from_order else []),
                 ],
             )
-            return render.join(fills, f"cursor  {render.cell(page['cursor'])}")
+            notes = []
+            if from_order:
+                notes.append(
+                    "Source order: the venue lists no executions, so the fill is taken from the "
+                    "order itself: its filled quantity at its average price."
+                )
+            if any(row["price"] is None for row in page["fills"]):
+                notes.append("Price unknown: the venue gave no price for that fill.")
+            return render.join(fills, *notes, f"cursor  {render.cell(page['cursor'])}")
 
         return Result("vt.connectors.fills.v1", data, text)
 
@@ -1463,6 +1498,40 @@ def add(app: typer.Typer) -> None:
 
 def _auth(env: Env, key: str, inputs: Mapping[str, str]) -> dict[str, Any]:
     return _run(env, lambda service: service.auth(key, inputs))
+
+
+def _still_waiting(key: str, step: "AuthStep", view: Mapping[str, Any]) -> dict[str, Any]:
+    """The answer of a scheduled run that finds the step waiting: no venue call, no new code."""
+    shown = replace(step, expires_at=datetime.fromisoformat(view["pending"]["expires_at"]))
+    return {"key": key, "authenticated": False, "step": shown.to_dict(), "account": dict(view)}
+
+
+def _start_again(env: Env, key: str) -> dict[str, Any]:
+    """The sign-in of a scheduled run: a step that nobody finished in time is started over."""
+    from vector_trading.connectors.errors import ChallengeExpired
+
+    try:
+        return _auth(env, key, {})
+    except ChallengeExpired:
+        return _auth(env, key, {})
+
+
+def _alert_code_needed(
+    env: Env,
+    key: str,
+    environment: str,
+    cls: type["Connector"],
+    result: Mapping[str, Any],
+    run: str,
+) -> None:
+    """One alert for the scheduled run ``run`` when the step it leaves asks for a code."""
+    from vector_trading.connectors.service import utc_now
+    from vector_trading.services.alert_check import scheduled_sign_in
+    from vector_trading.services.alerts import AlertStore
+
+    if any(item["kind"] == "otp" for item in result["step"]["fields"]):
+        alerts = AlertStore(env.settings.db_path, utc_now)
+        scheduled_sign_in(alerts, key, environment, cls.name.split()[0], run)
 
 
 def _step_specs(cls: type["Connector"], step_id: str) -> tuple["FieldSpec", ...]:

@@ -368,6 +368,8 @@ INSTRUMENT = ("GET", "/market/instruments", "symbol=ACB&limit=100&page=1", "", F
 LIVE_RUN: list[tuple[str, str, str, str, bool]] = [
     INSTRUMENT,
     INSTRUMENT,
+    # The service asks a sandbox whether it has a price band, before it values the order.
+    ("GET", "/price/ACB/secdef", "boardId=G1", "", False),
     INSTRUMENT,
     ("GET", "/price/ACB/secdef", "boardId=G1", "", False),
     ("GET", f"/accounts/{ACCOUNT_NO}/loan-packages", "marketType=STOCK&symbol=ACB", "", False),

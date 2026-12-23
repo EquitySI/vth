@@ -7,6 +7,9 @@ when the service was built. :func:`connector_alerts` makes that callable: it wor
 hands it to :class:`~vector_trading.services.alerts.AlertStore`, which never raises into its
 producer.
 
+:func:`scheduled_sign_in` is the alert of a scheduled ``vth connectors auth`` that ends waiting for
+a code (Spec 33 section 5.1): one per scheduled run, "DNSE needs your code".
+
 The third producer is :func:`check_sessions`, run by :class:`AlertCheckThread` while ``vth serve``
 runs: an account that signed in before, whose stored session has expired and whose connector
 cannot sign in again without a person, raises ``needs_sign_in`` (cause ``expired``). It reads the
@@ -27,7 +30,13 @@ from vector_trading.connectors.auth import AccountAlert, OnAlert, credential_onl
 from vector_trading.connectors.credentials import AccountDocument, FileStore
 from vector_trading.services.alerts import REASON_LIMIT, TIME_FORMAT, AlertStore, clean
 
-__all__ = ["CHECK_SECONDS", "AlertCheckThread", "check_sessions", "connector_alerts"]
+__all__ = [
+    "CHECK_SECONDS",
+    "AlertCheckThread",
+    "check_sessions",
+    "connector_alerts",
+    "scheduled_sign_in",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +99,27 @@ def _needs_sign_in(alerts: AlertStore, alert: AccountAlert) -> None:
             "cause": alert.cause,
         },
         signed_in_at=_signed_in(alert.signed_in_at),
+    )
+
+
+def scheduled_sign_in(
+    alerts: AlertStore, account: str, environment: str, venue: str, run: str
+) -> str | None:
+    """The one alert of the scheduled run ``run``, whose sign-in waits for a one-time code.
+
+    ``venue`` is the venue's short name. The link opens the account, where the code is entered.
+    """
+    return alerts.record(
+        "needs_sign_in",
+        "warning",
+        account,
+        account,
+        _link(account),
+        f"{venue} needs your code",
+        f"The scheduled sign-in of {account} waits for your one-time code. Open the account on the "
+        "PC and enter it; orders are refused until then.",
+        {"account": account, "environment": environment, "cause": "required"},
+        run=run,
     )
 
 

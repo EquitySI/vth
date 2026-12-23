@@ -106,7 +106,9 @@ def received(book: Path) -> list[dict[str, Any]]:
 
 
 async def sign_in(svc: ConnectorService) -> None:
-    await svc.auth(TARGET)
+    first = await svc.auth(TARGET)
+    if first["authenticated"]:  # the stored token of an earlier sign-in is still live
+        return
     done = await svc.auth(TARGET, {"otp_type": "email_otp", "passcode": OTP_CODE})
     assert done["authenticated"], done
 
