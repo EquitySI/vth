@@ -82,7 +82,7 @@ def _lay_out(target: Path, *, revision: str, commit: str | None) -> None:
     (info / "METADATA").write_text(
         "Metadata-Version: 2.1\nName: vector-trading-exec\nVersion: 0.4.0\n"
     )
-    (info / "RECORD").write_text("")
+    (info / "RECORD").write_text("vector_trading_exec/__init__.py,,\n")
     (info / "entry_points.txt").write_text(
         "[vector_trading.execution]\nxa = vector_trading_exec:algorithms\n"
     )

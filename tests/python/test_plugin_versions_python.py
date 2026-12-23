@@ -168,7 +168,8 @@ class Pip:
         (info / "METADATA").write_text(
             f"Metadata-Version: 2.1\nName: {project['name']}\nVersion: {project['version']}\n"
         )
-        (info / "RECORD").write_text("")
+        sources = sorted(p.relative_to(source).as_posix() for p in source.rglob("*.py"))
+        (info / "RECORD").write_text("".join(f"{path},,\n" for path in sources))
         groups = project.get("entry-points", {})
         lines = [
             f"[{g}]\n" + "".join(f"{k} = {v}\n" for k, v in e.items()) for g, e in groups.items()

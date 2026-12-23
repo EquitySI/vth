@@ -23,6 +23,8 @@ def _stage(tmp_path: Path, value: str = VALUE, *extra: str) -> Path:
     info = stage / "kimnt93_demo-1.0.0.dist-info"
     info.mkdir()
     (info / "METADATA").write_text("Metadata-Version: 2.1\nName: kimnt93.demo\nVersion: 1.0.0\n")
+    sources = [path.relative_to(stage).as_posix() for path in stage.rglob("*.py")]
+    (info / "RECORD").write_text("".join(f"{path},,\n" for path in sources))
     (info / "entry_points.txt").write_text(f"[vector_trading.execution]\ndemo = {value}\n")
     for name in extra:
         (stage / name).mkdir()

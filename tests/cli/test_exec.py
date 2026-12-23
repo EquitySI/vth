@@ -497,10 +497,13 @@ def installed(monkeypatch: pytest.MonkeyPatch) -> Any:
     before = set(sys.modules)
 
     def install(*values: str) -> None:
-        entries = [
-            EntryPoint(name=f"ep{index}", value=value, group=plugins.ENTRY_POINT_GROUP)
-            for index, value in enumerate(values)
-        ]
+        entries = []
+        for index, value in enumerate(values):
+            entry = EntryPoint(name=f"ep{index}", value=value, group=plugins.ENTRY_POINT_GROUP)
+            module = value.partition(":")[0]
+            files = [path for f in sys.path if (path := Path(f) / f"{module}.py").is_file()]
+            vars(entry)["dist"] = SimpleNamespace(name=module, files=files, locate_file=Path)
+            entries.append(entry)
         monkeypatch.setattr(plugins, "_entry_points", lambda: entries)
 
     yield install
