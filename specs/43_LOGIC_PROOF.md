@@ -1,0 +1,168 @@
+# Spec 43: Logic Proof: Rules That Are Proved, Tested and Gated
+
+| | |
+|---|---|
+| **Status** | Ready, built (PROOF-00a): the gate, the execution plan rules and the check of an execution package |
+| **Code** | `logic.json`, `proofs/lean/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
+| **Related** | [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 7, 8 and 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md), [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
+
+---
+
+## 1. Purpose
+
+A test that somebody thought of checks one case. Where a wrong result loses money or repeats an order,
+that is not enough: such logic has **rules**, each with an ID, and each rule is checked in ways that
+look for the case nobody thought of.
+
+| Check | What it shows | Where |
+|---|---|---|
+| Property test | the real code keeps the rule on many drawn cases: 1,000 in `pytest`, 100,000 in the gate | `tests/logic/test_*_rules.py` |
+| Lean 4 proof | a model of the code keeps the rule for **every** input | `proofs/lean/Exec/` |
+| Shared cases | the model and the real code give the same answer to 200,000 fresh cases, so the proof is about this code | `tests/logic/exec_cases.py`, `exec_adapter.py`, `proofs/lean/Main.lean` |
+| Saved answers | 500 of these cases with the answers of the proved model, compared with the code in every `pytest` run, without Lean | `tests/logic/saved/exec.jsonl` |
+| Planted faults | a deliberate mistake in the code is noticed, one per rule that holds | `faults` in `logic.json` |
+
+`logic.json` is the manifest: every rule word for word with its source, an allowed and a refused case,
+its tests and its proof, and the files it covers.
+
+## 2. What the proofs cover
+
+- The model counts a quantity and a price in whole units of the smallest decimal place of the case, a
+  notional in units of both, and a time in whole seconds.
+- The code calculates with `Decimal`, whose context keeps 28 digits. A result of the proof holds for the
+  code while a quantity and a price have at most 12 decimal places and a quantity times a price has at
+  most 28 digits. The shared cases stay in that range. Outside it nothing is claimed.
+- A Lean statement names the input and the answer in its own words (`Exec/Spec.lean`), never through a
+  helper of the model (`Exec/Model.lean`): a mistake there would change the promise together with the
+  model.
+- Not covered: whether a venue fills an order, the journal and the run after the plan row, and
+  constraints that change between the plan and a decision.
+
+## 3. The execution plan rules
+
+| ID | Rule | State |
+|---|---|---|
+| `EXE-R3` | A sent child is the plan's next unsent slice (index, qty, price rule, planned price), and a LIMIT price is never worse than the parent limit. Anything else is `EXEC_PLUGIN` before the submit | holds |
+| `EXE-R4` | A parent whose qty is off the step is refused with `EXEC_PARAM` before the plan row, whatever the algorithm. An accepted plan sums to qty exactly, is indexed 0..n−1, falls due in [start, end) and has every slice > 0 | known broken, #1140 |
+| `EXE-R5` | `EXEC_SLICE_TOO_SMALL` names the largest workable n | known broken, #1140 |
+| `EXE-R6` | EXE-R4 for every parent a built-in algorithm plans. TWAP gives `floor_to_step(qty/n)` per slice with the remainder on the last | holds |
+| `EXE-R7` | EXE-R5 when the walk down from the bound takes at most 1,024 steps | known broken, #1140 |
+| `EXE-R8` | EXE-R7 when `min_qty` is above 0 | holds |
+
+The three breaks, each run on the real code:
+
+- **EXE-R4:** an installed algorithm that never looks at the step gets qty 1.05 at step 0.1 accepted, as
+  0.5 + 0.55.
+- **EXE-R5:** qty 30,000, step 1, `min_qty` 1.5 over 20,000 slices names 18,976; 15,000 is right. The
+  walk stops after 1,024 steps and returns a count it did not check.
+- **EXE-R7:** qty 2, step 1, `min_qty` 0 over 3 slices names 3; 2 is right. With `min_qty` 0 a slice of 0
+  passes the walk's test.
+
+A **known broken** rule keeps its text. Its bug is in the model too, Lean refutes the rule with the
+case above, and `known_broken` in `logic.json` holds the link of the open issue. An ordinary `pytest`
+run skips the rule's test and prints the link; the gate runs the test and expects it to fail. Because
+one failure says nothing about the rest, a second rule states the same for every case in which the bug
+plays no part: EXE-R6 for EXE-R4, and EXE-R8 for EXE-R5 and EXE-R7.
+
+Whoever fixes the bug changes the model with the code, proves the rule in place of its refutation,
+removes both marks (`known_broken` in `logic.json` and on the test) and runs `make logic-save`. Until
+then the saved answers fail, on purpose.
+
+## 4. The gate
+
+The gate is the script `logic_gate.py`. It is not part of this repository, so that a change cannot
+change its own judge. The environment variable `LOGIC_GATE` names it; the message of a missing gate says
+where to get it and which commit was tested. It needs Lean once per machine (`logic_gate.py setup`).
+
+| Command | What runs |
+|---|---|
+| `make logic`, also the last step of `make check` | the quick set: property tests, proofs, shared cases |
+| `make logic-full`, also in `make check-all` | the same, every planted fault and a second check of the proofs |
+| `make logic-save` | writes the saved answers again, after a change on purpose |
+| `python3 scripts/logic_changed.py` | only says whether a proved file changed |
+
+1. The gate runs only when the branch changed a **proved file** since the merge base with
+   `origin/main`, uncommitted files included: `logic.json`, a file of `proofs/` or `tests/logic/`, or a
+   file that `covered` in `logic.json` names. `covered` lists the files that hold the proved functions
+   and those they call.
+2. Otherwise the step prints `logic: not run, no proved file changed since <sha>` and passes. It needs no
+   tool.
+3. When a proved file changed and the gate, Lean or a checker is missing, the step fails. It fails too
+   when there is no `origin/main` to compare with.
+4. Exit 0 of the gate: every rule holds or is known broken, and every safeguard passed. Exit 1: a rule
+   or a safeguard broke. Exit 2: something was not shown. Only 0 passes.
+5. The gate works in a copy of the checkout. It builds no Rust: the copy uses the extension that is
+   installed in the active environment, as `pytest` does (`tests/logic/core.py`), so run
+   `maturin develop` first after a Rust change.
+6. A rule, a generator, a time limit or an outcome count is never weakened to get a pass. A rule that
+   the code breaks is a bug: fix it, or mark it `known_broken` with the link of an open issue.
+
+A pull request that changes a proved file holds the `## Logic proof` section that `make logic-full`
+prints, unchanged.
+
+## 5. The check of an execution package
+
+```bash
+python -m vector_trading.extensions.logic --type execution --entry <folder>
+```
+
+`<folder>` is a package folder with a `pyproject.toml`, or a folder of version folders; then every
+version is checked.
+
+### 5.1 The rules
+
+| ID | Rule |
+|---|---|
+| `PKG-EXE-R1` | Pure: the same (parent, constraints) gives the same plan and the same (snapshot, state) the same decision, in two fresh processes |
+| `PKG-EXE-R2` | A package's `validate` refuses a parent off the step with `EXEC_PARAM`, and each plan it returns passes `validate_plan` |
+| `PKG-EXE-R3` | In every state the runtime can present (constraints unchanged since the plan), `decide` returns one Decision and never raises. A Send passes `_decided` and `_check_child`; `Wait(until)` has until > `snapshot.at` |
+
+An error of `validate` or `plan` that is not an `EXEC_*` error breaks PKG-EXE-R2: the runtime has no
+refusal for it. A refusal with an `EXEC_*` code is always allowed for a parent on the step.
+
+### 5.2 The cases
+
+- 1,000 parents per algorithm (`--cases`, or a higher `LOGIC_CASES`), from a fresh seed that is printed;
+  `--seed` repeats a run.
+- Every accepted parent comes back with a part of a step more, and must then be refused.
+- Options are drawn from `options_schema`. A `str` or `enum` option is left out, because only the author
+  knows its values: an algorithm that requires one is not proved.
+- A plan is walked as the runtime walks it, a `Wait` followed to its time. Then `decide` is asked about
+  states the walk does not reach: a dry run, a second attempt with fills, a reading before and after a
+  due time, and the end of the plan.
+
+### 5.3 How it runs
+
+- The package's code runs in a child process with an empty home and no variable of the user. It only
+  answers; the check draws the cases and judges the answers.
+- The judges are the core's own `check_parent`, `validate_plan`, `_decided` and `_check_child`, and the
+  walk is `run_algo`. No rule is written twice.
+- For PKG-EXE-R1 a second fresh process with another `PYTHONHASHSEED` gets every question again, the
+  last one first. The text of an error is not compared.
+- Like `lint_algo` this is a review gate, not isolation (Spec 35 section 12).
+
+### 5.4 The result
+
+One line per finding, `RULE-ID path:line message`, then a summary with the number of cases and the seed.
+
+| Exit | Meaning |
+|---|---|
+| 0 | every rule holds |
+| 1 | a rule is broken |
+| 2 | a rule is **not proved**: no entry point, a failed import, no answer within 10 s, too few accepted parents (under 1 in 20), `--static`; or the arguments are wrong |
+
+"Not proved" is never a pass.
+
+### 5.5 Fixtures
+
+`vector_trading/extensions/logic/fixtures/execution/` holds one package per outcome: `good` keeps every
+rule, `not-pure` breaks PKG-EXE-R1, `off-step` and `short-plan` break PKG-EXE-R2, `wait-past` and
+`send-other-slice` break PKG-EXE-R3.
+
+## 6. Acceptance checklist
+
+- [x] `make logic` with no proved file changed prints the not-run line and passes without a gate.
+- [x] A changed proved file without `LOGIC_GATE` fails and names the gate's source and commit.
+- [x] The full set exits 0, notices every planted fault and shows EXE-R4, EXE-R5 and EXE-R7 as known
+      broken with their link.
+- [x] Each bad fixture exits 1 with its own rule; the good one exits 0.
