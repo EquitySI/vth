@@ -16,7 +16,8 @@ test("the download form opens on a dataset with a list, and a download that cann
   await page.goto("/research/datasets/download");
   await expect(page.getByRole("heading", { level: 1, name: "Download data" })).toBeVisible();
   // The first dataset is picked, and its id is in the address; no form of a venue is left.
-  await expect(page).toHaveURL(/\/datasets\/download\?dataset=[a-z0-9_]+$/);
+  // The first read of the list of a server that has just started takes a while.
+  await expect(page).toHaveURL(/\/datasets\/download\?dataset=[a-z0-9_]+$/, { timeout: 60_000 });
   await expect(page.getByRole("radio", { name: "Symbols of a venue" })).toHaveCount(0);
 
   await page.goto("/research/datasets/download?dataset=binance_spot_1d");

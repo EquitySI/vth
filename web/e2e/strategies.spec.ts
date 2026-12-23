@@ -268,7 +268,7 @@ test("the Returns view reads one backtest of the target per alpha, says it is re
 
   await page.goto(`/research/strategies/new?candidates=${ALPHAS.join(",")}&mode=returns&target=${TARGET}`);
   await expect(page.getByRole("radio", { name: "Returns view" })).toBeChecked({ timeout: 60_000 });
-  await expect(page.getByRole("combobox", { name: /^Target symbol/ })).toContainText(TARGET);
+  await expect(page.getByRole("button", { name: /^Target symbol/ })).toContainText(TARGET);
   await shot(page, "strategy-builder-returns-setup");
   await page.getByRole("button", { name: "Show returns" }).click();
   const table = page.getByRole("table", { name: "Candidates of the Returns view" });
