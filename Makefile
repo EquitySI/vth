@@ -1,4 +1,4 @@
-.PHONY: install format lint types test check verify check-stubs coverage-rust check-rust check-web check-apps check-all mobile-e2e web-e2e docker-up docker-down perf clean lock
+.PHONY: install format lint types test check verify logic logic-full logic-save check-stubs coverage-rust check-rust check-web check-apps check-all mobile-e2e web-e2e docker-up docker-down perf clean lock
 
 VENV_DIR ?= .venv
 VENV_BIN := $(if $(wildcard $(VENV_DIR)/bin),$(VENV_DIR)/bin/,)
@@ -32,6 +32,11 @@ else
 PYTEST_MAIN := -p no:xdist
 PYTEST_SERIAL :=
 endif
+
+# The logic gate (Spec 43): it runs only when the branch changed a proved file, and then LOGIC_GATE
+# names the gate's script. `make check` runs the quick set, `make check-all` the full set.
+LOGIC ?= $(PYTHON) scripts/logic_changed.py
+LOGIC_SET := --quick
 
 # The tool versions CI installs (`cargo install --locked --version <version> <tool>`).
 CARGO_DENY_VERSION := 0.20.2
@@ -96,6 +101,8 @@ check:
 	$(if $(PYTEST_SERIAL),echo 'Running: $(PYTEST) $(PYTEST_SERIAL)'; $(PYTEST) $(PYTEST_SERIAL) || status=1;) \
 	echo "Running: $(PYTHON) scripts/check_names.py"; \
 	$(PYTHON) scripts/check_names.py || status=1; \
+	echo "Running: $(LOGIC) $(LOGIC_SET)"; \
+	$(LOGIC) $(LOGIC_SET) || status=1; \
 	exit $$status
 
 # The quick Rust gate: format, type check and clippy of the workspace, without tests or Python.
@@ -109,6 +116,19 @@ verify:
 	echo "Running: $(CARGO) clippy --workspace --all-targets -- -D warnings"; \
 	$(BUILD_SLOT) $(CARGO) clippy --workspace --all-targets -- -D warnings || status=1; \
 	exit $$status
+
+# The logic gate alone: the quick set, the full set (every planted fault too), and the saved answers of
+# the proved model, written again after a change on purpose.
+logic:
+	@echo "Running: $(LOGIC) $(LOGIC_SET)"
+	@$(LOGIC) $(LOGIC_SET)
+
+logic-full: LOGIC_SET := --full
+logic-full: logic
+
+logic-save:
+	@echo "Running: $(PYTHON) \$$LOGIC_GATE save"
+	@PATH="$(abspath $(VENV_BIN)):$$PATH" $(PYTHON) "$${LOGIC_GATE:?names logic_gate.py (Spec 43 section 4)}" save
 
 # The stubs (vector_trading/_core.pyi) against the built extension (Spec 25 section 6): build it
 # first (`maturin develop` or `make install`). Unused allowlist entries are errors.
@@ -175,6 +195,7 @@ check-apps:
 # The order matters: `check-web` runs before `check-apps`. Every browser test and the mobile
 # end-to-end test come last; the gate always runs all of them, so a `SPECS` set outside is dropped.
 check-all: override SPECS :=
+check-all: LOGIC_SET := --full
 check-all: check check-web check-apps web-e2e mobile-e2e
 
 # The mobile remote end-to-end scenario (Spec 30 section 8.3). Needs Node.js 22+; no phone,

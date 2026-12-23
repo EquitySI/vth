@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "equitysi.fixture-not-pure"
+version = "0.1.0"
+description = "A fixture of the logic check (Spec 43 section 5)."
+requires-python = ">=3.11"
+dependencies = []
+
+[project.entry-points."vector_trading.execution"]
+equitysi-fixture-not-pure = "vth.community_equitysi.fixture_not_pure:NotPure"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["vth.community_equitysi.fixture_not_pure*"]
