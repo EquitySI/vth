@@ -1,9 +1,11 @@
 """``pbt connectors`` (Spec 33 section 10): envelopes, inputs, the live guard and exit codes."""
 
 import asyncio
+import importlib
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -20,6 +22,7 @@ import pytest
 
 from vector_trading.cli import runner
 from vector_trading.cli.commands import connectors as cli
+from vector_trading.connectors import registry
 from vector_trading.connectors.credentials import AccountDocument, FileStore
 from vector_trading.connectors.errors import ConstraintViolation, RateLimited
 from vector_trading.connectors.fake import FakeConnector
@@ -1476,3 +1479,268 @@ def test_the_seam_of_these_tests_leaves_the_demo_guard_in_force(
         )  # fmt: skip
         assert done.returncode != 0 and "AccountHalted" in done.stderr, done.stderr
     assert desk[0].hosts == []
+
+
+# -- an account whose plugin was removed (Spec 33 section 7.1) ------------------------------------
+
+PLUGIN = "equitysi.demo-connector"
+PLUGIN_CODE = """\
+from dataclasses import replace
+
+from vector_trading.connectors.fake import FakeConnector
+from vector_trading.connectors.models import Environment
+
+LIVE = replace(FakeConnector.capabilities, environments=(Environment.LIVE,))
+
+
+class Demo(FakeConnector):
+    id = "demo-venue"
+    capabilities = LIVE
+
+
+class Binance(FakeConnector):
+    id = "binance"
+    capabilities = LIVE
+
+
+def connectors():
+    return [Demo, Binance]
+"""
+
+
+class Plugin:
+    """A connector package on ``sys.path``: installed as pip lays it out, removed as pip does."""
+
+    module = "vth_test_demo_connector"
+
+    def __init__(self, site: Path) -> None:
+        self.site = site
+        info = site / "equitysi_demo_connector-0.1.0.dist-info"
+        info.mkdir(parents=True)
+        (site / f"{self.module}.py").write_text(PLUGIN_CODE)
+        (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {PLUGIN}\nVersion: 0.1.0\n")
+        (info / "RECORD").write_text(f"{self.module}.py,,\n")
+        (info / "entry_points.txt").write_text(
+            f"[vector_trading.connectors]\ndemo = {self.module}:connectors\n"
+        )
+
+    def remove(self) -> None:
+        """The next command is a new process: nothing of the package is left in this one."""
+        shutil.rmtree(self.site)
+        self.forget()
+
+    def forget(self) -> None:
+        sys.modules.pop(self.module, None)
+        importlib.invalidate_caches()
+        registry.clear()
+
+
+@pytest.fixture
+def plugin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Plugin]:
+    installed = Plugin(tmp_path / "plugin-site")
+    monkeypatch.syspath_prepend(str(installed.site))
+    registry.clear()
+    yield installed
+    installed.forget()
+
+
+@pytest.fixture
+def orphan(pbt: Pbt, plugin: Plugin) -> Plugin:
+    """One good account and one whose plugin is gone."""
+    authed(pbt, "fake:main")
+    authed(pbt, "demo-venue:old", env="live")
+    plugin.remove()
+    return plugin
+
+
+def test_accounts_list_an_orphan_beside_a_good_account(pbt: Pbt, orphan: Plugin) -> None:
+    rows = {v["key"]: v for v in ok(pbt("connectors", "accounts", "--json"))["accounts"]}
+    assert list(rows) == ["demo-venue:old", "fake:main"]
+    assert rows["fake:main"]["unavailable"] is None
+    lost = rows["demo-venue:old"]["unavailable"]
+    assert lost["plugin"] == PLUGIN
+    assert f"Install the plugin '{PLUGIN}'" in lost["reason"]
+    assert "vth connectors remove demo-venue:old" in lost["reason"]
+    assert (rows["demo-venue:old"]["environment"], rows["demo-venue:old"]["halted"]) == (
+        "LIVE",
+        False,
+    )
+    # Without its class every stored field counts as secret: no value and no fingerprint.
+    assert {f["name"]: f["fingerprint"] for f in rows["demo-venue:old"]["fields"]} == {
+        "api_key": None,
+        "api_secret": None,
+    }
+    out = pbt("connectors", "accounts")
+    assert out.code == 0, out.stderr
+    table, _, lines = out.stdout.partition("Not available\n")
+    assert "demo-venue:old" in table and "fake:main" in table
+    assert "demo-venue:old" in lines and PLUGIN in lines and "fake:main" not in lines
+    assert MARKER not in out.stdout + json.dumps(rows)
+
+
+def test_positions_name_the_orphan_they_leave_out(pbt: Pbt, orphan: Plugin) -> None:
+    for by in ("account", "symbol"):
+        data = ok(pbt("connectors", "positions", "--by", by, "--json"))
+        assert {row["symbol"] for row in data["positions"]} == {"BTCUSDT", "ETHUSDT"}
+        assert [e["key"] for e in data["errors"]] == ["demo-venue:old"]
+        assert data["errors"][0]["code"] == "CONNECTOR_ENVIRONMENT_UNAVAILABLE"
+        assert PLUGIN in data["errors"][0]["message"]
+    text = pbt("connectors", "positions", "--by", "symbol").stdout
+    assert "Not read" in text and "demo-venue:old" in text and PLUGIN in text
+
+
+def test_venues_count_an_orphan_and_name_the_package(pbt: Pbt, plugin: Plugin) -> None:
+    add_account(pbt, "binance-sandbox:good")
+    add_account(pbt, "binance:old", env="live")
+    add_account(pbt, "demo-venue:old", env="live")
+    plugin.remove()
+    rows = {row["venue"]: row for row in ok(pbt("connectors", "venues", "--json"))["venues"]}
+    assert (rows["binance"]["accounts"], rows["binance"]["readiness"]) == (2, "not_installed")
+    assert rows["binance"]["package"] == "vector-trading-connectors"
+
+
+def test_an_orphan_is_removed_without_its_plugin(
+    pbt: Pbt, orphan: Plugin, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = home / "connectors"
+    assert (folder / "demo%2Dvenue-old.enc").is_file()
+    deleted: list[str] = []
+    real = FileStore.delete
+
+    def delete(self: FileStore, connector: str, account: str) -> bool:
+        deleted.append(f"{connector}:{account}")
+        return real(self, connector, account)
+
+    async def no_venue(self: ConnectorService, document: AccountDocument) -> None:
+        raise AssertionError("a removal builds no connector")
+
+    monkeypatch.setattr(FileStore, "delete", delete)
+    monkeypatch.setattr(ConnectorService, "_connector", no_venue)
+    out = pbt("connectors", "remove", "demo-venue:old", "--yes", "--json")
+    assert (ok(out)["key"], ok(out)["removed"]) == ("demo-venue:old", True)
+    assert MARKER not in out.stdout + out.stderr
+    assert deleted == ["demo-venue:old"]
+    assert [path.name for path in folder.glob("*.enc")] == ["fake-main.enc"]
+    listed = ok(pbt("connectors", "accounts", "--json"))["accounts"]
+    assert [view["key"] for view in listed] == ["fake:main"]
+    # A second removal finds no account, and deletes nothing.
+    failed(
+        pbt("connectors", "remove", "demo-venue:old", "--yes", "--json"), "CONNECTOR_NOT_FOUND", 1
+    )
+    assert deleted == ["demo-venue:old"]
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ("submit", "demo-venue:old", "--order", "-", "--live"),
+        ("auth", "demo-venue:old", "--fields-file", "-"),
+        ("cancel", "demo-venue:old", "--client-order-id", "c1"),
+        ("account", "demo-venue:old"),
+        ("enable", "demo-venue:old", "--max-order-value", "9", "--caps-currency", "USDT",
+         "--live", "--i-understand-live-risk"),
+    ],
+    ids=lambda words: words[0],
+)  # fmt: skip
+def test_nothing_else_works_on_an_orphan(
+    pbt: Pbt, orphan: Plugin, home: Path, words: tuple[str, ...]
+) -> None:
+    before = (home / "connectors" / "demo%2Dvenue-old.enc").read_bytes()
+    given = json.dumps(ORDER) if words[0] == "submit" else CREDENTIALS
+    out = pbt("connectors", *words, "--json", input=given)
+    error = failed(out, "CONNECTOR_ENVIRONMENT_UNAVAILABLE", 1)
+    assert error["details"]["install"] == PLUGIN
+    assert not (home / "connectors" / "demo%2Dvenue-old.sends.jsonl").exists()
+    assert (home / "connectors" / "demo%2Dvenue-old.enc").read_bytes() == before
+
+
+def test_an_orphan_of_an_unknown_plugin_says_so(pbt: Pbt, orphan: Plugin, home: Path) -> None:
+    kept = home / "connectors" / "plugins.json"
+    assert json.loads(kept.read_text()) == {"binance": PLUGIN, "demo-venue": PLUGIN}
+    assert kept.stat().st_mode & 0o777 == 0o600
+    for text in (None, "not json", "[]", '{"demo-venue": 3}'):
+        kept.unlink(missing_ok=True)
+        if text is not None:
+            kept.write_text(text)
+        rows = {v["key"]: v for v in ok(pbt("connectors", "accounts", "--json"))["accounts"]}
+        lost = rows["demo-venue:old"]["unavailable"]
+        assert lost["plugin"] is None
+        assert "Install the plugin that ships it" in lost["reason"]
+
+
+def test_core_accounts_keep_no_plugin_names(pbt: Pbt, home: Path) -> None:
+    add_account(pbt)
+    assert not (home / "connectors" / "plugins.json").exists()
+
+
+@pytest.fixture
+def uninstalls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """``plugins remove`` typed on a terminal; the packages it would uninstall."""
+    from vector_trading.services import plugin_install
+
+    done: list[str] = []
+
+    def remove(text: str, **_: Any) -> dict[str, Any]:
+        done.append(text)
+        return {
+            "action": "remove", "name": text, "status": "changed", "before": None, "after": None,
+            "error": None, "restart_required": True,
+        }  # fmt: skip
+
+    monkeypatch.setattr(runner, "_typed_local", lambda forms: True)
+    monkeypatch.setattr(plugin_install, "remove", remove)
+    return done
+
+
+def test_plugins_remove_names_the_accounts_and_asks(
+    pbt: Pbt, plugin: Plugin, uninstalls: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    authed(pbt, "fake:main")
+    add_account(pbt, "demo-venue:old", env="live")
+    add_account(pbt, "demo-venue:two", env="live")
+    refused = pbt("plugins", "remove", PLUGIN, "--json")
+    failed(refused, "CONFIG_ERROR", 1)
+    assert "demo-venue:old, demo-venue:two" in refused.stderr
+    assert "fake:main" not in refused.stderr
+    assert uninstalls == []
+
+    monkeypatch.setattr(cli, "_can_prompt", lambda env: True)
+    declined = pbt("plugins", "remove", "equitysi/demo-connector", input="n\n")
+    assert (declined.code, uninstalls) == (4, [])
+    assert declined.stderr.index("demo-venue:old") < declined.stderr.index("Remove equitysi")
+    assert pbt("plugins", "remove", PLUGIN, input="y\n").code == 0
+    assert uninstalls == [PLUGIN]
+
+    monkeypatch.setattr(cli, "_can_prompt", lambda env: False)
+    named = pbt("plugins", "remove", PLUGIN, "--yes", "--json")
+    assert ok_plugin(named)["status"] == "changed"
+    assert "demo-venue:old, demo-venue:two" in named.stderr
+    assert uninstalls == [PLUGIN, PLUGIN]
+
+
+def ok_plugin(out: Out) -> dict[str, Any]:
+    assert out.code == 0, out.stdout + out.stderr
+    data: dict[str, Any] = json.loads(out.stdout)["data"]
+    return data
+
+
+def test_plugins_remove_asks_nothing_when_no_account_uses_it(
+    pbt: Pbt, plugin: Plugin, uninstalls: list[str]
+) -> None:
+    authed(pbt, "fake:main")
+    for name in (PLUGIN, "vector-trading-exec"):
+        out = pbt("plugins", "remove", name, "--json")
+        assert ok_plugin(out)["status"] == "changed"
+        assert "unavailable" not in out.stderr
+    assert uninstalls == [PLUGIN, "vector-trading-exec"]
+
+
+def test_plugins_remove_takes_out_a_package_that_does_not_load(
+    pbt: Pbt, plugin: Plugin, uninstalls: list[str]
+) -> None:
+    (plugin.site / f"{plugin.module}.py").write_text("raise RuntimeError('broken')\n")
+    plugin.forget()
+    out = pbt("plugins", "remove", PLUGIN, "--json")
+    assert ok_plugin(out)["status"] == "changed"
+    assert "cannot tell which accounts" in out.stderr
+    assert uninstalls == [PLUGIN]
