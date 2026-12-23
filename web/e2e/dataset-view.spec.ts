@@ -64,8 +64,8 @@ test("an example dataset: its Table shows rows, its Chart one symbol, and SQL co
 
   await page.goto(`/research/datasets/${EXAMPLE}`);
   await expect(page.getByRole("heading", { level: 1, name: EXAMPLE })).toBeVisible();
-  // the header names the venue and the bar size
-  await expect(page.getByText(/^synthetic factor-sim, 1d ·/)).toBeVisible();
+  // the header names what it holds and the bar size
+  await expect(page.getByText(/^OHLCV bars, 1d ·/)).toBeVisible();
   await expect(page.getByText("Venue", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("How it was made", { exact: true }).first()).toBeVisible();
 

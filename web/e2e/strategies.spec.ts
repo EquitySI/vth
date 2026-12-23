@@ -133,7 +133,7 @@ test("build a strategy of two example alphas, run Correlation and Combine, look 
   await expect(confirm.getByText(/You can look once/)).toBeVisible();
   await shot(page, "strategy-builder-holdout-confirm");
   await confirm.getByRole("button", { name: "Look once" }).click();
-  await expect(page.getByRole("table", { name: "Metrics of the holdout" })).toBeVisible({ timeout: 300_000 });
+  await expect(page.getByRole("table", { name: "Metrics of the holdout beside the design period" })).toBeVisible({ timeout: 300_000 });
   await expect(page.getByRole("button", { name: "Looked at" })).toBeDisabled();
   const looks = await cli(request, ["runs", "list", "--kind", "strategy_holdout", "--page-size", "50"]);
   expect(((await looks.json()).data.items as unknown[]).length).toBe(1);
@@ -203,7 +203,7 @@ test("build a strategy of two example alphas, run Correlation and Combine, look 
   await page.getByRole("button", { name: new RegExp(`^${NAME}`) }).click();
   await expect(page).toHaveURL(new RegExp(`/research/strategies/${NAME}$`));
   await expect(page.getByRole("heading", { name: `${NAME}@1` })).toBeVisible();
-  await expect(page.getByRole("table", { name: "Metrics of the holdout" })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("table", { name: "Metrics of the holdout beside the design period" })).toBeVisible({ timeout: 60_000 });
   await shot(page, "strategy-detail-results");
   await page.getByRole("tab", { name: /Members/ }).click();
   await expect(page).toHaveURL(/view=members/);
@@ -268,16 +268,16 @@ test("the Returns view reads one backtest of the target per alpha, says it is re
 
   await page.goto(`/research/strategies/new?candidates=${ALPHAS.join(",")}&mode=returns&target=${TARGET}`);
   await expect(page.getByRole("radio", { name: "Returns view" })).toBeChecked({ timeout: 60_000 });
-  await expect(page.getByRole("textbox", { name: "Target symbol" })).toHaveValue(TARGET);
+  await expect(page.getByRole("combobox", { name: /^Target symbol/ })).toContainText(TARGET);
   await shot(page, "strategy-builder-returns-setup");
   await page.getByRole("button", { name: "Show returns" }).click();
   const table = page.getByRole("table", { name: "Candidates of the Returns view" });
   await expect(table).toBeVisible({ timeout: 120_000 });
   for (const alpha of ALPHAS) await expect(table.getByText(alpha)).toBeVisible();
-  for (const label of ["Research only", "No profile", "Not saved", "Cannot run on an account"]) await expect(page.getByText(label, { exact: true })).toBeVisible();
+  await expect(page.getByText("No profile and no combined weights. Research only. Cannot run on an account.")).toHaveCount(2);
   await expect(page.getByText(/^Each return is the candidate's own backtest equity, net of the fees and slippage/)).toBeVisible();
   await expect(page.getByText(new RegExp(`^${TARGET}, ${DATASET}, .+ shared days$`))).toBeVisible();
-  await expect(page.getByRole("table", { name: "Correlation of the daily returns" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Correlation of the candidates, every shared day" })).toBeVisible();
   await shot(page, "strategy-builder-returns-ready");
   expect(sent.map((call) => call.argv).filter((argv) => argv[1] === "returns")).toEqual([["strategies", "returns", "--target", TARGET, "--candidates", ALPHAS.join(",")]]);
 
@@ -317,7 +317,7 @@ test("the Combine step offers the built-ins, a plugin that cannot be chosen, a r
   const code = page.getByRole("radio", { name: "Code" });
   await expect(code).toBeEnabled({ timeout: 120_000 });
   await code.click();
-  await expect(page.getByText("Check only (D-124)").first()).toBeVisible();
+  await expect(page.getByText("Blocked: sandbox and D-124 not decided")).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Template" })).toContainText("Equal weight with floor", { timeout: 60_000 });
   await expect(page.getByRole("button", { name: "Fit", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
