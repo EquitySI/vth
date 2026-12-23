@@ -8,8 +8,9 @@ its connector. A refusal is ``AccountHalted`` with ``details.reason = "demo_only
 ``details.guard = "demo_endpoint"`` (``CONNECTOR_HALTED``, exit 1), raised before any socket
 opens.
 
-The allowlist is the constant ``DEMO_ENDPOINTS``. No environment variable, account field, option
-or base URL can add to it: the environment only turns the mode on. Each id is served by exactly
+The allowlist is two constants: ``DEMO_ENDPOINTS`` (``https``, every request) and
+``DEMO_STREAM_ENDPOINTS`` (``wss``, a WebSocket). No environment variable, account field, option
+or base URL can add to them: the environment only turns the mode on. Each id is served by exactly
 one class, the one core ships (``_DEMO_CLASSES``), so a class registered through
 ``VT_CONNECTORS`` or an entry point under a demo id is refused, whatever its ``__module__`` says.
 """
@@ -32,12 +33,14 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DEMO_ENDPOINTS",
+    "DEMO_STREAM_ENDPOINTS",
     "DemoTransport",
     "demo_client",
     "demo_refusal",
     "require_demo_class",
     "require_demo_connector",
     "require_demo_endpoint",
+    "require_demo_stream_url",
     "require_demo_url",
 ]
 
@@ -46,8 +49,15 @@ DEMO_ENDPOINTS: Final[Mapping[str, str]] = MappingProxyType(
     {
         "binance-demo": "demo-api.binance.com",
         "binance-sandbox": "testnet.binance.vision",
-        "dnse-sandbox": "openapi-uat.dnse.com.vn",
+        "dnse-sandbox": "sb-openapi.dnse.com.vn",
     }
+)
+
+#: The only WebSocket hosts demo-only mode allows: connector id -> host. Fixed in code. A host here
+#: takes no ``https`` request and a host of ``DEMO_ENDPOINTS`` takes no WebSocket. No connector
+#: opens a WebSocket yet; one that does must pass its URL to ``require_demo_stream_url`` first.
+DEMO_STREAM_ENDPOINTS: Final[Mapping[str, str]] = MappingProxyType(
+    {"dnse-sandbox": "ws-sb-openapi.dnse.com.vn"}
 )
 
 #: The class that serves each demo id: its module and name. Compared by identity.
@@ -77,18 +87,27 @@ def demo_refusal(connector_id: str, why: str) -> AccountHalted:
 
 
 def _allowed_text() -> str:
-    *first, last = (f"{name} at https://{host}" for name, host in sorted(DEMO_ENDPOINTS.items()))
+    *first, last = (
+        f"{name} at https://{host}"
+        + (f" (wss://{DEMO_STREAM_ENDPOINTS[name]})" if name in DEMO_STREAM_ENDPOINTS else "")
+        for name, host in sorted(DEMO_ENDPOINTS.items())
+    )
     return f"{', '.join(first)} and {last}"
 
 
-def _url_problem(connector_id: str, url: object) -> str | None:
-    """Why ``url`` is not the demo endpoint of ``connector_id``, or ``None``.
+def _url_problem(
+    connector_id: str,
+    url: object,
+    scheme: str = "https",
+    endpoints: Mapping[str, str] = DEMO_ENDPOINTS,
+) -> str | None:
+    """Why ``url`` is not the ``endpoints`` entry of ``connector_id``, or ``None``.
 
-    The URL must be ``https``, carry no user information, use port 443 (written or not) and name
-    exactly the allowlisted host; only the letter case of the host may differ. ``httpx``, which
-    opens the socket, and ``urllib`` must both read it that way.
+    The URL must be ``scheme`` (``https`` or ``wss``), carry no user information, use port 443
+    (written or not) and name exactly the allowlisted host; only the letter case of the host may
+    differ. ``httpx``, which opens the socket, and ``urllib`` must both read it that way.
     """
-    allowed = DEMO_ENDPOINTS.get(connector_id)
+    allowed = endpoints.get(connector_id)
     if allowed is None:
         return "it is not on the demo allowlist"
     text = str(url) if url is not None else ""
@@ -100,8 +119,8 @@ def _url_problem(connector_id: str, url: object) -> str | None:
         split_port = split.port
     except (ValueError, TypeError, httpx.InvalidURL):
         return "its URL cannot be read"
-    if parsed.scheme != "https" or split.scheme.lower() != "https":
-        return f"its URL is not https (scheme '{parsed.scheme}')"
+    if parsed.scheme != scheme or split.scheme.lower() != scheme:
+        return f"its URL is not {scheme} (scheme '{parsed.scheme}')"
     if parsed.userinfo or split.username is not None or split.password is not None:
         return "its URL carries user information"
     if parsed.port not in (None, _HTTPS_PORT) or split_port not in (None, _HTTPS_PORT):
@@ -115,6 +134,17 @@ def _url_problem(connector_id: str, url: object) -> str | None:
 def require_demo_url(connector_id: str, url: object) -> None:
     """Raise the demo refusal unless ``url`` is the demo endpoint of ``connector_id``."""
     problem = _url_problem(connector_id, url)
+    if problem is not None:
+        raise demo_refusal(connector_id, problem)
+
+
+def require_demo_stream_url(connector_id: str, url: object) -> None:
+    """Raise the demo refusal unless ``url`` is the demo WebSocket of ``connector_id``.
+
+    The rules of ``require_demo_url`` with ``wss`` for ``https``, on ``DEMO_STREAM_ENDPOINTS``.
+    Call it before the socket opens.
+    """
+    problem = _url_problem(connector_id, url, "wss", DEMO_STREAM_ENDPOINTS)
     if problem is not None:
         raise demo_refusal(connector_id, problem)
 

@@ -6,17 +6,29 @@ No secrets, no account numbers, no real email. Every placeholder here is obvious
 
 | Environment | Host | Source |
 |---|---|---|
-| SANDBOX (UAT) | `https://openapi-uat.dnse.com.vn` | `servers[0].url` in the pinned document |
+| SANDBOX | `https://sb-openapi.dnse.com.vn` | [DNSE's sandbox guide](https://developers.dnse.com.vn/docs/guide/sandbox/), read on 2026-12-23 |
+| SANDBOX WebSocket (not used yet) | `wss://ws-sb-openapi.dnse.com.vn` | the same guide |
 | LIVE | `https://openapi.dnse.com.vn` | the vendor SDK's `DNSEClient` default and the examples |
 
-`hosts` declares both host sets (`SANDBOX: (openapi-uat.dnse.com.vn,)`,
+The pinned document names another sandbox host in `servers[0].url`, `openapi-uat.dnse.com.vn`. It
+accepts no connection and is not a host of this connector: the guide is the source.
+
+`hosts` declares both REST host sets (`SANDBOX: (sb-openapi.dnse.com.vn,)`,
 `LIVE: (openapi.dnse.com.vn,)`) and `base_urls` supplies the two defaults. The hosts are
 distinct, so `sandbox_headers` is empty: DNSE needs no marker. The constructor refuses a
 `base_url` outside `hosts[environment]` (`CONNECTOR_CONFIG`, `field: base_url`); a `SANDBOX`
-config resolving to `openapi.dnse.com.vn` and a `LIVE` config resolving to the UAT host are both
-refused. Every request header is built through `Connector.request_headers()`, which also writes
-the markers last for a venue that shares its hosts (Spec 33 C13). There is no separate
-production path prefix.
+config resolving to `openapi.dnse.com.vn` and a `LIVE` config resolving to the sandbox host are both
+refused, and so is the old UAT host in either. Every request header is built through
+`Connector.request_headers()`, which also writes the markers last for a venue that shares its hosts
+(Spec 33 C13). There is no separate production path prefix.
+
+An account never stores a base URL, so an account added before the host changed uses the new host
+on its next call, with nothing to migrate. A `ConnectorConfig` built with the old host is refused
+with an error that names the new one; remove its `base_url`.
+
+This connector opens no WebSocket (`supports_stream` is `False`): order states and fills are read
+over REST. `demo_guard.DEMO_STREAM_ENDPOINTS` already fixes the one WebSocket host a later stream
+may use, checked by the same rules as REST.
 
 ## Pinned source
 
@@ -63,6 +75,25 @@ Every request carries `X-API-Key`, `X-Aux-Date`, `X-Signature` and `version`. Or
 The pinned document requires `X-Aux-Date`. The SDK's `get_date_header_name()` defaults to `Date`
 unless `DATE_HEADER` is set; the document is authoritative here, and the signature rule is
 identical with `x-aux-date` in both the header name and the signing string.
+
+### The guide against the pinned document
+
+DNSE's [authentication guide](https://developers.dnse.com.vn/docs/guide/intro/authentication/),
+read on 2026-12-23, describes the same scheme: HMAC-SHA256 over request target, date and nonce,
+base64, then percent-encoded. It differs from the pinned document in these points. The code follows
+the pinned document; no signed request has been sent to the sandbox yet, so what the sandbox accepts
+is not proven.
+
+| Point | Guide | Pinned document and this code |
+|---|---|---|
+| Date header, and its line in the signing string | `Date`, "or a header name configured separately" | `X-Aux-Date` |
+| Date value | `Fri, 15 May 2026 07:11:30 +0000` | the same instant ending in `GMT` |
+| `version` in the samples | `2026-05-07` | `2026-07-23` |
+| Trading-token path in the sample | `/openapi/registration/trading-token` | `/registration/trading-token` |
+| Trading-token field of the answer | `trading-token` | `tradingToken` |
+
+If the first sandbox sign-in fails, look here first: a refused signature points at the date header,
+and `DNSE returned no trading token` at the last row.
 
 ## Auth steps
 
@@ -113,6 +144,21 @@ minted or a DNSE `Date` header has been seen; green always has evidence behind i
 
 This card ships the `STOCK` market type only. `DERIVATIVE` (VN30 futures) and `BOND` are a later
 card; no endpoint or field for them is used here.
+
+## The sandbox's own behaviour
+
+From the sandbox guide; not yet seen in a run.
+
+- The OTP is simulated: no code is sent, either `otp_type` is taken, and the guide publishes the one
+  passcode that works. The person types it like any other code; no code, default or hint here fills
+  it in. The trading token lives 8 hours, as in production.
+- An order goes `PendingNew`, `New`, `PartiallyFilled`, `Filled` by itself, so a cancel can come after
+  the fill. That answer is normal and is shown as it is: `ORDER_UNKNOWN` with "is FILLED at DNSE, not
+  cancelable" when the read before the cancel sees the fill, else DNSE's own refusal, with its code
+  in the message and its text in `details.venue_message`.
+- The guide does not describe a cancel, the trading hours or the fill price. DNSE may reset sandbox data.
+- Sandbox accounts, balances and loan packages are not the production ones, and neither side's keys
+  work on the other.
 
 ## Touch
 
@@ -274,7 +320,7 @@ local rate limiter.
 
 ## Permission requirements
 
-- An OpenAPI key and secret per environment (UAT and production keys differ).
+- An OpenAPI key and secret per environment (sandbox and production keys differ).
 - The account's second factor must be registered and must match the submission:
   `email_otp` or `smart_otp`. `OA-100` means it is not registered.
 - Order entry (`POST`/`DELETE`) needs the 8-hour `trading-token`; reads do not.

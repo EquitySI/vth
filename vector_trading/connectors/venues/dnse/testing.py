@@ -146,7 +146,7 @@ class MockClock:
 
 
 class DnseMock:
-    """The DNSE UAT venue behind ``httpx.MockTransport(mock.handler)``."""
+    """The DNSE sandbox venue behind ``httpx.MockTransport(mock.handler)``."""
 
     def __init__(
         self,

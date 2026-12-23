@@ -29,6 +29,7 @@ from vector_trading.connectors.errors import (
     ConnectorError,
     ConnectorNotFound,
     ConstraintViolation,
+    UnknownOrderState,
 )
 from vector_trading.connectors.fake import (
     ECHO_SECRET_MARKER,
@@ -121,6 +122,73 @@ class TestFakeOtpContract(_FakeContract):
 
     def answers(self) -> dict[str, dict[str, str]]:
         return {"otp": {"otp": "123456"}}
+
+
+class _DnseDesk:
+    """A signed-in ``dnse-sandbox`` with one order, over ``DnseMock``; ``refusal`` answers a DELETE."""
+
+    def __init__(self, refusal: httpx.Response | None = None) -> None:
+        self.mock = DnseMock()
+        self.refusal = refusal
+        self.deletes = 0
+
+    def send(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "DELETE":
+            self.deletes += 1
+            if self.refusal is not None:
+                return self.refusal
+        return self.mock.handler(request)
+
+    def cancel(self, *, filled_first: bool) -> UnknownOrderState:
+        case = DnseCase()
+        config = ConnectorConfig(
+            connector_id="dnse-sandbox",
+            account="main",
+            environment=Environment.SANDBOX,
+            fields=case.credentials(),
+        )
+
+        async def run() -> UnknownOrderState:
+            async with httpx.AsyncClient(
+                base_url="https://sb-openapi.dnse.com.vn", transport=httpx.MockTransport(self.send)
+            ) as http:
+                connector = DnseSandbox(config, http=http, clock=self.mock.clock)
+                await case._login(connector)
+                order = case.sample_order(await case._first(connector), "c1")
+                ack = await connector.submit(order)
+                if filled_first:
+                    assert ack.venue_order_id is not None
+                    self.mock.fill(ack.venue_order_id)
+                with pytest.raises(UnknownOrderState) as caught:
+                    await connector.cancel("c1")
+                return caught.value
+
+        return asyncio.run(run())
+
+
+def test_a_dnse_cancel_after_the_fill_says_the_order_is_filled() -> None:
+    """The sandbox fills an order by itself, so the read before the cancel can find it filled."""
+    desk = _DnseDesk()
+    error = desk.cancel(filled_first=True)
+    assert "is FILLED at DNSE, not cancelable" in str(error)
+    assert desk.deletes == 0
+
+
+def test_a_dnse_cancel_that_loses_to_the_fill_keeps_dnse_s_own_answer() -> None:
+    body = {"status": "error", "code": "OA-TEST", "message": "the order is already filled"}
+    desk = _DnseDesk(httpx.Response(400, json=body))
+    error = desk.cancel(filled_first=False)
+    assert "DNSE refused the cancel" in str(error) and "OA-TEST" in str(error)
+    assert error.details["venue_message"] == "the order is already filled"
+    assert desk.deletes == 1
+
+
+def test_a_dnse_cancel_refusal_that_echoes_a_secret_drops_it() -> None:
+    secret = DnseCase().credentials()["api_secret"]
+    body = {"status": "error", "code": secret, "message": f"bad {secret}"}
+    error = _DnseDesk(httpx.Response(400, json=body)).cancel(filled_first=False)
+    assert secret not in f"{error} {error.details}"
+    assert "venue_message" not in error.details
 
 
 class TestFakeSharedHostContract(_FakeContract):

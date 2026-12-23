@@ -26,9 +26,11 @@ from vector_trading.connectors.base import Connector
 from vector_trading.connectors.credentials import AccountDocument, FileStore, MemoryStore
 from vector_trading.connectors.demo_guard import (
     DEMO_ENDPOINTS,
+    DEMO_STREAM_ENDPOINTS,
     DemoTransport,
     demo_client,
     require_demo_endpoint,
+    require_demo_stream_url,
 )
 from vector_trading.connectors.errors import AccountHalted, ConnectorConfigError
 from vector_trading.connectors.fake import FakeConnector
@@ -56,9 +58,21 @@ LIMIT_BUY = {
     "limit_price": "20000",
     "tif": "GTC",
 }
+DNSE_BUY = {
+    "client_order_id": "demo-2",
+    "symbol": "HPG",
+    "side": "BUY",
+    "type": "LIMIT",
+    "qty": "100",
+    "limit_price": "1000000",
+    "tif": "DAY",
+}
 BINANCE = "https://testnet.binance.vision"
 BINANCE_DEMO = "https://demo-api.binance.com"
-DNSE = "https://openapi-uat.dnse.com.vn"
+DNSE = "https://sb-openapi.dnse.com.vn"
+DNSE_STREAM = "wss://ws-sb-openapi.dnse.com.vn"
+#: The host the pinned DNSE document names; no longer a sandbox host.
+DNSE_OLD = "https://openapi-uat.dnse.com.vn"
 
 
 # ---------------------------------------------------------------------- doubles
@@ -248,7 +262,7 @@ async def test_dg01_binance_sandbox_sends_only_to_the_testnet(tmp_path: Path) ->
 
 
 @sync
-async def test_dg02_dnse_sandbox_sends_only_to_the_uat_host(tmp_path: Path) -> None:
+async def test_dg02_dnse_sandbox_sends_only_to_its_sandbox_host(tmp_path: Path) -> None:
     mock = DnseMock()
     urls: list[str] = []
 
@@ -264,18 +278,75 @@ async def test_dg02_dnse_sandbox_sends_only_to_the_uat_host(tmp_path: Path) -> N
         demo_only=True,
         demo_transport=httpx.MockTransport(answer),
     )
-    service.add_account("dnse-sandbox:demo", fields=DnseCase().credentials())
+    service.add_account(
+        "dnse-sandbox:demo",
+        fields=DnseCase().credentials(),
+        max_order_value="200000000",
+        caps_currency="VND",
+    )
     try:
         step = await service.auth("dnse-sandbox:demo")
         assert step["step"]["id"] == "otp"
         await service.auth("dnse-sandbox:demo", DnseCase().answers()["otp"])
         snapshot = await service.account_snapshot("dnse-sandbox:demo")
+        sent = await service.submit("dnse-sandbox:demo", DNSE_BUY, dry_run=False)
+        await service.cancel("dnse-sandbox:demo", DNSE_BUY["client_order_id"])
     finally:
         await service.aclose()
 
     assert "cash" in snapshot
+    assert sent["ack"]["client_order_id"] == DNSE_BUY["client_order_id"]
     assert urls and all(url.startswith(f"{DNSE}/") for url in urls)
-    assert set(mock.hosts) == {"openapi-uat.dnse.com.vn"}
+    assert set(mock.hosts) == {"sb-openapi.dnse.com.vn"}
+    writes = [item.method for item in mock.requests if "/orders" in item.path]
+    assert (writes.count("POST"), writes.count("DELETE")) == (1, 1)
+
+
+@sync
+async def test_a_stored_account_that_names_the_old_dnse_host_uses_the_new_one(
+    tmp_path: Path,
+) -> None:
+    """No account document ever kept a base URL; one that carries it anyway is not steered by it."""
+    mock = DnseMock()
+    stored = live_document(
+        "dnse-sandbox",
+        environment=Environment.SANDBOX,
+        fields=DnseCase().credentials(),
+        live_enabled=False,
+    ).to_storage()
+    assert "base_url" not in stored
+    store = MemoryStore()
+    store.save(AccountDocument.from_storage({**stored, "base_url": DNSE_OLD}))
+    network = Recording(mock.handler)
+    service = ConnectorService(
+        tmp_path,
+        store=store,
+        clock=mock.clock,
+        monotonic=lambda: 0.0,
+        demo_only=True,
+        demo_transport=network,
+    )
+    try:
+        step = await service.auth("dnse-sandbox:main")
+    finally:
+        await service.aclose()
+    assert step["step"]["id"] == "otp"
+    assert network.urls == [f"{DNSE}/accounts"]
+
+
+@pytest.mark.parametrize("url", [DNSE_OLD, "https://openapi.dnse.com.vn"])
+def test_a_config_with_another_dnse_host_names_the_host_to_use(url: str) -> None:
+    with pytest.raises(ConnectorConfigError) as caught:
+        DnseSandbox(
+            ConnectorConfig(
+                connector_id="dnse-sandbox",
+                account="main",
+                environment=Environment.SANDBOX,
+                base_url=url,
+            )
+        )
+    assert caught.value.details["field"] == "base_url"
+    assert "Use one of: sb-openapi.dnse.com.vn." in str(caught.value)
 
 
 # ---------------------------------------------------------------------- DG-03, DG-04
@@ -424,6 +495,127 @@ def test_the_url_rules_of_binance_demo(url: str | None, allowed: bool) -> None:
     assert_demo_refusal(caught.value)
 
 
+def look_alikes(scheme: str, host: str) -> list[str]:
+    """URLs near ``scheme://host`` that are another host, port or scheme, or carry a user."""
+    cyrillic = host.replace("openapi", "open\u0430pi")  # an IDN look-alike: a Cyrillic a
+    return [
+        f"{'http' if scheme == 'https' else 'ws'}://{host}",
+        f"{scheme}://{host}:8443",
+        f"{scheme}://{host}:80",
+        f"{scheme}://{host}.",
+        f"{scheme}://{host}.evil.example",
+        f"{scheme}://evil-{host}",
+        f"{scheme}://evil.{host}",
+        f"{scheme}://user:pw@{host}",
+        f"{scheme}://{host}@evil.example",
+        f"{scheme}://evil.example\\@{host}",
+        f"{scheme}://evil.example/{host}",
+        f"{scheme}://evil.example#@{host}",
+        f"{scheme}://{cyrillic}",
+        f"{scheme}://xn--{host}",
+        f"{scheme}://127.0.0.1",
+        f"{scheme}://localhost",
+    ]
+
+
+#: Hosts of DNSE and of the other demo connectors that ``dnse-sandbox`` must never reach.
+FOREIGN_HOSTS = [
+    "openapi-uat.dnse.com.vn",
+    "openapi.dnse.com.vn",
+    "ws-openapi.dnse.com.vn",
+    "dnse.com.vn",
+    "testnet.binance.vision",
+    "demo-api.binance.com",
+]
+
+
+@pytest.mark.parametrize(
+    ("url", "allowed"),
+    [
+        (DNSE, True),
+        (f"{DNSE}/", True),
+        (f"{DNSE}:443/accounts", True),
+        ("https://SB-OpenAPI.dnse.com.vn", True),
+        *((url, False) for url in look_alikes("https", "sb-openapi.dnse.com.vn")),
+        *((f"https://{host}", False) for host in FOREIGN_HOSTS),
+        ("https://ws-sb-openapi.dnse.com.vn", False),
+        ("wss://sb-openapi.dnse.com.vn", False),
+        (DNSE_STREAM, False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_the_url_rules_of_dnse_sandbox(url: str | None, allowed: bool) -> None:
+    def run() -> None:
+        require_demo_endpoint("dnse-sandbox", Environment.SANDBOX, DnseSandbox, url)
+
+    if allowed:
+        run()
+        return
+    with pytest.raises(AccountHalted) as caught:
+        run()
+    assert_demo_refusal(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("url", "allowed"),
+    [
+        (DNSE_STREAM, True),
+        (f"{DNSE_STREAM}:443/v1/stream", True),
+        ("wss://WS-SB-OpenAPI.dnse.com.vn", True),
+        *((url, False) for url in look_alikes("wss", "ws-sb-openapi.dnse.com.vn")),
+        *((f"wss://{host}", False) for host in FOREIGN_HOSTS),
+        ("wss://sb-openapi.dnse.com.vn", False),
+        ("https://ws-sb-openapi.dnse.com.vn", False),
+        (DNSE, False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_the_websocket_url_rules_of_dnse_sandbox(url: str | None, allowed: bool) -> None:
+    if allowed:
+        require_demo_stream_url("dnse-sandbox", url)
+        return
+    with pytest.raises(AccountHalted) as caught:
+        require_demo_stream_url("dnse-sandbox", url)
+    assert_demo_refusal(caught.value)
+
+
+@pytest.mark.parametrize("connector_id", ["binance-demo", "binance-sandbox", "dnse", "okx-sandbox"])
+def test_the_dnse_hosts_serve_dnse_sandbox_only(connector_id: str) -> None:
+    for url in (DNSE_STREAM, "wss://testnet.binance.vision", "wss://demo-api.binance.com"):
+        with pytest.raises(AccountHalted) as caught:
+            require_demo_stream_url(connector_id, url)
+        assert_demo_refusal(caught.value)
+    cls = {"binance-demo": BinanceDemo, "binance-sandbox": BinanceSandbox}.get(connector_id)
+    with pytest.raises(AccountHalted):
+        require_demo_endpoint(connector_id, Environment.SANDBOX, cls or DnseSandbox, DNSE)
+
+
+@sync
+async def test_the_transport_of_dnse_sandbox_sends_to_its_rest_host_only() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(307, headers={"Location": "https://openapi.dnse.com.vn/accounts"})
+
+    network = Recording(answer)
+    near = look_alikes("https", "sb-openapi.dnse.com.vn")
+    refused = [
+        # httpx cannot build a request to the xn-- one; the URL rules above refuse it.
+        *(url for url in near if "xn--" not in url),
+        *(f"https://{host}/accounts" for host in FOREIGN_HOSTS),
+        DNSE_STREAM,
+        "https://ws-sb-openapi.dnse.com.vn/accounts",
+    ]
+    async with demo_client("dnse-sandbox", network) as client:
+        for url in refused:
+            with pytest.raises(AccountHalted):
+                await client.get(url)
+        assert network.urls == []
+        with pytest.raises(AccountHalted):
+            await client.post("/accounts/1/orders", follow_redirects=True)
+    assert network.urls == [f"{DNSE}/accounts/1/orders"]
+
+
 def test_the_two_binance_demo_connectors_do_not_stand_in_for_each_other() -> None:
     for connector_id, cls, url in (
         ("binance-demo", BinanceSandbox, BINANCE_DEMO),
@@ -479,7 +671,8 @@ async def test_the_transport_of_binance_demo_sends_to_its_host_only() -> None:
         "https://api.binance.com/api/v3/time",
         "https://[::1]/api/v3/time",
         "https://localhost/api/v3/time",
-        "https://openapi-uat.dnse.com.vn/api",
+        f"{DNSE}/api",
+        f"{DNSE_OLD}/api",
     ],
 )
 @sync
@@ -513,10 +706,13 @@ def test_the_allowlist_is_fixed_and_cannot_be_widened(monkeypatch: pytest.Monkey
     assert dict(DEMO_ENDPOINTS) == {
         "binance-demo": "demo-api.binance.com",
         "binance-sandbox": "testnet.binance.vision",
-        "dnse-sandbox": "openapi-uat.dnse.com.vn",
+        "dnse-sandbox": "sb-openapi.dnse.com.vn",
     }
+    assert dict(DEMO_STREAM_ENDPOINTS) == {"dnse-sandbox": "ws-sb-openapi.dnse.com.vn"}
     with pytest.raises(TypeError):
         DEMO_ENDPOINTS["okx-sandbox"] = "www.okx.com"  # type: ignore[index]
+    with pytest.raises(TypeError):
+        DEMO_STREAM_ENDPOINTS["dnse-sandbox"] = "ws-openapi.dnse.com.vn"  # type: ignore[index]
     monkeypatch.setenv("VT_DEMO_ENDPOINTS", "binance:api.binance.com")
     monkeypatch.setenv("VT_CONNECTORS_BINANCE_SANDBOX_BASE_URL", "https://api.binance.com")
     with pytest.raises(AccountHalted):
