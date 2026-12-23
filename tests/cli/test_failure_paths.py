@@ -5,6 +5,7 @@ of ``vth version``. Every run gets its own HOME, VT_HOME and working folder, and
 tests signal only the child they started.
 """
 
+import contextlib
 import json
 import os
 import queue
@@ -187,13 +188,15 @@ def pump(stream: IO[str], lines: "queue.Queue[str | None]") -> None:
     lines.put(None)
 
 
-def queued_for_a_core(pid: int) -> float:
-    """The seconds the main thread of ``pid`` was ready to run while other programs had every
-    core (Linux); 0 where the system does not tell. It can be read until the process is reaped."""
-    try:
-        return int(Path(f"/proc/{pid}/schedstat").read_text().split()[1]) / 1e9
-    except (OSError, IndexError, ValueError):
-        return 0.0
+def core_use(pid: int) -> tuple[float, bool]:
+    """The seconds that all threads of ``pid`` have run on a core, and whether one of them is
+    ready to run now (Linux); ``(0.0, False)`` where the system does not tell."""
+    ran, ready = 0.0, False
+    for task in Path(f"/proc/{pid}/task").glob("*"):
+        with contextlib.suppress(OSError, IndexError, ValueError):
+            ran += int((task / "schedstat").read_text().split()[0]) / 1e9
+            ready |= (task / "stat").read_text().rpartition(")")[2].split()[0] == "R"
+    return ran, ready
 
 
 @pytest.mark.integration
@@ -229,18 +232,19 @@ def test_sigterm_cancels_a_sweep_with_exit_4(home: Path, tmp_path: Path) -> None
                 line = lines.get(timeout=120)
                 assert line is not None, "the sweep ended before its first progress event"
                 events.append(json.loads(line))
-            before = queued_for_a_core(proc.pid)
-            sent = time.monotonic()
+            # The limit of Spec 13 section 3.6 is for vth: while a thread of it is ready to run and
+            # other programs have every core, the time is not vth's. A wait of its own counts.
+            queued = 0.0
+            sent = seen = time.monotonic()
+            ran, _ = core_use(proc.pid)
             proc.send_signal(signal.SIGTERM)
-            while True:
-                queued = queued_for_a_core(proc.pid) - before
-                code = proc.poll()
-                if code is not None:
-                    break
-                assert time.monotonic() - sent < 120, "the sweep did not end"
+            while (code := proc.poll()) is None:
+                assert seen - sent < 120, "the sweep did not end"
                 time.sleep(0.005)
-            # The limit of Spec 13 section 3.6 is for vth: the time in which other programs kept
-            # it off every core is not vth's. On an idle machine that time is about zero.
+                now, (ran_now, ready) = time.monotonic(), core_use(proc.pid)
+                if ready:
+                    queued += max(0.0, (now - seen) - max(0.0, ran_now - ran))
+                seen, ran = now, ran_now
             elapsed = time.monotonic() - sent - queued
         finally:
             if proc.poll() is None:
