@@ -306,7 +306,7 @@ no sandbox class. The external package never pins core backwards; core never imp
 Proof after CNX-04 — **CNX-04's done-when carries this grep**, not only this spec:
 
 ```
-grep -rn --exclude='test_*.py' "testnet\|openapi-uat\|x-simulated-trading\|hmac" <the external package>/{binance,okx,dnse}
+grep -rn --exclude='test_*.py' "testnet\|sb-openapi\|x-simulated-trading\|hmac" <the external package>/{binance,okx,dnse}
 ```
 
 is empty. The grep leaves out test modules: their independent HMAC vectors check core's signing and

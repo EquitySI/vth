@@ -24,7 +24,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from enum import Enum
 from typing import Any
 from urllib.parse import quote
@@ -64,6 +64,7 @@ __all__ = [
     "SANDBOX_HOST",
     "TICK_SIZE",
     "Band",
+    "OrderFill",
     "TradingSession",
     "dec",
     "fill_id",
@@ -72,6 +73,7 @@ __all__ = [
     "is_open",
     "loads",
     "map_status",
+    "order_fill",
     "order_side",
     "order_state",
     "parse_cursor",
@@ -79,7 +81,9 @@ __all__ = [
     "parse_quote",
     "parse_time",
     "position",
+    "position_rows",
     "sign",
+    "unlisted",
 ]
 
 #: ``marketId`` of the three cash-equity exchanges -> the normalized market name.
@@ -143,16 +147,24 @@ def loads(text: str | bytes) -> Any:
 
 
 def dec(value: Any, name: str) -> Decimal:
-    """A venue number as ``Decimal``: from ``int``, ``Decimal`` or a numeric string."""
-    if isinstance(value, bool) or value is None:
-        raise ValueError(f"DNSE field '{name}' is not a number.")
+    """A venue number as a finite ``Decimal``: from ``int``, ``Decimal`` or a numeric string.
+
+    Anything else, NaN and Infinity included, is a ``ValueError`` that names the field and never
+    its value.
+    """
+    number: Decimal | None = None
     if isinstance(value, Decimal):
-        return value
-    if isinstance(value, int):
-        return Decimal(value)
-    if isinstance(value, str) and value.strip():
-        return Decimal(value.strip())
-    raise ValueError(f"DNSE field '{name}' is not a number.")
+        number = value
+    elif isinstance(value, int) and not isinstance(value, bool):
+        number = Decimal(value)
+    elif isinstance(value, str):
+        try:
+            number = Decimal(value.strip())
+        except InvalidOperation:
+            number = None
+    if number is None or not number.is_finite():
+        raise ValueError(f"DNSE field '{name}' is not a number.")
+    return number
 
 
 def parse_time(value: Any) -> datetime:
@@ -167,7 +179,10 @@ def parse_time(value: Any) -> datetime:
         if match is not None:
             digits, zone = match.groups()
             text = f"{head}.{digits[:6].ljust(6, '0')}{zone}"
-    parsed = datetime.fromisoformat(text)
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        raise ValueError("DNSE timestamp is not a time.") from None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed.astimezone(UTC)
@@ -260,6 +275,10 @@ class TradingSession:
             return False
         return self._token in text or (len(text) >= 8 and text in self._token)
 
+    def export(self) -> str:
+        """The token itself, for the encrypted account document only (Spec 33 D7)."""
+        return self._token
+
     def __repr__(self) -> str:
         return f"TradingSession(token=<redacted>, expires_at={self.expires_at.isoformat()})"
 
@@ -290,17 +309,75 @@ def instrument(row: Any) -> Instrument | None:
     )
 
 
+def unlisted(symbol: str, tick: Decimal, lot: Decimal) -> Instrument:
+    """A stock the sandbox does not list: the profile's ``tick`` and ``lot``, exchange unknown.
+
+    ``max_qty`` 0 is "no local cap": the cap of an exchange cannot be applied without knowing it.
+    """
+    return Instrument(
+        symbol=symbol,
+        base=symbol,
+        quote="VND",
+        kind="stock",
+        market="unknown",
+        tick_size=tick,
+        step_size=lot,
+        min_qty=lot,
+        max_qty=Decimal("0"),
+        min_notional=Decimal("0"),
+    )
+
+
+#: The names DNSE lists positions under: ``positions`` in the pinned document, ``deals`` in the
+#: sandbox's answers.
+_POSITION_NAMES = ("positions", "deals")
+
+
+def position_rows(payload: Any) -> list[Any]:
+    """The rows of a ``/positions`` answer, listed as ``positions`` or as ``deals``.
+
+    An answer with neither name, with a name that holds no list, or with rows under both is a
+    ``ValueError``: an unread holding is never shown as no holding.
+    """
+    found = (
+        {name: payload[name] for name in _POSITION_NAMES if name in payload}
+        if isinstance(payload, dict)
+        else {}
+    )
+    if not found:
+        raise ValueError("the answer lists neither 'positions' nor 'deals'.")
+    for name, rows in found.items():
+        if not isinstance(rows, list):
+            raise ValueError(f"'{name}' is not a list.")
+    filled = [rows for rows in found.values() if rows]
+    if len(filled) > 1:
+        raise ValueError("the answer has rows under both 'positions' and 'deals'.")
+    return filled[0] if filled else []
+
+
 def position(row: Any) -> Position | None:
-    """One STOCK position with the venue's mark; closed or empty positions are ``None``."""
-    if not isinstance(row, dict) or row.get("status") == "CLOSED":
+    """One STOCK position with the venue's mark; closed or empty positions are ``None``.
+
+    A row that is not an object, or an open one without a symbol, a quantity or a cost price, is a
+    ``ValueError``: no number is guessed.
+    """
+    if not isinstance(row, dict):
+        raise ValueError("a position row is not an object.")
+    if row.get("status") == "CLOSED" or row.get("marketType") not in (None, "STOCK"):
         return None
-    if row.get("marketType") not in (None, "STOCK"):
-        return None
-    qty = dec(row.get("openQuantity", 0), "openQuantity")
+    symbol = row.get("symbol")
+    if not isinstance(symbol, str) or not symbol.strip():
+        raise ValueError("DNSE field 'symbol' is missing.")
+    qty = dec(row.get("openQuantity"), "openQuantity")
+    if qty < 0:
+        raise ValueError("DNSE field 'openQuantity' is negative.")
     if qty == 0:
         return None
     if row.get("side") == "NS":
         qty = -qty
+    cost = dec(row.get("costPrice"), "costPrice")
+    if cost < 0:
+        raise ValueError("DNSE field 'costPrice' is negative.")
     raw_mark = row.get("marketPrice")
     mark: Decimal | None = None
     if raw_mark is not None:
@@ -308,9 +385,9 @@ def position(row: Any) -> Position | None:
         if mark <= 0:
             mark = None
     return Position(
-        symbol=str(row.get("symbol")),
+        symbol=symbol,
         qty=qty,
-        avg_price=dec(row.get("costPrice", 0), "costPrice"),
+        avg_price=cost,
         market_price=mark,
         market_value=None if mark is None else qty * mark,
     )
@@ -475,6 +552,71 @@ def parse_fills(payload: dict[str, Any], client_order_id: str) -> list[Fill]:
             at=parse_time(report.get("modifiedDate") or report.get("createdDate")),
         )
     return list(fills.values())
+
+
+@dataclass(frozen=True)
+class OrderFill(Fill):
+    """A fill taken from the order itself, for a venue that lists no executions.
+
+    ``price`` and ``fee`` are ``None`` when the order carries no average price. The document marks
+    it with ``source: "order"``; a fill from an execution report has no such key.
+    """
+
+    price: Decimal | None  # type: ignore[assignment]
+    fee: Decimal | None  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        price, fee = self.price, self.fee
+        for name in ("price", "fee"):  # the base class takes no unknown amount
+            if getattr(self, name) is None:
+                object.__setattr__(self, name, Decimal("0"))
+        super().__post_init__()
+        object.__setattr__(self, "price", price)
+        object.__setattr__(self, "fee", fee)
+
+    def to_dict(self) -> dict[str, Any]:
+        """The fill document plus ``source``; an unknown price and its fee are ``null``."""
+        return {**super().to_dict(), "source": "order"}
+
+
+def order_fill(
+    detail: dict[str, Any], venue_order_id: str, client_order_id: str
+) -> OrderFill | None:
+    """The one fill of a finished order, from its detail; ``None`` while the order can still trade.
+
+    The detail carries only totals, so a fill per partial step would count the same shares twice:
+    the order is reported once, when it is final, with everything it filled at its average price.
+    A detail of another order, more filled than ordered, or a value that is not a number is a
+    ``ValueError``.
+    """
+    if str(detail.get("id")) != venue_order_id:
+        raise ValueError("the order detail is of another order.")
+    filled = dec(detail.get("fillQuantity"), "fillQuantity")
+    ordered = dec(detail.get("quantity"), "quantity")
+    if filled < 0 or filled > ordered:
+        raise ValueError("DNSE field 'fillQuantity' is outside the order quantity.")
+    status = map_status(detail.get("orderStatus"))
+    if is_open(status) or filled == 0:
+        return None
+    if status is OrderStatus.FILLED and filled != ordered:
+        return None  # the totals have not caught up with the status yet
+    raw_price = detail.get("averagePrice")
+    average = Decimal("0") if raw_price is None else dec(raw_price, "averagePrice")
+    if average < 0:
+        raise ValueError("DNSE field 'averagePrice' is negative.")
+    rate = dec(detail.get("feeRate", 0), "feeRate")
+    price = average if average > 0 else None
+    return OrderFill(
+        fill_id=fill_id(venue_order_id, filled),
+        client_order_id=client_order_id,
+        symbol=str(detail.get("symbol")),
+        side=order_side(detail.get("side")),
+        qty=filled,
+        price=price,
+        fee=None if price is None else filled * price * rate,
+        fee_currency="VND",
+        at=parse_time(detail.get("modifiedDate") or detail.get("createdDate")),
+    )
 
 
 __all__ += ["OTP_NOT_REGISTERED", "Context", "is_otp_not_registered", "map_error", "retry_after"]

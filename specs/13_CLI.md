@@ -146,6 +146,7 @@ Failure:
 | 2 | Unexpected failure (bug) | any other exception -> `INTERNAL`; `details.type` names the exception class, and `details.traceback` holds the traceback when `VT_DEBUG` is set |
 | 3 | A check failed | `LookaheadBiasError` -> `LOOKAHEAD`; a `vth check` that is not ok exits 3 with its report (`data.ok` is false) and no error code: `CHECK_FAILED` is not emitted |
 | 4 | Cancelled by the user | `CancelledError` -> `CANCELLED` (Ctrl-C, SIGTERM, or a cancel from the web UI) |
+| 6 | A person must enter a code | no error code: `connectors auth` left a step waiting and prints its document (`data.step`); [Spec 33](33_LIVE_CONNECTORS.md) section 5.1. Exit 5, a retryable connector failure, is in Spec 33 section 6 |
 
 ### 3.5 NDJSON events
 

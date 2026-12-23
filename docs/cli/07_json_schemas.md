@@ -404,7 +404,7 @@ document holds a credential or session value.
 | `OrderAck` | `{client_order_id: str, venue_order_id: str?, status: OrderStatus, submitted_at: dt, warnings: list[str], duplicate: bool}` |
 | `OrderState` | `{client_order_id: str, venue_order_id: str?, symbol: str, side: enum(BUY,SELL), type: enum(MARKET,LIMIT), qty: str, filled_qty: str, avg_fill_price: str?, limit_price: str?, status: OrderStatus, updated_at: dt, reject_reason: str?}` |
 | `OrderStatus` | `enum(PENDING,NEW,PARTIALLY_FILLED,FILLED,CANCELED,REJECTED,EXPIRED,UNKNOWN)` |
-| `Fill` | `{fill_id: str, client_order_id: str, symbol: str, side: enum(BUY,SELL), qty: str, price: str, fee: str, fee_currency: str, at: dt}` |
+| `Fill` | `{fill_id: str, client_order_id: str, symbol: str, side: enum(BUY,SELL), qty: str, price: str?, fee: str?, fee_currency: str, at: dt}`, plus `source: "order"` when the venue lists no executions and the fill was taken from the order; only then can `price` and `fee` be `null` (the venue gave no price) |
 | `AuditRow` | `{at: dt, action: enum(submit,cancel), account: str, environment: enum(SANDBOX,LIVE), dry_run: bool, client_order_id: str, request: OrderRequest?, risk: Risk, sent: bool, latency_ms: int}` plus `result: obj?` on success or `error: {code: str, message: str}` on failure |
 
 A null `Position.market_price` or `market_value` means the venue had no mark for the base asset; it is
@@ -461,11 +461,13 @@ acknowledgement is in the audit is answered with that acknowledgement and `dupli
 is refused `ORDER_DUPLICATE`, and one with no recorded acknowledgement `ORDER_UNKNOWN`: reconcile at
 the venue first. Check names: `halt`, `live_enabled`, `max_order_value`,
 `authenticated`, `caps_currency`, `valuation`, `constraints`, `order_value`, `max_orders_per_day`,
-`max_notional_per_day`, and `send_journal`, listed only when it fails (the account's send journal
-cannot be read or written). `valuation` replaces the
+`max_notional_per_day`, `price_band`, listed only on a sandbox without a price band (it passes, and its
+detail says that the band was not checked), and `send_journal`, listed only when it fails (the
+account's send journal cannot be read or written). `valuation` replaces the
 former `reference_price` check: it is false when the order has no trusted price, and a real submit
 then fails as `CONNECTOR_CONFIG` with `details.field: "valuation"` and `details.reason` one of
-`unsupported`, `missing`, `symbol`, `inverted`, `stale` or `inexact`. A LIMIT
+`unsupported`, `missing`, `symbol`, `inverted`, `stale`, `inexact` or `no_market_data` (a MARKET
+order on a sandbox without market data). A LIMIT
 order without a `limit_price` has no trusted price either, but `constraints` refuses it first, as
 `ORDER_CONSTRAINT` on `limit_price`.
 

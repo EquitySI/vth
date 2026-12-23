@@ -834,8 +834,10 @@ def test_proof_on_recorded_answers(connector_id: str) -> None:
     assert order.limit_price <= report.touch.bid * Decimal("0.9")
     assert order.limit_price * order.qty <= venue.max_value
     # A repeat is answered from the journal. DNSE caches no instrument list, so the service's
-    # own checks before that answer read it again (constraints and quote currency).
-    reads = [("GET", "/market/instruments", 200)] * 2
+    # own checks before that answer read it again (constraints, quote currency) and the
+    # price band, which says whether this sandbox has market data.
+    listed = ("GET", "/market/instruments", 200)
+    reads = [listed, listed, ("GET", "/price/ACB/secdef", 200)]
     assert report.repeated == (reads if connector_id == "dnse-sandbox" else [])
     assert report.home is not None and not report.home.exists()
 

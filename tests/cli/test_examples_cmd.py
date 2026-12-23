@@ -589,8 +589,8 @@ def test_an_undo_returns_the_home_to_its_state_before(
     assert data(home, "connectors", "accounts")["accounts"] == []
     assert data(home, "runs", "list")["items"] == []
     # What no command removes: the record, the bars every download leaves in the shared store,
-    # the audit log and the empty list of departments, the key of the connector store, and the
-    # databases with their logs.
+    # the audit log and the empty list of departments, the key of the connector store, the
+    # empty lock file of the removed account, and the databases with their logs.
     left = {
         name
         for name in files(home) - files(before)
@@ -602,6 +602,7 @@ def test_an_undo_returns_the_home_to_its_state_before(
         "bots/audit.log",
         "bots/departments.json",
         "connectors/key",
+        "connectors/locks/fake-demo.lock",
         "data/.dataset-v2.json",
     }
 

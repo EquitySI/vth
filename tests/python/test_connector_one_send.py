@@ -157,8 +157,10 @@ def received(book: Path) -> list[dict[str, Any]]:
 
 
 async def sign_in(svc: ConnectorService, target: str = TARGET) -> None:
-    """The credentials step, then this instance's own OTP: DNSE keeps the token in memory."""
-    await svc.auth(target)
+    """The credentials step, then the OTP; another process may have signed in already."""
+    first = await svc.auth(target)
+    if first["authenticated"]:
+        return
     done = await svc.auth(target, {"otp_type": "email_otp", "passcode": OTP_CODE})
     assert done["authenticated"], done
 
@@ -942,3 +944,136 @@ async def test_an_exec_run_stopped_by_an_expired_token_never_sends_that_child(
     assert second["state"] == "STOPPED"
     assert second["errors"][0]["code"] == "ORDER_UNKNOWN"
     assert writes(svc) == 0
+
+
+# -- one order, several processes: the names DNSE does not keep
+
+
+class _SharedVenue:
+    """One DNSE stand-in that several services of one home reach, each with its own memory."""
+
+    def __init__(self, home: Path) -> None:
+        self.home = home
+        self.mock = DnseMock(as_seen=True)
+
+    def process(self) -> ConnectorService:
+        mock = self.mock
+
+        class OnShared(DnseSandbox):
+            def __init__(self, config: Any, http: Any = None, clock: Any = None) -> None:
+                client = httpx.AsyncClient(
+                    base_url=f"https://{SANDBOX_HOST}", transport=httpx.MockTransport(mock.handler)
+                )
+                super().__init__(config, http=client, clock=clock)
+
+        return ConnectorService(
+            self.home, clock=mock.clock, connectors={"dnse-sandbox": OnShared}, lock_wait=5.0
+        )
+
+    async def ready(self) -> None:
+        async with self.process() as svc:
+            svc.add_account(
+                TARGET,
+                fields={"api_key": API_KEY, "api_secret": API_SECRET},
+                max_order_value="100000000",
+                caps_currency="VND",
+            )
+            await sign_in(svc)
+
+    def cancels(self) -> int:
+        return sum(row.method == "DELETE" for row in self.mock.requests)
+
+
+def test_an_order_is_cancelled_and_named_by_another_process(tmp_path: Path) -> None:
+    venue = _SharedVenue(tmp_path)
+
+    async def scenario() -> None:
+        await venue.ready()
+        async with venue.process() as first:
+            await first.submit(TARGET, ORDER, dry_run=False)
+            await first.submit(TARGET, {**ORDER, "client_order_id": "c2"}, dry_run=False)
+        async with venue.process() as second:
+            named = [row["client_order_id"] for row in await second.open_orders(TARGET)]
+            assert named == ["c1", "c2"]
+            assert (await second.cancel(TARGET, "c1"))["canceled"] is True
+        async with venue.process() as third:
+            assert [row["client_order_id"] for row in await third.open_orders(TARGET)] == ["c2"]
+            with pytest.raises(ConnectorError, match="not cancelable"):
+                await third.cancel(TARGET, "c1")
+            with pytest.raises(ConnectorError, match="no DNSE order id here"):
+                await third.cancel(TARGET, "never-sent")
+
+    asyncio.run(scenario())
+    assert venue.cancels() == 1
+
+
+def test_a_reused_dnse_order_id_never_cancels_the_other_order(tmp_path: Path) -> None:
+    """DNSE may reset sandbox data: the same order id can come back for another order."""
+    venue = _SharedVenue(tmp_path)
+
+    async def scenario() -> None:
+        await venue.ready()
+        async with venue.process() as svc:
+            await svc.submit(TARGET, ORDER, dry_run=False)
+        venue.mock._orders["1001"].update(quantity=700)  # somebody else's order by now
+        async with venue.process() as svc:
+            assert (await svc.open_orders(TARGET))[0]["client_order_id"] == "dnse-1001"
+            with pytest.raises(ConnectorError, match="is not the order 'c1'"):
+                await svc.cancel(TARGET, "c1")
+        venue.mock._orders.clear()
+        venue.mock._next_order = 1001
+        async with venue.process() as svc:
+            await svc.submit(TARGET, {**ORDER, "client_order_id": "c2"}, dry_run=False)
+        async with venue.process() as svc:
+            with pytest.raises(ConnectorError, match="no DNSE order id here"):
+                await svc.cancel(TARGET, "c1")
+            assert (await svc.open_orders(TARGET))[0]["client_order_id"] == "c2"
+
+    asyncio.run(scenario())
+    assert venue.cancels() == 0
+
+
+def _sign_in_process(home: str, start: Barrier, results: Queue[str]) -> None:
+    async def run() -> str:
+        async with service(Path(home), Path(home) / "venue") as svc:
+            start.wait(PROCESS_TIMEOUT)
+            for _ in range(5):
+                try:
+                    await svc.auth(TARGET, {"api_key": API_KEY, "api_secret": API_SECRET})
+                    done = await svc.auth(TARGET, {"otp_type": "email_otp", "passcode": OTP_CODE})
+                except ConnectorError:
+                    continue  # the other process moved the plan on between the two steps
+                if done["authenticated"]:
+                    return "signed in"
+        return "not signed in"
+
+    results.put(asyncio.run(run()))
+
+
+def test_two_processes_that_store_the_token_at_once_leave_one_usable_session(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "home"
+    asyncio.run(ready(home, home / "venue"))
+    context = multiprocessing.get_context("spawn")
+    results: Queue[str] = context.Queue()
+    start = context.Barrier(2)
+    processes = [
+        context.Process(target=_sign_in_process, args=(str(home), start, results)) for _ in range(2)
+    ]
+    for process in processes:
+        process.start()
+    outcomes = [results.get(timeout=PROCESS_TIMEOUT) for _ in processes]
+    for process in processes:
+        process.join(PROCESS_TIMEOUT)
+        assert process.exitcode == 0
+    assert "signed in" in outcomes
+
+    async def after() -> None:
+        async with service(home, home / "venue") as svc:
+            (view,) = svc.accounts()  # one whole document, never half of each
+            await sign_in(svc)
+            assert view["key"] == TARGET
+            assert await svc.open_orders(TARGET) == []
+
+    asyncio.run(after())

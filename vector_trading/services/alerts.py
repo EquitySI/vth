@@ -10,6 +10,7 @@ recording an alert never marks a running run ``interrupted`` as ``Store.__init__
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -220,6 +221,14 @@ def _asked_since(conn: sqlite3.Connection, account: str, signed_in_at: str | Non
     return datetime.fromisoformat(row["time"]) > datetime.fromisoformat(signed_in_at)
 
 
+def _raised_by(conn: sqlite3.Connection, kind: str, object: str, run: str) -> bool:
+    """Whether the object's newest alert of ``kind`` came from the scheduled run ``run``."""
+    row = conn.execute(
+        "SELECT details FROM alerts WHERE kind=? AND object=? ORDER BY seq DESC", (kind, object)
+    ).fetchone()
+    return row is not None and json.loads(row["details"]).get("run") == run
+
+
 def _retain(conn: sqlite3.Connection, now: datetime) -> None:
     """Retention, in the transaction of every insert (section 14.6)."""
     read_before = (now - timedelta(days=READ_DAYS)).strftime(TIME_FORMAT)
@@ -297,11 +306,14 @@ class AlertStore:
         details: Mapping[str, Any],
         *,
         signed_in_at: str | None = None,
+        run: str | None = None,
     ) -> str | None:
         """Record one event and return the new id. It never raises into its producer.
 
         An unread alert of the same ``kind`` and ``object`` is replaced: a new id, ``count`` one
         higher, the new event's texts. A text given as a function receives that count.
+        ``run`` is the id of the scheduled run the event comes from: a run raises one alert, however
+        often it tries, and the next run raises its own whatever the sign-in rule below says.
         ``signed_in_at`` is the account's last sign-in, read only for ``needs_sign_in``: none is
         raised while the account has one newer than it, or any when it is empty. ``None`` is
         returned then, and after a write that failed (logged).
@@ -310,9 +322,13 @@ class AlertStore:
             if kind not in KINDS or severity not in SEVERITIES:
                 raise ValueError(f"unknown alert kind or severity: {kind}, {severity}")
             now = self._clock().astimezone(UTC)
-            stored = _details_json(kind, details)
+            mark = None if run is None else hashlib.sha256(run.encode()).hexdigest()[:16]
+            stored = _details_json(kind, details if mark is None else {**details, "run": mark})
             with self._transaction("BEGIN IMMEDIATE") as conn:
-                if kind == "needs_sign_in" and _asked_since(conn, object, signed_in_at):
+                if mark is not None:
+                    if _raised_by(conn, kind, object, mark):
+                        return None
+                elif kind == "needs_sign_in" and _asked_since(conn, object, signed_in_at):
                     return None
                 old = conn.execute(
                     "SELECT count FROM alerts WHERE kind=? AND object=? AND read_at IS NULL "

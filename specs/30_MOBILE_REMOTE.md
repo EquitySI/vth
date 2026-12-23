@@ -2754,7 +2754,7 @@ with `[path]` and a secret-shaped value with `[redacted]` before it stores it.
 | `live_halted` | `account`, `environment` (`SANDBOX` or `LIVE`), `reason` (the halt's `--reason`, at most 120 characters) |
 | `paper_stopped` | `session`, `alpha`, `reason` (`stopped`, `data_end`, `cancelled` or `error`), `by` (the control row's `updated_by`, such as `cli` or `STOP file`; null unless `stopped`), `error` (text or null), `equity`, `bars` |
 | `paper_paused` | `session`, `alpha`, `errors` (3), `last_error` |
-| `needs_sign_in` | `account`, `environment`, `cause` (`required`, `failed` or `expired`) |
+| `needs_sign_in` | `account`, `environment`, `cause` (`required`, `failed` or `expired`), and `run` (a short digest of the run id) when a scheduled sign-in raised it |
 | `run_finished`, `run_failed` | of the newest run: `run_kind` (`backtest`, `optimization` or `compare`), `alpha`, `dataset`, `duration_ms`, `total_return` and `sharpe_ratio` (null when the run has none), `error` (text or null) |
 | `examples_done` | `done`, `failed`, `skipped` (the step counts of Spec 18 section 8.3) |
 
@@ -2880,6 +2880,7 @@ when its alert does not.
 |---|---|---|
 | `live_halted` | `ConnectorService.halt` (`vector_trading/connectors/service.py`) | after the halt file is written, through an `on_alert` callable the service receives when it is built, like its clock: the connector package imports nothing outside itself |
 | `needs_sign_in` | `ensure_authenticated` (`vector_trading/connectors/auth.py`) | through the same callable, when it raises `AuthRequired` (`required`), or when the stored credentials raise `AuthFailed` (`failed`) |
+| `needs_sign_in` | `vth connectors auth` run by a schedule (`scheduled_sign_in`, `vector_trading/services/alert_check.py`) | when it ends waiting for a one-time code (`required`), with the subject "<venue> needs your code" ([Spec 33](33_LIVE_CONNECTORS.md) section 5.1) |
 | `needs_sign_in` | the server's alert check, a thread the server starts like the bot scheduler (`vector_trading/server/app.py`) | every 60 s while `vth serve` runs: an account that signed in before (`authenticated_at` set), whose stored session has expired (`has_live_session` is false) and whose connector cannot sign in again without a person (not a credentials-only plan) is `expired`. The check reads the local account files and calls no venue |
 | `paper_stopped`, `paper_paused` | `run_paper` (`vector_trading/services/paper.py`) | when it returns (`stopped` when the session was stopped, else `data_end`), on `CancelledError` (`cancelled`), on any other exception (`error`, and the exception goes on), and where the engine sets `paused` |
 | `run_finished`, `run_failed` | `Store.finish_run` (`vector_trading/services/store.py`) | after the run's end is committed; its state decides the kind |
@@ -2895,7 +2896,8 @@ Rules:
   order. A read alert is never changed; the next event makes a new alert.
 - **A sign-in alert once per lost session.** `needs_sign_in` is not raised while the account has a
   `needs_sign_in` alert, read or not, newer than its last sign-in (`authenticated_at`), or any
-  `needs_sign_in` alert when `authenticated_at` is empty.
+  `needs_sign_in` alert when `authenticated_at` is empty. A scheduled sign-in has its own rule instead:
+  one alert per scheduled run, however often that run tries, and the next run raises its own.
 - **Clocks.** `time` comes from the clock the producer was given; the server's check uses the
   server's.
 
