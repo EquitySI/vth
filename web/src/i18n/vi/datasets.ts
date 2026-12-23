@@ -106,4 +106,13 @@ export const datasets: Readonly<Record<string, string>> = {
   "Where this dataset comes from": "Dataset này đến từ đâu",
   "Search name, venue or symbol": "Tìm theo tên, sàn hoặc mã",
   ...datasetsUx11,
+
+  // the list and the download form as the design has them (FINAL-22)
+  "Added by plugin {}. Installing a dataset plugin adds its dataset here.":
+    "Được plugin {} thêm vào. Cài một plugin dataset sẽ thêm dataset của nó vào đây.",
+  "No dataset with a symbol list is known here. Install a dataset plugin to add one.":
+    "Chưa có dataset nào có danh sách symbol ở đây. Hãy cài một plugin dataset để thêm.",
+  "Built in. No plugin adds it.": "Có sẵn. Không plugin nào thêm nó.",
+  "At most {n} rows": "Tối đa {} dòng",
+  "At most {n} rows, about {}": "Tối đa {} dòng, khoảng {}",
 };

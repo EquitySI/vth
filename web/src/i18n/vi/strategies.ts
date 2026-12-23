@@ -3,7 +3,6 @@
 export const strategies: Readonly<Record<string, string>> = {
   // the runs view of a strategy, which has no switch and no Start paper here
   "No account runs a version of {}.": "Chưa tài khoản nào chạy phiên bản của {}.",
-  "No stage of @{n} yet.": "@{} chưa có giai đoạn nào.",
   // the switch dialog's blocks on the account detail: a sentence that stands before another one is looked up alone when the
   // text nodes are checked one by one; the whole sentence is the design catalog's
   "No earlier version to roll back to.": "Không có phiên bản trước để quay về.",
@@ -180,4 +179,30 @@ export const strategies: Readonly<Record<string, string>> = {
   "The session runs {} on the feed of {}, kept current while it runs, under the profile {}. Another version is another session.":
     "Phiên chạy {} trên luồng dữ liệu của {}, được cập nhật trong khi chạy, theo hồ sơ {}. Phiên bản khác là một phiên khác.",
   "largest order {}": "lệnh lớn nhất {}",
+
+  // the builder, its refusals and the code method as the design has them (FINAL-22)
+  "No profile and no combined weights. Research only. Cannot run on an account.":
+    "Không có profile và không có tỷ trọng gộp. Chỉ để nghiên cứu. Không chạy được trên tài khoản.",
+  "The daily returns of alphas that trade one symbol, side by side.": "Lợi suất hằng ngày của các alpha giao dịch cùng một symbol, đặt cạnh nhau.",
+  "Choose a symbol": "Chọn symbol",
+  "Choose the symbol they trade.": "Hãy chọn symbol mà chúng giao dịch.",
+  "In no dataset of this PC": "Không có trong dataset nào của máy này",
+  "Results dated inside the design period: they test the selection, not the members.":
+    "Kết quả nằm trong giai đoạn thiết kế: chúng kiểm tra cách chọn, không phải các thành viên.",
+  "The holdout overlaps one looked at before: it is no longer clean.": "Holdout trùng với một holdout đã xem trước đó: nó không còn sạch.",
+  "Untick this candidate, or fix the alpha and try again.": "Hãy bỏ chọn ứng viên này, hoặc sửa alpha rồi thử lại.",
+  "Choose another profile.": "Hãy chọn profile khác.",
+  "Choose another dataset, or download it again.": "Hãy chọn dataset khác, hoặc tải lại dataset này.",
+  "Change the value under Method on the Combine step.": "Hãy đổi giá trị trong mục Phương pháp ở bước Kết hợp.",
+  "Change the duplicate threshold on the Correlation step.": "Hãy đổi ngưỡng trùng lặp ở bước Tương quan.",
+  "{n} (default, not validated). The most one member may hold. Above {n}, up to {n}":
+    "{} (mặc định, chưa kiểm chứng). Tối đa một thành viên được giữ. Trên {}, tối đa {}",
+  "{n} (default, not validated). The least a kept member holds; below the cap. From {n}, up to {n}":
+    "{} (mặc định, chưa kiểm chứng). Tối thiểu một thành viên được giữ nắm; dưới mức trần. Từ {}, tối đa {}",
+  "{n} (default, not validated). How far a weight moves between folds; {n} turns it off. Above {n}, up to {n}":
+    "{} (mặc định, chưa kiểm chứng). Mức một tỷ trọng được dịch giữa các fold; {} là tắt. Trên {}, tối đa {}",
+  "Floor per member: below the cap ({n}).": "Mức sàn mỗi thành viên: dưới mức trần ({}).",
+  "Read in the server, never run": "Được đọc trên máy chủ, không bao giờ chạy",
+  "A range cannot be declared in code today: the signature gives a type and a default, nothing more. The Range column stays empty until a new declaration exists.":
+    "Hiện chưa khai báo được khoảng giá trị trong mã: chữ ký hàm chỉ cho kiểu và mặc định. Cột Khoảng để trống cho đến khi có khai báo mới.",
 };
