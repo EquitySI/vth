@@ -736,6 +736,18 @@
     "stream": false
   },
   {
+    "name": "live start",
+    "stream": true
+  },
+  {
+    "name": "live status",
+    "stream": false
+  },
+  {
+    "name": "live stop",
+    "stream": false
+  },
+  {
     "name": "metrics list",
     "stream": false
   },

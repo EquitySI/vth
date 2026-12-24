@@ -302,7 +302,7 @@ COMMANDS: dict[str, Entry] = {
     ),
     "live": Entry(
         modules=("live",),
-        help="One-shot live execution: one bar, one decision.",
+        help="One-shot live execution, and live sessions on demo accounts.",
         short_help=None,
         hidden=False,
         deprecated=False,

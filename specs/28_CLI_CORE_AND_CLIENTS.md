@@ -406,6 +406,7 @@ exists, has its text and JSON form and a test.
 | connectors | `connectors log` (`vt.connectors.log.v1`): an account's orders and events, newest first ([Spec 33](33_LIVE_CONNECTORS.md) section 14.6, CCR-33-7; read-only, not in the `mobile` scope) | G | | [x] |
 | exec | `exec run` ([Spec 35](35_EXECUTION_MODEL.md) section 13; dry run by default, `--live` sends; `--param KEY=VALUE` sets an option the algorithm declares; not in the `mobile` or `operator` scope, never a bot's) | G | | [x] |
 | live | `live drift` (read only: the order audit and the paper state, no venue call; [Spec 33](33_LIVE_CONNECTORS.md) section 10.2) | G | | [x] |
+| live | `live start`, `live status`, `live stop` (`vt.live.session.v1`; `live start` streams): the live session runner, demo accounts only ([Spec 33](33_LIVE_CONNECTORS.md) section 14.8, CCR-33-10; not in the `mobile` or `operator` scope; bots use all three without a confirmation) | G | S | [x] |
 | export | `export keys create`, `list`, `show`, `revoke` ([Spec 38](38_LIVE_EXPORT.md)) | G | | [x] |
 | export | `export act list` (`vt.export.act.grants.v1`), `export act revoke` (`vt.export.act.revoke.v1`), `export actions list` (`vt.export.actions.v1`), `show` and `deny` (`vt.export.action.v1`), `log` (`vt.export.actions.log.v1`) ([Spec 38](38_LIVE_EXPORT.md) section 7.4) | G | | [x] |
 | export | `export act grant` (`vt.export.act.grant.v1`) and `export actions confirm` (`vt.export.action.v1`): not through the gateway; they run only in a terminal ([Spec 38](38_LIVE_EXPORT.md) sections 7.4.1 and 7.4.3) | | | [x] |
