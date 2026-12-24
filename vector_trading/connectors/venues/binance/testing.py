@@ -103,12 +103,16 @@ class BinanceMock:
         self._secret = api_secret
         self.server_ms: int = fixture("server_time")["response"]["body"]["serverTime"]
         self.clock_behind_ms = clock_behind_ms
+        #: The venue's clock while it answered the last request, without the way back.
+        self.answered_ms = self.server_ms
         self.writes = 0
         self.hosts: list[str] = []
         self.headers: list[dict[str, str]] = []
         self.requests: list[Recorded] = []
         self.venue_statuses: dict[str, OrderStatus] = dict(VENUE_STATUSES)
         self._injected: str | None = None
+        self._delays: dict[str, list[tuple[int, int]]] = {}
+        self._refused_stamps: list[tuple[str, str]] = []
         self._orders: dict[int, dict[str, Any]] = {}
         self._next_order = _FIRST_ORDER_ID
         self._trades: dict[str, list[dict[str, Any]]] = {}
@@ -132,6 +136,20 @@ class BinanceMock:
         if kind not in {"rate_limited", "unavailable", "rejected", "halted"}:
             raise ValueError(kind)
         self._injected = kind
+
+    def delay(self, path: str, *, out_ms: int = 0, back_ms: int = 0) -> None:
+        """Make the next request to ``path`` that has no delay yet slow on its way out, on its way
+        back or on both. Time passes for the venue and for ``client_clock`` alike."""
+        self._delays.setdefault(path, []).append((out_ms, back_ms))
+
+    def refuse_timestamp(self, method: str, path: str, times: int = 1) -> None:
+        """Answer the next ``times`` signed requests of this route with ``-1021``."""
+        self._refused_stamps += [(method, path)] * times
+
+    def forget_faults(self) -> None:
+        """Drop every delay and refused timestamp that no request has met yet."""
+        self._delays.clear()
+        self._refused_stamps.clear()
 
     def expire_challenge(self) -> None:
         """Binance has no challenge step."""
@@ -177,6 +195,16 @@ class BinanceMock:
     # ------------------------------------------------------------------ routing
 
     def handler(self, request: httpx.Request) -> httpx.Response:
+        waiting = self._delays.get(request.url.path)
+        out_ms, back_ms = waiting.pop(0) if waiting else (0, 0)
+        self.server_ms += out_ms
+        self.answered_ms = self.server_ms
+        try:
+            return self._answer(request)
+        finally:
+            self.server_ms += back_ms
+
+    def _answer(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         self.hosts.append(request.url.host)
         self.headers.append(dict(request.headers))
@@ -236,6 +264,10 @@ class BinanceMock:
         stamp = int(params["timestamp"])
         window = float(params.get("recvWindow", "5000"))
         if not (stamp < self.server_ms + 1000 and self.server_ms - stamp <= window):
+            return _error("timestamp")
+        route = (request.method, request.url.path)
+        if route in self._refused_stamps:
+            self._refused_stamps.remove(route)
             return _error("timestamp")
         return None
 

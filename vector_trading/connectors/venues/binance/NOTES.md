@@ -102,8 +102,18 @@ and [Timing security](https://developers.binance.com/en/docs/products/spot/rest-
    `timestamp < serverTime + 1 s` and `serverTime - timestamp <= recvWindow`. The connector measures
    `serverTime - local_midpoint` from `GET /api/v3/time` and adds that offset to every signed
    `timestamp`. The offset is refreshed every 30 minutes and again after a `-1021`.
-6. A `-1021` is `CONNECTOR_CONFIG` with `details.venue_code = "-1021"` and the clock fix, because it is a
-   local configuration problem, not an order rejection.
+   - The offset is wrong by at most half the round trip, when the whole delay is on one way. So a
+     measurement counts only when its round trip is 0 to 1500 ms: the timestamp is then at most 750 ms
+     ahead, which leaves 250 ms for rounding and for 30 minutes of clock drift.
+   - A slower one is measured again, at most 3 times in all. Then the call is `VENUE_UNAVAILABLE` ("the
+     clock could not be measured") and nothing signed is sent. A time request that fails (no connection,
+     5xx, 429) is not repeated.
+   - A failed new measurement keeps an offset younger than 30 minutes, unless a `-1021` came after it.
+6. A `-1021` on a signed `GET` measures the clock again and sends that read once more with a new timestamp.
+   **An order or a cancel is never sent again:** a `-1021` on one is reported at once, and the clock is
+   measured before the next signed call. A `-1021` that is reported is `CONNECTOR_CONFIG` with
+   `details.venue_code = "-1021"` and the clock fix, because it is a local configuration problem, not an
+   order rejection.
 
 The HMAC signature is credential material for the life of `recvWindow`. `httpx` logs full request URLs at
 `INFO`; the connector installs a filter on the `httpx` logger that removes `signature=...` from those
@@ -140,8 +150,10 @@ Source: [Limits](https://developers.binance.com/en/docs/products/spot/rest-api#l
   seconds. Bans scale from 2 minutes to 3 days. The connector maps either, or code `-1003`, to
   `CONNECTOR_RATE_LIMITED` with `details.retry_after`, using 60 s for a 429 and 120 s for a 418 when the
   header is absent.
-- The connector performs no retry loop. The only retries are `httpx` transport retries for connection
-  setup, plus the one pre-submit id query that makes a duplicate id idempotent.
+- The connector performs no retry loop. What it repeats is bounded: `httpx` transport retries for
+  connection setup, at most two more `GET /api/v3/time` when a measurement of the clock was slow, and one
+  more send of a signed read after a `-1021` (see Signing). The pre-submit id query makes a duplicate id
+  idempotent. An order or a cancel is sent once.
 
 ## Permissions
 
@@ -264,7 +276,8 @@ exists and the venue `msg` is never copied. A message names the code and the fix
 | Condition | Core error |
 |---|---|
 | HTTP `429`, `418`, or `-1003` | `CONNECTOR_RATE_LIMITED`, exit 5, `retry_after` |
-| `-1021` invalid timestamp | `CONNECTOR_CONFIG`, `venue_code: -1021`, clock fix |
+| `-1021` invalid timestamp: on a write, or twice on a read | `CONNECTOR_CONFIG`, `venue_code: -1021`, clock fix |
+| the clock could not be measured (three slow time requests) | `VENUE_UNAVAILABLE`, exit 5, nothing signed was sent |
 | `-1002`, `-1022`, `-2014`, `-2015`, HTTP 401 | `CONNECTOR_AUTH_FAILED` (with the key/IP/permission fix for `-2015`) |
 | `-2011`, `-2013`, `-2026` on cancel or query | `ORDER_UNKNOWN`, exit 5, reconcile with `open_orders`/`fills_since` |
 | `-2011` on cancel, including "already gone" | `ORDER_UNKNOWN`, **never a synthetic `CANCELED`** |
@@ -344,6 +357,7 @@ HMAC signature, the timestamp window, the lot/tick filters and the duplicate-id 
 make check                                       # network-free, including this venue's contract case
 pytest -q tests/python/test_venue_halves.py -k binance
 pytest -q tests/python/test_binance_demo.py
+pytest -q tests/python/test_binance_clock.py      # the clock, -1021 and one send per order
 vth connectors show binance-sandbox --json | jq -e '.data.fields'
 ```
 
