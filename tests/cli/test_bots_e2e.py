@@ -252,8 +252,9 @@ async def answer(self, request):
 httpx.AsyncHTTPTransport.handle_async_request = answer
 """
 
-#: A harness whose turn sends the order ``@TIMES@`` times and says nothing about it.
-TRADING_CLAUDE = """#!@PYTHON@
+#: A harness whose turn sends the order ``@TIMES@`` times and says nothing about it. ``-IS`` keeps the
+#: stand-in venue out of it: vth waits 2 s for ``--version``, and importing ``httpx`` takes part of that.
+TRADING_CLAUDE = """#!@PYTHON@ -IS
 import json
 import os
 import subprocess
