@@ -1,0 +1,365 @@
+"""The execution run rules EXE-R1, EXE-R2 and EXE-R9 (Spec 43 section 3) on the real runtime, one test
+per rule; a failure starts with the rule. A case is a story: an algorithm, what goes wrong at which
+call, and how often the run is started. What a rule expects is worked out here from what the service
+saw and what is on disk, never with the model.
+
+The cases of open bugs are below the rules: each one is expected to fail and names its issue. Whoever
+fixes the bug removes the mark."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterator
+from datetime import timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Any, NamedTuple
+
+import pytest
+
+from logic.every import Drawn, drawn, every, known_broken
+from logic.exec_adapter import EXTERNAL, at
+from logic.exec_world import (
+    ALGOS,
+    BY_PLAN,
+    CONSTRAINTS,
+    MOMENTS,
+    PARENT,
+    PRICE,
+    TARGET,
+    Plan,
+    Ports,
+    World,
+    index_of,
+    moments,
+)
+from vector_trading.connectors.credentials import MemoryStore
+from vector_trading.connectors.errors import ConnectorError
+from vector_trading.connectors.fake import FakeConnector
+from vector_trading.connectors.models import OrderRequest, OrderType, Side, TimeInForce
+from vector_trading.connectors.service import ConnectorService
+
+RESUMES = "https://github.com/EquitySI/vth/issues/1201"
+WINDOW_END = "https://github.com/EquitySI/vth/issues/1200"
+FINAL = ("DONE", "EXPIRED", "STOPPED")
+LAST_ROWS = {"run_done": "DONE", "run_expired": "EXPIRED", "run_stopped": "STOPPED"}
+REFUSALS = ("halted", "cap", "error")  # answers of the service that send nothing, whatever the id
+PORTS = sorted(MOMENTS)
+
+
+class Story(NamedTuple):
+    algo: str
+    slices: int
+    plan: Plan
+    starts: int = 1
+    limit: bool = False
+
+    def play(self) -> World:
+        world = World(self.algo, self.slices, self.plan, limit=self.limit).play(self.starts)
+        assert not world.book.after_death, f"a dead process called {world.book.after_death}"
+        return world
+
+    def text(self) -> str:
+        return f"{self.algo}, {self.slices} slices, {self.starts} starts, {moments(self.plan)}"
+
+
+def story_of(algos: tuple[str, ...], rng: Drawn) -> Story:
+    algo, slices, starts = rng.choice(algos), rng.randint(1, 3), rng.randint(1, 3)
+    plan = {}
+    for _ in range(rng.randint(0, 4)):
+        port = rng.choice(PORTS)
+        plan[(port, rng.randint(1, 6))] = rng.choice(MOMENTS[port])
+    return Story(algo, slices, plan, starts, bool(rng.randint(0, 1)))
+
+
+def stories(*algos: str) -> Any:
+    return drawn(lambda rng: story_of(algos, rng), 32)
+
+
+# ---------------------------------------------------------------------- EXE-R1 and EXE-R9
+
+
+def broken_plan_or_id(world: World) -> str:
+    """The first half: no child before its plan row, and no child twice."""
+    for ask in world.book.asks:
+        content = world.book.attempts[ask.attempt - 1].content
+        if ask.row_on_disk != content:
+            return f"the plan row {content} on disk before a child, got {ask.row_on_disk}"
+        if index_of(ask.client_order_id) < 0:
+            return f"an id {PARENT}-<index>, got {ask.client_order_id}"
+    for index in range(world.slices):
+        if len(world.orders_of(index)) > 1:
+            return f"one order for child {index}, got {len(world.orders_of(index))}"
+    for number, attempt in enumerate(world.book.attempts, 1):
+        first = world.book.attempts[0].content
+        refused = attempt.end == "EXEC_PARENT_CONFLICT"
+        sent = [ask for ask in world.book.asks if ask.attempt == number]
+        if refused and sent:
+            return f"nothing sent after EXEC_PARENT_CONFLICT, got {len(sent)}"
+        if world.events.count({"event": "crash", "torn": True}) == 0 and (
+            attempt.content != first and not refused and sent
+        ):
+            return f"EXEC_PARENT_CONFLICT for another content, got {attempt.end}"
+    return ""
+
+
+def broken_resume(world: World) -> str:
+    """The second half: a sent child answers ``duplicate``, and the last start, in which nothing goes
+    wrong, sends what is missing."""
+    acked: set[str] = set()
+    for ask in world.book.asks:
+        if ask.client_order_id in acked and ask.answer not in ("duplicate", *REFUSALS):
+            return f"duplicate for the sent child {ask.client_order_id}, got {ask.answer}"
+        if ask.answer == "sent":
+            acked.add(ask.client_order_id)
+    last = world.book.attempts[-1]
+    nobody_knows = any(not known for _, known in world.book.reserved.values())
+    if last.end == "EXEC_PARENT_CONFLICT" or last.at >= world.end or nobody_knows:
+        return ""
+    for index in range(world.slices):
+        if len(world.orders_of(index)) != 1:
+            return f"child {index} sent by the last start, got {len(world.orders_of(index))} orders"
+    return ""
+
+
+CRASH = Story("twap", 2, {("submit", 1): "dies after"})
+TOUCH = Story("best-bid-ask", 2, {("submit", 1): "dies after"})
+
+
+@known_broken(RESUMES)
+@every(stories(*ALGOS), TOUCH, CRASH)
+def test_exe_r1_a_rerun_sends_each_child_once(story: Story) -> None:
+    world = story.play()
+    wrong = broken_plan_or_id(world) or broken_resume(world)
+    assert not wrong, f"EXE-R1: {story.text()}, expected {wrong}"
+
+
+@every(
+    stories(*BY_PLAN, EXTERNAL),
+    CRASH,
+    Story("market", 1, {("row", 1): "dies after"}),
+    Story("limit", 1, {("row", 2): "dies after"}),
+    Story("vwap", 3, {("row", 4): "dies after", ("submit", 4): "dies after"}, 2),
+    Story("twap", 2, {("row", 1): "torn"}),
+    Story("twap", 2, {("submit", 1): "dies after", ("start", 2): "other content"}, 2),
+)
+def test_exe_r9_a_rerun_with_planned_prices_sends_each_child_once(story: Story) -> None:
+    world = story.play()
+    wrong = broken_plan_or_id(world) or broken_resume(world)
+    assert not wrong, f"EXE-R9: {story.text()}, expected {wrong}"
+
+
+@every(stories("best-bid-ask"), TOUCH)
+def test_exe_r9_no_algorithm_sends_before_its_plan_or_twice(story: Story) -> None:
+    """What still holds of EXE-R1 for a price that follows the touch: it must not get lost while the
+    whole rule is known broken."""
+    wrong = broken_plan_or_id(story.play())
+    assert not wrong, f"EXE-R9: {story.text()}, expected {wrong}"
+
+
+# ---------------------------------------------------------------------- EXE-R2
+
+
+def attempts(world: World) -> Iterator[list[dict[str, Any]]]:
+    """The events of each start of the run."""
+    starts = [n for n, event in enumerate(world.events) if event["event"] == "start"]
+    for start, stop in zip(starts, [*starts[1:], len(world.events)], strict=True):
+        yield world.events[start:stop]
+
+
+def broken_end(events: list[dict[str, Any]]) -> str:
+    """After its last row, a halt or a venue error an attempt writes nothing at the venue."""
+    state, stopped = "", ""
+    asked: list[int] = []
+    for number, event in enumerate(events):
+        kind = event["event"]
+        if kind in ("submit", "cancel"):
+            if state or stopped:
+                return f"nothing written after {state or stopped}, got a {kind}"
+            if kind == "submit":
+                asked.append(event["child"])
+                if event["placed"] and event["units"] != 1:
+                    return f"child {event['child']} of its planned size, got {event['units']}"
+        if event.get("answer") in ("halted", "error", "other"):
+            stopped = event["answer"]
+        if event.get("answer") == "cap":
+            row = next((e["row"] for e in events[number:] if e["event"] == "row"), "slice_skipped")
+            if row != "slice_skipped":
+                return f"slice_skipped after a cap refusal, got {row}"
+        if event.get("row") in LAST_ROWS:
+            if state:
+                return f"one last row, got {state} and {event['row']}"
+            state = LAST_ROWS[event["row"]]
+            if stopped and state != "STOPPED":
+                return f"STOPPED after {stopped}, got {state}"
+        if kind == "report" and event["state"] != state:
+            return f"the state {state} of the last row in the report, got {event['state']}"
+    if asked != list(range(len(asked))):
+        return f"each child asked for once and in order, got {asked}"
+    return ""
+
+
+HALT = Story(EXTERNAL, 3, {("submit", 2): "halt"})
+
+
+@every(
+    stories(*ALGOS),
+    HALT,
+    Story(EXTERNAL, 4, {("submit", 3): "halt"}),
+    Story("best-bid-ask", 3, {("cancel", 1): "halted"}),
+    Story("limit", 1, {("sleep", 1): "halt"}),
+    Story("twap", 3, {("submit", 2): "cap"}),
+    Story("twap", 2, {("submit", 1): "refused"}),
+    Story("market", 1, {("start", 2): "slow"}, 2),
+)
+def test_exe_r2_a_finished_or_halted_run_writes_nothing(story: Story) -> None:
+    world = story.play()
+    wrong = next(filter(None, map(broken_end, attempts(world))), "")
+    assert not wrong, f"EXE-R2: {story.text()}, expected {wrong}"
+    for attempt in world.book.attempts:
+        halted = any(
+            error["code"] == "CONNECTOR_HALTED" for error in attempt.report.get("errors", ())
+        )
+        assert attempt.end not in FINAL or attempt.report["halted"] == halted, story.text()
+
+
+# ---------------------------------------------------------------------- cases of open bugs
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=f"known broken: {RESUMES}, case A")
+def test_a_rerun_goes_on_after_the_touch_moved() -> None:
+    """Child 0 is sent, the process dies, the touch moves. The rerun gets ORDER_DUPLICATE and stops."""
+    world = TOUCH.play()
+    assert [len(world.orders_of(index)) for index in range(2)] == [1, 1]
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=f"known broken: {RESUMES}, case B")
+def test_a_filled_parent_stays_done_after_the_window() -> None:
+    """The run is DONE. The same command after the window says EXPIRED, filled 0."""
+    world = Story("market", 1, {("start", 2): "slow"}, 2).play()
+    assert (world.book.attempts[0].end, len(world.book.filled)) == ("DONE", 1)
+    again = world.book.attempts[1]
+    assert (again.end, Decimal(again.report["filled_qty"])) == ("DONE", 1)
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=f"known broken: {RESUMES}, case C")
+def test_a_rerun_after_the_window_leaves_no_child_resting() -> None:
+    """A limit child rests, the process dies, the rerun starts after the window: EXPIRED, but the child
+    still rests."""
+    world = Story("limit", 1, {("submit", 1): "dies after", ("start", 2): "slow"}, 2).play()
+    assert world.book.attempts[1].end == "EXPIRED"
+    assert world.resting() == []
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=f"known broken: {WINDOW_END}, case D")
+def test_no_child_is_sent_after_the_window() -> None:
+    """The market data takes longer than the window: the order goes out ten minutes after its end."""
+    world = Story("market", 1, {("snapshot", 1): "slow"}).play()
+    late = [ask.at - world.end for ask in world.book.asks if ask.at >= world.end]
+    assert late == []
+
+
+@pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason=f"known broken: {RESUMES}, short write"
+)
+def test_a_plan_row_that_is_cut_sends_nothing() -> None:
+    """The disk takes half of the plan row and says so; the run goes on and sends."""
+    world = Story("market", 1, {("row", 1): "short"}).play()
+    assert [ask.row_on_disk for ask in world.book.asks if ask.row_on_disk != "a"] == []
+
+
+# ---------------------------------------------------------------------- what the model relies on
+
+
+class Venue(FakeConnector):
+    """The fake connector with its book in memory; it counts what it is asked to place."""
+
+    placed: list[str]
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **(kwargs | {"root": None}))
+
+    async def submit(self, request: OrderRequest) -> Any:
+        Venue.placed.append(request.client_order_id)
+        return await super().submit(request)
+
+
+def order(index: int, price: Decimal = PRICE, qty: int = 1) -> OrderRequest:
+    return OrderRequest(
+        client_order_id=f"{PARENT}-{index:04d}",
+        symbol=CONSTRAINTS.symbol,
+        side=Side.BUY,
+        type=OrderType.LIMIT,
+        qty=Decimal(qty),
+        limit_price=price,
+        tif=TimeInForce.GTC,
+        reduce_only=False,
+        note=f"exec:{PARENT}",
+    )
+
+
+# (what is sent, whether the account is halted): new, again, another price, over the cap, halted
+SENT = [
+    (order(0), False),
+    (order(0), False),
+    (order(0, PRICE + 1), False),
+    (order(1, qty=50), False),
+    (order(1), True),
+    (order(1), False),
+    (order(1), False),
+]
+
+
+async def answers(service: Any, halt: Any) -> list[str]:
+    got = []
+    for request, halted in SENT:
+        halt(halted)
+        try:
+            result = await service.submit(TARGET_OF[type(service)], request, dry_run=False)
+            got.append("duplicate" if result["ack"].get("duplicate") else "sent")
+        except ConnectorError as error:
+            got.append(error.code)
+    return got
+
+
+TARGET_OF = {ConnectorService: "fake:main", Ports: TARGET}
+
+
+def test_the_scripted_service_answers_like_the_real_one(tmp_path: Path) -> None:
+    """The model and the runs above rely on this: ``ConnectorService`` hands an id to the connector once,
+    answers a repeat with ``duplicate``, and sends nothing with any other answer."""
+    Venue.placed = []
+
+    async def real() -> list[str]:
+        service = ConnectorService(
+            tmp_path,
+            store=MemoryStore(),
+            clock=lambda: at(0) + timedelta(hours=9),
+            monotonic=lambda: 0.0,
+            connectors={"fake": Venue},
+        )
+        service.add_account(
+            "fake:main",
+            environment="sandbox",
+            fields={"api_key": "public-key-1234", "api_secret": "secret-value-1234"},
+            max_order_value=PRICE * 2,
+            caps_currency="USDT",
+        )
+        await service.auth("fake:main")
+
+        def halt(on: bool) -> None:
+            if on:
+                service.halt("fake:main", "test")
+            elif service.halted("fake:main"):
+                service.resume("fake:main")
+
+        return await answers(service, halt)
+
+    world = World(EXTERNAL, 2, {("submit", 4): "cap"})
+    scripted = asyncio.run(answers(Ports(world, "a"), world.set_halt))
+    expected = ["sent", "duplicate", "ORDER_DUPLICATE", "ORDER_CONSTRAINT", "CONNECTOR_HALTED"]
+    expected += ["sent", "duplicate"]
+    assert scripted == expected
+    assert asyncio.run(real()) == expected
+    assert Venue.placed == [f"{PARENT}-0000", f"{PARENT}-0001"]
+    assert [o.client_order_id for o in world.book.orders] == Venue.placed
