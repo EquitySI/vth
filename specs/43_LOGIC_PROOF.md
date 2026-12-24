@@ -80,7 +80,7 @@ market. `best-bid-ask` prices a child again on a rerun: when the touch has moved
 where that cannot happen. Its tests still hold for `best-bid-ask` that nothing is sent before the plan
 row, and nothing twice.
 
-**The world.** `tests/logic/exec_world.py` runs the real `ExecutionRuntime` with its journal on disk.
+**The world.** `tests/logic/exec_world.py` runs the real `ExecutionRuntime` with a real journal file.
 The connector service, the market source, the algorithm and the sleeper are ports that work, fail,
 refuse, hang until somebody cancels the call, or see the process die before or after them. A journal
 row can be cut in the middle, or find the disk full. Between and during the calls an order fills, the
