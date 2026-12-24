@@ -180,7 +180,7 @@ def _change(data: dict[str, Any]) -> Result:
         block = render.record(
             [
                 ("action", data["action"]),
-                ("name", data["display_name"]),
+                ("name", data.get("display_name", data["name"])),
                 ("status", data["status"]),
                 ("before", _state_text(data["before"])),
                 ("after", _state_text(data["after"])),

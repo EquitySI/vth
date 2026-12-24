@@ -156,7 +156,7 @@ def _js_change_text(data: dict[str, Any]) -> str:
     block = render.record(
         [
             ("action", data["action"]),
-            ("name", data["display_name"]),
+            ("name", data.get("display_name", data["name"])),
             ("status", data["status"]),
             ("before", _state_text(data["before"])),
             ("after", _state_text(data["after"])),
@@ -176,7 +176,7 @@ def _js_change_text(data: dict[str, Any]) -> str:
 def _versions_text(data: dict[str, Any]) -> str:
     block = render.record(
         [
-            ("name", data["display_name"]),
+            ("name", data.get("display_name", data["name"])),
             ("id", data["name"]),
             ("source", data["source"]),
             ("revision", data["revision"]),
