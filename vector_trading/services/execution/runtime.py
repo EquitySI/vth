@@ -36,6 +36,7 @@ from vector_trading.services.execution.algos import (
     get_algo,
     history_planner,
 )
+from vector_trading.services.execution.algos.common import check_parent
 from vector_trading.services.execution.errors import (
     ExecutionError,
     ExecutionParam,
@@ -136,6 +137,9 @@ class ExecutionRuntime:
         ref = AccountRef.parse(parent.account)
         algo = get_algo(parent.algo)
         constraints = await self.source.constraints(parent.account, parent.symbol)
+        # A quantity off the step is refused here, whatever the algorithm's own ``validate`` does.
+        # The limit price stays the algorithm's to check: a touch-priced child may never use it.
+        check_parent(replace(parent, limit_price=None), constraints)
         planner = history_planner(algo)
         history: History = ()
         if planner is not None:

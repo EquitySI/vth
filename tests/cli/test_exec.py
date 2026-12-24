@@ -7,7 +7,9 @@ fake sleeper, so no test sleeps and no test touches a network.
 import json
 import os
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -315,8 +317,6 @@ def test_the_parent_id_is_derived_or_given(pbt: Pbt) -> None:
 def test_a_market_order_without_a_reference_price_is_refused(
     pbt: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from decimal import Decimal
-
     from vector_trading.connectors.models import Constraints
     from vector_trading.services.execution import ScriptedSource, Snapshot
 
@@ -536,6 +536,31 @@ def test_an_installed_algorithm_dry_runs_like_a_built_in(
     again = envelope(run(pbt, algo="xp-halves", interval=None))["data"]
     assert again["parent_id"] == parent_id
     assert again["journal"]["plan_hash"] == data["journal"]["plan_hash"]
+
+
+@pytest.mark.parametrize("mode", ["--dry-run", "--live"])
+def test_a_quantity_off_the_step_is_exec_param_whatever_the_algorithm(
+    pbt: Pbt, home: Path, installed: Any, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """1.05 at step 0.1 through an installed algorithm that never looks at the step."""
+    from vector_trading.connectors import fake
+
+    tenth = tuple(replace(item, step_size=Decimal("0.1")) for item in fake._INSTRUMENTS)
+    monkeypatch.setattr(fake, "_INSTRUMENTS", tenth)
+    installed("xp_good:algorithms")
+    add_account(pbt, cap="100000")
+    on_step = run(pbt, algo="xp-halves", qty="1.0", interval=None)
+    assert on_step.code == 0, on_step.stdout + on_step.stderr
+    assert [row["qty"] for row in envelope(on_step)["data"]["slices"]] == ["0.5", "0.5"]
+
+    before = tree(home)
+    out = run(pbt, algo="xp-halves", qty="1.05", interval=None, extra=(mode,))
+    assert out.code == 1, out.stdout + out.stderr
+    error = envelope(out)["error"]
+    assert (error["code"], error["details"]) == ("EXEC_PARAM", {"field": "qty", "value": "1.05"})
+    # No plan row, no other journal row, no audit row, no venue order: the home is unchanged.
+    assert tree(home) == before
+    assert fake_orders(home).get("orders", {}) == {}
 
 
 def test_a_broken_installed_package_is_exec_plugin_with_no_traceback(
