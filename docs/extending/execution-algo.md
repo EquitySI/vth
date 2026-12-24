@@ -42,7 +42,7 @@ letters, digits and hyphens.
 make new TYPE=execution OWNER=<you> SLUG=acme
 ```
 
-It makes the folder `execution/<you>.acme` with the id and distribution name `<you>.acme`, the
+It makes the folder `execution/<you>/acme` with the id and distribution name `<you>.acme`, the
 import path `vth.community_<you>.acme` and the algorithm name `<you>-acme`, the name you pass to
 `--algo`. A name of a built-in algorithm (`market`, `limit`, `best-bid-ask`, `twap`, `vwap`) is
 refused.
@@ -50,7 +50,7 @@ refused.
 ## 3. Check the manifest
 
 An algorithm contacts no host, sends nothing and takes no credential, and the manifest in
-`execution/<you>.acme/pyproject.toml` says so; `vth plugins install` refuses an execution manifest
+`execution/<you>/acme/pyproject.toml` says so; `vth plugins install` refuses an execution manifest
 that lists a host or a credential:
 
 ```toml
@@ -78,26 +78,32 @@ In `src/vth/community_<you>/acme/__init__.py` the algorithm has three methods an
 An algorithm is pure: no clock (read `snapshot.at`), no connection, no file. The core's lint refuses
 an import of `vector_trading.connectors`, `httpx`, `socket`, `time` or `random` and any `.now()`.
 
-## 5. Write the tests and the entry files
+## 5. Write the tests and the README
 
 `tests/test_contract.py` calls `check_algo` (the checks of Spec 35 section 12 and the lint) and runs
 the algorithm over scripted snapshots with `run_algo`: no market, no connector, no clock. Add a
 case for each refusal and each decision you return.
 
-Every entry also has `entry.json` (title, a summary of 140 characters at most, tags, license, alt
-texts), `DESCRIPTION.txt`, `CHANGELOG.md` and three images in `assets/` (a cover and two
-screenshots, 1280x720, WebP, PNG or JPEG). The template's text and images are placeholders.
+`README.md` is the entry's listing and its page in the app. Its front matter, between two `---`
+lines, has `kind`, `title`, `summary` (140 characters at most), `tags`, `license`, `support_url` and
+`changelog`, one note for each version; it may also have a `cover` and up to six `screenshots`
+(1280x720, each with an alt text), the plugin's own `repository` and its `former_names`. Below it
+you write the description in markdown, with no HTML and only `https` links. A picture stands where
+you write its markdown image, whose target is `assets/<file>`: a file directly in `assets/`, a still
+PNG, JPEG (`.jpg`) or WebP, at most 12 of them, each at most 400 KB, 4,096 pixels a side and
+9,000,000 pixels, and at most 3 MB for all pictures of the entry. Replace every
+`vth-template-placeholder` of the template with your own text.
 
 ## 6. Run the checks
 
 ```text
-make check TYPE=execution ENTRY=execution/<you>.acme
-make build TYPE=execution ENTRY=execution/<you>.acme
+make check TYPE=execution ENTRY=execution/<you>/acme
+make build TYPE=execution ENTRY=execution/<you>/acme
 ```
 
 `make check` runs the core's checker (entry, manifest, syntax, contract, hard-coded hosts and
 orders, secrets) and the entry's tests; it fails on the placeholder rule (`ENT-PLACEHOLDER`) until
-`DESCRIPTION.txt`, the summary and the images are your own. `make build` builds the package as
+the summary and the description of `README.md` are your own. `make build` builds the package as
 `vth plugins install` does and loads its entry point in a new process.
 
 ## 7. Push it and see what vth would show
@@ -106,9 +112,9 @@ The install reads a git repository by its https URL, so commit, push your branch
 give vth the commit you pushed (without `--commit` it takes the default branch):
 
 ```text
-git add execution/<you>.acme && git commit -m "feat: acme execution algorithm" && git push -u origin <you>/acme
+git add execution/<you>/acme && git commit -m "feat: acme execution algorithm" && git push -u origin <you>/acme
 git rev-parse HEAD
-vth plugins install <you>.acme --url https://github.com/<you>/vth-community --folder execution/<you>.acme --commit <commit> --dry-run
+vth plugins install <you>.acme --url https://github.com/<you>/vth-community --folder execution/<you>/acme --commit <commit> --dry-run
 ```
 
 `--dry-run` prints the source, the exact commit, the folder and the manifest, installs nothing and
@@ -117,7 +123,7 @@ exits 0.
 ## 8. Install it and list it
 
 ```text
-vth plugins install <you>.acme --url https://github.com/<you>/vth-community --folder execution/<you>.acme --commit <commit>
+vth plugins install <you>.acme --url https://github.com/<you>/vth-community --folder execution/<you>/acme --commit <commit>
 vth plugins list
 vth exec run --help
 ```
@@ -131,10 +137,10 @@ and [`vth exec run`](../cli/13_exec.md) shows how to run one against a fake acco
 
 ## 9. Open the pull request
 
-Open a pull request on the community repository with your folder `execution/<you>.acme` and
-nothing else: a pull request touches only folders of its author's login, and never `index.json`.
-The reviewer reads the algorithm: the plan sums to the parent, `decide` is deterministic, the
-checks pass offline.
+Open a pull request on the community repository with your folder `execution/<you>/acme` and nothing
+else: a pull request touches only folders of its author's login, and never `index.json`. The
+reviewer reads the algorithm: the plan sums to the parent, `decide` is deterministic, the checks
+pass offline.
 
 ## 10. How others install it
 
@@ -148,7 +154,10 @@ vth plugins update <you>.acme
 vth plugins remove <you>.acme
 ```
 
-Nothing updates by itself: `update` is a command someone types. To release `0.2.0`, raise
-`[project].version`, add its `CHANGELOG.md` section and open a pull request
-([Publish, release and update](releases.md)). Next: [your first data source](data-source.md),
-[your first broker](broker.md), [your first JS plugin](js-plugin.md).
+Nothing updates by itself: `update` is a command someone types. To release `0.2.0`, write the higher
+version in `[project].version`, add its note under `changelog` in `README.md` and open a pull
+request. No folder is copied: the code stays in `src/`, and a version is a commit. A released
+version never changes, so `make check` refuses code that differs from the release of the version it
+states (`ENT-RELEASED`) and a folder named like a version (`ENT-VERSION-FOLDER`) ([Publish, release
+and update](releases.md)). Next: [your first data source](data-source.md), [your first
+broker](broker.md), [your first JS plugin](js-plugin.md).
