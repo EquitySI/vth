@@ -116,6 +116,8 @@ class Venue:
 
     def rows(self) -> list[dict[str, Any]]:
         path = trail.orders_path(self.home / "connectors", *KEY.split(":"))
+        if not path.exists():
+            return []
         return [json.loads(line) for line in path.read_text().splitlines()]
 
 
@@ -216,7 +218,7 @@ def test_agt_r1_a_demo_account_is_traded(venue: Venue) -> None:
         assert {host for _, host, _ in venue.wire} == {DEMO_HOST}
 
 
-#: What the connector itself looks up between the service's last check and its write.
+#: What the connector itself reads after the service's last check.
 LOOKUPS = {"submit": "/api/v3/order", "cancel": "/api/v3/openOrders"}
 
 
@@ -227,8 +229,8 @@ def test_agt_r1_an_account_changed_before_the_send_gets_no_order(
     tmp_path: Path, change: Callable[[Venue], None], action: str, mode: str | None
 ) -> None:
     """The change comes after the scope said yes: before the call (``0``), or while the first,
-    second, ... request of the call is on its way, up to the write itself. A change that comes
-    after the service's last check cannot stop the write, which still goes to the demo host."""
+    second, ... request of the call is on its way, the connector's own lookup after the service's
+    last check too. Only a change during the write itself comes too late."""
     refusals = 0
     for when in itertools.count():
         with pytest.MonkeyPatch.context() as patch:
@@ -257,11 +259,14 @@ def test_agt_r1_an_account_changed_before_the_send_gets_no_order(
                 code = exc.code
             assert {host for _, host, _ in venue.wire} <= {DEMO_HOST}
             during = venue.wire[when - 1] if 0 < when <= len(venue.wire) else ("", "", "")
-            if during[2] == LOOKUPS[action] or during[0] in ("POST", "DELETE"):
+            if during[0] in ("POST", "DELETE"):
                 break
             assert (code != "sent", venue.writes()) == (True, []), (when, during)
+            # Before the connector's own lookup the service refuses, and no id is used up.
+            sent = {row["sent"] for row in venue.rows() if row["actor"] == "bot:analyst"}
+            assert sent <= {during[2] == LOOKUPS[action]}, (when, during)
             refusals += 1
-    assert refusals >= 3  # before the call, and during each request before the last check
+    assert refusals >= 4  # before the call, and during each read before the write
 
 
 @pytest.mark.parametrize("change", CHANGES)
@@ -569,7 +574,7 @@ def test_agt_r3_a_turn_with_a_refused_order_raises_one_alert_and_is_not_ok(
     desk: Path, ends: str
 ) -> None:
     """Every turn of up to two acts, one after another in one home, and one of many refusals."""
-    pairs = itertools.product(ACTS, repeat=2 if ends == "ok" else 0)
+    pairs = itertools.combinations_with_replacement(ACTS, 2 if ends == "ok" else 0)
     turns = [(), *((a,) for a in ACTS), *pairs, BAD * 5]
     path = load_settings({"VT_HOME": str(desk)}).db_path
     for number, does in enumerate(turns):

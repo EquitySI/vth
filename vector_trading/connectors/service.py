@@ -952,7 +952,7 @@ class ConnectorService:
         if cached is not None:
             await self._drop(document.key)
         cls = self._connector_class(document.connector, document.environment)
-        if self.demo_only:
+        if self.demo_only or (self._agent and self._agent_problem(document) is None):
             connector = await self._demo_connector(document, cls)
         else:
             connector = cls(self._config(document, cls), clock=self._clock)
@@ -962,15 +962,28 @@ class ConnectorService:
         return connector
 
     async def _demo_connector(self, document: AccountDocument, cls: type[Connector]) -> Connector:
-        """Build a connector in demo-only mode: proved before it is built and before ``connect()``.
+        """Build a connector in demo-only mode, or for an agent on a proved demo account: proved
+        before it is built and before ``connect()``.
 
         It gets the demo guard's HTTP client (``demo_guard.demo_client``), which the service
-        closes when it drops the connector.
+        closes when it drops the connector. An agent's client asks for the stored account again
+        before each write leaves: a connector may look something up after the service's last check.
         """
         environment = document.environment
         base_url = demo_guard.class_base_url(cls, environment)
         demo_guard.require_demo_endpoint(document.connector, environment, cls, base_url)
-        client = demo_guard.demo_client(document.connector, self._demo_transport)
+        transport = self._demo_transport
+        if self._agent:
+            from vector_trading.services.live_session_base import SendGate
+
+            def refused() -> bool:
+                problem = self._agent_problem(self.store.load(document.connector, document.account))
+                if problem is not None:
+                    raise problem
+                return False
+
+            transport = SendGate(refused, transport)
+        client = demo_guard.demo_client(document.connector, transport)
         try:
             connector = cls(self._config(document, cls), http=client, clock=self._clock)
             demo_guard.require_demo_connector(document.connector, connector)

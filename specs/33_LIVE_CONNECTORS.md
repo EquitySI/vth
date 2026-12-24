@@ -1170,9 +1170,10 @@ scheduled turn. No option, setting or environment variable widens this.
   connector. The risk check is `agent_demo_account`, the refusal `LIVE_SESSION_DEMO_ONLY` (or
   `CONNECTOR_HALTED` with reason `demo_only` for the connector); nothing is sent and no send journal
   line is written. A dry run that fails it returns `would_submit: false` without a venue call. A
-  person's calls are not asked this. What a connector looks up itself after that last check is as in
-  5.6: a change in that moment does not stop the write, which goes to the demo host the open
-  connector was proved for.
+  person's calls are not asked this. An agent's connector on a demo account uses the demo guard's HTTP
+  client of 14.7 in every mode, and the client reads the stored account once more for each request that
+  is not a `GET`: a connector may look an order up after the service's last check, and a change in that
+  moment stops the write too. Such an order has used its id, and its row says `sent` with an error.
 - **Everything else holds**: the halt file, the caps, the send journal and demo-only mode refuse an
   agent as they refuse a person. `connectors add`, `auth`, `enable`, `disable`, `resume` and `remove`
   keep their scope: a bot can stop an account and cannot start it again.
