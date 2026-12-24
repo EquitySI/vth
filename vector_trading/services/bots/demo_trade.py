@@ -12,7 +12,10 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
+
+if TYPE_CHECKING:
+    from vector_trading.connectors.service import AccountRef
 
 __all__ = ["TARGET_OF", "account_of", "allows"]
 
@@ -34,7 +37,7 @@ _REFUSED: Final = frozenset({"home", "strategy"})
 _EXPANDED: Final = frozenset("*?[~$%") if os.name == "nt" else frozenset()
 
 
-def account_of(path: str, command: Any, tail: list[str]) -> str | None:
+def account_of(path: str, command: Any, tail: list[str]) -> AccountRef | None:
     """The ``<connector>:<account>`` that ``command`` run with ``tail`` uses, or ``None`` in doubt.
 
     ``tail`` is read by the parser of the command object that runs it, so an ``=`` form, a short
@@ -49,14 +52,11 @@ def account_of(path: str, command: Any, tail: list[str]) -> str | None:
         ctx = command.context_class(command, info_name=path.split()[-1], **command.context_settings)
         given, left, order = command.make_parser(ctx).parse_args(args=list(tail))
         once = [param.name for param in order if not param.multiple]
-        target = given.get(TARGET_OF[path])
         if left or len(once) != len(set(once)) or _REFUSED & given.keys():
             return None
-        if not isinstance(target, str) or AccountRef.parse(target).key != target:
-            return None
+        return AccountRef.parse(given[TARGET_OF[path]])
     except Exception:  # whatever is wrong, the account is not known
         return None
-    return target
 
 
 def allows(
@@ -72,14 +72,14 @@ def allows(
     from vector_trading.services.settings import load_settings
 
     source = dict(os.environ if environ is None else environ)
-    target = account_of(path, command, tail) if path in TARGET_OF else None
+    account = account_of(path, command, tail) if path in TARGET_OF else None
     # The guard reads the bot from the stripped VT_HOME: one with spaces would be another home.
     home = source.get("VT_HOME", "")
-    if target is None or not home or home != home.strip():
+    if account is None or not home or home != home.strip():
         return False
     try:
         store = FileStore(load_settings(source).home / "connectors", env=source)
-        require_demo_account(store.load(*target.split(":")))
+        require_demo_account(store.load(account.connector, account.account))
     except Exception:  # not proved, not readable or not there
         return False
     return True

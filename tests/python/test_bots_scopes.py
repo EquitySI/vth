@@ -33,6 +33,7 @@ from vector_trading.services.bots.scopes import (
     parse_bot,
 )
 from vector_trading.services.remote.scopes import GLOBAL_FLAGS, MOBILE, REFUSED
+from vector_trading.services.settings import load_settings
 
 
 def _find_command(root: Any, path: str) -> Any:
@@ -2025,3 +2026,22 @@ def test_the_account_is_read_from_the_home_the_command_uses(
         assert "allowed" not in _decisions(line, "local"), home
     monkeypatch.delenv("VT_HOME")
     assert "allowed" not in _decisions(line, "local")
+
+
+@pytest.mark.parametrize("home", ["{base}/desk ", " desk"], ids=["after", "before"])
+def test_a_home_with_a_space_around_its_name_is_decided_as_before(
+    home: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The command opens this home and finds the demo account in it. The guard reads its bot from the
+    # stripped name, so from another home.
+    monkeypatch.chdir(tmp_path)
+    home = home.format(base=tmp_path)
+    at = datetime(2026, 12, 24, tzinfo=UTC)
+    store = FileStore(Path(home) / "connectors", env={})
+    store.save(
+        AccountDocument("binance-demo", "main", Environment.SANDBOX, created_at=at, updated_at=at)
+    )
+    monkeypatch.setenv("VT_HOME", home)
+    assert load_settings().home == Path(home).resolve()
+    assert store.load("binance-demo", "main").environment is Environment.SANDBOX
+    assert "allowed" not in _decisions(_trade("connectors submit", DEMO), "local")
