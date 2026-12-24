@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h) |
-| **Code** | `logic.json`, `proofs/lean/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
-| **Related** | [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 7, 8 and 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e) |
+| **Code** | `logic.json`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
+| **Related** | [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
 ---
 
@@ -20,6 +20,9 @@ look for the case nobody thought of.
 | Lean 4 proof | a model of the code keeps the rule for **every** input | `proofs/lean/Exec/` |
 | Shared cases | the model and the real code give the same answer to 200,000 fresh cases, so the proof is about this code | `tests/logic/exec_cases.py`, `exec_adapter.py`, `proofs/lean/Main.lean` |
 | Saved answers | 500 of these cases with the answers of the proved model, compared with the code in every `pytest` run, without Lean | `tests/logic/saved/exec.jsonl` |
+| TLA+ model | a model of the run keeps the rule in **every** order of its steps, crashes, refusals and reruns, in a small and a larger world | `proofs/tla/Exec.tla`, `ExecRules.tla` |
+| Recorded runs | the model accepts what the real runtime did in 35 runs, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla` |
+| Saved runs | these runs, compared with the code in every `pytest` run, without a TLA+ checker | `tests/logic/saved/exec_run/` |
 | Planted faults | a deliberate mistake in the code is noticed, one per rule that holds | `faults` in `logic.json` |
 
 `logic.json` is the manifest: every rule word for word with its source, an allowed and a refused case,
@@ -36,12 +39,12 @@ has property tests and planted faults but no Lean proof.
 - A Lean statement names the input and the answer in its own words (`Exec/Spec.lean`), never through a
   helper of the model (`Exec/Model.lean`): a mistake there would change the promise together with the
   model.
-- Not covered: whether a venue fills an order, the journal and the run after the plan row, and
-  constraints that change between the plan and a decision.
+- Not covered by the Lean proofs: whether a venue fills an order, the journal and the run after the
+  plan row (section 3.2), and constraints that change between the plan and a decision.
 
 ## 3. The rules
 
-Every rule holds.
+Every rule holds but `EXE-R1`, which is known broken (sections 3.2 and 3.4).
 
 ### 3.1 The execution plan
 
@@ -62,7 +65,56 @@ case of its test:
 - **EXE-R5:** qty 30,000, step 1, `min_qty` 1.5 over 20,000 slices names 15,000.
 - **EXE-R7:** qty 2, step 1, `min_qty` 0 over 3 slices names 2: a slice is always one step at least.
 
-### 3.2 The market data append
+### 3.2 The execution run
+
+| ID | Rule |
+|---|---|
+| `EXE-R1` | The plan row is on disk before any child is sent. A rerun with the same hash sends each child under its same id `<parent>-<index:04d>`, and a sent child answers `duplicate: true`. A different hash or a torn plan line is `EXEC_PARENT_CONFLICT` with 0 sends |
+| `EXE-R9` | EXE-R1 for the built-in algorithms whose child price the plan fixes (`market`, `limit`, `twap`, `vwap`) |
+| `EXE-R2` | DONE, EXPIRED and STOPPED are never left. After `CONNECTOR_HALTED` the parent makes 0 venue writes, cancels included. A venue error stops it with no retry. A cap refusal skips one slice and never rolls its qty forward |
+
+EXE-R1 is **known broken**
+([#1201](https://github.com/EquitySI/vth/issues/1201), case A) for an algorithm that prices from the
+market. `best-bid-ask` prices a child again on a rerun: when the touch has moved, the sent child gets
+`ORDER_DUPLICATE`, the rerun stops, and the children after it are never sent. EXE-R9 is the same rule
+where that cannot happen. Its tests still hold for `best-bid-ask` that nothing is sent before the plan
+row, and nothing twice.
+
+**The world.** `tests/logic/exec_world.py` runs the real `ExecutionRuntime` with its journal on disk.
+The connector service, the market source, the algorithm and the sleeper are ports that work, fail,
+refuse, hang until somebody cancels the call, or see the process die before or after them. A journal
+row can be cut in the middle, or find the disk full. Between and during the calls an order fills, the
+account is halted or resumed, or the window ends.
+
+**The model.** One action of `proofs/tla/Exec.tla` is one journal row or one call of a port, so the
+process can die between any two. The small world has 2 slices and 2 bad things (a death, a refusal, an
+error, a halt), the larger one 3 and 3. Each protection of the code is a switch; the gate turns one
+off per rule and expects the rule to break.
+
+What the two rules mean here:
+
+- EXE-R2 holds **per attempt**, as Spec 35 section 6 words it: a rerun is a new attempt and begins at
+  `PLANNED`.
+- `ORDER_UNKNOWN` as the answer to a **cancel** is no venue error: no such order rests, as after a fill
+  a moment before. The run goes on.
+- A rerun cannot send what is missing when the window is over, when a line of the journal is torn, or
+  when nobody knows whether an order reached the venue (`ORDER_UNKNOWN` for that id for ever). After
+  a cap refusal, or when the algorithm finishes early, the attempt first waits for its own orders.
+
+What neither rule covers. The first three happen in the code today; their cases are tests that are
+expected to fail, in `tests/logic/test_exec_run_rules.py`:
+
+| Case | Issue |
+|---|---|
+| An order after the end of the window: the clock is not read again after slow market data, a slow algorithm or a slow cancel. The time inside the connector service is not covered either | [#1200](https://github.com/EquitySI/vth/issues/1200) |
+| A rerun after the window looks only at the children it handled itself: a `DONE` parent is reported `EXPIRED` with 0 filled, and a child that rests is neither cancelled nor listed | [#1201](https://github.com/EquitySI/vth/issues/1201), cases B and C |
+| A journal row of which the disk took only a part: the run goes on without the whole row | [#1201](https://github.com/EquitySI/vth/issues/1201), short write |
+| Two processes that run the same parent at the same time, and a journal that somebody edits, moves or loses with the disk | none |
+
+The proof relies on the connector service handing an order id to the connector once. A test compares
+the scripted service with the real one.
+
+### 3.3 The market data append
 
 | ID | Rule |
 |---|---|
@@ -75,30 +127,34 @@ dataset starts at the first bar of the dataset. Not covered: what a source sends
 less, two writers at a time, and the number `append_bars` returns, other than 0 for no write and
 above 0 for a write.
 
-### 3.3 A known broken rule
+### 3.4 A known broken rule
 
 A rule that the code is known to break keeps its text and is **known broken**. Its bug is in the
-model too, where the rule has one, and Lean refutes the rule with the case that breaks it.
+model too, where the rule has one: Lean refutes the rule with the case that breaks it, and the TLA+
+checker finds the story that does.
 `known_broken` in `logic.json` holds the link of the open issue. An ordinary `pytest` run skips the
 rule's test and prints the link; the gate runs the test and expects it to fail. Because one failure
 says nothing about the rest, a second rule states the same for every case in which the bug plays no
-part, as EXE-R6 did for EXE-R4, and EXE-R8 for EXE-R5 and EXE-R7.
+part, as EXE-R9 does for EXE-R1, EXE-R6 did for EXE-R4, and EXE-R8 for EXE-R5 and EXE-R7.
 
 Whoever fixes the bug changes the model with the code, proves the rule in place of its refutation,
 removes both marks (`known_broken` in `logic.json` and on the test) and runs `make logic-save`. Until
-then the saved answers fail, on purpose.
+then the saved answers or runs fail, on purpose. In `Exec.tla` the bug of EXE-R1 is the action
+`OtherPrice`; the cases marked `xfail` lose their marks with the fix too.
 
 ## 4. The gate
 
 The gate is the script `logic_gate.py`. It is not part of this repository, so that a change cannot
 change its own judge. The environment variable `LOGIC_GATE` names it; the message of a missing gate says
-where to get it and which commit was tested. It needs Lean once per machine (`logic_gate.py setup`).
+where to get it and which commit was tested. It needs Lean and the TLA+ checkers once per machine
+(`logic_gate.py setup`). Every run checks TLA+ with everystate; the full set also asks TLC, the
+reference, which needs Java.
 
 | Command | What runs |
 |---|---|
-| `make logic`, also the last step of `make check` | the quick set: property tests, proofs, shared cases |
-| `make logic-full`, also in `make check-all` | the same, every planted fault and a second check of the proofs |
-| `make logic-save` | writes the saved answers again, after a change on purpose |
+| `make logic`, also the last step of `make check` | the quick set: property tests, proofs, shared cases, the small model, recorded runs |
+| `make logic-full`, also in `make check-all` | the same, the larger model, TLC's word on both models and each recorded run, every planted fault and a second check of the proofs |
+| `make logic-save` | writes the saved answers and runs again, after a change on purpose |
 | `python3 scripts/logic_changed.py` | only says whether a proved file changed |
 
 1. The gate runs only when the branch changed a **proved file** since the merge base with
@@ -107,7 +163,7 @@ where to get it and which commit was tested. It needs Lean once per machine (`lo
    and those they call.
 2. Otherwise the step prints `logic: not run, no proved file changed since <sha>` and passes. It needs no
    tool.
-3. When a proved file changed and the gate, Lean or a checker is missing, the step fails. It fails too
+3. When a proved file changed and the gate, Lean, Java (full set) or a checker is missing, the step fails. It fails too
    when there is no `origin/main` to compare with.
 4. Exit 0 of the gate: every rule holds or is known broken, and every safeguard passed. Exit 1: a rule
    or a safeguard broke. Exit 2: something was not shown. Only 0 passes.
@@ -184,7 +240,9 @@ them.
 
 - [x] `make logic` with no proved file changed prints the not-run line and passes without a gate.
 - [x] A changed proved file without `LOGIC_GATE` fails and names the gate's source and commit.
-- [x] The full set exits 0, notices every planted fault and shows no broken rule.
+- [x] The full set exits 0, notices every planted fault and shows no broken rule but the known one.
+- [x] The model accepts every recorded run of the real runtime and refuses each damaged copy; the
+      processes die after the plan row, after each send and after each other journal row.
 - [x] The same batch of bars sent twice is written once; an open bar and a bar before its symbol's
       first one are never written.
 - [x] Each bad fixture exits 1 with its own rule; the good one exits 0.
