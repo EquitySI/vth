@@ -9,8 +9,9 @@ copy of one validated YAML (``plugin_profiles``) and ``dataset`` to the existing
 removal reads no catalog. Each result is a ``vt.plugins.change.v1`` document.
 
 The files of a profile or dataset version are read by ``read_payload``: git over https to the
-repository's host, anonymous, with the settings of Spec 37 section 7, at the head of the
-repository; the folder must hold that one plain file and nothing else.
+repository's host, anonymous, with the settings of Spec 37 section 7, at the commit of the release
+the catalog names, or at the head of the repository for a version without one; the folder must hold
+that one plain file and nothing else.
 
 ``vth plugins migrate`` (``migrate``) moves what this machine holds to the kind names: the
 install records of profiles and datasets from ``plugins/profiles/`` and ``plugins/datasets/`` to
@@ -123,16 +124,23 @@ def choose(item: Item, version: str | None, allow_yanked: bool) -> CatalogVersio
 
 
 def read_payload(
-    item: Item, folder: str, filename: str, limit: int, *, beside: frozenset[str] = frozenset()
+    item: Item,
+    folder: str,
+    filename: str,
+    limit: int,
+    *,
+    beside: frozenset[str] = frozenset(),
+    commit: str | None = None,
 ) -> tuple[str, str]:
-    """``(text, commit)``: the one file ``filename`` of ``folder``, read with git at the head of
-    the item's repository (the files of a released version never change). The folder holds that
+    """``(text, commit)``: the one file ``filename`` of ``folder``, read with git at ``commit``
+    (a release), or without one at the head of the item's repository (the files of a released
+    version never change). The folder holds that
     plain file and nothing else but the folders ``beside`` names (a version 2 profile's
     ``assets``, which are never read here), no link and no Git LFS file; at most ``limit`` bytes
     of UTF-8."""
     url = plugin_packages.git_url(item.source)
     rules._require_git(url)
-    commit = rules._resolve_head(url)
+    commit = rules._resolve_head(url) if commit is None else rules._check_commit(commit)
     where = f"{url} at {commit}"
     with rules._clone(url, commit, folder) as (look, tree, blob):
         others = {name: mode for name, mode in tree.root.items() if name != filename}

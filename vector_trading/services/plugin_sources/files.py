@@ -1,11 +1,12 @@
 """The images and the entry text of a catalog item, read from the repository of its source.
 
-``read_asset`` answers only for a path the cached catalog lists, at the revision of that catalog,
-and checks the bytes against what the catalog states (size and SHA-256) and against the magic bytes
-of a WebP, PNG or JPEG that match the file's extension; it never gives bytes of another type, so an
-image cannot carry script. ``read_entry`` gives the description and the changelog as plain text
-with their length caps. Nothing here reads a file the catalog does not name or a path outside the
-item's folder.
+``read_asset`` answers only for a path the cached catalog lists, at the revision of that catalog
+(read at the release commit of the item's latest version, when the catalog names one), and checks
+the bytes against what the catalog states (size and SHA-256) and against the magic bytes of a WebP,
+PNG or JPEG that match the file's extension; it never gives bytes of another type, so an image
+cannot carry script. ``read_entry`` gives the description and the changelog as plain text with their
+length caps. Nothing here reads a file the catalog does not name or a path outside the item's
+folder.
 """
 
 from __future__ import annotations
@@ -96,7 +97,8 @@ def read_asset(
     if listed is None or revision != catalog.revision:
         raise NotListed(path[:80])
     try:
-        data = source.read_file(path, limit=listed.bytes, sha256=listed.sha256)
+        at = {} if listed.commit is None else {"commit": listed.commit}
+        data = source.read_file(path, limit=listed.bytes, sha256=listed.sha256, **at)
     except FileMissing:
         raise ConfigError(
             f"{path} is listed by the catalog but the repository has no such file"

@@ -4,9 +4,9 @@ recheck and the job of ``plugin_changes``.
 
 ``prepare`` is the ``--dry-run`` of ``vth plugins install <id> --version V`` (an install or an
 update) or reads what is installed (a removal). ``work`` runs the same service functions as the
-terminal for the reviewed catalog line only: the version line (its folder and its commit) must
-be the one the review showed, a profile or dataset repository must still be at the reviewed
-commit, and a removal must find the reviewed version installed.
+terminal for the reviewed catalog line only: the version line (its folder and its commit) must be
+the one the review showed, the repository of a profile or dataset version that names no commit must
+still be at the reviewed one, and a removal must find the reviewed version installed.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from vector_trading.services.plugin_install import Item
 from vector_trading.services.plugin_sources.base import PluginSource
 from vector_trading.services.settings import Settings
 
-__all__ = ["fingerprint", "prepare", "recheck", "refuse_python_here", "work"]
+__all__ = ["fingerprint", "line_moved", "prepare", "recheck", "refuse_python_here", "work"]
 
 Progress = Callable[..., None]
 Notice = Callable[[str], None]
@@ -197,21 +197,27 @@ def _run(
     raise Refused("INVALID", "bad_request", f"{item.id} is a {kind} item")
 
 
+def line_moved(plan: Any) -> Refused:
+    """The refusal of a plan whose catalog line is no longer the reviewed one."""
+    return forbid(
+        "commit_moved",
+        f"the catalog line of {plan.plugin_id} {plan.to_version} changed after the review; "
+        "nothing was changed: review it again",
+    )
+
+
 def _current(plan: Any, sources: Sequence[PluginSource]) -> Item:
     """The catalog item of ``plan`` as the newest catalog holds it, its line unchanged."""
     item = _find(plan.plugin_id, plan.kind, sources)
     _choose(item, str(plan.to_version), plan.allow_yanked)
     if fingerprint(item, str(plan.to_version)) != plan.line:
-        raise forbid(
-            "commit_moved",
-            f"the catalog line of {plan.plugin_id} {plan.to_version} changed after the review; "
-            "nothing was changed: review it again",
-        )
+        raise line_moved(plan)
     return item
 
 
 def recheck(plan: Any, sources: Sequence[PluginSource]) -> None:
-    """The plan still holds: the line and, for a profile or a dataset, the repository head."""
+    """The plan still holds: the newest catalog line is the reviewed one, and for a profile or a
+    dataset version without a commit so is the repository head."""
     if plan.action == "remove":
         _found, _key, version, _pinned = _installed(plan.plugin_id, plan.kind)
         if version != plan.from_version:
@@ -223,8 +229,8 @@ def recheck(plan: Any, sources: Sequence[PluginSource]) -> None:
         with contextlib.suppress(CatalogUnavailable):
             source.catalog(refresh=True)
     item = _current(plan, sources)
-    if item.entry.kind in PYTHON_KINDS:
-        return
+    if item.entry.version(str(plan.to_version)).commit is not None:
+        return  # the line names the release; a later commit of the repository changes nothing
     from vector_trading.errors import DataError
 
     try:
@@ -255,7 +261,7 @@ def work(
         )
     item = _current(plan, sources)
     chosen = next(v for v in item.entry.versions if v.version == plan.to_version)
-    if item.entry.kind in PYTHON_KINDS and chosen.commit != plan.commit:
+    if chosen.commit is not None and chosen.commit != plan.commit:
         raise ConfigError(f"{plan.plugin_id} {plan.to_version} is not at the reviewed commit")
     return _run(
         item, chosen, settings, plan.action, dry_run=False, progress=progress, notice=notice,

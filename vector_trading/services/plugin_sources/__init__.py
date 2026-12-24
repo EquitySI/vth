@@ -40,8 +40,8 @@ _HOST_LABEL = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 #: ``--folder`` (Spec 37 section 4, CCR-37-2 and CCR-37-14). A version 1 repository: a
 #: namespaced package's folder is its id (``data/kimnt93.ppo``);
-#: ``extensions.contracts.NAMESPACED_FOLDER_PATTERN`` is the same. A version 2 repository: the
-#: version folder ``<kind>/<owner>/<name>/<version>``
+#: ``extensions.contracts.NAMESPACED_FOLDER_PATTERN`` is the same. A repository by kind: the
+#: entry folder ``<kind>/<owner>/<name>`` or a version folder below it
 #: (``extensions.contracts.KIND_FOLDER_PATTERN``).
 _FOLDER = re.compile(r"(data|execution|broker)/[a-z0-9][a-z0-9.-]*")
 #: The kind of package each top folder of a community repository holds (Spec 41 section 5.3):
@@ -137,8 +137,9 @@ def _check_commit(commit: str) -> str:
 
 def _check_folder_name(folder: str) -> str:
     """``--folder``: ``data/<name>``, ``execution/<name>`` or ``broker/<name>``, where a
-    ``<name>`` with a dot is a package id (``kimnt93.ppo``); or a version 2 version folder
-    ``<kind>/<owner>/<name>/<version>`` of a ``connector``, ``dataset`` or ``execution``."""
+    ``<name>`` with a dot is a package id (``kimnt93.ppo``); or the folder of an entry or of one
+    of its versions, ``<kind>/<owner>/<name>[/<version>]``, of a ``connector``, ``dataset`` or
+    ``execution``."""
     from vector_trading.extensions.contracts import KIND_FOLDER_PATTERN
 
     bad = ConfigError(
@@ -408,9 +409,9 @@ def _folder_root(path: Path) -> dict[str, str]:
 def _clone(
     url: str, commit: str, folder: str | None
 ) -> Iterator[tuple[str, _Tree, Callable[[str], str]]]:
-    """vth's own clone of ``url`` (blobs on demand, nothing checked out): yields the clone's
-    path, the commit's tree (with ``folder`` as its root when given) and a reader of one blob.
-    It has refused the commit if the host does not serve it, a submodule, a ``.gitmodules``
+    """vth's own clone of ``url`` (blobs on demand, nothing checked out): yields the clone's path,
+    the commit's tree (with ``folder`` as its root when given) and a reader of one blob. It has
+    refused the commit if no branch and no tag of ``url`` holds it, a submodule, a ``.gitmodules``
     (with ``folder``: at any depth) and a ``folder`` that is no folder of the commit."""
     source = f"{url} at {commit}"
     with tempfile.TemporaryDirectory(prefix="vth-plugin-look-") as tmp:
@@ -426,10 +427,15 @@ def _clone(
                 raise _git_failed(url, done)
             return done.stdout or ""
 
-        # a commit on no branch or tag is fetched on demand from the same host, as pip's clone
-        # does, only when that host serves it
+        # a host may serve a commit that is on no branch and no tag (a commit of a fork, one that
+        # was pushed over): git fetches it on demand, so the refs are asked too
         exists = ["git", "-C", look, "cat-file", "-e", f"{commit}^{{commit}}"]
-        if _run(exists, timeout=FETCH_TIMEOUT).returncode != 0:
+        held = ["git", "-C", look, "for-each-ref", "--count=1", "--contains", commit]
+        held += ["--format=%(refname)", "refs/remotes", "refs/tags"]
+        if _run(exists, timeout=FETCH_TIMEOUT).returncode != 0 or not (
+            (found := _run(held, timeout=FETCH_TIMEOUT)).returncode == 0
+            and (found.stdout or "").strip()
+        ):
             raise DataError(f"{url} has no commit {commit} on a branch or tag")
         listing = ["git", "-C", look, "ls-tree", "-r", "--full-tree", "-z", commit]
         done = _run(listing, timeout=FETCH_TIMEOUT)

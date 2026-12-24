@@ -88,11 +88,12 @@ def _widening(
 ) -> tuple[bool | None, bool | None]:
     """``(adds_permission, adds_host)`` of the catalog's latest manifest over the installed one;
     ``(None, None)`` when that manifest cannot be read."""
-    folder = entry.version(entry.latest).folder
-    if folder is None:
+    latest = entry.version(entry.latest)
+    if latest.folder is None:
         return None, None
+    at = {} if latest.commit is None else {"commit": latest.commit}
     try:
-        raw = source.read_file(f"{folder}/vth-plugin.json", limit=_MANIFEST_LIMIT)
+        raw = source.read_file(f"{latest.folder}/vth-plugin.json", limit=_MANIFEST_LIMIT, **at)
         manifest = parse_js_manifest(raw.decode("utf-8"))
     except (ConfigError, DataError, FileMissing, UnicodeDecodeError):
         return None, None

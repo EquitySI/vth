@@ -1,6 +1,7 @@
 """Dataset recipes from the catalog (Spec 41 section 17.3, Spec 37 CCR-37-15).
 
-A dataset item is a recipe (``dataset.json``, ``vth.dataset.v1``), not a file: the install reads it
+A dataset item is a recipe (``dataset.json``: ``vth.dataset.v2`` in the ``src/`` of a release,
+which states its version, ``vth.dataset.v1`` in a version folder), not a file: the install reads it
 with git, checks it and runs the **existing download job** (``downloads.run_download``, the one
 behind ``vth data download`` and the Datasets page) into the dataset named like the item. No new
 host: every request's host must be the one the core knows for its source (``contracts.
@@ -26,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from vector_trading.errors import ConfigError
 from vector_trading.extensions.catalog import CatalogVersion
 from vector_trading.extensions.contracts import DATASET_HOSTS, Dataset, parse_dataset
+from vector_trading.extensions.release import in_src, other_version
 from vector_trading.services import data as data_service
 from vector_trading.services import downloads, sources
 from vector_trading.services.settings import Settings
@@ -120,9 +122,10 @@ def record_of(item_id: str) -> dict[str, Any] | None:
     return next((r for r in _records() if r.get("id") == item_id), None)
 
 
-def check_recipe(text: str) -> Dataset:
+def check_recipe(text: str, *, src: bool = False) -> Dataset:
     """The recipe of a ``dataset.json`` text after every rule; ``ConfigError`` names the first
-    one it breaks. A host that is not the core's for its source is refused here."""
+    one it breaks. ``src`` says it is the file of a release's ``src/``, which states its version. A
+    host that is not the core's for its source is refused here."""
     try:
         document = json.loads(text)
     except ValueError:
@@ -136,7 +139,7 @@ def check_recipe(text: str) -> Dataset:
                 f"dataset.json names a host the core does not reach for a download: "
                 f"{str(unknown[0])[:80]}; a recipe reaches only {', '.join(sorted(known))}"
             )
-    recipe = parse_dataset(text)
+    recipe = parse_dataset(text, src=src)
     for request in recipe.requests:
         if request.host not in ALLOWED_HOSTS.get(request.source, frozenset()):
             raise ConfigError(f"dataset.json: {request.source} does not reach {request.host}")
@@ -199,8 +202,13 @@ def install_dataset(
 
     if chosen.folder is None:
         raise ConfigError(f"{item.id} {chosen.version} has no folder")
-    text, commit = read_payload(item, chosen.folder, "dataset.json", RECIPE_BYTES)
-    recipe = check_recipe(text)
+    text, commit = read_payload(
+        item, chosen.folder, "dataset.json", RECIPE_BYTES, commit=chosen.commit
+    )
+    src = in_src(chosen.folder)
+    recipe = check_recipe(text, src=src)
+    if src and recipe.version != chosen.version:
+        raise other_version(item.id, chosen.version, commit, recipe.version)
     dataset_id = item.entry.name
     if not data_service.ID_RE.match(dataset_id):
         raise ConfigError(f"{item.id} cannot name a dataset")

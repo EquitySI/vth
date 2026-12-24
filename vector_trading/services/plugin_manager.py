@@ -28,6 +28,7 @@ from typing import Any, Literal
 
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.extensions import ids
+from vector_trading.extensions.release import other_version
 from vector_trading.services import plugin_lines
 from vector_trading.services.plugin_check import _DROPPED as _DROPPED
 from vector_trading.services.plugin_check import EMPTY_TREE as EMPTY_TREE
@@ -330,10 +331,12 @@ def _build(
     notice: Notice,
     progress: Progress,
     expect_version: str | None = None,
+    release: str | None = None,
 ) -> dict[str, Any]:
     """Steps 2 to 8 of a change for a URL (with ``commit`` or ``HEAD``) or a folder; ``folder``
     is the ``--folder`` of a URL source (CCR-37-2). ``expect_version`` is the version a catalog
-    lists for ``commit``: the ``pyproject.toml`` there must hold it (CCR-37-13)."""
+    lists for ``commit``: the ``pyproject.toml`` there must hold it (CCR-37-13); ``release`` is the
+    id a version 3 catalog names it by."""
     progress("resolve", 5.0, "checking git and pip")
     catalog = spec in CATALOG
     if url is not None:
@@ -366,6 +369,8 @@ def _build(
             raise
         return _result(action, spec, before, before, "check_failed", str(mismatch))
     if expect_version is not None and found.version != expect_version:
+        if release is not None:
+            raise other_version(release, expect_version, str(commit), found.version)
         raise ConfigError(
             f"the catalog lists {spec.name} {expect_version} at {commit}, but its pyproject.toml "
             f"there holds version {found.version or 'none'}"
@@ -464,10 +469,10 @@ def install(
 ) -> dict[str, Any]:
     """``vth plugins install``: from an https git URL (``commit`` or ``HEAD``) or a folder.
 
-    ``folder`` (``data/<name>``, ``execution/<name>``, ``broker/<name>`` or a version 2
-    ``<kind>/<owner>/<name>/<version>`` of the repository)
-    makes any package name valid that has a ``[tool.vth]`` manifest there (CCR-37-1 to
-    CCR-37-3); ``dry_run`` shows the manifest and the commit and installs nothing."""
+    ``folder`` (``data/<name>``, ``execution/<name>``, ``broker/<name>`` or
+    ``<kind>/<owner>/<name>[/<version>]`` of the repository) makes any package name valid that has a
+    ``[tool.vth]`` manifest there (CCR-37-1 to CCR-37-3); ``dry_run`` shows the manifest and the
+    commit and installs nothing."""
     spec = _catalog(name) or (_folder_spec(name, folder) if folder is not None else find(name))
     _refuse_frozen()
     if (url is None) == (path is None):

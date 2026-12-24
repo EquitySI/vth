@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
-from vector_trading.extensions.catalog import CatalogEntry
+from vector_trading.extensions.catalog import CATALOG_SCHEMA, CatalogEntry
 
 if TYPE_CHECKING:
     from vector_trading._core import ConfigError, DataError
@@ -47,12 +47,14 @@ class FileTooLarge(ConfigError):
 @dataclass(frozen=True)
 class Asset:
     """One image of an item as the catalog lists it: its repository path, the SHA-256 and size
-    the bytes must have, and its alternative text."""
+    the bytes must have, its alternative text and the ``commit`` it is read at (the release of the
+    line's ``latest`` in a version 3 catalog; ``None`` reads the head of the repository)."""
 
     path: str
     sha256: str
     bytes: int
     alt: str = ""
+    commit: str | None = None
 
 
 @dataclass(frozen=True)
@@ -78,7 +80,8 @@ class SourceCatalog:
     ``revision`` names the exact text that was read (a digest of it), so a URL that holds it never
     changes its content. ``index_revision`` and ``generated_at`` are the fields of the document;
     ``checked_at`` is when the source last asked its host. ``offline`` is true when the last read
-    failed and this is the last good copy; ``error`` then says why."""
+    failed and this is the last good copy; ``error`` then says why. ``schema`` is the version of the
+    document."""
 
     source_id: str
     revision: str
@@ -88,6 +91,7 @@ class SourceCatalog:
     offline: bool
     error: str | None
     entries: tuple[Listing, ...]
+    schema: str = CATALOG_SCHEMA
 
     @property
     def as_of(self) -> str:
@@ -129,8 +133,9 @@ class PluginSource(Protocol):
     ``catalog`` is read-only for the caller: it may refresh a local cache, at most once per 60 s,
     and never in the background. ``stage`` writes the files of one JS version into the empty folder
     ``into``. ``read_file`` gives the bytes of one repository-relative file, at most ``limit`` of
-    them (``sha256``, when given, is the digest the file must have); ``FileMissing`` when there is
-    none."""
+    them (``sha256``, when given, is the digest the file must have, and ``commit`` the release the
+    file is read at, else the head); a caller passes ``commit`` only when there is one.
+    ``FileMissing`` when there is no such file."""
 
     id: str
     url: str
@@ -141,7 +146,9 @@ class PluginSource(Protocol):
 
     def stage(self, listing: Listing, version: str, into: Path) -> StagedFolder: ...
 
-    def read_file(self, path: str, *, limit: int, sha256: str | None = None) -> bytes: ...
+    def read_file(
+        self, path: str, *, limit: int, sha256: str | None = None, commit: str | None = None
+    ) -> bytes: ...
 
 
 def asset_map(catalog: SourceCatalog) -> Mapping[str, Asset]:
