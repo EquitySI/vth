@@ -95,9 +95,9 @@ vth plugins install vth-data-example --url https://<host>/<owner>/<community> --
 ```
 
 * `--folder` must match `^(data|execution|broker)/[a-z0-9][a-z0-9-]*$`, with no `.` or `..` and no
-  second slash, or be the version folder of a version 2 catalog,
-  `<connector|dataset|execution>/<owner>/<name>/<version>`. It works only with `--url`. pip gets
-  `"<name> @ git+<url>@<commit>^0#subdirectory=<folder>"`.
+  second slash, or be the folder of an entry or of one of its versions,
+  `<connector|dataset|execution>/<owner>/<name>` with or without `/<version>`. It works only with
+  `--url`. pip gets `"<name> @ git+<url>@<commit>^0#subdirectory=<folder>"`.
 * The folder's `pyproject.toml` must hold a `[tool.vth]` manifest:
 
   ```toml
@@ -233,8 +233,9 @@ What these commands send, as the owner allowed it:
 Installing a package runs its code with your rights, as `pip install` by hand does. Trust rests on
 the source you type and the commit shown before pip runs.
 
-A host can serve a commit that is on no branch or tag of the repository, so the URL alone does not
-show that a typed `--commit` belongs to it; pin only a commit you reviewed.
+A commit must be on a branch or a tag of the repository. A host can serve one that is not, such as a
+commit of a fork, and vth refuses it: `<url> has no commit <commit> on a branch or tag`. Pin only a
+commit you reviewed.
 
 ## 8. JS plugins
 
@@ -343,8 +344,16 @@ vth plugins js-prune <owner>/<name>
 * A yanked version installs only when named with `--version` and `--allow-yanked`.
 * Every package is built from its source at the catalog's commit. A catalog line that still lists
   prebuilt wheels is read, and the wheels are ignored: nothing compiled is fetched or installed.
-* vth reads both versions of the catalog: version 1 and version 2, whose entries sit at
-  `<kind>/<owner>/<name>/<version>/` and whose listing comes from each entry's `README.md`.
+* vth reads three versions of the catalog: version 1; version 2, whose entries sit at
+  `<kind>/<owner>/<name>/<version>/` and whose listing comes from each entry's `README.md`; and
+  version 3, where every version is a release with its commit and the code is in the entry's `src/`.
+  A catalog of a later version is refused with `needs a newer vth`: upgrade vth to read it. Until
+  then the last copy is shown as offline (with none, the catalog is unavailable) and what is
+  installed keeps working.
+* With a version 3 catalog every kind is read at the commit of its release, so an older version
+  installs also when its files are no longer at the head of the repository. When the release states
+  another version than the catalog, the install stops: `<id> <version>: the release at <commit>
+  states <other>; nothing was changed`.
 * By click: the change API runs these changes for the page on this machine (section 4); the
   Plugins page's buttons for it are not built yet, so the page shows the command to copy.
 
