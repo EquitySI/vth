@@ -1,29 +1,29 @@
 -------------------------------- MODULE Exec --------------------------------
-(* The run of a parent order: a process that writes its plan, hands each child *)
-(* to the connector service and writes a journal row after each answer. One    *)
-(* action is one row on disk or one call of the service, so the process can    *)
-(* die between any two of them and be started again. The service and the       *)
-(* algorithm may answer anything. Time is not counted: the window may end at   *)
-(* any moment.                                                                 *)
-EXTENDS Naturals, FiniteSets
+(* The model of services/execution/runtime.py: a process that writes its plan, *)
+(* hands each child to the connector service and writes a journal row after    *)
+(* each answer. One action is one row on disk or one call through a port, so   *)
+(* the process can die between any two of them and be started again. The       *)
+(* service and the algorithm may answer anything. Time is not counted: the     *)
+(* window may end at any moment.                                               *)
+EXTENDS Naturals
 
 CONSTANTS
   N,            \* slices of the plan
   MaxBad,       \* how many bad things may happen: a death, a refusal, an error, a halt
   (* The protections. TRUE is the code; a rule must break when its own is off. *)
-  PlanFirst,    \* the plan row is on disk before the first child is sent
-  CheckPlan,    \* a rerun compares its content with the plan row and refuses a torn line
-  SameId,       \* a rerun sends a child under the id it had
-  HaltStops,    \* after CONNECTOR_HALTED nothing is written, cancels included
-  ErrorStops,   \* after a venue error nothing is sent
-  Skips,        \* a cap refusal skips the slice: it is not tried again and does not stop the run
-  KeepQty,      \* a skipped quantity is not added to the next child
-  Final         \* a finished run ends
+  PlanFirst,    \* run: the plan row is on disk before the first child is sent
+  CheckPlan,    \* ExecJournal.read and plan: another content or a torn line is refused
+  SameId,       \* _child_id: a rerun sends a child under the id it had
+  HaltStops,    \* _stop: after CONNECTOR_HALTED nothing is written, cancels included
+  ErrorStops,   \* _stop: after a venue error nothing is sent
+  Skips,        \* _live: a cap refusal skips the slice: no second try, and the run goes on
+  KeepQty,      \* _check_child: a skipped quantity is not added to the next child
+  Final         \* _live: a finished run ends
 
 VARIABLES
   disk,         \* the content of the plan row on disk, or "none"
   torn,         \* the last line of the journal is half a line
-  known,        \* child -> what the service has journaled: new, acked, unknown
+  known,        \* child -> what the send journal of the service says: new, acked, unknown
   orders,       \* child -> its orders at the venue
   units,        \* child -> its quantity at the venue, in planned quantities
   filled,       \* child -> it is filled
@@ -31,50 +31,58 @@ VARIABLES
   halt,         \* the account is halted
   over,         \* the window has ended
   bad,          \* bad things so far
-  (* the run *)
-  want,         \* the content this run was started with
-  at,           \* where the process is: off, reading, planned, deciding, due, answered, closing
+  byPlan,       \* the plan fixes the price of each child (market, limit, twap, vwap); else the touch does
+  (* the process *)
+  want,         \* the content it was started with
+  at,           \* where it is: off, reading, planned, late_plan, deciding, pricing, due, answered,
+                \* stopping, refused, closing
   state,        \* of the last attempt that began: none, PLANNED, RUNNING, DONE, EXPIRED, STOPPED
   next,         \* the next slice
   asked,        \* child -> how often this attempt handed it to the service
   cancels,      \* child -> how often this attempt asked to cancel it
+  own,          \* child -> this attempt sent it and has not cancelled it
   answer,       \* the last answer of the service to this attempt
+  look,         \* what the last read of the halt file said: no, clear, halted
+  owed,         \* a cancel was answered and its row is not written yet
   carry         \* quantity skipped so far, when KeepQty is off
 
+journal == <<disk, torn>>
 venue == <<known, orders, units, filled, gone>>
-world == <<halt, over>>
-run == <<want, state, next, asked, cancels, answer, carry>>
-vars == <<disk, torn, venue, world, bad, at, run>>
+world == <<halt, over, byPlan>>
+run == <<want, state, next, asked, cancels, own, answer, look, owed, carry>>
+vars == <<journal, venue, world, bad, at, run>>
 
 Slices == 0..(N - 1)
 Zero == [i \in Slices |-> 0]
+None == [i \in Slices |-> FALSE]
 Bad == bad < MaxBad /\ bad' = bad + 1
 
 Init ==
   /\ disk = "none" /\ torn = FALSE
   /\ known = [i \in Slices |-> "new"]
-  /\ orders = Zero /\ units = Zero
-  /\ filled = [i \in Slices |-> FALSE] /\ gone = [i \in Slices |-> FALSE]
-  /\ halt = FALSE /\ over = FALSE /\ bad = 0
+  /\ orders = Zero /\ units = Zero /\ filled = None /\ gone = None
+  /\ halt = FALSE /\ over = FALSE /\ bad = 0 /\ byPlan \in BOOLEAN
   /\ want = "a" /\ at = "off" /\ state = "none" /\ next = 0
-  /\ asked = Zero /\ cancels = Zero /\ answer = "none" /\ carry = 0
+  /\ asked = Zero /\ cancels = Zero /\ own = None
+  /\ answer = "none" /\ look = "no" /\ owed = FALSE /\ carry = 0
 
-(* The process starts, for the parent "a" or, by mistake, under the same id for "b". *)
+(* ExecutionRuntime.run, for the parent "a" or, by mistake, under the same id for "b". *)
 Start(c) ==
   /\ at = "off" /\ at' = "reading" /\ want' = c
   /\ IF c = "a" THEN bad' = bad ELSE Bad
-  /\ UNCHANGED <<disk, torn, venue, world, state, next, asked, cancels, answer, carry>>
+  /\ UNCHANGED <<journal, venue, world, state, next, asked, cancels, own, answer, look, owed, carry>>
 
 Readable == CheckPlan => (~torn /\ disk \in {"none", want})
 
-(* EXEC_PARENT_CONFLICT: another content, or a torn line. Nothing changes. *)
+(* EXEC_PARENT_CONFLICT: another content, or a torn line. *)
 Conflict ==
   /\ at = "reading" /\ ~Readable
   /\ at' = "off"
-  /\ UNCHANGED <<disk, torn, venue, world, bad, run>>
+  /\ UNCHANGED <<journal, venue, world, bad, run>>
 
+(* The row `plan`. *)
 PlanRow ==
-  /\ at = (IF PlanFirst THEN "reading" ELSE "first") /\ Readable /\ disk = "none"
+  /\ at = (IF PlanFirst THEN "reading" ELSE "late_plan") /\ Readable /\ disk = "none"
   /\ disk' = want
   /\ at' = (IF PlanFirst THEN "planned" ELSE "deciding")
   /\ UNCHANGED <<torn, venue, world, bad, run>>
@@ -84,20 +92,86 @@ Begin ==
   /\ \/ at = "planned"
      \/ at = "reading" /\ Readable /\ (disk # "none" \/ ~PlanFirst)
   /\ at' = "deciding" /\ state' = "PLANNED" /\ next' = 0
-  /\ asked' = Zero /\ cancels' = Zero /\ answer' = "none" /\ carry' = 0
-  /\ UNCHANGED <<disk, torn, venue, world, bad, want>>
+  /\ asked' = Zero /\ cancels' = Zero /\ own' = None
+  /\ answer' = "none" /\ look' = "no" /\ owed' = FALSE /\ carry' = 0
+  /\ UNCHANGED <<journal, venue, world, bad, want>>
 
-(* The algorithm sends the next slice: the row `slice_due`. *)
-Due ==
-  /\ at = "deciding" /\ next < N /\ ~over
+(* MarketSource.snapshot, right after the clock was read. The clock is not read again before the *)
+(* submit, so the window may end between the two.                                                *)
+Snapshot ==
+  /\ at = "deciding" /\ (next < N => ~over)
+  /\ at' = "pricing"
+  /\ UNCHANGED <<journal, venue, world, bad, run>>
+
+(* ExecutionAlgo.decide answers Send, Wait, Finish, Refuse, or something that is refused. *)
+Send ==
+  /\ at = "pricing" /\ next < N
   /\ at' = "due"
-  /\ UNCHANGED <<disk, torn, venue, world, bad, run>>
+  /\ UNCHANGED <<journal, venue, world, bad, run>>
+
+Wait ==
+  /\ at = "pricing" /\ at' = "deciding"
+  /\ UNCHANGED <<journal, venue, world, bad, run>>
+
+Finished ==
+  /\ \/ at = "pricing" /\ next = N /\ bad' = bad
+     \/ at = "pricing" /\ next < N /\ Bad
+     \/ at = "answered" /\ answer = "halted" /\ ~HaltStops /\ bad' = bad
+     \/ at = "off" /\ state = "STOPPED" /\ ~Final /\ bad' = bad
+  /\ at' = "closing"
+  /\ UNCHANGED <<journal, venue, world, run>>
+
+Refuse ==
+  /\ at = "pricing" /\ Bad /\ at' = "stopping"
+  /\ UNCHANGED <<journal, venue, world, run>>
+
+Deviate ==
+  /\ at = "pricing" /\ Bad /\ at' = "refused"
+  /\ UNCHANGED <<journal, venue, world, run>>
+
+(* The sending phase is over: the algorithm has finished, or the window has. *)
+Closing == at = "closing" \/ (at = "deciding" /\ next < N /\ over)
+
+(* ConnectorService.halted, read by _cancel_own before it cancels. *)
+Look ==
+  /\ at = "due" \/ (Closing /\ over)
+  /\ ~owed /\ answer \notin {"error", "halted"}
+  /\ look' = (IF halt THEN "halted" ELSE "clear")
+  /\ at' = (IF Closing THEN "closing" ELSE at)
+  /\ UNCHANGED <<journal, venue, world, bad, want, state, next, asked, cancels, own, answer, owed, carry>>
+
+Rests(i) == orders[i] > 0 /\ ~filled[i] /\ ~gone[i]
+
+(* ConnectorService.cancel for a child of this attempt: before the next slice, or at the end.     *)
+(* ORDER_UNKNOWN says that no such order rests, as after a fill in between: the run goes on.      *)
+Cancel(i) ==
+  /\ \/ at \in {"due", "closing"} /\ look = "clear" /\ ~owed
+     \/ at = "closing" /\ (~HaltStops \/ ~Final)
+  /\ own[i]
+  /\ cancels' = [cancels EXCEPT ![i] = @ + 1]
+  /\ \/ /\ Rests(i) /\ gone' = [gone EXCEPT ![i] = TRUE] /\ own' = [own EXCEPT ![i] = FALSE]
+        /\ answer' = "cancelled" /\ owed' = TRUE /\ at' = at /\ bad' = bad
+     \/ /\ gone' = gone /\ own' = [own EXCEPT ![i] = FALSE]
+        /\ answer' = "not open" /\ owed' = owed /\ at' = at
+        /\ IF Rests(i) THEN Bad ELSE bad' = bad
+     \/ /\ gone' = gone /\ own' = own /\ Bad
+        /\ answer' \in {"error", "halted"} /\ owed' = owed /\ at' = "answered"
+  /\ UNCHANGED <<journal, known, orders, units, filled, world, want, state, next, asked, look, carry>>
+
+(* The row `cancel_sent`. *)
+CancelRow ==
+  /\ owed /\ at \in {"due", "closing"} /\ owed' = FALSE
+  /\ UNCHANGED <<journal, venue, world, bad, at, want, state, next, asked, cancels, own, answer, look, carry>>
+
+(* ConnectorService.submit, one action for each kind of answer. *)
+MayAsk == at = "due" /\ ~owed
 
 Asked(what) ==
   /\ asked' = [asked EXCEPT ![next] = @ + 1]
-  /\ answer' = what /\ state' = "RUNNING"
+  /\ own' = [own EXCEPT ![next] = what \in {"sent", "duplicate"}]
+  /\ answer' = what /\ state' = "RUNNING" /\ look' = "no"
   /\ at' = "answered"
-  /\ UNCHANGED <<disk, torn, filled, gone, over, want, next, cancels>>
+  /\ UNCHANGED <<journal, filled, gone, over, byPlan, want, next, cancels, owed>>
 
 Placed ==
   /\ orders' = [orders EXCEPT ![next] = @ + 1]
@@ -105,78 +179,83 @@ Placed ==
 
 Free == known[next] = "new" \/ ~SameId
 
-(* ConnectorService.submit, one action for each kind of answer. *)
 Sent ==
-  /\ at = "due" /\ ~halt /\ Free
+  /\ MayAsk /\ ~halt /\ Free
   /\ Placed /\ known' = [known EXCEPT ![next] = "acked"]
   /\ Asked("sent") /\ UNCHANGED <<halt, bad, carry>>
 
 Duplicate ==
-  /\ at = "due" /\ ~halt /\ ~Free /\ known[next] = "acked"
+  /\ MayAsk /\ ~halt /\ ~Free /\ known[next] = "acked"
   /\ Asked("duplicate") /\ UNCHANGED <<known, orders, units, halt, bad, carry>>
 
+(* ORDER_DUPLICATE: the touch has moved, so the child has another price under its old id. *)
+OtherPrice ==
+  /\ MayAsk /\ ~halt /\ ~Free /\ ~byPlan
+  /\ Asked("other") /\ UNCHANGED <<known, orders, units, halt, bad, carry>>
+
 CapRefusal ==
-  /\ at = "due" /\ ~halt /\ Free /\ Bad
+  /\ MayAsk /\ ~halt /\ Bad
   /\ carry' = (IF KeepQty THEN carry ELSE carry + 1)
   /\ Asked("cap") /\ UNCHANGED <<known, orders, units, halt>>
 
-(* A venue error. The order may be there or not, and the service may know which or not. *)
+(* A venue error. The order may be there or not, and the service may know which or not. An id of  *)
+(* which nobody knows whether it was sent is ORDER_UNKNOWN for ever.                               *)
 VenueError ==
-  /\ at = "due" /\ ~halt
+  /\ MayAsk /\ ~halt
   /\ \/ UNCHANGED <<known, orders, units>> /\ (IF known[next] = "unknown" THEN bad' = bad ELSE Bad)
      \/ Free /\ Bad /\ known' = [known EXCEPT ![next] = "unknown"] /\ UNCHANGED <<orders, units>>
      \/ Free /\ Bad /\ known' = [known EXCEPT ![next] = "unknown"] /\ Placed
   /\ Asked("error") /\ UNCHANGED <<halt, carry>>
 
 Halted ==
-  /\ at = "due" /\ halt
+  /\ MayAsk /\ halt
   /\ Asked("halted") /\ UNCHANGED <<known, orders, units, halt, bad, carry>>
 
-(* The row after the answer: slice_sent, slice_duplicate, slice_skipped, slice_failed. *)
+(* A read of the service or of the market fails: snapshot, open_orders, fills. *)
+ReadFails ==
+  /\ at \in {"deciding", "pricing", "due", "closing"} /\ ~owed /\ Bad
+  /\ answer' \in {"error", "halted"} /\ at' = "answered"
+  /\ UNCHANGED <<journal, venue, world, want, state, next, asked, cancels, own, look, owed, carry>>
+
+(* The row after an answer: slice_sent, slice_duplicate, slice_skipped. *)
 Row ==
   /\ at = "answered"
   /\ \/ answer \in {"sent", "duplicate", "cap"}
-     \/ answer = "error" /\ ~ErrorStops
+     \/ answer = "error" /\ ~ErrorStops /\ next < N
   /\ next' \in {next + 1} \cup (IF answer = "cap" /\ ~Skips THEN {next} ELSE {})
-  /\ at' = (IF ~PlanFirst /\ disk = "none" THEN "first" ELSE "deciding")
-  /\ UNCHANGED <<disk, torn, venue, world, bad, want, state, asked, cancels, answer, carry>>
+  /\ at' = (IF ~PlanFirst /\ disk = "none" THEN "late_plan" ELSE "deciding")
+  /\ UNCHANGED <<journal, venue, world, bad, want, state, asked, cancels, own, answer, look, owed, carry>>
 
-(* The row `run_stopped`: after an error or a halt, or when the algorithm refuses. *)
+(* The row `slice_failed`. *)
+FailedRow ==
+  /\ at = "answered" /\ answer = "error" /\ next < N
+  /\ at' = "stopping"
+  /\ UNCHANGED <<journal, venue, world, bad, run>>
+
+(* The row `run_stopped`: after a halt, an error or a refusal of the algorithm. *)
 Stop ==
-  /\ \/ at \in {"answered", "closing"} /\ answer \in {"error", "halted"} /\ bad' = bad
-     \/ at \in {"deciding", "closing"} /\ Bad
-     \/ at = "answered" /\ answer = "cap" /\ ~Skips /\ bad' = bad
+  /\ \/ at = "stopping"
+     \/ at = "answered" /\ answer \in {"halted", "other"}
+     \/ at = "answered" /\ answer = "error" /\ next = N
+     \/ at = "answered" /\ answer = "cap" /\ ~Skips
   /\ state' = "STOPPED" /\ at' = "off"
-  /\ UNCHANGED <<disk, torn, venue, world, want, next, asked, cancels, answer, carry>>
+  /\ UNCHANGED <<journal, venue, world, bad, want, next, asked, cancels, own, answer, look, owed, carry>>
 
-(* The window has ended, every slice was handed over, or the algorithm finishes early. *)
-Close ==
-  /\ \/ at = "deciding" /\ (next = N \/ over) /\ bad' = bad
-     \/ at = "deciding" /\ next < N /\ Bad
-     \/ at = "answered" /\ answer = "halted" /\ ~HaltStops /\ bad' = bad
-     \/ at = "off" /\ state = "STOPPED" /\ ~Final /\ bad' = bad
-  /\ at' = "closing"
-  /\ UNCHANGED <<disk, torn, venue, world, run>>
-
-Rests(i) == orders[i] > 0 /\ ~filled[i] /\ ~gone[i]
-
-(* ConnectorService.cancel for a child that rests. *)
-Cancel(i) ==
-  /\ at = "closing" /\ Rests(i) /\ cancels[i] = 0
-  /\ answer \notin {"error", "halted"} \/ ~HaltStops
-  /\ cancels' = [cancels EXCEPT ![i] = 1]
-  /\ \/ gone' = [gone EXCEPT ![i] = TRUE] /\ answer' = "cancelled" /\ bad' = bad
-     \/ gone' = gone /\ answer' = "error" /\ Bad
-     \/ gone' = gone /\ halt /\ answer' = "halted" /\ bad' = bad
-  /\ UNCHANGED <<disk, torn, known, orders, units, filled, world, at, want, state, next, asked, carry>>
-
-(* The rows `run_done` and `run_expired`. *)
+(* The rows `run_done` and `run_expired`. Before them each child of this attempt that rests was  *)
+(* cancelled, unless the halt file was there. Only the children of this attempt count.            *)
 Finish ==
-  /\ at = "closing" /\ answer \notin {"error", "halted"}
-  /\ \A i \in Slices : ~Rests(i)
-  /\ state' = (IF \A i \in Slices : filled[i] THEN "DONE" ELSE "EXPIRED")
+  /\ Closing /\ ~owed /\ answer \notin {"error", "halted"}
+  /\ look = "halted" \/ \A i \in Slices : ~(own[i] /\ Rests(i))
+  /\ state' = (IF \A i \in Slices : asked[i] > 0 /\ filled[i] THEN "DONE" ELSE "EXPIRED")
   /\ at' = "off"
-  /\ UNCHANGED <<disk, torn, venue, world, bad, want, next, asked, cancels, answer, carry>>
+  /\ UNCHANGED <<journal, venue, world, bad, want, next, asked, cancels, own, answer, look, owed, carry>>
+
+(* An error that is no answer of the service, such as a call that is cancelled, ends the process  *)
+(* without a last row.                                                                             *)
+Raise ==
+  /\ at # "off" /\ (IF at = "refused" THEN bad' = bad ELSE Bad)
+  /\ at' = "off"
+  /\ UNCHANGED <<journal, venue, world, run>>
 
 (* The process dies, between two steps or in the middle of a row. *)
 Crash ==
@@ -186,48 +265,62 @@ Crash ==
 
 Fill(i) ==
   /\ Rests(i) /\ filled' = [filled EXCEPT ![i] = TRUE]
-  /\ UNCHANGED <<disk, torn, known, orders, units, gone, world, bad, at, run>>
+  /\ UNCHANGED <<journal, known, orders, units, gone, world, bad, at, run>>
 
 (* A person halts the account, or lifts the halt. *)
 Halt ==
   /\ ~halt /\ Bad /\ halt' = TRUE
-  /\ UNCHANGED <<disk, torn, venue, over, at, run>>
+  /\ UNCHANGED <<journal, venue, over, byPlan, at, run>>
 
 Resume ==
   /\ halt /\ halt' = FALSE
-  /\ UNCHANGED <<disk, torn, venue, over, bad, at, run>>
+  /\ UNCHANGED <<journal, venue, over, byPlan, bad, at, run>>
 
 WindowEnds ==
   /\ ~over /\ over' = TRUE
-  /\ UNCHANGED <<disk, torn, venue, halt, bad, at, run>>
+  /\ UNCHANGED <<journal, venue, halt, byPlan, bad, at, run>>
 
 Next ==
   \/ \E c \in {"a", "b"} : Start(c)
   \/ Conflict
   \/ PlanRow
   \/ Begin
-  \/ Due
+  \/ Snapshot
+  \/ Send
+  \/ Wait
+  \/ Finished
+  \/ Refuse
+  \/ Deviate
+  \/ Look
+  \/ \E i \in Slices : Cancel(i)
+  \/ CancelRow
   \/ Sent
   \/ Duplicate
+  \/ OtherPrice
   \/ CapRefusal
   \/ VenueError
   \/ Halted
+  \/ ReadFails
   \/ Row
+  \/ FailedRow
   \/ Stop
-  \/ Close
-  \/ \E i \in Slices : Cancel(i)
   \/ Finish
+  \/ Raise
   \/ Crash
   \/ \E i \in Slices : Fill(i)
   \/ Halt
   \/ Resume
   \/ WindowEnds
 
-(* What must happen sooner or later: a live process goes on, somebody starts it again and lifts a halt. *)
-Goes == Conflict \/ PlanRow \/ Begin \/ Due \/ Sent \/ Duplicate \/ Halted \/ Row \/ Stop \/ Close \/ Finish
+(* What must happen sooner or later: a live process goes on, the algorithm sends what is due and   *)
+(* finishes, and somebody starts the run again and lifts a halt.                                   *)
+Goes ==
+  \/ Conflict \/ PlanRow \/ Begin \/ Snapshot \/ CancelRow \/ Row \/ FailedRow \/ Stop \/ Finish
+  \/ Raise /\ at = "refused"
 Fair ==
   /\ WF_vars(Goes)
-  /\ WF_vars(\E i \in Slices : Cancel(i))
+  /\ SF_vars(Send \/ (next = N /\ Finished))
+  /\ WF_vars(Sent \/ Duplicate \/ Halted \/ (VenueError /\ known[next] = "unknown"))
   /\ WF_vars(Start("a"))
   /\ WF_vars(Resume)
 
