@@ -1,5 +1,5 @@
 ----------------------------- MODULE ExecRules -----------------------------
-(* What a run of a parent order promises: rules EXE-R1 and EXE-R2 of          *)
+(* What a run of a parent order promises: rules EXE-R1, EXE-R2 and EXE-R9 of  *)
 (* logic.json, from Spec 35 sections 6, 7, 10 and 11. Statements only.        *)
 EXTENDS Exec
 
@@ -14,17 +14,27 @@ EXE_R1_PLAN_FIRST == [][\A i \in Slices : Asks(i) => disk = want /\ ~torn]_vars
 (* EXE-R1: however often the run dies and starts again, a child is one order. *)
 EXE_R1_ONCE == \A i \in Slices : orders[i] <= 1
 
-(* EXE-R1: a child that was sent answers `duplicate`; only a halt or an error comes before that. *)
-EXE_R1_DUPLICATE ==
-  [][\A i \in Slices : Asks(i) /\ known[i] = "acked" => answer' \in {"duplicate", "halted", "error"}]_vars
+(* EXE-R1: a child that was sent answers `duplicate`. Only a refusal of the service, which sends *)
+(* nothing, may come before that answer.                                                         *)
+Repeats == \A i \in Slices : Asks(i) /\ known[i] = "acked" =>
+             answer' \in {"duplicate", "halted", "cap", "error"}
+EXE_R1_DUPLICATE == [][Repeats]_vars
 
 (* EXE-R1: a rerun sends the children that are missing. It cannot when the window is over, when *)
 (* a line of the journal is torn, when the plan is another parent's, or when nobody knows       *)
-(* whether an order reached the venue.                                                          *)
-EXE_R1_EACH_SENT ==
-  <>(\/ \A i \in Slices : orders[i] = 1
-     \/ over \/ torn \/ disk = "b"
-     \/ \E i \in Slices : known[i] = "unknown")
+(* whether an order reached the venue. An attempt that was refused a child, or whose algorithm  *)
+(* finished early, waits for its orders until the window ends.                                  *)
+Short == at = "closing" /\ (next < N \/ \E i \in Slices : asked[i] = 1 /\ orders[i] = 0)
+EachSent ==
+  \/ \A i \in Slices : orders[i] = 1
+  \/ over \/ torn \/ disk = "b"
+  \/ \E i \in Slices : known[i] = "unknown"
+  \/ Short
+EXE_R1_EACH_SENT == <>EachSent
+
+(* EXE-R9: EXE-R1 for the algorithms whose child price the plan fixes. *)
+EXE_R9_DUPLICATE == [][byPlan => Repeats]_vars
+EXE_R9_EACH_SENT == <>(byPlan => EachSent)
 
 (* EXE-R2: DONE, EXPIRED and STOPPED are never left, and nothing is written at the venue in them. *)
 (* Only a new process, which begins a new attempt, takes the parent up again.                     *)
@@ -36,9 +46,9 @@ EXE_R2_FINAL ==
 (* EXE-R2: after CONNECTOR_HALTED, and after a venue error, this attempt asks the service for *)
 (* nothing more: no submit, no retry, no cancel. It ends STOPPED.                             *)
 EXE_R2_QUIET ==
-  [][(answer \in {"halted", "error"}) =>
+  [][(answer \in {"halted", "error", "other"}) =>
        /\ \A i \in Slices : ~Asks(i) /\ ~Cancels(i)
-       /\ state' # state => state' = "STOPPED" \/ state \in Ended \/ at \in {"reading", "planned"}]_vars
+       /\ state' # state => state' = "STOPPED" \/ at \in {"reading", "planned"}]_vars
 
 (* EXE-R2: an attempt hands a child to the service once: no answer makes it try again. *)
 EXE_R2_NO_RETRY == \A i \in Slices : asked[i] <= 1
