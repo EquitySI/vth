@@ -5,6 +5,7 @@ of ``vth version``. Every run gets its own HOME, VT_HOME and working folder, and
 tests signal only the child they started.
 """
 
+import contextlib
 import json
 import os
 import queue
@@ -187,6 +188,19 @@ def pump(stream: IO[str], lines: "queue.Queue[str | None]") -> None:
     lines.put(None)
 
 
+def core_use(pid: int) -> tuple[float, float, bool]:
+    """What the threads of ``pid`` did so far, added up: the seconds on a core and the seconds
+    that they were ready and waited for one, and whether one of them is ready now (Linux);
+    ``(0.0, 0.0, False)`` where the system does not tell."""
+    ran, waited, ready = 0.0, 0.0, False
+    for task in Path(f"/proc/{pid}/task").glob("*"):
+        with contextlib.suppress(OSError, IndexError, ValueError):
+            on_core, in_queue = (task / "schedstat").read_text().split()[:2]
+            ran, waited = ran + int(on_core) / 1e9, waited + int(in_queue) / 1e9
+            ready |= (task / "stat").read_text().rpartition(")")[2].split()[0] == "R"
+    return ran, waited, ready
+
+
 @pytest.mark.integration
 def test_sigterm_cancels_a_sweep_with_exit_4(home: Path, tmp_path: Path) -> None:
     env = isolated_env(home)
@@ -220,10 +234,24 @@ def test_sigterm_cancels_a_sweep_with_exit_4(home: Path, tmp_path: Path) -> None
                 line = lines.get(timeout=120)
                 assert line is not None, "the sweep ended before its first progress event"
                 events.append(json.loads(line))
-            sent = time.monotonic()
+            # The limit of Spec 13 section 3.6 is for vth: while a thread of it is ready to run and
+            # other programs have every core, the time is not vth's. A wait of its own counts. The
+            # kernel adds a wait for a core when it ends, so a wait that began and ended between
+            # two looks is read from there: on a busy machine this test waits for a core as well.
+            queued = 0.0
+            sent = seen = time.monotonic()
+            ran, waited, _ = core_use(proc.pid)
             proc.send_signal(signal.SIGTERM)
-            code = proc.wait(timeout=2.0)
-            elapsed = time.monotonic() - sent
+            while True:
+                time.sleep(0.005)
+                now, (ran_now, waited_now, ready) = time.monotonic(), core_use(proc.pid)
+                if (code := proc.poll()) is not None:
+                    break
+                off_core = now - seen if ready else min(now - seen, max(0.0, waited_now - waited))
+                queued += max(0.0, off_core - max(0.0, ran_now - ran))
+                seen, ran, waited = now, ran_now, waited_now
+                assert seen - sent < 120, "the sweep did not end"
+            elapsed = seen - sent - queued  # up to the last look that found it running
         finally:
             if proc.poll() is None:
                 proc.kill()

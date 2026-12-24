@@ -1,14 +1,17 @@
 """The gateway runs commands in process and streams their events (Spec 28 section 3)."""
 
 import json
+import os
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
 from tests.cli.test_chat import _make_fake_agy
-from tests.cli.test_harness_program_caller import seed_harness
+from tests.cli.test_harness_program_caller import seed_harness, stand_in_harnesses
 from vector_trading.server.app import create_app
 from vector_trading.services.settings import load_settings
 
@@ -55,15 +58,27 @@ def test_the_command_list_matches_the_registry(client: TestClient) -> None:
     assert "serve" not in names
 
 
-def test_chat_harnesses_through_gateway(client: TestClient) -> None:
+def test_chat_harnesses_through_gateway(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Regression test: 'chat harnesses' and 'chat harnesses list' work through gateway."""
+    stand_in_harnesses(monkeypatch, agy="1.6.2")
+    started: list[str] = []
+    popen = subprocess.Popen
+
+    def recorded(argv: Any, *args: Any, **options: Any) -> Any:
+        started.append(argv if isinstance(argv, str) else os.fspath(argv[0]))
+        return popen(argv, *args, **options)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(subprocess, "Popen", recorded)
     res = client.post("/api/v1/cli", json={"argv": ["chat", "harnesses"]})
     assert res.status_code == 200
     out = res.json()
     assert out["ok"] is True
     assert out["schema"] == "vt.chat.harnesses.v1"
     assert "items" in out["data"]
-    assert any(h["name"] == "agy" for h in out["data"]["items"])
+    [agy] = [h for h in out["data"]["items"] if h["name"] == "agy"]
+    assert (agy["status"], agy["path"], agy["version"]) == ("ready", "/stand-in/agy", "1.6.2")
 
     res_list = client.post("/api/v1/cli", json={"argv": ["chat", "harnesses", "list"]})
     assert res_list.status_code == 200
@@ -71,6 +86,9 @@ def test_chat_harnesses_through_gateway(client: TestClient) -> None:
     assert out_list["ok"] is True
     assert out_list["schema"] == "vt.chat.harnesses.v1"
     assert out_list["data"] == out["data"]
+    # The server warms up its completions in the background, with a helper in this Python.
+    others = [program for program in started if not Path(program).name.startswith("python")]
+    assert others == [], "a harness of this computer was started"
 
 
 def test_chat_send_stream_deltas_through_gateway(client: TestClient) -> None:

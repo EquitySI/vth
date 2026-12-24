@@ -370,6 +370,12 @@ class QwenDriver(Driver):
                     terminate_process_tree(proc)
                     return
 
+        # ``cancel`` finds this send before its process exists, so a Stop right after the start of
+        # the process still ends it.
+        with self._lock:
+            self._active_proc = None
+            self._active_cancel = cancelled
+
         try:
             proc = subprocess.Popen(  # noqa: S603
                 argv,
@@ -382,11 +388,14 @@ class QwenDriver(Driver):
                 **spawn_options(request),
             )
         except Exception as exc:
+            with self._lock:
+                if self._active_cancel is cancelled:
+                    self._active_cancel = None
             raise ConfigError(f"Failed to start harness '{binary_path}': {exc}") from exc
 
         with self._lock:
-            self._active_proc = proc
-            self._active_cancel = cancelled
+            if self._active_cancel is cancelled:  # a newer send keeps its own
+                self._active_proc = proc
 
         watcher_thread = threading.Thread(
             target=watch_cancel, args=(proc,), name="qwen-cancel-watch", daemon=True
@@ -473,8 +482,8 @@ class QwenDriver(Driver):
             stop_watcher.set()
             watcher_thread.join(timeout=0.5)
             with self._lock:
-                self._active_proc = None
                 if self._active_cancel is cancelled:
+                    self._active_proc = None
                     self._active_cancel = None
 
         proc.wait()

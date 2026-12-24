@@ -54,7 +54,7 @@ KEEP = 500
 READ_DAYS = 30
 MAX_DAYS = 90
 BUSY_SECONDS = 5
-WAL_PAUSE_SECONDS = 0.01  # between two tries of the switch to WAL
+BUSY_PAUSE_SECONDS = 0.002  # between two tries of a statement that found the file busy
 SCAN_LIMIT = 4096  # characters of a text that are read at all
 
 ID_RE = re.compile(r"al_[0-9]{1,18}")
@@ -243,23 +243,41 @@ def _retain(conn: sqlite3.Connection, now: datetime) -> None:
     )
 
 
-def _switch_to_wal(conn: sqlite3.Connection) -> None:
-    """Put the file in WAL mode, waiting up to ``BUSY_SECONDS`` for other openers.
-
-    SQLite fails this statement at once, without its busy handler, while another connection
-    holds the write lock, as a second process's ``migrate`` does on a new file.
-    """
+def _once_free(conn: sqlite3.Connection, statement: str) -> None:
+    """Run ``statement``, trying again every ``BUSY_PAUSE_SECONDS`` while the file is busy, for
+    up to ``BUSY_SECONDS``."""
     deadline = time.monotonic() + BUSY_SECONDS
     while True:
         try:
-            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute(statement)
             return
         except sqlite3.OperationalError as exc:
             # The low byte is the primary code of an extended one.
             busy = exc.sqlite_errorcode & 0xFF == sqlite3.SQLITE_BUSY
             if not busy or time.monotonic() >= deadline:
                 raise
-        time.sleep(WAL_PAUSE_SECONDS)
+        time.sleep(BUSY_PAUSE_SECONDS)
+
+
+def _switch_to_wal(conn: sqlite3.Connection) -> None:
+    """Put the file in WAL mode, waiting for other openers.
+
+    SQLite fails this statement at once, without its busy handler, while another connection
+    holds the write lock, as a second process's ``migrate`` does on a new file.
+    """
+    _once_free(conn, "PRAGMA journal_mode=WAL")
+
+
+def _begin(conn: sqlite3.Connection, statement: str) -> None:
+    """Begin a transaction, waiting for other writers in short, even steps.
+
+    SQLite's own busy handler backs off to one look every 100 ms. While other processes write
+    one after another, each for a moment, those looks keep missing the free moments until the
+    time is up, and the alert would be lost.
+    """
+    conn.execute("PRAGMA busy_timeout=0")
+    _once_free(conn, statement)
+    conn.execute(f"PRAGMA busy_timeout={int(BUSY_SECONDS * 1000)}")
 
 
 class AlertStore:
@@ -284,7 +302,7 @@ class AlertStore:
                 conn.row_factory = sqlite3.Row
                 if conn.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
                     _switch_to_wal(conn)
-                conn.execute(begin)
+                _begin(conn, begin)
                 try:
                     yield conn
                     conn.execute("COMMIT")

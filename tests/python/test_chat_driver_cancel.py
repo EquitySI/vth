@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import os
 import stat
+import subprocess
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -140,3 +142,74 @@ def test_the_driver_cancel_reaches_the_newest_send_after_an_older_one_ended(
     driver.cancel()
 
     assert isinstance(second.ended(), CancelledError)
+
+
+@pytest.mark.parametrize("driver_class", DRIVERS, ids=lambda cls: cls.__name__)
+def test_a_driver_cancel_right_after_the_process_started_ends_the_send(
+    driver_class: type[Driver], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sending thread is held between the start of the process and the driver's next step."""
+    started, release = threading.Event(), threading.Event()
+    popen = subprocess.Popen
+
+    def held(argv: list[str], **options: Any) -> Any:
+        proc = popen(argv, **options)
+        if argv[1:] != ["models"]:  # the model list is asked before the send starts
+            started.set()
+            release.wait()
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", held)
+    monkeypatch.setattr(driver_class, "live_model_ids", lambda *_args, **_options: None)
+    driver = driver_class()
+    call = Call(driver, tmp_path, "held", Gate())
+    try:
+        assert started.wait(WAIT), "the harness did not start"
+        driver.cancel()
+    finally:
+        release.set()
+
+    assert isinstance(call.ended(), CancelledError)
+
+
+@pytest.mark.parametrize("driver_class", DRIVERS, ids=lambda cls: cls.__name__)
+def test_an_older_send_that_starts_slowly_does_not_take_the_cancel_of_a_newer_one(
+    driver_class: type[Driver], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first send is held right after the start of its process, until the second one runs."""
+    first_started, release = threading.Event(), threading.Event()
+    popen = subprocess.Popen
+
+    def held(argv: list[str], **options: Any) -> Any:
+        proc = popen(argv, **options)
+        if "harness_first" in str(argv[0]):
+            first_started.set()
+            release.wait()
+        return proc
+
+    def watchers() -> int:
+        return sum(thread.name.endswith("-cancel-watch") for thread in threading.enumerate())
+
+    monkeypatch.setattr(subprocess, "Popen", held)
+    monkeypatch.setattr(driver_class, "live_model_ids", lambda *_args, **_options: None)
+    before = watchers()
+    driver = driver_class()
+    first_token = Gate()
+    first = Call(driver, tmp_path, "first", first_token)
+    try:
+        assert first_started.wait(WAIT), "the first harness did not start"
+        second = Call(driver, tmp_path, "second", Gate())
+        second.pid()
+    finally:
+        release.set()
+    deadline = time.monotonic() + WAIT
+    while watchers() < before + 2:  # the held send went on past its own store
+        assert time.monotonic() < deadline, "the first send did not go on"
+        time.sleep(0.01)
+
+    driver.cancel()
+
+    assert isinstance(second.ended(), CancelledError)
+    assert first.thread.is_alive(), "the cancel of the second send ended the first send"
+    first_token.opened.set()
+    assert isinstance(first.ended(), CancelledError)

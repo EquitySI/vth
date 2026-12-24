@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from tests.cli.conftest import Out
-from tests.cli.test_harness_program_caller import as_person, seed_harness
+from tests.cli.test_harness_program_caller import as_person, seed_harness, stand_in_harnesses
 from tests.python.test_chat_items import BEARER, CLAUDE_STREAM, CODEX_STREAM, SECRET
 
 
@@ -471,7 +471,10 @@ def test_raw_devin_text_that_looks_like_a_vth_sentence_is_rebuilt(
 
 
 @posix_only
-def test_a_failed_turn_then_a_good_one(pbt: Callable[..., Out], home: Path) -> None:
+def test_a_failed_turn_then_a_good_one(
+    pbt: Callable[..., Out], home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stand_in_harnesses(monkeypatch, claude="9.9.9 (fake)")
     fake = _fake_cli(home, "claude", "stderr")
     seed_harness(home, "claude", fake)
     assert _last_turns(pbt)["claude"] is None

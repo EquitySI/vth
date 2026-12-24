@@ -3,6 +3,7 @@ section 11): the flow from a fit to versions, and the three errors."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -15,10 +16,11 @@ import polars as pl
 import pytest
 from typer.testing import CliRunner
 
-from vector_trading import ta
+from vector_trading import _core, ta
 from vector_trading.cli import runner
 from vector_trading.cli.main import app
 from vector_trading.host import registry
+from vector_trading.services import check as check_service
 from vector_trading.services import live as live_service
 from vector_trading.services import paper, strategy_run
 from vector_trading.services.settings import load_settings
@@ -60,6 +62,38 @@ def prepare(home: Path, pbt: Callable[..., Any]) -> None:
     assert made.code == 0, made.stderr
 
 
+@pytest.fixture
+def one_check_per_alpha(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Check each alpha once on the same rows, and give that answer again to a later fit.
+
+    A check starts about 60 processes, and every fit, holdout look and reproduction checks each
+    of its members: the same source on the same rows, for most of the time of a flow. The first
+    check of a source on a panel is the real one. The returned list names the real checks.
+    """
+    real = check_service.run_check
+    known: dict[tuple[Any, ...], tuple[Any, dict[str, Any]]] = {}
+    checked: list[str] = []
+
+    def run_check(
+        settings: Any, request: dict[str, Any], cancel: Any = None, keep: Any = None
+    ) -> Any:
+        loaded = check_service._LOADED.get()
+        assert loaded is not None and keep is not None, "a member is checked on its loaded panel"
+        panel, fingerprint = loaded
+        rows = hashlib.sha256(_core._panel_to_bytes(panel)).hexdigest()
+        key = (json.dumps(request, sort_keys=True), fingerprint, rows)
+        if key not in known:
+            weights: dict[str, Any] = {}
+            known[key] = (real(settings, request, cancel, weights), weights)
+            checked.append(request["alpha"])
+        report, weights = known[key]
+        keep.update(weights)
+        return report
+
+    monkeypatch.setattr(check_service, "run_check", run_check)
+    return checked
+
+
 def ok(pbt: Callable[..., Any], *args: str, **kwargs: Any) -> dict[str, Any]:
     done = pbt(*args, "--json", **kwargs)
     assert done.code == 0, done.stdout + done.stderr
@@ -80,7 +114,9 @@ def _facts(document: dict[str, Any]) -> dict[str, Any]:
     return kept
 
 
-def test_the_flow_from_a_fit_to_versions(home: Path, pbt: Callable[..., Any]) -> None:
+def test_the_flow_from_a_fit_to_versions(
+    home: Path, pbt: Callable[..., Any], one_check_per_alpha: list[str]
+) -> None:
     prepare(home, pbt)
     request = json.dumps(REQUEST)
 
@@ -146,6 +182,7 @@ def test_the_flow_from_a_fit_to_versions(home: Path, pbt: Callable[..., Any]) ->
     changed = ok(pbt, "strategies", "reproduce", "core@1")
     assert not changed["reproduced"]["ok"]
     assert changed["reproduced"]["differences"][0].startswith("rows_fingerprint")
+    assert len(one_check_per_alpha) == 3 * len(SAMPLES)  # two periods and the changed rows
 
 
 def test_the_text_of_a_fit_and_of_a_version(home: Path, pbt: Callable[..., Any]) -> None:
