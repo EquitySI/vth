@@ -1,5 +1,6 @@
 {
-  "schema": "vth.dataset.v1",
+  "schema": "vth.dataset.v2",
+  "version": "1.0.0",
   "requests": [
     {
       "source": "binance",

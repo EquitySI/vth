@@ -55,16 +55,15 @@ STILL_REFUSED = (
 
 @pytest.mark.parametrize("line", STILL_REFUSED)
 def test_hc_order_stays_strict_for_a_plugin(line: str) -> None:
-    for name in ("1.0.0/main.js", "1.0.0/index.html", "1.0.0/lib.mjs"):
+    for name in ("src/main.js", "src/index.html", "src/lib.mjs"):
         assert _hc("plugin", name, f'"use strict";\n{line}\n') == {"HC-ORDER"}, (name, line)
 
 
 def test_hc_order_still_passes_the_two_browser_timers_only() -> None:
     assert (
-        _hc("plugin", "1.0.0/main.js", "cancelAnimationFrame(0);\ncancelIdleCallback(1);\n")
-        == set()
+        _hc("plugin", "src/main.js", "cancelAnimationFrame(0);\ncancelIdleCallback(1);\n") == set()
     )
-    assert _hc("plugin", "1.0.0/main.js", "stopTimer(t);\nopenSymbol();\n") == set()
+    assert _hc("plugin", "src/main.js", "stopTimer(t);\nopenSymbol();\n") == set()
 
 
 def test_hc_order_is_a_plugin_rule_only() -> None:
@@ -299,7 +298,7 @@ def _profile(tmp_path: Path, folder: str, *, copy: bool) -> Path:
     entry = tmp_path / folder
     shutil.copytree(FIXTURES / "_base" / "profile", entry)
     if not copy:
-        shutil.rmtree(entry / "1.0.0")
+        shutil.rmtree(entry / "src")
     return entry
 
 
@@ -310,13 +309,13 @@ def test_every_core_profile_checks_as_a_built_in_entry(static: bool, tmp_path: P
     markets = sorted(p.stem for p in BUILTIN_DIR.glob("*.yaml"))
     assert len(markets) >= 6
     for market in markets:
-        entry = _profile(tmp_path, f"profiles/equitysi/{market.replace('_', '-')}", copy=False)
+        entry = _profile(tmp_path, f"profile/equitysi/{market.replace('_', '-')}", copy=False)
         report = check.run("profile", entry, static=static)
         assert report.findings == (), (market, report.text())
 
 
 def test_a_built_in_profile_holds_no_profile_yaml(tmp_path: Path) -> None:
-    entry = _profile(tmp_path, "profiles/equitysi/binance-spot", copy=True)
+    entry = _profile(tmp_path, "profile/equitysi/binance-spot", copy=True)
     report = check.run("profile", entry)
     assert report.rules() == {"ENT-FILE"}, report.text()
     assert "a built-in profile has no profile.yaml" in report.text()
@@ -325,8 +324,8 @@ def test_a_built_in_profile_holds_no_profile_yaml(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "folder",
     [
-        "profiles/kimnt93/binance-spot",  # only the official owner has built-ins
-        "profiles/equitysi/no-such-market",  # not a profile the core ships
+        "profile/kimnt93/binance-spot",  # only the official owner has built-ins
+        "profile/equitysi/no-such-market",  # not a profile the core ships
     ],
 )
 def test_only_an_official_core_profile_is_a_built_in(folder: str, tmp_path: Path) -> None:
@@ -336,7 +335,7 @@ def test_only_an_official_core_profile_is_a_built_in(folder: str, tmp_path: Path
 
 
 def test_an_official_profile_with_another_name_is_still_a_copy(tmp_path: Path) -> None:
-    entry = _profile(tmp_path, "profiles/equitysi/demo-market", copy=True)
+    entry = _profile(tmp_path, "profile/equitysi/demo-market", copy=True)
     assert check.run("profile", entry).findings == ()
 
 
@@ -499,9 +498,9 @@ def test_a_frame_problem_skips_the_replay(tmp_path: Path) -> None:
 
 
 def _plugin(tmp_path: Path, owner: str, permissions: list[str], **manifest: Any) -> Path:
-    folder = tmp_path / "plugins" / owner / "demo"
+    folder = tmp_path / "page" / owner / "demo"
     shutil.copytree(FIXTURES / "_base" / "plugin", folder)
-    path = folder / "1.0.0" / "vth-plugin.json"
+    path = folder / "src" / "vth-plugin.json"
     document = json.loads(path.read_text())
     document.update(permissions=["market.read", *permissions], **manifest)
     path.write_text(json.dumps(document))
@@ -531,7 +530,7 @@ def test_a_community_iframe_plugin_may_not_read_local_data(
     assert report.rules() == ({"HC-IFRAME-READ"} if found else set()), report.text()
     named = sorted(f.message.split()[1] for f in report.findings)
     assert named == sorted(found)
-    assert all(f.path == "1.0.0/vth-plugin.json" for f in report.findings)
+    assert all(f.path == "src/vth-plugin.json" for f in report.findings)
 
 
 def test_the_official_owner_may_hold_every_read_permission_in_an_iframe(tmp_path: Path) -> None:
@@ -542,9 +541,9 @@ def test_the_official_owner_may_hold_every_read_permission_in_an_iframe(tmp_path
 
 def test_a_community_worker_keeps_system_and_usage_read(tmp_path: Path) -> None:
     made = check.materialize(FIXTURES / "HC-WORKER-BROKER" / "good", tmp_path / "made")[1]
-    folder = tmp_path / "plugins" / "kimnt93" / "demo"
+    folder = tmp_path / "page" / "kimnt93" / "demo"
     shutil.copytree(made, folder)
-    path = folder / "1.0.0" / "vth-plugin.json"
+    path = folder / "src" / "vth-plugin.json"
     document = json.loads(path.read_text())
     document["permissions"] = ["system.read", "usage.read"]
     path.write_text(json.dumps(document))
@@ -555,7 +554,7 @@ def test_the_iframe_message_says_how_to_fix_it(tmp_path: Path) -> None:
     report = check.run("plugin", _plugin(tmp_path / "a", "kimnt93", ["system.read"], host_api=2))
     [finding] = report.findings
     assert finding.text() == (
-        "HC-IFRAME-READ 1.0.0/vth-plugin.json lists system.read in an iframe plugin of kimnt93: "
+        "HC-IFRAME-READ src/vth-plugin.json lists system.read in an iframe plugin of kimnt93: "
         "an iframe plugin holds it only when its owner is the official one; make the plugin a "
         "worker (runtime worker, host API 4) or remove it."
     )

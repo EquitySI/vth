@@ -1,6 +1,6 @@
 {
   "type": "plugin",
   "files": {
-    "1.0.0/extra.js": "var = ;\n"
+    "src/extra.js": "var = ;\n"
   }
 }

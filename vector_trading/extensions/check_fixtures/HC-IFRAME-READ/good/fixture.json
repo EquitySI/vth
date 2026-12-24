@@ -1,4 +1,4 @@
 {
   "type": "plugin",
-  "entry": "plugins/equitysi/demo"
+  "entry": "page/equitysi/demo"
 }

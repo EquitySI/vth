@@ -13,6 +13,7 @@ import pytest
 
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import contracts, entry, ids, images
+from vector_trading.extensions import readme as readme_module
 from vector_trading.extensions.entry import check_entry, check_image, image_header
 
 # ----------------------------------------------------------------------- image fixtures
@@ -647,3 +648,173 @@ def test_a_dataset_entry_checks_dataset_json_of_each_version() -> None:
 def test_what_is_not_a_recipe_is_refused(text: str) -> None:
     with pytest.raises(ConfigError, match=r"dataset\.json: "):
         contracts.parse_dataset(text)
+
+
+# ------------------------------------------------------------------- a README.md entry in src/
+
+FRONT = """kind: page
+title: DNSE data
+summary: OHLCV explorer for DNSE datasets.
+tags: [vth-community]
+license: MIT
+support_url: https://github.com/kimnt93/demo/issues
+changelog:
+  "1.0.0": The first version.
+"""
+
+
+def readme(body: str = "A chart.\n", more: str = "") -> str:
+    return f"---\n{FRONT}{more}---\n\n{body}"
+
+
+def readme_files(body: str = "A chart.\n", more: str = "", **files: bytes) -> dict[str, bytes]:
+    return {"README.md": readme(body, more).encode(), "src/vth-plugin.json": b"{}", **files}
+
+
+def pictures(count: int, data: bytes) -> dict[str, bytes]:
+    return {f"assets/p{n}.webp": data for n in range(count)}
+
+
+def shown(names: Any) -> str:
+    return "\n".join(f"![A picture]({name})" for name in names) + "\n"
+
+
+def test_a_readme_may_name_its_repository_and_its_former_names() -> None:
+    more = "repository: https://github.com/KimNT93/Demo\nformer_names: [old-demo, demo2]\n"
+    parsed = entry.parse_readme(readme(more=more), kind="page", identity=("kimnt93", "demo"))
+    assert parsed.repository == "https://github.com/KimNT93/Demo"
+    assert parsed.former_names == ("old-demo", "demo2")
+    plain = entry.parse_readme(readme(), kind="page")
+    assert (plain.repository, plain.former_names) == (None, ())
+    assert entry.parse_readme(readme(more=more), kind="page").repository
+    assert check_entry("page", readme_files(more=more), ["1.0.0"], base="page/kimnt93/demo")
+
+
+@pytest.mark.parametrize(
+    ("more", "match"),
+    [
+        ("repository: https://github.com/kimnt93/other\n", "repository must be"),
+        ("repository: https://github.com/other/demo\n", "repository must be"),
+        ("repository: https://gitlab.com/kimnt93/demo\n", "repository must be"),
+        ("repository: http://github.com/kimnt93/demo\n", "repository must be"),
+        ("repository: [a]\n", "repository must be a text"),
+        ("former_names: []\n", "list of 1 to 10 names"),
+        ("former_names: old\n", "former_names must be a list"),
+        ("former_names: [1]\n", "former_names must be a list"),
+        ("former_names: [Old_Name]\n", "found 'Old_Name'"),
+        (f"former_names: [{', '.join(f'n{n}' for n in range(11))}]\n", "list of 1 to 10 names"),
+        ("homepage: https://example.com\n", "unknown key homepage"),
+    ],
+)
+def test_a_wrong_repository_or_former_name_is_refused(more: str, match: str) -> None:
+    for call in (
+        lambda: entry.parse_readme(readme(more=more), kind="page", identity=("kimnt93", "demo")),
+        lambda: check_entry("page", readme_files(more=more), ["1.0.0"], base="page/kimnt93/demo"),
+    ):
+        with pytest.raises(ConfigError, match=f"entry: .*{match}"):
+            call()
+
+
+def test_the_former_names_of_a_package_follow_the_name_rule_of_a_package() -> None:
+    more = "former_names: [1st-demo]\n"
+    text = readme(more=more).replace("kind: page", "kind: execution")
+    assert entry.parse_readme(text, kind="execution").former_names == ("1st-demo",)
+    with pytest.raises(ConfigError, match="slug '1st-demo'"):
+        entry.parse_readme(text, kind="execution", package=True)
+    files = {"README.md": text.encode(), "pyproject.toml": b""}
+    with pytest.raises(ConfigError, match="slug '1st-demo'"):
+        check_entry("execution", files, ["1.0.0"])
+
+
+@pytest.mark.parametrize(
+    ("more", "match"),
+    [
+        ("cover: " + "[" * 20000 + "\n", "nested too deeply|not valid YAML"),
+        ("cover: 2026-02-31\n", "not valid YAML"),
+        ("cover: [\n", "not valid YAML"),
+    ],
+)
+def test_a_hostile_front_matter_is_refused_and_does_not_crash(more: str, match: str) -> None:
+    with pytest.raises(ConfigError, match=match):
+        entry.parse_readme(readme(more=more), kind="page")
+
+
+def test_twelve_pictures_of_the_largest_size_pass() -> None:
+    files = pictures(12, webp(4096, 2197, size=200_000))
+    assert check_entry("page", readme_files(shown(files), **files), ["1.0.0"])
+    square = {"assets/A.webp": webp(3000, 3000, size=400_000)}
+    assert check_entry("page", readme_files(shown(square), **square), ["1.0.0"])
+
+
+@pytest.mark.parametrize(
+    ("files", "match"),
+    [
+        (pictures(13, webp()), "shows 13 pictures; it may show at most 12"),
+        ({"assets/a.webp": webp(4097, 10)}, "4097x10 is over the limit of 4096 pixels a side"),
+        ({"assets/a.webp": webp(10, 4097)}, "10x4097 is over the limit"),
+        ({"assets/a.webp": webp(3000, 3001)}, "3000x3001 is over the limit"),
+        ({"assets/a.webp": webp(size=400_001)}, "400001 bytes is over the limit of 400000"),
+        ({"assets/sub/a.webp": webp()}, "a picture is a file directly in assets/"),
+        ({"assets/_a.webp": webp()}, "a picture is a file directly in assets/"),
+        ({"assets/.a.webp": webp()}, "a picture is a file directly in assets/"),
+        ({"assets/a.webp": webp(form="animated")}, "animated WebP"),
+        ({"assets/a.jpeg": jpeg()}, "extension must be"),
+        (pictures(8, webp(size=400_000)), "the images are over 3000000 bytes in total"),
+    ],
+)
+def test_a_picture_of_the_readme_that_breaks_a_rule_is_refused(
+    files: dict[str, bytes], match: str
+) -> None:
+    with pytest.raises(ConfigError, match=f"entry: .*{match}"):
+        check_entry("page", readme_files(shown(files), **files), ["1.0.0"])
+
+
+def test_the_three_megabytes_are_for_all_pictures_of_the_entry() -> None:
+    more = (
+        "cover: {file: assets/cover.webp, alt: The cover picture}\n"
+        "screenshots: [{file: assets/s.webp, alt: The first screenshot}]\n"
+    )
+    listed = {"assets/cover.webp": webp(size=300_000), "assets/s.webp": webp(size=400_000)}
+    body = pictures(6, webp(size=400_000))
+    body["assets/p5.webp"] = webp(size=300_000)
+    for names in (body, {**body, **listed}):  # a picture shown twice counts once
+        files = {**listed, **body}
+        assert check_entry("page", readme_files(shown(names), more, **files), ["1.0.0"])
+    files["assets/p5.webp"] = webp(size=300_001)
+    with pytest.raises(ConfigError, match="over 3000000 bytes in total"):
+        check_entry("page", readme_files(shown(body), more, **files), ["1.0.0"])
+
+
+PROFILE_V2 = "schema: vth.profile.v2\nversion: 1.0.0\nprofile: {market_id: my_spot, kind: spot}\n"
+
+
+def test_a_profile_in_src_states_its_version() -> None:
+    files = files_of("profile")
+    files["src/profile.yaml"] = PROFILE_V2.encode()
+    assert check_entry("profile", files, ["1.0.0"])
+    files["CHANGELOG.md"] = b"## 1.0.1\n"
+    with pytest.raises(ConfigError, match=r"src/profile\.yaml states another version than 1\.0\.1"):
+        check_entry("profile", files, ["1.0.1"])
+    files["CHANGELOG.md"] = b"## 1.0.0\n"
+    files["src/more.yaml"] = b"a: 1\n"
+    with pytest.raises(ConfigError, match="src/ of a profile holds one file only"):
+        check_entry("profile", files, ["1.0.0"])
+    with pytest.raises(ConfigError, match="src/ of a profile holds one file only"):
+        check_entry("profile", files, ["1.0.0"], files_only=True)
+
+
+def test_a_recipe_in_src_states_its_version_and_a_package_may_hold_more_files() -> None:
+    files = files_of("dataset")
+    document = recipe(schema="vth.dataset.v2", version="1.0.0")
+    files["src/dataset.json"] = json.dumps(document).encode()
+    assert check_entry("dataset", files, ["1.0.0"])
+    files["src/dataset.json"] = json.dumps(recipe()).encode()
+    with pytest.raises(ConfigError, match=r"must state its version: use schema vth\.dataset\.v2"):
+        check_entry("dataset", files, ["1.0.0"])
+    package = {**files_of("dataset"), "pyproject.toml": b"", "src/a.py": b"", "src/b.py": b""}
+    assert check_entry("dataset", package, ["1.0.0"])
+
+
+def test_the_readme_reader_is_the_same_name_in_both_modules() -> None:
+    for name in ("Entry", "ImageRef", "Readme", "parse_readme", "BUILT_IN_ID"):
+        assert getattr(entry, name) is getattr(readme_module, name)

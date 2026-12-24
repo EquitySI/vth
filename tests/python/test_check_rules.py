@@ -73,7 +73,7 @@ def test_every_rule_has_a_failing_and_a_passing_fixture_and_no_fixture_lacks_a_r
 def _needs(rule_id: str) -> None:
     if rule_id == "SYN-JS" and shutil.which("node") is None:
         pytest.skip("node is not installed")
-    if rule_id == "SEC-HISTORY" and shutil.which("git") is None:
+    if rule_id in ("SEC-HISTORY", "ENT-RELEASED") and shutil.which("git") is None:
         pytest.skip("git is not installed")
 
 
@@ -107,6 +107,31 @@ def test_a_finding_reads_rule_path_line_message() -> None:
     finding = rules.Finding("src/a.py", 3, "HC-PATH", "holds the absolute path /home/x.")
     assert finding.text() == "HC-PATH src/a.py:3 holds the absolute path /home/x."
     assert rules.Finding("entry.json", 0, "ENT-TAG", "m.").text() == "ENT-TAG entry.json m."
+
+
+def test_the_two_release_rules_end_the_entry_step_and_make_53() -> None:
+    assert len(IDS) == 53
+    assert IDS[5:7] == ["ENT-VERSION-FOLDER", "ENT-RELEASED"]
+    for rule_id in IDS[5:7]:
+        item = rules.rule(rule_id)
+        assert (item.step, item.level, item.types) == ("entry", "fail", rules.TYPES)
+
+
+def test_no_fixture_but_that_of_the_rule_has_a_version_folder() -> None:
+    """Every base entry and every other fixture keeps its code in ``src/``."""
+    named = re.compile(r"(?:^|/)v?\d+\.\d+\.\d+(?:[-+][^/]*)?/")
+    for path in sorted(FIXTURES.rglob("*")):
+        rel = path.relative_to(FIXTURES).as_posix()
+        assert not named.search(f"{rel}/"), rel
+        if path.name == "fixture.json" and not rel.startswith("ENT-VERSION-FOLDER/"):
+            document = json.loads(path.read_text())
+            for change in (document, *document.get("history", [])):
+                files = [
+                    *change.get("files", {}),
+                    *change.get("remove", []),
+                    *change.get("pad", {}),
+                ]
+                assert not [name for name in files if named.search(name)], rel
 
 
 def test_the_stream_and_iframe_rules_sit_in_their_steps() -> None:
@@ -171,7 +196,7 @@ def test_the_command_takes_a_kind_and_reads_a_dataset_package_by_its_pyproject(
         ("src/_fast.cpython-312-x86_64-linux-gnu.so", b"\x7fELF\x02\x01\x01\x00"),
         ("src/fast.pyd", b"MZ\x90\x00"),
         ("lib/core.so.1", b"\x7fELF\x02\x01\x01\x00"),
-        ("1.0.0/mod.wasm", b"\0asm\x01\x00\x00\x00"),
+        ("src/mod.wasm", b"\0asm\x01\x00\x00\x00"),
         ("src/helper", b"\x7fELF\x02\x01\x01\x00" + b"\0" * 16),
         ("dist/x-1.0-py3-none-any.whl", b"PK\x03\x04"),
     ],
