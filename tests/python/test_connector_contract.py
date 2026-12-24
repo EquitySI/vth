@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import importlib
 import json
+import os
+import sys
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -320,11 +322,22 @@ def test_the_attribution_probe_fails_for_a_connector_that_guesses() -> None:
         _GuessingContract().test_25_attribution_is_proven_or_unknown(connector, connector.transport)
 
 
+@pytest.fixture
+def forget_imports(tmp_path: Path) -> Iterator[None]:
+    """Forget what a test imported from its own folder: the folder goes when the test passes, and
+    a later import of the same name would look in it."""
+    yield
+    for name, module in list(sys.modules.items()):
+        if str(getattr(module, "__file__", None) or "").startswith(f"{tmp_path}{os.sep}"):
+            del sys.modules[name]
+
+
+@pytest.mark.usefixtures("forget_imports")
 def test_the_single_source_probe_fails_for_a_half_that_redefines_sign(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Behaviour 27 must fail when a half copies a sealed name instead of importing it."""
-    package = tmp_path / "halves_fixture"
+    package = tmp_path / "contract_half_fixture"
     package.mkdir()
     (package / "__init__.py").write_text("", encoding="utf-8")
     (package / "wire.py").write_text(
@@ -341,11 +354,11 @@ def test_the_single_source_probe_fails_for_a_half_that_redefines_sign(
     )
     monkeypatch.syspath_prepend(str(tmp_path))
     importlib.invalidate_caches()
-    importlib.import_module("halves_fixture.half")
+    importlib.import_module("contract_half_fixture.half")
     probe = type(
         "HalfProbe",
         (FakeConnector,),
-        {"id": "fake-half-probe", "__module__": "halves_fixture.half"},
+        {"id": "fake-half-probe", "__module__": "contract_half_fixture.half"},
     )
     with pytest.raises(AssertionError, match="sign"):
         assert_single_source(probe)

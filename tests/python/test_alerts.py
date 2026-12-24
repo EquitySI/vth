@@ -11,11 +11,11 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-import threading
 from collections.abc import Iterator
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -444,17 +444,42 @@ def lock_after_migrate(path: Path, monkeypatch: pytest.MonkeyPatch) -> sqlite3.C
     return other
 
 
+def free_on_first_wait(other: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """``other`` ends its transaction when the alert store first waits for it, however slow the
+    machine is. The returned list gets the length of each wait; no time passes in between."""
+    waits: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        if other.in_transaction:
+            other.execute("COMMIT")
+
+    monkeypatch.setattr(alerts, "time", SimpleNamespace(monotonic=lambda: 0.0, sleep=sleep))
+    return waits
+
+
 def test_the_first_write_waits_for_another_opener_of_a_new_file(
     box: AlertStore, path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with closing(lock_after_migrate(path, monkeypatch)) as other:
-        release = threading.Timer(0.3, other.execute, ("COMMIT",))
-        release.start()
-        try:
-            assert record(box) == "al_1"
-        finally:
-            release.join()
+        waits = free_on_first_wait(other, monkeypatch)
+        assert record(box) == "al_1"
+        assert waits, "the write never found the file locked"
         assert other.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+
+
+def test_a_write_looks_for_a_free_file_in_short_even_steps(
+    box: AlertStore, path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SQLite's own wait looks every 100 ms: other writers, each done in a moment, then keep an
+    alert out until its time is up."""
+    assert record(box) == "al_1"
+    with closing(sqlite3.connect(path, isolation_level=None)) as other:
+        other.execute("BEGIN IMMEDIATE")
+        waits = free_on_first_wait(other, monkeypatch)
+        assert record(box) == "al_2"
+    assert waits == [alerts.BUSY_PAUSE_SECONDS]
+    assert waits[0] <= 0.01
 
 
 def test_the_first_write_stops_waiting_after_the_busy_time(

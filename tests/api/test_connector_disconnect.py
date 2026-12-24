@@ -14,7 +14,7 @@ import json
 import socket
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar
@@ -23,11 +23,14 @@ import anyio.to_thread
 import httpx
 import pytest
 import uvicorn
+from starlette.requests import Request
 
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import ConnectorConfig, Instrument, OrderAck, OrderRequest
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.server.app import create_app
+from vector_trading.server.caller import watch_caller
+from vector_trading.server.routes import connectors as connector_routes
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.settings import load_settings
 
@@ -44,9 +47,11 @@ LIMIT = {
     "limit_price": "30000",
 }
 DEADLINE = 15.0
-#: How long the red run on unchanged code waits for a refusal that never comes before it lets the
-#: order go; with the fix the refusal comes within one 50 ms poll.
-REFUSAL_WAIT = 5.0
+START_WAIT = 60.0  # the start of the server took over 15 s on a very busy machine
+#: How long a run without the guard waits for a refusal that never comes before it lets the order
+#: go. The refusal comes within one 50 ms poll of the lock, but the call must first reach the lock,
+#: and on a busy machine a gateway command takes seconds to get there.
+REFUSAL_WAIT = 25.0  # under the service's own 30 s lock wait, which refuses with another code
 
 
 class GatedVenue(FakeConnector):
@@ -168,7 +173,8 @@ def serve(app: Any) -> Iterator[Server]:
     thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     thread.start()
     try:
-        assert wait_until(lambda: server.started), "the server did not start"
+        wait_until(lambda: server.started or not thread.is_alive(), START_WAIT)
+        assert server.started, "the server did not start"
         yield Server(server, port)
     finally:
         server.should_exit = True
@@ -224,13 +230,27 @@ def order_body(order_id: str) -> dict[str, Any]:
     return {"order": {**LIMIT, "client_order_id": order_id}, "dry_run": False}
 
 
+def watch_known(monkeypatch: pytest.MonkeyPatch) -> list[Callable[[], bool]]:
+    """The caller watch of each order route call from now on, as the route itself reads it."""
+    known: list[Callable[[], bool]] = []
+
+    @contextlib.asynccontextmanager
+    async def watched(request: Request) -> AsyncIterator[Callable[[], bool]]:
+        async with watch_caller(request) as gone:
+            known.append(gone)
+            yield gone
+
+    monkeypatch.setattr(connector_routes, "watch_caller", watched)
+    return known
+
+
 def assert_refused_unsent(home: Path, book: Path, order_id: str) -> None:
     assert f"submit {order_id}" not in venue_log(book)
     [row] = rows(home, order_id)
     assert row["sent"] is False
     assert row["error"]["code"] == "CANCELLED"
     assert order_id not in journal(home)
-    assert lock_free(home)
+    assert wait_until(lambda: lock_free(home))  # the row is written while the lock is held
 
 
 def test_rest_submit_waiting_for_the_file_lock_is_not_sent(home: Path, tmp_path: Path) -> None:
@@ -290,7 +310,10 @@ def test_rest_submit_waiting_in_the_process_queue_is_not_sent(home: Path, tmp_pa
         assert venue_log(book) == ["submit a1"]
 
 
-def test_rest_submit_cut_off_during_a_venue_read_is_not_sent(home: Path, tmp_path: Path) -> None:
+def test_rest_submit_cut_off_during_a_venue_read_is_not_sent(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    known = watch_known(monkeypatch)
     book = tmp_path / "book"
     venue = venue_class(book, "instrument")
     app = app_over(home, venue)
@@ -299,6 +322,8 @@ def test_rest_submit_cut_off_during_a_venue_read_is_not_sent(home: Path, tmp_pat
         assert venue.entered["instrument"].wait(DEADLINE)
         client.close()
         assert wait_until(server.idle)
+        # The server drops the connection a moment before the route hears of it.
+        assert wait_until(lambda: [gone() for gone in known] == [True])
         venue.gates["instrument"].set()
         assert wait_until(lambda: bool(rows(home, "c3")))
         assert_refused_unsent(home, book, "c3")
@@ -319,7 +344,7 @@ def test_a_send_handed_to_the_venue_runs_to_its_end(home: Path, tmp_path: Path) 
         assert row["sent"] is True
         assert row["result"]["status"] == "NEW"
         assert journal(home) == ["c4"]
-        assert lock_free(home)
+        assert wait_until(lambda: lock_free(home))  # the row is written while the lock is held
         # A retry of the id is answered from the record, never sent again.
         again = httpx.post(url(server, ORDERS), json=order_body("c4"), timeout=DEADLINE)
         assert again.json()["ack"]["duplicate"] is True

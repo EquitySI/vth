@@ -354,6 +354,7 @@ class OpencodeDriver(Driver):
         # The cancel flag is known to ``cancel`` before the model list is asked, so a Stop never
         # waits for it.
         with self._lock:
+            self._active_proc = None
             self._active_cancel = cancelled
         endpoint = request.provider if uses_provider(request) else None
         try:
@@ -407,8 +408,8 @@ class OpencodeDriver(Driver):
             raise ConfigError(f"Failed to start harness '{binary_path}': {exc}") from exc
 
         with self._lock:
-            self._active_proc = proc
-            self._active_cancel = cancelled
+            if self._active_cancel is cancelled:  # a newer send keeps its own
+                self._active_proc = proc
 
         watcher_thread = threading.Thread(
             target=watch_cancel, args=(proc,), name="opencode-cancel-watch", daemon=True
@@ -546,8 +547,8 @@ class OpencodeDriver(Driver):
             stop_watcher.set()
             watcher_thread.join(timeout=0.5)
             with self._lock:
-                self._active_proc = None
                 if self._active_cancel is cancelled:
+                    self._active_proc = None
                     self._active_cancel = None
 
         proc.wait()

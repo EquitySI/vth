@@ -256,6 +256,9 @@ def test_a_link_that_drops_while_the_result_is_taken_leaves_it_waiting(
     )
 
     monkeypatch.setattr(client, "fetch_result", fetch)
+    # A silent worker's job is lost once its last heartbeat is 90 s old. On a busy machine the job
+    # alone can take that long, so the heartbeat is made new: this is about the time before that.
+    JobRegistry(cluster.settings.data_dir).remote_beat(job_id, True, None)
     silent = ok(cluster.main("jobs", "import", job_id, "--json"))
     assert silent["answer"] == "unverifiable"  # still cut: nothing is settled
     link.restore()

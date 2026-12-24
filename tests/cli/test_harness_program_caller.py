@@ -25,6 +25,7 @@ from typer.testing import CliRunner
 from vector_trading.cli import runner
 from vector_trading.cli.main import app
 from vector_trading.server.app import create_app
+from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
 from vector_trading.services.remote import scopes
 from vector_trading.services.settings import load_settings
 
@@ -49,6 +50,25 @@ def seed_harness(
         get_config_path(home), name, path=None if path is None else str(path),
         model=model, enabled=enabled, extra_args=extra_args,
     )  # fmt: skip
+
+
+def stand_in_harnesses(monkeypatch: pytest.MonkeyPatch, **versions: str) -> None:
+    """Fix what every known harness detects, so a test starts no program to ask for a version.
+
+    ``versions`` names the harnesses that are found, with their version; a configured program
+    keeps its path. Every other harness is not detected. The real detection gives a program 2 s to
+    answer, so on a busy machine it may find one now and miss it a moment later.
+    """
+    for name, driver in KNOWN_DRIVERS.items():
+
+        def detect(
+            configured_path: str | None = None, name: str = name
+        ) -> tuple[str | None, str | None]:
+            if name not in versions:
+                return None, None
+            return configured_path or f"/stand-in/{name}", versions[name]
+
+        monkeypatch.setattr(driver, "detect", detect)
 
 
 def as_person(monkeypatch: pytest.MonkeyPatch, *words: str) -> None:
