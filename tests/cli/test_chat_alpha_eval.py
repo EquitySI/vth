@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from tests.cli.conftest import Out
-from tests.cli.test_harness_program_caller import seed_harness
+from tests.cli.test_harness_program_caller import seed_harness, stand_in_harnesses
 from vector_trading.cli.main import app
 from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
@@ -109,6 +109,7 @@ def setup(
         if name != "claude":
             assert run("chat", "harnesses", "set", name, "--disable", "--json").code == 0
     seed_harness(home, "claude", script)
+    stand_in_harnesses(monkeypatch, claude="9.9.9 (fake claude)")  # the turn itself runs the fake
     store = BotStore(home, lambda: datetime(2026, 11, 30, tzinfo=UTC))
     store.ensure_father()
     store.edit("father", harness="claude")
