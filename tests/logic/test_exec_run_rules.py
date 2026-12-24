@@ -12,6 +12,7 @@ import asyncio
 from collections.abc import Iterator
 from datetime import timedelta
 from decimal import Decimal
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -90,16 +91,17 @@ def broken_plan_or_id(world: World) -> str:
     for index in range(world.slices):
         if len(world.orders_of(index)) > 1:
             return f"one order for child {index}, got {len(world.orders_of(index))}"
+    planned = ""  # the content of the first plan row on disk: later starts are held to it
+    for event, then in pairwise(world.events):
+        if event.get("row") == "plan":
+            planned = planned or event["content"]
+        other = event["event"] == "start" and planned not in ("", event["content"])
+        if other and then["event"] != "refused":
+            return f"EXEC_PARENT_CONFLICT for another content, got {then}"
     for number, attempt in enumerate(world.book.attempts, 1):
-        first = world.book.attempts[0].content
-        refused = attempt.end == "EXEC_PARENT_CONFLICT"
         sent = [ask for ask in world.book.asks if ask.attempt == number]
-        if refused and sent:
+        if attempt.end == "EXEC_PARENT_CONFLICT" and sent:
             return f"nothing sent after EXEC_PARENT_CONFLICT, got {len(sent)}"
-        if world.events.count({"event": "crash", "torn": True}) == 0 and (
-            attempt.content != first and not refused and sent
-        ):
-            return f"EXEC_PARENT_CONFLICT for another content, got {attempt.end}"
     return ""
 
 
@@ -142,6 +144,7 @@ def test_exe_r1_a_rerun_sends_each_child_once(story: Story) -> None:
     Story("vwap", 3, {("row", 4): "dies after", ("submit", 4): "dies after"}, 2),
     Story("twap", 2, {("row", 1): "torn"}),
     Story("twap", 2, {("submit", 1): "dies after", ("start", 2): "other content"}, 2),
+    Story("market", 1, {("row", 1): "disk full", ("start", 2): "other content"}, 2),
 )
 def test_exe_r9_a_rerun_with_planned_prices_sends_each_child_once(story: Story) -> None:
     world = story.play()
@@ -199,6 +202,25 @@ def broken_end(events: list[dict[str, Any]]) -> str:
     return ""
 
 
+def broken_skip(world: World) -> str:
+    """A cap refusal skips its slice only: a run that was not stopped has asked for every child, unless
+    the window or the algorithm ended it."""
+    asked, over, finished = 0, False, False
+    for event in world.events:
+        if event["event"] == "start":
+            asked, finished = 0, False
+        elif event["event"] == "window":
+            over = True
+        elif event["event"] == "submit":
+            asked += 1
+        elif event.get("answer") == "finish":
+            finished = True
+        excused = asked == world.slices or over or finished
+        if event.get("row") in ("run_done", "run_expired") and not excused:
+            return f"all {world.slices} children asked for before {event['row']}, got {asked}"
+    return ""
+
+
 HALT = Story(EXTERNAL, 3, {("submit", 2): "halt"})
 
 
@@ -214,7 +236,7 @@ HALT = Story(EXTERNAL, 3, {("submit", 2): "halt"})
 )
 def test_exe_r2_a_finished_or_halted_run_writes_nothing(story: Story) -> None:
     world = story.play()
-    wrong = next(filter(None, map(broken_end, attempts(world))), "")
+    wrong = next(filter(None, map(broken_end, attempts(world))), "") or broken_skip(world)
     assert not wrong, f"EXE-R2: {story.text()}, expected {wrong}"
     for attempt in world.book.attempts:
         halted = any(
