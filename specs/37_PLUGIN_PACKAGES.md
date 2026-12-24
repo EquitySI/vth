@@ -570,6 +570,20 @@ pyproject.toml`, or `found PyProject.toml` when it is the only one), the kind of
 file`) or the attribute (`found pyproject.toml with the git attribute ident`, `filter=<driver>`,
 `working-tree-encoding=<encoding>`).
 
+> **No compiled code** (CCR-37-20, FINAL-43). The rule is `PY-ONLY` of the checker
+> ([Spec 41](41_EXTENSION_INTERFACES.md) section 17.7, `scan.compiled_findings`), applied in two
+> places; `plugin_sources/compiled.py` holds both.
+>
+> * **Before the build**, in step 3 and so also for an update and a `--dry-run`, for `--path`,
+>   `--url` and the catalog: the names of all files of the package folder and the text of its
+>   `pyproject.toml`. A source of a compiled language, a native library, a build file such as
+>   `CMakeLists.txt` and an `ext-modules` table are refused, and pip never builds the source. The
+>   package folder is `<folder>`, or the root of the source without `--folder`; of a folder on disk,
+>   `.git` is left out and a symbolic link counts by its own name.
+> * **After the build**, on the stage of step 5 and in `check_stage`: a `WHEEL` file whose tags are
+>   not exactly `py3-none-any`, or a staged file whose name the rule refuses, gives `check_failed`,
+>   before the check child runs and before anything reaches the environment.
+
 The build can still run the package's own code (setuptools may import it for a dynamic version),
 and the check and every later load do. vth does not limit what that code sends (section 12).
 
@@ -649,6 +663,7 @@ Every row is a `ConfigError` (exit 1) except the last six, which are `DataError`
 | bad folder or source | `<path> is not a folder`, `<source> has no pyproject.toml`, or `<source> holds the package '<found>', not <name>` |
 | submodules (a `160000` entry, or a root `.gitmodules` in any letter case) | `<source> uses git submodules; vth plugins installs only repositories without them, because a submodule can fetch from other hosts` |
 | build rule | `<source> must build with setuptools alone: requires = ["setuptools>=77"] (an upper bound may follow), build-backend = "setuptools.build_meta", no backend-path, no setup.py or setup.cfg; found <the first difference>` (7.4) |
+| compiled code in the source (CCR-37-20) | `<source> holds compiled code, and vth installs only Python: <file> <what the rule says>`, for at most three files, then `(and <n> more)` (7.4) |
 | the manifest of a release states another version than the catalog (CCR-37-18) | `<id> <version>: the release at <commit> states <other>; nothing was changed` |
 | `filter=lfs` in a `.gitattributes` of the commit | `<source> uses Git LFS; vth plugins does not download Git LFS files` |
 | update, not installed | `<name> is not installed; run: vth plugins install <name> with --url or --path` |
@@ -660,6 +675,10 @@ Every row is a `ConfigError` (exit 1) except the last six, which are `DataError`
 | pip fails | `pip failed (<stage, install or remove>): <pip's last 5 lines>` |
 | pip's output holds `smudge filter lfs failed` (checked before the row above) | `<url> uses Git LFS at <commit> or on its default branch, which pip checks out first; vth plugins does not download Git LFS files` |
 | verify fails | `<name> <version> is installed, but a new Python process does not load it: <error>. Check pip's target, prefix and user settings (python -m pip config list), or run: vth plugins remove <name>` |
+
+A stage that is not Python alone (CCR-37-20) is no refusal but a result, `check_failed` with exit
+code 1, as every stage problem: `the staged wheel is built for <tags>, not py3-none-any: vth installs
+only Python`, or `the staged build holds compiled code: <file> <what the rule says>`.
 
 `git ls-remote` exit codes 2 (no such ref) and 128 (no such repository, or no access) map to "git
 cannot read the URL", with git's last stderr line. git output with `returned error: 3xx` (for

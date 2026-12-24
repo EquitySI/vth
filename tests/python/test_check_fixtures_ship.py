@@ -50,6 +50,7 @@ def test_every_fixture_file_matches_a_wheel_include_glob() -> None:
     assert len(files) > 100
     shipped = {f.split("/")[3] for f in files}
     assert shipped >= {"_base", "SEC-PATTERN", "MAN-ADJUSTED", "CON-STREAM", "HC-IFRAME-READ"}
+    assert shipped >= {"ENT-VERSION-FOLDER", "ENT-RELEASED"}
     assert not _unmatched(files)
 
 
@@ -71,7 +72,7 @@ def test_the_stream_and_iframe_fixtures_ship() -> None:
     glob = _regex(f"{FOLDER}/**/*")
     for path in (
         f"{FOLDER}/CON-STREAM/good-polled/fixture.json",
-        f"{FOLDER}/HC-IFRAME-READ/bad-broker/1.0.0/vth-plugin.json",
+        f"{FOLDER}/HC-IFRAME-READ/bad-broker/src/vth-plugin.json",
     ):
         assert (REPO / path).is_file(), path
         assert glob.fullmatch(path), path

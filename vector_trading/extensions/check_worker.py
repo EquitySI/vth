@@ -1,18 +1,18 @@
 """The runtime rules of a plugin in the community checker (``check.py``, Spec 41 sections 8.6 to
 8.8).
 
-A version whose ``vth-plugin.json`` says ``runtime: worker`` is one classic script the host runs in
+A page whose ``src/vth-plugin.json`` says ``runtime: worker`` is one classic script the host runs in
 a Web Worker with no document. The hard-code step reads it without running it (``HC-WORKER-BUNDLE``:
-the entry is at most ``WORKER_ENTRY_MAX_BYTES``, the only script of the version outside its tests,
-with no ``import`` or ``export`` statement; ``HC-WORKER-DOM`` and the worker half of ``HC-NET``, in
-``worker_findings``: text in, findings out, like the scans of ``scan.py``; ``HC-WORKER-BROKER``,
-``broker.read`` in a worker whose owner is not the official one). The contract step runs
-it in the worker mock host (``check_worker_host.HOST_SOURCE``, Node ``worker_threads``, offline)
-when those rules pass: the host's findings are ``CON-PLUGIN`` and every view it draws is
-validated against ``vth.view.v1`` (``view.validate_view``), a refused one being ``HC-VIEW``.
-``--static`` runs no author code, so it skips the mock host.
+the entry is at most ``WORKER_ENTRY_MAX_BYTES``, the only script in ``src/``, with no ``import`` or
+``export`` statement; ``HC-WORKER-DOM`` and the worker half of ``HC-NET``, in ``worker_findings``:
+text in, findings out, like the scans of ``scan.py``; ``HC-WORKER-BROKER``, ``broker.read`` in a
+worker whose owner is not the official one). The contract step runs it in the worker mock host
+(``check_worker_host.HOST_SOURCE``, Node ``worker_threads``, offline) when those rules pass: the
+host's findings are ``CON-PLUGIN`` and every view it draws is validated against ``vth.view.v1``
+(``view.validate_view``), a refused one being ``HC-VIEW``. ``--static`` runs no author code, so it
+skips the mock host.
 
-An iframe version (the default runtime) of an owner other than the official one may not list
+An iframe page (the default runtime) of an owner other than the official one may not list
 ``system.read``, ``usage.read`` or ``broker.read`` (``HC-IFRAME-READ``): the host serves them to
 such a plugin only as a worker, and ``broker.read`` only to the official owner.
 """
@@ -35,6 +35,7 @@ from vector_trading.extensions.manifest import (
     JsPluginManifest,
     parse_js_manifest,
 )
+from vector_trading.extensions.release import MANIFEST_OF, SRC
 from vector_trading.extensions.rules import Finding
 from vector_trading.extensions.view import validate_view
 
@@ -49,13 +50,12 @@ __all__ = [
     "worker_versions",
 ]
 
-#: The files a worker version may not hold besides its entry (outside ``tests/``): the host loads
-#: the entry alone.
+#: The files ``src/`` of a worker may not hold besides its entry: the host loads the entry alone.
 _LOADED: Final = (".js", ".mjs", ".cjs", ".html", ".htm", ".css", ".wasm")
 _HOST_TIMEOUT: Final = 30
 #: The permissions an iframe plugin holds only when its owner is the official one (HC-IFRAME-READ).
 _IFRAME_OFFICIAL: Final = ("system.read", "usage.read", "broker.read")
-#: The ``HC-VIEW`` findings kept per version: a broken tree usually repeats on every render.
+#: The ``HC-VIEW`` findings kept per entry: a broken tree usually repeats on every render.
 _VIEW_ISSUES_MAX: Final = 10
 _GLOBAL = r"(?<![\w$.])(?:(?:self|globalThis)\s*\.\s*)?"
 #: What a worker plugin may never use (HC-NET): the host loads one classic script and nothing else.
@@ -141,36 +141,30 @@ def worker_findings(path: str, text: str, *, connect: bool) -> list[Finding]:
     return sorted(set(out))
 
 
-def _versions(subject: Subject, runtime: str) -> dict[str, JsPluginManifest]:
+def _manifest(subject: Subject, runtime: str) -> JsPluginManifest | None:
+    """The manifest of a page that parses and has ``runtime``."""
     if subject.type != "plugin":
-        return {}
-    out: dict[str, JsPluginManifest] = {}
-    for version in subject.versions:
-        try:
-            manifest = parse_js_manifest(subject.files.text(f"{version}/vth-plugin.json") or "")
-        except ConfigError:
-            continue
-        if manifest.runtime == runtime:
-            out[version] = manifest
-    return out
+        return None
+    try:
+        manifest = parse_js_manifest(subject.files.text(MANIFEST_OF["page"]) or "")
+    except ConfigError:
+        return None
+    return manifest if manifest.runtime == runtime else None
 
 
 def worker_versions(subject: Subject) -> dict[str, JsPluginManifest]:
-    """The versions of a plugin entry whose manifest parses and says ``runtime: worker``."""
-    return _versions(subject, "worker")
+    """The version of a page whose manifest parses and says ``runtime: worker``."""
+    manifest = _manifest(subject, "worker")
+    return {} if manifest is None else {manifest.version: manifest}
 
 
 def worker_file(subject: Subject, path: str) -> bool:
-    """Whether ``path`` (relative to the entry) is in the folder of a worker version."""
-    return path.split("/", 1)[0] in worker_versions(subject)
+    """Whether ``path`` (relative to the entry) is a file of a worker page."""
+    return path in subject.files.data and _manifest(subject, "worker") is not None
 
 
-def _in_tests(version: str, path: str) -> bool:
-    return path.startswith(f"{version}/tests/")
-
-
-def _version_hardcode(subject: Subject, version: str, manifest: JsPluginManifest) -> list[Finding]:
-    entry = f"{version}/{manifest.entry}"
+def _bundle(subject: Subject, manifest: JsPluginManifest) -> list[Finding]:
+    entry = f"{SRC}/{manifest.entry}"
     out: list[Finding] = []
     data = subject.files.data.get(entry)
     if data is not None and len(data) > WORKER_ENTRY_MAX_BYTES:
@@ -180,13 +174,13 @@ def _version_hardcode(subject: Subject, version: str, manifest: JsPluginManifest
                     "bytes (the host serves no larger one): minify it or drop a library.")
         )  # fmt: skip
     for path in sorted(subject.files.data):
-        if not path.startswith(f"{version}/") or path == entry or _in_tests(version, path):
+        if not path.startswith(f"{SRC}/") or path == entry:
             continue
         if path.lower().endswith(_LOADED):
             out.append(
                 Finding(path, 0, "HC-WORKER-BUNDLE",
                         f"the host loads only the entry {manifest.entry}: bundle this file into "
-                        "it, or move a test file to tests/.")
+                        "it, or move a test file to tests/ beside src/.")
             )  # fmt: skip
     text = subject.files.text(entry)
     if text is not None:
@@ -194,23 +188,23 @@ def _version_hardcode(subject: Subject, version: str, manifest: JsPluginManifest
     return out
 
 
-def _broker(subject: Subject, version: str, manifest: JsPluginManifest) -> list[Finding]:
+def _broker(subject: Subject, manifest: JsPluginManifest) -> list[Finding]:
     """``HC-WORKER-BROKER``: ``broker.read`` in a worker of another owner than the official one
     (Spec 41 section 8.7), refused here rather than only by the broker routes when it runs."""
     if subject.official or "broker.read" not in manifest.permissions:
         return []
     return [
-        Finding(f"{version}/vth-plugin.json", 0, "HC-WORKER-BROKER",
+        Finding(MANIFEST_OF["page"], 0, "HC-WORKER-BROKER",
                 f"lists broker.read, but its owner is {subject.owner}: broker.read is for "
                 "official plugins only; remove it.")
     ]  # fmt: skip
 
 
-def _iframe_read(subject: Subject, version: str, manifest: JsPluginManifest) -> list[Finding]:
+def _iframe_read(subject: Subject, manifest: JsPluginManifest) -> list[Finding]:
     """``HC-IFRAME-READ``: ``system.read``, ``usage.read`` or ``broker.read`` in an iframe plugin
     of another owner than the official one (Spec 41 sections 8.6 and 8.7). The host serves these
     to such a plugin only when it runs as a worker (``broker.read``: to the official owner only),
-    so the checker refuses the version rather than let it install and get ``PERMISSION``."""
+    so the checker refuses the page rather than let it install and get ``PERMISSION``."""
     if subject.official:
         return []
     out: list[Finding] = []
@@ -224,7 +218,7 @@ def _iframe_read(subject: Subject, version: str, manifest: JsPluginManifest) -> 
             "plugin a worker (runtime worker, host API 4) or remove it."
         )
         out.append(
-            Finding(f"{version}/vth-plugin.json", 0, "HC-IFRAME-READ",
+            Finding(MANIFEST_OF["page"], 0, "HC-IFRAME-READ",
                     f"lists {permission} in an iframe plugin of {subject.owner}: {fix}")
         )  # fmt: skip
     return out
@@ -232,15 +226,13 @@ def _iframe_read(subject: Subject, version: str, manifest: JsPluginManifest) -> 
 
 def worker_hardcode(subject: Subject) -> list[Finding]:
     """The runtime rules of a plugin's manifest and code: ``HC-WORKER-BUNDLE``,
-    ``HC-WORKER-DOM``, ``HC-WORKER-BROKER`` and the worker half of ``HC-NET`` for a worker
-    version, ``HC-IFRAME-READ`` for an iframe version."""
-    out: list[Finding] = []
-    for version, manifest in sorted(worker_versions(subject).items()):
-        out.extend(_version_hardcode(subject, version, manifest))
-        out.extend(_broker(subject, version, manifest))
-    for version, manifest in sorted(_versions(subject, "iframe").items()):
-        out.extend(_iframe_read(subject, version, manifest))
-    return out
+    ``HC-WORKER-DOM``, ``HC-WORKER-BROKER`` and the worker half of ``HC-NET`` for a worker,
+    ``HC-IFRAME-READ`` for an iframe page."""
+    worker = _manifest(subject, "worker")
+    if worker is not None:
+        return _bundle(subject, worker) + _broker(subject, worker)
+    iframe = _manifest(subject, "iframe")
+    return [] if iframe is None else _iframe_read(subject, iframe)
 
 
 def _view_findings(entry: str, tree: object, kept: set[tuple[str, str]]) -> list[Finding]:
@@ -256,8 +248,8 @@ def _view_findings(entry: str, tree: object, kept: set[tuple[str, str]]) -> list
     return out
 
 
-def _run_host(subject: Subject, version: str, manifest: JsPluginManifest) -> list[Finding]:
-    entry = f"{version}/{manifest.entry}"
+def _run_host(subject: Subject, manifest: JsPluginManifest) -> list[Finding]:
+    entry = f"{SRC}/{manifest.entry}"
     node = shutil.which("node")
     if node is None:
         return [
@@ -269,7 +261,7 @@ def _run_host(subject: Subject, version: str, manifest: JsPluginManifest) -> lis
         host.write_text(HOST_SOURCE, encoding="utf-8")
         command = [
             node, str(host), "--entry", str(subject.entry / entry),
-            "--manifest", str(subject.entry / version / "vth-plugin.json"),
+            "--manifest", str(subject.entry / MANIFEST_OF["page"]),
             "--owner", subject.owner or "",
         ]  # fmt: skip
         try:
@@ -297,12 +289,11 @@ def _run_host(subject: Subject, version: str, manifest: JsPluginManifest) -> lis
 
 
 def worker_contract(subject: Subject) -> list[Finding]:
-    """The mock host's run of each worker version whose manifest, syntax and static worker rules
-    pass (a version that fails them would only crash here for the same reason)."""
+    """The mock host's run of a worker page whose manifest, syntax and static worker rules pass (one
+    that fails them would only crash here for the same reason)."""
     if not subject.manifest_ok or not subject.syntax_ok:
         return []
-    out: list[Finding] = []
-    for version, manifest in sorted(worker_versions(subject).items()):
-        if not _version_hardcode(subject, version, manifest):
-            out.extend(_run_host(subject, version, manifest))
-    return out
+    manifest = _manifest(subject, "worker")
+    if manifest is None or _bundle(subject, manifest):
+        return []
+    return _run_host(subject, manifest)

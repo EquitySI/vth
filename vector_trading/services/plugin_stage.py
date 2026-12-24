@@ -1,9 +1,10 @@
 """The stage check of ``vth plugins install``, as a public API (Spec 41 section 17.6).
 
 A package is built into an empty folder, the stage (``pip install --no-deps --target <stage>
-<folder>``). ``check_stage`` then applies the installer's two checks to it: the stage rule (it
+<folder>``). ``check_stage`` then applies the installer's checks to it: the stage rule (it
 holds the one dist-info of the package and its one import package, nothing else; for a namespaced
-id only ``vth/community_<owner_>/<slug_>/``, CCR-37-4 and CCR-37-14) and the check child (a new
+id only ``vth/community_<owner_>/<slug_>/``, CCR-37-4 and CCR-37-14), the Python-only rule (a
+``py3-none-any`` wheel with no compiled file, CCR-37-20) and the check child (a new
 Python process loads every entry point of the kind from the stage). The community repository's
 ``make build`` calls it, so a build there is judged by the rules the installer applies; the
 installer calls the same private functions of ``plugin_check``, so each rule exists once.
@@ -27,6 +28,7 @@ from vector_trading.services.plugin_check import (
     _namespaced_stage_problem,
 )
 from vector_trading.services.plugin_sources import _normalize, namespaced_id
+from vector_trading.services.plugin_sources.compiled import stage_problem
 
 __all__ = ["StageReport", "check_stage"]
 
@@ -70,6 +72,7 @@ def check_stage(name: str, stage: Path, *, kind: str) -> StageReport:
                 "give the package's [project].name as written"
             )
             version = package = None
+    problem = problem or stage_problem(stage)
     if problem is not None:
         return StageReport(name, None, None, problem)
     found = _check(name, stage, group)[name]

@@ -62,6 +62,7 @@ from vector_trading.services.plugin_sources import (
     _resolve_head,
     namespaced_id,
 )
+from vector_trading.services.plugin_sources.compiled import stage_problem
 
 __all__ = [
     "CATALOG",
@@ -404,6 +405,7 @@ def _build(
         else:
             problem, version, package = _folder_stage_problem(spec.name, spec.group, stage)
             spec = replace(spec, package=package or "")
+        problem = problem or stage_problem(stage)
         if problem is not None:
             return _result(action, spec, before, before, "check_failed", problem, manifest)
         progress("check", 55.0, "checking the stage in a new process")

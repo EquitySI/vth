@@ -15,7 +15,16 @@ import polars as pl
 import pytest
 
 from vector_trading.errors import ConfigError
-from vector_trading.extensions import check, check_repo, check_worker, rules, scan, testing
+from vector_trading.extensions import (
+    check,
+    check_release,
+    check_repo,
+    check_worker,
+    release,
+    rules,
+    scan,
+    testing,
+)
 from vector_trading.extensions.contracts import DATASET_SCHEMA, Bar, StreamBar
 
 REPO = Path(__file__).resolve().parents[2]
@@ -32,6 +41,10 @@ def _cli(*args: str) -> subprocess.CompletedProcess[str]:
         timeout=300,
         check=False,
     )
+
+
+#: The line about an entry that sits in no git clone.
+NO_CLONE = "not compared with a release: the entry is in no git clone.\n"
 
 
 def _base(type_: str, tmp_path: Path) -> Path:
@@ -65,7 +78,7 @@ def test_the_command_fails_a_secret_and_prints_only_its_redacted_prefix() -> Non
 def test_the_command_runs_one_entry_folder_and_reports_usage_errors(tmp_path: Path) -> None:
     folder = _base("profile", tmp_path)
     done = _cli("--type", "profile", "--entry", str(folder))
-    assert (done.returncode, done.stdout) == (0, "0 failed, 0 warnings.\n")
+    assert (done.returncode, done.stdout) == (0, f"{NO_CLONE}0 failed, 0 warnings.\n")
     assert _cli("--type", "nope", "--entry", str(folder)).returncode == 2
     missing = _cli("--type", "profile", "--entry", str(tmp_path / "none"))
     assert missing.returncode == 2 and "is not a folder" in missing.stderr
@@ -140,28 +153,123 @@ def test_a_package_folder_must_be_owner_dot_slug(name: str, tmp_path: Path) -> N
     assert "ENT-OWNER" in check.run("data", folder, static=True).rules()
 
 
-def test_a_plugin_version_folder_must_match_its_manifest(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("folder", "found"),
+    [
+        ("dataset/kimnt93/demo", False),
+        ("dataset/kimnt93.demo", False),
+        ("dataset/vth/demo", True),
+        ("dataset/kimnt93/1x", True),
+        ("dataset/Kim/demo", True),
+    ],
+)
+def test_a_package_sits_in_owner_and_name(folder: str, found: bool, tmp_path: Path) -> None:
+    entry = tmp_path / folder
+    shutil.copytree(FIXTURES / "_base" / "data", entry)
+    report = check.run("dataset", entry, static=True)
+    assert ("ENT-OWNER" in report.rules()) == found, report.text()
+    assert found or report.findings == ()
+
+
+def test_a_legacy_package_in_its_new_folder_keeps_its_name(tmp_path: Path) -> None:
+    entry = tmp_path / "dataset" / "equitysi" / "okx"
+    shutil.copytree(FIXTURES / "_base" / "data", entry)
+    pyproject = entry / "pyproject.toml"
+    pyproject.write_text(pyproject.read_text().replace("kimnt93.demo", "vth-data-okx"))
+    report = check.run("dataset", entry, static=True)
+    assert not {"ENT-OWNER", "ENT-TAG", "MAN-NAME"} & report.rules(), report.text()
+
+
+def test_the_manifest_of_a_page_must_name_its_folder(tmp_path: Path) -> None:
     folder = _base("plugin", tmp_path)
-    (folder / "1.0.0").rename(folder / "1.0.1")
-    changelog = folder / "CHANGELOG.md"
-    changelog.write_text(changelog.read_text().replace("## 1.0.0", "## 1.0.1"))
+    path = folder / "src" / "vth-plugin.json"
+    path.write_text(path.read_text().replace('"name": "demo"', '"name": "other"'))
     report = check.run("plugin", folder)
     assert report.rules() == {"MAN-PARSE"}
-    assert "the folder is demo/1.0.1" in report.text()
+    assert "MAN-PARSE src/vth-plugin.json names other; the folder is demo." in report.text()
+
+
+@pytest.mark.parametrize(
+    ("form", "old", "new", "message"),
+    [
+        ("data", 'version = "1.0.0"\n', "", "[project] states no version"),
+        ("data", 'version = "1.0.0"\n', 'dynamic = ["version"]\n', "[project] states no version"),
+        ("plugin", '"version": "1.0.0"', '"version": "1.0"', "version must look like"),
+        ("profile", "version: 1.0.0\n", "", "is missing version"),
+        ("profile", "version: 1.0.0\n", "version: 1.0\n", "must look like 1.0.0"),
+        ("profile", "vth.profile.v2", "vth.profile.v1", "use schema vth.profile.v2"),
+        ("dataset", '"version": "1.0.0",', "", "must have exactly"),
+        ("dataset", "vth.dataset.v2", "vth.dataset.v1", "use schema vth.dataset.v2"),
+    ],
+)
+def test_a_manifest_states_the_version_of_the_entry(
+    form: str, old: str, new: str, message: str, tmp_path: Path
+) -> None:
+    folder = _base(form, tmp_path)
+    path = folder / release.MANIFEST_OF[check_release.shape_of_form(form)]  # type: ignore[arg-type]
+    text = path.read_text()
+    assert old in text
+    path.write_text(text.replace(old, new))
+    report = check.run(form, folder, static=True)
+    assert "MAN-PARSE" in report.rules() and message in report.text(), report.text()
+    assert report.exit_code == 1
+
+
+@pytest.mark.parametrize("form", ["plugin", "data", "profile", "dataset"])
+def test_the_change_log_needs_a_note_for_the_stated_version(form: str, tmp_path: Path) -> None:
+    folder = _base(form, tmp_path)
+    changelog = folder / "CHANGELOG.md"
+    changelog.write_text(changelog.read_text().replace("## 1.0.0", "## 0.9.0"))
+    report = check.run(form, folder, static=True)
+    assert report.rules() == {"ENT-FILE"}
+    assert "CHANGELOG.md has no section '## 1.0.0'" in report.text()
+
+
+@pytest.mark.parametrize("form", ["profile", "dataset"])
+def test_src_of_a_profile_and_a_recipe_holds_its_one_file(form: str, tmp_path: Path) -> None:
+    folder = _base(form, tmp_path)
+    (folder / "src" / "notes.md").write_text("Notes.\n")
+    report = check.run(form, folder, static=True)
+    assert report.rules() == {"ENT-FILE"}, report.text()
+    assert f"src/notes.md: src/ of a {form} holds one file only" in report.text()
+
+
+@pytest.mark.parametrize("form", ["plugin", "profile", "dataset"])
+def test_an_entry_with_its_code_in_a_version_folder_is_refused(form: str, tmp_path: Path) -> None:
+    folder = _base(form, tmp_path)
+    (folder / "src").rename(folder / "1.0.0")
+    report = check.run(form, folder, static=True)
+    assert {"MAN-PARSE", "ENT-VERSION-FOLDER"} == report.rules(), report.text()
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "rules"),
+    [
+        ("src/profile.yaml", "a: " + "[" * 20000, {"MAN-PARSE", "SYN-YAML"}),
+        ("src/profile.yaml", "a: 2026-02-31\n", {"MAN-PARSE", "SYN-YAML"}),
+        ("notes.json", "[" * 200000, {"SYN-JSON"}),
+    ],
+)
+def test_a_hostile_file_is_a_finding_and_no_crash(
+    name: str, text: str, rules: set[str], tmp_path: Path
+) -> None:
+    folder = _base("profile", tmp_path)
+    (folder / name).write_text(text)
+    assert check.run("profile", folder, static=True).rules() == rules
 
 
 @pytest.mark.parametrize(
     ("call", "message"),
     [
-        ("vth.ui.setStatus('ok');", "1.0.0/main.js:9 calls vth.ui.setStatus with a string"),
-        ('vth.ui.setStatus({ state: "ok" });', "1.0.0/main.js:9 calls vth.ui.setStatus with state"),
+        ("vth.ui.setStatus('ok');", "src/main.js:9 calls vth.ui.setStatus with a string"),
+        ('vth.ui.setStatus({ state: "ok" });', "src/main.js:9 calls vth.ui.setStatus with state"),
         ("vth.ui.setStatus({detail: 'x', state: `ready`});", "with state 'ready'"),
-        ("render();", "1.0.0/index.html never calls vth.ui.setStatus"),
+        ("render();", "src/index.html never calls vth.ui.setStatus"),
     ],
 )
 def test_a_plugin_must_report_a_valid_status(call: str, message: str, tmp_path: Path) -> None:
     folder = _base("plugin", tmp_path)
-    main = folder / "1.0.0" / "main.js"
+    main = folder / "src" / "main.js"
     main.write_text(main.read_text().replace('vth.ui.setStatus({ state: "running" });', call))
     report = check.run("plugin", folder)
     assert report.rules() == {"CON-PLUGIN"}, report.text()
@@ -171,10 +279,10 @@ def test_a_plugin_must_report_a_valid_status(call: str, message: str, tmp_path: 
 
 def test_a_plugin_status_from_a_variable_or_in_its_tests_is_not_judged(tmp_path: Path) -> None:
     folder = _base("plugin", tmp_path)
-    main = folder / "1.0.0" / "main.js"
+    main = folder / "src" / "main.js"
     text = main.read_text().replace('{ state: "running" }', "{ state: kind, detail: text }")
     main.write_text('var kind = "running";\nvar text = "";\n' + text)
-    tests = folder / "1.0.0" / "tests"
+    tests = folder / "tests"
     tests.mkdir()
     (tests / "status.test.js").write_text('vth.ui.setStatus({ state: "ok" });\n')
     assert check.run("plugin", folder).findings == ()
@@ -335,9 +443,9 @@ _VIEW = 'vth.view.render({ t: "Text", props: { text: "Ready" } });\n'
 def _worker(tmp_path: Path, main: str, **manifest_over: object) -> Path:
     """The passing worker fixture (``HC-VIEW/good``) with ``main.js`` replaced."""
     _type, folder, _base_ref = check.materialize(FIXTURES / "HC-VIEW" / "good", tmp_path)
-    (folder / "1.0.0" / "main.js").write_text(main)
+    (folder / "src" / "main.js").write_text(main)
     if manifest_over:
-        path = folder / "1.0.0" / "vth-plugin.json"
+        path = folder / "src" / "vth-plugin.json"
         path.write_text(json.dumps({**json.loads(path.read_text()), **manifest_over}))
     return folder
 
@@ -352,7 +460,7 @@ def test_a_worker_plugin_runs_in_the_mock_host_and_static_mode_skips_it(tmp_path
     )
     report = check.run("plugin", folder)
     assert report.rules() == {"HC-VIEW"}, report.text()
-    expected = "HC-VIEW 1.0.0/main.js vth.view.render: prop at /props/color: `color` is not a field"
+    expected = "HC-VIEW src/main.js vth.view.render: prop at /props/color: `color` is not a field"
     assert expected in report.text()
     assert check.run("plugin", folder, static=True).findings == ()
 
@@ -420,7 +528,7 @@ def test_a_static_worker_finding_skips_the_mock_host(tmp_path: Path) -> None:
     folder = _worker(tmp_path, _STATUS + _VIEW + 'document.title = "x";\n')
     report = check.run("plugin", folder)
     assert report.rules() == {"HC-WORKER-DOM"}, report.text()
-    assert "1.0.0/main.js:3 names document, which a worker does not have" in report.text()
+    assert "src/main.js:3 names document, which a worker does not have" in report.text()
 
 
 @pytest.mark.parametrize(
@@ -430,7 +538,7 @@ def test_broker_read_in_a_worker_is_official_only_in_static_mode(
     owner: str, found: set[str], tmp_path: Path
 ) -> None:
     fixture = FIXTURES / "HC-WORKER-BROKER" / "good"
-    folder = tmp_path / "plugins" / owner / "demo"
+    folder = tmp_path / "page" / owner / "demo"
     shutil.copytree(check.materialize(fixture, tmp_path / "made")[1], folder)
     report = check.run("plugin", folder, static=True)
     assert report.rules() == found, report.text()
@@ -485,7 +593,7 @@ def _subject(folder: Path) -> check.Subject:
     ],
 )
 def test_the_worker_text_rules(code: str, connect: bool, found: set[str]) -> None:
-    findings = check_worker.worker_findings("1.0.0/main.js", code, connect=connect)
+    findings = check_worker.worker_findings("src/main.js", code, connect=connect)
     assert {f.rule for f in findings} == found, findings
 
 

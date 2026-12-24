@@ -1,0 +1,13 @@
+{
+  "type": "plugin",
+  "tag": "page/kimnt93/demo/v1.0.0",
+  "history": [
+    {
+      "files": {
+        "src/main.js": "\"use strict\";\nvth.market.datasets().then(function (rows) {\n  var list = document.getElementById(\"list\");\n  rows.forEach(function (row) {\n    var item = document.createElement(\"li\");\n    item.textContent = row.id;\n    list.appendChild(item);\n  });\n  vth.ui.setStatus({ state: \"running\" });\n});\nvth.market.history({ dataset: \"demo\" });\n",
+        "src/vth-plugin.json": "{\n  \"schema\": \"vth.plugin.v1\",\n  \"name\": \"demo\",\n  \"title\": \"Demo chart\",\n  \"version\": \"1.0.1\",\n  \"entry\": \"index.html\",\n  \"icon\": \"chart\",\n  \"host_api\": 1,\n  \"permissions\": [\n    \"market.read\"\n  ],\n  \"connect\": [],\n  \"sends\": \"Nothing: it reads local datasets only.\"\n}\n",
+        "CHANGELOG.md": "# Changelog\n\n## 1.0.1\n\nReads the history.\n\n## 1.0.0\n\nThe first version.\n"
+      }
+    }
+  ]
+}

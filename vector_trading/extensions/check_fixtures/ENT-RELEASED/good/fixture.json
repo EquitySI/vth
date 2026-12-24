@@ -1,0 +1,12 @@
+{
+  "type": "plugin",
+  "tag": "page/kimnt93/demo/v1.0.0",
+  "history": [
+    {
+      "files": {
+        "DESCRIPTION.txt": "A demo chart of the last rows of a dataset, described in more words.\n",
+        "tests/main.test.js": "\"use strict\";\n"
+      }
+    }
+  ]
+}
