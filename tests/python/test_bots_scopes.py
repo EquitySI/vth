@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from vector_trading.cli import runner
 from vector_trading.cli.main import root_command
+from vector_trading.connectors.credentials import AccountDocument, FileStore
+from vector_trading.connectors.models import Environment
+from vector_trading.connectors.venues.binance.demo import BinanceDemo
 from vector_trading.services.bots.errors import BotConfirmRequired, BotForbidden
 from vector_trading.services.bots.model import Bot, HarnessSettings
 from vector_trading.services.bots.scopes import (
@@ -1892,3 +1897,131 @@ def test_the_new_paths_are_classified_in_every_scope() -> None:
     assert not new & set(MOBILE)
     assert all(runner.REGISTRY[path].gateway for path in new)
     assert {"bots schedules log", "bots commands list"} <= set(BOT_SELF) & set(HEAD)
+
+
+# -- the order commands of a demo account (FINAL-54) -------------------------------------------------
+
+DEMO = "binance-demo:main"
+TRADES = {
+    "connectors submit": ["{}", "--order", "-", "--live"],
+    "connectors cancel": ["{}", "--client-order-id", "c1"],
+    "connectors halt": ["{}", "--reason", "news"],
+    "live run": ["--connector", "{}", "--alpha", "a", "--dataset", "d", "--live"],
+    "exec run": ["--account", "{}", "--symbol", "S", "--side", "buy", "--qty", "1"],
+}
+
+
+def _trade(path: str, account: str) -> list[str]:
+    return [*path.split(), *(word.format(account) for word in TRADES[path])]
+
+
+@pytest.fixture
+def accounts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A home with a demo account, a live one, and one of a connector nobody knows."""
+    at = datetime(2026, 12, 24, tzinfo=UTC)
+    store = FileStore(tmp_path / "connectors", env={})
+    for connector, environment in (
+        ("binance-demo", Environment.SANDBOX),
+        ("binance", Environment.LIVE),
+        ("nobody", Environment.SANDBOX),
+    ):
+        store.save(AccountDocument(connector, "main", environment, created_at=at, updated_at=at))
+    monkeypatch.setenv("VT_HOME", str(tmp_path))
+    return tmp_path
+
+
+def _decisions(argv: list[str], origin: str) -> list[str]:
+    """What a worker, a head and the chief of staff get: ``allowed`` or the refusal's code."""
+    bot = _make_bot("analyst")
+    found = []
+    for check in (
+        lambda: check_bot(argv, bot, origin=origin),
+        lambda: check_head(argv, bot, "desk", frozenset({"junior"}), origin=origin),
+        lambda: check_father(argv, origin),
+    ):
+        try:
+            check()
+        except (BotForbidden, BotConfirmRequired) as refused:
+            found.append(refused.code)
+        else:
+            found.append("allowed")
+    return found
+
+
+@pytest.mark.parametrize("mode", [None, "0", "1"])
+@pytest.mark.parametrize("path", TRADES)
+def test_every_agent_trades_a_demo_account_and_no_other(
+    accounts: Path, monkeypatch: pytest.MonkeyPatch, path: str, mode: str | None
+) -> None:
+    if mode is None:
+        monkeypatch.delenv("VT_DEMO_ONLY", raising=False)
+    else:
+        monkeypatch.setenv("VT_DEMO_ONLY", mode)
+    asks = path in ("connectors cancel", "connectors halt")
+    chief = "BOT_CONFIRM_REQUIRED" if asks else "BOT_FORBIDDEN"
+    today = ["BOT_FORBIDDEN", "BOT_FORBIDDEN", chief]
+    for origin in ("local", "schedule"):
+        assert _decisions(_trade(path, DEMO), origin) == ["allowed"] * 3
+        for other in ("binance:main", "nobody:main", "binance-demo:gone"):
+            assert _decisions(_trade(path, other), origin) == today, (other, origin)
+    assert "allowed" not in _decisions(_trade(path, DEMO), "remote")
+    blind = _make_bot("analyst", platform_access="none")
+    with pytest.raises(BotForbidden):
+        check_bot(_trade(path, DEMO), blind)
+    changed = {Environment.SANDBOX: "https://api.binance.com"}
+    monkeypatch.setattr(BinanceDemo, "base_urls", changed)
+    assert _decisions(_trade(path, DEMO), "local") == today
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["connectors", "submit", DEMO, "binance:main", "--live"],
+        ["connectors", "submit", "binance:main", DEMO, "--live"],
+        ["connectors", "submit", "--live", "--", "binance:main"],
+        ["connectors", "submit", DEMO, "--live", "--live"],
+        ["connectors", "submit", DEMO, "--order", "-", "--order", "other.json"],
+        ["connectors", "submit", DEMO, "-x"],
+        ["connectors", "submit", DEMO, "--account", DEMO],
+        ["connectors", "submit", DEMO, "--home", "elsewhere"],
+        ["connectors", "submit", DEMO, "--home=elsewhere"],
+        ["connectors", "submit", "BINANCE-DEMO:main"],
+        ["connectors", "submit", "binance-demo:Main"],
+        ["connectors", "submit", f" {DEMO}"],
+        ["connectors", "submit", f"{DEMO}\n"],
+        ["connectors", "submit", f"'{DEMO}'"],
+        ["connectors", "submit", "binance-demo"],
+        ["connectors", "submit", "binance-demo:../binance-main"],
+        ["connectors", "submit", "../binance-demo:main"],
+        ["connectors", "submit", ""],
+        ["connectors", "submit"],
+        ["live", "run", "--connector", DEMO, "--connector", "binance:main"],
+        ["live", "run", "--connector=binance:main", f"--connector={DEMO}"],
+        ["live", "run", "--connector", DEMO, "--dry-run", "--live"],
+        ["live", "run", "--connector", DEMO, "--strategy", "s@1"],
+        ["live", "run", DEMO],
+        ["exec", "run", f"--account={DEMO}", "--account=binance:main"],
+        ["exec", "run", "--accoun", DEMO],
+    ],
+)
+def test_a_line_that_leaves_the_account_in_doubt_is_decided_as_before(
+    accounts: Path, words: list[str]
+) -> None:
+    for origin in ("local", "schedule"):
+        assert "allowed" not in _decisions(words, origin)
+
+
+def test_the_account_is_read_from_the_home_the_command_uses(
+    accounts: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    line = _trade("connectors submit", DEMO)
+    assert _decisions([*line[:2], "--json", *line[2:]], "local") == ["allowed"] * 3
+    link = tmp_path / "link"
+    link.symlink_to(accounts, target_is_directory=True)
+    monkeypatch.setenv("VT_HOME", str(link))
+    assert _decisions(line, "local") == ["allowed"] * 3
+    for home in ("", f"{accounts} ", str(tmp_path / "nowhere")):
+        monkeypatch.setenv("VT_HOME", home)
+        assert "allowed" not in _decisions(line, "local"), home
+    monkeypatch.delenv("VT_HOME")
+    assert "allowed" not in _decisions(line, "local")

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from vector_trading.cli import runner
+from vector_trading.services.bots import demo_trade
 from vector_trading.services.bots.errors import BotConfirmRequired, BotForbidden
 from vector_trading.services.remote.errors import CommandForbidden
 from vector_trading.services.remote.scopes import (
@@ -247,7 +248,8 @@ PLATFORM_READ: Mapping[str, Rule] = {
     "metrics list": Rule("metrics list", 0, 0, {}),
     # Not reads: a live session runs on demo accounts only (Spec 33 section 14.8), so a bot starts
     # and stops one without a confirmation. D-110: decide this again before the runner accepts
-    # any live account. ``live run`` stays refused.
+    # any live account. ``live run`` and the other order commands are decided by the account they
+    # name (``_trades_demo_account``), so they are in no table.
     "live start": Rule(
         "live start",
         1,
@@ -1001,6 +1003,20 @@ def bot_forbidden(
     return BotForbidden(message, details=details)
 
 
+def _trades_demo_account(argv: list[str], origin: str, access: str = "read") -> str | None:
+    """The path of an order command on a proved demo account, which every agent runs with nobody
+    asked, in a chat at the PC and in a scheduled turn; ``None`` leaves the scope to decide.
+
+    ``None`` too for a bot without platform access and while the user is on a phone.
+    """
+    if access != "read" or origin not in ("local", "schedule"):
+        return None
+    path, words = resolve_command_path(argv)
+    if path is None or path not in demo_trade.TARGET_OF:
+        return None
+    return path if demo_trade.allows(path, _command_of(path), argv[words:]) else None
+
+
 def _worker_origin_rules(path: str, argv: list[str], bot_id: str, origin: str) -> None:
     """Refuse schedule commands that a worker's origin does not allow (Spec 32 section 5.3)."""
     if origin == "schedule":
@@ -1058,6 +1074,10 @@ def check_bot(
     origin: str = "local",
 ) -> str:
     """Validate ``argv`` in the bot scope and return the canonical command path."""
+    access = platform_access if platform_access is not None else _platform_access_of(bot)
+    trade = _trades_demo_account(argv, origin, access)
+    if trade is not None:
+        return trade
     return parse_bot(argv, bot, platform_access=platform_access, origin=origin).path
 
 
@@ -1242,6 +1262,9 @@ def check_head(
     head_id = _bot_id_of(bot)
     _refuse_terminal_only(argv)
     access = _platform_access_of(bot)
+    trade = _trades_demo_account(argv, origin, access)
+    if trade is not None:
+        return trade
     rules = head_rules(access)
     try:
         parsed = parse(argv, rules)
@@ -1398,6 +1421,11 @@ def check_father(argv: list[str], origin: str = "local") -> str:
     # 1a. Registration works only on the person's terminal (Spec 32 section 10.16).
     if path in TERMINAL_ONLY:
         raise terminal_confirm(path, argv)
+
+    # 1b. An order command on a proved demo account; on any other account steps 2 to 8 decide.
+    trade = _trades_demo_account(argv, origin)
+    if trade is not None:
+        return trade
 
     # 2. Any element --home or starting with --home=: BOT_FORBIDDEN reason option.
     if _option_before_dd(tail, frozenset({"--home"})) is not None:
