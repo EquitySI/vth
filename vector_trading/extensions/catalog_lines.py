@@ -1,4 +1,5 @@
-"""The lines of a plugin catalog, version 1 and version 2 (Spec 41 sections 15.2 and 15.6).
+"""The lines of a plugin catalog, version 1 and version 2 (Spec 41 sections 15.2 and 15.6), and
+the parts of a line that version 3 shares with them (``catalog_v3.py``).
 
 ``read_entry`` reads one line of ``plugins`` (version 1) or ``entries`` (version 2) into a
 ``CatalogEntry``, or refuses it with the rule it breaks; ``catalog.parse_catalog`` reads the
@@ -165,9 +166,10 @@ def _v2_package(where: str, kind: str, owner: str, name: str, package: Any) -> s
     return f"{owner}.{name}"
 
 
-def _v2_header(raw: Any, index: int) -> _Header:
+def _v2_header(raw: Any, index: int, more: frozenset[str] = frozenset()) -> _Header:
     """The header of a version 2 line: ``kind`` is one of the five, ``owner`` and ``name`` are
-    required, and a line with ``package`` is a Python package."""
+    required, and a line with ``package`` is a Python package. ``more`` are the keys a version 3
+    line adds."""
     where = f"entries[{index}]"
     if not isinstance(raw, dict):
         raise _reject(f"{where} must be a JSON object.")
@@ -176,7 +178,7 @@ def _v2_header(raw: Any, index: int) -> _Header:
         raise _reject(f"{where}: kind {kind} is reserved and not built yet.")
     if kind not in PLUGIN_KINDS:
         raise _reject(f"{where}: kind must be one of {', '.join(PLUGIN_KINDS)}; found {kind!r}.")
-    item = _object(raw, where, _V2_KEYS, _V2_REQUIRED)
+    item = _object(raw, where, _V2_KEYS | more, _V2_REQUIRED)
     owner, name = item["owner"], item["name"]
     try:
         ids.check_owner(owner, maintainer=True)
@@ -263,7 +265,7 @@ def _copy_version(at: str, header: _Header, raw: Any) -> CatalogVersion:
     return CatalogVersion(number, folder, None, _flag(at, yanked))
 
 
-def _package_version(at: str, raw: Any) -> CatalogVersion:
+def _package_version(at: str, _header: _Header, raw: Any) -> CatalogVersion:
     if isinstance(raw, dict) and "folder" in raw:
         raise _reject(
             f"{at}: a package version has a commit, not a folder; "
@@ -283,23 +285,21 @@ def _flag(at: str, yanked: Any) -> bool:
     return yanked
 
 
-def _versions(header: _Header, listed: Any, *, v2: bool) -> list[CatalogVersion]:
-    where = f"plugin {header.name}"
+def _versions(
+    header: _Header,
+    read: Callable[[str, _Header, Any], CatalogVersion],
+    repeated: Callable[[_Header, list[CatalogVersion]], bool],
+) -> list[CatalogVersion]:
+    """The versions of a line, each by ``read``; ``repeated`` says whether two of them name one
+    commit where they may not."""
+    where, listed = f"plugin {header.name}", header.item["versions"]
     if not isinstance(listed, list) or not 0 < len(listed) <= _MAX_VERSIONS:
         raise _reject(f"{where}: versions must be a list of 1 to {_MAX_VERSIONS} entries.")
-    package = header.kind not in COPY_KINDS
-    out = [
-        _v2_version(f"{where}, versions[{n}]", header, raw)
-        if v2
-        else _package_version(f"{where}, versions[{n}]", raw)
-        if package
-        else _copy_version(f"{where}, versions[{n}]", header, raw)
-        for n, raw in enumerate(listed)
-    ]
+    out = [read(f"{where}, versions[{n}]", header, raw) for n, raw in enumerate(listed)]
     numbers = [v.version for v in out]
     if len(set(numbers)) != len(numbers):
         raise _reject(f"{where}: versions repeats a version.")
-    if package and len({v.commit for v in out}) != len(out):
+    if repeated(header, out):
         raise _reject(f"{where}: two versions name the same commit.")
     built = [v for v in out if v.built_in]
     if built and len(out) != 1:
@@ -351,33 +351,51 @@ def _check_folders(
     return runtimes
 
 
-def read_entry(
-    raw: Any, index: int, manifest_of: Callable[[str], str | None] | None, *, v2: bool = False
-) -> CatalogEntry:
-    header = _v2_header(raw, index) if v2 else _entry_header(raw, index)
-    name = header.name
-    latest = _version(f"plugin {name}", header.item["latest"], "latest")
-    versions = _versions(header, header.item["versions"], v2=v2)
-    runtime = header.item.get("runtime", "iframe")  # the generator copies it from the manifest
+def _repeats_commit(header: _Header, versions: list[CatalogVersion]) -> bool:
+    """Two versions of a package never name one commit; plain files have none."""
+    if header.kind in COPY_KINDS:
+        return False
+    return len({v.commit for v in versions}) != len(versions)
+
+
+def _runtime(header: _Header) -> str:
+    """The ``runtime`` a page line states, which the generator copies from the manifest."""
+    runtime = header.item.get("runtime", "iframe")
     if header.kind != "js" and "runtime" in header.item:
-        raise _reject(f"plugin {name}: runtime is a field of a page line only.")
+        raise _reject(f"plugin {header.name}: runtime is a field of a page line only.")
     if runtime not in JS_RUNTIMES:
-        raise _reject(f'plugin {name}: runtime must be "iframe" or "worker"; found {runtime!r}.')
-    if header.kind == "js":
-        if manifest_of is None:
-            raise TypeError("a catalog with a JS plugin needs manifest_of to check its folders.")
-        found = _check_folders(name, versions, manifest_of).get(latest, runtime)
-        if runtime != found:
-            raise _reject(
-                f"plugin {name}: runtime is {runtime}, but the manifest of {latest} says {found}."
-            )
+        raise _reject(
+            f'plugin {header.name}: runtime must be "iframe" or "worker"; found {runtime!r}.'
+        )
+    return str(runtime)
+
+
+def _same_runtime(name: str, latest: str, runtime: str, found: str) -> None:
+    if runtime != found:
+        raise _reject(
+            f"plugin {name}: runtime is {runtime}, but the manifest of {latest} says {found}."
+        )
+
+
+def _entry(
+    header: _Header,
+    latest: str,
+    versions: list[CatalogVersion],
+    runtime: str,
+    *,
+    images_optional: bool,
+    repository: str | None = None,
+    former_names: tuple[str, ...] = (),
+) -> CatalogEntry:
+    """The entry of a line whose versions are checked: ``latest`` and the entry fields last."""
+    name = header.name
     _check_latest(name, latest, versions)
     listing = parse_listing(
         header.item,
         lambda m: _reject(f"plugin {name}: {m}"),
         header.prefix,
         js=header.kind == "js",
-        images_optional=v2,
+        images_optional=images_optional,
     )
     ordered = tuple(sorted(versions, key=lambda v: version_key(v.version)))
     return CatalogEntry(
@@ -391,4 +409,23 @@ def read_entry(
         header.slug,
         listing,
         runtime,
+        repository,
+        former_names,
     )
+
+
+def read_entry(
+    raw: Any, index: int, manifest_of: Callable[[str], str | None] | None, *, v2: bool = False
+) -> CatalogEntry:
+    header = _v2_header(raw, index) if v2 else _entry_header(raw, index)
+    name = header.name
+    latest = _version(f"plugin {name}", header.item["latest"], "latest")
+    v1_version = _copy_version if header.kind in COPY_KINDS else _package_version
+    versions = _versions(header, _v2_version if v2 else v1_version, _repeats_commit)
+    runtime = _runtime(header)
+    if header.kind == "js":
+        if manifest_of is None:
+            raise TypeError("a catalog with a JS plugin needs manifest_of to check its folders.")
+        found = _check_folders(name, versions, manifest_of).get(latest, runtime)
+        _same_runtime(name, latest, runtime, found)
+    return _entry(header, latest, versions, runtime, images_optional=v2)

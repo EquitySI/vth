@@ -131,10 +131,12 @@ FOLDER_PATTERN: Final = r"^(data|execution|broker)/[a-z0-9][a-z0-9-]*$"
 #: the installer's ``--folder`` rule; ``FOLDER_PATTERN`` stays the rule of a catalog line with no
 #: owner.
 NAMESPACED_FOLDER_PATTERN: Final = r"^(data|execution|broker)/[a-z0-9][a-z0-9.-]*$"
-#: A version folder of a package in a version 2 repository: ``<kind>/<owner>/<name>/<version>``.
+#: The folder of a package in a repository that names the five kinds: ``<kind>/<owner>/<name>``, or
+#: ``<kind>/<owner>/<name>/<version>`` for a release made from a version folder (Spec 41 section
+#: 15.7).
 KIND_FOLDER_PATTERN: Final = (
     r"^(connector|dataset|execution)/[a-z0-9]+(?:-[a-z0-9]+)*/[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
-    r"/\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.-]{1,32})?$"
+    r"(?:/\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.-]{1,32})?)?$"
 )
 
 #: Where the catalog of the community repository is: ``index.json`` at the repository root

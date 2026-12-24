@@ -54,6 +54,7 @@ from vector_trading.extensions.kinds import (
     PluginKind,
     plugin_kind,
 )
+from vector_trading.extensions.release import VERSION
 from vector_trading.intervals import INTERVAL_SECONDS
 from vector_trading.services.sources.base import (
     SOURCE_CONTRACT_REVISION,
@@ -140,6 +141,7 @@ __all__ = [
     "COVER_MAX_BYTES",
     "DATASET_HOSTS",
     "DATASET_RECIPE_SCHEMA",
+    "DATASET_RECIPE_SCHEMA_V2",
     "DATASET_SCHEMA",
     "DESCRIPTION_MAX",
     "ENTRY_IMAGES_MAX_BYTES",
@@ -431,6 +433,8 @@ def parse_source_list(text: str) -> tuple[SourceEntry, ...]:
 
 ENTRY_SCHEMA: Final = "vth.entry.v1"
 DATASET_RECIPE_SCHEMA: Final = "vth.dataset.v1"
+#: The ``schema`` of the ``src/dataset.json`` of a release, which states its version.
+DATASET_RECIPE_SCHEMA_V2: Final = "vth.dataset.v2"
 
 LICENSES: Final = ("MIT", "Apache-2.0", "BSD-3-Clause", "GPL-3.0-only", "MPL-2.0", "Proprietary")
 IMAGE_WIDTH: Final = 1280
@@ -497,11 +501,13 @@ class DatasetRequest:
 
 @dataclass(frozen=True)
 class Dataset:
-    """A ``dataset.json`` (``vth.dataset.v1``): requests the core runs as its download job."""
+    """A ``dataset.json``: requests the core runs as its download job. ``version`` is the one a
+    ``vth.dataset.v2`` file states; a ``vth.dataset.v1`` file states none."""
 
     requests: tuple[DatasetRequest, ...]
     hosts: tuple[str, ...]
     sends: str
+    version: str | None = None
 
 
 def _request(raw: Any, n: int) -> DatasetRequest:
@@ -537,8 +543,10 @@ def _request(raw: Any, n: int) -> DatasetRequest:
     return DatasetRequest(raw["source"], market, interval, tuple(symbols), group, start)
 
 
-def parse_dataset(text: str) -> Dataset:
-    """The ``Dataset`` of a ``dataset.json`` text, or ``ConfigError``.
+def parse_dataset(text: str, *, src: bool = False) -> Dataset:
+    """The ``Dataset`` of a ``dataset.json`` text, or ``ConfigError``. With ``src`` it is the
+    ``src/dataset.json`` of a release: ``vth.dataset.v2``, which adds the ``version`` it is.
+    Without it, the file of a version folder: ``vth.dataset.v1``, which states no version.
 
     At most 4 requests and 200 symbols in all; every ``source`` is one the core has (``dnse``,
     ``binance``, ``yahoo``) and ``hosts`` must equal exactly the hosts those requests reach (a
@@ -547,11 +555,19 @@ def parse_dataset(text: str) -> Dataset:
         document = json.loads(text)
     except ValueError as exc:
         raise _recipe_fail(f"dataset.json is not valid JSON ({exc}).") from exc
-    keys = {"schema", "requests", "hosts", "sends"}
+    schema = document.get("schema") if isinstance(document, dict) else None
+    if src and schema != DATASET_RECIPE_SCHEMA_V2:
+        raise ConfigError(
+            f"src/dataset.json must state its version: use schema {DATASET_RECIPE_SCHEMA_V2}"
+        )
+    keys = {"schema", "requests", "hosts", "sends"} | ({"version"} if src else set())
     if not isinstance(document, dict) or set(document) != keys:
         raise _recipe_fail(f"dataset.json must have exactly {', '.join(sorted(keys))}.")
-    if document["schema"] != DATASET_RECIPE_SCHEMA:
+    if not src and schema != DATASET_RECIPE_SCHEMA:
         raise _recipe_fail(f"schema must be {DATASET_RECIPE_SCHEMA!r}.")
+    version = document.get("version")
+    if src and (not isinstance(version, str) or not VERSION.fullmatch(version)):
+        raise _recipe_fail(f"version {version!r} must look like 1.0.0 or 1.0.0-rc.1.")
     raw = document["requests"]
     if not isinstance(raw, list) or not 1 <= len(raw) <= _MAX_REQUESTS:
         raise _recipe_fail(f"requests must be a list of 1 to {_MAX_REQUESTS}.")
@@ -562,4 +578,4 @@ def parse_dataset(text: str) -> Dataset:
     expected = sorted({r.host for r in requests})
     if not isinstance(hosts, list) or sorted(hosts) != expected or len(set(hosts)) != len(hosts):
         raise _recipe_fail(f"hosts must be exactly the hosts of the requests: {expected}.")
-    return Dataset(requests, tuple(hosts), _sends(document["sends"]))
+    return Dataset(requests, tuple(hosts), _sends(document["sends"]), version)
