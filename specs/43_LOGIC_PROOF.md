@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built (PROOF-00a): the gate, the execution plan rules and the check of an execution package |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h) |
 | **Code** | `logic.json`, `proofs/lean/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
-| **Related** | [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 7, 8 and 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md), [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
+| **Related** | [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 7, 8 and 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
 ---
 
@@ -23,7 +23,8 @@ look for the case nobody thought of.
 | Planted faults | a deliberate mistake in the code is noticed, one per rule that holds | `faults` in `logic.json` |
 
 `logic.json` is the manifest: every rule word for word with its source, an allowed and a refused case,
-its tests and its proof, and the files it covers.
+its tests and its proof, and the files it covers. A rule about floats and files, such as `DATA-R1`,
+has property tests and planted faults but no Lean proof.
 
 ## 2. What the proofs cover
 
@@ -38,31 +39,49 @@ its tests and its proof, and the files it covers.
 - Not covered: whether a venue fills an order, the journal and the run after the plan row, and
   constraints that change between the plan and a decision.
 
-## 3. The execution plan rules
+## 3. The rules
 
-| ID | Rule | State |
-|---|---|---|
-| `EXE-R3` | A sent child is the plan's next unsent slice (index, qty, price rule, planned price), and a LIMIT price is never worse than the parent limit. Anything else is `EXEC_PLUGIN` before the submit | holds |
-| `EXE-R4` | A parent whose qty is off the step is refused with `EXEC_PARAM` before the plan row, whatever the algorithm. An accepted plan sums to qty exactly, is indexed 0..n−1, falls due in [start, end) and has every slice > 0 | known broken, #1140 |
-| `EXE-R5` | `EXEC_SLICE_TOO_SMALL` names the largest workable n | known broken, #1140 |
-| `EXE-R6` | EXE-R4 for every parent a built-in algorithm plans. TWAP gives `floor_to_step(qty/n)` per slice with the remainder on the last | holds |
-| `EXE-R7` | EXE-R5 when the walk down from the bound takes at most 1,024 steps | known broken, #1140 |
-| `EXE-R8` | EXE-R7 when `min_qty` is above 0 | holds |
+Every rule holds.
 
-The three breaks, each run on the real code:
+### 3.1 The execution plan
 
-- **EXE-R4:** an installed algorithm that never looks at the step gets qty 1.05 at step 0.1 accepted, as
-  0.5 + 0.55.
-- **EXE-R5:** qty 30,000, step 1, `min_qty` 1.5 over 20,000 slices names 18,976; 15,000 is right. The
-  walk stops after 1,024 steps and returns a count it did not check.
-- **EXE-R7:** qty 2, step 1, `min_qty` 0 over 3 slices names 3; 2 is right. With `min_qty` 0 a slice of 0
-  passes the walk's test.
+| ID | Rule |
+|---|---|
+| `EXE-R3` | A sent child is the plan's next unsent slice (index, qty, price rule, planned price), and a LIMIT price is never worse than the parent limit. Anything else is `EXEC_PLUGIN` before the submit |
+| `EXE-R4` | A parent whose qty is off the step is refused with `EXEC_PARAM` before the plan row, whatever the algorithm. An accepted plan sums to qty exactly, is indexed 0..n−1, falls due in [start, end) and has every slice > 0 |
+| `EXE-R5` | `EXEC_SLICE_TOO_SMALL` names the largest workable n |
+| `EXE-R6` | EXE-R4 for every parent a built-in algorithm plans. TWAP gives `floor_to_step(qty/n)` per slice with the remainder on the last |
+| `EXE-R7` | EXE-R5 when the walk down from the bound takes at most 1,024 steps |
+| `EXE-R8` | EXE-R7 when `min_qty` is above 0 |
 
-A **known broken** rule keeps its text. Its bug is in the model too, Lean refutes the rule with the
-case above, and `known_broken` in `logic.json` holds the link of the open issue. An ordinary `pytest`
-run skips the rule's test and prints the link; the gate runs the test and expects it to fail. Because
-one failure says nothing about the rest, a second rule states the same for every case in which the bug
-plays no part: EXE-R6 for EXE-R4, and EXE-R8 for EXE-R5 and EXE-R7.
+EXE-R4, EXE-R5 and EXE-R7 were known broken until #1140. The case that broke each one is now a fixed
+case of its test:
+
+- **EXE-R4:** qty 1.05 at step 0.1 through an installed algorithm that never looks at the step is
+  refused, not planned as 0.5 + 0.55.
+- **EXE-R5:** qty 30,000, step 1, `min_qty` 1.5 over 20,000 slices names 15,000.
+- **EXE-R7:** qty 2, step 1, `min_qty` 0 over 3 slices names 2: a slice is always one step at least.
+
+### 3.2 The market data append
+
+| ID | Rule |
+|---|---|
+| `DATA-R1` | `append_bars` upserts on (symbol, datetime), so the same batch twice writes once. It writes only bars with end ≤ now, and never before that symbol's first bar |
+
+The test writes real datasets and works out each bar on its own: the last update that may be written,
+else the stored bar. It sends a batch, the same batch again, another batch, and the first one
+backwards, with `now` exactly at a bar's end and one second beside it. A symbol that is new in the
+dataset starts at the first bar of the dataset. Not covered: what a source sends, a price of 0 or
+less, and two writers at a time.
+
+### 3.3 A known broken rule
+
+A rule that the code is known to break keeps its text and is **known broken**. Its bug is in the
+model too, where the rule has one, and Lean refutes the rule with the case that breaks it.
+`known_broken` in `logic.json` holds the link of the open issue. An ordinary `pytest` run skips the
+rule's test and prints the link; the gate runs the test and expects it to fail. Because one failure
+says nothing about the rest, a second rule states the same for every case in which the bug plays no
+part, as EXE-R6 did for EXE-R4, and EXE-R8 for EXE-R5 and EXE-R7.
 
 Whoever fixes the bug changes the model with the code, proves the rule in place of its refutation,
 removes both marks (`known_broken` in `logic.json` and on the test) and runs `make logic-save`. Until
@@ -157,12 +176,16 @@ One line per finding, `RULE-ID path:line message`, then a summary with the numbe
 
 `vector_trading/extensions/logic/fixtures/execution/` holds one package per outcome: `good` keeps every
 rule, `not-pure` breaks PKG-EXE-R1, `off-step` and `short-plan` break PKG-EXE-R2, `wait-past` and
-`send-other-slice` break PKG-EXE-R3.
+`send-other-slice` break PKG-EXE-R3. They ship in the wheel, so an installed core can run its check on
+them.
 
 ## 6. Acceptance checklist
 
 - [x] `make logic` with no proved file changed prints the not-run line and passes without a gate.
 - [x] A changed proved file without `LOGIC_GATE` fails and names the gate's source and commit.
-- [x] The full set exits 0, notices every planted fault and shows EXE-R4, EXE-R5 and EXE-R7 as known
-      broken with their link.
+- [x] The full set exits 0, notices every planted fault and shows no broken rule.
+- [x] The same batch of bars sent twice is written once; an open bar and a bar before its symbol's
+      first one are never written.
 - [x] Each bad fixture exits 1 with its own rule; the good one exits 0.
+- [x] A wheel installed in an empty environment runs the check on its own `off-step` fixture, exits 1
+      and prints PKG-EXE-R2.
