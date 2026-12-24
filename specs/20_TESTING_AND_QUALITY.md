@@ -179,7 +179,10 @@ a floor, not a goal: a module at 100% without the invariants of section 4 is not
 
 ## 9. CI pipeline
 
-The workflows are in `.github/workflows/`. `ci.yml` is the gate of every pull request:
+The workflows are in `.github/workflows/`. The checks of `ci.yml` on the pull request are the gate:
+before a push, a developer runs the tests of what changed, not the whole suite. The web, browser,
+app and mobile steps are not part of it, so a change to those files runs its own step locally
+(`make check-web`, `make check-apps`, `make web-e2e`, `make mobile-e2e`):
 
 | Workflow, job | Trigger | Steps |
 |---|---|---|

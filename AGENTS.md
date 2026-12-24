@@ -18,8 +18,9 @@ Before modifying code, read in this exact order:
 - rustup installs to `$HOME/.cargo/bin`, which need not be on `PATH`: the `Makefile` resolves `cargo` there, so `make check` needs no `PATH` export.
 - Set up venv: `python3 -m venv .venv && source .venv/bin/activate && pip install -e ".[dev]"` (builds the Rust workspace through maturin and installs `vth`), or `setup.sh`. After changing `vt-py` or a crate it uses, run `maturin develop` before `pytest`.
 - `web/` and `apps/mobile/` need their packages once: `npm ci` in each. `make web-e2e`, and so `make check-all`, also needs the browser (`cd web && npx playwright install chromium`).
-- **The gate before any push:** `make check-all` exits 0 on the committed head with no failed test; nothing is pushed while one fails. It runs `make check`, then the web UI checks (`make check-web`), then the terminal UI and desktop app checks (`make check-apps`, which needs the Tauri system libraries), then every browser test (`make web-e2e`) and the mobile end-to-end test (`make mobile-e2e`).
-- **The logic gate** (`specs/43_LOGIC_PROOF.md`) is the last step of `make check` (`make logic`), and in full of `make check-all`. It runs only when the branch changed a proved file: `logic.json`, `proofs/`, `tests/logic/` or a file that `covered` in `logic.json` names. Then `LOGIC_GATE` must name `logic_gate.py`; the failure text says where to get it. Never weaken a rule, a generator or a time limit to pass. A rule the code breaks is fixed, or marked `known_broken` with the link of an open issue. Paste the `## Logic proof` section of `make logic-full` into the PR.
+- **The gate:** Before a push: the tests of what you changed. The checks of the pull request are the gate. They are the jobs of `.github/workflows/ci.yml` (`lint`, `types`, `rust`, `test`): all green on the head of the pull request before it is merged.
+- **Not in the checks yet:** the web, browser, app and mobile steps run in no workflow. A change to those files runs its own step locally before the push: `make check-web` (web UI), `make check-apps` (terminal UI and desktop app; needs the Tauri system libraries and the `web/dist` that `make check-web` builds), `make web-e2e` (every browser test), `make mobile-e2e` (mobile end to end).
+- **The logic gate** (`specs/43_LOGIC_PROOF.md`) is the last step of `make check` (`make logic`), and in full of `make check-all`. It is not in the checks of the pull request, so run it locally. It runs only when the branch changed a proved file: `logic.json`, `proofs/`, `tests/logic/` or a file that `covered` in `logic.json` names. Then `LOGIC_GATE` must name `logic_gate.py`; the failure text says where to get it. Never weaken a rule, a generator or a time limit to pass. A rule the code breaks is fixed, or marked `known_broken` with the link of an open issue. Paste the `## Logic proof` section of `make logic-full` into the PR.
 - Run the Rust and Python checks alone: `make check` (Rust: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check bans licenses sources`; Python: `ruff format --check .`, `ruff check .`, `mypy vector_trading`, `pytest -n 4` and a serial pass). It does not build the extension: `pytest` uses the installed one, so run `maturin develop` first after a Rust change. The stubs are checked by `make check-stubs`.
 - Run Rust tests: `cargo test` (all crates) or `cargo test -p vt-core`. They need no Python except `vt-py`.
 - Run the Python alpha tests: `pytest tests/python`.
@@ -27,7 +28,7 @@ Before modifying code, read in this exact order:
 ## Build speed
 Several developers share one build machine. Memory and disk run out before CPU does.
 - While coding, run only what your change touches: `cargo test -p <crate> <filter>`, `pytest <test file>`.
-- Run the full `make check-all` once, on the committed head. Run it again only if the head changes.
+- The checks of the pull request run the full suite, so do not repeat it here. `make check-all` stays for a full local run when a task asks for one.
 - Run heavy builds through the shared build slot, with 2 slots and 3 jobs: `SWE_BUILD_SLOT_MAX=2 SWE_BUILD_SLOT_JOBS=3 swe-build-slot <command>`. A `CARGO_BUILD_JOBS` you set yourself overrides the job count, so leave it unset.
 - `make check` and `make check-all` take the build slot themselves for the clippy and `cargo test` steps when `swe-build-slot` is installed, and run the Python and web steps outside it, so run them unwrapped: `SWE_BUILD_SLOT_MAX=2 SWE_BUILD_SLOT_JOBS=3 make check-all`. Wrapping all of it in `swe-build-slot` still works (the inner calls reuse your slot) but holds the slot through the Python tests. `BUILD_SLOT=` runs the Rust steps without a slot; CI has none.
 - `pytest` in `make check` and `make test` runs in 4 pytest-xdist workers, then runs the tests marked `serial` (they time threads against the whole machine) in one process. Set the count with `PYTEST_WORKERS=<n>`; `PYTEST_WORKERS=1` (or `0`, `serial`) runs every test in one process. Plain `pytest` stays serial. Mark a test `serial` only when sibling workers make it fail, and never to hide a race.
@@ -61,7 +62,7 @@ Review failures most commonly stem from violating these rules:
 Every task brief follows `specs/21_TEAM_WORKFLOW.md` §9.2:
 - Task ID, title, and referenced spec sections.
 - Explicit list of owned files you may modify.
-- Concrete "Done when" conditions, test requirements from `specs/20_TESTING_AND_QUALITY.md`, and passing `make check-all`.
+- Concrete "Done when" conditions, test requirements from `specs/20_TESTING_AND_QUALITY.md`, and green checks of the pull request.
 
 ## Branch and Commit Conventions
 - Branch naming: `<task-id>/<slug>` (e.g., `fnd-12/agent-file`).
