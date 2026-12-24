@@ -64,6 +64,12 @@ refusal is ``CONNECTOR_HALTED`` with ``details.reason = "demo_only"`` and ``deta
 "demo_endpoint"``; an ``add_account`` refusal is ``CONNECTOR_CONFIG``. Off, the default, nothing
 here changes.
 
+An account without its plugin (Spec 33 section 7.1). When no installed class serves a stored
+account, its plugin was removed: ``accounts`` still lists it, with ``unavailable`` saying why and
+which plugin to install, ``remove_account`` deletes it, and every other call is refused as
+``CONNECTOR_ENVIRONMENT_UNAVAILABLE`` before a connector exists. ``<home>/connectors/plugins.json``
+keeps which distribution shipped each installed connector id, and nothing else.
+
 Reach: one home and one ``<connector>:<account>`` name, across its processes, restarts and kills.
 Another home, another machine, a deleted or older restored home, or a second account name with
 the same venue credentials each keeps its own ids and caps, so each can send the same id once.
@@ -84,6 +90,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from importlib import metadata
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Final, Protocol, TypeVar, runtime_checkable
@@ -110,6 +117,7 @@ from vector_trading.connectors.errors import (
     AccountHalted,
     AuthRequired,
     ConnectorConfigError,
+    ConnectorEnvironmentUnavailable,
     ConnectorError,
     ConnectorNotFound,
     ConstraintViolation,
@@ -141,6 +149,7 @@ from vector_trading.connectors.send_journal import (
 )
 from vector_trading.connectors.venues import KNOWN_LIVE
 from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.bots.atomic import atomic_write
 from vector_trading.services.bots.audit import format_audit_timestamp
 from vector_trading.services.settings import demo_only_from
 
@@ -624,12 +633,71 @@ class ConnectorService:
         """
         return registry.resolve_account(connector_id, environment, self._source())
 
+    def _account_class(self, document: AccountDocument) -> type[Connector]:
+        """The class of a stored account. An account whose plugin was removed is refused as
+        ``ConnectorEnvironmentUnavailable``, also when the whole connector id is gone: the id is
+        known, from the account, and the error names the plugin to install."""
+        try:
+            return self._connector_class(document.connector, document.environment)
+        except ConnectorNotFound:
+            plugin = self._known_plugins().get(document.connector)
+        install = f"Install the plugin '{plugin}'" if plugin else "Install the plugin that ships it"
+        error = ConnectorEnvironmentUnavailable(
+            document.connector, document.environment.value, served=()
+        )
+        error.args = (
+            f"connector '{document.connector}' of account '{document.key}' is not installed. "
+            f"{install} to use the account, or delete it with "
+            f"'vth connectors remove {document.key}'.",
+        )
+        error.details["install"] = plugin
+        raise error
+
+    def _plugins_path(self) -> Path:
+        return self.root / "plugins.json"
+
+    def _known_plugins(self) -> dict[str, str]:
+        """``{connector id: distribution}`` as last kept; a file that cannot be read is empty."""
+        try:
+            kept = json.loads(self._plugins_path().read_bytes())
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(kept, dict):
+            return {}
+        return {key: name for key, name in kept.items() if isinstance(name, str) and name}
+
+    def _keep_plugins(self) -> dict[type[Connector], str]:
+        """The distribution of each connector class an installed plugin ships, and keep its id.
+
+        The names outlive the plugin, so an account can still say what to install. A name that
+        cannot be written is logged and changes nothing else.
+        """
+        if self._classes is not None:
+            return {}
+        shipped = {
+            cls: entry.dist.name
+            for entry in metadata.entry_points(group=registry.ENTRY_POINT_GROUP)
+            if entry.dist is not None
+            for cls in registry.register_all(entry.load())
+        }
+        known = self._known_plugins()
+        names = {**known, **{cls.id: name for cls, name in shipped.items()}}
+        if names != known:
+            try:
+                self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+                document = json.dumps(names, sort_keys=True) + "\n"
+                atomic_write(self._plugins_path(), document.encode())
+            except OSError as exc:
+                logger.warning("the plugin names were not kept: %s", type(exc).__name__)
+        return shipped
+
     def _env_fields(self, cls: type[Connector]) -> dict[str, str]:
         declared = {spec.name for spec in cls.fields}
         values = self._overrides.get(cls.id, {})
         return {name: values[name] for name in sorted(values) if name in declared}
 
-    def _document(self, ref: AccountRef) -> AccountDocument:
+    def _stored(self, ref: AccountRef) -> AccountDocument:
+        """The document of an account, whether or not its connector is installed."""
         document = self.store.load(ref.connector, ref.account)
         if document is None:
             # An unknown connector id is CONNECTOR_NOT_FOUND, ahead of "account does not exist".
@@ -645,8 +713,13 @@ class ConnectorService:
                 f"'vth connectors add {use} --account {ref.account}'.",
                 field="account",
             )
+        return document
+
+    def _document(self, ref: AccountRef) -> AccountDocument:
+        """The document of an account that an installed connector serves."""
+        document = self._stored(ref)
         # The class chosen here is the one the whole read path must use.
-        self._connector_class(document.connector, document.environment)
+        self._account_class(document)
         return document
 
     def _save(self, document: AccountDocument, **changes: Any) -> AccountDocument:
@@ -812,8 +885,16 @@ class ConnectorService:
             lock.release()
 
     def _view(self, document: AccountDocument) -> dict[str, Any]:
-        cls = self._connector_class(document.connector, document.environment)
-        view = document.redacted(cls.fields, self._env_fields(cls))
+        """The redacted account. ``unavailable`` is ``None``, or ``{reason, plugin}`` when no
+        installed connector serves it; its stored fields then all count as secret."""
+        try:
+            cls = self._account_class(document)
+        except ConnectorEnvironmentUnavailable as gone:
+            view = document.redacted()
+            view["unavailable"] = {"reason": str(gone), "plugin": gone.details["install"]}
+        else:
+            view = document.redacted(cls.fields, self._env_fields(cls))
+            view["unavailable"] = None
         view["halted"] = self.halt_path(AccountRef(document.connector, document.account)).exists()
         return view
 
@@ -963,8 +1044,20 @@ class ConnectorService:
     # ------------------------------------------------------------------ accounts
 
     def accounts(self) -> list[dict[str, Any]]:
-        """Every account, redacted, sorted by ``<connector>:<account>``."""
+        """Every account, redacted, sorted by ``<connector>:<account>``; one whose plugin was
+        removed is listed too, with ``unavailable``."""
         return [self._view(document) for document in self.store.list()]
+
+    def accounts_of_plugin(self, plugin: str) -> list[str]:
+        """The keys of the accounts that become unavailable when the installed distribution
+        ``plugin`` is removed. It also keeps the plugin's name for them."""
+        shipped = {cls for cls, name in self._keep_plugins().items() if name == plugin}
+        available = self._source()
+        return [
+            document.key
+            for document in self.store.list()
+            if available.get((document.connector, document.environment)) in shipped
+        ]
 
     def get_account(self, target: str) -> dict[str, Any]:
         """One account, redacted."""
@@ -1036,6 +1129,7 @@ class ConnectorService:
         )
         # The constructor applies the environment and production-host checks (C9).
         cls(self._config(document, cls), clock=self._clock)
+        self._keep_plugins()
         self.store.save(document)
         logger.info("added connector account %s (%s)", ref.key, env.value)
         return self._view(document)
@@ -1147,9 +1241,9 @@ class ConnectorService:
     async def remove_account(self, target: str) -> dict[str, Any]:
         """Delete the credential document, and with it the stored session. The order audit and a
         halt file stay. The account lock is held, so a sign-in that is being saved does not bring
-        the account back."""
+        the account back. The connector need not be installed, and no venue is called."""
         ref = AccountRef.parse(target)
-        self._document(ref)
+        self._stored(ref)
         with self._document_locked(ref):
             removed = self.store.delete(ref.connector, ref.account)
         await self._drop(ref.key)

@@ -106,6 +106,10 @@ JsTo = Annotated[
 JsAll = Annotated[
     bool, typer.Option("--all", help="Update every plugin that is not pinned, one by one.")
 ]
+Yes = Annotated[
+    bool,
+    typer.Option("--yes", help="Remove without a prompt, also when accounts use the plugin."),
+]
 Accept = Annotated[
     bool,
     typer.Option(
@@ -124,6 +128,47 @@ def _typed_on_terminal(action: str, name: str) -> None:
         "cannot change plugins. On Windows, install with pip as docs/cli/14_plugins.md shows, "
         "then run: vth plugins list"
     )
+
+
+def _confirm_accounts(env: Env, name: str, yes: bool) -> None:
+    """Name the connector accounts that removing ``name`` makes unavailable, then ask.
+
+    A name that ships no connector, or that no account uses, is not asked about. A connector
+    package that does not load cannot say which accounts it serves: that is said, and the removal
+    goes on, because it is the way out.
+    """
+    from importlib import metadata
+
+    from vector_trading.cli.commands import connectors
+    from vector_trading.connectors.errors import ConnectorError
+    from vector_trading.connectors.registry import ENTRY_POINT_GROUP
+    from vector_trading.extensions.ids import pip_key
+    from vector_trading.services.plugin_packages import dist_name
+
+    wanted = pip_key(dist_name(name))
+    installed = {e.dist.name for e in metadata.entry_points(group=ENTRY_POINT_GROUP) if e.dist}
+    plugin = next((found for found in sorted(installed) if pip_key(found) == wanted), None)
+    if plugin is None:
+        return
+    try:
+        accounts = connectors._service(env).accounts_of_plugin(plugin)
+    except ConnectorError as error:
+        env.notice(f"vth cannot tell which accounts use {plugin} ({error.code}): {error}")
+        return
+    if not accounts:
+        return
+    env.notice(
+        f"removing {plugin} makes {len(accounts)} account(s) unavailable: {', '.join(accounts)}. "
+        "Their stored credentials stay until 'vth connectors remove <account>'."
+    )
+    if yes:
+        return
+    if not connectors._can_prompt(env):
+        raise ConfigError(f"pass --yes to remove {plugin} without a prompt")
+    if not typer.confirm(f"Remove {plugin}, used by {', '.join(accounts)}?", err=True):
+        from vector_trading.errors import CancelledError
+
+        raise CancelledError("nothing was removed.")
 
 
 def _change(data: dict[str, Any]) -> Result:
@@ -304,10 +349,12 @@ def add(app: typer.Typer) -> None:
         gateway=False,
         stream=True,
     )
-    def plugins_remove(env: Env, name: Name) -> Result:
+    def plugins_remove(env: Env, name: Name, yes: Yes = False) -> Result:
         """Remove what is installed under a name (terminal only): a package, a JS plugin, or a
-        profile or dataset vth installed from the catalog; it reads no catalog."""
+        profile or dataset vth installed from the catalog; it reads no catalog. When accounts use
+        a connector package, it names them and asks first."""
         _typed_on_terminal("remove", name)
+        _confirm_accounts(env, name, yes)
         from vector_trading.services import plugin_install
 
         return _change(

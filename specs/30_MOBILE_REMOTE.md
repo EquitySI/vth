@@ -134,6 +134,7 @@ What remote mode changes in the application object:
 
 `vth serve --remote` runs uvicorn with `proxy_headers=False` and `server_header=False`, so the
 client address is always the TCP peer and an `X-Forwarded-For` header is ignored.
+Every start of the server (local, remote and node) keeps an idle connection open for 75 s.
 
 ### 3.2 Route table and the auth rule
 

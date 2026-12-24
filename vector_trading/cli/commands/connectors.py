@@ -824,6 +824,15 @@ def _strategy_text(strategy: Mapping[str, Any]) -> str:
     return shown if strategy["pending"] is None else f"{shown} -> {strategy['pending']}"
 
 
+def _unavailable_text(views: Sequence[Mapping[str, Any]]) -> str:
+    """The accounts whose plugin was removed, each with its reason; empty when there is none."""
+    rows = [{"key": v["key"], **v["unavailable"]} for v in views if v["unavailable"]]
+    if not rows:
+        return ""
+    columns = [("key", "Account", "l"), ("plugin", "Plugin", "l"), ("reason", "Reason", "l")]
+    return "Not available\n" + render.table(rows, columns)
+
+
 def _change(
     action: str,
     key: str,
@@ -976,7 +985,8 @@ def add(app: typer.Typer) -> None:
 
     @cmd(connectors_app, "accounts", "vt.connectors.accounts.v1", group="connectors")
     def connectors_accounts(env: Env) -> Result:
-        """List the accounts of this home (no field value is ever shown)."""
+        """List the accounts of this home (no field value is ever shown); an account whose plugin
+        was removed is listed as not available, with the plugin to install."""
         views = _with_health(env, _with_strategy(env, _service(env).accounts()))
 
         def text() -> str:
@@ -984,6 +994,7 @@ def add(app: typer.Typer) -> None:
                 {
                     "key": view["key"],
                     "environment": view["environment"],
+                    "available": view["unavailable"] is None,
                     "strategy": _strategy_text(view["strategy"]),
                     "authenticated": view["authenticated_at"] is not None,
                     "pending": (view.get("pending") or {}).get("step_id"),
@@ -995,11 +1006,12 @@ def add(app: typer.Typer) -> None:
                 }
                 for view in views
             ]
-            return render.table(
+            table = render.table(
                 rows,
                 [
                     ("key", "Account", "l"),
                     ("environment", "Env", "l"),
+                    ("available", "Available", "l"),
                     ("strategy", "Strategy", "l"),
                     ("authenticated", "Authenticated", "l"),
                     ("pending", "Pending step", "l"),
@@ -1010,6 +1022,7 @@ def add(app: typer.Typer) -> None:
                     ("health", "Health", "l"),
                 ],
             )
+            return render.join(table, _unavailable_text(views))
 
         return Result("vt.connectors.accounts.v1", {"accounts": views}, text)
 
@@ -1208,7 +1221,8 @@ def add(app: typer.Typer) -> None:
         target: Target,
         yes: Annotated[bool, typer.Option("--yes", help="Remove without a prompt.")] = False,
     ) -> Result:
-        """Delete an account's credentials; its order audit and halt file stay."""
+        """Delete an account's credentials; its order audit and halt file stay. Works without
+        the account's plugin and calls no venue."""
         if not yes:
             if not _can_prompt(env):
                 raise _config_error(f"pass --yes to remove '{target}' without a prompt.", "yes")
