@@ -668,7 +668,14 @@ def moments(plan: Plan) -> Sequence[str]:
     return [f"{port} {number} {moment}" for (port, number), moment in sorted(plan.items())]
 
 
-# One folder per process of the test run: a world begins by removing the journal of the last one.
-_KEEP = tempfile.TemporaryDirectory(prefix="vth-exec-world-", ignore_cleanup_errors=True)
+# One folder per process of the test run: a world begins by removing the journal of the last one. In
+# memory where the system has a folder for that, so that a busy disk does not hold up 100,000 stories.
+# What a crash keeps is up to ``Book.synced``, not to the file system.
+_MEMORY = Path("/dev/shm")  # noqa: S108 - TemporaryDirectory makes a private folder in it
+_KEEP = tempfile.TemporaryDirectory(
+    prefix="vth-exec-world-",
+    dir=_MEMORY if os.access(_MEMORY, os.W_OK) else None,
+    ignore_cleanup_errors=True,
+)
 HOME = Path(_KEEP.name)
 BOOK = HOME / "book.pickle"
