@@ -249,7 +249,8 @@ The main sends compute jobs to its workers and takes the results back into its o
   worker frees the spool; a bundle that fails the check is not imported and stays in the spool.
 - **Readiness.** `nodes ready` adds `datasets` (id, file, size, `fingerprint`: the `vt1:` hash of
   Spec 14 section 5, from the sidecar when it is current), `plugins` (each installed distribution
-  that registers a plugin group: name, version, kind), `accepts` (the allow-list under
+  that registers a plugin group: name, version, kind; CCR-28-1: also `display`, `display_name` and
+  `tier`, [Spec 41](41_EXTENSION_INTERFACES.md) section 8.6.1, which a job spec does not have), `accepts` (the allow-list under
   `serve --node`, with `bots command` only under `--accept-commands`; else empty) and
   `max_dataset_bytes`. Before placing, the main compares them with
   the spec: a dataset missing or with another fingerprint is sent, unless it is over 4 GiB; a
