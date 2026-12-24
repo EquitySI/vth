@@ -53,6 +53,9 @@ STORIES: dict[str, Story] = {
     "call_hangs": Story("twap", 2, {("submit", 1): "interrupted"}),
     "market_data_fails": Story("vwap", 2, {("snapshot", 2): "refused"}),
     "halt": Story(EXTERNAL, 3, {("submit", 2): "halt"}),
+    # the child before still rests: nothing may cancel it after the halt
+    "halt_before_a_slice": Story(EXTERNAL, 3, {("sleep", 1): "halt"}),
+    "halt_while_cancelling_before_a_slice": Story(EXTERNAL, 3, {("cancel", 1): "halted"}),
     "halt_after_the_last_child": Story("limit", 1, {("sleep", 1): "halt"}),
     "halt_while_cancelling": Story("limit", 1, {("cancel", 1): "halted"}),
     "cancel_fails": Story(EXTERNAL, 2, {("cancel", 1): "refused"}),
