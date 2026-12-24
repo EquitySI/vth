@@ -280,11 +280,13 @@ class OrderAudit:
         error: ConnectorError | None,
         latency_ms: int,
         actor: str | None = None,
+        turn: Mapping[str, str] | None = None,
     ) -> None:
         """Append one row; ``result`` and ``error`` are exclusive.
 
         ``actor`` is who sent the call (Spec 33 section 14.6); a row written before it reads as
-        ``None``.
+        ``None``. ``turn`` names the ``schedule`` and the ``run`` of a bot's scheduled turn
+        (``trail.scheduled_turn``); a row of any other call has neither key.
         """
         if action not in AUDIT_ACTIONS:
             raise ValueError(f"invalid order audit action '{action}'")
@@ -321,6 +323,7 @@ class OrderAudit:
             entry["error"] = {"code": error.code, "message": str(error)}
         else:
             entry["result"] = None if result is None else dict(result)
+        entry.update(trail.turn_fields(turn))
         line = json.dumps(entry, separators=(",", ":"), ensure_ascii=False) + "\n"
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         descriptor = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -558,6 +561,9 @@ class ConnectorService:
         self._demo_transport = demo_transport
         self._demo_clients: dict[str, httpx.AsyncClient] = {}
         self.actor = trail.check_actor(actor)
+        #: An agent sends on proved demo accounts only, whatever ``demo_only`` says (FINAL-54).
+        self._agent = actor.startswith("bot:")
+        self._home = Path(home)
         self.store = store if store is not None else FileStore(self.root)
         self._clock = clock
         self._monotonic = monotonic
@@ -773,6 +779,7 @@ class ConnectorService:
                 caps=caps,
                 secrets=self._secrets(document),
                 lock_wait=self._lock_wait,
+                turn=trail.scheduled_turn(self._home, self.actor),
             )
         except OSError as exc:
             logger.warning(
@@ -991,6 +998,20 @@ class ConnectorService:
                 document.connector, document.environment, cls, base_url
             )
         except AccountHalted as refusal:
+            return refusal
+        return None
+
+    @staticmethod
+    def _agent_problem(document: AccountDocument | None) -> ConnectorError | None:
+        """Why an agent may not send on this stored account, or ``None`` when it is proved demo.
+
+        ``live_session_base`` builds on this module, so it is imported here and not above.
+        """
+        from vector_trading.services.live_session_base import SessionRefused, require_demo_account
+
+        try:
+            require_demo_account(document)
+        except SessionRefused as refusal:
             return refusal
         return None
 
@@ -1794,8 +1815,18 @@ class ConnectorService:
                 attempt.risk["ok"] = False
                 raise _GuardFailed(error)
 
-        demo_refusal: AccountHalted | None = None
-        if self.demo_only:
+        demo_refusal: ConnectorError | None = None
+        if self._agent:
+            demo_refusal = self._agent_problem(document)
+            check(
+                "agent_demo_account",
+                demo_refusal is None,
+                "an agent trades demo accounts, and this is one"
+                if demo_refusal is None
+                else str(demo_refusal),
+                demo_refusal,
+            )
+        if self.demo_only and demo_refusal is None:
             demo_refusal = self._demo_problem(document)
             host = demo_guard.DEMO_ENDPOINTS.get(document.connector)
             check(
@@ -1842,7 +1873,8 @@ class ConnectorService:
         if currency is None and not dry_run:
             check("caps_currency", False, "no caps_currency is set", _no_currency(ref.key))
         if demo_refusal is not None:
-            # A dry run in demo-only mode never builds a connector that is not a demo one.
+            # A dry run of an agent or in demo-only mode never builds a connector that is not a
+            # demo one.
             attempt.risk["ok"] = False
             return {
                 "key": ref.key,
@@ -2227,8 +2259,10 @@ class ConnectorService:
         ``disable`` written meanwhile (from another process) must still stop the order. Only a
         failure is recorded, so the risk checks are not listed twice. In demo-only mode the stored
         account and the open connector (its class and its base URL as it resolves now) are proved
-        again first.
+        again first; for an agent they are proved again in every mode.
         """
+        if self._agent:
+            self._recheck_agent(ref, connector, check)
         if self.demo_only:
             self._recheck_demo(ref, connector, check)
         if self.halt_path(ref).exists():
@@ -2300,6 +2334,24 @@ class ConnectorService:
                 ),
             )
 
+    def _recheck_agent(
+        self,
+        ref: AccountRef,
+        connector: Connector,
+        check: Callable[[str, bool, str, ConnectorError | None], None],
+    ) -> None:
+        """The proof of an agent's order right before the send: the account stored now, and the
+        open connector (its class and its base URL as it resolves now)."""
+        latest = self.store.load(ref.connector, ref.account)
+        refusal = self._agent_problem(latest)
+        if refusal is None:
+            try:
+                demo_guard.require_demo_connector(ref.connector, connector)
+            except AccountHalted as changed:
+                refusal = changed
+        if refusal is not None:
+            check("agent_demo_account", False, f"before the send: {refusal}", refusal)
+
     def _recheck_demo(
         self,
         ref: AccountRef,
@@ -2339,11 +2391,15 @@ class ConnectorService:
             cap = document.max_order_value
             attempt.risk.update(ok=True, cap=None if cap is None else str(cap))
             try:
+                if self._agent:
+                    self._cancel_agent_check(document, None, attempt)
                 if self.demo_only:
                     self._cancel_demo_check(document, attempt)
                 connector, signed_in = await self._authenticated(ref)
-                # The account may have been removed during the venue round trips.
+                # The account may have been removed or changed during the venue round trips.
                 document = self._document(ref)
+                if self._agent:
+                    self._cancel_agent_check(document, connector, attempt)
                 attempt.sent = True
                 self._remember_orders(connector, ref)
                 try:
@@ -2391,6 +2447,25 @@ class ConnectorService:
             )
             return result
 
+    def _cancel_agent_check(
+        self, document: AccountDocument, connector: Connector | None, attempt: _Attempt
+    ) -> None:
+        """The ``agent_demo_account`` check of an agent's cancel, before the first venue call and
+        (with the open ``connector``) right before the cancel; raises its refusal."""
+
+        def check(name: str, ok: bool, detail: str, error: ConnectorError | None) -> None:
+            attempt.risk["checks"].append({"name": name, "ok": ok, "detail": detail})
+            attempt.risk["ok"] = False
+            if error is not None:
+                raise error
+
+        if connector is not None:
+            self._recheck_agent(AccountRef(document.connector, document.account), connector, check)
+            return
+        refusal = self._agent_problem(document)
+        if refusal is not None:
+            check("agent_demo_account", False, str(refusal), refusal)
+
     def _cancel_demo_check(self, document: AccountDocument, attempt: _Attempt) -> None:
         """The ``demo_endpoint`` check of a cancel in demo-only mode; raises its refusal."""
         refusal = self._demo_problem(document)
@@ -2437,4 +2512,5 @@ class ConnectorService:
             error=error,
             latency_ms=latency,
             actor=self.actor,
+            turn=trail.scheduled_turn(self._home, self.actor),
         )

@@ -8,6 +8,9 @@ file lock; ``read_log`` merges the two files, newest first, and changes nothing 
 An event line is ``{"v": 1, "at", "kind", "actor", "reason"}``, and ``enable`` adds ``caps``. No
 secret, token, venue account number or venue message is written (Spec 33 D7): a reason is the
 person's own words, cut to one bounded line with every secret value of the account masked.
+
+A row that a bot caused in a run of one of its schedules also names that ``schedule`` and its
+``run`` (:func:`scheduled_turn`); a row of any other call has neither key.
 """
 
 from __future__ import annotations
@@ -45,6 +48,9 @@ __all__ = [
     "orders_path",
     "read_events",
     "read_log",
+    "run_errors",
+    "scheduled_turn",
+    "turn_fields",
 ]
 
 logger = logging.getLogger(__name__)
@@ -62,6 +68,8 @@ LOCK_WAIT: Final = 5.0
 _LOCK_POLL: Final = 0.05
 _MASK: Final = "***"
 
+_TURN_KEYS: Final = ("schedule", "run")
+
 #: Who an event or an order is for: the person (``user``), ``export`` (``vth export actions
 #: confirm``), a bot (``bot:<id>``), a paired device (``device:<id>``) or a live session on a demo
 #: account (``live``, Spec 33 section 14.8).
@@ -75,6 +83,47 @@ def check_actor(actor: str) -> str:
     if not isinstance(actor, str) or ACTORS.fullmatch(actor) is None:
         raise ValueError("invalid actor: use 'user', 'export', 'live', 'bot:<id>' or 'device:<id>'")
     return actor
+
+
+def turn_fields(turn: Mapping[str, Any] | None) -> dict[str, str]:
+    """``schedule`` and ``run`` of ``turn``, or nothing unless both are text."""
+    found = {key: (turn or {}).get(key) for key in _TURN_KEYS}
+    values = {key: value for key, value in found.items() if isinstance(value, str) and value}
+    return values if len(values) == len(_TURN_KEYS) else {}
+
+
+def scheduled_turn(
+    home: Path, actor: str, environ: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """The ``schedule`` and the ``run`` the bot ``actor`` works in now; empty outside a run.
+
+    The environment says that this is a scheduled turn (``VT_BOT_ORIGIN``) or a command schedule
+    (``VT_RUN_ID``). The ids are those of the bot's own ``running`` line in the run history of
+    ``home``: a bot has one run at a time, and it cannot name another bot's run. An unreadable
+    history is logged and names nothing, so it never stops an order's row.
+    """
+    source = os.environ if environ is None else environ
+    kind, _, bot = actor.partition(":")
+    run_id = source.get("VT_RUN_ID", "")
+    if kind != "bot" or not (run_id or source.get("VT_BOT_ORIGIN") == "schedule"):
+        return {}
+    from vector_trading.services.bots.paths import bots_root, runs_file
+
+    latest: dict[str, Mapping[str, Any]] = {}  # the last line of a run says how it is now
+    try:
+        for raw in runs_file(bots_root(home), bot).read_text(encoding="utf-8").splitlines():
+            with contextlib.suppress(ValueError):  # a cut line is no run
+                run = _mapping(json.loads(raw))
+                latest[str(run.get("run_id"))] = run
+    except Exception as exc:
+        logger.warning("the schedule run of %s is not known: %s", actor, type(exc).__name__)
+        return {}
+    running = [run for run in latest.values() if run.get("status") == "running"]
+    if source.get("VT_BOT_ORIGIN") != "schedule":
+        running = [run for run in running if run.get("run_id") == run_id]
+    if not running:
+        return {}
+    return turn_fields({"schedule": running[-1].get("schedule_id"), "run": running[-1]["run_id"]})
 
 
 def orders_path(root: Path, connector: str, account: str) -> Path:
@@ -125,6 +174,7 @@ def append_event(
     caps: Mapping[str, Any] | None = None,
     secrets: Iterable[str] = (),
     lock_wait: float = LOCK_WAIT,
+    turn: Mapping[str, str] | None = None,
 ) -> None:
     """Append one event to the account's events file, under the account's file lock.
 
@@ -144,6 +194,7 @@ def append_event(
     }
     if caps is not None:
         entry["caps"] = dict(caps)
+    entry.update(turn_fields(turn))
     line = json.dumps(entry, separators=(",", ":"), ensure_ascii=False) + "\n"
     lock = FileLock(lock_file(root, connector, account))
     held = lock.try_acquire()
@@ -224,6 +275,7 @@ def _order_item(row: Mapping[str, Any]) -> dict[str, Any]:
         "price_source": _text(risk.get("price_source")),
         "error": error,
         "reason": None,
+        **turn_fields(row),
     }
 
 
@@ -240,6 +292,7 @@ def _event_item(row: Mapping[str, Any]) -> dict[str, Any]:
         "price_source": None,
         "error": None,
         "reason": row["reason"],
+        **turn_fields(row),
     }
 
 
@@ -262,3 +315,19 @@ def read_log(
     ranked = sorted(enumerate(items), key=lambda pair: (pair[1]["at"], pair[0]), reverse=True)
     newest = [item for _, item in ranked]
     return {"key": f"{connector}:{account}", "items": newest[:limit], "total": len(newest)}
+
+
+def run_errors(root: Path, actor: str, run: str) -> list[str]:
+    """The error code of each order or cancel of ``actor`` in the schedule run ``run`` that failed.
+
+    It reads the order audit of every account of ``root``; a dry run is not an order. The actor
+    is asked too, because two bots may have a run of the same id.
+    """
+    codes: list[str] = []
+    for path in sorted(root.glob("*.orders.jsonl")):
+        for row in read_audit(path).rows:
+            code = _text(_mapping(row.get("error")).get("code"))
+            ours = row.get("actor") == actor and row.get("run") == run
+            if ours and row.get("dry_run") is False and code is not None:
+                codes.append(code)
+    return codes
