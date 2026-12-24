@@ -826,6 +826,7 @@ output.
 | CCR-33-7 | Section 14.6 ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583; built, issue #619): the account trail. `ConnectorService` appends every halt, resume, enable, disable and successful sign-in to `<home>/connectors/<connector>-<account>.events.jsonl` (`0600`) under the account's file lock, with its actor and no secret (D7); every order audit row gains `actor` (`user`, `bot:<id>`, `device:<id>`, `live` or `export`; a row written before reads as `null`); `vth connectors log <key>` reads the two files and changes nothing. What an order does, the caps, the guard, the send journal and the halt file do not change; no contract revision bump. | Spec 33 |
 | CCR-33-9 | D8, sections 5.1, 5.3, 5.4 and 5.8 (#1149): DNSE on its sandbox. The trading token is stored encrypted until it expires (D7); on `SANDBOX` a venue may have no market data, and then a LIMIT order is valued at its own price and check `price_band` says that the band was not checked; `Fill` may carry `source: "order"` with a `null` price and fee; a new process names and cancels the orders this home sent; `vth connectors auth` exits 6 while a step waits. `LIVE` checks do not change. The connector methods are optional protocols; no contract revision bump. | Specs 13, 30 and 33 |
 | CCR-33-10 | Sections 14.6 and 14.8 ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md), #998): the live session runner for demo accounts only. New schema `vt.live.session.v1`, the answer of `live start`, `live status` and `live stop`; new error codes `LIVE_SESSION_*`; new files `<stem>.live.json` and `<stem>.live.stop`, and the lock `locks/<stem>.live.lock`; the trail actor `live` is written. `live run`, the guard, the caps, the send journal and the halt file do not change; no contract revision bump. | Spec 33 |
+| CCR-33-11 | Sections 14.6 and 14.9 ([D-145](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1176): agents trade demo accounts by themselves. A row of the order audit, a line of the events file and an item of `vt.connectors.log.v1` carry two optional keys, `schedule` and `run`, only when a bot caused them in a run of its schedule; a submit or a cancel of a bot has the check `agent_demo_account`. A person's calls, the guard, the caps, the send journal and the halt file do not change; no contract revision bump. | Spec 33 |
 
 ## 13. Checklist
 
@@ -1011,7 +1012,8 @@ it. The order audit already holds the orders; the account events have no record 
   `{"at", "kind", "actor", "client_order_id", "symbol", "side", "order_value", "currency",
   "price_source", "error", "reason"}`, where the audit gives `kind` `sent` (a `submit` row with
   `dry_run` false and `sent` true), `dry_run`, `refused` (an `error` and nothing sent) or `cancel`, and
-  the events file gives the five event kinds; fields an item lacks are null. It reads the two files
+  the events file gives the five event kinds; fields an item lacks are null. An item of a bot's
+  scheduled run has two more keys, `schedule` and `run` (14.9). It reads the two files
   and changes nothing. A `submit` row that sent nothing is `refused` when it has an `error` and
   also when it is a repeat of a sent id; a dry run the guard refused is `refused` too. `error` is
   the error code of the row, never its message. `total` counts every item, whatever `--limit`;
@@ -1106,8 +1108,8 @@ current by `vth data live`; the runner opens no connection of its own.
   the bar it was deciding, if any.
 - **Sign-in.** When the sign-in of an account that needs a person ends (DNSE's 8-hour trading token), the
   session ends with `LIVE_SESSION_SIGN_IN` before the next send.
-- **Who.** The user and every bot, with no confirmation, because no live account can be reached; a paired phone is refused. `live run` keeps its
-  scope. The trail and the audit rows carry the actor `live` (14.6).
+- **Who.** The user and every bot, with no confirmation, because no live account can be reached; a paired phone is refused. `live run`
+  has the scope of 14.9. The trail and the audit rows carry the actor `live` (14.6).
 
 `vt.live.session.v1`, the answer of the three commands:
 
@@ -1144,6 +1146,46 @@ the events `session`, `bar` and `stopped`. The codes, each an error of `live sta
 The rules `LIV-R1` to `LIV-R5` (one bar at most once; nothing after a stop; nothing when the check
 refuses; one runner; stop on the unknown) are named in `services/live_session.py`, each with a test in
 `tests/cli/test_live_session.py`.
+
+### 14.9 Agents trade demo accounts by themselves (built, D-145)
+
+> Built (FINAL-54, issue #1176). It adds a permission for accounts that are proved demo accounts, and a
+> second check of every order an agent sends. For any other account no answer of a scope changes.
+
+Every bot, the chief of staff too, runs `connectors submit`, `connectors cancel`, `connectors halt`,
+`live run` and `exec run` on a **demo account** with nobody asked, in a chat at the PC and in a
+scheduled turn. No option, setting or environment variable widens this.
+
+- **The demo check** is the one of 14.8: `require_demo_account` proves the stored account by rules (1)
+  to (4) of 14.7, whether `VT_DEMO_ONLY` is on or off. It runs twice.
+- **First, in the scope** (`services/bots/demo_trade.py`), before the command starts. The account is
+  read with the command's own parser, from the home the command uses, so it is the account the
+  command uses. A doubt leaves the answer as it is for any other account: a line the parser refuses, a
+  word left over, an option given twice (`--dry-run --live` too), `--home`, `--strategy` (a bot chooses
+  no strategy version, [Spec 40](40_STRATEGIES.md) section 10.4), an account not written exactly
+  `<connector>:<account>`, one that is not stored, cannot be read or fails the check, and on Windows a
+  character the shell library expands (`*?[~$%`).
+- **Then in `ConnectorService`**, for a caller `bot:<id>`: at the start of a `submit` or `cancel` and
+  again at the last check before the send, on the account as it is stored then and on the open
+  connector. The risk check is `agent_demo_account`, the refusal `LIVE_SESSION_DEMO_ONLY` (or
+  `CONNECTOR_HALTED` with reason `demo_only` for the connector); nothing is sent and no send journal
+  line is written. A dry run that fails it returns `would_submit: false` without a venue call. A
+  person's calls are not asked this. What a connector looks up itself after that last check is as in
+  5.6: a change in that moment does not stop the write, which goes to the demo host the open
+  connector was proved for.
+- **Everything else holds**: the halt file, the caps, the send journal and demo-only mode refuse an
+  agent as they refuse a person. `connectors add`, `auth`, `enable`, `disable`, `resume` and `remove`
+  keep their scope: a bot can stop an account and cannot start it again.
+- **The trail** names the agent (`bot:<id>`) and, in a run of one of its schedules, `schedule` and `run`:
+  two keys of the audit row, of the event and of the `connectors log` item. They come from the bot's
+  own `running` line in the run history, not from what the agent says. A row of any other call has
+  neither key.
+- **A refused order in a scheduled turn** fails the run and raises one alert
+  ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 8.7).
+
+The rules `AGT-R1` to `AGT-R3` are in `logic.json`, with tests in
+`tests/logic/test_agent_trade_rules.py`. **D-110:** a live account still waits for steps 1 and 2 of
+14.3, and the owner decides again before an agent may trade one.
 
 ## 15. More brokers and exchanges (planned, issue #583)
 
