@@ -19,7 +19,8 @@ from typing import Any, Final
 
 from vector_trading.errors import ConfigError
 from vector_trading.extensions.contracts import SHOT_MAX_BYTES
-from vector_trading.extensions.entry import (
+from vector_trading.extensions.images import check_image
+from vector_trading.extensions.readme import (
     BUILT_IN_ID,
     ImageRef,
     _changelog,
@@ -28,7 +29,6 @@ from vector_trading.extensions.entry import (
     _entry_image,
     check_markdown,
 )
-from vector_trading.extensions.images import check_image
 from vector_trading.extensions.release import VERSION
 from vector_trading.lazy import yaml
 
@@ -161,8 +161,10 @@ def parse_profile_file(text: str, *, src: bool = False) -> ProfileFile:
     none of the ``stock`` or ``future`` fields."""
     try:
         document = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, ValueError) as exc:  # a date that does not exist is a ValueError
         raise _entry_fail(f"profile.yaml is not valid YAML ({exc}).") from exc
+    except RecursionError as exc:
+        raise _entry_fail("profile.yaml is nested too deeply.") from exc
     if not isinstance(document, dict):
         raise _entry_fail("profile.yaml must be a mapping.")
     if src:

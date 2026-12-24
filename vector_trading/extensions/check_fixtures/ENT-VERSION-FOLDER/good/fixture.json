@@ -1,0 +1,7 @@
+{
+  "type": "plugin",
+  "files": {
+    "docs/v1/notes.md": "How the chart looked first.\n",
+    "docs/1.0/notes.md": "The notes of 1.0.\n"
+  }
+}

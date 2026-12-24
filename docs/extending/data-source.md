@@ -37,17 +37,17 @@ The template is copied, never installed from `_template/`. `acme` is the slug: l
 letters, digits and hyphens.
 
 ```text
-make new TYPE=data OWNER=<you> SLUG=acme
+make new TYPE=dataset OWNER=<you> SLUG=acme
 ```
 
-It makes the folder `data/<you>.acme` with the id and distribution name `<you>.acme`, the import
+It makes the folder `dataset/<you>/acme` with the id and distribution name `<you>.acme`, the import
 path `vth.community_<you>.acme` and the source id `<you>-acme`, and writes them everywhere the
 template's example stood.
 
 ## 3. Fill the manifest
 
-`data/<you>.acme/pyproject.toml` has the `[tool.vth]` table that `vth plugins install` shows before
-it installs anything. Say what is true:
+`dataset/<you>/acme/pyproject.toml` has the `[tool.vth]` table that `vth plugins install` shows
+before it installs anything. Say what is true:
 
 ```toml
 [tool.vth]
@@ -105,7 +105,7 @@ Read the network only through `self.http`: it retries, spaces your requests by `
 several sources), reaches only your `hosts` and checks cancel. Return what the vendor sent; vth
 sorts the bars, drops the ones still forming and writes the dataset. A source never writes a file.
 
-## 5. Write the tests and the entry files
+## 5. Write the tests and the README
 
 `tests/test_contract.py` calls `check_source`, then loads the source over the vendor answers in
 `tests/fixtures/check.json`, so nothing opens a connection. Add a case for each vendor answer you
@@ -117,20 +117,26 @@ to the day the check runs: `today`, or `-<N>d` for N days before it (N from 1 to
 recorded them: if your source drops the rows outside the window it asked for, recorded rows fall
 out of a relative window as the days pass, so such a source keeps fixed dates.
 
-Every entry also has `entry.json` (title, a summary of 140 characters at most, tags, license, alt
-texts), `DESCRIPTION.txt`, `CHANGELOG.md` and three images in `assets/` (a cover and two
-screenshots, 1280x720, WebP, PNG or JPEG). The template's text and images are placeholders.
+`README.md` is the entry's listing and its page in the app. Its front matter, between two `---`
+lines, has `kind`, `title`, `summary` (140 characters at most), `tags`, `license`, `support_url` and
+`changelog`, one note for each version; it may also have a `cover` and up to six `screenshots`
+(1280x720, each with an alt text), the plugin's own `repository` and its `former_names`. Below it
+you write the description in markdown, with no HTML and only `https` links. A picture stands where
+you write its markdown image, whose target is `assets/<file>`: a file directly in `assets/`, a still
+PNG, JPEG (`.jpg`) or WebP, at most 12 of them, each at most 400 KB, 4,096 pixels a side and
+9,000,000 pixels, and at most 3 MB for all pictures of the entry. Replace every
+`vth-template-placeholder` of the template with your own text.
 
 ## 6. Run the checks
 
 ```text
-make check TYPE=data ENTRY=data/<you>.acme
-make build TYPE=data ENTRY=data/<you>.acme
+make check TYPE=dataset ENTRY=dataset/<you>/acme
+make build TYPE=dataset ENTRY=dataset/<you>/acme
 ```
 
 `make check` runs the core's checker (entry, manifest, syntax, contract, hard-coded hosts and
 orders, secrets) and the entry's tests; it fails on the placeholder rule (`ENT-PLACEHOLDER`) until
-`DESCRIPTION.txt`, the summary and the images are your own. `make build` builds the package as
+the summary and the description of `README.md` are your own. `make build` builds the package as
 `vth plugins install` does and loads its entry point in a new process.
 
 ## 7. Push it and see what vth would show
@@ -139,9 +145,9 @@ The install reads a git repository by its https URL, so commit, push your branch
 give vth the commit you pushed (without `--commit` it takes the default branch):
 
 ```text
-git add data/<you>.acme && git commit -m "feat: acme data source" && git push -u origin <you>/acme
+git add dataset/<you>/acme && git commit -m "feat: acme data source" && git push -u origin <you>/acme
 git rev-parse HEAD
-vth plugins install <you>.acme --url https://github.com/<you>/vth-community --folder data/<you>.acme --commit <commit> --dry-run
+vth plugins install <you>.acme --url https://github.com/<you>/vth-community --folder dataset/<you>/acme --commit <commit> --dry-run
 ```
 
 `--dry-run` prints the source, the exact commit, the folder and the manifest (`kind`, `hosts`,
@@ -150,7 +156,7 @@ vth plugins install <you>.acme --url https://github.com/<you>/vth-community --fo
 ## 8. Install it and list it
 
 ```text
-vth plugins install <you>.acme --url https://github.com/<you>/vth-community --folder data/<you>.acme --commit <commit>
+vth plugins install <you>.acme --url https://github.com/<you>/vth-community --folder dataset/<you>/acme --commit <commit>
 vth plugins list
 vth sources list
 ```
@@ -162,7 +168,7 @@ and running jobs to load it. `vth plugins remove <you>.acme` takes it out again.
 
 ## 9. Open the pull request
 
-Open a pull request on the community repository with your folder `data/<you>.acme` and nothing
+Open a pull request on the community repository with your folder `dataset/<you>/acme` and nothing
 else: a pull request touches only folders of its author's login, and never `index.json`. The
 reviewer reads the manifest first: `hosts` and `sends` must say what the code does, `credentials`
 must list every field it asks for, no key is in a file, and the checks pass offline.
@@ -179,7 +185,10 @@ vth plugins update <you>.acme
 vth plugins remove <you>.acme
 ```
 
-Nothing updates by itself: `update` is a command someone types. To release `0.2.0`, raise
-`[project].version`, add its `CHANGELOG.md` section and open a pull request
-([Publish, release and update](releases.md)). Next: [your first execution
-algorithm](execution-algo.md), [your first broker](broker.md), [your first JS plugin](js-plugin.md).
+Nothing updates by itself: `update` is a command someone types. To release `0.2.0`, write the higher
+version in `[project].version`, add its note under `changelog` in `README.md` and open a pull
+request. No folder is copied: the code stays in `src/`, and a version is a commit. A released
+version never changes, so `make check` refuses code that differs from the release of the version it
+states (`ENT-RELEASED`) and a folder named like a version (`ENT-VERSION-FOLDER`) ([Publish, release
+and update](releases.md)). Next: [your first execution algorithm](execution-algo.md), [your first
+broker](broker.md), [your first JS plugin](js-plugin.md).

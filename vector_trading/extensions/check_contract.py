@@ -25,6 +25,7 @@ from vector_trading.extensions.check_stream import poll_problems, replay_stream
 from vector_trading.extensions.contracts import GROUP_OF_KIND, DownloadRequest, Http, parse_dataset
 from vector_trading.extensions.manifest import parse_js_manifest
 from vector_trading.extensions.profile_file import parse_profile_file
+from vector_trading.extensions.release import MANIFEST_OF, SRC
 from vector_trading.extensions.rules import KIND_OF, PACKAGE_FORMS, Finding
 
 if TYPE_CHECKING:
@@ -240,27 +241,24 @@ def _run_profile(subject: Subject) -> list[Finding]:
     from vector_trading import _core
     from vector_trading.services.profiles import BUILTIN_DIR, parse_profile
 
-    out: list[Finding] = []
-    for version in subject.versions:
-        path = f"{version}/profile.yaml"
-        text = subject.files.text(path) or ""
-        if subject.built_in is not None:
-            path = f"built_in {subject.built_in}"
-            text = (BUILTIN_DIR / f"{subject.built_in}.yaml").read_text(encoding="utf-8")
-        try:
-            if subject.built_in is None:
-                text = parse_profile_file(text).setup  # the setup object the core loads
-            profile = parse_profile(text)
-            days = _core.TradingCalendar(profile).trading_days(*_CALENDAR_WEEK)
-        except Exception as exc:  # the core's loader reports every problem in its message
-            out.append(Finding(path, 0, "CON-PROFILE", f"{type(exc).__name__}: {exc}"[:500]))
-            continue
-        if not days:
-            out.append(
-                Finding(path, 0, "CON-PROFILE",
-                        f"has no trading day from {_CALENDAR_WEEK[0]} to {_CALENDAR_WEEK[1]}.")
-            )  # fmt: skip
-    return out
+    path = MANIFEST_OF["profile"]
+    text = subject.files.text(path) or ""
+    if subject.built_in is not None:
+        path = f"built_in {subject.built_in}"
+        text = (BUILTIN_DIR / f"{subject.built_in}.yaml").read_text(encoding="utf-8")
+    try:
+        if subject.built_in is None:
+            text = parse_profile_file(text, src=True).setup  # the setup object the core loads
+        profile = parse_profile(text)
+        days = _core.TradingCalendar(profile).trading_days(*_CALENDAR_WEEK)
+    except Exception as exc:  # the core's loader reports every problem in its message
+        return [Finding(path, 0, "CON-PROFILE", f"{type(exc).__name__}: {exc}"[:500])]
+    if not days:
+        return [
+            Finding(path, 0, "CON-PROFILE",
+                    f"has no trading day from {_CALENDAR_WEEK[0]} to {_CALENDAR_WEEK[1]}.")
+        ]  # fmt: skip
+    return []
 
 
 def _offline() -> Http:
@@ -277,36 +275,35 @@ def _run_dataset(subject: Subject) -> list[Finding]:
 
     classes: dict[str, Any] = {"binance": BinanceSource, "dnse": DnseSource, "yahoo": YahooSource}
     out: list[Finding] = []
-    for version in subject.versions:
-        path = f"{version}/dataset.json"
-        recipe = parse_dataset(subject.files.text(path) or "")
-        for n, item in enumerate(recipe.requests):
-            where = f"requests[{n}]"
-            source = classes[item.source](_offline())
-            if item.group is not None:
-                if item.market not in [m.id for m in source.markets]:
-                    out.append(
-                        Finding(path, 0, "CON-DATASET",
-                                f"{where}: {item.source} has no market {item.market}.")
-                    )  # fmt: skip
-                continue
-            start = datetime.combine(date.fromisoformat(item.start), datetime.min.time(), UTC)
-            request = DownloadRequest(
-                source=item.source,
-                market=item.market,
-                symbols=list(item.symbols),
-                interval=item.interval,
-                start=start,
-                end=start + timedelta(days=30),
-            )
-            try:
-                source.check(request)
-                chunks = source.plan(request)
-            except Exception as exc:  # the core's sources refuse with their own errors
-                out.append(Finding(path, 0, "CON-DATASET", f"{where}: {type(exc).__name__}: {exc}"))
-                continue
-            if not chunks:
-                out.append(Finding(path, 0, "CON-DATASET", f"{where}: plans no chunk."))
+    path = MANIFEST_OF["recipe"]
+    recipe = parse_dataset(subject.files.text(path) or "", src=True)
+    for n, item in enumerate(recipe.requests):
+        where = f"requests[{n}]"
+        source = classes[item.source](_offline())
+        if item.group is not None:
+            if item.market not in [m.id for m in source.markets]:
+                out.append(
+                    Finding(path, 0, "CON-DATASET",
+                            f"{where}: {item.source} has no market {item.market}.")
+                )  # fmt: skip
+            continue
+        start = datetime.combine(date.fromisoformat(item.start), datetime.min.time(), UTC)
+        request = DownloadRequest(
+            source=item.source,
+            market=item.market,
+            symbols=list(item.symbols),
+            interval=item.interval,
+            start=start,
+            end=start + timedelta(days=30),
+        )
+        try:
+            source.check(request)
+            chunks = source.plan(request)
+        except Exception as exc:  # the core's sources refuse with their own errors
+            out.append(Finding(path, 0, "CON-DATASET", f"{where}: {type(exc).__name__}: {exc}"))
+            continue
+        if not chunks:
+            out.append(Finding(path, 0, "CON-DATASET", f"{where}: plans no chunk."))
     return out
 
 
@@ -336,25 +333,24 @@ def _status_calls(path: str, text: str) -> tuple[int, list[Finding]]:
 
 
 def _run_plugin(subject: Subject) -> list[Finding]:
-    """What the core can see of a plugin's run without running it: each version calls
-    ``vth.ui.setStatus`` in its code (not its tests) and never with a wrong state. The community
-    repository's mock host runs the version and reports what it does under the same rule id."""
+    """What the core can see of a plugin's run without running it: its code in ``src/`` (not its
+    tests) calls ``vth.ui.setStatus`` and never with a wrong state. The community repository's mock
+    host runs it and reports what it does under the same rule id."""
     out: list[Finding] = []
-    for version in subject.versions:
-        manifest = parse_js_manifest(subject.files.text(f"{version}/vth-plugin.json") or "")
-        calls = 0
-        for path, text in subject.files.texts():
-            parts = path.split("/")
-            if parts[0] != version or "tests" in parts[1:-1] or not path.endswith((".js", ".mjs")):
-                continue
-            found, problems = _status_calls(path, text)
-            calls += found
-            out.extend(problems)
-        if not calls:
-            out.append(
-                Finding(f"{version}/{manifest.entry}", 0, "CON-PLUGIN",
-                        "never calls vth.ui.setStatus; call it once it has rendered.")
-            )  # fmt: skip
+    manifest = parse_js_manifest(subject.files.text(MANIFEST_OF["page"]) or "")
+    calls = 0
+    for path, text in subject.files.texts():
+        parts = path.split("/")
+        if parts[0] != SRC or "tests" in parts[1:-1] or not path.endswith((".js", ".mjs")):
+            continue
+        found, problems = _status_calls(path, text)
+        calls += found
+        out.extend(problems)
+    if not calls:
+        out.append(
+            Finding(f"{SRC}/{manifest.entry}", 0, "CON-PLUGIN",
+                    "never calls vth.ui.setStatus; call it once it has rendered.")
+        )  # fmt: skip
     return out
 
 

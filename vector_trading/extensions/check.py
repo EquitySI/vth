@@ -2,35 +2,41 @@
 
     python -m vector_trading.extensions.check --type <kind> --entry <path> [--base REF] [--static]
                                               [--only STEP] [--catalog INDEX] [--yanked VERSION]
+                                              [--repository DIR] [--place PATH]
 
 ``<kind>`` is one of the five kinds, ``profile``, ``connector``, ``dataset``, ``execution`` or
 ``page`` (a former name is read as its kind: ``plugin`` and ``js`` are ``page``, ``data`` and
 ``source`` are ``dataset``, ``broker`` is ``connector``). A ``dataset`` entry with a
 ``pyproject.toml`` is a Python package, else a recipe. ``<path>`` is the entry's folder in the
-community repository (``page/<owner>/<name>``, ``dataset/<owner>/<name>``, or a version 1 folder
-such as ``data/<owner>.<slug>``). The steps run in this order, each rule of ``rules.py`` in its
-step: (1) layout and the listing (``README.md`` or ``entry.json``); (2) the manifest, and the
-Python-only rule (``PY-ONLY``: no compiled code); (3) syntax; (4) the input to output contract on
-the entry's fixtures, offline; (5) the HARD-CODE scan; (6) the SECRET scan, and with ``--base`` over
-every line added since ``REF``. ``--static`` skips step 4: **nothing of the author is imported or
-run**, which is the mode for an untrusted contribution. Step 4 imports and runs the author's code in
-this process: run it only on code you trust, or in a sandbox.
+community repository (``<kind>/<owner>/<name>``; a package may also be in ``<owner>.<name>``). The
+steps run in this order, each rule of ``rules.py`` in its step: (1) layout and the listing
+(``README.md`` or ``entry.json``); (2) the manifest, and the Python-only rule (``PY-ONLY``: no
+compiled code); (3) syntax; (4) the input to output contract on the entry's fixtures, offline; (5)
+the HARD-CODE scan; (6) the SECRET scan, and with ``--base`` over every line added since ``REF``.
+``--static`` skips step 4: **nothing of the author is imported or run**, which is the mode for an
+untrusted contribution. Step 4 imports and runs the author's code in this process: run it only on
+code you trust, or in a sandbox.
 
-**Versions.** Each version folder is checked against its own manifest. Steps 1 to 5 skip the folder
-of a version ``--catalog INDEX`` (``index.json``) marks yanked, or ``--yanked VERSION`` names; the
-secret scan still reads it. The summary names them; an entry with no version left to check passes.
+**Versions.** The code is in ``src/`` and the manifest states the one version of the entry: a
+version is a release, not a folder (``ENT-VERSION-FOLDER``). When that version is released already,
+the code must equal the release (``ENT-RELEASED``, ``check_release``): its files are read from the
+git clone that holds the entry, or from ``--repository DIR`` with the entry in the folder ``--place
+PATH`` of it, at the commit ``--catalog INDEX`` (``index.json``) lists or at the release tag. With
+nothing to compare, the summary says why. When the catalog marks the version yanked, or ``--yanked
+VERSION`` names it, only the secret scan reads the entry, and the summary says so.
 
 Output: one line per finding, ``RULE-ID path:line message``, secrets redacted to their first four
 characters and their length, then a summary line. Exit 0 when no ``fail`` rule fired (warnings
-allowed), 1 when one did, 2 on a usage error. Nothing here opens a network connection: the contract
-runs use a transport that serves only the entry's fixture, and ``git`` (for ``--base``) reads the
-local repository.
+allowed), 1 when one did, 2 on a usage error or a clone without the history the release rule needs.
+Nothing here opens a network connection: the contract runs use a transport that serves only the
+entry's fixture, and ``git`` (for ``--base`` and the release rule) reads the local repository.
 
 **Fixtures of the checker.** ``check_fixtures/<rule id>/{bad,good}/fixture.json`` names a base entry
 by its form (``check_fixtures/_base/<form>/``, ``rules.FORMS``) and the files to add, change or
 remove (a file's text may be a list of parts, joined, so that no secret pattern is written whole in
-this repository), and optionally commits to make after the base (``history``). ``materialize``
-builds one in a folder; the command builds one when ``--entry`` is such a fixture folder.
+this repository), and optionally commits to make after the base (``history``), whose first commit
+may carry a release tag (``tag``). ``materialize`` builds one in a folder; the command builds one
+when ``--entry`` is such a fixture folder.
 """
 
 from __future__ import annotations
@@ -51,6 +57,14 @@ from vector_trading.errors import ConfigError
 from vector_trading.extensions import entry as entries
 from vector_trading.extensions import ids, scan
 from vector_trading.extensions.check_contract import step_contract
+from vector_trading.extensions.check_release import (
+    clone_of,
+    identity,
+    listed_version,
+    released_findings,
+    shape_of_form,
+    version_folder_findings,
+)
 from vector_trading.extensions.check_repo import FIXTURE_FILE, FIXTURES, materialize
 from vector_trading.extensions.check_repo import git as _git
 from vector_trading.extensions.check_syntax import step_manifest, step_syntax, yanked_folders
@@ -62,6 +76,7 @@ from vector_trading.extensions.contracts import (
     plugin_kind,
 )
 from vector_trading.extensions.manifest import JsPluginManifest, PackageManifest
+from vector_trading.extensions.release import MANIFEST_OF, stated_version
 from vector_trading.extensions.rules import (
     CATALOG_KIND_OF,
     COMMUNITY_TAG,
@@ -82,11 +97,9 @@ from vector_trading.lazy import yaml
 
 __all__ = ["BUILT_IN_VERSION", "FIXTURES", "Report", "main", "materialize", "run"]
 
-#: The one version of a built-in profile entry (Spec 41 section 17.3): it has no version folder.
+#: The one version of a built-in profile entry (Spec 41 section 17.3): it has no file to state it.
 BUILT_IN_VERSION: Final = "1.0.0"
 
-_TOP_FOLDER: Final = {"execution": "execution", "data": "data", "broker": "broker"}
-_SEMVER = re.compile(r"\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.-]{1,32})?")
 _CORE_HOSTS: Final = frozenset(
     {
         *(url.removeprefix("https://") for url in DATASET_HOSTS.values()),
@@ -124,11 +137,11 @@ class Files:
                 yield path, text
 
 
-def _read(entry: Path, skip: Collection[str] = ()) -> Files:
+def _read(entry: Path) -> Files:
     files = Files()
     for folder, dirs, names in os.walk(entry):
         here = Path(folder)
-        dirs[:] = sorted(d for d in dirs if d != ".git" and not (here == entry and d in skip))
+        dirs[:] = sorted(d for d in dirs if d != ".git")
         for name in sorted(names) + [d for d in dirs if (here / d).is_symlink()]:
             path = here / name
             rel = path.relative_to(entry).as_posix()
@@ -151,16 +164,13 @@ class Subject:
     files: Files
     owner: str | None = None
     slug: str | None = None
+    #: The version the manifest states; empty when it states none.
     versions: tuple[str, ...] = ()
     package: PackageManifest | None = None
     project: dict[str, Any] = field(default_factory=dict)
     plugin: JsPluginManifest | None = None
-    #: The manifest of each version folder of a plugin whose ``vth-plugin.json`` parses.
-    plugins: dict[str, JsPluginManifest] = field(default_factory=dict)
     #: The ``market_id`` of a built-in profile: the core's own profile the entry stands for.
     built_in: str | None = None
-    #: The yanked version folders the steps skip.
-    skipped: tuple[str, ...] = ()
     manifest_ok: bool = False
     syntax_ok: bool = True
 
@@ -177,52 +187,40 @@ class Subject:
 
 
 def _owner_and_name(subject: Subject) -> list[Finding]:
-    name = subject.entry.name
     try:
+        owner, name = identity(subject.type, subject.entry)
+        ids.check_owner(owner, maintainer=owner == ids.MAINTAINER_OWNER)
         if subject.type in PACKAGE_FORMS:
-            owner, dot, slug = name.partition(".")
-            if dot:
-                ids.check_owner(owner, maintainer=owner == ids.MAINTAINER_OWNER)
-                ids.check_slug(slug)
-                subject.owner, subject.slug = owner, slug
-            else:
-                folder = f"{_TOP_FOLDER[subject.type]}/{name}"
-                legacy = [p for p in ids.LEGACY.values() if p.folder == folder]
-                if not legacy:
-                    raise ConfigError(f"the folder must be <owner>.<slug>; found {name!r}.")
-                subject.owner, subject.slug = ids.MAINTAINER_OWNER, legacy[0].slug
+            ids.check_slug(name)
         else:
-            owner = subject.entry.parent.name
-            ids.check_owner(owner, maintainer=owner == ids.MAINTAINER_OWNER)
             ids.check_js_name(name)
-            subject.owner, subject.slug = owner, name
     except ConfigError as exc:
         return [Finding(".", 0, "ENT-OWNER", str(exc))]
+    subject.owner, subject.slug = owner, name
     return []
 
 
 def _versions(subject: Subject) -> None:
-    if subject.type in PACKAGE_FORMS:
-        text = subject.files.text("pyproject.toml")
+    """The one version of the entry, read once from its manifest (``release.stated_version``)."""
+    subject.built_in = _built_in(subject)
+    if subject.built_in is not None:
+        subject.versions = (BUILT_IN_VERSION,)
+        return
+    shape = shape_of_form(subject.type)
+    text = subject.files.text(MANIFEST_OF[shape])
+    version = None if text is None else stated_version(shape, text)
+    subject.versions = () if version is None else (version,)
+    if shape == "package":
         try:
             project = tomllib.loads(text or "").get("project", {})
-        except tomllib.TOMLDecodeError:
+        except (tomllib.TOMLDecodeError, RecursionError):
             project = {}
         subject.project = project if isinstance(project, dict) else {}
-        version = subject.project.get("version")
-        subject.versions = (version,) if isinstance(version, str) else ()
-    else:
-        subject.built_in = _built_in(subject)
-        if subject.built_in is not None:
-            subject.versions = (BUILT_IN_VERSION,)
-            return
-        tops = {path.split("/", 1)[0] for path in subject.files.data if "/" in path}
-        subject.versions = tuple(sorted(v for v in tops if _SEMVER.fullmatch(v)))
 
 
 def _built_in(subject: Subject) -> str | None:
     """The ``market_id`` a profile entry stands for when it is a built-in: an official entry
-    (``profiles/equitysi/<name>``) whose name, ``-`` read as ``_``, is a profile the core ships.
+    (``profile/equitysi/<name>``) whose name, ``-`` read as ``_``, is a profile the core ships.
     Its catalog line has the locator ``built_in`` and it holds no ``profile.yaml``."""
     from vector_trading.services.profiles import BUILTIN_DIR
 
@@ -243,8 +241,9 @@ def _step_entry(subject: Subject) -> list[Finding]:
     built_in = subject.built_in is not None
     try:
         checked = entries.check_entry(
-            kind, subject.files.data, subject.versions, built_in=built_in, files_only=not built_in
-        )
+            kind, subject.files.data, subject.versions, built_in=built_in, files_only=not built_in,
+            identity=(subject.owner, subject.slug) if subject.owner and subject.slug else None,
+        )  # fmt: skip
         tags: tuple[str, ...] | None = checked.entry.tags
         license_id: str | None = checked.entry.license
     except ConfigError as exc:
@@ -261,6 +260,7 @@ def _step_entry(subject: Subject) -> list[Finding]:
                 Finding(_listing_file(subject), 0, "ENT-LICENSE",
                         "Proprietary is for official entries; pick an open license.")
             )  # fmt: skip
+    out.extend(version_folder_findings(shape_of_form(subject.type), list(subject.files.data)))
     if "_template" not in subject.entry.resolve().parts:
         mark = PLACEHOLDER_MARK.encode()
         for path, data in sorted(subject.files.data.items()):
@@ -271,6 +271,20 @@ def _step_entry(subject: Subject) -> list[Finding]:
                             "content.")
                 )  # fmt: skip
     return out
+
+
+def _step_released(
+    subject: Subject, catalog: Path | None, repository: Path | None, place: str | None
+) -> tuple[list[Finding], str | None]:
+    """``ENT-RELEASED``, or why the entry was not compared with a release."""
+    if subject.built_in is not None:
+        return [], "a built-in profile holds no released file"
+    version = subject.versions[0] if subject.versions else None
+    listed = None
+    if catalog is not None and version is not None:
+        listed = listed_version(catalog, subject.type, subject.entry, version)
+    clone = clone_of(subject.entry, repository, place)
+    return released_findings(subject.type, subject.files.data, version, clone, listed)
 
 
 def _listing_file(subject: Subject) -> str:
@@ -287,12 +301,12 @@ def _loose_entry(subject: Subject) -> tuple[tuple[str, ...] | None, str | None]:
         match = re.match(r"\A---[ \t]*\r?\n(.*?)\r?\n---", text, re.DOTALL)
         try:
             document = yaml.safe_load(match.group(1)) if match else None
-        except yaml.YAMLError:
+        except (yaml.YAMLError, ValueError, RecursionError):
             return None, None
     else:
         try:
             document = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):
             return None, None
     if not isinstance(document, dict):
         return None, None
@@ -414,9 +428,11 @@ class Report:
     """The findings of one run, in the order of the steps, and the exit code."""
 
     findings: tuple[Finding, ...]
-    #: The yanked versions the run skipped; ``all_yanked``: they were every version of the entry.
+    #: The version of the entry when it is yanked; ``all_yanked``: only the secret scan ran.
     skipped: tuple[str, ...] = ()
     all_yanked: bool = False
+    #: Why the entry was not compared with a release; ``None`` when it was, or was not asked to be.
+    not_compared: str | None = None
 
     @property
     def failed(self) -> tuple[Finding, ...]:
@@ -440,7 +456,9 @@ class Report:
                 f"skipped yanked versions ({len(self.skipped)}): {', '.join(self.skipped)}."
             )
         if self.all_yanked:
-            lines.append("every version of the entry is yanked: no version folder was checked.")
+            lines.append("the version of the entry is yanked: only the secret scan read it.")
+        if self.not_compared is not None:
+            lines.append(f"not compared with a release: {self.not_compared}.")
         lines.append(f"{len(self.failed)} failed, {len(self.warnings)} warnings.")
         return "\n".join(lines) + "\n"
 
@@ -454,11 +472,15 @@ def run(
     only: str | None = None,
     yanked: Collection[str] = (),
     catalog: Path | None = None,
+    repository: Path | None = None,
+    place: str | None = None,
 ) -> Report:
     """Check the entry folder ``entry`` of the kind ``type_`` (one of the five, a former kind name
     or a form). ``static`` runs no author code; ``only`` runs one step (``frame`` is the data
-    contract step); ``base`` adds the history scan. Only the secret scan reads a version folder
-    ``yanked`` names or the catalog ``catalog`` marks yanked."""
+    contract step); ``base`` adds the history scan. Only the secret scan reads an entry whose
+    version ``yanked`` names or the catalog ``catalog`` marks yanked. ``repository`` is the git
+    clone whose releases the entry is compared with and ``place`` the folder of the entry in it
+    (``""`` for its root); by default the clone that holds the entry."""
     if type_ not in TYPES and type_ not in FORMER_KINDS and type_ not in FORMS:
         raise ConfigError(f"--type must be one of {', '.join(TYPES)}; found {type_!r}.")
     if not entry.is_dir() or entry.is_symlink():
@@ -466,7 +488,7 @@ def run(
     type_ = form_of(type_, package=(entry / "pyproject.toml").is_file())
     files = _read(entry)
     skipped = yanked_folders(type_, entry, yanked, catalog)
-    subject = Subject(type_, entry, _read(entry, skipped) if skipped else files, skipped=skipped)
+    subject = Subject(type_, entry, files)
     wanted: set[str] = set(STEPS) if only is None else {"contract" if only == "frame" else only}
     if only == "frame" and type_ != "data":
         raise ConfigError("--only frame checks a dataset package (a data source).")
@@ -481,13 +503,19 @@ def run(
         "secret": lambda: _step_secret(subject, files, base),
     }
     findings: list[Finding] = []
+    not_compared: str | None = None
     for step in STEPS:
+        if skipped and step != "secret":
+            continue
         found = steps[step]()
         if step in wanted:
             findings.extend(sorted(set(found)))
+        if step == "entry" and step in wanted:
+            found, not_compared = _step_released(subject, catalog, repository, place)
+            findings.extend(found)
     order = {item.id: n for n, item in enumerate(RULES)}
     findings.sort(key=lambda f: (STEPS.index(rule(f.rule).step), order[f.rule], f))
-    return Report(tuple(findings), skipped, all_yanked=bool(skipped) and not subject.versions)
+    return Report(tuple(findings), skipped, bool(skipped), not_compared)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -507,12 +535,22 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--only", choices=(*STEPS, "frame"), help="Run one step.")
     parser.add_argument(
-        "--catalog", type=Path, help="The catalog (index.json): skip the versions it marks yanked."
+        "--catalog",
+        type=Path,
+        help="The catalog (index.json): the release of the version, and whether it is yanked.",
     )
     parser.add_argument(
         "--yanked", action="append", default=[], metavar="VERSION",
-        help="Skip this version folder, marked yanked in the catalog (repeatable).",
+        help="This version is yanked: read the entry with the secret scan alone (repeatable).",
     )  # fmt: skip
+    parser.add_argument(
+        "--repository", type=Path, metavar="DIR",
+        help="The git clone whose releases the entry is compared with (default: the clone that "
+        "holds the entry).",
+    )  # fmt: skip
+    parser.add_argument(
+        "--place", metavar="PATH", help='The entry\'s folder in that clone ("" for its root).'
+    )
     return parser
 
 
@@ -532,7 +570,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 base = base or made
             report = run(
                 args.type_, entry, base=base, static=args.static, only=args.only,
-                yanked=args.yanked, catalog=args.catalog,
+                yanked=args.yanked, catalog=args.catalog, repository=args.repository,
+                place=args.place,
             )  # fmt: skip
     except ConfigError as exc:
         sys.stderr.write(f"error: {exc}\n")
