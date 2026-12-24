@@ -65,7 +65,7 @@ JsName = Annotated[
     str,
     typer.Argument(
         help="The JS plugin: its full id owner/name, or a name that one plugin alone has "
-        "(not with --url or --path)."
+        "(js-install needs the full id)."
     ),
 ]
 Url = Annotated[
