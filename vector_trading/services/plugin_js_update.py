@@ -19,27 +19,34 @@ from vector_trading.extensions.catalog import version_key
 from vector_trading.services.plugin_js_store import (
     Notice,
     Progress,
+    _announce_diff,
+    _doc,
     _host,
+    _manifest_diff,
     _manifest_of,
     _root,
+    _shown,
     _state,
+    _widens,
 )
 from vector_trading.services.plugin_js_versions import (
     StagedVersion,
-    _announce_diff,
     _check_version,
-    _doc,
     _folder_of,
-    _manifest_diff,
     _pid,
     _pj,
     _switch,
-    _widens,
     place,
     plugin_lock,
     stage,
 )
-from vector_trading.services.plugin_sources import _check_url, _clean, _require_git, _resolve_head
+from vector_trading.services.plugin_sources import (
+    _check_url,
+    _clean,
+    _require_git,
+    _resolve_head,
+    lookup,
+)
 from vector_trading.services.plugin_sources.base import PluginSource
 from vector_trading.services.plugin_sources.install import stage_from_catalog
 
@@ -47,8 +54,9 @@ __all__ = ["js_update"]
 
 
 def _source_of_update(name: str, record: dict[str, Any] | None) -> dict[str, Any] | None:
-    """The arguments of ``stage`` that read again what the current version came from; ``None``
-    for a catalog, whose next version is read by ``stage_from_catalog``."""
+    """The arguments of ``stage`` that read again what the current version came from (a former
+    address of a repository of the catalog at its present one); ``None`` for a catalog, whose next
+    version is read by ``stage_from_catalog``."""
     if record is None:
         raise ConfigError(f"{name} has no record of where it came from; install it again.")
     source = record["source"]
@@ -56,7 +64,7 @@ def _source_of_update(name: str, record: dict[str, Any] | None) -> dict[str, Any
     if kind == "catalog":
         return None
     if kind == "git":
-        url = _check_url(str(source.get("url", "")))
+        url = _check_url(lookup.address(str(source.get("url", ""))))
         return {"url": url, "folder": _pj()._check_name(str(source.get("folder", "")))}
     if kind == "folder":
         where = Path(str(source.get("path", "")))
@@ -77,6 +85,8 @@ def _update_one(
     progress: Progress,
     sources: Sequence[PluginSource] | None = None,
 ) -> dict[str, Any]:
+    if (renamed := lookup.renamed(name)) is not None:
+        raise ConfigError(renamed)
     found = _host().layout(_folder_of(name))
     if found.directory is None:
         raise ConfigError(f"{name} is not installed: {found.error or 'no files are installed.'}")
@@ -103,7 +113,7 @@ def _update_one(
     progress("inspect", 20.0, "reading the source")
     with stage(name, **args) as staged:
         _pj()._announce(
-            name, args.get("url"), args.get("commit"), args.get("path"), args.get("folder"),
+            _shown(name), args.get("url"), args.get("commit"), args.get("path"), args.get("folder"),
             staged.manifest, staged.checks, notice,
         )  # fmt: skip
         same = staged.manifest.version == str(found.current) and (
@@ -172,7 +182,7 @@ def js_update(
     refused unless ``to`` names the version. Without a name every plugin that is not pinned is
     updated and the result lists one document per plugin (``emit`` gets each as it is done)."""
     if name is not None:
-        name = _pid(name)
+        name = _pid(name, "js-update", notice)
         with plugin_lock():
             return _update_one(name, to, accept_changes, notice, progress, sources)
     if to is not None:

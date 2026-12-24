@@ -45,9 +45,7 @@ plugins_app = typer.Typer(
 
 Name = Annotated[
     str,
-    typer.Argument(
-        help="The item's id (owner.slug, owner/slug or owner/name) or a package's name."
-    ),
+    typer.Argument(help="The item: its full id owner/name, or a name that one item alone has."),
 ]
 Version = Annotated[
     str | None,
@@ -65,7 +63,10 @@ PinVersion = Annotated[
 ]
 JsName = Annotated[
     str,
-    typer.Argument(help="The JS plugin: owner/name, or a name alone for equitysi/name."),
+    typer.Argument(
+        help="The JS plugin: its full id owner/name, or a name that one plugin alone has "
+        "(not with --url or --path)."
+    ),
 ]
 Url = Annotated[
     str | None, typer.Option("--url", help="An https git URL: https://host/owner/repo.")
@@ -86,7 +87,8 @@ JsFolder = Annotated[
 ]
 JsPath = Annotated[str | None, typer.Option("--path", help="A local folder with vth-plugin.json.")]
 JsNameOpt = Annotated[
-    str | None, typer.Argument(help="The JS plugin: owner/name, or a name alone for equitysi/name.")
+    str | None,
+    typer.Argument(help="The JS plugin: owner/name, or a name that one installed plugin has."),
 ]
 JsVersion = Annotated[str, typer.Argument(help="An installed version, such as 1.0.0.")]
 JsVersionOpt = Annotated[
@@ -178,7 +180,7 @@ def _change(data: dict[str, Any]) -> Result:
         block = render.record(
             [
                 ("action", data["action"]),
-                ("name", data["name"]),
+                ("name", data["display_name"]),
                 ("status", data["status"]),
                 ("before", _state_text(data["before"])),
                 ("after", _state_text(data["after"])),
@@ -263,10 +265,10 @@ def add(app: typer.Typer) -> None:
                 "--version and --allow-yanked work with an install from the catalog: leave out "
                 "--url, --path, --commit and --folder"
             )
-        from vector_trading.services import plugin_manager
+        from vector_trading.services import plugin_install
 
         return _change(
-            plugin_manager.install(
+            plugin_install.install_from_url(
                 name,
                 url=url,
                 commit=commit,
@@ -354,9 +356,10 @@ def add(app: typer.Typer) -> None:
         profile or dataset vth installed from the catalog; it reads no catalog. When accounts use
         a connector package, it names them and asks first."""
         _typed_on_terminal("remove", name)
-        _confirm_accounts(env, name, yes)
         from vector_trading.services import plugin_install
 
+        name = plugin_install.typed_name(name, "remove", env.notice)
+        _confirm_accounts(env, name, yes)
         return _change(
             plugin_install.remove(
                 name, settings=env.settings, notice=env.notice, progress=env.progress
@@ -395,7 +398,7 @@ def add(app: typer.Typer) -> None:
         _typed_on_terminal("js-versions", name)
         from vector_trading.services.plugin_sources.views import js_versions
 
-        data = js_versions(name)
+        data = js_versions(name, notice=env.notice)
         return Result("vt.plugins.js.versions.v1", data, lambda: _versions_text(data))
 
     @cmd(

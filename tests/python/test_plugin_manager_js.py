@@ -511,7 +511,7 @@ def test_install_from_a_url_copies_the_files_and_lists_the_plugin(
         "source": {"kind": "git", "url": repo.as_uri(), "commit": head, "folder": NAME},
         "entry": "index.html", "icon": "chart", "host_api": 1, "permissions": ["market.read"],
         "connect": ["wss://stream.fixture.test"], "sends": "The symbols you chart, to the stream.",
-        "status": "ok", "error": None,
+        "status": "ok", "error": None, "display_name": f"equitysi/{NAME}", "tier": "community",
     }  # fmt: skip
     assert lines[0] == f"{NAME}: {repo.as_uri()} at {head}"
 
@@ -842,7 +842,7 @@ def test_a_person_installs_lists_and_removes_a_js_plugin_on_the_command_line(
 ) -> None:
     monkeypatch.setattr(pm, "_install_mode", lambda: "pip_wheel")
     folder = _local(tmp_path)
-    done = _cli(["plugins", "js-install", NAME, "--path", str(folder)], monkeypatch)
+    done = _cli(["plugins", "js-install", f"equitysi/{NAME}", "--path", str(folder)], monkeypatch)
     assert done.exit_code == 0, done.stdout
     envelope = json.loads(done.stdout)
     assert envelope["schema"] == "vt.plugins.js.change.v1"
@@ -852,7 +852,10 @@ def test_a_person_installs_lists_and_removes_a_js_plugin_on_the_command_line(
     envelope = json.loads(done.stdout)
     assert envelope["schema"] == "vt.plugins.js.list.v1"
     assert [item["name"] for item in envelope["data"]["items"]] == [NAME]
-    done = _cli(["plugins", "js-install", NAME, "--path", str(folder), "--dry-run"], monkeypatch)
+    done = _cli(
+        ["plugins", "js-install", f"equitysi/{NAME}", "--path", str(folder), "--dry-run"],
+        monkeypatch,
+    )
     assert json.loads(done.stdout)["data"]["status"] == "dry_run"
     done = _cli(["plugins", "js-remove", NAME], monkeypatch)
     assert json.loads(done.stdout)["data"]["status"] == "changed"
@@ -864,7 +867,7 @@ def test_a_refusal_exits_one_with_its_message(
 ) -> None:
     folder = _local(tmp_path)
     (folder / "run.py").write_text("x\n")
-    done = _cli(["plugins", "js-install", NAME, "--path", str(folder)], monkeypatch)
+    done = _cli(["plugins", "js-install", f"equitysi/{NAME}", "--path", str(folder)], monkeypatch)
     assert done.exit_code == 1
     assert (
         "run.py, which is not an allowed file type" in json.loads(done.stdout)["error"]["message"]

@@ -237,12 +237,12 @@ def parse_js_id(text: str, *, maintainer: bool = False) -> tuple[str, str]:
 
 
 def normalize_js_id(text: str) -> str:
-    """The plugin id of ``text``: ``<owner>/<name>`` as it is, and a bare ``<name>`` or the former
-    official id ``vth/<name>`` as ``equitysi/<name>`` (the plugins that shipped before the
-    namespace belong to ``equitysi``)."""
-    if "/" not in text:
-        return js_id(MAINTAINER_OWNER, text, maintainer=True)
-    owner, _slash, name = text.partition("/")
+    """The plugin id of ``text``, an id in full: ``<owner>/<name>`` as it is and the former
+    official id ``vth/<name>`` as ``equitysi/<name>``. A bare name is refused: two owners may use
+    one name, and only ``names.resolve`` says which one a person means."""
+    owner, slash, name = text.partition("/")
+    if not slash:
+        raise ConfigError(f"{text[:60]!r} is not a full id: give the full id <owner>/<name>.")
     if owner == FORMER_OWNER:
         return js_id(MAINTAINER_OWNER, name, maintainer=True)
     owner, name = parse_js_id(text, maintainer=True)

@@ -23,6 +23,7 @@ from typing import Any
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.extensions import ids
 from vector_trading.services import js_plugins
+from vector_trading.services.plugin_sources import lookup
 
 #: The reason of a kind the page would change by click or after pairing.
 DESKTOP_REASON = "desktop_app"
@@ -87,12 +88,24 @@ def asset(source: str, revision: str, path: str) -> dict[str, Any]:
     return {"source": source, "revision": revision, "path": path, **_encoded(data, media)}
 
 
-def _plugin_id(text: str) -> str:
-    """The id ``<owner>/<name>`` of ``text`` (a bare name is ``equitysi/<name>``)."""
+def _plugin_id(text: str, command: str) -> str:
+    """The id ``<owner>/<name>`` of the installed page ``text`` means for ``vth plugins
+    <command>``. The name rule reads a bare name (Spec 41 section 8.6); a full id is taken as it
+    is, and what is wrong with it is said by the read."""
+    if "/" not in text:
+        plugin = lookup.typed(text, command, first="page")
+        if plugin is None:
+            ids.check_js_name(text)
+            raise DataError(f"plugin '{text}' is not installed")
+        return plugin.id
     try:
-        return ids.normalize_js_id(text)
+        plugin_id = ids.normalize_js_id(text)
     except ConfigError:
         raise ConfigError(f"'{text[:80]}' is not a JS plugin id: owner/name") from None
+    if js_plugins.plugin_folder(js_plugins.plugins_root(), plugin_id).is_dir():
+        return plugin_id
+    plugin = lookup.typed(text, command, first="page")
+    return plugin_id if plugin is None else plugin.id
 
 
 def _installed(plugin_id: str, folder: str | None = None) -> js_plugins.Installed:
@@ -105,7 +118,7 @@ def _installed(plugin_id: str, folder: str | None = None) -> js_plugins.Installe
 def js_file(plugin: str, folder: str, path: str) -> dict[str, Any]:
     """One file of an installed plugin as ``/plugins-static/<owner>/<name>/<folder>/<path>``
     serves it (``js_plugins.served``): the entry page with the shim, the shim, or the file."""
-    plugin_id = _plugin_id(plugin)
+    plugin_id = _plugin_id(plugin, "js-file")
     found = _installed(plugin_id, folder)
     try:
         data, media = js_plugins.served(found, path, f"/plugins-static/{plugin_id}/{folder}")
@@ -116,7 +129,7 @@ def js_file(plugin: str, folder: str, path: str) -> dict[str, Any]:
 
 def js_datasets(settings: Any, plugin: str) -> dict[str, Any]:
     """The datasets a plugin with ``market.read`` may read (``js_plugins.datasets``)."""
-    plugin_id = _plugin_id(plugin)
+    plugin_id = _plugin_id(plugin, "js-datasets")
     try:
         rows = js_plugins.datasets(settings, _installed(plugin_id))
     except js_plugins.PluginRefused as exc:
@@ -134,7 +147,7 @@ def js_history(
     limit: int | None,
 ) -> dict[str, Any]:
     """The bars a plugin with ``market.read`` reads (``js_plugins.history``), as columns."""
-    plugin_id = _plugin_id(plugin)
+    plugin_id = _plugin_id(plugin, "js-history")
     found = _installed(plugin_id)
     try:
         columns = js_plugins.history(settings, found, dataset, symbols, start, end, limit)

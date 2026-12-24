@@ -315,7 +315,8 @@ def widened(old: dict[str, Any] | None, new: dict[str, Any] | None) -> dict[str,
 
 
 def plugin_id_of(name: str) -> str:
-    """``owner/name``, a bare name (``equitysi``'s) or ``owner.slug``, as the plugin id."""
+    """``owner/name`` or ``owner.slug`` as the plugin id; ``ConfigError`` for a bare name, because
+    nobody can answer whose plugin it is."""
     text = name
     if "/" not in text and "." in text:
         owner, slug = ids.parse_python_id(text, maintainer=True)

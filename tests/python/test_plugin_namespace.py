@@ -123,13 +123,14 @@ def test_plugin_manager_the_legacy_packages_keep_their_old_names(space: World) -
     assert item["package"] == "vector_trading_exec"
 
 
-def test_plugin_manager_a_plain_name_is_owned_by_the_maintainers() -> None:
+def test_plugin_manager_a_plain_name_has_no_owner_and_is_its_own_name() -> None:
     from vector_trading.services.plugin_packages import identity
 
     assert identity("vth-data-okx").display == "equitysi/okx"
-    assert identity("my-feed").display == "equitysi/my-feed"
+    plain = identity("my-feed")
+    assert (plain.id, plain.owner, plain.display) == ("my-feed", "", "my-feed")
     assert identity(PPO).id == PPO
-    assert identity("vth.ppo").owner == "equitysi"  # a reserved owner is no namespace
+    assert identity("vth.ppo").owner == ""  # a reserved owner is no namespace
 
 
 # ---------------------------------------------------------------------- what the stage holds

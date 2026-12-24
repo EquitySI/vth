@@ -40,10 +40,19 @@ def _latest_text(item: dict[str, Any]) -> str:
     return f"{latest} (update)" if item.get("update_available") else str(latest)
 
 
+def _id_text(item: dict[str, Any]) -> str:
+    """The full id of a ``list`` item: ``<owner>.<slug>`` of a package (its name when it has no
+    owner), ``<owner>/<name>`` of any other."""
+    if item["group"] is None:
+        return str(item["name"])
+    return f"{item['owner']}.{item['slug']}" if item["owner"] else str(item["name"])
+
+
 def _list_text(data: dict[str, Any]) -> str:
     rows = [
         {
             **item,
+            "id": _id_text(item),
             "source": _source_text(item["source"]),
             "latest": _latest_text(item),
             "pin": "pinned" if item.get("pinned") else "",
@@ -53,9 +62,9 @@ def _list_text(data: dict[str, Any]) -> str:
     table = render.table(
         rows,
         [
-            ("name", "Name", "l"),
+            ("display_name", "Name", "l"),
+            ("id", "Id", "l"),
             ("kind", "Kind", "l"),
-            ("owner", "Owner", "l"),
             ("tier", "Tier", "l"),
             ("status", "Status", "l"),
             ("version", "Version", "l"),
@@ -65,9 +74,10 @@ def _list_text(data: dict[str, Any]) -> str:
             ("provides", "Provides", "l"),
         ],
     )
-    errors = [f"{item['name']}: {item['error']}" for item in data["items"] if item["error"]]
+    errors = [f"{item['display_name']}: {item['error']}" for item in data["items"] if item["error"]]
     yanked = [
-        f"{item['name']} {item['version']} is yanked in the catalog: install another version"
+        f"{item['display_name']} {item['version']} is yanked in the catalog: install another "
+        "version"
         for item in data["items"]
         if item.get("yanked")
     ]
@@ -85,7 +95,7 @@ def _js_list_text(data: dict[str, Any]) -> str:
     rows = [
         {
             **item,
-            "name": plugin["plugin_id"],
+            "id": plugin["plugin_id"],
             "source": _source_text(item["source"]),
             "pin": "pinned" if plugin["pinned"] else "",
         }
@@ -94,7 +104,9 @@ def _js_list_text(data: dict[str, Any]) -> str:
     table = render.table(
         rows,
         [
-            ("name", "Name", "l"),
+            ("display_name", "Name", "l"),
+            ("id", "Id", "l"),
+            ("tier", "Tier", "l"),
             ("title", "Title", "l"),
             ("version", "Version", "l"),
             ("pin", "Pin", "l"),
@@ -102,7 +114,7 @@ def _js_list_text(data: dict[str, Any]) -> str:
             ("source", "Source", "l"),
         ],
     )
-    errors = [f"{item['name']}: {item['error']}" for item in data["items"] if item["error"]]
+    errors = [f"{item['display_name']}: {item['error']}" for item in data["items"] if item["error"]]
     return render.join(table, "\n".join(errors), _reviews_text(data["reviews"]))
 
 
@@ -112,7 +124,7 @@ def _reviews_text(reviews: list[dict[str, Any]]) -> str:
         return ""
     rows = [
         {
-            "name": review["manifest"]["name"],
+            "name": review["plugin_id"],
             "version": review["manifest"]["version"],
             "commit": review["commit"][:12] or "-",
             "files": review["checks"]["files"],
@@ -131,9 +143,7 @@ def _reviews_text(reviews: list[dict[str, Any]]) -> str:
         ],
     )
     notes = [
-        f"{review['manifest']['name']}: {problem}"
-        for review in reviews
-        for problem in review["problems"]
+        f"{review['plugin_id']}: {problem}" for review in reviews for problem in review["problems"]
     ]
     return render.join(table, "\n".join(notes))
 
@@ -146,7 +156,7 @@ def _js_change_text(data: dict[str, Any]) -> str:
     block = render.record(
         [
             ("action", data["action"]),
-            ("name", data["name"]),
+            ("name", data["display_name"]),
             ("status", data["status"]),
             ("before", _state_text(data["before"])),
             ("after", _state_text(data["after"])),
@@ -166,7 +176,8 @@ def _js_change_text(data: dict[str, Any]) -> str:
 def _versions_text(data: dict[str, Any]) -> str:
     block = render.record(
         [
-            ("name", data["name"]),
+            ("name", data["display_name"]),
+            ("id", data["name"]),
             ("source", data["source"]),
             ("revision", data["revision"]),
             ("latest", data["latest"]),
@@ -205,7 +216,8 @@ def _outdated_text(data: dict[str, Any]) -> str:
     items = render.table(
         rows,
         [
-            ("name", "Plugin", "l"),
+            ("display_name", "Name", "l"),
+            ("name", "Id", "l"),
             ("current", "Current", "l"),
             ("latest", "Latest", "l"),
             ("pinned", "Pinned", "l"),

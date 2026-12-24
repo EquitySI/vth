@@ -233,11 +233,13 @@ class PluginRefused(PermissionError):
 
 @dataclass(frozen=True)
 class Installed:
-    """One installed plugin: its folder, its manifest and the URL segment of its version."""
+    """One installed plugin: its folder, its manifest, the URL segment of its version and the
+    ``source`` its install record names (``None`` for a folder without a record)."""
 
     directory: Path
     version_dir: str
     manifest: JsPluginManifest
+    source: dict[str, Any] | None = None
 
 
 def plugins_root(env: dict[str, str] | None = None) -> Path:
@@ -265,8 +267,9 @@ def _no_link_below(root: Path, directory: Path) -> bool:
 
 
 def find(root: Path, name: str, version: str | None = None) -> Installed:
-    """An installed plugin that is ``ok``; ``name`` is its id (a bare name is ``equitysi/name``) and
-    ``version`` the folder name its URL carries. No folder on the way from ``root`` is a link."""
+    """An installed plugin that is ``ok``; ``name`` is its id (a bare name is the ``equitysi/name``
+    of a store written before the owner folders) and ``version`` the folder name its URL carries. No
+    folder on the way from ``root`` is a link."""
     try:
         folder = plugin_folder(root, name)
     except ConfigError:
@@ -294,7 +297,8 @@ def find(root: Path, name: str, version: str | None = None) -> Installed:
         raise NotFound(name) from exc
     if too_large:
         raise NotFound(name)  # a worker plugin is one script of at most 1 MB (Spec 41 section 8.1)
-    return Installed(directory, directory.name, manifest)
+    record = found.record if directory == found.directory else read_record(directory)
+    return Installed(directory, directory.name, manifest, (record or {}).get("source"))
 
 
 def csp(connect: tuple[str, ...]) -> str:

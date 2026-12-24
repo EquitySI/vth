@@ -61,7 +61,12 @@ def test_nodes_ready_lists_datasets_plugins_and_the_jobs_it_runs(
     assert dataset["id"] == "sample_panel" and dataset["fingerprint"].startswith("vt1:")
     file = home / "data" / dataset["file"]
     assert dataset["fingerprint"] == data_fingerprint.fingerprint(file)
-    assert data["plugins"] == [{"name": "vth-src-demo", "version": "0.3.1", "kind": "source"}]
+    assert data["plugins"] == [
+        {
+            "name": "vth-src-demo", "version": "0.3.1", "kind": "source",
+            "display": "vth-src-demo", "display_name": "vth-src-demo", "tier": "community",
+        }
+    ]  # fmt: skip
     assert data["accepts"] == ["alphas setup", "backtest", "data download", "optimize"]
     monkeypatch.delenv("VT_NODE")
     assert ok(run("nodes", "ready", "--json"))["accepts"] == []
