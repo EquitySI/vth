@@ -1073,10 +1073,10 @@ too, and `demo_only=False` cannot turn off what `VT_DEMO_ONLY` turned on.
 > ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 `vth live start <key> --max-order-value N [--alpha NAME --dataset ID] [--max-orders-per-bar N]
-[--poll S]` runs the one-shot run of section 10.1 on every bar that closes after the start, in its own
-process, until it is stopped. `vth live status <key>` and `vth live stop <key>` read and end it. Code:
-`services/live_session.py` (the runner) and `services/live_session_base.py`. The dataset is kept
-current by `vth data live`; the runner opens no connection of its own.
+[--poll S] [--foreground]` runs the one-shot run of section 10.1 on every bar that closes after the start,
+in its own process, until it is stopped. `vth live status <key>` and `vth live stop <key>` read and end it. Code:
+`services/live_session.py` (the runner), `services/live_session_base.py` and `services/live_process.py` (its
+process). The dataset is kept current by `vth data follow`; the runner opens no connection of its own.
 
 - **Demo accounts only.** `require_demo_account(document)` is the one check: it proves the stored
   account with `require_demo_endpoint` (14.7), from its connector, environment, class and that class's
@@ -1096,7 +1096,16 @@ current by `vth data live`; the runner opens no connection of its own.
   when the send journal holds an id of it.
 - **One runner per account.** The process holds `locks/<stem>.live.lock`; the operating system frees it when
   the process ends.
-- **Stopping.** `live stop` writes `<stem>.live.stop`, which the runner looks for at every poll and with
+- **A process of its own.** `live start` makes every check, writes the standing request of 14.9 and starts
+  `python -m vector_trading.services.live_process <key>` without a terminal, in a session (Windows: a process
+  group) of its own. It returns once that process runs the session, or clears the request and refuses: with
+  the code of the process, or `LIVE_SESSION_TIMEOUT` after 15 s. `locks/<stem>.live.start.lock` is held
+  meanwhile, so one of two starts at once is refused. The process reads all it runs from the request, so its
+  arguments name the account only, and before each bar and each send it asks whether that request still says
+  `running`. A final end clears the request; a signal and a crash leave it. Its log, `<stem>.live.log`, holds
+  codes and times, no message of a venue; 1 MiB and one older file, mode 0600. `--foreground` runs the session in the
+  command, streams its events and clears the request at its end, also after `Ctrl-C`; a bot is refused it.
+- **Stopping.** `live stop` clears the request and writes `<stem>.live.stop`, which the runner looks for at every poll and with
   the two checks before each send, then waits up to 10 s. An order that is already on its way is finished and recorded; no
   other follows. The halt file, a cancel and a caller that left end the session the same way.
 - **Errors.** A bar goes on to the next only after `ORDER_CONSTRAINT`, `ORDER_REJECTED`, or
@@ -1127,8 +1136,9 @@ current by `vth data live`; the runner opens no connection of its own.
 | `counts` | `{decided, skipped, failed, orders, errors}` of this session |
 | `checked_at`, `at` | the last look at the dataset (at most about 30 s old), and now |
 
-`live start` exits 0 after a stop that was asked for and 1 after any other end. With `--ndjson` it writes
-the events `session`, `bar` and `stopped`. The codes, each an error of `live start` or the `stop.code` of a session:
+`live start` exits 0 once the session runs and 1 when it is refused. With `--foreground` it exits 0 after a
+stop that was asked for and 1 after any other end, and with `--ndjson` it then writes the events `session`,
+`bar` and `stopped`. The codes, each an error of `live start` or the `stop.code` of a session:
 
 | Code | When |
 |---|---|
@@ -1140,7 +1150,7 @@ the events `session`, `bar` and `stopped`. The codes, each an error of `live sta
 | `LIVE_SESSION_HALTED` | the account is halted |
 | `LIVE_SESSION_STOPPED` | a stop was asked for |
 | `LIVE_SESSION_INTERRUPTED` | the process ended without stopping the session |
-| `LIVE_SESSION_TIMEOUT` | a bar took too long |
+| `LIVE_SESSION_TIMEOUT` | a bar took too long, or the process of a start did not run the session in time |
 | `LIVE_SESSION_CLOCK` | the clock went back, or a bar is later than it or too old at the send |
 | `LIVE_SESSION_FAILING` | three bars in a row failed |
 | `LIVE_SESSION_ERROR` | an error the runner cannot classify |

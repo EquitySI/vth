@@ -11,7 +11,7 @@ this.
 
 ```text
 vth live start <connector>:<account> --max-order-value N [--alpha NAME --dataset ID]
-               [--max-orders-per-bar N] [--poll S] [--json|--ndjson]
+               [--max-orders-per-bar N] [--poll S] [--foreground] [--json|--ndjson]
 vth live status <connector>:<account> [--json]
 vth live stop <connector>:<account> [--json]
 ```
@@ -80,20 +80,36 @@ vth live start binance-demo:main --alpha steady --dataset btc_1h   # exit 1: --m
 | `--dataset ID`, `-d` | the version's own | Needed with `--alpha`: the dataset its paper session followed. |
 | `--max-orders-per-bar N` | `50` | The most orders of one bar. |
 | `--poll S` | `5` | Seconds between two looks for a new bar, more than 0 and at most 3600. |
-| `--json` | off | One JSON document when the session is over. |
-| `--ndjson` | off | One JSON line for each event while it runs. |
+| `--foreground` | off | The command itself is the session, until it ends. |
+| `--json` | off | One JSON document: once the session runs or, with `--foreground`, when it is over. |
+| `--ndjson` | off | One JSON line for each event of the command. |
 
-**The command is the session.** It runs until the session ends, so leave its terminal open. One account
-has one session.
+**The session runs in a process of its own.** The command makes every check, writes down that the
+session is wanted and starts the process. It returns with the status once the session runs, after at most
+about 15 s. Then the session goes on without the command: a closed terminal, a chat that ends or a server
+that stops does not end it. A crash of its process or a restart of the PC does (section 6). One account has
+one session, however it was started.
+
+When nothing follows the dataset, the command says so: `No feed keeps 'btc_1h' current. Run: vth data
+follow btc_1h`. The session runs and waits for bars.
 
 - The bars that exist at the start are never decided. The first decision comes with the next bar.
 - A bar is decided once. It is skipped when a newer one is there already, when it is older than two
   intervals, or when an order of it was sent before.
 - An order is never sent a second time.
 
-With `--ndjson` the events are `start`, then `session` when it waits for its first bar, `bar` twice for a
-decided bar (`deciding`, then its result), `stopped`, and `result` with the document of section 5. A start
-that is refused gives `start` and `error`. `session`, `bar` and `stopped` hold `account`, `session`, `bar`,
+**With `--foreground`** the command is the session: it streams what happens until the session ends, and
+`Ctrl-C` or a closed terminal ends it. Use it to watch a session or under a service manager of your own. A
+bot cannot use it.
+
+**The log.** A session in a process of its own writes `<connector>.<account>.live.log` in the `connectors`
+folder of the vth home, readable by you only: when it started, its bars, and why it ended. It is at most 1 MB,
+with one older file beside it. The process gets the variables that say where the vth home is, those that
+restrict the venues (`VT_DEMO_ONLY`) and `VT_CONNECTORS_*`, and no other `VT_` variable of your shell.
+
+With `--ndjson` the events are `start` and `result` with the document of section 5. With `--foreground`
+there are more between them: `session` when it waits for its first bar, `bar` twice for a decided bar
+(`deciding`, then its result) and `stopped`. A start that is refused gives `start` and `error`. `session`, `bar` and `stopped` hold `account`, `session`, `bar`,
 `counts` and `stop`:
 
 ```json
@@ -102,8 +118,8 @@ that is refused gives `start` and `error`. `session`, `bar` and `stopped` hold `
 
 | Exit code | When |
 |---|---|
-| 0 | the session ended because somebody asked: `live stop`, or `Ctrl-C` in its terminal |
-| 1 | the start was refused, or the session ended for any other reason |
+| 0 | the session runs. With `--foreground`: it ended because somebody asked, with `live stop` or `Ctrl-C` |
+| 1 | the start was refused. With `--foreground` also: the session ended for any other reason |
 
 ## 3. `vth live status`
 
@@ -116,7 +132,7 @@ vth live status binance-demo:main --json   # exit 0: vt.live.session.v1
 
 | `state` | Meaning |
 |---|---|
-| `none` | The account never had a session. |
+| `none` | The account never had a session, and nobody asked to stop one. |
 | `starting` | A start checks the account and the evidence. |
 | `running` | It waits for a bar or decides one. |
 | `waiting` | It lives but decides nothing; `wait` says why. No session of this version waits: it ends instead (section 6). |
@@ -126,10 +142,10 @@ vth live status binance-demo:main --json   # exit 0: vt.live.session.v1
 ## 4. `vth live stop`
 
 ```bash
-vth live stop binance-demo:main   # exit 0: state none
+vth live stop binance-demo:main   # exit 0: state stopped
 ```
 
-Nothing more is sent from the moment the stop is on disk. An order that is already on its way is finished
+Nothing more is sent from the moment the stop is on disk, also by a session that is only starting. An order that is already on its way is finished
 and recorded. The command waits up to 10 s, prints the status and exits 0. When it still says `stopping`,
 look again with `live status`.
 
@@ -155,7 +171,7 @@ The three commands answer with `vt.live.session.v1` ([07_json_schemas.md](07_jso
 | `bar` | null, or the last bar `{at, state, reason}` |
 | `counts` | `{decided, skipped, failed, orders, errors}` of this session |
 | `checked_at` | the last look at the dataset, up to about 30 s old |
-| `wanted` | whether a standing request to run is on disk. No command of this version makes one, so it is false |
+| `wanted` | whether the session is asked to run. `live start` sets it; `live stop` and an end that is not a crash clear it |
 | `wait` | null, or `{reason, since, next_try, message}` while the state is `waiting` |
 | `back` | `{count, last_at}`: how often the session came back by itself. No session of this version does, so 0 and null |
 | `at` | the time of this answer |
@@ -172,14 +188,14 @@ The three commands answer with `vt.live.session.v1` ([07_json_schemas.md](07_jso
 
 Each of these ends it, and nothing starts it again by itself:
 
-- `live stop`, `Ctrl-C`, or `vth connectors halt`;
+- `live stop`, `vth connectors halt`, or `Ctrl-C` in the terminal of a session with `--foreground`;
 - an error it cannot classify, and every error or silence after an order was handed to the venue, except
   a clear refusal of the order;
 - three failed bars in a row. A bar fails without ending the session when the order was refused, or when
   the venue could not be reached and nothing was handed to it;
 - an ended sign-in;
-- the end of its process: a closed terminal, a crash or a restart of the PC. The status then says
-  `stopped` with `needs_restart` and `LIVE_SESSION_INTERRUPTED`.
+- the end of its process: a crash, a signal or a restart of the PC. The status then says `stopped` with
+  `needs_restart` and `LIVE_SESSION_INTERRUPTED`, and `wanted` stays true: nobody asked for this end.
 
 Before you start again after an order without an answer, compare what `vth` sent with what the venue has:
 
@@ -199,7 +215,7 @@ The code is in `error.code` when the start was refused and in `stop.code` when a
 | `LIVE_SESSION_HALTED` | The account is halted. | `vth connectors resume` when you are sure, then start again. |
 | `LIVE_SESSION_STOPPED` | Somebody asked for a stop. | Nothing. |
 | `LIVE_SESSION_INTERRUPTED` | The process ended without stopping the session. | Check the orders when the message names a bar, then start again. |
-| `LIVE_SESSION_TIMEOUT` | A bar took more than 300 s. | Check the orders, then start again. |
+| `LIVE_SESSION_TIMEOUT` | A bar took more than 300 s, or the process of a start did not run the session within 15 s. | After a bar: check the orders. Then start again. |
 | `LIVE_SESSION_CLOCK` | The clock of the PC went back, or a bar does not fit it. | Set the clock, then start again. |
 | `LIVE_SESSION_FAILING` | Three bars in a row failed; `cause` is the last code. | Remove the cause, then start again. |
 | `LIVE_SESSION_ERROR` | An error the session does not go on after; `cause` names it, and the message says whether an order was sent. | Remove the cause; after an order also check the orders. Then start again. |

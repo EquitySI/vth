@@ -1492,7 +1492,7 @@ def test_live_start_on_dnse_names_the_missing_market_data(
     pbt = the_command_line(world, monkeypatch)
     found: list[Any] = []
     args = ("live", "start", world.key, "-a", "steady", "-d", "feed", "--max-order-value",
-            "1000000", "--poll", "0.01", "--json")  # fmt: skip
+            "1000000", "--poll", "0.01", "--foreground", "--json")  # fmt: skip
     runner = threading.Thread(target=lambda: found.append(pbt(*args)), daemon=True)
     runner.start()
     world.until(lambda: world.files.state.exists() or bool(found))
@@ -1514,11 +1514,11 @@ def test_the_help_of_live_start_says_which_dataset_is_needed() -> None:
 
 
 def test_the_commands_on_a_demo_account(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """``live start --ndjson``, ``live status`` and the stop of a session that trades."""
+    """``live start --foreground --ndjson``, ``live status`` and the stop of a session."""
     pbt = the_command_line(world, monkeypatch)
     found: list[Any] = []
     args = ("live", "start", KEY, "-a", "steady", "-d", "feed", "--max-order-value", "1000000",
-            "--poll", "0.01", "--ndjson")  # fmt: skip
+            "--poll", "0.01", "--foreground", "--ndjson")  # fmt: skip
     runner = threading.Thread(target=lambda: found.append(pbt(*args)), daemon=True)
     runner.start()
     world.until(lambda: world.files.state.exists())
@@ -1609,6 +1609,20 @@ def test_every_bot_may_use_the_three_commands_and_no_phone_may() -> None:
     for check in (bots.check_father, lambda argv: bots.check_bot(argv, bot)):
         with pytest.raises(Exception, match="live run"):
             check(["live", "run", "--connector", KEY, "--live"])
+
+
+@pytest.mark.parametrize("bot", ["father", "analyst"])
+def test_no_bot_may_be_the_session_itself(
+    world: World, monkeypatch: pytest.MonkeyPatch, bot: str
+) -> None:
+    pbt = the_command_line(world, monkeypatch)
+    monkeypatch.setenv("VT_BOT_ID", bot)
+    done = pbt("live", "start", KEY, "-a", "steady", "-d", "feed", "--max-order-value", "10",
+               "--foreground", "--json")  # fmt: skip
+    assert done.exit_code == 1
+    error = json.loads(done.output)["error"]
+    assert error["code"] == "BOT_FORBIDDEN" and error["details"]["option"] == "--foreground"
+    assert not world.files.state.exists() and world.reached == []
 
 
 def test_a_reader_that_looks_at_the_lock_does_not_refuse_a_start(world: World) -> None:
