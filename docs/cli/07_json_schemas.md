@@ -618,6 +618,20 @@ refuses it.
 - `actor` is `user`, `export`, `bot:<id>` or `device:<id>`; an audit row written before the trail existed reads `null`.
 - `--limit` is 1 to 500 (default 100); `total` counts every item, whatever `--limit`. Items of one instant keep the file order, the later line first and an event before an order. A line of either file that is not a complete row or event is skipped.
 
+### 4.54 `vt.live.session.v1`
+
+The live session of one demo account, from `vth live start`, `live status` and `live stop`
+([Spec 33](../../specs/33_LIVE_CONNECTORS.md) §14.8 and §14.9, [15_live_session.md](15_live_session.md) §5).
+Without a session every key but `account`, `state`, `needs_restart`, `wanted`, `back`, `counts` and `at`
+is `null`.
+
+`{account: str, state: enum(none,starting,running,waiting,stopping,stopped), needs_restart: bool, session: str?, started_at: dt?, started_by: str?, stopped_at: dt?, stop: Stop?, alpha: str?, strategy: str?, dataset: str?, profile: str?, max_order_value: num?, max_orders_per_bar: int?, evidence: str?, bar: Bar?, counts: {decided: int, skipped: int, failed: int, orders: int, errors: int}, checked_at: dt?, wanted: bool, wait: Wait?, back: {count: int, last_at: dt?}, at: dt}`.
+
+- `Stop = {code: str, message: str, cause: str?}`. `code` is a `LIVE_SESSION_*` code.
+- `Bar = {at: dt, state: enum(deciding,done,skipped,failed,unsettled), reason: str?}`.
+- `Wait = {reason: enum(VENUE,SIGN_IN,SETTLING,FEED,RESTART), since: dt, next_try: dt?, message: str}`; `null` unless `state` is `waiting`.
+- The NDJSON events `session`, `bar` and `stopped` of `live start` hold `account`, `session`, `bar`, `counts` and `stop`.
+
 ## 5. The dataset sidecar `vt.dataset.v1`
 
 Not a CLI output. The file `<name>.meta.json` next to a dataset ([05 §1.2](05_data.md#12-datasets-and-sidecars)):

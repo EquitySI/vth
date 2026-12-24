@@ -1298,6 +1298,40 @@ def test_the_commands_on_a_demo_account(world: World, monkeypatch: pytest.Monkey
         assert secret not in kept
 
 
+def test_live_status_prints_the_keys_of_a_session_that_runs_around_the_clock(
+    pbt: Callable[..., Any], home: Path
+) -> None:
+    """Without a session, with the state of the release before, and with a wait on disk."""
+    empty = {"wanted": False, "wait": None, "back": {"count": 0, "last_at": None}}
+
+    def shown() -> dict[str, Any]:
+        out = pbt("live", "status", KEY, "--json")
+        assert out.code == 0 and pbt("live", "status", KEY).code == 0
+        data = out.json()["data"]
+        assert set(data) == {
+            *live_session_base.EMPTY, "account", "state", "needs_restart", "wanted", "at"
+        }  # fmt: skip
+        return dict(data)
+
+    data = shown()
+    assert data["state"] == "none" and {key: data[key] for key in empty} == empty
+    files = live_session_base.Files(home, live_session.AccountRef.parse(KEY))
+    state = {**live_session_base.EMPTY, "v": 1, "state": "stopped", "session": "l_00000001"}
+    before = {key: value for key, value in state.items() if key not in empty}
+    files.write(before)
+    data = shown()
+    assert data["state"] == "stopped" and {key: data[key] for key in empty} == empty
+    wait = {"reason": "VENUE", "since": "2026-01-01T00:00:00Z", "next_try": None, "message": "m"}
+    files.write({**state, "state": "running", "wait": wait, "back": {"count": 2, "last_at": None}})
+    lock = FileLock(files.lock)
+    assert lock.try_acquire()
+    data = shown()
+    lock.release()
+    assert (data["state"], data["wait"], data["back"]["count"]) == ("waiting", wait, 2)
+    data = shown()
+    assert (data["state"], data["wait"], data["needs_restart"]) == ("stopped", None, True)
+
+
 def test_the_commands_refuse_an_account_that_is_not_a_demo_one(pbt: Callable[..., Any]) -> None:
     creds = json.dumps({"api_key": "key-0123456789", "api_secret": "placeholder-0123456789"})
     assert (

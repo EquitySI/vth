@@ -1,8 +1,9 @@
 """What a live session rests on: the demo check, its state on disk and its paper evidence.
 
 ``live status`` and ``live stop`` are here too. The runner is ``services.live_session``; the
-rules of both are Spec 33 section 14.8. Nothing here calls a venue. :func:`require_demo_account`
-is the one demo check of whatever trades without a person; it takes the stored account only.
+rules of both are Spec 33 sections 14.8 and 14.9. Nothing here calls a venue.
+:func:`require_demo_account` is the one demo check of whatever trades without a person; it takes
+the stored account only.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from vector_trading.connectors import account_files, demo_guard, registry
 from vector_trading.connectors.auth import credential_only_plan
@@ -36,6 +37,8 @@ from vector_trading.services.strategies.versions import parse_ref
 
 __all__ = [
     "EMPTY",
+    "WAITS",
+    "Change",
     "Files",
     "Options",
     "Plan",
@@ -44,9 +47,12 @@ __all__ = [
     "make_plan",
     "require_demo_account",
     "require_sign_in",
+    "shown_state",
     "signed_out",
     "status",
     "stop",
+    "sync_folder",
+    "write_synced",
 ]
 
 SCHEMA: Final = "vt.live.session.v1"
@@ -63,6 +69,13 @@ TIMEOUT: Final = "LIVE_SESSION_TIMEOUT"
 CLOCK: Final = "LIVE_SESSION_CLOCK"
 FAILING: Final = "LIVE_SESSION_FAILING"
 ERROR: Final = "LIVE_SESSION_ERROR"
+#: The session crashed too often to come back, and an order could not be settled (14.9). No
+#: command gives these two yet.
+CRASHING: Final = "LIVE_SESSION_CRASHING"
+UNSETTLED: Final = "LIVE_SESSION_UNSETTLED"
+
+#: Why a session waits: ``wait.reason``.
+WAITS: Final = ("VENUE", "SIGN_IN", "SETTLING", "FEED", "RESTART")
 
 
 class SessionRefused(ConnectorError):
@@ -159,7 +172,40 @@ class Options:
     stop_grace: float = 30.0
 
 
+@dataclass(frozen=True)
+class Change:
+    """A session began to wait, is back or stopped: what the runner tells ``on_change`` once.
+
+    ``reason`` says why it waits or waited (one of ``WAITS``), ``code`` why it stopped.
+    """
+
+    kind: Literal["waiting", "back", "stopped"]
+    account: str
+    at: datetime
+    message: str
+    code: str | None = None
+    reason: str | None = None
+
+
 # -- the files -------------------------------------------------------------------------------------
+
+
+def sync_folder(folder: Path) -> None:
+    """Put the names in ``folder`` on disk. A file that was renamed into it is safe only then."""
+    if os.name != "posix":
+        return
+    descriptor = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def write_synced(path: Path, data: bytes) -> None:
+    """Replace ``path`` in one step. A power cut after the return cannot bring the old one back."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    atomic_write(path, data)
+    sync_folder(path.parent)
 
 
 class Files:
@@ -174,7 +220,8 @@ class Files:
     def read(self) -> dict[str, Any] | None:
         """The stored state; ``None`` when there is none; ``LIVE_SESSION_STATE`` if unreadable."""
         try:
-            found = json.loads(self.state.read_bytes())
+            # A state from before section 14.9 has no ``wait`` and no ``back``.
+            found = {**_LATER, **json.loads(self.state.read_bytes())}
             if (
                 found["v"] == 1
                 and isinstance(found["session"], str)
@@ -183,7 +230,11 @@ class Files:
             ):
                 if found["bar"] is not None:
                     datetime.fromisoformat(found["bar"]["at"])
-                return dict(found)
+                wait = found["wait"]
+                if set(found["back"]) == {"count", "last_at"} and (
+                    wait is None or (set(wait) == _WAIT and wait["reason"] in WAITS)
+                ):
+                    return found
         except FileNotFoundError:
             return None
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
@@ -196,8 +247,7 @@ class Files:
         )
 
     def write(self, state: Mapping[str, Any]) -> None:
-        self.state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        atomic_write(self.state, (json.dumps(state, sort_keys=True) + "\n").encode())
+        write_synced(self.state, (json.dumps(state, sort_keys=True) + "\n").encode())
 
     def stop_asked(self) -> bool:
         """Whether a stop was asked for. A request that cannot be looked for counts as one."""
@@ -223,6 +273,10 @@ class Files:
         return True
 
 
+_WAIT: Final = frozenset({"reason", "since", "next_try", "message"})
+#: The keys that section 14.9 added to the state.
+_LATER: Final[Mapping[str, Any]] = {"wait": None, "back": {"count": 0, "last_at": None}}
+
 EMPTY: Final[Mapping[str, Any]] = {
     "session": None,
     "started_at": None,
@@ -239,51 +293,108 @@ EMPTY: Final[Mapping[str, Any]] = {
     "bar": None,
     "counts": {"decided": 0, "skipped": 0, "failed": 0, "orders": 0, "errors": 0},
     "checked_at": None,
+    **_LATER,
 }
 
 
-def _view(ref: AccountRef, stored: Mapping[str, Any] | None, state: str, now: datetime) -> Any:
-    shown = {key: (stored or EMPTY)[key] for key in EMPTY}
-    return {
-        "account": ref.key,
-        "state": state,
-        "needs_restart": False,
-        **shown,
-        "at": _iso(now),
-    }
+def shown_state(
+    wanted: str | None,
+    stored: str | None,
+    *,
+    locked: bool,
+    stop_asked: bool,
+    waits: bool,
+    supervised: bool,
+) -> str:
+    """The one state a person sees, for every combination of what is on disk (LIV-R7).
+
+    ``wanted`` is the standing request and ``stored`` the state the runner wrote, each
+    ``running``, ``stopped`` or ``None``; ``waits`` whether that state holds a ``wait``. Whoever
+    holds the lock is alive, so a free lock never shows as ``running``.
+    """
+    if locked:
+        if wanted == "stopped" or (stored == "running" and stop_asked):
+            return "stopping"
+        if stored != "running":
+            return "starting"
+        return "waiting" if waits else "running"
+    if wanted == "running" and supervised:
+        return "waiting"
+    return "none" if wanted is None and stored is None else "stopped"
 
 
 def status(
-    settings: Settings, target: str, *, clock: Callable[[], datetime] = utc_now
+    settings: Settings,
+    target: str,
+    *,
+    supervised: bool = False,
+    clock: Callable[[], datetime] = utc_now,
 ) -> dict[str, Any]:
-    """The session of one account as ``vt.live.session.v1``; a local read, no venue call."""
+    """The session of one account as ``vt.live.session.v1``; a local read, no venue call.
+
+    ``supervised``: something runs that starts the session again. Nothing does so yet.
+    """
+    from vector_trading.services.live_want import Want  # it needs this module
+
     ref = AccountRef.parse(target)
     files = Files(settings.home, ref)
     locked = files.locked()
-    stored = files.read()
-    if locked:
-        running = stored is not None and stored["state"] == "running"
-        name = "starting" if not running else "stopping" if files.stop_asked() else "running"
-        return dict(_view(ref, stored if running else None, name, clock()))
-    if stored is None:
-        return dict(_view(ref, None, "none", clock()))
-    view = dict(_view(ref, stored, "stopped", clock()))
-    if stored["state"] == "running":
-        cut = (stored["bar"] or {}).get("state") == "deciding"
-        view["needs_restart"] = True
-        view["stop"] = {
-            "code": INTERRUPTED,
-            "message": "the process that ran the session ended without stopping it (vth or the "
-            "PC was restarted). Nothing runs now; start it again."
-            + (
-                f" It was deciding bar {stored['bar']['at']}: that bar is not decided again. "
-                f"Check 'vth connectors orders {ref.key}'."
-                if cut
-                else ""
-            ),
-            "cause": None,
-        }
+    stored, want = files.read(), Want(settings.home, ref).read()
+    wanted = None if want is None else str(want["wanted"])
+    kept = None if stored is None else str(stored["state"])
+    state = shown_state(
+        wanted,
+        kept,
+        locked=locked,
+        stop_asked=files.stop_asked(),
+        waits=bool(stored and stored["wait"]),
+        supervised=supervised,
+    )
+    # What the file says of the session before this one is not shown while a runner starts.
+    source = EMPTY if stored is None or (locked and kept != "running") else stored
+    view = {
+        "account": ref.key,
+        "state": state,
+        "needs_restart": False,
+        **{key: source[key] for key in EMPTY},
+        "wanted": wanted == "running",
+        "at": _iso(clock()),
+    }
+    if state != "waiting":
+        view["wait"] = None
+    if locked or state == "none":
+        return view
+    if want is not None and want["ended"] is not None:
+        ended = want["ended"]
+        if (view["stop"] or {}).get("code") != ended["code"]:  # else the state knows the cause too
+            view["stop"] = {"code": ended["code"], "message": ended["message"], "cause": None}
+    elif kept == "running" or wanted == "running":
+        view["needs_restart"] = wanted != "stopped" and state == "stopped"
+        view["stop"] = _interrupted(ref, source, view["needs_restart"])
+    if state == "waiting" and want is not None:
+        since = (want["crashes"] or [source["checked_at"] or want["at"]])[-1]
+        message = f"{view['stop']['message']} It is started again by itself."
+        view["wait"] = dict(reason="RESTART", since=since, next_try=None, message=message)
+        view["stop"] = None
     return view
+
+
+def _interrupted(ref: AccountRef, stored: Mapping[str, Any], restart: bool) -> dict[str, Any]:
+    """The ``stop`` of a session whose process is gone, with the bar that was cut, if any."""
+    bar = stored["bar"] or {}
+    return {
+        "code": INTERRUPTED,
+        "message": "the process that ran the session ended without stopping it (vth or the "
+        "PC was restarted)."
+        + (" Nothing runs now; start it again." if restart else "")
+        + (
+            f" It was deciding bar {bar['at']}: that bar is not decided again. "
+            f"Check 'vth connectors orders {ref.key}'."
+            if bar.get("state") == "deciding"
+            else ""
+        ),
+        "cause": None,
+    }
 
 
 def stop(
