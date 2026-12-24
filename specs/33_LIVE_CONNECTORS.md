@@ -1088,7 +1088,8 @@ current by `vth data live`; the runner opens no connection of its own.
   sandbox account needs ([Spec 40](40_STRATEGIES.md) section 10.3). An alpha needs a paper session on a
   followed feed of the same dataset with at least 100 decided bars (14.4 rule 4), and the live session runs with
   the parameters, profile and risk settings of the newest one. That a person read the paper report cannot
-  be checked by code.
+  be checked by code. A paper database that is locked or damaged is never counted as 0 bars: when no other one
+  holds enough, the start is refused with a message that says the paper stage could not be read.
 - **One bar at most once.** The bars that exist at the start are history. A new bar is written to the state
   file before it is decided, and a bar at or before the last one written is never decided, by this
   session or a later one. A bar is skipped when a newer one is there, when it is older than two intervals, or
@@ -1101,7 +1102,9 @@ current by `vth data live`; the runner opens no connection of its own.
 - **Errors.** A bar goes on to the next only after `ORDER_CONSTRAINT`, `ORDER_REJECTED`, or
   `VENUE_UNAVAILABLE` and `CONNECTOR_RATE_LIMITED` with nothing handed to the venue; three such bars in a row end
   the session. Any other error, an answer that cannot be read and a bar that takes over 300 s end it. No order is
-  sent again.
+  sent again. `stop.message` speaks of an order only when one of the bar was handed to the venue (the send
+  journal says so). Otherwise it says that no order was sent and why the bar failed: the code, and the text of a
+  check that vth made itself, without the account. The text of a venue is not copied.
 - **Restart.** When vth or the PC restarts, the session is over and does not come back by itself:
   `live status` says `stopped` with `needs_restart: true` and code `LIVE_SESSION_INTERRUPTED`, and names
   the bar it was deciding, if any.
@@ -1131,7 +1134,7 @@ the events `session`, `bar` and `stopped`. The codes, each an error of `live sta
 |---|---|
 | `LIVE_SESSION_DEMO_ONLY` | the account is not proved to be a demo account |
 | `LIVE_SESSION_RUNNING` | the account has a session |
-| `LIVE_SESSION_NO_EVIDENCE` | the paper evidence is missing or too short |
+| `LIVE_SESSION_NO_EVIDENCE` | the paper evidence is missing or too short, or could not be read |
 | `LIVE_SESSION_STATE` | the account is not configured, or it or the state file cannot be read |
 | `LIVE_SESSION_SIGN_IN` | the sign-in ended |
 | `LIVE_SESSION_HALTED` | the account is halted |

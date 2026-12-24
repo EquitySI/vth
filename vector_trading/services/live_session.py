@@ -279,7 +279,7 @@ class _Runner:
         except SessionRefused as exc:
             return {"code": exc.code, "message": str(exc), "cause": None}
         except Exception as exc:
-            return _unclassified(exc).stop
+            return self._unclassified(exc).stop
         return _Ended(ERROR, "the bars of the dataset ended.").stop
 
     def check(self) -> None:
@@ -433,8 +433,13 @@ class _Runner:
             self._note(bar, "unsettled", "it was cut off")
             raise _Ended(
                 STOPPED if asked else TIMEOUT,
-                f"bar {_iso(bar)} did not finish in time and was cut off. Nothing more is sent. "
-                f"Check 'vth connectors orders {self.ref.key}' for an order without an answer.",
+                f"bar {_iso(bar)} did not finish in time and was cut off. "
+                + (
+                    "No order of it was sent."
+                    if self._sent(bar) is False
+                    else "Nothing more is sent. Check 'vth connectors orders "
+                    f"{self.ref.key}' for an order without an answer."
+                ),
             )
         return box[0]
 
@@ -453,7 +458,9 @@ class _Runner:
             known = False
         if not known:
             self._note(bar, "unsettled", "its report cannot be read")
-            raise _Ended(ERROR, self._unsure("the answer of the bar cannot be read"), "REPORT")
+            raise _Ended(
+                ERROR, self._why(self._sent(bar), "the answer of the bar cannot be read"), "REPORT"
+            )
         counts = self.state["counts"]
         counts["orders"] += len(orders)
         counts["errors"] += len(errors)
@@ -469,7 +476,8 @@ class _Runner:
         settled = codes[0] in _AUTH or codes[0] == "CANCELLED" or codes[0].startswith("LIVE_")
         self._note(bar, "failed" if settled else "unsettled", codes[0])
         self._account()  # an account that is no demo account any more is the reason to give
-        raise self._classified(codes[0], first.get("details") or {}, str(first.get("message", "")))
+        said = str(first.get("message", ""))
+        raise self._classified(codes[0], first.get("details") or {}, said, self._sent(bar))
 
     def _raised(self, bar: datetime, exc: BaseException) -> None:
         """An error before the report: nothing of the bar may have been sent to go on."""
@@ -480,8 +488,8 @@ class _Runner:
         self._note(bar, "unsettled" if sent else "failed", code)
         self._account()
         if isinstance(exc, ConnectorError):
-            raise self._classified(code, exc.details, str(exc)) from exc
-        raise _unclassified(exc) from exc
+            raise self._classified(code, exc.details, str(exc), sent) from exc
+        raise self._unclassified(exc, sent) from exc
 
     def _failed(self, bar: datetime, code: str) -> None:
         """A bar that failed for a known reason with no order in doubt: go on, but not forever."""
@@ -489,9 +497,12 @@ class _Runner:
         self.state["counts"]["failed"] += 1
         self._note(bar, "failed", code)
         if self.failures >= MAX_FAILURES:
-            raise _Ended(FAILING, f"{self.failures} bars in a row failed with {code}.", code)
+            none = " No order of the last one was sent." if self._sent(bar) is False else ""
+            raise _Ended(FAILING, f"{self.failures} bars in a row failed with {code}.{none}", code)
 
-    def _classified(self, code: str, details: Mapping[str, Any], message: str) -> _Ended:
+    def _classified(
+        self, code: str, details: Mapping[str, Any], message: str, sent: bool | None
+    ) -> _Ended:
         """The end of a session for an error of the connector service, by its code."""
         key = self.ref.key
         # ``base_url``: the connector's own refusal of a host that is not its sandbox's.
@@ -505,16 +516,57 @@ class _Runner:
             return _Ended(HALTED, self._halted(), code)
         if code.startswith("LIVE_SESSION_"):
             return _Ended(code, message)
-        # The message of a venue may name an account: only the code and the reason are kept.
         why = details.get("reason")
         shown = f"{code} ({why})" if isinstance(why, str) and why.isidentifier() else code
-        return _Ended(ERROR, self._unsure(f"an order ended with {shown}"), code)
+        if sent:
+            return _Ended(ERROR, self._why(True, f"an order ended with {shown}"), code)
+        said = self._own_words(code, details, message)
+        return _Ended(ERROR, self._why(sent, f"the bar failed with {shown}", said), code)
 
-    def _unsure(self, what: str) -> str:
+    def _unclassified(self, exc: BaseException, sent: bool | None = None) -> _Ended:
+        """The end of a session for an unexpected error: its own words only when vth wrote them.
+
+        ``sent`` is ``None`` for an error outside a decision, where no order is in question.
+        """
+        name, said = type(exc).__name__, ""
+        if isinstance(exc, ConfigError):
+            said = str(exc)
+        elif isinstance(exc, ConnectorError):
+            said = self._own_words(exc.code, exc.details, str(exc))
+        if sent is None:
+            return _Ended(ERROR, said or f"{name} came up. Nothing is sent again.", name)
+        after = " after an order was sent" if sent else ""
+        return _Ended(ERROR, self._why(sent, f"the bar failed with {name}{after}", said), name)
+
+    def _own_words(self, code: str, details: Mapping[str, Any], message: str) -> str:
+        """The message of a check that vth made itself, without the account; else nothing.
+
+        Such an error names the ``field`` that is wrong. The text of any other one may come from
+        the venue and name an account there.
+        """
+        if code != "CONNECTOR_CONFIG" or not details.get("field"):
+            return ""
+        key = self.ref.key
+        said = message.replace(f"account '{key}'", "the account").replace(key, "the account")
+        return said[:1].upper() + said[1:]
+
+    def _why(self, sent: bool | None, what: str, said: str = "") -> str:
+        """The words of an end: of an order only when one of the bar was handed to the venue."""
+        if sent is False:
+            return f"no order was sent: {what}. {said or 'Remove the cause, then start again.'}"
+        unsure = "" if sent else " It is not known whether an order was sent."
         return (
-            f"{what}, which the session does not go on after. Nothing is sent again. Read "
-            f"'vth connectors orders {self.ref.key}' and the venue's open orders, then start again."
+            f"{what}, which the session does not go on after.{unsure}{' ' if said else ''}{said} "
+            f"Nothing is sent again. Read 'vth connectors orders {self.ref.key}' and the venue's "
+            "open orders, then start again."
         )
+
+    def _sent(self, bar: datetime) -> bool | None:
+        """Whether an order of ``bar`` was handed over; ``None`` when the journal cannot say."""
+        try:
+            return self._handed_over(bar)
+        except Exception:
+            return None
 
     def _journal_has(self, order_id: str) -> bool:
         return order_id in self.desk.send_journal(self.ref.key).read()
@@ -530,10 +582,3 @@ class _Runner:
 
 
 _EPOCH: Final = datetime.fromisoformat("1970-01-01T00:00:00+00:00")
-
-
-def _unclassified(exc: BaseException) -> _Ended:
-    """The end of a session for an unexpected error: its own words only when vth wrote them."""
-    name = type(exc).__name__
-    said = str(exc) if isinstance(exc, ConfigError) else f"{name} came up. Nothing is sent again."
-    return _Ended(ERROR, said, name)

@@ -63,7 +63,8 @@ vth paper start --alpha steady --feed dataset:btc_1h:follow --max-order-value 10
 
 The live session takes its parameters, market profile and risk settings from the newest such paper
 session. An account that runs a strategy version ([Spec 40](../../specs/40_STRATEGIES.md) section 10.3)
-needs the paper stage of that version instead.
+needs the paper stage of that version instead. When the paper database is locked by another program or
+damaged, the start says that the paper stage could not be read. No bars are missing then: try again.
 
 ## 2. `vth live start`
 
@@ -76,7 +77,7 @@ vth live start binance-demo:main --alpha steady --dataset btc_1h   # exit 1: --m
 |---|---|---|
 | `--max-order-value N` | required | The largest value of one order, above 0. The caps of the account hold too. |
 | `--alpha NAME`, `-a` | the account's strategy version | What decides. Needs `--dataset`. Refused on an account that runs a strategy version. |
-| `--dataset ID`, `-d` | the version's own | The followed dataset. Goes with `--alpha`. |
+| `--dataset ID`, `-d` | the version's own | Needed with `--alpha`: the dataset its paper session followed. |
 | `--max-orders-per-bar N` | `50` | The most orders of one bar. |
 | `--poll S` | `5` | Seconds between two looks for a new bar, more than 0 and at most 3600. |
 | `--json` | off | One JSON document when the session is over. |
@@ -192,7 +193,7 @@ The code is in `error.code` when the start was refused and in `stop.code` when a
 |---|---|---|
 | `LIVE_SESSION_DEMO_ONLY` | The account is not proved to be a demo account. | Use an account of one of the three demo connectors. |
 | `LIVE_SESSION_RUNNING` | The account has a session. | See `live status`; stop it first to start another one. |
-| `LIVE_SESSION_NO_EVIDENCE` | The paper evidence is missing or too short. | Let the paper session run until it has 100 decided bars. |
+| `LIVE_SESSION_NO_EVIDENCE` | The paper evidence is missing or too short, or its database could not be read. | Let the paper session run until it has 100 decided bars. When it could not be read, try again. |
 | `LIVE_SESSION_STATE` | The account does not exist, or it or a file of the session cannot be read. | Add the account. For a file: check the orders, move the file away, start again. |
 | `LIVE_SESSION_SIGN_IN` | The sign-in ended. | `vth connectors auth`, then start again. |
 | `LIVE_SESSION_HALTED` | The account is halted. | `vth connectors resume` when you are sure, then start again. |
@@ -201,7 +202,7 @@ The code is in `error.code` when the start was refused and in `stop.code` when a
 | `LIVE_SESSION_TIMEOUT` | A bar took more than 300 s. | Check the orders, then start again. |
 | `LIVE_SESSION_CLOCK` | The clock of the PC went back, or a bar does not fit it. | Set the clock, then start again. |
 | `LIVE_SESSION_FAILING` | Three bars in a row failed; `cause` is the last code. | Remove the cause, then start again. |
-| `LIVE_SESSION_ERROR` | An error the session does not go on after; `cause` names it. | Check the orders and the cause, then start again. |
+| `LIVE_SESSION_ERROR` | An error the session does not go on after; `cause` names it, and the message says whether an order was sent. | Remove the cause; after an order also check the orders. Then start again. |
 
 Two more codes are reserved, and no command of this version gives them: `LIVE_SESSION_CRASHING` and
 `LIVE_SESSION_UNSETTLED`.
@@ -210,8 +211,8 @@ Two more codes are reserved, and no command of this version gives them: `LIVE_SE
 
 A session on `dnse-sandbox` starts, but it **ends at its first bar** with `LIVE_SESSION_ERROR` and cause
 `CONNECTOR_CONFIG`: the sandbox has no list of instruments, which every bar needs. It also takes no MARKET
-order, and a session sends only those. Nothing is sent. Use `binance-demo` or `binance-sandbox` for a
-session that trades.
+order, and a session sends only those. No order is sent, and the message says that the sandbox has no market
+data. Use `binance-demo` or `binance-sandbox` for a session that trades.
 
 The sign-in of DNSE lasts 8 hours and needs a person: run `vth connectors auth dnse-sandbox:main` and
 type the code at the prompt. vth never stores a code and never fills one in.

@@ -37,6 +37,12 @@ live_app = typer.Typer(
 )
 
 Target = Annotated[str, typer.Argument(help="The account, written <connector>:<account>.")]
+SessionDataset = Annotated[
+    str | None,
+    typer.Option(
+        "--dataset", "-d", help="Needed with --alpha: the dataset its paper session followed."
+    ),
+]
 
 
 def _bar(text: str | None, label: str = "--bar") -> datetime | None:
@@ -416,7 +422,7 @@ def add(app: typer.Typer) -> None:
         env: Env,
         target: Target,
         alpha: c.Alpha = None,
-        dataset: c.Dataset = None,
+        dataset: SessionDataset = None,
         max_order_value: Annotated[
             float | None,
             typer.Option(help="Largest value of one order: finite and > 0 (required)."),
