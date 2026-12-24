@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). Section 14 is planned, not built: what is missing for live trading and the order of work ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)); it changes no contract. Its section 14.6, the account trail, is built (CCR-33-7). Section 15 is planned, not built: Alpaca Markets, Interactive Brokers, Bitget, Gate.io and HTX, and Bybit's derivatives ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its venue table of the account center (15.5) is built. |
+| **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). Section 14 is planned, not built: what is missing for live trading and the order of work ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)); it changes no contract. Its section 14.6, the account trail, is built (CCR-33-7), and so is its section 14.8, the live session runner, for demo accounts only (CCR-33-10). Section 15 is planned, not built: Alpaca Markets, Interactive Brokers, Bitget, Gate.io and HTX, and Bybit's derivatives ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its venue table of the account center (15.5) is built. |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/connectors/` (`models.py`, `errors.py`, `base.py`, `registry.py`, `fake.py`, `contract.py`), `vector_trading/connectors/venues/**` (the core sandbox halves), `tests/python/test_connector_contract.py`, `tests/python/test_venue_halves.py` |
 | **Amends** | [Spec 15](15_PAPER_TRADING.md) section 10 (the "custom broker" is this `Connector`), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (one Python carve-out) |
@@ -575,6 +575,7 @@ and API report `error.code`, not the class name.
 | `VenueUnavailable` | `VENUE_UNAVAILABLE` | 5 | 503 | `retry_after` |
 | `UnknownOrderState` | `ORDER_UNKNOWN` | 5 | 422 | `client_order_id`, and `candidates` on a cancel the venue cannot attribute (D9); reconcile with `open_orders` / `fills_since` before using a new id (section 5.6) |
 | `CallerGone` | `CANCELLED` | 4 | 422 (no caller is left to read it) | `client_order_id`; nothing was sent and the id is free (section 5.6) |
+| `SessionRefused` (`services/live_session_base.py`) | `LIVE_SESSION_*`, the codes of section 14.8 | 1 | no route | `reason` and `guard` of a demo refusal, `account` |
 
 `ConnectorError` itself (`CONNECTOR_ERROR`, exit 1, 422) is the base class; no connector raises it
 directly.
@@ -738,7 +739,7 @@ vth live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-va
 
 Schemas: `vt.connectors.list.v1`, `.show.v1`, `.accounts.v1`, `.auth.v1`, `.account.v1`,
 `.instruments.v1`, `.order.v1`, `.orders.v1`, `.fills.v1`, `.doctor.v1`, `.change.v1`,
-`.positions.v1`, `.log.v1`, `.venues.v1`, `.test.v1`, `vt.live.run.v1`.
+`.positions.v1`, `.log.v1`, `.venues.v1`, `.test.v1`, `vt.live.run.v1`, `vt.live.session.v1` (section 14.8).
 The list, show and doctor documents carry the additive `halves` field (C17,
 [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 2.2); no existing key changes. `vth connectors show <id>`
 prints one line per half, and `doctor` gains a `half` check naming the module that answered.
@@ -824,6 +825,7 @@ output.
 | CCR-33-6 | D8, sections 4 and 9 (#314): the caps state their currency. Each account stores `caps_currency` (account document version 2; version 1 reads as none), a real order is sent only for a symbol whose `Connector.instrument(symbol).quote` equals it, a missing currency is `CONNECTOR_CONFIG` and another currency `ORDER_CONSTRAINT`, both on field `caps_currency`; no conversion. `Connector.instrument` is an optional method with a default, proved by behaviour 30; no contract revision bump. | Spec 33 |
 | CCR-33-7 | Section 14.6 ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583; built, issue #619): the account trail. `ConnectorService` appends every halt, resume, enable, disable and successful sign-in to `<home>/connectors/<connector>-<account>.events.jsonl` (`0600`) under the account's file lock, with its actor and no secret (D7); every order audit row gains `actor` (`user`, `bot:<id>`, `device:<id>`, `live` or `export`; a row written before reads as `null`); `vth connectors log <key>` reads the two files and changes nothing. What an order does, the caps, the guard, the send journal and the halt file do not change; no contract revision bump. | Spec 33 |
 | CCR-33-9 | D8, sections 5.1, 5.3, 5.4 and 5.8 (#1149): DNSE on its sandbox. The trading token is stored encrypted until it expires (D7); on `SANDBOX` a venue may have no market data, and then a LIMIT order is valued at its own price and check `price_band` says that the band was not checked; `Fill` may carry `source: "order"` with a `null` price and fee; a new process names and cancels the orders this home sent; `vth connectors auth` exits 6 while a step waits. `LIVE` checks do not change. The connector methods are optional protocols; no contract revision bump. | Specs 13, 30 and 33 |
+| CCR-33-10 | Sections 14.6 and 14.8 ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md), #998): the live session runner for demo accounts only. New schema `vt.live.session.v1`, the answer of `live start`, `live status` and `live stop`; new error codes `LIVE_SESSION_*`; new files `<stem>.live.json` and `<stem>.live.stop`, and the lock `locks/<stem>.live.lock`; the trail actor `live` is written. `live run`, the guard, the caps, the send journal and the halt file do not change; no contract revision bump. | Spec 33 |
 
 ## 13. Checklist
 
@@ -862,7 +864,8 @@ output.
 
 ## 14. Live trading: what is missing and what to build (planned, issue #583)
 
-> Planned ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. Sections 1 to 13 stay the contract;
+> Planned ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built, except sections 14.6, 14.7 and
+> 14.8. The live session runner of 14.8 exists for demo accounts only. Sections 1 to 13 stay the contract;
 > this section changes none of it. Each step below is built by its own card under the review rule of
 > section 11, and a step that changes a contract carries its CCR (section 12).
 
@@ -898,7 +901,7 @@ account is ever turned into a live one.
 |---|---|
 | No venue has answered a real request | Recorded fixtures prove the mapping of what was recorded, not what a venue sends today |
 | No supervised first live order | Nobody has watched an order go from the guard to a venue fill and back through `fills_since` |
-| No continuous live session | `vth live run` decides one bar; running every bar needs a person or an outside scheduler (D12) |
+| No continuous session on a live account | `vth live run` decides one bar; the runner of 14.8 runs every bar on a demo account only (D12) |
 | No live state on the screens | The workspace and the phone show accounts but not a running live session; the phone cannot stop an account |
 | No trail of account events (built: 14.6) | The order audit records each order sent, dry-run, refused or cancelled, but nothing recorded who halted, resumed, enabled or disabled an account, or when it signed in, so the Logs view of [Spec 16](16_WEB_UI.md) section 18.43 cannot show them (14.6) |
 | No derivatives | Vietnam futures and crypto perpetuals need margin, leverage and funding in the contract |
@@ -911,7 +914,7 @@ Each step starts only when the step before it passed its gate.
 |---|---|---|---|
 | 1. Sandbox proof | For `binance`, `okx`, `bybit` and `dnse`: an opt-in test module marked `network` runs authentication, account, instruments, quote, one LIMIT order priced where it cannot fill, its cancel, open orders and `fills_since` against the venue's sandbox, with sandbox keys from the environment; it is skipped without them and never runs in CI. Differences from the recorded fixtures become new sanitized fixtures and fixes in the sandbox half or `wire.py` | this repository | each of the four venues passes the module by hand, and the contract suite passes on the new fixtures |
 | 2. Supervised live proof, one venue at a time | A person at the terminal follows the first-live-order runbook (14.5) on a real account with the smallest caps: `binance`, then `okx`, `bybit`, `dnse`, and `ssi` last because it has no sandbox | the connector package for a live-half fix; this repository for the service, `wire.py` and the runbook | the runbook passes for the venue, and the person records the sanitized result in the venue notes |
-| 3. Live session | `vth live start`, `status` and `stop`: the one-shot run of section 10.1 called each bar by one runner per account, with the same guard, journal and halt file; it stops on the first error it cannot classify; it refuses to start without the paper evidence of rule 4 (14.4). This is the later card of D12; its status schema is part of its CCR | this repository | a fake-connector session runs, halts and resumes in tests; a sandbox session runs one day by hand |
+| 3. Live session (built for demo accounts only: 14.8; a live account still waits for steps 1 and 2) | `vth live start`, `status` and `stop`: the one-shot run of section 10.1 called each bar by one runner per account, with the same guard, journal and halt file; it stops on the first error it cannot classify; it refuses to start without the paper evidence of rule 4 (14.4). This is the later card of D12; its status schema is part of its CCR | this repository | a fake-connector session runs, halts and resumes in tests; a sandbox session runs one day by hand |
 | 4. Live on the screens | The live state in the top bar and on Home; the Live trading section of [D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md) with its PC views Live, Orders, Positions and Logs, each account read on its own, and the account trail of 14.6 for Logs; the account detail with halt on every platform (the phone's halt is [Spec 30](30_MOBILE_REMOTE.md) section 13.2), the drift alert, and the desktop notification ([Spec 16](16_WEB_UI.md) sections 12.4, 18.18 to 18.20 and 18.40 to 18.43) | this repository | the screens' checklist of [Spec 16](16_WEB_UI.md) section 20 for these screens; CCR-33-7 (14.6) accepted before the trail is built |
 | 5. Derivatives | Vietnam index futures, then crypto perpetuals, on venues already proven | both | a CCR on models and the guard (margin, leverage, funding) accepted before any code |
 
@@ -996,7 +999,7 @@ it. The order audit already holds the orders; the account events have no record 
   written before CCR-33-7 reads as `actor: null`. The runner decides it once for a call: the call's
   own actor (`device:<id>` for a paired device), else `bot:<VT_BOT_ID>`, else `user`; a
   `VT_BOT_ID` that is not a bot id reads `bot:unknown`. `ConnectorService` is built with it and
-  refuses any other text; `live` is not written until the live sessions of step 3 exist.
+  refuses any other text; a live session (14.8) writes `live`, whoever started it.
 - **Writing.** Each event is appended after the change it records, under the account lock of D8,
   which the append waits for at most 5 s: a lock still held does not stop the line, and a trail
   that cannot be written is logged and never undoes or refuses a halt, a resume, an enable, a
@@ -1061,6 +1064,86 @@ too, and `demo_only=False` cannot turn off what `VT_DEMO_ONLY` turned on.
 - **Not covered.** A connector built outside `ConnectorService` is not checked: `vth connectors
   test`, which signs in once to check a set of credentials and sends no order, and the contract
   suite, which runs on mock transports.
+
+### 14.8 The live session runner (built for demo accounts only, CCR-33-10)
+
+> Built (BACK-49, #998). It is step 3 of 14.3 for demo accounts only. A live account needs steps 1
+> and 2 first, and a new decision on who may start a session on one
+> ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+
+`vth live start <key> --max-order-value N [--alpha NAME --dataset ID] [--max-orders-per-bar N]
+[--poll S]` runs the one-shot run of section 10.1 on every bar that closes after the start, in its own
+process, until it is stopped. `vth live status <key>` and `vth live stop <key>` read and end it. Code:
+`services/live_session.py` (the runner) and `services/live_session_base.py`. The dataset is kept
+current by `vth data live`; the runner opens no connection of its own.
+
+- **Demo accounts only.** `require_demo_account(document)` is the one check: it proves the stored
+  account with `require_demo_endpoint` (14.7), from its connector, environment, class and that class's
+  URL as they are now. The runner calls it at the start, at every poll and twice before each send: before the
+  send journal line, and at the transport when the order leaves, with no wait after it. Its `ConnectorService` is always in demo-only mode, which proves
+  the URL of the open connector and refuses every other host. `VT_DEMO_ONLY`, an option or a setting turns none
+  of it off. A missing or unreadable account is refused too.
+- **Paper evidence.** An account with a strategy version needs the paper stage that an assignment to a
+  sandbox account needs ([Spec 40](40_STRATEGIES.md) section 10.3). An alpha needs a paper session on a
+  followed feed of the same dataset with at least 100 decided bars (14.4 rule 4), and the live session runs with
+  the parameters, profile and risk settings of the newest one. That a person read the paper report cannot
+  be checked by code.
+- **One bar at most once.** The bars that exist at the start are history. A new bar is written to the state
+  file before it is decided, and a bar at or before the last one written is never decided, by this
+  session or a later one. A bar is skipped when a newer one is there, when it is older than two intervals, or
+  when the send journal holds an id of it.
+- **One runner per account.** The process holds `locks/<stem>.live.lock`; the operating system frees it when
+  the process ends.
+- **Stopping.** `live stop` writes `<stem>.live.stop`, which the runner looks for at every poll and with
+  the two checks before each send, then waits up to 10 s. An order that is already on its way is finished and recorded; no
+  other follows. The halt file, a cancel and a caller that left end the session the same way.
+- **Errors.** A bar goes on to the next only after `ORDER_CONSTRAINT`, `ORDER_REJECTED`, or
+  `VENUE_UNAVAILABLE` and `CONNECTOR_RATE_LIMITED` with nothing handed to the venue; three such bars in a row end
+  the session. Any other error, an answer that cannot be read and a bar that takes over 300 s end it. No order is
+  sent again.
+- **Restart.** When vth or the PC restarts, the session is over and does not come back by itself:
+  `live status` says `stopped` with `needs_restart: true` and code `LIVE_SESSION_INTERRUPTED`, and names
+  the bar it was deciding, if any.
+- **Sign-in.** When the sign-in of an account that needs a person ends (DNSE's 8-hour trading token), the
+  session ends with `LIVE_SESSION_SIGN_IN` before the next send.
+- **Who.** The user and every bot, with no confirmation, because no live account can be reached; a paired phone is refused. `live run` keeps its
+  scope. The trail and the audit rows carry the actor `live` (14.6).
+
+`vt.live.session.v1`, the answer of the three commands:
+
+| Key | Value |
+|---|---|
+| `account` | `<connector>:<account>` |
+| `state` | `none`, `starting`, `running`, `stopping` or `stopped` |
+| `needs_restart` | true when the process ended without stopping the session |
+| `session`, `started_at`, `started_by`, `stopped_at` | the session's id, times and actor; null when there is none |
+| `stop` | null, or `{code, message, cause}`; `cause` is the code or the kind of the error behind it |
+| `alpha`, `strategy`, `dataset`, `profile`, `max_order_value`, `max_orders_per_bar`, `evidence` | what runs, and its paper evidence in words |
+| `bar` | null, or the last bar `{at, state, reason}`; `state` is `deciding`, `done`, `skipped`, `failed` or `unsettled` (check the orders) |
+| `counts` | `{decided, skipped, failed, orders, errors}` of this session |
+| `checked_at`, `at` | the last look at the dataset (at most about 30 s old), and now |
+
+`live start` exits 0 after a stop that was asked for and 1 after any other end. With `--ndjson` it writes
+the events `session`, `bar` and `stopped`. The codes, each an error of `live start` or the `stop.code` of a session:
+
+| Code | When |
+|---|---|
+| `LIVE_SESSION_DEMO_ONLY` | the account is not proved to be a demo account |
+| `LIVE_SESSION_RUNNING` | the account has a session |
+| `LIVE_SESSION_NO_EVIDENCE` | the paper evidence is missing or too short |
+| `LIVE_SESSION_STATE` | the account is not configured, or it or the state file cannot be read |
+| `LIVE_SESSION_SIGN_IN` | the sign-in ended |
+| `LIVE_SESSION_HALTED` | the account is halted |
+| `LIVE_SESSION_STOPPED` | a stop was asked for |
+| `LIVE_SESSION_INTERRUPTED` | the process ended without stopping the session |
+| `LIVE_SESSION_TIMEOUT` | a bar took too long |
+| `LIVE_SESSION_CLOCK` | the clock went back, or a bar is later than it or too old at the send |
+| `LIVE_SESSION_FAILING` | three bars in a row failed |
+| `LIVE_SESSION_ERROR` | an error the runner cannot classify |
+
+The rules `LIV-R1` to `LIV-R5` (one bar at most once; nothing after a stop; nothing when the check
+refuses; one runner; stop on the unknown) are named in `services/live_session.py`, each with a test in
+`tests/cli/test_live_session.py`.
 
 ## 15. More brokers and exchanges (planned, issue #583)
 

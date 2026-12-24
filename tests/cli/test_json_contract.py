@@ -692,6 +692,9 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "live run": (("--connector", "fake:main", "-a", "sample_momentum", "-d", "sample_panel"), None),
     "live drift": (("fake:main",), None),
     "live slot": (("fake:main", "--choices", "strategy"), None),
+    "live start": (("fake:main", "--max-order-value", "1000"), None),
+    "live status": (("fake:main",), None),
+    "live stop": (("fake:main",), None),
     "exec run": (
         ("--account", "fake:main", "--symbol", "BTCUSDT", "--side", "buy", "--qty", "0.301",
          "--algo", "twap", "--window", WINDOW, "--interval", "30m"),

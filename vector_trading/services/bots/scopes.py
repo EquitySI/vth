@@ -245,6 +245,23 @@ PLATFORM_READ: Mapping[str, Rule] = {
     "ta list": Rule("ta list", 0, 0, {"--query": "str"}),
     "series-api": Rule("series-api", 0, 0, {}),
     "metrics list": Rule("metrics list", 0, 0, {}),
+    # Not reads: a live session runs on demo accounts only (Spec 33 section 14.8), so a bot starts
+    # and stops one without a confirmation. D-110: decide this again before the runner accepts
+    # any live account. ``live run`` stays refused.
+    "live start": Rule(
+        "live start",
+        1,
+        1,
+        {
+            "--alpha": "str",
+            "--dataset": "str",
+            "--max-order-value": "str",
+            "--max-orders-per-bar": "int",
+            "--poll": "str",
+        },
+    ),
+    "live status": Rule("live status", 1, 1, {}),
+    "live stop": Rule("live stop", 1, 1, {}),
 }
 
 #: Complete bot scope when ``platform_access == "read"`` (Spec 31 section 5.2).
@@ -704,6 +721,11 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "connectors positions",
         "connectors venues",
         "live drift",
+        # Demo accounts only, no confirmation; D-110: decide this again before the runner accepts
+        # any live account.
+        "live start",
+        "live status",
+        "live stop",
         "alphas duplicate",
         "alphas evals",
         "alphas library",
