@@ -410,6 +410,69 @@ def test_remote_mode_refuses_connectors_writes(path: str) -> None:
         check(["connectors", path, "fake:a"])
 
 
+# ---------------------------------------------------------------------- a removed plugin
+
+
+@pytest.fixture
+def orphan(client: TestClient, tmp_path: Path) -> ConnectorService:
+    """One good account and one whose connector is gone, as after a restart without its plugin."""
+    assert add(client).status_code == 200
+    authed(client)
+    lost = {"connector": "fake-otp", "account": "old", "fields": {"api_secret": SECRET}}
+    assert client.post(f"{BASE}/accounts", json=lost).status_code == 200
+    service = ConnectorService(tmp_path, connectors={"fake": FakeConnector})
+    client.app.state.connectors = service  # type: ignore[attr-defined]
+    return service
+
+
+def test_the_lists_answer_with_an_orphan(client: TestClient, orphan: ConnectorService) -> None:
+    listed = client.get(f"{BASE}/accounts")
+    assert listed.status_code == 200, listed.text
+    rows = {row["key"]: row for row in listed.json()}
+    assert list(rows) == ["fake:a", "fake-otp:old"]
+    assert rows["fake:a"]["unavailable"] is None
+    lost = rows["fake-otp:old"]["unavailable"]
+    assert "not installed" in lost["reason"] and lost["plugin"] is None
+    venues = client.get(f"{BASE}/venues")
+    assert venues.status_code == 200, venues.text
+    assert client.get(f"{acct()}/positions").status_code == 200
+    left_out = client.get(f"{acct('fake-otp', 'old')}/positions")
+    assert left_out.status_code == 422
+    error = left_out.json()["error"]
+    assert error["kind"] == "CONNECTOR_ENVIRONMENT_UNAVAILABLE"
+    assert "vth connectors remove fake-otp:old" in error["message"]
+    assert SECRET not in listed.text + venues.text + left_out.text
+
+
+def test_an_orphan_is_deleted_without_its_connector(
+    client: TestClient, orphan: ConnectorService, tmp_path: Path
+) -> None:
+    folder = tmp_path / "connectors"
+    assert (folder / "fake%2Dotp-old.enc").is_file()
+    done = client.delete(acct("fake-otp", "old"))
+    assert (done.status_code, done.json()) == (200, {"key": "fake-otp:old", "removed": True})
+    assert [path.name for path in folder.glob("*.enc")] == ["fake-a.enc"]
+    assert "fake-otp:old" not in orphan._open
+    assert [row["key"] for row in client.get(f"{BASE}/accounts").json()] == ["fake:a"]
+
+
+def test_an_orphan_takes_no_order_and_no_sign_in(
+    client: TestClient, orphan: ConnectorService, tmp_path: Path
+) -> None:
+    path = acct("fake-otp", "old")
+    calls = [
+        client.post(f"{path}/orders", json={"order": ORDER, "dry_run": False}),
+        client.post(f"{path}/auth", json={"fields": {}}),
+        client.delete(f"{path}/orders/c-1"),
+        client.get(f"{path}/orders"),
+        client.get(f"{path}/fills"),
+    ]
+    assert [resp.status_code for resp in calls] == [422] * len(calls)
+    assert "fake-otp:old" not in orphan._open
+    assert not (tmp_path / "connectors" / "fake%2Dotp-old.sends.jsonl").exists()
+    assert SECRET not in "".join(resp.text for resp in calls)
+
+
 # ---------------------------------------------------------------------- sign-in alerts
 
 

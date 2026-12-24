@@ -602,6 +602,30 @@ section 12). A sandbox connector's request to any other host is `CONNECTOR_CONFI
 | `get(id, config)` | Resolves `(config.connector_id, config.environment)` and builds it; an unknown id raises `ConnectorNotFound` listing the known ids. |
 | `describe_all()` | JSON-ready descriptors sorted by id, with `fields`, `auth_steps` and the additive `halves` list (C17, [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 2.2); drives `vth connectors list`. No value appears. |
 
+### 7.1 An account whose plugin was removed
+
+A stored account is an **orphan** when no installed class serves its connector id and environment:
+its connector plugin was removed. The state is computed on each read and is not stored; installing
+the plugin again ends it.
+
+| Call | Answer for an orphan |
+|---|---|
+| `connectors accounts`, `GET /connectors/accounts` | Listed with the other accounts. Every row has `unavailable`: `null`, or `{"reason", "plugin"}` for an orphan, where `plugin` is the package to install or `null` when it is not known. Its stored fields all read as secret, so none has a fingerprint |
+| `connectors positions` | The other accounts are answered; the orphan is named under `errors` with its reason, by account and by symbol, so a sum says which account it leaves out |
+| `connectors venues`, `GET /connectors/venues` | A venue counts its orphans; its row is `not_installed` and names the package |
+| `connectors remove`, `DELETE /connectors/accounts/<id>/<account>` | The credential document is deleted, once, under the account lock. No connector is built and no venue is called. The order audit and a halt file stay |
+| Every other call on the account (an order, a cancel, a sign-in, a read, the live guard) | `CONNECTOR_ENVIRONMENT_UNAVAILABLE` with `details.install` = the plugin, before any connector is built. `CONNECTOR_NOT_FOUND` stays the answer for an id that no plugin and no account has |
+
+`<home>/connectors/plugins.json` (`0600`) maps each connector id that an installed plugin ships to
+its distribution, `{"demo-venue": "equitysi.demo-connector"}`. It is written when an account is added
+and before `vth plugins remove`, holds nothing of an account, and is read only to name the plugin; a
+missing or damaged file means the name is not known. A venue of section 15.1 takes the name from its
+own table.
+
+`vth plugins remove <connector package>` first names the accounts it makes unavailable, then asks.
+Without a terminal to ask on it needs `--yes`. A package that no account uses is not asked about, and
+one that does not load is removed after a notice that its accounts could not be read.
+
 ## 8. Fake connectors (`fake.py`)
 
 `fake` has one `credentials` step (`api_key`, `api_secret`). `fake-otp` runs `credentials`, then a

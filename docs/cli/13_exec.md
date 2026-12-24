@@ -348,6 +348,10 @@ or of a submodule (a from-import is checked as its joined target, a relative one
 it sits in, and a constant `__import__` or `importlib.import_module` too), and any use of an
 attribute named `now`, `utcnow` or `today`.
 
+An editable install (`pip install -e`) of an execution package is refused, because its install record
+lists no source files, so there is nothing to check. Install the package without editable mode:
+`pip install <folder>`.
+
 Any failure, including an import error or an exception raised while loading, is `EXEC_PLUGIN`
 (exit `1`) with `details` `package`, `algo` (when known) and `reason`. The message names the package
 and the exception class or the offending `file:line`; it never carries a traceback or the
