@@ -135,6 +135,7 @@ class World:
     get_url: str | None = None
     head: str = SHA
     has_commit: bool = True
+    on_a_ref: bool = True
     answers: dict[str, Any] = field(default_factory=dict)
     stage_extra: tuple[str, ...] = ()
     stage_infos: int = 1
@@ -208,6 +209,8 @@ class World:
             return 0, f"{self.head}\tHEAD\n", ""
         if kind == "cat-file":
             return (0 if self.has_commit else 1), "", ""
+        if kind == "for-each-ref":
+            return 0, "refs/remotes/origin/main\n" if self.on_a_ref else "", ""
         if kind == "ls-tree":
             records = [
                 f"{self.modes.get(path, '100644')} blob {_oid(path)}\t{path}" for path in self.tree
@@ -770,6 +773,21 @@ def test_an_install_from_a_url_runs_exactly_these_calls(world: World) -> None:
         ([py, "-m", "pip", "--version"], 30),
         (["git", "clone", "--filter=blob:none", "--no-checkout", "--quiet", URL, look], 300),
         (["git", "-C", look, "cat-file", "-e", f"{SHA}^{{commit}}"], 300),
+        (
+            [
+                "git",
+                "-C",
+                look,
+                "for-each-ref",
+                "--count=1",
+                "--contains",
+                SHA,
+                "--format=%(refname)",
+                "refs/remotes",
+                "refs/tags",
+            ],
+            300,
+        ),
         (["git", "-C", look, "ls-tree", "-r", "--full-tree", "-z", SHA], 300),
         (
             [
@@ -799,7 +817,7 @@ def test_an_install_from_a_url_runs_exactly_these_calls(world: World) -> None:
     assert Path(look).name == "look"
     for call in world.calls:
         _assert_env(call)
-    staged, verified = world.calls[10], world.calls[12]
+    staged, verified = world.calls[11], world.calls[13]
     assert staged.env["PYTHONPATH"].split(os.pathsep)[0] == stage
     assert "PYTHONPATH" not in verified.env or stage not in verified.env["PYTHONPATH"]
     for call in (staged, verified):
@@ -844,6 +862,14 @@ def test_a_commit_on_no_branch_or_tag_is_refused_without_a_fetch(world: World) -
     assert str(error.value) == f"{URL} has no commit {OTHER} on a branch or tag"
     assert world.kinds()[-2:] == ["clone", "cat-file"]
     assert "fetch" not in world.kinds() and "stage" not in world.kinds()
+
+
+def test_a_commit_the_host_serves_but_no_ref_holds_is_refused(world: World) -> None:
+    world.on_a_ref = False
+    with pytest.raises(DataError) as error:
+        _install(world, url=URL, commit=OTHER)
+    assert str(error.value) == f"{URL} has no commit {OTHER} on a branch or tag"
+    assert world.kinds()[-2:] == ["cat-file", "for-each-ref"] and "stage" not in world.kinds()
 
 
 # ---------------------------------------------------------------------- git answers
@@ -1612,7 +1638,7 @@ def test_every_repository_location_variable_of_this_git_is_dropped() -> None:
 
 def test_no_secret_reaches_any_call_or_error(world: World) -> None:
     assert _install(world, url=URL)["status"] == "changed"
-    assert len(world.calls) == 13
+    assert len(world.calls) == 14
     for call in world.calls:
         assert VT_VALUE not in json.dumps(call.env)
         assert VT_VALUE not in " ".join(call.argv)

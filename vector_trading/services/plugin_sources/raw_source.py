@@ -7,10 +7,12 @@ ago is not checked again, and the host is asked at most once per minute, also af
 Nothing runs in the background or at start-up.
 
 When the host cannot be read, the last good copy is served and marked offline; a document with a
-lower ``revision`` than the cached one is refused. With no copy at all the catalog is unavailable.
-The files of a version to install come from git over https to the repository's host, anonymously,
-through the staging seam of the JS installer (``plugin_js``), or, for a package, by pip from git
-at the version's commit; nothing else leaves the machine. No prebuilt wheel is fetched.
+lower ``revision`` than the cached one is refused. With no copy at all the catalog is unavailable. A
+file of a release is read at the release's commit: its bytes never change, so a copy that is kept is
+never asked for again. The files of a version to install come from git over https to the
+repository's host, anonymously, through the staging seam of the JS installer (``plugin_js``), or,
+for a package, by pip from git at the version's commit; nothing else leaves the machine. No prebuilt
+wheel is fetched.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ from vector_trading.services.plugin_sources.base import (
 from vector_trading.services.plugin_sources.index import CATALOG_PATH, read_index
 from vector_trading.services.plugin_sources.raw_http import (
     CATALOG_BYTES,
+    RAW_BRANCH,
     RAW_HOST,
     RawHttp,
     RawTransport,
@@ -155,6 +158,7 @@ class RawSource:
         return SourceCatalog(
             self.id, digest, index.revision, index.generated_at,
             _stamp(float(state.get("checked", 0.0))), offline, error, index.entries,
+            index.schema,
         )  # fmt: skip
 
     def _cached(self, state: dict[str, Any]) -> bool:
@@ -248,24 +252,33 @@ class RawSource:
 
     # ------------------------------------------------------------------ files of the repository
 
-    def read_file(self, path: str, *, limit: int, sha256: str | None = None) -> bytes:
+    def read_file(
+        self, path: str, *, limit: int, sha256: str | None = None, commit: str | None = None
+    ) -> bytes:
         """The bytes of the repository-relative ``path``, at most ``limit`` of them.
 
         With ``sha256`` (an image the catalog lists) a copy that has it is returned without a
         request, and a body that differs is refused and never kept: ``raw`` serves a file a few
         minutes late, so a mismatch means try again. Without it a copy checked less than ten
         minutes ago is returned, an older one is asked for with its ETag, and a failed request
-        serves the copy that is there. ``FileMissing`` when the host has no such file,
+        serves the copy that is there. With ``commit`` (a release) the file is read at that commit
+        and kept under a key of both, and a copy that is there is returned without a request, now
+        and later; it is asked for without an ETag. ``FileMissing`` when the host has no such file,
         ``FileTooLarge`` above ``limit``, ``DataError`` when it cannot be read."""
-        url_path = raw_path(self.url, path)
-        key = hashlib.sha256(path.encode()).hexdigest()[:32]
+        url_path = raw_path(self.url, path, RAW_BRANCH if commit is None else commit)
+        named = path if commit is None else f"{commit}:{path}"
+        key = hashlib.sha256(named.encode()).hexdigest()[:32]
         body_file = self._root / self.id / f"{key}.body"
         meta_file = self._root / self.id / f"{key}.json"
         body, etag, checked = self._load_file(body_file, meta_file, limit)
         now = self._clock()
         if body is not None and sha256 is not None and hashlib.sha256(body).hexdigest() == sha256:
             return body
-        if body is not None and sha256 is None and now - checked < FRESH_SECONDS:
+        if (
+            body is not None
+            and sha256 is None
+            and (commit is not None or now - checked < FRESH_SECONDS)
+        ):
             return body
         try:
             reply = self._http.get(
@@ -316,10 +329,12 @@ class RawSource:
 
     def stage(self, listing: Listing, version: str, into: Path) -> StagedFolder:
         """The files of ``version`` of a JS item, written as plain files into the empty folder
-        ``into`` from the head of the repository (``stage_git.py``: git over https, anonymous)."""
-        folder = listing.entry.version(version).folder
+        ``into`` (``stage_git.py``: git over https, anonymous): at the version's commit, or from
+        the head of the repository for a version without one."""
+        chosen = listing.entry.version(version)
+        folder = chosen.folder
         if folder is None:
             raise ConfigError(f"{listing.id} {version} is not a folder of {self.id}")
         slug = ids.parse_js_id(listing.id, maintainer=True)[1]
-        commit = stage_folder(self._stage_url, folder, slug, into)
+        commit = stage_folder(self._stage_url, folder, slug, into, chosen.commit)
         return StagedFolder(into, commit, content_id(into))

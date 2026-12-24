@@ -1,8 +1,9 @@
 """``vth plugins js-install <id> [--version V]``: install a JS plugin by id from a catalog.
 
 The id is looked up in the catalog of the shipped sources, ``latest`` (or no version) resolves to
-the catalog's latest, and the folder of that version is read from the repository's head by the
-source's ``stage`` (git over https, anonymous). It then goes through the installer's own
+the catalog's latest, and the folder of that version is read by the source's ``stage`` (git over
+https, anonymous) at the commit of its release, or at the repository's head for a version without a
+commit. It then goes through the installer's own
 ``stage`` and ``place`` of ``services.plugin_js_versions``, under the plugin lock, so every install
 check, the version store and the record of where the files came from are the ones of any other
 install.
@@ -28,6 +29,7 @@ from typing import Any
 
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import ids
+from vector_trading.extensions.release import other_version
 from vector_trading.services import plugin_js_versions as versions
 from vector_trading.services.plugin_js_store import (
     Notice,
@@ -102,6 +104,8 @@ def stage_from_catalog(
             plugin_id, path=folder.path, commit=folder.revision, source=record
         ) as staged:
             manifest = staged.manifest
+            if manifest.version != chosen.version and chosen.commit is not None:
+                raise other_version(plugin_id, chosen.version, chosen.commit, manifest.version)
             if manifest.version != chosen.version:
                 raise ConfigError(
                     f"the folder of {plugin_id} {chosen.version} holds version {manifest.version}"

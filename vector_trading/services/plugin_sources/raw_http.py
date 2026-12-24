@@ -44,6 +44,7 @@ TIMEOUT_SECONDS = 10.0
 _USER_AGENT = "vth-plugins"
 _REPO = re.compile(r"/([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9][A-Za-z0-9._-]*)")
 _REQUEST_PATH = re.compile(r"(?:/[A-Za-z0-9][A-Za-z0-9._-]*){1,12}")
+_COMMIT = re.compile(r"[0-9a-f]{40}")
 _ETAG = re.compile(r'(?:W/)?"[\x21\x23-\x7e]{1,128}"')
 _LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
@@ -65,8 +66,9 @@ class RawTransport(Protocol):
     ) -> Reply: ...
 
 
-def raw_path(url: str, file_path: str) -> str:
-    """The request path of ``file_path`` (repository-relative) for the repository ``url``.
+def raw_path(url: str, file_path: str, ref: str = RAW_BRANCH) -> str:
+    """The request path of ``file_path`` (repository-relative) for the repository ``url`` at
+    ``ref``: the default branch, or the 40-character commit of a release and nothing else.
 
     ``url`` must be ``https://github.com/<owner>/<repo>``: any other host is refused, so the raw
     host stays the one derived from the shipped source entry. ``ConfigError`` otherwise."""
@@ -76,7 +78,9 @@ def raw_path(url: str, file_path: str) -> str:
         raise ConfigError(
             "a plugin source must be a github.com repository, https://github.com/<owner>/<repo>"
         )
-    path = f"/{match.group(1)}/{match.group(2)}/{RAW_BRANCH}/{file_path}"
+    if ref != RAW_BRANCH and not _COMMIT.fullmatch(ref):
+        raise ConfigError(f"{ref[:80]!r} is not a commit of the repository")
+    path = f"/{match.group(1)}/{match.group(2)}/{ref}/{file_path}"
     if not _REQUEST_PATH.fullmatch(path) or ".." in file_path.split("/"):
         raise ConfigError(f"{file_path[:80]!r} is not a path of the repository")
     return path

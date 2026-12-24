@@ -124,6 +124,8 @@ class Fake:
             out = argv[3] + "\n"
         elif argv[1:3] == ["ls-remote", "--exit-code"]:
             out = f"{SHA}\tHEAD\n"
+        elif argv[0] == "git" and "for-each-ref" in argv:
+            out = "refs/remotes/origin/main\n"
         elif argv[0] == "git" and "ls-tree" in argv:
             out = "100644 blob x\tpyproject.toml\x00100644 blob y\tvector_trading_exec/__init__.py\x00"
         elif argv[0] == "git" and argv[3:] == ["cat-file", "blob", "x"]:
