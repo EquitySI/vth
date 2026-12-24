@@ -72,7 +72,8 @@ The test writes real datasets and works out each bar on its own: the last update
 else the stored bar. It sends a batch, the same batch again, another batch, and the first one
 backwards, with `now` exactly at a bar's end and one second beside it. A symbol that is new in the
 dataset starts at the first bar of the dataset. Not covered: what a source sends, a price of 0 or
-less, and two writers at a time.
+less, two writers at a time, and the number `append_bars` returns, other than 0 for no write and
+above 0 for a write.
 
 ### 3.3 A known broken rule
 
