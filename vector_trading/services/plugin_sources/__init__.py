@@ -23,6 +23,7 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
 from vector_trading.errors import ConfigError, DataError
+from vector_trading.services.plugin_sources.compiled import folder_names, refuse_compiled
 
 if TYPE_CHECKING:
     from vector_trading.extensions.manifest import PackageManifest
@@ -352,6 +353,7 @@ class _Tree:
     gitmodules: bool = False  # a .gitmodules at any depth
     above: str | None = None  # the folder, or a folder above it, is no folder (its mode)
     links: list[str] = field(default_factory=list)  # symbolic links under the folder
+    names: list[str] = field(default_factory=list)  # every file under the folder
 
 
 def _tree(text: str, folder: str | None = None) -> _Tree:
@@ -375,6 +377,7 @@ def _tree(text: str, folder: str | None = None) -> _Tree:
             path = path[len(folder) + 1 :]
             if mode == "120000":
                 tree.links.append(path)
+        tree.names.append(path)
         top, below, _ = path.partition("/")
         tree.root[top] = "040000" if below else mode
         if not below:
@@ -471,7 +474,9 @@ def _inspect(
     if path is not None:
         _check_root(str(path), _folder_root(path))
         text = (path / "pyproject.toml").read_text(encoding="utf-8", errors="replace")
-        return Inspected(None, _check_pyproject(spec, str(path), text))
+        version = _check_pyproject(spec, str(path), text)
+        refuse_compiled(str(path), folder_names(path), text)
+        return Inspected(None, version)
     if url is None or commit is None:
         raise ConfigError("give exactly one of --url and --path")
     source = f"{url} at {commit}"
@@ -493,6 +498,7 @@ def _inspect(
             raise _refuse_build(source, f"pyproject.toml with the git attribute {changed}")
         text = blob(tree.blobs["pyproject.toml"])
         version = _check_pyproject(spec, source, text)
+        refuse_compiled(source, tree.names, text)
         manifest = _manifest(source, folder, kind, text) if folder is not None else None
         _refuse_lfs(source, tree, blob)
         return Inspected(manifest, version)

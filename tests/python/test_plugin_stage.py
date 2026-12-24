@@ -46,6 +46,34 @@ def test_a_stage_with_anything_else_is_refused_before_any_code_runs(tmp_path: Pa
     assert report.error is not None and "extra entries bin" in report.error
 
 
+@pytest.mark.parametrize(
+    ("tag", "file", "named"),
+    [
+        ("cp314-cp314-linux_x86_64", None, "built for cp314-cp314-linux_x86_64, not py3-none-any"),
+        ("py3-none-any", f"{MODULE}/_fast.so", f"{MODULE}/_fast.so is compiled code"),
+    ],
+)
+def test_a_stage_with_compiled_code_is_refused_before_any_code_runs(
+    tag: str, file: str | None, named: str, tmp_path: Path
+) -> None:
+    stage = _stage(tmp_path)
+    (stage / MODULE / "__init__.py").write_text("raise SystemExit(3)\n")
+    (info,) = stage.glob("*.dist-info")
+    (info / "WHEEL").write_text(f"Wheel-Version: 1.0\nTag: {tag}\n")
+    if file is not None:
+        (stage / file).write_text("")
+    report = check_stage("kimnt93.demo", stage, kind="execution")
+    assert (report.version, report.package) == (None, None)
+    assert report.error is not None and named in report.error
+
+
+def test_a_pure_wheel_passes(tmp_path: Path) -> None:
+    stage = _stage(tmp_path)
+    (info,) = stage.glob("*.dist-info")
+    (info / "WHEEL").write_text("Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+    assert check_stage("kimnt93.demo", stage, kind="execution").ok
+
+
 def test_an_entry_point_the_child_cannot_load_is_refused(tmp_path: Path) -> None:
     stage = _stage(tmp_path, "vth.community_kimnt93.demo:Missing")
     report = check_stage("kimnt93.demo", stage, kind="execution")
