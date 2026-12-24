@@ -10,8 +10,9 @@ name: ci
     branches: [main]
     # the release workflow is only exercised by running it
     paths-ignore: [".github/workflows/release.yml"]
+  # No path filter here: GitHub leaves a required check of a workflow that did not start waiting
+  # for ever, so every pull request reports every job.
   pull_request:
-    paths-ignore: [".github/workflows/release.yml"]
 
 permissions:
   contents: read
