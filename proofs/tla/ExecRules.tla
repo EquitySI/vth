@@ -55,6 +55,6 @@ EXE_R2_NO_RETRY == \A i \in Slices : asked[i] <= 1
 
 (* EXE-R2: a cap refusal skips that slice only. The run goes on, and a later child is not larger *)
 (* than its plan.                                                                                *)
-EXE_R2_SKIPS_ONE == [][answer = "cap" /\ at = "answered" => state' # "STOPPED"]_vars
+EXE_R2_SKIPS_ONE == [][answer = "cap" /\ at = "answered" => state' = state]_vars
 EXE_R2_SAME_QTY == \A i \in Slices : units[i] <= orders[i]
 =============================================================================
