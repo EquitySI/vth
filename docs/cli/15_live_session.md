@@ -1,0 +1,222 @@
+# 15. Live session: `vth live start`, `live status`, `live stop`
+
+Sources: [Spec 33](../../specs/33_LIVE_CONNECTORS.md) sections 14.8 and 14.9; conventions in
+[01_conventions.md](01_conventions.md). One bar by hand is [`vth live run`](12_live.md).
+
+A **live session** decides every new bar of one dataset and sends the orders to one account, with no
+question in between. It runs on **demo accounts only**: `binance-demo`, `binance-sandbox` and
+`dnse-sandbox` ([demo_only.md](../demo_only.md)). Every other account is refused with
+`LIVE_SESSION_DEMO_ONLY`, at the start and before each order. No option, setting or variable changes
+this.
+
+```text
+vth live start <connector>:<account> --max-order-value N [--alpha NAME --dataset ID]
+               [--max-orders-per-bar N] [--poll S] [--json|--ndjson]
+vth live status <connector>:<account> [--json]
+vth live stop <connector>:<account> [--json]
+```
+
+You can try each `bash` block below on an empty home. The comment behind a command is its exit code and
+what it prints there: without an account most of them refuse, and nothing is sent. The `text` blocks need
+your keys or the network.
+
+```bash
+vth live status binance-demo:main   # exit 0: state none
+```
+
+## 1. Before the first start
+
+**1. The account.** Add it with a demo key and sign in. The keys are read from a file that only you can
+read ([11_connectors.md](11_connectors.md) section 2.1).
+
+```text
+vth connectors add binance-demo --account main --env sandbox --fields-env-file sandbox.env
+vth connectors auth binance-demo:main
+```
+
+`dnse-sandbox` also asks for a one-time code: type the code at the prompt. Then set the caps of the
+account. They hold for every order, also for those of a session:
+
+```bash
+vth connectors enable binance-demo:main --max-order-value 1000 --caps-currency USDT   # exit 1: CONNECTOR_CONFIG
+```
+
+**2. The dataset.** Download it, then follow it, so that new bars arrive:
+
+```text
+vth data download --id btc_1h --source binance --market spot-usdt --symbols BTCUSDT --interval 1h
+```
+
+```bash
+vth data follow btc_1h   # exit 1: DATA_ERROR
+```
+
+A followed dataset grows only while `vth serve` runs. `vth data live btc_1h` in a terminal does the same
+without a server ([05_data.md](05_data.md)). The session itself fetches no bars.
+
+**3. The paper evidence.** The alpha must have run in a paper session on the same followed dataset for
+at least 100 decided bars:
+
+```bash
+vth paper start --alpha steady --feed dataset:btc_1h:follow --max-order-value 1000   # exit 1: DATA_ERROR
+```
+
+The live session takes its parameters, market profile and risk settings from the newest such paper
+session. An account that runs a strategy version ([Spec 40](../../specs/40_STRATEGIES.md) section 10.3)
+needs the paper stage of that version instead.
+
+## 2. `vth live start`
+
+```bash
+vth live start binance-demo:main --alpha steady --dataset btc_1h --max-order-value 1000   # exit 1: LIVE_SESSION_STATE
+vth live start binance-demo:main --alpha steady --dataset btc_1h   # exit 1: --max-order-value
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--max-order-value N` | required | The largest value of one order, above 0. The caps of the account hold too. |
+| `--alpha NAME`, `-a` | the account's strategy version | What decides. Needs `--dataset`. Refused on an account that runs a strategy version. |
+| `--dataset ID`, `-d` | the version's own | The followed dataset. Goes with `--alpha`. |
+| `--max-orders-per-bar N` | `50` | The most orders of one bar. |
+| `--poll S` | `5` | Seconds between two looks for a new bar, more than 0 and at most 3600. |
+| `--json` | off | One JSON document when the session is over. |
+| `--ndjson` | off | One JSON line for each event while it runs. |
+
+**The command is the session.** It runs until the session ends, so leave its terminal open. One account
+has one session.
+
+- The bars that exist at the start are never decided. The first decision comes with the next bar.
+- A bar is decided once. It is skipped when a newer one is there already, when it is older than two
+  intervals, or when an order of it was sent before.
+- An order is never sent a second time.
+
+With `--ndjson` the events are `start`, then `session` when it waits for its first bar, `bar` twice for a
+decided bar (`deciding`, then its result), `stopped`, and `result` with the document of section 5. A start
+that is refused gives `start` and `error`. `session`, `bar` and `stopped` hold `account`, `session`, `bar`,
+`counts` and `stop`:
+
+```json
+{"event": "bar", "account": "binance-demo:main", "session": "l_0a1b2c3d", "bar": {"at": "2026-01-01T10:00:00Z", "state": "done", "reason": null}, "counts": {"decided": 1, "skipped": 0, "failed": 0, "orders": 1, "errors": 0}, "stop": null}
+```
+
+| Exit code | When |
+|---|---|
+| 0 | the session ended because somebody asked: `live stop`, or `Ctrl-C` in its terminal |
+| 1 | the start was refused, or the session ended for any other reason |
+
+## 3. `vth live status`
+
+Shows the session of the account from the files of this PC. It asks no venue and exits 0, also when
+nothing runs; 1 when a file cannot be read.
+
+```bash
+vth live status binance-demo:main --json   # exit 0: vt.live.session.v1
+```
+
+| `state` | Meaning |
+|---|---|
+| `none` | The account never had a session. |
+| `starting` | A start checks the account and the evidence. |
+| `running` | It waits for a bar or decides one. |
+| `waiting` | It lives but decides nothing; `wait` says why. No session of this version waits: it ends instead (section 6). |
+| `stopping` | A stop was asked for, and a call that is on its way finishes. |
+| `stopped` | It is over; `stop` says why. With `needs_restart` its process died: nothing runs and nothing starts it again. |
+
+## 4. `vth live stop`
+
+```bash
+vth live stop binance-demo:main   # exit 0: state none
+```
+
+Nothing more is sent from the moment the stop is on disk. An order that is already on its way is finished
+and recorded. The command waits up to 10 s, prints the status and exits 0. When it still says `stopping`,
+look again with `live status`.
+
+A stop closes no position and cancels no order. To refuse every order of the account, also those of other
+commands, use `vth connectors halt binance-demo:main`. That ends the session too.
+
+## 5. The keys of the answer
+
+The three commands answer with `vt.live.session.v1` ([07_json_schemas.md](07_json_schemas.md) §4.54).
+
+| Key | Value |
+|---|---|
+| `account` | `<connector>:<account>` |
+| `state` | one of the states of section 3 |
+| `needs_restart` | true when the process of the session died |
+| `session` | the id of the session |
+| `started_at`, `started_by`, `stopped_at` | when, and by whom: `user` or `bot:<id>` |
+| `stop` | null, or `{code, message, cause}`; `cause` is the code of the error behind it |
+| `alpha`, `strategy` | what decides; one of the two is null |
+| `dataset`, `profile` | the followed dataset and the market profile |
+| `max_order_value`, `max_orders_per_bar` | the limits of the start |
+| `evidence` | the paper evidence, in words |
+| `bar` | null, or the last bar `{at, state, reason}` |
+| `counts` | `{decided, skipped, failed, orders, errors}` of this session |
+| `checked_at` | the last look at the dataset, up to about 30 s old |
+| `wanted` | whether a standing request to run is on disk. No command of this version makes one, so it is false |
+| `wait` | null, or `{reason, since, next_try, message}` while the state is `waiting` |
+| `back` | `{count, last_at}`: how often the session came back by itself. No session of this version does, so 0 and null |
+| `at` | the time of this answer |
+
+| `bar.state` | Meaning |
+|---|---|
+| `deciding` | It is decided now. After a death of the process: it was cut and is not decided again. |
+| `done` | Decided, and every order has an answer. |
+| `skipped` | Left out; `reason` says why. |
+| `failed` | An error, and no order of the bar is in doubt. |
+| `unsettled` | An order may be at the venue without an answer. Check the orders (section 6). |
+
+## 6. What ends a session
+
+Each of these ends it, and nothing starts it again by itself:
+
+- `live stop`, `Ctrl-C`, or `vth connectors halt`;
+- an error it cannot classify, and every error or silence after an order was handed to the venue, except
+  a clear refusal of the order;
+- three failed bars in a row. A bar fails without ending the session when the order was refused, or when
+  the venue could not be reached and nothing was handed to it;
+- an ended sign-in;
+- the end of its process: a closed terminal, a crash or a restart of the PC. The status then says
+  `stopped` with `needs_restart` and `LIVE_SESSION_INTERRUPTED`.
+
+Before you start again after an order without an answer, compare what `vth` sent with what the venue has:
+
+```bash
+vth connectors orders binance-demo:main   # exit 1: CONNECTOR_CONFIG
+```
+
+The code is in `error.code` when the start was refused and in `stop.code` when a session ended:
+
+| Code | What happened | What you do |
+|---|---|---|
+| `LIVE_SESSION_DEMO_ONLY` | The account is not proved to be a demo account. | Use an account of one of the three demo connectors. |
+| `LIVE_SESSION_RUNNING` | The account has a session. | See `live status`; stop it first to start another one. |
+| `LIVE_SESSION_NO_EVIDENCE` | The paper evidence is missing or too short. | Let the paper session run until it has 100 decided bars. |
+| `LIVE_SESSION_STATE` | The account does not exist, or it or a file of the session cannot be read. | Add the account. For a file: check the orders, move the file away, start again. |
+| `LIVE_SESSION_SIGN_IN` | The sign-in ended. | `vth connectors auth`, then start again. |
+| `LIVE_SESSION_HALTED` | The account is halted. | `vth connectors resume` when you are sure, then start again. |
+| `LIVE_SESSION_STOPPED` | Somebody asked for a stop. | Nothing. |
+| `LIVE_SESSION_INTERRUPTED` | The process ended without stopping the session. | Check the orders when the message names a bar, then start again. |
+| `LIVE_SESSION_TIMEOUT` | A bar took more than 300 s. | Check the orders, then start again. |
+| `LIVE_SESSION_CLOCK` | The clock of the PC went back, or a bar does not fit it. | Set the clock, then start again. |
+| `LIVE_SESSION_FAILING` | Three bars in a row failed; `cause` is the last code. | Remove the cause, then start again. |
+| `LIVE_SESSION_ERROR` | An error the session does not go on after; `cause` names it. | Check the orders and the cause, then start again. |
+
+Two more codes are reserved, and no command of this version gives them: `LIVE_SESSION_CRASHING` and
+`LIVE_SESSION_UNSETTLED`.
+
+## 7. DNSE
+
+A session on `dnse-sandbox` starts, but it **ends at its first bar** with `LIVE_SESSION_ERROR` and cause
+`CONNECTOR_CONFIG`: the sandbox has no list of instruments, which every bar needs. It also takes no MARKET
+order, and a session sends only those. Nothing is sent. Use `binance-demo` or `binance-sandbox` for a
+session that trades.
+
+The sign-in of DNSE lasts 8 hours and needs a person: run `vth connectors auth dnse-sandbox:main` and
+type the code at the prompt. vth never stores a code and never fills one in.
+
+## 8. Who may use them
+
+You and your bots, without a confirmation, because no live account can be reached. A paired phone is
+refused. The order audit and `vth connectors log` show the orders of a session with the actor `live`.

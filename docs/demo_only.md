@@ -30,7 +30,8 @@ vth config show --json     # "demo_only": true
 ```
 
 Unset, empty, `0`, `false`, `no` and `off` leave the mode off, which is the default and changes
-nothing. Any other value turns it on, so a typo never leaves it off by mistake. The variable is
+nothing. Any other value turns it on, so a typo never leaves it off by mistake. A
+[live session](cli/15_live_session.md) runs on the three connectors above only, with or without it. The variable is
 read when a command, the server or a live session starts: set it before you start them.
 
 ## What it refuses
