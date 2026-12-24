@@ -1,8 +1,10 @@
 """The community catalog and the source seam (Spec 41 section 15).
 
 One catalog document lists every entry of the community repository, whatever its kind. The core
-reads two versions of it:
+reads three versions of it:
 
+* ``vth.plugin.catalog.v3`` names a release by its ``commit`` for all five kinds; the code is in
+  ``src/`` or, for a release made before that, in a version folder (``catalog_v3.py``).
 * ``vth.plugin.catalog.v2`` names the five kinds (``profile``, ``connector``, ``dataset``,
   ``execution``, ``page``) and puts every version at ``<kind>/<owner>/<name>/<version>``. A line
   with ``package`` is a Python package (its distribution name) and each version adds the
@@ -19,7 +21,8 @@ that held before the namespace (``extensions/ids.py`` holds the id rules, ``exte
 the template). ``parse_catalog`` reads its text and refuses every catalog that breaks a rule, so a
 bad catalog never reaches the installer. The module reads no disk and opens no network: the folder
 check of a JS plugin runs through a reader the caller gives (a source reads blobs of one pinned
-revision). ``PluginSource`` is the seam a source implements; the list of sources is a fixed list
+revision, or of the commit of a release). ``PluginSource`` is the seam a source implements; the
+list of sources is a fixed list
 shipped as data (``parse_source_list``), never edited by a person.
 """
 
@@ -30,7 +33,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import ids
@@ -47,10 +50,14 @@ from vector_trading.extensions.contracts import (
 )
 from vector_trading.extensions.entry import Listing, tier_of
 
+if TYPE_CHECKING:
+    from vector_trading.extensions.catalog_v3 import ManifestAt
+
 __all__ = [
     "CATALOG_SCHEMA",
     "CATALOG_SCHEMAS",
     "CATALOG_SCHEMA_V2",
+    "CATALOG_SCHEMA_V3",
     "Catalog",
     "CatalogEntry",
     "CatalogVersion",
@@ -67,7 +74,9 @@ CATALOG_SCHEMA: Final = "vth.plugin.catalog.v1"
 #: The ``schema`` of a version 2 catalog document: the five kinds, every entry at
 #: ``<kind>/<owner>/<name>/<version>``.
 CATALOG_SCHEMA_V2: Final = "vth.plugin.catalog.v2"
-#: Every catalog version this core reads.
+#: The ``schema`` of a version 3 catalog document: a version is a release, named by its commit.
+CATALOG_SCHEMA_V3: Final = "vth.plugin.catalog.v3"
+#: The catalog versions with a folder for each version; ``parse_catalog`` also reads version 3.
 CATALOG_SCHEMAS: Final = (CATALOG_SCHEMA, CATALOG_SCHEMA_V2)
 
 _WHERE = "catalog"
@@ -90,8 +99,10 @@ class CatalogVersion:
     (``<kind>/<owner>/<name>/<version>``, or ``plugins|profiles|datasets/...`` in a version 1
     catalog) or, for a built-in profile, a ``built_in`` market id. A package version has a
     ``commit`` (40 hex) and, in a version 2 catalog, the ``folder`` pip builds at that commit (a
-    version 1 package builds its entry's one folder). The other locators are ``None``. A yanked
-    version is never latest and installs only when it is named."""
+    version 1 package builds its entry's one folder). In a version 3 catalog every version that is
+    not built in has both: the ``commit`` of the release and the ``folder`` an install reads there
+    (``release.payload_folder``). The other locators are ``None``. A yanked version is never latest
+    and installs only when it is named."""
 
     version: str
     folder: str | None
@@ -111,7 +122,9 @@ class CatalogEntry:
     folder in its repository (version 2: the entry's folder above its versions) and is ``None``
     for plain files. ``owner`` is ``equitysi`` when a version 1 line has none; ``slug`` is the
     package slug (the ``name`` of plain files). ``listing`` holds the entry fields (summary, tags,
-    license, cover, screenshots) and is ``None`` on a line written before the template."""
+    license, cover, screenshots) and is ``None`` on a line written before the template.
+    ``repository`` (the plugin's own repository) and ``former_names`` are fields of a version 3
+    line; nothing uses them yet."""
 
     name: str
     title: str
@@ -123,6 +136,8 @@ class CatalogEntry:
     slug: str = ""
     listing: Listing | None = None
     runtime: str = "iframe"  # a page: the runtime of the manifest of ``latest``
+    repository: str | None = None
+    former_names: tuple[str, ...] = ()
 
     @property
     def plugin_kind(self) -> PluginKind:
@@ -297,28 +312,52 @@ def _stamp(top: dict[str, Any]) -> tuple[int | None, str | None]:
     return serial, stamp
 
 
+def _refuse_unknown_schema(document: Any) -> None:
+    """A catalog of a later version is refused by its name, before any other rule."""
+    if not isinstance(document, dict) or "schema" not in document:
+        return  # the check of the required keys says it
+    schema = document["schema"]
+    if schema in (*CATALOG_SCHEMAS, CATALOG_SCHEMA_V3):
+        return
+    text = schema if isinstance(schema, str) else repr(schema)
+    shown = "".join(c if c.isprintable() else " " for c in text[:100])
+    raise _reject(
+        f"schema {shown} needs a newer vth; this one reads vth.plugin.catalog.v1, v2 and v3."
+    )
+
+
 def parse_catalog(
     text: str,
     *,
     source_id: str,
     revision: str,
     manifest_of: Callable[[str], str | None] | None = None,
+    manifest_at: ManifestAt | None = None,
 ) -> Catalog:
-    """The ``Catalog`` of the document read at ``revision`` (Spec 41 section 15): a version 1 or a
-    version 2 document (``CATALOG_SCHEMAS``).
+    """The ``Catalog`` of the document read at ``revision`` (Spec 41 section 15): a version 1, 2
+    or 3 document. Another ``schema`` is refused first and by its name.
 
-    One catalog holds every kind of entry; there is no family. For a page (``js``) entry
-    ``manifest_of(folder)`` is required: it gives the ``vth-plugin.json`` text of a version folder
-    at that revision, or ``None`` when the folder does not exist, so the parser opens no file or
-    network itself. The files of a profile or dataset version and the commits of a package are
-    checked by the CI of the community repository (``entry.check_entry``).
+    One catalog holds every kind of entry; there is no family. For a page (``js``) entry of a
+    version 1 or 2 catalog ``manifest_of(folder)`` is required: it gives the ``vth-plugin.json``
+    text of a version folder at that revision, or ``None`` when the folder does not exist, so the
+    parser opens no file or network itself. The files of a profile or
+    dataset version and the commits of a package are checked by the CI of the community repository
+    (``entry.check_entry``).
 
-    Rules of both versions: unknown keys and repeated keys are refused; ids are unique, and so are
+    Rules of every version: unknown keys and repeated keys are refused; ids are unique, and so are
     the display forms (``kimnt93/ppo`` names one entry of any kind); a version is
     ``major.minor.patch`` with an optional ``-pre``; ``latest`` is the highest release not yanked,
     or the highest version when all are yanked; the kind ``bot-template`` is reserved and refused;
     two package names one PEP 503 form are refused; ``tier`` is optional and derived (``official``
     exactly when the owner is ``equitysi``) and ``id`` is optional and checked.
+
+    **Version 3** (``vth.plugin.catalog.v3``, ``catalog_v3.py``): the document and the lines of
+    version 2 with two optional keys, ``repository`` and ``former_names``. Every version names the
+    ``commit`` of its release; its ``folder`` is there only for a release made from a version
+    folder. ``manifest_at(commit, path)`` gives a file at a commit, or ``None`` when there is none:
+    with it every release must hold a manifest that states its name and version, and the
+    ``runtime`` of a page is the one of ``latest``. Without it (the core) nothing is read, and the
+    line's ``runtime`` is taken.
 
     **Version 2** (``vth.plugin.catalog.v2``): ``schema``, ``revision``, ``generated_at`` and
     ``entries``. A line has ``kind`` (one of the five), ``owner``, ``name``, ``title``, ``latest``
@@ -348,29 +387,32 @@ def parse_catalog(
         document = json.loads(text, object_pairs_hook=no_duplicate_keys)
     except ValueError as exc:
         raise _reject(f"is not valid JSON ({exc}).") from exc
+    _refuse_unknown_schema(document)
     schema = document.get("schema") if isinstance(document, dict) else None
+    v3 = schema == CATALOG_SCHEMA_V3
     v2 = schema == CATALOG_SCHEMA_V2
-    if v2:
+    if v2 or v3:
         top = _object(document, "the catalog", _TOP_KEYS_V2, _TOP_REQUIRED_V2)
     else:
         top = _object(document, "the catalog", _TOP_KEYS, _TOP_REQUIRED)
-    if top["schema"] not in CATALOG_SCHEMAS:
-        raise _reject(
-            f"schema must be one of {', '.join(map(repr, CATALOG_SCHEMAS))}; "
-            f"found {top['schema']!r}."
-        )
-    key = "entries" if v2 else "plugins"
+    key = "entries" if v2 or v3 else "plugins"
     listed = top[key]
     if not isinstance(listed, list) or len(listed) > _MAX_PLUGINS:
         raise _reject(f"{key} must be a list of at most {_MAX_PLUGINS} entries.")
     from vector_trading.extensions.catalog_lines import read_entry
+    from vector_trading.extensions.catalog_v3 import check_names, read_entry_v3
 
-    entries = tuple(read_entry(raw, index, manifest_of, v2=v2) for index, raw in enumerate(listed))
+    entries = tuple(
+        read_entry_v3(raw, index, manifest_at) if v3 else read_entry(raw, index, manifest_of, v2=v2)
+        for index, raw in enumerate(listed)
+    )
     for shown in ([entry.id for entry in entries], [entry.display for entry in entries]):
         if len(set(shown)) != len(shown):
             raise _reject("plugins repeats a name.")
     packages = [entry.name for entry in entries if entry.kind not in COPY_KINDS]
     for first, second in ids.find_collisions(packages):
         raise _reject(f"plugins {first} and {second} collide: pip reads them as one name.")
+    if v3:
+        check_names(entries)
     serial, generated_at = _stamp(top)
     return Catalog(source_id, revision, entries, serial, generated_at, top["schema"])

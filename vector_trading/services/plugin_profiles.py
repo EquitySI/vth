@@ -1,17 +1,18 @@
 """Market profiles from the catalog (Spec 41 section 17.3, Spec 37 CCR-37-15, Spec 07 note).
 
 A profile install runs no code and sends nothing after the catalog read and the git read of the
-version's ``profile.yaml``. A version 2 file (``schema: vth.profile.v1``) holds the
-``MarketProfile`` setup object of Spec 07 under ``profile`` (kind ``spot``, ``stock`` or ``future``,
-self-contained), with its markdown description, change log and assets; a version 1 file is the setup
-object itself, of kind ``spot`` only (``profile_file.parse_profile_file``). The core's own loader
-(``profiles.validate_yaml``, the one behind ``vth profiles validate``) must accept the setup object.
-The install writes it to ``<profiles_dir>/<market_id>.yaml`` and nothing else, with a first comment
-line that names where it came from, and keeps its record in
-``~/.vector-trading/plugins/profile/<market_id>.json`` (``records_dir``; a record in the former
-``plugins/profiles/`` folder is still read until ``vth plugins migrate`` moves it). It refuses a
-built-in's ``market_id`` and a user file of that id that vth did not install from this item.
-Nothing is written when a check fails.
+version's ``profile.yaml``. The file in the ``src/`` of a release (``schema: vth.profile.v2``)
+states its version and holds the setup object under ``profile``. A file in a version folder is one
+of two: with ``schema: vth.profile.v1`` it holds the ``MarketProfile`` setup object of Spec 07 under
+``profile`` (kind ``spot``, ``stock`` or ``future``, self-contained), with its markdown description,
+change log and assets; without a schema it is the setup object itself, of kind ``spot`` only
+(``profile_file.parse_profile_file``). The core's own loader (``profiles.validate_yaml``, the one
+behind ``vth profiles validate``) must accept the setup object. The install writes it to
+``<profiles_dir>/<market_id>.yaml`` and nothing else, with a first comment line that names where it
+came from, and keeps its record in ``~/.vector-trading/plugins/profile/<market_id>.json``
+(``records_dir``; a record in the former ``plugins/profiles/`` folder is still read until ``vth
+plugins migrate`` moves it). It refuses a built-in's ``market_id`` and a user file of that id that
+vth did not install from this item. Nothing is written when a check fails.
 
 ``remove`` deletes only the file vth installed, and only while it is what vth wrote.
 """
@@ -28,7 +29,8 @@ from typing import TYPE_CHECKING, Any
 
 from vector_trading.errors import ConfigError
 from vector_trading.extensions.catalog import CatalogVersion
-from vector_trading.extensions.profile_file import parse_profile_file
+from vector_trading.extensions.profile_file import ProfileFile, parse_profile_file
+from vector_trading.extensions.release import in_src, other_version
 from vector_trading.services import profiles
 from vector_trading.services.settings import Settings
 
@@ -123,10 +125,13 @@ def _builtin_ids() -> set[str]:
 
 
 def validate(text: str, settings: Settings) -> tuple[str, str]:
-    """``(market_id, setup)`` of a catalog ``profile.yaml``, after every check: ``setup`` is the
-    YAML of the setup object the profiles folder gets. ``ConfigError`` with the problems when one
-    fails."""
-    found = parse_profile_file(text)
+    """``(market_id, setup)`` of the ``profile.yaml`` of a version folder, after every check:
+    ``setup`` is the YAML of the setup object the profiles folder gets. ``ConfigError`` with the
+    problems when one fails."""
+    return _validate(parse_profile_file(text), settings)
+
+
+def _validate(found: ProfileFile, settings: Settings) -> tuple[str, str]:
     checked = profiles.validate_yaml(found.setup, settings)
     if not checked["valid"]:
         raise ConfigError("the profile does not load: " + "; ".join(checked["problems"])[:500])
@@ -171,10 +176,15 @@ def install_profile(
         raise ConfigError(f"{item.id} is built in ({chosen.built_in}): there is nothing to install")
     if chosen.folder is None:
         raise ConfigError(f"{item.id} {chosen.version} has no folder")
+    src = in_src(chosen.folder)
     text, commit = read_payload(
-        item, chosen.folder, "profile.yaml", PROFILE_BYTES, beside=frozenset({"assets"})
-    )
-    market_id, setup = validate(text, settings)
+        item, chosen.folder, "profile.yaml", PROFILE_BYTES,
+        beside=frozenset() if src else frozenset({"assets"}), commit=chosen.commit,
+    )  # fmt: skip
+    found = parse_profile_file(text, src=src)
+    if src and found.version != chosen.version:
+        raise other_version(item.id, chosen.version, commit, found.version)
+    market_id, setup = _validate(found, settings)
     target = settings.profiles_dir / f"{market_id}.yaml"
     mine = record_of(item.id)
     held = profiles.profile_files(settings).get(market_id)

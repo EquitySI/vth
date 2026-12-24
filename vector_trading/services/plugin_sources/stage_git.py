@@ -1,11 +1,12 @@
-"""Read one version folder of a repository with git and write its files as plain files.
+"""Read the folder of one version of a repository with git and write its files as plain files.
 
 This is the one place a source touches git: anonymous git over https to the repository's host,
 with the settings of Spec 37 section 7 (no redirects, no Git LFS, no prompt), through the clone
 and the checks of the JS installer (``plugin_js``): a submodule, a link, a name that is no plain
 file name, a type that is not allowed, a Git LFS file, and more files or bytes than a plugin may
-have are all refused. The folder is read at the head of the repository, which is never older than
-the catalog the person saw.
+have are all refused. The folder is read at the commit of the release the catalog names, or, for a
+version without a commit, at the head of the repository, which is never older than the catalog the
+person saw.
 """
 
 from __future__ import annotations
@@ -20,11 +21,12 @@ from vector_trading.services.plugin_js_store import MANIFEST
 __all__ = ["stage_folder"]
 
 
-def stage_folder(url: str, folder: str, name: str, into: Path) -> str:
+def stage_folder(url: str, folder: str, name: str, into: Path, commit: str | None = None) -> str:
     """The commit that ``folder`` of ``url`` was read at, after its files are written into the
-    empty folder ``into``. ``name`` is the plugin's slug: the manifest must name it."""
+    empty folder ``into``. ``name`` is the plugin's slug: the manifest must name it. Without a
+    ``commit`` the head is read."""
     rules._require_git(url)
-    commit = rules._resolve_head(url)
+    commit = rules._resolve_head(url) if commit is None else rules._check_commit(commit)
     source = f"{url} at {commit}"
     with rules._clone(url, commit, folder) as (look, tree, blob):
         listing = ["git", "-C", look, "ls-tree", "-r", "-l", "-z", "--full-tree", commit]

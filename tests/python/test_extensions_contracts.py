@@ -1623,12 +1623,14 @@ def test_the_spec_folder_rule_is_the_code_rule() -> None:
         "execution": "execution",
         "connector": "broker",
     }
-    version = "connector/kimnt93/okx-live/1.2.0"
-    assert re.fullmatch(contracts.KIND_FOLDER_PATTERN, version)
+    for good in ("connector/kimnt93/okx-live/1.2.0", "dataset/kimnt93/x"):
+        assert re.fullmatch(contracts.KIND_FOLDER_PATTERN, good), good
     for bad in (
         "broker/kimnt93/okx/1.0.0",
         "page/kimnt93/x/1.0.0",
-        "dataset/kimnt93/x",
+        "page/kimnt93/x",
+        "dataset/kimnt93",
+        "dataset/kimnt93/x/",
         "dataset/k/x/1.0",
     ):
         assert not re.fullmatch(contracts.KIND_FOLDER_PATTERN, bad), bad

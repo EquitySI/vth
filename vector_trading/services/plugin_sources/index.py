@@ -5,12 +5,12 @@
 the images of an entry are the parser's rules) plus the folder that holds each item's files. When
 the catalog parser changes, this is the one function that changes.
 
-It reads a version 1 or a version 2 document (``catalog.CATALOG_SCHEMAS``), no disk and no network.
-The folder of a page version is not opened here (a source reads one file, the index): ``stage``
-reads the folder at install and the install is refused when its manifest is not the version, or
-the ``runtime``, the catalog lists; the CI of the repository checks every folder. A page line's
-``runtime`` is ``iframe`` or ``worker`` (``iframe`` when the line states none) and is taken from
-the line.
+It reads a document of version 1, 2 or 3, no disk and no network. In a version 3 catalog the listed
+images are files of the release of ``latest``, so each carries that commit. The folder of a page
+version is not opened here (a source reads one file, the index): ``stage`` reads the folder at
+install and the install is refused when its manifest is not the version, or the ``runtime``, the
+catalog lists; the CI of the repository checks every folder. A page line's ``runtime`` is ``iframe``
+or ``worker`` (``iframe`` when the line states none) and is taken from the line.
 """
 
 from __future__ import annotations
@@ -20,7 +20,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from vector_trading.extensions.catalog import CATALOG_SCHEMA_V2, CatalogEntry, parse_catalog
+from vector_trading.extensions.catalog import (
+    CATALOG_SCHEMA,
+    CATALOG_SCHEMA_V3,
+    CatalogEntry,
+    parse_catalog,
+)
 from vector_trading.extensions.contracts import CATALOG_KIND_FOLDER, CATALOG_PATH, COPY_KINDS
 from vector_trading.extensions.entry import Image
 from vector_trading.extensions.manifest import JS_PLUGIN_SCHEMA, JS_RUNTIMES, WORKER_HOST_API
@@ -32,11 +37,12 @@ __all__ = ["CATALOG_PATH", "Index", "read_index"]
 @dataclass(frozen=True)
 class Index:
     """A parsed document: the ``revision`` (a whole number) and ``generated_at`` it states
-    (``None`` when it states none) and its items."""
+    (``None`` when it states none), its items and its ``schema``."""
 
     revision: int | None
     generated_at: str | None
     entries: tuple[Listing, ...]
+    schema: str = CATALOG_SCHEMA
 
 
 def _runtimes(text: str) -> dict[str, str]:
@@ -91,20 +97,21 @@ def _manifest_of(text: str) -> Callable[[str], str | None]:
     return manifest_of
 
 
-def _base(entry: CatalogEntry, *, v2: bool) -> str:
-    """The folder that holds an item's files: above its version folders for plain files, the
-    package's own folder (version 2: its entry folder) for a package."""
+def _base(entry: CatalogEntry, *, by_kind: bool) -> str:
+    """The folder that holds an item's files: above its version folders (or its ``src/``) for
+    plain files, the package's own folder (version 2 and 3: its entry folder) for a package.
+    ``by_kind`` says that the first folder is the kind."""
     if entry.kind not in COPY_KINDS:
         return str(entry.folder)
     for version in entry.versions:
         if version.folder:
             return str(PurePosixPath(version.folder).parent)
-    top = entry.plugin_kind if v2 else CATALOG_KIND_FOLDER[entry.kind]
+    top = entry.plugin_kind if by_kind else CATALOG_KIND_FOLDER[entry.kind]
     return f"{top}/{entry.owner}/{entry.name}"
 
 
-def _asset(image: Image) -> Asset:
-    return Asset(image.path, image.sha256, image.bytes, image.alt or "")
+def _asset(image: Image, commit: str | None) -> Asset:
+    return Asset(image.path, image.sha256, image.bytes, image.alt or "", commit)
 
 
 def read_index(text: str, *, source_id: str, revision: str) -> Index:
@@ -119,16 +126,17 @@ def read_index(text: str, *, source_id: str, revision: str) -> Index:
         text, source_id=source_id, revision=revision, manifest_of=_manifest_of(text)
     )
     entries: list[Listing] = []
-    v2 = catalog.schema == CATALOG_SCHEMA_V2
+    v3 = catalog.schema == CATALOG_SCHEMA_V3
     for entry in catalog.plugins:
         shown = entry.listing
+        commit = entry.version(entry.latest).commit if v3 else None
         entries.append(
             Listing(
                 entry.id,
                 entry,
-                _base(entry, v2=v2),
-                None if shown is None or shown.cover is None else _asset(shown.cover),
-                () if shown is None else tuple(_asset(shot) for shot in shown.screenshots),
+                _base(entry, by_kind=catalog.schema != CATALOG_SCHEMA),
+                None if shown is None or shown.cover is None else _asset(shown.cover, commit),
+                () if shown is None else tuple(_asset(shot, commit) for shot in shown.screenshots),
             )
         )
-    return Index(catalog.serial, catalog.generated_at, tuple(entries))
+    return Index(catalog.serial, catalog.generated_at, tuple(entries), catalog.schema)

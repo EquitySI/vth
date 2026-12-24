@@ -296,7 +296,9 @@ max_leverage: 2.0
 > of version 2 (`schema: vth.profile.v1`) holds the setup object of this spec under `profile`, of
 > kind `spot`, `stock` or `future` (section 10.2), self-contained (no `extends`), beside a markdown
 > `description`, a `changelog` and optional `assets` that only the catalog shows. A futures profile
-> brings its margin, price step and lot with it, for example:
+> brings its margin, price step and lot with it. In the `src/` of a release (CCR-41-18) the file has
+> `schema: vth.profile.v2`, the `version` of the release and `profile`, and nothing else: the setup
+> object is the same. For example:
 >
 > ```yaml
 > schema: vth.profile.v1

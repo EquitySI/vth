@@ -243,7 +243,11 @@ def test_latest_must_be_listed() -> None:
 @pytest.mark.parametrize(
     ("edit", "match"),
     [
-        (lambda d: d.update(schema="vth.plugin.catalog.v3"), "schema must be"),
+        (
+            lambda d: d.update(schema="vth.plugin.catalog.v9"),
+            r"schema vth\.plugin\.catalog\.v9 needs a newer vth; "
+            r"this one reads vth\.plugin\.catalog\.v1, v2 and v3\.$",
+        ),
         (lambda d: d.pop("schema"), "missing schema"),
         (lambda d: d.pop("plugins"), "missing plugins"),
         (lambda d: d.update(extra=1), "unknown key extra"),

@@ -24,8 +24,10 @@ __all__ = [
     "RESERVED_OWNERS",
     "SLUG_MAX",
     "LegacyPackage",
+    "check_former_names",
     "check_js_name",
     "check_owner",
+    "check_repository",
     "check_slug",
     "display_id",
     "find_collisions",
@@ -74,11 +76,14 @@ RESERVED_OWNERS: Final = (
 OWNER_MAX: Final = 39
 SLUG_MAX: Final = 40
 JS_NAME_MAX: Final = 48
+#: The most names an entry of a version 3 catalog may have had before.
+FORMER_NAMES_MAX: Final = 10
 
 _OWNER = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 _JS_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 _LEGACY_PYTHON_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+_REPOSITORY = re.compile(r"https://github\.com/([A-Za-z0-9-]{1,39})/([A-Za-z0-9-]{1,48})")
 _PIP_SEPARATORS = re.compile(r"[-_.]+")
 
 
@@ -172,6 +177,27 @@ def check_js_name(name: str) -> str:
             f"digit, at most {JS_NAME_MAX} characters; found {name!r}."
         )
     return name
+
+
+def check_repository(url: str, owner: str, name: str) -> str:
+    """``url`` when it is the repository of the plugin ``name`` of ``owner``, else ``ConfigError``:
+    ``https://github.com/<login>/<name>``, where the login is ``owner`` and the last part is
+    ``name``, both without regard to case (only ASCII letters, so no look-alike passes)."""
+    match = _REPOSITORY.fullmatch(url) if isinstance(url, str) else None
+    if match is None or (match[1].lower(), match[2].lower()) != (owner, name):
+        raise ConfigError(
+            f"repository must be https://github.com/{owner}/{name} (upper or lower case); "
+            f"found {url!r}."
+        )
+    return url
+
+
+def check_former_names(names: list[str], *, package: bool) -> tuple[str, ...]:
+    """The former names of an entry: a list of 1 to 10 names under the name rule of its kind
+    (``check_slug`` of a package, ``check_js_name`` of any other), else ``ConfigError``."""
+    if not isinstance(names, list) or not 1 <= len(names) <= FORMER_NAMES_MAX:
+        raise ConfigError(f"former_names must be a list of 1 to {FORMER_NAMES_MAX} names.")
+    return tuple(check_slug(name) if package else check_js_name(name) for name in names)
 
 
 def python_id(owner: str, slug: str, *, maintainer: bool = False) -> str:

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Built. Amended by CCR-37-1 to CCR-37-15 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. CCR-37-16 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, PLG-36): the prebuilt-wheel install of a native package (sections 6 and 12), withdrawn by CCR-37-17. CCR-37-17 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-02): the five plugin kinds in `list`, `pins.json` v2, the record folders and `vth plugins migrate` (section 3.1); every package is built from its source. The amended text is marked; it is built (PLG-02, PLG-03, PLG-13 to PLG-15, PLG-28 and FINAL-02, [Spec 41](41_EXTENSION_INTERFACES.md) section 14). |
+| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Built. Amended by CCR-37-1 to CCR-37-15 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. CCR-37-16 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, PLG-36): the prebuilt-wheel install of a native package (sections 6 and 12), withdrawn by CCR-37-17. CCR-37-17 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-02): the five plugin kinds in `list`, `pins.json` v2, the record folders and `vth plugins migrate` (section 3.1); every package is built from its source. CCR-37-18 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5101): a commit is on a branch or a tag of its repository, and the files of an install are read at the release commit the catalog names (sections 3.1, 4, 6, 10 and 12). The amended text is marked; it is built (PLG-02, PLG-03, PLG-13 to PLG-15, PLG-28 and FINAL-02, [Spec 41](41_EXTENSION_INTERFACES.md) section 14). |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/services/plugin_manager.py`, `vector_trading/services/plugin_sources/` (the source rules and the inspect), `vector_trading/services/plugin_check.py` (`direct_url.json` and the check child), `vector_trading/cli/commands/plugins.py`, `docs/cli/14_plugins.md`, `web/src/pages/Plugins.tsx`, `web/src/screens/plugins/`, `web/src/api/plugins.ts` |
 | **Amends** | [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2, [Spec 30](30_MOBILE_REMOTE.md) section 4.2, [Spec 31](31_BOT_MODE.md) section 5.3 |
@@ -204,7 +204,9 @@ them keep working.
 **Records.** An installed profile is recorded in `~/.vector-trading/plugins/profile/<file>.json`
 and an installed dataset in `plugins/dataset/<file>.json`. The former folders `plugins/profiles/`
 and `plugins/datasets/` are still read; a file of the same name in the new folder wins, and a
-write or a remove goes to the new folder and deletes the former file.
+write or a remove goes to the new folder and deletes the former file. The `commit` of a record is
+the commit of the installed release; for a version whose catalog line names none it is the head the
+file was read at (CCR-37-18).
 
 **Pins.** `pins.json` is `{"schema": "vt.plugins.pins.v2", "connector": {}, "dataset": {},
 "execution": {}, "page": {}}`, each table `{<id>: <version>}`; an id is in one table only. A
@@ -269,13 +271,14 @@ vth plugins remove <name>
 
 > Changed by CCR-37-14 (built by PLG-19; `contracts.NAMESPACED_FOLDER_PATTERN` holds the rule).
 > `install` takes an id: `vth plugins install kimnt93.ppo [--version V]` (also `kimnt93/ppo`)
-> installs from the default repository, and the click does the same. The developer path is
-> `--url <repo> --folder execution/kimnt93.ppo` (CCR-37-17: or the version folder of a v2
-> catalog, `<kind>/<owner>/<name>/<version>` with `<kind>` `connector`, `dataset` or `execution`,
-> `contracts.KIND_FOLDER_PATTERN`). For a namespaced package the `--folder` regex is
-> `^(data|execution|broker)/[a-z0-9][a-z0-9.-]*$` (still no `.` or `..` segment, no second slash, no
-> leading dot), the folder is `<kind folder>/<id>`, and the inspect step also demands that
-> `[project].name` equals the id and that the package holds the import path
+> installs from the default repository, and the click does the same. The developer path is `--url
+> <repo> --folder execution/kimnt93.ppo` (CCR-37-17: or the version folder of a v2 catalog,
+> `<kind>/<owner>/<name>/<version>` with `<kind>` `connector`, `dataset` or `execution`,
+> `contracts.KIND_FOLDER_PATTERN`; CCR-37-18: or the entry folder `<kind>/<owner>/<name>` of a
+> release that has its code in `src/`, Spec 41 section 15.7). For a namespaced package the
+> `--folder` regex is `^(data|execution|broker)/[a-z0-9][a-z0-9.-]*$` (still no `.` or `..` segment,
+> no second slash, no leading dot), the folder is `<kind folder>/<id>`, and the inspect step also
+> demands that `[project].name` equals the id and that the package holds the import path
 > `vth/community_<owner_>/<slug_>/` (Spec 36 section 4). The legacy seven install by their old name
 > with the rule above.
 
@@ -383,13 +386,18 @@ commit vth inspected and records it as `commit_id` in `direct_url.json`.
    > default Python catalog (`--version`, default `latest`), read at the catalog's revision; the
    > `url` and `--folder` come from the shipped list and the catalog entry. A yanked version
    > resolves only with `--allow-yanked`. Everything after resolve is unchanged.
+   > Changed by CCR-37-18. A JS plugin, a profile and a dataset whose version names a `commit`
+   > (Spec 41 section 15.7) are read at that commit too; without one, at the default branch head.
 3. **Inspect** (`inspect`), before pip runs.
    * For a URL:
      * `git clone --filter=blob:none --no-checkout --quiet <url> <tmp>/look` (300 s);
      * `git -C <tmp>/look cat-file -e <commit>^{commit}` must succeed. vth runs no `fetch`. The
-       clone holds the branches and tags; for a commit on none of them, git fetches it on demand
-       from the same host, through the same clone, as pip's clone does at checkout, and only when
-       that host serves it. Otherwise the commit is refused (section 10);
+       clone holds the branches and tags;
+     * `git -C <tmp>/look for-each-ref --count=1 --contains <commit> --format=%(refname)
+       refs/remotes refs/tags` must print a line (CCR-37-18). A host may serve a commit that no
+       branch and no tag holds, such as one of a fork or one that was pushed over, and git then
+       fetches it on demand: that is not a commit of this repository. A commit that fails either
+       check is refused (section 10);
      * `git -C <tmp>/look ls-tree -r --full-tree -z <commit>` gives the file list, with each
        entry's mode and blob id;
      * `git -C <tmp>/look check-attr -z --source <commit> ident working-tree-encoding filter -- pyproject.toml`
@@ -447,7 +455,7 @@ commit vth inspected and records it as `commit_id` in `direct_url.json`.
 |---|---|
 | `git --version`, `git ls-remote --get-url` | 30 s |
 | `git ls-remote --exit-code <url> HEAD` | 30 s |
-| inspect clone, `cat-file`, `ls-tree`, `check-attr` | 300 s |
+| inspect clone, `cat-file`, `for-each-ref`, `ls-tree`, `check-attr` | 300 s |
 | `pip --version` | 30 s |
 | pip stage, pip install | 900 s (`updater.PIP_TIMEOUT_SECONDS`) |
 | pip uninstall | 120 s |
@@ -641,13 +649,14 @@ Every row is a `ConfigError` (exit 1) except the last six, which are `DataError`
 | bad folder or source | `<path> is not a folder`, `<source> has no pyproject.toml`, or `<source> holds the package '<found>', not <name>` |
 | submodules (a `160000` entry, or a root `.gitmodules` in any letter case) | `<source> uses git submodules; vth plugins installs only repositories without them, because a submodule can fetch from other hosts` |
 | build rule | `<source> must build with setuptools alone: requires = ["setuptools>=77"] (an upper bound may follow), build-backend = "setuptools.build_meta", no backend-path, no setup.py or setup.cfg; found <the first difference>` (7.4) |
+| the manifest of a release states another version than the catalog (CCR-37-18) | `<id> <version>: the release at <commit> states <other>; nothing was changed` |
 | `filter=lfs` in a `.gitattributes` of the commit | `<source> uses Git LFS; vth plugins does not download Git LFS files` |
 | update, not installed | `<name> is not installed; run: vth plugins install <name> with --url or --path` |
 | update, editable | `<name> is installed in editable mode from <path>; its changes apply after a restart, so there is nothing to update` |
 | update, `other` or `null` source | `<name> was installed by hand or from a package index; install it again with --url or --path` |
 | git cannot read the URL | `git could not read <url>: <git's last stderr line>. Check the URL and your git sign-in for that host.` |
 | git's error names an HTTP 3xx (checked before the row above) | `<url> redirects; vth plugins does not follow redirects, so type the URL it redirects to` |
-| commit not served (on no branch or tag, and not served by the host) | `<url> has no commit <commit> on a branch or tag` |
+| commit on no branch and no tag of the repository, also when the host serves it (CCR-37-18) | `<url> has no commit <commit> on a branch or tag` |
 | pip fails | `pip failed (<stage, install or remove>): <pip's last 5 lines>` |
 | pip's output holds `smudge filter lfs failed` (checked before the row above) | `<url> uses Git LFS at <commit> or on its default branch, which pip checks out first; vth plugins does not download Git LFS files` |
 | verify fails | `<name> <version> is installed, but a new Python process does not load it: <error>. Check pip's target, prefix and user settings (python -m pip config list), or run: vth plugins remove <name>` |
@@ -694,8 +703,9 @@ following redirects, submodules, Git LFS) needs a new outbound sentence from the
 >
 > Git over https to `github.com` runs only to **stage the files of an install**, anonymously
 > (no credential is asked for or sent) and with the settings of section 7.3: the version folder of
-> a JS plugin, the `profile.yaml` of a profile or the `dataset.json` of a dataset, read at the head
-> of the default repository. An install of a Python package from a default repository then sends
+> a JS plugin, the `profile.yaml` of a profile or the `dataset.json` of a dataset, read at the
+> release commit the catalog names (CCR-37-18; a version without a commit is read at the head of the
+> default repository). An install of a Python package from a default repository then sends
 > what (1) to (3) above allow for a `--url` source.
 
 > **CCR-37-16: the prebuilt wheel read, withdrawn by CCR-37-17.** No wheel is fetched: the

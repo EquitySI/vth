@@ -3,10 +3,11 @@ job, ``pin`` and what this machine offers.
 
 ``prepare`` is the dry run of the install front (``plugin_install.install(..., dry_run=True)``, the
 ``--dry-run`` of ``vth plugins install``): it resolves the version in the catalog, reads and checks
-the folder at the head of the repository, installs nothing, keeps the plan and answers a
-``confirm_id``. ``apply`` runs that plan and nothing else, in a background job, through the same
-call without ``dry_run``; the repository must still be at the reviewed commit and the version must
-still be allowed. A rollback (``use``) and a removal read no source.
+the folder at the release's commit (at the head of the repository for a version without one),
+installs nothing, keeps the plan and answers a ``confirm_id``. ``apply`` runs that plan and nothing
+else, in a background job, through the same call without ``dry_run``; the catalog must still hold
+the reviewed line (without a commit: the repository must still be at the reviewed one) and the
+version must still be allowed. A rollback (``use``) and a removal read no source.
 
 **A JS plugin changes by click from the local page; a Python package, a profile or a dataset
 only from a paired page** (CCR-41-11): a session that holds the UI-session grant of
@@ -368,6 +369,7 @@ class ChangeService:
             yanked=chosen.yanked,
             files=recorded.files,
             size=recorded.size,
+            line=None if chosen.commit is None else items.fingerprint(item, chosen.version),
         )
 
     def _purge(self) -> None:
@@ -431,8 +433,9 @@ class ChangeService:
         return exc
 
     def _recheck(self, plan: Plan) -> None:
-        """The plan still holds: the repository is at the reviewed commit and the version is still
-        allowed (an install or update), or the plugin is still at the reviewed version."""
+        """The plan still holds: the catalog line is the reviewed one (a version without a commit:
+        the repository is at the reviewed one) and the version is still allowed (an install or
+        update), or the plugin is still at the reviewed version."""
         if plan.kind != "js":
             items.recheck(plan, list(self._sources()))
             return
@@ -447,7 +450,11 @@ class ChangeService:
             with contextlib.suppress(CatalogUnavailable):
                 source.catalog(refresh=True)
         request = {"version": plan.to_version, "allow_yanked": plan.allow_yanked}
-        item, _chosen = self._choose(plan.plugin_id, request)
+        item, chosen = self._choose(plan.plugin_id, request)
+        if plan.line is not None or chosen.commit is not None:
+            if items.fingerprint(item, chosen.version) != plan.line:
+                raise items.line_moved(plan)
+            return
         try:
             head = rules._resolve_head(plugin_packages.git_url(item.source))
         except (ConfigError, DataError) as exc:

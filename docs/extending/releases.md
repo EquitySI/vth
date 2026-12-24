@@ -27,8 +27,9 @@ Every entry has one of five kinds: `profile`, `connector` (a broker), `dataset` 
 package or a dataset recipe), `execution` and `page` (a JS plugin). In a version 2 catalog every
 version sits at `<kind>/<owner>/<name>/<version>/`, and the entry's listing (kind, title, summary,
 tags, license, support URL, change log, optional cover and screenshots) is the front matter of its
-`README.md`, whose body is the description in markdown; vth reads both catalog versions, so the
-folders above keep working. After an upgrade, `vth plugins migrate` moves the install records and
+`README.md`, whose body is the description in markdown. In a version 3 catalog a version is a commit
+and needs no folder ([section 3](#3-release-a-version)). vth reads all three catalog versions, so
+the folders above keep working. After an upgrade, `vth plugins migrate` moves the install records and
 the pins of this machine to the five kinds ([`vth plugins`](../cli/14_plugins.md) section 11).
 
 ## 2. Publish under your login
@@ -55,6 +56,22 @@ touches only folders of its author's login and never `index.json`.
   same `version` in its manifest, and its `CHANGELOG.md` section, then merge. A released folder
   never changes: a fix is a new version.
 
+With a version 3 catalog **a version is a release: one commit**, for every kind, and no folder is
+copied. The code stays in one place and its manifest states the version:
+
+| Entry | Code | Manifest that states the version |
+|---|---|---|
+| A page | `page/<owner>/<name>/src/` | `src/vth-plugin.json` |
+| A market profile | `profile/<owner>/<name>/src/` | `src/profile.yaml`: `schema: vth.profile.v2`, `version`, `profile` |
+| A dataset recipe | `dataset/<owner>/<name>/src/` | `src/dataset.json`: `vth.dataset.v2`, `version`, `requests`, `hosts`, `sends` |
+| A package | `<kind>/<owner>/<name>/`, with `src/` in it | `pyproject.toml` |
+
+A release is the commit on `main` that carries the new version; its tag is
+`<kind>/<owner>/<name>/v<version>`, such as `page/equitysi/demo/v1.0.1`. A `src/profile.yaml` or
+`src/dataset.json` of the former schema is refused, because it states no version. A release made
+before this keeps its version folder in the catalog and installs from the commit that had it, also
+after the folder is gone from `main`. The commit must be on a branch or a tag of the repository.
+
 ## 4. The catalog: `index.json`
 
 `index.json`, at the root of the repository, lists every entry and every released version (a
@@ -63,6 +80,11 @@ package's commit, a copy kind's folder), `latest`, `yanked`, a `revision` and `g
 `scripts/build_catalog.py`, which adds a line for each new version, recomputes `latest`, raises
 `revision` by one and checks the result with the core's catalog parser. vth reads that one file
 over https and keeps it for ten minutes, so a new version shows within ten minutes of the merge.
+
+In a version 3 catalog every version has its release's `commit`, and a `folder` only when the release
+has a version folder. A line may also name the plugin's own `repository` and its `former_names`. A
+vth that does not know a catalog version refuses it and says that it needs a newer vth. The rules are
+in [Spec 41](../../specs/41_EXTENSION_INTERFACES.md) section 15.7.
 
 ## 5. Yank a bad version
 
@@ -127,7 +149,8 @@ existed is read as `equitysi/<name>` and moved under `equitysi/` by its next cha
 
 The server of `vth serve` also takes these changes from the page on its own machine, through a
 two-step API: `prepare` shows the plan (the version, the full commit, the repository, the manifest
-and what an update adds) and `apply` runs exactly that plan, with the same checks and the same lock
+and what an update adds) and `apply` runs exactly that plan as long as the catalog still holds the
+reviewed line, with the same checks and the same lock
 as the terminal. The routes, the guard and every refusal are in
 [Plugin changes by click](../api/plugins-changes.md).
 

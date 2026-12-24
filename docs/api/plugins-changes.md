@@ -42,29 +42,31 @@ All paths are under `/api/v1/plugins`.
 - `version` is `latest` (the default) or a version of the catalog; for `use`, an installed
   version. A yanked version needs `allow_yanked: true`. Any other field is `bad_request`.
 
-`prepare` is the dry run of `vth plugins install <id> --version V --dry-run`: it reads the
-catalog, reads the version's folder at the head of the repository with git and runs every install
-check, and installs nothing. The `review` names the plugin, `from_version` and `to_version`, the
-full `commit` the folder was read at, the repository (`source_url`), the manifest, what an update
-adds (`widened`: new permissions and `connect` origins), `yanked`, the file count and size.
-`runs_code` is false for a JS plugin (it runs in the page's sandbox), a profile and a dataset, and
-true for a Python package. For a package, profile or dataset, `commit` is the catalog commit of
-the version (a package) or the head the file is read at (a profile or dataset), `manifest` is the
-dry run's (`[tool.vth]`, the profile's `market_id`, the dataset's `hosts`), `widened` lists every
-host and credential of the new version, and `files` and `size_bytes` are 0.
+`prepare` is the dry run of `vth plugins install <id> --version V --dry-run`: it reads the catalog,
+reads the files of the version with git, at the commit of its release (at the head of the repository
+when the catalog names no commit), runs every install check and installs nothing. The `review` names
+the plugin, `from_version` and `to_version`, the full `commit` the files were read at, the
+repository (`source_url`), the manifest, what an update adds (`widened`: new permissions and
+`connect` origins), `yanked`, the file count and size. `runs_code` is false for a JS plugin (it runs
+in the page's sandbox), a profile and a dataset, and true for a Python package. For a package,
+profile or dataset, `manifest` is the dry run's (`[tool.vth]`, the profile's `market_id`, the
+dataset's `hosts`), `widened` lists every host and credential of the new version, and `files` and
+`size_bytes` are 0.
 
 `apply` takes the `confirm_id` that `prepare` answered to the same session. Before the job starts it
-reads the catalog again and refuses when the repository moved to another commit (`commit_moved`),
-when the version became yanked and was not chosen with `allow_yanked` (`yanked_not_allowed`), or,
-for `use` and `remove`, when the plugin is no longer at the reviewed version (`state_moved`). For a
-package, profile or dataset it also refuses when the catalog line of the version (its commit and
-yank flag) is not the reviewed one (`commit_moved`), and when the session's pairing ended
+reads the catalog again and refuses when the catalog line of the version (its commit, its folder and
+its yank flag) is not the reviewed one (`commit_moved`), when the version became yanked and was not
+chosen with `allow_yanked` (`yanked_not_allowed`), or, for `use` and `remove`, when the plugin is no
+longer at the reviewed version (`state_moved`). A later commit of the repository does not void the
+review of a version with a commit. For a version without one (a JS plugin, a profile or a dataset of
+a version 1 or 2 catalog) the head of the repository must still be the reviewed commit
+(`commit_moved`). A package, profile or dataset is also refused when the session's pairing ended
 (`not_ui_session`). The job runs `vth plugins install` of exactly the reviewed version (an install
-or update), or `js-use` or `js-remove` (a package, profile or dataset: the same functions as
-`vth plugins install` and `remove`, on the reviewed catalog line), under the same plugin lock as
-the terminal; its git read is pinned to the
-reviewed commit and folder content. `result` is the `vt.plugins.change.v1` document of an install
-or update and the `vt.plugins.js.change.v1` document of `use` or `remove`.
+or update), or `js-use` or `js-remove` (a package, profile or dataset: the same functions as `vth
+plugins install` and `remove`, on the reviewed catalog line), under the same plugin lock as the
+terminal; its git read is pinned to the reviewed commit and folder content. `result` is the
+`vt.plugins.change.v1` document of an install or update and the `vt.plugins.js.change.v1` document
+of `use` or `remove`.
 
 ### What a page sends
 
@@ -239,7 +241,7 @@ to `audit.jsonl.1` at 5 MiB.
 
 ## What leaves the machine
 
-The same requests as `vth plugins install` of the same item; pairing sends nothing. An HTTPS GET
-of the catalog from `raw.githubusercontent.com` (at most one a minute) and git over HTTPS to
-`github.com` for the version's folder or commit and the head commit; a dataset's download job to the hosts its recipe lists, which
-the review shows. Nothing else.
+The same requests as `vth plugins install` of the same item; pairing sends nothing. An HTTPS GET of
+the catalog from `raw.githubusercontent.com` (at most one a minute) and git over HTTPS to
+`github.com` for the files of the version and, when the catalog names no commit, the head commit; a
+dataset's download job to the hosts its recipe lists, which the review shows. Nothing else.
