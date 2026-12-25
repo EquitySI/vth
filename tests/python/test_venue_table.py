@@ -256,6 +256,107 @@ class _Dist:
         return json.dumps({"url": self._url, "vcs_info": {"vcs": "git", "commit_id": "a" * 40}})
 
 
+class _Installed:
+    """An installed distribution ``name`` whose ``top_level.txt`` names ``top``."""
+
+    def __init__(self, name: str, top: str) -> None:
+        self.metadata = {"Name": name}
+        self._top = top
+
+    def read_text(self, name: str) -> str | None:
+        return self._top if name == "top_level.txt" else None
+
+
+def _install(site: Path, name: str, files: list[str], *, top_level: str | None = None) -> Path:
+    """Write the package ``name`` with ``files`` to ``site``, as an installer leaves it."""
+    info = site / f"{name}-1.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n")
+    for file in files:
+        (site / file).parent.mkdir(parents=True, exist_ok=True)
+        (site / file).write_text("")
+    (info / "RECORD").write_text("".join(f"{file},,\n" for file in files))
+    if top_level is not None:
+        (info / "top_level.txt").write_text(top_level)
+    return info
+
+
+def test_the_packages_of_the_rows_are_those_of_the_full_map() -> None:
+    """The lookup of one name answers as ``packages_distributions`` does, for every name that a
+    package of this environment installs (BUILD-07)."""
+    from importlib import metadata
+
+    from vector_trading.services.connector_venues import _packages_of
+
+    full = {top: names for top, names in metadata.packages_distributions().items() if top}
+    full.pop("vector_trading", None)  # core is never looked up
+    # A name with a dot never is the first part of a module.
+    full = {top: names for top, names in full.items() if "." not in top}
+    assert len(full) > 20
+    rows = [_connector(f"c{n}", module=f"{top}.live") for n, top in enumerate(full)]
+    found = _packages_of(rows)
+    assert {top: sorted(names) for top, names in found.items()} == {
+        top: sorted(set(names)) for top, names in full.items()
+    }
+    for top in ("pytest", "yaml"):
+        assert _packages_of([_connector("one", module=f"{top}.live")]) == {top: full[top]}
+
+
+def test_core_s_connectors_read_no_package(monkeypatch: pytest.MonkeyPatch) -> None:
+    """While every loaded connector is core's, no distribution is read: that read was a quarter of
+    the start-up of ``connectors list`` (BUILD-07)."""
+    from vector_trading.services import connector_venues
+
+    def refuse() -> None:
+        raise AssertionError("a package was read")
+
+    monkeypatch.setattr(connector_venues.metadata, "distributions", refuse)
+    monkeypatch.setattr(connector_venues.metadata, "packages_distributions", refuse)
+    rows = [_connector("fake"), _connector("okx", installed=False)]
+    marked = connector_venues.with_owners(iter(rows))
+    assert [(row["id"], row["owner"], row["tier"]) for row in marked] == [
+        ("fake", "equitysi", "official"),
+        ("okx", "equitysi", "official"),
+    ]
+    assert len(connector_venues.venue_list(rows, [])) == len(ORDER)
+
+
+def test_an_install_and_a_removal_show_at_the_next_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner of a connector is read anew each time, so it is never the one of before a plugin
+    was installed or removed (BUILD-07)."""
+    import shutil
+
+    from vector_trading.services.connector_venues import with_owners
+
+    monkeypatch.syspath_prepend(str(tmp_path))
+    rows = [_connector("mine", module="kim_build07.live")]
+    assert with_owners(rows)[0]["owner"] is None
+    info = _install(tmp_path, "kimnt93.build07", ["kim_build07/__init__.py", "kim_build07/live.py"])
+    row = with_owners(rows)[0]
+    assert (row["owner"], row["tier"]) == ("kimnt93", "community")
+    shutil.rmtree(info)
+    assert with_owners(rows)[0]["owner"] is None
+
+
+def test_a_name_in_a_package_s_files_is_not_yet_its_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a top-level module or folder of a package counts, by its files or by its
+    ``top_level.txt``, which wins; a file that is gone does not count."""
+    from vector_trading.services.connector_venues import _packages_of
+
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _install(tmp_path, "inner", ["other_b07/kim_build07.py"])
+    _install(tmp_path, "single", ["kim_build07.py"])
+    _install(tmp_path, "declared", ["kim_build07/a.py"], top_level="else_b07\n")
+    rows = [_connector("mine", module="kim_build07")]
+    assert _packages_of(rows) == {"kim_build07": ["single"]}
+    (tmp_path / "kim_build07.py").unlink()
+    assert _packages_of(rows) == {}
+
+
 def test_a_connector_s_owner_is_the_owner_of_its_distribution(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -324,8 +425,11 @@ def test_a_venue_row_names_the_package_of_its_live_connector(
     monkeypatch.setattr(plugin_review_facts, "restart_pending", lambda name: name in changed)
     monkeypatch.setattr(
         connector_venues.metadata,
-        "packages_distributions",
-        lambda: {"vector_trading_connectors": ["vector-trading-connectors"], "kim": ["kim.okx"]},
+        "distributions",
+        lambda: [
+            _Installed("vector-trading-connectors", "vector_trading_connectors"),
+            _Installed("kim.okx", "kim"),
+        ],
     )
     rows = [
         _connector("binance", module="vector_trading_connectors.binance.live"),

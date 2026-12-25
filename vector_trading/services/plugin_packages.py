@@ -35,6 +35,8 @@ from vector_trading.extensions.catalog import (
     CatalogVersion,
     version_key,
 )
+from vector_trading.extensions.ids import Identity as Identity
+from vector_trading.extensions.ids import identity as identity
 from vector_trading.services import plugin_address, plugin_pins
 from vector_trading.services import plugin_sources as rules
 from vector_trading.services.plugin_sources import lookup, registry
@@ -81,36 +83,6 @@ def _pm() -> ModuleType:
 
 
 # ---------------------------------------------------------------------- ids
-
-
-@dataclass(frozen=True)
-class Identity:
-    """How a person reads a package: ``id`` (``kimnt93.ppo``, ``equitysi.exec`` for a legacy
-    package, the name for any other), ``owner``, ``slug`` and ``display`` (``kimnt93/ppo``). A
-    package whose name has no owner has the owner ``""`` and its own name as ``display``."""
-
-    id: str
-    owner: str
-    slug: str
-    display: str
-
-
-def identity(name: str) -> Identity:
-    """The identity of a distribution ``name`` as its metadata spells it (CCR-37-14): a legacy
-    package is owned by ``equitysi`` with its folder name as slug, ``<owner>.<slug>`` is a
-    namespaced package, and any other name names no owner (CCR-37-23)."""
-    legacy = ids.legacy_package(name)
-    if legacy is not None:
-        return Identity(
-            legacy.id, legacy.owner, legacy.slug, ids.display_id(legacy.owner, legacy.slug)
-        )
-    if "." in name:
-        with contextlib.suppress(ConfigError):
-            owner, slug = ids.parse_python_id(name, maintainer=True)
-            if f"{owner}.{slug}" == name:
-                return Identity(name, owner, slug, ids.display_id(owner, slug))
-    key = ids.pip_key(name)
-    return Identity(key, "", key, name)
 
 
 def shown_name(name: str, source: dict[str, Any] | None) -> str:
