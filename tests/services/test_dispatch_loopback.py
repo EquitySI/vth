@@ -19,7 +19,7 @@ from tests.services.two_homes import TwoHomes, fake_python, job_rows, ok
 from vector_trading.services import data_fingerprint
 from vector_trading.services.dispatch import client, dispatcher
 from vector_trading.services.job_registry import JobRegistry
-from vector_trading.services.remote import nodes
+from vector_trading.services.remote import node_client, nodes
 from vector_trading.services.store import Store
 
 RUN = ("backtest", "-a", "sample_momentum", "-d", "sample_panel")
@@ -29,6 +29,9 @@ WORKER_MARK = "SECRET-WORKER-KEY-0004"
 
 @pytest.fixture
 def homes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TwoHomes]:
+    # The worker is a thread of this process, so how soon it answers is a matter of the machine:
+    # no test here is about the 10 s after which a main reports a worker that does not answer.
+    monkeypatch.setattr(node_client, "TIMEOUT_SECONDS", 60.0)
     made = TwoHomes(tmp_path, monkeypatch)
     try:
         yield made

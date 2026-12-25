@@ -46,6 +46,7 @@ from vector_trading.services.dispatch import (
 )
 from vector_trading.services.dispatch.command_run import CommandDispatch
 from vector_trading.services.job_registry import JobRegistry
+from vector_trading.services.remote import node_client
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="the fake programs need POSIX")
 
@@ -146,6 +147,9 @@ class Fund(TwoHomes):
 
 @pytest.fixture
 def fund(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Fund]:
+    # The worker is a thread of this process, so how soon it answers is a matter of the machine:
+    # a run skipped after the 10 s of the client would say nothing about the code under test.
+    monkeypatch.setattr(node_client, "TIMEOUT_SECONDS", 60.0)
     made = Fund(tmp_path, monkeypatch)
     try:
         yield made
