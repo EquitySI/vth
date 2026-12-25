@@ -1114,6 +1114,9 @@ process). The dataset is kept current by `vth data follow`; the runner opens no 
   sent again. `stop.message` speaks of an order only when one of the bar was handed to the venue (the send
   journal says so). Otherwise it says that no order was sent and why the bar failed: the code, and the text of a
   check that vth made itself, without the account. The text of a venue is not copied.
+  A failed bar says why beside its code (`bar.message`), and the stop after three of them says why the last one
+  failed: only the part of the text that `own_reason` knows as the words of vth's own connectors, or the
+  names of the limits that an order did not pass. Any other text leaves the code alone.
 - **Restart.** When vth or the PC restarts, the session is over and does not come back by itself:
   `live status` says `stopped` with `needs_restart: true` and code `LIVE_SESSION_INTERRUPTED`, and names
   the bar it was deciding, if any.
@@ -1132,7 +1135,7 @@ process). The dataset is kept current by `vth data follow`; the runner opens no 
 | `session`, `started_at`, `started_by`, `stopped_at` | the session's id, times and actor; null when there is none |
 | `stop` | null, or `{code, message, cause}`; `cause` is the code or the kind of the error behind it |
 | `alpha`, `strategy`, `dataset`, `profile`, `max_order_value`, `max_orders_per_bar`, `evidence` | what runs, and its paper evidence in words |
-| `bar` | null, or the last bar `{at, state, reason}`; `state` is `deciding`, `done`, `skipped`, `failed` or `unsettled` (check the orders) |
+| `bar` | null, or the last bar `{at, state, reason}`, and `message` for a failed bar whose reason vth can say; `state` is `deciding`, `done`, `skipped`, `failed` or `unsettled` (check the orders) |
 | `counts` | `{decided, skipped, failed, orders, errors}` of this session |
 | `checked_at`, `at` | the last look at the dataset (at most about 30 s old), and now |
 

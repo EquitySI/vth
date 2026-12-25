@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import time
 from collections.abc import Callable, Mapping
@@ -84,6 +85,33 @@ class SessionRefused(ConnectorError):
     def __init__(self, code: str, message: str, **details: Any) -> None:
         super().__init__(message, details=details)
         self.code = code  # type: ignore[misc]
+
+
+#: How the connectors of the demo accounts, in vth's own words, begin a failure. Only the part that
+#: matches is shown: what follows may hold the account, a word of the venue or advice for an order.
+_OWN_REASON: Final = re.compile(
+    r"Binance's clock could not be measured: none of three time requests came back within \d+ ms"
+    r"|could not reach Binance \(\w+\)"
+    r"|Binance (?:answered with an unreadable body|is unavailable \(HTTP \d+(?: \(-?\d+\))?\))"
+    r"|Binance blocked the request \(HTTP 403, web application firewall\)"
+    r"|Binance (?:rate limited us|banned this IP for sending too many requests)"
+    r"|Binance rejected the order(?: \(-?\d+\))?"
+    r"|DNSE (?:timed out|could not be reached|is unavailable|rate limit reached|rejected the order)"
+    r"|DNSE returned no (?:stock balance|buying power)"
+    r"|the venue call failed \(\w+\)"
+    r"|another process is sending or cancelling",
+    re.ASCII,
+)
+
+
+def own_reason(code: str, message: str, details: Mapping[str, Any]) -> str | None:
+    """Why a bar failed, in words of vth that name no account; ``None`` when they are not known."""
+    if code == "ORDER_CONSTRAINT":
+        names = [str(problem.get("field")) for problem in details.get("problems") or ()]
+        known = sorted({name for name in names if name.isidentifier()})
+        return f"the order does not pass: {', '.join(known)}" if known else None
+    found = _OWN_REASON.match(message)
+    return None if found is None else found[0]
 
 
 # -- the demo check --------------------------------------------------------------------------------

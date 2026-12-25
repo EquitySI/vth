@@ -61,6 +61,7 @@ from vector_trading.services.live_session_base import (
     SendGate,
     SessionRefused,
     make_plan,
+    own_reason,
     require_demo_account,
     require_sign_in,
     signed_out,
@@ -336,8 +337,11 @@ class _Runner:
         else:
             self._raised(bar, value)
 
-    def _note(self, bar: datetime, state: str, reason: str | None = None) -> None:
-        self.state["bar"] = {"at": _iso(bar), "state": state, "reason": reason}
+    def _note(
+        self, bar: datetime, state: str, reason: str | None = None, message: str | None = None
+    ) -> None:
+        said = {} if message is None else {"message": message}
+        self.state["bar"] = {"at": _iso(bar), "state": state, "reason": reason, **said}
         self.files.write(self.state)
         self.emit("bar", self._shown())
 
@@ -472,7 +476,7 @@ class _Runner:
         if codes[0] in _NOT_PLACED or (
             codes[0] in _NOT_REACHED and not self._journal_has(str(first["client_order_id"]))
         ):
-            return self._failed(bar, codes[0])
+            return self._failed(bar, codes[0], str(first.get("message")), first.get("details"))
         settled = codes[0] in _AUTH or codes[0] == "CANCELLED" or codes[0].startswith("LIVE_")
         self._note(bar, "failed" if settled else "unsettled", codes[0])
         self._account()  # an account that is no demo account any more is the reason to give
@@ -484,21 +488,24 @@ class _Runner:
         sent = self._handed_over(bar)
         code = exc.code if isinstance(exc, ConnectorError) else type(exc).__name__
         if code in _NOT_REACHED and not sent:
-            return self._failed(bar, code)
+            return self._failed(bar, code, str(exc), getattr(exc, "details", None))
         self._note(bar, "unsettled" if sent else "failed", code)
         self._account()
         if isinstance(exc, ConnectorError):
             raise self._classified(code, exc.details, str(exc), sent) from exc
         raise self._unclassified(exc, sent) from exc
 
-    def _failed(self, bar: datetime, code: str) -> None:
+    def _failed(self, bar: datetime, code: str, said: str, details: Any) -> None:
         """A bar that failed for a known reason with no order in doubt: go on, but not forever."""
         self.failures += 1
         self.state["counts"]["failed"] += 1
-        self._note(bar, "failed", code)
+        why = own_reason(code, said, details or {})
+        self._note(bar, "failed", code, why)
         if self.failures >= MAX_FAILURES:
             none = " No order of the last one was sent." if self._sent(bar) is False else ""
-            raise _Ended(FAILING, f"{self.failures} bars in a row failed with {code}.{none}", code)
+            last = "" if why is None else f" The last one: {why}."
+            text = f"{self.failures} bars in a row failed with {code}.{last}{none}"
+            raise _Ended(FAILING, text, code)
 
     def _classified(
         self, code: str, details: Mapping[str, Any], message: str, sent: bool | None

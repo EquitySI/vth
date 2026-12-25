@@ -246,6 +246,11 @@ def _drift_text(data: dict[str, Any]) -> str:
     return render.join(*blocks)
 
 
+def _bar_text(bar: dict[str, Any]) -> str:
+    said = ": ".join(filter(None, (bar["reason"], bar.get("message"))))
+    return f"{bar['at']} {bar['state']}" + (f", {said}" if said else "")
+
+
 def _session_text(data: dict[str, Any]) -> str:
     from vector_trading.cli import render
 
@@ -266,7 +271,7 @@ def _session_text(data: dict[str, Any]) -> str:
             ("started", f"{data['started_at']} by {data['started_by']}"),
             ("stopped", data["stopped_at"] or "-"),
             ("last look", data["checked_at"]),
-            ("last bar", f"{bar['at']} {bar['state']}" if bar else "none yet"),
+            ("last bar", _bar_text(bar) if bar else "none yet"),
             ("bars", f"{counts['decided']} decided, {counts['skipped']} skipped, "
                      f"{counts['failed']} failed"),
             ("orders", f"{counts['orders']} sent, {counts['errors']} errors"),

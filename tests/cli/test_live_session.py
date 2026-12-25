@@ -40,21 +40,26 @@ from hypothesis import strategies as st
 from typer.testing import CliRunner
 
 from vector_trading import _core
+from vector_trading.cli.commands.live import _session_text
 from vector_trading.cli.main import app as cli_app
 from vector_trading.connectors import demo_guard, registry
 from vector_trading.connectors.credentials import AccountDocument, FileStore
 from vector_trading.connectors.errors import (
     AuthRequired,
     ConnectorConfigError,
+    ConnectorError,
+    ConstraintViolation,
     UnknownOrderState,
     VenueUnavailable,
 )
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import Environment, OrderRequest, OrderType, Side
 from vector_trading.connectors.service import ConnectorService
+from vector_trading.connectors.venues.binance import wire as binance_wire
 from vector_trading.connectors.venues.binance.testing import BinanceMock
 from vector_trading.connectors.venues.binance.testing import ContractCase as BinanceCase
 from vector_trading.connectors.venues.binance.wire import venue_client_order_id
+from vector_trading.connectors.venues.dnse import wire as dnse_wire
 from vector_trading.connectors.venues.dnse.testing import ContractCase as DnseCase
 from vector_trading.connectors.venues.dnse.testing import DnseMock
 from vector_trading.errors import ConfigError
@@ -922,6 +927,7 @@ def test_a_bar_that_fails_before_an_order_goes_on_but_not_forever(world: World) 
         "at": "2026-01-01T00:00:00Z",
         "state": "failed",
         "reason": "VENUE_UNAVAILABLE",
+        "message": "Binance is unavailable (HTTP 503 (-1008))",
     }
     world.on_request = lambda request: None
     world.settle(world.bar())
@@ -1093,6 +1099,93 @@ def test_three_failed_bars_without_an_order_say_that_none_was_sent(world: World)
     stop = world.end()["stop"]
     assert (stop["code"], world.sends()) == ("LIVE_SESSION_FAILING", [])
     assert stop["message"].endswith("No order of the last one was sent.")
+
+
+def dnse_error(status: int, context: dnse_wire.Context) -> ConnectorError:
+    """What the connector makes of a DNSE answer whose code and message name an account."""
+    said = {"code": "A0001", "venue_message": "account 0001"}
+    return dnse_wire.map_error(
+        status=status, context=context, account="dnse-sandbox:main", retry=1.0, **said
+    )
+
+
+CLOCK_WORDS = (
+    "Binance's clock could not be measured: none of three time requests came back within 1500 ms"
+)
+
+
+@pytest.mark.parametrize("bars", [1, 3])
+def test_a_bar_whose_clock_could_not_be_measured_says_so(world: World, bars: int) -> None:
+    """Each answer of Binance's clock takes 2 s, so none of the three measures counts."""
+
+    def slow(request: httpx.Request) -> None:
+        if request.url.path == "/api/v3/time":
+            world.ahead += timedelta(seconds=2)
+
+    world.start()
+    world.on_request = slow
+    for _ in range(bars):
+        world.settle(world.bar())
+    bar = world.status()["bar"]
+    assert (bar["state"], bar["reason"]) == ("failed", "VENUE_UNAVAILABLE")
+    assert bar["message"] == CLOCK_WORDS
+    if bars == 1:
+        shown = " ".join(_session_text(world.status()).split())
+        assert f"failed, VENUE_UNAVAILABLE: {CLOCK_WORDS}" in shown
+        world.stop()
+        return
+    world.until(lambda: world.outcome is not None)
+    stop = world.end()["stop"]
+    assert (stop["code"], stop["cause"]) == ("LIVE_SESSION_FAILING", "VENUE_UNAVAILABLE")
+    assert stop["message"] == (
+        f"3 bars in a row failed with VENUE_UNAVAILABLE. The last one: {CLOCK_WORDS}. "
+        "No order of the last one was sent."
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (VenueUnavailable("could not reach Binance (ConnectError). Check the network and retry."),
+         "could not reach Binance (ConnectError)"),
+        (binance_wire.map_error(500, -1001, "account 0001", None, binance_wire.Context.READ),
+         "Binance is unavailable (HTTP 500 (-1001))"),
+        (VenueUnavailable("DNSE timed out for account 'dnse-sandbox:main'; the outcome is unknown."),
+         "DNSE timed out"),
+        (dnse_error(500, dnse_wire.Context.SIGNED_READ), "DNSE is unavailable"),
+        (dnse_error(429, dnse_wire.Context.SIGNED_READ), "DNSE rate limit reached"),
+        (dnse_error(400, dnse_wire.Context.SUBMIT), "DNSE rejected the order"),
+        (VenueUnavailable("the venue call failed (KeyError). Retry later."),
+         "the venue call failed (KeyError)"),
+        (VenueUnavailable("DNSE's holdings of account 'x' cannot be read: '0001' is no number."),
+         None),
+        (VenueUnavailable("the venue says: account 0001 is closed"), None),
+        (binance_wire.map_error(400, -2010, "account 0001", None, binance_wire.Context.SUBMIT),
+         "Binance rejected the order (-2010)"),
+        (ConstraintViolation("order binance-demo-main-1 is worth 9, above the cap",
+                             problems=[{"field": "max_order_value", "message": "account 0001"},
+                                       {"field": "account 0001", "message": "x"}]),
+         "the order does not pass: max_order_value"),
+        (ConstraintViolation("account 0001"), None),
+    ],
+    ids=lambda value: None if value is None or isinstance(value, str) else type(value).__name__,
+)  # fmt: skip
+def test_a_failed_bar_says_why_in_words_of_vth_only(
+    world: World, monkeypatch: pytest.MonkeyPatch, error: ConnectorError, said: str | None
+) -> None:
+    """In a report, as the service gives it. A text that vth does not know as its own is left out."""
+
+    async def report(*args: Any, bar: datetime, **kwargs: Any) -> Any:
+        first = {**error.to_dict(), "client_order_id": "none"}
+        return {"bar": live_session._iso(bar), "account": KEY, "dry_run": False, "orders": [],
+                "errors": [first]}  # fmt: skip
+
+    monkeypatch.setattr(live, "run_live", report)
+    world.start()
+    world.settle(world.bar())
+    bar = world.stop()["bar"]
+    assert (bar["state"], bar["reason"], bar.get("message")) == ("failed", error.code, said)
+    assert "0001" not in str(bar) and "main" not in str(bar)
 
 
 # -- the clock -------------------------------------------------------------------------------------

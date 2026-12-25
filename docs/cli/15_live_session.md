@@ -168,7 +168,7 @@ The three commands answer with `vt.live.session.v1` ([07_json_schemas.md](07_jso
 | `dataset`, `profile` | the followed dataset and the market profile |
 | `max_order_value`, `max_orders_per_bar` | the limits of the start |
 | `evidence` | the paper evidence, in words |
-| `bar` | null, or the last bar `{at, state, reason}` |
+| `bar` | null, or the last bar `{at, state, reason}`; a failed one also has `message`, why it failed, when vth can say it |
 | `counts` | `{decided, skipped, failed, orders, errors}` of this session |
 | `checked_at` | the last look at the dataset, up to about 30 s old |
 | `wanted` | whether the session is asked to run. `live start` sets it; `live stop` and an end that is not a crash clear it |
@@ -181,7 +181,7 @@ The three commands answer with `vt.live.session.v1` ([07_json_schemas.md](07_jso
 | `deciding` | It is decided now. After a death of the process: it was cut and is not decided again. |
 | `done` | Decided, and every order has an answer. |
 | `skipped` | Left out; `reason` says why. |
-| `failed` | An error, and no order of the bar is in doubt. |
+| `failed` | An error, and no order of the bar is in doubt. `reason` is its code and `message` says why. |
 | `unsettled` | An order may be at the venue without an answer. Check the orders (section 6). |
 
 ## 6. What ends a session
@@ -217,7 +217,7 @@ The code is in `error.code` when the start was refused and in `stop.code` when a
 | `LIVE_SESSION_INTERRUPTED` | The process ended without stopping the session. | Check the orders when the message names a bar, then start again. |
 | `LIVE_SESSION_TIMEOUT` | A bar took more than 300 s, or the process of a start did not run the session within 15 s. | After a bar: check the orders. Then start again. |
 | `LIVE_SESSION_CLOCK` | The clock of the PC went back, or a bar does not fit it. | Set the clock, then start again. |
-| `LIVE_SESSION_FAILING` | Three bars in a row failed; `cause` is the last code. | Remove the cause, then start again. |
+| `LIVE_SESSION_FAILING` | Three bars in a row failed; `cause` is the last code, and the message says why the last one failed. | Remove the cause, then start again. |
 | `LIVE_SESSION_ERROR` | An error the session does not go on after; `cause` names it, and the message says whether an order was sent. | Remove the cause; after an order also check the orders. Then start again. |
 
 Two more codes are reserved, and no command of this version gives them: `LIVE_SESSION_CRASHING` and
