@@ -78,13 +78,14 @@ def _encoded(data: bytes, media: str) -> dict[str, Any]:
 
 
 def asset(source: str, revision: str, path: str) -> dict[str, Any]:
-    """One picture of the catalog (``files.read_asset``), checked as the asset route checks it."""
+    """One picture of the catalog, or of the README of a release when ``revision`` is its commit
+    (``files.read_asset``), checked as the asset route checks it."""
     from vector_trading.services.plugin_sources import files
 
     try:
         data, media = files.read_asset(source, revision, path)
     except files.NotListed:
-        raise DataError("the catalog lists no such picture") from None
+        raise DataError("neither the catalog nor the README of the release names it") from None
     return {"source": source, "revision": revision, "path": path, **_encoded(data, media)}
 
 

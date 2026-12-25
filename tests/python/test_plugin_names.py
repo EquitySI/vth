@@ -13,20 +13,28 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 import test_plugin_versions_python as packages
 from fastapi.testclient import TestClient
+from test_plugin_datasets import Vendor
 from test_plugin_manager import git_home  # noqa: F401
+from test_plugin_release_install import _dataset as _recipe_files
+from test_plugin_release_install import _profile as _profile_files
 from test_plugin_sources import Clock
 from test_plugin_ui_session import BASE, PREPARE, UI, make_page, pair, post
 from test_plugin_versions_python import EXEC, FOLDER, STAMP, _exec_files, world  # noqa: F401
+from typer.testing import CliRunner
 
+from vector_trading.cli import runner
+from vector_trading.cli.main import app
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import names
 from vector_trading.extensions.names import Known, Named
 from vector_trading.services import (
     dataset_tier,
     js_plugins,
+    plugin_datasets,
     plugin_install,
     plugin_js_store,
     plugin_js_update,
@@ -42,6 +50,8 @@ from vector_trading.services.connector_venues import owner_fields
 from vector_trading.services.plugin_sources import lookup, views
 from vector_trading.services.plugin_sources.raw_http import Reply
 from vector_trading.services.settings import load_settings
+from vector_trading.services.sources import Http
+from vector_trading.services.sources.binance import BinanceSource
 
 pytestmark = pytest.mark.integration
 
@@ -351,9 +361,101 @@ def test_a_package_without_an_owner_is_nobodys(monkeypatch: pytest.MonkeyPatch) 
     }  # fmt: skip
 
 
-def test_the_mark_of_a_dataset_is_the_one_of_its_plugin() -> None:
-    assert dataset_tier.item_fields("equitysi/majors")["tier"] == "official"
-    assert dataset_tier.item_fields("kimnt93/majors")["tier"] == "community"
+def _dataset(plugin_id: str, source: dict[str, Any] | None) -> None:
+    name = plugin_id.partition("/")[2]
+    record = {
+        "schema": plugin_datasets.RECORD_SCHEMA, "id": plugin_id, "dataset_id": name,
+        "version": "1.0.0", "commit": None, "source": source,
+    }  # fmt: skip
+    plugin_datasets._save(name, record)
+
+
+@pytest.mark.parametrize(
+    ("source", "tier"),
+    [
+        ({"id": "github", "url": SHIPPED}, "official"),
+        (None, "official"),  # an older record: only the catalog wrote one
+        (_git_source("https://github.com/EquitySI/majors"), "official"),
+        (_git_source("https://github.com/equitysi-x/majors"), "community"),
+        ({"kind": "folder", "path": "/x/EquitySI/majors"}, "community"),
+    ],
+    ids=["catalog", "older", "address", "stranger", "folder"],
+)
+def test_the_mark_of_a_dataset_is_the_one_of_its_plugin(
+    machine: Machine, source: dict[str, Any] | None, tier: str
+) -> None:
+    _dataset("equitysi/majors", source)
+    _dataset("kimnt93/minors", source)
+    assert dataset_tier.item_fields("equitysi/majors") == {
+        "tier": tier, "owner": "equitysi", "plugin": "equitysi/majors",
+    }  # fmt: skip
+    assert dataset_tier.item_fields("kimnt93/minors")["tier"] == "community"
+    [ours, theirs] = plugin_list._copies()
+    assert (ours["tier"], theirs["tier"]) == (tier, "community")
+
+
+def test_an_id_that_no_record_names_is_not_official(machine: Machine) -> None:
+    assert dataset_tier.item_fields("equitysi/majors")["tier"] == "community"
+    assert dataset_tier.item_fields(None) == dataset_tier.NOT_INSTALLED
+    assert dataset_tier.NOT_INSTALLED["tier"] == "official", "what no plugin installed"
+
+
+@pytest.fixture
+def vendor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The recorded data vendor behind the download job of a recipe."""
+    served = Vendor()
+    monkeypatch.setattr(BinanceSource, "_info", {})
+
+    def http(cancel: Any, log: Any) -> Http:
+        return Http(httpx.MockTransport(served), cancel=cancel, log=log, sleep=lambda _s: None)
+
+    monkeypatch.setattr(plugin_datasets, "_http", http)
+
+
+def _told(*command: str) -> list[dict[str, Any]]:
+    done = CliRunner().invoke(app, [*command, "--json"])
+    assert done.exit_code == 0, done.output
+    data = json.loads(done.stdout)["data"]
+    return data if isinstance(data, list) else data["items"]
+
+
+def test_a_plugin_from_a_folder_has_one_mark_in_every_list(
+    machine: Machine, vendor: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``vth plugins list``, ``vth data list``, ``vth profiles list`` and a typed name, of a real
+    install from a folder and of the same plugin as the catalog records it."""
+    monkeypatch.setattr(runner, "_typed_local", lambda _args: True)
+    made = machine.folder / "made"
+    for name, text in {
+        **_profile_files("1.0.1", "spot/src"),
+        **_recipe_files("1.0.1", "data/src"),
+    }.items():
+        (made / name).parent.mkdir(parents=True, exist_ok=True)
+        (made / name).write_text(text)
+    for plugin_id, folder in (("equitysi/simple-spot", "spot"), ("equitysi/majors-1d", "data")):
+        argv = ["plugins", "install", plugin_id, "--path", str(made / folder), "--json"]
+        done = CliRunner().invoke(app, argv)
+        assert done.exit_code == 0, done.output
+
+    def marks() -> dict[str, set[str]]:
+        listed = {row["name"]: {row["tier"]} for row in _told("plugins", "list")}
+        for command in ("data", "profiles"):
+            for row in _told(command, "list"):
+                if row["plugin"] is not None:
+                    listed[row["plugin"]].add(row["tier"])
+        for plugin in lookup.installed():
+            if plugin.kind in ("profile", "dataset"):
+                listed[plugin.id].add("official" if plugin.official else "community")
+        return {name: listed[name] for name in ("equitysi/simple-spot", "equitysi/majors-1d")}
+
+    assert marks() == {"equitysi/simple-spot": {"community"}, "equitysi/majors-1d": {"community"}}
+    for folder in (plugin_profiles.records_dir(), plugin_datasets.records_dir()):
+        [record] = folder.glob("*.json")
+        written = json.loads(record.read_text())
+        assert written["source"]["kind"] == "folder"
+        source = {"id": "github", "url": SHIPPED}
+        record.write_text(json.dumps({**written, "source": source, "commit": A}))
+    assert marks() == {"equitysi/simple-spot": {"official"}, "equitysi/majors-1d": {"official"}}
 
 
 # ------------------------------------------------------------------------------ a former id

@@ -27,7 +27,13 @@ ItemId = Annotated[
     typer.Argument(help="The catalog item: its full id owner/name, or a name that one item has."),
 ]
 Source = Annotated[str, typer.Argument(help="The catalog source of the picture, such as default.")]
-Revision = Annotated[str, typer.Argument(help="The catalog revision (commit) it was listed at.")]
+Revision = Annotated[
+    str,
+    typer.Argument(help="The catalog revision it was listed at, or the commit of its release."),
+]
+Version = Annotated[
+    str | None, typer.Option("--version", help="A released version (the latest when not given).")
+]
 AssetPath = Annotated[str, typer.Argument(help="The picture's path in that revision.")]
 Plugin = Annotated[
     str, typer.Argument(help="The JS plugin: owner/name, or a name that one installed plugin has.")
@@ -49,6 +55,14 @@ Limit = Annotated[
 
 def _encoded_text(data: dict[str, Any], keys: list[str]) -> str:
     return render.record([(key, data[key]) for key in [*keys, "media", "size"]])
+
+
+def _entry_text(data: dict[str, Any]) -> str:
+    keys = ["display_name", "id", "kind", "title", "version", "commit", "revision"]
+    rows = render.pairs_of(data, keys)
+    if data["readme"] is not None:
+        rows.append(("readme", data["readme"]["state"]))
+    return render.record([*rows, *render.pairs_of(data, ["description", "changelog"])])
 
 
 def _offers_text(data: dict[str, Any]) -> str:
@@ -75,20 +89,18 @@ def _history_text(data: dict[str, Any]) -> str:
 
 def add(plugins_app: typer.Typer) -> None:
     @cmd(plugins_app, "entry", "vt.plugins.entry.v1", group="plugins")
-    def plugins_entry(env: Env, item: ItemId) -> Result:
-        """Show the description, the changelog and the pictures of one catalog item."""
+    def plugins_entry(env: Env, item: ItemId, version: Version = None) -> Result:
+        """Show the README text, the changelog and the pictures of one catalog item."""
         from vector_trading.services.plugin_sources import files
 
         try:
-            data = files.read_entry(item, command="entry", notice=env.notice)
+            data = files.read_entry(item, version=version, command="entry", notice=env.notice)
         except files.NotListed:
             from vector_trading.errors import DataError
 
-            raise DataError(f"the catalog lists no item '{item[:80]}'") from None
-        keys = ["display_name", "id", "kind", "title", "revision", "description", "changelog"]
-        return Result(
-            "vt.plugins.entry.v1", data, lambda: render.record(render.pairs_of(data, keys))
-        )
+            which = "" if version is None else f" with version '{version[:64]}'"
+            raise DataError(f"the catalog lists no item '{item[:80]}'{which}") from None
+        return Result("vt.plugins.entry.v1", data, lambda: _entry_text(data))
 
     @cmd(plugins_app, "asset", "vt.plugins.asset.v1", group="plugins")
     def plugins_asset(env: Env, source: Source, revision: Revision, path: AssetPath) -> Result:

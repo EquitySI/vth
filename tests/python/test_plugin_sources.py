@@ -398,6 +398,38 @@ def test_a_host_other_than_raw_githubusercontent_is_refused(tmp_path: Path) -> N
         raw_path(REPO, "../etc/passwd")
 
 
+def test_a_file_the_host_does_not_have_is_not_asked_for_again_for_ten_minutes(
+    source: RawSource, raw: FakeRaw, clock: Clock
+) -> None:
+    def asked() -> int:
+        before = len(raw.requests)
+        with pytest.raises(FileMissing):
+            source.read_file("js/demo/README.md", limit=100)
+        return len(raw.requests) - before
+
+    assert [asked(), asked()] == [1, 0]
+    clock.after(FRESH_SECONDS - 1)
+    assert asked() == 0
+    clock.after(2)
+    assert asked() == 1
+    # a picture of the catalog is asked for again at once: "try again" must try again
+    for _ in range(2):
+        before = len(raw.requests)
+        with pytest.raises(FileMissing):
+            source.read_file("js/demo/none.png", limit=100, sha256="0" * 64)
+        assert len(raw.requests) == before + 1
+
+
+def test_what_the_source_sends_names_the_readme_and_its_pictures(source: RawSource) -> None:
+    """The sentence that the page and ``vth plugins source list`` show (Spec 37 section 12)."""
+    assert (
+        "also at the commit of a release: a plugin's README.md and the pictures it names when you "
+        "open the plugin"
+    ) in source.sends
+    assert "no credential, cookie or identifier of this machine, you or" in source.sends
+    assert source.hosts == ("raw.githubusercontent.com", source.hosts[1])
+
+
 def test_the_raw_source_fetches_no_prebuilt_wheel(source: RawSource) -> None:
     from vector_trading.services.plugin_sources import raw_http
 
