@@ -164,13 +164,25 @@ PLANNED ──▶ RUNNING ──▶ DONE
 - Terminal states are never left. A rerun of the same parent id is a new `attempt`: it starts at
   `PLANNED`, reuses the persisted plan, reconciles through `open_orders` and `fills` before its first
   decision and repeats the sent ids, so D9 answers `duplicate: true` instead of a second order.
+- **A rerun repeats what was priced.** The journal holds each child as it was priced before it is
+  handed over (`slice_priced`, section 11). A rerun hands over exactly that content, whatever the
+  touch says now, so the service answers `duplicate: true` or sends it once. A child without that row
+  was never handed over and is priced new. A journal from before this row has none: a planned price is
+  the same again, a price from the touch is not, and the run stops with `ORDER_DUPLICATE` (section 10).
+- **The children are the parent's, not the attempt's.** The reconciles, the report and the cancels at
+  the window end cover every child of the plan, whichever attempt sent it. A rerun of a parent whose
+  fills already equal `qty`, with nothing resting, is `DONE` at once and sends nothing, also after the
+  window.
 - `halted: true` in the report means the stop was `CONNECTOR_HALTED`; it is the one stop that also
   forbids cancels (a cancel is a venue write).
 - A child is handed to the connector service only while the clock, read again directly before the
   submit, is before the window end; a child held back by this reading is `not_sent`, and the run goes
   on to `EXPIRED`.
-- `EXPIRED` cancels only the runtime's own unfilled children, through `service.cancel`; those cancels
-  are audited. A `STOPPED` run cancels nothing and reports the resting children it knows.
+- `EXPIRED` cancels only the parent's own unfilled children, through `service.cancel`; those cancels
+  are audited. After it none of them rests, but for a halt, which forbids the cancels: then they are
+  listed. A `STOPPED` run cancels nothing and lists the resting children.
+- From the window end on, a missing touch or a `Refuse` of the algorithm no longer stops the run: there
+  is no child left to price, only orders to cancel, so it goes on to `EXPIRED`.
 - A dry run reports `state: "PLANNED"` and exits 0 even when a slice would be refused; the refusal is a
   `skipped` slice in the report, not a failure of the command.
 
@@ -304,14 +316,16 @@ ConnectorService.quote(target, symbol, *, at=None) -> Quote | None  # C21
 
 ## 10. Failure semantics
 
-Five cases, one answer each. A later code that meets a case does not choose again.
+Seven cases, one answer each. A later code that meets a case does not choose again.
 
 | Case | State and action | Rows | Exit |
 |---|---|---|---|
 | Venue error on slice `k` (`VENUE_UNAVAILABLE`, `CONNECTOR_RATE_LIMITED`, `ORDER_REJECTED`, `ORDER_UNKNOWN`, an auth error) | `STOPPED`; no retry, no re-plan. An `UNKNOWN` must be reconciled by a person. A rerun resumes: sent slices return `duplicate: true`, slice `k` resends under its same id. | service `submit` row carrying the error code; journal `slice_failed`, `run_stopped`; slices after `k` `not_sent` | the error's own (5 or 1) |
 | Halt mid-window | the service raises `CONNECTOR_HALTED` on slice `k`; `STOPPED`, `halted: true`; **zero venue writes after it**; resting children are listed, not cancelled (a cancel is a write). | one service row (slice `k`, `sent: false`); journal `run_stopped` | 1 |
 | Cap refusal on slice `k` (`ORDER_CONSTRAINT`, any cap field) | **skip** slice `k` and keep the later slices; never re-plan, never roll the quantity forward. | one service row per refused slice; journal `slice_skipped{code, field}` | continues; the final state decides |
-| Window ends unfilled | cancel the open children, reconcile through `open_orders` and `fills`, `EXPIRED`, report `unfilled_qty`. | `cancel` rows; journal `run_expired` | **1**, `ok: false`, `error.code: "EXEC_UNFILLED"`, `error.details` = the full report |
+| Window ends unfilled | cancel the open children of every attempt, reconcile through `open_orders` and `fills`, `EXPIRED`, report `unfilled_qty`. | `cancel` rows; journal `run_expired` | **1**, `ok: false`, `error.code: "EXEC_UNFILLED"`, `error.details` = the full report |
+| A cancel at the window end answers `ORDER_UNKNOWN` | the child was filled a moment before: go on. The reconcile after the cancels still lists it: a venue error, `STOPPED`; the child is listed and a rerun cancels it. | service `cancel` row; journal `run_stopped` | 5 |
+| The fills cannot be read for the report of a stopped run | the stop cause stays; before it, `errors` holds the code of the failed read with `details.field: "filled_qty"`: the zeros of this report are not what was filled. | none | the stop cause's own |
 | Duplicate child id | same content: the slice is a duplicate, counted as sent, continue. Different content (`ORDER_DUPLICATE`): `STOPPED`. | service row with `duplicate: true`; journal `slice_duplicate` or `run_stopped{conflict}` | 0 / 1 |
 
 - **`EXEC_UNFILLED` is exit 1.** Exit 3 means "a check failed" ([CLI conventions](../docs/cli/01_conventions.md)
@@ -335,7 +349,8 @@ audit row, the service never reads the journal, and a run with no child has no a
 **The journal records what never reached the service.** It is append-only JSONL at
 `<home>/connectors/<stem>.exec.jsonl` (the account's stem, [Spec 33](33_LIVE_CONNECTORS.md)
 section 5.6), in the same audit tree as the halt and order files; `home` is `Settings.home` (`VT_HOME`). It is created `0600`, opened with append semantics, and
-each row is written `\n`-terminated, flushed and `fsync`ed before the runtime proceeds.
+each row is written `\n`-terminated, flushed and `fsync`ed before the runtime proceeds. A write that
+takes only a part of the row goes on until the row is whole.
 `report.journal.path` is this absolute path.
 
 Every row carries `schema: "vt.exec.journal.v1"`, `row`, `at`, `parent_id` and `attempt`. The plan row
@@ -354,18 +369,25 @@ is its own schema:
 | `slices` | list | `{index, due_at, qty, price_rule, price, weight}`, prices and weights as strings |
 | `contract_revision` | int | core's `CONTRACT_REVISION` at plan time |
 
+**Priced child.** `slice_priced` is on disk before the child is handed to the service, and before the
+last reading of the clock (section 6). It carries `index`, `client_order_id`, `qty`, `price` (string or
+null), `order_type` and `tif`: with the plan row, the whole order. There is one per child; a rerun
+reuses it. An attempt can die between this row and the hand-over, so the row does not say that the
+child was sent.
+
 The other rows — `run_started`, `slice_due`, `slice_sent`, `slice_skipped`, `slice_failed`,
 `slice_duplicate`, `cancel_sent`, `run_done`, `run_expired`, `run_stopped` — carry the plan identity
 plus their own fields (`index`, `client_order_id`, `qty`, `price`, `code`, `field`, `message`,
 `duplicate`, `filled_qty`, `unfilled_qty`, `reason`). The journal is internal; it is not a CLI schema.
 
-**Corrupted rows.** A line that is not valid JSON, lacks `row`, lacks a required plan field, or carries
-a `content_hash` that is not 64 hex is `EXEC_PARENT_CONFLICT` with `details.reason: "plan_unreadable"`,
-`details.path` and `details.line`; **nothing is sent**. A truncated final line is the same error: a
-half-written plan cannot be proven. An unknown `row` value is skipped with a `WARNING` (forward
-compatibility), and a plan whose hash differs from the requested parent is the same error with
-`reason: "content_mismatch"`. The test truncates the plan line by one byte, reruns the same parent and
-asserts zero `service.submit` calls and the named error.
+**Corrupted rows.** A line that is not valid JSON, lacks `row`, lacks a required plan field, or
+carries a `content_hash` that is not 64 hex, and a `slice_priced` row that is no child of the plan,
+is `EXEC_PARENT_CONFLICT` with `details.reason: "plan_unreadable"`, `details.path` and
+`details.line`; **nothing is sent**. A truncated final line is the same error: a half-written plan
+cannot be proven. An unknown `row` value is skipped with a `WARNING` (forward compatibility), and a
+plan whose hash differs from the requested parent is the same error with `reason:
+"content_mismatch"`. The test truncates the plan line by one byte, reruns the same parent and asserts
+zero `service.submit` calls and the named error.
 
 **Report.** `vt.exec.run.v1`, one document per parent:
 
@@ -376,7 +398,7 @@ asserts zero `service.submit` calls and the named error.
 | `algo`, `profile` | string | the algorithm and `touch`, `uniform` or `volume` |
 | `connector`, `account`, `symbol`, `side`, `qty` | strings | the parent |
 | `window` | object | `start`, `end`, `interval|null`; `interval` in seconds when present |
-| `filled_qty`, `unfilled_qty` | string | reconciled at the end |
+| `filled_qty`, `unfilled_qty` | string | reconciled at the end, over the children of every attempt |
 | `reference_price` | string or null | the first snapshot's value; each slice row carries its own |
 | `halted`, `dry_run` | bool | the stop cause, the mode |
 | `slices` | list | `index`, `client_order_id`, `due_at`, `qty`, `price_rule`, `price`, `reference_price`, `plan_status`, `order_status`, `filled_qty`, `duplicate`, `would_submit`, `error` |
@@ -385,7 +407,9 @@ asserts zero `service.submit` calls and the named error.
 | `journal` | object | `path`, `plan_hash` |
 
 `plan_status` is one of `planned`, `sent`, `duplicate`, `skipped`, `failed`, `not_sent`,
-`would_submit`; `order_status` is a Spec 33 `OrderStatus` or `null`.
+`would_submit`; `order_status` is a Spec 33 `OrderStatus` or `null`. `duplicate` is also a child that
+this attempt did not hand over and an earlier one sent. `not_sent` with an `error` is a child that an
+earlier attempt priced and may have sent, of which the venue lists no open order and no fill.
 
 **Dry run.** One snapshot, the full plan, every slice through `service.submit(dry_run=True)`, no clock
 advance, no sleep, no journal `slice_sent` (the journal gets the plan and `run_started` only). The

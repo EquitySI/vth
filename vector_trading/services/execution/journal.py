@@ -2,9 +2,9 @@
 
 One file per account: ``<home>/connectors/<stem>.exec.jsonl``, with the stem of
 ``account_files.account_stem``. It records what
-never reached the service (the plan, skipped and failed slices, the terminal row) and is not an
-audit: ``ConnectorService`` writes the money rows. A corrupted plan row is
-``EXEC_PARENT_CONFLICT`` and nothing is sent.
+never reached the service (the plan, each child as it was priced, skipped and failed slices, the
+terminal row) and is not an audit: ``ConnectorService`` writes the money rows. A corrupted plan
+row is ``EXEC_PARENT_CONFLICT`` and nothing is sent.
 """
 
 from __future__ import annotations
@@ -14,13 +14,15 @@ import logging
 import os
 import re
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from vector_trading.connectors.account_files import account_file
 from vector_trading.connectors.base import CONTRACT_REVISION
+from vector_trading.connectors.models import OrderStatus, OrderType, TimeInForce
 from vector_trading.services.execution.errors import ExecutionParentConflict
-from vector_trading.services.execution.models import ParentOrder, Slice, iso_z
+from vector_trading.services.execution.models import Child, ParentOrder, Slice, iso_z
 from vector_trading.services.execution.plan import content_hash
 
 #: Every journal row carries this schema; the plan row has the same schema and its own fields.
@@ -109,7 +111,10 @@ class ExecJournal:
     # ------------------------------------------------------------------ writing
 
     def append(self, row: dict[str, Any]) -> None:
-        """Append one ``\\n``-terminated JSON row, created ``0600`` and durable on return."""
+        """Append one ``\\n``-terminated JSON row, created ``0600`` and durable on return.
+
+        One ``write`` may take only a part of the row, so it is repeated until the row is whole.
+        """
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         body = json.dumps(row, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         descriptor = os.open(
@@ -118,7 +123,9 @@ class ExecJournal:
             0o600,
         )
         try:
-            os.write(descriptor, (body + "\n").encode("utf-8"))
+            view = memoryview((body + "\n").encode("utf-8"))
+            while view:
+                view = view[os.write(descriptor, view) :]
             os.fsync(descriptor)
         finally:
             os.close(descriptor)
@@ -213,6 +220,36 @@ class ExecJournal:
             return row
         return None
 
+    def priced(
+        self, rows: list[dict[str, Any]], parent_id: str, slices: tuple[Slice, ...]
+    ) -> dict[int, Child]:
+        """The children that an earlier attempt priced, by index, each as it was handed over.
+
+        A row that is no child of the plan is a conflict: what was sent cannot be proven.
+        """
+        found: dict[int, Child] = {}
+        for row in rows:
+            if row.get("row") != "slice_priced" or row.get("parent_id") != parent_id:
+                continue
+            child = _child(row)
+            planned = child is not None and child.index < len(slices)
+            if child is None or not planned or child.qty != slices[child.index].qty:
+                raise _conflict(self.path, int(row.get("_line", 0)), parent_id, "plan_unreadable")
+            found.setdefault(child.index, child)
+        return found
+
+    def sent(self, rows: list[dict[str, Any]], parent_id: str) -> dict[str, str]:
+        """The last status word of each child that an earlier attempt knows to be sent, by id."""
+        found: dict[str, str] = {}
+        for row in rows:
+            if row.get("parent_id") != parent_id:
+                continue
+            if row.get("row") in ("slice_sent", "slice_duplicate"):
+                found[str(row.get("client_order_id"))] = str(row.get("order_status"))
+            elif row.get("row") == "cancel_sent":
+                found[str(row.get("client_order_id"))] = OrderStatus.CANCELED.value
+        return found
+
     def next_attempt(self, rows: list[dict[str, Any]], parent_id: str) -> int:
         """One more than the ``run_started`` rows of this parent; the first run is attempt 1."""
         return 1 + sum(
@@ -222,10 +259,28 @@ class ExecJournal:
         )
 
 
+def _child(row: dict[str, Any]) -> Child | None:
+    """The child of a ``slice_priced`` row, or ``None`` when the row does not hold one."""
+    qty, price = row.get("qty"), row.get("price")
+    if not isinstance(qty, str) or not (price is None or isinstance(price, str)):
+        return None
+    try:
+        return Child(
+            index=row["index"],
+            qty=Decimal(qty),
+            price=None if price is None else Decimal(price),
+            order_type=OrderType(row["order_type"]),
+            tif=TimeInForce(row["tif"]),
+        )
+    except (ArithmeticError, KeyError, TypeError, ValueError):
+        return None
+
+
 _KNOWN_ROWS = frozenset(
     {
         "run_started",
         "slice_due",
+        "slice_priced",
         "slice_sent",
         "slice_skipped",
         "slice_failed",

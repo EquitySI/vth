@@ -2,7 +2,8 @@
 
 Every ``TestClient`` calls a loopback base URL, and the ``golden`` fixture compares a value with a
 file under ``tests/golden/`` or, on request, rewrites that file. The temporary folders of a run are
-on disk below ``~/.cache/vth-pytest``, in a folder of its own worktree.
+on disk below ``~/.cache/vth-pytest``, in a folder of its own worktree. A run has a home folder of
+its own there, so no test and no program a test starts writes into the home of the person.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import warnings
 from collections.abc import Mapping, MutableMapping
 from contextlib import suppress
@@ -56,8 +58,56 @@ def unlock_killed_runs(root: Path) -> None:
                 lock.unlink()
 
 
+#: Variables that lead a program past ``HOME`` to the person's folders.
+REAL_FOLDERS = (
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+    "VT_HOME",
+    "VT_ALPHAS_DIR",
+    "VT_DATA_DIR",
+    "VT_DB_PATH",
+    "VT_PROFILES_DIR",
+)
+#: The Rust toolchain of the person, which ``cargo`` looks for in the home folder.
+TOOLCHAINS = (".cargo", ".rustup")
+
+
+def use_own_home(home: Path, environ: MutableMapping[str, str]) -> None:
+    """Make ``home`` the home folder of this process and of every program it starts."""
+    home.mkdir(parents=True)
+    for name in TOOLCHAINS:
+        real = Path.home() / name
+        if real.is_dir():
+            (home / name).symlink_to(real, target_is_directory=True)
+    for name in REAL_FOLDERS:
+        environ.pop(name, None)
+    environ["HOME"] = environ["USERPROFILE"] = str(home)
+
+
+def remove_homes_of_killed_runs(root: Path) -> None:
+    """Remove ``home-<process id>`` of each run whose process is gone."""
+    for home in root.glob("home-*"):
+        with suppress(ValueError):
+            if not psutil.pid_exists(int(home.name.removeprefix("home-"))):
+                shutil.rmtree(home, ignore_errors=True)
+
+
 def pytest_configure(config: pytest.Config) -> None:
     use_worktree_temp_root(WORKTREE, os.environ)
+    worker = getattr(config, "workerinput", None)
+    if worker is not None:  # an xdist worker: a folder inside the home of the run that started it
+        use_own_home(Path.home() / worker["workerid"], os.environ)
+    else:
+        root = Path(os.environ[TEMP_ROOT_VARIABLE])
+        remove_homes_of_killed_runs(root)
+        home = root / f"home-{os.getpid()}"
+        shutil.rmtree(home, ignore_errors=True)
+        use_own_home(home, os.environ)
+        config.add_cleanup(lambda: shutil.rmtree(home, ignore_errors=True))
     # Registered here, not in pyproject.toml, so a run that overrides the markers option keeps it.
     config.addinivalue_line(
         "markers",

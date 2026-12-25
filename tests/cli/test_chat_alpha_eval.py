@@ -298,8 +298,28 @@ def test_a_failed_turn_records_nothing(setup: Any, home: Path) -> None:
     assert spawns.calls == []
 
 
-def test_a_father_schedule_run_due_records_its_session(setup: Any, home: Path) -> None:
+#: Runs at the start of every Python that finds it first on ``PYTHONPATH``. The run of a schedule is
+#: a ``vth`` of its own, which gives the harness 2 s to say its version; a busy machine can miss
+#: that. The version is given here, and the turn itself runs the fake.
+KNOWN_VERSION = """
+import sys
+
+if "vector_trading.cli.main" in sys.orig_argv:
+    from vector_trading.services.chat.drivers.claude import ClaudeDriver
+
+    ClaudeDriver._probe_version = lambda self, path: "9.9.9 (fake claude)"
+"""
+
+
+def test_a_father_schedule_run_due_records_its_session(
+    setup: Any, home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     run, _spawns = setup
+    (tmp_path / "start").mkdir()
+    (tmp_path / "start" / "sitecustomize.py").write_text(KNOWN_VERSION, encoding="utf-8")
+    monkeypatch.setenv(
+        "PYTHONPATH", os.pathsep.join([str(tmp_path / "start"), os.environ["PYTHONPATH"]])
+    )
     _switch_on(home)
     out = run(
         "bots",

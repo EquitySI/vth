@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import threading
+import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -580,6 +583,22 @@ def test_concurrent_replays_store_one_proposal_and_one_row_each(granted: Env) ->
     assert len(granted.act.proposals(key_id=KEY)) == 1
     rows = granted.rows()
     assert len(rows) == 8 and all(row.result == "ok" for row in rows)
+
+
+def test_callers_behind_a_slow_writer_all_get_the_one_proposal(granted: Env) -> None:
+    """Commits wait for the disk, so on a busy one the callers wait longer than the 5 s SQLite
+    gives them. Each still gets the one stored proposal, never a database error."""
+    with sqlite3.connect(granted.act.path, isolation_level=None) as writer:
+        writer.execute("BEGIN IMMEDIATE;")
+        with ThreadPoolExecutor(max_workers=9) as pool:
+            calls = [pool.submit(granted.ok, "propose_order", ORDER) for _ in range(8)]
+            time.sleep(5.5)
+            assert not any(call.done() for call in calls)
+            writer.execute("ROLLBACK;")
+            ids = {call.result()["proposal"]["id"] for call in calls}
+    writer.close()
+    assert len(ids) == 1
+    assert [p.id for p in granted.act.proposals(key_id=KEY)] == list(ids)
 
 
 def test_another_key_reuses_a_request_id_freely(granted: Env) -> None:
