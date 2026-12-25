@@ -54,7 +54,9 @@ form. Remote (phone) mode cannot send stdin, so it cannot complete a secret step
 `--fields-file` values come first and `--field` values replace them. When a required field is missing and
 stdin is **not** a terminal, nothing is prompted: the command fails with `CONNECTOR_CONFIG`,
 `details.missing` lists every missing field and `details.field` names the first (for `auth`,
-`details.step` is the step descriptor). No value appears in an output, an error, a log line or the
+`details.step` is the step descriptor). One case is not an error: `auth` without any field, while a step
+after the credentials waits for a person, exits 6 with that step ([section 3](#3-authentication-steps)).
+No value appears in an output, an error, a log line or the
 order audit; the account view shows `present`, `source` and, for non-secret fields only, a fingerprint
 such as `***7890`.
 
@@ -117,7 +119,10 @@ credentials step falls back on the stored fields and the environment, so `auth` 
 re-authenticates a stored account. With `--ndjson`, a `step` event precedes the `result` event.
 
 **Exit 6: a code is needed.** When `auth` ends with a step that still waits for a person, it prints that
-step as usual (`ok: true`, `authenticated: false`) and exits 6. Exit 0 always means signed in.
+step as usual (`ok: true`, `authenticated: false`) and exits 6. Without a terminal and without a field,
+each further `auth` answers the same until the step's `expires_at`: it calls no venue and asks for no new
+code. With some of the fields but not all that the step requires it fails with `CONNECTOR_CONFIG`. Exit 0
+always means signed in.
 
 **The sign-in lasts.** A token the venue gives (DNSE: 8 hours) is stored encrypted with the account and
 used by every later command and by the server until it expires; `accounts` shows only
