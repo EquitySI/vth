@@ -320,9 +320,17 @@ def test_web_workflow_structure() -> None:
 def test_the_end_to_end_jobs_run_every_test() -> None:
     jobs = _load_workflow("web.yml")["jobs"]
     parts = jobs["web-e2e-part"]["strategy"]["matrix"]["part"]
-    assert parts == [f"{number}/{len(parts)}" for number in range(1, len(parts) + 1)]
+    specs = {path.as_posix() for path in Path("web/e2e").glob("**/*.spec.ts")}
+    assert specs
+    found = [
+        spec
+        for part in parts
+        for spec in specs
+        if any(re.search(pattern, spec) for pattern in part["specs"].split())
+    ]
+    assert sorted(found) == sorted(specs), "a spec is in no part or in two"
     runs = [step.get("run") for step in jobs["web-e2e-part"]["steps"]]
-    assert 'make web-e2e SPECS="-- --shard=${{ matrix.part }}"' in runs
+    assert 'make web-e2e SPECS="${{ matrix.part.specs }}"' in runs
     assert "make mobile-e2e" in [step.get("run") for step in jobs["mobile-e2e"]["steps"]]
 
 

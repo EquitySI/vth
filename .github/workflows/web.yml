@@ -73,9 +73,10 @@ jobs:
           npm ci
           npm run check
 
-  # Every browser test, split by spec file. Each part has its own server and home.
+  # Every browser test, split by spec file: the patterns that Playwright matches with the path. Each
+  # part has its own server and home. Not `--shard`: a part that gets no test passes there.
   web-e2e-part:
-    name: web-e2e (${{ matrix.part }})
+    name: web-e2e (${{ matrix.part.name }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.web-e2e != 'false' }}
     timeout-minutes: 30
@@ -83,7 +84,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ["1/3", "2/3", "3/3"]
+        part:
+          - name: plugins-network
+            specs: e2e/plugins-network
+          - name: plugins
+            specs: e2e/plugins-[a-mo-z]
+          - name: a-o
+            specs: e2e/[a-o]
+          - name: p-z
+            specs: e2e/paper e2e/[q-z]
     env:
       # plain help texts, as a person gets them in a pipe (see the `test` job of ci.yml)
       _TYPER_FORCE_DISABLE_TERMINAL: "1"
@@ -121,14 +130,14 @@ jobs:
           cache: "npm"
           cache-dependency-path: "web/package-lock.json"
 
-      - name: Install the web packages and the browser
+      - name: Install the web packages and the browsers
         working-directory: web
         run: |
           npm ci
-          npx playwright install chromium
+          npx playwright install chromium firefox
 
       - name: Run the browser tests of this part
-        run: make web-e2e SPECS="-- --shard=${{ matrix.part }}"
+        run: make web-e2e SPECS="${{ matrix.part.specs }}"
 
   # The check to require: a skipped matrix job reports one check under its unexpanded name, so the
   # names of the parts are not always there. It passes when every part passed, or when no file of
