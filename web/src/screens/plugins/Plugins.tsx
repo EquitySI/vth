@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useReducer, useRef, useState, type ReactNode } from "react";
 import { jsPluginAddress, reasonOf, type CatalogItem, type CatalogListing, type ChangeAction, type ChangeOffers, type JsPluginItem, type PluginsApi } from "../../api/plugins";
+import { shownName } from "../../design/contract/pluginIds";
 import { Button, Screen, Skeleton, Stack } from "../../design/primitives";
 import { ErrorNotice } from "../overview/ErrorNotice";
 import { useTicker } from "../devices/useTicker";
@@ -64,9 +65,9 @@ export interface PluginsContext {
 /** How often a running change is looked at. */
 export const JOB_POLL_MS = 1_000;
 
-/** The installed JS plugins of a listing, by id. */
+/** The shown names of the installed JS plugins of a listing, by id. */
 const installedJs = (listing: CatalogListing | null): Map<string, string> =>
-  new Map((listing?.entries ?? []).filter((item) => item.kind === "js" && item.installed).map((item) => [item.id, item.title]));
+  new Map((listing?.entries ?? []).filter((item) => item.kind === "js" && item.installed).map((item) => [item.id, shownName(item.id, item.tier)]));
 
 export function Plugins(props: PluginsProps) {
   const { api, address, navigate } = props;
@@ -98,7 +99,7 @@ export function Plugins(props: PluginsProps) {
       setNews((shown) => [...shown, ...came.filter((id) => !shown.includes(id))]);
     }
     if (before !== null) {
-      const arrived = [...now.entries()].filter(([id]) => !before.has(id) && !ui.jobs[id]).map(([, title]) => title);
+      const arrived = [...now.entries()].filter(([id]) => !before.has(id) && !ui.jobs[id]).map(([, name]) => name);
       if (arrived.length > 0) {
         dispatch({ type: "refreshed", titles: arrived });
       }

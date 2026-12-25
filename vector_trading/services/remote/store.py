@@ -9,7 +9,6 @@ import os
 import secrets
 import sqlite3
 import threading
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -17,6 +16,7 @@ from pathlib import Path
 
 from vector_trading.errors import ConfigError
 from vector_trading.services.remote import pairing, store_v3
+from vector_trading.services.sqlite_wait import begin_write, once_free
 
 #: The life of a pairing code in seconds (Spec 30 section 5.6).
 MIN_CODE_TTL = 60
@@ -108,17 +108,10 @@ PLATFORM_SCOPE = {
 }
 
 
-def _wal(conn: sqlite3.Connection, tries: int = 50) -> None:
+def _wal(conn: sqlite3.Connection) -> None:
     """Switch a store to WAL. The first switch of a fresh file needs it unlocked, and SQLite
-    does not wait for that, so another first open is waited for here, up to about 5 seconds."""
-    for attempt in range(tries):
-        try:
-            conn.execute("PRAGMA journal_mode=WAL;")
-            return
-        except sqlite3.OperationalError as error:
-            if "locked" not in str(error) or attempt == tries - 1:
-                raise
-            time.sleep(0.1)
+    does not wait for that, so another first open is waited for here."""
+    once_free(conn, lambda: conn.execute("PRAGMA journal_mode=WAL;"))
 
 
 @dataclass(frozen=True)
@@ -204,7 +197,7 @@ class RemoteStore:
             # The version is read and both steps run in one write transaction: another first
             # open of the same file waits here, then reads the version this one wrote.
             conn.isolation_level = None
-            conn.execute("BEGIN IMMEDIATE;")
+            begin_write(conn)
             row = conn.execute("PRAGMA user_version;").fetchone()
             user_ver = int(row[0]) if row else 0
             v3 = store_v3.MIGRATION_3

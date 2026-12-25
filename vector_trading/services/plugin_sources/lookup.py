@@ -40,7 +40,7 @@ __all__ = [
 
 _TEXT_MAX = 120
 
-#: The source of a profile or a dataset record: only an install from the catalog writes one.
+#: The source of what the shipped catalog lists, as the name rule reads it.
 FROM_CATALOG: dict[str, Any] = {"kind": "catalog"}
 
 
@@ -190,6 +190,7 @@ def _packages() -> list[tuple[str, str, str, str, Any, str]]:
 
 def _copies() -> list[tuple[str, str, str, str, Any]]:
     from vector_trading.services import plugin_datasets, plugin_profiles
+    from vector_trading.services.plugin_address import source_of
 
     out = []
     for kind, records in (
@@ -199,7 +200,7 @@ def _copies() -> list[tuple[str, str, str, str, Any]]:
         for record in records:
             parts = names.split(str(record.get("id", "")))
             if parts is not None:
-                out.append((str(record["id"]), *parts, kind, FROM_CATALOG))
+                out.append((str(record["id"]), *parts, kind, source_of(record)))
     return out
 
 

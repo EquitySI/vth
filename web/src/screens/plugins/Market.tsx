@@ -1,8 +1,9 @@
 import { pluginKindOf, type CatalogItem, type PluginKind } from "../../api/plugins";
+import { shownName, shownParts } from "../../design/contract/pluginIds";
 import { Badge, Button, Checkbox, CopyCode, MarketCard, MarketCell, MarketGrid, Menu, Segmented, Stack, Text, ToolbarSearch, type MenuGroup } from "../../design/primitives";
 import { isFiltered, marketAddress, MARKET_SORTS, NO_FILTERS, TIER_FILTERS, type ListFilters, type MarketSort, type PluginsAddress, type TierFilter } from "./address";
 import { filterCatalog, NoMatch } from "./Catalog";
-import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, KINDS, ownerOf, primaryOf, slugOf, statusOf, versionChoices } from "./model";
+import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, KINDS, primaryOf, statusOf, versionChoices } from "./model";
 import { KindChip, KindFilter, OwnerBadge, PluginId } from "./parts/Badges";
 import { Cover } from "./parts/Pictures";
 import { Strip } from "./PluginList";
@@ -113,7 +114,7 @@ function EntryCard({ item, address, context, navigate, onToggleYanked, onOpen }:
   const line = !isBuiltIn(item) && !isClickable(context.offerOf(item)) ? cliLine(item, item.latest) : null;
   const adds = [
     item.kind === "js" ? <Text key="tab" size="sm" tone="muted">Adds its own tab to the left bar</Text> : null,
-    line ? <CopyCode key="line" label={`Install command for ${item.title}`} value={line} wrap copied={context.copied === line} onCopy={() => context.onCopy(line)} /> : null,
+    line ? <CopyCode key="line" label={`Install command for ${shownName(item.id, item.tier)}`} value={line} wrap copied={context.copied === line} onCopy={() => context.onCopy(line)} /> : null,
   ].filter((part) => part !== null);
   return (
     <MarketCard
@@ -121,7 +122,7 @@ function EntryCard({ item, address, context, navigate, onToggleYanked, onOpen }:
       title={item.title}
       id={
         <Text variant="mono" size="sm">
-          <PluginId owner={ownerOf(item.id)} name={slugOf(item.id)} />
+          <PluginId {...shownParts(item.id, item.tier)} />
         </Text>
       }
       badges={
@@ -180,6 +181,7 @@ function CardActions({ item, address, context, navigate, onToggleYanked, onOpen 
     // Its command is on the card, above (EntryCard).
     return null;
   }
+  const name = shownName(item.id, item.tier);
   const primary = primaryOf(item);
   const choices = versionChoices(item, address.yanked);
   const groups: MenuGroup[] = [
@@ -205,15 +207,15 @@ function CardActions({ item, address, context, navigate, onToggleYanked, onOpen 
           variant="primary"
           size="sm"
           label={primary.action === "update" ? "Update" : primary.label}
-          context={item.title}
+          context={name}
           disabled={primary.off !== null}
           onPress={() => context.onChange(primary.action, item, primary.version)}
         />
       ) : (
-        <Button variant="secondary" size="sm" label="Open" context={item.title} onPress={open} />
+        <Button variant="secondary" size="sm" label="Open" context={name} onPress={open} />
       )}
       <Menu
-        label={`Version of ${item.title}`}
+        label={`Version of ${name}`}
         iconOnly
         icon="chevronDown"
         look="button"

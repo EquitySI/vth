@@ -18,7 +18,6 @@ import sqlite3
 import subprocess
 import sys
 import threading
-import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,6 +30,7 @@ pytest.importorskip(
     "vector_trading._core", reason="the Rust extension is not built (see crates/vt-py)"
 )
 
+from tests.cli.test_failure_paths import signal_and_wait
 from vector_trading import _core
 from vector_trading.cli.main import app
 from vector_trading.errors import CancelledError, ConfigError
@@ -748,10 +748,7 @@ def test_a_signal_cancels_a_jobs_4_sweep_with_exit_4(
                 line = lines.get(timeout=120)
                 assert line is not None, "the sweep ended before its third progress event"
                 events.append(json.loads(line))
-            sent = time.monotonic()
-            proc.send_signal(signum)
-            code = proc.wait(timeout=5.0)
-            elapsed = time.monotonic() - sent
+            code, elapsed = signal_and_wait(proc, signum)
         finally:
             if proc.poll() is None:
                 proc.kill()

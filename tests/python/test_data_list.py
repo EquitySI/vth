@@ -266,6 +266,38 @@ def test_a_dataset_installed_from_the_catalog_carries_its_owner(
     assert (shown["tier"], shown["owner"]) == ("community", "kimnt93")
 
 
+@pytest.mark.parametrize(
+    ("source", "tier"),
+    [
+        ({"id": "github", "url": "https://github.com/EquitySI/vth-community"}, "official"),
+        ({"kind": "folder", "path": "/x/sample-panel"}, "community"),
+    ],
+    ids=["catalog", "folder"],
+)
+def test_a_dataset_has_the_mark_vth_plugins_list_gives(
+    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: dict[str, Any], tier: str
+) -> None:
+    from vector_trading.services import plugin_datasets
+
+    monkeypatch.setenv("HOME", str(tmp_path / "person"))
+    record = {
+        "schema": "vt.plugins.dataset.v1", "id": "equitysi/sample-panel", "version": "1.0.0",
+        "commit": None, "source": source, "dataset_id": "sample_panel",
+    }  # fmt: skip
+    folder = plugin_datasets.records_dir()
+    folder.mkdir(parents=True)
+    (folder / "sample_panel.json").write_text(json.dumps(record))
+    home.ok("data", "sample", "--bars", "100")
+    home.download("binance_spot_1d")
+    rows = home.rows("--all")
+    assert (rows["sample_panel"]["tier"], rows["sample_panel"]["owner"]) == (tier, "equitysi")
+    assert home.ok("data", "show", "sample_panel")["tier"] == tier
+    [listed] = [r for r in home.ok("plugins", "list")["items"] if r["kind"] == "dataset"]
+    assert (listed["name"], listed["tier"]) == ("equitysi/sample-panel", tier)
+    own = rows["binance_spot_1d"]
+    assert (own["tier"], own["owner"], own["plugin"]) == ("official", None, None)
+
+
 def test_list_and_show_open_no_socket(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
     home.download("binance_spot_1d")
     home.vendors.requests.clear()

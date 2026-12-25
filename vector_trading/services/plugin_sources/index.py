@@ -5,12 +5,13 @@
 the images of an entry are the parser's rules) plus the folder that holds each item's files. When
 the catalog parser changes, this is the one function that changes.
 
-It reads a document of version 1, 2 or 3, no disk and no network. In a version 3 catalog the listed
-images are files of the release of ``latest``, so each carries that commit. The folder of a page
-version is not opened here (a source reads one file, the index): ``stage`` reads the folder at
-install and the install is refused when its manifest is not the version, or the ``runtime``, the
-catalog lists; the CI of the repository checks every folder. A page line's ``runtime`` is ``iframe``
-or ``worker`` (``iframe`` when the line states none) and is taken from the line.
+It reads a document of version 1, 2 or 3, no disk and no network. An entry of version 2 or 3 has a
+``README.md`` (``Listing.readme``). In a version 3 catalog the listed images are files of the
+release of ``latest``, so each carries that commit. The folder of a page version is not
+opened here (a source reads one file, the index): ``stage`` reads the folder at install and the
+install is refused when its manifest is not the version, or the ``runtime``, the catalog lists; the
+CI of the repository checks every folder. A page line's ``runtime`` is ``iframe`` or ``worker``
+(``iframe`` when the line states none) and is taken from the line.
 """
 
 from __future__ import annotations
@@ -137,6 +138,7 @@ def read_index(text: str, *, source_id: str, revision: str) -> Index:
                 _base(entry, by_kind=catalog.schema != CATALOG_SCHEMA),
                 None if shown is None or shown.cover is None else _asset(shown.cover, commit),
                 () if shown is None else tuple(_asset(shot, commit) for shot in shown.screenshots),
+                readme=catalog.schema != CATALOG_SCHEMA,
             )
         )
     return Index(catalog.serial, catalog.generated_at, tuple(entries), catalog.schema)

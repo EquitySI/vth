@@ -9,14 +9,15 @@ Nothing runs in the background or at start-up.
 When the host cannot be read, the last good copy is served and marked offline; a document with a
 lower ``revision`` than the cached one is refused. With no copy at all the catalog is unavailable. A
 file of a release is read at the release's commit: its bytes never change, so a copy that is kept is
-never asked for again. The files of a version to install come from git over https to the
-repository's host, anonymously, through the staging seam of the JS installer (``plugin_js``), or,
-for a package, by pip from git at the version's commit; nothing else leaves the machine. No prebuilt
-wheel is fetched.
+never asked for again. A file the host does not have is not asked for again for ten minutes. The
+files of a version to install come from git over https to the repository's host, anonymously,
+through the staging seam of the JS installer (``plugin_js``), or, for a package, by pip from git at
+the version's commit; nothing else leaves the machine. No prebuilt wheel is fetched.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -67,8 +68,10 @@ def _stamp(seconds: float) -> str:
 
 
 def _write(path: Path, data: bytes) -> None:
+    """Write the file whole or not at all; two threads that write it at once do not share a scratch
+    file, so a reader never sees half of a body that is then kept for good."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    scratch = path.with_name(f".{path.name}.tmp")
+    scratch = path.with_name(f".{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
     scratch.write_bytes(data)
     os.replace(scratch, path)
 
@@ -108,7 +111,9 @@ class RawSource:
         self.hosts: tuple[str, ...] = (RAW_HOST, git_host)
         self.sends = (
             f"{RAW_HOST}: an HTTPS GET of {base} and of the entry and image paths that "
-            "file lists (the request line, the standard HTTP headers and If-None-Match; no "
+            "file lists, also at the commit of a release: a plugin's README.md and the pictures it "
+            "names when you open the plugin (the request line, the standard HTTP headers and "
+            "If-None-Match; no "
             "credential, cookie or identifier of this machine, you or the installed items; "
             f"redirects are not followed); {git_host}: git over https, anonymous, only when you "
             "install a version, for that version's folder"
@@ -263,15 +268,18 @@ class RawSource:
         minutes ago is returned, an older one is asked for with its ETag, and a failed request
         serves the copy that is there. With ``commit`` (a release) the file is read at that commit
         and kept under a key of both, and a copy that is there is returned without a request, now
-        and later; it is asked for without an ETag. ``FileMissing`` when the host has no such file,
+        and later; it is asked for without an ETag. ``FileMissing`` when the host has no such file;
+        without ``sha256`` that is remembered for ten minutes, in which the host is not asked again.
         ``FileTooLarge`` above ``limit``, ``DataError`` when it cannot be read."""
         url_path = raw_path(self.url, path, RAW_BRANCH if commit is None else commit)
         named = path if commit is None else f"{commit}:{path}"
         key = hashlib.sha256(named.encode()).hexdigest()[:32]
         body_file = self._root / self.id / f"{key}.body"
         meta_file = self._root / self.id / f"{key}.json"
-        body, etag, checked = self._load_file(body_file, meta_file, limit)
         now = self._clock()
+        if sha256 is None and self._known_missing(meta_file, now):
+            raise FileMissing(path.rsplit("/", 1)[-1][:80])
+        body, etag, checked = self._load_file(body_file, meta_file, limit)
         if body is not None and sha256 is not None and hashlib.sha256(body).hexdigest() == sha256:
             return body
         if (
@@ -289,6 +297,8 @@ class RawSource:
                 return body
             raise
         if reply.status == 404:
+            if sha256 is None:
+                self._keep_missing(meta_file, now)
             raise FileMissing(path.rsplit("/", 1)[-1][:80])
         if reply.status == 304 and body is not None:
             self._keep(body_file, meta_file, None, etag, now)
@@ -302,6 +312,21 @@ class RawSource:
             )
         self._keep(body_file, meta_file, reply.body, reply.etag, now)
         return reply.body
+
+    @staticmethod
+    def _known_missing(meta_file: Path, now: float) -> bool:
+        """Whether the host said less than ten minutes ago that it has no such file."""
+        try:
+            missing = float(json.loads(meta_file.read_text(encoding="utf-8"))["missing"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+        return 0 <= now - missing < FRESH_SECONDS
+
+    @staticmethod
+    def _keep_missing(meta_file: Path, now: float) -> None:
+        """Remember that the file is not there; a copy from before has no meaning any more."""
+        with contextlib.suppress(OSError):
+            _write(meta_file, json.dumps({"missing": now}).encode())
 
     @staticmethod
     def _load_file(body_file: Path, meta_file: Path, limit: int) -> tuple[bytes | None, Any, float]:

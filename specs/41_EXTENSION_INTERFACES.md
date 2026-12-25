@@ -1282,6 +1282,8 @@ pointer when its owner next edits it.
 | CCR-41-17 | Sections 2.2, 5, 5.1, 6, 12, 14, 15.5 and 17.5 (FINAL-06): `Source.modes` and `Source.poll_seconds(interval)`, both with defaults, `modes` in `[tool.vth]` of a `dataset`, and the checker rule `CON-POLL`. Additive: a package without them installs and runs as before, and revision 1 stays | 2026-12-22 |
 | CCR-41-18 | Sections 5.3, 8.2, 16.1, 16.3 and 17.3 and the new 15.7 (FINAL-5101): **a version is a release: one commit, for all five kinds.** The catalog version 3 (`vth.plugin.catalog.v3`) names the `commit` of every version, with a `folder` only for a release that has a version folder; else the code is in `src/`, and `vth.profile.v2` and `vth.dataset.v2` state the version there. A line may name its `repository` and `former_names`. An unknown `schema` is refused by its name. Installs, updates and listed pictures are read at the release commit; a reviewed change of a version with a commit needs the reviewed line, not the reviewed head. Versions 1 and 2 are read as before | 2026-12-24 |
 | CCR-41-20 | Section 17 and the new 17.8 (FINAL-5104): **the checker reads one version, in `src/`.** An entry of any kind has its code in `src/` and one version, the one its manifest states; a folder named like a version is refused (`ENT-VERSION-FOLDER`), and an entry that states a released version must hold the files of that release (`ENT-RELEASED`), read from the local git clone. `check.run` gains `repository` and `place`, the command `--repository` and `--place`; a yanked version is read by the secret scan alone, for every kind. The README front matter may have `repository` and `former_names`, and the pictures of its body have limits. 53 rules | 2026-12-24 |
+| CCR-41-21 | Sections 12, 15.4, 15.5, 15.6 and 17.2 (FINAL-5111): **the core reads the `README.md` of an entry and the pictures it names, at the release.** `vt.plugins.entry.v1` gains `version`, `commit` and `readme`, and its route and command take a `version`; `description` is the body of the README and `changelog` the notes of its front matter. The asset route takes the commit of a release and serves the pictures the README of that release names, within limits. A README is returned as text, never as HTML. A file the host does not have is not asked for again for ten minutes. The fields are additive; an entry of a version 1 catalog reads as before | 2026-12-25 |
+| CCR-37-21 | [Spec 37](37_PLUGIN_PACKAGES.md) section 12 (FINAL-5111): the read of a README and its pictures at the release commit or on `main`, in the words the owner confirmed | 2026-12-25 |
 | CCR-41-23 | Sections 8.2, 8.7, 9, 15.3, 16.1 and the new 8.6.1 (FINAL-5102): **one rule for the names of plugins.** `display_name` in every document of `vth plugins`, `tier` in `vt.plugins.js.list.v1`, `repository` and `former_names` in `catalogListing`. The tier of what is installed follows its recorded source; a typed bare name works when it means one plugin and is refused when it can mean two; a former name or repository address leads to the present one; a page with an `equitysi` id from another address holds no local data as the official owner's; the change API, the entry route and the page routes read no bare name. Dry runs are kept by owner and name. The fields are additive; no new outbound path | 2026-12-25 |
 | CCR-41-22 | Section 8.2 (FINAL-5103): **a page from an address is a release too.** Its releases are the tags of the address, its code is in `src/`, its folder may have any name or be the root, and it is updated and rolled back from there. No change of the manifest, the store layout or a JSON field | 2026-12-25 |
 | CCR-37-22 | [Spec 37](37_PLUGIN_PACKAGES.md) sections 3, 6, 10 and 12 and the new 4.1 (FINAL-5103): **install, update and roll back a plugin of any of the five kinds from an address or a local folder.** A release is a tag `v<version>` and `yanked/v<version>` takes it back; the manifest decides the kind, the name and the version; the address or the folder in it says the owner, and `equitysi` only at EquitySI; the source is recorded for every kind and read again by `update`; a moved tag is refused. The reads of the tags and of the plugin's own files at the typed host are the new outbound data, in the owner's words. Terminal only, as before | 2026-12-25 |
@@ -1348,6 +1350,11 @@ pointer when its owner next edits it.
 * `tests/python/test_plugin_stage.py` (CCR-41-9): `check_stage` passes a good namespaced stage
   through the stage rule and the check child, and refuses an extra entry, an entry point the child
   cannot load, a normalized name over a namespaced stage and an unknown kind.
+* `tests/python/test_plugin_readme.py` (CCR-41-21): the README of a version 2 and a version 3 entry,
+  at a commit and on `main`, with the exact paths and headers; every refusal of a README and of a
+  picture; hostile front matter; the change log and the first 12 pictures; `missing`, `offline` with
+  and without a copy; a second read at a commit sends nothing, and a `404` is not asked again within
+  ten minutes.
 * `tests/python/test_plugin_catalog.py` (CCR-41-16): a v2 index of the five kinds, a v1 and a
   v2 index read alike, a v2 built-in profile, and one refusal per rule of section 15.6; a v1 line's
   `wheels` read as nothing. `tests/python/test_plugin_profiles.py`: a v2 `profile.yaml` of each
@@ -1607,18 +1614,23 @@ user-added repository. `vth plugins source list` prints the list and is read-onl
 The `github` source reads the **catalog over raw HTTPS** (PLG-03, `plugin_sources/raw_http.py`
 and `raw_source.py`): one HTTPS `GET` of `/<owner>/<repository>/main/index.json` from
 `raw.githubusercontent.com`, and the same `GET` of the repository-relative entry texts, images and
-asset paths that file lists (CCR-41-16: no wheel is read). `raw_path` derives the path from the shipped
+asset paths that file lists (CCR-41-16: no wheel is read), of an entry's `README.md` and of the
+pictures it names (section 15.6; at the commit of a release the commit takes the place of `main`).
+`raw_path` derives the path from the shipped
 `https://github.com/<owner>/<repository>` URL of the source entry; a source on any other host is
 refused, and no repository URL is written in the code. A request sends the request line, `Host`,
 `User-Agent`, `Accept-Encoding`, `Connection` and, when a copy is cached, `If-None-Match` with its
 ETag (a `304` costs no body): no cookie, credential or identifier of the machine, the person or the
 installed items. TLS is verified, the host is pinned and a redirect is refused, never followed. The
-caps are 1 MB for the catalog, 400 KB for an image and 20 KB for a text, with a
-10 s timeout per request. The copy and its ETag are kept in the plugins cache folder
+caps are 1 MB for the catalog, 400 KB for an image, 128 KB (128 000 bytes) for a `README.md` and
+20 KB for any other text, with a 10 s timeout per request. The copy and its ETag are kept in the plugins cache folder
 (`~/.vector-trading/plugins/cache`); a copy checked less than 10 minutes ago is used without a
 request, a source sends at most one request a minute, and when the host cannot be read the last
 good copy is served **marked offline**; a catalog whose `revision` is lower than the copy's is
-refused. `raw` serves `main` through a cache of a few minutes, so a hash that does not match a
+refused. A file read at a commit is kept under a key made from the commit and the path, is asked for
+without an ETag and is never asked for again; a file read on `main` follows the ten minutes and the
+ETag of the catalog. A `404` of a file is remembered for 10 minutes, but for an image the catalog
+lists with its SHA-256. `raw` serves `main` through a cache of a few minutes, so a hash that does not match a
 listed asset means "try again", never trust. **No git command reads the catalog**, and
 `vth plugins list` reads only the local copy. **git over https to `github.com`** runs only to stage
 the files of an install, anonymously, under the settings and the environment rule of
@@ -1632,7 +1644,10 @@ repository**.
 
 A catalog read sends one HTTPS `GET` to `raw.githubusercontent.com` for the path of the default
 repository's `index.json` (the path, the ETag of the copy, vth's fixed User-Agent and the machine's
-IP address). An install adds anonymous git smart-HTTP requests to `github.com` for the same
+IP address). When a person opens a plugin's detail page or runs `vth plugins entry`, the same `GET`
+to the same host reads that plugin's `README.md` and the pictures it names, at the release commit
+or on `main` ([Spec 37](37_PLUGIN_PACKAGES.md) section 12, CCR-37-21); at a commit it carries no
+ETag. An install adds anonymous git smart-HTTP requests to `github.com` for the same
 repository to stage its files; for a Python package it adds what
 [Spec 37](37_PLUGIN_PACKAGES.md) section 12 already allows for a build, and for a dataset the
 download job to the hosts of section 17.3. No wheel is read (CCR-41-16). It sends nothing about the machine, the installed
@@ -1684,6 +1699,46 @@ markdown of at most 8000 characters with no HTML tag, an image only from the ent
 and a link only to an `https://` URL or one of those files (`entry.parse_readme`,
 `entry.check_markdown`). A v1 entry keeps `entry.json`, `DESCRIPTION.txt` and `CHANGELOG.md`
 (section 17.1).
+
+**How the core reads it (CCR-41-21).** The rules above are those of the checker, which refuses a
+file that breaks one. The reader (`plugin_sources/readme.py`) cannot count on them: the README is
+**untrusted text** of the version a person looks at (`version`, else the latest), and it must be
+shown, or refused, whatever it holds.
+
+* **Where.** `<entry folder>/README.md` of the source's repository, at the `commit` of the version,
+  or on `main` for a version without a commit.
+* **Text.** At most 128 000 bytes of UTF-8. A byte-order mark and Windows line ends are read as
+  normal text; a control character other than a tab and a newline refuses the file; the direction
+  characters U+202A to U+202E and U+2066 to U+2069 are left out. The front matter is taken off,
+  also when it is not YAML; one that is never closed is part of the body. A body over 8000
+  characters is cut there, and `cut` says so. The answer is this text, never HTML.
+* **Change log.** `## <version>`, the note and an empty line for each entry of `changelog`, newest
+  first; a key that is no version and a note that is not plain text are left out; at most 200
+  versions, cut at 20 000 characters. Front matter that YAML cannot read gives no change log, and
+  the README is still shown. The YAML is read as nodes only: no value is made from it, so an alias,
+  a merge key or a long number costs nothing.
+* **Pictures.** The first 12 different files that the body names as `assets/<file>` or
+  `./assets/<file>`, inline or by reference: directly in `assets/`, a name of letters, digits, `.`,
+  `_` and `-` that starts with a letter or a digit, and `.png`, `.jpg`, `.jpeg` or `.webp` in lower
+  case. At a commit each has the address of the asset route with that commit in place of the
+  catalog revision (section 17.2). On `main` only a picture the catalog line lists is given, with
+  the address it has there.
+
+`GET /api/v1/plugins/entry?id=<id>&version=<version>` and `vth plugins entry <id> --version
+<version>` answer `vt.plugins.entry.v1` with `version`, `commit` (null without one) and `readme`:
+
+```json
+{"version": "1.0.1", "commit": "<40 hex>",
+ "readme": {"state": "ready", "from": "release", "version": "1.0.1", "commit": "<40 hex>",
+            "cut": false, "pictures": [{"file": "assets/shot.png", "url": "/api/v1/plugins/assets/<source>/<40 hex>/<kind>/<owner>/<name>/assets/shot.png"}]}}
+```
+
+`state` is `ready`; `missing` when the release has no README; or `offline` when the host cannot be
+read and this machine has no copy. The last two are normal answers (200, exit code 0) with
+`description`, `changelog`, `from`, `version` and `commit` of `readme` null and no pictures. `from`
+is `release` for a README read at a commit and `branch` for one read on `main`. `readme` is null for
+an entry of a version 1 catalog, whose two text files are read as before. A version the catalog does
+not list is not found.
 
 `CatalogEntry.kind` stays the v1 kind of section 15.2 for the readers of a v1 catalog;
 `CatalogEntry.plugin_kind` is the kind of section 1.1 for both versions, and the listing of section
@@ -2026,13 +2081,22 @@ re-reads the manifest at the pinned commit, so the catalog is advisory.
 * **No remote image**: an asset field is a file of `assets/`, never an `http` URL or an image host;
   every file of `assets/` is named by `entry.json`, and every named file exists.
 * **Text**: `DESCRIPTION.txt`, `CHANGELOG.md` and every string of `entry.json` are UTF-8 plain text
-  with no HTML tag and no control character (a newline and a tab are allowed in the two files); the
-  page shows them as text, never as markdown or HTML.
+  with no HTML tag and no control character (a newline and a tab are allowed in the two files). The
+  page draws the description, the body of a `README.md` (section 15.6) or `DESCRIPTION.txt`, as
+  safe markdown, and never as HTML: a tag in it is not run.
 * **Serving** (PLG-03): `GET /api/v1/plugins/assets/<source>/<catalog revision>/<path>` answers
   only for a path listed in the cached catalog, reads the blob of the pinned revision, **checks its
   sha256, size and magic bytes against the catalog**, and serves it as `image/webp|png|jpeg` with
   `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'`,
   `Cross-Origin-Resource-Policy: same-origin` and `Cache-Control: immutable`.
+* **Serving a picture of a README** (CCR-41-21): with the 40 hex commit of a release in place of the
+  catalog revision, the same route checks in this order, and answers `404` for the first three: the
+  path is `<kind>/<owner>/<name>/assets/<file>`; the source is known, and the local copy of its
+  catalog has that entry with a version of that commit; the `README.md` of that commit names the
+  file among its first 12 (section 15.6). Then the bytes come from the cache or from one `GET` of at
+  most 400 000 bytes, and are refused with `422` when the magic bytes do not match the extension,
+  when the image is animated, or when its header says more than 4,096 pixels a side or 9,000,000
+  pixels. The media types and the four headers are the same.
 
 ### 17.3 Profile and dataset files
 

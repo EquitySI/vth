@@ -197,6 +197,34 @@ describe("the plugin entries of the left bar", () => {
   });
 });
 
+describe("the name of a plugin in the left bar", () => {
+  const catalog = { kind: "catalog", id: "github", url: "https://github.com/EquitySI/vth-community", index_commit: "3f9a7c1" };
+  const page = (id: string, title: string, source: unknown = catalog) => ({ id, name: id.split("/")[1], title, icon: "chart", status: "ok", error: null, source });
+  const named = async (items: unknown[]) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...PLUGINS, items }), { status: 200 })));
+    renderShell();
+    const links = within(await screen.findByRole("list", { name: "Plugins" })).getAllByRole("link");
+    return links.map((link) => [link.textContent, link.getAttribute("href")]);
+  };
+
+  it("is the shown name in place of a title two installed plugins have, or of an empty one", async () => {
+    expect(await named([page("equitysi/demo", "Demo"), page("kimnt93/demo", "Demo"), page("equitysi/board", "Board"), page("equitysi/blank", ""), page("kimnt93/blank", " ")])).toEqual([
+      ["demo", "/plugins/equitysi/demo"],
+      ["kimnt93/demo", "/plugins/kimnt93/demo"],
+      ["Board", "/plugins/equitysi/board"],
+      ["blank", "/plugins/equitysi/blank"],
+      ["kimnt93/blank", "/plugins/kimnt93/blank"],
+    ]);
+  });
+
+  it("is the full id for an equitysi plugin installed by hand", async () => {
+    expect(await named([page("equitysi/demo", "Demo", { kind: "folder", path: "x" }), page("kimnt93/demo", "Demo")])).toEqual([
+      ["equitysi/demo", "/plugins/equitysi/demo"],
+      ["kimnt93/demo", "/plugins/kimnt93/demo"],
+    ]);
+  });
+});
+
 describe("the keyboard in the left bar", () => {
   it("moves between the entries with the arrow keys, Home and End", async () => {
     renderShell();

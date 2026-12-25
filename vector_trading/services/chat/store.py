@@ -18,6 +18,7 @@ from typing import Any
 
 from vector_trading.errors import ConfigError
 from vector_trading.services.bots.errors import BotConflict, BotForbidden
+from vector_trading.services.chat import schema
 from vector_trading.services.chat.records import (
     HOME_TITLE,
     HomeDefaults,
@@ -26,7 +27,7 @@ from vector_trading.services.chat.records import (
     parse_stamp,
     stamp,
 )
-from vector_trading.services.chat.schema import upgrade
+from vector_trading.services.sqlite_wait import WAIT_SECONDS, begin_write
 
 __all__ = ["ChatStore", "HomeDefaults", "Message", "Session"]
 
@@ -41,7 +42,7 @@ class ChatStore:
 
     def _connect(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self.db_path))
+        conn = sqlite3.connect(str(self.db_path), timeout=WAIT_SECONDS)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
         return conn
@@ -52,7 +53,7 @@ class ChatStore:
         conn = self._connect()
         conn.isolation_level = None
         try:
-            conn.execute("BEGIN IMMEDIATE;")
+            begin_write(conn)
             try:
                 yield conn
             except BaseException:
@@ -63,63 +64,11 @@ class ChatStore:
             conn.close()
 
     def _init_db(self) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS sessions (
-                    id TEXT PRIMARY KEY,
-                    harness TEXT NOT NULL,
-                    model TEXT NOT NULL,
-                    conversation_id TEXT,
-                    title TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    reasoning TEXT,
-                    bot_id TEXT,
-                    schedule_id TEXT
-                );
-                """
-            )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS messages (
-                    id TEXT PRIMARY KEY,
-                    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-                    role TEXT NOT NULL,
-                    content TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    usage TEXT
-                );
-                """
-            )
-            # A database from before a column existed gets it once, however many processes open
-            # it at the same moment (the sidebar's calls do).
-            upgrade(conn)
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_sessions_bot ON sessions(bot_id, updated_at);"
-            )
-            conn.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_home "
-                "ON sessions(bot_id) WHERE home = 1;"
-            )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_messages_session "
-                "ON messages(session_id, created_at);"
-            )
-
-            try:
-                conn.execute(
-                    """
-                    CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-                        message_id UNINDEXED,
-                        session_id UNINDEXED,
-                        content
-                    );
-                    """
-                )
-                self._fts_available = True
-            except sqlite3.OperationalError:
-                self._fts_available = False
+        """Create or upgrade the tables, once, however many processes open the file at the same
+        moment (the sidebar's calls do). An up-to-date file is only read."""
+        with contextlib.closing(self._connect()) as conn:
+            conn.isolation_level = None
+            self._fts_available = schema.prepare(conn)
 
     def create_session(
         self,

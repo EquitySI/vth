@@ -2,22 +2,24 @@ import { useState } from "react";
 import { pluginKindOf, type CatalogItem, type CatalogVersion, type PluginsApi } from "../../api/plugins";
 import type { ProfileSource } from "../../api/profiles";
 import type { ProfileRow } from "../../design/contract/profiles";
+import { shownName } from "../../design/contract/pluginIds";
 import { Badge, Button, Card, Columns, EmptyState, Heading, KeyValue, Notice, Screen, Select, Skeleton, Stack, Text } from "../../design/primitives";
 import { ErrorNotice } from "../overview/ErrorNotice";
 import { useResource } from "../shared/resource";
 import { permissionText } from "./change";
 import { entryLines, InstallMethod } from "./InstallMethod";
-import { actionFor, compareVersions, displayId, familyOf, isClickable, newestFirst, ownerOf, shortCommit, slugOf, statusOf, type ItemStatus } from "./model";
+import { actionFor, compareVersions, familyOf, isClickable, newestFirst, ownerOf, shortCommit, statusOf, type ItemStatus } from "./model";
 import { PAIR_FIRST } from "./pairing";
 import type { PluginsContext } from "./Plugins";
-import { KindChip, OwnerBadge, PluginId } from "./parts/Badges";
+import { KindChip, OwnerBadge } from "./parts/Badges";
 import { HostChips, IconLine } from "./parts/Hosts";
 import { Cover, ShotViewer, type ShotItem } from "./parts/Pictures";
 import { ExtLink, MarkdownText, PlainText, pictureResolver } from "./parts/Words";
 
-// The detail of one catalog item (PLG-30, the PLG-29 design; `/plugins?item=<id>&version=<v>`). The left column says
-// what it is (its pictures, the owner's badge, the kind, the id, the summary) and, directly under that, how it is
-// installed: the command the click runs and the same thing by hand. Then the description in markdown (no HTML, pictures
+// The detail of one catalog item (PLG-30, the PLG-29 design; `/plugins?item=<id>&version=<v>`). The heading is the
+// shown name with the author's title under it. The left column says what it is (the owner's badge, the kind, how it
+// stands, its pictures, the summary) and, directly under that, how it is installed: the command the click runs and the
+// same thing by hand. Then the description in markdown (no HTML, pictures
 // only from the asset route), a profile's fields, the changelog as plain text, and what it needs. The right column is the install card (one primary action by state and the version) and the
 // facts. A kind that does not change by click here says why and keeps its command; nothing is a dead button.
 
@@ -87,10 +89,11 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
   const [open, setOpen] = useState({ description: false, changelog: false });
   const picked = chosenOf(item, props.version);
   const offer = context.offerOf(item);
+  const name = shownName(item.id, item.tier);
   const back = { label: BACK, onPress: props.onBack };
   if (!picked) {
     return (
-      <Screen title={item.title} back={back}>
+      <Screen title={name} subtitle={item.title} back={back}>
         <EmptyState title="This entry has no version" icon="info" headingLevel={2}>
           <Text tone="muted">The repository lists it without a version, so there is nothing to install.</Text>
         </EmptyState>
@@ -110,9 +113,14 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
   const main = (
     <Stack gap={5}>
       <Stack gap={3}>
+        <Stack direction="row" gap={2} align="center" wrap>
+          <OwnerBadge tier={item.tier} />
+          <KindChip kind={pluginKindOf(item)} />
+          <Standing item={item} broken={context.broken.has(item.id)} />
+        </Stack>
         {pictures.length > 0 ? (
           <ShotViewer
-            label={`Pictures of ${displayId(item.id)}`}
+            label={`Pictures of ${name}`}
             items={pictures}
             active={at}
             onSelect={setShot}
@@ -120,14 +128,6 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
             thumb={(_one, index) => <Cover url={pictures[index]?.url ?? null} alt={pictures[index]?.alt ?? ""} size="shot" />}
           />
         ) : null}
-        <Stack direction="row" gap={2} align="center" wrap>
-          <OwnerBadge tier={item.tier} />
-          <KindChip kind={pluginKindOf(item)} />
-          <Standing item={item} broken={context.broken.has(item.id)} />
-        </Stack>
-        <Text variant="mono" size="lg">
-          <PluginId owner={ownerOf(item.id)} name={slugOf(item.id)} />
-        </Text>
         {item.summary ? <Text>{item.summary}</Text> : null}
       </Stack>
       <InstallMethod lines={lines} clickable={clickable} copied={context.copied} onCopy={context.onCopy} />
@@ -161,11 +161,11 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
     </Stack>
   );
   return (
-    <Screen title={item.title} subtitle={displayId(item.id)} back={back}>
+    <Screen title={name} subtitle={item.title} back={back}>
       <Stack gap={4}>
         {missing ? (
           <Notice tone="warning" title={`Version ${missing} is not in the catalog`}>
-            {`${displayId(item.id)} has no such version, so the latest, ${item.latest}, is shown.`}
+            {`${name} has no such version, so the latest, ${item.latest}, is shown.`}
           </Notice>
         ) : null}
         <Columns ratio="2:1" main={main} side={<Side {...props} row={row} clickable={clickable} pair={offer.state === "pair"} pin={offer.state === "click"} reason={"reason" in offer ? offer.reason : null} />} />
@@ -201,7 +201,7 @@ function Needs({ item }: { item: CatalogItem }) {
       </Text>
       <Stack gap={2}>
         <Heading level={3}>Connects to</Heading>
-        {item.hosts.length === 0 ? <Text>The catalog lists no host.</Text> : <HostChips label={`${displayId(item.id)} connects to`} origins={item.hosts} stacked />}
+        {item.hosts.length === 0 ? <Text>The catalog lists no host.</Text> : <HostChips label={`${shownName(item.id, item.tier)} connects to`} origins={item.hosts} stacked />}
       </Stack>
       {familyOf(item.kind) === "js" ? (
         <Stack gap={2}>
@@ -228,7 +228,7 @@ function Side(props: DetailProps & { item: CatalogItem; row: CatalogVersion; cli
   const job = context.jobs[item.id];
   const action = actionFor(item, row.version);
   const pinnedUpdate = item.pinned && action === "update" && item.current !== null && compareVersions(row.version, item.current) > 0;
-  const name = displayId(item.id);
+  const name = shownName(item.id, item.tier);
   return (
     <Stack gap={4}>
       <Card title="Install this entry" headingLevel={2}>

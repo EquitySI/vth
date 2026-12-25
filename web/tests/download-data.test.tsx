@@ -202,6 +202,18 @@ describe("the dataset the form downloads", () => {
     expect(await screen.findByText("From plugin acme/vn-stock")).toBeInTheDocument();
   });
 
+  it.each([
+    ["official by the server", { plugin: "equitysi/vn30-1d", tier: "official" }, "From plugin vn30-1d", "Official - EquitySI"],
+    ["official by its id, from an older server", { plugin: "equitysi/vn30-1d" }, "From plugin vn30-1d", "Official - EquitySI"],
+    ["community by the server, whatever its id", { plugin: "equitysi/vn30-1d", tier: "community" }, "From plugin equitysi/vn30-1d", "Community"],
+    ["community by its id, from an older server", { plugin: "kimnt93/vn30", tier: null }, "From plugin kimnt93/vn30", "Community"],
+  ])("names its plugin with the mark: %s", async (_case, from, words, mark) => {
+    open("/research/datasets/download?dataset=binance_spot_1d", fake([{ ...SPOT_1D, ...from } as DatasetRow]));
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(screen.getByText(mark)).toBeInTheDocument();
+    expect(document.querySelectorAll("[data-tier]")).toHaveLength(1);
+  });
+
   it("says when no dataset has a symbol list", async () => {
     open("/research/datasets/download", fake([VENUE]));
     expect(await screen.findByText("No dataset with a symbol list is known here. Install a dataset plugin to add one.")).toBeInTheDocument();

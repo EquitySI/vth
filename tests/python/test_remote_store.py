@@ -5,6 +5,7 @@ from __future__ import annotations
 import concurrent.futures
 import sqlite3
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -394,6 +395,20 @@ def test_a_fresh_store_opened_by_four_threads_at_once_is_created_once(tmp_path: 
         assert store.devices() == []
         with sqlite3.connect(db_path) as conn:
             assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+
+
+def test_a_store_opens_behind_a_writer_that_needs_longer_than_five_seconds(tmp_path: Path) -> None:
+    # On a busy disk the first open keeps the lock while its commit is written.
+    db_path = tmp_path / "home" / "remote.sqlite3"
+    RemoteStore(db_path)
+    with sqlite3.connect(db_path, isolation_level=None) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
+            opened = [executor.submit(RemoteStore, db_path) for _ in range(3)]
+            time.sleep(5.5)
+            writer.execute("ROLLBACK")
+            assert [one.result().devices() for one in opened] == [[], [], []]
+    writer.close()
 
 
 def test_a_code_redeems_only_for_the_platforms_of_its_scope(tmp_path: Path) -> None:

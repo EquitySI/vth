@@ -202,7 +202,7 @@ test("a package: pair with the terminal's code, install by click through the rev
   test.setTimeout(420_000);
   const { page, seen } = await plugins(browser, "connector,dataset,execution");
   await expect(page.getByText("Packages, profiles and datasets ask for a code first")).toBeVisible({ timeout: 30_000 });
-  await row(page, "TWAP orders").getByRole("button", { name: "Install TWAP orders" }).click();
+  await row(page, "TWAP orders").getByRole("button", { name: "Install kimnt93/twap" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Install kimnt93/twap 1.0.0" })).toBeVisible();
 
@@ -233,7 +233,7 @@ test("a package: pair with the terminal's code, install by click through the rev
 
   // Paired for 15 minutes: the remove asks for no code.
   await remove(page, dialog, "TWAP orders", "kimnt93/twap", "Removed kimnt93/twap");
-  await expect(row(page, "TWAP orders").getByRole("button", { name: "Install TWAP orders" })).toBeVisible({ timeout: 30_000 });
+  await expect(row(page, "TWAP orders").getByRole("button", { name: "Install kimnt93/twap" })).toBeVisible({ timeout: 30_000 });
   expect(installedTwap()).toBe(false);
   expect(seen.pairs()).toBe(1);
   expect(codes()).toHaveLength(1);
@@ -248,7 +248,7 @@ test("a profile and a dataset: one pairing, install each by click through the re
   const dialog = page.getByRole("dialog");
   // Counted before the click: the page asks for the code at once, and it can be on the terminal before the click ends.
   const before = codes().length;
-  await row(page, "Tight spot").getByRole("button", { name: "Install Tight spot" }).click();
+  await row(page, "Tight spot").getByRole("button", { name: "Install kimnt93/tight-spot" }).click();
   const code = await pair(dialog, before);
   await expect(dialog.getByText("What it changes")).toBeVisible({ timeout: 60_000 });
   await expect(dialog.getByText("Profile", { exact: true })).toBeVisible();
@@ -256,17 +256,17 @@ test("a profile and a dataset: one pairing, install each by click through the re
   await confirm(dialog, /^Install kimnt93\/tight-spot 1\.0\.0 \([0-9a-f]{7}\)$/, "Installed kimnt93/tight-spot 1.0.0");
   await expect(row(page, "Tight spot").getByText("Installed 1.0.0")).toBeVisible({ timeout: 30_000 });
 
-  await row(page, "VN30 daily").getByRole("button", { name: "Install VN30 daily" }).click();
+  await row(page, "VN30 daily").getByRole("button", { name: "Install kimnt93/vn30" }).click();
   await expect(dialog.getByText("api.dnse.com.vn").first()).toBeVisible({ timeout: 60_000 });
   await expect(dialog.getByText("The symbols, the interval and the date range.")).toBeVisible();
   await confirm(dialog, /^Install kimnt93\/vn30 1\.0\.0 \([0-9a-f]{7}\)$/, "Installed kimnt93/vn30 1.0.0");
   await expect(row(page, "VN30 daily").getByText("Installed 1.0.0")).toBeVisible({ timeout: 30_000 });
 
   await remove(page, dialog, "VN30 daily", "kimnt93/vn30", "Removed kimnt93/vn30");
-  await expect(row(page, "VN30 daily").getByRole("button", { name: "Install VN30 daily" })).toBeVisible({ timeout: 30_000 });
+  await expect(row(page, "VN30 daily").getByRole("button", { name: "Install kimnt93/vn30" })).toBeVisible({ timeout: 30_000 });
 
   await remove(page, dialog, "Tight spot", "kimnt93/tight-spot", "Removed kimnt93/tight-spot");
-  await expect(row(page, "Tight spot").getByRole("button", { name: "Install Tight spot" })).toBeVisible({ timeout: 30_000 });
+  await expect(row(page, "Tight spot").getByRole("button", { name: "Install kimnt93/tight-spot" })).toBeVisible({ timeout: 30_000 });
 
   expect(seen.pairs()).toBe(1);
   expect(await kept(page)).not.toContain(code.replace("-", ""));
@@ -278,14 +278,14 @@ test("Cancel in the pairing box changes nothing, and the code it asked for is no
   const { page } = await plugins(browser, "dataset");
   const dialog = page.getByRole("dialog");
   const before = codes().length;
-  await row(page, "VN30 daily").getByRole("button", { name: "Install VN30 daily" }).click();
+  await row(page, "VN30 daily").getByRole("button", { name: "Install kimnt93/vn30" }).click();
   await expect(dialog.getByText("A code appears in the terminal where vth serve runs. Type it here.")).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => codes().length, { timeout: 10_000 }).toBe(before + 1);
   await dialog.getByRole("textbox", { name: "Code from the terminal" }).fill(codes().at(-1)!.slice(0, 4));
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page).toHaveURL(/\/plugins\/marketplace\?kind=dataset$/);
-  await expect(row(page, "VN30 daily").getByRole("button", { name: "Install VN30 daily" })).toBeVisible();
+  await expect(row(page, "VN30 daily").getByRole("button", { name: "Install kimnt93/vn30" })).toBeVisible();
   expect(await kept(page)).not.toContain(codes().at(-1)!.slice(0, 4));
   await page.close();
 });

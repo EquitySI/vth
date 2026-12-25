@@ -566,7 +566,8 @@ One change from `vth plugins install`, `update` or `remove` ([Spec 37](../../spe
 - `check_failed` exits 1 with this document and leaves the environment as it was (`after` equals
   `before`); `error` is the check's error. `restart_required` is true only for `changed`.
 - `PackageManifest = {kind: enum(connector,execution,dataset), contract_revision: int, hosts: list[str], sends: str, credentials: list[str], adjusted?: bool}`, the `[tool.vth]` table the person reviewed (`adjusted` only when a data source declares it; a `kind = "source"` reads as `dataset`, and `native` and `languages` are refused) before pip ran; null for a catalog name installed without one ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §9.2).
-- `install --url ... --folder <data|execution|broker>/<name>` (or `<kind>/<owner>/<name>/<version>`) `--dry-run` clones and inspects, prints the notice and the manifest, installs nothing and exits 0 with `status: "dry_run"`; `after` is the version and commit an install would give and `restart_required` is false.
+- `install [<name>] --url <address> [--folder <folder>] --dry-run` (or `--path <folder on disk> --dry-run`) finds the plugin and inspects it, prints the notice and the manifest, installs nothing and exits 0 with `status: "dry_run"`; `after` is the version and commit an install would give and `restart_required` is false.
+- `--folder` is the plugin's folder in the repository, 1 to 4 parts: `<kind>/<owner>/<name>` in a repository of many owners (such as `page/kimnt93/demo`), or the older `data/<name>`, `execution/<name>` or `broker/<name>` of a package. Without it the plugin is at the root ([14_plugins.md](14_plugins.md) §2).
 - A refusal is `vt.error.v1` (`CONFIG_ERROR` or `DATA_ERROR`, exit 1). With `--ndjson` the
   progress stages are `resolve`, `inspect`, `stage`, `check`, `install` and `verify`, and the source
   line printed before pip runs is a `notice` event.

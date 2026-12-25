@@ -1,4 +1,5 @@
 import type { CatalogItem, CatalogListing, ChangeJobState } from "../../api/plugins";
+import { shownName } from "../../design/contract/pluginIds";
 import { formatAgo } from "../shared/format";
 import { shortCommit } from "./model";
 
@@ -51,15 +52,15 @@ const PLACES = {
   profile: { place: "Profiles", address: "/research/profiles", open: "Open Profiles" },
 } as const;
 
-/** "Added to Datasets: VN30 daily is in the list as a community dataset.", and where its button goes; null for any
+/** "Added to Datasets: kimnt93/vn30 is in the list as a community dataset.", and where its button goes; null for any
  * other kind. */
-export function addedTo(item: Pick<CatalogItem, "kind" | "title" | "tier"> | null): AddedTo | null {
+export function addedTo(item: Pick<CatalogItem, "kind" | "id" | "tier"> | null): AddedTo | null {
   if (item === null || (item.kind !== "dataset" && item.kind !== "profile")) {
     return null;
   }
   const { place, address, open } = PLACES[item.kind];
   const community = item.tier === "official" ? "" : "community ";
-  return { text: `Added to ${place}: ${item.title} is in the list as a ${community}${item.kind}.`, address, open };
+  return { text: `Added to ${place}: ${shownName(item.id, item.tier)} is in the list as a ${community}${item.kind}.`, address, open };
 }
 
 /** A package change that ended asks for a restart when its result says so. */
@@ -76,12 +77,12 @@ export function newVersions(before: ReadonlyMap<string, string>, listing: Catalo
   return listing.entries.filter((item) => before.has(item.id) && before.get(item.id) !== item.latest).map((item) => item.id);
 }
 
-/** "kimnt93/vn30 1.1.0, equitysi/yahoo-chart 1.0.1" for the notice. */
+/** "kimnt93/vn30 1.1.0, yahoo-chart 1.0.1" for the notice. */
 export function newsText(ids: readonly string[], listing: CatalogListing | null): string {
   return ids
     .flatMap((id) => {
       const item = listing?.entries.find((candidate) => candidate.id === id);
-      return item ? [`${item.title} ${item.latest}`] : [];
+      return item ? [`${shownName(item.id, item.tier)} ${item.latest}`] : [];
     })
     .join(", ");
 }

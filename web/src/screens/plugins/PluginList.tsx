@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 import type { CatalogItem, ChangeAction } from "../../api/plugins";
+import { shownName, shownParts } from "../../design/contract/pluginIds";
 import { Badge, Button, CopyCode, Menu, ProgressBar, Stack, Table, Text, type Column, type MenuGroup } from "../../design/primitives";
 import { doneTitle, STAGE_TEXT, stagesOf, stripText, type Job } from "./change";
-import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, ownerOf, primaryOf, slugOf, statusOf, versionChoices, type Offer } from "./model";
+import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, primaryOf, statusOf, versionChoices, type Offer } from "./model";
 import { KindChip, OwnerBadge, PluginId } from "./parts/Badges";
 
 // The catalog list (PLG-15, the PLG-05 and PLG-29 designs): one dense table, one row per item of the community
-// repository. A row says what it is (title, id, the tier badge and the kind chip, the summary), what is installed, the
+// repository. A row says what it is (title, shown name, the tier badge and the kind chip, the summary), what is installed, the
 // latest, how it stands, and what a click does. A plugin that changes by click has Install or Update, the version menu
 // (an older version is the roll back, Show yanked reveals the withdrawn ones) and Open, Pin and Remove; nothing changes
 // before the review's own button. A kind that does not change by click here shows its command with Copy instead.
@@ -79,7 +80,7 @@ function Entry({ item, cover, onDetail }: { item: CatalogItem; cover: PluginList
         {onDetail ? <Button variant="link" label={item.title} onPress={() => onDetail(item)} /> : <Text weight="medium">{item.title}</Text>}
         <Stack direction="row" gap={2} align="center" wrap>
           <Text variant="mono" size="sm">
-            <PluginId owner={ownerOf(item.id)} name={slugOf(item.id)} />
+            <PluginId {...shownParts(item.id, item.tier)} />
           </Text>
           <OwnerBadge tier={item.tier} />
           <KindChip kind={item.kind} />
@@ -134,7 +135,7 @@ function Actions(props: PluginListProps & { item: CatalogItem }) {
   if (!isClickable(offer)) {
     // No change control: the command a person types, with Copy. The page says why once, above the list.
     const line = cliLine(item, item.latest);
-    return <CopyCode label={`Install command for ${item.title}`} value={line} wrap copied={props.copied === line} onCopy={() => props.onCopy(line)} />;
+    return <CopyCode label={`Install command for ${shownName(item.id, item.tier)}`} value={line} wrap copied={props.copied === line} onCopy={() => props.onCopy(line)} />;
   }
   const primary = primaryOf(item, props.broken?.has(item.id) ?? false);
   return (
@@ -145,7 +146,7 @@ function Actions(props: PluginListProps & { item: CatalogItem }) {
             variant={primary.tone}
             size="sm"
             label={primary.label}
-            context={item.title}
+            context={shownName(item.id, item.tier)}
             disabled={primary.off !== null}
             onPress={() => props.onChange(primary.action, item, primary.version)}
           />
@@ -181,7 +182,7 @@ function VersionMenu({ item, showYanked, onChange, onToggleYanked }: PluginListP
   ];
   return (
     <Menu
-      label={`Version of ${item.title}`}
+      label={`Version of ${shownName(item.id, item.tier)}`}
       text="Version"
       groups={groups}
       onPick={(id) => {
@@ -217,7 +218,7 @@ function RowMenu({ item, pinning, offerOf, onChange, onPin, onOpen }: PluginList
   ];
   return (
     <Menu
-      label={`More for ${item.title}`}
+      label={`More for ${shownName(item.id, item.tier)}`}
       iconOnly
       icon="more"
       look="ghost"
@@ -237,6 +238,7 @@ function RowMenu({ item, pinning, offerOf, onChange, onPin, onOpen }: PluginList
 
 /** A change that runs, ended or failed after its modal was closed: it stays in its row. */
 export function Strip({ item, job, onChange, onDismissJob }: Pick<PluginListProps, "onChange" | "onDismissJob"> & { item: CatalogItem; job: Job }) {
+  const name = shownName(item.id, item.tier);
   if (job.state === "running") {
     const stages = stagesOf(job);
     const at = stages.findIndex((stage) => stage.state === "running");
@@ -245,7 +247,7 @@ export function Strip({ item, job, onChange, onDismissJob }: Pick<PluginListProp
         <Text size="sm" announce>
           {stripText(job)}
         </Text>
-        <ProgressBar label={`Progress of ${item.title}`} value={Math.max(0, at) / stages.length} />
+        <ProgressBar label={`Progress of ${name}`} value={Math.max(0, at) / stages.length} />
       </Stack>
     );
   }
@@ -255,7 +257,7 @@ export function Strip({ item, job, onChange, onDismissJob }: Pick<PluginListProp
         <Text size="sm" tone="muted" announce>
           Cancelled: nothing was changed.
         </Text>
-        <Button variant="ghost" size="sm" label="Dismiss" context={item.title} onPress={() => onDismissJob(item.id)} />
+        <Button variant="ghost" size="sm" label="Dismiss" context={name} onPress={() => onDismissJob(item.id)} />
       </Stack>
     );
   }
@@ -263,9 +265,9 @@ export function Strip({ item, job, onChange, onDismissJob }: Pick<PluginListProp
     return (
       <Stack direction="row" gap={2} align="center" wrap>
         <Text tone="success" announce>
-          {doneTitle({ action: job.request.action, id: item.id, version: job.request.version })}
+          {doneTitle({ action: job.request.action, id: item.id, tier: item.tier, version: job.request.version })}
         </Text>
-        <Button variant="ghost" size="sm" label="Dismiss" context={item.title} onPress={() => onDismissJob(item.id)} />
+        <Button variant="ghost" size="sm" label="Dismiss" context={name} onPress={() => onDismissJob(item.id)} />
       </Stack>
     );
   }
@@ -275,8 +277,8 @@ export function Strip({ item, job, onChange, onDismissJob }: Pick<PluginListProp
         {`Failed at ${job.stage ? STAGE_TEXT[job.stage] : "the first step"}: ${job.error ?? ""}`}
       </Text>
       <Stack direction="row" gap={2} wrap>
-        <Button variant="secondary" size="sm" label="Try again" context={item.title} onPress={() => onChange(job.request.action, item, job.request.version)} />
-        <Button variant="ghost" size="sm" label="Dismiss" context={item.title} onPress={() => onDismissJob(item.id)} />
+        <Button variant="secondary" size="sm" label="Try again" context={name} onPress={() => onChange(job.request.action, item, job.request.version)} />
+        <Button variant="ghost" size="sm" label="Dismiss" context={name} onPress={() => onDismissJob(item.id)} />
       </Stack>
     </Stack>
   );

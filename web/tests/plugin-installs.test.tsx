@@ -89,6 +89,16 @@ describe("the install section", () => {
     expect(server.api.apply).not.toHaveBeenCalled();
   });
 
+  it("names a row by its title, the shown name and the mark", async () => {
+    draw(fake({ catalog: listing([TIGHT, { ...HELD, id: "equitysi/held", tier: "official" }]) }));
+    await flush();
+    const name = (title: string) => rowOf(title).querySelector("[translate=no][dir=ltr]")?.textContent;
+    expect(name("Held profile")).toBe("held");
+    expect(within(rowOf("Held profile")).getByText("Official - EquitySI")).toBeInTheDocument();
+    expect(name("VN tight")).toBe("kimnt93/vn-tight");
+    expect(within(rowOf("VN tight")).getByText("Community")).toBeInTheDocument();
+  });
+
   it("pairs the page, confirms, follows the percent and the log, says too late to a cancel, and reloads the place", async () => {
     const server = fake();
     const onInstalled = vi.fn();

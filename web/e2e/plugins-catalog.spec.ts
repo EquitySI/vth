@@ -109,6 +109,10 @@ test("the marketplace shows Official for equitysi and Community for any other ow
     await expect(row(page, title).getByText(/Official/)).toHaveCount(0);
   }
   await expect(row(page, "Binance spot").getByText("Official - EquitySI")).toBeVisible();
+  // Under the title: an official one by its name alone, any other as owner and name.
+  await expect(row(page, "Yahoo chart").getByText("yahoo-chart", { exact: true })).toBeVisible();
+  await expect(row(page, "Yahoo chart").getByText("equitysi/", { exact: true })).toHaveCount(0);
+  await expect(row(page, "DNSE data").getByText("kimnt93/", { exact: true })).toBeVisible();
   await expect.poll(async () => (await pictures(page)).filter((one) => one.loaded).length).toBeGreaterThanOrEqual(5);
   for (const one of await pictures(page)) expect(one.src.startsWith(`blob:${base}/`)).toBe(true);
   expect(seen.images().length).toBeGreaterThan(0);
@@ -129,7 +133,7 @@ test("the filters are the address, and a title opens the detail with them kept",
   await expect(page.getByText("1 of 6")).toBeVisible();
   await row(page, "DNSE data").getByRole("link", { name: "DNSE data", exact: true }).click();
   await expect(page).toHaveURL(`${base}/plugins/marketplace?item=kimnt93/dnse-data&q=dnse&source=community`);
-  await expect(page.getByRole("heading", { level: 1, name: "DNSE data" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "kimnt93/dnse-data", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Back to the list" }).first().click();
   await expect(page).toHaveURL(`${base}/plugins/marketplace?q=dnse&source=community`);
   await page.reload();
@@ -174,17 +178,17 @@ function typed(line: string): { status: string | null; name: string | null; stde
   return { status: answer.data?.status ?? null, name: answer.data?.name ?? null, stderr: ran.stderr };
 }
 
-for (const [id, version, title] of [
-  ["equitysi/yahoo-chart", "1.0.0", "Yahoo chart"],
-  ["kimnt93/tight-spot", "1.0.0", "Tight spot"],
-  ["kimnt93/vn30", "1.0.0", "VN30 daily"],
+for (const [id, version, name] of [
+  ["equitysi/yahoo-chart", "1.0.0", "yahoo-chart"],
+  ["kimnt93/tight-spot", "1.0.0", "kimnt93/tight-spot"],
+  ["kimnt93/vn30", "1.0.0", "kimnt93/vn30"],
 ] as const) {
   test(`the command line of ${id} ${version} is the one the typed CLI accepts`, async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, permissions: ["clipboard-read", "clipboard-write"] });
     const page = await context.newPage();
     const seen = watch(page);
     await page.goto(`${base}/plugins/marketplace?item=${id}&version=${version}`);
-    await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible({ timeout: 30_000 });
     const method = page.getByRole("region", { name: "How to install" });
     const shown = (await method.getByLabel("Install command", { exact: true }).innerText()).trim();
     await method.getByRole("button", { name: "Copy Install command" }).click();
@@ -200,7 +204,7 @@ for (const [id, version, title] of [
 
 test("a package says why it installs from the terminal, keeps its command, and has no dead button", async ({ browser }) => {
   const { page } = await open(browser, "/plugins/marketplace?item=kimnt93.twap");
-  await expect(page.getByRole("heading", { level: 1, name: "TWAP orders" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { level: 1, name: "kimnt93/twap", exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("region", { name: "How to install" }).getByLabel("Install command", { exact: true })).toHaveText("vth plugins install kimnt93/twap --version 1.0.0");
   // This server runs under the spec, not in the foreground of a terminal: it cannot show a pairing code (no_terminal).
   await expect(page.getByText("vth serve does not run in the foreground of a terminal, so it cannot show a pairing code: run this command in a terminal on this PC.")).toBeVisible();

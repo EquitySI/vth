@@ -18,14 +18,15 @@ the tier of its owner. A connector loaded from a file (``VT_CONNECTORS``) has no
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Iterable, Mapping
 from importlib import metadata
 from typing import Any
 
 from vector_trading.connectors.venues import KNOWN_LIVE, VENUES, Venue
 from vector_trading.extensions import ids
-from vector_trading.extensions.contracts import TIERS
-from vector_trading.extensions.entry import tier_of
+from vector_trading.extensions.ids import tier_of
+from vector_trading.extensions.kinds import TIERS
 
 __all__ = ["READINESS", "owner_fields", "plugin_fields", "venue_list", "with_owners"]
 
@@ -33,10 +34,43 @@ READINESS = ("not_installed", "needs_setup", "ready")
 _CORE = "vector_trading"
 
 
-def _owner_of_distribution(name: str) -> str:
-    from vector_trading.services import plugin_packages
+def _modules(row: Mapping[str, Any]) -> list[str]:
+    """The modules of the loaded classes of a ``connectors list`` row."""
+    return [str(h.get("module") or "") for h in row.get("halves") or []]
 
-    return plugin_packages.identity(name).owner
+
+def _provides(dist: metadata.Distribution, tops: frozenset[str]) -> set[str]:
+    """The names of ``tops`` that ``dist`` installs, by the rule of
+    ``metadata.packages_distributions``: its ``top_level.txt``, else its files."""
+    declared = (dist.read_text("top_level.txt") or "").split()
+    if declared:
+        return set(tops.intersection(declared))
+    record = dist.read_text("RECORD")
+    if record is not None and not any(top in record for top in tops):
+        return set()  # most packages: their files are neither parsed nor looked up on disk
+    found = set()
+    for path in dist.files or ():
+        name = path.parts[0] if len(path.parts) > 1 else inspect.getmodulename(path) or str(path)
+        if name in tops:
+            found.add(name)
+    return found
+
+
+def _packages_of(rows: Iterable[Mapping[str, Any]]) -> dict[str, list[str]]:
+    """``metadata.packages_distributions()`` for the top-level packages of the connectors in
+    ``rows``. Core needs none, so no package is read while every connector is core's; the answer
+    is read anew each time, so an install or a removal shows at once."""
+    tops = frozenset(m.split(".", 1)[0] for row in rows for m in _modules(row) if m) - {_CORE}
+    found: dict[str, list[str]] = {}
+    if tops:
+        for dist in metadata.distributions():
+            for top in _provides(dist, tops):
+                found.setdefault(top, []).append(dist.metadata["Name"])
+    return found
+
+
+def _owner_of_distribution(name: str) -> str:
+    return ids.identity(name).owner
 
 
 def _owner_of_module(
@@ -69,10 +103,9 @@ def _installed_tier(owner: str, distribution: str | None) -> str:
 
 def owner_fields(row: Mapping[str, Any], packages: Mapping[str, list[str]]) -> dict[str, Any]:
     """``{owner, tier}`` of one ``connectors list`` row; ``packages`` is
-    ``importlib.metadata.packages_distributions()``."""
+    ``importlib.metadata.packages_distributions()``, or its part for the rows (``_packages_of``)."""
     if row.get("installed"):
-        modules = [str(h.get("module") or "") for h in row.get("halves") or []]
-        owners = {_owner_of_module(m, packages) for m in modules if m}
+        owners = {_owner_of_module(m, packages) for m in _modules(row) if m}
         owner, distribution = owners.pop() if len(owners) == 1 else (None, None)
         tier = TIERS[1] if owner is None else _installed_tier(owner, distribution)
         return {"owner": owner, "tier": tier}
@@ -83,7 +116,8 @@ def owner_fields(row: Mapping[str, Any], packages: Mapping[str, list[str]]) -> d
 
 def with_owners(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """``connectors list`` rows with their ``owner`` and ``tier`` added."""
-    packages = metadata.packages_distributions()
+    rows = list(rows)
+    packages = _packages_of(rows)
     return [{**row, **owner_fields(row, packages)} for row in rows]
 
 
@@ -93,8 +127,7 @@ def _distribution(
     """The distribution that ships the venue's live connector: the one its module comes from when
     it is installed, else the package the table names; ``None`` for core and a planned venue."""
     if live is not None and live.get("installed"):
-        modules = [str(h.get("module") or "") for h in live.get("halves") or []]
-        tops = sorted({m.split(".", 1)[0] for m in modules if m} - {_CORE})
+        tops = sorted({m.split(".", 1)[0] for m in _modules(live) if m} - {_CORE})
         found = sorted(packages.get(tops[0]) or []) if len(tops) == 1 else []
         return found[0] if found else None
     return KNOWN_LIVE.get(venue.live)
@@ -106,13 +139,12 @@ def plugin_fields(
     """``{plugin, restart_pending}`` of a venue row (CCR-41-14): the catalog id of the package
     that ships its live connector (``equitysi.connectors``), and whether that package changed after
     this process started."""
-    from vector_trading.services import plugin_packages
     from vector_trading.services.plugin_review_facts import restart_pending
 
     name = _distribution(venue, live, packages)
     if name is None:
         return {"plugin": None, "restart_pending": False}
-    return {"plugin": plugin_packages.identity(name).id, "restart_pending": restart_pending(name)}
+    return {"plugin": ids.identity(name).id, "restart_pending": restart_pending(name)}
 
 
 def _readiness(venue: Venue, live: Mapping[str, Any] | None, accounts: int) -> tuple[str, str]:
@@ -132,7 +164,7 @@ def venue_list(
     """The venue rows from the ``connectors list`` rows and the account views of
     ``connectors accounts``. A planned venue is the maintainer's."""
     rows = {str(row["id"]): row for row in connectors}
-    packages = metadata.packages_distributions()
+    packages = _packages_of(rows.values())
     used: dict[str, int] = {}
     for account in accounts:
         connector = str(account.get("key") or "").split(":", 1)[0]
