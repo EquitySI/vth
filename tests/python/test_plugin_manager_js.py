@@ -273,16 +273,9 @@ def test_a_manifest_name_that_climbs_is_refused(home: Path, tmp_path: Path, name
     _refuse(repo, "has no valid vth-plugin.json: .*name must be")
 
 
-def test_the_manifest_name_must_be_the_folder_and_the_typed_name(
-    home: Path, tmp_path: Path
-) -> None:
+def test_the_manifest_name_must_be_the_typed_name(home: Path, tmp_path: Path) -> None:
     repo = _repo(tmp_path / "p", {**_plugin(), **_plugin("other-folder")})
-    _refuse(
-        repo,
-        "is in the folder other-folder, but its manifest names the plugin fixture-chart",
-        "other-folder",
-        NAME,
-    )
+    _refuse(repo, "holds the plugin 'fixture-chart', not other-folder", NAME, "other-folder")
     _refuse(repo, "holds the plugin 'fixture-chart', not typed-name", NAME, "typed-name")
 
 

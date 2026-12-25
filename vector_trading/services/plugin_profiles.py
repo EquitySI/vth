@@ -45,6 +45,7 @@ __all__ = [
     "install_profile",
     "origin_of",
     "pin_record",
+    "place_profile",
     "record_of",
     "records_dir",
     "remove_profile",
@@ -181,17 +182,40 @@ def install_profile(
         item, chosen.folder, "profile.yaml", PROFILE_BYTES,
         beside=frozenset() if src else frozenset({"assets"}), commit=chosen.commit,
     )  # fmt: skip
+    return place_profile(
+        item.id, chosen.version, commit, text, src=src,
+        source={"id": item.source.id, "url": item.source.url}, settings=settings, dry_run=dry_run,
+        notice=notice, action=action,
+    )  # fmt: skip
+
+
+def place_profile(
+    item_id: str,
+    version: str,
+    commit: str | None,
+    text: str,
+    *,
+    src: bool,
+    source: dict[str, Any],
+    settings: Settings,
+    dry_run: bool,
+    notice: Callable[[str], None],
+    action: str = "install",
+) -> dict[str, Any]:
+    """Check the ``profile.yaml`` ``text`` of ``version`` and write its setup object to the profiles
+    folder. ``src`` says it is the file of a ``src/`` folder, which states its version; ``source``
+    is what the record says of where it came from (``commit`` is ``None`` for a local folder)."""
     found = parse_profile_file(text, src=src)
-    if src and found.version != chosen.version:
-        raise other_version(item.id, chosen.version, commit, found.version)
+    if src and found.version != version:
+        raise other_version(item_id, version, str(commit), found.version)
     market_id, setup = _validate(found, settings)
     target = settings.profiles_dir / f"{market_id}.yaml"
-    mine = record_of(item.id)
+    mine = record_of(item_id)
     held = profiles.profile_files(settings).get(market_id)
     if held is not None and not held.builtin and (mine is None or held.path.name != target.name):
         raise ConfigError(
             f"the profiles folder already holds {market_id} ({held.path.name}), which vth did not "
-            f"install from {item.id}; nothing was written"
+            f"install from {item_id}; nothing was written"
         )
     if (
         mine is not None
@@ -200,41 +224,41 @@ def install_profile(
     ):
         raise ConfigError(
             f"{target.name} was changed after vth installed it; nothing was written. Move your "
-            "copy away first if you want the catalog's"
+            f"copy away first if you want the one of {item_id}"
         )
     other = next((r for r in _records() if r["market_id"] == market_id), None)
-    if other is not None and other.get("id") != item.id:
+    if other is not None and other.get("id") != item_id:
         raise ConfigError(
             f"{market_id} was installed from {other.get('id')}; remove that first: nothing was "
             "written"
         )
     manifest = {"kind": "profile", "market_id": market_id, "file": target.name}
     before = _state(mine)
-    after = {"version": chosen.version, "commit": commit}
-    notice(f"{item.id} {chosen.version}: market profile {market_id}")
+    after = {"version": version, "commit": commit}
+    notice(f"{item_id} {version}: market profile {market_id}")
     notice(f"writes: {target}")
     if dry_run:
-        return _doc(action, item.id, before, after, "dry_run", manifest)
-    content = f"# installed from {item.id} {chosen.version} {commit}\n{setup}"
+        return _doc(action, item_id, before, after, "dry_run", manifest)
+    data = f"# installed from {item_id} {version} {commit or 'folder'}\n{setup}".encode()
     if (
         mine is not None
-        and mine.get("version") == chosen.version
-        and target.is_file()
-        and hashlib.sha256(target.read_bytes()).hexdigest() == mine.get("sha256")
+        and mine.get("version") == version
+        and mine.get("source") == source
+        and (commit is not None or hashlib.sha256(data).hexdigest() == mine.get("sha256"))
+        and target.is_file()  # what it holds is what vth wrote: checked above
     ):
-        return _doc(action, item.id, before, before, "unchanged", manifest)
-    data = content.encode("utf-8")
+        return _doc(action, item_id, before, before, "unchanged", manifest)
     _write(target, data)
     record = {
-        "schema": RECORD_SCHEMA, "id": item.id, "version": chosen.version, "commit": commit,
-        "source": {"id": item.source.id, "url": item.source.url}, "market_id": market_id,
+        "schema": RECORD_SCHEMA, "id": item_id, "version": version, "commit": commit,
+        "source": source, "market_id": market_id,
         "file": target.name, "sha256": hashlib.sha256(data).hexdigest(),
         "pinned": bool(mine and mine.get("pinned")),
         "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }  # fmt: skip
     _save(market_id, record)
     notice(f"{market_id}: installed; check it with vth profiles validate {market_id}")
-    return _doc(action, item.id, before, after, "changed", manifest)
+    return _doc(action, item_id, before, after, "changed", manifest)
 
 
 def remove_profile(

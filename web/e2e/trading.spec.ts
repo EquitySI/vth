@@ -39,13 +39,17 @@ const rowOf = (page: Page) =>
     .getByRole("row")
     .filter({ has: page.getByRole("rowheader", { name: new RegExp(`^${KEY}\\b`) }) });
 
-/** Halt of the top bar: the one button of a single live account, else the menu of the accounts. */
+/** Halt of the top bar: the one button of a single live account, else the menu of the accounts. The row of the account
+ * has a Halt of its own, so the button is looked for in the top bar, once the bar has read the accounts. */
 async function haltFromTopBar(page: Page) {
-  const single = page.getByRole("button", { name: `Halt ${KEY}` });
-  if (await single.count()) {
-    await single.first().click();
+  const bar = page.getByRole("banner");
+  const single = bar.getByRole("button", { name: `Halt ${KEY}` });
+  const menu = bar.getByRole("button", { name: "Halt an account" });
+  await expect(single.or(menu)).toBeVisible();
+  if (await single.isVisible()) {
+    await single.click();
   } else {
-    await page.getByRole("button", { name: "Halt an account" }).click();
+    await menu.click();
     await page.getByRole("menuitem", { name: new RegExp(KEY) }).click();
   }
 }

@@ -3,13 +3,17 @@
 It plans once, persists the plan, walks it through ``ExecutionAlgo.decide`` and sends every child
 through ``ConnectorService.submit``; an algorithm never sees the service. Terminal states follow
 section 6: ``DONE``, ``EXPIRED`` (with ``EXEC_UNFILLED``) or ``STOPPED``.
+
+A child is in the journal as it was priced before it is handed over, so a rerun repeats exactly
+that order. What a run reports and cancels are the children of the parent, whichever attempt sent
+them (sections 6 and 11).
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import replace
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -106,6 +110,19 @@ def _status(value: Any) -> OrderStatus:
         return OrderStatus.UNKNOWN
 
 
+@dataclass
+class _Family:
+    """The children of one parent, whichever attempt sent them."""
+
+    slices: tuple[Slice, ...]
+    #: What earlier attempts priced, and so may have handed over, by index.
+    priced: Mapping[int, Child]
+    #: The last known status of each child that is known to be sent, by id. A reconcile adds to it.
+    sent: dict[str, OrderStatus]
+    #: What this attempt handed over.
+    children: list[ChildState] = field(default_factory=list)
+
+
 class ExecutionRuntime:
     """Plan, persist, decide, submit and reconcile one parent order."""
 
@@ -159,6 +176,14 @@ class ExecutionRuntime:
         attempt = journal.next_attempt(rows, parent.parent_id)
         profile = self._profile(algo, parent, history)
         persisted = journal.plan(rows, parent.parent_id, digest)
+        family = _Family(
+            slices=slices,
+            priced=journal.priced(rows, parent.parent_id, slices),
+            sent={
+                client_order_id: _status(word)
+                for client_order_id, word in journal.sent(rows, parent.parent_id).items()
+            },
+        )
         if persisted is None:
             journal.append(
                 plan_document(
@@ -173,7 +198,7 @@ class ExecutionRuntime:
             return await self._dry_run(
                 parent, algo, slices, journal, attempt, digest, profile, history
             )
-        return await self._live(parent, algo, slices, journal, attempt, digest, profile, history)
+        return await self._live(parent, algo, family, journal, attempt, digest, profile, history)
 
     # ------------------------------------------------------------------ planning
 
@@ -322,38 +347,30 @@ class ExecutionRuntime:
         self,
         parent: ParentOrder,
         algo: ExecutionAlgo,
-        slices: tuple[Slice, ...],
+        family: _Family,
         journal: ExecJournal,
         attempt: int,
         digest: str,
         profile: str,
         history: History,
     ) -> dict[str, Any]:
+        slices, children = family.slices, family.children
         started_at = self._clock()
         journal.append(
             self._row("run_started", parent, attempt, started_at, dry_run=False, profile=profile)
         )
         report = self._report(parent, attempt, slices, digest, journal, profile, dry_run=False)
         statuses = ["not_sent"] * len(slices)
-        children: list[ChildState] = []
         own_ids: dict[str, bool] = {}
         first_reference: str | None = None
         filled = Decimal("0")
+        done = False
         if attempt > 1:
-            prior = tuple(
-                ChildState(
-                    index=item.index,
-                    client_order_id=_child_id(parent.parent_id, item.index),
-                    qty=item.qty,
-                    price=item.price,
-                    status=OrderStatus.UNKNOWN,
-                )
-                for item in slices
-            )
-            filled, _per_child, _open = await self._reconcile(parent, prior)
+            filled, _per_child, _open = await self._reconcile(parent, family)
+            done = filled == parent.qty
         index = 0
         steps = 0
-        while True:
+        while not done:  # a parent that is filled already has nothing left to send
             steps += 1
             if steps > len(slices) * 8 + 64:
                 raise ExecutionParam(
@@ -361,7 +378,7 @@ class ExecutionRuntime:
                     details={"field": "algo", "value": algo.name},
                 )
             at = self._clock()
-            if index < len(slices) and at >= parent.window.end:
+            if at >= parent.window.end:
                 break
             try:
                 snapshot = await self._snapshot(parent, at, history)
@@ -378,13 +395,15 @@ class ExecutionRuntime:
                     error,
                     index,
                     halted=isinstance(error, AccountHalted),
-                    children=children,
+                    family=family,
                 )
             if first_reference is None:
                 first_reference = _money(snapshot.reference_price)
             if algo.name in _TOUCH_ALGOS:
                 reason = quote_error_reason(snapshot.quote, at, self.max_quote_age)
                 if reason is not None:
+                    if self._clock() >= parent.window.end:
+                        break  # nothing is to be priced any more, only orders to cancel (EXE-R11)
                     unsupported = reason == "missing" and not self.service.supports_quote(
                         parent.account
                     )
@@ -406,8 +425,7 @@ class ExecutionRuntime:
                             halted=False,
                         )
                     )
-                    filled, per_child, open_status = await self._reconcile_quiet(parent, children)
-                    self._fill_report(report, children, per_child, open_status)
+                    filled = await self._report_fills(parent, family, report, statuses)
                     report["state"] = "STOPPED"
                     report["reference_price"] = first_reference
                     report["errors"].append(
@@ -418,7 +436,7 @@ class ExecutionRuntime:
                             "exit_code": 1,
                         }
                     )
-                    return self._finish_totals(report, statuses, children, filled)
+                    return self._finish_totals(report, statuses, filled)
             state = ParentState(
                 parent=parent,
                 attempt=attempt,
@@ -440,6 +458,8 @@ class ExecutionRuntime:
             if isinstance(decision, Finish):
                 break
             if isinstance(decision, Refuse):
+                if self._clock() >= parent.window.end:
+                    break  # as above
                 journal.append(
                     self._row(
                         "run_stopped",
@@ -452,8 +472,7 @@ class ExecutionRuntime:
                         halted=False,
                     )
                 )
-                filled, per_child, open_status = await self._reconcile_quiet(parent, children)
-                self._fill_report(report, children, per_child, open_status)
+                filled = await self._report_fills(parent, family, report, statuses)
                 report["state"] = "STOPPED"
                 report["reference_price"] = first_reference
                 report["errors"].append(
@@ -466,17 +485,38 @@ class ExecutionRuntime:
                         "exit_code": 1,
                     }
                 )
-                return self._finish_totals(report, statuses, children, filled)
+                return self._finish_totals(report, statuses, filled)
             if not isinstance(decision, Send):
                 continue  # pragma: no cover - the union is exhaustive
-            child = decision.child
+            self._check_child(parent, decision.child, slices, index)
+            # An earlier attempt may have handed this child over: it is repeated as it was priced
+            # then, or the service would see another order under the same id (EXE-R1).
+            repeated = family.priced.get(index)
+            child = decision.child if repeated is None else repeated
             self._check_child(parent, child, slices, index)
             client_order_id = _child_id(parent.parent_id, index)
             try:
                 await self._cancel_own(parent, journal, attempt, at, own_ids, before_slice=True)
                 request = self._request(parent, child)
-                # The market data, the algorithm and the cancels took their time since `at`.
-                # Nothing may wait between this reading and the submit (EXE-R10).
+                if repeated is None:
+                    if self._clock() >= parent.window.end:
+                        break  # held back: it is not even written down
+                    journal.append(
+                        self._row(
+                            "slice_priced",
+                            parent,
+                            attempt,
+                            at,
+                            index=index,
+                            client_order_id=client_order_id,
+                            qty=str(child.qty),
+                            price=_money(child.price),
+                            order_type=child.order_type.value,
+                            tif=child.tif.value,
+                        )
+                    )
+                # The market data, the algorithm, the cancels and the journal took their time since
+                # `at`. Nothing may wait between this reading and the submit (EXE-R10).
                 if self._clock() >= parent.window.end:
                     break
                 result = await self.service.submit(
@@ -523,7 +563,7 @@ class ExecutionRuntime:
                     error,
                     index,
                     halted=True,
-                    children=children,
+                    family=family,
                 )
             except ConnectorError as error:
                 return await self._stop(
@@ -536,7 +576,7 @@ class ExecutionRuntime:
                     error,
                     index,
                     halted=isinstance(error, AccountHalted),
-                    children=children,
+                    family=family,
                 )
             ack = result.get("ack") or {}
             status = _status(ack.get("status"))
@@ -570,14 +610,26 @@ class ExecutionRuntime:
 
         # The sending phase is over: wait out resting children, cancel our own, reconcile.
         at = self._clock()
-        filled, per_child, open_status = await self._reconcile(parent, children)
+        filled, per_child, open_status = await self._reconcile(parent, family)
         if open_status:
             if at < parent.window.end:
                 await self._sleep_until(parent.window.end)
                 at = self._clock()
+            whole = {_child_id(parent.parent_id, item.index): True for item in slices}
+            stopped: ConnectorError | None = None
             try:
-                await self._cancel_own(parent, journal, attempt, at, own_ids, before_slice=False)
+                unknown = await self._cancel_own(
+                    parent, journal, attempt, at, whole, before_slice=False
+                )
             except ConnectorError as error:
+                stopped = error
+            else:
+                filled, per_child, open_status = await self._reconcile(parent, family)
+                # The venue does not know an order that it still lists: nobody can say that it
+                # was cancelled, so this is a venue error and not the end of the order.
+                still_open = sorted(unknown.keys() & open_status.keys())
+                stopped = unknown[still_open[0]] if still_open else None
+            if stopped is not None:
                 return await self._stop(
                     parent,
                     journal,
@@ -585,13 +637,12 @@ class ExecutionRuntime:
                     at,
                     report,
                     statuses,
-                    error,
-                    index,
-                    halted=isinstance(error, AccountHalted),
-                    children=children,
+                    stopped,
+                    len(slices),
+                    halted=isinstance(stopped, AccountHalted),
+                    family=family,
                 )
-            filled, per_child, open_status = await self._reconcile(parent, children)
-        self._fill_report(report, children, per_child, open_status)
+        self._fill_report(report, statuses, family, per_child, open_status)
         report["reference_price"] = first_reference
         report["filled_qty"] = str(filled)
         report["unfilled_qty"] = str(max(Decimal("0"), parent.qty - filled))
@@ -635,7 +686,7 @@ class ExecutionRuntime:
                 }
             )
         report["state"] = state_name
-        final = self._finish_totals(report, statuses, children, filled)
+        final = self._finish_totals(report, statuses, filled)
         if state_name == "EXPIRED":
             # The report is assembled here, so the error carries it: Spec 35 §10 says
             # ``error.details`` is the full ``vt.exec.run.v1`` document.
@@ -752,21 +803,23 @@ class ExecutionRuntime:
         own: dict[str, bool],
         *,
         before_slice: bool,
-    ) -> None:
-        """Cancel the runtime's own open children through the service; every cancel is audited.
+    ) -> dict[str, UnknownOrderState]:
+        """Cancel the parent's own open children through the service; every cancel is audited.
 
         Before a slice only the prior GTC children are cancelled (``limit`` and the join side of
-        ``best-bid-ask``); at the window end every own open child is, because a resting DAY
-        order is also a write that must not outlive the parent.
+        ``best-bid-ask``); at the window end every own open child is, whichever attempt sent it,
+        because a resting DAY order is also a write that must not outlive the parent. Returns the
+        ``ORDER_UNKNOWN`` answers by id: mostly the child was filled a moment before.
         """
+        unknown: dict[str, UnknownOrderState] = {}
         if not own:
-            return
+            return unknown
         if self.service.halted(parent.account):
             # A halt stops every venue write, and a cancel is a write; the next submit raises
             # CONNECTOR_HALTED and the report lists the resting children instead.
-            return
+            return unknown
         if before_slice and not any(own.values()):
-            return
+            return unknown
         open_rows = await self.service.open_orders(parent.account)
         open_ids = {str(row.get("client_order_id")) for row in open_rows}
         for client_order_id in sorted(own):
@@ -776,7 +829,8 @@ class ExecutionRuntime:
                 continue
             try:
                 await self.service.cancel(parent.account, client_order_id)
-            except UnknownOrderState:
+            except UnknownOrderState as error:
+                unknown[client_order_id] = error
                 own.pop(client_order_id, None)
                 continue
             journal.append(
@@ -790,12 +844,14 @@ class ExecutionRuntime:
                 )
             )
             own.pop(client_order_id, None)
+        return unknown
 
     async def _reconcile(
-        self, parent: ParentOrder, children: Sequence[ChildState]
+        self, parent: ParentOrder, family: _Family
     ) -> tuple[Decimal, dict[str, Decimal], dict[str, OrderStatus]]:
-        """The service's own fills and open orders; never an estimate."""
-        own = {child.client_order_id: child for child in children}
+        """The service's own fills and open orders of every child of the plan, whichever attempt
+        sent it; never an estimate."""
+        own = [_child_id(parent.parent_id, item.index) for item in family.slices]
         open_rows = await self.service.open_orders(parent.account)
         open_status = {
             str(row.get("client_order_id")): _status(row.get("status"))
@@ -819,43 +875,81 @@ class ExecutionRuntime:
             if not rows or next_cursor == cursor:
                 break
             cursor = None if next_cursor is None else str(next_cursor)
+        for key in own:
+            if key in open_status or per_child[key] > 0:
+                family.sent.setdefault(key, open_status.get(key, OrderStatus.UNKNOWN))
         return sum(per_child.values(), Decimal("0")), per_child, open_status
 
     def _fill_report(
         self,
         report: dict[str, Any],
-        children: Sequence[ChildState],
+        statuses: list[str],
+        family: _Family,
         per_child: dict[str, Decimal],
         open_status: dict[str, OrderStatus],
     ) -> None:
-        for child in children:
-            row = report["slices"][child.index]
-            filled_qty = per_child.get(child.client_order_id, Decimal("0"))
+        children = {child.index: child for child in family.children}
+        for item in family.slices:
+            row = report["slices"][item.index]
+            client_order_id = row["client_order_id"]
+            filled_qty = per_child.get(client_order_id, Decimal("0"))
             row["filled_qty"] = str(filled_qty)
-            if child.client_order_id in open_status:
-                row["order_status"] = open_status[child.client_order_id].value
-            elif filled_qty == child.qty:
+            child = children.get(item.index)
+            status = child.status if child is not None else family.sent.get(client_order_id)
+            if statuses[item.index] == "not_sent":
+                repeated = family.priced.get(item.index)
+                if status is not None:
+                    statuses[item.index] = row["plan_status"] = "duplicate"
+                    row["duplicate"] = True
+                elif repeated is not None:
+                    row["error"] = (
+                        "an earlier attempt may have sent this child; the venue lists no open "
+                        "order and no fill of it."
+                    )
+                if repeated is not None:
+                    row["price"] = _money(repeated.price)
+            if status is None:
+                continue  # as far as anybody knows it was never sent
+            if row["order_status"] is None:
+                row["order_status"] = status.value
+            if client_order_id in open_status:
+                row["order_status"] = open_status[client_order_id].value
+            elif filled_qty == item.qty:
                 row["order_status"] = OrderStatus.FILLED.value
             elif filled_qty > 0:
                 row["order_status"] = OrderStatus.PARTIALLY_FILLED.value
-            elif row["order_status"] in {item.value for item in _OPEN}:
-                # The child left the open book because this runtime cancelled it (or the venue
+            elif row["order_status"] in {word.value for word in _OPEN}:
+                # The child left the open book because the runtime cancelled it (or the venue
                 # expired it); the reconciled fill is zero, so it was not filled.
                 row["order_status"] = OrderStatus.CANCELED.value
-            elif row["order_status"] is None:
-                row["order_status"] = child.status.value
 
-    async def _reconcile_quiet(
-        self, parent: ParentOrder, children: Sequence[ChildState]
-    ) -> tuple[Decimal, dict[str, Decimal], dict[str, OrderStatus]]:
-        """Reconcile for a report, keeping the stop cause even when a read also fails."""
-        if not children:
-            return Decimal("0"), {}, {}
+    async def _report_fills(
+        self,
+        parent: ParentOrder,
+        family: _Family,
+        report: dict[str, Any],
+        statuses: list[str],
+    ) -> Decimal:
+        """Reconcile for the report of a stopped run, keeping the stop cause even when a read also
+        fails. The report then says so, because its zeros are not what was filled."""
         try:
-            return await self._reconcile(parent, children)
-        except ConnectorError:
+            filled, per_child, open_status = await self._reconcile(parent, family)
+        except ConnectorError as error:
             logger.warning("parent %s: reconcile after stop failed", parent.parent_id)
-            return Decimal("0"), {}, {}
+            report["errors"].append(
+                {
+                    "code": error.code,
+                    "message": (
+                        f"the fills and open orders of parent '{parent.parent_id}' could not be "
+                        f"read, so its filled quantity is not known: {error}"
+                    ),
+                    "details": {**error.details, "field": "filled_qty"},
+                    "exit_code": error.exit_code,
+                }
+            )
+            return Decimal("0")
+        self._fill_report(report, statuses, family, per_child, open_status)
+        return filled
 
     async def _stop(
         self,
@@ -869,11 +963,10 @@ class ExecutionRuntime:
         index: int,
         *,
         halted: bool,
-        children: Sequence[ChildState] = (),
+        family: _Family,
     ) -> dict[str, Any]:
         report["state"] = "STOPPED"
         report["halted"] = halted
-        report["errors"].append(self._error_entry(error, index))
         in_plan = 0 <= index < len(statuses)
         if in_plan:
             statuses[index] = "failed"
@@ -907,15 +1000,17 @@ class ExecutionRuntime:
                 halted=halted,
             )
         )
-        filled, per_child, open_status = await self._reconcile_quiet(parent, children)
-        self._fill_report(report, children, per_child, open_status)
-        return self._finish_totals(report, statuses, children, filled)
+        filled = await self._report_fills(parent, family, report, statuses)
+        entry = self._error_entry(error, index)
+        if not in_plan:
+            del entry["slice"]  # a cancel at the end of the run is no slice's
+        report["errors"].append(entry)
+        return self._finish_totals(report, statuses, filled)
 
     def _finish_totals(
         self,
         report: dict[str, Any],
         statuses: list[str],
-        children: Sequence[ChildState],
         filled: Decimal,
     ) -> dict[str, Any]:
         report["totals"] = _totals(statuses, report.get("totals") or {})

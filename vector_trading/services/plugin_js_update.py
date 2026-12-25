@@ -1,5 +1,6 @@
 """``vth plugins js-update``: read again the source the current version of a JS plugin came from
-and, when it holds another version, make it current (Spec 41 section 8.2).
+and, when it holds another version, make it current (Spec 41 section 8.2). An address gives its
+highest release above the current version, or the one ``--to`` names (``plugin_address.follow``).
 
 The old version stays for ``js-use``. A new permission or ``connect`` origin changes nothing until
 ``--accept-changes``. A pinned plugin is refused unless ``--to`` names the version. It reaches the
@@ -11,11 +12,11 @@ recorded, which is checked again as a typed URL is, and for a catalog source, wh
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from pathlib import Path
 from typing import Any
 
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.extensions.catalog import version_key
+from vector_trading.services import plugin_address
 from vector_trading.services.plugin_js_store import (
     Notice,
     Progress,
@@ -43,8 +44,6 @@ from vector_trading.services.plugin_js_versions import (
 from vector_trading.services.plugin_sources import (
     _check_url,
     _clean,
-    _require_git,
-    _resolve_head,
     lookup,
 )
 from vector_trading.services.plugin_sources.base import PluginSource
@@ -54,27 +53,20 @@ __all__ = ["js_update"]
 
 
 def _source_of_update(name: str, record: dict[str, Any] | None) -> dict[str, Any] | None:
-    """The arguments of ``stage`` that read again what the current version came from (a former
-    address of a repository of the catalog at its present one); ``None`` for a catalog, whose next
-    version is read by ``stage_from_catalog``."""
+    """The recorded address or folder that the current version came from; ``None`` for a catalog,
+    whose next version is read by ``stage_from_catalog``."""
     if record is None:
         raise ConfigError(f"{name} has no record of where it came from; install it again.")
-    source = record["source"]
+    source: dict[str, Any] = record["source"]
     kind = source.get("kind")
     if kind == "catalog":
         return None
-    if kind == "git":
-        url = _check_url(lookup.address(str(source.get("url", ""))))
-        return {"url": url, "folder": _pj()._check_name(str(source.get("folder", "")))}
-    if kind == "folder":
-        where = Path(str(source.get("path", "")))
-        if not where.is_absolute() or not where.is_dir():
-            raise ConfigError(f"the folder {_clean(str(where), 200)} is gone; install it again.")
-        return {"path": where}
-    raise ConfigError(
-        f"{name} was installed from a {_clean(str(kind), 20)} source: it is updated from there, "
-        "not from a folder or a repository."
-    )
+    if kind not in ("git", "folder"):
+        raise ConfigError(
+            f"{name} was installed from a {_clean(str(kind), 20)} source: it is updated from "
+            "there, not from a folder or a repository."
+        )
+    return source
 
 
 def _update_one(
@@ -84,6 +76,9 @@ def _update_one(
     notice: Notice,
     progress: Progress,
     sources: Sequence[PluginSource] | None = None,
+    *,
+    commit: str | None = None,
+    allow_yanked: bool = False,
 ) -> dict[str, Any]:
     if (renamed := lookup.renamed(name)) is not None:
         raise ConfigError(renamed)
@@ -96,31 +91,39 @@ def _update_one(
             "with --to"
         )
     wanted = None if to in (None, "latest") else _check_version(str(to))
-    args = _source_of_update(name, found.record)
+    source = _source_of_update(name, found.record)
     before = _state(name)
     previous = _manifest_of(name)
-    if args is None:
+    if source is None:
+        if commit is not None or allow_yanked:
+            raise ConfigError(
+                "--commit and --allow-yanked work for a page from an address; for this one, name "
+                "the version in vth plugins install"
+            )
         with stage_from_catalog(
             name, wanted, notice=notice, progress=progress, sources=sources
         ) as (staged, installed):
             same = staged.manifest.version == str(found.current)
             return _take(name, staged, found, wanted, previous, before, same, installed,
                          accept_changes, notice, progress)  # fmt: skip
-    progress("resolve", 5.0, "checking git")
-    if "url" in args:
-        _require_git(args["url"])
-        args["commit"] = _resolve_head(args["url"])
+    held = plugin_address.follow(
+        source, shown=name, installed=str(found.current), at=found.commit, version=wanted,
+        commit=commit, allow_yanked=allow_yanked, head_may_hold=True, check_url=_check_url,
+        notice=notice, progress=progress,
+    )  # fmt: skip
+    if held is None:
+        return _doc("js-update", name, before, before, "unchanged", previous)
+    if held.shape != "page":
+        raise ConfigError(f"{held.where} holds a {held.shape}, not a page")
     progress("inspect", 20.0, "reading the source")
-    with stage(name, **args) as staged:
-        _pj()._announce(
-            _shown(name), args.get("url"), args.get("commit"), args.get("path"), args.get("folder"),
-            staged.manifest, staged.checks, notice,
-        )  # fmt: skip
+    args = plugin_address.stage_args(held)
+    with stage(name, **args, source=held.source) as staged:
+        _pj()._announce(_shown(name), *args.values(), staged.manifest, staged.checks, notice)
         same = staged.manifest.version == str(found.current) and (
-            staged.commit == (found.commit if "url" in args else None)
+            staged.commit == (found.commit if held.url is not None else None)
         )
         return _take(name, staged, found, wanted, previous, before, same, False,
-                     accept_changes, notice, progress)  # fmt: skip
+                     accept_changes, notice, progress, named=commit is not None)  # fmt: skip
 
 
 def _take(
@@ -135,16 +138,19 @@ def _take(
     accept_changes: bool,
     notice: Notice,
     progress: Progress,
+    *,
+    named: bool = False,
 ) -> dict[str, Any]:
     """Make the staged version current, unless it is the current one (``same``) or it widens what
-    the plugin may do and ``accept_changes`` is not given. ``installed``: that version is in the
-    store already from the same files, so it is only made current."""
+    the plugin may do and ``accept_changes`` is not given. Only a version or a commit that a person
+    named (``to``, ``named``) may be older than the current one. ``installed``: that version is in
+    the store already from the same files, so it is only made current."""
     version = staged.manifest.version
     if to is not None and version != to:
         raise ConfigError(f"the source of {name} holds {version}, not {to}")
     current = str(found.current)
     both = _host().valid_version(version) and _host().valid_version(current)
-    if both and to is None and version_key(version) < version_key(current):
+    if both and to is None and not named and version_key(version) < version_key(current):
         raise ConfigError(
             f"the source of {name} holds {version}, which is older than {current}: "
             "name it with --to to go back to it"
@@ -175,6 +181,8 @@ def js_update(
     progress: Progress,
     emit: Callable[[dict[str, Any]], None] | None = None,
     sources: Sequence[PluginSource] | None = None,
+    commit: str | None = None,
+    allow_yanked: bool = False,
 ) -> dict[str, Any]:
     """``vth plugins js-update``: read again the source the current version came from and, when
     it holds another version, make it current; the old version stays for ``js-use``. A new
@@ -184,7 +192,10 @@ def js_update(
     if name is not None:
         name = _pid(name, "js-update", notice)
         with plugin_lock():
-            return _update_one(name, to, accept_changes, notice, progress, sources)
+            return _update_one(
+                name, to, accept_changes, notice, progress, sources, commit=commit,
+                allow_yanked=allow_yanked,
+            )  # fmt: skip
     if to is not None:
         raise ConfigError("--to names one plugin; give its name")
     items: list[dict[str, Any]] = []

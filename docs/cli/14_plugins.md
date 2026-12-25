@@ -17,7 +17,7 @@ Schemas: [07 §4.49 and §4.50](07_json_schemas.md).
 |---|---|---|
 | `vector-trading-connectors` | `connector` | The LIVE halves of the venue connectors (entry point group `vector_trading.connectors`). Live runs place orders through them. |
 | `vector-trading-exec` | `execution` | External execution algorithms (entry point group `vector_trading.execution`). Exec runs choose child orders with them. |
-| any other name, with `--folder` | `dataset`, `execution` or `connector` | A package in a folder of a community repository (section 2.1): a data source (group `vector_trading.sources`), an execution algorithm or a broker connector. |
+| any other name | `dataset`, `execution` or `connector` | A package from the catalog, an address or a local folder (section 2): a data source (group `vector_trading.sources`), an execution algorithm or a broker connector. |
 
 A plugin has one of five kinds: `profile` (a market profile), `connector` (a broker),
 `dataset` (a data source package or a dataset recipe), `execution` (an algorithm) and `page` (a
@@ -26,10 +26,9 @@ JS plugin). The former names still work where you type a kind: `js` and `plugin`
 source ids, algorithm names and package names did not change. A plugin is Python, or HTML and JS
 for a page: vth installs no compiled code.
 
-The two catalog names need no `--folder`. Any other name is accepted only with `--url` and
-`--folder` and a valid `[tool.vth]` manifest in the folder's `pyproject.toml`; otherwise it is an
-unknown name. vth names no repository or host: you type the source every time, an `https://` git
-URL or a local folder.
+A plugin comes from the catalog, by its id (section 10), or from a source you type: an `https://` git
+address or a local folder (section 2). A package other than the two above needs a valid `[tool.vth]`
+manifest in its `pyproject.toml`.
 
 ### The names of plugins
 
@@ -78,6 +77,11 @@ older vth shows as `other`; `vth plugins install <id> --version <version>` build
 source. An item's `kind` is `connector`, `execution`, `dataset` or `profile` (section 11). The table
 starts with Name, Id, Kind and Tier; with `--json` the name a person reads is `display_name`.
 
+A plugin installed from an address or a folder shows that source: `git` with its address, commit and
+folder, or `folder` with its path. `update_available` and `yanked` compare with the catalog only.
+**`list` cannot say that a version installed from an address was yanked since**, because it asks no
+address; `vth plugins update <name>` asks, and says it.
+
 `list` sends nothing itself. When a package is installed, it starts one new Python process that
 loads the installed packages, so their code runs. It never imports plugin code in its own process.
 
@@ -88,47 +92,64 @@ packages). `cli` is the `vth` of this Python environment; start a copied command
 ## 2. Install
 
 ```text
-vth plugins install <name> --url https://<host>/<owner>/<repo> [--commit <40-hex commit>]
-vth plugins install <name> --url https://<host>/<owner>/<repo> --folder <data|execution|broker>/<name> [--commit <40-hex commit>] [--dry-run]
-vth plugins install <name> --url https://<host>/<owner>/<repo> --folder <kind>/<owner>/<name>/<version> [--commit <40-hex commit>] [--dry-run]
-vth plugins install <name> --path <folder>
+vth plugins install [<name>] --url https://<host>/<owner>/<repo> [--version <version> | --commit <40-hex commit>] [--folder <folder>] [--allow-yanked] [--dry-run]
+vth plugins install [<name>] --path <folder> [--dry-run]
 ```
 
-* `--url` must look like `https://<host>/<owner>/<repo>`: no user, password, query, fragment or
-  spaces. Without `--commit`, vth asks git for the default branch head and shows the commit before
-  pip runs. Pin the commit you reviewed with `--commit`. vth always installs a full commit hash,
-  never a branch or a tag.
-* `--path` is a local folder with a `pyproject.toml` whose `[project].name` is the package name.
-  Do not edit the folder while the install runs. It works for the two catalog names only.
-
-Before pip runs, vth reads the source: for a URL, its own clone of the commit from the host you
-typed (nothing is checked out), for a folder, the folder itself. It then prints
-`<name>: <url> at <commit>` (or `<name>: folder <path>`), builds the package into a temporary
-stage, checks the stage in a new Python process, and only then installs it and checks it again. A
-stage that does not load ends with `status: check_failed`, exit code 1, and leaves the environment
-as it was.
+One command installs a plugin of **any of the five kinds** from a repository or from a folder on your
+disk. `vth plugins install <id>` without either takes it from the catalog (section 10).
 
 ```text
-vth plugins install vector-trading-exec --url https://<host>/<owner>/<repo> --commit <commit>
-vth plugins install vector-trading-exec --path ~/src/vector-trading-exec
+vth plugins install --url https://github.com/<you>/<plugin> --dry-run
+vth plugins install --url https://github.com/<you>/<plugin>
+vth plugins install --url https://github.com/<you>/<plugin> --version 1.0.0
+vth plugins install <you>/<plugin> --path ~/src/<plugin>
 ```
 
-### 2.1 A package in a folder: `--folder`
+**Which version.** A release is a git tag `v<version>`, such as `v1.0.0`.
 
-A community repository holds one package per folder: `data/<name>` (a data source),
-`execution/<name>` (an execution algorithm) and `broker/<name>` (a broker connector). Install one
-by the distribution name of its `pyproject.toml` (`[project].name`):
+* Without `--version`, vth takes the highest release that is neither a prerelease nor yanked. A
+  release is yanked when its author adds the tag `yanked/v<version>`; it then installs only with
+  `--version` and `--allow-yanked`.
+* An address without a release installs its newest commit, and vth says so: such an install cannot be
+  rolled back by version. `--commit` takes one exact commit, which must be on a branch or a tag.
+* The version in the plugin's manifest must be the one of the tag; otherwise nothing is installed.
+
+**Where the plugin is.** vth finds it, and its kind, by its manifest: `src/vth-plugin.json` (a page),
+`src/profile.yaml` (a market profile), `src/dataset.json` (a dataset recipe) or `pyproject.toml` (a
+package). They are at the root of the repository, or in the folder `--folder` names (1 to 4 parts). A
+release that keeps its files in a folder `<version>/`, as older ones do, installs too. A place with two
+plugins, or with none, is refused.
+
+**Its name.** From `https://github.com/<login>/<repo>` you may leave the name out: the owner is the
+login, and the name is the one in the manifest, else that of the repository. From any other host, give
+the full id `<owner>/<name>`, or the exact name of a package. A name of `equitysi` is accepted only from
+EquitySI's own address.
+
+`--url` must look like `https://<host>/<owner>/<repo>`: no user, password, query, fragment or spaces.
+vth always installs a full commit hash, never a branch or a tag. Do not edit a `--path` folder while the
+install runs; a symbolic link in it is refused.
+
+**Before anything is installed** vth prints the kind, the id, the version, the commit, the hosts the
+plugin reaches, what it sends and the credentials it asks for. `--dry-run` prints that and installs
+nothing. Read it first: **a connector or an algorithm from an address is code that runs with your
+rights.** A package is then built into a temporary stage, checked there in a new Python process, and only
+then installed and checked again. A stage that does not load ends with `status: check_failed`, exit
+code 1, and leaves the environment as it was. A profile, a recipe and a page run no code on this machine.
+
+### 2.1 A repository of many plugins: `--folder`
 
 ```text
+vth plugins install --url https://github.com/<login>/<community> --folder page/<owner>/<name>
 vth plugins install vth-data-example --url https://<host>/<owner>/<community> --folder data/example --dry-run
-vth plugins install vth-data-example --url https://<host>/<owner>/<community> --folder data/example --commit <commit>
 ```
 
-* `--folder` must match `^(data|execution|broker)/[a-z0-9][a-z0-9-]*$`, with no `.` or `..` and no
-  second slash, or be the folder of an entry or of one of its versions,
-  `<connector|dataset|execution>/<owner>/<name>` with or without `/<version>`. It works only with
-  `--url`. pip gets `"<name> @ git+<url>@<commit>^0#subdirectory=<folder>"`.
-* The folder's `pyproject.toml` must hold a `[tool.vth]` manifest:
+* In a repository of many owners the folder `<kind>/<owner>/<name>` says whose plugin it is, so
+  `page/kimnt93/x` is `kimnt93/x` whatever the address. Another name for it is refused. The older
+  folders `data/<name>`, `execution/<name>` and `broker/<name>` of a package work too.
+* The releases of such a plugin are the tags `<folder>/v<version>`, a yanked one
+  `yanked/<folder>/v<version>`.
+* A package's `pyproject.toml` must hold a `[tool.vth]` manifest:
 
   ```toml
   [tool.vth]
@@ -140,40 +161,37 @@ vth plugins install vth-data-example --url https://<host>/<owner>/<community> --
   ```
 
   The kind must be the one the folder holds (`data` holds `dataset`, `execution` holds
-  `execution`, `broker` holds `connector`; a version folder holds the kind it starts with). The
-  former `kind = "source"` is read as `dataset`. `native` and `languages` are refused: a package
-  is Python only and builds with setuptools.
-* vth reads `<folder>/pyproject.toml` and the files under the folder, not the repository root. The
-  build rule of section 5 applies to that file. The whole commit is still checked: a `.gitmodules`
-  anywhere, a submodule anywhere, a `filter=lfs` in any `.gitattributes`, and a symbolic link
-  under the folder are refused.
-* **Before pip runs** vth prints the source, the exact commit, the folder and the manifest (`kind`,
-  `contract_revision`, `hosts`, `sends`, `credentials`) and the sentence "Install only from a
-  repository you trust". Read them first.
-* `--dry-run` prints all of that, installs nothing, takes no stage and exits 0
-  (`status: dry_run`, `after` is the version and commit an install would give).
+  `execution`, `broker` holds `connector`). The former `kind = "source"` is read as `dataset`.
+  `native` and `languages` are refused: a package is Python only and builds with setuptools.
+* The whole commit is checked, with or without a folder: a `.gitmodules` or a submodule anywhere, and a
+  `filter=lfs` in any `.gitattributes`, are refused; so is a symbolic link among the plugin's files.
+  The build rule of section 5 applies to the package's `pyproject.toml`.
 * The stage must hold exactly the one package that the entry points of the manifest's group name
   and its dist-info; anything else, such as a `vector_trading/` folder, is `check_failed`.
 * The check imports the entry points of the package's group in a new process, offline, and runs the
   conformance function of its kind (`check_source`, `check_algo`, `check_connector`). A finding
   is the `error` of the item. A data source whose id a built-in source already serves is refused.
-* `update` of such a package re-resolves the folder it was built from. `remove` takes the
-  distribution name.
 
-## 3. Update and remove
+## 3. Update, roll back and remove
 
 ```text
-vth plugins update <name> [--commit <40-hex commit>]
+vth plugins update <name> [--version <version> [--allow-yanked] | --commit <40-hex commit>]
 vth plugins remove <name>
 ```
 
-* `update` installs a git source again at its default branch head, or at `--commit`, and rebuilds
-  a folder source from its folder. A package from a catalog moves to its latest version (section
-  10). An editable install, an install by hand or from a package index, and a package that is
-  not installed are refused.
-* The same URL and commit as installed, when the package loads, is `unchanged`: nothing is cloned
-  or built. Removing a package that is not installed is `unchanged` too.
-* `remove` runs `pip uninstall` and checks that a new Python process no longer finds the package.
+* `update` reads the source again that the plugin was installed from. From an address it takes the
+  highest release above the installed one; with none it is `unchanged`. **`--version` names a release,
+  also an older one: that is the rollback.** A plugin installed from a commit, or from an address that
+  had no release then, moves to the highest release when that is higher. A folder is read again as it is
+  now. A plugin from the catalog moves to its latest version (section 10).
+* A pinned plugin (`vth plugins pin <name>`) moves only with `--version`.
+* When the tag of the installed version names another commit now, vth stops: `v1.0.1 of <url> was moved;
+  remove the plugin and install it again if you trust the change`. When the installed version was yanked,
+  `update` says so.
+* An editable install, an install by hand or from a package index, and a package that is not installed are
+  refused.
+* `remove` runs `pip uninstall` for a package and checks that a new Python process no longer finds it.
+  Removing what is not installed is `unchanged`.
 
 ## 4. Who may change plugins, and restart
 
@@ -260,6 +278,10 @@ What these commands send, as the owner allowed it:
 
 > Outbound data (asked for by this issue): `vth plugins install` and `vth plugins update`, typed by a person on their own terminal, run that person's git and pip with the person's own settings, so their proxy, credentials and git programs (such as a credential helper, a hook, or a git filter other than Git LFS) work as in any git or pip command. (1) For an `--url` source, git contacts only the host of the `https://` URL the person typed: `git ls-remote`, a clone by vth that reads the commit's file list, `pyproject.toml` and all of the commit's `.gitattributes` files, and a clone by pip that checks out the default branch, then the commit, and builds it, with git's User-Agent and the person's git credentials for that host; vth makes git refuse redirects, submodules, Git LFS files, every protocol but https, and URLs that the person's git settings rewrite. (2) pip contacts the package indexes the person configured (by default `https://pypi.org/simple/`, with files from `https://files.pythonhosted.org`) and the file hosts they link to, only to download `setuptools`, the one build requirement vth accepts, with pip's standard User-Agent: the versions of pip, Python, the operating system (with its distribution, kernel and libc) and OpenSSL, of setuptools and the Rust compiler when installed, the CPU type, whether it looks like a CI run, and `PIP_USER_AGENT_USER_DATA` if the person set it; `--no-deps` stops runtime dependency downloads. (3) Building and checking the package run the package's own code, as every later load of it does, and vth does not limit what that code sends. `vth plugins remove` sends nothing; `vth plugins list` sends nothing itself and loads the installed packages, whose code (3) covers.
 
+And for the plugins of any kind that you install from an address (section 2):
+
+> For a repository address that a person typed, git also reads from that same host the names of the release tags and the plugin's own files at the chosen commit: the files of a page, `profile.yaml`, `dataset.json` or `pyproject.toml`. No other host is contacted, and nothing about the machine or the installed plugins is sent.
+
 Installing a package runs its code with your rights, as `pip install` by hand does. Trust rests on
 the source you type and the commit shown before pip runs.
 
@@ -277,17 +299,15 @@ machine**.
 ```text
 vth plugins install <owner>/<name> [--version <version>] [--dry-run]
 vth plugins js-install <owner>/<name> --path <folder> [--dry-run]
-vth plugins js-install <owner>/<name> --url https://<host>/<owner>/<repo> --folder <name> [--commit <40-hex commit>] [--dry-run]
+vth plugins js-install <owner>/<name> --url https://<host>/<owner>/<repo> [--folder <folder>] [--commit <40-hex commit>] [--dry-run]
 vth plugins js-remove <owner>/<name>
 vth plugins js-list [--json]
 ```
 
 * A plugin's id is `<owner>/<name>`: the owner's login and the `name` of its `vth-plugin.json`
   (lower-case letters, digits and hyphens, at most 48 characters); `js-install` needs it in full.
-  `install` takes the plugin from the catalog (section 10); `--path` is
-  the folder that holds `vth-plugin.json`, such as a version folder
-  `plugins/<owner>/<name>/<version>`; with `--url`, `--folder` is a plugin's folder at the root of
-  the repository, and it must also be the manifest's `name`.
+  `install` takes the plugin from the catalog (section 10), an address or a folder (section 2);
+  `js-install` reads `--url` and `--path` by the same rules, for a page only.
 * The manifest `vth-plugin.json` (`schema`, `name`, `title`, `version`, `entry`, `icon`,
   `host_api`, `permissions`, `connect`, `sends`) is checked with the same code the host uses. `entry`
   is a relative path to an `.html` file in the folder; `connect` lists exact `wss://host` or
@@ -295,7 +315,7 @@ vth plugins js-list [--json]
 * vth refuses a plugin that holds a symbolic link, a submodule (or a `.gitmodules` anywhere in the
   commit), a `filter=lfs` attribute, a file that is not `.html .js .css .json .svg .png .woff2` or
   `.txt`, a file name outside letters, digits, `.`, `_` and `-`, more than 500 files or more than
-  5 MB in total, a missing or invalid manifest, or a manifest `name` that is not the folder name.
+  5 MB in total, a missing or invalid manifest, or a manifest `name` that is not the one you typed.
 * **Before anything is copied** vth prints the source, the exact commit, the title, version,
   `permissions`, `connect` origins and `sends`, and a `checks:` line with the counts of files,
   bytes, file types, symbolic links and submodules. `--dry-run` stops there and copies nothing.

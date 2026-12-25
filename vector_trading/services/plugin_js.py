@@ -54,7 +54,7 @@ from vector_trading.services.plugin_sources import (
     _submodules,
 )
 
-__all__ = ["js_install", "js_list", "js_remove"]
+__all__ = ["js_install", "js_list", "js_remove", "read_manifest"]
 
 #: The only file types a JS plugin may hold (Spec 41 section 8.2).
 EXTENSIONS = (".html", ".js", ".css", ".json", ".svg", ".png", ".woff2", ".txt")
@@ -125,19 +125,21 @@ def _assess(source: str, files: list[_File]) -> tuple[dict[str, Any], list[str]]
     return checks, [f"{key}: {found[key]}" for key in order if key in found]
 
 
-def _manifest(source: str, name: str, folder: str | None, text: str | None) -> JsPluginManifest:
-    if text is None:
-        raise ConfigError(f"{source} has no {MANIFEST}")
+def read_manifest(source: str, text: str) -> JsPluginManifest:
+    """The manifest ``text`` of ``source`` after every rule; ``ConfigError`` names the source."""
     try:
-        manifest = parse_js_manifest(text)
+        return parse_js_manifest(text)
     except ConfigError as error:
         raise ConfigError(f"{source} has no valid {MANIFEST}: {_clean(str(error), 300)}") from None
+
+
+def _manifest(source: str, name: str, _folder: str | None, text: str | None) -> JsPluginManifest:
+    """The manifest of the plugin ``name``: it decides the name, whatever the folder is called."""
+    if text is None:
+        raise ConfigError(f"{source} has no {MANIFEST}")
+    manifest = read_manifest(source, text)
     if manifest.name != name:
         raise ConfigError(f"{source} holds the plugin '{manifest.name}', not {name}")
-    if folder is not None and manifest.name != folder:
-        raise ConfigError(
-            f"{source} is in the folder {folder}, but its manifest names the plugin {manifest.name}"
-        )
     return manifest
 
 

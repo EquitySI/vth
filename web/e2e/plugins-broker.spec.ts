@@ -262,7 +262,7 @@ test("a plugin without broker.read, or of another owner, gets PERMISSION", async
   }
   // The server refuses the same, so the check does not depend on the page.
   const headers = { "X-Requested-By": "vth-web" };
-  for (const plugin of ["bare", "kimnt93/account"]) {
+  for (const plugin of ["equitysi/bare", "kimnt93/account"]) {
     const refused = await fetch(`${base}/api/v1/broker-read/accounts?plugin=${encodeURIComponent(plugin)}`, { headers });
     expect(refused.status).toBe(403);
     expect((await refused.json()).error.kind).toBe("PERMISSION");

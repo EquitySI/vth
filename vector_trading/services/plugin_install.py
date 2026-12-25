@@ -27,6 +27,7 @@ import filecmp
 import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from vector_trading.errors import ConfigError
@@ -43,7 +44,6 @@ __all__ = [
     "Item",
     "find_item",
     "install",
-    "install_from_url",
     "migrate",
     "pin",
     "read_payload",
@@ -119,6 +119,14 @@ def read_payload(
     url = plugin_packages.git_url(item.source)
     rules._require_git(url)
     commit = rules._resolve_head(url) if commit is None else rules._check_commit(commit)
+    return read_file(url, commit, folder, filename, limit, beside=beside), commit
+
+
+def read_file(
+    url: str, commit: str, folder: str, filename: str, limit: int, *, beside: frozenset[str]
+) -> str:
+    """The text of the one file ``filename`` of ``folder`` of ``url`` at ``commit``, under the rules
+    of ``read_payload``."""
     where = f"{url} at {commit}"
     with rules._clone(url, commit, folder) as (look, tree, blob):
         others = {name: mode for name, mode in tree.root.items() if name != filename}
@@ -135,8 +143,26 @@ def read_payload(
             raise rules._git_failed(url, size)
         if int((size.stdout or "0").strip()) > limit:
             raise ConfigError(f"{folder}/{filename} is larger than {limit} bytes")
-        text = blob(oid)
-    return text, commit
+        return blob(oid)
+
+
+def read_local(path: Path, filename: str, limit: int, *, beside: frozenset[str]) -> str:
+    """The same of the local folder ``path``; no link is followed."""
+    with os.scandir(path) as entries:
+        others = {e.name: e.is_dir(follow_symlinks=False) for e in entries if e.name != filename}
+    try:
+        fd = os.open(path / filename, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        fd = -1
+    if fd < 0 or any(name not in beside or not folder for name, folder in others.items()):
+        if fd >= 0:
+            os.close(fd)
+        raise ConfigError(f"{path} must hold {filename} and nothing else")
+    with os.fdopen(fd, "rb") as file:
+        data = file.read(limit + 1)
+    if len(data) > limit:
+        raise ConfigError(f"{path / filename} is larger than {limit} bytes")
+    return data.decode("utf-8", "replace")
 
 
 def _change_doc(doc: dict[str, Any]) -> dict[str, Any]:
@@ -218,31 +244,6 @@ def _install_item(
     raise ConfigError(f"{item.id} is a {kind} item, which vth cannot install")
 
 
-def install_from_url(
-    name: str,
-    *,
-    url: str | None,
-    commit: str | None,
-    path: str | None,
-    folder: str | None,
-    dry_run: bool,
-    notice: Notice,
-    progress: Progress,
-) -> dict[str, Any]:
-    """``plugin_manager.install`` of a package from a typed address or a folder. A former address of
-    a repository of the catalog is read at its present one."""
-    from vector_trading.services import plugin_manager as pm
-
-    if url is not None:
-        url = lookup.address(url, notice)
-    doc: dict[str, Any] = pm.install(
-        name, url=url, commit=commit, path=path, folder=folder, dry_run=dry_run, notice=notice,
-        progress=progress,
-    )  # fmt: skip
-    source = None if url is None else {"kind": "git", "url": url}
-    return {**doc, "display_name": plugin_packages.shown_name(str(doc["name"]), source)}
-
-
 def _kind_and_key(plugin: names.Named) -> tuple[str, str]:
     if plugin.package is not None:
         return "python", plugin.package
@@ -280,19 +281,30 @@ def typed_name(text: str, command: str, notice: Notice) -> str:
 
 def catalog_name(plugin_id: str) -> str:
     """The display name of a plugin whose files came from the catalog, by its full id."""
-    owner, name = names.split(plugin_id) or ("", plugin_id)
-    return names.display_name(owner, name, lookup.official(owner, lookup.FROM_CATALOG))
+    from vector_trading.services import plugin_address
+
+    return plugin_address.shown_copy(plugin_id, lookup.FROM_CATALOG)
 
 
 def shown_installed(kind: str, key: str) -> str:
     """The display name of an installed package (``python``), profile or dataset, by its record."""
+    from vector_trading.services import plugin_address
+
     if kind == "python":
         from vector_trading.services import plugin_manager as pm
         from vector_trading.services.plugin_check import _source
 
         dist = pm._distribution(key)
         return plugin_packages.shown_name(key, None if dist is None else _source(dist))
-    return catalog_name(key)
+    record = _copies_of(kind).record_of(key)
+    return plugin_address.shown_copy(key, plugin_address.source_of(record))
+
+
+def _copies_of(kind: str) -> Any:
+    """The module that installs profiles, or the one that installs datasets."""
+    from vector_trading.services import plugin_datasets, plugin_profiles
+
+    return plugin_profiles if kind == "profile" else plugin_datasets
 
 
 def update(
@@ -332,8 +344,6 @@ def _update(
     progress: Progress,
     sources: Sequence[PluginSource] | None,
 ) -> dict[str, Any]:
-    if commit is not None and kind != "python":
-        raise ConfigError("--commit works only for a Python package installed from a git URL")
     if kind == "python":
         return plugin_packages.update_package(
             key, version=version, commit=commit, allow_yanked=allow_yanked, notice=notice,
@@ -342,23 +352,27 @@ def _update(
     if kind == "js":
         from vector_trading.services import plugin_js_update
 
-        if allow_yanked:
-            raise ConfigError("--allow-yanked works with vth plugins install of a JS plugin")
         doc = plugin_js_update.js_update(
             key, to=version, accept_changes=False, notice=notice, progress=progress,
-            emit=lambda _doc: None, sources=sources,
+            emit=lambda _doc: None, sources=sources, commit=commit, allow_yanked=allow_yanked,
         )  # fmt: skip
         return _change_doc(doc)
-    item = find_item(key, sources)
-    from vector_trading.services import plugin_datasets, plugin_profiles
+    from vector_trading.services import plugin_address, plugin_datasets, plugin_profiles
 
-    module: Any = plugin_profiles if kind == "profile" else plugin_datasets
-    record = module.record_of(key)
+    record = _copies_of(kind).record_of(key)
     if record is not None and record.get("pinned") and version is None:
         raise ConfigError(
-            f"{item.display_name} is pinned at {record['version']}: run vth plugins unpin "
+            f"{shown_installed(kind, key)} is pinned at {record['version']}: run vth plugins unpin "
             f"{key}, or name the version with --version"
         )
+    if record is not None and plugin_address.source_of(record)["kind"] != "catalog":
+        return _update_copy(
+            kind, key, record, version=version, commit=commit, allow_yanked=allow_yanked,
+            settings=settings, notice=notice, progress=progress,
+        )  # fmt: skip
+    if commit is not None:
+        raise ConfigError("--commit works only for a plugin installed from a git URL")
+    item = find_item(key, sources)
     chosen = choose(item, version, allow_yanked)
     if kind == "profile":
         return plugin_profiles.install_profile(
@@ -368,6 +382,42 @@ def _update(
         item, chosen, settings=settings, dry_run=False, notice=notice, progress=progress,
         action="update",
     )  # fmt: skip
+
+
+def _update_copy(
+    kind: str,
+    plugin_id: str,
+    record: dict[str, Any],
+    *,
+    version: str | None,
+    commit: str | None,
+    allow_yanked: bool,
+    settings: Settings,
+    notice: Notice,
+    progress: Progress,
+) -> dict[str, Any]:
+    """``vth plugins update`` of a profile or a dataset whose ``record`` names an address or a
+    folder."""
+    from vector_trading.services import plugin_address
+    from vector_trading.services import plugin_manager as pm
+    from vector_trading.services.plugin_profiles import _doc, _state
+
+    with pm._locked():
+        found = plugin_address.follow(
+            plugin_address.source_of(record), shown=plugin_id, installed=str(record["version"]),
+            at=record.get("commit"), version=version, commit=commit, allow_yanked=allow_yanked,
+            notice=notice, progress=progress,
+        )  # fmt: skip
+        if found is None:
+            state = _state(record)
+            return _doc("update", plugin_id, state, state, "unchanged")
+        if plugin_address.KINDS.get(found.shape) != kind:
+            raise ConfigError(f"{found.where} holds a {found.shape}, not a {kind}")
+        plugin_address.announce(found, plugin_id, notice)
+        return plugin_address.place(
+            "update", found, plugin_id, settings=settings, dry_run=False, notice=notice,
+            progress=progress,
+        )  # fmt: skip
 
 
 def remove(text: str, *, settings: Settings, notice: Notice, progress: Progress) -> dict[str, Any]:
@@ -409,16 +459,13 @@ def pin(
         else:
             doc = plugin_js_versions.js_pin(key, version, notice=notice, progress=progress)
         return _change_doc(doc)
-    from vector_trading.services import plugin_datasets, plugin_profiles
-
     result: dict[str, Any]
     if kind == "python" and unpin:
         result = plugin_packages.unpin_package(key, notice=notice)
     elif kind == "python":
         result = plugin_packages.pin_package(key, version, notice=notice)
     else:
-        module: Any = plugin_profiles if kind == "profile" else plugin_datasets
-        result = module.pin_record(key, version, pinned=not unpin, notice=notice)
+        result = _copies_of(kind).pin_record(key, version, pinned=not unpin, notice=notice)
     return {**result, "display_name": shown_installed(kind, key)}
 
 

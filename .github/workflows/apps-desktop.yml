@@ -3,13 +3,9 @@ name: apps-desktop
 # The desktop app's Rust code, on Linux only. The installers for Linux, macOS and Windows are
 # built by release.yml (run it by hand with "dry run" to try them before tagging).
 "on":
+  # No path filter here: GitHub leaves a required check of a workflow that did not start waiting
+  # for ever. The `changes` job decides instead, and a skipped job counts as passed.
   pull_request:
-    # vector_trading/** and the export script: a new or renamed command changes the allow-list.
-    paths:
-      - "apps/desktop/**"
-      - ".github/workflows/apps-desktop.yml"
-      - "vector_trading/**"
-      - "scripts/export_cli_commands.py"
 
 permissions:
   contents: read
@@ -19,7 +15,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # vector_trading and the export script: a new or renamed command changes the allow-list.
+  changes:
+    name: desktop-changes
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    outputs:
+      desktop: ${{ steps.changed.outputs.desktop }}
+    steps:
+      - name: Check out the merge commit and its parents
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+
+      # One line per job: its name, then the files it checks. The first parent of the merge commit
+      # is the base of the pull request. When git cannot tell, the job runs.
+      - name: Find the jobs with a changed file
+        id: changed
+        env:
+          FILES: |
+            desktop apps/desktop vector_trading scripts/export_cli_commands.py alphas/sample_momentum.py .github/workflows/apps-desktop.yml
+        run: |
+          set -f
+          while read -r job paths; do
+            if [ -z "$job" ]; then continue; fi
+            if git diff --quiet --no-renames HEAD^1 HEAD -- $paths; then changed=false; else changed=true; fi
+            echo "$job=$changed" | tee -a "$GITHUB_OUTPUT"
+          done <<< "$FILES"
+
   desktop:
+    name: desktop
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.desktop != 'false' }}
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -48,6 +76,9 @@ jobs:
   # The window may run only the commands of src-tauri/allowlist.json, which is generated from the CLI
   # registry. A pull request that adds or renames a command without regenerating it fails here.
   allowlist:
+    name: allowlist
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.desktop != 'false' }}
     timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
@@ -60,7 +91,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: "1.98.1"
+      # Reads the cache that the `test` job of ci.yml saves on main; saves none of its own.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test
+          save-if: false
       - name: Install vector_trading (builds the extension)
         run: |
           python -m pip install --upgrade pip

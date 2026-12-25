@@ -6,8 +6,9 @@ import { TERMS } from "../src/i18n/terms";
 import { translate } from "../src/i18n/translate";
 import { vi as CATALOG } from "../src/i18n/vi";
 import { I18nProvider } from "../src/lib/i18n";
+import { NOT_LOCAL } from "../src/screens/plugins/model";
 import { listing, offers, pairable, prepared, refused, TIGHT, VN30 } from "../src/screens/plugins/testing";
-import { INSTALL_POLL_MS, OptimizerMethods, PluginInstalls, type PluginInstallApi, type PluginInstallsProps } from "../src/screens/shared/PluginInstalls";
+import { INSTALL_POLL_MS, OFFERS_WAIT_MS, OptimizerMethods, PluginInstalls, type PluginInstallApi, type PluginInstallsProps } from "../src/screens/shared/PluginInstalls";
 
 // The install section of a place (UX11-19) against a fake change API: it reads the catalog of its kind and what this
 // machine offers, pairs the page with the terminal's code, shows the confirm block from `prepare`, applies only from its
@@ -266,6 +267,127 @@ describe("the install section", () => {
     await flush();
     expect(screen.queryByText("Other")).toBeNull();
     expect(screen.getByText("SSI")).toBeInTheDocument();
+  });
+});
+
+// CI-06: the rows show as soon as the catalog is read, which can be before the page knows what this PC offers.
+describe("a press before the offers are read", () => {
+  /** A server whose offers answer only when the test says so, once per read. */
+  function late() {
+    const server = fake();
+    const reads: { answer: (data: ChangeOffers) => void; fail: (error: unknown) => void }[] = [];
+    server.api.offers = vi.fn(() => new Promise<ChangeOffers>((answer, fail) => reads.push({ answer, fail })));
+    return { server, reads };
+  }
+  const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+  it("is kept: the row says it is working, and the install goes on when the offers arrive", async () => {
+    const { server, reads } = late();
+    draw(server);
+    await flush();
+    press("Install VN tight");
+    await flush();
+    expect(screen.getByRole("button", { name: /^Preparing/ })).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByRole("heading", { name: "Install at the PC's terminal" })).toBeNull();
+    expect(server.api.askCode).not.toHaveBeenCalled();
+    reads[0]!.answer(pairable());
+    await flush();
+    expect(screen.getByRole("heading", { name: "Pair this page first" })).toBeInTheDocument();
+    expect(server.api.askCode).toHaveBeenCalledTimes(1);
+    expect(server.api.prepare).not.toHaveBeenCalled();
+  });
+
+  it("starts one install, also when it is pressed twice", async () => {
+    const { server, reads } = late();
+    draw(server);
+    await flush();
+    const button = screen.getByRole("button", { name: "Install VN tight" });
+    act(() => {
+      button.click();
+      button.click();
+    });
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: /^Preparing/ }));
+    reads[0]!.answer(pairable({ ui_session: { paired: true, expires_at: "2026-12-19T09:15:00Z", can_pair: true } }));
+    await flush();
+    expect(screen.getByRole("heading", { name: "Confirm the install of VN tight 1.0.0" })).toBeInTheDocument();
+    expect(server.api.prepare).toHaveBeenCalledTimes(1);
+    expect(server.api.askCode).not.toHaveBeenCalled();
+  });
+
+  it("shows the error when the offers cannot be read, and Install and Retry read them again", async () => {
+    const { server, reads } = late();
+    draw(server);
+    await flush();
+    press("Install VN tight");
+    await flush();
+    reads[0]!.fail(refused("UNAVAILABLE", "offers_unavailable", "the offers are unavailable"));
+    await flush();
+    expect(screen.getByRole("heading", { name: "The install of VN tight did not start" })).toBeInTheDocument();
+    expect(screen.getByText("the offers are unavailable")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Install at the PC's terminal" })).toBeNull();
+    press("Install VN tight");
+    await flush();
+    expect(server.api.offers).toHaveBeenCalledTimes(2);
+    reads[1]!.fail(refused("UNAVAILABLE", "offers_unavailable", "still unavailable"));
+    await flush();
+    expect(screen.getByText("still unavailable")).toBeInTheDocument();
+    press("Retry VN tight");
+    await flush();
+    expect(server.api.offers).toHaveBeenCalledTimes(3);
+    expect(server.api.prepare).not.toHaveBeenCalled();
+    reads[2]!.answer(pairable());
+    await flush();
+    expect(screen.getByRole("heading", { name: "Pair this page first" })).toBeInTheDocument();
+    expect(server.api.askCode).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not wait for ever for offers that never answer", async () => {
+    const { server, reads } = late();
+    draw(server);
+    await flush();
+    press("Install VN tight");
+    await act(async () => vi.advanceTimersByTimeAsync(OFFERS_WAIT_MS));
+    await flush();
+    expect(screen.getByRole("heading", { name: "The install of VN tight did not start" })).toBeInTheDocument();
+    expect(screen.getByText("Cannot reach the PC.")).toBeInTheDocument();
+    // The offers are read afresh. The press was dropped: their answer starts nothing until the next press.
+    expect(server.api.offers).toHaveBeenCalledTimes(2);
+    reads[1]!.answer(pairable());
+    await flush();
+    expect(server.api.askCode).not.toHaveBeenCalled();
+    press("Install VN tight");
+    await flush();
+    expect(server.api.askCode).toHaveBeenCalledTimes(1);
+  });
+
+  it("is dropped when the page is left while it waits", async () => {
+    const { server, reads } = late();
+    const page = draw(server);
+    await flush();
+    press("Install VN tight");
+    await flush();
+    page.unmount();
+    reads[0]!.answer(pairable());
+    await act(async () => vi.advanceTimersByTimeAsync(OFFERS_WAIT_MS));
+    await flush();
+    expect(server.api.askCode).not.toHaveBeenCalled();
+    expect(server.api.prepare).not.toHaveBeenCalled();
+    expect(server.api.offers).toHaveBeenCalledTimes(1);
+  });
+
+  it("is still refused on a page that is on another machine", async () => {
+    const { server, reads } = late();
+    draw(server);
+    await flush();
+    press("Install VN tight");
+    await flush();
+    reads[0]!.answer(offers({ local: false }));
+    await flush();
+    expect(screen.getByRole("heading", { name: "Install at the PC's terminal" })).toBeInTheDocument();
+    expect(screen.getByText(NOT_LOCAL)).toBeInTheDocument();
+    expect(server.api.askCode).not.toHaveBeenCalled();
+    expect(server.api.prepare).not.toHaveBeenCalled();
   });
 });
 

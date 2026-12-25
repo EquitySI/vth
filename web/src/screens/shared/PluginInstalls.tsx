@@ -79,6 +79,9 @@ export const pluginInstallApi: PluginInstallApi = {
 /** How often a running install is looked at. */
 export const INSTALL_POLL_MS = 1_000;
 
+/** How long a press waits for what this machine offers before its row says that no answer came. */
+export const OFFERS_WAIT_MS = 30_000;
+
 /** What must restart before an installed package loads. */
 export const RESTART_TEXT = "Restart vth serve to load it.";
 
@@ -205,13 +208,17 @@ export function PluginInstalls({ api = pluginInstallApi, kind, now, title, subti
   const plans = useRef(new Map<string, ChangePrepared>());
   const jobs = useRef(new Map<string, string>());
   const timers = useRef(new Map<string, ReturnType<typeof setInterval>>());
+  // The presses that came before the offers were read, by item: each goes on once, when they are.
+  const heldPresses = useRef(new Map<string, { item: CatalogItem; limit: ReturnType<typeof setTimeout> }>());
   useEffect(() => {
     latest.current = states;
   }, [states]);
   useEffect(() => {
     const running = timers.current;
+    const waiting = heldPresses.current;
     return () => {
       for (const timer of running.values()) clearInterval(timer);
+      for (const { limit } of waiting.values()) clearTimeout(limit);
     };
   }, []);
   const send = (item: CatalogItem, event: InstallEvent) => dispatch({ id: item.id, event });
@@ -249,17 +256,48 @@ export function PluginInstalls({ api = pluginInstallApi, kind, now, title, subti
       },
     );
 
-  const install = (item: CatalogItem) => {
+  /** Go on with a press, now that the offers are read. */
+  const proceed = (item: CatalogItem) => {
     const offer = offerFor(item);
     if (offer.state === "none" || offer.state === "command") {
       send(item, { type: "refused", reason: offer.reason, command: command(item) });
       return undefined;
     }
-    send(item, { type: "press" });
     if (offer.state === "pair" && !offers.state.data?.ui_session.paired) {
       return needPair(item);
     }
     return prepare(item);
+  };
+
+  /** Keep a press until the offers are read; a read that failed is asked again. */
+  const hold = (item: CatalogItem) => {
+    const limit = setTimeout(() => {
+      heldPresses.current.delete(item.id);
+      send(item, { type: "error", message: toErrorView(null).message });
+      offers.retry();
+    }, OFFERS_WAIT_MS);
+    heldPresses.current.set(item.id, { item, limit });
+    if (offers.state.error) offers.retry();
+  };
+
+  const settle = useEffectEvent(({ data, error }: typeof offers.state) => {
+    if (data === null && error === null) return;
+    const waiting = [...heldPresses.current.values()];
+    heldPresses.current.clear();
+    for (const { item, limit } of waiting) {
+      clearTimeout(limit);
+      if (data === null) send(item, { type: "error", message: error!.message });
+      else void proceed(item);
+    }
+  });
+  useEffect(() => settle(offers.state), [offers.state]);
+
+  const install = (item: CatalogItem) => {
+    if (heldPresses.current.has(item.id)) return undefined;
+    // The row of an install that did not start still has its Install button: it starts over.
+    if (stateOf(states, item.id).step === "error") send(item, { type: "close" });
+    send(item, { type: "press" });
+    return offers.state.data === null ? hold(item) : proceed(item);
   };
 
   const pair = (item: CatalogItem) => {
@@ -420,7 +458,7 @@ export function PluginInstalls({ api = pluginInstallApi, kind, now, title, subti
           onClose={() => send(item, { type: "close" })}
           onRetry={() => {
             send(item, { type: "retry" });
-            return prepare(item);
+            return offers.state.data === null ? hold(item) : prepare(item);
           }}
           onCopy={(text) => {
             setCopied(text);

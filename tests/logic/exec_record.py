@@ -23,7 +23,7 @@ class Story(NamedTuple):
 
 
 # The rows of a calm run of two slices, in order: where a process dies after a journal row.
-ROWS = ("plan", "started", "slice_0", "slice_1", "last")
+ROWS = ("plan", "started", "priced_0", "slice_0", "priced_1", "slice_1", "last")
 
 STORIES: dict[str, Story] = {
     "calm": Story("twap", 2, {}, 0),
@@ -34,15 +34,16 @@ STORIES: dict[str, Story] = {
     **{f"dies_after_send_{n - 1}": Story("twap", 2, {("submit", n): "dies after"}) for n in (1, 2)},
     "dies_before_the_plan_row": Story("twap", 2, {("row", 1): "dies before"}),
     "dies_in_the_plan_row": Story("twap", 2, {("row", 1): "torn"}),
-    "dies_in_a_slice_row": Story("twap", 2, {("row", 3): "torn"}),
+    "dies_in_a_priced_row": Story("twap", 2, {("row", 3): "torn"}),
+    "dies_in_a_slice_row": Story("twap", 2, {("row", 4): "torn"}),
     "dies_three_times": Story(
         "vwap",
         3,
-        {("submit", 1): "dies after", ("row", 4): "dies after", ("submit", 4): "dies before"},
+        {("submit", 1): "dies after", ("row", 5): "dies after", ("submit", 4): "dies before"},
         3,
     ),
     "dies_after_a_cancel": Story(EXTERNAL, 2, {("cancel", 1): "dies after"}),
-    "dies_after_the_cancel_row": Story(EXTERNAL, 2, {("row", 4): "dies after"}),
+    "dies_after_the_cancel_row": Story(EXTERNAL, 2, {("row", 5): "dies after"}),
     "other_content": Story(
         "twap", 2, {("submit", 1): "dies after", ("start", 2): "other content"}, 2
     ),
@@ -69,13 +70,30 @@ STORIES: dict[str, Story] = {
     "market_data_slow": Story("market", 1, {("snapshot", 1): "slow"}, 1),
     "algorithm_slow": Story("twap", 2, {("decide", 3): "slow"}, 1),
     "cancel_slow": Story(EXTERNAL, 2, {("cancel", 1): "slow"}, 1),
+    "journal_slow": Story("market", 1, {("row", 3): "slow"}, 1),
     # the window ends inside the connector service: the child was handed over in time
     "service_slow": Story("limit", 1, {("submit", 1): "slow"}, 1),
-    # what the rules do not promise, as the code does it now (Spec 43 section 3.2)
+    # the algorithm refuses when the window is over: the child before is cancelled all the same
+    "refuses_after_the_window": Story(
+        EXTERNAL, 2, {("snapshot", 3): "slow", ("decide", 3): "refuse"}, 1
+    ),
+    # the venue says that it knows no such order, which rests all the same
+    "cancel_unknown": Story("limit", 1, {("cancel", 1): "unknown"}),
+    "no_answer_and_unread": Story(
+        "limit", 1, {("submit", 1): "no answer", ("fills", 1): "refused"}
+    ),
+    # what an earlier attempt sent: the price, the fills and the orders that rest
     "touch_moved": Story("best-bid-ask", 2, {("submit", 1): "dies after"}),
+    "touch_moved_before_the_send": Story("best-bid-ask", 2, {("row", 3): "dies after"}),
     "done_then_after_the_window": Story("market", 1, {("start", 2): "slow"}, 2),
     "rests_after_the_window": Story(
         "limit", 1, {("submit", 1): "dies after", ("start", 2): "slow"}, 2
+    ),
+    "rests_after_the_window_and_halted": Story(
+        "limit",
+        1,
+        {("submit", 1): "dies after", ("start", 2): "slow", ("open_orders", 1): "halt"},
+        2,
     ),
 }
 

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Request } from "@playwright/test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -81,7 +81,7 @@ interface Seen {
 function watch(page: Page) {
   const seen: Seen[] = [];
   const pending: Promise<void>[] = [];
-  page.on("requestfinished", (request) => {
+  const add = (request: Request) => {
     if (!new URL(request.url()).pathname.startsWith("/api/")) return;
     pending.push(
       (async () => {
@@ -89,9 +89,12 @@ function watch(page: Page) {
         seen.push({ method: request.method(), url: request.url(), status: response?.status() ?? 0, headers: await request.allHeaders() });
       })(),
     );
-  });
+  };
+  page.on("requestfinished", add);
   return {
+    /** The requests so far. The page keeps polling: one that ends later is not read, because the page may be closed by then. */
     all: async () => {
+      page.off("requestfinished", add);
       await Promise.all(pending);
       return seen;
     },
