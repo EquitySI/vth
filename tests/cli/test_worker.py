@@ -774,10 +774,13 @@ def test_a_last_line_without_a_newline_is_still_a_request(start: Callable[..., W
 def test_a_flood_of_requests_is_bounded_and_every_request_is_answered_once(
     start: Callable[..., Worker],
 ) -> None:
-    w = start(env={"VT_MAX_JOBS": "1"})
+    # The held call must not grow while the requests are sent, or its memory is counted as theirs:
+    # a query that holds none, after a first one has loaded the modules.
+    w = start(env={"VT_MAX_JOBS": "1", **SQL_ENV})
     w.ok("warm", VERSION)
+    w.ok("warm-sql", SQL_FAST)
     before = status_value(w.pid, "VmHWM")
-    w.call("hold", SLOW, stream=True)
+    w.call("hold", SQL_SLOW, stream=True)
     w.until(lambda i: i["id"] == "hold" and i["event"]["event"] == "start")
     count = 3000
     for number in range(count):

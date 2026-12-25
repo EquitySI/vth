@@ -3,3 +3,32 @@ allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
 allow-print-in-tests = true
+
+# vt-io opens every file itself and hands it to Polars open (`ScanSources::Files`, a reader over a `File` or
+# over bytes). These Polars calls take a path or a URL instead, so they are refused in every crate.
+# `allow-invalid` marks a call that exists only with a Polars feature this workspace does not enable.
+# A wrong path here does not fail clippy, not even with `-D warnings`: after a Polars upgrade, or for a new
+# entry, write the call once and see it refused.
+disallowed-methods = [
+    { path = "polars::prelude::LazyFrame::scan_parquet", reason = "open the file in vt-io and scan it with `ScanSources::Files`" },
+    { path = "polars::prelude::LazyFrame::scan_parquet_files", reason = "open the files in vt-io and scan them with `ScanSources::Files`" },
+    { path = "polars::prelude::LazyFileListReader::with_paths", reason = "open the files in vt-io and pass `ScanSources::Files`" },
+    { path = "polars::lazy::dsl::ScanSources::Paths", reason = "open the files in vt-io and use `ScanSources::Files`" },
+    { path = "polars::lazy::dsl::ScanSource::Path", reason = "open the file in vt-io and use `ScanSource::File`" },
+    { path = "polars::prelude::PlRefPath::new", reason = "Polars takes open files here, not paths" },
+    { path = "polars::prelude::PlRefPath::try_from_path", reason = "Polars takes open files here, not paths" },
+    { path = "polars::prelude::PlRefPath::try_from_pathbuf", reason = "Polars takes open files here, not paths" },
+    { path = "polars::io::expand_paths", reason = "list the folder in vt-io (`folder_files`)" },
+    { path = "polars::io::expand_paths_hive", reason = "list the folder in vt-io (`folder_files`)" },
+    { path = "polars::io::cloud::glob", reason = "list the folder in vt-io (`folder_files`)" },
+    { path = "polars::io::cloud::build_object_store", reason = "Polars takes open files here, not paths" },
+    { path = "polars::io::file_cache::init_entries_from_uri_list", reason = "Polars takes open files here, not paths" },
+    { path = "polars::io::utils::byte_source::DynByteSourceBuilder::try_build_from_path", reason = "Polars takes open files here, not paths" },
+    { path = "polars::prelude::ParquetObjectStore::from_uri", reason = "read an open file with `ParquetReader`" },
+    { path = "polars::prelude::IpcReaderAsync::from_uri", reason = "Polars takes open files here, not paths" },
+    { path = "polars::prelude::LazyFrame::scan_ipc", reason = "open the file in vt-io and scan it with `ScanSources::Files`", allow-invalid = true },
+    { path = "polars::prelude::LazyCsvReader::new", reason = "read the open file with `CsvReadOptions`", allow-invalid = true },
+    { path = "polars::prelude::LazyCsvReader::new_paths", reason = "read the open files with `CsvReadOptions`", allow-invalid = true },
+    { path = "polars::prelude::LazyJsonLineReader::new", reason = "open the file in vt-io and pass `ScanSources::Files`", allow-invalid = true },
+    { path = "polars::prelude::LazyJsonLineReader::new_paths", reason = "open the files in vt-io and pass `ScanSources::Files`", allow-invalid = true },
+]

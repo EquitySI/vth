@@ -173,20 +173,24 @@ Tests must not use real market data. Only the committed synthetic sample and fix
 | The package `vector_trading/` as a whole | 85% | `.github/workflows/check_coverage.py` on `pytest --cov` output |
 | Its subpackages named in `check_coverage.py` (for example `cli` 75%) | the floor listed there | `.github/workflows/check_coverage.py` |
 
-**[CI]** The `rust` job of `ci.yml` runs `make coverage-rust` and the `test` job runs
+**[CI]** The `rust` job of `ci.yml` runs `make coverage-rust` and the `coverage` job runs
 `check_coverage.py`; a pull request fails below these numbers. `make check` runs neither. Coverage is
 a floor, not a goal: a module at 100% without the invariants of section 4 is not well tested.
 
 ## 9. CI pipeline
 
-The workflows are in `.github/workflows/`. `ci.yml` is the gate of every pull request:
+The workflows are in `.github/workflows/`. The checks of `ci.yml` on the pull request are the gate:
+before a push, a developer runs the tests of what changed, not the whole suite. The web, browser,
+app and mobile steps are not part of it, so a change to those files runs its own step locally
+(`make check-web`, `make check-apps`, `make web-e2e`, `make mobile-e2e`):
 
 | Workflow, job | Trigger | Steps |
 |---|---|---|
-| `ci.yml` `lint` | Pull request | `ruff format --check .`, `ruff check .` |
+| `ci.yml` `lint` | Pull request | `ruff format --check .`, `ruff check .`, `python scripts/check_names.py` |
 | `ci.yml` `types` | Pull request | `mypy vector_trading` |
 | `ci.yml` `rust` | Pull request | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check bans licenses sources`, `make coverage-rust`, `cargo deny check advisories` |
-| `ci.yml` `test` | Pull request and push to `main`, Python 3.12 | `pip install -e '.[dev]'` (builds the extension), `make check-stubs`, `pytest -m "not slow and not perf and not reference and not network"` with coverage, `check_coverage.py` |
+| `ci.yml` `test` | Pull request and push to `main`, Python 3.12 | In parts by folder and first letter that run at the same time: `pip install -e '.[dev]'` (builds the extension), `pytest -n 4 -m "not slow and not perf and not reference and not network"` with coverage; one part also runs the tests marked `serial` alone and `make check-stubs` |
+| `ci.yml` `coverage` | After every part of `test` | The coverage of all parts combined, `check_coverage.py` |
 | `nightly.yml` | Daily and by hand | `pytest` with `slow`, with `perf`, with the large `hypothesis` profile and with `integration`; the tests on Python 3.11 |
 | `web.yml` | Pull request that changes `web/` | `npm ci`, `npm run check` |
 | `docs.yml` | Pull request that changes `README.md` or `skills/` | `vth --help` and an import of the package |

@@ -7,7 +7,17 @@
 all-features = true
 
 [advisories]
-ignore = []
+# Each entry names the crate that brings the dependency in and what would remove the entry. Only an
+# advisory that RustSec marks `unmaintained` and that has no fixed version may be listed, never a
+# vulnerability. The two of quick-xml are the one exception (decided 2026-12-25, issue #1223).
+ignore = [
+    { id = "RUSTSEC-2025-0141", reason = "bincode, through polars-utils; goes when polars drops bincode" },
+    { id = "RUSTSEC-2026-0542", reason = "humantime, through object_store of polars-io; goes when polars takes object_store 0.14.3, which has no humantime" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono, through vt-core, vt-io and polars; goes when these crates and polars move to a maintained crate" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz, through vt-core and polars; goes when vt-core and polars move to a maintained crate" },
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml, through object_store of polars-io; goes when polars uses object_store 0.14.1 or newer" },
+    { id = "RUSTSEC-2026-0195", reason = "quick-xml, through object_store of polars-io; goes when polars uses object_store 0.14.1 or newer" },
+]
 
 [licenses]
 # Exactly the licences today's trees need: the workspace tree needs every entry but
