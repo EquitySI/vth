@@ -248,6 +248,10 @@ section 3.2 (Father: 3.1).
 - **Every** write under the bots root (bot.json, departments.json, AGENT.md, skills, memory, files,
   create, delete, move, the generated instruction file) takes the lock, and an `--if-match` compare
   (section 7.2) happens inside it. Reads take no lock.
+- Every bot shares this lock, so what is slow is done before it. `materialize` (6.2) asks whether a
+  demo account can trade before it takes the lock, and only for a bot with `platform_access: read`:
+  that answer loads the code of the connectors, a second or more in a new process. A bot whose access
+  is `none` by the time the lock is held is offered no trading.
 
 ### 2.7 Skills: `skills/<skill>/SKILL.md`
 
