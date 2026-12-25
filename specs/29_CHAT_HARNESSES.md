@@ -543,9 +543,9 @@ If `FTS5` is unavailable in the Python SQLite build, search gracefully falls bac
 When a user sends a prompt, Vector Trading Harness passes the user's text unchanged to the agent CLI without any system prompt, prefix, or templating. The one exception is page context (section 6.3), which the caller asks for with `--context-url`; without that option nothing is added.
 
 When invoked with `--ndjson` or via `POST /api/v1/cli/stream`, `vth chat send` emits NDJSON events. The gateway stream carries `delta` with or without `--ndjson` in the argv. On the command line `delta` is printed only with `--ndjson`; plain output stays the reply text and `--json` output stays one JSON document:
-1. `{"event": "start", "session": {...}}`
+1. `{"event": "start", "command": "chat send"}`, which every command sends, then `{"event": "start", "session": {...}}`: a client reads the one with `session`
 2. `{"event": "delta", "text": "..."}` (partial response tokens/chunks)
-3. `{"event": "result", "ok": true, "schema": "vt.chat.send.v1", "data": {"session": {...}, "message": {...}, "conversation_id": "...", "usage": {...}, "evaluation": {...} | null}}`
+3. `{"event": "result", "ok": true, "schema": "vt.chat.send.v1", "data": {"session": {...}, "message": {...}, "conversation_id": "...", "usage": {...}, "items": [...], "evaluation": {...} | null}}`, where `items` are the turn's reasoning, tool calls, agent messages and notices, each with the `message_id` of the question
 
 When `--context-url` is given, the `start` event and the result `data` also carry `context` (section 6.3); without it they have no `context` key.
 
@@ -556,8 +556,10 @@ A `notice` event (`{"event": "notice", "message": "..."}`) can come before the f
 A turn belongs to the server, not to the request that started it. A client that goes away (a reload, a closed tab, a dropped connection) does not stop it: the harness process runs on and the reply is stored when it ends. A turn that fails stores a reply that starts with `The reply failed` and gives the reason as a vth sentence (`Harness 'agy' exited with code 1`) or the error code, never the harness's own error text and never the words of a stop. Only the cancel route (the Stop button), a revoked device and the server's shutdown end a running turn; the shutdown cancels every call that still runs and waits for it, so no harness process is left behind.
 
 If cancelled, child processes are terminated, emitting:
-- `{"event": "cancelled"}`
+- `{"event": "cancelled", "message": "..."}`
 - `{"event": "error", "ok": false, "schema": "vt.error.v1", "error": {"code": "CANCELLED", "message": "..."}}`
+
+The conversation of a stopped turn is kept as section 6.5 says.
 
 ### 6.1 Claude Code Protocol
 
@@ -598,6 +600,8 @@ The Codex driver integrates with the OpenAI Codex CLI (`codex`) non-interactive 
   - `error` whose message starts with `Reconnecting...`: codex tries again by itself, so it is not a failure. The first one of a turn gives one `notice`, without codex's text, which can hold an address.
   - Any other `error`, and `turn.failed`: the turn failed, unless a `turn.completed` follows. It ends with `CONFIG_ERROR` also when codex sent some text before and exits with code 0. A stream with no message and no end of the turn is an error too (`codex ended without a reply`).
 - **A service that cannot be reached**: codex tries a dead address again without an end. The first `Reconnecting... waiting for network` starts a clock of 60 seconds, and any item, piece of a message or `turn.completed` clears it. When it runs out, vth ends the process tree and the turn fails with `Harness 'codex' failed: could not reach the model service for 60 s (<last error>)`. `Reconnecting... 1/5` does not start it: that form ends by itself. Known limit: codex does not say when it is connected again, so a model that needs more than a minute for its first item after such a break is ended too.
+- **A missing `tool` event does not mean that no command ran**: codex can leave a command out of this stream (in 7 of 12 scripted turns with a sandbox that did not start, a command ran and failed and no `command_execution` came). vth shows what the stream has. Codex's own session file has every call; vth does not read it.
+- **In a container**: codex's sandbox needs a user namespace, which Docker's default seccomp and AppArmor profiles forbid, so every command codex tries fails there while its answers still come. The choices are to lift both profiles, which weakens the whole vth container, or to turn codex's own sandbox off and rely on the container. vth does neither by default. `compose.harness.example.yaml` mounts codex's whole release folder at `/opt/codex`, because the sandbox needs the `bwrap` program beside `bin/codex`, and detection looks at `/opt/codex/bin/codex` ([docs/docker.md](../docs/docker.md), "Codex in the container").
 - **Settings folder**: the harness home of vth's configuration (section 3 rule 6), else `CODEX_HOME`, else `~/.codex`. The default model (`model` in `config.toml`, else the built-in `gpt-6.1-sol`), the live list and the offline list all come from that one folder.
 - **Model Discovery**:
   - Live query: `codex debug models` outputs the model catalog containing model slugs, descriptions, and per-model `supported_reasoning_levels` (`source: "live"`).

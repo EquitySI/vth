@@ -231,6 +231,8 @@ class CodexDriver(Driver):
                 home / ".npm-global" / "bin" / "codex",
                 Path("/usr/local/bin/codex"),
                 Path("/opt/homebrew/bin/codex"),
+                # the release folder compose.harness.example.yaml mounts
+                Path("/opt/codex/bin/codex"),
             ]
         )
 
