@@ -17,7 +17,7 @@ sets the service clock (`at`) and the touch the venue answers (`touch`, `null` f
 | Account | Venue | Caps |
 |---|---|---|
 | `fake:main` | the fake, with the event's touch | `max_order_value` 1000, `max_notional_per_day` 1000, `caps_currency` USDT |
-| `notouch:main` | the fake without `supports_quote` | `max_order_value` 1000, `caps_currency` USDT |
+| `fake-shared:main` | the fake without `supports_quote` | `max_order_value` 1000, `caps_currency` USDT |
 | `fake:legacy` | the fake, with the event's touch | `max_order_value` 1000, no `caps_currency` (an account from before CAP-01b) |
 
 ## How the numbers were obtained
@@ -37,8 +37,8 @@ The fake's touch is 30999.95 / 31000.05 and it fills MARKET orders at 31000. Eve
 | e08 | `m1` again, same content | ask | 310.0005 | duplicate ack, counted once |
 | e09 | `m1` again, qty 0.02 | ask | 620.0010 | `ORDER_DUPLICATE`, counted once |
 | e10 | dry run BUY MARKET 0.002 | ask | 62.00010 | `would_submit` |
-| e11 | `notouch` BUY MARKET, reference 20 | none | none | `valuation`, `unsupported` |
-| e12 | `notouch` BUY LIMIT 0.01 @ 20000 | limit | 200.00 | sent, no touch read |
+| e11 | `fake-shared` BUY MARKET, reference 20 | none | none | `valuation`, `unsupported` |
+| e12 | `fake-shared` BUY LIMIT 0.01 @ 20000 | limit | 200.00 | sent, no touch read |
 | e13 to e20 | one per reason | none | none | `missing`, `symbol`, `inverted` (zero bid, NaN ask, bid = ask), `stale` (-6 s, +6 s), `inexact` |
 | e21 | BUY MARKET 0.003 | ask | 93.00015 | refused, `max_notional_per_day` (910.0005 + 93.00015 > 1000) |
 | e22 | BUY MARKET 0.001, touch 5 s old | ask | 31.00005 | sent |

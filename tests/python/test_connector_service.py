@@ -216,6 +216,7 @@ def make(
         clock=clock,
         monotonic=lambda: 0.0,
         connectors=classes or {"fake": FakeConnector, "fake-otp": FakeOtpConnector},
+        order_proof=lambda connector_id, cls: None,
         **kwargs,
     )
 
@@ -1603,6 +1604,7 @@ async def test_an_account_made_before_the_split_never_sends_an_id_twice(tmp_path
         tmp_path,
         clock=mock.client_clock,
         connectors={"binance-sandbox": _mocked_binance(mock, submitted)},
+        order_proof=lambda connector_id, cls: None,
     )
     try:
         result = await service.submit("binance:main", SPLIT_ORDER, dry_run=False)
@@ -1632,6 +1634,7 @@ async def test_the_halt_file_of_an_old_account_still_halts_it(tmp_path: Path) ->
         store=store,
         clock=mock.client_clock,
         connectors={"binance-sandbox": _mocked_binance(mock, submitted)},
+        order_proof=lambda connector_id, cls: None,
     )
     (tmp_path / "connectors" / "binance-main.halt").touch()
     with pytest.raises(AccountHalted):
@@ -2120,7 +2123,12 @@ async def test_a_document_change_on_the_loop_of_a_submit_holding_the_account_is_
 ) -> None:
     venue = type("Held", (HeldVenue,), {"gate": asyncio.Event(), "sending": asyncio.Event()})
     svc = ConnectorService(
-        tmp_path, store=store, clock=clock, connectors={"fake": venue}, lock_wait=10.0
+        tmp_path,
+        store=store,
+        clock=clock,
+        connectors={"fake": venue},
+        order_proof=lambda connector_id, cls: None,
+        lock_wait=10.0,
     )
     await ready(svc, max_order_value="1000")
     before = store.load("fake", "main")

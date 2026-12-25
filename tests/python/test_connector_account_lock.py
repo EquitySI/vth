@@ -105,7 +105,11 @@ def venue_class(book: Path) -> type[LatencyVenue]:
 def service(home: Path, book: Path, **kwargs: Any) -> ConnectorService:
     """A service as one CLI command or one gateway call builds it: its own instance, one home."""
     return ConnectorService(
-        home, clock=lambda: T0, connectors={"fake": venue_class(book)}, **kwargs
+        home,
+        clock=lambda: T0,
+        connectors={"fake": venue_class(book)},
+        order_proof=lambda connector_id, cls: None,
+        **kwargs,
     )
 
 
@@ -403,6 +407,7 @@ def two_venues(home: Path, **kwargs: Any) -> ConnectorService:
         home,
         clock=lambda: T0,
         connectors={"fake": MemoryFake, "fake-shared": MemoryShared},
+        order_proof=lambda connector_id, cls: None,
         **kwargs,
     )
 
@@ -696,7 +701,11 @@ def booked_venues(home: Path, **kwargs: Any) -> ConnectorService:
             super().__init__(config, http, clock, root=root)
 
     return ConnectorService(
-        home, clock=lambda: T0, connectors={"fake": MemoryFake, "fake-shared": Booked}, **kwargs
+        home,
+        clock=lambda: T0,
+        connectors={"fake": MemoryFake, "fake-shared": Booked},
+        order_proof=lambda connector_id, cls: None,
+        **kwargs,
     )
 
 
@@ -923,7 +932,11 @@ def _change_process(
     store = SlowSaveStore(root, inside) if first else FileStore(root)
     at = T_FIRST if first else T_SECOND
     svc = ConnectorService(
-        Path(home), store=store, clock=lambda: at, connectors={"fake": venue_class(Path(book))}
+        Path(home),
+        store=store,
+        clock=lambda: at,
+        connectors={"fake": venue_class(Path(book))},
+        order_proof=lambda connector_id, cls: None,
     )
     start.wait(PROCESS_TIMEOUT)
     if not first:
@@ -1030,7 +1043,12 @@ async def test_auth_does_not_hold_the_lock_across_the_venue_call(tmp_path: Path)
     venue = type("Gated", (GatedVenue,), {"book": book, "gate": asyncio.Event()})
     venue.asked = asyncio.Event()
     book.mkdir(parents=True)
-    svc = ConnectorService(home, clock=lambda: T0, connectors={"fake": venue})
+    svc = ConnectorService(
+        home,
+        clock=lambda: T0,
+        connectors={"fake": venue},
+        order_proof=lambda connector_id, cls: None,
+    )
     svc.add_account(TARGET, environment="sandbox", fields=CREDS)
     async with svc:
         signing_in = asyncio.create_task(svc.auth(TARGET))
@@ -1056,7 +1074,13 @@ async def test_a_submit_whose_sign_in_saves_does_not_wait_for_itself(tmp_path: P
     home, book = tmp_path / "home", tmp_path / "venue"
     book.mkdir(parents=True)
     venue = type("Refreshing", (RefreshingVenue,), {"book": book})
-    svc = ConnectorService(home, clock=lambda: T0, connectors={"fake": venue}, lock_wait=0.2)
+    svc = ConnectorService(
+        home,
+        clock=lambda: T0,
+        connectors={"fake": venue},
+        order_proof=lambda connector_id, cls: None,
+        lock_wait=0.2,
+    )
     svc.add_account(
         TARGET, environment="sandbox", fields=CREDS, caps_currency="USDT", max_order_value="1000"
     )

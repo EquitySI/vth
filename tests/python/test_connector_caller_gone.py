@@ -77,7 +77,13 @@ def venue(book: Path, **hooks: Callable[[], Any]) -> type[StepVenue]:
 
 
 async def ready(home: Path, cls: type[StepVenue]) -> ConnectorService:
-    svc = ConnectorService(home, clock=lambda: T0, connectors={"fake": cls}, lock_wait=60.0)
+    svc = ConnectorService(
+        home,
+        clock=lambda: T0,
+        connectors={"fake": cls},
+        order_proof=lambda connector_id, cls: None,
+        lock_wait=60.0,
+    )
     svc.add_account(TARGET, environment="sandbox", fields=CREDS, caps_currency="USDT")
     svc.enable_live(TARGET, max_order_value="1000000", caps_currency="USDT")
     await svc.auth(TARGET)
@@ -245,7 +251,11 @@ async def test_the_service_default_applies_to_every_submit(tmp_path: Path) -> No
     async with await ready(home, cls):
         pass
     async with ConnectorService(
-        home, clock=lambda: T0, connectors={"fake": cls}, abandoned=lambda: True
+        home,
+        clock=lambda: T0,
+        connectors={"fake": cls},
+        order_proof=lambda connector_id, cls: None,
+        abandoned=lambda: True,
     ) as svc:
         with pytest.raises(CallerGone):
             await svc.submit(TARGET, order("c6"), dry_run=False)
@@ -259,7 +269,11 @@ async def test_a_cancel_runs_whatever_the_service_default_says(tmp_path: Path) -
     async with await ready(home, cls) as svc:
         await svc.submit(TARGET, order("c7"), dry_run=False)
     async with ConnectorService(
-        home, clock=lambda: T0, connectors={"fake": cls}, abandoned=lambda: True
+        home,
+        clock=lambda: T0,
+        connectors={"fake": cls},
+        order_proof=lambda connector_id, cls: None,
+        abandoned=lambda: True,
     ) as svc:
         done = await svc.cancel(TARGET, "c7")
         assert done["canceled"] is True

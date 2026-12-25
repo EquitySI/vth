@@ -55,7 +55,12 @@ def _service(home: Path, mock: BybitMock) -> ConnectorService:
             super().__init__(config, **kwargs)
 
     classes: dict[str, type[Connector]] = {"bybit-sandbox": Mocked}
-    return ConnectorService(home, clock=mock.client_clock, connectors=classes)
+    return ConnectorService(
+        home,
+        clock=mock.client_clock,
+        connectors=classes,
+        order_proof=lambda connector_id, cls: None,
+    )
 
 
 async def _ready(home: Path, mock: BybitMock) -> ConnectorService:

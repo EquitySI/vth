@@ -84,6 +84,7 @@ async def replay(lines: list[str]) -> dict[str, Any]:
             clock=clock,
             monotonic=lambda: 0.0,
             connectors={"fake": ForgetfulVenue},
+            order_proof=lambda connector_id, cls: None,
         ) as svc:
             svc.add_account(ACCOUNT, environment="sandbox", fields=CREDS, **LIMITS)
             await svc.auth(ACCOUNT)

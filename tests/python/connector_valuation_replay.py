@@ -38,7 +38,7 @@ ACCOUNTS: Mapping[str, Mapping[str, str]] = {
         "max_notional_per_day": "1000",
         "caps_currency": "USDT",
     },
-    "notouch:main": {"max_order_value": "1000", "caps_currency": "USDT"},
+    "fake-shared:main": {"max_order_value": "1000", "caps_currency": "USDT"},
     "fake:legacy": {"max_order_value": "1000"},
 }
 #: A symbol quoted in BTC, so its value is not an amount in the caps currency USDT.
@@ -102,7 +102,7 @@ class ReplayVenue(FakeConnector):
 class NoTouchVenue(ReplayVenue):
     """A venue that declares no touch, like a connector without ``supports_quote``."""
 
-    id = "notouch"
+    id = "fake-shared"
     capabilities: ClassVar[Capabilities] = replace(FakeConnector.capabilities, supports_quote=False)
 
 
@@ -152,7 +152,8 @@ async def replay(lines: list[str]) -> dict[str, Any]:
             store=MemoryStore(),
             clock=clock,
             monotonic=lambda: 0.0,
-            connectors={"fake": ReplayVenue, "notouch": NoTouchVenue},
+            connectors={"fake": ReplayVenue, "fake-shared": NoTouchVenue},
+            order_proof=lambda connector_id, cls: None,
         ) as svc:
             for key, limits in ACCOUNTS.items():
                 svc.add_account(key, environment="sandbox", fields=CREDS, **limits)

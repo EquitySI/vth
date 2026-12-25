@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from python.order_double import no_sockets, order_double
 
 from vector_trading.connectors.errors import (
     AuthRequired,
@@ -18,6 +19,7 @@ from vector_trading.connectors.errors import (
     VenueUnavailable,
 )
 from vector_trading.connectors.fake import OTP_CODE, FakeConnector, FakeOtpConnector
+from vector_trading.connectors.models import Environment
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.server.app import create_app
 from vector_trading.services.remote.errors import CommandForbidden
@@ -543,3 +545,31 @@ def test_a_plugin_broker_read_that_needs_a_sign_in_raises_the_alert(
     assert snap.status_code == 503
     (alert,) = box.list()["items"]
     assert (alert["kind"], alert["ref"]) == ("needs_sign_in", "fake-two:desk")
+
+
+@pytest.mark.parametrize("environment", ["LIVE", "SANDBOX"])
+def test_a_connector_that_only_reads_takes_no_order_and_no_cancel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, environment: str
+) -> None:
+    no_sockets(monkeypatch)
+    cls = order_double("another-venue", Environment(environment))
+    service = ConnectorService(
+        tmp_path, connectors={"another-venue": cls}, demo_transport=cls.network
+    )
+    app = create_app(load_settings({"VT_HOME": str(tmp_path)}), web_dist=tmp_path / "no_ui")
+    app.state.connectors = service
+    with TestClient(app) as client:
+        add(client, "another-venue", environment=environment, max_order_value="100000")
+        cls.network.requests.clear()
+        base = f"{BASE}/accounts/another-venue/a"
+        order = {**ORDER, "type": "LIMIT", "limit_price": "20000"}
+        for answer in (
+            client.post(f"{base}/orders", json={"order": order, "dry_run": False}),
+            client.delete(f"{base}/orders/c-1"),
+        ):
+            assert answer.status_code == 422, answer.text
+            error = answer.json()["error"]
+            assert error["kind"] == "CONNECTOR_HALTED"
+            assert error["details"]["reason"] == "orders_refused"
+            assert "Nothing was sent. Use the broker's own app" in error["message"]
+    assert cls.network.requests == []

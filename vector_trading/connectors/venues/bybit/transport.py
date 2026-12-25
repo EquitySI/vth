@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 
 import httpx
 
-from vector_trading.connectors.base import hostname
+from vector_trading.connectors.base import hostname, no_client
 from vector_trading.connectors.errors import (
     ConnectorConfigError,
     ConnectorError,
@@ -63,7 +63,6 @@ __all__ = ["FILL_PAGE", "BybitTransport", "DuplicateSent"]
 
 logger = logging.getLogger(__name__)
 
-_TIMEOUT_SECONDS = 15.0
 _CLOCK_REFRESH = timedelta(minutes=30)
 _INSTRUMENTS_TTL = timedelta(hours=1)
 _SKEW_LIMIT_MS = 5_000
@@ -159,13 +158,12 @@ class BybitTransport(VenueBase):
         return base
 
     async def connect(self) -> None:
-        """Create the HTTP client (unless one was injected); no network call."""
+        """Take the HTTP client the core gave; no network call."""
         if self._connected:
             return
         self._base_url()
         if self._http is None:
-            self._http = httpx.AsyncClient(timeout=_TIMEOUT_SECONDS, follow_redirects=False)
-            self._owns_http = True
+            raise no_client(self.id)
         self._mark_connected()
 
     async def close(self) -> None:

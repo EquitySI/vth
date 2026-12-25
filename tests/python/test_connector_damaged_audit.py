@@ -94,7 +94,11 @@ def service(home: Path, book: Path) -> ConnectorService:
     book.mkdir(parents=True, exist_ok=True)
     venue = type("BookedDnse", (LoggedDnse,), {"book": book})
     return ConnectorService(
-        home, clock=lambda: T0, connectors={"dnse-sandbox": venue}, lock_wait=20.0
+        home,
+        clock=lambda: T0,
+        connectors={"dnse-sandbox": venue},
+        order_proof=lambda connector_id, cls: None,
+        lock_wait=20.0,
     )
 
 
@@ -276,6 +280,7 @@ async def fake_home(home: Path, *, legacy: bool = True) -> ConnectorService:
         clock=lambda: datetime(2026, 11, 24, 9, 0, tzinfo=UTC),
         monotonic=lambda: 0.0,
         connectors={"fake": MemoryFake},
+        order_proof=lambda connector_id, cls: None,
     )
     svc.add_account(
         FAKE, environment="sandbox", fields=FAKE_CREDS, max_order_value="1000", caps_currency="USDT"

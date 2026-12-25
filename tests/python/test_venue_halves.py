@@ -509,7 +509,7 @@ def _sandbox(venue: str, **changes: Any) -> Any:
         environment=Environment.SANDBOX,
         fields=_credentials(venue),
     )
-    return half(replace(config, **changes))
+    return half(replace(config, **changes), http=httpx.AsyncClient())
 
 
 @pytest.fixture

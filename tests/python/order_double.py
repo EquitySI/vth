@@ -8,17 +8,25 @@ seen whichever client carried it. No double opens a socket.
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
+import hashlib
+import itertools
+import json
+import re
 import socket
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
+from importlib import metadata
+from pathlib import Path
 from typing import Any, ClassVar
 
 import httpx
 import pytest
 
+from vector_trading.connectors import install_proof
 from vector_trading.connectors.credentials import AccountDocument
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import (
@@ -106,6 +114,18 @@ class OrderDouble(FakeConnector):
         await super().cancel(client_order_id)
 
 
+class DemoVenue(FakeConnector):
+    """The fake venue as a plugin ships it: one environment, the demo one."""
+
+    capabilities = replace(FakeConnector.capabilities, environments=(Environment.SANDBOX,))
+
+
+class LiveVenue(FakeConnector):
+    """The fake venue as a plugin ships it: one environment, the live one."""
+
+    capabilities = replace(FakeConnector.capabilities, environments=(Environment.LIVE,))
+
+
 def order_double(
     connector_id: str,
     environment: Environment = Environment.LIVE,
@@ -170,3 +190,89 @@ def sync(func: Callable[..., Awaitable[None]]) -> Callable[..., None]:
 def order(**changes: str) -> Mapping[str, str]:
     """The one test order, with changes."""
     return {**LIMIT_BUY, **changes}
+
+
+COMMIT = "1234567890abcdef1234567890abcdef12345678"
+REPOSITORY = "https://github.com/EquitySI/vth-community"
+_COUNT = itertools.count()
+
+
+class InstalledPackage:
+    """A connector package as pip leaves it in ``site``: 12 hashed files, ``RECORD`` and
+    ``direct_url.json``. Each has a module name of its own, so no two tests share a class."""
+
+    def __init__(
+        self,
+        site: Path,
+        name: str = "equitysi.dnse-sandbox",
+        connector_id: str = "dnse-sandbox",
+        base: str = "vector_trading.connectors.venues.dnse.sandbox:DnseSandbox",
+        body: str = "",
+    ) -> None:
+        self.site, self.name = site, name
+        digest = hashlib.sha256(f"{site}/{name}".encode()).hexdigest()
+        self.module = f"packaged_{digest[:12]}_{next(_COUNT)}"
+        self.folder = site / self.module
+        self.info = site / f"{re.sub('[-_.]+', '_', name)}-1.0.0.dist-info"
+        self.folder.mkdir(parents=True)
+        self.info.mkdir()
+        module, _, parent = base.partition(":")
+        code = (
+            f"{body}\nfrom {module} import {parent}\n\n\nclass Packaged({parent}):\n"
+            f"    id = {connector_id!r}\n"
+        )
+        (self.folder / "__init__.py").write_text(code, encoding="utf-8")
+        for number in range(8):
+            (self.folder / f"part_{number}.py").write_text(f"N = {number}\n", encoding="utf-8")
+        (self.info / "METADATA").write_text(
+            f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0.0\n", encoding="utf-8"
+        )
+        (self.info / "entry_points.txt").write_text(
+            f"[vector_trading.connectors]\n{connector_id} = {self.module}:Packaged\n",
+            encoding="utf-8",
+        )
+        self.source(
+            {"url": REPOSITORY, "vcs_info": {"vcs": "git", "commit_id": COMMIT}}, record=False
+        )
+        self.record()
+
+    @property
+    def files(self) -> list[Path]:
+        """The hashed files."""
+        found = [*self.folder.glob("*.py"), *self.info.iterdir()]
+        return sorted(path for path in found if path.name != "RECORD")
+
+    def record(self) -> None:
+        """Write ``RECORD`` from the files as they are now."""
+        lines = []
+        for path in self.files:
+            digest = hashlib.sha256(path.read_bytes()).digest()
+            text = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+            lines.append(f"{path.relative_to(self.site)},sha256={text},{path.stat().st_size}")
+        lines.append(f"{self.info.name}/RECORD,,")
+        (self.info / "RECORD").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def source(self, document: Mapping[str, Any], *, record: bool = True) -> None:
+        """Say in ``direct_url.json`` where the package was installed from."""
+        (self.info / "direct_url.json").write_text(json.dumps(document), encoding="utf-8")
+        if record:
+            self.record()
+
+    def entry(self) -> metadata.EntryPoint:
+        """The package's entry point, with its distribution, as ``importlib.metadata`` finds it."""
+        (dist,) = metadata.distributions(name=self.name, path=[str(self.site)])
+        (found,) = dist.entry_points
+        return found
+
+    def load(self, monkeypatch: pytest.MonkeyPatch) -> type:
+        """Load the class through its entry point, with its origin recorded."""
+        monkeypatch.syspath_prepend(str(self.site))
+        entry = self.entry()
+        cls = entry.load()
+        install_proof.record_origin(cls, entry.dist)
+        return cls
+
+
+def listed(package: str) -> dict[str, str | None]:
+    """A catalog copy that lists ``COMMIT`` for every package."""
+    return {COMMIT: None}

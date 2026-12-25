@@ -729,7 +729,10 @@ def test_every_tool_on_real_stores_with_a_raising_connector(
     settings = load_settings({"VT_HOME": str(home)})
     feed = Feed(
         default_sources(
-            settings, lambda: ConnectorService(home, connectors={"fake": RaisingVenue})
+            settings,
+            lambda: ConnectorService(
+                home, connectors={"fake": RaisingVenue}, order_proof=lambda connector_id, cls: None
+            ),
         ),
         boot=BOOT,
     )

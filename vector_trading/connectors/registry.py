@@ -6,6 +6,7 @@ says which (section 12.2): ``<venue>-sandbox`` serves ``SANDBOX`` and ships in c
 serves ``LIVE`` and ships in the connector package. Only the fakes serve both. The registry
 validates a plugin class once, reports a broken plugin as ``ConnectorConfigError`` with the
 package name, and keeps the list and descriptor documents deterministic (Spec 33, section 7).
+``discovery`` loads the installed plugins, each alone.
 
 An account document written before the split names the venue id with ``SANDBOX``. Only
 ``resolve_account``, the resolution of a stored document, follows ``LEGACY_SANDBOX`` for it
@@ -20,8 +21,10 @@ import inspect
 import logging
 import os
 import re
+import threading
 from typing import Any
 
+from vector_trading.connectors import discovery
 from vector_trading.connectors.base import CONTRACT_REVISION, MIN_CONTRACT_REVISION, Connector
 from vector_trading.connectors.errors import (
     ConnectorConfigError,
@@ -43,6 +46,8 @@ from vector_trading.connectors.venues.split import LEGACY_SANDBOX, SANDBOX_SUFFI
 __all__ = [
     "LEGACY_SANDBOX",
     "SANDBOX_SUFFIX",
+    "broken",
+    "classes_of",
     "clear",
     "default_environment",
     "describe_all",
@@ -66,6 +71,11 @@ ENV_VAR = "VT_CONNECTORS"
 
 _ID = re.compile(r"^[a-z0-9-]+$")
 _REGISTRY: dict[tuple[str, Environment], type[Connector]] = {}
+#: The classes in ``_REGISTRY`` that an installed plugin gave.
+_FROM_PLUGINS: set[type[Connector]] = set()
+_BROKEN: list[discovery.Broken] = []
+#: One ``discover()`` at a time: it takes a class out before it puts another in its place.
+_LOCK = threading.RLock()
 
 #: The prefix of every module that ships in core; ``side`` is decided by it, not by how the
 #: class was loaded, so a test half loaded through ``VT_CONNECTORS`` is ``external``.
@@ -207,15 +217,13 @@ def register(cls: type[Connector]) -> type[Connector]:
     return cls
 
 
-def register_all(obj: Any) -> list[type[Connector]]:
-    """Register what an entry point or ``VT_CONNECTORS`` item resolved to (C1).
+def classes_of(obj: Any) -> list[type[Connector]]:
+    """The checked classes an entry point or ``VT_CONNECTORS`` item resolved to (C1).
 
     ``obj`` is a ``Connector`` class, a zero-argument callable returning classes (a class
-    collection or one class), or a list/tuple/set of classes. Returns the registered classes.
+    collection or one class), or a list/tuple/set of classes. Nothing is registered.
     """
-    if isinstance(obj, type):
-        return [register(obj)]
-    if callable(obj):
+    if not isinstance(obj, type) and callable(obj):
         try:
             obj = obj()
         except ConnectorConfigError:
@@ -225,23 +233,27 @@ def register_all(obj: Any) -> list[type[Connector]]:
                 f"connector factory {getattr(obj, '__qualname__', obj)!r} raised "
                 f"{type(exc).__name__}: {exc}. Fix the factory or remove the package."
             ) from exc
-        if isinstance(obj, type):
-            return [register(obj)]
-    if isinstance(obj, (list, tuple, set, frozenset)):
-        return [register(item) for item in obj]
-    raise ConnectorConfigError(
-        f"registered object {obj!r} is not a Connector class, a zero-argument callable or a "
-        "collection of Connector classes."
-    )
+    found = [obj] if isinstance(obj, type) else obj
+    if not isinstance(found, (list, tuple, set, frozenset)):
+        raise ConnectorConfigError(
+            f"registered object {obj!r} is not a Connector class, a zero-argument callable or a "
+            "collection of Connector classes."
+        )
+    for cls in found:
+        _validate(cls)
+    return list(found)
 
 
-def _load_builtins() -> None:
-    """Register the built-in connectors: the fakes and core's sandbox halves.
+def register_all(obj: Any) -> list[type[Connector]]:
+    """Register the classes of ``obj`` (``classes_of``) and return them."""
+    return [register(cls) for cls in classes_of(obj)]
 
-    The venue halves are the core side of Spec 34's split; their live halves are installed
-    separately and take the ``LIVE`` key. Importing them here is deliberate: ``discover()`` is
-    the one place that decides what the process serves, and a core half missing from it would
-    leave the id looking uninstalled.
+
+def _builtins() -> tuple[type[Connector], ...]:
+    """The classes core ships: the fakes and its sandbox connectors.
+
+    Importing them here is deliberate: ``discover()`` is the one place that decides what the
+    process serves, and a core half missing from it would leave the id looking uninstalled.
     """
     from vector_trading.connectors import fake
     from vector_trading.connectors.venues.binance.demo import BinanceDemo
@@ -250,50 +262,21 @@ def _load_builtins() -> None:
     from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
     from vector_trading.connectors.venues.okx.sandbox import OkxSandbox
 
-    register(fake.FakeConnector)
-    register(fake.FakeOtpConnector)
-    register(fake.FakeSharedHostConnector)
-    register(BinanceSandbox)
-    register(BinanceDemo)
-    register(OkxSandbox)
-    register(DnseSandbox)
-    register(BybitSandbox)
+    return (
+        fake.FakeConnector,
+        fake.FakeOtpConnector,
+        fake.FakeSharedHostConnector,
+        BinanceSandbox,
+        BinanceDemo,
+        OkxSandbox,
+        DnseSandbox,
+        BybitSandbox,
+    )
 
 
 def _entry_points() -> list[metadata.EntryPoint]:
     """The installed entry points of the connector group, in name order."""
     return sorted(metadata.entry_points(group=ENTRY_POINT_GROUP), key=lambda item: item.name)
-
-
-def _entry_point_package(entry: metadata.EntryPoint) -> str:
-    """A human package name for an entry point, falling back to its module path."""
-    dist = getattr(entry, "dist", None)
-    name = getattr(dist, "name", None)
-    if isinstance(name, str) and name:
-        return name
-    module = entry.value.partition(":")[0].strip()
-    return module or entry.name
-
-
-def _load_entry_points() -> None:
-    """Load every installed connector, converting any plugin failure into a config error."""
-    for entry in _entry_points():
-        package = _entry_point_package(entry)
-        try:
-            cls = entry.load()
-        except ConnectorConfigError:
-            raise
-        except Exception as exc:
-            raise ConnectorConfigError(
-                f"connector entry point '{entry.name}' from package '{package}' failed to load: "
-                f"{exc}. Reinstall or remove the package that provides it."
-            ) from exc
-        try:
-            register_all(cls)
-        except ConnectorConfigError as exc:
-            raise ConnectorConfigError(
-                f"connector entry point '{entry.name}' from package '{package}' is invalid: {exc}"
-            ) from exc
 
 
 def _load_env_connectors() -> None:
@@ -335,21 +318,65 @@ def _load_env_connectors() -> None:
 def discover() -> dict[tuple[str, Environment], type[Connector]]:
     """Return every registered class keyed by ``(connector id, environment)``.
 
-    Built-ins, then entry points of the group sorted by name, then ``VT_CONNECTORS``. Order
-    fixes which module an error names first; it never picks a winner between two classes, because
-    two classes on one key are a ``ConnectorConfigError``. The call is idempotent: registering a
-    class again on a key it owns is a no-op. A broken entry point raises
-    ``ConnectorConfigError`` naming its package, never ``ImportError``.
+    The installed plugins (``discovery``), the core's own classes, then ``VT_CONNECTORS``. A
+    plugin that cannot be loaded, or that claims an id it may not serve, is left out and kept in
+    ``broken()``; every other connector loads. The plugin of an id's row in the order table takes
+    the place of the core's class. Two classes on one key are otherwise a
+    ``ConnectorConfigError``, and so is a bad ``VT_CONNECTORS`` entry. The call is idempotent.
     """
-    _load_builtins()
-    _load_entry_points()
-    _load_env_connectors()
-    return dict(_REGISTRY)
+    with _LOCK:
+        builtins = _builtins()
+        plugins, broken = discovery.load(_entry_points(), classes_of, _REGISTRY)
+        _place(builtins, plugins, broken)
+        _BROKEN[:] = broken
+        _load_env_connectors()
+        return dict(_REGISTRY)
+
+
+def _place(
+    builtins: tuple[type[Connector], ...],
+    plugins: list[discovery.Plugin],
+    broken: list[discovery.Broken],
+) -> None:
+    """Register the plugins and, for every id no plugin serves, the core's class."""
+    served = {cls for plugin in plugins for cls in plugin.classes}
+    claimed = {cls.id for cls in served}
+    core = set(builtins)
+    for key, cls in list(_REGISTRY.items()):
+        gone = cls in _FROM_PLUGINS and cls not in served
+        if gone or (cls in core and cls.id in claimed):
+            del _REGISTRY[key]
+    for plugin in plugins:
+        placed: list[type[Connector]] = []
+        try:
+            for cls in plugin.classes:
+                register(cls)
+                placed.append(cls)
+        except ConnectorConfigError as exc:
+            for key, cls in list(_REGISTRY.items()):
+                if cls in placed:
+                    del _REGISTRY[key]
+            broken.append(discovery.Broken(plugin.package, plugin.entry, str(exc)))
+            continue
+        _FROM_PLUGINS.update(plugin.classes)
+    taken = {connector_id for connector_id, _ in _REGISTRY}
+    for cls in builtins:
+        if cls.id not in claimed or cls.id not in taken:
+            register(cls)
+
+
+def broken() -> list[discovery.Broken]:
+    """The installed plugins that the last ``discover()`` could not load, each with its error."""
+    with _LOCK:
+        return list(_BROKEN)
 
 
 def clear() -> None:
     """Drop every registration; for tests and module reloads only."""
-    _REGISTRY.clear()
+    with _LOCK:
+        _REGISTRY.clear()
+        _FROM_PLUGINS.clear()
+        _BROKEN.clear()
 
 
 def _known_ids(available: dict[tuple[str, Environment], type[Connector]]) -> list[str]:
@@ -465,6 +492,8 @@ def default_environment(
 def fill_venue(connector_id: str) -> str:
     """The id whose fill-claim rules an account follows: a core sandbox connector's venue,
     else ``connector_id`` unchanged. Read from ``split.VENUE_OF``, never cut from the id."""
+    if connector_id == "dnse-lightspeed-api-v2-sandbox":  # a plugin on the dnse demo host
+        return "dnse"
     return split.VENUE_OF.get(connector_id, connector_id)
 
 
@@ -551,7 +580,8 @@ def describe_all() -> list[dict[str, Any]]:
 
     Each row also says ``kind`` (``sandbox``, ``live`` or ``test``), ``venue``, ``installed``
     and ``install`` (section 12.3). A venue's live connector is listed even when its package is
-    not installed. No value of an account appears.
+    not installed. A plugin that could not be loaded has a row of its own with its ``error``; its
+    id is ``<package>:<entry point>``, which is no connector id. No value of an account appears.
     """
     available = discover()
     grouped: dict[str, list[tuple[Environment, type[Connector]]]] = {}
@@ -562,4 +592,5 @@ def describe_all() -> list[dict[str, Any]]:
         for connector_id, halves in grouped.items()
     ]
     rows.extend(split.not_installed(venue) for venue in KNOWN_LIVE if venue not in grouped)
+    rows.extend(discovery.broken_row(item) for item in broken())
     return sorted(rows, key=lambda row: str(row["id"]))

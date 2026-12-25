@@ -213,7 +213,12 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def app_over(home: Path, venue: type[GatedVenue]) -> Any:
     async def ready() -> None:
-        async with ConnectorService(home, clock=lambda: T0, connectors={"fake": venue}) as svc:
+        async with ConnectorService(
+            home,
+            clock=lambda: T0,
+            connectors={"fake": venue},
+            order_proof=lambda connector_id, cls: None,
+        ) as svc:
             svc.add_account(TARGET, environment="sandbox", fields=CREDS, caps_currency="USDT")
             svc.enable_live(TARGET, max_order_value="1000000", caps_currency="USDT")
             await svc.auth(TARGET)
@@ -221,7 +226,11 @@ def app_over(home: Path, venue: type[GatedVenue]) -> Any:
     asyncio.run(ready())
     app = create_app(load_settings({"VT_HOME": str(home)}), web_dist=home / "no_ui")
     app.state.connectors = ConnectorService(
-        home, clock=lambda: T0, connectors={"fake": venue}, lock_wait=60.0
+        home,
+        clock=lambda: T0,
+        connectors={"fake": venue},
+        order_proof=lambda connector_id, cls: None,
+        lock_wait=60.0,
     )
     return app
 

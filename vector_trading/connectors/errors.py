@@ -7,11 +7,12 @@ contract suite checks it with a marker string.
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Final
 
 from vector_trading.errors import VectorTradingError
 
 __all__ = [
+    "ORDERS_REFUSED",
     "AccountHalted",
     "AuthFailed",
     "AuthRequired",
@@ -28,6 +29,10 @@ __all__ = [
     "UnknownOrderState",
     "VenueUnavailable",
 ]
+
+
+#: ``details.reason`` of an ``AccountHalted`` for a connector that may not order (Spec 33, 14.11).
+ORDERS_REFUSED: Final = "orders_refused"
 
 
 class ConnectorError(VectorTradingError):  # type: ignore[misc]  # _core.errors is a stub ModuleType

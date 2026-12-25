@@ -146,7 +146,11 @@ class Ctx:
 
     def service(self, **kwargs: Any) -> ConnectorService:
         return ConnectorService(
-            self.home, clock=self.clock, connectors={"fake": self.venue}, **kwargs
+            self.home,
+            clock=self.clock,
+            connectors={"fake": self.venue},
+            order_proof=lambda connector_id, cls: None,
+            **kwargs,
         )
 
     def requests(self) -> list[str]:

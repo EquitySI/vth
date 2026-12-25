@@ -120,6 +120,7 @@ def build(
         clock=clock,
         monotonic=lambda: 0.0,
         connectors=classes or CLASSES,
+        order_proof=lambda connector_id, cls: None,
         **kwargs,
     )
 

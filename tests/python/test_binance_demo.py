@@ -173,14 +173,15 @@ def test_no_environment_variable_moves_the_host(monkeypatch: pytest.MonkeyPatch)
 async def test_every_other_url_is_refused_before_a_request(
     url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Without demo-only mode, on the connector's own client: no lookup and no connection."""
+    """Without demo-only mode, on the real HTTP transport: no lookup and no connection."""
     attempts: list[Any] = []
 
     def refuse(*args: Any, **kwargs: Any) -> Any:
         attempts.append(args)
         raise OSError("no network in tests")
 
-    connector: Any = BinanceDemo(config())
+    client = httpx.AsyncClient()
+    connector: Any = BinanceDemo(config(), http=client)
     with pytest.raises(ConnectorConfigError) as caught:
         connector.require_sandbox_host(httpx.Request("GET", url))
     assert caught.value.details["field"] == "base_url"
@@ -197,6 +198,7 @@ async def test_every_other_url_is_refused_before_a_request(
             await connector.auth(dict(CREDS))
     finally:
         await connector.close()
+        await client.aclose()
     assert attempts == []
 
 
@@ -252,7 +254,11 @@ async def test_every_request_of_an_account_goes_to_the_demo_host_and_none_to_sap
 
     assert planned["would_submit"] is True
     assert sent["ack"]["client_order_id"] == "demo-trading-1"
-    assert sent["risk"]["checks"][0] == {
+    assert [check["name"] for check in sent["risk"]["checks"][:2]] == [
+        "order_right",
+        "demo_endpoint",
+    ]
+    assert sent["risk"]["checks"][1] == {
         "name": "demo_endpoint",
         "ok": True,
         "detail": f"demo only: binance-demo sends to {BASE}",
