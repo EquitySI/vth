@@ -1068,9 +1068,13 @@ def add(app: typer.Typer) -> None:
             )
         inputs = _inputs(env, cls, field, from_file)
         run = os.environ.get("VT_RUN_ID", "").strip()
+        unanswered = not inputs and not resend and not _can_prompt(env)
         # A scheduled run has nobody to answer: it starts the sign-in, or finds it waiting.
-        scheduled = bool(run) and not inputs and not resend and not _can_prompt(env)
-        left = step if scheduled and not_credentials else None
+        scheduled = bool(run) and unanswered
+        # Without a schedule a step that needs no answer goes on; one that needs one still waits.
+        needs_answer = step is not None and any(spec.required for spec in step.fields)
+        waits = unanswered and not_credentials and (scheduled or needs_answer)
+        left = step if waits else None
         if step is not None and left is None:
             present = set(inputs)
             if step.kind.value == "credentials":
@@ -1515,8 +1519,9 @@ def _auth(env: Env, key: str, inputs: Mapping[str, str]) -> dict[str, Any]:
 
 
 def _still_waiting(key: str, step: "AuthStep", view: Mapping[str, Any]) -> dict[str, Any]:
-    """The answer of a scheduled run that finds the step waiting: no venue call, no new code."""
-    shown = replace(step, expires_at=datetime.fromisoformat(view["pending"]["expires_at"]))
+    """The answer when nobody is there to complete the waiting step: no venue call, no new code."""
+    expires = view["pending"]["expires_at"]
+    shown = replace(step, expires_at=datetime.fromisoformat(expires) if expires else None)
     return {"key": key, "authenticated": False, "step": shown.to_dict(), "account": dict(view)}
 
 
