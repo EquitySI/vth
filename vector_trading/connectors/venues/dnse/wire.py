@@ -619,10 +619,20 @@ def order_fill(
     )
 
 
-__all__ += ["OTP_NOT_REGISTERED", "Context", "is_otp_not_registered", "map_error", "retry_after"]
+__all__ += [
+    "OTP_NOT_REGISTERED",
+    "QUOTA_USED_UP",
+    "Context",
+    "is_otp_not_registered",
+    "is_rate_limited",
+    "map_error",
+    "retry_after",
+]
 
 #: The venue code DNSE uses for "otpType is not registered for this account".
 OTP_NOT_REGISTERED = "OA-100"
+#: The code of HTTP 403 when the day's quota of an endpoint is used up (NOTES.md, "Rate limits").
+QUOTA_USED_UP = "OA-401"
 _SYSTEM_ERROR = "OA-009"
 
 
@@ -659,6 +669,44 @@ def is_otp_not_registered(code: str | None, message: str | None) -> bool:
     return code == OTP_NOT_REGISTERED or "not registered" in (message or "")
 
 
+def is_rate_limited(status: int, code: str | None) -> bool:
+    """Whether DNSE refused a request for its limits, and not for the key or the trading token.
+
+    HTTP 429, or HTTP 403 with ``OA-401``. A 401 with that code, and a 403 with another code or
+    none, stay a refused key.
+    """
+    return status == 429 or (status == 403 and code == QUOTA_USED_UP)
+
+
+def _rate_limited(*, status: int, context: Context, where: str, retry: float) -> RateLimited:
+    """The rate-limit error; for an order or a cancel it says that vth does not send it again."""
+    text = f"DNSE rate limit reached for {where}"
+    wait: float | None = retry
+    if status == 429:
+        text += " (HTTP 429)."
+    else:
+        text += (
+            f": the daily quota of this request is used up (HTTP 403, {QUOTA_USED_UP}). "
+            "The API key is not refused."
+        )
+        if retry <= 1.0:  # no usable header: DNSE does not publish when the day's count ends
+            wait = None
+    pause = "Wait until DNSE's 24 hours are over" if wait is None else f"Wait {wait:.0f} s"
+    if context is Context.SUBMIT:
+        text += (
+            f" vth does not send the order again by itself. {pause}, then reconcile at DNSE "
+            f"{RECONCILE_WITH}"
+        )
+    elif context is Context.CANCEL:
+        text += (
+            f" vth does not send the cancel again by itself. {pause}, then look at open_orders "
+            "and cancel again if the order is still open."
+        )
+    else:
+        text += f" {pause} and retry."
+    return RateLimited(text, retry_after=wait)
+
+
 def map_error(
     *,
     status: int,
@@ -673,11 +721,8 @@ def map_error(
     if venue_message:
         details["venue_message"] = venue_message
     where = f"account '{account}'"
-    if status == 429:
-        return RateLimited(
-            f"DNSE rate limit reached for {where}. Wait {retry:.0f} s and retry.",
-            retry_after=retry,
-        )
+    if is_rate_limited(status, code):
+        return _rate_limited(status=status, context=context, where=where, retry=retry)
     if status >= 500 or code == _SYSTEM_ERROR:
         unavailable = f"DNSE is unavailable for {where} (HTTP {status}, {code or 'no code'})"
         if context in (Context.SUBMIT, Context.CANCEL):
