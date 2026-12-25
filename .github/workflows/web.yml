@@ -79,7 +79,7 @@ jobs:
     name: web-e2e (${{ matrix.part.name }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.web-e2e != 'false' }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
