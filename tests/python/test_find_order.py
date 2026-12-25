@@ -496,6 +496,8 @@ class Dnse:
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         assert request.method == "GET"
+        if request.url.path != "/accounts":
+            self.now += seconds(self.takes)
         stamp = (self.now - seconds(self.behind)).astimezone(UTC)
         headers = {"Date": format_datetime(stamp, usegmt=True)}
         if request.url.path == "/accounts":
@@ -503,7 +505,6 @@ class Dnse:
             return httpx.Response(200, json=body, headers=headers)
         page = int(request.url.params["pageIndex"])
         self.asked.append(page)
-        self.now += seconds(self.takes)
         return httpx.Response(200, json=self.pages[page], headers=headers)
 
     async def _find(self, sent_at: datetime, known: dict[str, str]) -> Any:
@@ -694,6 +695,7 @@ def test_an_order_listed_twice_is_a_book_that_changed() -> None:
         (30, -29, True),  # DNSE's clock is 30 s behind: it stamps a new order 30 s too early
         (30, -45, False),
         (-30, 31, True),
+        (-30, 5, True),  # DNSE's clock seems ahead: never a reason to miss an order
         (-30, -1, False),
         (299, -290, True),
     ],
@@ -704,6 +706,14 @@ def test_the_age_of_an_order_allows_for_the_clock_of_dnse(
     venue = Dnse(behind=behind)
     venue.pages = [book(a_row(1, **created(TEN + seconds(stamped))))]
     assert (venue.find() is not None) is found
+
+
+def test_a_slow_answer_does_not_hide_that_the_clock_of_dnse_is_behind() -> None:
+    """The time of the read is in the measured difference: 30 s behind and 20 s late looks like 10."""
+    venue = Dnse(behind=30)
+    venue.takes = 20.0
+    venue.pages = [book(a_row(1, **created(TEN - seconds(29))))]
+    assert venue.find().venue_order_id == "1"
 
 
 @pytest.mark.parametrize("behind", [301, -301, 86400])

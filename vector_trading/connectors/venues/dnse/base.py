@@ -1122,10 +1122,10 @@ class DnseBase(VenueBase):
                 return state
             if state.client_order_id != f"dnse-{state.venue_order_id}":
                 continue
-            if (state.symbol, state.side, state.type, state.qty, state.limit_price) == (
+            # A market order has no price, so it never equals one that was sent (LIMIT only).
+            if (state.symbol, state.side, state.qty, state.limit_price) == (
                 order.symbol,
                 order.side,
-                order.type,
                 order.qty,
                 order.limit_price,
             ) and self._created(row) >= oldest:
