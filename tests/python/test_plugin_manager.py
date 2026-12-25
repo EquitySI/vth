@@ -428,7 +428,7 @@ def test_exactly_one_source_and_commit_only_with_a_url(world: World, tmp_path: P
         assert str(error.value) == "give exactly one of --url and --path"
     with pytest.raises(ConfigError) as error:
         _install(world, path=str(folder), commit=SHA)
-    assert str(error.value) == "--commit works only with a git URL"
+    assert str(error.value) == "--folder and --commit work only with a git URL"
     assert world.calls == []
 
 
@@ -453,11 +453,14 @@ def test_a_folder_without_pyproject_or_with_another_name_is_refused(
     empty.mkdir()
     with pytest.raises(ConfigError) as error:
         _install(world, path=str(empty))
-    assert str(error.value) == f"{empty} has no pyproject.toml"
+    assert str(error.value) == (
+        f"no plugin in {empty}: looked for src/vth-plugin.json, src/profile.yaml, "
+        "src/dataset.json, pyproject.toml"
+    )
     other = _folder(tmp_path, GOOD_PYPROJECT.replace('"vector-trading-exec"', '"evil-pkg"'))
     with pytest.raises(ConfigError) as error:
         _install(world, path=str(other))
-    assert str(error.value) == f"{other} holds the package 'evil-pkg', not vector-trading-exec"
+    assert str(error.value) == f"{other} holds the package evil-pkg, not vector-trading-exec"
     assert "stage" not in world.kinds() and "install" not in world.kinds()
 
 
@@ -608,7 +611,7 @@ def test_a_pyproject_folder_is_refused(world: World) -> None:
     world.tree["pyproject.toml/x"] = world.tree.pop("pyproject.toml")
     with pytest.raises(ConfigError) as error:
         _install(world, url=URL, commit=SHA)
-    assert str(error.value) == _build_message(f"{URL} at {SHA}", "pyproject.toml as a folder")
+    assert str(error.value).startswith(f"no plugin in the root of {URL} at {SHA}: looked for ")
 
 
 def test_an_executable_pyproject_is_a_plain_file(world: World) -> None:
@@ -652,7 +655,7 @@ def test_only_a_wrongly_cased_pyproject_is_refused(world: World) -> None:
     world.tree["PYPROJECT.toml"] = world.tree.pop("pyproject.toml")
     with pytest.raises(ConfigError) as error:
         _install(world, url=URL, commit=SHA)
-    assert str(error.value) == _build_message(f"{URL} at {SHA}", "PYPROJECT.toml")
+    assert str(error.value).startswith(f"no plugin in the root of {URL} at {SHA}: looked for ")
 
 
 @pytest.mark.parametrize("name", [".GITMODULES", ".gitModules"])
@@ -712,7 +715,8 @@ def test_an_attribute_that_changes_pyproject_is_refused_before_reading_it(
         "check-attr", "-z", "--source", SHA, "ident", "working-tree-encoding", "filter", "--",
         "pyproject.toml",
     ]  # fmt: skip
-    assert "blob" not in world.kinds() and "stage" not in world.kinds()
+    # the name was read to find the plugin; the text is judged only after the attributes
+    assert world.kinds().count("blob") == 1 and "stage" not in world.kinds()
 
 
 def test_a_line_end_inside_requires_is_refused(world: World) -> None:
@@ -731,7 +735,7 @@ def test_a_folder_pyproject_link_is_refused(world: World, tmp_path: Path) -> Non
     with pytest.raises(ConfigError) as error:
         _install(world, path=str(folder))
     assert str(error.value) == _build_message(str(folder), "pyproject.toml as a symbolic link")
-    assert world.kinds() == ["pip-version"]
+    assert world.kinds() == []
 
 
 # ---------------------------------------------------------------------- the steps, exactly
@@ -761,7 +765,8 @@ def _assert_env(call: Call, *, protocol: str = "https") -> None:
 def test_an_install_from_a_url_runs_exactly_these_calls(world: World) -> None:
     result = _install(world, url=URL)
     py = sys.executable
-    look = world.calls[4].argv[-1]
+    found, look = (call.argv[-1] for call in world.calls if call.kind == "clone")
+    tags = ["refs/tags/v*", "refs/tags/yanked/v*"]
     stage = str(world.stage_dir)
     requirement = f"vector-trading-exec @ git+{URL}@{SHA}^0"
     pip = [py, "-m", "pip", "install", "--no-deps", "--no-input", "--disable-pip-version-check"]
@@ -769,7 +774,31 @@ def test_an_install_from_a_url_runs_exactly_these_calls(world: World) -> None:
     expected = [
         (["git", "--version"], 30),
         (["git", "ls-remote", "--get-url", URL], 30),
-        (["git", "ls-remote", "--exit-code", URL, "HEAD"], 30),
+        (["git", "ls-remote", "--exit-code", URL, "HEAD", *tags], 30),
+        # the look: which plugin the commit holds
+        (["git", "clone", "--filter=blob:none", "--no-checkout", "--quiet", URL, found], 300),
+        (["git", "-C", found, "cat-file", "-e", f"{SHA}^{{commit}}"], 300),
+        (
+            [
+                "git",
+                "-C",
+                found,
+                "for-each-ref",
+                "--count=1",
+                "--contains",
+                SHA,
+                "--format=%(refname)",
+                "refs/remotes",
+                "refs/tags",
+            ],
+            300,
+        ),
+        (["git", "-C", found, "ls-tree", "-r", "--full-tree", "-z", SHA], 300),
+        (["git", "-C", found, "cat-file", "-s", _oid("pyproject.toml")], 30),
+        (["git", "-C", found, "cat-file", "blob", _oid("pyproject.toml")], 300),
+        # the staged install of that package, which reads and judges the source itself
+        (["git", "--version"], 30),
+        (["git", "ls-remote", "--get-url", URL], 30),
         ([py, "-m", "pip", "--version"], 30),
         (["git", "clone", "--filter=blob:none", "--no-checkout", "--quiet", URL, look], 300),
         (["git", "-C", look, "cat-file", "-e", f"{SHA}^{{commit}}"], 300),
@@ -817,7 +846,7 @@ def test_an_install_from_a_url_runs_exactly_these_calls(world: World) -> None:
     assert Path(look).name == "look"
     for call in world.calls:
         _assert_env(call)
-    staged, verified = world.calls[11], world.calls[13]
+    staged, verified = (call for call in world.calls if call.argv[1] == "-P")
     assert staged.env["PYTHONPATH"].split(os.pathsep)[0] == stage
     assert "PYTHONPATH" not in verified.env or stage not in verified.env["PYTHONPATH"]
     for call in (staged, verified):
@@ -840,7 +869,8 @@ def test_an_install_from_a_url_runs_exactly_these_calls(world: World) -> None:
 
 def test_an_install_with_a_commit_does_not_resolve_head(world: World) -> None:
     assert _install(world, url=URL, commit=OTHER)["after"]["commit"] == OTHER
-    assert "head" not in world.kinds()
+    # the one read of the refs says which releases are yanked; its head is not installed
+    assert world.kinds().count("head") == 1
 
 
 def test_a_folder_install_is_staged_checked_and_installed(world: World, tmp_path: Path) -> None:
@@ -1128,9 +1158,10 @@ def test_the_same_url_and_commit_is_unchanged(world: World) -> None:
     assert result["status"] == "unchanged"
     assert result["restart_required"] is False
     assert result["before"] == result["after"] == {"version": "0.2.0", "commit": SHA}
-    assert world.kinds() == ["git-version", "get-url", "check"]
+    assert "check" in world.kinds() and "pip-version" not in world.kinds()
+    world.calls.clear()
     assert _update(world)["status"] == "unchanged"
-    assert "clone" not in world.kinds() and "pip-version" not in world.kinds()
+    assert world.kinds() == ["git-version", "get-url", "head", "check"]
 
 
 def test_the_same_commit_when_broken_is_rebuilt(world: World) -> None:
@@ -1152,7 +1183,6 @@ def test_update_re_resolves_head_or_takes_a_commit(world: World) -> None:
     world.calls.clear()
     result = _update(world, commit=OTHER)
     assert result["after"]["commit"] == OTHER
-    assert "head" not in world.kinds()
 
 
 def test_update_of_a_folder_rebuilds_it(world: World, tmp_path: Path) -> None:
@@ -1561,7 +1591,8 @@ def test_a_pyproject_only_in_a_subfolder_is_no_pyproject(world: World) -> None:
     world.tree = {"sub/pyproject.toml": GOOD_PYPROJECT}
     with pytest.raises(ConfigError) as error:
         _install(world, url=URL, commit=SHA)
-    assert str(error.value) == f"{URL} at {SHA} has no pyproject.toml"
+    assert str(error.value).startswith(f"no plugin in the root of {URL} at {SHA}: looked for ")
+    assert str(error.value).endswith("; name its folder with --folder")
     assert "stage" not in world.kinds()
 
 
@@ -1638,7 +1669,7 @@ def test_every_repository_location_variable_of_this_git_is_dropped() -> None:
 
 def test_no_secret_reaches_any_call_or_error(world: World) -> None:
     assert _install(world, url=URL)["status"] == "changed"
-    assert len(world.calls) == 14
+    assert len(world.calls) == 22
     for call in world.calls:
         assert VT_VALUE not in json.dumps(call.env)
         assert VT_VALUE not in " ".join(call.argv)

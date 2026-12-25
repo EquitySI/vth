@@ -43,12 +43,10 @@ from vector_trading.services.plugin_js_store import (
     Notice,
     Progress,
     _doc,
-    _drop_review,
     _host,
     _keep_review,
     _manifest_diff,
     _manifest_of,
-    _names_of,
     _now,
     _pm,
     _root,
@@ -57,11 +55,8 @@ from vector_trading.services.plugin_js_store import (
     _state,
 )
 from vector_trading.services.plugin_sources import (
-    _check_commit,
     _check_url,
     _clean,
-    _require_git,
-    _resolve_head,
 )
 
 __all__ = [
@@ -346,27 +341,6 @@ def _is_dir(path: Path) -> bool:
     return path.is_dir() and not path.is_symlink()
 
 
-def _check_options(
-    url: str | None, commit: str | None, path: str | None, folder: str | None
-) -> tuple[str | None, str | None, Path | None, str | None]:
-    """The source options of ``js-install``, checked as ``plugin_js.js_install`` checks them."""
-    pj = _pj()
-    if (url is None) == (path is None):
-        raise ConfigError("give exactly one of --url and --path")
-    if url is None and (folder is not None or commit is not None):
-        raise ConfigError("--folder and --commit work only with a git URL")
-    if url is not None and folder is None:
-        raise ConfigError("--folder is required with --url: the plugin's folder in the repository")
-    if folder is not None:
-        folder = pj._check_name(folder)
-    checked_url = _check_url(url) if url is not None else None
-    checked_commit = _check_commit(commit) if commit is not None else None
-    local = Path(os.path.abspath(path)) if path is not None else None
-    if local is not None and not local.is_dir():
-        raise ConfigError(f"{_clean(str(local), 300)} is not a folder")
-    return checked_url, checked_commit, local, folder
-
-
 def js_install(
     name: str,
     *,
@@ -378,51 +352,17 @@ def js_install(
     notice: Notice,
     progress: Progress,
 ) -> dict[str, Any]:
-    """``vth plugins js-install``: from an https git URL (``commit`` or ``HEAD``, and the
-    plugin's ``folder``) or a local folder, into ``<owner>/<name>/<version>/``, and make it
-    current. ``name`` is the full id: nothing here can ask whose plugin a bare name is. A former
-    address of a repository of the catalog is read at its present one. A dry run writes no version:
-    it keeps what it found as ``.reviews/<owner>.<name>.json``."""
-    from vector_trading.services.plugin_sources import lookup
+    """``vth plugins js-install``: from an https git URL (its highest release, or ``commit``) or a
+    local folder, into ``<owner>/<name>/<version>/``, and make it current
+    (``plugin_address.js_install``). ``name`` is the full id: nothing here can ask whose plugin a
+    bare name is. A dry run writes no version: it keeps what it found as
+    ``.reviews/<owner>.<name>.json``."""
+    from vector_trading.services import plugin_address
 
-    pj = _pj()
-    if "/" not in name:
-        raise ConfigError(
-            f"{_clean(name, 60)!r} is no plugin id in full: give the full id <owner>/<name>"
-        )
-    name = str(_host().canonical_id(name))
-    if url is not None:
-        url = lookup.address(url, notice)
-    checked_url, checked_commit, local, folder = _check_options(url, commit, path, folder)
-    source = _source_record(checked_url, local, folder)
-    shown = _names_of(name, source)[0]
-    with contextlib.nullcontext() if dry_run else plugin_lock():
-        before = _state(name)
-        progress("resolve", 5.0, "checking git")
-        if checked_url is not None:
-            _require_git(checked_url)
-            checked_commit = checked_commit or _resolve_head(checked_url)
-            found = _host().layout(_folder_of(name, must_exist=False))
-            if (
-                not dry_run
-                and before is not None
-                and before["commit"] == checked_commit
-                and found.record is not None
-                and found.record["source"] == source
-            ):
-                return _doc("js-install", name, before, before, "unchanged", _manifest_of(name))
-        progress("inspect", 20.0, "reading the source")
-        at: dict[str, Any] = {
-            "url": checked_url, "commit": checked_commit, "path": local, "folder": folder,
-        }  # fmt: skip
-        if dry_run:
-            return _dry_run(name, shown, source, before, at, notice)
-        with stage(name, **at) as staged:
-            pj._announce(shown, *at.values(), staged.manifest, staged.checks, notice)
-            progress("install", 60.0, "copying")
-            done = place(staged, action="js-install", notice=notice)
-        _drop_review(name)
-        return done
+    return plugin_address.js_install(
+        name, url=url, commit=commit, path=path, folder=folder, dry_run=dry_run, notice=notice,
+        progress=progress, check_url=_check_url,
+    )  # fmt: skip
 
 
 def _dry_run(

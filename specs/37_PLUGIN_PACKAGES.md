@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Built. Amended by CCR-37-1 to CCR-37-15 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. CCR-37-16 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, PLG-36): the prebuilt-wheel install of a native package (sections 6 and 12), withdrawn by CCR-37-17. CCR-37-17 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-02): the five plugin kinds in `list`, `pins.json` v2, the record folders and `vth plugins migrate` (section 3.1); every package is built from its source. CCR-37-18 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5101): a commit is on a branch or a tag of its repository, and the files of an install are read at the release commit the catalog names (sections 3.1, 4, 6, 10 and 12). CCR-37-23 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5102): `display_name`, and the tier by the recorded source (section 3). The amended text is marked; it is built (PLG-02, PLG-03, PLG-13 to PLG-15, PLG-28 and FINAL-02, [Spec 41](41_EXTENSION_INTERFACES.md) section 14). |
+| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Built. Amended by CCR-37-1 to CCR-37-15 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. CCR-37-16 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, PLG-36): the prebuilt-wheel install of a native package (sections 6 and 12), withdrawn by CCR-37-17. CCR-37-17 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-02): the five plugin kinds in `list`, `pins.json` v2, the record folders and `vth plugins migrate` (section 3.1); every package is built from its source. CCR-37-18 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5101): a commit is on a branch or a tag of its repository, and the files of an install are read at the release commit the catalog names (sections 3.1, 4, 6, 10 and 12). CCR-37-23 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5102): `display_name`, and the tier by the recorded source (section 3). CCR-37-22 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5103): a plugin of any of the five kinds is installed, updated and rolled back from an address, whose releases are its tags, or from a local folder (sections 3, 4.1, 6, 10 and 12). The amended text is marked; it is built (PLG-02, PLG-03, PLG-13 to PLG-15, PLG-28 and FINAL-02, [Spec 41](41_EXTENSION_INTERFACES.md) section 14). |
 | **Milestone** | M6 |
-| **Code** | `vector_trading/services/plugin_manager.py`, `vector_trading/services/plugin_sources/` (the source rules and the inspect), `vector_trading/services/plugin_check.py` (`direct_url.json` and the check child), `vector_trading/cli/commands/plugins.py`, `docs/cli/14_plugins.md`, `web/src/pages/Plugins.tsx`, `web/src/screens/plugins/`, `web/src/api/plugins.ts` |
+| **Code** | `vector_trading/services/plugin_manager.py`, `vector_trading/services/plugin_sources/` (the source rules, the releases of an address and the inspect), `vector_trading/services/plugin_address.py` (section 4.1), `vector_trading/services/plugin_check.py` (`direct_url.json` and the check child), `vector_trading/cli/commands/plugins.py`, `docs/cli/14_plugins.md`, `web/src/pages/Plugins.tsx`, `web/src/screens/plugins/`, `web/src/api/plugins.ts` |
 | **Amends** | [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2, [Spec 30](30_MOBILE_REMOTE.md) section 4.2, [Spec 31](31_BOT_MODE.md) section 5.3 |
 | **Related** | [Spec 41](41_EXTENSION_INTERFACES.md) (the manifest, the conformance suite, the JSON fields of section 3 and 9 as amended), [Spec 33](33_LIVE_CONNECTORS.md) (connector entry points), [Spec 34](34_SANDBOX_LIVE_SPLIT.md) (live halves in an external package), [Spec 35](35_EXECUTION_MODEL.md) section 12 (external algorithms), [Spec 36](36_PRODUCT_NAMES.md) section 4 (package names), D-98 (release trust) |
 
@@ -200,6 +200,14 @@ cannot run `-m`: every item is `not_installed` and `changes` is `"none"`.
 > catalog shows `source: community:<id>` in `vth profiles list`, and a built-in profile shows
 > `source: built-in`.
 
+> Changed by CCR-37-22 (FINAL-5103). A profile or a dataset installed from an address or a local
+> folder (section 4.1) has the `source` of a package: `git` with its `url`, `commit` and `folder`, or
+> `folder` with its `path`; its install record holds `{"kind": "git", "url", "folder"}` or
+> `{"kind": "folder", "path"}`, and `folder` is `""` for the root of a repository. The keys are only
+> added: a record is rewritten by the next change of its plugin, not before. `update_available` and
+> `yanked` compare with the catalog, so they are false for such a plugin: `list` sends nothing and
+> cannot know the tags of an address. A page shows its source in `js-list` (Spec 41 section 9.3).
+
 ### 3.1 The five kinds, the records and `vth plugins migrate` (CCR-37-17)
 
 > Added by CCR-37-17 ([Spec 41](41_EXTENSION_INTERFACES.md) sections 1.1 and 11, FINAL-02).
@@ -329,6 +337,78 @@ Each returns `vt.plugins.change.v1` (section 9). Progress stages, in order: `res
 * `remove` names a package that is not installed.
 * A folder is always rebuilt.
 
+### 4.1 An address or a local folder, for every kind (CCR-37-22)
+
+> Added by CCR-37-22 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5103). For `--url` and
+> `--path` it replaces the `--folder` and `--dry-run` rules, the `--commit` default, the `--path` rule
+> and the `update` rule above; the URL rule, the git version and rewrite checks and the pip
+> requirement stay. `services/plugin_sources/releases.py` holds the choices of this section as pure
+> functions, `services/plugin_address.py` the steps.
+
+```text
+vth plugins install [NAME] --url URL [--version V | --commit SHA] [--folder F] [--allow-yanked] [--dry-run]
+vth plugins install [NAME] --path DIR [--dry-run]
+vth plugins update NAME [--version V [--allow-yanked] | --commit SHA]
+```
+
+`js-install` and `js-update` use the same code for a page and keep their options. All of them are
+terminal-only (section 5); without NAME the typed word that is looked for is the address or the
+folder.
+
+**The releases of an address** are its tags. One `git ls-remote --exit-code <url> HEAD
+refs/tags/v* refs/tags/yanked/v*` reads them; with `--folder F` the patterns are `refs/tags/F/v*` and
+`refs/tags/yanked/F/v*`. git matches a pattern at the end of a ref name, so whole names are compared:
+only `v<version>` and `yanked/v<version>` (under `F/` with a folder) count, every other ref is
+ignored. The commit of an annotated tag is the one it stands for (`^{}`). `yanked/v<version>` takes
+the release `v<version>` back. An answer over 4 MB is refused.
+
+**The commit** is `--commit`; else the tag of `--version`; else the highest release that is neither a
+prerelease nor yanked; else the default branch head, with a notice that it cannot be rolled back by
+version. A yanked release needs `--version` and `--allow-yanked`; neither `--commit` nor the head is a
+way around that. The commit must be on a branch or a tag (section 6, step 3).
+
+**The kind** is the one manifest at that commit, in F or at the root: `src/vth-plugin.json` (a page),
+`src/profile.yaml` (a profile), `src/dataset.json` (a dataset recipe) or `pyproject.toml` (a package,
+whose `[tool.vth]` says the kind). Two of them are refused. With none, the folder `<version>/` of the
+release is read, for one made before `src/`; then a page whose `vth-plugin.json` is in F itself. F is
+1 to 4 plain parts, and its name decides nothing about a page. For a package the root passes the
+checks of a folder: the build rule, no link, no submodule, no Git LFS.
+
+**The version** that the manifest states must be the version of the tag.
+
+**The id.** NAME may be left out for `https://github.com/<login>/<repository>`; any other host needs
+it. It is a full id, or for a package its exact name.
+
+| Part | From |
+|---|---|
+| name | the manifest (a page, a package); else the last part of F; else the name of the repository |
+| owner | the login, in lower case |
+| both, when F is `<kind>/<owner>/<name>` | F: in a repository of many owners the folder says whose it is, and another NAME is refused |
+
+The owner `equitysi` is accepted only from an address of EquitySI (Spec 41 section 8.6.1), and in its
+shared repository only for a folder of `equitysi`. For any other owner that is not the login vth says
+that nothing at the address shows the owner. A package that shipped before the owners
+(`vector-trading-exec`) may still be named exactly from any address; it is `official` only from
+EquitySI's.
+
+**A local folder** has the same manifests, or is the folder of one old version. A package says its own
+name; a page, a profile and a recipe need the full id as NAME. A symbolic link is refused.
+
+**`update`** reads the recorded source again.
+
+| Recorded source | What it takes |
+|---|---|
+| an address | the highest release above the installed version, or `--version`, which may be lower: the rollback. No higher release: `unchanged` |
+| an address, installed from a commit or the head | the same: it moves to the highest release when that one is higher; an address that has no release is followed at its head |
+| a folder | the folder as it is now |
+
+A tag that now names another commit than the installed one of the same version is refused, for
+`install` too. An installed version that is yanked is said and stays. A pinned plugin moves only with
+`--version`, and the pin moves with it.
+
+**`--dry-run`** prints the kind, the id, the version, the commit, the hosts (`connect` of a page),
+what it sends and its credentials, and installs nothing.
+
 ## 5. Who may change plugins
 
 `install`, `update` and `remove` run only when a person types them on their own terminal (Linux or
@@ -397,6 +477,8 @@ commit vth inspected and records it as `commit_id` in `direct_url.json`.
    > resolves only with `--allow-yanked`. Everything after resolve is unchanged.
    > Changed by CCR-37-18. A JS plugin, a profile and a dataset whose version names a `commit`
    > (Spec 41 section 15.7) are read at that commit too; without one, at the default branch head.
+   > Changed by CCR-37-22. For an `--url` the one `git ls-remote` of section 4.1 gives the head and
+   > the release tags, and the commit is chosen from them.
 3. **Inspect** (`inspect`), before pip runs.
    * For a URL:
      * `git clone --filter=blob:none --no-checkout --quiet <url> <tmp>/look` (300 s);
@@ -432,6 +514,12 @@ commit vth inspected and records it as `commit_id` in `direct_url.json`.
    > any `filter=lfs` in any `.gitattributes` of the commit, any `160000` entry. The manifest is
    > read here, and the notice that precedes pip also prints its `kind`, `contract_revision`,
    > `hosts`, `sends` and `credentials`, the folder and the commit.
+   >
+   > Changed by CCR-37-22. The same reads and checks hold for the root of a repository and for a
+   > local folder: a symbolic link anywhere in it is refused, and its `[tool.vth]` manifest is read
+   > (the two catalog rows need none). A clone before this one finds the plugin (section 4.1): it
+   > reads the file list, the `.gitattributes` files and the one manifest. A profile and a recipe are
+   > then read as from the catalog, a page as Spec 41 section 8.2 says.
 4. **Stage** (`stage`).
    `[sys.executable, "-m", "pip", "install", "--no-deps", "--no-input", "--disable-pip-version-check", "--target", <tmp>/stage, <requirement>]`,
    900 s. For a URL, `extra_env` is `{"GIT_ATTR_SOURCE": <commit>}`, here and in step 7 (7.2).
@@ -463,7 +551,7 @@ commit vth inspected and records it as `commit_id` in `direct_url.json`.
 | Call | Timeout |
 |---|---|
 | `git --version`, `git ls-remote --get-url` | 30 s |
-| `git ls-remote --exit-code <url> HEAD` | 30 s |
+| `git ls-remote --exit-code <url> HEAD <the tag patterns>` | 30 s |
 | inspect clone, `cat-file`, `for-each-ref`, `ls-tree`, `check-attr` | 300 s |
 | `pip --version` | 30 s |
 | pip stage, pip install | 900 s (`updater.PIP_TIMEOUT_SECONDS`) |
@@ -656,8 +744,17 @@ Every row is a `ConfigError` (exit 1) except the last six, which are `DataError`
 |---|---|
 | a free `--url` or `--path` not typed on the person's own terminal (CCR-37-10) | `vth plugins <action> runs only when a person types it on their own terminal (Linux or macOS); the gateway, the desktop app, bots, the phone and programs that start vth cannot change plugins. On Windows, install with pip as docs/cli/14_plugins.md shows, then run: vth plugins list` |
 | unknown name | `unknown plugin package '<name>'; known: vector-trading-connectors, vector-trading-exec; any other package needs --folder and a [tool.vth] manifest` (CCR-37-1) |
-| bad `--folder` (CCR-37-2, CCR-37-17) | `--folder must look like data/<name>, execution/<name>, broker/<name> or <kind>/<owner>/<name>/<version>` |
-| `--folder` with a folder source, or `--dry-run` without `--url` | `--folder and --dry-run work only with a git URL` |
+| bad `--folder` (CCR-37-22) | `--folder must be a folder of the repository, such as page/owner/name: 1 to 4 parts of letters, digits, '.', '_' and '-'` |
+| `--folder` or `--commit` with a local folder (CCR-37-22) | `--folder and --commit work only with a git URL` |
+| no plugin there (CCR-37-22) | `no plugin in <F or the root> of <url> at <commit>: looked for <the four manifests>; name its folder with --folder` |
+| two plugins there (CCR-37-22) | `<where> holds more than one plugin: <their manifests>` |
+| no release of `--version` (CCR-37-22) | `<url> has no release <V> (a tag such as v1.0.0); the newest are <at most five>` |
+| a yanked release (CCR-37-22) | `<V> of <url> is yanked; to install it anyway, name it with --version <V> and add --allow-yanked` |
+| the tag was moved (CCR-37-22) | `v<V> of <url> was moved; remove the plugin and install it again if you trust the change` |
+| a name of EquitySI from another address (CCR-37-22) | `equitysi/<name> is a name of EquitySI; this address is not theirs` |
+| another name than the folder's (CCR-37-22) | `<kind>/<owner>/<name> is a plugin of <owner>, not <NAME>` |
+| another name than the manifest's (CCR-37-22) | `the plugin at this address is called <name>, not <NAME>` |
+| no NAME, and the host does not say the owner (CCR-37-22) | `give the name of the plugin too, in full (<owner>/<name>, or the exact name of its package): only an address at https://github.com says whose it is` |
 | no manifest or a bad one (CCR-37-3) | `<source> has no valid [tool.vth] manifest: <the manifest rule that failed>` |
 | the manifest's kind and the folder differ (CCR-37-3) | `<source> is in <folder>, which holds <kind> packages, but its manifest says <manifest kind>` |
 | frozen build | `this vth is the desktop app's bundled build, which cannot install plugin packages; install vth with Python to use them` |
@@ -666,14 +763,13 @@ Every row is a `ConfigError` (exit 1) except the last six, which are `DataError`
 | not exactly one of `--url`, `--path` | `give exactly one of --url and --path` |
 | bad URL | `--url must look like https://host/owner/repo: no user, password, query, fragment or spaces` |
 | bad commit | `--commit must be a full 40-character lowercase commit hash` |
-| `--commit` with a folder | `--commit works only with a git URL` |
 | git too old | `vth plugins needs git 2.43 or newer; found <version>` |
 | URL rewritten by git settings | `your git settings rewrite <url> to <rewritten>; vth plugins fetches only the URL you type, so type that URL or remove the rewrite` |
 | bad folder or source | `<path> is not a folder`, `<source> has no pyproject.toml`, or `<source> holds the package '<found>', not <name>` |
 | submodules (a `160000` entry, or a root `.gitmodules` in any letter case) | `<source> uses git submodules; vth plugins installs only repositories without them, because a submodule can fetch from other hosts` |
 | build rule | `<source> must build with setuptools alone: requires = ["setuptools>=77"] (an upper bound may follow), build-backend = "setuptools.build_meta", no backend-path, no setup.py or setup.cfg; found <the first difference>` (7.4) |
 | compiled code in the source (CCR-37-20) | `<source> holds compiled code, and vth installs only Python: <file> <what the rule says>`, for at most three files, then `(and <n> more)` (7.4) |
-| the manifest of a release states another version than the catalog (CCR-37-18) | `<id> <version>: the release at <commit> states <other>; nothing was changed` |
+| the manifest of a release states another version than the catalog, or than its tag (CCR-37-18, CCR-37-22) | `<id, or the address> <version>: the release at <commit> states <other>; nothing was changed` |
 | `filter=lfs` in a `.gitattributes` of the commit | `<source> uses Git LFS; vth plugins does not download Git LFS files` |
 | update, not installed | `<name> is not installed; run: vth plugins install <name> with --url or --path` |
 | update, editable | `<name> is installed in editable mode from <path>; its changes apply after a restart, so there is nothing to update` |
@@ -709,6 +805,10 @@ The Plugins page shows the same text after a person runs a copied command and pr
 The owner allowed this outbound data (2026-11-30), in these words:
 
 > Outbound data (asked for by this issue): `vth plugins install` and `vth plugins update`, typed by a person on their own terminal, run that person's git and pip with the person's own settings, so their proxy, credentials and git programs (such as a credential helper, a hook, or a git filter other than Git LFS) work as in any git or pip command. (1) For an `--url` source, git contacts only the host of the `https://` URL the person typed: `git ls-remote`, a clone by vth that reads the commit's file list, `pyproject.toml` and all of the commit's `.gitattributes` files, and a clone by pip that checks out the default branch, then the commit, and builds it, with git's User-Agent and the person's git credentials for that host; vth makes git refuse redirects, submodules, Git LFS files, every protocol but https, and URLs that the person's git settings rewrite. (2) pip contacts the package indexes the person configured (by default `https://pypi.org/simple/`, with files from `https://files.pythonhosted.org`) and the file hosts they link to, only to download `setuptools`, the one build requirement vth accepts, with pip's standard User-Agent: the versions of pip, Python, the operating system (with its distribution, kernel and libc) and OpenSSL, of setuptools and the Rust compiler when installed, the CPU type, whether it looks like a CI run, and `PIP_USER_AGENT_USER_DATA` if the person set it; `--no-deps` stops runtime dependency downloads. (3) Building and checking the package run the package's own code, as every later load of it does, and vth does not limit what that code sends. `vth plugins remove` sends nothing; `vth plugins list` sends nothing itself and loads the installed packages, whose code (3) covers.
+
+For the installs of section 4.1 the owner allowed this too (2026-12-23), in these words (CCR-37-22):
+
+> For a repository address that a person typed, git also reads from that same host the names of the release tags and the plugin's own files at the chosen commit: the files of a page, `profile.yaml`, `dataset.json` or `pyproject.toml`. No other host is contacted, and nothing about the machine or the installed plugins is sent.
 
 Nothing else leaves the machine. Widening any part (another build requirement, another protocol,
 following redirects, submodules, Git LFS) needs a new outbound sentence from the owner.

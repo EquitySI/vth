@@ -35,7 +35,7 @@ from vector_trading.extensions.catalog import (
     CatalogVersion,
     version_key,
 )
-from vector_trading.services import plugin_pins
+from vector_trading.services import plugin_address, plugin_pins
 from vector_trading.services import plugin_sources as rules
 from vector_trading.services.plugin_sources import lookup, registry
 from vector_trading.services.plugin_sources.base import (
@@ -59,7 +59,9 @@ __all__ = [
     "install_from_catalog",
     "install_package",
     "pin_package",
+    "place_package",
     "unpin_package",
+    "update_from_source",
     "update_package",
     "version_fields",
 ]
@@ -315,9 +317,9 @@ def update_package(
     sources: Sequence[PluginSource] | None = None,
 ) -> dict[str, Any]:
     """``vth plugins update``. A package installed from a shipped source's repository moves to
-    the catalog's latest version or ``version`` (a pinned one only with ``version``); any other
-    goes to ``plugin_manager.update`` as before (``--commit``), or is read from the present address
-    of its repository when its record names a former one."""
+    the catalog's latest version or ``version`` (a pinned one only with ``version``); any other,
+    and one that ``commit`` names, is read again from its recorded address or folder
+    (``update_from_source``)."""
     pm = _pm()
     if version is not None and commit is not None:
         raise ConfigError("give --version or --commit, not both")
@@ -327,18 +329,10 @@ def update_package(
     source = _catalog_source(recorded) if commit is None else None
     full = identity(spec.name).display
     if source is None:
-        if version is not None or allow_yanked:
-            raise ConfigError(
-                f"{spec.name} was not installed from the catalog; --version and --allow-yanked "
-                f"work for a package installed with: vth plugins install {full}"
-            )
-        url = str(recorded.get("url")) if recorded and recorded["kind"] == "git" else ""
-        if url and lookup.address(url) != url:
-            return _update_moved(spec, lookup.address(url), commit, notice, progress)
-        result: dict[str, Any] = pm.update(
-            spec.name, commit=commit, notice=notice, progress=progress
-        )
-        return result
+        return update_from_source(
+            spec.name, version=version, commit=commit, allow_yanked=allow_yanked, notice=notice,
+            progress=progress,
+        )  # fmt: skip
     progress("resolve", 2.0, "reading the catalog")
     package = find_package(spec.name, sources or [source])
     if not _same_entry(recorded, package.entry):
@@ -357,29 +351,98 @@ def update_package(
     return _change("update", package, chosen, dry_run=False, notice=notice, progress=progress)
 
 
-def _update_moved(
-    spec: Any, url: str, commit: str | None, notice: Notice, progress: Progress
+def place_package(
+    action: str,
+    found: plugin_address.Found,
+    name: str,
+    *,
+    dry_run: bool,
+    notice: Notice,
+    progress: Progress,
 ) -> dict[str, Any]:
-    """The update of ``plugin_manager`` for a package whose record names a former address: the same
-    folder of the repository at ``url``, which the record then names."""
+    """Hand the package ``found`` at an address or in a folder to the staged install; the caller
+    holds the lock. The pin moves with the version."""
     pm = _pm()
     pm._refuse_frozen()
-    checked = rules._check_commit(commit) if commit is not None else None
+    spec = pm._package_spec(name)
+    dist = pm._distribution(spec.name)
+    release = found.chosen is not None and found.chosen.by == "release"
+    # a package of the core's own catalog at the root of a repository may have no [tool.vth]
+    folder = found.payload if found.payload or spec not in pm.CATALOG else None
+    result: dict[str, Any] = pm._build(
+        action, spec, pm._state(dist), url=found.url, commit=found.commit,
+        path=None if found.path is None else found.folder,
+        folder=folder if found.url is not None else None, dry_run=dry_run,
+        installed=pm._source(dist) if dist is not None else None, notice=notice, progress=progress,
+        expect_version=found.version if release else None, release=name if release else None,
+    )  # fmt: skip
+    key = identity(name).id
+    pinned = plugin_pins.pinned(key)
+    now = (result["after"] or {}).get("version")
+    if result["status"] == "changed" and pinned not in (None, now):
+        kind = (result["manifest"] or {}).get("kind") or spec.kind
+        plugin_pins.pin(kind, key, str(now))
+        notice(f"{name}: the pin moved from {pinned} to {now}")
+    return result
+
+
+def update_from_source(
+    name: str,
+    *,
+    version: str | None = None,
+    commit: str | None = None,
+    allow_yanked: bool = False,
+    notice: Notice,
+    progress: Progress,
+) -> dict[str, Any]:
+    """``vth plugins update`` of a package that came from an address or a local folder."""
+    pm = _pm()
+    spec = pm._installed_spec(name)
+    pm._refuse_frozen()
+    if commit is not None:
+        rules._check_commit(commit)
     with pm._locked():
         dist = pm._distribution(spec.name)
-        recorded = pm._source(dist) or {}
-        folder = recorded.get("folder")
-        if spec not in pm.CATALOG and folder is None:
+        if dist is None:
             raise ConfigError(
-                f"{spec.name} was not installed with --folder; install it again with --url and "
-                "--folder"
+                f"{spec.name} is not installed; run: vth plugins install {spec.name} with --url "
+                "or --path"
             )
-        result: dict[str, Any] = pm._build(
-            "update", spec, pm._state(dist), url=rules._check_url(url), commit=checked, path=None,
-            folder=None if folder is None else rules._check_folder_name(folder),
-            installed=recorded, notice=notice, progress=progress,
+        source = pm._source(dist)
+        if source is not None and source["kind"] == "folder" and source["editable"]:
+            raise ConfigError(
+                f"{spec.name} is installed in editable mode from {source['path']}; its changes "
+                "apply after a restart, so there is nothing to update"
+            )
+        if source is None or source["kind"] == "other":
+            raise ConfigError(
+                f"{spec.name} was installed by hand or from a package index; install it again "
+                "with --url or --path"
+            )
+        who = identity(str(dist.metadata["Name"] or spec.name))
+        pinned = plugin_pins.pinned(who.id)
+        if pinned is not None and version is None:
+            raise ConfigError(
+                f"{shown_name(spec.name, source)} is pinned at {pinned}: run vth "
+                f"plugins unpin {who.display}, or name the version with --version"
+            )
+        found = plugin_address.follow(
+            source, shown=spec.name, installed=dist.version, at=source.get("commit"),
+            version=version, commit=commit, allow_yanked=allow_yanked,
+            works=lambda: pm._check(spec.name, group=pm._extra(spec))[spec.name]["status"] == "ok",
+            notice=notice, progress=progress,
         )  # fmt: skip
-        return result
+        if found is None:
+            state = pm._state(dist)
+            return dict(pm._result("update", spec, state, state, "unchanged"))
+        if found.shape != "package":
+            raise ConfigError(f"{found.where} holds a {found.shape}, not a package")
+        if ids.pip_key(str(found.name)) != ids.pip_key(spec.name):
+            raise ConfigError(f"{found.where} holds the package {found.name}, not {spec.name}")
+        plugin_address.announce(found, spec.name, notice)
+        return place_package(
+            "update", found, spec.name, dry_run=False, notice=notice, progress=progress
+        )
 
 
 def _pin_doc(
