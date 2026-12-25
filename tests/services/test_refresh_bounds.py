@@ -4,14 +4,19 @@ the offline ``synthetic`` source does not depend on the window it was asked in."
 from __future__ import annotations
 
 import itertools
+import json
+import time
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import polars as pl
 import pytest
+from typer.testing import CliRunner
 
 from vector_trading import _core
+from vector_trading.cli.main import app
 from vector_trading.extensions.contracts import StreamBar, append_bars
 from vector_trading.services import downloads, symbol_lists
 from vector_trading.services.settings import Settings, load_settings
@@ -20,6 +25,7 @@ from vector_trading.services.sources.binance import BinanceSource
 from vector_trading.services.sources.synthetic import SyntheticSource
 
 HOUR, MINUTE, DAY = timedelta(hours=1), timedelta(minutes=1), timedelta(days=1)
+PRICES = ("open", "high", "low", "close", "volume")
 ANCHOR = datetime(2021, 1, 1, tzinfo=UTC)  # the first day of the example data
 
 
@@ -208,6 +214,33 @@ def test_a_late_correction_of_a_recent_bar_is_still_merged(settings: Settings) -
     closes = rows(settings).head(9)["close"]
     assert closes[8] == right["close"][8], "the newest bar was corrected"
     assert closes[0] == wrong["close"][0], "a bar before the overlap was not read again"
+
+
+def test_vth_data_live_reports_every_bar_a_push_corrected(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The vendor pushes five stored bars again with another close, and one as it is stored."""
+    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    download(settings, today - 9 * DAY, today, interval="1d")
+    right = rows(settings)
+
+    def stream(self: SyntheticSource, *args: Any) -> Iterator[list[StreamBar]]:
+        cancel = args[-1]
+        pushed = rows(settings).tail(6).select("datetime", *PRICES).rows()
+        time.sleep(1.0)  # the feed writes at most once a second
+        yield [
+            StreamBar("AAA", "1d", Bar(end, o, h, lo, c if n == 0 else h, volume))
+            for n, (end, o, h, lo, c, volume) in enumerate(pushed)
+        ]
+        cancel.cancel()
+
+    monkeypatch.setattr(SyntheticSource, "streams", True)
+    monkeypatch.setattr(SyntheticSource, "stream", stream)
+    out = CliRunner().invoke(app, ["data", "live", "t", "--ndjson", "--home", str(settings.home)])
+    lines = [json.loads(line) for line in out.stdout.splitlines()]
+    assert [line["new_bars"] for line in lines if line.get("event") == "bar"] == [5], out.output
+    assert rows(settings).height == right.height
+    assert rows(settings).tail(5)["close"].to_list() == right.tail(5)["high"].to_list()
 
 
 # ---- the synthetic source --------------------------------------------------------------------
