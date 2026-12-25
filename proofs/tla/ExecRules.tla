@@ -1,6 +1,7 @@
 ----------------------------- MODULE ExecRules -----------------------------
-(* What a run of a parent order promises: rules EXE-R1, EXE-R2 and EXE-R9 of  *)
-(* logic.json, from Spec 35 sections 6, 7, 10 and 11. Statements only.        *)
+(* What a run of a parent order promises: rules EXE-R1, EXE-R2, EXE-R9 and    *)
+(* EXE-R10 of logic.json, from Spec 35 sections 6, 7, 10 and 11. Statements   *)
+(* only.                                                                      *)
 EXTENDS Exec
 
 Asks(i) == asked'[i] > asked[i]          \* this step hands child i to the service
@@ -57,4 +58,12 @@ EXE_R2_NO_RETRY == \A i \in Slices : asked[i] <= 1
 (* than its plan.                                                                                *)
 EXE_R2_SKIPS_ONE == [][answer = "cap" /\ at = "answered" => state' = state]_vars
 EXE_R2_SAME_QTY == \A i \in Slices : units[i] <= orders[i]
+
+(* EXE-R10: when a child is handed to the connector service, the window has not ended. *)
+EXE_R10_IN_TIME == [][at # "handed" /\ at' = "handed" => ~over]_vars
+
+(* EXE-R10: from the window end on nothing else is written at the venue than an order that was *)
+(* handed over before, and cancels of the children of this attempt.                            *)
+EXE_R10_ONLY_CANCELS ==
+  [][over => \A i \in Slices : (Asks(i) => at = "handed") /\ (Cancels(i) => own[i])]_vars
 =============================================================================

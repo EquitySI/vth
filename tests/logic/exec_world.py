@@ -1,5 +1,5 @@
 """Runs the real execution runtime (Spec 35) in a world where any step can go wrong, for the rules
-EXE-R1, EXE-R2 and EXE-R9. The tests and the recorder share it.
+EXE-R1, EXE-R2, EXE-R9 and EXE-R10. The tests and the recorder share it.
 
 The runtime talks to the connector service, the market source, the algorithm, the clock's sleeper and
 the journal's file through ports. Each port call looks up its number in a plan, such as
@@ -96,8 +96,10 @@ BY_PLAN = ("market", "limit", "twap", "vwap")  # the built-in algorithms whose p
 ALGOS = (*BY_PLAN, EXTERNAL, "best-bid-ask")
 ONE_SLICE = ("market", "limit")
 
-# What can happen at a call of each port, besides that it works. "slow" passes the window's end.
+# What can happen at a call of each port, besides that it works. "slow" passes the window's end by ten
+# minutes; the other times are what the clock says when the call goes on.
 DEATHS = ("dies before", "dies after")
+TIMES = {"a second before the end": -1, "at the end": 0, "slow": 600}
 WORLD = ("fills", "halt", "resume", "slow")
 MOMENTS: dict[str, tuple[str, ...]] = {
     "submit": (*DEATHS, *WORLD, "cap", "refused", "no answer", "lost", "interrupted"),
@@ -106,7 +108,7 @@ MOMENTS: dict[str, tuple[str, ...]] = {
     "open_orders": (*DEATHS, *WORLD, "refused", "halted", "interrupted"),
     "fills": (*DEATHS, "refused", "halted", "interrupted"),
     "snapshot": (*DEATHS, *WORLD, "refused", "halted", "interrupted"),
-    "decide": ("wait", "finish", "refuse", "raise", "wrong child", "no decision"),
+    "decide": ("slow", "wait", "finish", "refuse", "raise", "wrong child", "no decision"),
     "sleep": (*DEATHS, *WORLD, "interrupted"),
     "row": (*DEATHS, "torn", "disk full"),
     "start": ("other content", "halt", "resume", "slow"),
@@ -132,7 +134,7 @@ class Ask:
     request: OrderRequest
     answer: str
     row_on_disk: str  # the content of the plan row that is synced at this moment, "none" or "torn"
-    at: int  # seconds since the window's start
+    at: int  # when it was handed over, in seconds since the window's start
 
 
 @dataclass
@@ -248,19 +250,19 @@ class World:
             self.fill()
         elif moment in ("halt", "resume"):
             self.set_halt(moment == "halt")
-        elif moment == "slow":
-            self.pass_time(self.end + 600)
+        elif moment in TIMES:
+            self.pass_time(self.end + TIMES[moment])
 
     # ------------------------------------------------------------------ the process
 
-    def moment(self, port: str, event: str = "") -> str:
+    def moment(self, port: str, event: str = "", **values: Any) -> str:
         """What the plan says about this call, which is ``event`` itself when it is made. A dead
         process calls nothing."""
         if self.dead:
             self.book.after_death.append(port)
             raise Died
         if event:
-            self.log(event)
+            self.log(event, **values)
         self.book.calls[port] += 1
         moment = self.plan.get((port, self.book.calls[port]), "")
         if moment == "dies before":
@@ -524,8 +526,9 @@ class Ports:
         """``ConnectorService.submit`` in short: the halt, the caps, then the send journal, which hands
         an id to the venue once (``test_the_scripted_service_answers_like_the_real_one``)."""
         assert not dry_run
-        moment = self.world.moment("submit")
         order_id, before = request.client_order_id, len(self.book.orders)
+        handed_at = self.book.now
+        moment = self.world.moment("submit", "handed", child=index_of(order_id))
         known = self.book.reserved.get(order_id)
         if self.book.halted:
             answer = "halted"
@@ -550,7 +553,7 @@ class Ports:
                 request,
                 answer,
                 self.row_on_disk(),
-                self.book.now,
+                handed_at,
             )
         )
         self.world.log(

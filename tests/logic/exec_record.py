@@ -65,13 +65,18 @@ STORIES: dict[str, Story] = {
     "algorithm_fails": Story("twap", 2, {("decide", 2): "raise"}),
     "algorithm_changes_the_child": Story("twap", 2, {("decide", 2): "wrong child"}),
     "algorithm_finishes_early": Story("twap", 2, {("decide", 2): "finish"}),
-    # what the two rules do not promise, as the code does it now (Spec 43 section 3.2)
+    # each wait before a submit passes the window's end: the child is held back
+    "market_data_slow": Story("market", 1, {("snapshot", 1): "slow"}, 1),
+    "algorithm_slow": Story("twap", 2, {("decide", 3): "slow"}, 1),
+    "cancel_slow": Story(EXTERNAL, 2, {("cancel", 1): "slow"}, 1),
+    # the window ends inside the connector service: the child was handed over in time
+    "service_slow": Story("limit", 1, {("submit", 1): "slow"}, 1),
+    # what the rules do not promise, as the code does it now (Spec 43 section 3.2)
     "touch_moved": Story("best-bid-ask", 2, {("submit", 1): "dies after"}),
     "done_then_after_the_window": Story("market", 1, {("start", 2): "slow"}, 2),
     "rests_after_the_window": Story(
         "limit", 1, {("submit", 1): "dies after", ("start", 2): "slow"}, 2
     ),
-    "market_data_slow": Story("market", 1, {("snapshot", 1): "slow"}, 1),
 }
 
 
