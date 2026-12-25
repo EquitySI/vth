@@ -7,7 +7,6 @@ via ``grok -p --output-format streaming-json [-m <model>] [--reasoning-effort <e
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import shutil
@@ -24,6 +23,7 @@ from vector_trading.services.chat.drivers.base import (
     ListResult,
     ModelInfo,
     SendRequest,
+    read_record,
     spawn_options,
     terminate_process_tree,
 )
@@ -56,10 +56,13 @@ DEFAULT_GROK_REASONING: list[str] = [
     "max",
 ]
 
+#: The default of the built-in list, used when the CLI names none.
+BUILT_IN_DEFAULT = "grok-4.6"
+
 DEFAULT_GROK_MODELS = [
     ModelInfo(
-        "grok-4.6",
-        "grok-4.6",
+        BUILT_IN_DEFAULT,
+        BUILT_IN_DEFAULT,
         is_default=True,
         reasoning_levels=list(DEFAULT_GROK_REASONING),
     ),
@@ -76,6 +79,33 @@ DEFAULT_GROK_MODELS = [
 ]
 
 
+def _listed(stdout: str) -> list[ModelInfo]:
+    """The models ``grok models`` prints, with the one default the CLI itself names.
+
+    The ``(default)`` mark of a line wins, then the ``Default model:`` line, then vth's built-in
+    default when it is listed.
+    """
+    lines = [line.strip() for line in stdout.splitlines()]
+    named = [line.split(":", 1)[1].strip() for line in lines if line.startswith("Default model:")]
+    ids: list[str] = []
+    marked: list[str] = []
+    for line in lines:
+        if line.startswith(("* ", "- ")):
+            model = line[2:].replace("(default)", "").strip()
+            if model and "(default)" in line:
+                marked.append(model)
+            ids.append(model)
+    if not any(ids):
+        heads = ("You are", "Default model", "Available models")
+        ids = [line.split()[0] for line in lines if line and not line.startswith(heads)]
+    ids = list(dict.fromkeys(model for model in ids if model))
+    default = next((m for m in (*marked, *named, BUILT_IN_DEFAULT) if m in ids), None)
+    return [
+        ModelInfo(m, m, is_default=m == default, reasoning_levels=list(DEFAULT_GROK_REASONING))
+        for m in ids
+    ]
+
+
 class GrokDriver(Driver):
     """Driver for the Grok Build (grok) agent CLI from xAI."""
 
@@ -83,7 +113,8 @@ class GrokDriver(Driver):
         self.name = "grok"
         self.display_name = "Grok Build"
         self.binary_names = ["grok"]
-        self.default_model = "grok-4.6"
+        # No model of vth's own: a turn that names none leaves the choice to grok's settings.
+        self.default_model = ""
         self._active_proc: subprocess.Popen[Any] | None = None
         self._active_cancel: threading.Event | None = None
         self._lock = threading.Lock()
@@ -211,48 +242,7 @@ class GrokDriver(Driver):
                 check=False,
             )
             if res.returncode == 0:
-                lines = res.stdout.splitlines()
-                parsed = []
-                default_id: str | None = None
-                for line in lines:
-                    sline = line.strip()
-                    if sline.startswith("Default model:"):
-                        default_id = sline.split(":", 1)[1].strip()
-                    elif sline.startswith(("* ", "- ")):
-                        raw_id = sline[2:].strip()
-                        is_def = False
-                        if "(default)" in raw_id:
-                            raw_id = raw_id.replace("(default)", "").strip()
-                            is_def = True
-                        if raw_id:
-                            parsed.append(
-                                ModelInfo(
-                                    id=raw_id,
-                                    name=raw_id,
-                                    is_default=is_def
-                                    or (raw_id == default_id)
-                                    or (raw_id == self.default_model),
-                                    reasoning_levels=list(DEFAULT_GROK_REASONING),
-                                )
-                            )
-
-                if not parsed:
-                    for line in lines:
-                        sline = line.strip()
-                        if not sline or sline.startswith(
-                            ("You are", "Default model", "Available models")
-                        ):
-                            continue
-                        m_id = sline.split()[0]
-                        parsed.append(
-                            ModelInfo(
-                                id=m_id,
-                                name=m_id,
-                                is_default=(m_id == default_id) or (m_id == self.default_model),
-                                reasoning_levels=list(DEFAULT_GROK_REASONING),
-                            )
-                        )
-
+                parsed = _listed(res.stdout)
                 if parsed:
                     save_cached(
                         c_path,
@@ -299,7 +289,7 @@ class GrokDriver(Driver):
                     id=m.id,
                     name=m.name,
                     description=m.description,
-                    is_default=(m.id == self.default_model),
+                    is_default=(m.id == BUILT_IN_DEFAULT),
                     reasoning_levels=list(m.reasoning_levels),
                 )
                 for m in DEFAULT_GROK_MODELS
@@ -324,9 +314,8 @@ class GrokDriver(Driver):
 
     def _build_argv(self, binary_path: str, request: SendRequest) -> list[str]:
         argv = [binary_path, "-p", "--output-format", "streaming-json"]
-        model = request.model or self.default_model
-        if model:
-            argv.extend(["-m", model])
+        if request.model:
+            argv.extend(["-m", request.model])
         if request.reasoning:
             argv.extend(["--reasoning-effort", request.reasoning])
         if request.conversation_id:
@@ -367,7 +356,8 @@ class GrokDriver(Driver):
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 bufsize=1,
                 start_new_session=(sys.platform != "win32"),
                 **spawn_options(request),
@@ -400,15 +390,8 @@ class GrokDriver(Driver):
                 for line in proc.stdout:
                     if cancelled.is_set():
                         break
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        data = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-
-                    if not isinstance(data, dict):
+                    data = read_record(line)
+                    if data is None:
                         continue
 
                     sid = data.get("sessionId") or data.get("session_id") or data.get("sessionID")
@@ -469,6 +452,10 @@ class GrokDriver(Driver):
                         if final_usage is None:
                             final_usage = {}
                         final_usage.update(data["usage"])
+        except BaseException:
+            # Nobody reads the rest of the reply, so the program must not run on.
+            terminate_process_tree(proc)
+            raise
         finally:
             stop_watcher.set()
             watcher_thread.join(timeout=0.5)

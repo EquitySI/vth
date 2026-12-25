@@ -206,7 +206,14 @@ def test_omp_send_exact_argv_and_streaming(tmp_path: Path) -> None:
     assert res["conversation_id"] == "01a1fde4-test-session-uuid"
     assert res["response"] == "hello world"
     assert res["status"] == "SUCCESS"
-    assert res["usage"] == {"input": 15, "output": 8, "totalTokens": 23}
+    assert res["usage"] == {
+        "input_tokens": 15,
+        "output_tokens": 8,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "total_tokens": 23,
+        "total_cost_usd": 0.0,
+    }
 
     # Verify recorded argv
     argv_log = tmp_path / "argv.json"

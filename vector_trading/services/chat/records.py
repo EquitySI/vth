@@ -50,6 +50,9 @@ class Session:
     schedule_id: str | None = None
     home: bool = False
     home_until: str | None = None
+    #: The conversation was left by a turn that was stopped or failed, and no turn on it has
+    #: ended well since. vth's own mark, never shown (Spec 29 section 6).
+    conversation_cut: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {

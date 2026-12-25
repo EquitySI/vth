@@ -1,7 +1,8 @@
 """The transcript items of a chat turn: reasoning, tool calls, agent messages and notices.
 
-The ``claude`` and ``codex`` drivers turn their harness's stream into item events with
-``claude_events`` and ``codex_events``; every other driver sends text only. ``vth chat send``
+The ``claude``, ``codex`` and ``omp`` drivers turn their harness's stream into item events with
+``claude_events``, ``codex_events`` and ``omp_events``; the other drivers send text only, and some
+a notice. ``vth chat send``
 passes each event through a ``Transcript``, which cleans it, streams it and keeps the turn's
 items:
 
@@ -41,6 +42,7 @@ __all__ = [
     "Transcript",
     "claude_events",
     "codex_events",
+    "omp_events",
     "session_items",
 ]
 
@@ -286,6 +288,12 @@ def _call(key: str, name: str, value: Any) -> dict[str, Any]:
     return {"event": "tool", "key": key, "name": name, "input": _summary(name, value)}
 
 
+def _reasoning(text: str) -> dict[str, Any]:
+    """The event of a finished thinking block; the same text again is the same item."""
+    digest = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:16]
+    return {"event": "reasoning", "key": f"r:{digest}", "text": text}
+
+
 def claude_events(frame: dict[str, Any], agents: set[str]) -> Iterator[dict[str, Any]]:
     """The item events of one Claude Code ``stream-json`` frame.
 
@@ -305,9 +313,7 @@ def claude_events(frame: dict[str, Any], agents: set[str]) -> Iterator[dict[str,
             continue
         kind = block.get("type")
         if kind == "thinking" and block.get("thinking"):
-            text = str(block["thinking"])
-            digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
-            yield {"event": "reasoning", "key": f"r:{digest}", "text": text}
+            yield _reasoning(str(block["thinking"]))
         elif kind == "tool_use" and block.get("id"):
             call = _call(str(block["id"]), str(block.get("name") or "tool"), block.get("input"))
             if call["event"] == "agent":
@@ -394,4 +400,38 @@ def codex_events(ev_type: str, item: dict[str, Any]) -> Iterator[dict[str, Any]]
             "name": "web_search",
             "input": item.get("query"),
             "state": _codex_state(item, started),
+        }
+
+
+# -- oh-my-pi ----------------------------------------------------------------------------------
+
+
+def omp_events(record: dict[str, Any], agents: set[str]) -> Iterator[dict[str, Any]]:
+    """The item events of one ``omp --mode json`` record.
+
+    A finished thinking block is reasoning. A call runs from ``tool_execution_start`` to
+    ``tool_execution_end``; what it prints in between is left out, the end has all of it.
+    ``agents`` holds the ids of the turn's agent calls, as in ``claude_events``.
+    """
+    kind = record.get("type")
+    key = record.get("toolCallId")
+    if kind == "message_update":
+        event = record.get("assistantMessageEvent")
+        if isinstance(event, dict) and event.get("type") == "thinking_end":
+            text = event.get("content")
+            if isinstance(text, str) and text.strip():
+                yield _reasoning(text)
+    elif kind == "tool_execution_start" and key:
+        call = _call(str(key), str(record.get("toolName") or "tool"), record.get("args"))
+        if call["event"] == "agent":
+            agents.add(call["key"])
+        yield {**call, "state": "running"}
+    elif kind == "tool_execution_end" and key:
+        result = record.get("result")
+        content = result.get("content") if isinstance(result, dict) else result
+        yield {
+            "event": "agent" if str(key) in agents else "tool",
+            "key": str(key),
+            "state": "failed" if record.get("isError") else "done",
+            "output": _result_text(content),
         }

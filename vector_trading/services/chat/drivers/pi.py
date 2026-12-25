@@ -31,6 +31,7 @@ from vector_trading.services.chat.drivers.base import (
     spawn_options,
     terminate_process_tree,
 )
+from vector_trading.services.chat.drivers.usage import add_usage
 from vector_trading.services.chat.modelcache import (
     get_model_cache_path,
     load_cached,
@@ -167,43 +168,6 @@ def _models_from_cache(entry: dict[str, Any]) -> list[ModelInfo]:
         for item in items
         if isinstance(item, dict) and item.get("id")
     ]
-
-
-def _number(value: Any) -> int | float:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return 0
-    return value
-
-
-_USAGE_FIELDS = (
-    ("input", "input_tokens"),
-    ("output", "output_tokens"),
-    ("cacheRead", "cache_read_tokens"),
-    ("cacheWrite", "cache_write_tokens"),
-    ("totalTokens", "total_tokens"),
-)
-
-
-def _add_usage(total: dict[str, Any] | None, usage: Any) -> dict[str, Any] | None:
-    """Add one assistant message's usage to the turn's total, under vth's key names.
-
-    ``total`` is None until a message has usage; ``reasoning_tokens`` appears when pi gives it.
-    """
-    if not isinstance(usage, dict):
-        return total
-    total = total or {"total_cost_usd": 0.0, **{out: 0 for _, out in _USAGE_FIELDS}}
-    for source, out in _USAGE_FIELDS:
-        total[out] += int(_number(usage.get(source)))
-    cost = usage.get("cost")
-    if isinstance(cost, dict):
-        total["total_cost_usd"] = round(
-            total["total_cost_usd"] + float(_number(cost.get("total"))), 12
-        )
-    if "reasoning" in usage:
-        total["reasoning_tokens"] = total.get("reasoning_tokens", 0) + int(
-            _number(usage["reasoning"])
-        )
-    return total
 
 
 def _text_of(message: dict[str, Any]) -> str:
@@ -504,7 +468,7 @@ class PiDriver(Driver):
                         message = data.get("message")
                         if isinstance(message, dict) and message.get("role") == "assistant":
                             last_assistant = message
-                            usage = _add_usage(usage, message.get("usage"))
+                            usage = add_usage(usage, message.get("usage"))
                             if not streamed and (text := _text_of(message)):
                                 yield from text_events(text)
                             prior_text, streamed = prior_text or streamed, False

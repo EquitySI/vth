@@ -245,6 +245,7 @@ def test_codex_send_resume_session(tmp_path: Path) -> None:
         session_id="s_test",
         conversation_id="thread-codex-abc",
         model="gpt-6.1-sol",
+        thread_usage={"input_tokens": 10, "output_tokens": 1, "cached_input_tokens": 5},
     )
 
     events = list(driver.send(str(fake_bin), req_resume))
@@ -258,11 +259,8 @@ def test_codex_send_resume_session(tmp_path: Path) -> None:
     res = results[0]
     assert res["conversation_id"] == "thread-codex-abc"
     assert res["response"] == "resumed answer"
-    assert res["usage"] == {
-        "input_tokens": 25,
-        "output_tokens": 3,
-        "cached_input_tokens": 5,
-    }
+    # The CLI counts the whole thread: the turn is the difference to the total before it.
+    assert res["usage"] == {"input_tokens": 15, "output_tokens": 2, "cached_input_tokens": 0}
 
     # Verify resume argv
     assert argv_log.exists()

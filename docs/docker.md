@@ -126,14 +126,15 @@ Use the same `VT_COMPOSE_FILES` for `make docker-down`. `make` does not read `.e
 |---|---|---|---|
 | `VT_HARNESS_CLAUDE_BIN` | the `claude` program (one file) | `/usr/local/bin/claude` | read-only |
 | `VT_HARNESS_AGY_BIN` | the `agy` program (one file) | `/usr/local/bin/agy` | read-only |
-| `VT_HARNESS_CODEX_BIN` | the `codex` program (one file) | `/usr/local/bin/codex` | read-only |
+| `VT_HARNESS_CODEX_DIR` | the whole release folder of `codex` (the one that holds `bin/codex`) | `/opt/codex` | read-only |
 | `VT_HARNESS_CLAUDE_DIR` | the state folder of `claude` (its `~/.claude`) | `/tmp/.claude` | read-write |
 | `VT_HARNESS_GEMINI_DIR` | the state folder of `agy` (its `~/.gemini`) | `/tmp/.gemini` | read-write |
 
-- **Programs are read-only** single files on `PATH`: nothing in the container can replace them. Point each
-  variable at the real, self-contained executable (for `claude`, the file in
-  `~/.local/share/claude/versions/`; for `codex`, the `bin/codex` of its release), not at a launcher script
-  or a symlink that needs other files. When the host updates a CLI to a new path, change the variable and run
+- **Programs are read-only**: nothing in the container can replace them. `claude` and `agy` are single files on
+  `PATH`: point each variable at the real, self-contained executable (for `claude`, the file in
+  `~/.local/share/claude/versions/`), not at a launcher script or a symlink that needs other files. `codex`
+  needs the files beside it, such as the `bwrap` program of its sandbox, so its whole release folder is
+  mounted; vth looks for the program at `/opt/codex/bin/codex` by itself. When the host updates a CLI to a new path, change the variable and run
   `make docker-up` again.
 - **State folders are read-write** because the CLIs write their settings, sessions and refreshed logins there.
   `HOME` is `/tmp` in the container and it runs as `VT_UID:VT_GID`, so they land in `/tmp/.claude` and
@@ -142,6 +143,27 @@ Use the same `VT_COMPOSE_FILES` for `make docker-down`. `make` does not read `.e
   keyring, and `codex` keeps its state in `~/.codex`, which is not mounted, so a CLI may need a one-time login
   inside the container: `docker exec -it vth claude`, then `/login`. A login kept in a mounted folder
   survives a rebuild; one written elsewhere in `/tmp` does not.
+
+### Codex in the container
+
+Codex runs each command of its agent in its own sandbox. That sandbox needs a user namespace, and Docker's
+default seccomp and AppArmor profiles forbid one. So in this container codex answers, but **every command it
+tries fails**. vth does not choose for you; these are the two ways, and neither is on by default:
+
+1. **Lift the profiles** of the container, in your own `compose.harness.yaml` under `services: app:`
+
+   ```yaml
+   security_opt: ["seccomp=unconfined", "apparmor=unconfined"]
+   ```
+
+   Codex's sandbox then works, with the `bwrap` of the mounted release folder. The price: the two profiles are
+   gone for everything in the container (vth, its bots, its plugins and every other harness), not for codex alone.
+2. **Turn codex's own sandbox off** with `sandbox_mode = "danger-full-access"` in codex's `config.toml`
+   (`/tmp/.codex/config.toml` in the container) and rely on the container. Then a command of codex can do what
+   vth can: read and change `/vth` and the mounted state folders, and use the network.
+
+Codex can also leave a command out of what it reports, so a turn that shows no tool call may still have run
+one ([Spec 29](../specs/29_CHAT_HARNESSES.md) section 6.2).
 
 **Security.** vth has no login. Anything that can run a command in the container (a bot, a plugin, an alpha,
 anyone who reaches the site) can run these CLIs with their logins and read or change their state folders. Use

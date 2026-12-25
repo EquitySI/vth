@@ -1,11 +1,12 @@
 """What a harness row of ``chat harnesses list`` adds for the agents' screens: the provider id,
 the state on this computer, the models and efforts, the colour token and the default effort.
 
-Nothing here starts a harness program. The models are the driver's own list when it is fixed
-(claude: its CLI has no model listing) and otherwise the list ``vth chat models NAME`` last
-cached (``models_source`` says which, ``none`` until that ran). The efforts are the reasoning
-levels of those models. ``needs-login`` is known only from the last turn: vth never runs a
-sign-in or status command, so a harness reads ``ready`` until a turn fails for its sign-in.
+Nothing here starts a harness program. The models are the driver's own list when its CLI has no
+model listing (claude: a fixed list; qwen: its settings file) and otherwise the list
+``vth chat models NAME`` last cached (``models_source`` says which, ``none`` until that ran). The
+efforts are the reasoning levels of those models. ``needs-login`` is known only from the last turn:
+vth never runs a sign-in or status command, so a harness reads ``ready`` until a turn fails for its
+sign-in.
 """
 
 from __future__ import annotations
@@ -18,15 +19,15 @@ from vector_trading.services.chat.drivers.base import ModelInfo
 from vector_trading.services.chat.modelcache import (
     get_model_cache_path,
     load_cached,
-    make_cache_key,
 )
 
 __all__ = ["STATES", "STATIC_MODELS", "check_effort", "meta", "row_meta", "state_of"]
 
 #: The states of a provider: ready, installed but not signed in, or not found on this computer.
 STATES = ("ready", "needs-login", "not-installed")
-#: The harnesses whose model list is fixed in the driver: listing it starts no program.
-STATIC_MODELS = frozenset({"claude"})
+#: The harnesses whose models the driver knows without starting a program: claude's list is fixed,
+#: qwen's comes from its settings file.
+STATIC_MODELS = frozenset({"claude", "qwen"})
 #: The sentences of a failed turn that mean the harness is not signed in (``turn_message``).
 SIGN_IN_SENTENCES = frozenset({"Devin is not logged in. Run 'devin auth login' to authenticate."})
 
@@ -55,7 +56,7 @@ def _models(
         return [], "none"
     if driver.name in STATIC_MODELS:
         return list(driver.list_models(path, cache_dir=cache_dir).items), "static"
-    key = make_cache_key(driver.name, path, version, kind="models")
+    key = driver.models_cache_key(path, version)
     entry, _stale = load_cached(get_model_cache_path(cache_dir), key, ttl=float("inf"))
     if entry is None or not isinstance(entry.get("items"), list):
         return [], "none"
@@ -130,6 +131,7 @@ def check_effort(home: Path, name: str, effort: str) -> None:
     from vector_trading.errors import ConfigError
     from vector_trading.services.chat.harnesses import (
         detect_harness,
+        driver_at_home,
         get_chat_dir,
         get_config_path,
         get_driver,
@@ -139,6 +141,7 @@ def check_effort(home: Path, name: str, effort: str) -> None:
     driver = get_driver(name)
     h_cfg = load_config(get_config_path(home)).harnesses.get(name)
     path, version = detect_harness(driver, h_cfg)
+    driver = driver_at_home(driver, h_cfg)
     models, _source = _models(driver, path, version, get_chat_dir(home))
     known = list(dict.fromkeys(level for m in models for level in m.reasoning_levels))
     if known and effort not in known:

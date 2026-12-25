@@ -123,7 +123,12 @@ CASES = [
     Case("grok", GrokDriver, lambda text: _event(type="error", message=text)),
     Case("devin", DevinDriver, lambda text: _event(type="error", error=text)),
     Case("opencode", OpencodeDriver, lambda text: _event(type="error", error=text)),
-    Case("qwen", QwenDriver, lambda text: _event(type="result", is_error=True, error=text)),
+    Case(
+        "qwen",
+        QwenDriver,
+        lambda text: _event(type="result", is_error=True, error=text),
+        lists_with_cli=False,
+    ),
     Case("pi", PiDriver, lists_with_cli=True),
 ]
 IDS = [case.name for case in CASES]

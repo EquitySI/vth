@@ -5,7 +5,7 @@
 #
 #   VT_HARNESS_CLAUDE_BIN  the claude program on the host (one self-contained file)  -> /usr/local/bin/claude, read-only
 #   VT_HARNESS_AGY_BIN     the agy program on the host                               -> /usr/local/bin/agy, read-only
-#   VT_HARNESS_CODEX_BIN   the codex program on the host                             -> /usr/local/bin/codex, read-only
+#   VT_HARNESS_CODEX_DIR   the codex release folder on the host (bin/codex and its files) -> /opt/codex, read-only
 #   VT_HARNESS_CLAUDE_DIR  the claude state folder on the host (its ~/.claude)       -> /tmp/.claude, read-write
 #   VT_HARNESS_GEMINI_DIR  the gemini/agy state folder on the host (its ~/.gemini)   -> /tmp/.gemini, read-write
 #
@@ -14,6 +14,9 @@
 # anyone who reaches the site: vth has no login) can run these CLIs and read or change their state
 # folders, logins included. Never mount the Docker socket, a whole home folder, SSH keys, cloud
 # credentials or a keyring, and never write a secret into this file.
+#
+# Codex runs no command in this container as it is: its sandbox needs a user namespace, which Docker's
+# default profiles forbid. docs/docker.md, "Codex in the container", has the two choices.
 services:
   app:
     volumes:
@@ -26,8 +29,8 @@ services:
         target: /usr/local/bin/agy
         read_only: true
       - type: bind
-        source: ${VT_HARNESS_CODEX_BIN:?set VT_HARNESS_CODEX_BIN to the codex program on the host, see docs/docker.md}
-        target: /usr/local/bin/codex
+        source: ${VT_HARNESS_CODEX_DIR:?set VT_HARNESS_CODEX_DIR to the codex release folder on the host, see docs/docker.md}
+        target: /opt/codex
         read_only: true
       - type: bind
         source: ${VT_HARNESS_CLAUDE_DIR:?set VT_HARNESS_CLAUDE_DIR to the claude state folder on the host, see docs/docker.md}

@@ -14,7 +14,6 @@ import pytest
 
 from vector_trading.errors import CancelledError, ConfigError
 from vector_trading.services.chat.drivers import (
-    DEFAULT_QWEN_MODELS,
     QwenCodeDriver,
     QwenDriver,
     SendRequest,
@@ -24,6 +23,16 @@ from vector_trading.services.chat.harnesses import (
     get_driver,
     list_harnesses,
 )
+
+
+@pytest.fixture(autouse=True)
+def _own_home(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The driver reads ``~/.qwen/settings.json``, so no test may see the one of this computer."""
+    if request.node.get_closest_marker("network") is None:
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
 
 
 def _make_fake_qwen(directory: Path, record_file: Path | None = None) -> Path:
@@ -47,18 +56,6 @@ args = sys.argv[1:]
 
 if "--version" in args:
     sys.stdout.write("0.28.3\\n")
-    sys.exit(0)
-
-if "models" in args:
-    if "--fail" in args:
-        sys.stderr.write("models query failed\\n")
-        sys.exit(1)
-    if "--empty" in args:
-        sys.exit(0)
-    if "--garbage" in args:
-        sys.stdout.write("   \\n\\n")
-        sys.exit(0)
-    sys.stdout.write("coder-model\\nqwen3.7-max\\nqwen3.8-max\\n")
     sys.exit(0)
 
 # Check prompt for error triggers
@@ -234,74 +231,6 @@ def test_qwen_driver_models_static() -> None:
     assert coder_m2.is_default is False
 
 
-def test_qwen_driver_list_models_live(tmp_path: Path) -> None:
-    fake_bin = _make_fake_qwen(tmp_path)
-    driver = QwenDriver()
-    result = driver.list_models(str(fake_bin), refresh=True, cache_dir=tmp_path / "cache")
-    assert result.source == "live"
-    assert result.note is None
-    assert len(result.items) == 3
-    assert result.items[0].id == "coder-model"
-    assert result.items[1].id == "qwen3.7-max"
-    assert result.items[2].id == "qwen3.8-max"
-
-
-def test_qwen_driver_list_models_fallback_on_failure(tmp_path: Path) -> None:
-    fail_bin = tmp_path / "fail_qwen.py"
-    fail_bin.write_text(f"#!{sys.executable}\nimport sys\nsys.exit(1)\n", encoding="utf-8")
-    fail_bin.chmod(fail_bin.stat().st_mode | stat.S_IEXEC)
-
-    driver = QwenDriver()
-    result = driver.list_models(str(fail_bin), refresh=True, cache_dir=tmp_path / "cache")
-    assert result.source == "static"
-    assert result.note is not None
-    assert "falling back to static list" in result.note
-    assert len(result.items) == len(DEFAULT_QWEN_MODELS)
-
-
-def test_qwen_driver_list_models_fallback_on_empty_and_garbage(tmp_path: Path) -> None:
-    empty_bin = tmp_path / "empty_qwen.py"
-    empty_bin.write_text(f"#!{sys.executable}\nimport sys\nsys.exit(0)\n", encoding="utf-8")
-    empty_bin.chmod(empty_bin.stat().st_mode | stat.S_IEXEC)
-
-    driver = QwenDriver()
-    result = driver.list_models(str(empty_bin), refresh=True, cache_dir=tmp_path / "cache")
-    assert result.source == "static"
-    assert result.note is not None
-    assert len(result.items) == len(DEFAULT_QWEN_MODELS)
-
-
-def test_qwen_driver_list_models_cache_hit_and_refresh(tmp_path: Path) -> None:
-    fake_bin = _make_fake_qwen(tmp_path)
-    driver = QwenDriver()
-    cache_dir = tmp_path / "cache"
-
-    # Initial live query
-    res1 = driver.list_models(str(fake_bin), refresh=False, cache_dir=cache_dir)
-    assert res1.source == "live"
-    assert len(res1.items) == 3
-
-    # Replace fake_bin with a script where models fails but --version still works
-    failing_script = f"""#!{sys.executable}
-import sys
-if "--version" in sys.argv:
-    sys.stdout.write("0.28.3\\n")
-    sys.exit(0)
-sys.exit(1)
-"""
-    fake_bin.write_text(failing_script, encoding="utf-8")
-
-    # Second query without refresh -> cache hit
-    res2 = driver.list_models(str(fake_bin), refresh=False, cache_dir=cache_dir)
-    assert res2.source == "live"
-    assert len(res2.items) == 3
-
-    # Query with refresh -> bypasses cache, runs failing script -> falls back to static
-    res3 = driver.list_models(str(fake_bin), refresh=True, cache_dir=cache_dir)
-    assert res3.source == "static"
-    assert len(res3.items) == len(DEFAULT_QWEN_MODELS)
-
-
 def test_qwen_driver_reasoning_levels() -> None:
     driver = QwenDriver()
     res = driver.reasoning_levels("/any/qwen")
@@ -359,7 +288,7 @@ def test_qwen_driver_send_exact_argv_and_streaming(tmp_path: Path) -> None:
     assert "--bare" in recorded_argv
 
 
-def test_qwen_driver_send_reasoning_and_resume_flags(tmp_path: Path) -> None:
+def test_qwen_driver_send_resume_flag(tmp_path: Path) -> None:
     record_file = tmp_path / "argv_flags.jsonl"
     fake_bin = _make_fake_qwen(tmp_path, record_file=record_file)
     driver = QwenDriver()
@@ -367,7 +296,6 @@ def test_qwen_driver_send_reasoning_and_resume_flags(tmp_path: Path) -> None:
     req = SendRequest(
         prompt="Test message",
         session_id="s_test",
-        reasoning="high",
         conversation_id="conv-12345",
     )
 
@@ -377,8 +305,7 @@ def test_qwen_driver_send_reasoning_and_resume_flags(tmp_path: Path) -> None:
     assert len(lines) == 1
     recorded_argv = json.loads(lines[0])
 
-    assert "--effort" in recorded_argv
-    assert recorded_argv[recorded_argv.index("--effort") + 1] == "high"
+    assert "--effort" not in recorded_argv
     assert "--resume" in recorded_argv
     assert recorded_argv[recorded_argv.index("--resume") + 1] == "conv-12345"
 

@@ -24,10 +24,16 @@ from vector_trading.services.chat.drivers.base import (
     ListResult,
     ModelInfo,
     SendRequest,
+    opened_conversation,
     prompt_word,
+    read_record,
     spawn_options,
     terminate_process_tree,
+    window_of,
 )
+from vector_trading.services.chat.drivers.connection import CONNECT_LIMIT_SECONDS, ConnectionClock
+from vector_trading.services.chat.drivers.usage import add_usage
+from vector_trading.services.chat.items import omp_events
 from vector_trading.services.chat.modelcache import (
     get_model_cache_path,
     load_cached,
@@ -94,14 +100,58 @@ DEFAULT_OMP_MODELS = [
 ]
 
 
+#: The seconds ``omp models`` may take: a first call in a cold container needed ten.
+LIST_TIMEOUT_SECONDS = 20.0
+#: How omp's own retry names a service it cannot connect to.
+CONNECTION_FAILURES = ("Couldn't connect to", "No internet connection")
+#: Said once a turn, without the CLI's text: it can hold an address.
+RETRY_NOTICE = "oh-my-pi got no answer from the model service and is trying again"
+
+
+def _levels(item: dict[str, Any]) -> list[str]:
+    """The thinking levels ``omp models`` gives for a model; every level when it names none."""
+    if item.get("reasoning") is False:
+        return []
+    named = item.get("thinking")
+    if not isinstance(named, list):
+        return list(DEFAULT_OMP_REASONING)
+    return [level for level in named if isinstance(level, str) and level]
+
+
+def _cached_models(entry: dict[str, Any]) -> list[ModelInfo]:
+    """The models of an entry of ``models_cache.json``."""
+    return [
+        ModelInfo(
+            id=str(item.get("id", "")),
+            name=str(item.get("name", "")),
+            description=str(item.get("description", "")),
+            is_default=bool(item.get("is_default", False)),
+            reasoning_levels=list(item.get("reasoning_levels", DEFAULT_OMP_REASONING)),
+            context_window=window_of(item.get("context_window")),
+        )
+        for item in entry.get("items", [])
+        if isinstance(item, dict) and item.get("id")
+    ]
+
+
+def _text_of(message: dict[str, Any]) -> str:
+    content = message.get("content")
+    return "".join(
+        str(block["text"])
+        for block in (content if isinstance(content, list) else [])
+        if isinstance(block, dict) and block.get("type") == "text" and block.get("text")
+    )
+
+
 class OmpDriver(Driver):
     """Driver for the oh-my-pi (omp) coding agent CLI."""
 
-    def __init__(self) -> None:
+    def __init__(self, connect_limit: float = CONNECT_LIMIT_SECONDS) -> None:
         self.name = "omp"
         self.display_name = "oh-my-pi"
         self.binary_names = ["omp"]
         self.default_model = "gemini-2.5-flash"
+        self.connect_limit = connect_limit
         self._active_proc: subprocess.Popen[Any] | None = None
         self._active_cancel: threading.Event | None = None
         self._lock = threading.Lock()
@@ -198,20 +248,7 @@ class OmpDriver(Driver):
         if not refresh:
             cached, is_stale = load_cached(c_path, cache_key)
             if cached and not is_stale:
-                items_data = cached.get("items", [])
-                parsed = [
-                    ModelInfo(
-                        id=str(item.get("id", "")),
-                        name=str(item.get("name", "")),
-                        description=str(item.get("description", "")),
-                        is_default=bool(item.get("is_default", False)),
-                        reasoning_levels=list(
-                            item.get("reasoning_levels") or DEFAULT_OMP_REASONING
-                        ),
-                    )
-                    for item in items_data
-                    if isinstance(item, dict) and item.get("id")
-                ]
+                parsed = _cached_models(cached)
                 if parsed:
                     return ListResult(items=parsed, source="live", note=cached.get("note"))
 
@@ -222,7 +259,7 @@ class OmpDriver(Driver):
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
-                timeout=10.0,
+                timeout=LIST_TIMEOUT_SECONDS,
                 check=False,
             )
             if res.returncode == 0 and res.stdout.strip():
@@ -247,7 +284,8 @@ class OmpDriver(Driver):
                                     name=m_name,
                                     description=desc,
                                     is_default=(m_id == self.default_model),
-                                    reasoning_levels=list(DEFAULT_OMP_REASONING),
+                                    reasoning_levels=_levels(item),
+                                    context_window=window_of(item.get("contextWindow")),
                                 )
                             )
                         if parsed:
@@ -273,18 +311,7 @@ class OmpDriver(Driver):
         # Fallback to stale cache
         cached, _ = load_cached(c_path, cache_key, ttl=float("inf"))
         if cached:
-            items_data = cached.get("items", [])
-            parsed = [
-                ModelInfo(
-                    id=str(item.get("id", "")),
-                    name=str(item.get("name", "")),
-                    description=str(item.get("description", "")),
-                    is_default=bool(item.get("is_default", False)),
-                    reasoning_levels=list(item.get("reasoning_levels") or DEFAULT_OMP_REASONING),
-                )
-                for item in items_data
-                if isinstance(item, dict) and item.get("id")
-            ]
+            parsed = _cached_models(cached)
             if parsed:
                 return ListResult(
                     items=parsed,
@@ -305,7 +332,12 @@ class OmpDriver(Driver):
         refresh: bool = False,
         cache_dir: Path | None = None,
     ) -> ListResult:
-        """List reasoning levels supported by omp."""
+        """The levels of ``model`` when omp lists it, else those of the ``--thinking`` flag."""
+        if model:
+            listed = self.list_models(binary_path, refresh=refresh, cache_dir=cache_dir)
+            for known in listed.items:
+                if known.id == model and listed.source == "live":
+                    return ListResult(list(known.reasoning_levels), "live", listed.note)
         return ListResult(
             items=list(DEFAULT_OMP_REASONING),
             source="static",
@@ -329,6 +361,7 @@ class OmpDriver(Driver):
         cancelled = threading.Event()
         stop_watcher = threading.Event()
         cancel_file = os.environ.get("VT_CANCEL_FILE")
+        clock = ConnectionClock(self.connect_limit)
 
         def watch_cancel(proc: subprocess.Popen[Any]) -> None:
             while not stop_watcher.wait(0.05):
@@ -338,6 +371,9 @@ class OmpDriver(Driver):
                 )
                 if cancelled.is_set() or file_cancelled or token_cancelled:
                     cancelled.set()
+                    terminate_process_tree(proc)
+                    return
+                if clock.ran_out():
                     terminate_process_tree(proc)
                     return
 
@@ -353,7 +389,8 @@ class OmpDriver(Driver):
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 bufsize=1,
                 start_new_session=(sys.platform != "win32"),
                 **spawn_options(request),
@@ -379,30 +416,45 @@ class OmpDriver(Driver):
         final_usage: dict[str, Any] | None = None
         status = "SUCCESS"
         error_message: str | None = None
+        #: Why the last message of the model failed; None after a good one.
+        failed: str | None = None
+        retried = read_any = ended = False
+        #: The assistant message that ``turn_end`` repeats was read already.
+        counted = False
+        agents: set[str] = set()
 
         try:
             if proc.stdout is not None:
                 for line in proc.stdout:
-                    if cancelled.is_set():
+                    if cancelled.is_set() or clock.ran_out():
                         break
-                    line = line.strip()
-                    if not line:
+                    data = read_record(line)
+                    if data is None:
                         continue
-                    try:
-                        data = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
+                    read_any = True
 
-                    if not isinstance(data, dict):
-                        continue
-
-                    if data.get("type") == "session" and "id" in data:
-                        conversation_id = str(data["id"])
+                    if data.get("type") == "session":
+                        named = opened_conversation(request, data.get("id"))
+                        conversation_id = named or conversation_id
                     elif "conversation_id" in data and not conversation_id:
-                        conversation_id = str(data["conversation_id"])
+                        conversation_id = opened_conversation(request, data["conversation_id"])
 
                     ev_type = data.get("type") or data.get("event")
-                    if ev_type == "message_update":
+                    yield from omp_events(data, agents)
+                    if ev_type == "auto_retry_start":
+                        reason = str(data.get("errorMessage") or "")
+                        if any(words in reason for words in CONNECTION_FAILURES):
+                            clock.fail(reason)
+                        else:
+                            clock.clear()  # the service answered, if only with a refusal
+                        if not retried:
+                            retried = True
+                            yield {"event": "notice", "key": "retry", "message": RETRY_NOTICE}
+                    elif ev_type == "auto_retry_end":
+                        if data.get("success") is False:
+                            failed = failed or str(data.get("finalError") or "omp gave up")
+                    elif ev_type == "message_update":
+                        clock.clear()
                         ame = data.get("assistantMessageEvent")
                         delta_text: str | None = None
                         if isinstance(ame, dict) and ame.get("type") == "text_delta":
@@ -419,33 +471,37 @@ class OmpDriver(Driver):
                             deltas_emitted += 1
                             yield {"event": "delta", "text": delta_text}
 
-                        if "usage" in data and isinstance(data["usage"], dict):
-                            final_usage = data["usage"]
-
                     elif ev_type in ("turn_end", "message_end"):
                         msg = data.get("message")
-                        if isinstance(msg, dict):
-                            if "usage" in msg and isinstance(msg["usage"], dict):
-                                final_usage = msg["usage"]
-                            if msg.get("errorMessage"):
-                                error_message = str(msg["errorMessage"])
-                            if msg.get("stopReason") == "error":
-                                status = "ERROR"
-                            if not accumulated_text and msg.get("role") == "assistant":
-                                for block in msg.get("content", []):
-                                    if (
-                                        isinstance(block, dict)
-                                        and block.get("type") == "text"
-                                        and block.get("text")
-                                    ):
-                                        accumulated_text += str(block["text"])
+                        repeated = ev_type == "turn_end" and counted
+                        counted = ev_type == "message_end" and counted
+                        if (
+                            not repeated
+                            and isinstance(msg, dict)
+                            and msg.get("role") == "assistant"
+                        ):
+                            counted = ev_type == "message_end"
+                            ended = True
+                            final_usage = add_usage(final_usage, msg.get("usage"))
+                            stop = msg.get("stopReason")
+                            if stop in ("error", "aborted"):
+                                failed = str(
+                                    msg.get("errorMessage") or f"omp stopped the reply ({stop})"
+                                )
+                            else:
+                                failed = None
+                                clock.clear()
+                            if not accumulated_text:
+                                accumulated_text = _text_of(msg)
 
                     elif ev_type == "result":
+                        ended = True
                         res = data.get("result", {})
                         if isinstance(res, dict):
                             conv = res.get("conversation_id")
                             if conv:
-                                conversation_id = str(conv)
+                                named = opened_conversation(request, conv)
+                                conversation_id = named or conversation_id
                             res_text = res.get("response", "")
                             if "usage" in res and isinstance(res["usage"], dict):
                                 final_usage = res["usage"]
@@ -457,6 +513,10 @@ class OmpDriver(Driver):
                                 yield {"event": "delta", "text": str(res_text)}
                     elif data.get("errorMessage"):
                         error_message = str(data["errorMessage"])
+        except BaseException:
+            # Nobody reads the rest of the reply, so the program must not run on.
+            terminate_process_tree(proc)
+            raise
         finally:
             stop_watcher.set()
             watcher_thread.join(timeout=0.5)
@@ -472,15 +532,22 @@ class OmpDriver(Driver):
         ):
             raise CancelledError("Chat send was cancelled")
 
+        if clock.ran_out():
+            raise ConfigError(clock.message(self.name))
+
         if proc.returncode != 0:
             detail = error_detail(proc.stderr.read() if proc.stderr else "")
-            shown = error_detail(error_message or "")
+            shown = error_detail(failed or error_message or "")
             if shown and shown not in detail:
                 detail = f"{detail} ({shown})" if detail else shown
             raise ConfigError(f"Harness '{self.name}' exited with code {proc.returncode}: {detail}")
 
-        if not accumulated_text and error_message:
-            raise ConfigError(f"Harness '{self.name}' error: {error_detail(error_message)}")
+        # omp can end with code 0 after a message that failed, also when it had sent some text.
+        failed = failed or (None if accumulated_text else error_message)
+        if failed is None and read_any and not ended and not accumulated_text:
+            failed = "omp ended without a reply"
+        if failed is not None:
+            raise ConfigError(f"Harness '{self.name}' error: {error_detail(failed)}")
 
         if deltas_emitted == 0 and accumulated_text:
             yield {"event": "delta", "text": accumulated_text}

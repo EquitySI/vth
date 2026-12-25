@@ -13,20 +13,23 @@ from typing import Any
 import pytest
 import yaml
 
+from vector_trading.services.chat.drivers.codex import CodexDriver
+
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "compose.harness.example.yaml"
 
 PROGRAMS = {
     "VT_HARNESS_CLAUDE_BIN": "/usr/local/bin/claude",
     "VT_HARNESS_AGY_BIN": "/usr/local/bin/agy",
-    "VT_HARNESS_CODEX_BIN": "/usr/local/bin/codex",
 }
+#: Codex needs the files beside its program, so its whole release folder is mounted.
+PROGRAM_DIRS = {"VT_HARNESS_CODEX_DIR": "/opt/codex"}
 # paths inside the container, whose HOME is /tmp (compose.yaml)
 STATE_DIRS = {
     "VT_HARNESS_CLAUDE_DIR": "/tmp/.claude",  # noqa: S108
     "VT_HARNESS_GEMINI_DIR": "/tmp/.gemini",  # noqa: S108
 }
-VARIABLES = {**PROGRAMS, **STATE_DIRS}
+VARIABLES = {**PROGRAMS, **PROGRAM_DIRS, **STATE_DIRS}
 
 
 def _mounts() -> list[dict[str, Any]]:
@@ -51,10 +54,26 @@ def test_every_mount_is_a_bind_from_one_required_variable() -> None:
 
 def test_programs_are_read_only_and_state_folders_writable() -> None:
     by_target = {m["target"]: m for m in _mounts()}
-    for target in PROGRAMS.values():
+    for target in (*PROGRAMS.values(), *PROGRAM_DIRS.values()):
         assert by_target[target]["read_only"] is True
     for target in STATE_DIRS.values():
         assert by_target[target].get("read_only", False) is False
+
+
+def test_codex_is_mounted_as_a_folder_where_vth_finds_it() -> None:
+    [mount] = [m for m in _mounts() if "CODEX" in m["source"]]
+    assert "folder" in mount["source"]
+    assert Path(mount["target"]) / "bin" / "codex" in CodexDriver()._candidate_paths()
+
+
+def test_the_example_lifts_no_profile_and_says_what_codex_needs() -> None:
+    """The choice weakens the container, so it is a person's own (docs/docker.md)."""
+    services = EXAMPLE.read_text(encoding="utf-8").split("\nservices:", 1)[1]
+    assert "security_opt" not in services
+    assert "privileged" not in services
+    docs = (ROOT / "docs" / "docker.md").read_text(encoding="utf-8")
+    for words in ("seccomp=unconfined", "apparmor=unconfined", "danger-full-access"):
+        assert words in docs
 
 
 def test_the_example_names_no_host_path() -> None:
@@ -106,7 +125,7 @@ def _host_paths(tmp_path: Path) -> dict[str, str]:
         program = tmp_path / variable.lower()
         program.write_text("", encoding="utf-8")
         paths[variable] = str(program)
-    for variable in STATE_DIRS:
+    for variable in (*STATE_DIRS, *PROGRAM_DIRS):
         folder = tmp_path / variable.lower()
         folder.mkdir()
         paths[variable] = str(folder)
@@ -123,7 +142,7 @@ def test_compose_renders_the_documented_mounts(tmp_path: Path) -> None:
         mount = by_target[target]
         assert mount["type"] == "bind"
         assert mount["source"] == paths[variable]
-        assert mount.get("read_only", False) is (variable in PROGRAMS)
+        assert mount.get("read_only", False) is (variable not in STATE_DIRS)
     assert by_target["/vth"]["source"].endswith("/.vth")
 
 
