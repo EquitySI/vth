@@ -14,8 +14,9 @@ Public market data of the DNSE web price board, no login:
 * **Realtime**: MQTT 5 over WebSocket (``wss://datafeed-krx.dnse.com.vn/wss``), anonymous, topic
   ``quotes/krx/mdds/v2/ohlc/{type}/{1|1D}/{symbol}`` (``+`` for every symbol), protobuf payload.
   A bar is re-sent on every trade of its minute with the open, high, low, close and volume so far;
-  the broker also replays the last bar of every topic on subscribe. The LightSpeed feed
-  (``datafeed-lts``) answers "not authorized" without a login and is not used.
+  the broker also replays the last bar of every topic on subscribe. DNSE's LightSpeed feeds need a
+  customer's sign-in and are not used: API V2 streams at ``ws-openapi.dnse.com.vn`` (WebSocket),
+  the older V1 at ``datafeed-lts-krx.dnse.com.vn`` (MQTT).
 """
 
 from __future__ import annotations

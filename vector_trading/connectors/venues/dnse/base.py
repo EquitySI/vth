@@ -89,6 +89,7 @@ from .wire import (
     Context,
     fills_cursor,
     is_otp_not_registered,
+    is_rate_limited,
     map_error,
     parse_cursor,
     retry_after,
@@ -149,7 +150,8 @@ OTP_STEP = AuthStep(
             kind=FieldKind.SELECT,
             options=("email_otp", "smart_otp"),
             default="email_otp",
-            help="email_otp: a code sent to the registered email. smart_otp: the DNSE app code.",
+            help="email_otp: a code sent to the registered email, valid for 2 minutes. "
+            "smart_otp: the DNSE app code, valid for 30 seconds.",
         ),
         FieldSpec(
             name="passcode",
@@ -172,8 +174,10 @@ COMPLETE_STEP = AuthStep(
 
 #: The trading token lives 8 hours (DNSE SDK README, "Trading Token").
 TOKEN_TTL = timedelta(hours=8)
-#: Local window for an issued challenge. DNSE does not publish the OTP lifetime.
-CHALLENGE_TTL = timedelta(minutes=5)
+#: The window of the otp step: the 2 minutes an email OTP lasts, counted anew when the email is
+#: requested. A smart OTP lasts 30 seconds from the moment the DNSE app shows it, which only DNSE
+#: can check (NOTES.md, "Auth steps").
+CHALLENGE_TTL = timedelta(minutes=2)
 #: Default ``fills_since`` page size; ``options["fills_page_size"]`` overrides it.
 FILLS_PAGE_SIZE = 50
 _ORDERS_PAGE_SIZE = 100
@@ -378,7 +382,8 @@ class DnseBase(VenueBase):
             response.status_code,
             code or "-",
         )
-        if trading and response.status_code in (401, 403):
+        limited = is_rate_limited(response.status_code, code)
+        if trading and response.status_code in (401, 403) and not limited:
             # The venue no longer accepts the token: ask for the otp step, never resend an OTP.
             self._session = None
             self.set_pending(self._challenge())

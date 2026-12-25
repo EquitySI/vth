@@ -119,9 +119,17 @@ sign-out call at DNSE: removing the account, or sending new credentials to `auth
 token here, and DNSE's own copy ends after 8 hours. The code itself is never stored.
 
 Expiry: the next `account`, `submit`, `cancel`, `open_orders` or `fills_since` raises
-`AuthRequired` whose `details.step` is the `otp` descriptor (a challenge with a five-minute
-local window). The connector never sends an email OTP on its own, and `connect()`, `account()`,
-`instruments()`, `constraints()` and `doctor()` never call either registration endpoint.
+`AuthRequired` whose `details.step` is the `otp` descriptor (a challenge with a two-minute
+local window).
+
+**How long a code lasts.** DNSE's [FAQ](https://developers.dnse.com.vn/docs/guide/faq/), read on
+2026-12-25: an email OTP 2 minutes, a smart OTP 30 seconds. The window of the `otp` step is the 2
+minutes (`CHALLENGE_TTL`), counted anew when the email is asked for. The 30 seconds run from the
+moment the DNSE app shows the code, which this connector cannot see: DNSE refuses a late one, and the
+step then takes the next code.
+
+The connector never sends an email OTP on its own, and `connect()`, `account()`, `instruments()`,
+`constraints()` and `doctor()` never call either registration endpoint.
 
 `send-email-otp` works only for accounts whose second factor is Email OTP. `POST
 /registration/trading-token` answers HTTP 400 with code `OA-100` and the message `Invalid input:
@@ -334,10 +342,10 @@ The error body is `{"status", "code", "message"}`. Mapping:
 
 | Venue signal | Core error |
 |---|---|
-| 401/403, or a refused signature/key | `AuthFailed` |
+| 429, and 403 with code `OA-401` (the daily quota), on a read, an order or a sign-in | `RateLimited`; the trading token stays and nothing is sent again ("Rate limits") |
+| 401, 403 with another code or none, or a refused signature/key | `AuthFailed`; on an order `AuthRequired`, and the trading token is dropped |
 | `OA-003` / other 4xx on submit | `OrderRejected`, `details.venue_code` kept, `retryable: false` |
 | `OA-009` or 5xx | `VenueUnavailable` |
-| 429 with `Retry-After`, else `X-Ratelimit-Reset` epoch | `RateLimited`, `details.retry_after` |
 | `OA-100` on `trading-token` | `AuthFailed`, `details.field = otp_type` |
 | 404 on a read | `ConnectorConfigError`; three reads differ on `SANDBOX` ("The sandbox's own behaviour") |
 | cancel refused or an unknown/terminal order | `UnknownOrderState` |
@@ -349,11 +357,36 @@ No signature, key, secret or token is ever in a message, log line, repr or `deta
 
 ## Rate limits
 
-The document shows `X-Ratelimit-Limit`, `X-Ratelimit-Remaining` and `X-Ratelimit-Reset` and
-examples with different limits per endpoint group (300 for account calls, 1,000–100,000 for
-market data). No fixed per-second policy is published, so the connector reacts to HTTP 429:
-`Retry-After` first, else the epoch `X-Ratelimit-Reset`, else one second. It does not invent a
-local rate limiter.
+DNSE publishes its limits, in the [rate-limit guide](https://developers.dnse.com.vn/docs/guide/ratelimits/)
+and the [FAQ](https://developers.dnse.com.vn/docs/guide/faq/), both read on 2026-12-25. Each API key
+has, for each endpoint, a number of requests an hour (the rate) and one for 24 hours (the quota):
+
+| Endpoint | An hour | 24 hours |
+|---|---|---|
+| Place, replace or cancel an order | 50,000 | 100,000 |
+| Order book, order detail | 50,000 | 100,000 |
+| Balances, positions, loan packages, buying power, executions, latest quotes | 10,000 | 100,000 |
+| Accounts, instruments, security definition | 1,000 | 10,000 |
+| Send the email OTP, trading token | 100 | 1,000 |
+
+The FAQ gives the order book and the order detail 100,000 an hour and 1,000,000 a day: the lower
+numbers are the ones to count on.
+
+- **Over the rate** DNSE answers HTTP 429 (`{"error": "Rate Limit Exceeded"}`); **over the quota**
+  HTTP 403 with code `OA-401` and the message `Quota exceeded`. Both are `RateLimited`
+  (`CONNECTOR_RATE_LIMITED`), for a read, an order and a sign-in. The key is not refused, so the
+  trading token stays and no new OTP is needed.
+- **An order or a cancel that meets a limit is sent once.** Nothing sends it again; the message says to
+  wait and to reconcile.
+- **The wait** (`details.retry_after`) is `Retry-After` first, else the epoch `X-Ratelimit-Reset`. The
+  guides name `X-RateLimit-Limit`, `-Remaining` and `-Reset`, no `Retry-After` and no format of the
+  reset; the pinned document's examples show an epoch. Without a usable header it is one second for a
+  429. For the quota it is left out, because DNSE does not say when its 24 hours end.
+- **`OA-401` has a second meaning.** The FAQ shows it, without an HTTP status, for a `version` header
+  DNSE does not know. An account whose `api_version` option is wrong can therefore read as a used-up
+  quota: check that option when a new key says so on its first request. A 401 with this code stays a
+  refused key.
+- The connector does not count its requests and has no rate limiter of its own.
 
 ## Permission requirements
 
@@ -383,7 +416,7 @@ the signature of every request it receives.
 | `quotes_latest.json` | `GET /price/{symbol}/quotes/latest` 200, three bid and three offer levels with a GMT+7 `time` |
 | `order.json` | `POST …/orders` 200 and the detail row |
 | `execution.json` | `GET …/executions/{orderId}` 200 with one report |
-| `errors.json` | 401/429/503/400/404 bodies, including `OA-100` |
+| `errors.json` | 401/429/503/400/404 bodies, including `OA-100`; the 403 `OA-401` body of the rate-limit guide |
 
 ## Known limitations
 

@@ -172,6 +172,7 @@ class DnseMock:
         self._registered_otp = frozenset(registered_otp)
         self._injected: str | None = None
         self._next_code_error: tuple[int, str, str] | None = None
+        self._limited: tuple[str, str] | None = None
         self._orders: dict[str, dict[str, Any]] = {}
         self._executions: dict[str, list[dict[str, Any]]] = {}
         self._next_order = 1001
@@ -192,8 +193,15 @@ class DnseMock:
         """Answer the next order POST with a chosen ``code`` (token-scrubbing regression)."""
         self._next_code_error = (status, code, message)
 
+    def limit_next(self, method: str, kind: str) -> None:
+        """Refuse the next ``method`` request for a limit of DNSE: ``rate_limited`` (HTTP 429) or
+        ``quota_used_up`` (HTTP 403, ``OA-401``). Nothing else about it is looked at or kept."""
+        if kind not in {"rate_limited", "quota_used_up"}:
+            raise ValueError(f"unknown limit '{kind}'.")
+        self._limited = (method, kind)
+
     def expire_challenge(self) -> None:
-        """Move the shared clock past the pending OTP challenge's five-minute window."""
+        """Move the shared clock past the window of the pending OTP challenge."""
         self.clock.advance(CHALLENGE_TTL + timedelta(seconds=1))
 
     def force_venue_status(self, client_order_id: str, raw: str) -> None:
@@ -282,6 +290,9 @@ class DnseMock:
         denial = self._authorize(request)
         if denial is not None:
             return denial
+        if self._limited is not None and self._limited[0] == request.method:
+            (_, limit), self._limited = self._limited, None
+            return self._error(limit)
         if self._injected in {"rate_limited", "unavailable"}:
             kind, self._injected = self._injected, None
             return self._error(kind)
