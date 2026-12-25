@@ -31,17 +31,26 @@ from vector_trading.lazy import yaml
 
 __all__ = [
     "BUILT_IN_ID",
+    "FRONT_CHARS",
+    "FRONT_LEVELS",
     "Entry",
     "ImageRef",
     "Readme",
     "check_kind",
     "check_markdown",
+    "front_excess",
     "parse_readme",
     "readme_images",
 ]
 
 #: The market id of a built-in profile (Spec 07 section 2.1).
 BUILT_IN_ID: Final = re.compile(r"[a-z0-9_]{1,48}")
+#: The most characters of a front matter, and the most mappings and lists inside one another. A
+#: whole ``README.md`` of an entry has at most 32 000 characters, and a listing needs three levels
+#: (``screenshots``: the mapping, its list, one image). The checker and the reader of the catalog
+#: (``plugin_sources/readme.py``) both use these.
+FRONT_CHARS: Final = 32_000
+FRONT_LEVELS: Final = 5
 _TAG = re.compile(r"[a-z0-9-]{2,24}")
 _URL = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%/-]*)?")
 _HTML = re.compile(r"</?[A-Za-z!?]")
@@ -229,16 +238,37 @@ def check_markdown(fail: Fail, label: str, text: Any, assets: Collection[str]) -
     return body
 
 
+def front_excess(front: str) -> str | None:
+    """Which limit the front matter ``front`` is outside of, as the end of a sentence about it, or
+    ``None``. It is asked before the document is composed: the length first, then the levels, read
+    from the events of the YAML up to the first one that is too deep. An error of the YAML that
+    comes before that is raised as it is."""
+    if len(front.replace("\r\n", "\n")) > FRONT_CHARS:
+        return f"is too long: at most {FRONT_CHARS} characters"
+    level = 0
+    for event in yaml.parse(front, Loader=yaml.SafeLoader):
+        if isinstance(event, yaml.CollectionStartEvent):
+            level += 1
+            if level > FRONT_LEVELS:
+                return f"is nested too deeply: at most {FRONT_LEVELS} levels"
+        elif isinstance(event, yaml.CollectionEndEvent):
+            level -= 1
+    return None
+
+
 def _front_matter(text: str, name: str) -> tuple[dict[str, Any], str]:
     match = _FRONT.match(text)
     if match is None:
         raise _entry_fail(f"{name} must start with front matter between two --- lines.")
     try:
-        front = yaml.safe_load(match["front"])
+        excess = front_excess(match["front"])
+        front = yaml.safe_load(match["front"]) if excess is None else None
     except (yaml.YAMLError, ValueError) as exc:  # a date that does not exist is a ValueError
         raise _entry_fail(f"the front matter of {name} is not valid YAML ({exc}).") from exc
-    except RecursionError as exc:
+    except RecursionError as exc:  # a merge key that names its own mapping
         raise _entry_fail(f"the front matter of {name} is nested too deeply.") from exc
+    if excess is not None:
+        raise _entry_fail(f"the front matter of {name} {excess}.")
     if not isinstance(front, dict):
         raise _entry_fail(f"the front matter of {name} must be a mapping.")
     return front, text[match.end() :]
@@ -287,7 +317,8 @@ def parse_readme(
     ``https://github.com/<owner>/<name>`` of the ``identity`` ``(owner, name)``) and
     ``former_names`` (names it had before, under the name rule of a ``package`` or of the other
     kinds). Any other key is refused. The body is the description (``check_markdown``); ``assets``
-    are the entry's ``assets/`` files it may show."""
+    are the entry's ``assets/`` files it may show. A front matter outside ``FRONT_CHARS`` or
+    ``FRONT_LEVELS`` is refused."""
     check_kind(kind)
     front, body = _front_matter(text, "README.md")
     extra = sorted(str(k) for k in set(front) - _README_KEYS)

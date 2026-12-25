@@ -81,7 +81,19 @@ def _list_text(data: dict[str, Any]) -> str:
         for item in data["items"]
         if item.get("yanked")
     ]
-    return render.join(table, "\n".join(errors), "\n".join(yanked))
+    return render.join(table, "\n".join(errors), "\n".join(yanked), _pages_text())
+
+
+def _pages_text() -> str:
+    """The line that says where the installed pages are, which ``plugins list`` leaves out; it is
+    of the text alone, so the pages are counted here. Empty when there are none."""
+    from vector_trading.services import plugin_js
+
+    count = len(plugin_js.js_list()["items"])
+    if not count:
+        return ""
+    pages = "1 page is" if count == 1 else f"{count} pages are"
+    return f"{pages} installed: vth plugins js-list"
 
 
 def _state_text(state: dict[str, Any] | None) -> str | None:

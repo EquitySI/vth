@@ -1287,6 +1287,7 @@ pointer when its owner next edits it.
 | CCR-41-23 | Sections 8.2, 8.7, 9, 15.3, 16.1 and the new 8.6.1 (FINAL-5102): **one rule for the names of plugins.** `display_name` in every document of `vth plugins`, `tier` in `vt.plugins.js.list.v1`, `repository` and `former_names` in `catalogListing`. The tier of what is installed follows its recorded source; a typed bare name works when it means one plugin and is refused when it can mean two; a former name or repository address leads to the present one; a page with an `equitysi` id from another address holds no local data as the official owner's; the change API, the entry route and the page routes read no bare name. Dry runs are kept by owner and name. The fields are additive; no new outbound path | 2026-12-25 |
 | CCR-41-25 | Section 17.5 (FINAL-5501, [D-148](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the checker rule `CON-OWN-CLIENT`, the 54th: a connector opens no connection, thread or process of its own. A connector whose published version opens one fails the check until its next release | 2026-12-26 |
 | CCR-41-22 | Section 8.2 (FINAL-5103): **a page from an address is a release too.** Its releases are the tags of the address, its code is in `src/`, its folder may have any name or be the root, and it is updated and rolled back from there. No change of the manifest, the store layout or a JSON field | 2026-12-25 |
+| CCR-41-24 | Section 15.6 (FINAL-5118): **the front matter of a `README.md` has a maximum size and a maximum nesting**, 32 000 characters and 5 levels, for the entry checker and for the reader of the catalog alike, checked before the document is composed. The checker refuses a README outside them; the reader shows its body without a change log. A README inside them reads as before; no field changes | 2026-12-26 |
 | CCR-37-22 | [Spec 37](37_PLUGIN_PACKAGES.md) sections 3, 6, 10 and 12 and the new 4.1 (FINAL-5103): **install, update and roll back a plugin of any of the five kinds from an address or a local folder.** A release is a tag `v<version>` and `yanked/v<version>` takes it back; the manifest decides the kind, the name and the version; the address or the folder in it says the owner, and `equitysi` only at EquitySI; the source is recorded for every kind and read again by `update`; a moved tag is refused. The reads of the tags and of the plugin's own files at the typed host are the new outbound data, in the owner's words. Terminal only, as before | 2026-12-25 |
 | CCR-37-23 | [Spec 37](37_PLUGIN_PACKAGES.md) section 3 (FINAL-5102): `display_name` of an item of `vt.plugins.list.v1`; `tier` by the recorded source; a package whose name has no owner has the owner `""` | 2026-12-25 |
 | CCR-37-18 | [Spec 37](37_PLUGIN_PACKAGES.md) sections 3.1, 4, 6, 10 and 12 (FINAL-5101): a commit must be on a branch or a tag of its repository, also when the host serves it (`git for-each-ref --contains`); the files of an install are read at the release commit the catalog names; `--folder` takes an entry folder without a version; the refusal of a release that states another version | 2026-12-24 |
@@ -1701,6 +1702,15 @@ and a link only to an `https://` URL or one of those files (`entry.parse_readme`
 `entry.check_markdown`). A v1 entry keeps `entry.json`, `DESCRIPTION.txt` and `CHANGELOG.md`
 (section 17.1).
 
+**The limits of the front matter (CCR-41-24).** The text between the two `---` lines has at most
+**32 000 characters** (`FRONT_CHARS`; a Windows line end counts as one), and its mappings and lists
+are nested at most **5 levels** deep (`FRONT_LEVELS`), the outermost mapping being the first. A
+listing needs three levels (`screenshots`: the mapping, the list, one image), and the longest one,
+with 20 000 characters of change log, stays below the length. Both numbers are in
+`extensions/readme.py`, and the checker and the reader below use the same ones. They are checked
+before the document is composed: the length first, then the levels. The checker refuses a README
+outside them and names the limit.
+
 **How the core reads it (CCR-41-21).** The rules above are those of the checker, which refuses a
 file that breaks one. The reader (`plugin_sources/readme.py`) cannot count on them: the README is
 **untrusted text** of the version a person looks at (`version`, else the latest), and it must be
@@ -1715,9 +1725,9 @@ shown, or refused, whatever it holds.
   characters is cut there, and `cut` says so. The answer is this text, never HTML.
 * **Change log.** `## <version>`, the note and an empty line for each entry of `changelog`, newest
   first; a key that is no version and a note that is not plain text are left out; at most 200
-  versions, cut at 20 000 characters. Front matter that YAML cannot read gives no change log, and
-  the README is still shown. The YAML is read as nodes only: no value is made from it, so an alias,
-  a merge key or a long number costs nothing.
+  versions, cut at 20 000 characters. Front matter that YAML cannot read, or that is outside the
+  limits above, gives no change log, and the README is still shown. The YAML is read as nodes only:
+  no value is made from it, so an alias, a merge key or a long number costs nothing.
 * **Pictures.** The first 12 different files that the body names as `assets/<file>` or
   `./assets/<file>`, inline or by reference: directly in `assets/`, a name of letters, digits, `.`,
   `_` and `-` that starts with a letter or a digit, and `.png`, `.jpg`, `.jpeg` or `.webp` in lower

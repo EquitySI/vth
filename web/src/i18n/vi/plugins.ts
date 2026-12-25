@@ -54,4 +54,13 @@ export const plugins: Readonly<Record<string, string>> = {
   "Added to Profiles: {} is in the list as a profile.": "Đã thêm vào Profiles: {} có trong danh sách dưới dạng profile.",
   "Added to Profiles: {} is in the list as a community profile.": "Đã thêm vào Profiles: {} có trong danh sách dưới dạng profile cộng đồng.",
   "Open Profiles": "Mở Profiles",
+  // The README of a plugin on its detail page (FINAL-5112).
+  "README": "README",
+  "Loading the README": "Đang tải README",
+  "The README did not load": "README không tải được",
+  "The author wrote no README.": "Tác giả không viết README.",
+  "HTML in this README is not shown.": "HTML trong README này không được hiển thị.",
+  "This PC has no copy of this README and cannot read it now.": "PC này chưa có bản README này và hiện không đọc được.",
+  "This is the README of version {}, which this PC has.": "Đây là README của phiên bản {}, bản mà PC này có.",
+  "Picture not shown": "Ảnh không được hiển thị",
 };
