@@ -1,0 +1,1 @@
+[{"event":"parent","slices":2,"by_plan":true},{"event":"start","content":"a"},{"event":"crash","torn":true},{"event":"start","content":"a"},{"event":"refused"}]
