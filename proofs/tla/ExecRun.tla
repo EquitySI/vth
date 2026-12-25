@@ -21,8 +21,7 @@ Decided ==
 Submitted ==
   /\ Child
   /\ \/ E.answer = "sent" /\ Sent
-     \/ E.answer = "duplicate" /\ Duplicate
-     \/ E.answer = "other" /\ OtherPrice
+     \/ E.answer \in {"duplicate", "other"} /\ Duplicate /\ answer' = E.answer
      \/ E.answer = "cap" /\ CapRefusal
      \/ E.answer = "error" /\ VenueError
      \/ E.answer = "halted" /\ Halted
@@ -33,6 +32,7 @@ Submitted ==
 Written ==
   \/ E.row = "plan" /\ PlanRow /\ disk' = E.content
   \/ E.row = "run_started" /\ Begin
+  \/ E.row = "slice_priced" /\ Child /\ PricedRow
   \/ E.row = "slice_sent" /\ Child /\ answer = "sent" /\ Row
   \/ E.row = "slice_duplicate" /\ Child /\ answer = "duplicate" /\ Row
   \/ E.row = "slice_skipped" /\ Child /\ answer = "cap" /\ Row
@@ -56,10 +56,10 @@ Logged ==
   \/ Is("handed") /\ Child /\ HandOver
   \/ Is("submit") /\ Submitted
   \/ Is("cancel") /\ E.child \in Slices /\ Cancel(E.child) /\ answer' = E.answer
-  \/ Is("read") /\ ((ReadFails /\ answer' = E.answer) \/ Over)
+  \/ Is("read") /\ ((ReadFails /\ answer' = E.answer) \/ ReportFails \/ Over)
   \/ Is("raised") /\ (Raise \/ Over)
   \/ Is("crash") /\ ((Crash /\ torn' = (torn \/ E.torn)) \/ Over)
-  \/ Is("report") /\ Over /\ state = E.state
+  \/ Is("report") /\ state = E.state /\ (Report \/ Over) /\ said' = E.filled
   \/ Is("fill") /\ E.child \in Slices /\ Fill(E.child)
   \/ Is("halt") /\ Halt
   \/ Is("resume") /\ Resume

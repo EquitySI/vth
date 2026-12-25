@@ -1,6 +1,6 @@
 ----------------------------- MODULE ExecRules -----------------------------
-(* What a run of a parent order promises: rules EXE-R1, EXE-R2, EXE-R9 and    *)
-(* EXE-R10 of logic.json, from Spec 35 sections 6, 7, 10 and 11. Statements   *)
+(* What a run of a parent order promises: rules EXE-R1, EXE-R2 and EXE-R9 to  *)
+(* EXE-R11 of logic.json, from Spec 35 sections 6, 7, 10 and 11. Statements   *)
 (* only.                                                                      *)
 EXTENDS Exec
 
@@ -63,7 +63,22 @@ EXE_R2_SAME_QTY == \A i \in Slices : units[i] <= orders[i]
 EXE_R10_IN_TIME == [][at # "handed" /\ at' = "handed" => ~over]_vars
 
 (* EXE-R10: from the window end on nothing else is written at the venue than an order that was *)
-(* handed over before, and cancels of the children of this attempt.                            *)
+(* handed over before, and cancels of the open children of this parent.                        *)
 EXE_R10_ONLY_CANCELS ==
-  [][over => \A i \in Slices : (Asks(i) => at = "handed") /\ (Cancels(i) => own[i])]_vars
+  [][over => \A i \in Slices : (Asks(i) => at = "handed") /\ (Cancels(i) => own[i] /\ orders[i] > 0)]_vars
+
+(* EXE-R11: the filled quantity of a report is that of all children of the parent, whichever    *)
+(* attempt sent them. DONE says that it is the whole quantity.                                   *)
+Filled == {i \in Slices : filled[i]}
+EXE_R11_FILLED ==
+  [][/\ said' # said /\ said' # -1 => said' = Cardinality(Filled)
+     /\ state' # state /\ state' = "DONE" => Filled = Slices]_vars
+
+(* EXE-R11: a run that ends after the window with no halt or venue error leaves none of them     *)
+(* resting. One that waits for its orders ends then, so DONE and EXPIRED leave none at any time.  *)
+(* What else stops a run is a refusal of the algorithm, and only before the window's end.         *)
+EXE_R11_NONE_RESTS ==
+  [][/\ state' # state /\ state' \in {"DONE", "EXPIRED"} /\ look # "halted" =>
+          \A i \in Slices : orders[i] > 0 => filled[i] \/ gone[i]
+     /\ at = "pricing" /\ at' = "stopping" => ~over]_vars
 =============================================================================
