@@ -65,13 +65,13 @@ def test_workflow_files_exist() -> None:
 
 
 def test_ci_workflow_structure() -> None:
-    """Verify ci.yml contains the lint, types, rust and test jobs."""
+    """Verify ci.yml contains the lint, types, rust, test and coverage jobs."""
     data = _load_workflow("ci.yml")
     assert "push" in data.get("on", {})
     assert "pull_request" in data.get("on", {})
 
     jobs = data.get("jobs", {})
-    assert {"lint", "types", "rust", "test"} <= set(jobs)
+    assert {"lint", "types", "rust", "test", "coverage"} <= set(jobs)
 
 
 def test_lint_job_steps() -> None:
@@ -109,7 +109,69 @@ def test_test_job_runs_python_312_with_coverage() -> None:
     steps = test_job.get("steps", [])
     step_runs = [s.get("run", "") for s in steps]
     assert any("pytest" in cmd and "--cov=vector_trading" in cmd for cmd in step_runs)
-    assert any("check_coverage.py" in cmd for cmd in step_runs)
+
+
+def test_coverage_job_checks_the_floors_on_every_part_together() -> None:
+    """One job after all parts: a part that failed or sent no data stops it."""
+    jobs = _load_workflow("ci.yml")["jobs"]
+    job = jobs["coverage"]
+    assert job["needs"] == "test"
+    assert "if" not in job
+    runs = [s.get("run", "") for s in job["steps"]]
+    combine = next(i for i, run in enumerate(runs) if "coverage combine" in run)
+    check = next(i for i, run in enumerate(runs) if "check_coverage.py coverage.json" in run)
+    assert combine < check
+    assert "--warn-only" not in runs[check]
+    uploads = [
+        step["with"]
+        for step in jobs["test"]["steps"]
+        if "actions/upload-artifact@" in step.get("uses", "")
+    ]
+    assert [upload["if-no-files-found"] for upload in uploads] == ["error"]
+
+
+def _files_of_part(arguments: str) -> set[str]:
+    """The test files that pytest collects for the arguments of one part."""
+    words = arguments.split()
+    ignored = [word.split("=", 1)[1] for word in words if word.startswith("--ignore")]
+    files: set[str] = set()
+    for word in words:
+        if word.startswith("-"):
+            assert word.startswith(("--ignore=", "--ignore-glob=")), word
+        elif Path(word).is_dir():
+            files |= {path.as_posix() for path in Path(word).rglob("test_*.py")}
+        else:
+            files |= {path.as_posix() for path in Path().glob(word)}
+    return {
+        name
+        for name in files
+        if not any(
+            name.startswith(f"{path}/") or fnmatch.fnmatchcase(name, path) for path in ignored
+        )
+    }
+
+
+def test_every_test_file_is_in_exactly_one_part() -> None:
+    parts = _load_workflow("ci.yml")["jobs"]["test"]["strategy"]["matrix"]["part"]
+    assert len({part["name"] for part in parts}) == len(parts), "a name is used twice"
+    found = [name for part in parts for name in _files_of_part(part["tests"])]
+    assert len(found) == len(set(found)), "a file is in two parts"
+    assert set(found) == {path.as_posix() for path in Path("tests").rglob("test_*.py")}
+
+
+def test_the_parts_leave_out_only_the_tests_of_other_runs() -> None:
+    """The parallel run leaves the serial tests to the pass over all folders, and nothing else."""
+    left_out = "not slow and not perf and not reference and not network"
+    steps = _load_workflow("ci.yml")["jobs"]["test"]["steps"]
+    runs = [step["run"] for step in steps if "pytest" in step.get("run", "")]
+    assert len(runs) == 2
+    parallel, serial = runs
+    assert "pytest ${{ matrix.part.tests }} " in parallel
+    assert f'-m "{left_out} and not serial"' in parallel
+    assert "pytest tests " in serial
+    assert f'-m "serial and {left_out}"' in serial
+    for run in runs:
+        assert "--deselect" not in run and " -k " not in run
 
 
 def test_ci_only_validates_and_does_not_double_run() -> None:
@@ -118,7 +180,7 @@ def test_ci_only_validates_and_does_not_double_run() -> None:
     triggers = data["on"]
     assert triggers["push"]["branches"] == ["main"], "a branch push would repeat the PR run"
     assert "pull_request" in triggers
-    assert set(data["jobs"]) == {"lint", "types", "rust", "test"}
+    assert set(data["jobs"]) == {"lint", "types", "rust", "test", "coverage"}
     text = (WORKFLOWS_DIR / "ci.yml").read_text()
     for forbidden in ("tauri build", "maturin build"):
         assert forbidden not in text
@@ -137,6 +199,7 @@ def test_a_push_to_main_runs_only_the_unit_tests() -> None:
     for name in ("lint", "types", "rust"):
         assert jobs[name]["if"] == "github.event_name == 'pull_request'"
     assert "if" not in jobs["test"]
+    assert "if" not in jobs["coverage"]
 
 
 def test_rust_job_checks_format_lint_and_tests() -> None:
