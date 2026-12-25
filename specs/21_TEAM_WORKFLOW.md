@@ -154,7 +154,7 @@ None.   <!-- or list each with the reason; that lane's lead must review -->
 ## How it was tested
 - Examples E1 to E8 as unit tests
 - Property test: cash never negative
-- `make check-all` passes
+- The checks of the pull request are green
 
 ## Spec
 - [ ] Behaviour matches the spec, or the spec is updated in this pull request
@@ -191,7 +191,7 @@ needs, given explicitly.
 | The spec section | The file and section named on the card |
 | Standing rules | [Spec 19](19_CODING_RULES.md) and [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md). Put a pointer to them in the repository's agent instruction file so every session loads them. |
 | The boundary | "Change only these files: ... If you believe another file must change, stop and report." |
-| The check | "Finish only when `make check-all` passes on the committed head (the Rust and Python gates of `make check`, then the web, terminal UI, desktop, browser and mobile tests). `make check` does not build the extension: run `maturin develop` first after a change to a crate. Paste the output." |
+| The check | "Before a push, run the tests of what you changed (`maturin develop` first after a change to a crate) and paste the output. Finish only when every check of the pull request is green on its head ([Spec 20](20_TESTING_AND_QUALITY.md), section 9). `make logic` runs in no check: run it here when you changed a proved file." |
 | The toolchain | "`cargo test` needs no Python except for `vt-py`. Run `maturin develop` after changing `vt-py` or any crate it uses, before `pytest`." |
 
 ### 9.2 Brief template
@@ -214,7 +214,7 @@ Depends on (already available as code or stubs): <IDs>
 Done when:
   - <done-when line from the card>
   - the acceptance items <list> of the spec are covered by tests
-  - `make check-all` passes
+  - every check of the pull request is green
 
 Rules:
   - Do not change public names, fields or JSON keys. If the spec seems wrong or incomplete,
