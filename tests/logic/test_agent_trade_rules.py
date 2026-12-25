@@ -1,9 +1,11 @@
-"""The rules of FINAL-54 on the real code: an agent trades demo accounts, and nothing else.
+"""The rules of FINAL-54 and FINAL-58 on the real code: an agent trades demo accounts, reads what
+became of its orders there and reads the help of the order commands, and nothing else.
 
 ``AGT-R1``: an order or a cancel of an agent reaches a venue only if the account is proved demo when
 the scope decides and again right before the send. ``AGT-R2``: for every other account the scope
 answers as it did before, for every command and every caller. ``AGT-R3``: a scheduled turn with a
-refused order command raises one alert and does not end ``ok``.
+refused order command raises one alert and does not end ``ok``; a line that asks for help is no
+order command.
 
 The venue is the repository's Binance mock. What reached it is counted below ``httpx``, so
 "nothing was sent" is a fact about the wire, and no test opens a socket. The sets of R1 and R3 are
@@ -13,8 +15,11 @@ small and finite, so every case runs; the command lines of R2 are drawn.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import io
 import itertools
 import json
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -23,6 +28,7 @@ from typing import Any, NamedTuple
 
 import httpx
 import pytest
+import typer
 
 from logic.every import Drawn, drawn, every
 from vector_trading.connectors import registry, trail
@@ -33,9 +39,9 @@ from vector_trading.connectors.service import ConnectorService
 from vector_trading.connectors.venues.binance.demo import BinanceDemo
 from vector_trading.connectors.venues.binance.testing import BinanceMock, ContractCase
 from vector_trading.services.alerts import AlertStore
-from vector_trading.services.bots import scopes
+from vector_trading.services.bots import demo_trade, guard, scopes
 from vector_trading.services.bots.audit import BotAudit
-from vector_trading.services.bots.demo_trade import TARGET_OF
+from vector_trading.services.bots.demo_trade import READ_OF, TARGET_OF
 from vector_trading.services.bots.errors import BotConfirmRequired, BotForbidden
 from vector_trading.services.bots.schedule_model import RunRequest
 from vector_trading.services.bots.schedule_runner import Runner
@@ -324,6 +330,11 @@ REST = {
         "--window",
         "a/b",
     ),
+    "connectors orders": ("--open",),
+    "connectors fills": ("--since", "0"),
+    "connectors positions": (),
+    "connectors account": (),
+    "connectors log": ("--limit", "5"),
 }
 CALLERS = ("worker", "head", "chief", "blind")
 ORIGINS = ("local", "schedule", "remote")
@@ -375,6 +386,124 @@ def test_agt_r2_the_five_commands_on_any_other_account(
     assert venue.wire == []
 
 
+@pytest.mark.parametrize("path", READ_OF)
+def test_agt_r2_the_five_reads_on_a_demo_account(venue: Venue, path: str) -> None:
+    """``connectors positions`` reads every account and takes none, so no line lets it through."""
+    for mode, caller, origin in itertools.product(MODES, CALLERS, ORIGINS):
+        set_mode(venue.patch, mode)
+        got, old = (ask(line(path, KEY), caller, origin) for ask in (answer, before))
+        if path != "connectors positions" and origin != "remote" and caller != "blind":
+            assert got == ("allowed", path), (mode, caller, origin)
+        else:
+            assert got == old, (mode, caller, origin)
+        assert caller == "chief" or old[0] == "BOT_FORBIDDEN"
+        assert answer(path.split(), caller, origin) == before(path.split(), caller, origin)
+    assert venue.wire == []
+
+
+@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("path", READ_OF)
+def test_agt_r2_the_five_reads_on_any_other_account(
+    venue: Venue, path: str, change: Callable[[Venue], None]
+) -> None:
+    change(venue)
+    for mode, caller, origin in itertools.product(MODES, CALLERS, ORIGINS):
+        set_mode(venue.patch, mode)
+        got = answer(line(path, KEY), caller, origin)
+        assert got == before(line(path, KEY), caller, origin)
+        assert caller == "chief" or got[0] == "BOT_FORBIDDEN", got
+    assert venue.wire == []
+
+
+def help_lines(path: str) -> list[list[str]]:
+    """Lines that ask ``path`` for its help: alone, with an account of any kind, and beside options."""
+    whole = [line(path, target) for target in (KEY, "binance:main", "nobody:main")]
+    start = len(path.split())
+    return [
+        [*path.split(), "--help"],
+        [*path.split(), "--json", "--help"],
+        *([*words, "--help"] for words in whole),
+        *([*words[:start], "--help", *words[start:]] for words in whole),
+    ]
+
+
+@pytest.mark.parametrize("path", TARGET_OF)
+def test_agt_r2_the_help_of_an_order_command_opens_nothing(
+    path: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VT_HOME", str(tmp_path / "nowhere"))
+
+    def opened(*_: Any, **__: Any) -> Any:
+        raise AssertionError("a help line opened an account, a connector or the network")
+
+    monkeypatch.setattr(FileStore, "__init__", opened)
+    monkeypatch.setattr(ConnectorService, "__init__", opened)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", opened)
+    for words, caller, origin in itertools.product(help_lines(path), CALLERS, ORIGINS):
+        assert outcome(path, words)[0] == "help", words
+        got = answer(words, caller, origin)
+        if origin != "remote" and caller != "blind":
+            assert got == ("allowed", path), (words, caller, origin)
+        else:
+            assert got == before(words, caller, origin), (words, caller, origin)
+    assert not (tmp_path / "nowhere").exists()
+
+
+def test_agt_r2_help_that_is_not_asked_for_is_decided_as_before(venue: Venue) -> None:
+    """``--help`` as a value or after ``--`` is a word like any other: the order would be sent."""
+    a_live_account(venue)
+    lines = [
+        ["connectors", "submit", KEY, "--live", "--order", "--help"],
+        ["connectors", "submit", KEY, "--live", "--order=--help"],
+        ["connectors", "cancel", KEY, "--client-order-id", "--help"],
+        ["connectors", "halt", KEY, "--reason", "--help"],
+        ["connectors", "halt", "--", "--help"],
+        ["live", "run", "--connector", "--help"],
+        ["exec", "run", "--account", KEY, "--symbol", "--help"],
+        ["connectors", "submit", KEY, "--help=yes"],
+        ["connectors", "submit", KEY, "-h"],
+        ["connectors", "submit", KEY, "--hel"],
+        ["connectors", "submit", KEY, "--help", "--nope"],
+    ]
+    for words, caller, origin in itertools.product(lines, CALLERS, ORIGINS):
+        got = answer(words, caller, origin)
+        assert got == before(words, caller, origin), words
+        assert got[0] != "allowed", words
+
+
+def test_agt_r2_a_help_line_a_shell_library_may_change_is_decided_as_before(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On Windows ``$X`` may become ``--order``, and then ``--help`` is its value and no question."""
+    monkeypatch.setattr(demo_trade, "_EXPANDED", frozenset("*?[~$%"))
+    for word in ("$X", "*", "%X%"):
+        words = ["connectors", "submit", "binance:main", "--live", word, "--help"]
+        got = answer(words, "worker", "local")
+        assert got == before(words, "worker", "local")
+        assert got[0] == "BOT_FORBIDDEN"
+    assert answer(["connectors", "submit", "--help"], "worker", "local")[0] == "allowed"
+
+
+def test_agt_r2_trading_is_offered_only_with_a_demo_account_that_can_send(tmp_path: Path) -> None:
+    """What the instructions of a bot rest on: the same demo check, and a cap, without which no order
+    goes out."""
+    home = tmp_path / "home"
+    assert demo_trade.can_trade(home) is False
+    for number, change in enumerate((None, *CHANGES)):
+        with pytest.MonkeyPatch.context() as patch:
+            venue = Venue(tmp_path / str(number), patch)
+            venue.add()
+            if change is not None:
+                change(venue)
+            assert demo_trade.can_trade(venue.home) is (change is None), change
+            assert venue.wire == []
+            if change is None:
+                document = venue.store.load(*KEY.split(":"))
+                assert document is not None
+                FileStore(home / "connectors", env={}).save(replace(document, max_order_value=None))
+                assert demo_trade.can_trade(home) is False
+
+
 @pytest.mark.parametrize("path", TARGET_OF)
 def test_agt_r2_an_account_named_twice_is_decided_as_before(venue: Venue, path: str) -> None:
     """Also when both are ``KEY``, or when the last one, which the command would use, is ``KEY``."""
@@ -414,10 +543,12 @@ class Line(NamedTuple):
 
 
 def a_line(draw: Drawn) -> Line:
-    path = draw.choice(tuple(TARGET_OF))
+    path = draw.choice((*TARGET_OF, *READ_OF))
     words = line(path, KEY if draw.randint(0, 2) else draw.choice(OTHERS))
-    for _ in range(draw.randint(0, 3)):
-        extra = draw.choice(EXTRA if draw.randint(0, 3) else OTHERS)
+    extras = [
+        draw.choice(EXTRA if draw.randint(0, 3) else OTHERS) for _ in range(draw.randint(0, 3))
+    ]
+    for extra in [*extras, *(["--help"] if draw.randint(0, 3) == 0 else [])]:
         words.insert(draw.randint(len(path.split()), len(words)), extra)
     if draw.randint(0, 3) == 0:
         option = {"live run": "--connector", "exec run": "--account"}.get(path)
@@ -427,15 +558,24 @@ def a_line(draw: Drawn) -> Line:
     return Line(path, tuple(words), draw.choice(CALLERS), draw.choice(ORIGINS))
 
 
-def used(found: Line) -> dict[str, Any] | None:
-    """What the command itself would run with for this line; ``None`` when it does not start."""
-    command = scopes._command_of(found.path)
-    tail = list(found.words[len(found.path.split()) :])
+def outcome(path: str, words: list[str] | tuple[str, ...]) -> tuple[str, dict[str, Any]]:
+    """What the command itself does with this line: it ``runs`` with these values, prints its
+    ``help`` and ends, or refuses the line (``usage``)."""
+    name, tail = path.split()[-1], list(words[len(path.split()) :])
+    shown = io.StringIO()
+    code: Any = None
     try:
-        with command.make_context(found.path.split()[-1], tail, resilient_parsing=False) as ctx:
-            return dict(ctx.params)
-    except BaseException:  # a usage error, or --help, which prints and exits
-        return None
+        with (
+            contextlib.redirect_stdout(shown),
+            scopes._command_of(path).make_context(name, tail) as ctx,
+        ):
+            return "runs", dict(ctx.params)
+    except typer.Exit as ended:
+        code = ended.exit_code
+    except Exception:
+        return "usage", {}
+    assert (code, "Usage:" in shown.getvalue()) == (0, True), words
+    return "help", {}
 
 
 @pytest.fixture(scope="module")
@@ -465,17 +605,26 @@ LINES = drawn(a_line)
     Line("live run", ("live", "run", "--connector", KEY, "--connector=binance:main"), "chief", "local"),
     Line("exec run", ("exec", "run", "--account", "binance:main", "--account", KEY), "worker", "local"),
     Line("connectors halt", ("connectors", "halt", "--home", "elsewhere", KEY), "chief", "local"),
+    Line("connectors submit", ("connectors", "submit", "binance:main", "--help"), "worker", "schedule"),
+    Line("connectors submit", ("connectors", "submit", "binance:main", "--live", "--order", "--help"), "chief", "local"),
+    Line("connectors orders", ("connectors", "orders", KEY, "binance:main"), "worker", "local"),
+    Line("connectors fills", ("connectors", "fills", "binance:main"), "worker", "schedule"),
+    Line("connectors log", ("connectors", "log", "--home", "elsewhere", KEY), "head", "local"),
 )  # fmt: skip
 def test_agt_r2_a_command_line_is_let_through_only_for_the_demo_account_it_uses(case: Line) -> None:
-    """Either the answer is the one of before, or the command runs on ``KEY`` and on nothing else."""
+    """Either the answer is the one of before, or the command runs on ``KEY`` and on nothing else, or
+    an order command prints its help."""
     words = list(case.words)
     got = answer(words, case.caller, case.origin)
+    does, run = outcome(case.path, words)
+    asked = does == "help" and case.path in TARGET_OF
+    if asked and case.origin != "remote" and case.caller != "blind":
+        assert got == ("allowed", case.path), case
     if got != before(words, case.caller, case.origin):
         assert got == ("allowed", case.path), case
         assert case.origin != "remote" and case.caller != "blind", case
-        run = used(case)
-        if run is not None:
-            assert run[TARGET_OF[case.path]] == KEY, case
+        if does == "runs":
+            assert run[{**TARGET_OF, **READ_OF}[case.path]] == KEY, case
             assert (run.get("home"), run.get("strategy")) == (None, None), case
 
 
@@ -523,6 +672,8 @@ ACTS: dict[str, Callable[[BotAudit], None]] = {
     "failed": act("command", "exec run", False),
     "failed cancel": act("command", "connectors cancel", False),
     "sent": act("command", "connectors submit", True),
+    "failed read": act("command", "connectors fills", False),
+    "refused read": act("refused", "connectors orders", False, "BOT_FORBIDDEN"),
     "another command": act("refused", "runs delete", False, "BOT_FORBIDDEN"),
     "another bot": act("refused", "live run", False, "BOT_FORBIDDEN", actor="bot:junior"),
     "a chat": act("refused", "live run", False, "BOT_FORBIDDEN", origin="local"),
@@ -590,6 +741,57 @@ def test_agt_r3_a_turn_with_a_refused_order_raises_one_alert_and_is_not_ok(
         for alert in unread:
             assert (alert["kind"], alert["ref"], alert["count"]) == ("run_failed", run["run_id"], 1)
             AlertStore(path, lambda: NOW).mark_read(alert["id"])
+
+
+def by_the_guard(words: list[str], exit_code: int = 0) -> Callable[[BotAudit], None]:
+    """What one ``vth`` process of the turn leaves: its guard's lines, with the exit code it had."""
+
+    def run(audit: BotAudit) -> None:
+        environ = {
+            "VT_HOME": str(audit.root.parent),
+            "VT_BOT_ID": "analyst",
+            "VT_BOT_ORIGIN": "schedule",
+        }
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(guard, "_clock", audit._clock)
+            patch.setenv("VT_HOME", environ["VT_HOME"])
+            with contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(SystemExit):
+                guard.enforce(words, environ)
+                guard.record_command(words, environ, exit_code, time.perf_counter())
+
+    return run
+
+
+@pytest.mark.parametrize("access", ["read", "none"])
+def test_agt_r3_a_line_that_asks_for_help_is_no_order_command(
+    desk: Path, monkeypatch: pytest.MonkeyPatch, access: str
+) -> None:
+    """Also when the help is refused, to a bot without platform access, or cut off by ``| head``."""
+    record = desk / "bots" / "analyst" / "bot.json"
+    record.write_text(json.dumps({**json.loads(record.read_text()), "platform_access": access}))
+    asks = [
+        by_the_guard(words, code)
+        for path in TARGET_OF
+        for words in help_lines(path)
+        for code in (0, 1)
+    ]
+    order = by_the_guard(["connectors", "submit", "binance:main", "--order", "-", "--live"])
+    hidden = by_the_guard(["connectors", "submit", "binance:main", "--live", "--order", "--help"])
+    for name, does in {"asks": asks, "order": [order], "hidden": [hidden]}.items():
+        monkeypatch.setitem(ACTS, name, lambda audit, does=does: [one(audit) for one in does])
+
+    run = run_turn(desk, NOW, ("asks",), "ok")
+    assert (run["status"], run["error"], alerts_of(desk)) == ("ok", None, [])
+    lines = BotAudit(desk / "bots", lambda: NOW).read(1000, "bot:analyst")
+    assert len(lines) == len(asks)
+    assert {line["command"] for line in lines} == {f"{path} --help" for path in TARGET_OF}
+    assert {line["kind"] for line in lines} == {"command" if access == "read" else "refused"}
+
+    for number, does in enumerate((("asks", "order"), ("hidden", "asks")), start=1):
+        run = run_turn(desk, NOW + timedelta(hours=number), does, "ok")
+        assert (run["status"], run["error"]["code"]) == ("failed", "SCHEDULE_ORDER_REFUSED")
+        (alert,) = alerts_of(desk)
+        assert (alert["ref"], alert["count"]) == (run["run_id"], number)
 
 
 def test_agt_r3_an_order_refused_by_the_account_is_seen_though_its_command_said_ok(

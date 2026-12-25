@@ -1912,8 +1912,18 @@ TRADES = {
 }
 
 
+#: The commands that read what became of an order, and their options.
+READS = {
+    "connectors orders": ["{}", "--open"],
+    "connectors fills": ["{}", "--since", "0"],
+    "connectors positions": ["{}"],
+    "connectors account": ["{}"],
+    "connectors log": ["{}", "--limit", "5"],
+}
+
+
 def _trade(path: str, account: str) -> list[str]:
-    return [*path.split(), *(word.format(account) for word in TRADES[path])]
+    return [*path.split(), *(word.format(account) for word in {**TRADES, **READS}[path])]
 
 
 @pytest.fixture
@@ -2045,3 +2055,58 @@ def test_a_home_with_a_space_around_its_name_is_decided_as_before(
     assert load_settings().home == Path(home).resolve()
     assert store.load("binance-demo", "main").environment is Environment.SANDBOX
     assert "allowed" not in _decisions(_trade("connectors submit", DEMO), "local")
+
+
+# -- the help of the order commands, and reading a demo account (FINAL-58) ---------------------------
+
+
+@pytest.mark.parametrize("path", TRADES)
+def test_every_agent_reads_the_help_of_an_order_command(accounts: Path, path: str) -> None:
+    whole = [_trade(path, account) for account in (DEMO, "binance:main", "nobody:main")]
+    for words in (path.split(), *whole):
+        for origin in ("local", "schedule"):
+            assert _decisions([*words, "--help"], origin) == ["allowed"] * 3, (words, origin)
+        assert "allowed" not in _decisions([*words, "--help"], "remote")
+    with pytest.raises(BotForbidden):
+        check_bot([*path.split(), "--help"], _make_bot("analyst", platform_access="none"))
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["connectors", "submit", "binance:main", "--live", "--order", "--help"],
+        ["connectors", "cancel", "binance:main", "--client-order-id", "--help"],
+        ["connectors", "halt", "binance:main", "--reason", "--help"],
+        ["live", "run", "--connector", "binance:main", "--alpha", "--help"],
+        ["exec", "run", "--account", "binance:main", "--symbol", "--help"],
+        ["connectors", "halt", "--", "--help"],
+        ["connectors", "submit", "-h"],
+        ["connectors", "resume", "--help"],
+        ["connectors", "add", "--help"],
+    ],
+)
+def test_a_line_that_does_not_ask_an_order_command_for_help_is_decided_as_before(
+    accounts: Path, words: list[str]
+) -> None:
+    for origin in ("local", "schedule"):
+        assert "allowed" not in _decisions(words, origin)
+
+
+@pytest.mark.parametrize("path", READS)
+def test_every_agent_reads_a_demo_account_and_no_other(accounts: Path, path: str) -> None:
+    """``connectors positions`` takes no account, so a worker still cannot run it."""
+    before = ["BOT_FORBIDDEN", "BOT_FORBIDDEN", "allowed"]
+    names_one = path != "connectors positions"
+    for origin in ("local", "schedule"):
+        allowed = ["allowed"] * 3 if names_one else before
+        assert _decisions(_trade(path, DEMO), origin) == allowed
+        for other in ("binance:main", "nobody:main", "binance-demo:gone"):
+            assert _decisions(_trade(path, other), origin) == before, (other, origin)
+        for words in (path.split(), [*path.split(), "--help"]):
+            assert _decisions(words, origin) == before, words
+        assert _decisions([*_trade(path, DEMO), "binance:main"], origin) == before
+        elsewhere = _decisions([*_trade(path, DEMO), "--home", "elsewhere"], origin)
+        assert elsewhere == ["BOT_FORBIDDEN"] * 3
+    assert _decisions(_trade(path, DEMO), "remote")[:2] == ["BOT_FORBIDDEN"] * 2
+    with pytest.raises(BotForbidden):
+        check_bot(_trade(path, DEMO), _make_bot("analyst", platform_access="none"))

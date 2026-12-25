@@ -1004,17 +1004,41 @@ def bot_forbidden(
 
 
 def _trades_demo_account(argv: list[str], origin: str, access: str = "read") -> str | None:
-    """The path of an order command on a proved demo account, which every agent runs with nobody
-    asked, in a chat at the PC and in a scheduled turn; ``None`` leaves the scope to decide.
+    """The path of a command every agent runs with nobody asked, in a chat at the PC and in a
+    scheduled turn: an order command or a read command on a proved demo account, or the help of an
+    order command. ``None`` leaves the scope to decide.
 
     ``None`` too for a bot without platform access and while the user is on a phone.
     """
     if access != "read" or origin not in ("local", "schedule"):
         return None
     path, words = resolve_command_path(argv)
+    if path is None or not (path in demo_trade.TARGET_OF or path in demo_trade.READ_OF):
+        return None
+    command, tail = _command_of(path), argv[words:]
+    if demo_trade.asks_help(path, command, tail) or demo_trade.allows(path, command, tail):
+        return path
+    return None
+
+
+def order_help(argv: list[str]) -> str | None:
+    """The path of the order command whose help ``argv`` asks for, else ``None``."""
+    if "--help" not in argv:
+        return None
+    path, words = resolve_command_path(argv)
     if path is None or path not in demo_trade.TARGET_OF:
         return None
-    return path if demo_trade.allows(path, _command_of(path), argv[words:]) else None
+    return path if demo_trade.asks_help(path, _command_of(path), argv[words:]) else None
+
+
+def lacks_demo_account(argv: list[str], bot: Any, origin: str) -> str | None:
+    """The path of an order command that ``bot`` may run once the line names a demo account."""
+    if _platform_access_of(bot) != "read" or origin not in ("local", "schedule"):
+        return None
+    path, words = resolve_command_path(argv)
+    if path is None or path not in demo_trade.TARGET_OF:
+        return None
+    return path if demo_trade.names_no_account(path, _command_of(path), argv[words:]) else None
 
 
 def _worker_origin_rules(path: str, argv: list[str], bot_id: str, origin: str) -> None:
@@ -1422,7 +1446,8 @@ def check_father(argv: list[str], origin: str = "local") -> str:
     if path in TERMINAL_ONLY:
         raise terminal_confirm(path, argv)
 
-    # 1b. An order command on a proved demo account; on any other account steps 2 to 8 decide.
+    # 1b. An order or a read on a proved demo account, or the help of an order command; for any
+    # other account steps 2 to 8 decide.
     trade = _trades_demo_account(argv, origin)
     if trade is not None:
         return trade
@@ -1550,6 +1575,8 @@ __all__ = [
     "check_head",
     "confirm_message",
     "head_rules",
+    "lacks_demo_account",
+    "order_help",
     "parse_bot",
     "remote_confirm",
     "resolve_command_path",
