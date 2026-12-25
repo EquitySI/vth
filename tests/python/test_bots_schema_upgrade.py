@@ -13,11 +13,17 @@ import os
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+from vector_trading.services.bots._lock import bots_lock
+from vector_trading.services.bots.paths import bots_root
+from vector_trading.services.bots.store import BotStore
 from vector_trading.services.chat.store import ChatStore
 
 PROCESSES = 8
@@ -167,6 +173,81 @@ def test_several_processes_list_bots_on_a_home_without_the_harness_column(
         conn.close()
         assert {"harness", "model", "context_json"} <= messages
         assert {"reasoning", "bot_id", "schedule_id", "home", "home_until"} <= sessions_columns
+
+
+# -- a busy disk ---------------------------------------------------------------------------------
+#
+# A commit waits for the disk while it holds the lock, so on a busy one the callers behind it wait
+# longer than the 5 s that SQLite and the bots lock gave them. The tests hold the lock that long.
+
+HELD_SECONDS = 5.5
+
+
+def test_an_old_database_opens_behind_a_slow_writer(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    _make_old_home(home, sessions=_SESSIONS_OLD)
+    db = home / "chat" / "chat.sqlite3"
+    with sqlite3.connect(db, isolation_level=None) as writer:
+        writer.execute("BEGIN IMMEDIATE;")
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            opened = [pool.submit(ChatStore, db) for _ in range(4)]
+            time.sleep(HELD_SECONDS)
+            writer.execute("ROLLBACK;")
+            assert [one.result().list_sessions() for one in opened] == [[], [], [], []]
+    writer.close()
+
+
+def test_a_chat_is_read_and_written_behind_a_slow_writer(tmp_path: Path) -> None:
+    """A commit that waits for the disk keeps the readers out too (``EXCLUSIVE``)."""
+    store = ChatStore(tmp_path / "chat.sqlite3")
+    chat = store.create_session(harness="agy", model="m", title="before").id
+    with sqlite3.connect(store.db_path, isolation_level=None) as writer:
+        writer.execute("BEGIN EXCLUSIVE;")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            read = pool.submit(store.get_session, chat)
+            added = pool.submit(store.add_message, chat, "user", "hello")
+            time.sleep(HELD_SECONDS)
+            writer.execute("ROLLBACK;")
+            found = read.result()
+            added.result()
+    writer.close()
+    assert found is not None and found.title == "before"
+    assert [m.content for m in store.get_messages(chat)] == ["hello"]
+
+
+def test_an_old_database_is_upgraded_in_one_write_transaction(tmp_path: Path) -> None:
+    """One commit, so the callers wait for the disk once and not once for each statement."""
+    from vector_trading.services.chat import schema
+
+    home = tmp_path / "home"
+    _make_old_home(home, sessions=_SESSIONS_OLD)
+    run: list[str] = []
+    conn = sqlite3.connect(home / "chat" / "chat.sqlite3", isolation_level=None)
+    conn.set_trace_callback(run.append)
+    for commits in (1, 0):  # the second time nothing is missing, and nothing is written
+        run.clear()
+        schema.prepare(conn)
+        assert sum(sql.startswith("COMMIT") for sql in run) == commits
+        assert any(sql.startswith("BEGIN IMMEDIATE") for sql in run) is bool(commits)
+    conn.close()
+
+
+def test_the_first_bots_list_waits_for_the_process_that_sets_up_the_home(tmp_path: Path) -> None:
+    root = bots_root(tmp_path)
+    held = threading.Event()
+
+    def set_up() -> None:
+        with bots_lock(root):
+            held.set()
+            time.sleep(HELD_SECONDS)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        other = pool.submit(set_up)
+        assert held.wait(60)
+        store = BotStore(tmp_path, lambda: datetime(2026, 12, 25, tzinfo=UTC))
+        store.ensure_father()
+        assert other.done()
+    assert [bot["id"] for bot in store.list()] == ["father"]
 
 
 # -- the upgrade steps -------------------------------------------------------------------------

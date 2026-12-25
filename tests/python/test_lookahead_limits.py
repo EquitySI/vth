@@ -275,14 +275,21 @@ MEMORY_PARENT = """
     own = resource.getrusage(resource.RUSAGE_SELF)
     cpu = int(own.ru_utime + own.ru_stime) + 300
     resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
-    real = child_limits.limits_left
-    seen = []
+    real, in_use = child_limits.limits_left, child_limits._data_in_use
+    seen, read = [], []
+
+    # The figure ``limits_left`` itself read: a second look can find more, as another thread of
+    # this process may take memory in between.
+    def look(whole):
+        read.append(in_use(whole))
+        return read[-1]
 
     def spy():
         left = real()
-        seen.append({"left": left, "parent_data": child_limits._data_in_use(0)})
+        seen.append({"left": left, "parent_data": read[-1]})
         return left
 
+    child_limits._data_in_use = look
     child_limits.limits_left = spy
     registry._unsafe_granted = True
     source = open(sys.argv[2]).read().replace("PARENT_LIMIT", str(limit))
@@ -346,13 +353,13 @@ def test_a_child_gets_only_the_memory_and_cpu_its_parent_has_left(
         assert seen["left"]["data"] == limit - seen["parent_data"]
         assert seen["left"]["data"] + seen["parent_data"] <= limit
         assert 2 <= seen["left"]["cpu"] < out["cpu"]
-    data_left = max(seen["left"]["data"] for seen in out["seen"])
-    cpu_left = max(seen["left"]["cpu"] for seen in out["seen"])
-    (soft,) = weights["data_soft"]
-    (hard,) = weights["data_hard"]
-    assert 0 < soft <= hard <= data_left < limit
-    (cpu_hard,) = weights["cpu_hard"]
-    assert cpu_hard <= cpu_left < out["cpu"]
+    # One child runs for each alpha, in this order. The parent holds a little more from one to the
+    # next, so a child is compared with what its own parent had left at its start.
+    left = {name: seen["left"] for name, seen in zip(weights, out["seen"], strict=True)}
+    assert weights["data_soft"] == [left["data_soft"]["data"]]
+    assert weights["data_hard"] == [left["data_hard"]["data"]]
+    assert weights["cpu_hard"] == [left["cpu_hard"]["cpu"]]
+    assert all(0 < one["data"] < limit and one["cpu"] < out["cpu"] for one in left.values())
 
 
 # ---- the parent holds only the frames of the running children -------------------------------
