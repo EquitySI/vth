@@ -192,6 +192,7 @@ def test_dns_r1_r2_the_service_sends_nothing_again_and_keeps_the_session(
                 tmp_path,
                 clock=venue.mock.clock,
                 connectors={"dnse-sandbox": venue.connector_class()},
+                order_proof=lambda connector_id, cls: None,
             ) as service:
                 return await work(service)
 

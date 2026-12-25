@@ -25,6 +25,7 @@ import httpx
 
 from vector_trading.connectors.base import (
     check_constraints,
+    no_client,
 )
 from vector_trading.connectors.errors import (
     ConnectorConfigError,
@@ -91,7 +92,6 @@ _CLOCK_REFRESH = timedelta(minutes=30)
 _CLOCK_ROUND_TRIP_MS = 1500
 _CLOCK_ATTEMPTS = 3
 _INSTRUMENTS_TTL = timedelta(hours=1)
-_TIMEOUT_SECONDS = 15.0
 _MAX_RECV_WINDOW_MS = 60_000
 _MAX_PAGE = 1000
 _DEFAULT_SKEW_LIMIT_MS = 1000
@@ -218,16 +218,12 @@ class BinanceBase(VenueBase):
     # ------------------------------------------------------------------ lifecycle
 
     async def connect(self) -> None:
-        """Create the HTTP client (unless one was injected); no network call."""
+        """Take the HTTP client the core gave; no network call."""
         if self._connected:
             return
         _install_log_guard()
         if self._http is None:
-            self._http = httpx.AsyncClient(
-                transport=httpx.AsyncHTTPTransport(retries=2),
-                timeout=_TIMEOUT_SECONDS,
-            )
-            self._owns_http = True
+            raise no_client(self.id)
         self._mark_connected()
 
     async def close(self) -> None:

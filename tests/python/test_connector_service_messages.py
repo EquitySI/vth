@@ -54,6 +54,7 @@ def service(home: Path, venue: type[FakeConnector] = BrokenVenue) -> ConnectorSe
         clock=lambda: T0,
         monotonic=lambda: 0.0,
         connectors={"fake": venue},
+        order_proof=lambda connector_id, cls: None,
     )
 
 

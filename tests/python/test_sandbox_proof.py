@@ -42,6 +42,7 @@ import pytest
 from vector_trading.connectors import valuation
 from vector_trading.connectors.base import Connector, hostname
 from vector_trading.connectors.credentials import env_field_overrides
+from vector_trading.connectors.demo_guard import ORDER_ROWS, Right
 from vector_trading.connectors.errors import ConnectorError
 from vector_trading.connectors.models import (
     Capabilities,
@@ -546,6 +547,14 @@ async def _steps(
     await _sign_in(service, target, venue, environ, run.passcode)
     stored = service.store.load(connector_id, ACCOUNT)
     require(stored is not None and not stored.fields, "a key was written to the account file")
+    if ORDER_ROWS[connector_id].right is Right.AFTER_ENABLE:
+        service.enable_live(
+            target,
+            max_order_value=venue.max_value,
+            max_orders_per_day=1,
+            max_notional_per_day=venue.max_value,
+            caps_currency=venue.currency,
+        )
 
     report.steps.append("account")
     snapshot = await service.account_snapshot(target)
@@ -618,6 +627,7 @@ async def _session(
         clock=run.clock,
         overrides={connector_id: keys},
         connectors={connector_id: venue.connector},
+        order_proof=lambda connector_id, cls: None,
     ) as service:
         try:
             await _steps(service, venue, environ, run, report)

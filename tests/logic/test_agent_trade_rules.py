@@ -32,7 +32,7 @@ import pytest
 import typer
 
 from logic.every import Drawn, drawn, every
-from vector_trading.connectors import registry, trail
+from vector_trading.connectors import demo_guard, registry, trail
 from vector_trading.connectors.credentials import FileStore
 from vector_trading.connectors.errors import ConnectorConfigError, ConnectorError
 from vector_trading.connectors.models import Environment
@@ -227,6 +227,10 @@ def test_agt_r1_a_demo_account_is_traded(venue: Venue) -> None:
         assert {host for _, host, _ in venue.wire} == {DEMO_HOST}
 
 
+def granted(connector_id: str, *_: Any, **__: Any) -> demo_guard.OrderRight:
+    return demo_guard.OrderRight(connector_id, demo_guard.Right.DEMO, (DEMO_HOST,))
+
+
 #: What the connector itself reads after the service's last check.
 LOOKUPS = {"submit": "/api/v3/order", "cancel": "/api/v3/openOrders"}
 
@@ -234,18 +238,22 @@ LOOKUPS = {"submit": "/api/v3/order", "cancel": "/api/v3/openOrders"}
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("action", LOOKUPS)
 @pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("right", ["asked", "granted"])
 def test_agt_r1_an_account_changed_before_the_send_gets_no_order(
-    tmp_path: Path, change: Callable[[Venue], None], action: str, mode: str | None
+    tmp_path: Path, change: Callable[[Venue], None], action: str, mode: str | None, right: str
 ) -> None:
     """The change comes after the scope said yes: before the call (``0``), or while the first,
     second, ... request of the call is on its way, the connector's own lookup after the service's
-    last check too. Only a change during the write itself comes too late."""
+    last check too. Only a change during the write itself comes too late. With the order right (Spec
+    33 section 14.11) ``granted`` to everybody, the checks of an agent refuse on their own."""
     refusals = 0
     for when in itertools.count():
         with pytest.MonkeyPatch.context() as patch:
             home = tmp_path / str(when)
             patch.setenv("VT_HOME", str(home))
             set_mode(patch, mode)
+            if right == "granted":
+                patch.setattr(demo_guard, "require_order_right", granted)
             venue = Venue(home, patch)
             venue.add()
             if action == "cancel":

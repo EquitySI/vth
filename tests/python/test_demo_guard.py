@@ -21,13 +21,14 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from vector_trading.cli.main import app as cli_app
-from vector_trading.connectors import registry
+from vector_trading.connectors import install_proof, registry
 from vector_trading.connectors.base import Connector
 from vector_trading.connectors.credentials import AccountDocument, FileStore, MemoryStore
 from vector_trading.connectors.demo_guard import (
     DEMO_ENDPOINTS,
     DEMO_STREAM_ENDPOINTS,
     DemoTransport,
+    HostTransport,
     demo_client,
     require_demo_endpoint,
     require_demo_stream_url,
@@ -175,7 +176,8 @@ def live_document(connector: str, account: str = "main", **changes: Any) -> Acco
 
 
 def live_service(home: Path, *, demo: bool, store: MemoryStore | None = None) -> ConnectorService:
-    """A service over the LIVE doubles, with one stored, enabled LIVE account per double."""
+    """A service over the LIVE doubles, with one stored, enabled LIVE account per double. The
+    doubles count as the classes of their package, so what refuses them here is the mode."""
     store = store if store is not None else MemoryStore()
     store.save(live_document("binance"))
     store.save(live_document("dnse"))
@@ -185,7 +187,9 @@ def live_service(home: Path, *, demo: bool, store: MemoryStore | None = None) ->
         clock=lambda: T0,
         monotonic=lambda: 0.0,
         connectors={"binance": LiveBinance, "dnse": LiveDnse, "fake": FakeConnector},
+        order_proof=lambda connector_id, cls: None,
         demo_only=demo,
+        demo_transport=Recording(),
     )
 
 
@@ -253,8 +257,8 @@ async def test_dg01_binance_sandbox_sends_only_to_the_testnet(tmp_path: Path) ->
     assert dry["would_submit"] is True
     assert sent["ack"]["client_order_id"] == "demo-1"
     names = [item["name"] for item in sent["risk"]["checks"]]
-    assert names[0] == "demo_endpoint"
-    assert sent["risk"]["checks"][0]["ok"] is True
+    assert names[:2] == ["order_right", "demo_endpoint"]
+    assert all(item["ok"] for item in sent["risk"]["checks"][:2])
     assert isinstance(transport, DemoTransport)
     assert urls and all(url.startswith(f"{BINANCE}/") for url in urls)
     assert set(mock.hosts) == {"testnet.binance.vision"}
@@ -372,8 +376,8 @@ async def test_dg03_dg04_a_live_double_is_refused_with_nothing_sent(
     row = rows[0]
     assert row["sent"] is False and row["dry_run"] is False
     assert row["error"]["code"] == "CONNECTOR_HALTED"
-    assert row["risk"]["checks"][0]["name"] == "demo_endpoint"
-    assert row["risk"]["checks"][0]["ok"] is False
+    checks = [(item["name"], item["ok"]) for item in row["risk"]["checks"]]
+    assert checks == [("order_right", True), ("demo_endpoint", False)]
 
 
 # ---------------------------------------------------------------------- DG-05, DG-06
@@ -611,8 +615,8 @@ async def test_the_transport_of_dnse_sandbox_sends_to_its_rest_host_only() -> No
             with pytest.raises(AccountHalted):
                 await client.get(url)
         assert network.urls == []
-        with pytest.raises(AccountHalted):
-            await client.post("/accounts/1/orders", follow_redirects=True)
+        answered = await client.post("/accounts/1/orders", follow_redirects=True)
+    assert answered.status_code == 307
     assert network.urls == [f"{DNSE}/accounts/1/orders"]
 
 
@@ -655,8 +659,8 @@ async def test_the_transport_of_binance_demo_sends_to_its_host_only() -> None:
             with pytest.raises(AccountHalted):
                 await client.get(url)
         assert network.urls == []
-        with pytest.raises(AccountHalted):
-            await client.post(f"{BINANCE_DEMO}/api/v3/order", follow_redirects=True)
+        answered = await client.post(f"{BINANCE_DEMO}/api/v3/order", follow_redirects=True)
+    assert answered.status_code == 307
     assert network.urls == [f"{BINANCE_DEMO}/api/v3/order"]
 
 
@@ -687,15 +691,14 @@ async def test_the_transport_refuses_every_other_url_before_the_network(url: str
 
 
 @sync
-async def test_a_redirect_to_another_host_is_refused_before_it_is_followed() -> None:
+async def test_a_redirect_to_another_host_is_never_followed() -> None:
     def answer(request: httpx.Request) -> httpx.Response:
         return httpx.Response(302, headers={"Location": "https://evil.example/steal"})
 
     network = Recording(answer)
     transport: Any = DemoTransport("binance-sandbox", network)
     async with httpx.AsyncClient(transport=transport, follow_redirects=True) as client:
-        with pytest.raises(AccountHalted):
-            await client.get(f"{BINANCE}/api/v3/time")
+        assert (await client.get(f"{BINANCE}/api/v3/time")).status_code == 302
     async with demo_client("binance-sandbox", network) as client:
         response = await client.get(f"{BINANCE}/api/v3/time")
     assert response.status_code == 302
@@ -706,9 +709,13 @@ def test_the_allowlist_is_fixed_and_cannot_be_widened(monkeypatch: pytest.Monkey
     assert dict(DEMO_ENDPOINTS) == {
         "binance-demo": "demo-api.binance.com",
         "binance-sandbox": "testnet.binance.vision",
+        "dnse-lightspeed-api-v2-sandbox": "sb-openapi.dnse.com.vn",
         "dnse-sandbox": "sb-openapi.dnse.com.vn",
     }
-    assert dict(DEMO_STREAM_ENDPOINTS) == {"dnse-sandbox": "ws-sb-openapi.dnse.com.vn"}
+    assert dict(DEMO_STREAM_ENDPOINTS) == {
+        "dnse-lightspeed-api-v2-sandbox": "ws-sb-openapi.dnse.com.vn",
+        "dnse-sandbox": "ws-sb-openapi.dnse.com.vn",
+    }
     with pytest.raises(TypeError):
         DEMO_ENDPOINTS["okx-sandbox"] = "www.okx.com"  # type: ignore[index]
     with pytest.raises(TypeError):
@@ -745,19 +752,9 @@ async def test_dg13_a_class_registered_through_vt_connectors_is_refused(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
 ) -> None:
     """With core's own half out of the way, the ``VT_CONNECTORS`` class owns the demo id."""
-    builtins = registry._load_builtins
-
-    key = ("binance-sandbox", Environment.SANDBOX)
-
-    def without_binance() -> None:
-        registered = registry._REGISTRY.pop(key, None)
-        builtins()
-        registry._REGISTRY.pop(key, None)
-        if registered is not None:
-            registry._REGISTRY[key] = registered
-
+    others = tuple(cls for cls in registry._builtins() if cls is not BinanceSandbox)
     monkeypatch.setattr(registry, "_REGISTRY", {})
-    monkeypatch.setattr(registry, "_load_builtins", without_binance)
+    monkeypatch.setattr(registry, "_builtins", lambda: others)
     monkeypatch.setenv("VT_CONNECTORS", f"{__name__}:{name}")
     assert registry.discover()[("binance-sandbox", Environment.SANDBOX)].__name__ == name
 
@@ -772,7 +769,10 @@ async def test_dg13_a_class_registered_through_vt_connectors_is_refused(
     assert added.value.details["reason"] == "demo_only"
     with pytest.raises(AccountHalted) as caught:
         await service.submit("binance-sandbox:main", LIMIT_BUY, dry_run=False)
-    assert_demo_refusal(caught.value)
+    assert caught.value.details == {"reason": "orders_refused", "guard": "order_right"}
+    with pytest.raises(AccountHalted) as read:
+        await service.open_orders("binance-sandbox:main")
+    assert_demo_refusal(read.value)
     await service.aclose()
     assert LookAlike.built == [] and network.urls == []
 
@@ -819,8 +819,8 @@ async def test_dg14_an_account_flipped_to_live_is_refused_right_before_the_send(
     row = service.audit("binance-sandbox:demo").read()[-1]
     assert row["sent"] is False
     failed = [item for item in row["risk"]["checks"] if not item["ok"]]
-    assert [item["name"] for item in failed] == ["demo_endpoint"]
-    assert failed[0]["detail"].startswith("before the send:")
+    assert [item["name"] for item in failed] == ["order_right"]
+    assert failed[0]["detail"].startswith("before the send: demo-only mode")
 
 
 @sync
@@ -929,8 +929,9 @@ async def test_dg18_mode_off_keeps_todays_path(tmp_path: Path) -> None:
     assert "demo_endpoint" not in [item["name"] for item in result["risk"]["checks"]]
     assert LiveBinance.built == ["main"]
     assert LiveBinance.requests.count("POST /orders") == 1
-    assert connector._http is None
-    assert service._demo_clients == {}
+    assert isinstance(connector._http._transport, HostTransport)
+    assert not isinstance(connector._http._transport, DemoTransport)
+    assert service._clients == {}
     assert len(journal_lines(tmp_path, "binance-main")) == 1
 
 
@@ -956,7 +957,7 @@ async def test_dg18_mode_off_matches_a_service_built_before_the_guard(tmp_path: 
     await service.cancel("fake:main", "demo-1")
     await service.aclose()
     names = [item["name"] for item in result["risk"]["checks"]]
-    assert names[:3] == ["halt", "live_enabled", "max_order_value"]
+    assert names[:4] == ["order_right", "halt", "live_enabled", "max_order_value"]
     rows = service.audit("fake:main").read()
     assert rows[-1]["risk"]["checks"] == []
 
@@ -968,12 +969,13 @@ async def test_dg19_a_dry_run_on_a_live_account_sends_nothing(tmp_path: Path) ->
     await service.aclose()
 
     assert result["dry_run"] is True and result["would_submit"] is False
-    first = result["risk"]["checks"][0]
+    right, first = result["risk"]["checks"][:2]
+    assert (right["name"], right["ok"]) == ("order_right", True)
     assert first["name"] == "demo_endpoint" and first["ok"] is False
     assert LiveBinance.built == [] and LiveBinance.requests == []
     row = service.audit("binance:main").read()[-1]
     assert row["dry_run"] is True and row["sent"] is False
-    assert row["risk"]["checks"][0] == first
+    assert row["risk"]["checks"][:2] == [right, first]
     assert row["result"] == {"would_submit": False}
 
 
@@ -1044,7 +1046,9 @@ def test_vt_demo_only_values(value: str | None, on: bool) -> None:
 
 @pytest.fixture
 def live_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A home with a stored LIVE ``binance:main`` served by the LIVE double (``VT_CONNECTORS``)."""
+    """A home with a stored LIVE ``binance:main`` served by the LIVE double (``VT_CONNECTORS``),
+    which counts as the class of its package."""
+    monkeypatch.setattr(install_proof, "problem", lambda cls, package: None)
     monkeypatch.setattr(registry, "_REGISTRY", {})
     monkeypatch.setenv("VT_CONNECTORS", f"{__name__}:LiveBinance")
     (tmp_path / "alphas").mkdir()

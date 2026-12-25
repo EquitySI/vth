@@ -9,6 +9,7 @@ it). This imports and runs the author's code in this process: ``--static`` skips
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import importlib
 import json
@@ -31,7 +32,7 @@ from vector_trading.extensions.rules import KIND_OF, PACKAGE_FORMS, Finding
 if TYPE_CHECKING:
     from vector_trading.extensions.check import Subject
 
-__all__ = ["fixture_time", "step_contract"]
+__all__ = ["fixture_time", "own_client_findings", "step_contract"]
 
 _CALENDAR_WEEK: Final = ("2026-01-05", "2026-01-11")
 _CHECK_FIXTURE: Final = "tests/fixtures/check.json"
@@ -41,6 +42,32 @@ _SET_STATUS = re.compile(r"\bvth\.ui\.setStatus\s*\(\s*")
 _LITERAL_STATE = re.compile(r"""\{[^{}]*?\bstate\s*:\s*(["'`])([^"'`\n]{0,40})\1""")
 _RELATIVE_DAYS = re.compile(r"-([0-9]{1,5})d")
 _RELATIVE_MAX_DAYS: Final = 3650
+
+#: ``CON-OWN-CLIENT``: modules that open a connection, a thread or a process of their own.
+_OWN_MODULES: Final = (
+    "_socket", "_thread", "aiohttp", "asyncio.subprocess", "cffi", "concurrent.futures", "ctypes",
+    "http.client", "httpcore", "multiprocessing", "pycurl", "requests", "socket", "subprocess",
+    "threading", "urllib.request", "urllib3", "websocket", "websockets",
+)  # fmt: skip
+#: Names of modules a connector may import that open one all the same.
+_OWN_NAMES: Final = frozenset(
+    {f"httpx.{name}" for name in (
+        "AsyncClient", "AsyncHTTPTransport", "Client", "HTTPTransport", "delete", "get", "head",
+        "options", "patch", "post", "put", "request", "stream",
+    )}
+    | {f"asyncio.{name}" for name in (
+        "create_subprocess_exec", "create_subprocess_shell", "open_connection",
+        "open_unix_connection", "start_server", "start_unix_server", "to_thread",
+    )}
+    | {f"os.{name}" for name in ("fork", "forkpty", "popen", "startfile", "system")}
+)  # fmt: skip
+_OWN_OS = re.compile(r"os\.(?:exec|spawn|posix_spawn)\w*")
+#: Methods of an event loop that open a connection, a thread or a process.
+_LOOP_METHODS: Final = frozenset(
+    {"create_connection", "create_datagram_endpoint", "create_unix_connection", "run_in_executor",
+     "sock_connect", "subprocess_exec", "subprocess_shell"}
+)  # fmt: skip
+_TEST_FILE = re.compile(r"testing|test_\w+")
 
 
 @contextlib.contextmanager
@@ -366,3 +393,106 @@ def step_contract(subject: Subject) -> list[Finding]:
     if subject.type == "plugin":
         return _run_plugin(subject)
     return []
+
+
+# ------------------------------------------------------------------------------- CON-OWN-CLIENT
+
+
+def _private(dotted: str) -> bool:
+    """Whether ``dotted`` is a private name of the core."""
+    top, *rest = dotted.split(".")
+    return top == "vector_trading" and any(
+        part.startswith("_") and not part.startswith("__") for part in rest
+    )
+
+
+def _own(dotted: str) -> bool:
+    return any(dotted == module or dotted.startswith(f"{module}.") for module in _OWN_MODULES)
+
+
+def _import_problem(dotted: str) -> str | None:
+    if _own(dotted):
+        return f"imports {dotted}; a connector sends on the client the core gives it."
+    if _private(dotted):
+        return f"imports {dotted}, a private name of the core."
+    if any(_TEST_FILE.fullmatch(part) for part in dotted.split(".")):
+        return f"imports {dotted.lstrip('.')}, a test file."
+    return None
+
+
+def _named_as_a_type(tree: ast.AST) -> set[int]:
+    """The ids of the nodes that only name a type: an annotation and what ``isinstance`` or
+    ``issubclass`` compares with."""
+    roots: list[ast.AST | None] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AnnAssign | ast.arg):
+            roots.append(node.annotation)
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            roots.append(node.returns)
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in ("isinstance", "issubclass")
+        ):
+            roots.extend(node.args[1:])
+    return {id(inner) for root in roots if root is not None for inner in ast.walk(root)}
+
+
+def own_client_findings(path: str, tree: ast.AST) -> list[Finding]:
+    """``CON-OWN-CLIENT`` of one file of a connector package, read from its syntax tree: nothing
+    is imported. ``testing.py`` and ``test_*.py`` are not read, and no other file may import them.
+    A name is followed through ``import ... as`` and ``from ... import``. ``httpx`` itself may be
+    imported for its types and errors; its clients are named only as a type."""
+    if not path.startswith("src/") or _TEST_FILE.fullmatch(path.rsplit("/", 1)[-1][:-3]):
+        return []
+    out: set[Finding] = set()
+    names: dict[str, str] = {}
+
+    def found(node: ast.AST, message: str) -> None:
+        out.add(Finding(path, getattr(node, "lineno", 0), "CON-OWN-CLIENT", message))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                top = alias.name.partition(".")[0]
+                names[alias.asname or top] = alias.name if alias.asname else top
+                if problem := _import_problem(alias.name):
+                    found(node, problem)
+        elif isinstance(node, ast.ImportFrom):
+            module = "." * node.level + (node.module or "")
+            for alias in node.names:
+                dotted = f"{module}{'' if module.endswith('.') else '.'}{alias.name}"
+                names[alias.asname or alias.name] = dotted
+                if problem := _import_problem(module) or _import_problem(dotted):
+                    found(node, problem)
+                elif alias.name == "*" and module in ("httpx", "asyncio", "os"):
+                    found(node, f"imports every name of {module}; name what it needs.")
+
+    def dotted_name(node: ast.AST) -> str:
+        if isinstance(node, ast.Name):
+            return names.get(node.id, "")
+        if isinstance(node, ast.Attribute):
+            base = dotted_name(node.value)
+            return f"{base}.{node.attr}" if base else ""
+        return ""
+
+    types = _named_as_a_type(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            called = dotted_name(node.func)
+            by_name = isinstance(node.func, ast.Name) and node.func.id == "__import__"
+            if (called == "importlib.import_module" or by_name) and node.args:
+                first = node.args[0]
+                text = first.value if isinstance(first, ast.Constant) else None
+                if isinstance(text, str) and (problem := _import_problem(text)):
+                    found(node, problem)
+            if isinstance(node.func, ast.Attribute) and node.func.attr in _LOOP_METHODS:
+                found(node, f"calls {node.func.attr}; a connector opens nothing of its own.")
+        if not isinstance(node, ast.Name | ast.Attribute) or id(node) in types:
+            continue
+        name = dotted_name(node)
+        if name in _OWN_NAMES or _OWN_OS.fullmatch(name):
+            found(node, f"uses {name}; a connector sends on the client the core gives it.")
+        elif isinstance(node, ast.Attribute) and (_private(name) or _own(name)):
+            found(node, f"uses {name}.")
+    return sorted(out)

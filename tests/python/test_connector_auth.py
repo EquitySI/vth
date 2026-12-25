@@ -652,7 +652,11 @@ class DnseHome:
                 super().__init__(config, http=client, clock=clock)
 
         return ConnectorService(
-            self.home, clock=self.mock.clock, connectors={"dnse-sandbox": OnMock}, lock_wait=2.0
+            self.home,
+            clock=self.mock.clock,
+            connectors={"dnse-sandbox": OnMock},
+            order_proof=lambda connector_id, cls: None,
+            lock_wait=2.0,
         )
 
     async def add_and_sign_in(self) -> None:

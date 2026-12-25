@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import pytest
+from order_double import InstalledPackage
 
 from vector_trading.connectors import registry, venues
 from vector_trading.connectors.base import CONTRACT_REVISION, MIN_CONTRACT_REVISION, Connector
@@ -391,6 +392,8 @@ def test_fill_rules_follow_the_venue_and_nothing_else() -> None:
     for venue in ("binance", "bybit", "dnse", "okx"):
         assert registry.fill_venue(f"{venue}-sandbox") == venue
         assert registry.fill_venue(venue) == venue
+    assert registry.fill_venue("dnse-lightspeed-api-v2-sandbox") == "dnse"
+    assert registry.fill_venue("dnse-lightspeed-api-v2") == "dnse-lightspeed-api-v2"
     for other in ("fake", "ssi", "ssi-sandbox", "nowhere-sandbox", "okx-sandbox-sandbox"):
         assert registry.fill_venue(other) == other
 
@@ -596,3 +599,118 @@ def test_doctor_names_the_module_that_serves_each_environment(tmp_path: Path) ->
             "detail": f"vector_trading.connectors.fake serves {environment}",
             "fix": "",
         }
+
+
+# ------------------------------------------------------------------------------ installed plugins
+
+
+def _base(connector_id: str) -> str:
+    """A fake with the one environment that the id names."""
+    return "order_double:" + ("DemoVenue" if connector_id.endswith("-sandbox") else "LiveVenue")
+
+
+def _install(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *packages: tuple[str, str, str]
+) -> list[InstalledPackage]:
+    """Serve these ``(package, connector id, code before the class)`` as installed plugins."""
+    found = [
+        InstalledPackage(tmp_path / f"site{n}", name, connector_id, _base(connector_id), body)
+        for n, (name, connector_id, body) in enumerate(packages)
+    ]
+    for package in found:
+        monkeypatch.syspath_prepend(str(package.site))
+    entries = [package.entry() for package in found]
+    monkeypatch.setattr(registry, "_entry_points", lambda: entries)
+    return found
+
+
+def _served() -> dict[str, str]:
+    """Each connector id that is not core's, and the module that serves it."""
+    return {
+        key[0]: cls.__module__
+        for key, cls in registry.discover().items()
+        if not cls.__module__.startswith("vector_trading.")
+    }
+
+
+def _lost() -> dict[str, str]:
+    registry.discover()
+    return {item.package: item.error for item in registry.broken()}
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["raise ImportError('no wire')", "raise SystemExit(3)", "raise RuntimeError('at import')"],
+)
+def test_a_plugin_that_cannot_load_is_listed_and_the_others_serve(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, body: str
+) -> None:
+    one, _, three = _install(
+        monkeypatch,
+        tmp_path,
+        ("a.one", "one", ""),
+        ("a.two", "two", body),
+        ("a.three", "three", ""),
+    )
+    assert _served() == {"one": one.module, "three": three.module}
+    assert list(_lost()) == ["a.two"]
+    rows = {row["id"]: row for row in registry.describe_all()}
+    assert {"one", "three", "fake", "binance-demo"} <= set(rows) and "two" not in rows
+    lost = rows["a.two:two"]
+    assert (lost["installed"], lost["install"]) == (False, "a.two")
+    assert lost["error"].startswith(("ImportError", "SystemExit", "RuntimeError"))
+    assert set(lost) == {*rows["ssi"], "error"}
+    with pytest.raises(ConnectorNotFound):
+        registry.default_environment("two")
+
+
+def test_two_packages_on_one_id_serve_neither(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _, _, other = _install(
+        monkeypatch, tmp_path, ("a.one", "shared", ""), ("b.one", "shared", ""), ("c.x", "x", "")
+    )
+    assert _served() == {"x": other.module}
+    lost = _lost()
+    assert "'b.one'" in lost["a.one"] and "'a.one'" in lost["b.one"]
+
+
+@pytest.mark.parametrize("connector_id", ["dnse-sandbox", "binance", "ssi", "fake"])
+def test_an_id_of_the_order_table_belongs_to_the_package_of_its_row(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, connector_id: str
+) -> None:
+    before = {key: cls for key, cls in registry.discover().items() if key[0] == connector_id}
+    _install(monkeypatch, tmp_path, ("someone.else", connector_id, ""))
+    assert _served() == {}
+    assert f"the connector id '{connector_id}' belongs to" in _lost()["someone.else"]
+    after = {key: cls for key, cls in registry.discover().items() if key[0] == connector_id}
+    assert after == before
+
+
+def test_the_package_of_the_row_takes_the_place_of_the_cores_class(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    key = ("dnse-sandbox", Environment.SANDBOX)
+    shipped = registry.discover()[key]
+    assert shipped.__module__.startswith("vector_trading.")
+    package = InstalledPackage(tmp_path / "site")
+    monkeypatch.syspath_prepend(str(package.site))
+    monkeypatch.setattr(registry, "_entry_points", lambda: [package.entry()])
+    assert registry.discover()[key].__module__ == package.module
+    assert registry.discover()[key].__module__ == package.module  # and again
+    assert registry.broken() == []
+    monkeypatch.setattr(registry, "_entry_points", lambda: [])
+    assert registry.discover()[key] is shipped
+
+
+def test_a_plugin_serves_only_what_its_entry_point_names(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A class the module registers by itself while it is imported is not served."""
+    body = (
+        "from vector_trading.connectors import registry\n"
+        "from order_double import LiveVenue as _Venue\n"
+        "registry.register(type('Extra', (_Venue,), {'id': 'extra'}))\n"
+    )
+    (package,) = _install(monkeypatch, tmp_path, ("a.one", "one", body))
+    assert _served() == {"one": package.module}

@@ -144,7 +144,11 @@ def service(
 ) -> ConnectorService:
     """One signed-in instance as one CLI command or one server builds it, on one home."""
     return ConnectorService(
-        home, clock=clock, connectors={"dnse-sandbox": venue_class(book, kill_at)}, lock_wait=20.0
+        home,
+        clock=clock,
+        connectors={"dnse-sandbox": venue_class(book, kill_at)},
+        order_proof=lambda connector_id, cls: None,
+        lock_wait=20.0,
     )
 
 
@@ -347,6 +351,7 @@ def fake_service(home: Path, clock: Clock | None = None, **kwargs: Any) -> Conne
         clock=clock or Clock(FAKE_T0),
         monotonic=lambda: 0.0,
         connectors={"fake": kwargs.pop("venue", MemoryFake), "fake-otp": FakeOtpConnector},
+        order_proof=lambda connector_id, cls: None,
         **kwargs,
     )
 
@@ -517,9 +522,10 @@ async def test_a_repeat_on_a_venue_that_echoes_no_id_is_a_duplicate(tmp_path: Pa
         store=MemoryStore(),
         clock=Clock(FAKE_T0),
         monotonic=lambda: 0.0,
-        connectors={"fake-no-echo": FakeNoIdEchoConnector},
+        connectors={"fake-shared": type("NoEcho", (FakeNoIdEchoConnector,), {"id": "fake-shared"})},
+        order_proof=lambda connector_id, cls: None,
     )
-    target = "fake-no-echo:main"
+    target = "fake-shared:main"
     svc.add_account(
         target,
         environment="sandbox",
@@ -967,7 +973,11 @@ class _SharedVenue:
                 super().__init__(config, http=client, clock=clock)
 
         return ConnectorService(
-            self.home, clock=mock.clock, connectors={"dnse-sandbox": OnShared}, lock_wait=5.0
+            self.home,
+            clock=mock.clock,
+            connectors={"dnse-sandbox": OnShared},
+            order_proof=lambda connector_id, cls: None,
+            lock_wait=5.0,
         )
 
     async def ready(self) -> None:
@@ -1081,19 +1091,29 @@ def test_two_processes_that_store_the_token_at_once_leave_one_usable_session(
 
 @sync
 async def test_an_agents_refused_order_leaves_the_id_free_for_a_person(tmp_path: Path) -> None:
-    """The last check of an agent's order (FINAL-54) comes before the send journal. The stored
-    account is a demo one, but the open connector is not the class core ships for it."""
+    """The last checks of an agent's order come before the send journal: the package of the
+    account's connector is replaced after the first checks, while the order's rules are read."""
     home, book = tmp_path / "home", tmp_path / "book"
     await ready(home, book)
     async with service(home, book) as person:
         await sign_in(person)
-        kinds = {"dnse-sandbox": venue_class(book)}
+        replaced: list[bool] = []
+
+        async def constraints(self: Any, symbol: str) -> Any:
+            replaced.append(True)
+            return await DnseSandbox.constraints(self, symbol)
+
+        kinds = {"dnse-sandbox": type("Later", (venue_class(book),), {"constraints": constraints})}
         async with ConnectorService(
-            home, clock=lambda: T0, connectors=kinds, actor="bot:analyst"
+            home,
+            clock=lambda: T0,
+            connectors=kinds,
+            order_proof=lambda connector_id, cls: "its files changed" if replaced else None,
+            actor="bot:analyst",
         ) as agent:
             with pytest.raises(ConnectorError) as refused:
                 await agent.submit(TARGET, ORDER, dry_run=False)
-        assert refused.value.details["guard"] == "demo_endpoint"
+        assert replaced and refused.value.details["guard"] == "order_right"
         assert received(book) == []
         assert list(person.send_journal(TARGET).read()) == []
         sent = await person.submit(TARGET, ORDER, dry_run=False)

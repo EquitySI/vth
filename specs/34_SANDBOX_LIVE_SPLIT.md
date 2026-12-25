@@ -132,13 +132,13 @@ checklist asks for the venue's host table to be quoted from its documentation.
 | Function | Rule |
 |---|---|
 | `register(cls)` | Validates the class, the id rule of section 12.2 included, then writes one key `(cls.id, env)` per entry of `cls.capabilities.environments`. The same class on a key it already owns is a no-op. A different class on any of those keys is `CONNECTOR_CONFIG` naming both modules, the key and the fix. |
-| `discover()` | Built-ins, then entry points of group `vector_trading.connectors` sorted by name, then `VT_CONNECTORS`; returns `dict[tuple[str, Environment], type[Connector]]`. Idempotent. A broken entry point names its package, never `ImportError`. |
+| `discover()` | Built-ins, then entry points of group `vector_trading.connectors` sorted by name, then `VT_CONNECTORS`; returns `dict[tuple[str, Environment], type[Connector]]`. Idempotent. A plugin that cannot load is left out and listed with its error ([Spec 33](33_LIVE_CONNECTORS.md) section 7). |
 | `resolve(id, environment)` | The class on that key; a missing key raises `ConnectorEnvironmentUnavailable` (C16) when the id is a venue's (`KNOWN_LIVE`) or is known in another environment, and `ConnectorNotFound` listing the known ids otherwise. The returned class is guaranteed to advertise `environment` in `capabilities.environments`. It never follows the alias. `resolve_in` is the same over a given class map. |
 | `resolve_account(id, environment)` | The class of a **stored account document**, and the only place the alias of section 12.4 applies: a venue id with `SANDBOX` gets the venue's core sandbox class under its old id. Anything else resolves as `resolve` does. |
 | `default_environment(id)` | The environment a connector gives a new account: the one it serves (`SANDBOX` for a fake), `LIVE` for a venue id that is not installed, else `ConnectorNotFound`. |
 | `get(id, config)` | `resolve(config.connector_id, config.environment)`, then build the instance. The no-config form is introspection only and uses `default_environment`. |
 | `describe_all()` | One row per id, sorted, with `halves` and the fields of section 12.3. |
-| `fill_venue(id)` | The venue whose fill-claim rules an account follows (Spec 33 section 5.7): a core sandbox connector's venue, read from the fixed table `VENUE_OF` and never cut from the id; any other id unchanged. |
+| `fill_venue(id)` | The venue whose fill-claim rules an account follows (Spec 33 section 5.7): a core sandbox connector's venue, read from the fixed table `VENUE_OF` and never cut from the id; any other id unchanged, but `dnse-lightspeed-api-v2-sandbox`, a plugin on the DNSE sandbox, follows `dnse`. |
 
 Callers that change with the key:
 
@@ -333,7 +333,8 @@ The suite asserts two more behaviours. Its other 26 are unchanged.
     module of the class's import graph; a second definition — in a subclass, a sibling module or a half
     — fails the probe. `contract.assert_single_source(cls)` runs the same check for an external
     package's own suite, so the external live half cannot quietly define a parser. The AST scan covers
-    `vector_trading/connectors/venues/**` and every installed half module; a half that redefines a
+    `vector_trading/connectors/venues/**`, every installed half module and every file of the folder an
+    external connector's own package lives in (CCR-34-5); a half that redefines a
     sealed name fails hard here, not at import. The flow is not checked: a half overriding `submit` is
     legal, runs all 28 behaviours, and is expected to pass them.
 28. **Environment fence.** Three probes, all with zero network. (a) `resolve(id, env)` returns only a
@@ -367,6 +368,7 @@ and that `quote()` returns `None`; the runtime's `EXEC_NO_QUOTE` is the refusal 
 | D3 replaced | Spec 33's "no venue in core" becomes D13; section 1, the error table, the registry, the suite count and the checklist follow. | [Spec 33](33_LIVE_CONNECTORS.md) sections 1, 2, 6, 7, 9, 10, 13 |
 | CCR-34-3 | [D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 12: a venue's sandbox connector is `<venue>-sandbox` and serves `SANDBOX` only; the venue id is the live connector. Registration enforces the id rule; `KNOWN_HALVES` becomes `KNOWN_LIVE`; connector rows gain `kind`, `venue`, `installed` and `install`; old accounts resolve through `LEGACY_SANDBOX`; a sandbox base refuses any other host before a socket opens; a `LIVE` account is refused over a sandbox's records. | Sections 2, 4, 5, 9 and 12; [Spec 33](33_LIVE_CONNECTORS.md) sections 1, 6, 13 |
 | CCR-34-4 | [D-143](24_DECISIONS_AND_OPEN_QUESTIONS.md): Binance has a second sandbox connector, `binance-demo`, for Demo Trading. The id rule of 12.2 gains this one fixed id; `VENUE_OF` maps it to `binance`; nothing else of the split changes. | Section 12.8; [Spec 33](33_LIVE_CONNECTORS.md) sections 4, 13, 14 and 15.1 |
+| CCR-34-5 | [D-148](24_DECISIONS_AND_OPEN_QUESTIONS.md) (#1189): the package that the order table names for a sandbox connector takes the place of the core's class; behaviour 27 also reads an external connector's own folder; `dnse-lightspeed-api-v2-sandbox` follows the fill rules of `dnse`. | Sections 4, 10 and 12.5; [Spec 33](33_LIVE_CONNECTORS.md) section 14.11 |
 
 Checklist:
 
@@ -496,7 +498,8 @@ needs a new name.
    suite asserts that every core venue connector serves `SANDBOX` only and that its id ends with
    `-sandbox` or is `binance-demo`.
 5. **The live guard is unchanged.** Every `LIVE` account goes through the guard of Spec 33 D8;
-   nothing about a sandbox connector weakens it.
+   nothing about a sandbox connector weakens it. Which connector may order at all is decided first, by
+   the table of [Spec 33](33_LIVE_CONNECTORS.md) section 14.11.
 6. **Tests stay offline.** As today: every automated test replays fixtures through a mock transport;
    a sandbox `network` test runs only by hand with sandbox keys ([Spec 33](33_LIVE_CONNECTORS.md)
    section 14.4, rule 1).

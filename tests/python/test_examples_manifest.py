@@ -139,7 +139,11 @@ def test_the_runs_of_the_manifest_pass(document: dict[str, Any]) -> None:
             manifests.check_args(run["args"])
 
 
-@pytest.mark.parametrize("venue", sorted(DEMO_ENDPOINTS))
+#: The demo connectors that the core ships: a plugin brings the other one, with its fields.
+SHIPPED = sorted(set(DEMO_ENDPOINTS) - {"dnse-lightspeed-api-v2-sandbox"})
+
+
+@pytest.mark.parametrize("venue", SHIPPED)
 def test_a_field_says_whether_it_is_set_and_never_its_value(venue: str) -> None:
     fields = manifests.account_fields(venue, {})
     assert fields

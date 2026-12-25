@@ -273,7 +273,11 @@ class AuthStep:
 
 @dataclass(frozen=True)
 class Capabilities:
-    """What a connector can do; clients use it instead of guessing from the connector id."""
+    """What a connector can do; clients use it instead of guessing from the connector id.
+
+    ``supports_orders`` can only take a right away: ``False`` makes the core refuse every submit,
+    cancel and enable, and ``True`` gives nothing (Spec 33 section 14.11).
+    """
 
     markets: tuple[str, ...]
     order_types: tuple[OrderType, ...]
@@ -285,6 +289,7 @@ class Capabilities:
     supports_quote: bool = False
     instrument_source: str = "static"
     notes: str = ""
+    supports_orders: bool = True
 
     def __post_init__(self) -> None:
         for name in ("markets", "order_types", "tifs", "environments"):
@@ -309,8 +314,11 @@ class Capabilities:
         _text("instrument_source", self.instrument_source)
 
     def to_dict(self) -> dict[str, Any]:
-        """A JSON document with enum values as strings."""
-        return {
+        """A JSON document with enum values as strings.
+
+        ``supports_orders`` is written only when it is false.
+        """
+        document: dict[str, Any] = {
             "markets": list(self.markets),
             "order_types": [item.value for item in self.order_types],
             "tifs": [item.value for item in self.tifs],
@@ -322,6 +330,9 @@ class Capabilities:
             "instrument_source": self.instrument_source,
             "notes": self.notes,
         }
+        if not self.supports_orders:
+            document["supports_orders"] = False
+        return document
 
 
 @dataclass(frozen=True)
