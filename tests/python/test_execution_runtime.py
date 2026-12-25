@@ -748,6 +748,114 @@ async def test_a_halt_does_not_cancel_a_resting_child(tmp_path: Path) -> None:
     assert resting["filled_qty"] == "0"
 
 
+def submits(service: ConnectorService) -> list[str]:
+    """The ids the connector service was asked to submit."""
+    return [row["client_order_id"] for row in audit_rows(service) if row["action"] == "submit"]
+
+
+@sync
+async def test_slow_market_data_past_the_window_end_sends_nothing(tmp_path: Path) -> None:
+    """The window ends at 09:10 and the market data takes 20 minutes: no order at 09:20."""
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    source = FixedSource(on_snapshot=lambda at: clock.set(T0 + timedelta(minutes=20)))
+    order = parent("market", window=Window(T0, T0 + timedelta(minutes=10)))
+    with pytest.raises(ExecutionUnfilled) as caught:
+        await runtime(service, source, clock, tmp_path).run(order, dry_run=False)
+    report = caught.value.details
+    assert submits(service) == []
+    assert writes(service) == 0
+    assert (report["state"], report["filled_qty"], report["unfilled_qty"]) == (
+        "EXPIRED",
+        "0",
+        "0.3",
+    )
+    assert report["slices"][0]["plan_status"] == "not_sent"
+    assert report["totals"]["not_sent"] == 1
+    assert [row["row"] for row in journal_rows(tmp_path)] == ["plan", "run_started", "run_expired"]
+
+
+@pytest.mark.parametrize(("seconds", "sent"), [(599, 1), (600, 0), (601, 0)])
+@sync
+async def test_a_child_goes_out_only_before_the_window_end(
+    tmp_path: Path, seconds: int, sent: int
+) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    source = FixedSource(on_snapshot=lambda at: clock.set(T0 + timedelta(seconds=seconds)))
+    order = parent("market", window=Window(T0, T0 + timedelta(minutes=10)))
+    try:
+        report = await runtime(service, source, clock, tmp_path).run(order, dry_run=False)
+    except ExecutionUnfilled as error:
+        report = error.details
+    assert len(submits(service)) == writes(service) == sent
+    assert report["state"] == ("DONE" if sent else "EXPIRED")
+
+
+@sync
+async def test_a_slow_algorithm_past_the_window_end_keeps_what_was_filled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Child 0 is filled, then the algorithm thinks past the end about child 1."""
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    twap = runtime_module.get_algo("twap")
+
+    class Slow:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(twap, name)
+
+        def decide(self, snapshot: Snapshot, state: ParentState) -> Any:
+            decision = twap.decide(snapshot, state)
+            if state.next_index == 1 and isinstance(decision, Send):
+                clock.advance(minutes=20)
+            return decision
+
+    monkeypatch.setattr(runtime_module, "get_algo", lambda name: Slow())
+    order = parent(window=Window(T0, T0 + timedelta(minutes=10), timedelta(minutes=5)))
+    with pytest.raises(ExecutionUnfilled) as caught:
+        await runtime(service, FixedSource(), clock, tmp_path).run(order, dry_run=False)
+    report = caught.value.details
+    assert submits(service) == ["exec-1-0000"]
+    assert report["state"] == "EXPIRED"
+    assert Decimal(report["filled_qty"]) == Decimal("0.15")
+    assert Decimal(report["unfilled_qty"]) == Decimal("0.15")
+    assert [item["plan_status"] for item in report["slices"]] == ["sent", "not_sent"]
+
+
+@sync
+async def test_a_slow_cancel_past_the_window_end_holds_the_next_child_back(tmp_path: Path) -> None:
+    """Child 0 rests. Its cancel before child 1 is answered after the end."""
+    clock = FakeClock(T0)
+
+    class SlowCancel(MemoryFake):
+        async def cancel(self, client_order_id: str) -> None:
+            clock.advance(minutes=20)
+            await super().cancel(client_order_id)
+
+    service = await make_service(tmp_path, clock, venue_cls=SlowCancel)
+    quote = Quote(
+        "BTCUSDT",
+        bid=Decimal("30999.95"),
+        ask=Decimal("31000.05"),
+        bid_size=Decimal("1"),
+        ask_size=Decimal("1"),
+        at=T0,
+    )
+    order = parent(
+        "best-bid-ask",
+        window=Window(T0, T0 + timedelta(minutes=10), timedelta(minutes=5)),
+    )
+    with pytest.raises(ExecutionUnfilled) as caught:
+        await runtime(service, FixedSource(quote=quote), clock, tmp_path).run(order, dry_run=False)
+    report = caught.value.details
+    assert [row["action"] for row in audit_rows(service)] == ["submit", "cancel"]
+    assert (report["state"], report["filled_qty"]) == ("EXPIRED", "0")
+    assert [item["plan_status"] for item in report["slices"]] == ["sent", "not_sent"]
+    assert report["slices"][0]["order_status"] == "CANCELED"
+    assert await service.open_orders(TARGET) == []
+
+
 @sync
 async def test_a_float_quote_age_is_refused(tmp_path: Path) -> None:
     clock = FakeClock(T0)

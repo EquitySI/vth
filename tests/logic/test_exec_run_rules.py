@@ -1,10 +1,13 @@
-"""The execution run rules EXE-R1, EXE-R2 and EXE-R9 (Spec 43 section 3) on the real runtime, one test
+"""The execution run rules EXE-R1, EXE-R2, EXE-R9 and EXE-R10 (Spec 43 section 3) on the real runtime, one test
 per rule; a failure starts with the rule. A case is a story: an algorithm, what goes wrong at which
 call, and how often the run is started. What a rule expects is worked out here from what the service
 saw and what is on disk, never with the model.
 
 The cases of open bugs are below the rules: each one is expected to fail and names its issue. Whoever
-fixes the bug removes the mark."""
+fixes the bug removes the mark.
+
+The short cases of EXE-R10 stand between the long tests, because pytest-xdist hands two neighbours to
+one worker: two long ones would run one after the other."""
 
 from __future__ import annotations
 
@@ -28,6 +31,7 @@ from logic.exec_world import (
     PARENT,
     PRICE,
     TARGET,
+    TIMES,
     Plan,
     Ports,
     World,
@@ -41,7 +45,6 @@ from vector_trading.connectors.models import OrderRequest, OrderType, Side, Time
 from vector_trading.connectors.service import ConnectorService
 
 RESUMES = "https://github.com/EquitySI/vth/issues/1201"
-WINDOW_END = "https://github.com/EquitySI/vth/issues/1200"
 FINAL = ("DONE", "EXPIRED", "STOPPED")
 LAST_ROWS = {"run_done": "DONE", "run_expired": "EXPIRED", "run_stopped": "STOPPED"}
 REFUSALS = ("halted", "cap", "error")  # answers of the service that send nothing, whatever the id
@@ -160,6 +163,128 @@ def test_exe_r9_no_algorithm_sends_before_its_plan_or_twice(story: Story) -> Non
     assert not wrong, f"EXE-R9: {story.text()}, expected {wrong}"
 
 
+# ---------------------------------------------------------------------- EXE-R10
+
+
+# The calls during which the time can pass, "submit" included: what the service does is not covered.
+WAITS = ("snapshot", "decide", "halted", "open_orders", "cancel", "sleep", "submit")
+
+
+def late_story(rng: Drawn) -> Story:
+    """A story in which the clock moves to the end of the window, or beside it, during a call."""
+    story = story_of(ALGOS, rng)
+    wait = (rng.choice(WAITS), rng.randint(1, 6))
+    return story._replace(plan={**story.plan, wait: rng.choice(tuple(TIMES))})
+
+
+def broken_window(world: World) -> str:
+    """No child is handed over from the end of the window on. The parent only cancels children that
+    this attempt sent, and its report tells what became of each child."""
+    for ask in world.book.asks:
+        if ask.at >= world.end:
+            return f"{ask.client_order_id} held back from {world.end} s on, got {ask.at} s"
+    reports = iter([attempt.report for attempt in world.book.attempts if attempt.report])
+    resting: set[int] = set()
+    filled: set[int] = set()
+    asked: set[int] = set()
+    own: set[int] = set()  # sent by this attempt, and no cancel has answered
+    halted = False
+    for event in world.events:
+        kind, child, answer = event["event"], event.get("child", -1), event.get("answer")
+        if kind == "start":
+            asked, own, halted = set(), set(), False
+        elif kind == "look":
+            halted = event["halted"]
+        elif kind == "fill":
+            filled.add(child)
+            resting.discard(child)
+        elif kind == "submit":
+            asked.add(child)
+            if event["placed"]:
+                resting.add(child)
+            if answer in ("sent", "duplicate"):
+                own.add(child)
+        elif kind == "cancel":
+            if child not in own:
+                return f"a cancel only for a child of this attempt, got one for child {child}"
+            if answer in ("cancelled", "not open"):
+                own.discard(child)
+            if answer == "cancelled":
+                resting.discard(child)
+        elif kind == "report":
+            report = next(reports)
+            if event["state"] == "STOPPED":
+                continue
+            wrong = broken_report(report, asked, filled)
+            if wrong:
+                return wrong
+            if own & resting and not halted:
+                return f"no child of its own open at the end, got {sorted(own & resting)}"
+    return ""
+
+
+def broken_report(report: dict[str, Any], asked: set[int], filled: set[int]) -> str:
+    """A run that was not stopped: what it did not hand over is not sent, and it is DONE only with all
+    of its quantity."""
+    for row in report["slices"]:
+        if (row["plan_status"] == "not_sent") == (row["index"] in asked):
+            return f"not_sent for all but {sorted(asked)}, got {row['plan_status']}"
+    qty = sum(Decimal(row["qty"]) for row in report["slices"] if row["index"] in asked & filled)
+    state = "DONE" if qty == Decimal(report["qty"]) else "EXPIRED"
+    if (report["state"], Decimal(report["filled_qty"])) != (state, qty):
+        return f"{state} with {qty} filled, got {report['state']} with {report['filled_qty']}"
+    return ""
+
+
+SLOW_DATA = Story("market", 1, {("snapshot", 1): "slow"})
+SLOW_ALGORITHM = Story("twap", 2, {("decide", 3): "slow"})
+SLOW_CANCEL = Story(EXTERNAL, 2, {("cancel", 1): "slow"})
+
+
+@pytest.mark.parametrize(
+    ("story", "sent", "filled"),
+    [
+        pytest.param(SLOW_DATA, 0, 0, id="slow market data"),
+        pytest.param(SLOW_ALGORITHM, 1, 1, id="slow algorithm"),
+        pytest.param(SLOW_CANCEL, 1, 0, id="slow cancel"),
+    ],
+)
+def test_a_child_held_back_at_the_window_end_expires(story: Story, sent: int, filled: int) -> None:
+    """The wait before the last child passes the window's end: that child is not sent, and the run ends
+    like any other whose window is over."""
+    world = World(story.algo, story.slices, story.plan)
+    attempt = world.start()
+    assert [index_of(ask.client_order_id) for ask in world.book.asks] == list(range(sent))
+    assert attempt.end == "EXPIRED"
+    assert Decimal(attempt.report["filled_qty"]) == filled
+    assert attempt.report["slices"][-1]["plan_status"] == "not_sent"
+    assert attempt.report["errors"][-1]["code"] == "EXEC_UNFILLED"
+    assert world.events[-2] == {"event": "row", "row": "run_expired"}
+    assert world.resting() == []
+
+
+@every(
+    drawn(late_story, 32),
+    SLOW_DATA,
+    SLOW_ALGORITHM,
+    SLOW_CANCEL,
+    Story("market", 1, {("snapshot", 1): "at the end"}),
+    Story("market", 1, {("snapshot", 1): "a second before the end"}),
+    Story(EXTERNAL, 2, {("open_orders", 1): "slow"}),
+    Story("limit", 1, {("submit", 1): "slow"}),
+)
+def test_exe_r10_no_child_is_handed_over_after_the_window(story: Story) -> None:
+    world = story.play()
+    wrong = broken_window(world)
+    assert not wrong, f"EXE-R10: {story.text()}, expected {wrong}"
+
+
+@pytest.mark.parametrize(("moment", "sent"), [("a second before the end", 1), ("at the end", 0)])
+def test_the_window_end_itself_is_too_late(moment: str, sent: int) -> None:
+    world = Story("market", 1, {("snapshot", 1): moment}).play()
+    assert (world.book.now - world.end, len(world.book.orders)) == (TIMES[moment], sent)
+
+
 # ---------------------------------------------------------------------- EXE-R2
 
 
@@ -271,14 +396,6 @@ def test_a_rerun_after_the_window_leaves_no_child_resting() -> None:
     world = Story("limit", 1, {("submit", 1): "dies after", ("start", 2): "slow"}, 2).play()
     assert world.book.attempts[1].end == "EXPIRED"
     assert world.resting() == []
-
-
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=f"known broken: {WINDOW_END}, case D")
-def test_no_child_is_sent_after_the_window() -> None:
-    """The market data takes longer than the window: the order goes out ten minutes after its end."""
-    world = Story("market", 1, {("snapshot", 1): "slow"}).play()
-    late = [ask.at - world.end for ask in world.book.asks if ask.at >= world.end]
-    assert late == []
 
 
 @pytest.mark.xfail(
