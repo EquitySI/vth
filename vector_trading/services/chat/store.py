@@ -27,6 +27,7 @@ from vector_trading.services.chat.records import (
     parse_stamp,
     stamp,
 )
+from vector_trading.services.sqlite_wait import WAIT_SECONDS, begin_write
 
 __all__ = ["ChatStore", "HomeDefaults", "Message", "Session"]
 
@@ -41,7 +42,7 @@ class ChatStore:
 
     def _connect(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self.db_path))
+        conn = sqlite3.connect(str(self.db_path), timeout=WAIT_SECONDS)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
         return conn
@@ -52,7 +53,7 @@ class ChatStore:
         conn = self._connect()
         conn.isolation_level = None
         try:
-            conn.execute("BEGIN IMMEDIATE;")
+            begin_write(conn)
             try:
                 yield conn
             except BaseException:

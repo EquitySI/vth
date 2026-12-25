@@ -197,6 +197,24 @@ def test_an_old_database_opens_behind_a_slow_writer(tmp_path: Path) -> None:
     writer.close()
 
 
+def test_a_chat_is_read_and_written_behind_a_slow_writer(tmp_path: Path) -> None:
+    """A commit that waits for the disk keeps the readers out too (``EXCLUSIVE``)."""
+    store = ChatStore(tmp_path / "chat.sqlite3")
+    chat = store.create_session(harness="agy", model="m", title="before").id
+    with sqlite3.connect(store.db_path, isolation_level=None) as writer:
+        writer.execute("BEGIN EXCLUSIVE;")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            read = pool.submit(store.get_session, chat)
+            added = pool.submit(store.add_message, chat, "user", "hello")
+            time.sleep(HELD_SECONDS)
+            writer.execute("ROLLBACK;")
+            found = read.result()
+            added.result()
+    writer.close()
+    assert found is not None and found.title == "before"
+    assert [m.content for m in store.get_messages(chat)] == ["hello"]
+
+
 def test_an_old_database_is_upgraded_in_one_write_transaction(tmp_path: Path) -> None:
     """One commit, so the callers wait for the disk once and not once for each statement."""
     from vector_trading.services.chat import schema
