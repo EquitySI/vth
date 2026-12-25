@@ -8,7 +8,9 @@ and the caller's cancellation, and records the final line of ``runs/<bot_id>.jso
 
 The child is the user's own ``vth``: the bot scope applies to the turn because the child starts the
 harness with ``VT_BOT_ID`` and ``VT_BOT_ORIGIN=schedule``. The runner itself never loads an agent
-harness and never writes the prompt into an argv, a log line or a run record.
+harness and never writes the prompt into an argv, a log line or a run record. A turn in which an
+order command was refused or failed does not end ``ok``: the run fails with
+``SCHEDULE_ORDER_REFUSED`` and raises one alert (FINAL-54).
 
 A command schedule runs through :class:`CommandRunner`: the same claim, run lines, state update and
 audit line, plus the command's exit code and its run log in the final line. When its schedule names
@@ -29,10 +31,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final, Protocol
 
+from vector_trading.connectors import trail
 from vector_trading.services.bots._lock import FileLock
-from vector_trading.services.bots.audit import BotAudit
+from vector_trading.services.bots.audit import BotAudit, format_audit_timestamp
 from vector_trading.services.bots.authority import origin_of
 from vector_trading.services.bots.command_runner import CommandRunner
+from vector_trading.services.bots.demo_trade import TARGET_OF
 from vector_trading.services.bots.errors import (
     BotInvalid,
     BotNotFound,
@@ -465,12 +469,16 @@ class Runner:
             prompt = str(schedule["prompt"])
             argv = self._argv(request, schedule)
             child_env = self._environment()
+            since = format_audit_timestamp(self._clock())
             try:
                 child = self._spawn(argv, child_env, prompt.encode("utf-8"))
             except Exception as exc:
                 error = {"code": "SCHEDULE_FAILED", "message": str(exc)}
             else:
                 status, error, session_id, message_id, harness = self._run_child(child, schedule)
+                refused_order = self._refused_order(request, str(started["run_id"]), since)
+                if refused_order is not None and status == "ok":
+                    status, error = "failed", refused_order
 
         finished_at = _timestamp(self._clock)
         final_record: dict[str, Any] = {key: started.get(key) for key in RUN_FIELDS}
@@ -680,6 +688,46 @@ class Runner:
             message_id,
             harness,
         )
+
+    def _refused_order(self, request: RunRequest, run_id: str, since: str) -> dict[str, str] | None:
+        """The error of a turn whose order commands did not all go through, after its one alert.
+
+        It asks the bots audit (every order command of this bot in a scheduled turn since
+        ``since``: what the scope refused and what ended with an error) and the account trail
+        (every order of this run). What cannot be read is logged and changes no run.
+        """
+        bot = request.bot_id
+        try:
+            lines = self.audit.read(sys.maxsize, "father" if bot == "father" else f"bot:{bot}")
+            failed = [
+                line
+                for line in lines
+                if line.get("ok") is False
+                and line.get("origin") == "schedule"
+                and line.get("command") in TARGET_OF
+                and str(line.get("ts")) >= since
+            ]
+            codes = [str(line["code"]) for line in reversed(failed) if line.get("code")]
+            codes += trail.run_errors(self.home / "connectors", f"bot:{bot}", run_id)
+            if not failed and not codes:
+                return None
+            command = str(failed[-1]["command"]) if failed else "order"
+            from vector_trading.services.alert_check import scheduled_order_refused
+            from vector_trading.services.alerts import AlertStore
+            from vector_trading.services.settings import load_settings
+
+            message = scheduled_order_refused(
+                AlertStore(load_settings(self._environment()).db_path, self._clock),
+                bot,
+                request.schedule_id,
+                command,
+                codes[0] if codes else None,
+                run_id,
+            )
+        except Exception as exc:
+            _LOG.warning("the orders of run %s were not checked: %s", run_id, type(exc).__name__)
+            return None
+        return {"code": "SCHEDULE_ORDER_REFUSED", "message": message}
 
     # -- final state and audit -----------------------------------------------------------------
 

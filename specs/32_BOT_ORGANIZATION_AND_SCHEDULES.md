@@ -1560,6 +1560,13 @@ class Child(Protocol):
    `{"code": "CANCELLED", "message": "the run was cancelled"}`.
 8. Exit code 0 with a `result`: `ok`. An `error` event: `failed` with that error. Non-zero exit
    without an event: `failed`, `{"code": "SCHEDULE_FAILED", "message": <redacted stderr tail>}`.
+   A turn in which an order command (`connectors submit`, `cancel` or `halt`, `live run`, `exec run`)
+   was refused or failed is not `ok`: `failed` with `{"code": "SCHEDULE_ORDER_REFUSED", "message":
+   <the text of the alert>}`. The runner finds it in the audit lines of this bot with origin
+   `schedule` since the turn began and in the account trail rows of this run. It raises one alert
+   `run_failed` for the run, however many orders were refused, with the bot, the schedule, the
+   command and the reason, and no account name. An earlier error or a timeout stays the run's error
+   and gets the alert too. The scheduler does not run the turn again.
 9. Final line, state update, one audit line (13.4), release the claim, `on_event({"event": "run",
    "run": <final RunInfo>})` when set.
 
@@ -1577,6 +1584,8 @@ skipped: its worker may still run it, and the recovery of dispatched jobs ends i
   do not apply.
 - A run started from the phone (run now through `vth serve --remote`) is still a `schedule`-origin
   turn: the phone can start only a prompt that someone stored at the PC.
+- An order on a proved demo account is sent with nobody asked, and its trail names the schedule and
+  the run ([Spec 33](33_LIVE_CONNECTORS.md) section 14.10).
 - Commands refused with `BOT_CONFIRM_REQUIRED` in a scheduled turn are reported in the bot's
   reply, which the user reads in the session later.
 
@@ -2048,7 +2057,7 @@ New classes in `services/bots/errors.py` (subclasses of `BotError`, exit 1), add
 New reasons of existing codes: `BOT_FORBIDDEN` `department`, `self`, `schedule`, `terminal`
 (10.16); `BOT_CONFIRM_REQUIRED` `frequency`, `schedule`, `terminal` (5.3); `BOT_INVALID` `builtin`;
 `SCHEDULE_INVALID` `kind`, `command`, `on` (7.2, 10.6), `run`, `log` (10.17). Run-record error codes
-that are not exceptions: `SCHEDULE_TIMEOUT`, `SCHEDULE_INTERRUPTED`, `SCHEDULE_FAILED`, and for a run
+that are not exceptions: `SCHEDULE_TIMEOUT`, `SCHEDULE_INTERRUPTED`, `SCHEDULE_FAILED`, `SCHEDULE_ORDER_REFUSED`, and for a run
 on a worker `PLACEMENT_REFUSED`, `LOST`, `IMPORT_FAILED`, `IMPORT_REFUSED`.
 
 ### 10.15 `board` (D-129)
