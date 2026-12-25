@@ -215,7 +215,7 @@ def test_chat_with_a_bot_runs_pbt_under_the_bot_scope(tmp_path: Path) -> None:
     assert refused == {"bots show": "BOT_FORBIDDEN", "runs delete": "BOT_FORBIDDEN"}
 
 
-# -- a scheduled turn trades (FINAL-54) -------------------------------------------------------------
+# -- a scheduled turn trades (FINAL-54) and reads what became of it (FINAL-58) -----------------------
 
 ACCOUNT = "binance-demo:main"
 ORDER = {
@@ -228,10 +228,15 @@ ORDER = {
     "tif": "GTC",
 }
 
+SUBMIT = ["connectors", "submit", ACCOUNT, "--order", "-", "--live", "--json"]
+
 #: Python loads this module at the start of every ``vth`` process of the test: below ``httpx``, the
-#: venue's mock answers in place of the network, and each request is one line of a shared file.
+#: venue's mock answers in place of the network, and each request is one line of a shared file. An
+#: order that one process sent is filled for the next one.
 STAND_IN_VENUE = """
+import os
 import time
+from urllib.parse import parse_qsl
 
 import httpx
 
@@ -245,15 +250,24 @@ async def answer(self, request):
         httpx.stand_in = BinanceMock()
         balances = [{"asset": "USDT", "free": "100000.0", "locked": "0.0"}]
         httpx.stand_in.account_body = {**httpx.stand_in.account_body, "balances": balances}
+        for query in open(@ORDERS@, encoding="utf-8") if os.path.exists(@ORDERS@) else ():
+            order = dict(parse_qsl(query.strip()))
+            httpx.stand_in._post_order(order)
+            httpx.stand_in.fill_one([order["newClientOrderId"]])
+            balances.append({"asset": "BTC", "free": order["quantity"], "locked": "0.0"})
     httpx.stand_in.server_ms = int(time.time() * 1000)
-    return httpx.stand_in.handler(request)
+    answered = httpx.stand_in.handler(request)
+    if request.method == "POST" and answered.status_code == 200:
+        with open(@ORDERS@, "a", encoding="utf-8") as orders:
+            orders.write(request.url.query.decode() + "\\n")
+    return answered
 
 
 httpx.AsyncHTTPTransport.handle_async_request = answer
 """
 
-#: A harness whose turn sends the order ``@TIMES@`` times and says nothing about it. ``-IS`` keeps the
-#: stand-in venue out of it: vth waits 2 s for ``--version``, and importing ``httpx`` takes part of that.
+#: A harness whose turn runs the ``vth`` lines ``@CALLS@`` and says nothing about them, with the order
+#: on their standard input. ``-IS`` keeps the stand-in venue out of it: vth waits 2 s for ``--version``, and importing ``httpx`` takes part of that.
 TRADING_CLAUDE = """#!@PYTHON@ -IS
 import json
 import os
@@ -267,14 +281,13 @@ if "--version" in sys.argv:
 env = {**os.environ, "PYTHONPATH": @PATHS@}
 calls = [
     subprocess.run(
-        [sys.executable, "-m", "vector_trading.cli.main", *"connectors submit".split(), @ACCOUNT@,
-         "--order", "-", "--live", "--json"],
+        [sys.executable, "-m", "vector_trading.cli.main", *words],
         env=env, input=json.dumps(@ORDER@), capture_output=True, text=True, check=False,
-    ).stdout
-    for _ in range(@TIMES@)
+    )
+    for words in @CALLS@
 ]
 with open(@RECORD@, "w", encoding="utf-8") as record:
-    json.dump([json.loads(call) for call in calls], record)
+    json.dump([[call.returncode, call.stdout] for call in calls], record)
 print(json.dumps({"type": "system", "subtype": "init", "session_id": "conv-trade"}), flush=True)
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False,
     "result": "done", "session_id": "conv-trade"}), flush=True)
@@ -284,18 +297,20 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False,
 class _Desk:
     """One home with a demo account, a trading bot with one schedule, and the wire."""
 
-    def __init__(self, folder: Path, bot: str, times: int) -> None:
+    def __init__(self, folder: Path, bot: str, calls: list[list[str]]) -> None:
         self.home, self.bot = folder / "home", bot
         self.wire, self.record = folder / "wire.txt", folder / "calls.json"
         site = folder / "site"
         site.mkdir()
         wire = json.dumps(str(self.wire))
-        (site / "sitecustomize.py").write_text(STAND_IN_VENUE.replace("@WIRE@", wire))
+        orders = json.dumps(str(folder / "orders.txt"))
+        stand_in = STAND_IN_VENUE.replace("@WIRE@", wire).replace("@ORDERS@", orders)
+        (site / "sitecustomize.py").write_text(stand_in)
         self.paths = os.pathsep.join([str(site), str(REPO_ROOT)])
         script = TRADING_CLAUDE
         for name, value in {
-            "PYTHON": sys.executable, "PATHS": repr(self.paths), "ACCOUNT": repr(ACCOUNT),
-            "ORDER": repr(ORDER), "TIMES": str(times), "RECORD": repr(str(self.record)),
+            "PYTHON": sys.executable, "PATHS": repr(self.paths), "ORDER": repr(ORDER),
+            "CALLS": repr(calls), "RECORD": repr(str(self.record)),
         }.items():  # fmt: skip
             script = script.replace(f"@{name}@", value)
         program = folder / "claude.py"
@@ -376,16 +391,19 @@ class _Desk:
         lines = self.wire.read_text().splitlines() if self.wire.exists() else []
         return [line for line in lines if not line.startswith("GET ")]
 
+    def outputs(self) -> list[tuple[int, str]]:
+        """The exit code and the standard output of each line of the turn."""
+        return [(code, out) for code, out in json.loads(self.record.read_text())]
+
     def calls(self) -> list[dict[str, Any]]:
-        found: list[dict[str, Any]] = json.loads(self.record.read_text())
-        return found
+        return [json.loads(out) for _, out in self.outputs()]
 
 
 @pytest.mark.parametrize("bot", ["trader", "father"])
 def test_a_scheduled_turn_sends_one_order_on_a_demo_account_with_nobody_asked(
     tmp_path: Path, bot: str
 ) -> None:
-    desk = _Desk(tmp_path, bot, times=1)
+    desk = _Desk(tmp_path, bot, [SUBMIT])
     run = desk.turn()
     (call,) = desk.calls()
     assert call["ok"] is True, call
@@ -403,7 +421,7 @@ def test_a_scheduled_turn_sends_one_order_on_a_demo_account_with_nobody_asked(
 def test_the_same_turn_on_a_live_account_sends_nothing_and_raises_one_alert(
     tmp_path: Path, bot: str
 ) -> None:
-    desk = _Desk(tmp_path, bot, times=3)
+    desk = _Desk(tmp_path, bot, [SUBMIT] * 3)
     desk.make_live()
     run = desk.turn()
     assert [call["error"]["code"] for call in desk.calls()] == ["BOT_FORBIDDEN"] * 3
@@ -416,3 +434,63 @@ def test_the_same_turn_on_a_live_account_sends_nothing_and_raises_one_alert(
     # The next run is another event: it raises its own alert.
     assert desk.turn()["run_id"] != run["run_id"]
     assert desk.vth("alerts", "list")["data"]["items"][0]["ref"] != run["run_id"]
+
+
+#: What an agent does that knows only the instructions: ask for help, send, and read.
+PLAIN_WORDS = [
+    *([*path.split(), "--help"] for path in ("connectors submit", "connectors cancel", "exec run")),
+    SUBMIT,
+    *(["connectors", name, ACCOUNT, "--json"] for name in ("orders", "fills", "account", "log")),
+]
+
+
+@pytest.mark.parametrize("bot", ["trader", "father"])
+def test_a_scheduled_turn_asks_for_help_sends_one_order_and_reads_its_fill(
+    tmp_path: Path, bot: str
+) -> None:
+    desk = _Desk(tmp_path, bot, PLAIN_WORDS)
+    run = desk.turn()
+    asked, told = desk.outputs()[:3], [json.loads(out) for _, out in desk.outputs()[3:]]
+    assert [code for code, _ in desk.outputs()] == [0] * len(PLAIN_WORDS), desk.outputs()
+    assert all("Usage:" in out and "--json" in out for _, out in asked)
+    assert "--order" in asked[0][1]
+    sent, orders, fills, account, log = (envelope["data"] for envelope in told)
+    assert sent["ack"]["status"] == "NEW"
+    assert orders["open_orders"] == []
+    assert [row["client_order_id"] for row in orders["history"]] == ["turn-1"]
+    assert [(fill["client_order_id"], fill["qty"]) for fill in fills["fills"]] == [
+        ("turn-1", "0.001")
+    ]
+    assert account["key"] == ACCOUNT
+    assert "turn-1" in [item.get("client_order_id") for item in log["items"]]
+
+    assert desk.sent() == ["POST demo-api.binance.com /api/v3/order"]
+    hosts = {line.split()[1] for line in desk.wire.read_text().splitlines()}
+    assert hosts == {"demo-api.binance.com"}
+    assert (run["status"], run["error"]) == ("ok", None)
+    assert desk.vth("alerts", "list")["data"]["items"] == []
+
+    # The turn was told that it may, in the file its harness reads.
+    told_so = (desk.home / "bots" / bot / "CLAUDE.md").read_text(encoding="utf-8")
+    assert "vth connectors submit <connector>:<account>" in told_so
+    assert ACCOUNT not in told_so
+
+
+@pytest.mark.parametrize("bot", ["trader", "father"])
+def test_the_same_turn_on_a_live_account_reads_nothing_and_raises_one_alert(
+    tmp_path: Path, bot: str
+) -> None:
+    desk = _Desk(tmp_path, bot, PLAIN_WORDS)
+    desk.make_live()
+    run = desk.turn()
+    codes = [code for code, _ in desk.outputs()]
+    assert codes[:4] == [0, 0, 0, 1], desk.outputs()
+    if bot != "father":  # the chief of staff keeps its answer: it could read this account before
+        refusals = [json.loads(out)["error"]["code"] for _, out in desk.outputs()[3:]]
+        assert refusals == ["BOT_FORBIDDEN"] * 5
+    assert not desk.wire.exists()
+    assert (run["status"], run["error"]["code"]) == ("failed", "SCHEDULE_ORDER_REFUSED")
+    (alert,) = desk.vth("alerts", "list")["data"]["items"]
+    assert (alert["kind"], alert["ref"], alert["count"]) == ("run_failed", run["run_id"], 1)
+    told_so = (desk.home / "bots" / bot / "CLAUDE.md").read_text(encoding="utf-8")
+    assert "vth connectors submit" not in told_so

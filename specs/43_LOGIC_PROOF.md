@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders (FINAL-54), the rules of who may order (FINAL-5501) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders (FINAL-54, FINAL-58), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501) |
 | **Code** | `logic.json`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -44,7 +44,7 @@ has property tests and planted faults but no Lean proof.
 
 ## 3. The rules
 
-Every rule holds. Section 3.5 says what happens to one that the code breaks.
+Every rule holds. Section 3.7 says what happens to one that the code breaks.
 
 ### 3.1 The execution plan
 
@@ -146,26 +146,24 @@ above 0 for a write.
 | ID | Rule |
 |---|---|
 | `AGT-R1` | An agent's order or cancel reaches a venue only if the stored account is proved to be a demo account when the scope decides and again when the write leaves, with `VT_DEMO_ONLY` on, off or unset |
-| `AGT-R2` | For an account that is not proved to be a demo account the scope's answer to `connectors submit`, `connectors cancel`, `connectors halt`, `live run` and `exec run` is the one without the demo rule, for every caller and origin; an answer that differs lets the command run on the demo account it names and on no other. A line that names the account twice keeps the earlier answer too |
-| `AGT-R3` | A scheduled turn in which an order command was refused or failed raises exactly one alert, whatever the number of commands, and its run is not `ok`. A turn without one raises none and keeps its status |
+| `AGT-R2` | For an account that is not proved to be a demo account the scope's answer to `connectors submit`, `connectors cancel`, `connectors halt`, `live run` and `exec run`, and to `connectors orders`, `connectors fills`, `connectors positions`, `connectors account` and `connectors log`, is the one without the demo rule, for every caller and origin; an answer that differs lets the command run on the demo account it names and on no other, or prints the help of one of the first five, which opens no account. A line that names the account twice keeps the earlier answer too. The instructions of a bot offer trading only while a proved demo account with a cap is stored |
+| `AGT-R3` | A scheduled turn in which an order command was refused or failed raises exactly one alert, whatever the number of commands, and its run is not `ok`. A turn without one raises none and keeps its status. A line that asks for the help of an order command is no order command |
 
 The states of AGT-R1 and AGT-R3 are few, so their tests run every one: each way an account stops being
-a demo account, before the call and during each request of it. The command lines of AGT-R2 are drawn. Not
-covered: a venue's own behaviour, and a change while the write is on its way.
+a demo account, before the call and during each request of it. The command lines of AGT-R2 are drawn, and
+the command's own parser says what each of them would do. Not covered: a venue's own behaviour, a change
+while the write is on its way, and a change between the scope's check and a read.
 
-### 3.5 A known broken rule
+### 3.5 A used-up limit of DNSE
 
-A rule that the code is known to break keeps its text and is **known broken**. Its bug is in the
-model too, where the rule has one: Lean refutes the rule with the case that breaks it, and the TLA+
-checker finds the story that does.
-`known_broken` in `logic.json` holds the link of the open issue. An ordinary `pytest` run skips the
-rule's test and prints the link; the gate runs the test and expects it to fail. Because one failure
-says nothing about the rest, a second rule states the same for every case in which the bug plays no
-part, as EXE-R9 did for EXE-R1, EXE-R6 for EXE-R4, and EXE-R8 for EXE-R5 and EXE-R7.
+| ID | Rule |
+|---|---|
+| `DNS-R1` | An order or a cancel that DNSE refuses for a limit (HTTP 429, or HTTP 403 with code `OA-401`) is requested exactly once: neither the connector nor the service sends it again, and a further submit of the same id sends nothing |
+| `DNS-R2` | The trading token is kept after every answer of a limit and is used by the next order without a new OTP. An order or a cancel that DNSE refuses with HTTP 401, or with HTTP 403 and another code or none, drops it, and nothing is sent until the `otp` step is done again |
+| `DNS-R3` | A failed answer of DNSE is the rate-limit error exactly for HTTP 429 and for HTTP 403 with code `OA-401`, whatever the request was. HTTP 401, and HTTP 403 with another code or none, stay a refused key |
 
-Whoever fixes the bug changes the model with the code, proves the rule in place of its refutation,
-removes both marks (`known_broken` in `logic.json` and on the test) and runs `make logic-save`. Until
-then the saved answers or runs fail, on purpose. Cases marked `xfail` lose their marks with the fix too.
+The tests are in `tests/logic/test_dnse_limit_rules.py`, on the repository's DNSE mock. Not covered: what
+DNSE itself does with an order it refuses for a limit.
 
 ### 3.6 Who may order
 
@@ -188,6 +186,20 @@ finite, so every pair runs; account documents, URLs, order values, installs and 
 drawn. A finite table needs no Lean proof. An install does not carry its manifest, so ORD-R7 reads the
 hosts that the class declares, which the checker compares with the manifest. Not covered: a venue's own
 behaviour, and a change while the write is on its way.
+
+### 3.7 A known broken rule
+
+A rule that the code is known to break keeps its text and is **known broken**. Its bug is in the
+model too, where the rule has one: Lean refutes the rule with the case that breaks it, and the TLA+
+checker finds the story that does.
+`known_broken` in `logic.json` holds the link of the open issue. An ordinary `pytest` run skips the
+rule's test and prints the link; the gate runs the test and expects it to fail. Because one failure
+says nothing about the rest, a second rule states the same for every case in which the bug plays no
+part, as EXE-R9 did for EXE-R1, EXE-R6 for EXE-R4, and EXE-R8 for EXE-R5 and EXE-R7.
+
+Whoever fixes the bug changes the model with the code, proves the rule in place of its refutation,
+removes both marks (`known_broken` in `logic.json` and on the test) and runs `make logic-save`. Until
+then the saved answers or runs fail, on purpose. Cases marked `xfail` lose their marks with the fix too.
 
 ## 4. The gate
 

@@ -645,3 +645,54 @@ def test_scopes_read_the_whole_registry_after_a_run_registered_one_word(tmp_path
     assert report["paths"] == expected_paths
     assert report["remote"] == expected_remote
     assert ["bots schedules run", 3] in report["paths"]
+
+
+ACCOUNT_NEEDED = "the line must name a demo account as <connector>:<account>"
+
+
+def test_an_order_command_without_an_account_says_what_the_line_must_name(tmp_path: Path) -> None:
+    """FINAL-58: the refusal shows the way instead of ending it; every other refusal stays."""
+    home, _ = _setup_home(tmp_path)
+    submit = ["connectors", "submit", "--order", "-", "--live"]
+    for bot in ("analyst", "father"):
+        refused = _run_pbt(*submit, "--json", home=home, bot_id=bot, stdin="{}")
+        assert refused.returncode == 1
+        assert json.loads(refused.stdout)["error"] == {
+            "code": "BOT_FORBIDDEN",
+            "message": f"'connectors submit' is not allowed for bot '{bot}' (command): "
+            f"{ACCOUNT_NEEDED}",
+            "details": {"command": "connectors submit", "reason": "command", "bot": bot},
+        }
+    text = _run_pbt("live", "run", "--alpha", "a", home=home, bot_id="analyst")
+    assert ACCOUNT_NEEDED in text.stderr
+    assert text.stderr.splitlines()[-1] == "Fix: read the form with: vth live run --help"
+
+    for bot, origin, words in (
+        ("analyst", None, ["connectors", "submit", "binance:main", "--order", "-"]),
+        ("analyst", None, ["connectors", "orders"]),
+        ("analyst", None, ["connectors", "submit", "--nope"]),
+        ("analyst", "remote", submit),
+        ("isolated", None, submit),
+        ("father", None, ["connectors", "cancel"]),
+    ):
+        old = _run_pbt(*words, home=home, bot_id=bot, origin=origin, stdin="{}")
+        assert old.returncode == 1
+        assert ACCOUNT_NEEDED not in old.stderr, (bot, words)
+        assert f"Fix: {FIX_CONFIRM if bot == 'father' else FIX_FORBIDDEN}" in old.stderr
+
+
+def test_the_help_of_an_order_command_is_printed_and_audited_as_help(tmp_path: Path) -> None:
+    home, _ = _setup_home(tmp_path)
+    shown = _run_pbt(
+        "connectors", "submit", "--help", home=home, bot_id="analyst", origin="schedule"
+    )
+    assert shown.returncode == 0, shown.stderr
+    assert "--order" in shown.stdout
+    refused = _run_pbt("exec", "run", "--help", home=home, bot_id="isolated", origin="schedule")
+    assert refused.returncode == 1
+    assert not (home / "connectors").exists()
+    entries = BotAudit(bots_root(home), _clock).read(limit=5)
+    assert [(e["kind"], e["command"], e["ok"]) for e in entries if e["kind"] != "mutation"] == [
+        ("refused", "exec run --help", False),
+        ("command", "connectors submit --help", True),
+    ]

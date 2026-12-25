@@ -30,6 +30,8 @@ from vector_trading.services.bots.scopes import (
     check_bot,
     check_father,
     check_head,
+    lacks_demo_account,
+    order_help,
     resolve_command_path,
 )
 from vector_trading.services.remote import scopes as _remote_scopes  # noqa: F401
@@ -39,6 +41,10 @@ FIX_FORBIDDEN_HEAD: Final = (
     "a head works only on its own department; ask the chief of staff or the user"
 )
 FIX_CONFIRM: Final = "ask the user to run the command shown above"
+FIX_ACCOUNT: Final = "read the form with: vth {command} --help"
+
+#: Added to the refusal of an order command whose line names no account (FINAL-58).
+NAME_ACCOUNT: Final = "the line must name a demo account as <connector>:<account>"
 
 _ID_RE: Final = re.compile(r"\A(?!.*--)[a-z][a-z0-9-]{0,30}[a-z0-9]\Z", re.ASCII)
 _RESERVED_NON_FATHER: Final = frozenset(
@@ -358,10 +364,19 @@ def _fix_text(role: str, exc: BotError) -> str:
     return FIX_FORBIDDEN
 
 
-def _print_refusal_and_exit(argv: list[str], exc: BotError, role: str) -> None:
+def _audited(command: str | None, argv: list[str]) -> str | None:
+    """The command path of an audit line. A line that asks for the help of an order command says so:
+    it is no order, and the schedule runner looks for orders (Spec 32 section 8.7)."""
+    return command if order_help(argv) is None else f"{command} --help"
+
+
+def _print_refusal_and_exit(
+    argv: list[str], exc: BotError, role: str, needs_account: str | None
+) -> None:
+    message = str(exc) if needs_account is None else f"{exc}: {NAME_ACCOUNT}"
     error: dict[str, Any] = {
         "code": exc.code,
-        "message": str(exc),
+        "message": message,
         "details": dict(exc.details),
     }
     envelope = runner.error_envelope(error)
@@ -372,7 +387,11 @@ def _print_refusal_and_exit(argv: list[str], exc: BotError, role: str) -> None:
         sys.stdout.write(runner.dumps(envelope) + "\n")
         sys.stdout.flush()
     else:
-        fix = _fix_text(role, exc)
+        fix = (
+            _fix_text(role, exc)
+            if needs_account is None
+            else FIX_ACCOUNT.format(command=needs_account)
+        )
         sys.stderr.write(f"Error [{error['code']}]: {error['message']}\nFix: {fix}\n")
         sys.stderr.flush()
     raise SystemExit(1)
@@ -389,6 +408,7 @@ def enforce(argv: list[str], environ: Mapping[str, str]) -> None:
     home_raw = environ.get("VT_HOME", "").strip()
     resolved_cmd, _ = resolve_command_path(argv)
     role = "chief" if bot_id == "father" else "worker"
+    bot: dict[str, str] | None = None
 
     try:
         if not home_raw:
@@ -411,8 +431,15 @@ def enforce(argv: list[str], environ: Mapping[str, str]) -> None:
         cmd_name = exc.details.get("command") or resolved_cmd or None
         target = _extract_target(cmd_name, argv)
         duration_ms = int((time.perf_counter() - t0) * 1000)
-        _write_refused_audit(home_raw, bot_id, origin, cmd_name, target, exc.code, duration_ms)
-        _print_refusal_and_exit(argv, exc, role)
+        _write_refused_audit(
+            home_raw, bot_id, origin, _audited(cmd_name, argv), target, exc.code, duration_ms
+        )
+        needs_account = (
+            lacks_demo_account(argv, bot, origin)
+            if isinstance(exc, BotForbidden) and bot is not None
+            else None
+        )
+        _print_refusal_and_exit(argv, exc, role, needs_account)
 
 
 def record_command(
@@ -436,7 +463,7 @@ def record_command(
         kind="command",
         actor=_actor_of(bot_id),
         origin=origin_of(environ),
-        command=resolved_cmd,
+        command=_audited(resolved_cmd, argv),
         target=target,
         ok=exit_code == 0,
         code=None,
@@ -446,9 +473,11 @@ def record_command(
 
 
 __all__ = [
+    "FIX_ACCOUNT",
     "FIX_CONFIRM",
     "FIX_FORBIDDEN",
     "FIX_FORBIDDEN_HEAD",
+    "NAME_ACCOUNT",
     "enforce",
     "record_command",
 ]
