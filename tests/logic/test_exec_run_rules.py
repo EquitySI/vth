@@ -537,6 +537,26 @@ def test_a_halted_rerun_lists_the_child_that_rests() -> None:
     assert again.report["slices"][0]["order_status"] == "NEW"
 
 
+def test_a_child_that_may_have_been_sent_is_not_called_unsent_in_silence() -> None:
+    """Child 0 is sent and cancelled by processes that die before they write it down: the venue shows
+    nothing of it. Child 1 was never priced."""
+    plan = {("submit", 1): "dies after", ("start", 2): "slow", ("cancel", 1): "dies after"}
+    world = World(EXTERNAL, 2, plan)
+    world.start()
+    world.start()
+    rows = world.start().report["slices"]
+    assert [row["plan_status"] for row in rows] == ["not_sent", "not_sent"]
+    assert "may have sent" in rows[0]["error"]
+    assert rows[1]["error"] is None
+
+
+def test_no_market_data_is_read_after_the_window() -> None:
+    """The last child is sent and the window is over: a failing read must not stop the cancels."""
+    world = World("limit", 1, {("submit", 1): "slow", ("snapshot", 2): "refused"})
+    assert world.start().end == "EXPIRED"
+    assert (world.book.calls["snapshot"], world.resting()) == (1, [])
+
+
 def test_a_cancel_the_venue_does_not_know_stops_the_run() -> None:
     """ORDER_UNKNOWN for a child that still rests is a venue error, not the end of the child."""
     world = World("limit", 1, {("cancel", 1): "unknown"})

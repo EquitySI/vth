@@ -366,8 +366,8 @@ class ExecutionRuntime:
         filled = Decimal("0")
         done = False
         if attempt > 1:
-            filled, per_child, open_status = await self._reconcile(parent, family)
-            done = filled == parent.qty and not open_status
+            filled, _per_child, _open = await self._reconcile(parent, family)
+            done = filled == parent.qty
         index = 0
         steps = 0
         while not done:  # a parent that is filled already has nothing left to send
