@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import re
+import shlex
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
+from vector_trading.connectors.credentials import AccountDocument, FileStore
+from vector_trading.connectors.demo_guard import DEMO_ENDPOINTS
+from vector_trading.connectors.models import Environment
 from vector_trading.services.bots.builtin import builtins_for
 from vector_trading.services.bots.content import BotContent, SkillInfo
 from vector_trading.services.bots.departments import Departments
@@ -20,6 +26,7 @@ from vector_trading.services.bots.instructions import (
     MEMORY_TRUNCATED_NOTICE,
     PLATFORM_BOT,
     PLATFORM_CHIEF,
+    PLATFORM_DEMO,
     PLATFORM_HEAD,
     SOUL_TRUNCATED_NOTICE,
     TAIL_MARKER,
@@ -619,3 +626,89 @@ def test_materialize_renders_a_head_and_demotion_removes_the_department(
     assert not (bot_dir / ".vt" / "skills" / "manage-department").exists()
     assert not (bot_dir / ".vt" / "skills" / "manage-bots").exists()
     assert (bot_dir / ".vt" / "skills" / "schedules" / "SKILL.md").is_file()
+
+
+# -- a stored demo account (FINAL-58) ----------------------------------------------------------------
+
+
+def _account(home: Path, connector: str, environment: Environment, cap: str | None = "50") -> None:
+    FileStore(home / "connectors", env={}).save(
+        AccountDocument(
+            connector,
+            "secret-desk",
+            environment,
+            created_at=FIXED,
+            updated_at=FIXED,
+            fields={"api_key": "key-of-the-desk"},
+            live_enabled=True,
+            max_order_value=None if cap is None else Decimal(cap),
+            caps_currency=None if cap is None else "USDT",
+        )
+    )
+
+
+def _instructions(store: BotStore, bot_id: str) -> str:
+    assert materialize(store.root, bot_id, "AGENTS.md") is None
+    return (store.root / bot_id / "AGENTS.md").read_text(encoding="utf-8")
+
+
+def test_the_instructions_offer_trading_only_while_a_demo_account_can_send(tmp_path: Path) -> None:
+    store, _ = _org(tmp_path)
+    store.create("blind", name="Blind", platform_access="none")
+    roles = ("scout", "lead", "father")
+    none = {bot: _instructions(store, bot) for bot in (*roles, "blind")}
+    assert not any("demo account" in text or "connectors" in text for text in none.values())
+
+    _account(tmp_path, "binance", Environment.LIVE)
+    _account(tmp_path, "nobody", Environment.SANDBOX)
+    _account(tmp_path, "dnse-sandbox", Environment.SANDBOX, cap=None)
+    assert {bot: _instructions(store, bot) for bot in none} == none
+
+    _account(tmp_path, "binance-demo", Environment.SANDBOX)
+    for bot in roles:
+        text = _instructions(store, bot)
+        platform, rest = text.split("# Platform\n", 1)[1].split("\n\n## Soul", 1)
+        assert platform.endswith("\n" + PLATFORM_DEMO.rstrip("\n")), bot
+        assert text.count(PLATFORM_DEMO) == 1
+        assert text.replace(PLATFORM_DEMO, "") == none[bot], rest
+        for private in ("secret-desk", "key-of-the-desk", "binance", "nobody", "50"):
+            assert private not in PLATFORM_DEMO
+    assert _instructions(store, "blind") == none["blind"]
+
+    # One file nobody can read is a doubt, and a doubt says nothing.
+    (tmp_path / "connectors" / "zz.enc").write_bytes(b"not a document")
+    assert {bot: _instructions(store, bot) for bot in none} == none
+
+
+def test_the_demo_text_is_the_one_of_the_specification_and_its_commands_work() -> None:
+    from vector_trading.connectors.service import _order_request
+    from vector_trading.services.bots import demo_trade, scopes
+
+    spec = SPEC.with_name("33_LIVE_CONNECTORS.md").read_text(encoding="utf-8")
+    section = spec.split("### 14.10 ", 1)[1].split("\n## ", 1)[0]
+    assert re.findall(r"```text\n(.*?)```", section, re.S) == [PLATFORM_DEMO]
+    assert not any(connector in PLATFORM_DEMO for connector in DEMO_ENDPOINTS)
+    assert "live account" not in PLATFORM_DEMO
+
+    lines = re.findall(r"`(?:echo '(\{.*?\})' \| )?vth ([^`]*)`", PLATFORM_DEMO)
+    seen = set()
+    for order, words in lines:
+        argv = shlex.split(words.replace("<connector>:<account>", "binance-demo:main"))
+        path, count = scopes.resolve_command_path(argv)
+        assert path is not None, words
+        seen.add(path)
+        command = scopes._command_of(path)
+        if argv[-1] == "--help":
+            assert demo_trade.asks_help(path, command, argv[count:])
+            continue
+        account = demo_trade.account_of(path, command, argv[count:])
+        assert account is not None and account.key == "binance-demo:main", words
+        with command.make_context(path.split()[-1], argv[count:]):
+            pass  # every required option is there
+        if order:
+            request = _order_request(json.loads(order.replace("<quantity>", "1")))
+            assert request.type.value == "MARKET"
+    assert seen == {
+        "connectors submit", "connectors cancel", "connectors orders", "connectors fills",
+        "connectors account", "connectors log",
+    }  # fmt: skip

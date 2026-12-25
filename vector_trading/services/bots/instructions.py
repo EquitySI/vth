@@ -29,6 +29,7 @@ from vector_trading.services.bots.content import (
     scan_skills,
     shared_skill_copies,
 )
+from vector_trading.services.bots.demo_trade import can_trade
 from vector_trading.services.bots.departments import Departments
 from vector_trading.services.bots.errors import (
     BotForbidden,
@@ -123,6 +124,25 @@ PLATFORM_BOT: Final = (
     "- In a turn started by a schedule (VT_BOT_ORIGIN is `schedule`) nobody answers: do"
     " not change schedules; say in your reply what the user should run.\n"
     '- Save a note with: vth bots memory append {id} -- "<note>"\n'
+)
+
+#: Added to the platform text of every role while a demo account is stored that can send (Spec 33
+#: section 14.10). It names no account: the user or the task does.
+PLATFORM_DEMO: Final = (
+    "- You may trade a demo account without asking the user, in a chat at the PC and in a turn"
+    " started by a schedule. The user or the task names it, as `<connector>:<account>`; vth proves"
+    " that it is a demo account and refuses every other one.\n"
+    '- Order: `echo \'{"client_order_id": "<new id>", "symbol": "<symbol>", "side": "BUY",'
+    ' "type": "MARKET", "qty": "<quantity>"}\' | vth connectors submit <connector>:<account>'
+    ' --order - --live`. A LIMIT order also has "limit_price" and "tif" ("GTC" or "DAY"). Without'
+    " `--live` nothing is sent. Give each order its own id.\n"
+    "- Cancel: `vth connectors cancel <connector>:<account> --client-order-id <id>`.\n"
+    "- What became of it: `vth connectors orders <connector>:<account>`,"
+    " `vth connectors fills <connector>:<account>`, `vth connectors account <connector>:<account>`"
+    " (cash and positions) and `vth connectors log <connector>:<account>`. An order answered with"
+    " PENDING may fill a moment later: read, do not send it again.\n"
+    "- Every option: `vth connectors submit --help`; `connectors cancel`, `connectors halt`,"
+    " `live run` and `exec run` have `--help` too.\n"
 )
 
 
@@ -241,14 +261,19 @@ def render_tail(
     role: Role,
     department: DepartmentView | None = None,
     builtins: Sequence[BuiltinSkill] = (),
+    demo_account: bool = False,
 ) -> str:
     """Render the generated tail of ``AGENTS.md``, the text after :data:`TAIL_MARKER`.
 
     Sections, in this order and one blank line apart: Platform, Soul, Department (heads only),
-    Skills, Memory. The text of the files is read as text, so a NUL byte is replaced.
+    Skills, Memory. The text of the files is read as text, so a NUL byte is replaced. With
+    ``demo_account`` the Platform section ends with :data:`PLATFORM_DEMO`.
     """
+    platform = _platform_text(bot, role, department)
+    if demo_account:
+        platform = f"{platform}\n{PLATFORM_DEMO}".rstrip("\n")
     blocks = [
-        f"# Platform\n{_platform_text(bot, role, department)}",
+        f"# Platform\n{platform}",
         _soul_section(_clean(soul)),
     ]
     if role == "head" and department is not None:
@@ -369,6 +394,7 @@ def materialize(root: Path, bot_id: str, file: str) -> str | None:
             role=info.role,
             department=department,
             builtins=effective,
+            demo_account=bot.platform_access == "read" and can_trade(root.parent),
         )
         agents = compose_agents(user, tail)
         _write_if_changed(directory / AGENTS_FILE, agents.encode("utf-8"))
@@ -389,6 +415,7 @@ __all__ = [
     "MEMORY_TRUNCATED_NOTICE",
     "PLATFORM_BOT",
     "PLATFORM_CHIEF",
+    "PLATFORM_DEMO",
     "PLATFORM_HEAD",
     "SOUL_TRUNCATED_NOTICE",
     "TAIL_MARKER",

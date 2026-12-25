@@ -587,13 +587,16 @@ reference from `MOBILE`), plus `ta list` (0 positionals, `--query str`), `series
 Built with [Spec 40](40_STRATEGIES.md) section 10.4, under the same `platform_access: "read"`:
 `strategies diff` (2 positionals, none) and `alphas versions` (1, none), rules of their own since
 neither is in the `mobile` scope; a bot reads a fit or a look with `runs show` and `runs series`,
-which are above. `strategies list`, `show` and `history` stay refused: they name accounts, which no
-bot reads ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md) keeps `account` out of the chat too).
+which are above. `strategies list`, `show` and `history` stay refused: they name accounts, and a bot
+reads a demo account only, by the commands below ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md) keeps
+`account` out of the chat too).
 
 `connectors submit`, `connectors cancel`, `connectors halt`, `live run` and `exec run` run only on an
 account that is proved to be a demo account, with `platform_access: "read"` and an origin other than
 `remote` ([Spec 33](33_LIVE_CONNECTORS.md) section 14.10). They are in no table: the account decides,
-not the command, and on any other account they are refused as everything below.
+not the command, and on any other account they are refused as everything below. The same holds for
+`connectors orders`, `connectors fills`, `connectors account` and `connectors log`. The help of the five
+order commands (`--help`) needs no account.
 
 Everything else is refused: other bots, `bots list`, `departments ...`, `bots create/edit/...`,
 `bots agent set/reset`, `chat send`, `chat search`, writes to the platform.
@@ -628,8 +631,9 @@ def check_father(argv: list[str], origin: str) -> str   # path, or raises BotFor
 `check_father` steps:
 
 1. Resolve the command path as in Spec 30 4.4 step 2 (no match: `BOT_FORBIDDEN` reason `command`).
-   An order command on a proved demo account returns here, unless the origin is `remote`
-   ([Spec 33](33_LIVE_CONNECTORS.md) section 14.10); on any other account the steps below decide.
+   An order or a read command on a proved demo account, and the help of an order command, return
+   here, unless the origin is `remote` ([Spec 33](33_LIVE_CONNECTORS.md) section 14.10); on any other
+   account the steps below decide.
 2. Any element `--home` or starting with `--home=`: `BOT_FORBIDDEN` reason `option`.
 3. Path `bots edit` with an element `--arg`, `--clear-args` or `--platform-access` (or their
    `=` forms): reason `option`. Path `bots create` with `--arg` or `--platform-access`: reason
@@ -678,7 +682,10 @@ handlers and before `app()`. The module imports only the standard library, `cli.
 
 The bot-scope error message (exact): `'<path>' is not allowed for bot '<id>' (<reason>)`, or when the
 path did not resolve: `this command is not allowed for bot '<id>' (<reason>)`. `details` =
-`{"command", "reason", "bot"}` and `"option"` when the reason is `option`.
+`{"command", "reason", "bot"}` and `"option"` when the reason is `option`. For an order command whose
+line names no account the guard adds `: the line must name a demo account as <connector>:<account>`,
+and the `Fix` is `read the form with: vth <path> --help` ([Spec 33](33_LIVE_CONNECTORS.md) section
+14.10).
 
 ---
 
@@ -1276,7 +1283,7 @@ several processes do not interleave on POSIX), mode `0600`, renamed to `audit.lo
 | `kind` | string | `mutation` (a change by any actor), `command` (any command run by a bot's `vth`), `refused` (the guard refused) |
 | `actor` | string | `user`, `father` or `bot:<id>`, from `VT_BOT_ID` at the time |
 | `origin` | string | `local` or `remote` |
-| `command` | string or null | the command path |
+| `command` | string or null | the command path; `<path> --help` for a line that asks for the help of an order command ([Spec 33](33_LIVE_CONNECTORS.md) section 14.10) |
 | `target` | string or null | the bot or department id the command names |
 | `ok` | bool | |
 | `code` | string or null | the error code |

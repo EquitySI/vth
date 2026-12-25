@@ -1566,7 +1566,9 @@ class Child(Protocol):
    `schedule` since the turn began and in the account trail rows of this run. It raises one alert
    `run_failed` for the run, however many orders were refused, with the bot, the schedule, the
    command and the reason, and no account name. An earlier error or a timeout stays the run's error
-   and gets the alert too. The scheduler does not run the turn again.
+   and gets the alert too. The scheduler does not run the turn again. A line that asks for the help
+   of an order command is no order: the guard writes it as `<path> --help`, so it neither fails the
+   run nor raises the alert, whatever its answer or exit code was.
 9. Final line, state update, one audit line (13.4), release the claim, `on_event({"event": "run",
    "run": <final RunInfo>})` when set.
 
@@ -1585,7 +1587,8 @@ skipped: its worker may still run it, and the recovery of dispatched jobs ends i
 - A run started from the phone (run now through `vth serve --remote`) is still a `schedule`-origin
   turn: the phone can start only a prompt that someone stored at the PC.
 - An order on a proved demo account is sent with nobody asked, and its trail names the schedule and
-  the run ([Spec 33](33_LIVE_CONNECTORS.md) section 14.10).
+  the run ([Spec 33](33_LIVE_CONNECTORS.md) section 14.10). The turn may read the help of the order
+  commands, and the orders, fills, cash, positions and log of that account.
 - Commands refused with `BOT_CONFIRM_REQUIRED` in a scheduled turn are reported in the bot's
   reply, which the user reads in the session later.
 

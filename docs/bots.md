@@ -81,6 +81,35 @@ When a harness runs for a bot, `VT_BOT_ID` is set. Every `vth` process checks it
 Options are parsed strictly: long options only, with the value as a separate word, and positionals
 after `--` when a value could be mistaken for an option.
 
+### Trading a demo account
+
+Every bot with `platform_access: read` (a worker, a head and the chief of staff) trades a **demo
+account** by itself, in a chat at the PC and in a scheduled turn. Nobody is asked. `vth` proves from
+the stored account that it is one (`binance-demo`, `binance-sandbox` or `dnse-sandbox`, each on its own
+demo host) before the command runs, and again before each order leaves.
+
+| On a demo account a bot may | Command |
+|---|---|
+| send, cancel and stop | `connectors submit`, `connectors cancel`, `connectors halt`, `live run`, `exec run` |
+| read what became of it | `connectors orders`, `connectors fills`, `connectors account` (cash and positions), `connectors log` |
+
+- The line must name the account as `<connector>:<account>`, once:
+  `vth connectors orders binance-demo:main`.
+- `--help` on the five order commands works for every one of these bots, with or without an account.
+- For any other account nothing changes: a worker and a head are refused with `BOT_FORBIDDEN`, and a
+  live account is never traded by a bot.
+- A bot can halt an account and cannot resume it. The caps of the account and Halt hold for a bot as
+  for a person.
+- `connectors positions` reads every account at once, so only the chief of staff runs it.
+- While a demo account with a cap is stored, the instructions of each of these bots say all this in a
+  few lines. They name no account: tell the bot which one to use, in the chat or in the prompt of the
+  schedule.
+- A scheduled turn whose order was refused or failed ends `failed` and raises one alert. Reading the
+  help does neither.
+- While you chat from a phone, a bot does none of this.
+
+What a bot reads becomes part of its turn, so it reaches the model service of its harness.
+
 ### Origin
 
 `VT_BOT_ORIGIN` records where a turn came from:
