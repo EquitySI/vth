@@ -73,6 +73,7 @@ _COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
         ("model", "TEXT"),
         ("context_json", "TEXT"),
         ("items_json", "TEXT"),
+        ("thread_usage", "TEXT"),
     ),
 }
 

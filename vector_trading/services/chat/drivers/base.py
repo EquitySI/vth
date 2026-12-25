@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from vector_trading.errors import CancelledError, ConfigError
+from vector_trading.services.chat.modelcache import make_cache_key
 
 __all__ = [
     "Driver",
@@ -120,6 +121,9 @@ class SendRequest:
     #: Told the harness's conversation id as soon as a record names it, so a turn that is
     #: stopped or fails keeps its conversation (codex, omp and qwen; ``opened_conversation``).
     on_conversation: Callable[[str], None] | None = field(default=None, repr=False)
+    #: The token total of the conversation after its last stored turn, for a harness that counts
+    #: the conversation and not the turn (codex).
+    thread_usage: Mapping[str, Any] | None = None
 
 
 @dataclass
@@ -419,6 +423,17 @@ class Driver(ABC):
         with _LIVE_LOCK:
             _LIVE_IDS[key] = (ids, now)
         return ids
+
+    def at_home(self, home: Path | None) -> Driver:
+        """This driver for a harness whose settings folder is ``home`` (Spec 29 section 3 rule 6).
+
+        The same driver for a harness whose lists do not depend on that folder.
+        """
+        return self
+
+    def models_cache_key(self, binary_path: str, version: str | None) -> str:
+        """The key of this harness's model list in ``models_cache.json``."""
+        return make_cache_key(self.name, binary_path, version, kind="models")
 
     def prefers_model(self, model: str) -> bool:
         """True for a model to take as the default when the fallback is no longer listed."""

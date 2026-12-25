@@ -18,7 +18,6 @@ from vector_trading.services.chat.drivers.base import ModelInfo
 from vector_trading.services.chat.modelcache import (
     get_model_cache_path,
     load_cached,
-    make_cache_key,
 )
 
 __all__ = ["STATES", "STATIC_MODELS", "check_effort", "meta", "row_meta", "state_of"]
@@ -55,7 +54,7 @@ def _models(
         return [], "none"
     if driver.name in STATIC_MODELS:
         return list(driver.list_models(path, cache_dir=cache_dir).items), "static"
-    key = make_cache_key(driver.name, path, version, kind="models")
+    key = driver.models_cache_key(path, version)
     entry, _stale = load_cached(get_model_cache_path(cache_dir), key, ttl=float("inf"))
     if entry is None or not isinstance(entry.get("items"), list):
         return [], "none"
@@ -130,6 +129,7 @@ def check_effort(home: Path, name: str, effort: str) -> None:
     from vector_trading.errors import ConfigError
     from vector_trading.services.chat.harnesses import (
         detect_harness,
+        driver_at_home,
         get_chat_dir,
         get_config_path,
         get_driver,
@@ -139,6 +139,7 @@ def check_effort(home: Path, name: str, effort: str) -> None:
     driver = get_driver(name)
     h_cfg = load_config(get_config_path(home)).harnesses.get(name)
     path, version = detect_harness(driver, h_cfg)
+    driver = driver_at_home(driver, h_cfg)
     models, _source = _models(driver, path, version, get_chat_dir(home))
     known = list(dict.fromkeys(level for m in models for level in m.reasoning_levels))
     if known and effort not in known:

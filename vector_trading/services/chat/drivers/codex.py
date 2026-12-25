@@ -14,7 +14,6 @@ import subprocess
 import sys
 import threading
 import time
-import tomllib
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -31,6 +30,14 @@ from vector_trading.services.chat.drivers.base import (
     spawn_options,
     terminate_process_tree,
 )
+from vector_trading.services.chat.drivers.codex_parts import (
+    CodexReply,
+    cached_catalog,
+    codex_home,
+    configured_model,
+)
+from vector_trading.services.chat.drivers.connection import CONNECT_LIMIT_SECONDS, ConnectionClock
+from vector_trading.services.chat.drivers.usage import turn_usage
 from vector_trading.services.chat.items import codex_events
 from vector_trading.services.chat.modelcache import (
     get_model_cache_path,
@@ -54,10 +61,13 @@ DEFAULT_CODEX_REASONING: list[str] = [
     "ultra",
 ]
 
+#: The model of a turn that names none, when codex's own ``config.toml`` names none either.
+DEFAULT_CODEX_MODEL = "gpt-6.1-sol"
+
 # The context windows are those of the codex model catalog (codex 0.163.0).
 DEFAULT_CODEX_MODELS = [
     ModelInfo(
-        "gpt-6.1-sol",
+        DEFAULT_CODEX_MODEL,
         "GPT-6.1 Sol",
         "Latest workhorse model for coding and everyday work.",
         is_default=True,
@@ -131,6 +141,10 @@ ITEM_FRAMES = frozenset(
     {"item.started", "item_started", "item.updated", "item.completed", "item_completed"}
 )
 
+#: The frames that carry a piece of a message.
+DELTA_FRAMES = frozenset(
+    {"item/agentMessage/delta", "agent_message_delta", "item.delta", "text_delta", "delta"}
+)
 #: The frames whose id is the thread this turn runs on, also when another one was asked for.
 THREAD_FRAMES = frozenset({"thread.started", "session_meta"})
 
@@ -142,6 +156,9 @@ def _window(value: Any) -> int | None:
     return None
 
 
+#: How the ``error`` of a codex that tries again by itself begins, and of one that cannot connect.
+RETRY = "Reconnecting..."
+NO_NETWORK = "Reconnecting... waiting for network"
 ASSISTANT_ITEM_TYPES = frozenset({"agent_message", "AgentMessage", "assistant_text", "assistant"})
 #: Attached files codex takes as ``--image``: the picture types of ``services/chat/files.py``.
 _IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
@@ -163,19 +180,8 @@ def _image_words(files: list[Path]) -> list[str]:
     return words
 
 
-def _get_configured_default_model() -> str | None:
-    """Read the configured default model from ~/.codex/config.toml if present."""
-    try:
-        config_path = Path.home() / ".codex" / "config.toml"
-        if config_path.is_file():
-            with open(config_path, "rb") as f:
-                data = tomllib.load(f)
-            model = data.get("model")
-            if isinstance(model, str) and model.strip():
-                return model.strip()
-    except Exception as exc:
-        logger.debug("Could not read ~/.codex/config.toml: %s", exc)
-    return None
+#: Said once a turn, without the CLI's text: it can hold an address or a page of HTML.
+RETRY_NOTICE = "Codex got no answer from the model service and is trying again"
 
 
 class CodexDriver(Driver):
@@ -183,17 +189,39 @@ class CodexDriver(Driver):
 
     accepts_files = True
 
-    def __init__(self, timeout: float | None = None) -> None:
+    def __init__(
+        self,
+        timeout: float | None = None,
+        connect_limit: float = CONNECT_LIMIT_SECONDS,
+        home: Path | None = None,
+    ) -> None:
         self.name = "codex"
         self.display_name = "Codex"
         self.binary_names = ["codex"]
-        configured_default = _get_configured_default_model()
-        self.default_model = configured_default or "gpt-6.1-sol"
         self.timeout = timeout
+        self.connect_limit = connect_limit
+        #: The harness home of vth's configuration; None leaves it to ``CODEX_HOME``.
+        self.home = home
         self._active_proc: subprocess.Popen[Any] | None = None
         self._active_cancel: threading.Event | None = None
         self._timed_out = False
         self._lock = threading.Lock()
+
+    def at_home(self, home: Path | None) -> Driver:
+        if home is None:
+            return self
+        return CodexDriver(self.timeout, self.connect_limit, home)
+
+    @property
+    def default_model(self) -> str:  # type: ignore[override]
+        """The model of codex's own ``config.toml``, else the built-in default."""
+        return configured_model(codex_home(self.home)) or DEFAULT_CODEX_MODEL
+
+    def models_cache_key(self, binary_path: str, version: str | None) -> str:
+        """The list depends on the settings folder too, so another folder has its own entry."""
+        home = codex_home(self.home)
+        kind = "models" if home == Path.home() / ".codex" else f"models@{home}"
+        return make_cache_key(self.name, binary_path, version, kind=kind)
 
     def _candidate_paths(self) -> list[Path]:
         candidates: list[Path] = []
@@ -275,6 +303,7 @@ class CodexDriver(Driver):
 
     def _parse_codex_models_json(self, raw_models: list[Any]) -> list[ModelInfo]:
         parsed: list[ModelInfo] = []
+        default = self.default_model
         for item in raw_models:
             if not isinstance(item, dict):
                 continue
@@ -300,7 +329,7 @@ class CodexDriver(Driver):
                     id=m_id,
                     name=str(name),
                     description=str(desc),
-                    is_default=(m_id == self.default_model),
+                    is_default=(m_id == default),
                     reasoning_levels=levels,
                     context_window=_window(item.get("context_window")),
                 )
@@ -317,7 +346,7 @@ class CodexDriver(Driver):
         c_dir = resolve_cache_dir(cache_dir)
         c_path = get_model_cache_path(c_dir)
         version = self._probe_version(binary_path)
-        cache_key = make_cache_key("codex", binary_path, version, kind="models")
+        cache_key = self.models_cache_key(binary_path, version)
 
         if not refresh:
             cached, is_stale = load_cached(c_path, cache_key)
@@ -350,6 +379,7 @@ class CodexDriver(Driver):
                 text=True,
                 timeout=10.0,
                 check=False,
+                env=None if self.home is None else {**os.environ, "CODEX_HOME": str(self.home)},
             )
             if res.returncode == 0 and res.stdout.strip():
                 data = json.loads(res.stdout)
@@ -382,33 +412,24 @@ class CodexDriver(Driver):
             err_msg = f"Failed to run codex debug models: {exc}"
             logger.debug("Failed to query codex debug models from %s: %s", binary_path, exc)
 
-        # Fallback 1: check CLI internal cache ~/.codex/models_cache.json
-        cli_cache_path = Path.home() / ".codex" / "models_cache.json"
-        if cli_cache_path.is_file():
-            try:
-                raw_content = cli_cache_path.read_text(encoding="utf-8")
-                raw = json.loads(raw_content)
-                raw_models = raw.get("models")
-                if isinstance(raw_models, list) and raw_models:
-                    parsed = self._parse_codex_models_json(raw_models)
-                    if parsed:
-                        if not any(m.is_default for m in parsed):
-                            parsed.insert(
-                                0,
-                                ModelInfo(
-                                    id=self.default_model,
-                                    name=self.default_model,
-                                    is_default=True,
-                                    reasoning_levels=list(DEFAULT_CODEX_REASONING),
-                                ),
-                            )
-                        return ListResult(
-                            items=parsed,
-                            source="live",
-                            note="from ~/.codex/models_cache.json (offline fallback)",
-                        )
-            except Exception as exc:
-                logger.debug("Could not read ~/.codex/models_cache.json: %s", exc)
+        # Fallback 1: the catalog codex itself cached in its settings folder
+        parsed = self._parse_codex_models_json(cached_catalog(codex_home(self.home)))
+        if parsed:
+            if not any(m.is_default for m in parsed):
+                parsed.insert(
+                    0,
+                    ModelInfo(
+                        id=self.default_model,
+                        name=self.default_model,
+                        is_default=True,
+                        reasoning_levels=list(DEFAULT_CODEX_REASONING),
+                    ),
+                )
+            return ListResult(
+                items=parsed,
+                source="live",
+                note="from codex's own models_cache.json (offline fallback)",
+            )
 
         # Fallback 2: check stale cache in models_cache.json
         cached, _ = load_cached(c_path, cache_key, ttl=float("inf"))
@@ -434,12 +455,13 @@ class CodexDriver(Driver):
                 )
 
         # Fallback 3: static models
+        default = self.default_model
         models = [
             ModelInfo(
                 id=m.id,
                 name=m.name,
                 description=m.description,
-                is_default=(m.id == self.default_model),
+                is_default=(m.id == default),
                 reasoning_levels=list(m.reasoning_levels),
                 context_window=m.context_window,
             )
@@ -482,7 +504,9 @@ class CodexDriver(Driver):
 
     def send(self, binary_path: str, request: SendRequest) -> Iterator[dict[str, Any]]:
         """Stream reply events for a prompt via codex exec / codex exec resume."""
-        model = request.model or self.default_model
+        model = request.model or (
+            configured_model(codex_home(self.home, request.env)) or DEFAULT_CODEX_MODEL
+        )
         images = _image_words(request.files)
 
         if request.conversation_id:
@@ -515,6 +539,7 @@ class CodexDriver(Driver):
         self._timed_out = False
         stop_watcher = threading.Event()
         start_time = time.time()
+        clock = ConnectionClock(self.connect_limit)
 
         def watch_cancel(proc: subprocess.Popen[Any]) -> None:
             cancel_file = os.environ.get("VT_CANCEL_FILE")
@@ -530,6 +555,9 @@ class CodexDriver(Driver):
                     return
                 if self.timeout is not None and (time.time() - start_time) > self.timeout:
                     self._timed_out = True
+                    terminate_process_tree(proc)
+                    return
+                if clock.ran_out():
                     terminate_process_tree(proc)
                     return
 
@@ -570,21 +598,24 @@ class CodexDriver(Driver):
         watcher_thread.start()
 
         conversation_id: str | None = request.conversation_id
-        accumulated_text = ""
-        deltas_emitted = 0
+        reply = CodexReply()
         final_usage: dict[str, Any] | None = None
         fatal_error: str | None = None
         turn_failed_error: str | None = None
+        last_retry: str | None = None
+        read_any = False
+        ended = False
         status = "SUCCESS"
 
         try:
             if proc.stdout is not None:
                 for line in proc.stdout:
-                    if cancelled.is_set() or self._timed_out:
+                    if cancelled.is_set() or self._timed_out or clock.ran_out():
                         break
                     data = read_record(line)
                     if data is None:
                         continue
+                    read_any = True
 
                     thread_id = (
                         data.get("thread_id")
@@ -603,32 +634,16 @@ class CodexDriver(Driver):
                         conversation_id = named or conversation_id
 
                     # Delta events
-                    if ev_type in (
-                        "item/agentMessage/delta",
-                        "agent_message_delta",
-                        "item.delta",
-                        "text_delta",
-                    ):
-                        delta = (
-                            data.get("delta")
-                            or data.get("text")
-                            or (
-                                data.get("params", {}).get("delta")
-                                if isinstance(data.get("params"), dict)
-                                else None
-                            )
-                        )
+                    if ev_type in DELTA_FRAMES:
+                        params = data.get("params")
+                        source = params if isinstance(params, dict) else {}
+                        delta = data.get("delta") or data.get("text") or source.get("delta")
                         if delta and isinstance(delta, str):
-                            accumulated_text += delta
-                            deltas_emitted += 1
-                            yield {"event": "delta", "text": delta}
-                    elif ev_type == "delta":
-                        delta = data.get("text") or data.get("delta")
-                        if delta and isinstance(delta, str):
-                            accumulated_text += delta
-                            deltas_emitted += 1
-                            yield {"event": "delta", "text": delta}
+                            clock.clear()
+                            named_item = data.get("item_id") or source.get("itemId") or ""
+                            yield from reply.delta(delta, str(named_item))
                     elif ev_type in ITEM_FRAMES:
+                        clock.clear()
                         item = data.get("item") or (
                             data.get("payload", {}).get("item")
                             if isinstance(data.get("payload"), dict)
@@ -637,28 +652,10 @@ class CodexDriver(Driver):
                         if isinstance(item, dict):
                             yield from codex_events(ev_type, item)
                             completed = ev_type in ("item.completed", "item_completed")
-                            if completed and item.get("type") in ASSISTANT_ITEM_TYPES:
+                            if completed and str(item.get("type")) in ASSISTANT_ITEM_TYPES:
                                 text = item.get("text") or item.get("content")
                                 if isinstance(text, str):
-                                    if not accumulated_text:
-                                        accumulated_text = text
-                                        deltas_emitted += 1
-                                        yield {"event": "delta", "text": text}
-                                    elif text != accumulated_text and text.startswith(
-                                        accumulated_text
-                                    ):
-                                        remaining = text[len(accumulated_text) :]
-                                        if remaining:
-                                            accumulated_text = text
-                                            deltas_emitted += 1
-                                            yield {
-                                                "event": "delta",
-                                                "text": remaining,
-                                            }
-                                    elif text != accumulated_text and deltas_emitted == 0:
-                                        accumulated_text = text
-                                        deltas_emitted += 1
-                                        yield {"event": "delta", "text": text}
+                                    yield from reply.finished(text, str(item.get("id") or ""))
                     elif ev_type in ("turn.completed", "turn_completed"):
                         reported = (
                             data.get("usage")
@@ -671,16 +668,23 @@ class CodexDriver(Driver):
                         )
                         if isinstance(reported, dict):
                             final_usage = reported
+                        clock.clear()
+                        ended = True
+                        fatal_error = turn_failed_error = None
                         status = "SUCCESS"
                     elif ev_type in ("turn.failed", "turn_failed"):
                         err = data.get("error")
-                        turn_failed_error = (
-                            err.get("message") if isinstance(err, dict) else str(err)
-                        )
-                        status = "FAILED"
+                        said = err.get("message") if isinstance(err, dict) else err
+                        turn_failed_error = str(said or "the turn failed")
                     elif ev_type == "error":
-                        msg = data.get("message")
-                        if isinstance(msg, str):
+                        msg = str(data.get("message") or "codex gave no reason")
+                        if msg.startswith(RETRY):
+                            if last_retry is None:
+                                yield {"event": "notice", "key": "retry", "message": RETRY_NOTICE}
+                            last_retry = msg
+                            if msg.startswith(NO_NETWORK):
+                                clock.fail(msg)
+                        else:
                             fatal_error = msg
                     elif ev_type == "result":
                         res = data.get("result", {})
@@ -693,19 +697,17 @@ class CodexDriver(Driver):
                                 final_usage = res["usage"]
                             if "status" in res:
                                 status = str(res["status"])
-                            if not accumulated_text and res_text:
-                                accumulated_text = str(res_text)
-                                deltas_emitted += 1
-                                yield {"event": "delta", "text": str(res_text)}
+                            ended = True
+                            if not reply.text and res_text:
+                                yield from reply.finished(str(res_text))
                     elif "response" in data and "status" in data:
                         res_text = data.get("response", "")
                         if "usage" in data and isinstance(data["usage"], dict):
                             final_usage = data["usage"]
                         status = str(data.get("status", "SUCCESS"))
-                        if not accumulated_text and res_text:
-                            accumulated_text = str(res_text)
-                            deltas_emitted += 1
-                            yield {"event": "delta", "text": str(res_text)}
+                        ended = True
+                        if not reply.text and res_text:
+                            yield from reply.finished(str(res_text))
         except BaseException:
             # Nobody reads the rest of the reply, so the program must not run on.
             terminate_process_tree(proc)
@@ -731,23 +733,33 @@ class CodexDriver(Driver):
         if cancelled.is_set() or token_cancelled or file_cancelled:
             raise CancelledError("Chat send was cancelled")
 
+        if clock.ran_out():
+            raise ConfigError(clock.message(self.name))
+
+        failure = fatal_error or turn_failed_error
         if proc.returncode != 0:
             err_output = proc.stderr.read() if proc.stderr else ""
-            detail = error_detail(fatal_error or turn_failed_error or err_output) or "unknown error"
+            detail = error_detail(failure or last_retry or err_output) or "unknown error"
             raise ConfigError(f"Harness '{self.name}' exited with code {proc.returncode}: {detail}")
 
-        if not accumulated_text and (fatal_error or turn_failed_error):
-            msg = error_detail(fatal_error or turn_failed_error or "")
-            raise ConfigError(f"Harness '{self.name}' failed: {msg}")
+        # Codex can end with code 0 after a turn that failed, also when it had sent some text.
+        if failure:
+            raise ConfigError(f"Harness '{self.name}' failed: {error_detail(failure)}")
+        if read_any and not ended and not reply.text:
+            raise ConfigError(f"Harness '{self.name}' failed: codex ended without a reply")
 
-        if deltas_emitted == 0 and accumulated_text:
-            yield {"event": "delta", "text": accumulated_text}
+        # ``turn.completed`` counts the whole thread, so a resumed one has the earlier turns in it.
+        usage = final_usage
+        if final_usage is not None and request.conversation_id is not None:
+            same = conversation_id == request.conversation_id
+            usage = turn_usage(final_usage, request.thread_usage if same else None)
 
         yield {
             "event": "result",
             "conversation_id": conversation_id,
-            "response": accumulated_text,
-            "usage": final_usage,
+            "response": reply.text,
+            "usage": usage,
+            "thread_usage": final_usage,
             "status": status,
         }
 

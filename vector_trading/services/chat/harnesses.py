@@ -13,7 +13,6 @@ import json
 import logging
 import os
 import re
-import sys
 import tempfile
 import threading
 from dataclasses import dataclass, field
@@ -35,19 +34,33 @@ from vector_trading.services.chat.drivers import (
     PlannedDriver,
     QwenDriver,
 )
+from vector_trading.services.chat.harness_home import (
+    HOME_VARIABLES,
+    driver_at_home,
+    harness_environment,
+    harness_home,
+    home_candidates,
+    home_variable_name,
+)
 from vector_trading.services.chat.provider import CustomProvider
 
 __all__ = [
+    "HOME_VARIABLES",
     "LOGIN_HINTS",
     "ChatConfig",
     "HarnessConfig",
     "HarnessInfo",
+    "driver_at_home",
     "failed_reply",
     "get_chat_dir",
     "get_config_path",
     "get_db_path",
     "get_driver",
     "get_status_path",
+    "harness_environment",
+    "harness_home",
+    "home_candidates",
+    "home_variable_name",
     "list_harnesses",
     "load_config",
     "load_turns",
@@ -395,40 +408,6 @@ def save_config(config_path: Path, config: ChatConfig) -> None:
         raise ConfigError(f"Failed to save harness config to {config_path}: {exc}") from exc
 
 
-#: The variable each harness reads for its own settings folder.
-HOME_VARIABLES: dict[str, str] = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
-#: Where, inside a harness home, its program may be (the first existing file wins).
-_HOME_SUBFOLDERS = (
-    "bin",
-    "local",
-    ".local/bin",
-    "local/node_modules/.bin",
-    "node_modules/.bin",
-    "",
-)
-
-
-def home_variable_name(harness: str) -> str:
-    """``VT_<NAME>_HOME``: the variable that sets a harness home, for claude."""
-    return "VT_" + re.sub(r"[^A-Za-z0-9]", "_", harness).upper() + "_HOME"
-
-
-def harness_home(harness: str, h_cfg: HarnessConfig | None) -> Path | None:
-    """The home folder of a harness: ``VT_<NAME>_HOME`` wins over ``home`` in harnesses.json."""
-    raw = os.environ.get(home_variable_name(harness), "").strip()
-    if not raw and h_cfg is not None and h_cfg.home:
-        raw = h_cfg.home.strip()
-    return Path(raw).expanduser() if raw else None
-
-
-def home_candidates(binary_names: list[str], home: Path) -> list[Path]:
-    """The files inside ``home`` that may be the program, most specific folder first."""
-    names = list(binary_names)
-    if sys.platform == "win32":
-        names += [f"{n}{ext}" for n in binary_names for ext in (".exe", ".cmd")]
-    return [home / sub / name if sub else home / name for sub in _HOME_SUBFOLDERS for name in names]
-
-
 def detect_harness(driver: Driver, h_cfg: HarnessConfig | None) -> tuple[str | None, str | None]:
     """Path and version of a harness: its own detection first, then the program inside its home.
 
@@ -447,15 +426,6 @@ def detect_harness(driver: Driver, h_cfg: HarnessConfig | None) -> tuple[str | N
             if found is not None:
                 return found, found_version
     return None, None
-
-
-def harness_environment(harness: str, h_cfg: HarnessConfig | None) -> dict[str, str]:
-    """The variables a harness process gets for its home folder (none when no home is set)."""
-    home = harness_home(harness, h_cfg)
-    variable = HOME_VARIABLES.get(harness)
-    if home is None or variable is None:
-        return {}
-    return {variable: str(home)}
 
 
 def get_driver(name: str) -> Driver:
@@ -491,6 +461,7 @@ def list_harnesses(
         h_cfg = config.harnesses.get(name)
         enabled = h_cfg.enabled if h_cfg else True
         path, version = detect_harness(driver, h_cfg)
+        driver = driver_at_home(driver, h_cfg)
         detected = path is not None
         if h_cfg and h_cfg.default_model:
             default_model = h_cfg.default_model
@@ -576,6 +547,7 @@ def update_harness_config(
 
     # Re-evaluate status
     resolved_path, version = detect_harness(driver, h_cfg)
+    driver = driver_at_home(driver, h_cfg)
     detected = resolved_path is not None
     status = _status(driver, detected, h_cfg.enabled)
 

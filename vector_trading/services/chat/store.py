@@ -434,16 +434,21 @@ class ChatStore:
         harness: str | None = None,
         model: str | None = None,
         context: dict[str, Any] | None = None,
+        thread_usage: tuple[str | None, dict[str, Any] | None] = (None, None),
     ) -> Message:
         """Add a message to a session.
 
         An answer records the ``harness`` and ``model`` that gave it; a prompt that went out with
         page context records that ``context`` beside the text, which stays as typed.
+        ``thread_usage`` is the harness conversation and its token total after this answer; it is
+        for ``thread_usage()`` only and in no message.
         """
         msg_id = f"m_{uuid.uuid4().hex[:12]}"
         now = datetime.now(UTC).isoformat()
         usage_json = json.dumps(usage) if usage is not None else None
         context_json = json.dumps(context) if context is not None else None
+        conversation_id, total = thread_usage
+        total_json = json.dumps([conversation_id, total]) if conversation_id and total else None
 
         with self._connect() as conn:
             sess = conn.execute("SELECT id FROM sessions WHERE id = ?;", (session_id,)).fetchone()
@@ -454,10 +459,21 @@ class ChatStore:
                 """
                 INSERT INTO messages
                     (id, session_id, role, content, created_at, usage, harness, model,
-                     context_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+                     context_json, thread_usage)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
-                (msg_id, session_id, role, content, now, usage_json, harness, model, context_json),
+                (
+                    msg_id,
+                    session_id,
+                    role,
+                    content,
+                    now,
+                    usage_json,
+                    harness,
+                    model,
+                    context_json,
+                    total_json,
+                ),
             )
             conn.execute(
                 "UPDATE sessions SET updated_at = ? WHERE id = ?;",
@@ -482,6 +498,19 @@ class ChatStore:
             model=model,
             context=context,
         )
+
+    def thread_usage(self, session_id: str, conversation_id: str | None) -> dict[str, Any] | None:
+        """The token total of a harness conversation after its last stored answer, when known."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT thread_usage FROM messages WHERE session_id = ? "
+                "AND thread_usage IS NOT NULL ORDER BY created_at DESC, rowid DESC LIMIT 1;",
+                (session_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        counted, total = json.loads(row["thread_usage"])
+        return total if counted == conversation_id else None
 
     def get_messages(self, session_id: str) -> list[Message]:
         """Get all messages for a session in chronological order."""
