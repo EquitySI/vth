@@ -80,15 +80,19 @@ Event stream format (line-delimited JSON on stdout):
 2. **Text deltas**:
    `{"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 1, "delta": "..."}}`
    Emits incremental tokens/chunks as `delta` events.
-3. **Turn completion & usage**:
-   `{"type": "turn_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "..."}], "usage": {"input": N, "output": M, "totalTokens": T}, "stopReason": "stop"}}`
-   Optionally followed by `{"type": "agent_end", "messages": [...]}`.
-4. **Model discovery**:
-   `omp models --json` returns `{"models": [{"id": "...", "selector": "...", "name": "...", "kind": "chat", ...}]}` (live). If no models are returned (e.g. no API keys configured) or the command fails, falls back to built-in static models with `source: "static"`.
-5. **Reasoning levels**:
-   `--thinking=<value>` supports `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `auto` (`source: "static"`).
-6. **Cancellation & Errors**:
-   Process tree is terminated when cancelled (`VT_CANCEL_FILE` or `cancel_token`). Errors (non-zero exit code or `errorMessage`) report clear messages with stderr context.
+3. **Tools and thinking**:
+   `{"type": "tool_execution_start", "toolCallId": "...", "toolName": "write", "args": {...}}` and `{"type": "tool_execution_end", "toolCallId": "...", "toolName": "write", "result": {"content": [{"type": "text", "text": "..."}]}, "isError": false}` are one `tool` item: `running`, then `done`, or `failed` when `isError`. `tool_execution_update` is skipped: the end has the whole result. A finished thinking block (`message_update` with `{"type": "thinking_end", "content": "..."}`) is a `reasoning` item. In print mode omp **runs its tools without asking**, writes included.
+4. **Messages & usage**:
+   `{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "..."}], "usage": {"input": N, "output": M, "cacheRead": R, "cacheWrite": W, "totalTokens": T, "cost": {"total": C}}, "stopReason": "stop"}}`
+   A turn has one such message for each call of the model. Their usage is added up as `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `total_tokens` and `total_cost_usd`, as for `pi` (section 2.8). `turn_end` repeats the message, so it counts only when its `message_end` did not come. The stream ends with `{"type": "agent_end", "messages": [...]}`.
+5. **Retries**:
+   `{"type": "auto_retry_start", "attempt": 1, "maxAttempts": 10, "delayMs": D, "errorMessage": "..."}` and `{"type": "auto_retry_end", "success": false, "finalError": "..."}`. The first retry of a turn gives one `notice`, without omp's text. When its `errorMessage` says that omp cannot connect (`Couldn't connect to`, `No internet connection`) a clock of 60 seconds starts, because omp's own ten tries take many minutes; the model's next output or a retry for another reason clears it. When it runs out, vth ends the process tree and the turn fails with `Harness 'omp' failed: could not reach the model service for 60 s (<last error>)`. Retries for a rate limit or an overload never start it.
+6. **Model discovery**:
+   `omp models --json` returns `{"models": [{"id": "...", "selector": "...", "name": "...", "kind": "chat", "contextWindow": 32768, "reasoning": true, "thinking": ["low", "high"], ...}]}` (live, at most 20 seconds: a first call in a cold container took ten). If no models are returned (e.g. no API keys configured) or the command fails, falls back to built-in static models with `source: "static"`. `contextWindow` is the model's `context_window` and `thinking` its reasoning levels; a model with `"reasoning": false` has none, and one without `thinking` has all of the flag's.
+7. **Reasoning levels**:
+   `--thinking=<value>` supports `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `auto` (`source: "static"`). `vth chat reasoning omp --model <selector>` gives the levels of that model when omp lists it (`source: "live"`).
+8. **Cancellation & Errors**:
+   Process tree is terminated when cancelled (`VT_CANCEL_FILE` or `cancel_token`). A non-zero exit code reports stderr and the message's `errorMessage`. A turn whose last message has the `stopReason` `error` or `aborted` fails also with exit code 0 and after some text; a message that a retry got over does not. A stream with no message is an error too (`omp ended without a reply`).
 
 ---
 
@@ -213,11 +217,13 @@ Event stream format (newline-delimited JSON on stdout, `--output-format streamin
    `{"type": "error", "message": "..."}`
    Emitted on failure (e.g. unauthenticated or model unavailable). Parsed into descriptive error messages on non-zero exit code or error event.
 7. **Model Discovery**:
-   `grok models` outputs available models formatted as `  * grok-4.6 (default)` and `  - grok-4.5` (live). Falls back to static list (`grok-4.6`, `grok-4.5`, `grok-build`) if the command fails.
+   `grok models` outputs available models formatted as `  * grok-4.6 (default)` and `  - grok-4.5` (live). Falls back to static list (`grok-4.6`, `grok-4.5`, `grok-build`) if the command fails. The list has one default: the line marked `(default)`, else the `Default model:` line, else `grok-4.6` when it is listed.
+   vth has no default model of its own for `grok`: a turn that names no model sends no `-m`, so grok runs on the default of its own settings.
 8. **Reasoning Levels**:
    `--reasoning-effort <level>` (or `--effort <level>`) supports canonical levels: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (`source: "static"`).
 9. **Cancellation**:
    Process tree is terminated cleanly when cancelled (`VT_CANCEL_FILE` or `cancel_token`). All subprocess executions enforce `stdin=subprocess.DEVNULL`.
+10. **A custom address** is set in grok's own `~/.grok/config.toml` (`base_url` and `env_key`, the name of the variable that holds the key) and needs no sign-in. vth reads no such file and passes neither. The event names above were not checked with a custom model: only `grok models` was.
 
 ### 2.6 Qwen Code Protocol (`qwen`)
 
@@ -234,18 +240,21 @@ Event stream format (line-delimited JSON on stdout):
    `{"type": "assistant", "session_id": "...", "message": {"id": "...", "role": "assistant", "content": [{"type": "text", "text": "..."}], "usage": {...}}}`
    Used as fallback response content if streaming deltas were not emitted.
 3. **Session ID & Resume**:
-   The `session_id` field is present in all event frames (`stream_event`, `assistant`, `result`), captured across turns and resumed with `--resume <session_id>`.
+   The `session_id` field is present in all frames, the first of which is `{"type": "system", "subtype": "init", "session_id": "..."}`. It is captured across turns and resumed with `--resume <session_id>`.
 4. **Turn Completion & Usage**:
    `{"type": "result", "subtype": "success", "session_id": "...", "is_error": false, "result": "...", "usage": {"input_tokens": N, "output_tokens": M}}`
    Extracts `input_tokens` and `output_tokens` usage statistics and final response text.
 5. **Errors & Failures**:
    `{"type": "result", "subtype": "error_during_execution", "session_id": "...", "is_error": true, "error": {"message": "..."}, "usage": {...}}`
    On non-zero exit code or `is_error: true`, extracts the error reason directly from `error.message`, `result`, or stderr.
-6. **Model Discovery**:
-   Live query via `qwen models` cached in `<home>/chat/models_cache.json`. If live enumeration fails or exits non-zero, falls back to built-in static models (`coder-model`, `qwen3.7-max`, `qwen3.8-max`, `qwen3.8-plus`, `qwen3.5-plus`) with `source: "static"` and an explanatory note.
-7. **Reasoning Levels**:
-   The Qwen Code CLI does not provide a reasoning/thinking effort flag. Returns an empty items list (`source: "static"`), hiding the reasoning picker in the UI. When explicit reasoning is passed, `--effort <level>` is forwarded.
-8. **Cancellation**:
+   Qwen Code sends such an error first as ordinary reply text (`[API Error: 401 ...]`), in pieces and in an `assistant` message. A text block that starts with `[API Error:` therefore waits, with all that follows it, until the `result`: it is dropped when `is_error` is true and sent as a reply otherwise. Without a `result` it is the error of the turn. A reply that has the words further on streams as usual. A stream with no text and no `result` is an error (`Qwen Code ended without a reply`).
+6. **Retries**:
+   `{"type": "system", "subtype": "retry", "session_id": "...", "data": {"reason": "retry", "attempt": 2, "maxRetries": 7, "delayMs": D}}`. Qwen Code waits 120 seconds for an answer and then tries again. The first retry of a turn gives one `notice`: `Qwen Code got no answer and is trying again (attempt 2 of 7)`. vth sets no limit: an address that does not answer fails within seconds, and a slow local model may still answer.
+7. **Model Discovery**:
+   The CLI has no command that lists models: `qwen models` sends the word `models` to the model as a prompt. vth never runs it. It reads the model ids of `modelProviders` and `model.name` in `~/.qwen/settings.json` (`source: "live"`, note `from Qwen Code's settings.json`). The default is `model.name`, else the first listed model. No other value of the file is kept, so no address, key or name of a key's variable reaches a result, a note or a log. An id is one word of letters, digits and `. _ : / @ + -`; any other value is left out. Without a model there, or with a file that cannot be read, the list is the built-in one (`coder-model`, `qwen3.7-max`, `qwen3.8-max`, `qwen3.8-plus`, `qwen3.5-plus`) with `source: "static"` and a note that says why. The list is not cached, and one that an older vth cached is not read.
+8. **Reasoning Levels**:
+   The Qwen Code CLI has no reasoning flag. Returns an empty items list (`source: "static"`), hiding the reasoning picker in the UI. A turn with a level is refused before the CLI starts: `Harness 'qwen' error: Qwen Code has no reasoning level; remove it from this chat`.
+9. **Cancellation**:
    Process tree is terminated cleanly when cancelled (`VT_CANCEL_FILE` or `cancel_token`).
 
 ### 2.7 Devin (Windsurf) Protocol (`devin`)
@@ -351,7 +360,7 @@ Per-harness configuration is persisted in JSON format at `<home>/chat/harnesses.
 3. **Invalid JSON handling**: Corrupted or unparseable JSON raises a descriptive `ConfigError` and never crashes the runtime.
 4. **Driver arguments (`extra_args`)**: Extra CLI flags (such as permission flags) are user-configurable per harness and default to empty.
 5. **Who sets the program**: `path` and `extra_args` choose a program vth runs and words of its command line, so `chat harnesses set --path/--arg` work only on a command a person types on their own terminal (`common.local_program_setting`, the caller rule of `runner._typed_local`). The gateway (web), a program that starts vth (desktop), the server and its jobs, bots and the phone get one `CONFIG_ERROR` before anything is stored or run; the web and desktop show both values read-only with the command to copy. `--model` and `--enable/--disable` work for every caller the scopes allow. A program of the same user with its own pseudo-terminal still passes, and such a program can edit `harnesses.json` itself ([Spec 31](31_BOT_MODE.md) section 4.2).
-6. **Harness home**: `home` (`chat harnesses set <name> --harness-home DIR`; an empty value removes it) or the variable `VT_<NAME>_HOME` (`VT_CLAUDE_HOME`, `VT_CODEX_HOME`, `VT_AGY_HOME`, ...; the variable wins) names a folder the harness is installed in or keeps its settings in. When no `path` is configured and nothing is found by itself, detection looks inside it, in this order: `bin/`, `local/`, `.local/bin/`, `local/node_modules/.bin/`, `node_modules/.bin/` and the folder itself. For `claude` and `codex` the folder is also given to the harness process as `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. `home` chooses a program vth runs, so it works only on a person's own terminal like `--path`. A file without `home` keeps its shape. The default folder of an install is `~/.vth` (`VT_HOME`), so the file is `~/.vth/chat/harnesses.json` ([docs/docker.md](../docs/docker.md)).
+6. **Harness home**: `home` (`chat harnesses set <name> --harness-home DIR`; an empty value removes it) or the variable `VT_<NAME>_HOME` (`VT_CLAUDE_HOME`, `VT_CODEX_HOME`, `VT_AGY_HOME`, ...; the variable wins) names a folder the harness is installed in or keeps its settings in. When no `path` is configured and nothing is found by itself, detection looks inside it, in this order: `bin/`, `local/`, `.local/bin/`, `local/node_modules/.bin/`, `node_modules/.bin/` and the folder itself. For `claude` and `codex` the folder is also given to the harness process as `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, and for `codex` the default model and the models come from it too (section 6.2). `home` chooses a program vth runs, so it works only on a person's own terminal like `--path`. A file without `home` keeps its shape. The default folder of an install is `~/.vth` (`VT_HOME`), so the file is `~/.vth/chat/harnesses.json` ([docs/docker.md](../docs/docker.md)).
 7. **Model and reasoning words**: a `--model` or `--reasoning` value of `chat send`, `chat sessions new` or `chat harnesses set` that starts with `-` is refused for every caller, and a stored one is refused before the send: the value is a word of the harness's command line, where it would read as a flag.
 8. **The prompt word**: `agy`, `claude`, `qwen`, `codex` (both send forms) and `omp` pass the prompt as a bare argument of the harness's command line, through `drivers.base.prompt_word`: a prompt that starts with `-` gets one leading newline there, so the harness reads it as text and not as one of its options. `devin`, `grok`, `opencode` and `pi` put `--` before the prompt and pass it as it is (`pi` puts one newline in front of a prompt that starts with `@`, because pi reads such a word as a file name even after `--`; section 2.8). Nothing is refused, every other prompt is passed unchanged, and what vth stores and shows (messages, titles, search, events) stays what the person typed. Known limit, not verified on real harnesses: for those four, extra arguments the person set can take the place of the `--` (an option that takes a value placed last, or a `--` given as an option's value in `opencode`).
 9. **Custom provider** (`custom_provider`, section 2.4): `{name, base_url, key_secret}`, written only when set and checked when the file is read (a bad name, URL or reference is `CONFIG_ERROR`). `key_secret` is a secret-store reference or null, never a key. Set by `chat harnesses set --provider-name/--provider-url/--provider-key-secret` on a person's own terminal only.
@@ -364,7 +373,7 @@ Live model and reasoning lists discovered from agent CLIs are cached under `<hom
 
 1. **TTL (Time to Live)**: Default TTL is 10 minutes (`DEFAULT_CACHE_TTL = 600.0s`).
 2. **Refresh Option**: The `--refresh` CLI option bypasses the cache and forces a live query to the harness CLI.
-3. **Cache Key**: Keys include harness name, resolved executable path, probed version, and cache kind (`models` or `reasoning`), e.g. `codex:/bin/codex:1.0:models`.
+3. **Cache Key**: Keys include harness name, resolved executable path, probed version, and cache kind (`models` or `reasoning`), e.g. `codex:/bin/codex:1.0:models`. For `codex` with another settings folder than `~/.codex` the kind also names that folder, so each folder has its own list.
 4. **Atomic Writes**: Writes to cache use a temporary file in `<home>/chat/` replaced atomically via `os.replace`.
 5. **Stale on Failure**: When a live query to the harness CLI fails or times out, an existing stale cache entry is used if available. In this case, `source` remains `"live"` while `note` reports the fallback condition (e.g. `"cached, refresh failed: <error>"`). If no cache exists, the driver falls back to built-in static models with `source: "static"`.
 6. **`pi` has no static list**: its models depend on the person's sign-ins, so a failed call without a cache gives an empty `static` list, never a made-up one (section 2.8). When pi answers `No models available.` the list is empty and is **not cached**, so a list taken after pi is signed in shows the models at once, without `--refresh` and without waiting for the TTL.
@@ -449,7 +458,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     bot_id TEXT,
     schedule_id TEXT,
     home INTEGER NOT NULL DEFAULT 0,
-    home_until TEXT
+    home_until TEXT,
+    conversation_cut INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS messages (
@@ -461,7 +471,9 @@ CREATE TABLE IF NOT EXISTS messages (
     usage TEXT,
     harness TEXT,
     model TEXT,
-    context_json TEXT
+    context_json TEXT,
+    items_json TEXT,
+    thread_usage TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, created_at);
@@ -470,6 +482,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_home ON sessions(bot_id) WHERE ho
 
 The columns after `updated_at` are added to a database that lacks them (a `PRAGMA table_info` check
 before each `ALTER TABLE`), so an existing database opens unchanged and every old row has `home = 0`.
+`conversation_cut` is 1 while `conversation_id` comes from a turn that did not end well (section 6.5);
+it is private to the store and in no result. `messages.thread_usage` is private in the same way: the
+conversation id and the token total of a harness that counts the conversation and not the turn (section 6.2).
 Every read names its columns, so an older vth ignores the added ones.
 
 | Table | Rows | Written by |
@@ -528,9 +543,9 @@ If `FTS5` is unavailable in the Python SQLite build, search gracefully falls bac
 When a user sends a prompt, Vector Trading Harness passes the user's text unchanged to the agent CLI without any system prompt, prefix, or templating. The one exception is page context (section 6.3), which the caller asks for with `--context-url`; without that option nothing is added.
 
 When invoked with `--ndjson` or via `POST /api/v1/cli/stream`, `vth chat send` emits NDJSON events. The gateway stream carries `delta` with or without `--ndjson` in the argv. On the command line `delta` is printed only with `--ndjson`; plain output stays the reply text and `--json` output stays one JSON document:
-1. `{"event": "start", "session": {...}}`
+1. `{"event": "start", "command": "chat send"}`, which every command sends, then `{"event": "start", "session": {...}}`: a client reads the one with `session`
 2. `{"event": "delta", "text": "..."}` (partial response tokens/chunks)
-3. `{"event": "result", "ok": true, "schema": "vt.chat.send.v1", "data": {"session": {...}, "message": {...}, "conversation_id": "...", "usage": {...}, "evaluation": {...} | null}}`
+3. `{"event": "result", "ok": true, "schema": "vt.chat.send.v1", "data": {"session": {...}, "message": {...}, "conversation_id": "...", "usage": {...}, "items": [...], "evaluation": {...} | null}}`, where `items` are the turn's reasoning, tool calls, agent messages and notices, each with the `message_id` of the question
 
 When `--context-url` is given, the `start` event and the result `data` also carry `context` (section 6.3); without it they have no `context` key.
 
@@ -541,8 +556,10 @@ A `notice` event (`{"event": "notice", "message": "..."}`) can come before the f
 A turn belongs to the server, not to the request that started it. A client that goes away (a reload, a closed tab, a dropped connection) does not stop it: the harness process runs on and the reply is stored when it ends. A turn that fails stores a reply that starts with `The reply failed` and gives the reason as a vth sentence (`Harness 'agy' exited with code 1`) or the error code, never the harness's own error text and never the words of a stop. Only the cancel route (the Stop button), a revoked device and the server's shutdown end a running turn; the shutdown cancels every call that still runs and waits for it, so no harness process is left behind.
 
 If cancelled, child processes are terminated, emitting:
-- `{"event": "cancelled"}`
+- `{"event": "cancelled", "message": "..."}`
 - `{"event": "error", "ok": false, "schema": "vt.error.v1", "error": {"code": "CANCELLED", "message": "..."}}`
+
+The conversation of a stopped turn is kept as section 6.5 says.
 
 ### 6.1 Claude Code Protocol
 
@@ -565,7 +582,7 @@ Key protocol characteristics:
 
 ### 6.2 Codex Protocol
 
-> **Status:** the event names below come from the CLI's documentation and canned tests. They have **not** been verified against a signed-in `codex`.
+> **Status:** checked with codex-cli 0.177.3 and a custom provider (a plain turn, a resumed one, a command, a wrong key and an address that does not answer). Two messages in one turn and the `*delta` records were not seen in a real run: they are covered by scripted tests only.
 
 The Codex driver integrates with the OpenAI Codex CLI (`codex`) non-interactive execution mode:
 
@@ -576,19 +593,25 @@ The Codex driver integrates with the OpenAI Codex CLI (`codex`) non-interactive 
   - User prompt text is passed directly as an argument, unchanged, without system prompt prefixes or templating.
 - **JSONL Event Stream**:
   - `thread.started` / `session_meta`: extracts the unique `thread_id` (recorded as `conversation_id` for session persistence and subsequent resume turns).
-  - `item/agentMessage/delta`, `agent_message_delta`, `item.delta`, `text_delta`: emitted as `{"event": "delta", "text": "..."}` streaming chunks.
-  - `item.completed`: emits completed assistant message content (`agent_message`, `assistant_text`) if not already streamed via deltas; non-assistant items (`reasoning`, `tool`, `command_execution`, `userMessage`) are ignored.
-  - `turn.completed`: captures token usage statistics (`input_tokens`, `output_tokens`, cached_input_tokens`).
-  - `error` / `turn.failed`: captures fatal errors, non-zero process exits, and refusal messages.
+  - `item.completed` with an `agent_message`: one message of the reply. In a real run a message arrives whole, not in pieces. A turn can have several (a sentence, a command, the answer): each is kept, a later one after a blank line.
+  - `item/agentMessage/delta`, `agent_message_delta`, `item.delta`, `text_delta`: pieces of a message, sent on as `delta` events. A finished message is compared only with the pieces of the same item, so nothing is sent twice.
+  - `reasoning`, `command_execution`, `file_change`, `mcp_tool_call`, `web_search` and `error` items: shown as `reasoning`, `tool` and `notice` items of the turn, never as reply text.
+  - `turn.completed`: the usage (`input_tokens`, `output_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `reasoning_output_tokens`) as the **total of the thread**. For a new thread the turn's usage is that total. For a resumed one it is the total minus the total after the last stored turn (`messages.thread_usage`, section 5). With no earlier total, one of another thread, or a count that went down, the turn has no usage. A turn that was stopped or failed stores no total, so its tokens fall into the next difference.
+  - `error` whose message starts with `Reconnecting...`: codex tries again by itself, so it is not a failure. The first one of a turn gives one `notice`, without codex's text, which can hold an address.
+  - Any other `error`, and `turn.failed`: the turn failed, unless a `turn.completed` follows. It ends with `CONFIG_ERROR` also when codex sent some text before and exits with code 0. A stream with no message and no end of the turn is an error too (`codex ended without a reply`).
+- **A service that cannot be reached**: codex tries a dead address again without an end. The first `Reconnecting... waiting for network` starts a clock of 60 seconds, and any item, piece of a message or `turn.completed` clears it. When it runs out, vth ends the process tree and the turn fails with `Harness 'codex' failed: could not reach the model service for 60 s (<last error>)`. `Reconnecting... 1/5` does not start it: that form ends by itself. Known limit: codex does not say when it is connected again, so a model that needs more than a minute for its first item after such a break is ended too.
+- **A missing `tool` event does not mean that no command ran**: codex can leave a command out of this stream (in 7 of 12 scripted turns with a sandbox that did not start, a command ran and failed and no `command_execution` came). vth shows what the stream has. Codex's own session file has every call; vth does not read it.
+- **In a container**: codex's sandbox needs a user namespace, which Docker's default seccomp and AppArmor profiles forbid, so every command codex tries fails there while its answers still come. The choices are to lift both profiles, which weakens the whole vth container, or to turn codex's own sandbox off and rely on the container. vth does neither by default. `compose.harness.example.yaml` mounts codex's whole release folder at `/opt/codex`, because the sandbox needs the `bwrap` program beside `bin/codex`, and detection looks at `/opt/codex/bin/codex` ([docs/docker.md](../docs/docker.md), "Codex in the container").
+- **Settings folder**: the harness home of vth's configuration (section 3 rule 6), else `CODEX_HOME`, else `~/.codex`. The default model (`model` in `config.toml`, else the built-in `gpt-6.1-sol`), the live list and the offline list all come from that one folder.
 - **Model Discovery**:
   - Live query: `codex debug models` outputs the model catalog containing model slugs, descriptions, and per-model `supported_reasoning_levels` (`source: "live"`).
-  - Offline fallback: Reads from `~/.codex/models_cache.json` if debug models is unavailable offline.
+  - Offline fallback: codex's own `models_cache.json` in its settings folder, when `debug models` fails.
   - Static fallback: Standard default models (`gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.4`, etc.).
 - **Reasoning**:
   - Config key `model_reasoning_effort` passed as `-c model_reasoning_effort="<level>"`.
   - Levels per model from catalog (`low`, `medium`, `high`, `xhigh`, `max`, `ultra`).
 - **Cancellation**:
-  - Processes terminate gracefully on `CancelToken`, `VT_CANCEL_FILE` appearance, or invocation timeout via process group signal termination (`terminate_process_tree`).
+  - Processes terminate gracefully on `CancelToken`, `VT_CANCEL_FILE` appearance via process group signal termination (`terminate_process_tree`). vth sets no limit on how long a turn may take.
 
 ### 6.3 Page context
 
@@ -694,6 +717,31 @@ without bytes, each with `state` `ready`, `too_large` or `not_picture`.
 
 **Scopes.** `chat files add`, `chat pictures` and `chat send --file` are not in the phone's or an operator's scope and
 are denied to every bot (the Father included); a bot reads its own pictures as files.
+
+### 6.5 The conversation of a stopped or failed turn
+
+`codex`, `omp` and `qwen` name their conversation in one of the first records of a turn, long before the
+turn ends. Their drivers report it at once (`SendRequest.on_conversation`), and `chat send` stores it on the
+session when the turn is stopped or fails, so the next message resumes the conversation instead of opening
+a new one without the history. The other drivers do not report it early: their session keeps the id of the
+last turn that ended well.
+
+1. Only a turn that started a new conversation stores its id this way. A turn that resumed one changes
+   nothing, and so does a turn whose harness ended before it named a conversation.
+2. The id is stored only while the session is as the turn found it: a harness changed in the meantime, or an
+   id another turn stored, wins.
+3. An id is 1 to 128 letters, digits and `. _ : -` and starts with a letter or a digit, because it becomes a
+   word of the next command line. Any other value is not taken.
+4. A harness may refuse the conversation of a cut-off turn. That is a turn which resumes such an id and fails
+   before the harness named a conversation and before its first event. The message is then sent once more as
+   a new conversation, after the notice `<harness> did not open the conversation of the stopped turn, so this
+   message starts a new conversation: it does not see the earlier messages`. The notice comes with the first
+   event of that second try; one that fails before it changes nothing and reports its own error. The id of a turn that ended well
+   is never given up this way; the failure is reported as it is.
+
+A stop ends the harness program and every process it started, also one that ignores the first signal or that
+outlived the program (`terminate_process_tree`). A line of a harness's output that is not a JSON object is
+skipped and never ends the turn.
 
 ---
 

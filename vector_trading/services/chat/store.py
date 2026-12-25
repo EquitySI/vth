@@ -134,6 +134,7 @@ class ChatStore:
             schedule_id=row["schedule_id"],
             home=bool(row["home"]),
             home_until=row["home_until"],
+            conversation_cut=bool(row["conversation_cut"]),
         )
 
     @staticmethod
@@ -142,7 +143,7 @@ class ChatStore:
             """
             SELECT s.id, s.harness, s.model, s.conversation_id, s.title, s.created_at,
                    s.updated_at, s.reasoning, s.bot_id, s.schedule_id, s.home, s.home_until,
-                   COUNT(m.id) as message_count
+                   s.conversation_cut, COUNT(m.id) as message_count
             FROM sessions s
             LEFT JOIN messages m ON s.id = m.session_id
             WHERE s.id = ?
@@ -171,7 +172,7 @@ class ChatStore:
                 """
                 SELECT s.id, s.harness, s.model, s.conversation_id, s.title, s.created_at,
                        s.updated_at, s.reasoning, s.bot_id, s.schedule_id, s.home, s.home_until,
-                       COUNT(m.id) as message_count
+                       s.conversation_cut, COUNT(m.id) as message_count
                 FROM sessions s
                 LEFT JOIN messages m ON s.id = m.session_id
                 WHERE ? IS NULL OR s.bot_id = ?
@@ -195,7 +196,10 @@ class ChatStore:
         model: str | None = None,
         reasoning: str | None = None,
     ) -> Session:
-        """Update session conversation_id, title, model, or reasoning."""
+        """Update session conversation_id, title, model, or reasoning.
+
+        A ``conversation_id`` given here is one whose turn ended well.
+        """
         now = datetime.now(UTC).isoformat()
         with self._connect() as conn:
             # Check session exists
@@ -216,16 +220,47 @@ class ChatStore:
             conn.execute(
                 """
                 UPDATE sessions
-                SET conversation_id = ?, title = ?, model = ?, reasoning = ?, updated_at = ?
+                SET conversation_id = ?, title = ?, model = ?, reasoning = ?, updated_at = ?,
+                    conversation_cut = CASE WHEN ? THEN 0 ELSE conversation_cut END
                 WHERE id = ?;
                 """,
-                (new_conv, new_title, new_model, new_reasoning, now, session_id),
+                (
+                    new_conv,
+                    new_title,
+                    new_model,
+                    new_reasoning,
+                    now,
+                    conversation_id is not None,
+                    session_id,
+                ),
             )
 
         sess = self.get_session(session_id)
         if sess is None:
             raise ConfigError(f"Chat session '{session_id}' not found.")
         return sess
+
+    def keep_conversation(self, session: Session, conversation_id: str) -> None:
+        """Store the conversation of a turn of ``session`` that was stopped or failed.
+
+        Only while the session is as the turn found it: a harness changed since, the id another
+        turn stored or a deleted session wins, and none of them is an error here.
+        """
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE sessions
+                SET conversation_id = ?, conversation_cut = 1, updated_at = ?
+                WHERE id = ? AND harness = ? AND conversation_id IS ?;
+                """,
+                (
+                    conversation_id,
+                    datetime.now(UTC).isoformat(),
+                    session.id,
+                    session.harness,
+                    session.conversation_id,
+                ),
+            )
 
     @staticmethod
     def _insert_home(
@@ -399,16 +434,21 @@ class ChatStore:
         harness: str | None = None,
         model: str | None = None,
         context: dict[str, Any] | None = None,
+        thread_usage: tuple[str | None, dict[str, Any] | None] = (None, None),
     ) -> Message:
         """Add a message to a session.
 
         An answer records the ``harness`` and ``model`` that gave it; a prompt that went out with
         page context records that ``context`` beside the text, which stays as typed.
+        ``thread_usage`` is the harness conversation and its token total after this answer; it is
+        for ``thread_usage()`` only and in no message.
         """
         msg_id = f"m_{uuid.uuid4().hex[:12]}"
         now = datetime.now(UTC).isoformat()
         usage_json = json.dumps(usage) if usage is not None else None
         context_json = json.dumps(context) if context is not None else None
+        conversation_id, total = thread_usage
+        total_json = json.dumps([conversation_id, total]) if conversation_id and total else None
 
         with self._connect() as conn:
             sess = conn.execute("SELECT id FROM sessions WHERE id = ?;", (session_id,)).fetchone()
@@ -419,10 +459,21 @@ class ChatStore:
                 """
                 INSERT INTO messages
                     (id, session_id, role, content, created_at, usage, harness, model,
-                     context_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+                     context_json, thread_usage)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
-                (msg_id, session_id, role, content, now, usage_json, harness, model, context_json),
+                (
+                    msg_id,
+                    session_id,
+                    role,
+                    content,
+                    now,
+                    usage_json,
+                    harness,
+                    model,
+                    context_json,
+                    total_json,
+                ),
             )
             conn.execute(
                 "UPDATE sessions SET updated_at = ? WHERE id = ?;",
@@ -447,6 +498,19 @@ class ChatStore:
             model=model,
             context=context,
         )
+
+    def thread_usage(self, session_id: str, conversation_id: str | None) -> dict[str, Any] | None:
+        """The token total of a harness conversation after its last stored answer, when known."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT thread_usage FROM messages WHERE session_id = ? "
+                "AND thread_usage IS NOT NULL ORDER BY created_at DESC, rowid DESC LIMIT 1;",
+                (session_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        counted, total = json.loads(row["thread_usage"])
+        return total if counted == conversation_id else None
 
     def get_messages(self, session_id: str) -> list[Message]:
         """Get all messages for a session in chronological order."""

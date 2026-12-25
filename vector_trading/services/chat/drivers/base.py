@@ -7,6 +7,7 @@ CLI argument construction, stream parsing, version detection, and process cancel
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import signal
@@ -21,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from vector_trading.errors import CancelledError, ConfigError
+from vector_trading.services.chat.modelcache import make_cache_key
 
 __all__ = [
     "Driver",
@@ -33,8 +35,11 @@ __all__ = [
     "SendRequest",
     "choose_default_model",
     "fetch_model_ids",
+    "opened_conversation",
+    "read_record",
     "spawn_options",
     "terminate_process_tree",
+    "window_of",
 ]
 
 
@@ -114,6 +119,12 @@ class SendRequest:
     #: The endpoint of the harness's custom provider; only a driver whose ``accepts_provider``
     #: is true gets one.
     provider: ProviderEndpoint | None = None
+    #: Told the harness's conversation id as soon as a record names it, so a turn that is
+    #: stopped or fails keeps its conversation (codex, omp and qwen; ``opened_conversation``).
+    on_conversation: Callable[[str], None] | None = field(default=None, repr=False)
+    #: The token total of the conversation after its last stored turn, for a harness that counts
+    #: the conversation and not the turn (codex).
+    thread_usage: Mapping[str, Any] | None = None
 
 
 @dataclass
@@ -136,6 +147,13 @@ class DriverResult:
         }
 
 
+def window_of(value: Any) -> int | None:
+    """A model's context window as its harness names it: a positive whole number, else None."""
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
 def prompt_word(prompt: str) -> str:
     """The prompt as a word of a harness command line.
 
@@ -145,6 +163,35 @@ def prompt_word(prompt: str) -> str:
     if prompt.startswith("-"):
         return "\n" + prompt
     return prompt
+
+
+#: The id becomes a word of the next command line, so it never starts with ``-``.
+_CONVERSATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+
+
+def opened_conversation(request: SendRequest, value: Any) -> str | None:
+    """The conversation id a record of the harness names, told to ``request.on_conversation``.
+
+    None, and nothing is told, for a value that is not an id.
+    """
+    if not isinstance(value, str) or _CONVERSATION_ID.fullmatch(value) is None:
+        return None
+    if request.on_conversation is not None:
+        request.on_conversation(value)
+    return value
+
+
+def read_record(line: str) -> dict[str, Any] | None:
+    """The JSON object on one line of a harness's output; None for any other line.
+
+    A line nobody can read (cut off, nested too deep, a number too long) is no record, so it is
+    skipped and never ends the turn.
+    """
+    try:
+        data = json.loads(line.lstrip("\ufeff"))
+    except (ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def spawn_options(request: SendRequest) -> dict[str, Any]:
@@ -161,9 +208,38 @@ def spawn_options(request: SendRequest) -> dict[str, Any]:
     return options
 
 
+def _own_group(proc: subprocess.Popen[Any]) -> int | None:
+    """The process group ``proc`` leads (``start_new_session``), also right after it exited.
+
+    None once its exit was read: the number may belong to somebody else by then.
+    """
+    if sys.platform == "win32" or proc.returncode is not None:
+        return None
+    try:
+        group = os.getpgid(proc.pid)
+    except OSError:
+        return None
+    return group if group == proc.pid else None
+
+
+def _group_runs(group: int) -> bool:
+    if sys.platform == "win32":
+        return False
+    try:
+        os.killpg(group, 0)
+    except OSError:
+        return False
+    return True
+
+
 def terminate_process_tree(proc: subprocess.Popen[Any]) -> None:
-    """Terminate a process and its child processes cleanly across platforms."""
-    if proc.poll() is not None:
+    """Terminate a process and its child processes cleanly across platforms.
+
+    A child the program started outlives it when it ignores the first signal, and it may also be
+    left behind by a program that exited on its own, so the wait is for the whole group.
+    """
+    group = _own_group(proc)
+    if proc.poll() is not None and (group is None or not _group_runs(group)):
         return
     pid = proc.pid
     if sys.platform == "win32":
@@ -179,21 +255,19 @@ def terminate_process_tree(proc: subprocess.Popen[Any]) -> None:
                 proc.kill()
     else:
         try:
-            pgid = os.getpgid(pid)
-            os.killpg(pgid, signal.SIGTERM)
+            os.killpg(group or os.getpgid(pid), signal.SIGTERM)
         except Exception:
             with contextlib.suppress(Exception):
                 proc.terminate()
 
         deadline = time.time() + 1.0
         while time.time() < deadline:
-            if proc.poll() is not None:
+            if proc.poll() is not None and (group is None or not _group_runs(group)):
                 return
             time.sleep(0.05)
 
         try:
-            pgid = os.getpgid(pid)
-            os.killpg(pgid, signal.SIGKILL)
+            os.killpg(group or os.getpgid(pid), signal.SIGKILL)
         except Exception:
             with contextlib.suppress(Exception):
                 proc.kill()
@@ -357,6 +431,17 @@ class Driver(ABC):
         with _LIVE_LOCK:
             _LIVE_IDS[key] = (ids, now)
         return ids
+
+    def at_home(self, home: Path | None) -> Driver:
+        """This driver for a harness whose settings folder is ``home`` (Spec 29 section 3 rule 6).
+
+        The same driver for a harness whose lists do not depend on that folder.
+        """
+        return self
+
+    def models_cache_key(self, binary_path: str, version: str | None) -> str:
+        """The key of this harness's model list in ``models_cache.json``."""
+        return make_cache_key(self.name, binary_path, version, kind="models")
 
     def prefers_model(self, model: str) -> bool:
         """True for a model to take as the default when the fallback is no longer listed."""

@@ -109,14 +109,15 @@ def _resolve_new_session_params(
     neither the person nor the bot names gets its name; a named one is taken as it is."""
     from vector_trading.services.chat import get_driver
     from vector_trading.services.chat.default_harness import chat_default, default_harness
+    from vector_trading.services.chat.harness_home import driver_at_home
 
     own = bot_obj.harness.name if bot_obj is not None else None
     h_name = harness or own or default_harness(cfg)
     # The bot's model and reasoning go with the bot's harness. Beside a harness the person names,
     # an unset one counts as the chat default, whether or not that one is ready.
     use_bot = bot_obj is not None and (harness is None or harness == (own or chat_default(cfg)))
-    driver = get_driver(h_name)
     h_cfg = cfg.harnesses.get(h_name)
+    driver = driver_at_home(get_driver(h_name), h_cfg)
     bot_model = bot_obj.harness.model if use_bot else None
     selected_model = str(
         model
@@ -419,8 +420,9 @@ def add(app: typer.Typer) -> None:
 
         cfg = load_config(get_config_path(env.settings.home))
         h_cfg = cfg.harnesses.get(harness)
-        driver = get_driver(harness)
-        from vector_trading.services.chat.harnesses import detect_harness
+        from vector_trading.services.chat.harnesses import detect_harness, driver_at_home
+
+        driver = driver_at_home(get_driver(harness), h_cfg)
 
         resolved_path, _ = detect_harness(driver, h_cfg)
         if not resolved_path:
@@ -476,8 +478,9 @@ def add(app: typer.Typer) -> None:
 
         cfg = load_config(get_config_path(env.settings.home))
         h_cfg = cfg.harnesses.get(harness)
-        driver = get_driver(harness)
-        from vector_trading.services.chat.harnesses import detect_harness
+        from vector_trading.services.chat.harnesses import detect_harness, driver_at_home
+
+        driver = driver_at_home(get_driver(harness), h_cfg)
 
         resolved_path, _ = detect_harness(driver, h_cfg)
         if not resolved_path:
@@ -857,6 +860,7 @@ def add(app: typer.Typer) -> None:
             page_context,
             record_turn,
         )
+        from vector_trading.services.chat.harness_home import driver_at_home
 
         check_argv_value(model, "--model")
         check_argv_value(reasoning, "--reasoning")
@@ -925,8 +929,8 @@ def add(app: typer.Typer) -> None:
             bot_obj = _load_bot_for_session(home, sess, bot)
             sess, _reset = _apply_harness(home, store, sess, harness, model, reasoning)
             h_name = sess.harness
-            driver = get_driver(h_name)
             h_cfg = cfg.harnesses.get(h_name)
+            driver = driver_at_home(get_driver(h_name), h_cfg)
             selected_model = sess.model
             selected_reasoning = sess.reasoning
 
@@ -1018,6 +1022,7 @@ def add(app: typer.Typer) -> None:
             env=req_env,
             files=[f.path for f in attached],
             provider=endpoint,
+            thread_usage=store.thread_usage(sess.id, sess.conversation_id),
         )
         from vector_trading.services.alpha_eval import turn as alpha_eval
 
@@ -1028,15 +1033,18 @@ def add(app: typer.Typer) -> None:
             caller=os.environ.get("VT_BOT_ID"),
             schedule_id=schedule,
         )
+        from vector_trading.services.chat.conversation import Conversation
         from vector_trading.services.chat.items import ITEM_EVENTS, Transcript
 
         transcript = Transcript(home, lambda: datetime.now(UTC))
         full_reply = ""
         conversation_id: str | None = sess.conversation_id
         usage: dict[str, Any] | None = None
+        thread_usage: dict[str, Any] | None = None
         write_failed = False
+        conversation = Conversation(store, sess, driver)
         try:
-            for event in driver.send(resolved_path, req):
+            for event in conversation.events(resolved_path, req):
                 ev_name = event.get("event")
                 if ev_name == "delta":
                     delta_str = event.get("text", "")
@@ -1068,14 +1076,17 @@ def add(app: typer.Typer) -> None:
                         conversation_id = str(event["conversation_id"])
                     if event.get("usage"):
                         usage = event["usage"]
+                    thread_usage = event.get("thread_usage")
                     if event.get("response") and not full_reply:
                         full_reply = str(event["response"])
         except CancelledError:
             transcript.stop()
             transcript.save(store.db_path, asked.id)
+            conversation.keep()
             raise
         except Exception as exc:
             transcript.save(store.db_path, asked.id)
+            conversation.keep()
             # A delta vth could not write (a closed pipe) interrupts the turn; it is not a failure.
             if not write_failed:
                 failure = _record_failure(home, h_name, resolved_path, exc)
@@ -1098,6 +1109,7 @@ def add(app: typer.Typer) -> None:
             usage=usage,
             harness=h_name,
             model=selected_model,
+            thread_usage=(conversation_id, thread_usage),
         )
         final_sess = store.update_session(
             sess.id,

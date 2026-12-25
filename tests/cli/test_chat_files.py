@@ -409,7 +409,7 @@ def _fake_harness(home: Path, name: str) -> Path:
     reply = (
         {"type": "result", "result": "done", "session_id": "conv-1"}
         if name == "claude"
-        else {"type": "thread.started", "thread_id": "conv-1"}
+        else {"type": "turn.completed"}
     )
     script = home / f"fake-{name}"
     script.write_text(
