@@ -20,7 +20,9 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from logic.every import CASES, PHASES
+from vector_trading.errors import DataError
 from vector_trading.extensions.contracts import Bar, StreamBar, append_bars
+from vector_trading.services import data as data_service
 from vector_trading.services import dataset_meta
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.sources.base import dataset_schema
@@ -178,9 +180,54 @@ def test_data_r1_a_batch_is_written_once_closed_and_never_before_the_first_bar(
                 f"DATA-R1: {name}: stored {bars}, updates {batch}, first bar of the dataset "
                 f"{dataset_first}, now {moment}, expected {wanted}, got {got}"
             )
+        count = sum(
+            bars.get(slot) != price
+            for bars, after in zip(before, held, strict=True)
+            for slot, price in after.items()
+        )
         changed = held != before
-        assert (written > 0, dataset.version() != version) == (changed, changed), (
-            f"DATA-R1: {name}: {batches} on {before}, now {moment}, expected "
-            f"{'a write' if changed else 'no write'}, got {written} rows written"
+        assert (written, dataset.version() != version) == (count, changed), (
+            f"DATA-R1: {name}: {batches} on {before}, now {moment}, expected {count} rows "
+            f"written, got {written}"
         )
         assert name != "again" or not changed, "DATA-R1: the test itself expects a second write"
+
+
+@pytest.mark.parametrize(
+    ("stored", "batch", "count"),
+    [
+        (range(5), [(slot, 2) for slot in range(5)], 5),
+        (range(3), [(slot, 2) for slot in range(5)], 5),
+        (range(5), [(0, 2), (1, 1), (2, 1)], 1),
+        (range(5), [(0, 1), (1, 1)], 0),
+        (range(5), [(0, 2), (0, 1)], 0),
+        (range(1), [(1, 1), (2, 1)], 2),
+    ],
+    ids=[
+        "5 corrected",
+        "3 corrected, 2 new",
+        "1 corrected, 2 identical",
+        "2 identical",
+        "1 corrected and back again",
+        "2 new",
+    ],
+)
+def test_data_r1_the_count_is_the_new_and_the_corrected_rows(
+    home: Settings, stored: range, batch: list[Update], count: int
+) -> None:
+    dataset = Dataset(home, [dict.fromkeys(stored, 1)])
+    written = dataset.append([batch], ENDS[-1])
+    assert written == count, f"DATA-R1: expected {count} rows written, got {written}"
+
+
+def test_a_dataset_file_with_no_rows_and_no_sidecar_is_refused(home: Settings) -> None:
+    """No vth command makes such a file. Nothing is written into it."""
+    file = home.data_dir / "bare.parquet"
+    pl.DataFrame(schema=dataset_schema()).write_parquet(file)
+    before = file.read_bytes()
+    update = StreamBar("S00", "60m", Bar(ENDS[JAN], *row(JAN, 1)[1:]))
+    with pytest.raises(DataError, match="the dataset has no rows"):
+        append_bars("bare", [update], settings=home, now=ENDS[-1])
+    with pytest.raises(DataError, match="the dataset has no rows"):
+        data_service.dataset_info(home, "bare")
+    assert file.read_bytes() == before and not dataset_meta.sidecar_path(file).exists()
