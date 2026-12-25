@@ -132,7 +132,7 @@ interface Pc {
   /** A confirm that is accepted makes the version active at once (a bar has passed); false: it waits for its bar. */
   effective: boolean;
   /** Held before the answer of a command. */
-  hold: { preview?: () => Promise<void>; confirm?: () => Promise<void>; history?: () => Promise<void> };
+  hold: { preview?: () => Promise<void>; confirm?: () => Promise<void>; history?: () => Promise<void>; slot?: () => Promise<void> };
   /** What the next confirm answers instead of recording the switch. */
   refuse: Envelope | null;
   previewFails: Envelope | null;
@@ -219,6 +219,7 @@ const transport: Transport = {
       case "live drift":
         return ok({ audit_found: false, alert: { state: "ok" }, summary: { orders: 0, sent: 0 }, fills: { fill_rate: null, reasons: {} }, notes: [] });
       case "live slot":
+        await pc.hold.slot?.();
         return ok(slotOf(argv[2] ?? ""));
       case "strategies list":
         return ok({ items: [CORE] });
@@ -844,8 +845,10 @@ describe("the account detail", () => {
   });
 
   it("reads a loading part with its name for what runs, then the members", async () => {
-    open("/live/accounts?account=fake:main");
+    const gate = gateOf();
+    open("/live/accounts?account=fake:main", { hold: { slot: gate.held } });
     expect(await screen.findByRole("status", { name: "Loading what runs" })).toBeInTheDocument();
+    gate.release();
     await screen.findByText("mom_demo, rev_demo");
     expect(screen.queryByRole("status", { name: "Loading what runs" })).toBeNull();
   });

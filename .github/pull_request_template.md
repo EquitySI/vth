@@ -10,7 +10,7 @@ None.   <!-- or list each with the reason; that lane's lead must review -->
 ## How it was tested
 - Examples E1 to E8 as unit tests
 - Property test: cash never negative
-- `make check-all` passes
+- The checks of this pull request are green
 
 ## Spec
 - [ ] Behaviour matches the spec, or the spec is updated in this pull request

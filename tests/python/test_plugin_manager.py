@@ -1606,6 +1606,12 @@ def test_a_git_error_line_never_shows_a_url_password(world: World) -> None:
 # ---------------------------------------------------------------------- the environment rule
 
 
+@pytest.mark.parametrize("caller", [{}, {"PIP_DISABLE_PIP_VERSION_CHECK": "0"}])
+def test_child_env_turns_off_the_version_check_of_every_pip(caller: dict[str, str]) -> None:
+    # pip before 25 does not hand the flag of its command line to the pip it starts for the build
+    assert pm._child_env(caller)["PIP_DISABLE_PIP_VERSION_CHECK"] == "1"
+
+
 def test_child_env_drops_and_keeps() -> None:
     base = {
         "VT_HOME": "/h",

@@ -3,8 +3,9 @@ name: ci
 # Validation only; nothing is built for distribution here (release.yml does that).
 #   - a push to main runs the unit tests only (the parts of the `test` job, then `coverage`, which
 #     checks the coverage floors on the parts together)
-#   - a pull request also runs lint, types and the Rust checks (with the dependency policy and the
-#     Rust coverage floors)
+#   - a pull request also runs lint, types and the Rust checks: format, clippy and tests in `rust`,
+#     the coverage floors in `coverage-rust`, the dependency policy in `dependencies`, and the
+#     advisories in `advisories` when a file they depend on changed
 #   - the stubs are checked against the built extension in the `test` job, on both events
 "on":
   push:
@@ -93,11 +94,6 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
     steps:
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
-
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -110,7 +106,7 @@ jobs:
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: "1.98.1"
-          components: rustfmt, clippy, llvm-tools-preview
+          components: rustfmt, clippy
 
       - name: Cache the build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -124,20 +120,115 @@ jobs:
       - name: Tests
         run: cargo test --workspace
 
-      - name: Install cargo-deny and cargo-llvm-cov
-        run: |
-          cargo install --locked --version 0.20.2 cargo-deny
-          cargo install --locked --version 0.9.1 cargo-llvm-cov
+  # Line coverage floors of Spec 20 section 8. Each crate is measured by its own tests and needs its
+  # own build of Polars, so the three run at the same time. No cache: only the next push to the same
+  # pull request could read it, and it would push the caches of main out of the storage.
+  coverage-rust:
+    name: coverage-rust (${{ matrix.crate }})
+    if: github.event_name == 'pull_request'
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # with COVERAGE_FLOORS of the Makefile
+        include:
+          - crate: vt-core
+            floor: 90
+          - crate: vt-frame
+            floor: 90
+          - crate: vt-io
+            floor: 85
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      # deny.toml: bans, licences and sources need no network.
+      - name: Set up the pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.98.1"
+          components: llvm-tools-preview
+
+      - name: Install cargo-llvm-cov
+        run: cargo install --locked --version 0.9.1 cargo-llvm-cov
+
+      - name: Coverage floor
+        run: make coverage-rust COVERAGE_FLOORS=${{ matrix.crate }}:${{ matrix.floor }}
+
+  # deny.toml: bans, licences and sources.
+  dependencies:
+    name: dependencies
+    if: github.event_name == 'pull_request'
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up the pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.98.1"
+
+      - name: Install cargo-deny
+        run: cargo install --locked --version 0.20.2 cargo-deny
+
       - name: Dependency policy
         run: cargo deny check bans licenses sources
 
-      # Line coverage floors of Spec 20 section 8.
-      - name: Coverage floors
-        run: make coverage-rust
+  changes:
+    name: ci-changes
+    if: github.event_name == 'pull_request'
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    outputs:
+      advisories: ${{ steps.changed.outputs.advisories }}
+    steps:
+      - name: Check out the merge commit and its parents
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
 
-      # The only step that needs the network beyond crates.io: it fetches the RustSec database.
+      # One line per job: its name, then the files it checks. The first parent of the merge commit
+      # is the base of the pull request. When git cannot tell, the job runs.
+      - name: Find the jobs with a changed file
+        id: changed
+        env:
+          FILES: |
+            advisories Cargo.toml Cargo.lock crates/*/Cargo.toml deny.toml .github/workflows/ci.yml
+        run: |
+          set -f
+          while read -r job paths; do
+            if [ -z "$job" ]; then continue; fi
+            if git diff --quiet --no-renames HEAD^1 HEAD -- $paths; then changed=false; else changed=true; fi
+            echo "$job=$changed" | tee -a "$GITHUB_OUTPUT"
+          done <<< "$FILES"
+
+  # A new advisory must not stop a pull request that changes no dependency, so this runs only when a
+  # Cargo file, the lock file or deny.toml changed, and every night (nightly.yml). It fetches the
+  # RustSec database.
+  advisories:
+    name: advisories
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.advisories != 'false' }}
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up the pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.98.1"
+
+      - name: Install cargo-deny
+        run: cargo install --locked --version 0.20.2 cargo-deny
+
       - name: Advisories
         run: cargo deny check advisories
 

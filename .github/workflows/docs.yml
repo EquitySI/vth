@@ -1,10 +1,9 @@
 name: docs
 
 "on":
+  # No path filter here: GitHub leaves a required check of a workflow that did not start waiting
+  # for ever. The `changes` job decides instead, and a skipped job counts as passed.
   pull_request:
-    paths:
-      - "README.md"
-      - "skills/**"
 
 permissions:
   contents: read
@@ -14,8 +13,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: docs-changes
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    outputs:
+      docs: ${{ steps.changed.outputs.docs }}
+    steps:
+      - name: Check out the merge commit and its parents
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+
+      # One line per job: its name, then the files it checks. The first parent of the merge commit
+      # is the base of the pull request. When git cannot tell, the job runs.
+      - name: Find the jobs with a changed file
+        id: changed
+        env:
+          FILES: |
+            docs README.md skills .github/workflows/docs.yml
+        run: |
+          set -f
+          while read -r job paths; do
+            if [ -z "$job" ]; then continue; fi
+            if git diff --quiet --no-renames HEAD^1 HEAD -- $paths; then changed=false; else changed=true; fi
+            echo "$job=$changed" | tee -a "$GITHUB_OUTPUT"
+          done <<< "$FILES"
+
   docs:
     name: docs
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs != 'false' }}
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -27,10 +56,22 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
-      - name: Install dependencies
+      - name: Set up the pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.98.1"
+
+      # Reads the cache that the `test` job of ci.yml saves on main; saves none of its own.
+      - name: Cache the Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test
+          save-if: false
+
+      - name: Install vth (builds the extension)
         run: |
           python -m pip install --upgrade pip
-          pip install -e '.[dev]'
+          pip install -e .
 
       - name: Verify documented CLI commands and skills
         run: |
