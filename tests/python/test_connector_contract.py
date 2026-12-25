@@ -26,6 +26,8 @@ from vector_trading.connectors.contract import (
     assert_single_source,
 )
 from vector_trading.connectors.errors import (
+    ORDERS_REFUSED,
+    AccountHalted,
     AuthRequired,
     ConnectorConfigError,
     ConnectorError,
@@ -235,6 +237,40 @@ class TestFakeSandboxOnlyContract(_FakeContract):
     connector_id = "fake-sandbox-only"
 
 
+class FakeReadOnly(FakeConnector):
+    """A connector that takes no orders: it says so, and refuses them before any request."""
+
+    id = "fake-read-only"
+    capabilities = replace(FakeConnector.capabilities, supports_orders=False)
+
+    async def submit(self, order: OrderRequest) -> Any:
+        raise AccountHalted("this connector takes no orders", reason=ORDERS_REFUSED)
+
+    async def cancel(self, client_order_id: str) -> None:
+        raise AccountHalted("this connector takes no orders", reason=ORDERS_REFUSED)
+
+
+class TestFakeReadOnlyContract(_FakeContract):
+    """The whole suite on a connector without orders: the order behaviours are skipped."""
+
+    connector_class = FakeReadOnly
+    connector_id = "fake-read-only"
+
+
+@pytest.mark.parametrize("supports", [True, False])
+def test_behaviour_31_fails_a_connector_that_says_no_orders_and_takes_one(supports: bool) -> None:
+    """``supports_orders`` false over methods that send must fail the suite."""
+    capabilities = replace(FakeConnector.capabilities, supports_orders=supports)
+    cls = type("Sends", (FakeConnector,), {"id": "fake-sends", "capabilities": capabilities})
+    case = TestFakeReadOnlyContract()
+    connector = cls(_config("fake-sends", fields=case.credentials()), root=None)
+    if supports:
+        case.test_31_a_connector_without_orders_refuses_them(connector, connector.transport)
+        return
+    with pytest.raises((AssertionError, pytest.fail.Exception)):
+        case.test_31_a_connector_without_orders_refuses_them(connector, connector.transport)
+
+
 def test_a_live_only_half_that_leaks_a_marker_is_refused() -> None:
     """A LIVE request may not carry a declared sandbox marker (behaviour 22c)."""
 
@@ -364,6 +400,29 @@ def test_the_single_source_probe_fails_for_a_half_that_redefines_sign(
         assert_single_source(probe)
 
 
+def test_the_single_source_probe_reads_every_file_of_the_plugins_own_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A plugin with its own wire code has no core folder to read: its own one is read, also the
+    file that nothing imports."""
+    package = tmp_path / "contract_plugin_fixture"
+    (package / "extra").mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "extra" / "__init__.py").write_text("", encoding="utf-8")
+    sign = "def sign(**kwargs: str) -> str:\n    return 'wire'\n"
+    (package / "wire.py").write_text(sign, encoding="utf-8")
+    (package / "client.py").write_text("from .wire import sign\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    importlib.invalidate_caches()
+    importlib.import_module("contract_plugin_fixture.client")
+    values = {"id": "fake-plugin-probe", "__module__": "contract_plugin_fixture.client"}
+    probe = type("PluginProbe", (FakeConnector,), values)
+    assert_single_source(probe)
+    (package / "extra" / "old_wire.py").write_text(sign, encoding="utf-8")
+    with pytest.raises(AssertionError, match="sign"):
+        assert_single_source(probe)
+
+
 @pytest.fixture(autouse=True)
 def _clean_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.delenv("VT_CONNECTORS", raising=False)
@@ -426,10 +485,10 @@ class TestRegistry:
     def test_broken_entry_point_names_the_package(self, monkeypatch: pytest.MonkeyPatch) -> None:
         entry = _Entry("brokenvenue", error=ImportError("no module"))
         monkeypatch.setattr(registry, "_entry_points", lambda: [entry])
-        with pytest.raises(ConnectorConfigError) as caught:
-            registry.discover()
-        assert "brokenvenue_pkg" in str(caught.value)
-        assert caught.value.code == "CONNECTOR_CONFIG"
+        assert ("fake", Environment.SANDBOX) in registry.discover()
+        (lost,) = registry.broken()
+        assert (lost.package, lost.entry) == ("brokenvenue_pkg", "brokenvenue")
+        assert lost.error == "ImportError: no module"
 
     def test_entry_point_may_be_a_class_a_factory_or_a_collection(
         self, monkeypatch: pytest.MonkeyPatch
@@ -451,12 +510,13 @@ class TestRegistry:
         assert {"fake-one", "fake-two", "fake-three"} <= {key[0] for key in registry.discover()}
         assert registry.register_all(lambda: Two) == [Two]
 
-    def test_entry_point_returning_junk_is_a_config_error(
+    def test_entry_point_returning_junk_is_listed_with_its_error(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(registry, "_entry_points", lambda: [_Entry("junk", loaded=42)])
-        with pytest.raises(ConnectorConfigError):
-            registry.discover()
+        row = next(item for item in registry.describe_all() if "error" in item)
+        assert (row["id"], row["installed"]) == ("junk_pkg:junk", False)
+        assert "ConnectorConfigError" in row["error"]
 
     def test_vt_connectors_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("VT_CONNECTORS", "vector_trading.connectors.fake:FakeConnector")
@@ -983,7 +1043,12 @@ class _SeenDesk:
                 )
                 super().__init__(config, http=client, clock=clock)
 
-        self.svc = ConnectorService(home, clock=self.mock.clock, connectors={half.id: OnMock})
+        self.svc = ConnectorService(
+            home,
+            clock=self.mock.clock,
+            connectors={half.id: OnMock},
+            order_proof=lambda connector_id, cls: None,
+        )
         self.svc.add_account(self.key, fields=DnseCase().credentials())
         self.svc.enable_live(
             self.key, max_order_value=LIVE_CAP if live else CAP, caps_currency="VND"
