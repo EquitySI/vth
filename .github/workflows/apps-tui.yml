@@ -2,8 +2,9 @@ name: apps-tui
 
 # The terminal UI, a client of the CLI (Spec 28). Validation only; release.yml builds binaries.
 "on":
+  # No path filter here: GitHub leaves a required check of a workflow that did not start waiting
+  # for ever. The `changes` job decides instead, and a skipped job counts as passed.
   pull_request:
-    paths: ["apps/tui/**", ".github/workflows/apps-tui.yml"]
 
 permissions:
   contents: read
@@ -13,7 +14,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  tui:
+  changes:
+    name: tui-changes
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    outputs:
+      tui: ${{ steps.changed.outputs.tui }}
+    steps:
+      - name: Check out the merge commit and its parents
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+
+      # One line per job: its name, then the files it checks. The first parent of the merge commit
+      # is the base of the pull request. When git cannot tell, the job runs.
+      - name: Find the jobs with a changed file
+        id: changed
+        env:
+          FILES: |
+            tui apps/tui .github/workflows/apps-tui.yml
+        run: |
+          set -f
+          while read -r job paths; do
+            if [ -z "$job" ]; then continue; fi
+            if git diff --quiet --no-renames HEAD^1 HEAD -- $paths; then changed=false; else changed=true; fi
+            echo "$job=$changed" | tee -a "$GITHUB_OUTPUT"
+          done <<< "$FILES"
+
+  tui-part:
+    name: tui (${{ matrix.os }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.tui != 'false' }}
+    timeout-minutes: 30
     # The TUI compiles in about a minute, so it is checked on all three systems.
     strategy:
       fail-fast: false
@@ -35,3 +67,21 @@ jobs:
         working-directory: apps/tui
       - run: cargo test
         working-directory: apps/tui
+
+  # The check to require: a skipped matrix job reports one check under its unexpanded name, so the
+  # names of the parts are not always there. It passes when every part passed, or when no file of
+  # the job changed.
+  tui:
+    name: tui
+    needs: [changes, tui-part]
+    if: ${{ always() }}
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every part passed, or none had to run
+        env:
+          CHANGED: ${{ needs.changes.outputs.tui }}
+          RESULT: ${{ needs.tui-part.result }}
+        run: |
+          echo "changed: $CHANGED, result: $RESULT"
+          [ "$RESULT" = success ] || [ "$CHANGED:$RESULT" = false:skipped ]
