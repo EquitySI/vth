@@ -1289,6 +1289,7 @@ one over drawn cases, their number from `LOGIC_CASES`. The tests of the built ru
 
 > Built (FINAL-54, issue #1176). It adds a permission for accounts that are proved demo accounts, and a
 > second check of every order an agent sends. For any other account no answer of a scope changes.
+> FINAL-58 (issue #1256) adds the help, the reads and the instructions below ([D-147](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 Every bot, the chief of staff too, runs `connectors submit`, `connectors cancel`, `connectors halt`,
 `live run` and `exec run` on a **demo account** with nobody asked, in a chat at the PC and in a
@@ -1312,6 +1313,21 @@ scheduled turn. No option, setting or environment variable widens this.
   client of 14.7 in every mode, and the client reads the stored account once more for each request that
   is not a `GET`: a connector may look an order up after the service's last check, and a change in that
   moment stops the write too. Such an order has used its id, and its row says `sent` with an error.
+- **The help of an order command** is for every bot, with or without an account: a line of one of the
+  five commands in which the command's own parser reads `--help` prints the help and ends. It runs
+  nothing and opens no account, no connector and no network. `--help` as the value of another option,
+  or after `--`, is no such line. The phone, a bot with `platform_access: "none"`, a line the parser
+  refuses and, on Windows, one with a character the shell library expands keep their answer.
+- **What became of an order**: `connectors orders`, `connectors fills`, `connectors account` and
+  `connectors log` run when the line names one account that passes the check in the scope, under the
+  same rules as an order. For any other account, and for a line without one, the answer stays as it
+  was, for the chief of staff too. `connectors positions` reads every account and takes none, so its
+  answer stays; `connectors account` shows the positions of one account. A read is checked in the
+  scope only.
+- **A refused order command without an account** says so: the `BOT_FORBIDDEN` message ends with
+  `: the line must name a demo account as <connector>:<account>`, and its `Fix:` names the command's
+  `--help`. It does so only where naming a demo account would help: not on the phone and not for a bot
+  with `platform_access: "none"`.
 - **Everything else holds**: the halt file, the caps, the send journal and demo-only mode refuse an
   agent as they refuse a person. `connectors add`, `auth`, `enable`, `disable`, `resume` and `remove`
   keep their scope: a bot can stop an account and cannot start it again.
@@ -1321,6 +1337,22 @@ scheduled turn. No option, setting or environment variable widens this.
   neither key.
 - **A refused order in a scheduled turn** fails the run and raises one alert
   ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 8.7).
+
+**The instructions of a bot** (`services/bots/instructions.py`) end their platform text with the lines
+below while the home holds an account that passes the check and has a cap (`max_order_value`), without
+which no order goes out. They are written anew before every turn. They name no account, no balance and
+no key. A bot with `platform_access: "none"` does not get them, and one stored account that cannot be
+read leaves them out for every bot. They permit nothing: the scope decides each line.
+
+`PLATFORM_DEMO` (exact):
+
+```text
+- You may trade a demo account without asking the user, in a chat at the PC and in a turn started by a schedule. The user or the task names it, as `<connector>:<account>`; vth proves that it is a demo account and refuses every other one.
+- Order: `echo '{"client_order_id": "<new id>", "symbol": "<symbol>", "side": "BUY", "type": "MARKET", "qty": "<quantity>"}' | vth connectors submit <connector>:<account> --order - --live`. A LIMIT order also has "limit_price" and "tif" ("GTC" or "DAY"). Without `--live` nothing is sent. Give each order its own id.
+- Cancel: `vth connectors cancel <connector>:<account> --client-order-id <id>`.
+- What became of it: `vth connectors orders <connector>:<account>`, `vth connectors fills <connector>:<account>`, `vth connectors account <connector>:<account>` (cash and positions) and `vth connectors log <connector>:<account>`. An order answered with PENDING may fill a moment later: read, do not send it again.
+- Every option: `vth connectors submit --help`; `connectors cancel`, `connectors halt`, `live run` and `exec run` have `--help` too.
+```
 
 The rules `AGT-R1` to `AGT-R3` are in `logic.json`, with tests in
 `tests/logic/test_agent_trade_rules.py`. **D-110:** a live account still waits for steps 1 and 2 of
