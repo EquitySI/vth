@@ -166,6 +166,9 @@ jobs:
             tests: tests --ignore=tests/api --ignore=tests/cli --ignore=tests/python
     env:
       COVERAGE_FILE: coverage.${{ matrix.part.name }}
+      # typer colours its help whenever it sees GITHUB_ACTIONS, also in a pipe. The tests read the
+      # plain text that a person gets in a pipe.
+      _TYPER_FORCE_DISABLE_TERMINAL: "1"
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
