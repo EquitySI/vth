@@ -84,6 +84,8 @@ if TYPE_CHECKING:
     from vector_trading.services.bots.template_store import Template
 
 MAX_BOTS_BESIDES_FATHER: Final = 100
+#: How long a command waits for another one that sets up the chief of staff on a new home.
+FIRST_RUN_LOCK_SECONDS: Final = 30.0
 MAX_MEMORY_FILES: Final = 100
 MAX_MEMORY_FILE_BYTES: Final = 64 * 1024
 MAX_MEMORY_BYTES: Final = 1024 * 1024
@@ -343,8 +345,11 @@ class BotStore:
         A home that is not in layout 2 is migrated here, after the unchanged legacy skills of
         the chief are removed (they would otherwise move to ``.agents/skills``) and before its
         legacy instruction text is upgraded (that text is read from the ``AGENTS.md`` user part).
+
+        Every command that lists bots comes here first, so on a new home several of them wait for
+        the one that writes the chief's files, each of which waits for the disk.
         """
-        with bots_lock(self.root):
+        with bots_lock(self.root, timeout=FIRST_RUN_LOCK_SECONDS):
             self._ensure_dir(self.root)
             father = self.root / FATHER_ID
             self._ensure_dir(father)

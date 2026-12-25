@@ -62,6 +62,10 @@ CREATE INDEX IF NOT EXISTS calls_key_at ON calls (key_id, at);
 """
 
 
+#: The first read of a transaction takes its shared lock: every later read is of the same moment.
+TAKE_SNAPSHOT = "SELECT COUNT(*) FROM sqlite_master"
+
+
 GRANT_COLUMNS = """
     id,
     key_id,
