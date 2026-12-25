@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o) |
 | **Code** | `logic.json`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -21,7 +21,7 @@ look for the case nobody thought of.
 | Shared cases | the model and the real code give the same answer to 200,000 fresh cases, so the proof is about this code | `tests/logic/exec_cases.py`, `exec_adapter.py`, `proofs/lean/Main.lean` |
 | Saved answers | 500 of these cases with the answers of the proved model, compared with the code in every `pytest` run, without Lean | `tests/logic/saved/exec.jsonl` |
 | TLA+ model | a model of the run keeps the rule in **every** order of its steps, crashes, refusals and reruns, in a small and a larger world | `proofs/tla/Exec.tla`, `ExecRules.tla` |
-| Recorded runs | the model accepts what the real runtime did in 37 runs, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla` |
+| Recorded runs | the model accepts what the real runtime did in 40 runs, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla` |
 | Saved runs | these runs, compared with the code in every `pytest` run, without a TLA+ checker | `tests/logic/saved/exec_run/` |
 | Planted faults | a deliberate mistake in the code is noticed, one per rule that holds | `faults` in `logic.json` |
 
@@ -72,6 +72,7 @@ case of its test:
 | `EXE-R1` | The plan row is on disk before any child is sent. A rerun with the same hash sends each child under its same id `<parent>-<index:04d>`, and a sent child answers `duplicate: true`. A different hash or a torn plan line is `EXEC_PARENT_CONFLICT` with 0 sends |
 | `EXE-R9` | EXE-R1 for the built-in algorithms whose child price the plan fixes (`market`, `limit`, `twap`, `vwap`) |
 | `EXE-R2` | DONE, EXPIRED and STOPPED are never left. After `CONNECTOR_HALTED` the parent makes 0 venue writes, cancels included. A venue error stops it with no retry. A cap refusal skips one slice and never rolls its qty forward |
+| `EXE-R10` | At the moment a child is handed to the connector service, the clock is before the window end. From the window end on, the parent sends no order; it only cancels its own open children and reconciles. |
 
 EXE-R1 is **known broken**
 ([#1201](https://github.com/EquitySI/vth/issues/1201), case A) for an algorithm that prices from the
@@ -91,7 +92,7 @@ process can die between any two. The small world has 2 slices and 2 bad things (
 error, a halt), the larger one 3 and 3. Each protection of the code is a switch; the gate turns one
 off per rule and expects the rule to break.
 
-What the two rules mean here:
+What the rules mean here:
 
 - EXE-R2 holds **per attempt**, as Spec 35 section 6 words it: a rerun is a new attempt and begins at
   `PLANNED`.
@@ -100,15 +101,19 @@ What the two rules mean here:
 - A rerun cannot send what is missing when the window is over, when a line of the journal is torn, or
   when nobody knows whether an order reached the venue (`ORDER_UNKNOWN` for that id for ever). After
   a cap refusal, or when the algorithm finishes early, the attempt first waits for its own orders.
+- EXE-R10 is about the hand-over: the runtime reads the clock after its last wait, directly before
+  `ConnectorService.submit`. The time inside the connector service after the hand-over is outside the
+  rule, so an order handed over a second before the end can reach the venue after it. A child held
+  back is `not_sent`, and the run ends as any other whose window is over.
 
-What neither rule covers. The first three happen in the code today; their cases are tests that are
+What no rule covers. The first two happen in the code today; their cases are tests that are
 expected to fail, in `tests/logic/test_exec_run_rules.py`:
 
 | Case | Issue |
 |---|---|
-| An order after the end of the window: the clock is not read again after slow market data, a slow algorithm or a slow cancel. The time inside the connector service is not covered either | [#1200](https://github.com/EquitySI/vth/issues/1200) |
 | A rerun after the window looks only at the children it handled itself: a `DONE` parent is reported `EXPIRED` with 0 filled, and a child that rests is neither cancelled nor listed | [#1201](https://github.com/EquitySI/vth/issues/1201), cases B and C |
 | A journal row of which the disk took only a part: the run goes on without the whole row | [#1201](https://github.com/EquitySI/vth/issues/1201), short write |
+| An order that reaches the venue after the end of the window because the connector service, to which it was handed before the end, took its time | none |
 | Two processes that run the same parent at the same time, and a journal that somebody edits, moves or loses with the disk | none |
 
 The proof relies on the connector service handing an order id to the connector once. A test compares
