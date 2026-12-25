@@ -36,6 +36,7 @@ from vector_trading.connectors.models import (
     FieldSpec,
 )
 from vector_trading.connectors.service import ConnectorService
+from vector_trading.connectors.venues import VENUES
 from vector_trading.connectors.venues.dnse import testing as dnse_testing
 from vector_trading.errors import ConfigError
 from vector_trading.services.alerts import AlertStore
@@ -1948,6 +1949,8 @@ def test_a_plugin_that_does_not_load_is_listed_and_the_others_work(
         assert "a.broken" in text.stdout and "ImportError: no wire" in text.stdout
         shown = pbt("connectors", "show", "a.broken:broken-venue")
         assert shown.code == 0 and "ImportError: no wire" in shown.stdout
+        venues = ok(pbt("connectors", "venues", "--json"))["venues"]
+        assert len(venues) == len(VENUES) and pbt("connectors", "venues").code == 0
         authed(pbt, "good-venue:main", env="live")
         authed(pbt, "fake:main")
         assert len(ok(pbt("connectors", "accounts", "--json"))["accounts"]) == 2
