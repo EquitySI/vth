@@ -30,7 +30,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from vector_trading.errors import ConfigError
-from vector_trading.extensions import ids
 from vector_trading.extensions.contracts import (
     CHANGELOG_MAX,
     COVER_MAX_BYTES,
@@ -41,10 +40,10 @@ from vector_trading.extensions.contracts import (
     MAX_SHOTS,
     MIN_SHOTS,
     SHOT_MAX_BYTES,
-    TIERS,
     parse_dataset,
     plugin_kind,
 )
+from vector_trading.extensions.ids import tier_of as tier_of
 from vector_trading.extensions.images import (
     ENTRY_PICTURES_MAX_BYTES,
     Image,
@@ -101,12 +100,6 @@ _ENTRY_KEYS = frozenset(
     {"schema", "kind", "title", "summary", "tags", "license", "support_url", "cover", "screenshots"}
 )
 _LISTING_KEYS = ("summary", "tags", "license", "support_url", "cover", "screenshots")
-
-
-def tier_of(owner: str) -> str:
-    """``official`` when ``owner`` is ``equitysi``, else ``community``: derived, never written by
-    an author (Spec 41 section 15)."""
-    return TIERS[0] if owner == ids.MAINTAINER_OWNER else TIERS[1]
 
 
 @dataclass(frozen=True)

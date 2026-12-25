@@ -14,7 +14,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import tomllib
 import unicodedata
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -248,6 +247,8 @@ def _check_pyproject(spec: PluginSpec, source: str, text: str) -> str | None:
     A namespaced package's name is its id exactly (CCR-37-14). git's line-end conversion on
     checkout cannot change what they read: tomllib reads LF and CRLF alike, and no accepted
     value can hold a line end."""
+    import tomllib  # a command that only names a tier reads no TOML
+
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError:

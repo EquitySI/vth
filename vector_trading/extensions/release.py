@@ -14,7 +14,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import tomllib
 from collections.abc import Mapping
 from typing import Any, Final, Literal
 
@@ -97,6 +96,8 @@ def manifest_path(shape: Shape, folder: str) -> str:
 
 def _document(shape: Shape, text: str) -> Any:
     if shape == "package":
+        import tomllib  # a command that only names a tier reads no TOML
+
         return tomllib.loads(text).get("project")
     return yaml.safe_load(text) if shape == "profile" else json.loads(text)
 
@@ -166,6 +167,8 @@ def _settings(shape: Shape, text: str) -> Any:
     """What of a manifest an install uses: the setup object of a profile, the requests of a
     recipe, the build tables of a package."""
     if shape == "package":
+        import tomllib
+
         document = tomllib.loads(text)
         out: dict[str, Any] = {}
         for keys in _BUILD_TABLES:
