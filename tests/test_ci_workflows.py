@@ -289,6 +289,14 @@ def test_nightly_workflow_structure() -> None:
     }
 
 
+def test_only_the_perf_job_of_the_nightly_run_sets_the_machine_factor() -> None:
+    """Spec 20 section 10: set once, on the runner only. A test that fails then is a slowdown."""
+    assert _load_workflow("nightly.yml")["jobs"]["perf"]["env"] == {"VT_PERF_FACTOR": "1.25"}
+    texts = [(WORKFLOWS_DIR / name).read_text(encoding="utf-8") for name in WORKFLOW_FILES]
+    texts.append(Path("Makefile").read_text(encoding="utf-8"))
+    assert sum(len(re.findall(r"VT_PERF_FACTOR *[:?]?[:=]", text)) for text in texts) == 1
+
+
 def test_the_nightly_suite_is_the_test_job_on_the_oldest_python_and_the_large_profile() -> None:
     nightly = _load_workflow("nightly.yml")
     suite = nightly["jobs"]["suite"]

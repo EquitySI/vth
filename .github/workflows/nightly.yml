@@ -130,6 +130,11 @@ jobs:
     name: perf
     timeout-minutes: 60
     runs-on: ubuntu-latest
+    env:
+      # The machine factor of Spec 20 §10, set once: the start-up of `vth connectors list` took 315
+      # and 353 ms on the GitHub runner against its budget of 320 ms, and code of the day the budget
+      # was set is as slow. A test that fails with this factor is a possible slowdown: do not raise it.
+      VT_PERF_FACTOR: "1.25"
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
