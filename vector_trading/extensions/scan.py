@@ -486,6 +486,10 @@ def hardcode_findings(path: str, text: str, ctx: Context) -> list[Finding]:
             tree = None
         if tree is not None:
             out.extend(_python_rules(path, tree, ctx))
+            if ctx.type == "broker":
+                from vector_trading.extensions.check_contract import own_client_findings
+
+                out.extend(own_client_findings(path, tree))
     if ctx.type == "plugin" and name.endswith((".js", ".mjs", ".html", ".htm")):
         out.extend(_order_calls(path, lines))
     return _dedupe(out)
