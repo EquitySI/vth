@@ -45,8 +45,9 @@ from vector_trading.services.execution import (
     Snapshot,
     Window,
 )
+from vector_trading.services.execution import journal as journal_module
 from vector_trading.services.execution import runtime as runtime_module
-from vector_trading.services.execution.journal import journal_path
+from vector_trading.services.execution.journal import ExecJournal, journal_path
 
 T0 = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
 CREDS = {"api_key": "public-key-1234", "api_secret": "secret-value-1234"}
@@ -60,6 +61,7 @@ CONSTRAINTS = Constraints(
     min_notional=Decimal("10"),
 )
 WINDOW = Window(T0, T0 + timedelta(minutes=30), timedelta(minutes=5))
+TOUCH = Quote("BTCUSDT", Decimal("30990"), Decimal("31010"), Decimal("5"), Decimal("5"), T0)
 
 
 class MemoryFake(FakeConnector):
@@ -528,6 +530,156 @@ async def test_a_plan_row_missing_a_required_field_sends_nothing(tmp_path: Path)
     assert caught.value.details["reason"] == "plan_unreadable"
     assert caught.value.details["line"] == 1
     assert writes(service) == 0
+
+
+#: The journal of a ``twap`` parent whose process died after child 0 was sent, byte for byte as it
+#: was written before the row ``slice_priced`` existed.
+OLD_JOURNAL = (
+    '{"account":"main","algo":"twap","at":"2026-01-05T09:00:00Z","attempt":1,"connector":"fake",'
+    '"content_hash":"%s","contract_revision":1,"options":{},"parent_id":"exec-1","profile":"uniform",'
+    '"qty":"0.2","row":"plan","schema":"vt.exec.journal.v1","side":"BUY","slices":['
+    '{"due_at":"2026-01-05T09:00:00Z","index":0,"price":null,"price_rule":"market","qty":"0.1",'
+    '"weight":null},{"due_at":"2026-01-05T09:05:00Z","index":1,"price":null,"price_rule":"market",'
+    '"qty":"0.1","weight":null}],"symbol":"BTCUSDT","window":{"end":"2026-01-05T09:10:00Z",'
+    '"interval":300,"start":"2026-01-05T09:00:00Z"}}\n'
+    '{"at":"2026-01-05T09:00:00Z","attempt":1,"dry_run":false,"parent_id":"exec-1",'
+    '"profile":"uniform","row":"run_started","schema":"vt.exec.journal.v1"}\n'
+    '{"at":"2026-01-05T09:00:00Z","attempt":1,"client_order_id":"exec-1-0000","duplicate":false,'
+    '"index":0,"order_status":"FILLED","parent_id":"exec-1","price":null,"qty":"0.1",'
+    '"reference_price":"31000","row":"slice_sent","schema":"vt.exec.journal.v1"}\n'
+)
+
+
+@sync
+async def test_a_journal_from_before_the_priced_row_still_loads(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    engine = runtime(service, FixedSource(), clock, tmp_path)
+    order = parent(
+        qty=Decimal("0.2"), window=Window(T0, T0 + timedelta(minutes=10), timedelta(minutes=5))
+    )
+    digest = (await engine.run(order))["journal"]["plan_hash"]
+    path = journal_path(tmp_path, "fake", "main")
+    path.write_text(OLD_JOURNAL % digest, encoding="utf-8")
+    report = await engine.run(order, dry_run=False)
+    assert (report["attempt"], report["state"]) == (2, "DONE")
+    assert writes(service) == 2
+    assert [row["row"] for row in journal_rows(tmp_path)][3:] == [
+        "run_started",
+        "slice_priced",
+        "slice_sent",
+        "slice_priced",
+        "slice_sent",
+        "run_done",
+    ]
+
+
+@sync
+async def test_a_child_is_in_the_journal_as_priced_before_it_is_sent(tmp_path: Path) -> None:
+    """The row is on disk when the service is asked, and it holds the whole order."""
+    seen: list[dict[str, Any]] = []
+
+    class Looking(MemoryFake):
+        async def submit(self, request: Any) -> Any:
+            seen.append(journal_rows(tmp_path)[-1])
+            return await super().submit(request)
+
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock, venue_cls=Looking)
+    order = parent("twap", limit_price=Decimal("31000.50"), qty=Decimal("0.6"))
+    with pytest.raises(ExecutionUnfilled):
+        await runtime(service, FixedSource(), clock, tmp_path).run(order, dry_run=False)
+    assert len(seen) == 6
+    fields = ("row", "index", "client_order_id", "qty", "price", "order_type", "tif")
+    assert [seen[1][name] for name in fields] == [
+        "slice_priced",
+        1,
+        "exec-1-0001",
+        "0.1",
+        "31000.50",
+        "LIMIT",
+        "IOC",
+    ]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"index": 9},
+        {"index": True},
+        {"index": None},
+        {"qty": "0.06"},
+        {"qty": 0.05},
+        {"qty": "many"},
+        {"price": 31000},
+        {"order_type": "LIMIT"},
+        {"tif": "NEVER"},
+    ],
+    ids=str,
+)
+@sync
+async def test_a_priced_row_that_is_no_child_of_the_plan_sends_nothing(
+    tmp_path: Path, change: dict[str, Any]
+) -> None:
+    """What was handed over cannot be proven, so the rerun stops before it sends."""
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    engine = runtime(service, FixedSource(), clock, tmp_path)
+    await engine.run(parent())
+    path = journal_path(tmp_path, "fake", "main")
+    row = {
+        "row": "slice_priced",
+        "parent_id": "exec-1",
+        "index": 0,
+        "qty": "0.05",
+        "price": None,
+        "order_type": "MARKET",
+        "tif": "DAY",
+    }
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({**row, **change}) + "\n")
+    with pytest.raises(ExecutionParentConflict) as caught:
+        await engine.run(parent(), dry_run=False)
+    assert caught.value.details["reason"] == "plan_unreadable"
+    assert caught.value.details["line"] == 3
+    assert writes(service) == 0
+
+
+def test_a_row_is_whole_on_disk_when_a_write_takes_a_part(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = journal_module.os.write
+    monkeypatch.setattr(journal_module.os, "write", lambda fd, data: real(fd, bytes(data)[:7]))
+    journal = ExecJournal(tmp_path / "one.exec.jsonl")
+    row = {"row": "run_done", "parent_id": "exec-1", "message": "a whole row, not seven bytes"}
+    journal.append(row)
+    assert journal.path.read_text() == json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n"
+
+
+@sync
+async def test_no_touch_after_the_window_still_cancels_what_rests(tmp_path: Path) -> None:
+    """Child 0 rests; the market data for child 1 comes after the window's end and has no touch. The
+    run is over, not stopped, and child 0 does not outlive it (EXE-R11)."""
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    source = FixedSource(quote=TOUCH)
+
+    def late(at: datetime) -> None:
+        if at >= T0 + timedelta(minutes=5):
+            source.quote = None
+            clock.set(T0 + timedelta(minutes=20))
+
+    source.on_snapshot = late
+    order = parent(
+        "best-bid-ask",
+        qty=Decimal("0.2"),
+        window=Window(T0, T0 + timedelta(minutes=10), timedelta(minutes=5)),
+    )
+    with pytest.raises(ExecutionUnfilled) as caught:
+        await runtime(service, source, clock, tmp_path).run(order, dry_run=False)
+    assert submits(service) == ["exec-1-0000"]
+    assert await service.open_orders(TARGET) == []
+    assert caught.value.details["slices"][0]["order_status"] == "CANCELED"
 
 
 class MinimalAlgo:
