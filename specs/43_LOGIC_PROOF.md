@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders (FINAL-54, FINAL-58), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders (FINAL-54, FINAL-58), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702) |
 | **Code** | `logic.json`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -200,6 +200,23 @@ part, as EXE-R9 did for EXE-R1, EXE-R6 for EXE-R4, and EXE-R8 for EXE-R5 and EXE
 Whoever fixes the bug changes the model with the code, proves the rule in place of its refutation,
 removes both marks (`known_broken` in `logic.json` and on the test) and runs `make logic-save`. Until
 then the saved answers or runs fail, on purpose. Cases marked `xfail` lose their marks with the fix too.
+
+### 3.8 What became of an order without an answer
+
+| ID | Rule |
+|---|---|
+| `LIV-R11` | `not_at_venue` needs two answers "no such order", the first at least 90 s after the send journal line and the second at least 10 s after the first. An error is not an answer. |
+| `LIV-R12` | Settling sends GET requests only. |
+| `LIV-R13` | A venue that keeps no client id is asked by content (symbol, side, quantity, price, not older than the send): 1 match is the order, 0 is "no such order", 2 or more is `unclear`. |
+
+The code is that of [Spec 33](33_LIVE_CONNECTORS.md) sections 5.3 and 14.9; the tests are in
+`tests/logic/test_live_settle_rules.py`. LIV-R11 runs drawn stories: orders of any age, answers and errors
+in any order, reads that take time, and a clock that jumps ahead or back, over up to three calls. The
+time that really passed is kept beside the clock, and the 10 s must hold for both. LIV-R12 runs the real
+service and the real connector of each demo venue over the repository's mocks, with every request
+recorded: each kind of wrong answer, for an order that is there and one that is not. LIV-R13 is a table,
+in every order of the book. Not covered: a real venue, whether 90 s are enough for DNSE, and equal orders
+of another program, which the rule takes for ours.
 
 ## 4. The gate
 
