@@ -266,18 +266,9 @@ class LookAlike(BinanceSandbox):
 @pytest.fixture
 def look_alike(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """``binance-sandbox`` served by ``LookAlike`` instead of core's class."""
-    builtins = registry._load_builtins
-    key = ("binance-sandbox", Environment.SANDBOX)
-
-    def without_binance() -> None:
-        registered = registry._REGISTRY.pop(key, None)
-        builtins()
-        registry._REGISTRY.pop(key, None)
-        if registered is not None:
-            registry._REGISTRY[key] = registered
-
+    others = tuple(cls for cls in registry._builtins() if cls is not BinanceSandbox)
     monkeypatch.setattr(registry, "_REGISTRY", {})
-    monkeypatch.setattr(registry, "_load_builtins", without_binance)
+    monkeypatch.setattr(registry, "_builtins", lambda: others)
     monkeypatch.setenv("VT_CONNECTORS", f"{__name__}:LookAlike")
     LookAlike.built.clear()
     yield
@@ -304,7 +295,7 @@ def test_demo_only_still_refuses_an_account_added_this_way_off_its_sandbox(
     request: pytest.FixtureRequest,
 ) -> None:
     ok(pbt(*ADD, "--fields-env-file", str(binance_file(tmp_path)), "--json"))
-    # Later the id is served by another class: the demo-only guard refuses before any order.
+    # Later the id is served by another class: it may not order, in demo-only mode either.
     request.getfixturevalue("look_alike")
     monkeypatch.setenv("VT_DEMO_ONLY", "1")
     order = {
@@ -322,7 +313,7 @@ def test_demo_only_still_refuses_an_account_added_this_way_off_its_sandbox(
     )  # fmt: skip
     body = document(out)
     assert out.code == 1 and body["error"]["code"] == "CONNECTOR_HALTED", body
-    assert body["error"]["details"]["reason"] == "demo_only"
+    assert body["error"]["details"]["reason"] == "orders_refused"
     assert LookAlike.built == []
     assert_no_value(out.stdout, out.stderr)
 

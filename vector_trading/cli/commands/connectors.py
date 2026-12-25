@@ -630,6 +630,7 @@ def _descriptor_text(item: Mapping[str, Any]) -> str:
             ("venue", item.get("venue")),
             ("installed", item.get("installed")),
             ("install", item.get("install")),
+            *([("error", item["error"])] if item.get("error") else []),
             ("version", item.get("version")),
             ("description", item.get("description")),
             ("environments", caps.get("environments")),
@@ -881,6 +882,7 @@ def add(app: typer.Typer) -> None:
         from vector_trading.services.connector_venues import with_owners
 
         items = with_owners(describe_all())
+        lost = [item for item in items if item.get("error")]
 
         def text() -> str:
             rows = [
@@ -895,8 +897,9 @@ def add(app: typer.Typer) -> None:
                     "steps": [step["id"] for step in item["auth_steps"]],
                 }
                 for item in items
+                if not item.get("error")
             ]
-            return render.table(
+            table = render.table(
                 rows,
                 [
                     ("id", "Id", "l"),
@@ -909,6 +912,8 @@ def add(app: typer.Typer) -> None:
                     ("steps", "Auth steps", "l"),
                 ],
             )
+            broken = [f"  {item['name']}: {item['error']}" for item in lost]
+            return render.join(table, "\n".join(["Plugins not loaded:", *broken]) if lost else "")
 
         return Result("vt.connectors.list.v1", {"connectors": items, "venues": venue_rows()}, text)
 
@@ -1162,6 +1167,7 @@ def add(app: typer.Typer) -> None:
         """Allow real submits up to --max-order-value in --caps-currency (C7)."""
         service = _service(env)
         current = service.get_account(target)
+        service.refuse_enable(target)
         if max_order_value is None:
             raise _config_error(
                 f"enabling '{current['key']}' needs --max-order-value N, the cap of one order.",
@@ -1190,7 +1196,8 @@ def add(app: typer.Typer) -> None:
 
     @cmd(connectors_app, "disable", "vt.connectors.change.v1", group="connectors")
     def connectors_disable(env: Env, target: Target) -> Result:
-        """Clear live_enabled; the caps stay (a SANDBOX account with a cap still sends)."""
+        """Clear live_enabled; the caps stay. A Binance or DNSE demo account with a cap still
+        sends: use halt to stop it."""
         view = _service(env).disable(target)
         return _change("disable", view["key"], account=view)
 

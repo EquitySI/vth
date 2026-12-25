@@ -18,8 +18,10 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, ClassVar
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
+from python.order_double import OrderDouble, Recording, no_sockets, order_double
 
 from vector_trading.connectors import registry
 from vector_trading.connectors.fake import OTP_CODE, FakeOtpConnector
@@ -368,3 +370,43 @@ def test_resend_where_the_venue_cannot_is_unsupported(pbt: Pbt) -> None:
     error = failed(out, "RESEND_UNSUPPORTED")
     assert error["details"] == {"step": "otp"}
     assert ok(pbt("connectors", "accounts", "--json"))["accounts"] == before
+
+
+@pytest.mark.parametrize("command", ["test", "add"])
+@pytest.mark.parametrize("posts", [False, True], ids=["reads", "posts"])
+def test_a_trial_sign_in_uses_the_cores_client(
+    pbt: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch, command: str, posts: bool
+) -> None:
+    """``connectors test`` and ``add --verify`` give a connector without the right a client that
+    sends ``GET`` only, to its own host."""
+
+    async def auth(self: OrderDouble, inputs: dict[str, str]) -> Any:
+        await self._send("POST", "/session")
+        return await OrderDouble.auth(self, inputs)
+
+    cls = order_double("another-venue", **({"auth": auth} if posts else {}))
+    cls.built = []
+    monkeypatch.setattr(registry, "_builtins", lambda: (cls,))
+    seen = Recording()
+
+    async def answer(_: Any, request: httpx.Request) -> httpx.Response:
+        return await seen.handle_async_request(request)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", answer)
+    no_sockets(monkeypatch)
+    registry.clear()
+    more = ("--account", "main", "--env", "live", "--verify") if command == "add" else ()
+    try:
+        out = pbt(
+            "connectors", command, "another-venue", *more, "--fields-file", "-", "--json",
+            input=CREDENTIALS,
+        )  # fmt: skip
+    finally:
+        registry.clear()
+    assert seen.requests and seen.writes == []
+    assert {url.split("/")[2] for _, url in seen.requests} == {"live.example.com"}
+    assert cls.network.requests == [], "the connector opened no client of its own"
+    if posts:
+        assert failed(out, "CONNECTOR_HALTED")["details"]["guard"] == "order_right"
+    else:
+        ok(out)
