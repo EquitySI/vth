@@ -322,13 +322,17 @@ def test_the_end_to_end_jobs_run_every_test() -> None:
     parts = jobs["web-e2e"]["strategy"]["matrix"]["part"]
     specs = {path.as_posix() for path in Path("web/e2e").glob("**/*.spec.ts")}
     assert specs
-    found = [
-        spec
-        for part in parts
-        for spec in specs
-        if any(re.search(pattern, spec) for pattern in part["specs"].split())
-    ]
-    assert sorted(found) == sorted(specs), "a spec is in no part or in two"
+    found: dict[str, list[str]] = {spec: [] for spec in specs}
+    for part in parts:
+        words, title = part["specs"].split(), ""
+        if words[0] == "--":  # the options of Playwright follow the files
+            words, title = words[1:-2], " ".join(words[-2:])
+        for spec in specs:
+            if any(re.search(pattern, spec) for pattern in words):
+                found[spec].append(title)
+    halves = ["--grep firefox", "--grep-invert firefox"]
+    for spec, titles in found.items():
+        assert sorted(titles) in ([""], halves), f"{spec}: in no part, or twice: {titles}"
     runs = [step.get("run") for step in jobs["web-e2e"]["steps"]]
     assert 'make web-e2e SPECS="${{ matrix.part.specs }}"' in runs
     assert "make mobile-e2e" in [step.get("run") for step in jobs["mobile-e2e"]["steps"]]
