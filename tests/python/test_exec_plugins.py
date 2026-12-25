@@ -161,6 +161,7 @@ async def make_service(home: Path, clock: FakeClock, cap: Decimal | None) -> Con
         clock=clock,
         monotonic=lambda: 0.0,
         connectors={"fake": MemoryFake},
+        order_proof=lambda connector_id, cls: None,
     )
     service.add_account(
         TARGET, environment="sandbox", fields=CREDS, max_order_value=cap, caps_currency="USDT"

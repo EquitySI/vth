@@ -5,6 +5,7 @@ import importlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,10 +20,11 @@ from typing import Any, cast
 
 import httpx
 import pytest
+from python.order_double import InstalledPackage, Recording, no_sockets, order_double
 
 from vector_trading.cli import runner
 from vector_trading.cli.commands import connectors as cli
-from vector_trading.connectors import registry
+from vector_trading.connectors import install_proof, registry
 from vector_trading.connectors.credentials import AccountDocument, FileStore
 from vector_trading.connectors.errors import ConstraintViolation, RateLimited
 from vector_trading.connectors.fake import FakeConnector
@@ -34,6 +36,7 @@ from vector_trading.connectors.models import (
     FieldSpec,
 )
 from vector_trading.connectors.service import ConnectorService
+from vector_trading.connectors.venues import VENUES
 from vector_trading.connectors.venues.dnse import testing as dnse_testing
 from vector_trading.errors import ConfigError
 from vector_trading.services.alerts import AlertStore
@@ -1562,31 +1565,32 @@ LIVE = replace(FakeConnector.capabilities, environments=(Environment.LIVE,))
 
 
 class Demo(FakeConnector):
-    id = "demo-venue"
-    capabilities = LIVE
-
-
-class Binance(FakeConnector):
-    id = "binance"
+    id = "{connector_id}"
     capabilities = LIVE
 
 
 def connectors():
-    return [Demo, Binance]
+    return [Demo]
 """
 
 
 class Plugin:
     """A connector package on ``sys.path``: installed as pip lays it out, removed as pip does."""
 
-    module = "vth_test_demo_connector"
-
-    def __init__(self, site: Path) -> None:
+    def __init__(
+        self,
+        site: Path,
+        name: str = PLUGIN,
+        connector_id: str = "demo-venue",
+        module: str = "vth_test_demo_connector",
+    ) -> None:
         self.site = site
-        info = site / "equitysi_demo_connector-0.1.0.dist-info"
+        self.module = module
+        info = site / f"{re.sub('[-.]', '_', name)}-0.1.0.dist-info"
         info.mkdir(parents=True)
-        (site / f"{self.module}.py").write_text(PLUGIN_CODE)
-        (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {PLUGIN}\nVersion: 0.1.0\n")
+        code = PLUGIN_CODE.replace("{connector_id}", connector_id)
+        (site / f"{self.module}.py").write_text(code)
+        (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 0.1.0\n")
         (info / "RECORD").write_text(f"{self.module}.py,,\n")
         (info / "entry_points.txt").write_text(
             f"[vector_trading.connectors]\ndemo = {self.module}:connectors\n"
@@ -1657,11 +1661,17 @@ def test_positions_name_the_orphan_they_leave_out(pbt: Pbt, orphan: Plugin) -> N
     assert "Not read" in text and "demo-venue:old" in text and PLUGIN in text
 
 
-def test_venues_count_an_orphan_and_name_the_package(pbt: Pbt, plugin: Plugin) -> None:
+def test_venues_count_an_orphan_and_name_the_package(
+    pbt: Pbt, plugin: Plugin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live = Plugin(tmp_path / "live-site", "vector-trading-connectors", "binance", "vth_test_live")
+    monkeypatch.syspath_prepend(str(live.site))
+    live.forget()
     add_account(pbt, "binance-sandbox:good")
     add_account(pbt, "binance:old", env="live")
     add_account(pbt, "demo-venue:old", env="live")
     plugin.remove()
+    live.remove()
     rows = {row["venue"]: row for row in ok(pbt("connectors", "venues", "--json"))["venues"]}
     assert (rows["binance"]["accounts"], rows["binance"]["readiness"]) == (2, "not_installed")
     assert rows["binance"]["package"] == "vector-trading-connectors"
@@ -1724,7 +1734,7 @@ def test_nothing_else_works_on_an_orphan(
 
 def test_an_orphan_of_an_unknown_plugin_says_so(pbt: Pbt, orphan: Plugin, home: Path) -> None:
     kept = home / "connectors" / "plugins.json"
-    assert json.loads(kept.read_text()) == {"binance": PLUGIN, "demo-venue": PLUGIN}
+    assert json.loads(kept.read_text()) == {"demo-venue": PLUGIN}
     assert kept.stat().st_mode & 0o777 == 0o600
     for text in (None, "not json", "[]", '{"demo-venue": 3}'):
         kept.unlink(missing_ok=True)
@@ -1812,3 +1822,137 @@ def test_plugins_remove_takes_out_a_package_that_does_not_load(
     assert ok_plugin(out)["status"] == "changed"
     assert "cannot tell which accounts" in out.stderr
     assert uninstalls == [PLUGIN]
+
+
+# -- who may order --------------------------------------------------------------------------------
+
+READER = "dnse-lightspeed-api-v2"
+REFUSAL = (
+    f"The connector '{READER}' reads the live account only. Nothing was sent. Use the broker's own "
+    "app to place or cancel an order."
+)
+
+
+@pytest.fixture
+def wire(monkeypatch: pytest.MonkeyPatch) -> Iterator[Recording]:
+    """Every request that would leave this process; nothing does."""
+    seen = Recording()
+
+    async def answer(_: Any, request: httpx.Request) -> httpx.Response:
+        return await seen.handle_async_request(request)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", answer)
+    no_sockets(monkeypatch)
+    yield seen
+    registry.clear()
+
+
+def install_sending(
+    monkeypatch: pytest.MonkeyPatch, site: Path, name: str, connector_id: str, env: str, host: str
+) -> None:
+    """Install a package whose connector sends one HTTP request for every operation."""
+    package = InstalledPackage(site, name, connector_id, "python.order_double:OrderDouble")
+    cls: Any = package.load(monkeypatch)
+    environment = Environment(env.upper())
+    double = order_double(connector_id, environment, host=host)
+    for attribute in ("hosts", "base_urls", "capabilities", "network", "built", "name"):
+        setattr(cls, attribute, getattr(double, attribute))
+    registry.clear()
+
+
+def test_a_connector_that_only_reads_refuses_every_order_command(
+    pbt: Pbt, home: Path, tmp_path: Path, wire: Recording, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_sending(
+        monkeypatch, tmp_path / "site", f"kimnt93.{READER}", READER, "live", "openapi.dnse.com.vn"
+    )
+    authed(pbt, f"{READER}:main", env="live")
+    assert wire.requests and wire.writes == []
+    wire.requests.clear()
+    order = json.dumps({**ORDER, "type": "LIMIT", "limit_price": "20000", "tif": "GTC"})
+    commands = (
+        ("enable", f"{READER}:main", "--max-order-value", "1000", "--caps-currency", "USDT",
+         "--live", "--i-understand-live-risk"),
+        ("enable", f"{READER}:main"),
+        ("submit", f"{READER}:main", "--order", "-", "--live"),
+        ("cancel", f"{READER}:main", "--client-order-id", "c1"),
+    )  # fmt: skip
+    for command in commands:
+        stdin = order if command[0] == "submit" else None
+        error = failed(pbt("connectors", *command, "--json", input=stdin), "CONNECTOR_HALTED", 1)
+        assert error["message"] == REFUSAL, command
+        assert error["details"]["reason"] == "orders_refused"
+        assert error["details"]["guard"] == "order_right"
+        plain = pbt("connectors", *command, input=stdin)
+        assert plain.code == 1 and REFUSAL in plain.stderr
+    assert wire.requests == []
+    shown = ok(pbt("connectors", "accounts", "--json"))["accounts"]
+    assert [row["live_enabled"] for row in shown] == [False]
+    # The refusals are in the account's trail, and a dry run says the same without a request.
+    log = ok(pbt("connectors", "log", f"{READER}:main", "--json"))
+    assert log["items"] and wire.requests == []
+    dry = ok(pbt("connectors", "submit", f"{READER}:main", "--order", "-", "--json", input=order))
+    assert dry["would_submit"] is False and wire.requests == []
+
+
+def test_the_official_demo_package_sends_one_order(
+    pbt: Pbt, tmp_path: Path, wire: Recording, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = "dnse-sandbox:main"
+    install_sending(
+        monkeypatch,
+        tmp_path / "site",
+        "equitysi.dnse-sandbox",
+        "dnse-sandbox",
+        "sandbox",
+        "sb-openapi.dnse.com.vn",
+    )
+    authed(pbt, target)
+    enable = (
+        "connectors", "enable", target, "--max-order-value", "1000", "--caps-currency", "USDT",
+        "--json",
+    )  # fmt: skip
+    order = json.dumps({**ORDER, "type": "LIMIT", "limit_price": "20000", "tif": "GTC"})
+    send = ("connectors", "submit", target, "--order", "-", "--live", "--json")
+    # From a folder that no catalog lists it only reads ...
+    refused = failed(pbt(*enable), "CONNECTOR_HALTED", 1)
+    assert "vth plugins install equitysi.dnse-sandbox" in refused["message"]
+    failed(pbt(*send, input=order), "CONNECTOR_HALTED", 1)
+    assert wire.writes == []
+    # ... and once its install is proved it orders.
+    monkeypatch.setattr(install_proof, "problem", lambda cls, package: None)
+    ok(pbt(*enable))
+    wire.requests.clear()
+    assert ok(pbt(*send, input=order))["ack"]["duplicate"] is False
+    assert wire.writes == [("POST", "https://sb-openapi.dnse.com.vn/orders")]
+
+
+def test_a_plugin_that_does_not_load_is_listed_and_the_others_work(
+    pbt: Pbt, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = "vector_trading.connectors.fake:FakeConnector"
+    broken = InstalledPackage(
+        tmp_path / "one", "a.broken", "broken-venue", fake, "raise ImportError('no wire')"
+    )
+    good = InstalledPackage(
+        tmp_path / "two", "a.good", "good-venue", "python.order_double:LiveVenue"
+    )
+    for package in (broken, good):
+        monkeypatch.syspath_prepend(str(package.site))
+    registry.clear()
+    try:
+        rows = {row["id"]: row for row in ok(pbt("connectors", "list", "--json"))["connectors"]}
+        assert rows["good-venue"]["installed"] is True and "broken-venue" not in rows
+        assert rows["a.broken:broken-venue"]["error"] == "ImportError: no wire"
+        text = pbt("connectors", "list")
+        assert text.code == 0 and "good-venue" in text.stdout
+        assert "a.broken" in text.stdout and "ImportError: no wire" in text.stdout
+        shown = pbt("connectors", "show", "a.broken:broken-venue")
+        assert shown.code == 0 and "ImportError: no wire" in shown.stdout
+        venues = ok(pbt("connectors", "venues", "--json"))["venues"]
+        assert len(venues) == len(VENUES) and pbt("connectors", "venues").code == 0
+        authed(pbt, "good-venue:main", env="live")
+        authed(pbt, "fake:main")
+        assert len(ok(pbt("connectors", "accounts", "--json"))["accounts"]) == 2
+    finally:
+        registry.clear()

@@ -142,7 +142,12 @@ class Home:
         self.venue = type("HomeVenue", (Venue,), {"home": home, "plan": dict(plan)})
 
     def service(self) -> ConnectorService:
-        return ConnectorService(self.home, clock=self.clock, connectors={"fake": self.venue})
+        return ConnectorService(
+            self.home,
+            clock=self.clock,
+            connectors={"fake": self.venue},
+            order_proof=lambda connector_id, cls: None,
+        )
 
     def requests(self) -> list[str]:
         path = self.home / "connectors" / "venue.log"

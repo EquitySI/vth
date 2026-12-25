@@ -128,6 +128,7 @@ class Desk:
             home,
             clock=self.clock,
             connectors={"dnse-sandbox": self.venue.connector_class()},
+            order_proof=lambda connector_id, cls: None,
             lock_wait=5.0,
         )
         self.svc.add_account(

@@ -1,5 +1,9 @@
 {
   "day": {
+    "fake-shared:main": {
+      "notional": "200.00",
+      "sent_orders": "1"
+    },
     "fake:legacy": {
       "notional": "0",
       "sent_orders": "0"
@@ -7,10 +11,6 @@
     "fake:main": {
       "notional": "941.00055",
       "sent_orders": "5"
-    },
-    "notouch:main": {
-      "notional": "200.00",
-      "sent_orders": "1"
     }
   },
   "events": {
@@ -324,6 +324,20 @@
   },
   "mismatches": [],
   "venue": {
+    "fake-shared:main": {
+      "filled_notional": "0",
+      "orders": [
+        {
+          "client_order_id": "n2",
+          "limit_price": "20000",
+          "qty": "0.01",
+          "side": "BUY",
+          "status": "NEW",
+          "type": "LIMIT"
+        }
+      ],
+      "writes": "1"
+    },
     "fake:legacy": {
       "filled_notional": "0",
       "orders": [],
@@ -374,20 +388,6 @@
         }
       ],
       "writes": "5"
-    },
-    "notouch:main": {
-      "filled_notional": "0",
-      "orders": [
-        {
-          "client_order_id": "n2",
-          "limit_price": "20000",
-          "qty": "0.01",
-          "side": "BUY",
-          "status": "NEW",
-          "type": "LIMIT"
-        }
-      ],
-      "writes": "1"
     }
   }
 }

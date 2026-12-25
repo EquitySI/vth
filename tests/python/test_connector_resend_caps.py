@@ -101,6 +101,7 @@ def make_service(
         clock=clock,
         monotonic=lambda: 0.0,
         connectors={"fake": venue},
+        order_proof=lambda connector_id, cls: None,
     )
 
 

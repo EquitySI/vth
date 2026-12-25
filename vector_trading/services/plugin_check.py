@@ -339,6 +339,7 @@ def _source_classes(value: object) -> list[Any]:
 
 def _connector_provides(entries: list[metadata.EntryPoint], conform: bool) -> list[str]:
     from vector_trading.connectors import registry
+    from vector_trading.connectors.errors import ConnectorConfigError
 
     registry.clear()
     try:
@@ -350,6 +351,10 @@ def _connector_provides(entries: list[metadata.EntryPoint], conform: bool) -> li
         )
         registry.clear()
         registry.describe_all()
+        packages = {_normalize(entry.dist.name) for entry in entries if entry.dist is not None}
+        for lost in registry.broken():  # the list shows it with its error and does not raise
+            if _normalize(lost.package) in packages:
+                raise ConnectorConfigError(lost.error)
     finally:
         registry.clear()
     if conform:

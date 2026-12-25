@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). Section 14 is planned, not built: what is missing for live trading and the order of work ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)); it changes no contract. Its section 14.6, the account trail, is built (CCR-33-7), and so is its section 14.8, the live session runner, for demo accounts only (CCR-33-10); of its section 14.9, the session that runs around the clock, the state is built (CCR-33-12); its section 14.10, agents that trade demo accounts, is built (CCR-33-11). Section 15 is planned, not built: Alpaca Markets, Interactive Brokers, Bitget, Gate.io and HTX, and Bybit's derivatives ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its venue table of the account center (15.5) is built. |
+| **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). Section 14 is planned, not built: what is missing for live trading and the order of work ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)); it changes no contract. Its section 14.6, the account trail, is built (CCR-33-7), and so is its section 14.8, the live session runner, for demo accounts only (CCR-33-10); of its section 14.9, the session that runs around the clock, the state is built (CCR-33-12); its section 14.10, agents that trade demo accounts, is built (CCR-33-11), and so is its section 14.11, who may order (CCR-33-13). Section 15 is planned, not built: Alpaca Markets, Interactive Brokers, Bitget, Gate.io and HTX, and Bybit's derivatives ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its venue table of the account center (15.5) is built. |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/connectors/` (`models.py`, `errors.py`, `base.py`, `registry.py`, `fake.py`, `contract.py`), `vector_trading/connectors/venues/**` (the core sandbox halves), `tests/python/test_connector_contract.py`, `tests/python/test_venue_halves.py` |
 | **Amends** | [Spec 15](15_PAPER_TRADING.md) section 10 (the "custom broker" is this `Connector`), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (one Python carve-out) |
@@ -72,7 +72,8 @@ OrderStatus = PENDING | NEW | PARTIALLY_FILLED | FILLED | CANCELED | REJECTED | 
 FieldSpec(name, label, kind, required=True, secret, pattern, help, placeholder, default, options)
 AuthStep(id, kind, title, description, fields, expires_at, hint)
 Capabilities(markets, order_types, tifs, environments, supports_cancel,
-             supports_partial_fill, supports_stream, instrument_source, notes)
+             supports_partial_fill, supports_stream, instrument_source, notes,
+             supports_orders=True)  # false: it takes no orders (section 14.11)
 Instrument(symbol, base, quote, kind, market, tick_size, step_size, min_qty, max_qty, min_notional)
 Constraints            # from Instrument; ok(request, market_price?); not_applicable(...)
 Position(symbol, qty, avg_price, market_price?, market_value?)  # null when the venue has no mark
@@ -571,7 +572,7 @@ and API report `error.code`, not the class name.
 | `OrderRejected` | `ORDER_REJECTED` | 1 | 422 | `venue_code`, `retryable` |
 | `DuplicateOrder` | `ORDER_DUPLICATE` | 1 | 422 | `client_order_id` |
 | `ConstraintViolation` | `ORDER_CONSTRAINT` | 1 | 422 | `problems`: `[{"field","message"}]` |
-| `AccountHalted` | `CONNECTOR_HALTED` | 1 | 422 | `reason` |
+| `AccountHalted` | `CONNECTOR_HALTED` | 1 | 422 | `reason` (`halt`, `demo_only`, or `orders_refused` with `guard` = `order_right`, section 14.11) |
 | `VenueUnavailable` | `VENUE_UNAVAILABLE` | 5 | 503 | `retry_after` |
 | `UnknownOrderState` | `ORDER_UNKNOWN` | 5 | 422 | `client_order_id`, and `candidates` on a cancel the venue cannot attribute (D9); reconcile with `open_orders` / `fills_since` before using a new id (section 5.6) |
 | `CallerGone` | `CANCELLED` | 4 | 422 (no caller is left to read it) | `client_order_id`; nothing was sent and the id is free (section 5.6) |
@@ -597,10 +598,11 @@ section 12). A sandbox connector's request to any other host is `CONNECTOR_CONFI
 |---|---|
 | `register(cls)` | Decorator; validates the class (id, descriptors, non-abstract) and writes one key `(cls.id, env)` per entry of `capabilities.environments` (C15, [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 4). The same class again is a no-op; a different class on one of those keys is `CONNECTOR_CONFIG` naming both modules. |
 | `register_all(obj)` | `obj` is a class, a zero-argument callable returning classes, or a collection of classes (C1). |
-| `discover()` | Built-ins, then entry points of group `vector_trading.connectors`, then `VT_CONNECTORS` (comma list of `module:Class` or `module:factory`); returns `dict[tuple[str, Environment], type[Connector]]`. Idempotent. A broken entry point raises `ConnectorConfigError` naming the package, never `ImportError`. Order never picks a winner between classes. |
+| `discover()` | Built-ins, then entry points of group `vector_trading.connectors`, then `VT_CONNECTORS` (comma list of `module:Class` or `module:factory`); returns `dict[tuple[str, Environment], type[Connector]]`. Idempotent. Each entry point loads alone (`discovery.py`): one that raises, names no connector or claims an id it may not serve is left out and listed with its error, and the others load. An id with a row in the order table (section 14.11) belongs to the package of its row, whose class takes the place of the core's; an id without a row that two packages claim is served by neither. |
+| `broken()` | The entry points that the last `discover()` left out, each with its package and error. |
 | `resolve(id, environment)` | The class on that key; a missing key raises `ConnectorEnvironmentUnavailable` with `served` and `install` (section 6, C16). |
 | `get(id, config)` | Resolves `(config.connector_id, config.environment)` and builds it; an unknown id raises `ConnectorNotFound` listing the known ids. |
-| `describe_all()` | JSON-ready descriptors sorted by id, with `fields`, `auth_steps` and the additive `halves` list (C17, [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 2.2); drives `vth connectors list`. No value appears. |
+| `describe_all()` | JSON-ready descriptors sorted by id, with `fields`, `auth_steps` and the additive `halves` list (C17, [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 2.2); drives `vth connectors list`. A plugin that was left out has a row `<package>:<entry point>` with `installed: false` and `error`. No value appears. |
 
 ### 7.1 An account whose plugin was removed
 
@@ -652,7 +654,7 @@ the marker before anything is stored, logged or raised, and the contract suite's
 ## 9. The contract suite (`contract.py`)
 
 `ConnectorContract` is a pytest base class. A connector's test module subclasses it, provides the
-`config`, `connector` and `transport` fixtures and the credential hooks. It asserts 28 behaviours:
+`config`, `connector` and `transport` fixtures and the credential hooks. It asserts 31 behaviours:
 
 1. Descriptor completeness (id pattern, names, tuples, first step `credentials`, capabilities).
 2. A `select` field has options; a `pattern` compiles; every field has a label and kind.
@@ -727,6 +729,10 @@ unknown symbol is `CONNECTOR_CONFIG`, and the reads count no venue write. `instr
 the base class default looks the symbol up in `instruments()`, and the fake, binance, okx, dnse and
 bybit override it with their per-symbol read (cached on binance, okx and bybit; one signed
 `GET /market/instruments?symbol=` on dnse). `CONTRACT_REVISION` stays 2, as for `quote` (C18).
+
+Behaviour 31 (CCR-33-13) runs for a connector whose `supports_orders` is false: `submit` and `cancel`
+raise `CONNECTOR_HALTED` with reason `orders_refused` and send nothing. The behaviours that need an
+order (11 to 18, 25 and 26) are skipped for it, and the others leave their order part out.
 
 ## 10. CLI and API surfaces (built)
 
@@ -828,6 +834,7 @@ output.
 | CCR-33-10 | Sections 14.6 and 14.8 ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md), #998): the live session runner for demo accounts only. New schema `vt.live.session.v1`, the answer of `live start`, `live status` and `live stop`; new error codes `LIVE_SESSION_*`; new files `<stem>.live.json` and `<stem>.live.stop`, and the lock `locks/<stem>.live.lock`; the trail actor `live` is written. `live run`, the guard, the caps, the send journal and the halt file do not change; no contract revision bump. | Spec 33 |
 | CCR-33-11 | Sections 14.6 and 14.10 ([D-145](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1176): agents trade demo accounts by themselves. A row of the order audit, a line of the events file and an item of `vt.connectors.log.v1` carry two optional keys, `schedule` and `run`, only when a bot caused them in a run of its schedule; a submit or a cancel of a bot has the check `agent_demo_account`. A person's calls, the guard, the caps, the send journal and the halt file do not change; no contract revision bump. | Spec 33 |
 | CCR-33-12 | Section 14.9 ([D-146](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1205): the state of a live session that runs around the clock, for demo accounts only. `vt.live.session.v1` gains the keys `wanted`, `wait` and `back` and the state `waiting`; new codes `LIVE_SESSION_CRASHING` and `LIVE_SESSION_UNSETTLED`; new files `<stem>.live.want.json` and `<stem>.live.jsonl`, and the lock `locks/<stem>.live.want.lock`. The runner, the guard, the caps, the send journal and the halt file do not change; no contract revision bump. | Spec 33 |
+| CCR-33-13 | Sections 6, 7, 9, 14.7 and the new 14.11 ([D-148](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1189): the core decides who may order. A fixed table names the connectors that may submit, cancel or be enabled and the package of each, proved by its install; any other connector reads. New reason `orders_refused` and check `order_right`; `okx-sandbox` and `bybit-sandbox` need `live_enabled`; the core creates every connector's HTTP client; `Capabilities.supports_orders` (default true, written only when false) and behaviour 31; a plugin that cannot load is listed with `error`. The caps, the valuation, the send journal and the signatures do not change; no contract revision bump. | Spec 33 |
 
 ## 13. Checklist
 
@@ -1035,18 +1042,19 @@ off (the default); any other value turns it on. `ConnectorService(demo_only=True
 too, and `demo_only=False` cannot turn off what `VT_DEMO_ONLY` turned on.
 
 - **The allowlist** (REST) is the constant `DEMO_ENDPOINTS` of `vector_trading/connectors/demo_guard.py`:
-  `binance-demo` at `demo-api.binance.com`, `binance-sandbox` at `testnet.binance.vision` and
-  `dnse-sandbox` at `sb-openapi.dnse.com.vn`. `api.binance.com` and its other names are not on it.
-  The constant `DEMO_STREAM_ENDPOINTS` holds the only WebSocket host: `dnse-sandbox` at
-  `ws-sb-openapi.dnse.com.vn`. `require_demo_stream_url` checks it by rule (4) below with `wss` for
+  `binance-demo` at `demo-api.binance.com`, `binance-sandbox` at `testnet.binance.vision`, and
+  `dnse-sandbox` and `dnse-lightspeed-api-v2-sandbox` at `sb-openapi.dnse.com.vn`. `api.binance.com` and
+  its other names are not on it. The constant `DEMO_STREAM_ENDPOINTS` holds the only WebSocket host:
+  the two DNSE connectors at `ws-sb-openapi.dnse.com.vn`. `require_demo_stream_url` checks it by rule (4) below with `wss` for
   `https`; neither host stands in for the other. No connector opens a WebSocket yet.
   No environment variable, account field, option or base URL adds to either; the environment only
   turns the mode on.
 - **The proof** (`require_demo_endpoint(connector_id, environment, cls, base_url)`): (1) the
   account is `SANDBOX` and its connector id is in the allowlist; (2) the class declares only
   `SANDBOX`; (3) the class is core's own class for that id, from `vector_trading.connectors.venues`
-  (compared by identity, so a class registered through `VT_CONNECTORS` or an entry point under a
-  demo id is refused whatever its `__module__` says); (4) the URL is `https`, carries no user
+  (compared by identity), or the class of the id's package in the order table, proved by its install
+  (section 14.11). A class registered through `VT_CONNECTORS`, or by another package, is refused
+  whatever its `__module__` says; (4) the URL is `https`, carries no user
   information, uses port 443 or none, and its host, lower case, equals the allowlisted host (a
   trailing dot, another port, an IP address, `localhost`, an IDN look-alike or a longer name is
   another host). `httpx` and `urllib` must both read the URL that way.
@@ -1056,7 +1064,8 @@ too, and `demo_only=False` cannot turn off what `VT_DEMO_ONLY` turned on.
 - **The seams** in `ConnectorService`: before a connector is built and again before `connect()`
   (on the class's default URL, then on the URL the built connector resolves); the connector's HTTP
   client, whose transport refuses every request, redirects included, that is not `https` to the
-  allowlisted host on port 443; `submit`, whose first risk check is `demo_endpoint` (a dry run that
+  allowlisted host on port 443; `submit`, whose risk check `demo_endpoint` follows `order_right`
+  (section 14.11) and, for a bot, `agent_demo_account` (section 14.10) (a dry run that
   fails it returns `would_submit: false` without building a connector); right before the send, on
   the stored account and the open connector as they are then; `cancel` (a `demo_endpoint` check in
   the row); `add_account`, which refuses a `LIVE` account as `CONNECTOR_CONFIG` with field
@@ -1064,9 +1073,9 @@ too, and `demo_only=False` cannot turn off what `VT_DEMO_ONLY` turned on.
   account that fails the proof (a `LIVE` account's `--live`). The fake connectors are refused too.
   `live run`, `exec run`, the order route of the API and every read reach a venue only through these
   seams.
-- **Not covered.** A connector built outside `ConnectorService` is not checked: `vth connectors
-  test`, which signs in once to check a set of credentials and sends no order, and the contract
-  suite, which runs on mock transports.
+- **Not covered.** `vth connectors test`, which signs in once to check a set of credentials and sends
+  no order, does not read the mode; its connector gets the core's HTTP client (section 14.11). The
+  contract suite runs on mock transports.
 
 ### 14.8 The live session runner (built for demo accounts only, CCR-33-10)
 
@@ -1357,6 +1366,73 @@ read leaves them out for every bot. They permit nothing: the scope decides each 
 The rules `AGT-R1` to `AGT-R3` are in `logic.json`, with tests in
 `tests/logic/test_agent_trade_rules.py`. **D-110:** a live account still waits for steps 1 and 2 of
 14.3, and the owner decides again before an agent may trade one.
+
+### 14.11 Who may order (built, CCR-33-13, D-148)
+
+> Built (FINAL-5501, issue #1189). The core decides which connector may place an order, and proves the
+> package that ships it. What a plugin says of itself can only take the right away.
+
+The constant `ORDER_ROWS` of `vector_trading/connectors/demo_guard.py` names every connector that may
+submit, cancel or be enabled, and the package that ships it:
+
+| Connector id | Package | Right |
+|---|---|---|
+| `binance-demo`, `binance-sandbox` | `equitysi.binance-demo` | demo |
+| `dnse-sandbox` | `equitysi.dnse-sandbox` | demo |
+| `dnse-lightspeed-api-v2-sandbox` | `kimnt93.dnse-lightspeed-api-v2` | demo |
+| `okx-sandbox`, `bybit-sandbox` | `equitysi.okx-sandbox`, `equitysi.bybit-sandbox` | after enable |
+| `binance`, `okx`, `bybit`, `dnse`, `ssi` | `vector-trading-connectors` | after enable |
+| `equitysi-demo-connector` | `equitysi.demo-connector` | after enable |
+| `fake`, `fake-otp`, `fake-shared` | the core's own classes, compared by identity | in memory |
+| every other id | any | never: it reads the account |
+
+No setting, environment variable, account field, option or plugin adds a row or skips the check. An
+account from before the split (Spec 34 section 12.4) has the right of its venue's sandbox connector.
+
+**The check** is `require_order_right(connector_id, environment, cls, base_url)`. It returns the right or
+raises `CONNECTOR_HALTED` (exit 1) with `details.reason = "orders_refused"` and
+`details.guard = "order_right"`; it reads this machine only.
+
+1. The id has a row, and the class does not set `supports_orders` false. The capability is true when it
+   is left out, and true gives no right.
+2. The class is the core's own for that id, or it is proved to be the package's.
+3. "demo": `require_demo_endpoint` (14.7) holds too, with demo-only mode on and off, and raises its own
+   refusal. "after enable": the class serves the row's one environment, its URL is `https`, port 443, on
+   a host the class declares, and a real order also needs `live_enabled` and a value within
+   `max_order_value` (D8). This is new for `okx-sandbox` and `bybit-sandbox`.
+
+**The proof of an install** (`install_proof.py`) holds when all of these do:
+
+- the class came from the entry point of the row's package, and the package has not changed since;
+- `direct_url.json` names the official plugin repository (the list that the core ships,
+  `data/plugin_sources.default.json`) and a commit that the catalog copy on this machine lists for the
+  package, or the core's bundle record names the package at this version;
+- every file of `RECORD` has its SHA-256, no module lies beside them that `RECORD` does not name, and the
+  class and its bases outside the core come from those files.
+
+A package from a folder, an editable install and a changed file read the account and place no order. The
+bundle record `vector_trading/bundled_plugins.json` is a list of `package`, `version`, `commit` and
+`files` (`name`, `sha256`); a missing file is an empty list.
+
+**Who asks.** In this order:
+
+| Call | Checks |
+|---|---|
+| `submit` | `order_right` before the account lock, the credentials and the connector's code; under the lock `order_right`, `agent_demo_account` (a bot), `demo_endpoint` (demo-only mode), `halt`, `live_enabled`, `max_order_value`, `caps_currency`, the sign-in, the price and the caps; right before the send `order_right`, on the stored account and the open connector, then the agent, the mode, the halt file, `live_enabled` and the cap again |
+| `cancel` | `order_right` before the lock, under it, and right before the cancel. It does not ask for `live_enabled` |
+| `enable` | `order_right` before the arguments are read, before the lock and under it |
+
+A dry run on a refused account answers `would_submit: false` with the check `order_right` false and builds
+no connector. A refused call writes its audit row; that of an enable is a `submit` row that sent nothing
+and whose detail begins with `enable:`.
+
+**The HTTP client.** The core creates it for every connector it builds: an account, `connectors test`,
+`connectors add --verify` and the instrument list. A class that is given none raises
+`CONNECTOR_CONFIG`. The client sends `https`, port 443, to the row's demo host or the hosts the class
+declares, `GET` only for an account without the right, and follows no redirect.
+
+The rules `ORD-R1` to `ORD-R11` are in `logic.json`, with tests in
+`tests/logic/test_order_right_rules.py`.
 
 ## 15. More brokers and exchanges (planned, issue #583)
 

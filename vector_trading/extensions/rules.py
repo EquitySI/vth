@@ -435,6 +435,15 @@ RULES: Final[tuple[Rule, ...]] = (
         "the algorithm is named like a core one; prefer the built-in.",
         "warn",
     ),
+    _r(
+        "CON-OWN-CLIENT",
+        "hardcode",
+        ("connector",),
+        "a connector package creates its own HTTP client, socket, thread or process, uses "
+        "requests, urllib.request, subprocess or ctypes, imports a private name of the core, or a "
+        "file of it imports testing.py or a test_*.py: a connector sends every request on the "
+        "client the core gives it (testing.py and test_*.py themselves are not read).",
+    ),
     # (6) secrets
     _r(
         "SEC-FILE",

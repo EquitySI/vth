@@ -64,6 +64,13 @@ refusal is ``CONNECTOR_HALTED`` with ``details.reason = "demo_only"`` and ``deta
 "demo_endpoint"``; an ``add_account`` refusal is ``CONNECTOR_CONFIG``. Off, the default, nothing
 here changes.
 
+Who may order (Spec 33 section 14.11). ``demo_guard.require_order_right`` decides for each submit,
+cancel and enable, from the core's own table and the proof of the connector's install, before the
+account lock, the credentials and the connector's code are used, and for a submit again right
+before the send. A refusal is ``CONNECTOR_HALTED`` with ``details.reason = "orders_refused"`` and
+``details.guard = "order_right"``. Every connector gets the core's HTTP client: without the right
+it sends ``GET`` only.
+
 An account without its plugin (Spec 33 section 7.1). When no installed class serves a stored
 account, its plugin was removed: ``accounts`` still lists it, with ``unavailable`` saying why and
 which plugin to install, ``remove_account`` deletes it, and every other call is refused as
@@ -90,12 +97,18 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
-from importlib import metadata
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Final, Protocol, TypeVar, runtime_checkable
 
-from vector_trading.connectors import account_files, demo_guard, registry, trail, valuation
+from vector_trading.connectors import (
+    account_files,
+    demo_guard,
+    install_proof,
+    registry,
+    trail,
+    valuation,
+)
 from vector_trading.connectors.audit_scan import (
     DamagedLine,
     damage_refusal,
@@ -555,11 +568,18 @@ class ConnectorService:
         move_files: bool = True,
         demo_only: bool = False,
         demo_transport: httpx.AsyncBaseTransport | None = None,
+        order_proof: demo_guard.OrderProof = demo_guard.proof_problem,
     ) -> None:
         self.root = Path(home) / "connectors"
         self.demo_only = bool(demo_only) or demo_only_from()
-        self._demo_transport = demo_transport
-        self._demo_clients: dict[str, httpx.AsyncClient] = {}
+        #: What every client of this service sends over; the network when ``None``.
+        self._transport = demo_transport
+        #: Whether a class serves its connector id (``require_order_right``). A test passes its
+        #: own; no command, route, setting or variable does.
+        self._order_proof = order_proof
+        self._clients: dict[str, httpx.AsyncClient] = {}
+        #: The open accounts whose client sends ``GET`` only.
+        self._reading: set[str] = set()
         self.actor = trail.check_actor(actor)
         #: An agent sends on proved demo accounts only, whatever ``demo_only`` says (FINAL-54).
         self._agent = actor.startswith("bot:")
@@ -609,7 +629,7 @@ class ConnectorService:
                 await opened[key].close()
             except Exception as exc:
                 logger.warning("closing %s failed: %s", key, type(exc).__name__)
-        clients, self._demo_clients = self._demo_clients, {}
+        clients, self._clients = self._clients, {}
         for key in sorted(clients):
             with contextlib.suppress(Exception):
                 await clients[key].aclose()
@@ -681,10 +701,9 @@ class ConnectorService:
         if self._classes is not None:
             return {}
         shipped = {
-            cls: entry.dist.name
-            for entry in metadata.entry_points(group=registry.ENTRY_POINT_GROUP)
-            if entry.dist is not None
-            for cls in registry.register_all(entry.load())
+            cls: origin.package
+            for cls in registry.discover().values()
+            if (origin := install_proof.origin_of(cls)) is not None
         }
         known = self._known_plugins()
         names = {**known, **{cls.id: name for cls, name in shipped.items()}}
@@ -945,9 +964,10 @@ class ConnectorService:
         if cached is not None and (
             cached.environment is document.environment
             and self._opened_for.get(document.key) == document.created_at
+            and not (document.key in self._reading and self._order_refusal(document) is None)
         ):
             if self.demo_only:
-                demo_guard.require_demo_connector(document.connector, cached)
+                demo_guard.require_demo_connector(document.connector, cached, self._order_proof)
             return cached
         if cached is not None:
             await self._drop(document.key)
@@ -955,10 +975,50 @@ class ConnectorService:
         if self.demo_only or (self._agent and self._agent_problem(document) is None):
             connector = await self._demo_connector(document, cls)
         else:
-            connector = cls(self._config(document, cls), clock=self._clock)
+            connector = await self._guarded_connector(document, cls)
         await self._venue(connector.connect())
         self._open[document.key] = connector
         self._opened_for[document.key] = document.created_at
+        return connector
+
+    async def _guarded_connector(
+        self, document: AccountDocument, cls: type[Connector]
+    ) -> Connector:
+        """Build a connector on the core's HTTP client: ``GET`` to its hosts, and more only for an
+        account with the order right (``demo_guard.client_rule``)."""
+        environment = document.environment
+        base_url = demo_guard.class_base_url(cls, environment)
+        rule = demo_guard.client_rule(
+            document.connector, environment, cls, base_url, proof=self._order_proof
+        )
+        client = demo_guard.account_client(document.connector, rule, base_url, self._transport)
+        connector = await self._on_client(document, cls, client, demo=False)
+        if not rule.writes:
+            self._reading.add(document.key)
+        return connector
+
+    async def _on_client(
+        self,
+        document: AccountDocument,
+        cls: type[Connector],
+        client: httpx.AsyncClient,
+        *,
+        demo: bool,
+    ) -> Connector:
+        """Build a connector on ``client``, which the service closes when it drops it; with
+        ``demo`` the built connector is proved a demo one too."""
+        try:
+            connector = cls(self._config(document, cls), http=client, clock=self._clock)
+            if demo:
+                demo_guard.require_demo_connector(document.connector, connector, self._order_proof)
+        except BaseException:
+            await client.aclose()
+            raise
+        stale = self._clients.pop(document.key, None)
+        if stale is not None:
+            with contextlib.suppress(Exception):
+                await stale.aclose()
+        self._clients[document.key] = client
         return connector
 
     async def _demo_connector(self, document: AccountDocument, cls: type[Connector]) -> Connector:
@@ -971,8 +1031,8 @@ class ConnectorService:
         """
         environment = document.environment
         base_url = demo_guard.class_base_url(cls, environment)
-        demo_guard.require_demo_endpoint(document.connector, environment, cls, base_url)
-        transport = self._demo_transport
+        self._require_demo(document.connector, environment, cls, base_url)
+        transport = self._transport
         if self._agent:
             from vector_trading.services.live_session_base import SendGate
 
@@ -984,18 +1044,85 @@ class ConnectorService:
 
             transport = SendGate(refused, transport)
         client = demo_guard.demo_client(document.connector, transport)
+        return await self._on_client(document, cls, client, demo=True)
+
+    def _require_demo(
+        self, connector_id: str, environment: Environment, cls: object, base_url: str | None
+    ) -> None:
+        """``demo_guard.require_demo_endpoint`` with this service's proof of the class."""
+        demo_guard.require_demo_class(connector_id, environment, cls, self._order_proof)
+        demo_guard.require_demo_url(connector_id, base_url)
+
+    def _order_right(
+        self, document: AccountDocument, connector: Connector | None = None
+    ) -> demo_guard.OrderRight:
+        """The right of an account to order, or ``AccountHalted`` (guard ``order_right``).
+
+        Every submit, cancel and enable asks here. The class is the one that serves the account
+        now, at its default URL; with ``connector`` it is the open connector's, at the URL it
+        resolves now.
+        """
+        environment = document.environment
+        if connector is None:
+            cls = self._connector_class(document.connector, environment)
+            base_url = demo_guard.class_base_url(cls, environment)
+        else:
+            cls = type(connector)
+            base_url = connector.resolve_base_url(environment)
+        return demo_guard.require_order_right(
+            document.connector, environment, cls, base_url, proof=self._order_proof
+        )
+
+    @staticmethod
+    def _needs_enable(document: AccountDocument, right: demo_guard.OrderRight | None) -> bool:
+        """Whether a real order needs ``live_enabled``: on every ``LIVE`` account, and wherever
+        the right is "after enable"."""
+        return document.environment is Environment.LIVE or (
+            right is not None and right.needs_enable
+        )
+
+    def _order_refusal(self, document: AccountDocument) -> AccountHalted | None:
+        """Why the account may not order, or ``None``."""
         try:
-            connector = cls(self._config(document, cls), http=client, clock=self._clock)
-            demo_guard.require_demo_connector(document.connector, connector)
-        except BaseException:
-            await client.aclose()
-            raise
-        stale = self._demo_clients.pop(document.key, None)
-        if stale is not None:
-            with contextlib.suppress(Exception):
-                await stale.aclose()
-        self._demo_clients[document.key] = client
-        return connector
+            self._order_right(document)
+        except AccountHalted as refusal:
+            return refusal
+        return None
+
+    def _refuse_order(
+        self,
+        ref: AccountRef,
+        document: AccountDocument,
+        action: str,
+        request: OrderRequest | None = None,
+        client_order_id: str | None = None,
+    ) -> None:
+        """Raise the refusal of an account without the order right, with its audit row.
+
+        It runs before the account lock, the credentials and the connector's code. A refused
+        enable is a ``submit`` row that sent nothing and names no order: the readers of the audit
+        know two actions, and a line with a third would count as damaged (section 5.6).
+        """
+        started = self._monotonic()
+        refusal = self._order_refusal(document)
+        if refusal is None:
+            return
+        attempt = _Attempt()
+        detail = f"enable: {refusal}" if action == "enable" else str(refusal)
+        attempt.risk["checks"].append({"name": "order_right", "ok": False, "detail": detail})
+        row = "submit" if action == "enable" else action
+        self._audit_row(
+            ref,
+            document,
+            row,
+            False,
+            request,
+            attempt,
+            started,
+            error=refusal,
+            client_order_id=client_order_id,
+        )
+        raise refusal
 
     def _demo_problem(self, document: AccountDocument) -> AccountHalted | None:
         """The demo-only refusal of an account (its class's default URL), or ``None``."""
@@ -1007,9 +1134,7 @@ class ConnectorService:
             cls = None
         base_url = None if cls is None else demo_guard.class_base_url(cls, document.environment)
         try:
-            demo_guard.require_demo_endpoint(
-                document.connector, document.environment, cls, base_url
-            )
+            self._require_demo(document.connector, document.environment, cls, base_url)
         except AccountHalted as refusal:
             return refusal
         return None
@@ -1029,11 +1154,12 @@ class ConnectorService:
         return None
 
     async def _drop(self, key: str) -> None:
+        self._reading.discard(key)
         connector = self._open.pop(key, None)
         if connector is not None:
             with contextlib.suppress(Exception):
                 await connector.close()
-        client = self._demo_clients.pop(key, None)
+        client = self._clients.pop(key, None)
         if client is not None:
             with contextlib.suppress(Exception):
                 await client.aclose()
@@ -1084,7 +1210,12 @@ class ConnectorService:
 
     def accounts_of_plugin(self, plugin: str) -> list[str]:
         """The keys of the accounts that become unavailable when the installed distribution
-        ``plugin`` is removed. It also keeps the plugin's name for them."""
+        ``plugin`` is removed. It also keeps the plugin's name for them. A plugin that does not
+        load cannot say which ids it serves: ``ConnectorConfigError`` with its error."""
+        wanted = install_proof.package_name(plugin)
+        for lost in registry.broken() if self._classes is None and registry.discover() else ():
+            if install_proof.package_name(lost.package) == wanted:
+                raise ConnectorConfigError(f"the plugin '{plugin}' does not load: {lost.error}")
         shipped = {cls for cls, name in self._keep_plugins().items() if name == plugin}
         available = self._source()
         return [
@@ -1161,16 +1292,17 @@ class ConnectorService:
             max_notional_per_day=notional,
             caps_currency=currency,
         )
-        # The constructor applies the environment and production-host checks (C9).
-        cls(self._config(document, cls), clock=self._clock)
+        # The constructor applies the environment and production-host checks (C9). Its client
+        # sends nothing at all.
+        sealed = demo_guard.account_client(ref.connector, demo_guard.ClientRule((), False), None)
+        cls(self._config(document, cls), http=sealed, clock=self._clock)
         self._keep_plugins()
         self.store.save(document)
         logger.info("added connector account %s (%s)", ref.key, env.value)
         return self._view(document)
 
-    @staticmethod
     def _refuse_demo_account(
-        ref: AccountRef, env: Environment, cls: type[Connector] | None = None
+        self, ref: AccountRef, env: Environment, cls: type[Connector] | None = None
     ) -> None:
         """Demo-only mode adds only a ``SANDBOX`` account of an allowlisted connector."""
         details = {"reason": "demo_only", "guard": "demo_endpoint"}
@@ -1186,7 +1318,7 @@ class ConnectorService:
                 raise demo_guard.demo_refusal(ref.connector, "it is not on the demo allowlist")
             if cls is not None:
                 base_url = demo_guard.class_base_url(cls, env)
-                demo_guard.require_demo_endpoint(ref.connector, env, cls, base_url)
+                self._require_demo(ref.connector, env, cls, base_url)
         except AccountHalted as refusal:
             raise ConnectorConfigError(
                 str(refusal).replace("Nothing was sent.", "Nothing was written."),
@@ -1286,6 +1418,11 @@ class ConnectorService:
         logger.info("removed connector account %s", ref.key)
         return {"key": ref.key, "removed": True}
 
+    def refuse_enable(self, target: str) -> None:
+        """Raise when the account may not order, so that nothing can enable it (audited)."""
+        ref = AccountRef.parse(target)
+        self._refuse_order(ref, self._document(ref), "enable")
+
     def enable_live(
         self,
         target: str,
@@ -1299,8 +1436,8 @@ class ConnectorService:
 
         The per-order cap and ``caps_currency`` are required every time: enabling states the caps
         again, and the currency they are amounts in with them. A stored currency is never kept
-        silently. In demo-only mode only an account of a demo connector is enabled: a ``LIVE``
-        account (``--live``) is refused.
+        silently. An account without the order right is refused. In demo-only mode only an
+        account of a demo connector is enabled: a ``LIVE`` account (``--live``) is refused.
         """
         cap = _decimal_arg("max_order_value", max_order_value)
         if cap is None:
@@ -1316,13 +1453,16 @@ class ConnectorService:
             )
         ref = AccountRef.parse(target)
         current = self._document(ref)
+        self._refuse_order(ref, current, "enable")
         if self.demo_only:
             refusal = self._demo_problem(current)
             if refusal is not None:
                 raise refusal
         with self._document_locked(ref):
+            current = self._document(ref)
+            self._order_right(current)
             document = self._save(
-                self._document(ref),
+                current,
                 live_enabled=True,
                 max_order_value=cap,
                 max_orders_per_day=_count_arg("max_orders_per_day", max_orders_per_day),
@@ -1439,25 +1579,35 @@ class ConnectorService:
             available = self._source()
             environment = registry.default_environment(target, available)
             cls = registry.resolve_in(available, target, environment)
+            base_url = demo_guard.class_base_url(cls, environment)
             if self.demo_only:
-                base_url = demo_guard.class_base_url(cls, environment)
-                demo_guard.require_demo_endpoint(target, environment, cls, base_url)
+                self._require_demo(target, environment, cls, base_url)
             if cls.capabilities.instrument_source != "static":
                 raise ConnectorConfigError(
                     f"connector '{target}' lists instruments per account. Pass "
                     f"'{target}:<account>'.",
                     field="account",
                 )
-            probe = cls(
-                ConnectorConfig(connector_id=target, account="default", environment=environment),
-                clock=self._clock,
-            )
-            await self._venue(probe.connect())
-            try:
-                listed = await self._venue(probe.instruments())
-            finally:
-                with contextlib.suppress(Exception):
-                    await probe.close()
+            hosts = demo_guard.client_rule(
+                target, environment, cls, base_url, proof=self._order_proof
+            ).hosts
+            reads = demo_guard.ClientRule(hosts, writes=False)
+            async with demo_guard.account_client(
+                target, reads, base_url, self._transport
+            ) as client:
+                probe = cls(
+                    ConnectorConfig(
+                        connector_id=target, account="default", environment=environment
+                    ),
+                    http=client,
+                    clock=self._clock,
+                )
+                await self._venue(probe.connect())
+                try:
+                    listed = await self._venue(probe.instruments())
+                finally:
+                    with contextlib.suppress(Exception):
+                        await probe.close()
         else:
             connector = await self._connector(self._document(AccountRef.parse(target)))
             listed = await self._venue(connector.instruments())
@@ -1684,11 +1834,16 @@ class ConnectorService:
             f"'{document.connector}'.",
         )
 
-    @staticmethod
-    def _guard_summary(document: AccountDocument, ref: AccountRef) -> tuple[str, bool, str, str]:
+    def _guard_summary(
+        self, document: AccountDocument, ref: AccountRef
+    ) -> tuple[str, bool, str, str]:
         """The doctor's live-guard row. A dry-run-only account is healthy, so ``ok`` is true;
         it is false only for an inconsistent state."""
         cap = document.max_order_value
+        try:
+            needs_enable = self._needs_enable(document, self._order_right(document))
+        except AccountHalted as refusal:
+            return ("live_guard", True, f"no orders: {refusal}", "")
         if document.live_enabled and cap is None:
             return (
                 "live_guard",
@@ -1706,8 +1861,9 @@ class ConnectorService:
                 f"cap {cap} has no caps_currency: no real order is sent",
                 f"Run 'vth connectors enable {ref.key} --max-order-value N --caps-currency C'.",
             )
-        elif document.environment is Environment.LIVE and not document.live_enabled:
-            detail = f"dry run only: LIVE account without live_enabled (cap {cap} {currency})"
+        elif needs_enable and not document.live_enabled:
+            kind = document.environment.value
+            detail = f"dry run only: {kind} account without live_enabled (cap {cap} {currency})"
         else:
             detail = f"real submits allowed up to {cap} {currency} per order"
         return ("live_guard", True, detail, "")
@@ -1761,6 +1917,8 @@ class ConnectorService:
         hint = reference_price if reference_price is not None else order_price
         price_hint = _decimal_arg("reference_price", hint)
         gone = abandoned if abandoned is not None else self._abandoned
+        if not dry_run:
+            self._refuse_order(ref, self._document(ref), "submit", request)
         async with self._hold(ref, gone, request.client_order_id) as busy:
             started = self._monotonic()
             document = self._document(ref)
@@ -1828,6 +1986,20 @@ class ConnectorService:
                 attempt.risk["ok"] = False
                 raise _GuardFailed(error)
 
+        right: demo_guard.OrderRight | None = None
+        refusal: ConnectorError | None = None
+        try:
+            right = self._order_right(document)
+        except AccountHalted as error:
+            refusal = error
+        check(
+            "order_right",
+            refusal is None,
+            f"{document.connector} may order ({right.right.value})"
+            if right is not None
+            else str(refusal),
+            refusal,
+        )
         demo_refusal: ConnectorError | None = None
         if self._agent:
             demo_refusal = self._agent_problem(document)
@@ -1860,14 +2032,14 @@ class ConnectorService:
                 reason="halt",
             ),
         )
-        if document.environment is Environment.LIVE:
+        if self._needs_enable(document, right):
             check(
                 "live_enabled",
                 document.live_enabled,
                 "live_enabled is set" if document.live_enabled else "live_enabled is not set",
                 ConnectorConfigError(
-                    f"account '{ref.key}' is LIVE and not enabled. Run 'vth connectors enable "
-                    f"{ref.key} --max-order-value N' to allow real orders.",
+                    f"account '{ref.key}' is {document.environment.value} and not enabled. Run "
+                    f"'vth connectors enable {ref.key} --max-order-value N' to allow real orders.",
                     field="live_enabled",
                 ),
             )
@@ -1885,9 +2057,9 @@ class ConnectorService:
         )
         if currency is None and not dry_run:
             check("caps_currency", False, "no caps_currency is set", _no_currency(ref.key))
-        if demo_refusal is not None:
-            # A dry run of an agent or in demo-only mode never builds a connector that is not a
-            # demo one.
+        if refusal is not None or demo_refusal is not None:
+            # A dry run never builds a connector that may not order, nor, for an agent or in
+            # demo-only mode, one that is not a demo one.
             attempt.risk["ok"] = False
             return {
                 "key": ref.key,
@@ -2270,10 +2442,17 @@ class ConnectorService:
 
         The early checks ran before the auth, constraints and account round trips; a halt or
         ``disable`` written meanwhile (from another process) must still stop the order. Only a
-        failure is recorded, so the risk checks are not listed twice. In demo-only mode the stored
-        account and the open connector (its class and its base URL as it resolves now) are proved
-        again first; for an agent they are proved again in every mode.
+        failure is recorded, so the risk checks are not listed twice. The order right of the stored
+        account and the open connector (its class and its base URL as it resolves now) is asked
+        again first. Then, for an agent and in demo-only mode, both are proved demo again.
         """
+        right: demo_guard.OrderRight | None = None
+        stored = self.store.load(ref.connector, ref.account)
+        if stored is not None:
+            try:
+                right = self._order_right(stored, connector)
+            except AccountHalted as refusal:
+                check("order_right", False, f"before the send: {refusal}", refusal)
         if self._agent:
             self._recheck_agent(ref, connector, check)
         if self.demo_only:
@@ -2290,7 +2469,7 @@ class ConnectorService:
                 ),
             )
         latest = self._document(ref)
-        if latest.environment is Environment.LIVE and not latest.live_enabled:
+        if self._needs_enable(latest, right) and not latest.live_enabled:
             check(
                 "live_enabled",
                 False,
@@ -2359,7 +2538,7 @@ class ConnectorService:
         refusal = self._agent_problem(latest)
         if refusal is None:
             try:
-                demo_guard.require_demo_connector(ref.connector, connector)
+                demo_guard.require_demo_connector(ref.connector, connector, self._order_proof)
             except AccountHalted as changed:
                 refusal = changed
         if refusal is not None:
@@ -2376,14 +2555,18 @@ class ConnectorService:
         if latest is None:
             return
         try:
-            demo_guard.require_demo_class(latest.connector, latest.environment, type(connector))
-            demo_guard.require_demo_connector(latest.connector, connector)
+            demo_guard.require_demo_class(
+                latest.connector, latest.environment, type(connector), self._order_proof
+            )
+            demo_guard.require_demo_connector(latest.connector, connector, self._order_proof)
         except AccountHalted as refusal:
             check("demo_endpoint", False, f"before the send: {refusal}", refusal)
 
     async def cancel(self, target: str, client_order_id: str) -> dict[str, Any]:
-        """Cancel one open order. A halted account may still cancel: it only reduces risk."""
+        """Cancel one open order. A halted or disabled account may still cancel: it only reduces
+        risk. An account without the order right may not."""
         ref = AccountRef.parse(target)
+        self._refuse_order(ref, self._document(ref), "cancel", client_order_id=client_order_id)
         async with self._lock(ref.key), self._account_lock(ref) as busy:
             started = self._monotonic()
             document = self._document(ref)
@@ -2404,6 +2587,7 @@ class ConnectorService:
             cap = document.max_order_value
             attempt.risk.update(ok=True, cap=None if cap is None else str(cap))
             try:
+                self._cancel_right_check(document, None, attempt)
                 if self._agent:
                     self._cancel_agent_check(document, None, attempt)
                 if self.demo_only:
@@ -2411,6 +2595,7 @@ class ConnectorService:
                 connector, signed_in = await self._authenticated(ref)
                 # The account may have been removed or changed during the venue round trips.
                 document = self._document(ref)
+                self._cancel_right_check(document, connector, attempt)
                 if self._agent:
                     self._cancel_agent_check(document, connector, attempt)
                 attempt.sent = True
@@ -2459,6 +2644,20 @@ class ConnectorService:
                 client_order_id=client_order_id,
             )
             return result
+
+    def _cancel_right_check(
+        self, document: AccountDocument, connector: Connector | None, attempt: _Attempt
+    ) -> None:
+        """The ``order_right`` check of a cancel under the account lock, before the first venue
+        call and (with the open ``connector``) right before the cancel; raises its refusal."""
+        try:
+            self._order_right(document, connector)
+        except AccountHalted as refusal:
+            attempt.risk["checks"].append(
+                {"name": "order_right", "ok": False, "detail": str(refusal)}
+            )
+            attempt.risk["ok"] = False
+            raise
 
     def _cancel_agent_check(
         self, document: AccountDocument, connector: Connector | None, attempt: _Attempt

@@ -5,9 +5,11 @@ A venue package (or a fake) subclasses ``ConnectorContract`` in its own test mod
 ``config``, ``connector`` and ``transport`` fixtures, and overrides the small hooks for its
 credentials. The tests below are the 25 behaviours of Spec 33 section 9 plus behaviours 27 and 28
 of Spec 34 section 10 (one copy of the mapping, the environment fence), behaviour 29 of
-Spec 35 (the touch, C22) and behaviour 30 of Spec 33 (one instrument); they are the only thing
-that makes two venues comparable. Nothing here touches a network: the ``transport`` is whatever
-records the venue's requests (an in-memory fake or an HTTP mock).
+Spec 35 (the touch, C22) and behaviours 30 and 31 of Spec 33 (one instrument, a connector that
+takes no orders); they are the only thing that makes two venues comparable. For a connector whose
+``supports_orders`` is false the order behaviours are skipped and 31 checks that it refuses.
+Nothing here touches a network: the ``transport`` is whatever records the venue's requests (an
+in-memory fake or an HTTP mock).
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ import pytest
 from vector_trading.connectors import registry
 from vector_trading.connectors.base import Connector, check_constraints, hostname
 from vector_trading.connectors.errors import (
+    ORDERS_REFUSED,
     AccountHalted,
     AuthFailed,
     AuthRequired,
@@ -332,6 +335,37 @@ def _venue_prefix(cls: type[Connector]) -> str | None:
     return None
 
 
+def _own_files(cls: type[Connector]) -> dict[str, Path]:
+    """Every source file of the folder an external connector's own package lives in.
+
+    A plugin with its own wire code is read there as a core venue is read in its folder: each
+    file, imported or not, but the module of another venue's connector. A class of core, or of a
+    single module, has no folder of its own.
+    """
+    module = cls.__module__
+    path = _module_source(module)
+    if module.partition(".")[0] == "vector_trading" or path is None:
+        return {}
+    package = module if _is_package(path) else module.rpartition(".")[0]
+    if not package:
+        return {}
+    venues = [
+        (connector_id.removesuffix("-sandbox"), found)
+        for (connector_id, _), found in registry.discover().items()
+    ]
+    own = {venue for venue, found in venues if found is cls}
+    others = {found.__module__ for venue, found in venues if venue not in own} - {module}
+    files: dict[str, Path] = {}
+    for found in sorted(path.parent.rglob("*.py")):
+        parts = list(found.relative_to(path.parent).with_suffix("").parts)
+        if parts[-1] == "__init__":
+            parts.pop()
+        name = ".".join([package, *parts])
+        if name not in others:
+            files[name] = found
+    return files
+
+
 def _in_venue(module: str, prefix: str) -> bool:
     return module == prefix or module.startswith(prefix + ".")
 
@@ -341,9 +375,9 @@ def _sources_for(cls: type[Connector]) -> dict[str, Path]:
 
     Only the class's **own** venue package and registered halves of that same venue are merged
     in. Merging every venue made the same ``sign``/``HOSTS``/``map_status`` in two unrelated
-    venues look like a duplicate; two venues never share a mapping, so the scan is per venue. A
-    standalone external connector has no core prefix and scans only its own import graph, so two
-    unrelated external venues cannot collide either.
+    venues look like a duplicate; two venues never share a mapping, so the scan is per venue. An
+    external connector also scans every file of its own folder (``_own_files``); one with no core
+    base reads nothing of a core venue, so two unrelated venues cannot collide either.
     """
     packages = {cls.__module__.partition(".")[0], "vector_trading"}
     prefix = _venue_prefix(cls)
@@ -360,13 +394,15 @@ def _sources_for(cls: type[Connector]) -> dict[str, Path]:
     for name, path in _venue_files().items():
         if prefix is not None and _in_venue(name, prefix):
             sources.setdefault(name, path)
+    for name, path in _own_files(cls).items():
+        sources.setdefault(name, path)
     pending = list(sources)
     while pending:
         name = pending.pop()
         for imported in sorted(_imported_modules(name, sources[name])):
             if imported in sources or not _in_scope(imported, packages):
                 continue
-            # ``registry`` imports every built-in half inside ``_load_builtins``; following those
+            # ``registry`` imports every built-in half inside ``_builtins``; following those
             # edges would pull another venue's mapping back into the scan.
             if imported.startswith(_CORE_VENUES) and (
                 prefix is None or not _in_venue(imported, prefix)
@@ -382,15 +418,15 @@ def _sources_for(cls: type[Connector]) -> dict[str, Path]:
 def assert_single_source(cls: type[Connector]) -> None:
     """Behaviour 27: every sealed name is defined in one module of the class's import graph.
 
-    The scan covers the class's import graph, every file of the class's own venue package and
-    every installed half of that same venue, so a second copy is found whether it sits in a
-    subclass, a sibling module or an installed distribution. Another venue's ``wire.py`` is a
-    different mapping, not a copy, and is not scanned; a standalone external connector scans only
-    its own graph. A connector with no mapping (the fakes) defines none of the sealed names and
-    passes: the rule forbids a second copy, not a missing one. ``sign``, every ``parse_*``,
-    ``map_status``, ``map_error`` / ``ERROR_TABLE``, the fills-cursor rule and the ``HOSTS`` /
-    ``MARKERS`` data belong to ``wire.py``; a half that redefines one fails here, not at import
-    (Spec 34, section 6). An external package calls this from its own suite.
+    The scan covers the class's import graph, every file of the class's own venue package (the
+    core's, and a plugin's own folder) and every installed half of that same venue, so a second
+    copy is found whether it sits in a subclass, a sibling module or an installed distribution.
+    Another venue's ``wire.py`` is a different mapping, not a copy, and is not scanned. A
+    connector with no mapping (the fakes) defines none of the sealed names and passes: the rule
+    forbids a second copy, not a missing one. ``sign``, every ``parse_*``, ``map_status``,
+    ``map_error`` / ``ERROR_TABLE``, the fills-cursor rule and the ``HOSTS`` / ``MARKERS`` data
+    belong to ``wire.py``; a half that redefines one fails here, not at import (Spec 34,
+    section 6). An external package calls this from its own suite.
     """
     defined: dict[str, list[tuple[Path, str, int]]] = {}
     for module, path in _sources_for(cls).items():
@@ -410,6 +446,10 @@ def assert_single_source(cls: type[Connector]) -> None:
     )
 
 
+#: The behaviours that need an order; the others run for a connector that takes none.
+_ORDER_TESTS = tuple(f"test_{number}_" for number in (11, 12, 13, 14, 15, 16, 17, 18, 25, 26))
+
+
 class ConnectorContract:
     """Subclass in a test module; provide ``config``, ``connector`` and ``transport``."""
 
@@ -420,6 +460,14 @@ class ConnectorContract:
     #: or ``None`` when the connector has no such fixture. Behaviour 26 runs for every connector;
     #: one that never echoes a secret has no marker and passes trivially (Spec 33 D7).
     echo_marker: ClassVar[str | None] = None
+
+    @pytest.fixture(autouse=True)
+    def _orders_only(self, request: pytest.FixtureRequest) -> None:
+        """Skip an order behaviour for a connector whose ``supports_orders`` is false."""
+        if request.function.__name__.startswith(_ORDER_TESTS) and not (
+            request.getfixturevalue("connector").capabilities.supports_orders
+        ):
+            pytest.skip("the connector takes no orders (supports_orders is false)")
 
     # ------------------------------------------------------------------ fixtures to provide
 
@@ -595,13 +643,14 @@ class ConnectorContract:
         async def check() -> None:
             pending = connector.next_step()
             assert pending is not None
-            for operation in (
+            operations = [
                 connector.account(),
-                connector.submit(probe),
-                connector.cancel("probe-1"),
                 connector.open_orders(),
                 connector.fills_since(None),
-            ):
+            ]
+            if connector.capabilities.supports_orders:
+                operations += [connector.submit(probe), connector.cancel("probe-1")]
+            for operation in operations:
                 error = await self._raises(operation, AuthRequired)
                 assert error.code == "CONNECTOR_AUTH_REQUIRED"
                 assert error.details["step"]["id"] == pending.id
@@ -918,15 +967,18 @@ class ConnectorContract:
         transport.inject("unavailable")
         down = await self._raises(connector.account(), VenueUnavailable)
         assert (down.code, down.exit_code) == ("VENUE_UNAVAILABLE", 5)
-        transport.inject("rejected")
-        rejected = await self._raises(connector.submit(order), OrderRejected)
-        assert rejected.code == "ORDER_REJECTED"
-        assert "venue_code" in rejected.details
-        assert isinstance(rejected.details["retryable"], bool)
-        transport.inject("halted")
-        halted = await self._raises(connector.submit(order), AccountHalted)
-        assert halted.code == "CONNECTOR_HALTED"
-        for error in (limited, down, rejected, halted):
+        errors: list[ConnectorError] = [limited, down]
+        if connector.capabilities.supports_orders:
+            transport.inject("rejected")
+            rejected = await self._raises(connector.submit(order), OrderRejected)
+            assert rejected.code == "ORDER_REJECTED"
+            assert "venue_code" in rejected.details
+            assert isinstance(rejected.details["retryable"], bool)
+            transport.inject("halted")
+            halted = await self._raises(connector.submit(order), AccountHalted)
+            assert halted.code == "CONNECTOR_HALTED"
+            errors += [rejected, halted]
+        for error in errors:
             _walk(error.to_dict(), error.code, allow_float=True)
             assert isinstance(error.exit_code, int)
 
@@ -937,8 +989,7 @@ class ConnectorContract:
         self, connector: Connector, config: ConnectorConfig
     ) -> None:
         instrument = await self._ready(connector)
-        await connector.submit(self.sample_order(instrument, "json-1"))
-        await self._fill_orders(connector, instrument, 1)
+        await self._leave_a_fill(connector, instrument, "json-1")
         for document in await self._documents(connector, config):
             _walk(document, "doc")
 
@@ -947,25 +998,33 @@ class ConnectorContract:
         self, connector: Connector, config: ConnectorConfig
     ) -> None:
         instrument = await self._ready(connector)
-        await connector.submit(self.sample_order(instrument, "json-2"))
-        await self._fill_orders(connector, instrument, 1)
+        await self._leave_a_fill(connector, instrument, "json-2")
         for document in await self._documents(connector, config):
             text = json.dumps(document, allow_nan=False)
             assert json.loads(text) == document
+
+    async def _leave_a_fill(
+        self, connector: Connector, instrument: Instrument, order_id: str
+    ) -> None:
+        """One open order and one fill, where the connector takes orders."""
+        if connector.capabilities.supports_orders:
+            await connector.submit(self.sample_order(instrument, order_id))
+            await self._fill_orders(connector, instrument, 1)
 
     async def _documents(
         self, connector: Connector, config: ConnectorConfig
     ) -> list[dict[str, Any]]:
         instrument = await self._first(connector)
-        ack = await connector.submit(self.sample_order(instrument, "doc-1"))
         documents: list[dict[str, Any]] = [
             type(connector).describe_class(),
             config.to_dict(),
-            ack.to_dict(),
             (await connector.constraints(instrument.symbol)).to_dict(),
             (await connector.account()).to_dict(),
             (await connector.fills_since(None)).to_dict(),
         ]
+        if connector.capabilities.supports_orders:
+            order = self.sample_order(instrument, "doc-1")
+            documents.append((await connector.submit(order)).to_dict())
         documents.extend(item.to_dict() for item in await connector.instruments())
         documents.extend(item.to_dict() for item in await connector.open_orders())
         documents.extend(item.to_dict() for item in await connector.doctor())
@@ -996,8 +1055,9 @@ class ConnectorContract:
         await connector.instruments()
         await connector.account()
         await connector.quote(instrument.symbol)
-        await connector.submit(self.sample_order(instrument, "host-1"))
-        await connector.cancel("host-1")
+        if connector.capabilities.supports_orders:
+            await connector.submit(self.sample_order(instrument, "host-1"))
+            await connector.cancel("host-1")
         await connector.open_orders()
         await connector.fills_since(None)
 
@@ -1318,6 +1378,25 @@ class ConnectorContract:
                 f"a log record leaked the venue echo marker in {record.name}: {text!r}; "
                 "sanitize venue strings before the log call (Spec 33 D7)."
             )
+
+    # ------------------------------------------------------------------ 31: no orders
+
+    @_sync
+    async def test_31_a_connector_without_orders_refuses_them(
+        self, connector: Connector, transport: ContractTransport
+    ) -> None:
+        """With ``supports_orders`` false, submit and cancel refuse and send nothing."""
+        if connector.capabilities.supports_orders:
+            return
+        instrument = await self._ready(connector)
+        writes = transport.writes
+        for operation in (
+            connector.submit(self.sample_order(instrument, "none-1")),
+            connector.cancel("none-1"),
+        ):
+            error = await self._raises(operation, AccountHalted)
+            assert error.details.get("reason") == ORDERS_REFUSED
+        assert transport.writes == writes
 
     # ------------------------------------------------------------------ 29: the touch
 

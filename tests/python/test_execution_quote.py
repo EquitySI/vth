@@ -140,6 +140,7 @@ async def test_the_fake_answers_a_touch_with_no_write_and_no_audit_row(tmp_path:
         clock=lambda: T0,
         monotonic=lambda: 0.0,
         connectors={"fake": MemoryFake},
+        order_proof=lambda connector_id, cls: None,
     )
     service.add_account(
         TARGET, environment="sandbox", fields=CREDS, max_order_value=Decimal("10000")
@@ -164,6 +165,7 @@ async def test_quote_is_allowed_while_halted(tmp_path: Path) -> None:
         clock=lambda: T0,
         monotonic=lambda: 0.0,
         connectors={"fake": MemoryFake},
+        order_proof=lambda connector_id, cls: None,
     )
     service.add_account(
         TARGET, environment="sandbox", fields=CREDS, max_order_value=Decimal("10000")
@@ -189,6 +191,7 @@ async def test_a_connector_without_the_flag_is_never_asked(tmp_path: Path) -> No
         clock=lambda: T0,
         monotonic=lambda: 0.0,
         connectors={"fake": Probe},
+        order_proof=lambda connector_id, cls: None,
     )
     service.add_account(
         TARGET, environment="sandbox", fields=CREDS, max_order_value=Decimal("10000")
@@ -223,6 +226,7 @@ async def test_a_live_shaped_core_half_without_the_flag_is_never_asked(tmp_path:
         clock=lambda: T0,
         monotonic=lambda: 0.0,
         connectors={"binance": BinanceLiveShape},
+        order_proof=lambda connector_id, cls: None,
     )
     service.add_account(target, environment="live", fields=CREDS, max_order_value=Decimal("10000"))
     assert service.supports_quote(target) is False
@@ -244,6 +248,7 @@ async def test_a_venue_error_keeps_its_code_and_a_non_quote_is_a_config_error(
         clock=lambda: T0,
         monotonic=lambda: 0.0,
         connectors={"fake": Failing},
+        order_proof=lambda connector_id, cls: None,
     )
     service.add_account(
         TARGET, environment="sandbox", fields=CREDS, max_order_value=Decimal("10000")
@@ -264,6 +269,7 @@ async def test_a_venue_error_keeps_its_code_and_a_non_quote_is_a_config_error(
         clock=lambda: T0,
         monotonic=lambda: 0.0,
         connectors={"fake": Wrong},
+        order_proof=lambda connector_id, cls: None,
     )
     service.add_account(
         TARGET, environment="sandbox", fields=CREDS, max_order_value=Decimal("10000")
@@ -424,6 +430,7 @@ async def test_a_fresh_touch_is_stamped_at_the_snapshot_reading(tmp_path: Path) 
         clock=clock,
         monotonic=lambda: 0.0,
         connectors={"fake": MemoryFake},
+        order_proof=lambda connector_id, cls: None,
     )
     service.add_account(
         TARGET, environment="sandbox", fields=CREDS, max_order_value=Decimal("10000")
@@ -453,6 +460,7 @@ async def test_a_cached_touch_older_than_the_budget_is_stale(tmp_path: Path) -> 
         clock=clock,
         monotonic=lambda: 0.0,
         connectors={"fake": CachedFake},
+        order_proof=lambda connector_id, cls: None,
     )
     service.add_account(
         TARGET, environment="sandbox", fields=CREDS, max_order_value=Decimal("10000")
@@ -494,6 +502,7 @@ async def test_a_future_venue_quote_is_refused(tmp_path: Path) -> None:
         clock=clock,
         monotonic=lambda: 0.0,
         connectors={"fake": FutureFake},
+        order_proof=lambda connector_id, cls: None,
     )
     service.add_account(
         TARGET, environment="sandbox", fields=CREDS, max_order_value=Decimal("10000")

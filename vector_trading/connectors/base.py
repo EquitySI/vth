@@ -68,6 +68,18 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def no_client(connector_id: str) -> ConnectorConfigError:
+    """The error of a venue connector that was built without the core's HTTP client.
+
+    A connector opens none of its own: the core creates the client, which holds the connector to
+    its hosts and, without the order right, to ``GET`` (Spec 33 section 14.11).
+    """
+    return ConnectorConfigError(
+        f"connector '{connector_id}' was given no HTTP client. Open the account through "
+        "ConnectorService, or pass http= in a test."
+    )
+
+
 def hostname(url: str | None) -> str | None:
     """The lower-case host of ``url``, or ``None``; the one normalization the host checks use."""
     host = urlparse(url or "").hostname

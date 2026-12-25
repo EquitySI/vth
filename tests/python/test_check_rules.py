@@ -8,6 +8,7 @@ without both, or a fixture that trips another rule, fails here. A rule may have 
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import shutil
@@ -16,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from vector_trading.extensions import check, check_repo, rules, scan
+from vector_trading.extensions.check_contract import own_client_findings
 
 FIXTURES = check.FIXTURES
 IDS = [item.id for item in rules.RULES]
@@ -109,8 +111,8 @@ def test_a_finding_reads_rule_path_line_message() -> None:
     assert rules.Finding("entry.json", 0, "ENT-TAG", "m.").text() == "ENT-TAG entry.json m."
 
 
-def test_the_two_release_rules_end_the_entry_step_and_make_53() -> None:
-    assert len(IDS) == 53
+def test_the_two_release_rules_end_the_entry_step_and_make_54() -> None:
+    assert len(IDS) == 54
     assert IDS[5:7] == ["ENT-VERSION-FOLDER", "ENT-RELEASED"]
     for rule_id in IDS[5:7]:
         item = rules.rule(rule_id)
@@ -231,3 +233,67 @@ def test_the_compiled_code_fixture_is_refused_by_the_command(
     out = capsys.readouterr().out
     assert code == 1
     assert "PY-ONLY native/Cargo.toml" in out and "PY-ONLY native/src/lib.rs" in out
+
+
+def _own_client(code: str, path: str = "src/demo/live.py") -> list[rules.Finding]:
+    return own_client_findings(path, ast.parse(code))
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import httpx\nc = httpx.AsyncClient()\n",
+        "import httpx as h\nc = h.Client()\n",
+        "from httpx import AsyncClient as C\nc = C()\n",
+        "import httpx\nmake = httpx.AsyncClient\n",
+        "import httpx\nclass C(httpx.AsyncClient): ...\n",
+        "import httpx\nhttpx.post('x')\n",
+        "from httpx import *\n",
+        "import requests\n",
+        "import urllib.request\n",
+        "from urllib import request\n",
+        "import http.client\n",
+        "import socket\n",
+        "import subprocess\n",
+        "from ctypes import CDLL\n",
+        "import threading\n",
+        "from concurrent.futures import ThreadPoolExecutor\n",
+        "import multiprocessing.pool\n",
+        "import asyncio\nasync def f(): await asyncio.open_connection('x', 443)\n",
+        "import asyncio\nasync def f(): await asyncio.to_thread(print)\n",
+        "import asyncio\nasyncio.get_running_loop().run_in_executor(None, print)\n",
+        "import os\nos.system('x')\n",
+        "import os\nos.execv('x', [])\n",
+        "import importlib\nimportlib.import_module('socket')\n",
+        "__import__('subprocess')\n",
+        "from vector_trading.connectors.demo_guard import _CORE_CLASSES\n",
+        "from vector_trading import _core\n",
+        "from vector_trading.connectors import demo_guard\ndemo_guard._CORE_CLASSES\n",
+        "from .testing import client\n",
+        "from . import testing\n",
+        "from demo.test_live import client\n",
+        "def f():\n    import requests\n",
+    ],
+)
+def test_a_connector_opens_nothing_of_its_own(code: str) -> None:
+    found = _own_client(code)
+    assert {f.rule for f in found} == {"CON-OWN-CLIENT"}, code
+    for path in ("src/demo/testing.py", "src/demo/test_live.py", "tests/live.py"):
+        assert _own_client(code, path) == []
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import httpx\ndef f(http: httpx.AsyncClient) -> httpx.Response | None: ...\n",
+        "import httpx\ndef f(x): return isinstance(x, httpx.AsyncClient)\n",
+        "import httpx\ntry: ...\nexcept httpx.HTTPError: ...\nt = httpx.Timeout(5)\n",
+        "from urllib.parse import urlsplit\n",
+        "import asyncio\nlock = asyncio.Lock()\n",
+        "from vector_trading.connectors.base import Connector, __doc__\n",
+        "from ._wire import _sign\n",
+        "class A:\n    def get(self): return self._http.get('/x')\n",
+    ],
+)
+def test_a_connector_may_name_a_client_and_use_the_one_it_gets(code: str) -> None:
+    assert _own_client(code) == []

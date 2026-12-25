@@ -40,7 +40,7 @@ from urllib.parse import quote, urlparse
 
 import httpx
 
-from vector_trading.connectors.base import check_constraints
+from vector_trading.connectors.base import check_constraints, no_client
 from vector_trading.connectors.errors import (
     AccountHalted,
     AuthFailed,
@@ -182,7 +182,6 @@ CHALLENGE_TTL = timedelta(minutes=2)
 FILLS_PAGE_SIZE = 50
 _ORDERS_PAGE_SIZE = 100
 _INSTRUMENTS_PAGE_SIZE = 100
-_TIMEOUT = httpx.Timeout(30.0, read=60.0)
 
 
 #: The price ``/ppse`` is asked at when the sandbox has no reference price: the request needs one,
@@ -549,15 +548,12 @@ class DnseBase(VenueBase):
     # ---------------------------------------------------------------- lifecycle
 
     async def connect(self) -> None:
-        """Open the HTTP client; idempotent. Sends nothing to DNSE (and never an OTP)."""
+        """Take the HTTP client the core gave; idempotent. Sends nothing to DNSE (and never an
+        OTP)."""
         if self._connected:
             return
         if self._client is None:
-            self._client = httpx.AsyncClient(
-                base_url=self.resolve_base_url(self.config.environment) or "",
-                timeout=_TIMEOUT,
-            )
-            self._owns_client = True
+            raise no_client(self.id)
         self._mark_connected()
         logger.debug("connector %s account %s connected", self.id, self.config.account)
 

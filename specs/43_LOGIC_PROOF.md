@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders (FINAL-54, FINAL-58), the rules of a used-up DNSE limit (FINAL-53) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders (FINAL-54, FINAL-58), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501) |
 | **Code** | `logic.json`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -44,7 +44,7 @@ has property tests and planted faults but no Lean proof.
 
 ## 3. The rules
 
-Every rule holds. Section 3.6 says what happens to one that the code breaks.
+Every rule holds. Section 3.7 says what happens to one that the code breaks.
 
 ### 3.1 The execution plan
 
@@ -165,7 +165,29 @@ while the write is on its way, and a change between the scope's check and a read
 The tests are in `tests/logic/test_dnse_limit_rules.py`, on the repository's DNSE mock. Not covered: what
 DNSE itself does with an order it refuses for a limit.
 
-### 3.6 A known broken rule
+### 3.6 Who may order
+
+| ID | Rule |
+|---|---|
+| `ORD-R1` | Submit reaches a venue only for an id of the table. |
+| `ORD-R2` | Cancel reaches a venue only for an id of the table. |
+| `ORD-R3` | Enable succeeds only for an id of the table. |
+| `ORD-R4` | An id with the right "demo" also passes `require_demo_endpoint`, with `VT_DEMO_ONLY` on and off. |
+| `ORD-R5` | An id with the right "after enable" sends an order only while `live_enabled` is true and the order value is at most `max_order_value`. |
+| `ORD-R6` | Only the package of the row serves an id of the table, proved by its install. |
+| `ORD-R7` | With the right "never" the client sends GET only, to the hosts of the manifest. |
+| `ORD-R8` | With the rights "demo" and "after enable" every request goes to a host of the row or the class, over https, port 443, and no redirect is followed. |
+| `ORD-R9` | The right is checked again right before the send. |
+| `ORD-R10` | `supports_orders` can only take a right away. |
+| `ORD-R11` | A plugin that cannot be loaded or proved changes nothing for the others. |
+
+The table is the one of [Spec 33](33_LIVE_CONNECTORS.md) section 14.11. The table and the callers are
+finite, so every pair runs; account documents, URLs, order values, installs and sets of plugins are
+drawn. A finite table needs no Lean proof. An install does not carry its manifest, so ORD-R7 reads the
+hosts that the class declares, which the checker compares with the manifest. Not covered: a venue's own
+behaviour, and a change while the write is on its way.
+
+### 3.7 A known broken rule
 
 A rule that the code is known to break keeps its text and is **known broken**. Its bug is in the
 model too, where the rule has one: Lean refutes the rule with the case that breaks it, and the TLA+

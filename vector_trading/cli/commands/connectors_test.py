@@ -65,9 +65,12 @@ def _sign_in_once(
     account: str,
     values: dict[str, str],
 ) -> "AuthStep | None":
-    """Build the connector in memory and present ``values`` once; it is closed after."""
+    """Build the connector in memory and present ``values`` once; it is closed after.
+
+    It gets the core's HTTP client, under the rule an account of it would have."""
     import contextlib
 
+    from vector_trading.connectors import demo_guard
     from vector_trading.connectors.auth import try_sign_in
     from vector_trading.connectors.models import ConnectorConfig
     from vector_trading.connectors.service import ConnectorService, utc_now
@@ -88,17 +91,21 @@ def _sign_in_once(
         environment=environment,
         fields={name: value for name, value in values.items() if name in declared},
     )
-    connector = cls(config, clock=utc_now)
+    base_url = demo_guard.class_base_url(cls, environment)
+    rule = demo_guard.client_rule(cls.id, environment, cls, base_url)
     inputs = {name: value for name, value in values.items() if name in asked}
 
     async def work() -> "AuthStep | None":
-        try:
-            # ``_venue`` keeps only the class of a non-connector error: its text may hold a value.
-            await ConnectorService._venue(connector.connect())
-            return await ConnectorService._venue(try_sign_in(connector, inputs))
-        finally:
-            with contextlib.suppress(Exception):
-                await connector.close()
+        async with demo_guard.account_client(cls.id, rule, base_url) as client:
+            connector = cls(config, http=client, clock=utc_now)
+            try:
+                # ``_venue`` keeps only the class of a non-connector error: its text may hold a
+                # value.
+                await ConnectorService._venue(connector.connect())
+                return await ConnectorService._venue(try_sign_in(connector, inputs))
+            finally:
+                with contextlib.suppress(Exception):
+                    await connector.close()
 
     return _cancellable(env, work)
 

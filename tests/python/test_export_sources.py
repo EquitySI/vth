@@ -567,7 +567,10 @@ class GhostConnector(FakeConnector):
 
 def _setup_service(home: Path) -> ConnectorService:
     return ConnectorService(
-        home, clock=lambda: T0, connectors={"fake": FakeConnector, "ghost": GhostConnector}
+        home,
+        clock=lambda: T0,
+        connectors={"fake": FakeConnector, "ghost": GhostConnector},
+        order_proof=lambda connector_id, cls: None,
     )
 
 
@@ -592,7 +595,9 @@ def _enc_files(home: Path) -> dict[str, tuple[str, int]]:
 def _service_factory(home: Path, calls: list[int]) -> Callable[[], ConnectorService]:
     def factory() -> ConnectorService:
         calls.append(1)
-        return ConnectorService(home, connectors={"fake": RaisingVenue})
+        return ConnectorService(
+            home, connectors={"fake": RaisingVenue}, order_proof=lambda connector_id, cls: None
+        )
 
     return factory
 
