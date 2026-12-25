@@ -190,15 +190,41 @@ def pump(stream: IO[str], lines: "queue.Queue[str | None]") -> None:
 
 def core_use(pid: int) -> tuple[float, float, bool]:
     """What the threads of ``pid`` did so far, added up: the seconds on a core and the seconds
-    that they were ready and waited for one, and whether one of them is ready now (Linux);
+    that they were ready and waited for one, and whether one of them waits for the machine now,
+    ready for a core (``R``) or in the middle of a disk write (``D``) (Linux);
     ``(0.0, 0.0, False)`` where the system does not tell."""
-    ran, waited, ready = 0.0, 0.0, False
+    ran, waited, held = 0.0, 0.0, False
     for task in Path(f"/proc/{pid}/task").glob("*"):
         with contextlib.suppress(OSError, IndexError, ValueError):
             on_core, in_queue = (task / "schedstat").read_text().split()[:2]
             ran, waited = ran + int(on_core) / 1e9, waited + int(in_queue) / 1e9
-            ready |= (task / "stat").read_text().rpartition(")")[2].split()[0] == "R"
-    return ran, waited, ready
+            held |= (task / "stat").read_text().rpartition(")")[2].split()[0] in ("R", "D")
+    return ran, waited, held
+
+
+def signal_and_wait(proc: "subprocess.Popen[str]", signum: int) -> tuple[int, float]:
+    """Send ``signum`` and wait for the end: the exit code, and the seconds ``vth`` itself needed.
+
+    The limit of Spec 13 section 3.6 is for vth to reach its next safe point. It is not vth's time
+    while a thread is ready to run and other programs have every core, nor while the disk writes:
+    a cancelled sweep stops in about 0.2 s and then stores that it was cancelled, which is three
+    syncs, each of them as slow as other programs make the disk. A wait of vth's own counts. The
+    kernel adds a wait for a core when it ends, so a wait that began and ended between two looks
+    is read from there: on a busy machine this test waits for a core as well.
+    """
+    not_its_own = 0.0
+    sent = seen = time.monotonic()
+    ran, waited, _ = core_use(proc.pid)
+    proc.send_signal(signum)
+    while True:
+        time.sleep(0.005)
+        now, (ran_now, waited_now, held) = time.monotonic(), core_use(proc.pid)
+        if (code := proc.poll()) is not None:
+            return code, seen - sent - not_its_own  # up to the last look that found it running
+        off_core = now - seen if held else min(now - seen, max(0.0, waited_now - waited))
+        not_its_own += max(0.0, off_core - max(0.0, ran_now - ran))
+        seen, ran, waited = now, ran_now, waited_now
+        assert seen - sent < 120, "the process did not end"
 
 
 @pytest.mark.integration
@@ -234,24 +260,7 @@ def test_sigterm_cancels_a_sweep_with_exit_4(home: Path, tmp_path: Path) -> None
                 line = lines.get(timeout=120)
                 assert line is not None, "the sweep ended before its first progress event"
                 events.append(json.loads(line))
-            # The limit of Spec 13 section 3.6 is for vth: while a thread of it is ready to run and
-            # other programs have every core, the time is not vth's. A wait of its own counts. The
-            # kernel adds a wait for a core when it ends, so a wait that began and ended between
-            # two looks is read from there: on a busy machine this test waits for a core as well.
-            queued = 0.0
-            sent = seen = time.monotonic()
-            ran, waited, _ = core_use(proc.pid)
-            proc.send_signal(signal.SIGTERM)
-            while True:
-                time.sleep(0.005)
-                now, (ran_now, waited_now, ready) = time.monotonic(), core_use(proc.pid)
-                if (code := proc.poll()) is not None:
-                    break
-                off_core = now - seen if ready else min(now - seen, max(0.0, waited_now - waited))
-                queued += max(0.0, off_core - max(0.0, ran_now - ran))
-                seen, ran, waited = now, ran_now, waited_now
-                assert seen - sent < 120, "the sweep did not end"
-            elapsed = seen - sent - queued  # up to the last look that found it running
+            code, elapsed = signal_and_wait(proc, signal.SIGTERM)
         finally:
             if proc.poll() is None:
                 proc.kill()

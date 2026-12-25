@@ -306,6 +306,12 @@ def test_the_entry_gives_plain_text_and_the_urls_of_its_images(world: World) -> 
         {"url": world.url(SHOT2), "alt": ALT2},
     ]
     assert (entry["offline"], entry["kind"], entry["source"]) == (False, "js", "github")
+    # an entry of a version 1 catalog has two text files and no README
+    assert (entry["version"], entry["commit"], entry["readme"]) == ("1.0.0", None, None)
+    assert set(entry) == {
+        "schema", "id", "source", "revision", "kind", "title", "display_name", "offline", "as_of",
+        "description", "changelog", "cover", "screenshots", "version", "commit", "readme",
+    }  # fmt: skip
     assert world.client.get(entry["cover"]["url"]).content == PNG
     same = world.client.get("/api/v1/plugins/entry", params={"id": f"{OWNER}/demo"}).json()
     assert same == entry
@@ -349,6 +355,13 @@ def test_the_text_at_its_cap_is_served(
     world = _world(tmp_path, monkeypatch, files)
     entry = world.client.get("/api/v1/plugins/entry", params={"id": "equitysi/demo"}).json()
     assert (len(entry["description"]), len(entry["changelog"])) == (8000, 20000)
+
+
+def test_a_version_the_catalog_does_not_list_is_not_found(world: World) -> None:
+    url, item = "/api/v1/plugins/entry", "equitysi/demo"
+    latest = world.client.get(url, params={"id": item}).json()
+    assert world.client.get(url, params={"id": item, "version": "1.0.0"}).json() == latest
+    assert world.client.get(url, params={"id": item, "version": "1.0.1"}).status_code == 404
 
 
 def test_an_entry_the_catalog_does_not_hold_is_not_found(world: World) -> None:

@@ -354,7 +354,11 @@ def test_add_check_reads_the_worker_and_keeps_nothing(pair: Pair) -> None:
     assert pair.add()["id"] == seen["node_id"]  # a new code; the checked one still pairs too
 
 
-def test_a_used_or_expired_code_and_the_lock_have_their_own_codes(pair: Pair) -> None:
+def test_a_used_or_expired_code_and_the_lock_have_their_own_codes(
+    pair: Pair, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # ``retry_after`` counts down from the wrong code on, so the limiter's clock stands still.
+    monkeypatch.setattr(pair.state.rate_limiter, "_clock", lambda: 1000.0)
     code = pair.code()
     ok(pair.main("nodes", "add", WORKER_URL, "--code", code["code"], "--json"))
     ok(pair.main("nodes", "revoke", nodes.identity(pair.worker_home).node_id, "--json"))

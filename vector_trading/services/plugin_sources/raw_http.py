@@ -1,4 +1,4 @@
-"""The one HTTPS GET a plugin source makes to read a catalog, an entry text or an image.
+"""The one HTTPS GET a plugin source makes to read a catalog, an entry text, a README or an image.
 
 The host is ``raw.githubusercontent.com`` and nothing else: ``raw_path`` derives the path from the
 ``https://github.com/<owner>/<repo>`` URL of the shipped source entry, so no repository URL is
@@ -25,6 +25,7 @@ __all__ = [
     "IMAGE_BYTES",
     "RAW_BRANCH",
     "RAW_HOST",
+    "README_BYTES",
     "TEXT_BYTES",
     "TIMEOUT_SECONDS",
     "RawHttp",
@@ -33,12 +34,13 @@ __all__ = [
     "raw_path",
 ]
 
-#: The only host a source reads a catalog, an entry text or an image from.
+#: The only host a source reads a catalog, an entry text, a README or an image from.
 RAW_HOST = "raw.githubusercontent.com"
 RAW_BRANCH = "main"
 CATALOG_BYTES = 1_000_000
 IMAGE_BYTES = 400_000
 TEXT_BYTES = 20_000
+README_BYTES = 128_000
 TIMEOUT_SECONDS = 10.0
 
 _USER_AGENT = "vth-plugins"

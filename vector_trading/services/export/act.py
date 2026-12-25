@@ -97,6 +97,7 @@ from vector_trading.services.export.act_rules import (
     use_stale_rule,
 )
 from vector_trading.services.export.act_sql import act_db_path
+from vector_trading.services.sqlite_wait import begin_write, once_free
 
 __all__ = [
     "CALLS_PER_MINUTE",
@@ -135,11 +136,13 @@ LIVE_ACT_ALLOWED: Final = False
 class ActStore:
     """Grants, proposals and calls in one SQLite file (Spec 38 section 7.4).
 
-    Each call opens its own connection (``timeout=5``); each write is one ``BEGIN IMMEDIATE``
-    transaction that first expires ``PENDING`` proposals past ``expires_at`` and recovers
-    ``CONFIRMED`` ones older than ``STALE_CONFIRMED``. A refusal of ``propose``, ``withdraw``,
-    ``deny`` or ``begin`` commits its ``calls`` row (and a state the refusal sets, such as
-    ``VOIDED``) and raises :class:`ActRefused`; any other error rolls the transaction back.
+    Each call opens its own connection (``timeout=5``) and waits for its turn at the file for up
+    to ``sqlite_wait.WAIT_SECONDS``, so callers at once each get their answer. Each write is one
+    ``BEGIN IMMEDIATE`` transaction that first expires ``PENDING`` proposals past ``expires_at``
+    and recovers ``CONFIRMED`` ones older than ``STALE_CONFIRMED``. A refusal of ``propose``,
+    ``withdraw``, ``deny`` or ``begin`` commits its ``calls`` row (and a state the refusal sets,
+    such as ``VOIDED``) and raises :class:`ActRefused`; any other error rolls the transaction
+    back.
     """
 
     def __init__(self, path: Path, keys: KeyCheck, clock: Callable[[], datetime]) -> None:
@@ -160,7 +163,7 @@ class ActStore:
             return
         sql.create_file(self.path)
         with self._connect() as conn:
-            conn.executescript(sql.SCHEMA)
+            once_free(conn, lambda: conn.executescript(sql.SCHEMA))
         self._ready = True
 
     @contextlib.contextmanager
@@ -169,7 +172,7 @@ class ActStore:
         the sweep runs first, an ``ActRefused`` commits, anything else rolls back."""
         self._prepare()
         with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE;")
+            begin_write(conn)
             try:
                 tx = Tx(conn, utc_second(self._clock()))
                 sweep(tx, STALE_CONFIRMED)
@@ -194,6 +197,7 @@ class ActStore:
         with self._connect() as conn:
             conn.execute("BEGIN;")
             try:
+                once_free(conn, lambda: conn.execute(sql.TAKE_SNAPSHOT))
                 tx = Tx(conn, utc_second(self._clock()))
                 use_stale_rule(tx, STALE_CONFIRMED)
                 yield tx

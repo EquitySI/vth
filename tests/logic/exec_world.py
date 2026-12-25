@@ -1,5 +1,5 @@
 """Runs the real execution runtime (Spec 35) in a world where any step can go wrong, for the rules
-EXE-R1, EXE-R2, EXE-R9 and EXE-R10. The tests and the recorder share it.
+EXE-R1, EXE-R2 and EXE-R9 to EXE-R11. The tests and the recorder share it.
 
 The runtime talks to the connector service, the market source, the algorithm, the clock's sleeper and
 the journal's file through ports. Each port call looks up its number in a plan, such as
@@ -110,7 +110,7 @@ MOMENTS: dict[str, tuple[str, ...]] = {
     "snapshot": (*DEATHS, *WORLD, "refused", "halted", "interrupted"),
     "decide": ("slow", "wait", "finish", "refuse", "raise", "wrong child", "no decision"),
     "sleep": (*DEATHS, *WORLD, "interrupted"),
-    "row": (*DEATHS, "torn", "disk full"),
+    "row": (*DEATHS, "torn", "short", "disk full", "slow"),
     "start": ("other content", "halt", "resume", "slow"),
 }
 Plan = Mapping[tuple[str, int], str]
@@ -164,6 +164,14 @@ class Book:
     synced: int = 0  # bytes of the journal that are on disk for sure
     quotes: int = 0  # the touch moves with every snapshot
     after_death: list[str] = field(default_factory=list)
+
+
+def told(report: Mapping[str, Any]) -> float:
+    """How many children a report calls filled, or -1 when it says that the fills were not read."""
+    if any(error["details"].get("field") == "filled_qty" for error in report["errors"]):
+        return -1
+    count = Decimal(report["filled_qty"]) * len(report["slices"]) / Decimal(report["qty"])
+    return int(count) if count == int(count) else float(count)
 
 
 def index_of(client_order_id: str) -> int:
@@ -335,7 +343,7 @@ class World:
                 self.log("raised")
         if this.report:
             this.end = this.report["state"]
-            self.log("report", state=this.end)
+            self.log("report", state=this.end, filled=told(this.report))
 
     def play(self, starts: int) -> World:
         """``starts`` starts under the plan. Then nothing goes wrong any more: somebody lifts the halt
@@ -608,18 +616,24 @@ class Disk:
     def __init__(self, ports: Ports) -> None:
         self.ports, self.world = ports, ports.world
         self.row, self.moment = b"", ""
+        self.left = b""  # what a short write did not take: the next write goes on with it
 
     def __getattr__(self, name: str) -> Any:
         return getattr(os, name)
 
     def write(self, descriptor: int, data: bytes) -> int:
-        self.row, self.moment = data, self.world.moment("row")
+        data = bytes(data)
+        if self.left and data == self.left:
+            self.left = b""
+            return os.write(descriptor, data)
+        self.row, self.moment, self.left = data, self.world.moment("row"), b""
         if self.moment == "disk full":
             raise OSError(errno.ENOSPC, "no space left")
         if self.moment in ("torn", "short"):
             written = os.write(descriptor, data[: len(data) // 2])
             if self.moment == "torn":
                 self.world.die(torn=True)
+            self.left = data[written:]
             return written
         return os.write(descriptor, data)
 
