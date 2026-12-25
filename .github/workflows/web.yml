@@ -75,7 +75,7 @@ jobs:
 
   # Every browser test, split by spec file: the patterns that Playwright matches with the path. Each
   # part has its own server and home. Not `--shard`: a part that gets no test passes there.
-  web-e2e-part:
+  web-e2e:
     name: web-e2e (${{ matrix.part.name }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.web-e2e != 'false' }}
@@ -142,9 +142,9 @@ jobs:
   # The check to require: a skipped matrix job reports one check under its unexpanded name, so the
   # names of the parts are not always there. It passes when every part passed, or when no file of
   # the job changed.
-  web-e2e:
+  web-e2e-result:
     name: web-e2e
-    needs: [changes, web-e2e-part]
+    needs: [changes, web-e2e]
     if: ${{ always() }}
     timeout-minutes: 5
     runs-on: ubuntu-latest
@@ -152,7 +152,7 @@ jobs:
       - name: Every part passed, or none had to run
         env:
           CHANGED: ${{ needs.changes.outputs.web-e2e }}
-          RESULT: ${{ needs.web-e2e-part.result }}
+          RESULT: ${{ needs.web-e2e.result }}
         run: |
           echo "changed: $CHANGED, result: $RESULT"
           [ "$RESULT" = success ] || [ "$CHANGED:$RESULT" = false:skipped ]

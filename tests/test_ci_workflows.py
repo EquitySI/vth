@@ -319,7 +319,7 @@ def test_web_workflow_structure() -> None:
 
 def test_the_end_to_end_jobs_run_every_test() -> None:
     jobs = _load_workflow("web.yml")["jobs"]
-    parts = jobs["web-e2e-part"]["strategy"]["matrix"]["part"]
+    parts = jobs["web-e2e"]["strategy"]["matrix"]["part"]
     specs = {path.as_posix() for path in Path("web/e2e").glob("**/*.spec.ts")}
     assert specs
     found = [
@@ -329,7 +329,7 @@ def test_the_end_to_end_jobs_run_every_test() -> None:
         if any(re.search(pattern, spec) for pattern in part["specs"].split())
     ]
     assert sorted(found) == sorted(specs), "a spec is in no part or in two"
-    runs = [step.get("run") for step in jobs["web-e2e-part"]["steps"]]
+    runs = [step.get("run") for step in jobs["web-e2e"]["steps"]]
     assert 'make web-e2e SPECS="${{ matrix.part.specs }}"' in runs
     assert "make mobile-e2e" in [step.get("run") for step in jobs["mobile-e2e"]["steps"]]
 
@@ -459,16 +459,17 @@ def _matrix_jobs(filename: str) -> set[str]:
 
 def test_a_filtered_matrix_job_has_one_check_to_require() -> None:
     """A skipped matrix job reports one check under its unexpanded name, which nobody can require."""
-    assert _matrix_jobs("web.yml") == {"web-e2e-part"}
-    assert _matrix_jobs("apps-tui.yml") == {"tui-part"}
+    assert _matrix_jobs("web.yml") == {"web-e2e"}
+    assert _matrix_jobs("apps-tui.yml") == {"tui"}
     assert not any(_matrix_jobs(name) for name in ("ci.yml", "docs.yml", "apps-desktop.yml"))
     for filename, name in (("web.yml", "web-e2e"), ("apps-tui.yml", "tui")):
-        job = _load_workflow(filename)["jobs"][name]
-        assert job["needs"] == ["changes", f"{name}-part"]
+        job = _load_workflow(filename)["jobs"][f"{name}-result"]
+        assert job["name"] == name
+        assert job["needs"] == ["changes", name]
         assert job["if"] == "${{ always() }}"
         assert job["steps"][0]["env"] == {
             "CHANGED": f"${{{{ needs.changes.outputs.{name} }}}}",
-            "RESULT": f"${{{{ needs.{name}-part.result }}}}",
+            "RESULT": f"${{{{ needs.{name}.result }}}}",
         }
 
 
@@ -491,7 +492,7 @@ def test_the_check_of_a_matrix_passes_only_when_its_parts_passed_or_had_nothing_
     bash = shutil.which("bash")
     assert bash is not None, "needs bash"
     for filename, name in (("web.yml", "web-e2e"), ("apps-tui.yml", "tui")):
-        script = _load_workflow(filename)["jobs"][name]["steps"][0]["run"]
+        script = _load_workflow(filename)["jobs"][f"{name}-result"]["steps"][0]["run"]
         done = subprocess.run(
             [bash, "-e", "-c", script],
             env={"PATH": os.environ["PATH"], "CHANGED": changed, "RESULT": result},

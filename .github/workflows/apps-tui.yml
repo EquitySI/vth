@@ -41,7 +41,7 @@ jobs:
             echo "$job=$changed" | tee -a "$GITHUB_OUTPUT"
           done <<< "$FILES"
 
-  tui-part:
+  tui:
     name: tui (${{ matrix.os }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.tui != 'false' }}
@@ -71,9 +71,9 @@ jobs:
   # The check to require: a skipped matrix job reports one check under its unexpanded name, so the
   # names of the parts are not always there. It passes when every part passed, or when no file of
   # the job changed.
-  tui:
+  tui-result:
     name: tui
-    needs: [changes, tui-part]
+    needs: [changes, tui]
     if: ${{ always() }}
     timeout-minutes: 5
     runs-on: ubuntu-latest
@@ -81,7 +81,7 @@ jobs:
       - name: Every part passed, or none had to run
         env:
           CHANGED: ${{ needs.changes.outputs.tui }}
-          RESULT: ${{ needs.tui-part.result }}
+          RESULT: ${{ needs.tui.result }}
         run: |
           echo "changed: $CHANGED, result: $RESULT"
           [ "$RESULT" = success ] || [ "$CHANGED:$RESULT" = false:skipped ]
