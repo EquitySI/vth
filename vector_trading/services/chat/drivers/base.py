@@ -39,6 +39,7 @@ __all__ = [
     "read_record",
     "spawn_options",
     "terminate_process_tree",
+    "window_of",
 ]
 
 
@@ -144,6 +145,13 @@ class DriverResult:
             "duration_seconds": self.duration_seconds,
             "usage": self.usage,
         }
+
+
+def window_of(value: Any) -> int | None:
+    """A model's context window as its harness names it: a positive whole number, else None."""
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
 
 
 def prompt_word(prompt: str) -> str:

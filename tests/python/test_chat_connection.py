@@ -15,6 +15,7 @@ from vector_trading.errors import CancelledError, ConfigError
 from vector_trading.services.chat.drivers.base import Driver, SendRequest
 from vector_trading.services.chat.drivers.codex import CodexDriver
 from vector_trading.services.chat.drivers.connection import ConnectionClock
+from vector_trading.services.chat.drivers.omp import OmpDriver
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the fake CLI is a script")
 
@@ -26,24 +27,56 @@ def codex_error(message: str) -> dict[str, Any]:
     return {"type": "error", "message": message}
 
 
+def omp_retry(message: str) -> dict[str, Any]:
+    return {
+        "type": "auto_retry_start",
+        "attempt": 1,
+        "maxAttempts": 10,
+        "delayMs": 500,
+        "errorMessage": message,
+    }
+
+
+def omp_message(**fields: Any) -> dict[str, Any]:
+    content = [{"type": "text", "text": "ok"}]
+    message = {"role": "assistant", "content": content, "stopReason": "stop", **fields}
+    return {"type": "message_end", "message": message}
+
+
+REFUSED = "Couldn't connect to the server (connection refused). Check that it is running."
+
 #: For each CLI: its first record, a failed connection, an answer, another kind of retry, the end.
-FIRST: dict[str, dict[str, Any]] = {"codex": {"type": "thread.started", "thread_id": "c-1"}}
-CANNOT_CONNECT: dict[str, dict[str, Any]] = {"codex": codex_error(WAITING)}
+FIRST: dict[str, dict[str, Any]] = {
+    "codex": {"type": "thread.started", "thread_id": "c-1"},
+    "omp": {"type": "session", "version": 3, "id": "c-1"},
+}
+CANNOT_CONNECT: dict[str, dict[str, Any]] = {
+    "codex": codex_error(WAITING),
+    "omp": omp_retry(REFUSED),
+}
 OTHER_RETRY: dict[str, dict[str, Any]] = {
-    "codex": codex_error("Reconnecting... 1/5 (unexpected status 429 Too Many Requests)")
+    "codex": codex_error("Reconnecting... 1/5 (unexpected status 429 Too Many Requests)"),
+    "omp": omp_retry("429 rate limit reached"),
 }
 ANSWERS: list[tuple[str, dict[str, Any]]] = [
     ("codex", {"type": "item.started", "item": {"id": "i", "type": "reasoning"}}),
     ("codex", {"type": "item/agentMessage/delta", "delta": "ok"}),
     ("codex", {"type": "turn.completed"}),
+    (
+        "omp",
+        {"type": "message_update", "assistantMessageEvent": {"type": "thinking_start"}},
+    ),
+    ("omp", omp_message()),
+    ("omp", omp_retry("529 overloaded")),
 ]
 END: dict[str, list[dict[str, Any]]] = {
     "codex": [
         {"type": "item.completed", "item": {"id": "m", "type": "agent_message", "text": "ok"}},
         {"type": "turn.completed"},
-    ]
+    ],
+    "omp": [omp_message(), {"type": "agent_end", "messages": []}],
 }
-REASON = {"codex": WAITING}
+REASON = {"codex": WAITING, "omp": REFUSED}
 NAMES = sorted(FIRST)
 
 
@@ -55,7 +88,7 @@ def _own_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _driver(name: str, limit: float = LIMIT) -> Driver:
-    return {"codex": CodexDriver}[name](connect_limit=limit)
+    return CodexDriver(connect_limit=limit) if name == "codex" else OmpDriver(limit)
 
 
 def _send(driver: Driver, program: Path, **fields: Any) -> list[dict[str, Any]]:
@@ -150,7 +183,21 @@ def test_several_retries_give_one_notice_before_the_reply(name: str, tmp_path: P
 
 @pytest.mark.parametrize("name", NAMES)
 def test_the_default_limit_is_a_minute(name: str) -> None:
-    assert type(_driver(name))().connect_limit == 60.0
+    assert {"codex": CodexDriver, "omp": OmpDriver}[name]().connect_limit == 60.0
+
+
+def test_a_failed_message_of_omp_does_not_stop_the_clock(tmp_path: Path) -> None:
+    failed = omp_message(content=[], stopReason="error", errorMessage=REFUSED)
+    attempt = [failed, {**failed, "type": "turn_end"}, CANNOT_CONNECT["omp"], pause(0.25)]
+    program = fake_harness(tmp_path, [FIRST["omp"], *attempt * 40])
+    with pytest.raises(ConfigError, match=r"could not reach the model service for 0\.6 s"):
+        _send(_driver("omp"), program)
+
+
+def test_omp_without_a_connection_at_all_ends_too(tmp_path: Path) -> None:
+    program = fake_harness(tmp_path, [omp_retry("No internet connection."), pause(20)])
+    with pytest.raises(ConfigError, match="No internet connection"):
+        _send(_driver("omp"), program)
 
 
 def test_a_clock_that_ran_out_stays_so() -> None:

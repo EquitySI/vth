@@ -29,6 +29,7 @@ from vector_trading.services.chat.drivers.base import (
     read_record,
     spawn_options,
     terminate_process_tree,
+    window_of,
 )
 from vector_trading.services.chat.drivers.codex_parts import (
     CodexReply,
@@ -147,13 +148,6 @@ DELTA_FRAMES = frozenset(
 )
 #: The frames whose id is the thread this turn runs on, also when another one was asked for.
 THREAD_FRAMES = frozenset({"thread.started", "session_meta"})
-
-
-def _window(value: Any) -> int | None:
-    """A model's ``context_window`` from the catalog: a positive whole number, else None."""
-    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-        return value
-    return None
 
 
 #: How the ``error`` of a codex that tries again by itself begins, and of one that cannot connect.
@@ -331,7 +325,7 @@ class CodexDriver(Driver):
                     description=str(desc),
                     is_default=(m_id == default),
                     reasoning_levels=levels,
-                    context_window=_window(item.get("context_window")),
+                    context_window=window_of(item.get("context_window")),
                 )
             )
         return parsed
@@ -361,7 +355,7 @@ class CodexDriver(Driver):
                         reasoning_levels=list(
                             item.get("reasoning_levels") or DEFAULT_CODEX_REASONING
                         ),
-                        context_window=_window(item.get("context_window")),
+                        context_window=window_of(item.get("context_window")),
                     )
                     for item in items_data
                     if isinstance(item, dict) and item.get("id")
@@ -442,7 +436,7 @@ class CodexDriver(Driver):
                     description=str(item.get("description", "")),
                     is_default=bool(item.get("is_default", False)),
                     reasoning_levels=list(item.get("reasoning_levels") or DEFAULT_CODEX_REASONING),
-                    context_window=_window(item.get("context_window")),
+                    context_window=window_of(item.get("context_window")),
                 )
                 for item in items_data
                 if isinstance(item, dict) and item.get("id")

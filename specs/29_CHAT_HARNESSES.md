@@ -80,15 +80,19 @@ Event stream format (line-delimited JSON on stdout):
 2. **Text deltas**:
    `{"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 1, "delta": "..."}}`
    Emits incremental tokens/chunks as `delta` events.
-3. **Turn completion & usage**:
-   `{"type": "turn_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "..."}], "usage": {"input": N, "output": M, "totalTokens": T}, "stopReason": "stop"}}`
-   Optionally followed by `{"type": "agent_end", "messages": [...]}`.
-4. **Model discovery**:
-   `omp models --json` returns `{"models": [{"id": "...", "selector": "...", "name": "...", "kind": "chat", ...}]}` (live). If no models are returned (e.g. no API keys configured) or the command fails, falls back to built-in static models with `source: "static"`.
-5. **Reasoning levels**:
-   `--thinking=<value>` supports `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `auto` (`source: "static"`).
-6. **Cancellation & Errors**:
-   Process tree is terminated when cancelled (`VT_CANCEL_FILE` or `cancel_token`). Errors (non-zero exit code or `errorMessage`) report clear messages with stderr context.
+3. **Tools and thinking**:
+   `{"type": "tool_execution_start", "toolCallId": "...", "toolName": "write", "args": {...}}` and `{"type": "tool_execution_end", "toolCallId": "...", "toolName": "write", "result": {"content": [{"type": "text", "text": "..."}]}, "isError": false}` are one `tool` item: `running`, then `done`, or `failed` when `isError`. `tool_execution_update` is skipped: the end has the whole result. A finished thinking block (`message_update` with `{"type": "thinking_end", "content": "..."}`) is a `reasoning` item. In print mode omp **runs its tools without asking**, writes included.
+4. **Messages & usage**:
+   `{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "..."}], "usage": {"input": N, "output": M, "cacheRead": R, "cacheWrite": W, "totalTokens": T, "cost": {"total": C}}, "stopReason": "stop"}}`
+   A turn has one such message for each call of the model. Their usage is added up as `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `total_tokens` and `total_cost_usd`, as for `pi` (section 2.8). `turn_end` repeats the message, so it counts only when its `message_end` did not come. The stream ends with `{"type": "agent_end", "messages": [...]}`.
+5. **Retries**:
+   `{"type": "auto_retry_start", "attempt": 1, "maxAttempts": 10, "delayMs": D, "errorMessage": "..."}` and `{"type": "auto_retry_end", "success": false, "finalError": "..."}`. The first retry of a turn gives one `notice`, without omp's text. When its `errorMessage` says that omp cannot connect (`Couldn't connect to`, `No internet connection`) a clock of 60 seconds starts, because omp's own ten tries take many minutes; the model's next output or a retry for another reason clears it. When it runs out, vth ends the process tree and the turn fails with `Harness 'omp' failed: could not reach the model service for 60 s (<last error>)`. Retries for a rate limit or an overload never start it.
+6. **Model discovery**:
+   `omp models --json` returns `{"models": [{"id": "...", "selector": "...", "name": "...", "kind": "chat", "contextWindow": 32768, "reasoning": true, "thinking": ["low", "high"], ...}]}` (live, at most 20 seconds: a first call in a cold container took ten). If no models are returned (e.g. no API keys configured) or the command fails, falls back to built-in static models with `source: "static"`. `contextWindow` is the model's `context_window` and `thinking` its reasoning levels; a model with `"reasoning": false` has none, and one without `thinking` has all of the flag's.
+7. **Reasoning levels**:
+   `--thinking=<value>` supports `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `auto` (`source: "static"`). `vth chat reasoning omp --model <selector>` gives the levels of that model when omp lists it (`source: "live"`).
+8. **Cancellation & Errors**:
+   Process tree is terminated when cancelled (`VT_CANCEL_FILE` or `cancel_token`). A non-zero exit code reports stderr and the message's `errorMessage`. A turn whose last message has the `stopReason` `error` or `aborted` fails also with exit code 0 and after some text; a message that a retry got over does not. A stream with no message is an error too (`omp ended without a reply`).
 
 ---
 

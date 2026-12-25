@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from typing import Any
 
 __all__ = ["add_usage", "turn_usage"]
 
 
+def _counted(value: Any) -> bool:
+    """True for a number that can be added up; a harness may print any JSON value."""
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _number(value: Any) -> int | float:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return 0
-    return value
+    return value if _counted(value) else 0
 
 
 _USAGE_FIELDS = (
@@ -61,6 +67,3 @@ def turn_usage(total: Mapping[str, Any], before: Mapping[str, Any] | None) -> di
         return None
     return counts
 
-
-def _counted(value: Any) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool)
