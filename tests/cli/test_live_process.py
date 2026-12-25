@@ -125,11 +125,13 @@ def exits(code: int) -> Callable[[str], list[str]]:
 
 
 def processes(home: Path) -> list[psutil.Process]:
-    """The processes that run in ``home``: only a session's process does."""
+    """The living processes that run in ``home``: only a session's process does."""
     found = []
     for process in psutil.process_iter():
         try:
-            if process.pid != os.getpid() and process.cwd() == str(home):
+            if process.pid == os.getpid() or process.status() == psutil.STATUS_ZOMBIE:
+                continue
+            if process.cwd() == str(home):
                 found.append(process)
         except psutil.Error:
             continue
@@ -339,7 +341,7 @@ def test_liv_r16_the_runner_outlives_its_starter(world: Shared) -> None:
     done = live_process.stop(world.settings, KEY, clock=world.clock)
     assert (done["state"], done["stop"]["code"]) == ("stopped", "LIVE_SESSION_STOPPED")
     assert (done["wanted"], done["needs_restart"]) == (False, False)
-    until(lambda: not process.is_running() or process.status() == psutil.STATUS_ZOMBIE)
+    until(lambda: not processes(world.home))
     world.tick(1)
     assert world.orders() == 1
 
@@ -450,7 +452,7 @@ def test_a_process_that_does_not_run_clears_the_request(
     refused = _refused(world, command=command, wait=wait)
     assert refused.code == code and words in str(refused)
     assert want_of(world)["ended"]["code"] == code and str(world.home) not in str(refused)
-    until(lambda: not [p for p in processes(world.home) if p.status() != psutil.STATUS_ZOMBIE])
+    until(lambda: not processes(world.home))
 
 
 def test_a_start_that_is_cancelled_clears_the_request(world: Shared) -> None:
@@ -481,7 +483,7 @@ def test_a_stop_during_the_start_wins(
 
     monkeypatch.setattr(live_session, "make_plan", slow)
     assert _refused(world, command=command).code == "LIVE_SESSION_STOPPED"
-    until(lambda: not [p for p in processes(world.home) if p.status() != psutil.STATUS_ZOMBIE])
+    until(lambda: not processes(world.home))
     assert world.orders() == 0 and not world.files.locked()
 
 

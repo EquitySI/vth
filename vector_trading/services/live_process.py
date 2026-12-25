@@ -63,7 +63,7 @@ MARK: Final = "VT_LIVE_PROCESS"
 _EXIT_RUNNING: Final = 3
 _LOCK_WAIT: Final = 1.0
 _LOG_BYTES: Final = 1 << 20
-_VT_NAMES: Final = re.compile(r"VT_([A-Z0-9_]+_DIR|DB_PATH|DEMO_ONLY|CONNECTORS_[A-Z0-9_]+)")
+_KEPT_NAMES: Final = re.compile(r"VT_([A-Z0-9_]+_DIR|DB_PATH|DEMO_ONLY|CONNECTORS_[A-Z0-9_]+)")
 
 
 # -- the process -----------------------------------------------------------------------------------
@@ -76,7 +76,7 @@ def child_env(settings: Settings, environ: Mapping[str, str] | None = None) -> d
     kept = {
         name: value
         for name, value in source.items()
-        if name in ALLOWED_ENV or _VT_NAMES.fullmatch(name)
+        if name in ALLOWED_ENV or _KEPT_NAMES.fullmatch(name)
     }
     return {
         **kept,

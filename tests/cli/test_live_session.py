@@ -59,7 +59,7 @@ from vector_trading.connectors.venues.dnse.testing import ContractCase as DnseCa
 from vector_trading.connectors.venues.dnse.testing import DnseMock
 from vector_trading.errors import ConfigError
 from vector_trading.services import data as data_service
-from vector_trading.services import live, live_session, live_session_base, paper
+from vector_trading.services import live, live_process, live_session, live_session_base, paper
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.settings import load_settings
 from vector_trading.services.strategies import db as strategy_db
@@ -1470,7 +1470,10 @@ def the_command_line(world: World, monkeypatch: pytest.MonkeyPatch) -> Callable[
     )
     for name in (service_module, live, live_session, live_session_base):
         monkeypatch.setattr(name, "utc_now", world.clock)
-    for fn in (live_session.start, live_session.status, live_session.stop):
+    for module in (live_session, live_process):
+        for fn in (module.start, module.stop):
+            monkeypatch.setitem(fn.__kwdefaults__, "clock", world.clock)
+    for fn in (live_session.status, live_process.foreground):
         monkeypatch.setitem(fn.__kwdefaults__, "clock", world.clock)
     monkeypatch.setitem(ConnectorService.__init__.__kwdefaults__, "clock", world.clock)
 
