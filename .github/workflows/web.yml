@@ -1,10 +1,12 @@
 name: web
 
+# The web UI (types, unit tests, build), its browser tests, and the end-to-end test of the phone
+# app's client. The two end-to-end jobs drive a real `vth serve`, so they also run when the package
+# or the Rust core changed.
 "on":
+  # No path filter here: GitHub leaves a required check of a workflow that did not start waiting
+  # for ever. The `changes` job decides instead, and a skipped job counts as passed.
   pull_request:
-    paths:
-      - "web/**"
-      - ".github/workflows/web.yml"
 
 permissions:
   contents: read
@@ -14,8 +16,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: web-changes
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    outputs:
+      web: ${{ steps.changed.outputs.web }}
+      web-e2e: ${{ steps.changed.outputs.web-e2e }}
+      mobile-e2e: ${{ steps.changed.outputs.mobile-e2e }}
+    steps:
+      - name: Check out the merge commit and its parents
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+
+      # One line per job: its name, then the files it checks. The first parent of the merge commit
+      # is the base of the pull request. When git cannot tell, the job runs.
+      - name: Find the jobs with a changed file
+        id: changed
+        env:
+          FILES: |
+            web web scripts/seed_smoke_data.py crates/vt-io/migrations .github/workflows/web.yml
+            web-e2e web scripts/web_e2e.py vector_trading crates alphas pyproject.toml Cargo.toml Cargo.lock rust-toolchain.toml Makefile .github/workflows/web.yml
+            mobile-e2e apps/mobile scripts/mobile_e2e.py vector_trading crates alphas pyproject.toml Cargo.toml Cargo.lock rust-toolchain.toml Makefile .github/workflows/web.yml
+        run: |
+          set -f
+          while read -r job paths; do
+            if [ -z "$job" ]; then continue; fi
+            if git diff --quiet --no-renames HEAD^1 HEAD -- $paths; then changed=false; else changed=true; fi
+            echo "$job=$changed" | tee -a "$GITHUB_OUTPUT"
+          done <<< "$FILES"
+
   web:
     name: web
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.web != 'false' }}
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -36,3 +72,127 @@ jobs:
         run: |
           npm ci
           npm run check
+
+  # Every browser test, split by spec file. Each part has its own server and home.
+  web-e2e-part:
+    name: web-e2e (${{ matrix.part }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.web-e2e != 'false' }}
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1/3", "2/3", "3/3"]
+    env:
+      # plain help texts, as a person gets them in a pipe (see the `test` job of ci.yml)
+      _TYPER_FORCE_DISABLE_TERMINAL: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Set up the pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.98.1"
+
+      # Reads the cache that the `test` job of ci.yml saves on main; saves none of its own.
+      - name: Cache the Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test
+          save-if: false
+
+      - name: Install vth (builds the extension)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: "web/package-lock.json"
+
+      - name: Install the web packages and the browser
+        working-directory: web
+        run: |
+          npm ci
+          npx playwright install chromium
+
+      - name: Run the browser tests of this part
+        run: make web-e2e SPECS="-- --shard=${{ matrix.part }}"
+
+  # The check to require: a skipped matrix job reports one check under its unexpanded name, so the
+  # names of the parts are not always there. It passes when every part passed, or when no file of
+  # the job changed.
+  web-e2e:
+    name: web-e2e
+    needs: [changes, web-e2e-part]
+    if: ${{ always() }}
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every part passed, or none had to run
+        env:
+          CHANGED: ${{ needs.changes.outputs.web-e2e }}
+          RESULT: ${{ needs.web-e2e-part.result }}
+        run: |
+          echo "changed: $CHANGED, result: $RESULT"
+          [ "$RESULT" = success ] || [ "$CHANGED:$RESULT" = false:skipped ]
+
+  mobile-e2e:
+    name: mobile-e2e
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.mobile-e2e != 'false' }}
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    env:
+      _TYPER_FORCE_DISABLE_TERMINAL: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Set up the pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.98.1"
+
+      # Reads the cache that the `test` job of ci.yml saves on main; saves none of its own.
+      - name: Cache the Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test
+          save-if: false
+
+      - name: Install vth (builds the extension)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: "apps/mobile/package-lock.json"
+
+      - name: Install the app's packages
+        working-directory: apps/mobile
+        run: npm ci
+
+      - name: Run the mobile end-to-end test
+        run: make mobile-e2e
