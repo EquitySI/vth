@@ -707,6 +707,7 @@ def test_the_scripted_service_answers_like_the_real_one(tmp_path: Path) -> None:
             clock=lambda: at(0) + timedelta(hours=9),
             monotonic=lambda: 0.0,
             connectors={"fake": Venue},
+            order_proof=lambda connector_id, cls: None,
         )
         service.add_account(
             "fake:main",
