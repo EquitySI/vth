@@ -300,10 +300,13 @@ The runtime appends one JSONL file per account: `$VT_HOME/connectors/<stem>.exec
 (created `0600`), with the account's stem of Spec 33 section 5.6: `fake-main.exec.jsonl` for
 `fake:main`, `fake-%44esk%2D1.exec.jsonl` for `fake:Desk-1`. The report's `journal.path` is this absolute path and `journal.plan_hash` is the
 plan's content hash. The plan row is written **before** the first send; the later rows are
-`run_started`, `slice_due`, `slice_sent`, `slice_skipped`, `slice_failed`, `slice_duplicate`,
-`cancel_sent`, `run_done`, `run_expired` and `run_stopped`. A rerun reuses a plan with the same
-`parent_id` and hash: the service answers `duplicate: true` for each repeated child id, or
-`ORDER_UNKNOWN`, which stops the run, when that child's first send has no recorded answer (reconcile
+`run_started`, `slice_due`, `slice_priced`, `slice_sent`, `slice_skipped`, `slice_failed`,
+`slice_duplicate`, `cancel_sent`, `run_done`, `run_expired` and `run_stopped`. `slice_priced` holds a
+child as it was priced (`qty`, `price`, `order_type`, `tif`) and is written before the child is handed
+to the service; it does not say that the child was sent. A rerun reuses a plan with the same
+`parent_id` and hash and repeats each priced child exactly as its row has it. The service answers
+`duplicate: true` for each repeated child id, or `ORDER_UNKNOWN`, which stops the run, when that
+child's first send has no recorded answer (reconcile
 at the venue first; Spec 33 section 5.6); a different hash is `EXEC_PARENT_CONFLICT` with zero
 sends. A truncated or unreadable plan row is the same error with `details.reason: "plan_unreadable"`.
 
