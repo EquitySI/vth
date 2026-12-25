@@ -9,6 +9,7 @@ the machine on a ``file://`` repository in a throwaway ``HOME``.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -988,6 +989,29 @@ def test_the_commands_run_end_to_end(
     assert _current(root)["version"] == "1.2.0"
     pruned = _data(_cli(["plugins", "js-prune", NAME], monkeypatch))
     assert pruned["pruned"] == ["1.0.0"]
+
+
+@pytest.mark.parametrize("command", ["update", "js-update"])
+def test_the_pinned_message_names_an_option_of_the_command_that_was_typed(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    """Each command line in the text is one that vth takes, and one is of the typed command."""
+    src = _write(tmp_path / "src", "1.0.0")
+    _install(src)
+    plugin_js_versions.js_pin(NAME, None, notice=_notice, progress=_progress)
+    _write(src, "1.1.0")
+    refused = _cli(["plugins", command, ID], monkeypatch)
+    message = json.loads(refused.stdout)["error"]["message"]
+    assert refused.exit_code == 1 and "is pinned to 1.0.0" in message
+    lines = dict(re.findall(r"vth plugins (\S+) (\S+(?: --\S+ <version>)?)", message))
+    assert set(lines) == {"update", "js-update", "unpin"}
+    assert _current(root)["version"] == "1.0.0"
+    args = lines[command].replace("<version>", "1.1.0").split()
+    done = _cli(["plugins", command, *args], monkeypatch)
+    assert done.exit_code == 0, done.output
+    assert (_current(root)["version"], _current(root)["pinned"]) == ("1.1.0", True)
+    assert _cli(["plugins", "unpin", *lines["unpin"].split()], monkeypatch).exit_code == 0
+    assert _current(root)["pinned"] is False
 
 
 def test_update_all_on_the_command_line_lists_each_plugin(

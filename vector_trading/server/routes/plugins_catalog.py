@@ -1,11 +1,12 @@
 """The images and the entry text of the plugin catalog (Spec 41 section 15).
 
-``GET /api/v1/plugins/assets/<source>/<revision>/<path>`` serves one image the cached catalog lists,
-read from the pinned revision of its source and checked against the catalog's size and SHA-256 and
-against the magic bytes of a WebP, PNG or JPEG; it serves no other type, so no image carries script,
-and with these four headers only. ``GET /api/v1/plugins/entry?id=`` gives the description and the
-changelog of one item as plain text, from the same pinned revision. The page never loads an image
-from the internet.
+``GET /api/v1/plugins/assets/<source>/<revision>/<path>`` serves one image: one the cached catalog
+lists, at the revision of that catalog and checked against its size and SHA-256, or one that the
+README of a release names, at the commit of that release and within the limits of such a picture.
+Both must have the magic bytes of a WebP, PNG or JPEG; it serves no other type, so no image carries
+script, and with these four headers only. ``GET /api/v1/plugins/entry?id=&version=`` gives the
+description and the changelog of one version of an item as text (never HTML), from its release. The
+page never loads an image from the internet.
 """
 
 from __future__ import annotations
@@ -48,9 +49,12 @@ def asset(source: str, revision: str, path: str) -> Any:
 
 
 @router.get("/entry", response_model=None)
-def entry(id: str = Query(..., min_length=1, max_length=100)) -> Any:
+def entry(
+    id: str = Query(..., min_length=1, max_length=100),
+    version: str | None = Query(None, min_length=1, max_length=64),
+) -> Any:
     try:
-        return files.read_entry(id)
+        return files.read_entry(id, version=version)
     except files.NotListed:
         return _refuse("NOT_FOUND", "not found", 404)
     except ConfigError as exc:

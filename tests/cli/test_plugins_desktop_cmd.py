@@ -245,6 +245,44 @@ def test_catalog_entry_and_asset_call_the_services_of_the_routes(
     assert ("asset", "default", "abc", "x/cover.png") in asked
 
 
+def test_entry_reads_a_version_and_prints_the_two_texts(
+    settings: Settings, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.services.plugin_sources import files
+
+    commit, asked = "b" * 40, []
+    readme = {"state": "ready", "from": "release", "version": "1.0.1", "commit": commit}
+    entry = {
+        "schema": "vt.plugins.entry.v1", "id": "equitysi/demo", "title": "Demo", "kind": "js",
+        "display_name": "Demo", "revision": "abc", "version": "1.0.1", "commit": commit,
+        "description": "What it does.", "changelog": "## 1.0.1\nFaster.",
+        "readme": {**readme, "cut": False, "pictures": []},
+    }  # fmt: skip
+
+    def read(item: str, *, version: str | None = None, **_: Any) -> dict[str, Any]:
+        asked.append(version)
+        if version == "9.9.9":
+            raise files.NotListed(item)
+        return entry
+
+    monkeypatch.setattr(files, "read_entry", read)
+    _, shown = _run(settings, "plugins", "entry", "equitysi/demo", "--version", "1.0.1")
+    route = client.get("/api/v1/plugins/entry?id=equitysi/demo&version=1.0.1").json()
+    assert shown["data"] == route == entry
+    code, missing = _run(settings, "plugins", "entry", "equitysi/demo", "--version", "9.9.9")
+    assert (code, missing["error"]["code"]) == (1, "DATA_ERROR")
+    assert "no item 'equitysi/demo' with version '9.9.9'" in missing["error"]["message"]
+
+    text = CliRunner().invoke(app, ["plugins", "entry", "equitysi/demo"])
+    assert text.exit_code == 0, text.output
+    for line in ("What it does.", "Faster.", commit, "ready"):
+        assert line in text.output
+    entry |= {"readme": None, "commit": None}  # an entry of a version 1 catalog
+    text = CliRunner().invoke(app, ["plugins", "entry", "equitysi/demo"])
+    assert text.exit_code == 0 and "ready" not in text.output
+    assert asked == ["1.0.1", "1.0.1", "9.9.9", None, None]
+
+
 def test_catalog_refuses_an_unknown_kind(settings: Settings) -> None:
     code, envelope = _run(settings, "plugins", "catalog", "--kind", "ruby")
     assert (code, envelope["error"]["code"]) == (1, "CONFIG_ERROR")

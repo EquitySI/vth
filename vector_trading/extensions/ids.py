@@ -9,11 +9,13 @@ re-implement none of them. The module is pure: no disk, network, clock or enviro
 
 from __future__ import annotations
 
+import contextlib
 import re
 from dataclasses import dataclass
 from typing import Final, Literal
 
 from vector_trading.errors import ConfigError
+from vector_trading.extensions.kinds import TIERS
 
 __all__ = [
     "FORMER_OWNER",
@@ -23,6 +25,7 @@ __all__ = [
     "OWNER_MAX",
     "RESERVED_OWNERS",
     "SLUG_MAX",
+    "Identity",
     "LegacyPackage",
     "check_former_names",
     "check_js_name",
@@ -31,6 +34,7 @@ __all__ = [
     "check_slug",
     "display_id",
     "find_collisions",
+    "identity",
     "import_path",
     "js_id",
     "js_parts",
@@ -41,6 +45,7 @@ __all__ = [
     "pip_key",
     "python_id",
     "python_parts",
+    "tier_of",
 ]
 
 #: The owner of the official plugins and packages, the one source of ``tier`` (official exactly
@@ -325,3 +330,37 @@ def python_parts(
     if folder != f"{kind_folder}/{name}":
         raise ConfigError(f"folder must be {kind_folder}/{name}; found {folder!r}.")
     return owner, slug, folder
+
+
+@dataclass(frozen=True)
+class Identity:
+    """How a person reads a package: ``id`` (``kimnt93.ppo``, ``equitysi.exec`` for a legacy
+    package, the name for any other), ``owner``, ``slug`` and ``display`` (``kimnt93/ppo``). A
+    package whose name has no owner has the owner ``""`` and its own name as ``display``."""
+
+    id: str
+    owner: str
+    slug: str
+    display: str
+
+
+def identity(name: str) -> Identity:
+    """The identity of a distribution ``name`` as its metadata spells it (CCR-37-14): a legacy
+    package is owned by ``equitysi`` with its folder name as slug, ``<owner>.<slug>`` is a
+    namespaced package, and any other name names no owner (CCR-37-23)."""
+    legacy = legacy_package(name)
+    if legacy is not None:
+        return Identity(legacy.id, legacy.owner, legacy.slug, display_id(legacy.owner, legacy.slug))
+    if "." in name:
+        with contextlib.suppress(ConfigError):
+            owner, slug = parse_python_id(name, maintainer=True)
+            if f"{owner}.{slug}" == name:
+                return Identity(name, owner, slug, display_id(owner, slug))
+    key = pip_key(name)
+    return Identity(key, "", key, name)
+
+
+def tier_of(owner: str) -> str:
+    """``official`` when ``owner`` is ``equitysi``, else ``community``: derived, never written by
+    an author (Spec 41 section 15)."""
+    return TIERS[0] if owner == MAINTAINER_OWNER else TIERS[1]

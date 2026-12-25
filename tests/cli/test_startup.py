@@ -205,6 +205,46 @@ def test_a_cheap_command_loads_only_the_libraries_it_needs(
     assert extra == set(), f"{command} loaded {sorted(extra)}"
 
 
+#: Command -> the modules it must not load (BUILD-07): each one cost it a part of its start-up
+#: budget (``tests/python/test_perf.py``) and it needs none of them with no plugin installed.
+MUST_NOT_LOAD: dict[str, tuple[str, ...]] = {
+    "profiles list": (
+        "http.client",
+        "tomllib",
+        "vector_trading.connectors",
+        "vector_trading.services.plugin_manager",
+        "vector_trading.services.plugin_sources.raw_source",
+        "vector_trading.services.sources",
+    ),
+    "connectors list": (
+        "tomllib",
+        "vector_trading.extensions.catalog",
+        "vector_trading.extensions.contracts",
+        "vector_trading.services.plugin_manager",
+        "vector_trading.services.plugin_packages",
+        "vector_trading.services.sources",
+    ),
+}
+
+
+@pytest.mark.parametrize("command", list(MUST_NOT_LOAD))
+def test_a_list_loads_no_module_of_the_plugins_or_the_data_sources(
+    command: str, tmp_path: Path, child_env: dict[str, str]
+) -> None:
+    probe = _COMMAND_PROBE.format(prog=PROG, libraries=MUST_NOT_LOAD[command])
+    res = subprocess.run(
+        [sys.executable, "-c", probe, *command.split()],
+        cwd=_work_dir(tmp_path),
+        env=child_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    marker = [line for line in res.stderr.splitlines() if line.startswith("PROBE=")]
+    assert marker, f"the probe did not report: {res.stderr!r}"
+    assert json.loads(marker[-1].removeprefix("PROBE=")) == {"code": 0, "loaded": []}, res.stderr
+
+
 # -- the helper that loads a library on first use (vector_trading/lazy.py) -------------------------
 
 _LAZY_PROBE = """

@@ -37,8 +37,8 @@ the allow-list and not to this table, and when one that changes a plugin is adde
 |---|---|---|
 | Catalog list | `GET /api/v1/plugins/catalog?kind=all` | `plugins catalog --kind all` |
 | What this machine offers by click | `GET /api/v1/plugins/changes` | `plugins offers`: every kind `terminal` |
-| Entry text of one item (description, changelog, pictures) | `GET /api/v1/plugins/entry?id=` | `plugins entry <id>` |
-| Pictures of an item | `GET /api/v1/plugins/assets/...` | `plugins asset <source> <revision> <path>` |
+| README text, changelog and pictures of one version of an item | `GET /api/v1/plugins/entry?id=&version=` | `plugins entry <id> [--version <version>]` |
+| Pictures of an item, and of its README | `GET /api/v1/plugins/assets/<source>/<revision>/...` | `plugins asset <source> <revision> <path>`; for a picture of a README `<revision>` is the commit of the release |
 | Installed JS plugins (the tabs and the Plugins page) | `GET /api/v1/plugins-js` | `plugins js-list` (the page adds each item's id from `installed[].plugin_id`, as the route does) |
 | A JS plugin tab's files (page, scripts, styles, images) | `GET /plugins-static/{owner}/{name}/{folder}/...` | `plugins js-file <owner>/<name> <folder> <path>`, read by `web/src/plugins/JsPluginFrame.tsx` |
 | A worker plugin's script | `GET /plugins-static/...` | `plugins js-file`, read by `web/src/plugins/worker/WorkerPluginFrame.tsx` |
