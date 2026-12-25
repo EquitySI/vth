@@ -18,7 +18,8 @@ CONSTANTS
   ErrorStops,   \* _stop: after a venue error nothing is sent
   Skips,        \* _live: a cap refusal skips the slice: no second try, and the run goes on
   KeepQty,      \* _check_child: a skipped quantity is not added to the next child
-  Final         \* _live: a finished run ends
+  Final,        \* _live: a finished run ends
+  ReadAgain     \* _live: the clock is read again after the last wait, directly before the submit
 
 VARIABLES
   disk,         \* the content of the plan row on disk, or "none"
@@ -34,8 +35,8 @@ VARIABLES
   byPlan,       \* the plan fixes the price of each child (market, limit, twap, vwap); else the touch does
   (* the process *)
   want,         \* the content it was started with
-  at,           \* where it is: off, reading, planned, late_plan, deciding, pricing, due, answered,
-                \* stopping, refused, closing
+  at,           \* where it is: off, reading, planned, late_plan, deciding, pricing, due, handed,
+                \* answered, stopping, refused, closing
   state,        \* of the last attempt that began: none, PLANNED, RUNNING, DONE, EXPIRED, STOPPED
   next,         \* the next slice
   asked,        \* child -> how often this attempt handed it to the service
@@ -96,8 +97,8 @@ Begin ==
   /\ answer' = "none" /\ look' = "no" /\ owed' = FALSE /\ carry' = 0
   /\ UNCHANGED <<journal, venue, world, bad, want>>
 
-(* MarketSource.snapshot, right after the clock was read. The clock is not read again before the *)
-(* submit, so the window may end between the two.                                                *)
+(* MarketSource.snapshot, right after the clock was read. The window may end from here on: while *)
+(* the market data, the algorithm or the cancel of an earlier child takes its time.              *)
 Snapshot ==
   /\ at = "deciding" /\ (next < N => ~over)
   /\ at' = "pricing"
@@ -129,15 +130,20 @@ Deviate ==
   /\ at = "pricing" /\ Bad /\ at' = "refused"
   /\ UNCHANGED <<journal, venue, world, run>>
 
-(* The sending phase is over: the algorithm has finished, or the window has. *)
-Closing == at = "closing" \/ (at = "deciding" /\ next < N /\ over)
+(* The sending phase is over: the algorithm has finished, or the window has. The clock says so at *)
+(* the top of the loop, or when it is read again before the submit: that child is held back.      *)
+Closing ==
+  \/ at = "closing"
+  \/ at = "deciding" /\ next < N /\ over
+  \/ at = "due" /\ over /\ ReadAgain
 
-(* ConnectorService.halted, read by _cancel_own before it cancels. *)
+(* ConnectorService.halted, read by _cancel_own before it cancels: before the next slice, or at *)
+(* the end. Where the window ends in between, it is read for both.                              *)
 Look ==
   /\ at = "due" \/ (Closing /\ over)
   /\ ~owed /\ answer \notin {"error", "halted"}
   /\ look' = (IF halt THEN "halted" ELSE "clear")
-  /\ at' = (IF Closing THEN "closing" ELSE at)
+  /\ at' \in (IF at = "due" THEN {at} ELSE {}) \cup (IF Closing THEN {"closing"} ELSE {})
   /\ UNCHANGED <<journal, venue, world, bad, want, state, next, asked, cancels, own, answer, owed, carry>>
 
 Rests(i) == orders[i] > 0 /\ ~filled[i] /\ ~gone[i]
@@ -163,8 +169,15 @@ CancelRow ==
   /\ owed /\ at \in {"due", "closing"} /\ owed' = FALSE
   /\ UNCHANGED <<journal, venue, world, bad, at, want, state, next, asked, cancels, own, answer, look, carry>>
 
-(* ConnectorService.submit, one action for each kind of answer. *)
-MayAsk == at = "due" /\ ~owed
+(* The clock is read and the child is handed to ConnectorService.submit. Nothing is waited for     *)
+(* between the two, so they are one step. The window may still end while the service works.        *)
+HandOver ==
+  /\ at = "due" /\ ~owed /\ (ReadAgain => ~over)
+  /\ at' = "handed"
+  /\ UNCHANGED <<journal, venue, world, bad, run>>
+
+(* What ConnectorService.submit does and answers, one action for each kind of answer. *)
+MayAsk == at = "handed"
 
 Asked(what) ==
   /\ asked' = [asked EXCEPT ![next] = @ + 1]
@@ -245,7 +258,7 @@ Stop ==
 (* cancelled, unless the halt file was there. Only the children of this attempt count.            *)
 Finish ==
   /\ Closing /\ ~owed /\ answer \notin {"error", "halted"}
-  /\ look = "halted" \/ \A i \in Slices : ~(own[i] /\ Rests(i))
+  /\ (at = "closing" /\ look = "halted") \/ \A i \in Slices : ~(own[i] /\ Rests(i))
   /\ state' = (IF \A i \in Slices : asked[i] > 0 /\ filled[i] THEN "DONE" ELSE "EXPIRED")
   /\ at' = "off"
   /\ UNCHANGED <<journal, venue, world, bad, want, next, asked, cancels, own, answer, look, owed, carry>>
@@ -294,6 +307,7 @@ Next ==
   \/ Look
   \/ \E i \in Slices : Cancel(i)
   \/ CancelRow
+  \/ HandOver
   \/ Sent
   \/ Duplicate
   \/ OtherPrice
@@ -315,7 +329,8 @@ Next ==
 (* What must happen sooner or later: a live process goes on, the algorithm sends what is due and   *)
 (* finishes, and somebody starts the run again and lifts a halt.                                   *)
 Goes ==
-  \/ Conflict \/ PlanRow \/ Begin \/ Snapshot \/ CancelRow \/ Row \/ FailedRow \/ Stop \/ Finish
+  \/ Conflict \/ PlanRow \/ Begin \/ Snapshot \/ CancelRow \/ HandOver \/ Row \/ FailedRow
+  \/ Stop \/ Finish
   \/ Raise /\ at = "refused"
 Fair ==
   /\ WF_vars(Goes)

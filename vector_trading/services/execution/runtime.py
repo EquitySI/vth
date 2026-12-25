@@ -474,9 +474,14 @@ class ExecutionRuntime:
             client_order_id = _child_id(parent.parent_id, index)
             try:
                 await self._cancel_own(parent, journal, attempt, at, own_ids, before_slice=True)
+                request = self._request(parent, child)
+                # The market data, the algorithm and the cancels took their time since `at`.
+                # Nothing may wait between this reading and the submit (EXE-R10).
+                if self._clock() >= parent.window.end:
+                    break
                 result = await self.service.submit(
                     parent.account,
-                    self._request(parent, child),
+                    request,
                     dry_run=False,
                     reference_price=snapshot.reference_price,
                 )

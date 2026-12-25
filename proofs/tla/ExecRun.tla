@@ -53,6 +53,7 @@ Logged ==
   \/ Is("snapshot") /\ Snapshot
   \/ Is("decide") /\ Decided
   \/ Is("look") /\ Look /\ look' = (IF E.halted THEN "halted" ELSE "clear")
+  \/ Is("handed") /\ Child /\ HandOver
   \/ Is("submit") /\ Submitted
   \/ Is("cancel") /\ E.child \in Slices /\ Cancel(E.child) /\ answer' = E.answer
   \/ Is("read") /\ ((ReadFails /\ answer' = E.answer) \/ Over)
