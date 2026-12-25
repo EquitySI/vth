@@ -158,7 +158,7 @@ def test_grok_detection_and_version(tmp_path: Path) -> None:
     assert driver.name == "grok"
     assert driver.display_name == "Grok Build"
     assert driver.binary_names == ["grok"]
-    assert driver.default_model == "grok-4.6"
+    assert driver.default_model == ""  # grok's own settings choose
 
     # Configured path detects version
     path, ver = driver.detect(configured_path=str(fake_bin))
@@ -265,8 +265,6 @@ def test_grok_send_exact_argv_and_streaming(tmp_path: Path) -> None:
         "-p",
         "--output-format",
         "streaming-json",
-        "-m",
-        "grok-4.6",
         "--",
         "Hello agent! Tell me 1+1.",
     ]

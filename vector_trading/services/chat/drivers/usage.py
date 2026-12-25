@@ -66,4 +66,3 @@ def turn_usage(total: Mapping[str, Any], before: Mapping[str, Any] | None) -> di
     if not counts or any(value < 0 for value in counts.values()):
         return None
     return counts
-

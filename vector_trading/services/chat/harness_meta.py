@@ -1,11 +1,12 @@
 """What a harness row of ``chat harnesses list`` adds for the agents' screens: the provider id,
 the state on this computer, the models and efforts, the colour token and the default effort.
 
-Nothing here starts a harness program. The models are the driver's own list when it is fixed
-(claude: its CLI has no model listing) and otherwise the list ``vth chat models NAME`` last
-cached (``models_source`` says which, ``none`` until that ran). The efforts are the reasoning
-levels of those models. ``needs-login`` is known only from the last turn: vth never runs a
-sign-in or status command, so a harness reads ``ready`` until a turn fails for its sign-in.
+Nothing here starts a harness program. The models are the driver's own list when its CLI has no
+model listing (claude: a fixed list; qwen: its settings file) and otherwise the list
+``vth chat models NAME`` last cached (``models_source`` says which, ``none`` until that ran). The
+efforts are the reasoning levels of those models. ``needs-login`` is known only from the last turn:
+vth never runs a sign-in or status command, so a harness reads ``ready`` until a turn fails for its
+sign-in.
 """
 
 from __future__ import annotations
@@ -24,8 +25,9 @@ __all__ = ["STATES", "STATIC_MODELS", "check_effort", "meta", "row_meta", "state
 
 #: The states of a provider: ready, installed but not signed in, or not found on this computer.
 STATES = ("ready", "needs-login", "not-installed")
-#: The harnesses whose model list is fixed in the driver: listing it starts no program.
-STATIC_MODELS = frozenset({"claude"})
+#: The harnesses whose models the driver knows without starting a program: claude's list is fixed,
+#: qwen's comes from its settings file.
+STATIC_MODELS = frozenset({"claude", "qwen"})
 #: The sentences of a failed turn that mean the harness is not signed in (``turn_message``).
 SIGN_IN_SENTENCES = frozenset({"Devin is not logged in. Run 'devin auth login' to authenticate."})
 

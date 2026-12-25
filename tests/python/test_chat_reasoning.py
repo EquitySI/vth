@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from vector_trading.errors import ConfigError
 from vector_trading.services.chat.drivers import (
     agy,
     base,
@@ -136,16 +137,14 @@ def test_argv_construction_reasoning_flags(
     idx_open = captured_argv.index("--model")
     assert captured_argv[idx_open + 1] == "anthropic/claude-3-7-sonnet#high"
 
-    # 6. Qwen: --effort <level> when reasoning is set
+    # 6. Qwen Code has no flag for it: the turn is refused before the program starts
     monkeypatch.setattr(qwen.subprocess, "Popen", lambda a, **kw: DummyProc(a))
     qwen_drv = qwen.QwenDriver()
     req_qwen = base.SendRequest(prompt="hello", session_id="s1", reasoning="high")
-    list(qwen_drv.send("/bin/qwen", req_qwen))
-    assert "--effort" in captured_argv
-    idx_qwen = captured_argv.index("--effort")
-    assert captured_argv[idx_qwen + 1] == "high"
-
-    # Without reasoning -> no --effort
+    captured_argv.clear()
+    with pytest.raises(ConfigError, match="Qwen Code has no reasoning level"):
+        list(qwen_drv.send("/bin/qwen", req_qwen))
+    assert captured_argv == []
     list(qwen_drv.send("/bin/qwen", base.SendRequest(prompt="hello", session_id="s1")))
     assert "--effort" not in captured_argv
 

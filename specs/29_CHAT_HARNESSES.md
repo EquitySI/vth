@@ -217,11 +217,13 @@ Event stream format (newline-delimited JSON on stdout, `--output-format streamin
    `{"type": "error", "message": "..."}`
    Emitted on failure (e.g. unauthenticated or model unavailable). Parsed into descriptive error messages on non-zero exit code or error event.
 7. **Model Discovery**:
-   `grok models` outputs available models formatted as `  * grok-4.6 (default)` and `  - grok-4.5` (live). Falls back to static list (`grok-4.6`, `grok-4.5`, `grok-build`) if the command fails.
+   `grok models` outputs available models formatted as `  * grok-4.6 (default)` and `  - grok-4.5` (live). Falls back to static list (`grok-4.6`, `grok-4.5`, `grok-build`) if the command fails. The list has one default: the line marked `(default)`, else the `Default model:` line, else `grok-4.6` when it is listed.
+   vth has no default model of its own for `grok`: a turn that names no model sends no `-m`, so grok runs on the default of its own settings.
 8. **Reasoning Levels**:
    `--reasoning-effort <level>` (or `--effort <level>`) supports canonical levels: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (`source: "static"`).
 9. **Cancellation**:
    Process tree is terminated cleanly when cancelled (`VT_CANCEL_FILE` or `cancel_token`). All subprocess executions enforce `stdin=subprocess.DEVNULL`.
+10. **A custom address** is set in grok's own `~/.grok/config.toml` (`base_url` and `env_key`, the name of the variable that holds the key) and needs no sign-in. vth reads no such file and passes neither. The event names above were not checked with a custom model: only `grok models` was.
 
 ### 2.6 Qwen Code Protocol (`qwen`)
 
@@ -238,18 +240,21 @@ Event stream format (line-delimited JSON on stdout):
    `{"type": "assistant", "session_id": "...", "message": {"id": "...", "role": "assistant", "content": [{"type": "text", "text": "..."}], "usage": {...}}}`
    Used as fallback response content if streaming deltas were not emitted.
 3. **Session ID & Resume**:
-   The `session_id` field is present in all event frames (`stream_event`, `assistant`, `result`), captured across turns and resumed with `--resume <session_id>`.
+   The `session_id` field is present in all frames, the first of which is `{"type": "system", "subtype": "init", "session_id": "..."}`. It is captured across turns and resumed with `--resume <session_id>`.
 4. **Turn Completion & Usage**:
    `{"type": "result", "subtype": "success", "session_id": "...", "is_error": false, "result": "...", "usage": {"input_tokens": N, "output_tokens": M}}`
    Extracts `input_tokens` and `output_tokens` usage statistics and final response text.
 5. **Errors & Failures**:
    `{"type": "result", "subtype": "error_during_execution", "session_id": "...", "is_error": true, "error": {"message": "..."}, "usage": {...}}`
    On non-zero exit code or `is_error: true`, extracts the error reason directly from `error.message`, `result`, or stderr.
-6. **Model Discovery**:
-   Live query via `qwen models` cached in `<home>/chat/models_cache.json`. If live enumeration fails or exits non-zero, falls back to built-in static models (`coder-model`, `qwen3.7-max`, `qwen3.8-max`, `qwen3.8-plus`, `qwen3.5-plus`) with `source: "static"` and an explanatory note.
-7. **Reasoning Levels**:
-   The Qwen Code CLI does not provide a reasoning/thinking effort flag. Returns an empty items list (`source: "static"`), hiding the reasoning picker in the UI. When explicit reasoning is passed, `--effort <level>` is forwarded.
-8. **Cancellation**:
+   Qwen Code sends such an error first as ordinary reply text (`[API Error: 401 ...]`), in pieces and in an `assistant` message. A text block that starts with `[API Error:` therefore waits, with all that follows it, until the `result`: it is dropped when `is_error` is true and sent as a reply otherwise. Without a `result` it is the error of the turn. A reply that has the words further on streams as usual. A stream with no text and no `result` is an error (`Qwen Code ended without a reply`).
+6. **Retries**:
+   `{"type": "system", "subtype": "retry", "session_id": "...", "data": {"reason": "retry", "attempt": 2, "maxRetries": 7, "delayMs": D}}`. Qwen Code waits 120 seconds for an answer and then tries again. The first retry of a turn gives one `notice`: `Qwen Code got no answer and is trying again (attempt 2 of 7)`. vth sets no limit: an address that does not answer fails within seconds, and a slow local model may still answer.
+7. **Model Discovery**:
+   The CLI has no command that lists models: `qwen models` sends the word `models` to the model as a prompt. vth never runs it. It reads the model ids of `modelProviders` and `model.name` in `~/.qwen/settings.json` (`source: "live"`, note `from Qwen Code's settings.json`). The default is `model.name`, else the first listed model. No other value of the file is kept, so no address, key or name of a key's variable reaches a result, a note or a log. An id is one word of letters, digits and `. _ : / @ + -`; any other value is left out. Without a model there, or with a file that cannot be read, the list is the built-in one (`coder-model`, `qwen3.7-max`, `qwen3.8-max`, `qwen3.8-plus`, `qwen3.5-plus`) with `source: "static"` and a note that says why. The list is not cached, and one that an older vth cached is not read.
+8. **Reasoning Levels**:
+   The Qwen Code CLI has no reasoning flag. Returns an empty items list (`source: "static"`), hiding the reasoning picker in the UI. A turn with a level is refused before the CLI starts: `Harness 'qwen' error: Qwen Code has no reasoning level; remove it from this chat`.
+9. **Cancellation**:
    Process tree is terminated cleanly when cancelled (`VT_CANCEL_FILE` or `cancel_token`).
 
 ### 2.7 Devin (Windsurf) Protocol (`devin`)

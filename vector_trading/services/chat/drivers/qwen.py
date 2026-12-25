@@ -1,14 +1,13 @@
 """Qwen Code (qwen) driver for coding agent chat.
 
-Implements CLI discovery, model enumeration, and streaming non-interactive print mode
+Implements CLI discovery, the models of its settings file, and streaming non-interactive print mode
 via ``qwen -p "<text>" [--model <m>] [--resume <id>] --output-format stream-json
 --include-partial-messages``.
 """
 
 from __future__ import annotations
 
-import json
-import logging
+import dataclasses
 import os
 import shutil
 import subprocess
@@ -29,13 +28,12 @@ from vector_trading.services.chat.drivers.base import (
     read_record,
     spawn_options,
     terminate_process_tree,
+    window_of,
 )
-from vector_trading.services.chat.modelcache import (
-    get_model_cache_path,
-    load_cached,
-    make_cache_key,
-    resolve_cache_dir,
-    save_cached,
+from vector_trading.services.chat.drivers.qwen_parts import (
+    QwenReply,
+    is_error_text,
+    read_settings,
 )
 from vector_trading.services.chat.redact import error_detail
 
@@ -45,11 +43,12 @@ __all__ = [
     "QwenDriver",
 ]
 
-logger = logging.getLogger(__name__)
+#: The model of a turn that names none, when Qwen Code's settings name none either.
+DEFAULT_QWEN_MODEL = "coder-model"
 
 DEFAULT_QWEN_MODELS: list[ModelInfo] = [
     ModelInfo(
-        id="coder-model",
+        id=DEFAULT_QWEN_MODEL,
         name="coder-model",
         description="Qwen 3.7 Max hybrid coder model",
         is_default=True,
@@ -77,6 +76,16 @@ DEFAULT_QWEN_MODELS: list[ModelInfo] = [
 ]
 
 
+def _retry_notice(data: Any) -> str:
+    """What a ``retry`` record says to the person, with the attempt when it names one."""
+    said = "Qwen Code got no answer and is trying again"
+    attempt, most = (
+        window_of(data.get(name)) if isinstance(data, dict) else None
+        for name in ("attempt", "maxRetries")
+    )
+    return f"{said} (attempt {attempt} of {most})" if attempt and most else said
+
+
 class QwenDriver(Driver):
     """Driver for the Qwen Code (qwen) agent CLI."""
 
@@ -86,10 +95,19 @@ class QwenDriver(Driver):
         self.name = "qwen"
         self.display_name = "Qwen Code"
         self.binary_names = ["qwen", "qwen-code"]
-        self.default_model = "coder-model"
+        self._default_model: str | None = None
         self._active_proc: subprocess.Popen[Any] | None = None
         self._active_cancel: threading.Event | None = None
         self._lock = threading.Lock()
+
+    @property
+    def default_model(self) -> str:
+        """The model Qwen Code's settings choose, else the built-in default."""
+        return self._default_model or read_settings().default or DEFAULT_QWEN_MODEL
+
+    @default_model.setter
+    def default_model(self, model: str) -> None:
+        self._default_model = model
 
     def _candidate_paths(self) -> list[Path]:
         candidates: list[Path] = []
@@ -177,153 +195,35 @@ class QwenDriver(Driver):
         refresh: bool = False,
         cache_dir: Path | None = None,
     ) -> ListResult:
-        """Query available models for Qwen Code with caching and fallback."""
-        c_dir = resolve_cache_dir(cache_dir)
-        c_path = get_model_cache_path(c_dir)
-        version = self._probe_version(binary_path)
-        cache_key = make_cache_key("qwen", binary_path, version, kind="models")
+        """The models of Qwen Code's settings file, else the built-in list.
 
-        if not refresh:
-            cached, is_stale = load_cached(c_path, cache_key)
-            if cached and not is_stale:
-                items_data = cached.get("items", [])
-                parsed = [
-                    ModelInfo(
-                        id=str(item.get("id", "")),
-                        name=str(item.get("name", "")),
-                        description=str(item.get("description", "")),
-                        is_default=bool(item.get("is_default", False)),
-                        reasoning_levels=list(item.get("reasoning_levels") or []),
-                    )
-                    for item in items_data
-                    if isinstance(item, dict) and item.get("id")
-                ]
-                if parsed:
-                    return ListResult(items=parsed, source="live", note=cached.get("note"))
-
-        err_msg: str | None = None
-        try:
-            res = subprocess.run(  # noqa: S603
-                [binary_path, "models"],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=10.0,
-                check=False,
+        The CLI has no command that lists models: ``qwen models`` sends the word to the model as
+        a prompt. So nothing is run here, and no list an older vth cached from it is read.
+        """
+        settings = read_settings()
+        default = self.default_model
+        if settings.models:
+            return ListResult(
+                items=[
+                    ModelInfo(id=model, name=model, is_default=model == default)
+                    for model in settings.models
+                ],
+                source="live",
+                note="from Qwen Code's settings.json",
             )
-            if res.returncode == 0 and res.stdout.strip():
-                parsed = self._parse_models_output(res.stdout)
-                if parsed:
-                    save_cached(
-                        c_path,
-                        cache_key,
-                        [m.to_dict() for m in parsed],
-                        source="live",
-                    )
-                    return ListResult(items=parsed, source="live")
-                err_msg = "qwen models returned no valid models"
-            else:
-                err_detail = error_detail(res.stderr or res.stdout, limit=100)
-                err_msg = f"qwen models exited with code {res.returncode}: {err_detail}"
-        except Exception as exc:
-            err_msg = f"Failed to run qwen models: {exc}"
-            logger.debug("Failed to query models from %s: %s", binary_path, exc)
-
-        fallback_items = [
-            ModelInfo(
-                id=m.id,
-                name=m.name,
-                description=m.description,
-                is_default=(m.id == self.default_model),
-                reasoning_levels=list(m.reasoning_levels),
-            )
-            for m in DEFAULT_QWEN_MODELS
-        ]
-        note = (
-            f"qwen models failed ({err_msg}); falling back to static list"
-            if err_msg
-            else "qwen models returned no models; falling back to static list"
+        why = (
+            "Qwen Code's settings.json names no model"
+            if settings.readable
+            else "Qwen Code's settings.json cannot be read"
         )
-        return ListResult(items=fallback_items, source="static", note=note)
-
-    def _parse_models_output(self, stdout: str) -> list[ModelInfo]:
-        """Parse models output from stdout (JSON or newline-separated)."""
-        clean = stdout.strip()
-        try:
-            data = json.loads(clean)
-            if isinstance(data, dict):
-                items = data.get("models") or data.get("items")
-                if isinstance(items, list):
-                    parsed: list[ModelInfo] = []
-                    for item in items:
-                        if isinstance(item, dict):
-                            m_id = str(item.get("id") or item.get("name") or "").strip()
-                            if m_id:
-                                parsed.append(
-                                    ModelInfo(
-                                        id=m_id,
-                                        name=str(item.get("name") or m_id).strip(),
-                                        description=str(item.get("description") or "").strip(),
-                                        is_default=(m_id == self.default_model),
-                                        reasoning_levels=list(item.get("reasoning_levels") or []),
-                                    )
-                                )
-                        elif isinstance(item, str) and item.strip():
-                            m_id = item.strip()
-                            parsed.append(
-                                ModelInfo(
-                                    id=m_id,
-                                    name=m_id,
-                                    is_default=(m_id == self.default_model),
-                                )
-                            )
-                    if parsed:
-                        return parsed
-            elif isinstance(data, list):
-                parsed = []
-                for item in data:
-                    if isinstance(item, dict):
-                        m_id = str(item.get("id") or item.get("name") or "").strip()
-                        if m_id:
-                            parsed.append(
-                                ModelInfo(
-                                    id=m_id,
-                                    name=str(item.get("name") or m_id).strip(),
-                                    description=str(item.get("description") or "").strip(),
-                                    is_default=(m_id == self.default_model),
-                                    reasoning_levels=list(item.get("reasoning_levels") or []),
-                                )
-                            )
-                    elif isinstance(item, str) and item.strip():
-                        m_id = item.strip()
-                        parsed.append(
-                            ModelInfo(
-                                id=m_id,
-                                name=m_id,
-                                is_default=(m_id == self.default_model),
-                            )
-                        )
-                if parsed:
-                    return parsed
-        except json.JSONDecodeError:
-            pass
-
-        parsed_lines: list[ModelInfo] = []
-        for line in clean.splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            parts = line.split(None, 1)
-            m_id = parts[0]
-            m_name = parts[1] if len(parts) > 1 else m_id
-            parsed_lines.append(
-                ModelInfo(
-                    id=m_id,
-                    name=m_name,
-                    is_default=(m_id == self.default_model),
-                )
-            )
-        return parsed_lines
+        return ListResult(
+            items=[
+                dataclasses.replace(model, is_default=model.id == default)
+                for model in DEFAULT_QWEN_MODELS
+            ],
+            source="static",
+            note=f"{why}; falling back to static list",
+        )
 
     def reasoning_levels(
         self,
@@ -344,8 +244,6 @@ class QwenDriver(Driver):
         model = request.model or self.default_model
         if model:
             argv.extend(["--model", model])
-        if request.reasoning:
-            argv.extend(["--effort", request.reasoning])
         if request.conversation_id:
             argv.extend(["--resume", request.conversation_id])
         argv.extend(["--output-format", "stream-json", "--include-partial-messages"])
@@ -355,6 +253,11 @@ class QwenDriver(Driver):
 
     def send(self, binary_path: str, request: SendRequest) -> Iterator[dict[str, Any]]:
         """Stream reply events for a prompt."""
+        if request.reasoning:
+            raise ConfigError(
+                f"Harness '{self.name}' error: Qwen Code has no reasoning level; "
+                "remove it from this chat"
+            )
         argv = self._build_argv(binary_path, request)
         cancelled = threading.Event()
         stop_watcher = threading.Event()
@@ -407,12 +310,14 @@ class QwenDriver(Driver):
 
         conversation_id: str | None = request.conversation_id
         opened = False
-        accumulated_text = ""
-        deltas_emitted = 0
+        reply = QwenReply()
+        #: The text of the first whole message, for a CLI that sent no pieces.
+        whole_text = ""
         final_usage: dict[str, Any] | None = None
         status = "SUCCESS"
         is_error = False
         error_message = ""
+        retried = read_any = ended = False
 
         try:
             if proc.stdout is not None:
@@ -422,6 +327,7 @@ class QwenDriver(Driver):
                     data = read_record(line)
                     if data is None:
                         continue
+                    read_any = True
 
                     if not opened or data.get("type") == "result":
                         named = opened_conversation(request, data.get("session_id"))
@@ -431,25 +337,34 @@ class QwenDriver(Driver):
                     ev_type = data.get("type")
                     if ev_type == "stream_event":
                         ev = data.get("event")
-                        if isinstance(ev, dict) and ev.get("type") == "content_block_delta":
+                        kind = ev.get("type") if isinstance(ev, dict) else None
+                        if kind in ("message_start", "content_block_start"):
+                            yield from reply.block()
+                        elif isinstance(ev, dict) and kind == "content_block_delta":
                             delta = ev.get("delta")
                             if isinstance(delta, dict) and delta.get("type") == "text_delta":
                                 text = delta.get("text")
-                                if text:
-                                    accumulated_text += text
-                                    deltas_emitted += 1
-                                    yield {"event": "delta", "text": text}
+                                if text and isinstance(text, str):
+                                    yield from reply.delta(text)
+                    elif ev_type == "system" and data.get("subtype") == "retry":
+                        reply.retry()
+                        if not retried:
+                            retried = True
+                            yield {
+                                "event": "notice",
+                                "key": "retry",
+                                "message": _retry_notice(data.get("data")),
+                            }
                     elif ev_type == "assistant":
                         msg = data.get("message")
                         if isinstance(msg, dict):
                             content = msg.get("content")
-                            if isinstance(content, list) and not accumulated_text:
-                                parts = [
-                                    b.get("text", "")
+                            if isinstance(content, list) and not whole_text:
+                                whole_text = "".join(
+                                    str(b.get("text") or "")
                                     for b in content
                                     if isinstance(b, dict) and b.get("type") == "text"
-                                ]
-                                accumulated_text = "".join(parts)
+                                )
                             if (
                                 "usage" in msg
                                 and isinstance(msg["usage"], dict)
@@ -457,6 +372,7 @@ class QwenDriver(Driver):
                             ):
                                 final_usage = dict(msg["usage"])
                     elif ev_type == "result":
+                        ended = True
                         res_text = data.get("result", "")
                         if "usage" in data and isinstance(data["usage"], dict):
                             final_usage = dict(data["usage"])
@@ -472,8 +388,9 @@ class QwenDriver(Driver):
                                 error_message = str(res_text)
                         else:
                             status = "SUCCESS"
-                            if not accumulated_text and res_text:
-                                accumulated_text = str(res_text)
+                            yield from reply.done()
+                            if not reply.text:
+                                yield from reply.whole(whole_text or str(res_text or ""))
         except BaseException:
             # Nobody reads the rest of the reply, so the program must not run on.
             terminate_process_tree(proc)
@@ -493,21 +410,33 @@ class QwenDriver(Driver):
         ):
             raise CancelledError("Chat send was cancelled")
 
+        if not ended and not is_error:
+            # No ``result`` came: an error that was sent as text is one, any other text is not.
+            unsent = reply.held or (whole_text if is_error_text(whole_text) else "")
+            if unsent:
+                is_error = True
+                error_message = unsent
+            elif proc.returncode == 0:
+                yield from reply.done()
+                if not reply.text:
+                    yield from reply.whole(whole_text)
+                if read_any and not reply.text:
+                    raise ConfigError(
+                        f"Harness '{self.name}' failed: Qwen Code ended without a reply"
+                    )
+
         if proc.returncode != 0 or is_error:
             err_output = proc.stderr.read() if proc.stderr else ""
-            err_detail = error_detail(error_message or err_output or accumulated_text)
+            err_detail = error_detail(error_message or err_output or reply.text or whole_text)
             msg = f"Harness '{self.name}' exited with code {proc.returncode}"
             if err_detail:
                 msg = f"{msg}: {err_detail}"
             raise ConfigError(msg)
 
-        if deltas_emitted == 0 and accumulated_text:
-            yield {"event": "delta", "text": accumulated_text}
-
         yield {
             "event": "result",
             "conversation_id": conversation_id,
-            "response": accumulated_text,
+            "response": reply.text,
             "usage": final_usage,
             "status": status,
         }
