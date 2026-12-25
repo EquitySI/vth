@@ -382,7 +382,9 @@ def test_the_route_answers_the_summary_for_a_plugin_with_usage_read(
 ) -> None:
     put(root)
     turn(store, "2026-03-01", {"input_tokens": 9, "output_tokens": 1, "total_cost_usd": 0.3})
-    answer = client.get("/api/v1/usage/summary", params={"plugin": "cost", "group_by": "model"})
+    answer = client.get(
+        "/api/v1/usage/summary", params={"plugin": "equitysi/cost", "group_by": "model"}
+    )
     assert answer.status_code == 200
     body = answer.json()
     assert set(body) == {"rows", "revision"}
@@ -403,7 +405,7 @@ def test_the_route_takes_the_time_window(root: Path, client: TestClient, store: 
     answer = client.get(
         "/api/v1/usage/summary",
         params={
-            "plugin": "cost", "group_by": "day",
+            "plugin": "equitysi/cost", "group_by": "day",
             "since": "2026-03-02T00:00:00Z", "until": "2026-03-09T00:00:00Z",
         },
     )  # fmt: skip
@@ -420,7 +422,7 @@ def test_the_route_takes_the_time_window(root: Path, client: TestClient, store: 
 )
 def test_a_bad_parameter_is_invalid(root: Path, client: TestClient, params: dict[str, str]) -> None:
     put(root)
-    answer = client.get("/api/v1/usage/summary", params={"plugin": "cost", **params})
+    answer = client.get("/api/v1/usage/summary", params={"plugin": "equitysi/cost", **params})
     assert answer.status_code == 422
     assert answer.json()["error"]["kind"] == "INVALID"
 
@@ -437,13 +439,17 @@ def test_a_plugin_without_usage_read_is_refused(
     root: Path, client: TestClient, extra: dict[str, Any]
 ) -> None:
     put(root, **extra)
-    answer = client.get("/api/v1/usage/summary", params={"plugin": "cost", "group_by": "day"})
+    answer = client.get(
+        "/api/v1/usage/summary", params={"plugin": "equitysi/cost", "group_by": "day"}
+    )
     assert answer.status_code == 403
     assert answer.json()["error"]["kind"] == "PERMISSION"
 
 
 def test_a_plugin_that_is_not_installed_is_not_found(client: TestClient) -> None:
-    answer = client.get("/api/v1/usage/summary", params={"plugin": "nobody", "group_by": "day"})
+    answer = client.get(
+        "/api/v1/usage/summary", params={"plugin": "equitysi/nobody", "group_by": "day"}
+    )
     assert answer.status_code == 404
     assert answer.json()["error"]["kind"] == "NOT_FOUND"
 
@@ -453,7 +459,9 @@ def test_a_new_install_has_no_chat_database_and_the_route_still_answers(
 ) -> None:
     put(root)
     assert not get_db_path(home).exists()
-    answer = client.get("/api/v1/usage/summary", params={"plugin": "cost", "group_by": "day"})
+    answer = client.get(
+        "/api/v1/usage/summary", params={"plugin": "equitysi/cost", "group_by": "day"}
+    )
     assert answer.json() == {"rows": [], "revision": "0"}
     assert not get_db_path(home).exists()
 
@@ -462,18 +470,18 @@ def test_the_route_is_read_only(root: Path, client: TestClient) -> None:
     put(root)
     for method in ("post", "put", "delete", "patch"):
         answer = getattr(client, method)(
-            "/api/v1/usage/summary", params={"plugin": "cost", "group_by": "day"}
+            "/api/v1/usage/summary", params={"plugin": "equitysi/cost", "group_by": "day"}
         )
         assert answer.status_code in (404, 405)
 
 
-def test_a_bare_name_is_the_official_owners_plugin(root: Path, client: TestClient) -> None:
+def test_a_bare_name_is_no_plugin_id(root: Path, client: TestClient) -> None:
     put(root)
     params = {"group_by": "day"}
     bare = client.get("/api/v1/usage/summary", params={"plugin": "cost", **params})
     full = client.get("/api/v1/usage/summary", params={"plugin": "vth/cost", **params})
-    assert bare.status_code == full.status_code == 200
-    assert bare.json() == full.json()
+    assert (bare.status_code, bare.json()["error"]["kind"]) == (422, "INVALID")
+    assert full.status_code == 200
 
 
 def test_a_plugin_of_another_owner_is_not_found(root: Path, client: TestClient) -> None:
@@ -524,7 +532,7 @@ def put_owned(root: Path, owner: str, name: str = "cost", **extra: Any) -> None:
     )
 
 
-@pytest.mark.parametrize("plugin", ["cost", "equitysi/cost", "vth/cost"])
+@pytest.mark.parametrize("plugin", ["equitysi/cost", "vth/cost"])
 def test_a_plugin_of_the_official_owner_with_usage_read_is_allowed(
     root: Path, client: TestClient, store: ChatStore, plugin: str
 ) -> None:

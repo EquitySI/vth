@@ -20,7 +20,11 @@ maintainers publish under it, and its entries show **Official**; every other own
 | A market profile, a dataset recipe | `kimnt93/<name>` | `profiles/` or `datasets/kimnt93/<name>/<version>/` | none |
 
 A package's distribution name is its id (`kimnt93.ppo`); a `-` in the slug is `_` in the import
-path. A plugin name alone, such as `yahoo-chart`, means `equitysi/yahoo-chart`. The seven
+path. A person reads an entry of EquitySI by its name alone (`yahoo-chart`) and yours as
+`<you>/<name>`. In a command a name alone works when only one plugin has it; when two owners use it,
+vth lists both ids and chooses none, so give your readers the full id
+([the names of plugins](../cli/14_plugins.md#the-names-of-plugins)). Rename an entry with
+`former_names`: `<you>/<former name>` then still leads to it. The seven
 packages that predate owners keep their names (`vector-trading-exec` is `equitysi.exec`).
 
 Every entry has one of five kinds: `profile`, `connector` (a broker), `dataset` (a data source

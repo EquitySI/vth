@@ -22,6 +22,7 @@ from vector_trading.errors import ConfigError
 from vector_trading.extensions import ids
 from vector_trading.extensions.manifest import parse_js_manifest
 from vector_trading.server.app import create_app
+from vector_trading.server.routes import system_metrics as gate
 from vector_trading.services import js_plugins, plugin_js, system_metrics
 from vector_trading.services.settings import Settings, load_settings
 
@@ -371,7 +372,7 @@ def test_the_route_answers_a_sample_for_a_plugin_with_system_read(
     root: Path, client: TestClient
 ) -> None:
     put(root)
-    answer = client.get("/api/v1/system/sample", params={"plugin": "monitor"})
+    answer = client.get("/api/v1/system/sample", params={"plugin": "equitysi/monitor"})
     assert answer.status_code == 200
     assert list(answer.json()) == ["at", "cpu", "memory", "disk", "network", "process"]
     assert answer.json()["process"]["pid"] == 4242
@@ -380,14 +381,16 @@ def test_the_route_answers_a_sample_for_a_plugin_with_system_read(
 def test_the_route_limits_the_metrics(root: Path, client: TestClient) -> None:
     put(root)
     answer = client.get(
-        "/api/v1/system/sample", params={"plugin": "monitor", "metrics": "cpu,memory"}
+        "/api/v1/system/sample", params={"plugin": "equitysi/monitor", "metrics": "cpu,memory"}
     )
     assert list(answer.json()) == ["at", "cpu", "memory"]
 
 
 def test_an_unknown_metric_is_invalid(root: Path, client: TestClient) -> None:
     put(root)
-    answer = client.get("/api/v1/system/sample", params={"plugin": "monitor", "metrics": "cpu,gpu"})
+    answer = client.get(
+        "/api/v1/system/sample", params={"plugin": "equitysi/monitor", "metrics": "cpu,gpu"}
+    )
     assert answer.status_code == 422
     assert answer.json()["error"]["kind"] == "INVALID"
 
@@ -404,13 +407,13 @@ def test_a_plugin_without_system_read_is_refused(
     root: Path, client: TestClient, extra: dict[str, Any]
 ) -> None:
     put(root, **extra)
-    answer = client.get("/api/v1/system/sample", params={"plugin": "monitor"})
+    answer = client.get("/api/v1/system/sample", params={"plugin": "equitysi/monitor"})
     assert answer.status_code == 403
     assert answer.json()["error"]["kind"] == "PERMISSION"
 
 
 def test_a_plugin_that_is_not_installed_is_not_found(client: TestClient) -> None:
-    answer = client.get("/api/v1/system/sample", params={"plugin": "nobody"})
+    answer = client.get("/api/v1/system/sample", params={"plugin": "equitysi/nobody"})
     assert answer.status_code == 404
     assert answer.json()["error"]["kind"] == "NOT_FOUND"
 
@@ -429,7 +432,7 @@ def test_a_build_without_psutil_answers_unavailable(
         "_shared",
         system_metrics.Sampler(load=_cannot_import, clock=clock, sleep=clock.sleep),
     )
-    answer = client.get("/api/v1/system/sample", params={"plugin": "monitor"})
+    answer = client.get("/api/v1/system/sample", params={"plugin": "equitysi/monitor"})
     assert answer.status_code == 503
     assert answer.json()["error"]["kind"] == "UNAVAILABLE"
 
@@ -437,7 +440,9 @@ def test_a_build_without_psutil_answers_unavailable(
 def test_the_route_is_read_only(root: Path, client: TestClient) -> None:
     put(root)
     for method in ("post", "put", "delete", "patch"):
-        answer = getattr(client, method)("/api/v1/system/sample", params={"plugin": "monitor"})
+        answer = getattr(client, method)(
+            "/api/v1/system/sample", params={"plugin": "equitysi/monitor"}
+        )
         assert answer.status_code in (404, 405)
 
 
@@ -502,7 +507,9 @@ def test_the_shim_has_vth_system_and_vth_usage_only_for_host_api_2(
 
 def test_a_bare_name_is_the_official_owners_plugin(root: Path, client: TestClient) -> None:
     put(root)
-    bare = client.get("/api/v1/system/sample", params={"plugin": "monitor", "metrics": "cpu"})
+    bare = client.get(
+        "/api/v1/system/sample", params={"plugin": "equitysi/monitor", "metrics": "cpu"}
+    )
     full = client.get("/api/v1/system/sample", params={"plugin": "vth/monitor", "metrics": "cpu"})
     assert bare.status_code == full.status_code == 200
     assert list(bare.json()) == list(full.json()) == ["at", "cpu"]
@@ -568,7 +575,7 @@ def put_owned(root: Path, owner: str, name: str = "monitor", **extra: Any) -> No
     )
 
 
-@pytest.mark.parametrize("plugin", ["monitor", "equitysi/monitor", "vth/monitor"])
+@pytest.mark.parametrize("plugin", ["equitysi/monitor", "vth/monitor"])
 def test_a_plugin_of_the_official_owner_with_system_read_is_allowed(
     root: Path, client: TestClient, plugin: str
 ) -> None:
@@ -600,3 +607,65 @@ def test_a_path_style_identity_is_refused(root: Path, client: TestClient, plugin
     assert answer.status_code == 422
     assert answer.json()["error"]["kind"] == "INVALID"
     assert '"cpu"' not in answer.text
+
+
+# -------------------------------------------------------- an official id from another address
+
+READS = {
+    "system.read": "/api/v1/system/sample?metrics=cpu",
+    "usage.read": "/api/v1/usage/summary?group_by=day",
+    "broker.read": "/api/v1/broker-read/accounts?at=now",
+}
+STRANGER = {"kind": "git", "url": "https://github.com/equitysi-x/monitor", "folder": "monitor"}
+
+
+def put_from(root: Path, source: dict[str, Any] | None, runtime: str | None = None) -> None:
+    """``equitysi/monitor`` 1.0.0 with every permission, whose install record says ``source``."""
+    folder = root / ids.MAINTAINER_OWNER / "monitor" / "1.0.0"
+    folder.mkdir(parents=True)
+    worker = {"runtime": runtime, "host_api": 4, "entry": "main.js"} if runtime else {"host_api": 3}
+    body = manifest("monitor", version="1.0.0", permissions=list(READS), **worker)
+    (folder / "vth-plugin.json").write_text(json.dumps(body), encoding="utf-8")
+    (folder / body["entry"]).write_text("x", encoding="utf-8")
+    record = {"owner": "equitysi", "commit": "a" * 40, "source": source}
+    if source is not None:
+        (folder / "install.json").write_text(json.dumps(record), encoding="utf-8")
+    current = {"version": "1.0.0", "pinned": False, "installed_at": "2026-12-24T00:00:00Z"}
+    (folder.parent / "current.json").write_text(json.dumps(current), encoding="utf-8")
+
+
+@pytest.mark.parametrize("permission", list(READS))
+def test_an_official_id_from_a_strangers_address_reads_nothing(
+    root: Path, client: TestClient, permission: str
+) -> None:
+    put_from(root, STRANGER)
+    for plugin in ("equitysi/monitor", "vth/monitor"):
+        answer = client.get(f"{READS[permission]}&plugin={plugin}")
+        assert (answer.status_code, answer.json()["error"]["kind"]) == (403, "PERMISSION")
+        assert "install the page from the catalog" in answer.json()["error"]["message"]
+
+
+@pytest.mark.parametrize("permission", list(READS))
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"kind": "catalog", "id": "github", "url": "https://x.example.test/c", "index_commit": "a"},
+        {"kind": "git", "url": "https://github.com/equitysi/monitor", "folder": "monitor"},
+        {"kind": "folder", "path": "/x/monitor"},
+        None,
+    ],
+    ids=["catalog", "address", "folder", "no record"],
+)
+def test_an_official_page_and_a_local_folder_keep_their_access(
+    root: Path, source: dict[str, Any] | None, permission: str
+) -> None:
+    put_from(root, source)
+    assert gate.require_runtime("equitysi/monitor", permission) is None
+
+
+def test_a_worker_from_a_strangers_address_reads_what_any_worker_may(root: Path) -> None:
+    put_from(root, STRANGER, runtime="worker")
+    assert gate.require_runtime("equitysi/monitor", "system.read") is None
+    assert gate.require_runtime("equitysi/monitor", "usage.read") is None
+    refused = gate.require_runtime("equitysi/monitor", "broker.read")
+    assert refused is not None and refused.status_code == 403

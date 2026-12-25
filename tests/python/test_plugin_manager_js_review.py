@@ -33,7 +33,7 @@ from test_plugin_manager_js import (
 )
 
 from vector_trading.errors import ConfigError
-from vector_trading.services import plugin_js, plugin_js_store
+from vector_trading.services import plugin_js, plugin_js_store, plugin_js_versions
 from vector_trading.services import plugin_manager as pm
 
 STAMP = "2026-12-14T09:30:00Z"
@@ -74,9 +74,10 @@ def test_a_dry_run_installs_nothing_and_keeps_the_manifest_the_commit_and_the_co
     assert not (_installed_root() / NAME).exists()
     assert plugin_js.js_list()["items"] == []
     assert plugin_js.js_list()["installed"] == []
-    assert _review_files() == [f"{NAME}.json"]
+    assert _review_files() == [f"equitysi.{NAME}.json"]
     assert _reviews() == [
         {
+            "plugin_id": f"equitysi/{NAME}",
             "manifest": MANIFEST,
             "source": {"kind": "git", "url": repo.as_uri(), "folder": NAME},
             "commit": head,
@@ -87,7 +88,7 @@ def test_a_dry_run_installs_nothing_and_keeps_the_manifest_the_commit_and_the_co
         }
     ]
     # the file is small and holds no cloned file
-    kept = (_installed_root() / ".reviews" / f"{NAME}.json").read_bytes()
+    kept = (_installed_root() / ".reviews" / f"equitysi.{NAME}.json").read_bytes()
     assert len(kept) < 5000
     assert "console.log" not in kept.decode()
 
@@ -140,7 +141,7 @@ def test_the_next_dry_run_of_the_same_name_replaces_the_review(
     (review,) = _reviews()
     assert (review["commit"], review["staged_at"]) == (second, clock[0])
     assert first != second
-    assert _review_files() == [f"{NAME}.json"]
+    assert _review_files() == [f"equitysi.{NAME}.json"]
 
 
 def test_a_commit_that_is_given_is_the_commit_that_is_kept(
@@ -299,22 +300,23 @@ def test_a_review_file_that_is_not_a_valid_review_is_left_out(
     repo: Path, commands: Any, home: Path, tmp_path: Path
 ) -> None:
     commands(dry_run=True)
-    good = json.loads((_installed_root() / ".reviews" / f"{NAME}.json").read_text())
+    good = json.loads((_installed_root() / ".reviews" / f"equitysi.{NAME}.json").read_text())
     for bad in (
         "not json", "[1]", "{}", json.dumps({**good, "manifest": {**MANIFEST, "host_api": 4}}),
         json.dumps({**good, "commit": "../../x"}), json.dumps({**good, "problems": 3}),
         json.dumps({**good, "staged_at": 5}),
         json.dumps({**good, "manifest": {**MANIFEST, "name": "other-chart"}}),
     ):  # fmt: skip
-        _keep(NAME, bad)
+        _keep(f"equitysi.{NAME}", bad)
         assert _reviews() == [], bad
     _keep("Not A Name", json.dumps(good))
-    _keep("other-chart", json.dumps(good))  # the manifest names another plugin
-    (_installed_root() / ".reviews" / f"{NAME}.json").unlink()
+    _keep("equitysi.other-chart", json.dumps(good))  # the manifest names another plugin
+    _keep(NAME, json.dumps(good))  # a file written before the owners
+    (_installed_root() / ".reviews" / f"equitysi.{NAME}.json").unlink()
     assert _reviews() == []
     target = tmp_path / "elsewhere.json"
     target.write_text(json.dumps(good))
-    (_installed_root() / ".reviews" / f"{NAME}.json").symlink_to(target)
+    (_installed_root() / ".reviews" / f"equitysi.{NAME}.json").symlink_to(target)
     assert _reviews() == []
 
 
@@ -322,7 +324,7 @@ def test_a_review_with_a_password_in_its_url_never_shows_it(
     repo: Path, commands: Any, home: Path
 ) -> None:
     commands(dry_run=True)
-    path = _installed_root() / ".reviews" / f"{NAME}.json"
+    path = _installed_root() / ".reviews" / f"equitysi.{NAME}.json"
     stored = json.loads(path.read_text())
     stored["source"]["url"] = "https://u:p@git.example.test/o/r"
     path.write_text(json.dumps(stored))
@@ -347,9 +349,18 @@ def test_the_reviews_folder_is_not_a_plugin_and_removing_a_plugin_keeps_other_re
 def test_a_person_sees_the_dry_run_and_its_review_on_the_command_line(
     repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(plugin_js, "_check_url", lambda url: url)
+    monkeypatch.setattr(plugin_js_versions, "_check_url", lambda url: url)
     monkeypatch.setattr(pm, "_install_mode", lambda: "pip_wheel")
-    args = ["plugins", "js-install", NAME, "--url", repo.as_uri(), "--folder", NAME, "--dry-run"]
+    args = [
+        "plugins",
+        "js-install",
+        f"equitysi/{NAME}",
+        "--url",
+        repo.as_uri(),
+        "--folder",
+        NAME,
+        "--dry-run",
+    ]
     done = _cli(args, monkeypatch)
     assert done.exit_code == 0, done.stdout
     assert json.loads(done.stdout)["data"]["status"] == "dry_run"
@@ -365,7 +376,10 @@ def test_a_failed_dry_run_exits_non_zero_and_names_the_check(
 ) -> None:
     folder = _local(tmp_path)
     (folder / "run.py").write_text("x\n")
-    done = _cli(["plugins", "js-install", NAME, "--path", str(folder), "--dry-run"], monkeypatch)
+    done = _cli(
+        ["plugins", "js-install", f"equitysi/{NAME}", "--path", str(folder), "--dry-run"],
+        monkeypatch,
+    )
     assert done.exit_code == 1
     assert "the dry run failed: types: " in json.loads(done.stdout)["error"]["message"]
 
@@ -401,7 +415,7 @@ def test_a_dry_run_keeps_the_terminal_only_guard(
 
     monkeypatch.setattr(plugin_js, "js_install", refuse)
     monkeypatch.setattr(pm, "_run", refuse)
-    argv = ["plugins", "js-install", NAME, "--path", str(tmp_path), "--dry-run"]
+    argv = ["plugins", "js-install", f"equitysi/{NAME}", "--path", str(tmp_path), "--dry-run"]
     monkeypatch.setattr(runner, "_leads_terminal", lambda: bot)  # a bot at a terminal
     monkeypatch.setattr(sys, "argv", ["vth", *argv] if bot else ["vth"])
     if bot:

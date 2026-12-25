@@ -388,14 +388,13 @@ def test_plugin_manager_a_yanked_version_needs_allow_yanked(world: World) -> Non
     with pytest.raises(ConfigError) as error:
         _install(version="1.0.0")
     assert str(error.value) == (
-        "equitysi/exec 1.0.0 is yanked; to install it anyway, name it with --version and add "
-        "--allow-yanked"
+        "exec 1.0.0 is yanked; to install it anyway, name it with --version and add --allow-yanked"
     )
     assert world.pip.calls == []
     notices: list[str] = []
     result = _install(version="1.0.0", allow_yanked=True, notice=notices.append)
     assert (result["status"], result["after"]["version"]) == ("changed", "1.0.0")
-    assert "equitysi/exec 1.0.0 is yanked: you named it, so it installs" in notices
+    assert "exec 1.0.0 is yanked: you named it, so it installs" in notices
     assert _exec_item()["yanked"] is True
     with pytest.raises(ConfigError, match="is yanked"):
         _update(version="1.0.0")
@@ -467,7 +466,7 @@ def test_plugin_manager_a_pin_holds_update_and_moves_with_a_named_version(world:
     with pytest.raises(ConfigError) as error:
         _update()
     assert str(error.value) == (
-        f"{EXEC} is pinned at 1.0.0: run vth plugins unpin {EXEC}, or name the version with "
+        "exec is pinned at 1.0.0: run vth plugins unpin equitysi/exec, or name the version with "
         "--version"
     )
     assert _update(version="1.1.0")["after"]["version"] == "1.1.0"
@@ -485,7 +484,7 @@ def test_plugin_manager_pin_refuses_a_version_that_is_not_installed(world: World
         plugin_packages.pin_package(EXEC, "1.1.0", notice=_say)
     assert str(error.value) == (
         f"{EXEC} 1.0.0 is installed, not 1.1.0; install that version first: vth plugins "
-        f"install {EXEC} --version 1.1.0"
+        "install equitysi/exec --version 1.1.0"
     )
     assert plugin_pins.pinned("equitysi.exec") is None
 

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Built. Amended by CCR-37-1 to CCR-37-15 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. CCR-37-16 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, PLG-36): the prebuilt-wheel install of a native package (sections 6 and 12), withdrawn by CCR-37-17. CCR-37-17 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-02): the five plugin kinds in `list`, `pins.json` v2, the record folders and `vth plugins migrate` (section 3.1); every package is built from its source. CCR-37-18 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5101): a commit is on a branch or a tag of its repository, and the files of an install are read at the release commit the catalog names (sections 3.1, 4, 6, 10 and 12). The amended text is marked; it is built (PLG-02, PLG-03, PLG-13 to PLG-15, PLG-28 and FINAL-02, [Spec 41](41_EXTENSION_INTERFACES.md) section 14). |
+| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Built. Amended by CCR-37-1 to CCR-37-15 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. CCR-37-16 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, PLG-36): the prebuilt-wheel install of a native package (sections 6 and 12), withdrawn by CCR-37-17. CCR-37-17 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-02): the five plugin kinds in `list`, `pins.json` v2, the record folders and `vth plugins migrate` (section 3.1); every package is built from its source. CCR-37-18 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5101): a commit is on a branch or a tag of its repository, and the files of an install are read at the release commit the catalog names (sections 3.1, 4, 6, 10 and 12). CCR-37-23 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5102): `display_name`, and the tier by the recorded source (section 3). The amended text is marked; it is built (PLG-02, PLG-03, PLG-13 to PLG-15, PLG-28 and FINAL-02, [Spec 41](41_EXTENSION_INTERFACES.md) section 14). |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/services/plugin_manager.py`, `vector_trading/services/plugin_sources/` (the source rules and the inspect), `vector_trading/services/plugin_check.py` (`direct_url.json` and the check child), `vector_trading/cli/commands/plugins.py`, `docs/cli/14_plugins.md`, `web/src/pages/Plugins.tsx`, `web/src/screens/plugins/`, `web/src/api/plugins.ts` |
 | **Amends** | [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2, [Spec 30](30_MOBILE_REMOTE.md) section 4.2, [Spec 31](31_BOT_MODE.md) section 5.3 |
@@ -138,6 +138,15 @@ def main(argv: list[str] | None = None) -> int  # --check [--only NAME]; run und
 > Changed by CCR-37-14 (built by PLG-19). Each item gains `owner`, `slug` and `display`
 > (`kimnt93/ppo`); for a package with no namespace (the legacy seven and any other name) `owner` is
 > `vth`, `slug` is the folder name or the name, and `name` is unchanged.
+
+> Changed by CCR-37-23 ([Spec 41](41_EXTENSION_INTERFACES.md) section 8.6.1, FINAL-5102). Each item
+> gains `display_name`, how a person reads the plugin: `exec` for an official one, `kimnt93/ppo` for
+> any other. `tier` of an installed plugin follows its `source`: it is `official` when the owner is
+> `equitysi` and the files came from EquitySI, so a package from a folder or another address is
+> `community`. The legacy seven keep the owner `equitysi`; any other package whose name has no owner
+> (`my-feed`) has the owner `""`, the tier `community` and its own name as `display` and
+> `display_name`. The table of `list` starts with Name (`display_name`), Id, Kind and Tier. A command
+> takes the names of Spec 41 section 8.6.1.
 
 Each item is `{name, kind, group, package, installed, version, source, status, error, provides}`:
 

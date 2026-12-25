@@ -731,7 +731,7 @@ def test_list_shows_the_catalog_then_every_distribution_that_registers_a_group(
                    "commit": "c" * 40, "folder": FOLDER},
         "status": "ok", "error": None, "provides": ["fixture-feed"],
         "latest": None, "update_available": False, "pinned": False, "yanked": False,
-        "owner": "equitysi", "slug": NAME, "display": f"equitysi/{NAME}", "tier": "official",
+        "owner": "", "slug": NAME, "display": NAME, "tier": "community", "display_name": NAME,
     }  # fmt: skip
     assert item["kind"] in contracts.PLUGINS_LIST_ITEM_KINDS
 
@@ -834,7 +834,8 @@ def test_dry_run_shows_the_manifest_and_the_commit_and_installs_nothing(
         "after": {"version": "1.0.0", "commit": head}, "status": "dry_run", "error": None,
         "restart_required": False, "manifest": MANIFEST,
     }  # fmt: skip
-    assert list(result) == list(contracts.PLUGINS_CHANGE_FIELDS)
+    # the install front adds the display name (``plugin_install.install_from_url``)
+    assert [*result, "display_name"] == list(contracts.PLUGINS_CHANGE_FIELDS)
     notices = [text for kind, text in events if kind == "notice"]
     assert notices[0] == f"{NAME}: {url} at {head}"
     shown = "\n".join(notices)

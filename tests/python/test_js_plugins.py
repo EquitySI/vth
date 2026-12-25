@@ -425,8 +425,8 @@ def test_two_owners_of_one_name_are_two_plugins(root: Path, client: TestClient) 
     assert "connect-src 'none';" in mine.headers["content-security-policy"]
     official = client.get(f"/plugins-static/equitysi/{YAHOO}/1.0.0/app.js")
     assert official.text == "window.owner = 'equitysi';"
-    # The address before the owner is the official owner's plugin.
-    assert client.get(f"/plugins-static/{YAHOO}/1.0.0/app.js").text == official.text
+    # The address before the owner folders names neither: a bare name does not say whose it is.
+    assert client.get(f"/plugins-static/{YAHOO}/1.0.0/app.js").status_code == 404
 
 
 def test_the_list_gives_each_item_its_id(root: Path, client: TestClient) -> None:

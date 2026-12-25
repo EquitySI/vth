@@ -2,7 +2,8 @@
 
 A dataset or profile file vth installed from a catalog item has an install record
 (``plugin_datasets``, ``plugin_profiles``); its row takes the item's owner (``owner/name``) and
-the tier of that owner (``official`` for the maintainer, else ``community``, Spec 41 section 15).
+the tier of its source (``names.is_official``, CCR-41-23): only an install from the shipped catalog
+writes such a record, so an item of the maintainer is ``official`` and any other ``community``.
 Any other row (a built-in, a download, an import, a file the person wrote) is ``official`` with
 no owner and no plugin. Nothing here reads the network.
 """
@@ -14,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from vector_trading.extensions.contracts import TIERS
-from vector_trading.extensions.entry import tier_of
+from vector_trading.services.plugin_sources import lookup
 
 __all__ = ["dataset_sources", "item_fields", "profile_fields"]
 
@@ -28,7 +29,8 @@ def item_fields(item_id: str | None) -> dict[str, Any]:
     if not item_id or "/" not in item_id:
         return dict(NOT_INSTALLED)
     owner = item_id.split("/", 1)[0]
-    return {"tier": tier_of(owner), "owner": owner, "plugin": item_id}
+    tier = TIERS[0 if lookup.official(owner, lookup.FROM_CATALOG) else 1]
+    return {"tier": tier, "owner": owner, "plugin": item_id}
 
 
 def dataset_sources(records: Iterable[Mapping[str, Any]] | None = None) -> dict[str, str]:

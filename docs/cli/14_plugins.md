@@ -31,6 +31,35 @@ The two catalog names need no `--folder`. Any other name is accepted only with `
 unknown name. vth names no repository or host: you type the source every time, an `https://` git
 URL or a local folder.
 
+### The names of plugins
+
+A plugin of EquitySI is shown by its name and is **official**: `period-stats`. Any other is shown as
+`<user>/<repository>` and is **community**: `kimnt93/trading-stats`. Official means that the files
+came from EquitySI, from the catalog or its own GitHub address: a plugin with an `equitysi` id that
+you installed from a folder or from another address shows its full id and `community`.
+
+Where a command below takes a plugin, you can type:
+
+* its full id, `<owner>/<name>` or `<owner>.<name>`, or the exact name of its package;
+* its name alone, when it means one plugin. When two plugins have it, vth changes nothing and lists
+  both full ids:
+
+  ```text
+  demo is the name of 2 plugins. Give the full id:
+    equitysi/demo  page  official   vth plugins install equitysi/demo
+    kimnt93/demo   page  community  vth plugins install kimnt93/demo
+  ```
+
+* a former name, as `<owner>/<former name>`; vth says what it is called now. A former name alone
+  installs nothing: vth answers with the command that has the full id. A name that a plugin of the
+  catalog has today never means the plugin that had it before.
+
+For `update`, `remove`, `pin`, `unpin`, `js-use` and `js-prune` the name is looked up among what is
+installed, for the others in the catalog. `js-install` with `--url` or `--path` takes the full id.
+An address with a former name of a repository of the catalog is read at the present one, and vth
+prints both. When an installed plugin has a new id, `update` changes nothing and prints the two
+commands that replace it: `vth plugins remove <old id>`, then `vth plugins install <new id>`.
+
 ## 1. `vth plugins list`
 
 ```text
@@ -46,7 +75,8 @@ packages come first, then every other installed distribution that registers an e
 (one item per distribution and group). A `git` source also shows its `folder`, or null when the
 package was built from the repository root. A package installed from a prebuilt wheel by an
 older vth shows as `other`; `vth plugins install <id> --version <version>` builds it again from its
-source. An item's `kind` is `connector`, `execution`, `dataset` or `profile` (section 11).
+source. An item's `kind` is `connector`, `execution`, `dataset` or `profile` (section 11). The table
+starts with Name, Id, Kind and Tier; with `--json` the name a person reads is `display_name`.
 
 `list` sends nothing itself. When a package is installed, it starts one new Python process that
 loads the installed packages, so their code runs. It never imports plugin code in its own process.
@@ -253,8 +283,8 @@ vth plugins js-list [--json]
 ```
 
 * A plugin's id is `<owner>/<name>`: the owner's login and the `name` of its `vth-plugin.json`
-  (lower-case letters, digits and hyphens, at most 48 characters). A name alone is the official
-  owner's, `equitysi/<name>`. `install` takes the plugin from the catalog (section 10); `--path` is
+  (lower-case letters, digits and hyphens, at most 48 characters); `js-install` needs it in full.
+  `install` takes the plugin from the catalog (section 10); `--path` is
   the folder that holds `vth-plugin.json`, such as a version folder
   `plugins/<owner>/<name>/<version>`; with `--url`, `--folder` is a plugin's folder at the root of
   the repository, and it must also be the manifest's `name`.
@@ -271,7 +301,7 @@ vth plugins js-list [--json]
   bytes, file types, symbolic links and submodules. `--dry-run` stops there and copies nothing.
 * `--dry-run` clones and checks, installs nothing and takes no lock; it has the same terminal-only
   rule as the install. It keeps the manifest, the exact commit and the counts in one small file,
-  `~/.vector-trading/plugins-js/.reviews/<name>.json`, which the next `--dry-run` of that name
+  `~/.vector-trading/plugins-js/.reviews/<owner>.<name>.json`, which the next `--dry-run` of that id
   replaces and a real `js-install` of it deletes; `js-list` shows it under `reviews`. When a check
   fails, the dry run exits 1 and names each failed check (`symlinks`, `types`, `size`, `files` or
   `entry`), and the review keeps those problems. A missing or invalid manifest, a submodule or
@@ -322,7 +352,7 @@ vth plugins js-prune <owner>/<name>
 ```
 
 * `<id>` is `<owner>.<slug>` for a package and `<owner>/<name>` for a JS plugin, a profile or a
-  dataset; a package's distribution name works too.
+  dataset; the other names of [the names of plugins](#the-names-of-plugins) work too.
 * A package: `update` moves to the latest version, `pin` holds it there until `update --version`
   names another, and `install --version` with an older version rolls back. `list` shows `latest`,
   `update_available`, `pinned` and `yanked`.
@@ -335,7 +365,7 @@ vth plugins js-prune <owner>/<name>
   the old version for `js-use`; `js-update --all` updates every plugin that is not pinned and
   reports each one, with its own error when one could not be updated.
 * `catalog` lists every entry of the catalog, of every kind or of one `--kind` (`connector` for
-  the broker packages alone; the former `js`, `source` and `python` still work), with its id,
+  the broker packages alone; the former `js`, `source` and `python` still work), with its name, id,
   kind, tier (`official` or `community`), whether it is installed and at which version, its
   latest version and the hosts it reaches; it is the listing of the Plugins page (`GET /api/v1/plugins/catalog`). It changes nothing and reads the catalog
   through the same local copy, so it reaches no host but the catalog's.

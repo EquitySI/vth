@@ -1,6 +1,6 @@
 """``vth plugins catalog``: every item of the plugin catalog next to what is installed, the same
 listing as ``GET /api/v1/plugins/catalog`` (``vt.plugins.catalog.v1``, Spec 41 section 16.1): its
-id, kind (one of the five plugin kinds), tier, whether and which version is installed, the
+name, id, kind (one of the five plugin kinds), tier, whether and which version is installed, the
 latest version and the hosts it reaches.
 
 It changes nothing. It reads the catalog of the shipped sources through the same local copy as
@@ -37,6 +37,7 @@ Kind = Annotated[
 def _row(entry: dict[str, Any]) -> dict[str, Any]:
     latest = str(entry["latest"])
     return {
+        "name": entry["display_name"],
         "id": entry["id"],
         "kind": entry["plugin_kind"],
         "tier": entry["tier"],
@@ -52,6 +53,7 @@ def _text(data: dict[str, Any]) -> str:
     table = render.table(
         rows,
         [
+            ("name", "Name", "l"),
             ("id", "Id", "l"),
             ("kind", "Kind", "l"),
             ("tier", "Tier", "l"),

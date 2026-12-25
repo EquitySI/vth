@@ -474,7 +474,7 @@ def test_list_on_this_environment_starts_no_process(
     assert calls == []
 
 
-def test_list_items_carry_their_tier_and_the_text_shows_owner_and_tier(
+def test_list_items_carry_their_tier_and_the_text_starts_with_the_name_and_the_id(
     fake: Fake, tmp_path: Path
 ) -> None:
     listed = _ok(_vth(tmp_path, "plugins", "list"))
@@ -484,5 +484,5 @@ def test_list_items_carry_their_tier_and_the_text_shows_owner_and_tier(
     result = CliRunner().invoke(app, ["plugins", "list", "--home", str(tmp_path)])
     assert result.exit_code == 0, result.output
     header, first = result.stdout.splitlines()[:2]
-    assert header.split()[:4] == ["Name", "Kind", "Owner", "Tier"]
-    assert first.split()[2:4] == ["equitysi", "official"]
+    assert header.split()[:5] == ["Name", "Id", "Kind", "Tier", "Status"]
+    assert first.split()[:4] == ["connectors", "equitysi.connectors", "connector", "official"]

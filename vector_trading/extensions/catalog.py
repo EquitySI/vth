@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final
 
 from vector_trading.errors import ConfigError
-from vector_trading.extensions import ids
+from vector_trading.extensions import ids, names
 from vector_trading.extensions.contracts import (
     CATALOG_KIND_LABELS,
     COPY_KINDS,
@@ -124,7 +124,7 @@ class CatalogEntry:
     package slug (the ``name`` of plain files). ``listing`` holds the entry fields (summary, tags,
     license, cover, screenshots) and is ``None`` on a line written before the template.
     ``repository`` (the plugin's own repository) and ``former_names`` are fields of a version 3
-    line; nothing uses them yet."""
+    line, for the name rule (``extensions/names.py``)."""
 
     name: str
     title: str
@@ -206,24 +206,16 @@ class Catalog:
     schema: str = CATALOG_SCHEMA
 
     def find(self, name: str) -> CatalogEntry:
-        """The entry ``name`` names; ``ConfigError`` when the source does not hold it.
-
-        Any kind: the id (``kimnt93/yahoo``, ``kimnt93.ppo``) or the display form
-        (``kimnt93/ppo``). A bare name also finds a package by its distribution name and a
-        copy-kind entry of ``equitysi`` (``yahoo-chart`` is ``equitysi/yahoo-chart``).
+        """The entry ``name`` means by the name rule (``names.resolve``): its full id
+        (``kimnt93/yahoo``, ``kimnt93.ppo`` or ``kimnt93/ppo``), the exact distribution name of a
+        package, or a bare name that one entry alone has. ``ConfigError`` when the source does not
+        hold it, when several entries have the bare name, and for a bare former name.
         ``serial`` and ``generated_at`` are the document's own fields, ``None`` when absent."""
-        for entry in self.plugins:
-            if entry.id == name:
-                return entry
-        for entry in self.plugins:
-            if entry.display == name:
-                return entry
-        for entry in self.plugins:
-            if entry.name == name and (
-                entry.kind not in COPY_KINDS or entry.owner == ids.MAINTAINER_OWNER
-            ):
-                return entry
-        raise ConfigError(f"the source {self.source_id} holds no plugin {name}.")
+        lines = tuple(names.line_of(entry) for entry in self.plugins)
+        choice = names.resolve(name, names.Known(lines, lines), command="install")
+        if choice is None:
+            raise ConfigError(f"the source {self.source_id} holds no plugin {name}.")
+        return next(e for e in self.plugins if e.id == choice.plugin.id)
 
 
 def version_key(version: str) -> tuple[int, int, int, int, tuple[tuple[int, int, str], ...]]:

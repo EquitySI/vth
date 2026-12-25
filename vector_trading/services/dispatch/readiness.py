@@ -74,10 +74,14 @@ def accepts() -> list[str]:
 
 
 def report(settings: Any) -> dict[str, Any]:
-    """The readiness part of ``nodes ready``: datasets, plugins and what this home runs."""
+    """The readiness part of ``nodes ready``: datasets, plugins and what this home runs. A plugin
+    also says how a person reads it (``display``, ``display_name``, ``tier``, CCR-28-1); a job spec
+    reuses ``installed_plugins`` and has none of these."""
+    from vector_trading.services.plugin_list import shown_fields
+
     return {
         "datasets": data_fingerprint.datasets(settings),
-        "plugins": installed_plugins(),
+        "plugins": [{**plugin, **shown_fields(plugin["name"])} for plugin in installed_plugins()],
         "accepts": accepts(),
         "max_dataset_bytes": MAX_DATASET_BYTES,
         "spool": spool(settings.home),

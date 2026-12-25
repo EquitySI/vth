@@ -551,14 +551,16 @@ The plugin packages from `vth plugins list` ([Spec 37](../../specs/37_PLUGIN_PAC
 - `PluginSource` is `{kind: "git", url: str, commit: str?, folder: str?}`, `{kind: "folder", path: str, editable: bool}` or `{kind: "other", url: str}`; `null` when not installed or installed from a package index. No URL holds a user or password.
 - `error` is `"<ExceptionClass>: <message>"`, at most 500 characters, set when `status` is `broken`.
 - `provides` is sorted: `"<id>:<ENVIRONMENT>"` keys for connectors, algorithm names for execution, source ids for a source.
+- Each item also has `owner: str` (`""` for a package whose name has no owner), `slug: str`, `display: str`, `tier: enum(official,community)` and `display_name: str`, how a person reads the plugin: the name alone when it is official, else `<owner>/<name>` ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §8.6.1). `tier` of an installed plugin follows its `source`.
 - `cli` is the absolute path of the `vth` next to this Python, else `"vth"`.
 
 ### 4.50 `vt.plugins.change.v1` **[spec]**
 
 One change from `vth plugins install`, `update` or `remove` ([Spec 37](../../specs/37_PLUGIN_PACKAGES.md) §9).
 
-`{action: enum(install,update,remove), name: str, before: PluginState?, after: PluginState?, status: enum(changed,unchanged,check_failed,dry_run), error: str?, restart_required: bool, manifest: PackageManifest?}`.
+`{action: enum(install,update,remove), name: str, before: PluginState?, after: PluginState?, status: enum(changed,unchanged,check_failed,dry_run), error: str?, restart_required: bool, manifest: PackageManifest?, display_name: str}`.
 
+- `name` is the id or the package name; `display_name` is how a person reads it (§4.49).
 - `PluginState = {version: str, commit: str?}`; `commit` is null for a folder source. `null` means
   not installed.
 - `check_failed` exits 1 with this document and leaves the environment as it was (`after` equals
@@ -577,17 +579,17 @@ server adds `schema` to the same document.
 
 `{changes: enum(terminal,by_hand,none), cli: str, items: list[JsItem], installed: list[JsPlugin], reviews: list[JsReview]}`.
 
-- `JsItem = {name: str, title: str, version: str, commit: str?, source: JsItemSource?, entry: str, icon: str, host_api: int, permissions: list[str], connect: list[str], sends: str, status: enum(ok,broken), error: str?}`; `JsItemSource` is `{kind: "git", url: str, commit: str?, folder: str}` or `{kind: "folder", path: str}`, null for a folder with no `install.json`.
+- `JsItem = {name: str, title: str, version: str, commit: str?, source: JsItemSource?, entry: str, icon: str, host_api: int, permissions: list[str], connect: list[str], sends: str, status: enum(ok,broken), error: str?, display_name: str, tier: enum(official,community)}`; `JsItemSource` is `{kind: "git", url: str, commit: str?, folder: str}` or `{kind: "folder", path: str}`, null for a folder with no `install.json`.
 - `JsPlugin = {manifest: JsManifest, source: JsSource, commit: str?, installed_at: dt, checks: JsChecks, status: enum(ok,broken), error: str?}`; the same plugins as `items`, by name. `JsSource` is `{kind: "git", url: str, folder: str}` or `{kind: "path", path: str}`. `JsManifest` is the `vth-plugin.json` fields (`schema`, `name`, `title`, `version`, `entry`, `icon`, `host_api`, `permissions`, `connect`, `sends`).
 - `JsChecks = {files: int, bytes: int, limit_bytes: int, types_allowed: bool, symlinks: int, submodules: int}`: the install checks as counted.
-- `JsReview = {manifest: JsManifest, source: JsSource, commit: str, staged_at: dt, checks: JsChecks, problems: list[str], installed_version: str?}`: a `js-install --dry-run` kept for a decision, newest first; `commit` is `""` for a `--path`; `problems` holds `"<check>: <message>"` for each failed check and is empty when the plugin can be installed.
+- `JsReview = {plugin_id: str, manifest: JsManifest, source: JsSource, commit: str, staged_at: dt, checks: JsChecks, problems: list[str], installed_version: str?}`: a `js-install --dry-run` kept for a decision, newest first; `commit` is `""` for a `--path`; `problems` holds `"<check>: <message>"` for each failed check and is empty when the plugin can be installed.
 - No URL holds a user or password; `error` is `"<ExceptionClass>: <message>"`, at most 500 characters.
 
 ### 4.52 `vt.plugins.js.change.v1` **[spec]**
 
 One change from `vth plugins js-install` or `js-remove` ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §9.4).
 
-`{action: enum(js-install,js-remove), name: str, before: PluginState?, after: PluginState?, status: enum(changed,unchanged,dry_run), error: str?, manifest: JsManifest?}`.
+`{action: enum(js-install,js-remove), name: str, before: PluginState?, after: PluginState?, status: enum(changed,unchanged,dry_run), error: str?, manifest: JsManifest?, display_name: str}`.
 
 - `js-install --dry-run` installs nothing and exits 0 with `status: "dry_run"`; when a check fails it exits 1 with `vt.error.v1` (`CONFIG_ERROR`, `the dry run failed: <check>: <message>; ...`) and keeps the review with its `problems`.
 - A refusal is `vt.error.v1` (`CONFIG_ERROR`, exit 1). A JS change needs no restart, so there is no `restart_required`.

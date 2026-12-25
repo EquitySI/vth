@@ -25,6 +25,8 @@ from vector_trading.services import (
 )
 
 NAME = "demo"
+#: The full id: an install from an address or a folder takes no bare name.
+ID = f"equitysi/{NAME}"
 KEEP = "The symbols you chart, to the stream."
 
 
@@ -102,7 +104,7 @@ def root(home: Path) -> Path:
     return js_plugins.plugins_root()
 
 
-def _install(path: Path, name: str = NAME, **extra: Any) -> dict[str, Any]:
+def _install(path: Path, name: str = ID, **extra: Any) -> dict[str, Any]:
     return plugin_js_versions.js_install(
         name, url=None, commit=None, path=str(path), folder=None, dry_run=False,
         notice=_notice, progress=_progress, **extra,
@@ -203,7 +205,7 @@ def test_a_version_number_is_not_reused_for_another_commit(git: Path, tmp_path: 
     first = _head(repo)
     git = repo.as_uri()
     plugin_js_versions.js_install(
-        NAME, url=git, commit=first, path=None, folder=NAME, dry_run=False,
+        ID, url=git, commit=first, path=None, folder=NAME, dry_run=False,
         notice=_notice, progress=_progress,
     )  # fmt: skip
     (repo / NAME / "index.html").write_text("<p>changed</p>\n")
@@ -211,7 +213,7 @@ def test_a_version_number_is_not_reused_for_another_commit(git: Path, tmp_path: 
     second = _head(repo)
     with pytest.raises(ConfigError, match="bump the version"):
         plugin_js_versions.js_install(
-            NAME, url=git, commit=second, path=None, folder=NAME, dry_run=False,
+            ID, url=git, commit=second, path=None, folder=NAME, dry_run=False,
             notice=_notice, progress=_progress,
         )  # fmt: skip
     assert (_ver(root, "1.0.0") / "index.html").read_text() == "<p>1.0.0</p>\n"
@@ -224,7 +226,7 @@ def test_a_path_install_does_not_replace_a_version_that_came_from_a_commit(
 ) -> None:
     repo = _repo(tmp_path / "repo", {f"{NAME}/{n}": t for n, t in _files("1.0.0").items()})
     plugin_js_versions.js_install(
-        NAME, url=repo.as_uri(), commit=_head(repo), path=None, folder=NAME, dry_run=False,
+        ID, url=repo.as_uri(), commit=_head(repo), path=None, folder=NAME, dry_run=False,
         notice=_notice, progress=_progress,
     )  # fmt: skip
     with pytest.raises(ConfigError, match="bump the version"):
@@ -238,8 +240,8 @@ def test_the_same_commit_again_is_unchanged(git: Path, tmp_path: Path) -> None:
         "url": repo.as_uri(), "commit": _head(repo), "path": None, "folder": NAME,
         "dry_run": False, "notice": _notice, "progress": _progress,
     }  # fmt: skip
-    assert plugin_js_versions.js_install(NAME, **args)["status"] == "changed"
-    done = plugin_js_versions.js_install(NAME, **args)
+    assert plugin_js_versions.js_install(ID, **args)["status"] == "changed"
+    done = plugin_js_versions.js_install(ID, **args)
     assert done["status"] == "unchanged"
     assert _versions(root) == ["1.0.0"]
 
@@ -345,9 +347,7 @@ def test_install_json_in_a_version_folder_is_never_served(root: Path, tmp_path: 
 # ---------------------------------------------------------------------- owners and the flat layout
 
 
-def test_a_bare_name_is_the_official_owner_and_an_id_names_another(
-    root: Path, tmp_path: Path
-) -> None:
+def test_two_owners_of_one_name_have_their_own_folders(root: Path, tmp_path: Path) -> None:
     _install(_write(tmp_path / "a", "1.0.0"))
     other = _write(tmp_path / "b", "2.0.0")
     done = plugin_js_versions.js_install(
@@ -749,7 +749,7 @@ def test_update_from_a_git_source_follows_its_head(git: Path, tmp_path: Path) ->
     root = js_plugins.plugins_root()
     repo = _repo(tmp_path / "repo", {f"{NAME}/{n}": t for n, t in _files("1.0.0").items()})
     plugin_js_versions.js_install(
-        NAME, url=repo.as_uri(), commit=None, path=None, folder=NAME, dry_run=False,
+        ID, url=repo.as_uri(), commit=None, path=None, folder=NAME, dry_run=False,
         notice=_notice, progress=_progress,
     )  # fmt: skip
     assert _update()["status"] == "unchanged"
@@ -766,8 +766,8 @@ def test_update_from_a_git_source_follows_its_head(git: Path, tmp_path: Path) ->
 def test_update_all_skips_pinned_plugins_and_reports_each(root: Path, tmp_path: Path) -> None:
     one = _write(tmp_path / "one", "1.0.0", name="one")
     two = _write(tmp_path / "two", "1.0.0", name="two")
-    _install(one, "one")
-    _install(two, "two")
+    _install(one, "equitysi/one")
+    _install(two, "equitysi/two")
     plugin_js_versions.js_pin("two", None, notice=_notice, progress=_progress)
     _write(one, "1.1.0", name="one")
     _write(two, "1.1.0", name="two")
@@ -784,8 +784,8 @@ def test_update_all_skips_pinned_plugins_and_reports_each(root: Path, tmp_path: 
 def test_update_all_needs_accept_per_plugin_and_goes_on(root: Path, tmp_path: Path) -> None:
     one = _write(tmp_path / "one", "1.0.0", name="one")
     two = _write(tmp_path / "two", "1.0.0", name="two")
-    _install(one, "one")
-    _install(two, "two")
+    _install(one, "equitysi/one")
+    _install(two, "equitysi/two")
     _write(one, "1.1.0", name="one", permissions=("market.read",))
     _write(two, "1.1.0", name="two")
     done = plugin_js_update.js_update(
@@ -800,8 +800,8 @@ def test_update_all_needs_accept_per_plugin_and_goes_on(root: Path, tmp_path: Pa
 def test_update_all_reports_a_failing_plugin_and_goes_on(root: Path, tmp_path: Path) -> None:
     one = _write(tmp_path / "one", "1.0.0", name="one")
     two = _write(tmp_path / "two", "1.0.0", name="two")
-    _install(one, "one")
-    _install(two, "two")
+    _install(one, "equitysi/one")
+    _install(two, "equitysi/two")
     for child in one.iterdir():
         child.unlink()
     one.rmdir()
@@ -955,13 +955,13 @@ def test_the_commands_run_end_to_end(
 ) -> None:
     src = _write(tmp_path / "src", "1.0.0")
     assert (
-        _data(_cli(["plugins", "js-install", NAME, "--path", str(src)], monkeypatch))["after"][
+        _data(_cli(["plugins", "js-install", ID, "--path", str(src)], monkeypatch))["after"][
             "version"
         ]
         == "1.0.0"
     )
     _write(src, "1.1.0")
-    _cli(["plugins", "js-install", NAME, "--path", str(src)], monkeypatch)
+    _cli(["plugins", "js-install", ID, "--path", str(src)], monkeypatch)
     assert _data(_cli(["plugins", "js-use", NAME, "1.0.0"], monkeypatch))["after"]["version"] == (
         "1.0.0"
     )
@@ -1076,9 +1076,8 @@ def test_the_commands_take_an_owner_and_a_name_and_remove_leaves_no_owner_folder
     assert (installed["plugin_id"], installed["current"], installed["pinned"]) == (
         "kimnt93/demo", "1.0.0", True,
     )  # fmt: skip
-    bare = _cli(["plugins", "js-use", NAME, "1.0.0"], monkeypatch)
-    assert bare.exit_code == 1
-    assert "equitysi/demo is not installed" in json.loads(bare.stdout)["error"]["message"]
+    # one installed plugin has the bare name, so it means that one, whoever its owner is
+    assert _data(_cli(["plugins", "js-use", NAME, "1.0.0"], monkeypatch))["name"] == "kimnt93/demo"
     removed = _data(_cli(["plugins", "js-remove", "kimnt93/demo"], monkeypatch))
     assert (removed["status"], removed["before"]["version"]) == ("changed", "1.0.0")
     assert not (root / "kimnt93").exists()

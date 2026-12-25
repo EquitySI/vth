@@ -52,7 +52,6 @@ def test_the_official_owner_is_equitysi_and_vth_is_its_former_name() -> None:
     for package in ids.LEGACY.values():
         assert package.owner == "equitysi"
     assert ids.LEGACY["vth-data-bybit"].id == "equitysi.bybit"
-    assert ids.normalize_js_id("yahoo-chart") == "equitysi/yahoo-chart"
     assert ids.js_parts("yahoo-chart", None) == ("yahoo-chart", "equitysi", "plugins/yahoo-chart")
 
 
@@ -115,11 +114,12 @@ def test_both_spellings_of_a_python_id_give_the_dot_form() -> None:
             ids.parse_python_id(bad)
 
 
-def test_a_js_id_needs_an_owner_and_a_bare_name_means_the_maintainer_owner() -> None:
+def test_a_js_id_needs_an_owner_and_a_bare_name_is_no_id() -> None:
     assert ids.parse_js_id("kimnt93/yahoo") == ("kimnt93", "yahoo")
     assert ids.normalize_js_id("kimnt93/yahoo") == "kimnt93/yahoo"
     official = f"{ids.MAINTAINER_OWNER}/yahoo-chart"
-    assert ids.normalize_js_id("yahoo-chart") == official
+    with pytest.raises(ConfigError, match="give the full id <owner>/<name>"):
+        ids.normalize_js_id("yahoo-chart")
     assert ids.normalize_js_id(official) == official
     for bad in ("kimnt93", "/x", "a/", "a/b/c", "js/x", "A/x", "a/../x", "a/.x"):
         with pytest.raises(ConfigError):

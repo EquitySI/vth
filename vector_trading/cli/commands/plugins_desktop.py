@@ -22,12 +22,15 @@ from vector_trading.cli.runner import Env, Result, cmd
 
 __all__ = ["add"]
 
-ItemId = Annotated[str, typer.Argument(help="The catalog item's id: owner/name or owner.slug.")]
+ItemId = Annotated[
+    str,
+    typer.Argument(help="The catalog item: its full id owner/name, or a name that one item has."),
+]
 Source = Annotated[str, typer.Argument(help="The catalog source of the picture, such as default.")]
 Revision = Annotated[str, typer.Argument(help="The catalog revision (commit) it was listed at.")]
 AssetPath = Annotated[str, typer.Argument(help="The picture's path in that revision.")]
 Plugin = Annotated[
-    str, typer.Argument(help="The JS plugin: owner/name, or a name alone for equitysi/name.")
+    str, typer.Argument(help="The JS plugin: owner/name, or a name that one installed plugin has.")
 ]
 Folder = Annotated[
     str, typer.Argument(help="The version folder: the commit, or folder for a path install.")
@@ -77,12 +80,12 @@ def add(plugins_app: typer.Typer) -> None:
         from vector_trading.services.plugin_sources import files
 
         try:
-            data = files.read_entry(item)
+            data = files.read_entry(item, command="entry", notice=env.notice)
         except files.NotListed:
             from vector_trading.errors import DataError
 
             raise DataError(f"the catalog lists no item '{item[:80]}'") from None
-        keys = ["id", "kind", "title", "revision", "description", "changelog"]
+        keys = ["display_name", "id", "kind", "title", "revision", "description", "changelog"]
         return Result(
             "vt.plugins.entry.v1", data, lambda: render.record(render.pairs_of(data, keys))
         )

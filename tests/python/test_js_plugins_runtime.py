@@ -367,7 +367,7 @@ def test_a_plugin_of_the_official_owner_reads_all_three(
 ) -> None:
     install(root, "equitysi", body)
     assert answer(client, permission, "equitysi/glance") == SERVED
-    assert answer(client, permission, "glance") == SERVED
+    assert answer(client, permission, "glance") == (422, "INVALID")  # a bare name is no id
 
 
 def test_a_worker_whose_manifest_was_swapped_to_iframe_loses_access(

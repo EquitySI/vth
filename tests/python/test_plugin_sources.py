@@ -547,7 +547,7 @@ def test_install_of_a_version_the_catalog_does_not_hold_is_refused(
 ) -> None:
     with pytest.raises(ConfigError, match=r"no version 9\.9\.9"):
         _install("demo", "9.9.9", source)
-    with pytest.raises(ConfigError, match=f"no source holds {OWNER}/ghost"):
+    with pytest.raises(ConfigError, match="no source holds ghost"):
         _install("ghost", None, source)
     assert not list(store.iterdir())
 
@@ -759,6 +759,7 @@ def test_js_versions_lists_the_catalog_against_the_store(store: Path, source: Ra
             {"version": "1.1.0", "yanked": False, "installed": False, "current": False},
             {"version": "1.0.0", "yanked": False, "installed": True, "current": True},
         ],
+        "display_name": "demo",
     }  # fmt: skip
 
 
@@ -779,7 +780,7 @@ def test_js_outdated_finds_an_update_and_what_it_adds(
         {
             "name": f"{OWNER}/demo", "current": "1.0.0", "latest": "1.2.0", "pinned": False,
             "yanked": False, "update_available": True, "adds_permission": True,
-            "adds_host": False,
+            "adds_host": False, "display_name": "demo",
         }
     ]  # fmt: skip
 

@@ -869,9 +869,10 @@ def test_official_owner_is_a_valid_owner_of_a_catalog_line() -> None:
     assert entry.versions[0].folder == f"plugins/{OFFICIAL}/yahoo-chart/1.0.0"
 
 
-def test_find_takes_the_id_and_a_bare_name_means_official_owner() -> None:
+def test_find_takes_the_id_and_refuses_a_bare_name_of_two_owners() -> None:
     catalog = owned_parse(js_owned_row(OFFICIAL, "ppo"), js_owned_row("kimnt93", "ppo"))
-    assert catalog.find("ppo").owner == OFFICIAL
+    with pytest.raises(ConfigError, match="ppo is the name of 2 plugins"):
+        catalog.find("ppo")
     assert catalog.find(f"{OFFICIAL}/ppo").owner == OFFICIAL
     assert catalog.find("kimnt93/ppo").owner == "kimnt93"
     for missing in ("other/ppo", "../ppo", "kimnt93"):
@@ -1292,7 +1293,9 @@ def test_find_takes_every_spelling_and_does_not_confuse_owners() -> None:
         copy_row("js", "kimnt93", "tool"),
         copy_row("profile", OFFICIAL, "p"),
     )
-    assert catalog.find("tool").id == f"{OFFICIAL}/tool"
+    with pytest.raises(ConfigError, match="tool is the name of 2 plugins"):
+        catalog.find("tool")
+    assert catalog.find("p").id == f"{OFFICIAL}/p"
     assert catalog.find("kimnt93/tool").owner == "kimnt93"
     assert catalog.find(f"{OFFICIAL}/p").kind == "profile"
     with pytest.raises(ConfigError, match="holds no plugin nope"):
@@ -1651,6 +1654,7 @@ def test_an_installed_copy_is_a_list_item_of_every_field(no_catalog: Path) -> No
         "status": "ok", "error": None, "provides": ["vn30-1d"],
         "latest": None, "update_available": False, "pinned": False, "yanked": False,
         "owner": "kimnt93", "slug": "vn30-1d", "display": "kimnt93/vn30-1d", "tier": "community",
+        "display_name": "kimnt93/vn30-1d",
     }  # fmt: skip
     profile = plugin_list._copy_item(
         "profile", _record(id="equitysi/vn-stocks", market_id="vn_stocks", pinned=True)
@@ -1659,6 +1663,7 @@ def test_an_installed_copy_is_a_list_item_of_every_field(no_catalog: Path) -> No
     assert (profile["provides"], profile["pinned"], profile["tier"]) == (
         ["vn_stocks"], True, "official",
     )  # fmt: skip
+    assert profile["display_name"] == "vn-stocks"
 
 
 @pytest.mark.parametrize("item_id", ["", "no-owner", "Kim/x", "a/b/c", 7])
@@ -1690,7 +1695,7 @@ def test_an_update_needs_a_newer_version(latest: str, version: str, newer: bool)
 
 def test_the_list_item_kinds_and_fields_name_the_copies() -> None:
     assert {"profile", "dataset"} <= set(contracts.PLUGINS_LIST_ITEM_KINDS)
-    assert contracts.PLUGINS_LIST_ITEM_FIELDS[-1] == "tier"
+    assert contracts.PLUGINS_LIST_ITEM_FIELDS[-2:] == ("tier", "display_name")
 
 
 # ------------------------------------------------------------------ BACK-51: installed_from

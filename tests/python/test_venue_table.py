@@ -246,8 +246,26 @@ def test_readiness_follows_the_package_and_the_accounts() -> None:
     assert all(set(KEYS) <= set(row) for row in found.values())
 
 
-def test_a_connector_s_owner_is_the_owner_of_its_distribution() -> None:
+class _Dist:
+    """An installed distribution that pip built from the git address ``url``."""
+
+    def __init__(self, url: str) -> None:
+        self._url = url
+
+    def read_text(self, _name: str) -> str:
+        return json.dumps({"url": self._url, "vcs_info": {"vcs": "git", "commit_id": "a" * 40}})
+
+
+def test_a_connector_s_owner_is_the_owner_of_its_distribution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The mark follows the address the package came from (CCR-41-23); core and a venue that is not
+    installed stay official."""
+    from vector_trading.services import plugin_manager
     from vector_trading.services.connector_venues import owner_fields
+
+    came_from = {"vector-trading-connectors": _Dist("https://github.com/EquitySI/connectors")}
+    monkeypatch.setattr(plugin_manager, "_distribution", came_from.get)
 
     packages = {
         "kim_okx": ["kimnt93.okx"],
@@ -259,6 +277,11 @@ def test_a_connector_s_owner_is_the_owner_of_its_distribution() -> None:
         _connector("okx", module="vector_trading_connectors.okx.live"), packages
     )
     assert maintained == {"owner": "equitysi", "tier": "official"}
+    came_from["vector-trading-connectors"] = _Dist("https://github.com/equitysi-x/connectors")
+    elsewhere = owner_fields(
+        _connector("okx", module="vector_trading_connectors.okx.live"), packages
+    )
+    assert elsewhere == {"owner": "equitysi", "tier": "community"}
     community = owner_fields(_connector("okx", module="kim_okx.live"), packages)
     assert community == {"owner": "kimnt93", "tier": "community"}
     loose = owner_fields(_connector("mine", module="my_connector_file"), packages)

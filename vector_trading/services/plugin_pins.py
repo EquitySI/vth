@@ -103,11 +103,26 @@ def _check_key(key: str) -> None:
         raise ValueError(f"not a pin key: {key[:60]!r}")
 
 
+def _same(key: str) -> tuple[str, ...]:
+    """``key`` and the ids that plugin had before, by the local copy of the catalog: a pin under a
+    former id counts for the current one (Spec 41 section 8.6)."""
+    from vector_trading.services.plugin_sources import lookup
+
+    line = next((line for line in lookup.lines() if line.id == key), None)
+    if line is None:
+        return (key,)
+    before = key.removesuffix(line.name)
+    return (key, *(before + name for name in line.former))
+
+
 def pinned(key: str) -> str | None:
     """The version ``key`` is pinned at, in any table, or ``None``."""
     _check_key(key)
     _schema, tables = _read()
-    return next((table[key] for table in tables.values() if key in table), None)
+    if not any(tables.values()):
+        return None
+    keys = _same(key)
+    return next((table[k] for k in keys for table in tables.values() if k in table), None)
 
 
 def pin(kind: str, key: str, version: str) -> bool:
@@ -122,8 +137,9 @@ def pin(kind: str, key: str, version: str) -> bool:
         key not in table for name, table in tables.items() if name != kind
     ):
         return False
-    for table in tables.values():
-        table.pop(key, None)
+    for same in _same(key):
+        for table in tables.values():
+            table.pop(same, None)
     tables[kind][key] = version
     _write(tables)
     return True
@@ -133,7 +149,8 @@ def unpin(key: str) -> bool:
     """Take the pin off ``key``; ``False`` when it had none."""
     _check_key(key)
     _schema, tables = _read()
-    found = [table.pop(key) for table in tables.values() if key in table]
+    keys = _same(key) if any(tables.values()) else ()
+    found = [table.pop(k) for k in keys for table in tables.values() if k in table]
     if not found:
         return False
     _write(tables)

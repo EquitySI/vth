@@ -61,7 +61,7 @@ from vector_trading.services.plugin_change_rules import (
     widened,
 )
 from vector_trading.services.plugin_review_facts import review_facts
-from vector_trading.services.plugin_sources import registry
+from vector_trading.services.plugin_sources import lookup, registry
 from vector_trading.services.plugin_sources.base import (
     CatalogUnavailable,
     Listing,
@@ -193,6 +193,8 @@ class ChangeService:
             self.require_ui(session, kind, action, name)
         with self._lock:
             self._busy()
+        if action == "update" and (renamed := lookup.renamed(name)) is not None:
+            raise config_refusal(ConfigError(renamed))
         if kind != "js":
             fields = items.prepare(request, settings, list(self._sources()))
             plan = self._plan(session, fields.pop("plugin_id"), request, **fields)
@@ -472,9 +474,10 @@ class ChangeService:
         plan = job.plan
         progress, note = job.step, job.note
         if plan.kind != "js":
-            return items.work(
+            doc = items.work(
                 plan, settings, list(self._sources()), progress, notice=note, cancel=job.token
             )
+            return {"display_name": plugin_install.catalog_name(plan.plugin_id), **doc}
         from vector_trading.services import plugin_js_versions as versions
 
         if plan.action == "use":

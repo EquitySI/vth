@@ -2419,6 +2419,30 @@
                   "community"
                 ]
               },
+              "display_name": {
+                "description": "How a person reads the entry: the name alone when it is official, else <owner>/<name>.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "repository": {
+                "description": "The plugin's own repository, or null when its line names none.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 2048
+              },
+              "former_names": {
+                "description": "The names the plugin had before.",
+                "type": "array",
+                "maxItems": 10,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$",
+                  "maxLength": 48
+                }
+              },
               "name": {
                 "type": "string",
                 "pattern": "^[a-z0-9][a-z0-9._-]*$",

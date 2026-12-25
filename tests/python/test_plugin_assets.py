@@ -294,7 +294,7 @@ def test_an_image_that_cannot_be_read_is_unavailable_not_empty(
 
 
 def test_the_entry_gives_plain_text_and_the_urls_of_its_images(world: World) -> None:
-    reply = world.client.get("/api/v1/plugins/entry", params={"id": "demo"})
+    reply = world.client.get("/api/v1/plugins/entry", params={"id": "equitysi/demo"})
     assert reply.status_code == 200
     entry = reply.json()
     assert entry["id"] == f"{OWNER}/demo" and entry["revision"] == world.revision
@@ -318,7 +318,7 @@ def test_an_entry_without_text_has_none(
     files = _files()
     del files[f"{BASE}/DESCRIPTION.txt"], files[f"{BASE}/CHANGELOG.md"]
     world = _world(tmp_path, monkeypatch, files)
-    entry = world.client.get("/api/v1/plugins/entry", params={"id": "demo"}).json()
+    entry = world.client.get("/api/v1/plugins/entry", params={"id": "equitysi/demo"}).json()
     assert (entry["description"], entry["changelog"]) == (None, None)
 
 
@@ -337,7 +337,7 @@ def test_an_entry_text_over_its_cap_or_with_control_characters_is_refused(
     text: str,
 ) -> None:
     world = _world(tmp_path, monkeypatch, _files() | {f"{BASE}/{name}": text})
-    reply = world.client.get("/api/v1/plugins/entry", params={"id": "demo"})
+    reply = world.client.get("/api/v1/plugins/entry", params={"id": "equitysi/demo"})
     assert reply.status_code == 422
 
 
@@ -347,7 +347,7 @@ def test_the_text_at_its_cap_is_served(
 ) -> None:
     files = _files() | {f"{BASE}/DESCRIPTION.txt": "d" * 8000, f"{BASE}/CHANGELOG.md": "c" * 20000}
     world = _world(tmp_path, monkeypatch, files)
-    entry = world.client.get("/api/v1/plugins/entry", params={"id": "demo"}).json()
+    entry = world.client.get("/api/v1/plugins/entry", params={"id": "equitysi/demo"}).json()
     assert (len(entry["description"]), len(entry["changelog"])) == (8000, 20000)
 
 
@@ -434,9 +434,9 @@ def test_a_stale_image_is_a_try_again_and_is_never_kept(world: World) -> None:
 def test_an_entry_text_is_asked_for_once_in_ten_minutes_then_with_its_etag(world: World) -> None:
     path = f"/test/community/main/{BASE}/DESCRIPTION.txt"
     for _ in range(2):
-        world.client.get("/api/v1/plugins/entry", params={"id": "demo"})
+        world.client.get("/api/v1/plugins/entry", params={"id": "equitysi/demo"})
     assert [p for p, _etag in world.raw.requests].count(path) == 1
     world.clock.after(FRESH_SECONDS + 1)
-    world.client.get("/api/v1/plugins/entry", params={"id": "demo"})
+    world.client.get("/api/v1/plugins/entry", params={"id": "equitysi/demo"})
     asked = [etag for p, etag in world.raw.requests if p == path]
     assert len(asked) == 2 and asked[0] is None and asked[1] is not None
