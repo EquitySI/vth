@@ -1,6 +1,6 @@
 # Demo-only mode
 
-`VT_DEMO_ONLY=1` makes `vth` talk only to three demo endpoints, and refuse everything else before a
+`VT_DEMO_ONLY=1` makes `vth` talk only to these demo endpoints, and refuse everything else before a
 connection opens:
 
 | Connector | Host |
@@ -8,6 +8,7 @@ connection opens:
 | `binance-demo` | `demo-api.binance.com` (Binance Demo Trading, spot) |
 | `binance-sandbox` | `testnet.binance.vision` (the Binance spot testnet) |
 | `dnse-sandbox` | `sb-openapi.dnse.com.vn` (the [DNSE sandbox](https://developers.dnse.com.vn/docs/guide/sandbox/)); its WebSocket host is `ws-sb-openapi.dnse.com.vn` |
+| `dnse-lightspeed-api-v2-sandbox` | the same two hosts, through the plugin `kimnt93.dnse-lightspeed-api-v2` |
 
 `vth` opens no WebSocket to a broker today. The DNSE one is on the list so that a later order stream passes
 the same check: `wss`, port 443, that exact host. A WebSocket to any other host is refused.
@@ -31,7 +32,7 @@ vth config show --json     # "demo_only": true
 
 Unset, empty, `0`, `false`, `no` and `off` leave the mode off, which is the default and changes
 nothing. Any other value turns it on, so a typo never leaves it off by mistake. A
-[live session](cli/15_live_session.md) runs on the three connectors above only, with or without it. The variable is
+[live session](cli/15_live_session.md) runs on the connectors above only, with or without it. The variable is
 read when a command, the server or a live session starts: set it before you start them.
 
 ## What it refuses
@@ -45,8 +46,8 @@ Every refusal is `CONNECTOR_HALTED` (exit code 1, HTTP 422 from the API) with
 - **Any other URL**, even for those connectors: `http://`, a port other than 443, a user name in
   the URL, a trailing dot, an IP address, `localhost`, a longer or look-alike name, and a redirect to
   another host.
-- **A connector class that is not the one `vth` ships** for those ids, for example one loaded
-  through `VT_CONNECTORS`.
+- **A connector class that is not the one `vth` ships** for those ids or the one of the official plugin,
+  for example one loaded through `VT_CONNECTORS`.
 - **`vth connectors add` of a `LIVE` account** (`CONNECTOR_CONFIG`, field `environment`) or of
   another connector (field `connector`).
 - **`vth connectors enable ... --live`** on a `LIVE` account.
@@ -54,6 +55,10 @@ Every refusal is `CONNECTOR_HALTED` (exit code 1, HTTP 422 from the API) with
 `vth connectors submit`, `vth live run --live`, `vth exec run --live` and the API's order route all
 send through the same checks. A dry run on a refused account answers `would_submit: false` with the
 check `demo_endpoint` false, and builds no connector.
+
+With the mode on or off, `vth` first asks whether the connector may order at all
+([Connectors, section 4.1](cli/11_connectors.md#41-who-may-order)). A connector that only reads is refused
+there, with `details.reason = "orders_refused"` and `details.guard = "order_right"`.
 
 ## Example
 

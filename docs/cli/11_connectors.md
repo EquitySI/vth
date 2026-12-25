@@ -19,7 +19,7 @@ also streams with `--ndjson`.
 
 | Command | What it does | Schema |
 |---|---|---|
-| `list` | Registered connectors with fields, auth steps and capabilities | `vt.connectors.list.v1` |
+| `list` | Registered connectors with fields, auth steps and capabilities; a plugin that could not be loaded is listed with its `error` | `vt.connectors.list.v1` |
 | `show <id>` | One connector descriptor | `vt.connectors.show.v1` |
 | `add <id> --account NAME --env sandbox\|live [--fields-file PATH\|-] [--fields-env-file PATH] [--field k=v ...] [--caps-currency C]` | Create an account and store its fields encrypted | `vt.connectors.change.v1` |
 | `accounts` | Every account of the home, redacted | `vt.connectors.accounts.v1` |
@@ -195,8 +195,9 @@ failing check named in `details.guard` (or `details.field`):
 
 | Check | Needed for a real submit |
 |---|---|
+| `order_right` | The connector may order ([4.1](#41-who-may-order)). |
 | `halt` | No halt file (`vth connectors halt` / `resume`). |
-| `live_enabled` | A `LIVE` account needs `live_enabled` (`enable`). A `SANDBOX` account does not. |
+| `live_enabled` | A `LIVE` account, and an `okx-sandbox` or `bybit-sandbox` account, needs `live_enabled` (`enable`). Another `SANDBOX` account does not. |
 | `max_order_value` | Every account needs a cap: `vth connectors enable <id>:<account> --max-order-value N --caps-currency C`. Without it the error says `has no max_order_value`. |
 | `caps_currency` | The caps are amounts in the account's `caps_currency`, and the order's symbol must be quoted in it exactly (Spec 33 D8). No currency set is `CONNECTOR_CONFIG` on field `caps_currency`, refused before any venue read; a symbol quoted in another currency (ETHBTC on an account in USDT) is `ORDER_CONSTRAINT` on field `caps_currency`. Nothing is converted: USDT, USDC and USD are three currencies. |
 | `authenticated` | A live session (`auth`). |
@@ -208,9 +209,9 @@ failing check named in `details.guard` (or `details.field`):
 | `send_journal` | The account's send journal reads and writes cleanly; listed only when it fails, and then nothing is sent (Spec 33 section 5.6). |
 | `order_audit` | For an id the send journal does not hold: every line of the order audit is a complete row, or a person has checked it. Listed only when it fails, and then this call sends nothing (Spec 33 section 5.6). |
 
-So a `SANDBOX` account sends with a cap and without `live_enabled`, and a `LIVE` account needs
-`live_enabled` **and** the cap. Enabling a `LIVE` account also needs `--live --i-understand-live-risk`.
-The halt file, `live_enabled`, the cap and the caps currency are read again right before the send. Every submit and cancel
+So a `SANDBOX` account of `binance-demo`, `binance-sandbox` or a DNSE sandbox sends with a cap and without
+`live_enabled`, and a `LIVE`, `okx-sandbox` or `bybit-sandbox` account needs `live_enabled` **and** the cap. Enabling a `LIVE` account also needs `--live --i-understand-live-risk`.
+The right to order, the halt file, `live_enabled`, the cap and the caps currency are read again right before the send. Every submit and cancel
 appends one row to `$VT_HOME/connectors/<connector>-<account>.orders.jsonl`; `orders` shows it.
 A `MARKET` `--order` may also carry `reference_price` (a decimal string); the explicit
 `--reference-price` wins when both are given. It is a floor: it can raise the value the service reads
@@ -275,6 +276,30 @@ vth connectors submit fake:main --order - --live --json <<<'{"client_order_id":"
 ```
 
 Quantities and prices are decimal strings; a JSON number such as `0.01` is refused.
+
+### 4.1 Who may order
+
+`vth` itself decides which connector may place an order; nothing in a plugin, a setting or an account can
+add one ([Spec 33](../../specs/33_LIVE_CONNECTORS.md) section 14.11).
+
+| Connector | Orders |
+|---|---|
+| `binance-demo`, `binance-sandbox`, `dnse-sandbox`, `dnse-lightspeed-api-v2-sandbox` | on the demo host, with a cap |
+| `okx-sandbox`, `bybit-sandbox` | after `enable` |
+| `binance`, `okx`, `bybit`, `dnse`, `ssi`, `equitysi-demo-connector` | after `enable`, with the official plugin |
+| every other connector | none: it reads the account |
+
+`submit --live`, `cancel` and `enable` on a connector that only reads exit 1 with `CONNECTOR_HALTED`,
+`details.reason` `orders_refused`, and send nothing:
+
+```text
+The connector 'dnse-lightspeed-api-v2' reads the live account only. Nothing was sent. Use the broker's
+own app to place or cancel an order.
+```
+
+The official plugin must be installed from the catalog (`vth plugins install <package>`) and be unchanged:
+one from a folder, or with a changed file, reads the account and places no order. The message then says
+why. After an update of a plugin, start `vth serve` again.
 
 ### DNSE's sandbox has no market data
 
