@@ -284,7 +284,10 @@ def test_a_worker_that_is_away_or_busy_skips_the_run_and_nothing_else_takes_it(
 ) -> None:
     fund.command("hello", HELLO)
     fund.schedule("hello")
-    client.submit(fund.main_home, fund.node, "jb_0000000000bb", _spec(sleep=20))
+    # It runs until the cancel below: a job that ends by itself frees the worker for the run when
+    # the start of the run gets there later than that.
+    other = _spec(sleep=600, timeout_s=600)
+    client.submit(fund.main_home, fund.node, "jb_0000000000bb", other)
     sent.clear()
     _runner, _started, end = fund.start("hello", start_wait=0.01)
     run = end()
