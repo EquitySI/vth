@@ -645,6 +645,37 @@ async def test_a_priced_row_that_is_no_child_of_the_plan_sends_nothing(
     assert writes(service) == 0
 
 
+def test_a_child_is_repeated_from_the_first_row_of_its_own_parent(tmp_path: Path) -> None:
+    """One file holds every parent of the account."""
+    slices = (Slice(0, T0, Decimal("0.3"), PriceRule.TOUCH_JOIN, None),)
+    journal = ExecJournal(tmp_path / "one.exec.jsonl")
+    for parent_id, price in (("other", "1"), ("exec-1", "2"), ("exec-1", "3")):
+        journal.append(
+            {
+                "row": "slice_priced",
+                "parent_id": parent_id,
+                "index": 0,
+                "qty": "0.3",
+                "price": price,
+                "order_type": "LIMIT",
+                "tif": "GTC",
+            }
+        )
+        journal.append(
+            {
+                "row": "slice_sent",
+                "parent_id": parent_id,
+                "client_order_id": f"{parent_id}-0000",
+                "order_status": "NEW",
+            }
+        )
+    rows = journal.read()
+    assert journal.priced(rows, "exec-1", slices) == {
+        0: Child(0, Decimal("0.3"), Decimal("2"), OrderType.LIMIT, TimeInForce.GTC)
+    }
+    assert journal.sent(rows, "exec-1") == {"exec-1-0000": "NEW"}
+
+
 def test_a_row_is_whole_on_disk_when_a_write_takes_a_part(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
