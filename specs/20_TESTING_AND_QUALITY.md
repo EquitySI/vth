@@ -173,34 +173,44 @@ Tests must not use real market data. Only the committed synthetic sample and fix
 | The package `vector_trading/` as a whole | 85% | `.github/workflows/check_coverage.py` on `pytest --cov` output |
 | Its subpackages named in `check_coverage.py` (for example `cli` 75%) | the floor listed there | `.github/workflows/check_coverage.py` |
 
-**[CI]** The `rust` job of `ci.yml` runs `make coverage-rust` and the `coverage` job runs
-`check_coverage.py`; a pull request fails below these numbers. `make check` runs neither. Coverage is
+**[CI]** The `coverage-rust` jobs of `ci.yml` run `make coverage-rust`, one crate each, and the
+`coverage` job runs `check_coverage.py`; a pull request fails below these numbers. `make check` runs neither. Coverage is
 a floor, not a goal: a module at 100% without the invariants of section 4 is not well tested.
 
 ## 9. CI pipeline
 
-The workflows are in `.github/workflows/`. The checks of `ci.yml` on the pull request are the gate:
-before a push, a developer runs the tests of what changed, not the whole suite. The web, browser,
-app and mobile steps are not part of it, so a change to those files runs its own step locally
-(`make check-web`, `make check-apps`, `make web-e2e`, `make mobile-e2e`):
+The workflows are in `.github/workflows/`. The checks of the pull request are the gate: before a
+push, a developer runs the tests of what changed, not the whole suite. Together the checks cover
+`make check-all` except the logic gate ([Spec 43](43_LOGIC_PROOF.md)), which runs locally.
+
+Every workflow of a pull request starts on every pull request. Its `changes` job compares the merge
+commit with its base, and a job whose files did not change is skipped, which counts as passed. A
+job that runs as a matrix behind such a filter has one more job that sums up its parts (`web-e2e`,
+`tui`): that one is the check to require, not the parts.
 
 | Workflow, job | Trigger | Steps |
 |---|---|---|
 | `ci.yml` `lint` | Pull request | `ruff format --check .`, `ruff check .`, `python scripts/check_names.py` |
 | `ci.yml` `types` | Pull request | `mypy vector_trading` |
-| `ci.yml` `rust` | Pull request | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check bans licenses sources`, `make coverage-rust`, `cargo deny check advisories` |
+| `ci.yml` `rust` | Pull request | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` |
+| `ci.yml` `coverage-rust` | Pull request | `make coverage-rust`, one job for each crate |
+| `ci.yml` `dependencies` | Pull request | `cargo deny check bans licenses sources` |
+| `ci.yml` `advisories` | Pull request that changes a `Cargo.toml`, `Cargo.lock` or `deny.toml` | `cargo deny check advisories` |
 | `ci.yml` `test` | Pull request and push to `main`, Python 3.12 | In parts by folder and first letter that run at the same time: `pip install -e '.[dev]'` (builds the extension), `pytest -n 4 -m "not slow and not perf and not reference and not network"` with coverage; one part also runs the tests marked `serial` alone and `make check-stubs` |
 | `ci.yml` `coverage` | After every part of `test` | The coverage of all parts combined, `check_coverage.py` |
-| `nightly.yml` | Daily and by hand | `pytest` with `slow`, with `perf`, with the large `hypothesis` profile and with `integration`; the tests on Python 3.11 |
-| `web.yml` | Pull request that changes `web/` | `npm ci`, `npm run check` |
+| `nightly.yml` | Daily and by hand | The parts of `test` on Python 3.11, and on 3.12 with the large `hypothesis` profile; `pytest` with `slow`, with `perf` and with `integration`; `cargo deny check advisories` |
+| `web.yml` `web` | Pull request that changes `web/` | `npm ci`, `npm run check` |
+| `web.yml` `web-e2e` | Pull request that changes `web/`, the package, a crate or `alphas/` | `make web-e2e`, split by spec file into parts that run at the same time |
+| `web.yml` `mobile-e2e` | Pull request that changes `apps/mobile/`, the package, a crate or `alphas/` | `make mobile-e2e` |
 | `docs.yml` | Pull request that changes `README.md` or `skills/` | `vth --help` and an import of the package |
-| `apps-tui.yml`, `apps-desktop.yml` | Pull request that changes `apps/tui/` or `apps/desktop/` | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (`--lib` for the desktop app) of that app |
+| `apps-tui.yml` `tui` | Pull request that changes `apps/tui/` | On Linux, macOS and Windows: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` |
+| `apps-desktop.yml` `desktop`, `allowlist` | Pull request that changes `apps/desktop/` or the package | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib`; the committed command allow-list matches the CLI |
 | `release.yml` | A pushed `v*` tag, or by hand (dry run by default) | Build the wheels, the desktop installers and the terminal UI binaries and attach them to a GitHub release |
 | `mobile-release.yml` | A published release or a pushed `mobile-v*` tag | Build the phone app and attach it to the release |
 
-`make check` runs the steps of `lint`, `types` and `rust` without the coverage floors and the
-advisories, and `pytest` without the stubs and the coverage gate (Spec 19 section 1). A pull request
-needs the triggered jobs green and one approving review from the owning lane.
+`make check` runs the steps of `lint`, `types`, `rust` and `dependencies`, and `pytest` without the
+stubs and the coverage gate (Spec 19 section 1). A pull request needs its checks green and one
+approving review from the owning lane.
 
 ## 10. Performance tests
 
