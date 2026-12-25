@@ -141,9 +141,10 @@ jobs:
       - name: Advisories
         run: cargo deny check advisories
 
-  # The suite in parts that run at the same time, split by folder. `other` takes everything outside
-  # the named folders and `python-2` everything `python-1` does not name, so a new file is in
-  # exactly one part.
+  # The suite in parts that run at the same time, split by folder and by first letter, each about
+  # 12 minutes at most, because a build without a cache takes 12 more. `other` takes everything
+  # outside the named folders, and `cli-2` and `python-3` what the parts before them do not name,
+  # so a new file is in exactly one part.
   test:
     name: test (${{ matrix.python-version }}, ${{ matrix.part.name }})
     timeout-minutes: 30
@@ -156,12 +157,16 @@ jobs:
         part:
           - name: api
             tests: tests/api
-          - name: cli
-            tests: tests/cli
+          - name: cli-1
+            tests: tests/cli/test_[a-c]*.py
+          - name: cli-2
+            tests: tests/cli --ignore-glob=tests/cli/test_[a-c]*.py
           - name: python-1
             tests: tests/python/test_[a-e]*.py
           - name: python-2
-            tests: tests/python --ignore-glob=tests/python/test_[a-e]*.py
+            tests: tests/python/test_[f-p]*.py
+          - name: python-3
+            tests: tests/python --ignore-glob=tests/python/test_[a-p]*.py
           - name: other
             tests: tests --ignore=tests/api --ignore=tests/cli --ignore=tests/python
     env:
