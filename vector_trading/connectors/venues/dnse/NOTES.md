@@ -426,6 +426,15 @@ the signature of every request it receives.
   under that id still has the symbol, side, quantity and price that were sent. An order sent from
   elsewhere is `dnse-<venue id>` and cannot be cancelled by a client id. This holds on both
   environments.
+- **An order whose answer was lost** (`find_order`). It has no DNSE id here, so it is looked for by
+  content in the order book: every page of it, NORMAL STOCK orders with the symbol, side, quantity and
+  price that were sent, `createdDate` not before the send, without the orders this home knows by DNSE's
+  id. One is the order, two or more are `ORDER_UNKNOWN`, reason `ambiguous`. An `orderType` that is not
+  known counts as LIMIT, as in every other read, because it proves no other order. The book lists the
+  orders of today, and a day begins at 00:00 in UTC+7: an order sent before that is `day_over` without a
+  request. Assumed, not documented: a new order is in the book within 90 s, and `createdDate` is the time
+  at which DNSE took the order. An equal order that another program sent after a lost one cannot be told
+  from it.
 - **Hardcoded tick/lot/cap.** The pinned document publishes no per-instrument tick, lot or cap;
   the 100 VND tick, 100-share lot and 500,000-share HOSE cap are exchange-wide constants. A valid
   HOSE price below 50,000 VND on the finer 10/50 VND tick can be refused locally. Nothing off-tick
