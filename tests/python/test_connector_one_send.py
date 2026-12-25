@@ -1077,3 +1077,25 @@ def test_two_processes_that_store_the_token_at_once_leave_one_usable_session(
             assert await svc.open_orders(TARGET) == []
 
     asyncio.run(after())
+
+
+@sync
+async def test_an_agents_refused_order_leaves_the_id_free_for_a_person(tmp_path: Path) -> None:
+    """The last check of an agent's order (FINAL-54) comes before the send journal. The stored
+    account is a demo one, but the open connector is not the class core ships for it."""
+    home, book = tmp_path / "home", tmp_path / "book"
+    await ready(home, book)
+    async with service(home, book) as person:
+        await sign_in(person)
+        kinds = {"dnse-sandbox": venue_class(book)}
+        async with ConnectorService(
+            home, clock=lambda: T0, connectors=kinds, actor="bot:analyst"
+        ) as agent:
+            with pytest.raises(ConnectorError) as refused:
+                await agent.submit(TARGET, ORDER, dry_run=False)
+        assert refused.value.details["guard"] == "demo_endpoint"
+        assert received(book) == []
+        assert list(person.send_journal(TARGET).read()) == []
+        sent = await person.submit(TARGET, ORDER, dry_run=False)
+    assert sent["ack"]["duplicate"] is False
+    assert len(received(book)) == 1

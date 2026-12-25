@@ -326,7 +326,7 @@ async def test_the_log_merges_orders_and_events_newest_first(tmp_path: Path, clo
 async def test_an_item_holds_what_its_row_holds_and_null_elsewhere(
     tmp_path: Path, clock: Clock
 ) -> None:
-    svc = build(tmp_path, clock, actor="bot:ops")
+    svc = build(tmp_path, clock, actor="device:phone")
     svc.add_account(KEY, environment="sandbox", fields=CREDS, caps_currency="USDT")
     await svc.auth(KEY)
     svc.enable_live(KEY, max_order_value="10000", caps_currency="USDT")
@@ -343,7 +343,7 @@ async def test_an_item_holds_what_its_row_holds_and_null_elsewhere(
     assert sent["currency"] == "USDT"
     assert sent["order_value"] is not None
     assert sent["price_source"] in {"bid", "ask", "reference_price", "limit"}
-    assert sent["error"] is None and sent["reason"] is None and sent["actor"] == "bot:ops"
+    assert sent["error"] is None and sent["reason"] is None and sent["actor"] == "device:phone"
     refused = items["refused"]
     assert refused["error"] == "CONNECTOR_HALTED"
     assert refused["client_order_id"] == "c2"
