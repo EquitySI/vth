@@ -610,6 +610,8 @@ LINES = drawn(a_line)
     Line("connectors orders", ("connectors", "orders", KEY, "binance:main"), "worker", "local"),
     Line("connectors fills", ("connectors", "fills", "binance:main"), "worker", "schedule"),
     Line("connectors log", ("connectors", "log", "--home", "elsewhere", KEY), "head", "local"),
+    Line("connectors fills", ("connectors", "fills", KEY), "worker", "remote"),
+    Line("exec run", ("exec", "run", "--help"), "chief", "remote"),
 )  # fmt: skip
 def test_agt_r2_a_command_line_is_let_through_only_for_the_demo_account_it_uses(case: Line) -> None:
     """Either the answer is the one of before, or the command runs on ``KEY`` and on nothing else, or
