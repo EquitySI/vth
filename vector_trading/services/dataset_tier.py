@@ -28,10 +28,10 @@ def item_fields(item_id: str | None) -> dict[str, Any]:
     """``{tier, owner, plugin}`` of the dataset installed from the item ``item_id``
     (``owner/name``), by its install record; the fields of :data:`NOT_INSTALLED` for None or a
     malformed id. An id without a record names no source, so it is not official."""
-    from vector_trading.services import plugin_datasets
-
     if not item_id or "/" not in item_id:
         return dict(NOT_INSTALLED)
+    from vector_trading.services import plugin_datasets  # loads polars: not for ``profiles list``
+
     return _fields(item_id, plugin_datasets.record_of(item_id))
 
 
