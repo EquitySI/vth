@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import pathlib
 import shutil
 import stat
+import threading
 from collections.abc import Callable, Iterator
 
 import jedi
@@ -28,21 +30,41 @@ def _cut(file: pathlib.Path) -> None:
     file.write_bytes(file.read_bytes()[: file.stat().st_size // 2])
 
 
-@pytest.fixture(autouse=True)
-def person(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[pathlib.Path]:
-    """A home folder of the test's own, with a Jedi cache that belongs to other programs."""
-    home = tmp_path / "person"
+def _wait_for_warm_ups() -> None:
+    """An app of an earlier test leaves its warm-up running, or on its way to the lock."""
+    for thread in threading.enumerate():
+        if thread.name.endswith(f"({completion.warm_up.__name__})"):
+            thread.join(60)
+            assert not thread.is_alive()
+
+
+@contextlib.contextmanager
+def _home_of_a_person(home: pathlib.Path) -> Iterator[pathlib.Path]:
+    """Live in ``home``, with a Jedi cache that belongs to other programs and stays untouched."""
     theirs = home / ".cache" / "jedi" / "theirs.pkl"
     theirs.parent.mkdir(parents=True)
     theirs.write_bytes(b"not ours")
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("USERPROFILE", str(home))
-    monkeypatch.setattr(jedi.settings, "cache_directory", str(theirs.parent))
-    _forget()
-    yield home
-    _forget()
+    _wait_for_warm_ups()
+    with pytest.MonkeyPatch.context() as patch:
+        # The settings of Jedi are of the whole process: they change only between two requests.
+        with completion._JEDI_LOCK:
+            patch.setenv("HOME", str(home))
+            patch.setenv("USERPROFILE", str(home))
+            patch.setattr(jedi.settings, "cache_directory", str(theirs.parent))
+            _forget()
+        yield home
+        with completion._JEDI_LOCK:
+            _forget()
+            patch.undo()
     assert [p.name for p in theirs.parent.iterdir()] == ["theirs.pkl"]
     assert theirs.read_bytes() == b"not ours"
+
+
+@pytest.fixture(autouse=True)
+def person(tmp_path: pathlib.Path) -> Iterator[pathlib.Path]:
+    """A home folder of the test's own."""
+    with _home_of_a_person(tmp_path / "person") as home:
+        yield home
 
 
 @pytest.fixture
@@ -198,3 +220,29 @@ def test_without_a_cache_folder_the_completion_still_answers(
 ) -> None:
     (person / ".vector-trading").write_text("a file where the folder should be")
     assert "rolling" in _labels(settings)
+
+
+@pytest.mark.parametrize("place", ["_prepare", "_completion_items"])
+def test_the_home_of_a_test_waits_for_the_warm_up_of_a_test_before_it(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, place: str
+) -> None:
+    """Every app starts a warm-up in a thread, and nothing ends it when the test of the app ends:
+    it can still be on its way to the lock, or in the middle of its request."""
+    inside, go_on = threading.Event(), threading.Event()
+    real = getattr(completion, place)
+
+    def held(*args: object) -> object:
+        inside.set()
+        assert go_on.wait(30)
+        return real(*args)
+
+    monkeypatch.setattr(completion, place, held)
+    warm_up = threading.Thread(target=completion.warm_up, daemon=True)
+    warm_up.start()
+    assert inside.wait(30)
+    threading.Timer(0.5, go_on.set).start()
+    with _home_of_a_person(tmp_path / "next"):
+        still_running = warm_up.is_alive()
+        go_on.set()
+        warm_up.join(30)
+    assert not still_running
