@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from tests.cli.conftest import Out
-from tests.cli.test_harness_program_caller import seed_harness
+from tests.cli.test_harness_program_caller import seed_harness, stand_in_harnesses
 from vector_trading.cli.main import app
 from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
@@ -90,10 +90,11 @@ class Fakes:
 
 
 @pytest.fixture
-def fakes(home: Path) -> Fakes:
+def fakes(home: Path, monkeypatch: pytest.MonkeyPatch) -> Fakes:
     bots = BotStore(home, lambda: datetime(2026, 11, 22, 5, 0, 0, tzinfo=UTC), departments=None)
     bots.ensure_father()
     fakes = Fakes(home)
+    stand_in_harnesses(monkeypatch, claude="9.9.9 (fake)", qwen="9.9.9 (fake)")  # turns are real
     bots.create("ab", name="AB", description="Test bot.", harness="claude", model="sonnet")
     return fakes
 
