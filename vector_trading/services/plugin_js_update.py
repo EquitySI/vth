@@ -86,9 +86,12 @@ def _update_one(
     if found.directory is None:
         raise ConfigError(f"{name} is not installed: {found.error or 'no files are installed.'}")
     if found.pinned and to is None:
+        # ``update`` and ``js-update`` both come here; each has its own option for the version
         raise ConfigError(
-            f"{name} is pinned to {found.current}: run js-unpin {name}, or name the version "
-            "with --to"
+            f"{name} is pinned to {found.current}: name the version, with "
+            f"vth plugins update {name} --version <version> or "
+            f"vth plugins js-update {name} --to <version>, or take the pin off with "
+            f"vth plugins unpin {name}"
         )
     wanted = None if to in (None, "latest") else _check_version(str(to))
     source = _source_of_update(name, found.record)
