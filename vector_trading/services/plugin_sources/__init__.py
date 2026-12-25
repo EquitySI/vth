@@ -276,7 +276,8 @@ class Inspected:
 
 def _manifest(source: str, folder: str, kind: str | None, text: str) -> PackageManifest:
     """The reviewed ``[tool.vth]`` of ``<folder>/pyproject.toml`` (CCR-37-3); ``kind`` is the
-    kind of the catalog row it must match, if any."""
+    kind of the catalog row it must match, if any. Only a repository of many plugins says the
+    kind of a package by its top folder."""
     from vector_trading.extensions.manifest import parse_package_manifest
 
     try:
@@ -285,7 +286,7 @@ def _manifest(source: str, folder: str, kind: str | None, text: str) -> PackageM
         raise ConfigError(
             f"{source} has no valid [tool.vth] manifest: {_clean(str(error), 300)}"
         ) from None
-    held = _FOLDER_KIND[folder.partition("/")[0]]
+    held = _FOLDER_KIND.get(folder.partition("/")[0], manifest.kind)
     if manifest.kind != held or (kind is not None and manifest.kind != kind):
         raise ConfigError(
             f"{source} is in {folder}, which holds {kind or held} packages, but its manifest "
@@ -354,11 +355,12 @@ class _Tree:
     above: str | None = None  # the folder, or a folder above it, is no folder (its mode)
     links: list[str] = field(default_factory=list)  # symbolic links under the folder
     names: list[str] = field(default_factory=list)  # every file under the folder
+    oids: dict[str, str] = field(default_factory=dict)  # the same files -> blob id
 
 
 def _tree(text: str, folder: str | None = None) -> _Tree:
-    """``root`` and ``blobs`` are those of ``folder`` (default: the repository root); the
-    whole-commit facts (submodule, .gitmodules, .gitattributes) are of every path."""
+    """``root`` and ``blobs`` are those of ``folder`` (default, and ``""``: the repository root);
+    the whole-commit facts (submodule, .gitmodules, .gitattributes) are of every path."""
     tree = _Tree()
     for record in filter(None, text.split("\0")):
         meta, _, path = record.partition("\t")
@@ -372,12 +374,13 @@ def _tree(text: str, folder: str | None = None) -> _Tree:
         if folder is not None:
             if path == folder or folder.startswith(path + "/"):
                 tree.above = mode
-            if not path.startswith(folder + "/"):
+            if folder and not path.startswith(folder + "/"):
                 continue
-            path = path[len(folder) + 1 :]
+            path = path[len(folder) + 1 :] if folder else path
             if mode == "120000":
                 tree.links.append(path)
         tree.names.append(path)
+        tree.oids[path] = oid
         top, below, _ = path.partition("/")
         tree.root[top] = "040000" if below else mode
         if not below:
@@ -415,7 +418,8 @@ def _clone(
     """vth's own clone of ``url`` (blobs on demand, nothing checked out): yields the clone's path,
     the commit's tree (with ``folder`` as its root when given) and a reader of one blob. It has
     refused the commit if no branch and no tag of ``url`` holds it, a submodule, a ``.gitmodules``
-    (with ``folder``: at any depth) and a ``folder`` that is no folder of the commit."""
+    (with ``folder``: at any depth) and a ``folder`` that is no folder of the commit. ``""`` is the
+    root, under the rules of a folder."""
     source = f"{url} at {commit}"
     with tempfile.TemporaryDirectory(prefix="vth-plugin-look-") as tmp:
         look = str(Path(tmp) / "look")
@@ -469,27 +473,33 @@ def _inspect(
     """Read the source before pip runs (step 3); raises the refusals of section 10.
 
     With ``folder`` (a URL source, CCR-37-3) every read is of ``<folder>/pyproject.toml`` and
-    the files under ``<folder>``, the whole-commit checks stay, and the ``[tool.vth]`` manifest
-    is read and returned; ``kind`` is the manifest kind a catalog row requires."""
+    the files under ``<folder>`` (``""``: the root of the repository), the whole-commit checks
+    stay, and the ``[tool.vth]`` manifest is read and returned; ``kind`` is the manifest kind a
+    catalog row requires. A local folder of a package outside the catalog has that manifest too."""
     if path is not None:
         _check_root(str(path), _folder_root(path))
         text = (path / "pyproject.toml").read_text(encoding="utf-8", errors="replace")
         version = _check_pyproject(spec, str(path), text)
-        refuse_compiled(str(path), folder_names(path), text)
-        return Inspected(None, version)
+        names = folder_names(path)
+        refuse_compiled(str(path), names, text)
+        if link := next((name for name in names if (path / name).is_symlink()), None):
+            raise ConfigError(f"{path} holds a symbolic link: {_clean(link, 100)}")
+        listed = spec in _pm().CATALOG
+        return Inspected(None if listed else _manifest(str(path), "", None, text), version)
     if url is None or commit is None:
         raise ConfigError("give exactly one of --url and --path")
     source = f"{url} at {commit}"
     with _clone(url, commit, folder) as (look, tree, blob):
         if tree.links:
+            where = f" under {folder}" if folder else ""
             raise ConfigError(
-                f"{source} holds a symbolic link under {folder}: {_clean(tree.links[0], 100)}"
+                f"{source} holds a symbolic link{where}: {_clean(tree.links[0], 100)}"
             )
         _check_root(source, tree.root)
         # what git applies to pyproject.toml when pip checks it out (the commit's attributes
         # and the person's): none may change its text, line ends aside
         names = ["check-attr", "-z", "--source", commit, *_CONTENT_ATTRIBUTES]
-        target = f"{folder}/pyproject.toml" if folder is not None else "pyproject.toml"
+        target = f"{folder}/pyproject.toml" if folder else "pyproject.toml"
         done = _run(["git", "-C", look, *names, "--", target], timeout=FETCH_TIMEOUT)
         if done.returncode != 0:
             raise _git_failed(url, done)
@@ -519,15 +529,13 @@ def _announce(
     found: Inspected,
     notice: Callable[[str], None],
 ) -> None:
-    """The notice of step 3, before pip runs: the source, and for a folder the manifest."""
-    if url is None:
-        notice(f"{spec.name}: folder {path}")
-        return
-    notice(f"{spec.name}: {url} at {commit}")
+    """The notice of step 3, before pip runs: the source, and the manifest when it was read."""
+    notice(f"{spec.name}: " + (f"folder {path}" if url is None else f"{url} at {commit}"))
     if found.manifest is None:
         return
     m = found.manifest
-    notice(f"folder: {folder}")
+    if folder:
+        notice(f"folder: {folder}")
     notice(f"kind: {m.kind} (contract revision {m.contract_revision})")
     notice(f"hosts: {', '.join(m.hosts) or 'none'}")
     notice(f"sends: {m.sends}")

@@ -27,6 +27,8 @@ from vector_trading.services import (
 NAME = "demo"
 #: The full id: an install from an address or a folder takes no bare name.
 ID = f"equitysi/{NAME}"
+#: The same page from an address that is not EquitySI's, which gives no ``equitysi`` name.
+MINE = f"kimnt93/{NAME}"
 KEEP = "The symbols you chart, to the stream."
 
 
@@ -205,7 +207,7 @@ def test_a_version_number_is_not_reused_for_another_commit(git: Path, tmp_path: 
     first = _head(repo)
     git = repo.as_uri()
     plugin_js_versions.js_install(
-        ID, url=git, commit=first, path=None, folder=NAME, dry_run=False,
+        MINE, url=git, commit=first, path=None, folder=NAME, dry_run=False,
         notice=_notice, progress=_progress,
     )  # fmt: skip
     (repo / NAME / "index.html").write_text("<p>changed</p>\n")
@@ -213,12 +215,12 @@ def test_a_version_number_is_not_reused_for_another_commit(git: Path, tmp_path: 
     second = _head(repo)
     with pytest.raises(ConfigError, match="bump the version"):
         plugin_js_versions.js_install(
-            ID, url=git, commit=second, path=None, folder=NAME, dry_run=False,
+            MINE, url=git, commit=second, path=None, folder=NAME, dry_run=False,
             notice=_notice, progress=_progress,
         )  # fmt: skip
-    assert (_ver(root, "1.0.0") / "index.html").read_text() == "<p>1.0.0</p>\n"
-    assert json.loads((_ver(root, "1.0.0") / "install.json").read_text())["commit"] == first
-    assert not [p for p in (_dir(root)).iterdir() if p.name.startswith(".")]
+    assert (_ver(root, "1.0.0", MINE) / "index.html").read_text() == "<p>1.0.0</p>\n"
+    assert json.loads((_ver(root, "1.0.0", MINE) / "install.json").read_text())["commit"] == first
+    assert not [p for p in (_dir(root, MINE)).iterdir() if p.name.startswith(".")]
 
 
 def test_a_path_install_does_not_replace_a_version_that_came_from_a_commit(
@@ -226,11 +228,11 @@ def test_a_path_install_does_not_replace_a_version_that_came_from_a_commit(
 ) -> None:
     repo = _repo(tmp_path / "repo", {f"{NAME}/{n}": t for n, t in _files("1.0.0").items()})
     plugin_js_versions.js_install(
-        ID, url=repo.as_uri(), commit=_head(repo), path=None, folder=NAME, dry_run=False,
+        MINE, url=repo.as_uri(), commit=_head(repo), path=None, folder=NAME, dry_run=False,
         notice=_notice, progress=_progress,
     )  # fmt: skip
     with pytest.raises(ConfigError, match="bump the version"):
-        _install(_write(tmp_path / "mine", "1.0.0"))
+        _install(_write(tmp_path / "mine", "1.0.0"), MINE)
 
 
 def test_the_same_commit_again_is_unchanged(git: Path, tmp_path: Path) -> None:
@@ -240,10 +242,10 @@ def test_the_same_commit_again_is_unchanged(git: Path, tmp_path: Path) -> None:
         "url": repo.as_uri(), "commit": _head(repo), "path": None, "folder": NAME,
         "dry_run": False, "notice": _notice, "progress": _progress,
     }  # fmt: skip
-    assert plugin_js_versions.js_install(ID, **args)["status"] == "changed"
-    done = plugin_js_versions.js_install(ID, **args)
+    assert plugin_js_versions.js_install(MINE, **args)["status"] == "changed"
+    done = plugin_js_versions.js_install(MINE, **args)
     assert done["status"] == "unchanged"
-    assert _versions(root) == ["1.0.0"]
+    assert _versions(root, MINE) == ["1.0.0"]
 
 
 def test_a_version_with_build_metadata_or_a_reserved_file_is_refused(
@@ -749,18 +751,18 @@ def test_update_from_a_git_source_follows_its_head(git: Path, tmp_path: Path) ->
     root = js_plugins.plugins_root()
     repo = _repo(tmp_path / "repo", {f"{NAME}/{n}": t for n, t in _files("1.0.0").items()})
     plugin_js_versions.js_install(
-        ID, url=repo.as_uri(), commit=None, path=None, folder=NAME, dry_run=False,
+        MINE, url=repo.as_uri(), commit=None, path=None, folder=NAME, dry_run=False,
         notice=_notice, progress=_progress,
     )  # fmt: skip
-    assert _update()["status"] == "unchanged"
+    assert _update(MINE)["status"] == "unchanged"
     for rel, text in _files("1.2.0").items():
         (repo / NAME / rel).write_text(text)
     _git(repo, "commit", "-qam", "1.2.0")
-    done = _update()
+    done = _update(MINE)
     assert (done["status"], done["after"]["version"], done["after"]["commit"]) == (
         "changed", "1.2.0", _head(repo),
     )  # fmt: skip
-    assert _versions(root) == ["1.0.0", "1.2.0"]
+    assert _versions(root, MINE) == ["1.0.0", "1.2.0"]
 
 
 def test_update_all_skips_pinned_plugins_and_reports_each(root: Path, tmp_path: Path) -> None:

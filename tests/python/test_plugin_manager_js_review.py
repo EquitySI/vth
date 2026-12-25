@@ -354,7 +354,7 @@ def test_a_person_sees_the_dry_run_and_its_review_on_the_command_line(
     args = [
         "plugins",
         "js-install",
-        f"equitysi/{NAME}",
+        f"kimnt93/{NAME}",
         "--url",
         repo.as_uri(),
         "--folder",
