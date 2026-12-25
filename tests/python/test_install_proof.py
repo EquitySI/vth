@@ -83,6 +83,10 @@ def test_the_folder_of_the_commit_is_the_one_the_catalog_lists(
     assert other is not None and "another folder" in other
 
 
+def test_the_official_repository_is_the_one_of_the_shipped_list() -> None:
+    assert install_proof.official_repositories() == {REPOSITORY}
+
+
 def _edit(package: InstalledPackage) -> None:
     (package.folder / "part_3.py").write_text("N = 30\n", encoding="utf-8")
 

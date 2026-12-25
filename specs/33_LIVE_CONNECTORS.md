@@ -1404,8 +1404,9 @@ raises `CONNECTOR_HALTED` (exit 1) with `details.reason = "orders_refused"` and
 **The proof of an install** (`install_proof.py`) holds when all of these do:
 
 - the class came from the entry point of the row's package, and the package has not changed since;
-- `direct_url.json` names the official plugin repository and a commit that the catalog copy on this
-  machine lists for the package, or the core's bundle record names the package at this version;
+- `direct_url.json` names the official plugin repository (the list that the core ships,
+  `data/plugin_sources.default.json`) and a commit that the catalog copy on this machine lists for the
+  package, or the core's bundle record names the package at this version;
 - every file of `RECORD` has its SHA-256, no module lies beside them that `RECORD` does not name, and the
   class and its bases outside the core come from those files.
 

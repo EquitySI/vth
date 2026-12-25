@@ -32,10 +32,10 @@ from typing import Any, Final
 
 __all__ = [
     "BUNDLE_FILE",
-    "OFFICIAL_REPOSITORY",
     "Bundled",
     "Origin",
     "bundled",
+    "official_repositories",
     "origin_of",
     "package_name",
     "problem",
@@ -43,9 +43,6 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
-
-#: The one repository an ordering package is installed from. Fixed in code.
-OFFICIAL_REPOSITORY: Final = "https://github.com/EquitySI/vth-community"
 
 #: The packages the core was shipped with; written by the release, read from the installed core.
 BUNDLE_FILE: Final = Path(__file__).resolve().parents[1] / "bundled_plugins.json"
@@ -131,6 +128,15 @@ def bundled(path: Path | None = None) -> tuple[Bundled, ...]:
         return ()
 
 
+def official_repositories() -> frozenset[str]:
+    """The repositories an ordering package is installed from: the list the core ships
+    (``data/plugin_sources.default.json``). It is data because the code names no repository (Spec
+    37 section 2); no command, setting or plugin changes it."""
+    from vector_trading.services.plugin_sources.registry import DEFAULT_LIST, parse_list
+
+    return frozenset(item["url"] for item in parse_list(DEFAULT_LIST.read_text(encoding="utf-8")))
+
+
 def _listed(package: str) -> Mapping[str, str | None]:
     """The commits the catalog copy on this machine lists for ``package``, each with its folder."""
     from vector_trading.services.plugin_packages import cached_entry
@@ -156,7 +162,7 @@ def _source_problem(
     if not isinstance(document, dict) or not isinstance(document.get("vcs_info"), dict):
         return "it was not installed from the official plugin repository"
     vcs = document["vcs_info"]
-    if vcs.get("vcs") != "git" or document.get("url") != OFFICIAL_REPOSITORY:
+    if vcs.get("vcs") != "git" or document.get("url") not in official_repositories():
         return "it was not installed from the official plugin repository"
     commit = vcs.get("commit_id")
     if not isinstance(commit, str) or _COMMIT.fullmatch(commit) is None:
