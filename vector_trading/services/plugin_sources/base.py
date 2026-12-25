@@ -60,13 +60,16 @@ class Asset:
 @dataclass(frozen=True)
 class Listing:
     """One item of a catalog: its id, the catalog line, the repository folder that holds its entry
-    text and assets, and the images the catalog lists for it."""
+    text and assets, and the images the catalog lists for it. ``readme`` says that the entry
+    describes itself in a ``README.md`` (a version 2 or 3 catalog), not in ``DESCRIPTION.txt`` and
+    ``CHANGELOG.md``."""
 
     id: str
     entry: CatalogEntry
     entry_dir: str
     cover: Asset | None
     screenshots: tuple[Asset, ...]
+    readme: bool = False
 
     @property
     def assets(self) -> tuple[Asset, ...]:

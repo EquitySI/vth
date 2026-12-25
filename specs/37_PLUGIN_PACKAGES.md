@@ -849,6 +849,16 @@ following redirects, submodules, Git LFS) needs a new outbound sentence from the
 > `profile.yaml`. Images and texts of an entry are read from `raw.githubusercontent.com` as above
 > (an image against the SHA-256 the catalog lists) and never fetched from another host.
 
+> **CCR-37-21: the README of a plugin and its pictures (FINAL-5111).** The owner confirmed this
+> outbound data on 2026-12-24, in these words:
+>
+> > when a person opens a plugin's detail page or runs `vth plugins entry`, the core sends HTTPS GETs to `raw.githubusercontent.com` (the host the catalog uses) for that plugin's `README.md` and the pictures it names, at the release commit or on `main`. Each carries the path, vth's fixed User-Agent and the machine's IP address, and on `main` the ETag of the copy. Nothing about the machine, the installed plugins, the usage or the datasets is sent. No other host is read; a redirect is refused.
+>
+> A README is read up to 128 000 bytes and a picture up to 400 000 bytes, 10 s per request, at most
+> 12 pictures of a README. What is read at a release commit is kept and not asked for again; a file
+> the host does not have is not asked for again for 10 minutes ([Spec 41](41_EXTENSION_INTERFACES.md)
+> sections 15.4 and 15.6).
+
 ## 13. Trust and the money path
 
 The live halves of the connectors (`connectors/venues/__init__.py` `KNOWN_HALVES`) and the external
