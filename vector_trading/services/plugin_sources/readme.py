@@ -19,6 +19,7 @@ from typing import Any, Final
 from vector_trading.errors import ConfigError
 from vector_trading.extensions.catalog import version_key
 from vector_trading.extensions.images import PICTURES_MAX
+from vector_trading.extensions.readme import FRONT_CHARS, FRONT_LEVELS, front_excess
 from vector_trading.extensions.release import VERSION
 from vector_trading.lazy import yaml
 from vector_trading.services.plugin_sources.base import Listing
@@ -27,6 +28,8 @@ __all__ = [
     "BODY_CHARS",
     "CHANGELOG_CHARS",
     "CHANGELOG_VERSIONS",
+    "FRONT_CHARS",
+    "FRONT_LEVELS",
     "PICTURE_PATH",
     "README",
     "Release",
@@ -38,7 +41,8 @@ __all__ = [
 ]
 
 README: Final = "README.md"
-#: The most characters of the body, and of the change log made from the front matter.
+#: The most characters of the body, and of the change log made from the front matter. The limits of
+#: the front matter itself are those of the entry checker, ``FRONT_CHARS`` and ``FRONT_LEVELS``.
 BODY_CHARS: Final = 8000
 CHANGELOG_CHARS: Final = 20000
 CHANGELOG_VERSIONS: Final = 200
@@ -123,9 +127,11 @@ def pictures(body: str) -> tuple[str, ...]:
 def changelog(front: str) -> str | None:
     """The ``changelog`` of the front matter as text: ``## <version>``, its note and an empty line,
     newest first, at most ``CHANGELOG_VERSIONS`` versions and cut at ``CHANGELOG_CHARS`` characters.
-    ``None`` when it has none, or when YAML cannot read the front matter."""
+    ``None`` when it has none, when the front matter is outside its limits (``front_excess``), or
+    when YAML cannot read it."""
     try:
-        notes = _notes(front)
+        # ``split`` keeps the last line end, which the checker does not count
+        notes = {} if front_excess(front.removesuffix("\n")) else _notes(front)
     except (yaml.YAMLError, RecursionError, ValueError):
         return None
     newest = sorted(notes, key=lambda version: (version_key(version), version), reverse=True)

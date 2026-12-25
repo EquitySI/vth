@@ -77,6 +77,10 @@ older vth shows as `other`; `vth plugins install <id> --version <version>` build
 source. An item's `kind` is `connector`, `execution`, `dataset` or `profile` (section 11). The table
 starts with Name, Id, Kind and Tier; with `--json` the name a person reads is `display_name`.
 
+Pages are not in the table. When some are installed, the text ends with a line that counts them and
+names the command that lists them (section 8), such as `3 pages are installed: vth plugins js-list`.
+The JSON has no such line.
+
 A plugin installed from an address or a folder shows that source: `git` with its address, commit and
 folder, or `folder` with its path. `update_available` and `yanked` compare with the catalog only.
 **`list` cannot say that a version installed from an address was yanked since**, because it asks no
