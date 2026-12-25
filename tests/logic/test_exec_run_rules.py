@@ -460,15 +460,15 @@ HALT = Story(EXTERNAL, 3, {("submit", 2): "halt"})
     Story("twap", 3, {("submit", 2): "cap"}),
     Story("twap", 2, {("submit", 1): "refused"}),
     Story("market", 1, {("start", 2): "slow"}, 2),
+    Story("twap", 1, {("decide", 1): "refuse", ("fills", 1): "halted"}),
 )
 def test_exe_r2_a_finished_or_halted_run_writes_nothing(story: Story) -> None:
     world = story.play()
     wrong = next(filter(None, map(broken_end, attempts(world))), "") or broken_skip(world)
     assert not wrong, f"EXE-R2: {story.text()}, expected {wrong}"
     for attempt in world.book.attempts:
-        halted = any(
-            error["code"] == "CONNECTOR_HALTED" for error in attempt.report.get("errors", ())
-        )
+        cause = attempt.report.get("errors", [])[-1:]  # what stopped the run is its last error
+        halted = [error["code"] for error in cause] == ["CONNECTOR_HALTED"]
         assert attempt.end not in FINAL or attempt.report["halted"] == halted, story.text()
 
 
