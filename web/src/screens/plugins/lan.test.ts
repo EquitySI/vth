@@ -18,7 +18,7 @@ const refused = {
 const answers: Record<string, unknown> = {
   "/api/v1/plugins/catalog?kind=all": { schema: "vt.plugins.catalog.v1", entries: [] },
   "/api/v1/plugins/changes": { schema: "vt.plugins.changes.v1", local: false },
-  "/api/v1/plugins/entry?id=equitysi%2Fyahoo-chart": { id: "equitysi/yahoo-chart" },
+  "/api/v1/plugins/entry?id=equitysi%2Fyahoo-chart&version=1.1.0": { id: "equitysi/yahoo-chart" },
   "/api/v1/plugins/changes/jobs/j1": { state: "running" },
   "/api/v1/plugins-js": { items: [] },
   "/api/v1/plugins-js/equitysi/yahoo-chart/datasets": [],
@@ -59,7 +59,7 @@ describe("the Plugins page on a plain-http LAN address", () => {
     const server = lanServer();
     vi.stubGlobal("fetch", server);
     await expect(pluginsApi.offers()).resolves.toMatchObject({ local: false });
-    await expect(pluginsApi.entry("equitysi/yahoo-chart")).resolves.toMatchObject({ id: "equitysi/yahoo-chart" });
+    await expect(pluginsApi.entry("equitysi/yahoo-chart", { version: "1.1.0" })).resolves.toMatchObject({ id: "equitysi/yahoo-chart" });
     await expect(pluginsApi.job("j1")).resolves.toMatchObject({ state: "running" });
     await expect(pluginsApi.installedJs()).resolves.toEqual([]);
     await expect(listJsPlugins()).resolves.toEqual([]);
