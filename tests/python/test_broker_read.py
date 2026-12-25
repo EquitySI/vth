@@ -332,7 +332,7 @@ def test_the_official_plugin_reads_accounts_snapshot_and_touch(
     )
     assert touch.json()["bid"] == "30990"
     bare = client.get("/api/v1/broker-read/accounts", params={"plugin": "account"})
-    assert bare.json() == rows
+    assert bare.status_code == 422, "a bare name does not say whose page it is"
 
 
 @pytest.mark.parametrize(

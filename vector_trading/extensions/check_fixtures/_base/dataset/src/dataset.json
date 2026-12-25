@@ -1,0 +1,19 @@
+{
+  "schema": "vth.dataset.v2",
+  "version": "1.0.0",
+  "requests": [
+    {
+      "source": "binance",
+      "market": "spot-usdt",
+      "interval": "1d",
+      "symbols": [
+        "BTCUSDT"
+      ],
+      "start": "2024-01-01"
+    }
+  ],
+  "hosts": [
+    "https://data-api.binance.vision"
+  ],
+  "sends": "The symbol and the dates, to the Binance market-data mirror."
+}

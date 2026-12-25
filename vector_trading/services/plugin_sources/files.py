@@ -13,12 +13,12 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import PurePosixPath
 from typing import Any
 
 from vector_trading.errors import ConfigError
-from vector_trading.extensions import ids
+from vector_trading.extensions import names
 from vector_trading.services.plugin_sources import registry
 from vector_trading.services.plugin_sources.base import (
     Asset,
@@ -130,26 +130,36 @@ def _text(source: PluginSource, path: str, chars: int) -> str | None:
     return text
 
 
-def _find(plugin_id: str, sources: Sequence[PluginSource] | None) -> Found:
-    """The item by its id as written, else by its canonical ``owner/name``."""
+def _find(
+    text: str,
+    sources: Sequence[PluginSource] | None,
+    command: str | None,
+    notice: Callable[[str], None] | None,
+) -> Found:
+    """The item of a full id or an exact package name, or with ``command`` the one a person typed
+    for it (``lookup.find_item``), whose refusal then names the plugins the name fits."""
     try:
-        return find_item(plugin_id, sources)
+        return find_item(text, sources, command=command, notice=notice)
     except ConfigError:
-        canonical = ids.normalize_js_id(plugin_id)
-        if canonical == plugin_id:
+        if command is not None:
             raise
-        return find_item(canonical, sources)
+        raise NotListed(text[:80]) from None
 
 
-def read_entry(plugin_id: str, *, sources: Sequence[PluginSource] | None = None) -> dict[str, Any]:
+def read_entry(
+    plugin_id: str,
+    *,
+    sources: Sequence[PluginSource] | None = None,
+    command: str | None = None,
+    notice: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
     """``vt.plugins.entry.v1``: the description and the changelog (``null`` when the item has none)
     and the images of an item, with the URL of each. ``NotListed`` when the catalog holds no such
-    item, ``ConfigError`` when a text breaks its cap."""
-    try:
-        found = _find(plugin_id, sources)
-    except ConfigError:
-        raise NotListed(plugin_id[:80]) from None
+    item, ``ConfigError`` when a text breaks its cap. ``plugin_id`` is a full id or an exact package
+    name; with ``command`` it is what a person typed on a terminal."""
+    found = _find(plugin_id, sources, command, notice)
     listing, catalog, source = found.listing, found.catalog, found.source
+    entry = listing.entry
     base = listing.entry_dir
     shown = [
         {"url": asset_url(source.id, catalog.revision, asset.path), "alt": asset.alt}
@@ -161,8 +171,9 @@ def read_entry(plugin_id: str, *, sources: Sequence[PluginSource] | None = None)
         "id": listing.id,
         "source": source.id,
         "revision": catalog.revision,
-        "kind": listing.entry.kind,
-        "title": listing.entry.title,
+        "kind": entry.kind,
+        "title": entry.title,
+        "display_name": names.line_of(entry).display_name,
         "offline": catalog.offline,
         "as_of": catalog.as_of,
         "description": _text(source, f"{base}/DESCRIPTION.txt", DESCRIPTION_CHARS),

@@ -229,11 +229,13 @@ def test_the_notice_comes_before_pip_on_ndjson(fake: Fake, tmp_path: Path) -> No
         sys.argv = saved
     events = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
     notices = [e for e in events if e["event"] == "notice"]
-    assert notices[0]["message"] == f"vector-trading-exec: {URL} at {SHA}"
+    source = f"vector-trading-exec: {URL} at {SHA}"
+    assert source in [notice["message"] for notice in notices]
     stages = [e["stage"] for e in events if e["event"] == "progress"]
-    assert stages == ["resolve", "inspect", "stage", "check", "install", "verify"]
+    # twice "resolve": which plugin the address has, then the staged install of it
+    assert stages == ["resolve", "resolve", "inspect", "stage", "check", "install", "verify"]
     assert events[-1]["event"] == "result"
-    assert events.index(notices[0]) < [e.get("stage") for e in events].index("stage")
+    assert events.index(notices[-1]) < [e.get("stage") for e in events].index("stage")
 
 
 def test_a_broken_staged_build_changes_nothing(fake: Fake, tmp_path: Path) -> None:
@@ -305,6 +307,30 @@ def test_a_bot_is_refused(
 @pytest.mark.parametrize("action", sorted(CHANGE_ARGV))
 def test_a_name_not_on_the_command_line_is_refused(fake: Fake, tmp_path: Path, action: str) -> None:
     _refused(_vth(tmp_path, *CHANGE_ARGV[action], typed=False), _terminal_message(action))
+    assert fake.calls == []
+
+
+NAMELESS = {
+    "url": ["plugins", "install", "--url", "https://github.com/kimnt93/demo"],
+    "url in one word": ["plugins", "install", "--url=https://github.com/kimnt93/demo"],
+    "path": ["plugins", "install", "--path", "/nonexistent"],
+    "path in one word": ["plugins", "install", "--path=/nonexistent"],
+}
+
+
+@pytest.mark.parametrize("argv", NAMELESS.values(), ids=NAMELESS)
+def test_an_install_without_a_name_is_guarded_by_its_address_or_folder(
+    fake: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str]
+) -> None:
+    code, stdout, stderr = _vth(tmp_path, *argv)  # typed: it gets past the guard, to the source
+    assert code == 1 and "on their own terminal" not in stdout + stderr
+    fake.calls.clear()
+    _refused(_vth(tmp_path, *argv, typed=False), _terminal_message("install"))
+    monkeypatch.setenv("VT_BOT_ID", "analyst")
+    _refused(_vth(tmp_path, *argv), _terminal_message("install"))
+    monkeypatch.delenv("VT_BOT_ID")
+    monkeypatch.setattr(runner, "_leads_terminal", lambda: False)
+    _refused(_vth(tmp_path, *argv), _terminal_message("install"))
     assert fake.calls == []
 
 
@@ -387,9 +413,7 @@ def test_a_person_on_a_real_terminal_passes_the_caller_check(tmp_path: Path) -> 
         check=False,
     )  # fmt: skip
     assert typed.returncode == 1, typed.stdout + typed.stderr
-    assert _envelope(typed)["error"]["message"].startswith(
-        "unknown plugin package 'vector-trading-nope'"
-    )
+    assert _envelope(typed)["error"]["message"] == "/nonexistent is not a folder"
     program = subprocess.run(
         [sys.executable, "-c", TERMINAL, sys.executable, "-c", CHILD, VTH, *NOPE, "--json"],
         capture_output=True, text=True, env=_env(tmp_path), cwd=tmp_path,
@@ -474,7 +498,7 @@ def test_list_on_this_environment_starts_no_process(
     assert calls == []
 
 
-def test_list_items_carry_their_tier_and_the_text_shows_owner_and_tier(
+def test_list_items_carry_their_tier_and_the_text_starts_with_the_name_and_the_id(
     fake: Fake, tmp_path: Path
 ) -> None:
     listed = _ok(_vth(tmp_path, "plugins", "list"))
@@ -484,5 +508,5 @@ def test_list_items_carry_their_tier_and_the_text_shows_owner_and_tier(
     result = CliRunner().invoke(app, ["plugins", "list", "--home", str(tmp_path)])
     assert result.exit_code == 0, result.output
     header, first = result.stdout.splitlines()[:2]
-    assert header.split()[:4] == ["Name", "Kind", "Owner", "Tier"]
-    assert first.split()[2:4] == ["equitysi", "official"]
+    assert header.split()[:5] == ["Name", "Id", "Kind", "Tier", "Status"]
+    assert first.split()[:4] == ["connectors", "equitysi.connectors", "connector", "official"]

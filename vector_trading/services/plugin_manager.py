@@ -41,18 +41,15 @@ from vector_trading.services.plugin_check import (
     _folder_stage_problem,
     _namespaced_stage_problem,
     _others,
-    _source,
     _stage_problem,
     _state,
     child_main,
 )
+from vector_trading.services.plugin_check import _source as _source
 from vector_trading.services.plugin_sources import (
     NameMismatch,
     _announce,
-    _check_commit,
-    _check_folder,
     _check_folder_name,
-    _check_url,
     _clean,
     _inspect,
     _normalize,
@@ -62,6 +59,8 @@ from vector_trading.services.plugin_sources import (
     _resolve_head,
     namespaced_id,
 )
+from vector_trading.services.plugin_sources import _check_url as _check_url
+from vector_trading.services.plugin_sources.compiled import stage_problem
 
 __all__ = [
     "CATALOG",
@@ -138,15 +137,23 @@ def _folder_spec(name: str, folder: str | None = None) -> PluginSpec:
     ``kimnt93/ppo``) whose folder is ``<top>/<id>`` keeps the dot form, and its package is the
     import path ``vth.community_<owner_>.<slug_>`` (CCR-37-14); in a version 2 repository the
     folder is ``<kind>/<owner>/<name>/<version>``."""
+    parts = namespaced_id(name)
+    held = None if folder is None else (folder.partition("/")[2], tuple(folder.split("/")[1:3]))
+    if parts is not None and (held is None or (".".join(parts) != held[0] and parts != held[1])):
+        raise ConfigError(
+            f"unknown plugin package '{_clean(name, 100)}': a package id needs --folder "
+            f"<kind>/{'.'.join(parts)} (data, execution or broker) or "
+            f"<kind>/{'/'.join(parts)}/<version>"
+        )
+    return _package_spec(name)
+
+
+def _package_spec(name: str) -> PluginSpec:
+    """The package a ``pyproject.toml`` calls ``name``: its catalog row, else one whose kind and
+    group its manifest gives."""
+    if (row := _catalog(name)) is not None:
+        return row
     if (parts := namespaced_id(name)) is not None:
-        if folder is None or (
-            folder.partition("/")[2] != ".".join(parts) and tuple(folder.split("/")[1:3]) != parts
-        ):
-            raise ConfigError(
-                f"unknown plugin package '{_clean(name, 100)}': a package id needs --folder "
-                f"<kind>/{'.'.join(parts)} (data, execution or broker) or "
-                f"<kind>/{'/'.join(parts)}/<version>"
-            )
         return PluginSpec(".".join(parts), "dataset", "", ids.import_path(*parts))
     wanted = _normalize(name)
     if len(wanted) > 100 or not _NAME.fullmatch(wanted):
@@ -348,7 +355,7 @@ def _build(
             and source.get("kind") == "git"
             and source.get("url") == url
             and source.get("commit") == commit
-            and source.get("folder") == folder
+            and (source.get("folder") or "") == (folder or "")
         ):
             have = spec if catalog else _installed_or_none(spec.name)
             if (
@@ -387,7 +394,7 @@ def _build(
     # ``^0`` names the commit object: no branch or tag can be called that, so pip cannot
     # resolve it to a ref the host named like the commit (pip prefers such refs).
     requirement = f"{spec.name} @ git+{url}@{commit}^0" if url is not None else str(path)
-    if folder is not None:
+    if folder:
         requirement += f"#subdirectory={folder}"
     pip = [sys.executable, "-m", "pip", "install", "--no-deps", "--no-input"]
     pip.append("--disable-pip-version-check")
@@ -404,6 +411,7 @@ def _build(
         else:
             problem, version, package = _folder_stage_problem(spec.name, spec.group, stage)
             spec = replace(spec, package=package or "")
+        problem = problem or stage_problem(stage)
         if problem is not None:
             return _result(action, spec, before, before, "check_failed", problem, manifest)
         progress("check", 55.0, "checking the stage in a new process")
@@ -467,39 +475,20 @@ def install(
     folder: str | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """``vth plugins install``: from an https git URL (``commit`` or ``HEAD``) or a folder.
+    """Install one package by its name, from an address or a local folder
+    (``plugin_address.install_package``). A package outside ``CATALOG`` is one of a repository of
+    many plugins, whose ``folder`` says the kind and the id."""
+    from vector_trading.services import plugin_address
 
-    ``folder`` (``data/<name>``, ``execution/<name>``, ``broker/<name>`` or
-    ``<kind>/<owner>/<name>[/<version>]`` of the repository) makes any package name valid that has a
-    ``[tool.vth]`` manifest there (CCR-37-1 to CCR-37-3); ``dry_run`` shows the manifest and the
-    commit and installs nothing."""
-    spec = _catalog(name) or (_folder_spec(name, folder) if folder is not None else find(name))
-    _refuse_frozen()
-    if (url is None) == (path is None):
-        raise ConfigError("give exactly one of --url and --path")
-    if commit is not None and url is None:
-        raise ConfigError("--commit works only with a git URL")
-    if (folder is not None or dry_run) and url is None:
-        raise ConfigError("--folder and --dry-run work only with a git URL")
-    checked_folder = _check_folder_name(folder) if folder is not None else None
-    checked_url = _check_url(url) if url is not None else None
-    checked_commit = _check_commit(commit) if commit is not None else None
-    source = _check_folder(path) if path is not None else None
-    with contextlib.nullcontext() if dry_run else _locked():
-        dist = _distribution(spec.name)
-        return _build(
-            "install",
-            spec,
-            _state(dist),
-            url=checked_url,
-            commit=checked_commit,
-            path=source,
-            folder=checked_folder,
-            dry_run=dry_run,
-            installed=_source(dist) if dist is not None else None,
-            notice=notice,
-            progress=progress,
-        )
+    if folder is not None:
+        _folder_spec(name, folder)
+        _check_folder_name(folder)
+    elif _catalog(name) is None:
+        find(name)
+    return plugin_address.install_package(
+        name, url=url, commit=commit, path=path, folder=folder, dry_run=dry_run, notice=notice,
+        progress=progress,
+    )  # fmt: skip
 
 
 def _catalog(name: str) -> PluginSpec | None:
@@ -508,56 +497,11 @@ def _catalog(name: str) -> PluginSpec | None:
 
 
 def update(name: str, *, commit: str | None, notice: Notice, progress: Progress) -> dict[str, Any]:
-    """``vth plugins update``: a git source again at ``HEAD`` or ``commit``; a folder rebuilt."""
-    spec = _installed_spec(name)
-    _refuse_frozen()
-    checked_commit = _check_commit(commit) if commit is not None else None
-    with _locked():
-        dist = _distribution(spec.name)
-        if dist is None:
-            raise ConfigError(
-                f"{spec.name} is not installed; run: vth plugins install {spec.name} with --url "
-                "or --path"
-            )
-        source = _source(dist)
-        if source is not None and source["kind"] == "folder" and source["editable"]:
-            raise ConfigError(
-                f"{spec.name} is installed in editable mode from {source['path']}; its changes "
-                "apply after a restart, so there is nothing to update"
-            )
-        if source is None or source["kind"] == "other":
-            raise ConfigError(
-                f"{spec.name} was installed by hand or from a package index; install it again "
-                "with --url or --path"
-            )
-        url: str | None = None
-        folder: Path | None = None
-        subfolder: str | None = None
-        if source["kind"] == "git":
-            url = _check_url(source["url"])
-            if source.get("folder") is not None:
-                subfolder = _check_folder_name(source["folder"])
-        else:
-            if checked_commit is not None:
-                raise ConfigError("--commit works only with a git URL")
-            folder = _check_folder(source["path"])
-        if spec not in CATALOG and subfolder is None:
-            raise ConfigError(
-                f"{spec.name} was not installed with --folder; install it again with --url and "
-                "--folder"
-            )
-        return _build(
-            "update",
-            spec,
-            _state(dist),
-            url=url,
-            commit=checked_commit,
-            path=folder,
-            folder=subfolder,
-            installed=source,
-            notice=notice,
-            progress=progress,
-        )
+    """Update one package from the address or the folder it was installed from
+    (``plugin_packages.update_from_source``)."""
+    from vector_trading.services import plugin_packages
+
+    return plugin_packages.update_from_source(name, commit=commit, notice=notice, progress=progress)
 
 
 def remove(name: str, *, notice: Notice, progress: Progress) -> dict[str, Any]:

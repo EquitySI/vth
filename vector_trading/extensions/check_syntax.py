@@ -2,11 +2,12 @@
 
 The manifest: a package's ``[tool.vth]`` and ``[project]`` (kind, ``adjusted`` for a data source,
 the id as its name, its entry points inside its own module), and the ``vth-plugin.json``,
-``profile.yaml`` or ``dataset.json`` of each version of a copy kind. The syntax: Python, JSON and
+``profile.yaml`` or ``dataset.json`` in ``src/`` of the other kinds; each states the version of the
+entry. The syntax: Python, JSON and
 YAML parse, a plugin's JavaScript passes ``node --check`` (it parses and runs nothing), its HTML
-passes the host's content security policy, it calls only the ``vth`` namespaces the permissions of
-its own version name, and an execution algorithm passes the engine's lint. The versions a check
-skips: those the catalog (``index.json``) marks yanked."""
+passes the host's content security policy, it calls only the ``vth`` namespaces its permissions
+name, and an execution algorithm passes the engine's lint. An entry whose version the catalog
+(``index.json``) marks yanked is read by the secret scan alone (``yanked_folders``)."""
 
 from __future__ import annotations
 
@@ -24,17 +25,14 @@ from typing import TYPE_CHECKING, Final
 import yaml
 
 from vector_trading.errors import ConfigError
-from vector_trading.extensions import entry as entries
 from vector_trading.extensions import ids
+from vector_trading.extensions.check_release import listed_version, shape_of_form
 from vector_trading.extensions.check_worker import worker_file
-from vector_trading.extensions.contracts import (
-    GROUP_OF_KIND,
-    no_duplicate_keys,
-    parse_dataset,
-    plugin_kind,
-)
+from vector_trading.extensions.contracts import GROUP_OF_KIND, parse_dataset
 from vector_trading.extensions.manifest import parse_js_manifest, parse_package_manifest
-from vector_trading.extensions.rules import KIND_OF, KIND_OF_FORM, PACKAGE_FORMS, Finding
+from vector_trading.extensions.profile_file import parse_profile_file
+from vector_trading.extensions.release import MANIFEST_OF, stated_version
+from vector_trading.extensions.rules import KIND_OF, PACKAGE_FORMS, Finding, Form
 
 if TYPE_CHECKING:
     from vector_trading.extensions.check import Subject
@@ -53,68 +51,28 @@ _JS_NET = re.compile(
     r"|(?<![\w$.])import\s*\(|window\.open\s*\("
 )
 _NODE_TIMEOUT: Final = 20
-_VERSION_FOLDER = re.compile(r"\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.-]{1,32})?")
-_CATALOG_MAX_BYTES: Final = 1_000_000
 
 
-# ------------------------------------------------------------------------- the yanked versions
+# -------------------------------------------------------------------------- the yanked version
 
 
 def yanked_folders(
-    type_: str, entry: Path, named: Collection[str], catalog: Path | None
+    type_: Form, entry: Path, named: Collection[str], catalog: Path | None
 ) -> tuple[str, ...]:
-    """The versions ``named`` and those the catalog ``catalog`` (``index.json``) marks yanked,
-    sorted; each must be a version folder of a plugin, profile or dataset entry (a plain folder,
-    not a link), else ``ConfigError``."""
-    yanked = set(named) | (_catalog_yanked(catalog, type_, entry) if catalog else set())
-    if yanked and type_ in PACKAGE_FORMS:
-        raise ConfigError(f"a {type_} package entry has no version folder to skip as yanked.")
-    for version in yanked:
-        folder = entry / version
-        if not _VERSION_FOLDER.fullmatch(version) or folder.is_symlink() or not folder.is_dir():
-            raise ConfigError(f"yanked {version!r} is not a version folder of the entry.")
-    return tuple(sorted(yanked))
-
-
-def _catalog_yanked(catalog: Path, type_: str, entry: Path) -> set[str]:
-    """The versions the catalog (version 1 or 2) marks yanked on the line of the entry
-    ``<owner>/<name>`` of the form ``type_`` (a page, profile or dataset recipe); none when it has
-    no such line."""
-    try:
-        with catalog.open("rb") as handle:
-            raw = handle.read(_CATALOG_MAX_BYTES + 1)
-        if len(raw) > _CATALOG_MAX_BYTES:
-            raise ValueError(f"over {_CATALOG_MAX_BYTES} bytes")
-        document = json.loads(raw, object_pairs_hook=no_duplicate_keys)
-    except (OSError, ValueError) as exc:
-        raise ConfigError(f"--catalog {catalog} is not a readable catalog ({exc}).") from exc
-    lines = None
-    if isinstance(document, dict):
-        lines = document.get("entries", document.get("plugins"))
-    if not isinstance(lines, list):
-        raise ConfigError(f"--catalog {catalog} has no list of entries.")
-    out: set[str] = set()
-    if type_ in PACKAGE_FORMS:
-        return out
-    kind, owner = KIND_OF_FORM[type_], entry.parent.name  # type: ignore[index]
-    for line in lines:
-        if not isinstance(line, dict) or "package" in line or _kind(line) != kind:
-            continue
-        if line.get("name") != entry.name or line.get("owner", ids.MAINTAINER_OWNER) != owner:
-            continue
-        versions = line.get("versions")
-        for item in versions if isinstance(versions, list) else []:
-            if isinstance(item, dict) and item.get("yanked") is True:
-                out.add(str(item.get("version")))
-    return out
-
-
-def _kind(line: dict[str, object]) -> str | None:
-    """The kind a catalog line names (absent: a version 1 JS line), or ``None``."""
-    try:
-        return plugin_kind(str(line.get("kind", "js")))
-    except ConfigError:
-        return None
+    """The version the manifest of the entry states, when ``named`` holds it or the catalog
+    ``catalog`` (``index.json``, version 1, 2 or 3) marks it yanked; else nothing. (A version was
+    a folder once, hence the name.)"""
+    shape = shape_of_form(type_)
+    manifest = entry / MANIFEST_OF[shape]
+    if manifest.is_symlink() or not manifest.is_file():
+        return ()
+    version = stated_version(shape, manifest.read_text(encoding="utf-8", errors="replace"))
+    if version is None:
+        return ()
+    listed = None if catalog is None else listed_version(catalog, type_, entry, version)
+    if version in named or (listed is not None and listed[0].get("yanked") is True):
+        return (version,)
+    return ()
 
 
 # ---------------------------------------------------------------------------- (2) the manifest
@@ -129,6 +87,12 @@ def _package_manifest(subject: Subject) -> list[Finding]:
     except ConfigError as exc:
         return [Finding("pyproject.toml", 0, "MAN-PARSE", str(exc))]
     out: list[Finding] = []
+    if not subject.versions:
+        out.append(
+            Finding("pyproject.toml", 0, "MAN-PARSE",
+                    "[project] states no version: write version = \"1.0.0\" there, not under "
+                    "dynamic.")
+        )  # fmt: skip
     wanted = KIND_OF[subject.type]
     if subject.package.kind != wanted:
         out.append(
@@ -186,45 +150,33 @@ def _package_names(subject: Subject) -> list[Finding]:
     return out
 
 
-def _copy_manifests(subject: Subject) -> list[Finding]:
+def _copy_manifest(subject: Subject) -> list[Finding]:
+    """The manifest in ``src/`` of a page, a profile or a recipe; it states the version."""
     if subject.built_in is not None:
         return []  # the core's own profile: the contract step loads it
-    if not subject.versions:
-        if subject.skipped:
-            return []  # every version folder is yanked: none is left to check
-        return [Finding(".", 0, "MAN-PARSE", "no version folder <major.minor.patch>/.")]
-    name = {"plugin": "vth-plugin.json", "profile": "profile.yaml", "dataset": "dataset.json"}
-    out: list[Finding] = []
-    for version in subject.versions:
-        path = f"{version}/{name[subject.type]}"
-        text = subject.files.text(path)
-        if text is None:
-            out.append(Finding(path, 0, "MAN-PARSE", "is missing or not UTF-8 text."))
-            continue
-        try:
-            if subject.type == "plugin":
-                manifest = parse_js_manifest(text)
-                named = subject.slug or manifest.name
-                if manifest.version != version or manifest.name != named:
-                    raise ConfigError(
-                        f"names {manifest.name} {manifest.version}; the folder is "
-                        f"{named}/{version}."
-                    )
-                subject.plugin = manifest
-                subject.plugins[version] = manifest
-            elif subject.type == "profile":
-                entries.check_profile_text(text)
-            else:
-                parse_dataset(text)
-        except ConfigError as exc:
-            out.append(Finding(path, 0, "MAN-PARSE", str(exc)))
-    return out
+    path = MANIFEST_OF[shape_of_form(subject.type)]
+    text = subject.files.text(path)
+    if text is None:
+        return [Finding(path, 0, "MAN-PARSE", "is missing or not UTF-8 text.")]
+    try:
+        if subject.type == "plugin":
+            manifest = parse_js_manifest(text)
+            if subject.slug is not None and manifest.name != subject.slug:
+                raise ConfigError(f"names {manifest.name}; the folder is {subject.slug}.")
+            subject.plugin = manifest
+        elif subject.type == "profile":
+            parse_profile_file(text, src=True)
+        else:
+            parse_dataset(text, src=True)
+    except ConfigError as exc:
+        return [Finding(path, 0, "MAN-PARSE", str(exc))]
+    except RecursionError:
+        return [Finding(path, 0, "MAN-PARSE", "is nested too deeply.")]
+    return []
 
 
 def step_manifest(subject: Subject) -> list[Finding]:
-    found = (
-        _package_manifest(subject) if subject.type in PACKAGE_FORMS else _copy_manifests(subject)
-    )
+    found = _package_manifest(subject) if subject.type in PACKAGE_FORMS else _copy_manifest(subject)
     subject.manifest_ok = not found
     return found
 
@@ -303,12 +255,12 @@ def step_syntax(subject: Subject) -> list[Finding]:
         elif name.endswith(".json") and name != "entry.json":
             try:
                 json.loads(text)
-            except ValueError as exc:
+            except (ValueError, RecursionError) as exc:
                 out.append(Finding(path, getattr(exc, "lineno", 0), "SYN-JSON", f"{exc}."))
         elif name.endswith((".yaml", ".yml")):
             try:
                 yaml.safe_load(text)
-            except yaml.YAMLError as exc:
+            except (yaml.YAMLError, ValueError, RecursionError) as exc:
                 mark = getattr(exc, "problem_mark", None)
                 out.append(Finding(path, (mark.line + 1) if mark else 0, "SYN-YAML", "not YAML."))
         if subject.type != "plugin":
@@ -330,11 +282,9 @@ def step_syntax(subject: Subject) -> list[Finding]:
 
 
 def _js_api(subject: Subject, path: str, text: str) -> list[Finding]:
-    """``JS-API`` and ``JS-NET`` against the manifest of the file's own version (a file outside
-    every version folder: the last manifest read)."""
+    """``JS-API`` and ``JS-NET`` against the manifest of the entry."""
     out: list[Finding] = []
-    top = path.split("/", 1)[0]
-    manifest = subject.plugins.get(top) if top in subject.versions else subject.plugin
+    manifest = subject.plugin
     if manifest is None:
         return []
     held = set(manifest.permissions)

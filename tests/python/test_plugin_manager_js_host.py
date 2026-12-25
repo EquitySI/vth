@@ -72,7 +72,7 @@ def test_a_plugin_installed_from_a_folder_is_listed_and_its_files_are_served(
     tmp_path: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     folder = _local(tmp_path)
-    done = _cli(["plugins", "js-install", NAME, "--path", str(folder)], monkeypatch)
+    done = _cli(["plugins", "js-install", f"equitysi/{NAME}", "--path", str(folder)], monkeypatch)
     assert done.exit_code == 0, done.stdout
     body = _listing(client)
     assert list(body) == ["schema", "changes", "cli", "items", "installed", "reviews"]
@@ -88,20 +88,22 @@ def test_a_plugin_installed_from_a_folder_is_listed_and_its_files_are_served(
     assert plugin["status"] == "ok"
     assert body["reviews"] == []
 
-    entry = client.get(f"/plugins-static/{NAME}/folder/index.html")
+    entry = client.get(f"/plugins-static/equitysi/{NAME}/folder/index.html")
     assert entry.status_code == 200
     assert entry.headers["content-type"].startswith("text/html")
-    assert f"/plugins-static/{NAME}/folder/__vth__/shim.js" in entry.text  # the host shim first
+    assert (
+        f"/plugins-static/equitysi/{NAME}/folder/__vth__/shim.js" in entry.text
+    )  # the host shim first
     assert 'src="main.js"' in entry.text
     policy = entry.headers["content-security-policy"]
     assert "connect-src wss://stream.fixture.test;" in policy
     assert "default-src 'none'" in policy
     assert entry.headers["permissions-policy"] == "()"
-    script = client.get(f"/plugins-static/{NAME}/folder/main.js")
+    script = client.get(f"/plugins-static/equitysi/{NAME}/folder/main.js")
     assert (script.status_code, script.text) == (200, FILES["main.js"])
-    assert client.get(f"/plugins-static/{NAME}/folder/assets/logo.svg").status_code == 200
-    assert client.get(f"/plugins-static/{NAME}/folder/install.json").status_code == 404
-    manifest = client.get(f"/plugins-static/{NAME}/folder/vth-plugin.json")
+    assert client.get(f"/plugins-static/equitysi/{NAME}/folder/assets/logo.svg").status_code == 200
+    assert client.get(f"/plugins-static/equitysi/{NAME}/folder/install.json").status_code == 404
+    manifest = client.get(f"/plugins-static/equitysi/{NAME}/folder/vth-plugin.json")
     assert (manifest.status_code, json.loads(manifest.text)) == (200, MANIFEST)  # public, as .json
 
 
@@ -181,14 +183,15 @@ def test_the_reviews_folder_is_neither_listed_nor_served(
     repo: Path, commands: Any, client: TestClient
 ) -> None:
     commands(dry_run=True)
-    kept = _installed_root() / ".reviews" / f"{NAME}.json"
+    review = f"equitysi.{NAME}.json"
+    kept = _installed_root() / ".reviews" / review
     assert kept.is_file()
     for path in (
-        f"/plugins-static/.reviews/{NAME}.json",
-        f"/plugins-static/.reviews/x/{NAME}.json",
-        f"/plugins-static/%2Ereviews/folder/{NAME}.json",
-        f"/plugins-static/{NAME}/..%2F.reviews/{NAME}.json",
-        f"/plugins-static/{NAME}/%2E%2E/.reviews/{NAME}.json",
+        f"/plugins-static/.reviews/{review}",
+        f"/plugins-static/.reviews/x/{review}",
+        f"/plugins-static/%2Ereviews/folder/{review}",
+        f"/plugins-static/{NAME}/..%2F.reviews/{review}",
+        f"/plugins-static/{NAME}/%2E%2E/.reviews/{review}",
     ):
         answer = client.get(path)
         # a 404, or the app shell (the page of the web app, when a build exists): never the file

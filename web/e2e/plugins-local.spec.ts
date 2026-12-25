@@ -280,15 +280,17 @@ test("a plugin that declares host API 1 has no vth.system or vth.usage, and a ra
 });
 
 test("the gateway answers the host page, and a call without the permission or the plugin is refused", async () => {
-  const sample = await fetch(`${base}/api/v1/system/sample?plugin=monitor&metrics=cpu`, { headers: { "X-Requested-By": "vth-web" } });
+  const sample = await fetch(`${base}/api/v1/system/sample?plugin=equitysi%2Fmonitor&metrics=cpu`, { headers: { "X-Requested-By": "vth-web" } });
   expect(sample.status).toBe(200);
   expect(Object.keys(await sample.json())).toEqual(["at", "cpu"]);
-  for (const path of ["/api/v1/system/sample?plugin=bare", "/api/v1/usage/summary?plugin=legacy&group_by=day"]) {
+  for (const path of ["/api/v1/system/sample?plugin=equitysi%2Fbare", "/api/v1/usage/summary?plugin=equitysi%2Flegacy&group_by=day"]) {
     const refused = await fetch(`${base}${path}`, { headers: { "X-Requested-By": "vth-web" } });
     expect(refused.status).toBe(403);
     expect((await refused.json()).error.kind).toBe("PERMISSION");
   }
-  // The id is `<owner>/<name>` in the query; a bare name is the official owner's; a path never names the plugin.
+  // The id is `<owner>/<name>` in the query; a bare name is refused; a path never names the plugin.
+  const bare = await fetch(`${base}/api/v1/system/sample?plugin=monitor&metrics=cpu`, { headers: { "X-Requested-By": "vth-web" } });
+  expect(bare.status).toBe(422);
   const full = await fetch(`${base}/api/v1/system/sample?plugin=vth%2Fmonitor&metrics=cpu`, { headers: { "X-Requested-By": "vth-web" } });
   expect(full.status).toBe(200);
   const other = await fetch(`${base}/api/v1/system/sample?plugin=someone%2Fmonitor`, { headers: { "X-Requested-By": "vth-web" } });
@@ -301,7 +303,7 @@ test("the gateway answers the host page, and a call without the permission or th
     expect(answer.status === 404 || (answer.headers.get("content-type") ?? "").startsWith("text/html")).toBe(true);
     expect(await answer.text()).not.toContain('"cpu"');
   }
-  const missing = await fetch(`${base}/api/v1/system/sample?plugin=nobody`, { headers: { "X-Requested-By": "vth-web" } });
+  const missing = await fetch(`${base}/api/v1/system/sample?plugin=equitysi%2Fnobody`, { headers: { "X-Requested-By": "vth-web" } });
   expect(missing.status).toBe(404);
 });
 

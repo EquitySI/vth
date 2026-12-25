@@ -45,15 +45,21 @@ plugins_app = typer.Typer(
 
 Name = Annotated[
     str,
+    typer.Argument(help="The item: its full id owner/name, or a name that one item alone has."),
+]
+NameOpt = Annotated[
+    str | None,
     typer.Argument(
-        help="The item's id (owner.slug, owner/slug or owner/name) or a package's name."
+        help="The item: its full id owner/name, or a name that one item alone has. It may be left "
+        "out with --url https://github.com/... and with a --path that holds a package."
     ),
 ]
 Version = Annotated[
     str | None,
     typer.Option(
         "--version",
-        help="A package of the catalog: the version to install, or latest (the default).",
+        help="The version to install, of the catalog or of the releases (tags v<version>) of "
+        "--url, or latest (the default).",
     ),
 ]
 AllowYanked = Annotated[
@@ -65,7 +71,10 @@ PinVersion = Annotated[
 ]
 JsName = Annotated[
     str,
-    typer.Argument(help="The JS plugin: owner/name, or a name alone for equitysi/name."),
+    typer.Argument(
+        help="The JS plugin: its full id owner/name, or a name that one plugin alone has "
+        "(js-install needs the full id)."
+    ),
 ]
 Url = Annotated[
     str | None, typer.Option("--url", help="An https git URL: https://host/owner/repo.")
@@ -73,20 +82,33 @@ Url = Annotated[
 Commit = Annotated[
     str | None, typer.Option("--commit", help="A full 40-character commit hash of --url.")
 ]
-Folder = Annotated[str | None, typer.Option("--path", help="A local folder with pyproject.toml.")]
+Folder = Annotated[
+    str | None, typer.Option("--path", help="The local folder of a plugin of any kind.")
+]
 SubFolder = Annotated[
     str | None,
-    typer.Option("--folder", help="With --url: data/<name>, execution/<name> or broker/<name>."),
+    typer.Option(
+        "--folder",
+        help="With --url: the folder of the plugin when it is not at the root of the repository, "
+        "such as page/owner/name.",
+    ),
 ]
 DryRun = Annotated[
-    bool, typer.Option("--dry-run", help="Show the manifest and the commit; install nothing.")
+    bool,
+    typer.Option(
+        "--dry-run",
+        help="Show the kind, id, version, commit, hosts, what it sends and its credentials; "
+        "install nothing.",
+    ),
 ]
 JsFolder = Annotated[
-    str | None, typer.Option("--folder", help="With --url: the plugin's folder (its name).")
+    str | None,
+    typer.Option("--folder", help="With --url: the plugin's folder when it is not at the root."),
 ]
 JsPath = Annotated[str | None, typer.Option("--path", help="A local folder with vth-plugin.json.")]
 JsNameOpt = Annotated[
-    str | None, typer.Argument(help="The JS plugin: owner/name, or a name alone for equitysi/name.")
+    str | None,
+    typer.Argument(help="The JS plugin: owner/name, or a name that one installed plugin has."),
 ]
 JsVersion = Annotated[str, typer.Argument(help="An installed version, such as 1.0.0.")]
 JsVersionOpt = Annotated[
@@ -118,9 +140,10 @@ Accept = Annotated[
 ]
 
 
-def _typed_on_terminal(action: str, name: str) -> None:
-    """Refuse unless a person typed this change on their own terminal (Spec 37 section 5)."""
-    if runner._typed_local((name,)):
+def _typed_on_terminal(action: str, *forms: str) -> None:
+    """Refuse unless a person typed this change, one of ``forms``, on their own terminal (Spec 37
+    section 5)."""
+    if runner._typed_local(forms):
         return
     raise ConfigError(
         f"vth plugins {action} runs only when a person types it on their own terminal (Linux or "
@@ -178,7 +201,7 @@ def _change(data: dict[str, Any]) -> Result:
         block = render.record(
             [
                 ("action", data["action"]),
-                ("name", data["name"]),
+                ("name", data.get("display_name", data["name"])),
                 ("status", data["status"]),
                 ("before", _state_text(data["before"])),
                 ("after", _state_text(data["after"])),
@@ -231,7 +254,7 @@ def add(app: typer.Typer) -> None:
     )
     def plugins_install(
         env: Env,
-        name: Name,
+        name: NameOpt = None,
         url: Url = None,
         commit: Commit = None,
         path: Folder = None,
@@ -240,43 +263,35 @@ def add(app: typer.Typer) -> None:
         version: Version = None,
         allow_yanked: AllowYanked = False,
     ) -> Result:
-        """Install a catalog item by id (terminal only): a package, a JS plugin, a market profile
-        or a dataset, at its latest version or --version; or a package from an https git URL (and
-        --folder) or a local folder."""
-        _typed_on_terminal("install", name)
-        if url is None and path is None and commit is None and folder is None:
+        """Install a plugin of any kind (terminal only): by id from the catalog, from an https git
+        URL (its highest release, --version or --commit) or from a local folder."""
+        if name is not None:
+            _typed_on_terminal("install", name)
+        elif url is not None:
+            _typed_on_terminal("install", url, f"--url={url}")
+        elif path is not None:
+            _typed_on_terminal("install", path, f"--path={path}")
+        else:
+            _typed_on_terminal("install", "install")
+            raise ConfigError("give the name of a plugin, or --url or --path")
+        if url is None and path is None:
             from vector_trading.services import plugin_install
 
-            return _change(
-                plugin_install.install(
-                    name,
-                    version,
-                    settings=env.settings,
-                    allow_yanked=allow_yanked,
-                    dry_run=dry_run,
-                    notice=env.notice,
-                    progress=env.progress,
-                )
-            )
-        if version is not None or allow_yanked:
-            raise ConfigError(
-                "--version and --allow-yanked work with an install from the catalog: leave out "
-                "--url, --path, --commit and --folder"
-            )
-        from vector_trading.services import plugin_manager
+            if commit is not None or folder is not None:
+                raise ConfigError("--commit and --folder work only with --url")
+            data = plugin_install.install(
+                str(name), version, settings=env.settings, allow_yanked=allow_yanked,
+                dry_run=dry_run, notice=env.notice, progress=env.progress,
+            )  # fmt: skip
+            return _change(data)
+        from vector_trading.services import plugin_address
 
-        return _change(
-            plugin_manager.install(
-                name,
-                url=url,
-                commit=commit,
-                path=path,
-                folder=folder,
-                dry_run=dry_run,
-                notice=env.notice,
-                progress=env.progress,
-            )
-        )
+        data = plugin_address.install(
+            name, url=url, path=path, version=version, commit=commit, folder=folder,
+            allow_yanked=allow_yanked, dry_run=dry_run, settings=env.settings, notice=env.notice,
+            progress=env.progress,
+        )  # fmt: skip
+        return _change(data)
 
     @cmd(
         plugins_app,
@@ -293,9 +308,9 @@ def add(app: typer.Typer) -> None:
         version: Version = None,
         allow_yanked: AllowYanked = False,
     ) -> Result:
-        """Update what is installed under a name (terminal only): a catalog item to its latest
-        version or --version (a pinned one only with --version), a package from a URL or folder
-        from the source it came from."""
+        """Update what is installed under a name from where it came from (terminal only): the
+        catalog or an address, to its highest version or --version (which may be older: a rollback),
+        or a local folder. A pinned one moves only with --version."""
         _typed_on_terminal("update", name)
         from vector_trading.services import plugin_install
 
@@ -354,9 +369,10 @@ def add(app: typer.Typer) -> None:
         profile or dataset vth installed from the catalog; it reads no catalog. When accounts use
         a connector package, it names them and asks first."""
         _typed_on_terminal("remove", name)
-        _confirm_accounts(env, name, yes)
         from vector_trading.services import plugin_install
 
+        name = plugin_install.typed_name(name, "remove", env.notice)
+        _confirm_accounts(env, name, yes)
         return _change(
             plugin_install.remove(
                 name, settings=env.settings, notice=env.notice, progress=env.progress
@@ -395,7 +411,7 @@ def add(app: typer.Typer) -> None:
         _typed_on_terminal("js-versions", name)
         from vector_trading.services.plugin_sources.views import js_versions
 
-        data = js_versions(name)
+        data = js_versions(name, notice=env.notice)
         return Result("vt.plugins.js.versions.v1", data, lambda: _versions_text(data))
 
     @cmd(
@@ -432,8 +448,8 @@ def add(app: typer.Typer) -> None:
         version: JsVersionFlag = None,
     ) -> Result:
         """Install a JS plugin as <name>/<version> and make it the current version (terminal only):
-        by id from the catalog (the latest version, or --version), or from an https git URL (and
-        --folder) or a local folder. No plugin code runs on this machine."""
+        by id from the catalog (the latest version, or --version), or from an https git URL (its
+        highest release, or --commit) or a local folder. No plugin code runs on this machine."""
         _typed_on_terminal("js-install", name)
         if url is None and path is None:
             if folder is not None or commit is not None:

@@ -60,6 +60,8 @@ vector_trading/webui/
 compose.harness.yaml
 compose.override.yaml
 
-# The logic gate (Spec 43): Lean build output and the example store of Hypothesis
+# The logic gate (Spec 43): Lean build output, the example store of Hypothesis, and what TLC leaves
 .lake/
 .hypothesis/
+/proofs/tla/states/
+/proofs/tla/*_TTrace_*

@@ -1,4 +1,4 @@
 {
   "type": "plugin",
-  "entry": "plugins/vth/demo"
+  "entry": "page/vth/demo"
 }

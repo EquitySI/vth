@@ -17,11 +17,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 from vector_trading.errors import ConfigError, DataError
-from vector_trading.extensions import ids
+from vector_trading.extensions import ids, names
 from vector_trading.extensions.catalog import CatalogEntry, version_key
 from vector_trading.extensions.contracts import PLUGIN_KINDS, V1_KIND_OF, plugin_kind
 from vector_trading.extensions.manifest import parse_js_manifest
-from vector_trading.services.plugin_js_store import _host, _pm, _root
+from vector_trading.services.plugin_js_store import _host, _pm, _root, _shown
 from vector_trading.services.plugin_review_facts import PACKAGE_KINDS, restart_pending
 from vector_trading.services.plugin_sources import files, registry
 from vector_trading.services.plugin_sources.base import (
@@ -58,12 +58,20 @@ def _state(plugin_id: str) -> tuple[bool, str | None, bool, tuple[str, ...]]:
     return found.directory is not None, found.current, found.pinned, have
 
 
-def js_versions(plugin: str, *, sources: Sequence[PluginSource] | None = None) -> dict[str, Any]:
-    """``vt.plugins.js.versions.v1``: the versions the catalog lists for ``plugin``, newest first,
-    each with whether it is installed and whether it is the current one."""
-    plugin_id = ids.normalize_js_id(plugin)
-    found = find_item(plugin_id, sources)
+def js_versions(
+    plugin: str,
+    *,
+    sources: Sequence[PluginSource] | None = None,
+    notice: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """``vt.plugins.js.versions.v1``: the versions the catalog lists for ``plugin`` (what a person
+    typed, read by the name rule), newest first, each with whether it is installed and whether it is
+    the current one."""
+    found = find_item(plugin, sources, command="js-versions", notice=notice)
     entry = found.listing.entry
+    plugin_id = found.listing.id
+    if entry.kind != "js":
+        raise ConfigError(f"{entry.display} is a {entry.plugin_kind}, not a page")
     _installed, current, _pinned, have = _state(plugin_id)
     ordered = sorted(entry.versions, key=lambda v: version_key(v.version), reverse=True)
     return {
@@ -80,6 +88,7 @@ def js_versions(plugin: str, *, sources: Sequence[PluginSource] | None = None) -
             }
             for item in ordered
         ],
+        "display_name": names.line_of(entry).display_name,
     }
 
 
@@ -158,6 +167,7 @@ def js_outdated(
                 "name": plugin_id, "current": current, "latest": latest, "pinned": found.pinned,
                 "yanked": bool(yanked), "update_available": update,
                 "adds_permission": adds[0], "adds_host": adds[1],
+                "display_name": _shown(plugin_id),
             }
         )  # fmt: skip
     return {"checked_at": _stamp(clock()), "sources": rows, "items": items}
@@ -279,6 +289,8 @@ def _listed(source: PluginSource, catalog: SourceCatalog, listing: Any) -> dict[
     cover = listing.cover
     return {
         "id": listing.id, "owner": entry.owner, "tier": entry.tier,
+        "display_name": names.line_of(entry).display_name,
+        "repository": entry.repository, "former_names": list(entry.former_names),
         "name": entry.name, "title": entry.title, "kind": entry.kind,
         "summary": "" if shown is None else shown.summary,
         "tags": [] if shown is None else list(shown.tags),

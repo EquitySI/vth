@@ -41,6 +41,7 @@ __all__ = [
     "former_records_dir",
     "install_dataset",
     "pin_record",
+    "place_dataset",
     "record_of",
     "records",
     "records_dir",
@@ -205,17 +206,47 @@ def install_dataset(
     text, commit = read_payload(
         item, chosen.folder, "dataset.json", RECIPE_BYTES, commit=chosen.commit
     )
-    src = in_src(chosen.folder)
+    return place_dataset(
+        item.id, chosen.version, commit, text, src=in_src(chosen.folder),
+        source={"id": item.source.id, "url": item.source.url}, settings=settings, dry_run=dry_run,
+        notice=notice, progress=progress, action=action, cancel=cancel,
+    )  # fmt: skip
+
+
+def place_dataset(
+    item_id: str,
+    version: str,
+    commit: str | None,
+    text: str,
+    *,
+    src: bool,
+    source: dict[str, Any],
+    settings: Settings,
+    dry_run: bool,
+    notice: Notice,
+    progress: Progress,
+    action: str = "install",
+    cancel: Any = None,
+) -> dict[str, Any]:
+    """Check the ``dataset.json`` ``text`` of ``version`` and run it. ``src`` says it is the file of
+    a ``src/`` folder, which states its version; ``source`` is what the record says of where it came
+    from (``commit`` is ``None`` for a local folder)."""
     recipe = check_recipe(text, src=src)
-    if src and recipe.version != chosen.version:
-        raise other_version(item.id, chosen.version, commit, recipe.version)
-    dataset_id = item.entry.name
+    if src and recipe.version != version:
+        raise other_version(item_id, version, str(commit), recipe.version)
+    dataset_id = item_id.partition("/")[2]
     if not data_service.ID_RE.match(dataset_id):
-        raise ConfigError(f"{item.id} cannot name a dataset")
-    mine = record_of(item.id)
+        raise ConfigError(f"{item_id} cannot name a dataset")
+    mine = record_of(item_id)
+    other = next((r for r in _records() if r["dataset_id"] == dataset_id), None)
+    if other is not None and other.get("id") != item_id:
+        raise ConfigError(
+            f"the dataset {dataset_id} was installed from {other.get('id')}; remove that first: "
+            "nothing ran"
+        )
     if _exists(settings, dataset_id) and mine is None:
         raise ConfigError(
-            f"a dataset {dataset_id} exists that vth did not install from {item.id}; nothing ran"
+            f"a dataset {dataset_id} exists that vth did not install from {item_id}; nothing ran"
         )
     for request in recipe.requests:
         what = ", ".join(request.symbols) if request.symbols else f"group {request.group}"
@@ -229,16 +260,16 @@ def install_dataset(
         "kind": "dataset", "dataset_id": dataset_id, "hosts": list(recipe.hosts),
         "sends": recipe.sends, "requests": len(recipe.requests),
     }  # fmt: skip
-    after = {"version": chosen.version, "commit": commit}
+    after = {"version": version, "commit": commit}
     if dry_run:
-        return _doc(action, item.id, _state(mine), after, "dry_run", manifest)
+        return _doc(action, item_id, _state(mine), after, "dry_run", manifest)
     http = _http(cancel, notice)
     legs = [
         {"source": r.source, "market": r.market, "symbols": _symbols(r, http), "start": r.start}
         for r in recipe.requests
     ]
     if sum(len(leg["symbols"]) for leg in legs) > _MAX_SYMBOLS:
-        raise ConfigError(f"the recipe of {item.id} comes to more than {_MAX_SYMBOLS} symbols")
+        raise ConfigError(f"the recipe of {item_id} comes to more than {_MAX_SYMBOLS} symbols")
     body = {
         "dataset_id": dataset_id, "legs": legs, "interval": recipe.requests[0].interval,
         "start": min(r.start for r in recipe.requests), "end": None, "mode": "replace",
@@ -252,15 +283,15 @@ def install_dataset(
         settings, body, cancel=cancel, progress=downloaded, log=notice, http=http
     )
     record = {
-        "schema": RECORD_SCHEMA, "id": item.id, "version": chosen.version, "commit": commit,
-        "source": {"id": item.source.id, "url": item.source.url}, "dataset_id": dataset_id,
+        "schema": RECORD_SCHEMA, "id": item_id, "version": version, "commit": commit,
+        "source": source, "dataset_id": dataset_id,
         "pinned": bool(mine and mine.get("pinned")),
         "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }  # fmt: skip
     _save(dataset_id, record)
     rows = result.get("rows") if isinstance(result, dict) else None
     notice(f"{dataset_id}: downloaded" + (f", {rows} rows" if rows is not None else ""))
-    return _doc(action, item.id, _state(mine), after, "changed", manifest)
+    return _doc(action, item_id, _state(mine), after, "changed", manifest)
 
 
 def remove_dataset(item_id: str, *, settings: Settings, notice: Notice) -> dict[str, Any]:

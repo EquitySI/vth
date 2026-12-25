@@ -236,14 +236,10 @@ def test_a_name_that_could_change_the_pip_requirement_is_refused(
         _install(name)
 
 
-def test_folder_and_dry_run_need_a_git_url(no_process: None, tmp_path: Path) -> None:
-    for kwargs in (
-        {"url": None, "path": str(tmp_path)},
-        {"url": None, "path": str(tmp_path), "folder": None, "dry_run": True},
-    ):
-        with pytest.raises(ConfigError) as error:
-            _install("vector-trading-exec", **kwargs)
-        assert str(error.value) == "--folder and --dry-run work only with a git URL"
+def test_folder_needs_a_git_url(no_process: None, tmp_path: Path) -> None:
+    with pytest.raises(ConfigError) as error:
+        _install("vector-trading-exec", url=None, path=str(tmp_path))
+    assert str(error.value) == "--folder and --commit work only with a git URL"
 
 
 def test_the_commit_and_the_url_rules_still_apply(no_process: None) -> None:
@@ -731,7 +727,7 @@ def test_list_shows_the_catalog_then_every_distribution_that_registers_a_group(
                    "commit": "c" * 40, "folder": FOLDER},
         "status": "ok", "error": None, "provides": ["fixture-feed"],
         "latest": None, "update_available": False, "pinned": False, "yanked": False,
-        "owner": "equitysi", "slug": NAME, "display": f"equitysi/{NAME}", "tier": "official",
+        "owner": "", "slug": NAME, "display": NAME, "tier": "community", "display_name": NAME,
     }  # fmt: skip
     assert item["kind"] in contracts.PLUGINS_LIST_ITEM_KINDS
 
@@ -834,9 +830,14 @@ def test_dry_run_shows_the_manifest_and_the_commit_and_installs_nothing(
         "after": {"version": "1.0.0", "commit": head}, "status": "dry_run", "error": None,
         "restart_required": False, "manifest": MANIFEST,
     }  # fmt: skip
-    assert list(result) == list(contracts.PLUGINS_CHANGE_FIELDS)
+    # the install front adds the display name (``plugin_address.install``)
+    assert [*result, "display_name"] == list(contracts.PLUGINS_CHANGE_FIELDS)
     notices = [text for kind, text in events if kind == "notice"]
-    assert notices[0] == f"{NAME}: {url} at {head}"
+    assert notices[0] == (
+        f"{url} has no release (a tag such as {FOLDER}/v1.0.0): the newest commit is installed and "
+        "cannot be rolled back by version"
+    )
+    assert f"{NAME}: {url} at {head}" in notices
     shown = "\n".join(notices)
     for needle in (FOLDER, "dataset (contract revision 1)", "api.fixture.test",
                    "The symbol list, to api.fixture.test.", "API_KEY",
@@ -863,7 +864,7 @@ def test_a_moving_ref_is_resolved_to_a_commit_before_anything_is_shown(
     assert result["after"] == {"version": "1.1.0", "commit": second}
     assert _run_install(events, url, dry_run=True, commit=first)["after"]["commit"] == first
     notices = [text for kind, text in events if kind == "notice"]
-    assert notices[0] == f"{NAME}: {url} at {second}"
+    assert f"commit: {second}" in notices[:4]
 
 
 def test_a_real_install_prints_the_manifest_before_pip_and_pins_the_commit(
@@ -985,7 +986,8 @@ def test_a_hostile_folder_is_refused_before_pip_builds_anything(
         _run_install(events, url)
     assert not _pips(events, "install")
     assert not _pips(events, "--target")
-    assert [text for kind, text in events if kind == "notice"] == []  # nothing was shown
+    # the id was shown, the manifest of a refused source was not
+    assert not [text for kind, text in events if kind == "notice" and text.startswith("kind:")]
 
 
 def test_a_hostile_manifest_is_refused_and_nothing_is_shown(
@@ -1009,7 +1011,7 @@ def test_an_install_of_a_name_the_folder_does_not_hold_is_refused(
 ) -> None:
     _work, url = _published(real)
     with pytest.raises(
-        ConfigError, match="holds the package 'vth-data-fixture', not vth-data-other"
+        ConfigError, match="this address is called vth-data-fixture, not vth-data-other"
     ):
         pm.install("vth-data-other", url=url, commit=None, path=None, folder=FOLDER,
                    notice=lambda _l: None, progress=lambda *a, **k: None)  # fmt: skip

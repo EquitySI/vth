@@ -1585,7 +1585,7 @@ skipped: its worker may still run it, and the recovery of dispatched jobs ends i
 - A run started from the phone (run now through `vth serve --remote`) is still a `schedule`-origin
   turn: the phone can start only a prompt that someone stored at the PC.
 - An order on a proved demo account is sent with nobody asked, and its trail names the schedule and
-  the run ([Spec 33](33_LIVE_CONNECTORS.md) section 14.9).
+  the run ([Spec 33](33_LIVE_CONNECTORS.md) section 14.10).
 - Commands refused with `BOT_CONFIRM_REQUIRED` in a scheduled turn are reported in the bot's
   reply, which the user reads in the session later.
 

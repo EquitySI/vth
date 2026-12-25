@@ -1,6 +1,6 @@
 {
   "type": "plugin",
   "files": {
-    "1.0.0/main.js": "\"use strict\";\nvth.market.datasets().then(function (rows) {\n  var list = document.getElementById(\"list\");\n  rows.forEach(function (row) {\n    var item = document.createElement(\"li\");\n    item.textContent = row.id;\n    list.appendChild(item);\n  });\n  vth.ui.setStatus('ok');\n});\n"
+    "src/main.js": "\"use strict\";\nvth.market.datasets().then(function (rows) {\n  var list = document.getElementById(\"list\");\n  rows.forEach(function (row) {\n    var item = document.createElement(\"li\");\n    item.textContent = row.id;\n    list.appendChild(item);\n  });\n  vth.ui.setStatus('ok');\n});\n"
   }
 }

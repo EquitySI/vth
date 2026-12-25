@@ -3,16 +3,19 @@
 A version of a plugin is a release: one commit. The code of a page, a market profile and a dataset
 recipe is in ``src/`` with its manifest, and a package has its ``pyproject.toml`` beside ``src/``.
 A release made before that rule keeps its files in a folder named after its version. This module
-is the one place that knows both layouts, the version a manifest states and the name of a release
-tag. It is pure: text in, no disk and no network. It imports neither ``entry`` nor
+is the one place that knows both layouts, the version a manifest states, the name of a release tag
+and the payload of a release: what an install writes, which never changes once a version is
+released. It is pure: text in, no disk and no network. It imports neither ``entry`` nor
 ``profile_file``, which read the files it names.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import tomllib
+from collections.abc import Mapping
 from typing import Any, Final, Literal
 
 from vector_trading.errors import ConfigError
@@ -27,6 +30,8 @@ __all__ = [
     "in_src",
     "manifest_path",
     "other_version",
+    "payload",
+    "payload_digest",
     "payload_folder",
     "release_tag",
     "shape_of",
@@ -50,6 +55,12 @@ MANIFEST_OF: Final[dict[Shape, str]] = {
     "recipe": f"{SRC}/dataset.json",
     "package": "pyproject.toml",
 }
+#: The tables of a ``pyproject.toml`` that decide what pip builds.
+_BUILD_TABLES: Final = (("build-system",), ("project",), ("tool", "vth"), ("tool", "setuptools"))
+#: The keys of a ``dataset.json`` that decide what a recipe downloads.
+_RECIPE_KEYS: Final = ("requests", "hosts", "sends")
+#: The most values a canonical document may hold: a YAML alias can name one list a million times.
+_VALUES_MAX: Final = 200_000
 _COPY_SHAPE: Final[dict[str, Shape]] = {"js": "page", "profile": "profile", "dataset": "recipe"}
 
 
@@ -115,3 +126,94 @@ def release_tag(version: str, folder: str = "") -> str:
     """The tag of a release: ``v<version>`` in a plugin's own repository, with ``<folder>/`` in
     front in a repository of many plugins (``page/equitysi/demo/v1.0.1``)."""
     return f"{folder}/v{version}" if folder else f"v{version}"
+
+
+def _built_file(path: str) -> bool:
+    """A file Python or setuptools writes beside the source: no part of a release."""
+    folders = path.split("/")[:-1]
+    return any(name == "__pycache__" or name.endswith(".egg-info") for name in folders)
+
+
+def _canonical(name: str, document: Any) -> bytes:
+    """``document`` as JSON with sorted keys and no space: equal for equal settings, however the
+    file writes them. A value JSON does not have (a date, a key that is a number) is written with
+    its type."""
+    left = _VALUES_MAX
+
+    def plain(value: Any) -> Any:
+        nonlocal left
+        left -= 1
+        if left < 0:
+            raise ConfigError(f"{name} holds more than {_VALUES_MAX} values.")
+        if isinstance(value, dict):
+            return {
+                k if isinstance(k, str) else f"{type(k).__name__} {k}": plain(v)
+                for k, v in value.items()
+            }
+        if isinstance(value, list | tuple):
+            return [plain(v) for v in value]
+        if value is None or isinstance(value, str | int | float):
+            return value
+        return f"{type(value).__name__} {value}"
+
+    try:
+        return json.dumps(plain(document), sort_keys=True, separators=(",", ":")).encode()
+    except RecursionError as exc:
+        raise ConfigError(f"{name} is nested too deeply.") from exc
+
+
+def _settings(shape: Shape, text: str) -> Any:
+    """What of a manifest an install uses: the setup object of a profile, the requests of a
+    recipe, the build tables of a package."""
+    if shape == "package":
+        document = tomllib.loads(text)
+        out: dict[str, Any] = {}
+        for keys in _BUILD_TABLES:
+            table: Any = document
+            for key in keys:
+                table = table.get(key) if isinstance(table, dict) else None
+            if table is not None:
+                out[".".join(keys)] = table
+        return out
+    document = yaml.safe_load(text) if shape == "profile" else json.loads(text)
+    if not isinstance(document, dict):
+        raise ValueError("it is not a mapping")
+    if shape == "profile":  # a profile.yaml with no schema is the setup object alone
+        return document.get("profile") if "schema" in document else document
+    return {key: document.get(key) for key in _RECIPE_KEYS}
+
+
+def payload(shape: Shape, files: Mapping[str, bytes]) -> dict[str, bytes]:
+    """What an install of the release writes, by its path in the ``src/`` layout.
+
+    ``files`` are the files of the entry's folder, relative to it, or those of the version folder of
+    a release that has one, relative to that. The two give the same payload when they hold the same
+    code, so moving a version to ``src/`` changes nothing. A page is every file of ``src/`` (of a
+    version folder: all but its ``tests/``); a package every file of ``src/`` and the build tables
+    of ``pyproject.toml``; a profile its setup object; a recipe its requests, hosts and sentence.
+    ``__pycache__`` and ``*.egg-info`` are left out. ``ConfigError`` when the manifest is missing or
+    cannot be read."""
+    manifest = MANIFEST_OF[shape]
+    kept = {name: data for name, data in files.items() if not _built_file(name)}
+    if manifest not in kept and shape != "package":  # a version folder
+        kept = {f"{SRC}/{n}": d for n, d in kept.items() if not n.startswith("tests/")}
+    if manifest not in kept:
+        raise ConfigError(f"{manifest} is missing.")
+    code = {name: data for name, data in kept.items() if name.startswith(f"{SRC}/")}
+    if shape == "page":
+        return code
+    try:
+        settings = _settings(shape, kept[manifest].decode("utf-8"))
+    except (ValueError, RecursionError, yaml.YAMLError) as exc:
+        raise ConfigError(f"{manifest} cannot be read ({type(exc).__name__}).") from exc
+    canonical = {manifest: _canonical(manifest, settings)}
+    return {**code, **canonical} if shape == "package" else canonical
+
+
+def payload_digest(files: Mapping[str, bytes]) -> str:
+    """The SHA-256 of a ``payload``, over its sorted names and contents, each with its length."""
+    total = hashlib.sha256()
+    for name in sorted(files):
+        for part in (name.encode("utf-8", "surrogateescape"), files[name]):
+            total.update(len(part).to_bytes(8, "big") + part)
+    return total.hexdigest()

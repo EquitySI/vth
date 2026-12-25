@@ -86,6 +86,10 @@ logger = logging.getLogger(__name__)
 _OPEN = {OrderStatus.PENDING, OrderStatus.NEW, OrderStatus.PARTIALLY_FILLED, OrderStatus.UNKNOWN}
 _SYMBOL_LIST = re.compile(r"^[A-Z0-9]{1,20}(?:,[A-Z0-9]{1,20})*$")
 _CLOCK_REFRESH = timedelta(minutes=30)
+#: The offset of one measurement is wrong by at most half its round trip. Binance takes a timestamp
+#: at most 1 s ahead of its clock: 750 ms leaves 250 ms for rounding and 30 minutes of drift.
+_CLOCK_ROUND_TRIP_MS = 1500
+_CLOCK_ATTEMPTS = 3
 _INSTRUMENTS_TTL = timedelta(hours=1)
 _TIMEOUT_SECONDS = 15.0
 _MAX_RECV_WINDOW_MS = 60_000
@@ -247,6 +251,29 @@ class BinanceBase(VenueBase):
         signed: bool = False,
         context: Context = Context.READ,
     ) -> Any:
+        """One request; a signed read that gets ``-1021`` measures the clock and is sent once more.
+
+        Only a ``GET`` is ever sent again. An order or a cancel leaves at most once, also after a
+        ``-1021``: the next signed call measures the clock.
+        """
+        try:
+            return await self._send_once(method, path, params, signed=signed, context=context)
+        except ConnectorConfigError as exc:
+            late = exc.details.get("venue_code") == "-1021"
+            if not (late and signed and method == "GET"):
+                raise
+        logger.warning("binance %s %s: timestamp refused, measuring the clock again", method, path)
+        return await self._send_once(method, path, params, signed=signed, context=context)
+
+    async def _send_once(
+        self,
+        method: str,
+        path: str,
+        params: Mapping[str, str] | None,
+        *,
+        signed: bool,
+        context: Context,
+    ) -> Any:
         """One request. Signed calls carry ``timestamp``, ``recvWindow`` and ``signature``."""
         http = self._http
         if http is None or not self._connected:
@@ -316,16 +343,30 @@ class BinanceBase(VenueBase):
         return body
 
     async def _sync_clock(self, *, force: bool = False) -> None:
-        """Measure ``serverTime - local`` from ``GET /api/v3/time``; refresh every 30 minutes."""
+        """Measure ``serverTime - local`` from ``GET /api/v3/time``; refresh every 30 minutes.
+
+        A measurement counts only when its round trip is short enough. When none of three counts,
+        ``VENUE_UNAVAILABLE`` is raised and the earlier offset stays as it was: good until it is 30
+        minutes old, or until a ``-1021`` shows that it is wrong.
+        """
         now = self.now()
         if not force and self._synced_at is not None and now - self._synced_at < _CLOCK_REFRESH:
             return
-        sent = to_ms(now)
-        data = await self._send("GET", "/api/v3/time")
-        received = to_ms(self.now())
-        server = int(data["serverTime"])
-        self._offset_ms = server - (sent + received) // 2
-        self._synced_at = self.now()
+        for _ in range(_CLOCK_ATTEMPTS):
+            sent = to_ms(self.now())
+            data = await self._send("GET", "/api/v3/time")
+            answered = self.now()
+            received = to_ms(answered)
+            # Below zero: this machine's clock was set back in between.
+            if 0 <= received - sent <= _CLOCK_ROUND_TRIP_MS:
+                self._offset_ms = int(data["serverTime"]) - (sent + received) // 2
+                self._synced_at = answered
+                return
+            logger.warning("binance clock: a time request took %d ms, not used", received - sent)
+        raise VenueUnavailable(
+            "Binance's clock could not be measured: none of three time requests came back within "
+            f"{_CLOCK_ROUND_TRIP_MS} ms, so no request can be signed. Check the network and retry."
+        )
 
     # ------------------------------------------------------------------ auth
 

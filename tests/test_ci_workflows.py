@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -17,6 +18,15 @@ import yaml  # type: ignore[import-untyped]
 
 WORKFLOWS_DIR = Path(".github/workflows")
 WORKFLOW_FILES = sorted(path.name for path in WORKFLOWS_DIR.glob("*.yml"))
+CI_PULL_REQUEST_JOBS = {
+    "lint",
+    "types",
+    "rust",
+    "coverage-rust",
+    "dependencies",
+    "changes",
+    "advisories",
+}
 WRITE_JOBS = {("release.yml", "publish"), ("mobile-release.yml", "attach")}
 PINNED_USES = re.compile(r"^\s*(?:- )?uses: [^@\s]+@[0-9a-f]{40} # \S+$")
 # An expression ends at the first "}}" outside a single-quoted string.
@@ -65,13 +75,13 @@ def test_workflow_files_exist() -> None:
 
 
 def test_ci_workflow_structure() -> None:
-    """Verify ci.yml contains the lint, types, rust and test jobs."""
+    """Verify ci.yml contains its jobs and runs on both events."""
     data = _load_workflow("ci.yml")
     assert "push" in data.get("on", {})
     assert "pull_request" in data.get("on", {})
 
     jobs = data.get("jobs", {})
-    assert {"lint", "types", "rust", "test"} <= set(jobs)
+    assert set(jobs) == CI_PULL_REQUEST_JOBS | {"test", "coverage"}
 
 
 def test_lint_job_steps() -> None:
@@ -109,7 +119,69 @@ def test_test_job_runs_python_312_with_coverage() -> None:
     steps = test_job.get("steps", [])
     step_runs = [s.get("run", "") for s in steps]
     assert any("pytest" in cmd and "--cov=vector_trading" in cmd for cmd in step_runs)
-    assert any("check_coverage.py" in cmd for cmd in step_runs)
+
+
+def test_coverage_job_checks_the_floors_on_every_part_together() -> None:
+    """One job after all parts: a part that failed or sent no data stops it."""
+    jobs = _load_workflow("ci.yml")["jobs"]
+    job = jobs["coverage"]
+    assert job["needs"] == "test"
+    assert "if" not in job
+    runs = [s.get("run", "") for s in job["steps"]]
+    combine = next(i for i, run in enumerate(runs) if "coverage combine" in run)
+    check = next(i for i, run in enumerate(runs) if "check_coverage.py coverage.json" in run)
+    assert combine < check
+    assert "--warn-only" not in runs[check]
+    uploads = [
+        step["with"]
+        for step in jobs["test"]["steps"]
+        if "actions/upload-artifact@" in step.get("uses", "")
+    ]
+    assert [upload["if-no-files-found"] for upload in uploads] == ["error"]
+
+
+def _files_of_part(arguments: str) -> set[str]:
+    """The test files that pytest collects for the arguments of one part."""
+    words = arguments.split()
+    ignored = [word.split("=", 1)[1] for word in words if word.startswith("--ignore")]
+    files: set[str] = set()
+    for word in words:
+        if word.startswith("-"):
+            assert word.startswith(("--ignore=", "--ignore-glob=")), word
+        elif Path(word).is_dir():
+            files |= {path.as_posix() for path in Path(word).rglob("test_*.py")}
+        else:
+            files |= {path.as_posix() for path in Path().glob(word)}
+    return {
+        name
+        for name in files
+        if not any(
+            name.startswith(f"{path}/") or fnmatch.fnmatchcase(name, path) for path in ignored
+        )
+    }
+
+
+def test_every_test_file_is_in_exactly_one_part() -> None:
+    parts = _load_workflow("ci.yml")["jobs"]["test"]["strategy"]["matrix"]["part"]
+    assert len({part["name"] for part in parts}) == len(parts), "a name is used twice"
+    found = [name for part in parts for name in _files_of_part(part["tests"])]
+    assert len(found) == len(set(found)), "a file is in two parts"
+    assert set(found) == {path.as_posix() for path in Path("tests").rglob("test_*.py")}
+
+
+def test_the_parts_leave_out_only_the_tests_of_other_runs() -> None:
+    """The parallel run leaves the serial tests to the pass over all folders, and nothing else."""
+    left_out = "not slow and not perf and not reference and not network"
+    steps = _load_workflow("ci.yml")["jobs"]["test"]["steps"]
+    runs = [step["run"] for step in steps if "pytest" in step.get("run", "")]
+    assert len(runs) == 2
+    parallel, serial = runs
+    assert "pytest ${{ matrix.part.tests }} " in parallel
+    assert f'-m "{left_out} and not serial"' in parallel
+    assert "pytest tests " in serial
+    assert f'-m "serial and {left_out}"' in serial
+    for run in runs:
+        assert "--deselect" not in run and " -k " not in run
 
 
 def test_ci_only_validates_and_does_not_double_run() -> None:
@@ -118,7 +190,6 @@ def test_ci_only_validates_and_does_not_double_run() -> None:
     triggers = data["on"]
     assert triggers["push"]["branches"] == ["main"], "a branch push would repeat the PR run"
     assert "pull_request" in triggers
-    assert set(data["jobs"]) == {"lint", "types", "rust", "test"}
     text = (WORKFLOWS_DIR / "ci.yml").read_text()
     for forbidden in ("tauri build", "maturin build"):
         assert forbidden not in text
@@ -134,9 +205,10 @@ def test_ci_only_validates_and_does_not_double_run() -> None:
 def test_a_push_to_main_runs_only_the_unit_tests() -> None:
     """lint, types and Rust are for pull requests; main gets the Python unit tests."""
     jobs = _load_workflow("ci.yml")["jobs"]
-    for name in ("lint", "types", "rust"):
-        assert jobs[name]["if"] == "github.event_name == 'pull_request'"
+    for name in CI_PULL_REQUEST_JOBS:
+        assert "github.event_name == 'pull_request'" in jobs[name]["if"], name
     assert "if" not in jobs["test"]
+    assert "if" not in jobs["coverage"]
 
 
 def test_rust_job_checks_format_lint_and_tests() -> None:
@@ -145,6 +217,40 @@ def test_rust_job_checks_format_lint_and_tests() -> None:
     assert "cargo fmt --all --check" in commands
     assert "cargo clippy --workspace --all-targets -- -D warnings" in commands
     assert "cargo test --workspace" in commands
+
+
+def test_the_rust_coverage_floors_are_those_of_the_makefile() -> None:
+    makefile = Path("Makefile").read_text(encoding="utf-8")
+    match = re.search(r"^COVERAGE_FLOORS := (.+)$", makefile, re.MULTILINE)
+    assert match is not None
+    job = _load_workflow("ci.yml")["jobs"]["coverage-rust"]
+    rows = job["strategy"]["matrix"]["include"]
+    assert [f"{row['crate']}:{row['floor']}" for row in rows] == match[1].split()
+    command = "make coverage-rust COVERAGE_FLOORS=${{ matrix.crate }}:${{ matrix.floor }}"
+    assert command in [step.get("run") for step in job["steps"]]
+
+
+def test_the_dependency_policy_always_runs_and_the_advisories_also_every_night() -> None:
+    jobs = _load_workflow("ci.yml")["jobs"]
+    policy = [step.get("run") for step in jobs["dependencies"]["steps"]]
+    assert "cargo deny check bans licenses sources" in policy
+    assert jobs["dependencies"]["if"] == "github.event_name == 'pull_request'"
+    assert "needs.changes.outputs.advisories != 'false'" in jobs["advisories"]["if"]
+    for job in (jobs["advisories"], _load_workflow("nightly.yml")["jobs"]["advisories"]):
+        assert "cargo deny check advisories" in [step.get("run") for step in job["steps"]]
+
+
+def test_the_tool_versions_are_those_of_the_makefile() -> None:
+    makefile = Path("Makefile").read_text(encoding="utf-8")
+    installs: dict[str, set[str]] = {}
+    for filename in WORKFLOW_FILES:
+        for run in _runs(filename):
+            for version, tool in CARGO_INSTALL.findall(run):
+                installs.setdefault(tool, set()).add(version)
+    for tool, name in (("cargo-deny", "CARGO_DENY"), ("cargo-llvm-cov", "CARGO_LLVM_COV")):
+        match = re.search(rf"^{name}_VERSION := (\S+)$", makefile, re.MULTILINE)
+        assert match is not None
+        assert installs[tool] == {match[1]}, tool
 
 
 def test_release_workflow_builds_installers_for_every_system() -> None:
@@ -167,31 +273,51 @@ def test_release_workflow_builds_installers_for_every_system() -> None:
 
 
 def test_nightly_workflow_structure() -> None:
-    """Verify nightly.yml trigger and execution steps."""
+    """The nightly run starts by schedule or by hand and never on a pull request."""
     data = _load_workflow("nightly.yml")
-    triggers = data.get("on", {})
-    assert "schedule" in triggers or "workflow_dispatch" in triggers
+    assert set(data["on"]) == {"schedule", "workflow_dispatch"}
+    jobs = data["jobs"]
+    assert set(jobs) == {"suite", "slow", "perf", "integration", "advisories"}
+    markers = {
+        name: re.findall(r'-m "([^"]+)"', "\n".join(s.get("run", "") for s in jobs[name]["steps"]))
+        for name in ("slow", "perf", "integration")
+    }
+    assert markers == {
+        "slow": ["slow and not perf"],
+        "perf": ["perf"],
+        "integration": ["integration and not slow"],
+    }
 
-    nightly_job = data.get("jobs", {}).get("nightly", {})
-    steps = nightly_job.get("steps", [])
-    step_runs = "\n".join(s.get("run", "") for s in steps)
 
-    assert "slow" in step_runs
-    assert "perf" in step_runs
-    assert "HYPOTHESIS_PROFILE" in step_runs or "hypothesis" in step_runs.lower()
+def test_only_the_perf_job_of_the_nightly_run_sets_the_machine_factor() -> None:
+    """Spec 20 section 10: set once, on the runner only. A test that fails then is a slowdown."""
+    assert _load_workflow("nightly.yml")["jobs"]["perf"]["env"] == {"VT_PERF_FACTOR": "1.25"}
+    texts = [(WORKFLOWS_DIR / name).read_text(encoding="utf-8") for name in WORKFLOW_FILES]
+    texts.append(Path("Makefile").read_text(encoding="utf-8"))
+    assert sum(len(re.findall(r"VT_PERF_FACTOR *[:?]?[:=]", text)) for text in texts) == 1
+
+
+def test_the_nightly_suite_is_the_test_job_on_the_oldest_python_and_the_large_profile() -> None:
+    nightly = _load_workflow("nightly.yml")
+    suite = nightly["jobs"]["suite"]
+    test = _load_workflow("ci.yml")["jobs"]["test"]
+    matrix = suite["strategy"]["matrix"]
+    assert matrix["part"] == test["strategy"]["matrix"]["part"]
+    assert matrix["python-version"] == ["3.11", "3.12"]
+    assert "matrix.python-version == '3.12' && 'nightly'" in suite["env"]["HYPOTHESIS_PROFILE"]
+    plain_help = "_TYPER_FORCE_DISABLE_TERMINAL"
+    assert nightly["env"][plain_help] == test["env"][plain_help]
+
+    def selections(job: dict[str, Any]) -> list[str]:
+        runs = [step["run"] for step in job["steps"] if "pytest" in step.get("run", "")]
+        return [marker for run in runs for marker in re.findall(r'-m "([^"]+)"', run)]
+
+    assert selections(suite) == selections(test)
 
 
 def test_web_workflow_structure() -> None:
-    """Verify web.yml has path triggers and runs npm checks."""
-    data = _load_workflow("web.yml")
-    triggers = data.get("on", {})
-
-    assert "push" not in triggers, "a push to main runs the unit tests only (ci.yml)"
-    pr_paths = triggers.get("pull_request", {}).get("paths", [])
-    assert pr_paths == ["web/**", ".github/workflows/web.yml"]
-
-    web_job = data.get("jobs", {}).get("web", {})
-    steps = web_job.get("steps", [])
+    """The web job runs every npm check once, on a clean install."""
+    steps = _load_workflow("web.yml")["jobs"]["web"]["steps"]
     step_runs = "\n".join(s.get("run", "") for s in steps)
     assert step_runs.count("npm run check") == 1
     assert "npm ci" in step_runs
@@ -199,20 +325,203 @@ def test_web_workflow_structure() -> None:
     assert "npm test" not in step_runs, "npm run check already runs the tests"
 
 
+def test_the_end_to_end_jobs_run_every_test() -> None:
+    jobs = _load_workflow("web.yml")["jobs"]
+    parts = jobs["web-e2e"]["strategy"]["matrix"]["part"]
+    specs = {path.as_posix() for path in Path("web/e2e").glob("**/*.spec.ts")}
+    assert specs
+    found: dict[str, list[str]] = {spec: [] for spec in specs}
+    for part in parts:
+        words, title = part["specs"].split(), ""
+        if words[0] == "--":  # the options of Playwright follow the files
+            words, title = words[1:-2], " ".join(words[-2:])
+        for spec in specs:
+            if any(re.search(pattern, spec) for pattern in words):
+                found[spec].append(title)
+    halves = ["--grep firefox", "--grep-invert firefox"]
+    for spec, titles in found.items():
+        assert sorted(titles) in ([""], halves), f"{spec}: in no part, or twice: {titles}"
+    runs = [step.get("run") for step in jobs["web-e2e"]["steps"]]
+    assert 'make web-e2e SPECS="${{ matrix.part.specs }}"' in runs
+    assert "make mobile-e2e" in [step.get("run") for step in jobs["mobile-e2e"]["steps"]]
+
+
 def test_docs_workflow_structure() -> None:
-    """Verify docs.yml has path triggers for README and skills."""
-    data = _load_workflow("docs.yml")
-    triggers = data.get("on", {})
+    steps = _load_workflow("docs.yml")["jobs"]["docs"]["steps"]
+    assert "vth --help" in "\n".join(s.get("run", "") for s in steps)
 
-    assert "push" not in triggers, "a push to main runs the unit tests only (ci.yml)"
-    pr_paths = triggers.get("pull_request", {}).get("paths", [])
-    assert any("README.md" in p for p in pr_paths)
-    assert any("skills/**" in p for p in pr_paths)
 
-    docs_job = data.get("jobs", {}).get("docs", {})
-    steps = docs_job.get("steps", [])
-    step_runs = "\n".join(s.get("run", "") for s in steps)
-    assert "vth --help" in step_runs
+# The workflows whose jobs run only when their files changed.
+FILTERED = ("ci.yml", "web.yml", "docs.yml", "apps-tui.yml", "apps-desktop.yml")
+
+
+def _changed_step(filename: str) -> dict[str, Any]:
+    steps = _load_workflow(filename)["jobs"]["changes"]["steps"]
+    return next(step for step in steps if step.get("id") == "changed")
+
+
+def _filters(filename: str) -> dict[str, list[str]]:
+    lines = _changed_step(filename)["env"]["FILES"].splitlines()
+    return {line.split()[0]: line.split()[1:] for line in lines}
+
+
+def test_no_pull_request_trigger_has_a_filter() -> None:
+    """GitHub leaves a required check of a workflow that did not start waiting for ever."""
+    for filename in FILTERED:
+        triggers = _load_workflow(filename)["on"]
+        assert "pull_request" in triggers, filename
+        assert triggers["pull_request"] is None, filename
+        assert ("push" in triggers) == (filename == "ci.yml"), "main runs the unit tests only"
+
+
+def test_every_filtered_job_also_runs_when_the_filter_failed() -> None:
+    """A skipped job counts as passed, so only a sure "nothing changed" may skip one."""
+    for filename in FILTERED:
+        jobs = _load_workflow(filename)["jobs"]
+        filters = _filters(filename)
+        assert set(jobs["changes"]["outputs"]) == set(filters), filename
+        used = set()
+        for name, job in jobs.items():
+            if job.get("needs") != "changes":
+                continue
+            condition = job["if"]
+            assert condition.startswith("${{ !cancelled() && "), f"{filename}: {name}"
+            match = re.search(r"needs\.changes\.outputs\.([\w-]+) != 'false' \}\}$", condition)
+            assert match is not None, f"{filename}: {name}"
+            used.add(match[1])
+        assert used == set(filters), filename
+
+
+def test_every_filter_names_tracked_files_and_its_own_workflow() -> None:
+    git = shutil.which("git")
+    assert git is not None, "needs git"
+    for filename in FILTERED:
+        for job, paths in _filters(filename).items():
+            assert f".github/workflows/{filename}" in paths, f"{filename}: {job}"
+            for path in paths:
+                command = [git, "ls-files", "--", path]
+                found = subprocess.run(command, capture_output=True, text=True, check=True).stdout
+                assert found, f"{filename}: {job}: {path}"
+
+
+def test_the_filter_compares_the_merge_commit_with_its_base(tmp_path: Path) -> None:
+    """The one script of all filters, in a repository with a merge commit as GitHub makes it."""
+    scripts = {_changed_step(filename)["run"] for filename in FILTERED}
+    assert len(scripts) == 1
+    script = scripts.pop()
+    git, bash = shutil.which("git"), shutil.which("bash")
+    assert git is not None and bash is not None, "needs git and bash"
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(tmp_path),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "FILES": "a a\nb b\nold old/x.txt\nall crates/*/Cargo.toml\n",
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+    }
+    repo = tmp_path / "repo"
+
+    def call(*argv: str) -> None:
+        subprocess.run(argv, cwd=repo, env=env, check=True, capture_output=True)
+
+    def commit(message: str) -> None:
+        call(git, "add", "-A")
+        call(git, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", message)
+
+    def write(name: str, text: str) -> None:
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text, encoding="utf-8")
+
+    def filtered() -> dict[str, str]:
+        output = tmp_path / "output"
+        output.unlink(missing_ok=True)
+        call(bash, "-e", "-c", script)
+        return dict(line.split("=") for line in output.read_text(encoding="utf-8").splitlines())
+
+    repo.mkdir()
+    call(git, "init", "-q", "-b", "main")
+    for name in ("a/1.txt", "b/1.txt", "old/x.txt", "crates/vt/Cargo.toml"):
+        write(name, f"{name}\n")
+    commit("start")
+    assert set(filtered().values()) == {"true"}, "without a base every job runs"
+    call(git, "switch", "-qc", "change")
+    write("a/2.txt", "new\n")
+    call(git, "mv", "old/x.txt", "moved.txt")
+    commit("change")
+    call(git, "switch", "-q", "main")
+    write("b/2.txt", "main moved on\n")
+    commit("main moves on")
+    call(
+        git,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "merge",
+        "-q",
+        "--no-ff",
+        "change",
+    )
+    assert filtered() == {"a": "true", "b": "false", "old": "true", "all": "false"}
+
+
+def _matrix_jobs(filename: str) -> set[str]:
+    jobs = _load_workflow(filename)["jobs"]
+    return {name for name, job in jobs.items() if "strategy" in job and "needs" in job}
+
+
+def test_a_filtered_matrix_job_has_one_check_to_require() -> None:
+    """A skipped matrix job reports one check under its unexpanded name, which nobody can require."""
+    assert _matrix_jobs("web.yml") == {"web-e2e"}
+    assert _matrix_jobs("apps-tui.yml") == {"tui"}
+    assert not any(_matrix_jobs(name) for name in ("ci.yml", "docs.yml", "apps-desktop.yml"))
+    for filename, name in (("web.yml", "web-e2e"), ("apps-tui.yml", "tui")):
+        job = _load_workflow(filename)["jobs"][f"{name}-result"]
+        assert job["name"] == name
+        assert job["needs"] == ["changes", name]
+        assert job["if"] == "${{ always() }}"
+        assert job["steps"][0]["env"] == {
+            "CHANGED": f"${{{{ needs.changes.outputs.{name} }}}}",
+            "RESULT": f"${{{{ needs.{name}.result }}}}",
+        }
+
+
+@pytest.mark.parametrize(
+    ("changed", "result", "passes"),
+    [
+        ("true", "success", True),
+        ("", "success", True),
+        ("false", "skipped", True),
+        ("true", "skipped", False),
+        ("", "skipped", False),
+        ("true", "failure", False),
+        ("true", "cancelled", False),
+        ("false", "cancelled", False),
+    ],
+)
+def test_the_check_of_a_matrix_passes_only_when_its_parts_passed_or_had_nothing_to_do(
+    changed: str, result: str, passes: bool
+) -> None:
+    bash = shutil.which("bash")
+    assert bash is not None, "needs bash"
+    for filename, name in (("web.yml", "web-e2e"), ("apps-tui.yml", "tui")):
+        script = _load_workflow(filename)["jobs"][f"{name}-result"]["steps"][0]["run"]
+        done = subprocess.run(
+            [bash, "-e", "-c", script],
+            env={"PATH": os.environ["PATH"], "CHANGED": changed, "RESULT": result},
+            capture_output=True,
+            check=False,
+        )
+        assert (done.returncode == 0) is passes, filename
+
+
+def test_the_names_of_the_pull_request_checks_are_unique() -> None:
+    """A required check is known by its name alone, whatever the workflow."""
+    names = [
+        job.get("name", key)
+        for filename in FILTERED
+        for key, job in _load_workflow(filename)["jobs"].items()
+    ]
+    assert len(names) == len(set(names))
 
 
 def test_coverage_gate_thresholds_match_spec() -> None:
@@ -384,8 +693,8 @@ def test_the_run_guard_allows_values_the_workflow_declares() -> None:
 
 FALLBACK = re.compile(r"\|\|\s*(?:true|echo)\b")
 PIP_EXTRAS = re.compile(r"pip install -e ['\"]?\.\[([^\]]*)\]")
+CARGO_INSTALL = re.compile(r"cargo install --locked --version (\S+) (\S+)")
 NPM_RUN = re.compile(r"npm run ([\w:-]+)")
-PYTEST_MARKER_LINE = re.compile(r"^\s*pytest -m .* tests/")
 
 
 def _runs(filename: str) -> list[str]:
@@ -417,27 +726,13 @@ def test_every_npm_script_the_web_workflow_runs_exists() -> None:
         assert script in package["scripts"], script
 
 
-def test_every_web_workflow_path_matches_a_tracked_file() -> None:
-    git = shutil.which("git")
-    assert git is not None, "needs git"
-    tracked = subprocess.run(
-        [git, "ls-files"], capture_output=True, text=True, check=True
-    ).stdout.splitlines()
-    paths = _load_workflow("web.yml")["on"]["pull_request"]["paths"]
-    for pattern in paths:
-        assert any(fnmatch.fnmatchcase(name, pattern) for name in tracked), pattern
-
-
-def test_nightly_pytest_steps_fail_unless_no_test_has_the_marker() -> None:
-    lines = [
-        line
-        for run in _runs("nightly.yml")
-        for line in run.splitlines()
-        if PYTEST_MARKER_LINE.match(line)
-    ]
-    assert len(lines) == 4
-    for line in lines:
-        assert line.rstrip().endswith("|| test $? -eq 5"), line.strip()
+def test_no_pytest_step_accepts_a_selection_without_tests() -> None:
+    """pytest ends with 5 when it selects no test, and the step must fail then."""
+    for filename in ("ci.yml", "nightly.yml"):
+        lines = [run for run in _runs(filename) if "pytest " in run]
+        assert lines, filename
+        for run in lines:
+            assert "$?" not in run, f"{filename}: {run}"
 
 
 def test_release_tui_files_are_named_vth_tui() -> None:

@@ -13,14 +13,18 @@ Your owner name is your GitHub login in lower case. `equitysi` is the official o
 maintainers publish under it, and its entries show **Official**; every other owner's entries show
 **Community**. `vth`, `js`, `api` and the other reserved names belong to nobody.
 
-| Entry | Id | Folder | Python import path |
+| Entry | Id | Folder in a shared repository | Python import path |
 |---|---|---|---|
-| A package (data source, execution algorithm, broker) | `kimnt93.ppo` | `execution/kimnt93.ppo` | `vth.community_kimnt93.ppo` |
-| A JS plugin | `kimnt93/yahoo-chart` | `plugins/kimnt93/yahoo-chart/<version>/` | none |
-| A market profile, a dataset recipe | `kimnt93/<name>` | `profiles/` or `datasets/kimnt93/<name>/<version>/` | none |
+| A package (data source, execution algorithm, broker) | `kimnt93.ppo` | `execution/kimnt93/ppo/` | `vth.community_kimnt93.ppo` |
+| A JS plugin | `kimnt93/yahoo-chart` | `page/kimnt93/yahoo-chart/` | none |
+| A market profile, a dataset recipe | `kimnt93/<name>` | `profile/` or `dataset/kimnt93/<name>/` | none |
 
 A package's distribution name is its id (`kimnt93.ppo`); a `-` in the slug is `_` in the import
-path. A plugin name alone, such as `yahoo-chart`, means `equitysi/yahoo-chart`. The seven
+path. A person reads an entry of EquitySI by its name alone (`yahoo-chart`) and yours as
+`<you>/<name>`. In a command a name alone works when only one plugin has it; when two owners use it,
+vth lists both ids and chooses none, so give your readers the full id
+([the names of plugins](../cli/14_plugins.md#the-names-of-plugins)). Rename an entry with
+`former_names`: `<you>/<former name>` then still leads to it. The seven
 packages that predate owners keep their names (`vector-trading-exec` is `equitysi.exec`).
 
 Every entry has one of five kinds: `profile`, `connector` (a broker), `dataset` (a data source
@@ -29,7 +33,7 @@ version sits at `<kind>/<owner>/<name>/<version>/`, and the entry's listing (kin
 tags, license, support URL, change log, optional cover and screenshots) is the front matter of its
 `README.md`, whose body is the description in markdown. In a version 3 catalog a version is a commit
 and needs no folder ([section 3](#3-release-a-version)). vth reads all three catalog versions, so
-the folders above keep working. After an upgrade, `vth plugins migrate` moves the install records and
+older folders (`plugins/`, `profiles/`, `datasets/`, `execution/<owner>.<name>`) keep working. After an upgrade, `vth plugins migrate` moves the install records and
 the pins of this machine to the five kinds ([`vth plugins`](../cli/14_plugins.md) section 11).
 
 ## 2. Publish under your login
@@ -50,27 +54,44 @@ touches only folders of its author's login and never `index.json`.
 
 ## 3. Release a version
 
-* **A package:** raise `[project].version` in its `pyproject.toml`, add a `## <version>` section
-  to `CHANGELOG.md`, merge. The release is the commit on `main` that first carries that version.
-* **A plugin, profile or dataset:** add a new `<version>/` folder beside the last one, with the
-  same `version` in its manifest, and its `CHANGELOG.md` section, then merge. A released folder
-  never changes: a fix is a new version.
-
-With a version 3 catalog **a version is a release: one commit**, for every kind, and no folder is
-copied. The code stays in one place and its manifest states the version:
+**A version is a release: one commit with a tag**, for every kind. The code stays in one place, `src/`,
+and its manifest states the version. No folder is named after a version, and no released file is copied.
 
 | Entry | Code | Manifest that states the version |
 |---|---|---|
-| A page | `page/<owner>/<name>/src/` | `src/vth-plugin.json` |
-| A market profile | `profile/<owner>/<name>/src/` | `src/profile.yaml`: `schema: vth.profile.v2`, `version`, `profile` |
-| A dataset recipe | `dataset/<owner>/<name>/src/` | `src/dataset.json`: `vth.dataset.v2`, `version`, `requests`, `hosts`, `sends` |
-| A package | `<kind>/<owner>/<name>/`, with `src/` in it | `pyproject.toml` |
+| A page | `src/` | `src/vth-plugin.json` |
+| A market profile | `src/` | `src/profile.yaml`: `schema: vth.profile.v2`, `version`, `profile` |
+| A dataset recipe | `src/` | `src/dataset.json`: `vth.dataset.v2`, `version`, `requests`, `hosts`, `sends` |
+| A package | `src/` | `pyproject.toml`, beside `src/`: `[project].version` |
 
-A release is the commit on `main` that carries the new version; its tag is
-`<kind>/<owner>/<name>/v<version>`, such as `page/equitysi/demo/v1.0.1`. A `src/profile.yaml` or
-`src/dataset.json` of the former schema is refused, because it states no version. A release made
-before this keeps its version folder in the catalog and installs from the commit that had it, also
-after the folder is gone from `main`. The commit must be on a branch or a tag of the repository.
+1. Change the code in `src/`, raise the version in the manifest, and add a `## <version>` section to
+   `CHANGELOG.md`.
+2. Merge it. The release is the commit on `main` that carries the new version.
+3. Tag that commit, and never move the tag: vth refuses an update from a release that was moved.
+
+| Where the plugin is | Its tag | To yank it |
+|---|---|---|
+| in your own repository, at the root | `v<version>` | `yanked/v<version>` |
+| in a folder of a shared one | `<kind>/<owner>/<name>/v<version>`, such as `page/equitysi/demo/v1.0.1` | `yanked/<kind>/<owner>/<name>/v<version>` |
+
+```bash
+git tag v1.0.1 && git push origin v1.0.1
+```
+
+The commit must be on a branch or a tag of the repository. Anyone can then install the plugin from
+your repository, before it is in a catalog or without one (section 6).
+
+`make check` refuses a changed release before it is merged:
+
+| Rule | It refuses |
+|---|---|
+| `ENT-VERSION-FOLDER` | a folder named like a version, such as `1.0.1/`: the code is in `src/` |
+| `ENT-RELEASED` | other files under a version that is released already: a fix is a new version |
+| `PY-ONLY` | compiled code: a plugin is Python, or HTML and JS for a page |
+
+A `src/profile.yaml` or `src/dataset.json` of the former schema is refused, because it states no version.
+A release made before this keeps its folder `<version>/` and still installs from the commit that had it,
+also after the folder is gone from `main`.
 
 ## 4. The catalog: `index.json`
 
@@ -91,6 +112,9 @@ in [Spec 41](../../specs/41_EXTENSION_INTERFACES.md) section 15.7.
 Never delete or edit its line. Open a pull request that sets `"yanked": true` on it and, if it was
 `latest`, sets `latest` to the highest version that is not yanked. A yanked version installs only
 when a person names it with `--version` and `--allow-yanked`.
+
+For an install from an address the tag says it: push `yanked/v<version>` (section 3) and leave the
+release's own tag where it is. Who has that version installed is told by their next `update`.
 
 ## 6. Install, update, pin and roll back
 
@@ -118,6 +142,21 @@ for a page, and the checker's `PY-ONLY` rule refuses compiled code (a native lib
 source or build file of a compiled language). A package an older vth installed from a prebuilt
 wheel shows its source as `other`: run `vth plugins install <id> --version <version>` once to
 build it from its source.
+
+A plugin of any kind, from its own repository or a folder on your disk
+([`vth plugins`](../cli/14_plugins.md) section 2):
+
+```bash
+vth plugins install --url <address>
+vth plugins update kimnt93/acme-view
+vth plugins update kimnt93/acme-view --version 1.0.0
+vth plugins install kimnt93/acme-view --path ~/src/acme-view
+```
+
+`<address>` is the https address of the repository, and its owner's login is the owner of the plugin.
+`install` takes the highest release, a tag `v<version>`; `update` moves to a higher one, and with
+`--version` to the one you name, which may be older: the rollback. The folder of the last command is one
+to try your own plugin from before you release it.
 
 A JS plugin keeps every version it installed, one of them current:
 

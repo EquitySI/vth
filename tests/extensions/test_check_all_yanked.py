@@ -1,8 +1,8 @@
-"""An entry whose every version folder is yanked passes the entry checks, and the summary says that
-no version was left to check (``vector_trading/extensions/check.py``, ``check_syntax.py``, Spec 41
+"""An entry whose one version is yanked passes the entry checks, and the summary says that only the
+secret scan read it (``vector_trading/extensions/check.py``, ``check_syntax.py``, Spec 41
 section 17.5).
 
-``check_fixtures/JS-API/bad-only-yanked`` is a plugin whose only version, 1.0.0, calls
+``check_fixtures/JS-API/bad-only-yanked`` is a page of the version 1.0.0 that calls
 ``vth.usage`` its manifest does not grant.
 """
 
@@ -18,9 +18,9 @@ from vector_trading.extensions import check, check_repo
 from vector_trading.extensions.rules import Finding
 
 ONLY_YANKED = check.FIXTURES / "JS-API" / "bad-only-yanked"
-USAGE = Finding("1.0.0/main.js", 11, "JS-API", "calls vth.usage without the permission usage.read.")
-NO_VERSION = Finding(".", 0, "MAN-PARSE", "no version folder <major.minor.patch>/.")
-NOTE = "every version of the entry is yanked: no version folder was checked.\n"
+USAGE = Finding("src/main.js", 11, "JS-API", "calls vth.usage without the permission usage.read.")
+NO_MANIFEST = Finding("src/vth-plugin.json", 0, "MAN-PARSE", "is missing or not UTF-8 text.")
+NOTE = "the version of the entry is yanked: only the secret scan read it.\n"
 
 
 def _built(tmp_path: Path) -> Path:
@@ -30,7 +30,7 @@ def _built(tmp_path: Path) -> Path:
 
 
 def _catalog(root: Path, yanked: bool) -> Path:
-    version = {"version": "1.0.0", "folder": "plugins/equitysi/demo/1.0.0", "yanked": yanked}
+    version = {"version": "1.0.0", "folder": "page/equitysi/demo/1.0.0", "yanked": yanked}
     line = {"name": "demo", "title": "Demo chart", "latest": "1.0.0", "versions": [version]}
     path = root / "index.json"
     path.write_text(json.dumps({"plugins": [line]}), encoding="utf-8")
@@ -61,26 +61,25 @@ def test_the_catalog_gives_the_mark_of_every_version(tmp_path: Path) -> None:
     assert (failed.findings, failed.all_yanked) == ((USAGE,), False), failed.text()
 
 
-def test_an_entry_with_no_version_folder_and_no_mark_still_fails(tmp_path: Path) -> None:
+def test_an_entry_with_no_code_and_no_mark_still_fails(tmp_path: Path) -> None:
     entry = _built(tmp_path)
-    shutil.rmtree(entry / "1.0.0")
+    shutil.rmtree(entry / "src")
     report = check.run("plugin", entry)
-    assert report.findings == (NO_VERSION,), report.text()
+    assert report.findings == (NO_MANIFEST,), report.text()
     assert report.exit_code == 1
     assert not report.all_yanked and "yanked" not in report.text()
 
 
-def test_a_version_left_to_check_is_checked_as_today(tmp_path: Path) -> None:
+def test_a_later_version_is_checked_in_full(tmp_path: Path) -> None:
     entry = _built(tmp_path)
-    shutil.copytree(check.FIXTURES / "_base" / "plugin" / "1.0.0", entry / "1.0.1")
-    (entry / "1.0.1" / "vth-plugin.json").write_text("{", encoding="utf-8")
+    path = entry / "src" / "vth-plugin.json"
+    path.write_text(path.read_text().replace('"version": "1.0.0"', '"version": "1.0.1"'))
     changelog = entry / "CHANGELOG.md"
     changelog.write_text("# Changelog\n\n## 1.0.1\n\nNext.\n\n## 1.0.0\n\nFirst.\n")
     report = check.run("plugin", entry, yanked=["1.0.0"])
-    assert report.rules() == {"MAN-PARSE", "SYN-JSON"}, report.text()
-    assert {f.path for f in report.findings} == {"1.0.1/vth-plugin.json"}
+    assert report.findings == (USAGE,), report.text()
     assert report.exit_code == 1
-    assert (report.skipped, report.all_yanked) == (("1.0.0",), False)
+    assert (report.skipped, report.all_yanked) == ((), False)
     assert NOTE not in report.text()
 
 
@@ -89,15 +88,15 @@ def test_the_secret_scan_still_fails_an_entry_whose_every_version_is_yanked(
 ) -> None:
     entry = _built(tmp_path)
     key = "".join(["AK", "IAZQ4X7VB2MK9PL3TR"])
-    (entry / "1.0.0" / "keys.js").write_text(f'var ACCESS = "{key}";\n', encoding="utf-8")
+    (entry / "src" / "keys.js").write_text(f'var ACCESS = "{key}";\n', encoding="utf-8")
     report = check.run("plugin", entry, yanked=["1.0.0"])
-    assert {f.path for f in report.findings} == {"1.0.0/keys.js"}, report.text()
+    assert {f.path for f in report.findings} == {"src/keys.js"}, report.text()
     assert report.exit_code == 1
     assert report.all_yanked
 
 
-@pytest.mark.parametrize("type_", ["plugin", "profile", "dataset"])
-def test_each_copy_kind_with_every_version_yanked_passes(type_: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize("type_", list(check_repo.FIXTURE_ENTRY))
+def test_each_kind_with_its_version_yanked_passes(type_: str, tmp_path: Path) -> None:
     entry = tmp_path / check_repo.FIXTURE_ENTRY[type_]
     shutil.copytree(check.FIXTURES / "_base" / type_, entry)
     for static in (False, True):

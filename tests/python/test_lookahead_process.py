@@ -420,6 +420,7 @@ def test_every_vt_variable_the_app_reads_is_kept_or_dropped_on_purpose() -> None
         "VT_PROVIDER_API_KEY",  # set for a chat harness's custom provider only (FINAL-18)
         "VT_BOT_SECRETS_KEY", "VT_RUN_ID", "VT_SECRET_OUT",  # bot secrets and command runs only
         "VT_DEMO_ONLY",  # read by the connector service; the check's child opens no connector
+        "VT_LIVE_PROCESS",  # set for the process of a live session, in the packaged app only
     }  # fmt: skip
     package = Path(check_process.__file__).resolve().parents[1]
     found: set[str] = set()

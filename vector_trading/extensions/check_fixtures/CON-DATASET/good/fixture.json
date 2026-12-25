@@ -1,6 +1,6 @@
 {
   "type": "dataset",
   "files": {
-    "1.0.0/dataset.json": "{\n  \"schema\": \"vth.dataset.v1\",\n  \"requests\": [\n    {\n      \"source\": \"binance\",\n      \"market\": \"spot-usdt\",\n      \"interval\": \"1d\",\n      \"symbols\": [\n        \"ETHUSDT\"\n      ],\n      \"start\": \"2024-01-01\"\n    }\n  ],\n  \"hosts\": [\n    \"https://data-api.binance.vision\"\n  ],\n  \"sends\": \"The symbol and the dates, to the Binance market-data mirror.\"\n}\n"
+    "src/dataset.json": "{\n  \"schema\": \"vth.dataset.v2\",\n  \"version\": \"1.0.0\",\n  \"requests\": [\n    {\n      \"source\": \"binance\",\n      \"market\": \"spot-usdt\",\n      \"interval\": \"1d\",\n      \"symbols\": [\n        \"ETHUSDT\"\n      ],\n      \"start\": \"2024-01-01\"\n    }\n  ],\n  \"hosts\": [\n    \"https://data-api.binance.vision\"\n  ],\n  \"sends\": \"The symbol and the dates, to the Binance market-data mirror.\"\n}\n"
   }
 }

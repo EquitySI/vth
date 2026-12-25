@@ -507,6 +507,16 @@ total over 5 MB, and copies the files to the version folder below. An install fr
 repository takes the same checks on the staged folder (section 15.3). No code runs on the host at
 install.
 
+> Changed by CCR-41-22 (FINAL-5103). A page from an address or a local folder is found, named and
+> versioned by the rule of every kind ([Spec 37](37_PLUGIN_PACKAGES.md) section 4.1): its releases are
+> the tags `v<version>`, its files are in `src/`, or in a version folder or the folder itself for an
+> older one, `--folder` may be left out and may have any name, and the manifest alone says the page's
+> name. `vth plugins install [NAME] --url|--path` does it for every kind; `js-install` keeps its
+> options, needs the full id and refuses a plugin that is no page. `js-update <name>` of such a page
+> goes to the highest release above the installed one, or to `--to`, which may be lower; a tag that
+> was moved is refused, and `--accept-changes` is asked for as below. `install.json` records
+> `{"kind": "git", "url", "folder"}` with the folder of the plugin, `""` for the root.
+
 **The store.** The root stays `~/.vector-trading/plugins-js/` (the folder `VT_PLUGINS_JS_DIR`
 names, when set):
 
@@ -518,9 +528,10 @@ plugins-js/<name>/current.json             {"version", "pinned": bool, "installe
 
 > Changed by CCR-41-6 (built by PLG-02 and PLG-20). A JS plugin has an **owner** and its **plugin
 > id** is `<owner>/<name>` (`kimnt93/yahoo`; `equitysi` is the official owner). The id is the one string
-> of the CLI, the change API, pins, the audit and every cache key (`plugin_id`); a bare `<name>`
-> means `equitysi/<name>`, and `vth/<name>` (the former official owner) is read as
-> `equitysi/<name>` (CCR-41-8). The store is
+> of the CLI, the change API, pins, the audit and every cache key (`plugin_id`); `vth/<name>` (the
+> former official owner) is read as `equitysi/<name>` (CCR-41-8). What a bare `<name>` means is the
+> rule of section 8.6.1 (CCR-41-23): it is `equitysi/<name>` only for a store folder written before
+> the owner folders. The store is
 >
 > ```text
 > plugins-js/<owner>/<name>/<version>/...            install.json also records "owner"
@@ -825,6 +836,58 @@ plugin's code where there is no document: in a worker, which has no `location`, 
 hints, with the host drawing the plugin's view from data the worker posts. The desktop app can
 also turn prediction off in its own view, which closes them there but not in a browser.
 
+#### 8.6.1 The names of plugins, and which plugin is official (CCR-41-23)
+
+> Added by CCR-41-23 (FINAL-5102). `extensions/names.py` holds the whole rule and is pure;
+> `services/plugin_sources/lookup.py` gives it the catalog and the installed plugins.
+
+**What a person reads.** `display_name` is the name alone for an official plugin (`period-stats`)
+and `<owner>/<name>` for any other (`kimnt93/trading-stats`); a package whose name has no owner
+(`my-feed`) is shown by its own name, has the owner `""` and is community. The id `<owner>/<name>`
+stays the internal id, and a command to copy always has the full id.
+
+**Official** means that the files came from EquitySI. An installed plugin is official when its owner
+is `equitysi` **and** its install record has the kind `catalog` (only an install from the shipped
+catalog writes it) or names one of the shipped sources or `https://github.com/EquitySI/<repository>`
+(the host exact, the login without regard to case). A folder, any other address and no record are
+not official. `tier` says it, and there is no second flag. A line of the catalog, a part of vth
+itself, a dataset or profile that no plugin installed and a venue whose package is not installed
+keep the tier of their owner. A name or a mark gives no right to order.
+
+**What a typed name means**, for `install`, `update`, `remove`, `pin`, `unpin`, `entry` and every
+`js-` command, over all kinds. The candidates are the installed plugins, or for `install`, `entry`
+and `js-versions` the lines of the catalog. The first step that matches decides:
+
+1. a full id, `<owner>/<name>` or `<owner>.<name>`;
+2. an exact package name (`vth-data-bybit`);
+3. a bare name that exactly one plugin has. Two or more are refused: the answer lists each full id,
+   sorted, prefers none, reads nothing from a repository and exits 1;
+4. a former name (`former_names` of a line, section 15.7), as `<owner>/<former>` or, for an
+   installed plugin, bare, with the notice `<former> is now <id>`. A bare former name chooses no
+   plugin of the catalog: the answer is the command with the full id. A bare word that is the present
+   name of a line is never read as a former name, for any command.
+
+**Where nobody can answer a question** no bare and no former name is read: the change API
+(section 16), `GET /api/v1/plugins/entry` and the routes of a page take a full id or an exact package
+name. `js-install <id> --url` and `--path` take the full id.
+
+**A former repository address.** An address whose host and login are those of a line's `repository`,
+and whose last part is one of its `former_names` (without regard to case), is replaced by that
+`repository`, from the local copy of the catalog and before any git call; a typed one prints both.
+The record is written with it at the next change. Any other address is used as it is, and a redirect
+stays refused. A pin of `pins.json` under a former id counts for the present one.
+
+**A plugin with a new id is another plugin.** When the id of an installed plugin is a former id of a
+line, `update` changes nothing and says: `<old> is now <new>. Run: vth plugins remove <old>, then:
+vth plugins install <new>.`, and for a connector that the accounts are kept and that its page says
+whether to add them again. The installed plugin keeps running until the person removes it.
+
+**Local data of an official page.** `system.read`, `usage.read` and `broker.read` are not granted as
+the official owner's to a page `equitysi/...` whose install record names a git address that is not
+official: the answer is `PERMISSION` and says to install the page from the catalog. A worker page
+keeps `system.read` and `usage.read`, which a worker page of any owner may hold. A page from a local
+folder keeps its access: a person typed the owner and tests their own page.
+
 ### 8.7 Host API 3: the connected account, read only (CCR-41-6)
 
 > Added by CCR-41-6. Built by PLG-21.
@@ -840,7 +903,9 @@ section 8.2: `GET /api/v1/broker-read/accounts`, `/snapshot?account_id=` and
 any other owner with `PERMISSION`, while the open paths of section 8.6 are open. **This holds for a
 worker plugin too** (owner decision of 2026-12-16, CCR-41-12): `broker.read` stays with the
 official owner until one release after the worker runtime ships, when the owner decides whether a
-worker of another owner may hold it. A worker plugin of `equitysi` may hold all three.
+worker of another owner may hold it. A worker plugin of `equitysi` may hold all three. A page with an
+`equitysi` id that was installed from an address which is not EquitySI's is refused `broker.read`,
+worker or not (section 8.6.1, CCR-41-23).
 
 | Method | Result |
 |---|---|
@@ -958,7 +1023,8 @@ order, then the other distributions sorted by `name`. A distribution that regist
 gives one item per group.
 
 Each item has the fields `name`, `kind`, `group`, `package`, `installed`, `version`, `source`,
-`status`, `error` and `provides`, with the meaning of Spec 37 section 3, and:
+`status`, `error` and `provides`, with the meaning of Spec 37 section 3, `display_name`, how a person
+reads the name (section 8.6.1, CCR-41-23), and:
 
 | Field | For a distribution that is not a catalog row |
 |---|---|
@@ -980,7 +1046,8 @@ else is added to an item: the manifest is shown by `install` before pip runs (se
 The fields of Spec 37 section 9 (`action`, `name`, `before`, `after`, `status`, `error`,
 `restart_required`) and `manifest`: the `PackageManifest.to_dict()` the person reviewed (`kind`,
 `contract_revision`, `hosts`, `sends`, `credentials`), or null for a catalog name installed
-without a manifest. `status` gains `dry_run`: `install ... --dry-run` clones and inspects, prints
+without a manifest. `display_name` is how a person reads the plugin (section 8.6.1, CCR-41-23);
+`name` stays the id. `status` gains `dry_run`: `install ... --dry-run` clones and inspects, prints
 the notice and the manifest, installs nothing and exits 0; `after` then holds the `version` and
 `commit` an install would give, and `restart_required` is false.
 
@@ -1027,6 +1094,10 @@ not serve is `broken`, with the name as `title`, an empty `version`, `entry` and
 > whose manifest declares `host_api` 2 is `ok` when this host serves host API 2, and `broken`
 > with `host_api must be 1 or 2` otherwise. No existing field changes.
 
+> Changed by CCR-41-23. Each entry of `items` gains `display_name` and `tier` (`official` or
+> `community`), both by the source of its install record (section 8.6.1), and each review gains
+> `plugin_id`, the full id of the dry run.
+
 `checks` (`JsPluginChecks`), the result of the install checks of section 8.2:
 `{files, bytes, limit_bytes, types_allowed, symlinks, submodules}`. `files` is the number of
 files in the folder, `bytes` their total size, `limit_bytes` the size limit (5 MB, 5242880),
@@ -1050,15 +1121,16 @@ git dry run never has `submodules` above 0: it fails instead and keeps no review
 
 ### 9.4 `vth plugins js-install` and `js-remove` (`vt.plugins.js.change.v1`)
 
-`{action, name, before, after, status, error, manifest}` with `action` `js-install` or
-`js-remove`; `before` and `after` are `{version, commit}` or null; `status` is `changed`,
+`{action, name, before, after, status, error, manifest, display_name}` (`display_name` as in section
+9.2) with `action` `js-install` or `js-remove`; `before` and `after` are `{version, commit}` or null; `status` is `changed`,
 `unchanged` (the same url and commit is installed) or `dry_run`; `manifest` is the
 `JsPluginManifest.to_dict()`. A JS change needs no restart. Exit codes as Spec 37 section 9.
 
 `js-install ... --dry-run` has the guard and the git settings of `js-install`. It clones and
 checks, installs nothing and takes no lock. It prints the notice and the manifest (with a
-`checks:` line), keeps the review of `reviews` as one file, `plugins-js/.reviews/<name>.json`
-under the vth home, and replaces the file of the same name at the next dry run. It holds no
+`checks:` line), keeps the review of `reviews` as one file,
+`plugins-js/.reviews/<owner>.<name>.json` under the vth home (CCR-41-23: two owners may use one name;
+a file `<name>.json` of an older core is ignored), and replaces it at the next dry run of the id. It holds no
 cloned file. A successful real `js-install` of the name deletes the file. When every check
 passes it exits 0 with `status` `dry_run` and `after` as `{version, commit}` of what an install
 would give. When a check fails it keeps the review with the `problems`, exits 1 and the error
@@ -1087,7 +1159,7 @@ a refusal, 2 for `needs_accept`.
 
 > CCR-41-3 (built by PLG-03).
 
-`{name, source, revision, latest, versions}`: `source` is the source id, `revision` the catalog
+`{name, source, revision, latest, versions, display_name}`: `source` is the source id, `revision` the catalog
 revision it was read at, `latest` the catalog's latest version, `versions` the released versions,
 newest first, each `{version, yanked, installed, current}` (all but `version` booleans).
 
@@ -1098,7 +1170,7 @@ newest first, each `{version, yanked, installed, current}` (all but `version` bo
 `{checked_at, sources, items}`: `checked_at` is a UTC time; `sources` is one `{id, revision, status,
 error}` per default source, `status` `ok` or `failed`; `items` is one row per
 installed plugin `{name, current, latest, pinned, yanked, update_available, adds_permission,
-adds_host}` (`latest` is null when the source does not hold the plugin; `update_available` is
+adds_host, display_name}` (`latest` is null when the source does not hold the plugin; `update_available` is
 false for a pinned plugin). The Plugins page reads the same facts from `GET /api/v1/plugins/catalog`
 (section 16.1). A catalog read is cached for 10 minutes and makes at most one network call per
 source per 60 seconds.
@@ -1209,6 +1281,11 @@ pointer when its owner next edits it.
 | CCR-37-17 | [Spec 37](37_PLUGIN_PACKAGES.md) (FINAL-02): `vth plugins migrate` moves the installed records to the folders of the five kinds and `pins.json` to `vt.plugins.pins.v2`, once and again with the same result; the `kind` of a `vt.plugins.list.v1` item is `connector`, `execution`, `dataset` or `profile`; the catalog listing adds `plugin_kind`, and `wheels` is always empty | 2026-12-21 |
 | CCR-41-17 | Sections 2.2, 5, 5.1, 6, 12, 14, 15.5 and 17.5 (FINAL-06): `Source.modes` and `Source.poll_seconds(interval)`, both with defaults, `modes` in `[tool.vth]` of a `dataset`, and the checker rule `CON-POLL`. Additive: a package without them installs and runs as before, and revision 1 stays | 2026-12-22 |
 | CCR-41-18 | Sections 5.3, 8.2, 16.1, 16.3 and 17.3 and the new 15.7 (FINAL-5101): **a version is a release: one commit, for all five kinds.** The catalog version 3 (`vth.plugin.catalog.v3`) names the `commit` of every version, with a `folder` only for a release that has a version folder; else the code is in `src/`, and `vth.profile.v2` and `vth.dataset.v2` state the version there. A line may name its `repository` and `former_names`. An unknown `schema` is refused by its name. Installs, updates and listed pictures are read at the release commit; a reviewed change of a version with a commit needs the reviewed line, not the reviewed head. Versions 1 and 2 are read as before | 2026-12-24 |
+| CCR-41-20 | Section 17 and the new 17.8 (FINAL-5104): **the checker reads one version, in `src/`.** An entry of any kind has its code in `src/` and one version, the one its manifest states; a folder named like a version is refused (`ENT-VERSION-FOLDER`), and an entry that states a released version must hold the files of that release (`ENT-RELEASED`), read from the local git clone. `check.run` gains `repository` and `place`, the command `--repository` and `--place`; a yanked version is read by the secret scan alone, for every kind. The README front matter may have `repository` and `former_names`, and the pictures of its body have limits. 53 rules | 2026-12-24 |
+| CCR-41-23 | Sections 8.2, 8.7, 9, 15.3, 16.1 and the new 8.6.1 (FINAL-5102): **one rule for the names of plugins.** `display_name` in every document of `vth plugins`, `tier` in `vt.plugins.js.list.v1`, `repository` and `former_names` in `catalogListing`. The tier of what is installed follows its recorded source; a typed bare name works when it means one plugin and is refused when it can mean two; a former name or repository address leads to the present one; a page with an `equitysi` id from another address holds no local data as the official owner's; the change API, the entry route and the page routes read no bare name. Dry runs are kept by owner and name. The fields are additive; no new outbound path | 2026-12-25 |
+| CCR-41-22 | Section 8.2 (FINAL-5103): **a page from an address is a release too.** Its releases are the tags of the address, its code is in `src/`, its folder may have any name or be the root, and it is updated and rolled back from there. No change of the manifest, the store layout or a JSON field | 2026-12-25 |
+| CCR-37-22 | [Spec 37](37_PLUGIN_PACKAGES.md) sections 3, 6, 10 and 12 and the new 4.1 (FINAL-5103): **install, update and roll back a plugin of any of the five kinds from an address or a local folder.** A release is a tag `v<version>` and `yanked/v<version>` takes it back; the manifest decides the kind, the name and the version; the address or the folder in it says the owner, and `equitysi` only at EquitySI; the source is recorded for every kind and read again by `update`; a moved tag is refused. The reads of the tags and of the plugin's own files at the typed host are the new outbound data, in the owner's words. Terminal only, as before | 2026-12-25 |
+| CCR-37-23 | [Spec 37](37_PLUGIN_PACKAGES.md) section 3 (FINAL-5102): `display_name` of an item of `vt.plugins.list.v1`; `tier` by the recorded source; a package whose name has no owner has the owner `""` | 2026-12-25 |
 | CCR-37-18 | [Spec 37](37_PLUGIN_PACKAGES.md) sections 3.1, 4, 6, 10 and 12 (FINAL-5101): a commit must be on a branch or a tag of its repository, also when the host serves it (`git for-each-ref --contains`); the files of an install are read at the release commit the catalog names; `--folder` takes an entry folder without a version; the refusal of a release that states another version | 2026-12-24 |
 | CCR-27-2 | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) sections 3, 4.1 and the new 4.2 (FINAL-06): `modes` and `poll_seconds` of a source, the follow list, its supervisor in `vth serve`, `vth data follow`, `vth data unfollow` and `vt.data.follow.v1`; a pushed feed loads the bars it missed before every connection | 2026-12-22 |
 | CCR-41-7 | Sections 7, 15 and 16 and the new 17: one community repository and one catalog with the kinds `js`, `source`, `execution`, `connector`, `profile` and `dataset` (`bot-template` reserved); no `family`; `tier` derived from the owner; the entry fields and the repo-relative assets of a catalog line; the `built_in` locator of a profile; one default source with no `kind`; the entry template and the validator rules (`entry.py`); `kind` in the change API gains `profile` and `dataset`. | this spec, `catalog.py`, `entry.py`, `contracts.py`, `plugin_sources.default.json` |
@@ -1491,8 +1568,9 @@ class PluginSource(Protocol):
     def stage(self, name: str, version: str, revision: str, into: Path) -> Staged: ...
 ```
 
-`Catalog.find` takes the id (`kimnt93/yahoo`, `kimnt93.ppo`) or the display form, and a bare name
-for a package's distribution name or for a copy kind of `vth`. `PluginSource` and `Staged` live in
+`Catalog.find` takes a name by the rule of section 8.6.1 over its own lines (CCR-41-23): the id
+(`kimnt93/yahoo`, `kimnt93.ppo`), the display form, a package's distribution name, or a bare name that
+one line has. `PluginSource` and `Staged` live in
 `contracts.py` and are re-exported by `catalog.py`.
 
 `revision` is a commit SHA or any opaque pin: everything of one install is read at the revision of
@@ -1724,12 +1802,12 @@ POST /api/v1/plugins/pin                         changePinRequest      -> change
 
 | `$defs` name | Fields |
 |---|---|
-| `catalogListing` | `{schema: "vt.plugins.catalog.v1", kind, revision, checked_at, changes, reason, entries}`. `entries` is one `{name, title, kind, latest, versions: [{version, yanked}], installed, current, pinned, update_available}` per plugin of the default catalog; `changes` and `reason` are those of `vt.plugins.list.v1` (Spec 37 section 3): the page offers a click only when `changes` is `terminal`. CCR-41-14: an entry also carries `adds`, `icon` and `restart_pending`. CCR-41-15: an entry also carries `installed_from`, the `source` object of the package's `vt.plugins.list.v1` item (Spec 37 section 3), whose URL holds scheme, host and path only, null for a JS plugin, a profile, a dataset and a package that is not installed |
+| `catalogListing` | `{schema: "vt.plugins.catalog.v1", kind, revision, checked_at, changes, reason, entries}`. `entries` is one `{name, title, kind, latest, versions: [{version, yanked}], installed, current, pinned, update_available}` per plugin of the default catalog; `changes` and `reason` are those of `vt.plugins.list.v1` (Spec 37 section 3): the page offers a click only when `changes` is `terminal`. CCR-41-14: an entry also carries `adds`, `icon` and `restart_pending`. CCR-41-15: an entry also carries `installed_from`, the `source` object of the package's `vt.plugins.list.v1` item (Spec 37 section 3), whose URL holds scheme, host and path only, null for a JS plugin, a profile, a dataset and a package that is not installed. CCR-41-23: an entry also carries `display_name` (section 8.6.1), `repository` (the plugin's own repository, or null) and `former_names` |
 | `changePrepareRequest` | `{kind: "js"\|"python", action: "install"\|"update"\|"remove"\|"use", name, version?: "latest"\|X.Y.Z, allow_yanked?: bool}`. `version` defaults to `latest`. `use` is JS only and names an installed version (a rollback needs no download); a Python rollback is `install` of an older catalog version. **There is no `url`, no `path` and no `commit`: any other field is invalid** |
 | `changePrepareResponse` | `{confirm_id, expires_at, review}` |
 | `changeReview` (`review`) | `{kind, name, from_version, to_version, commit, source_url, manifest, widened, yanked, runs_code, files, size_bytes}`: `commit` is the full 40-hex commit the install is pinned to (a JS plugin: the commit of its release, or the catalog revision it is read at when the version names none, CCR-41-18); `source_url` the default repository; `manifest` is the JS manifest (`permissions`, `connect`, `sends`, `host_api`) or the Python `[tool.vth]` (`kind`, `contract_revision`, `hosts`, `sends`, `credentials`), null for a remove; `widened` is `changeWidened`, `{permissions, hosts, credentials}`, what the new version adds over the installed one and empty otherwise; `yanked` says the chosen version is yanked; `runs_code` is true for a Python package; `files` and `size_bytes` count what would be installed. CCR-41-14: `distribution`, `imports_as` and `contract_revision` of a package, null for any other kind |
 | `changeApplyRequest` | `{confirm_id}` and nothing else |
-| `plugin_id` (CCR-41-6) | in the requests, the responses and the audit, `name` is the plugin id: `<owner>/<name>` for a JS plugin (a bare `<name>` means `equitysi/<name>`) and `<owner>.<slug>` or the legacy distribution name for a Python package; every pin, subscription and audit key uses the full id |
+| `plugin_id` (CCR-41-6) | in the requests, the responses and the audit, `name` is the plugin id: `<owner>/<name>` for a JS plugin (a bare `<name>` is refused, CCR-41-23) and `<owner>.<slug>` or the legacy distribution name for a Python package; every pin, subscription and audit key uses the full id |
 | `changeApplyResponse` | `{job_id}` |
 | `changeJob` | `{state: "running"\|"succeeded"\|"failed"\|"cancelled", stage, percent, log, cancel, result, error}`; `stage` is `resolve`, `inspect`, `stage`, `check`, `install`, `verify` or null; `result` is `vt.plugins.change.v1` (Spec 37 section 9) for `python` and `vt.plugins.js.change.v1` (section 9.4) for `js`, null until the job ends. CCR-41-13: `percent` is 0 to 100 (null before the first stage; the stage percents of the install front, a dataset's download from 20 to 95; 100 only once it succeeded); `log` is the last 200 lines (stage labels, notices, the lines of pip), each at most 500 characters with no control character and no URL user or password; `cancel` is `open` (a cancel stops it at its next stage), `requested` or `closed` (it ended, or it is installing) |
 | `changePinRequest`, `changePinResponse` | `{kind, name, version}` (`version` null unpins) and `{kind, name, pinned, version}`. A pin changes no code, takes the same guard and no `confirm_id` |
@@ -1873,20 +1951,30 @@ reads an entry's text as markup or an image as anything but a checked file.
 
 ### 17.1 The files of an entry
 
-`<entry>` is `plugins/<owner>/<name>`, `profiles/<owner>/<name>`, `datasets/<owner>/<name>` or the
-package folder `<kind folder>/<owner>.<slug>`.
+`<entry>` is `<kind>/<owner>/<name>`, one folder for all five kinds (CCR-41-20). A package may also
+be in the package folder `<kind folder>/<owner>.<slug>` of a version 1 repository.
 
 ```text
 <entry>/
-  entry.json            the metadata (schema vth.entry.v1)
-  DESCRIPTION.txt       long description, plain text, at most 8000 characters
-  CHANGELOG.md          plain text, at most 20000 characters, a section "## <version>" for every released version
-  LICENSE               or the SPDX id in entry.json for a one-file entry; packages keep their own
-  assets/cover.webp     exactly 1280x720, WebP, PNG or JPEG, at most 300 KB
-  assets/shot-1.webp .. shot-6.webp   2 to 6 screenshots, each 1280x720, at most 400 KB
-  <version>/ ...        a copy kind: the plugin files, profile.yaml or dataset.json (immutable)
-  pyproject.toml  src/  tests/        packages only, as before ([tool.vth] unchanged)
+  README.md             the listing (front matter) and the description, section 17.2
+  src/                  the code of the one version:
+                          page: vth-plugin.json and the files of the page
+                          profile: profile.yaml (vth.profile.v2) and nothing else
+                          dataset recipe: dataset.json (vth.dataset.v2) and nothing else
+                          package: the import package
+  pyproject.toml        a package only, beside src/ ([tool.vth] unchanged)
+  assets/  docs/  tests/  LICENSE       optional
 ```
+
+The version is stated once, in the manifest (`release.stated_version`): `version` of
+`vth-plugin.json`, `profile.yaml` or `dataset.json`, `[project].version` of `pyproject.toml`. A
+manifest that states none, or a `dynamic` version, fails `MAN-PARSE`. The change log has a note for
+that version. No folder is a version (section 17.8).
+
+An entry without a `README.md` has the three files of the first template instead, with the fields
+below: `entry.json` (schema `vth.entry.v1`), `DESCRIPTION.txt` (plain text, at most 8000 characters)
+and `CHANGELOG.md` (plain text, at most 20000 characters, a section `## <version>`). Its cover,
+`assets/cover.webp`, and 2 to 6 screenshots, `assets/shot-1.webp` and so on, are WebP, PNG or JPEG.
 
 ```json
 {"schema": "vth.entry.v1", "kind": "js", "title": "DNSE data",
@@ -1925,6 +2013,16 @@ re-reads the manifest at the pinned commit, so the catalog is advisory.
   an `ANIM` or `ANMF` chunk), **no APNG** (an `acTL` chunk before the first `IDAT`), no GIF.
 * **Size**: exactly 1280x720; at most 300 KB for a cover and 400 KB for a screenshot (decimal KB,
   300 000 and 400 000 bytes); at most 3 MB of images in one entry; any file anywhere at most 5 MB.
+* **Pictures of the README** (CCR-41-20): the images its body shows, which are neither its cover
+  nor a screenshot, need no exact size. Each is a file directly in `assets/` whose name starts with
+  a letter or a digit, of the types above, at most 400 KB, 4,096 pixels a side and 9,000,000 pixels;
+  a README shows at most 12, and all pictures of an entry together are at most 3 MB. The numbers
+  are in `images.py` (`check_pictures`).
+* **Front matter** (section 15.6): two optional keys (CCR-41-20). `repository` is
+  `https://github.com/<owner>/<name>` of this owner and this name, and `former_names` is a list of 1
+  to 10 names under the name rule of the kind, by the functions the catalog uses
+  (`ids.check_repository`, `ids.check_former_names`). A front matter YAML cannot read, one nested
+  too deep included, is refused.
 * **No remote image**: an asset field is a file of `assets/`, never an `http` URL or an image host;
   every file of `assets/` is named by `entry.json`, and every named file exists.
 * **Text**: `DESCRIPTION.txt`, `CHANGELOG.md` and every string of `entry.json` are UTF-8 plain text
@@ -1956,7 +2054,7 @@ re-reads the manifest at the pinned commit, so the catalog is advisory.
 
   Any other top-level key is refused. The setup object is checked by the core's own loader
   (`vth profiles validate`) before anything is installed, so a field it does not know (an
-  `overnight` key among them) is refused there. The version folder holds `profile.yaml` and
+  `overnight` key among them) is refused there. A version folder holds `profile.yaml` and
   `assets/` only; each asset is a WebP, PNG or JPEG of at most 400 KB that the file names, and
   `assets/` holds nothing it does not name (`profile_file.parse_profile_file`,
   `profile_file.check_profile_version`). A file with no `schema` is version 1: the simplest
@@ -1987,6 +2085,11 @@ re-reads the manifest at the pinned commit, so the catalog is advisory.
 
 ### 17.4 What the validator refuses
 
+> Changed by CCR-41-20. In an entry of today the version is the one the manifest in `src/` states,
+> the README takes the place of the three text files, and the screenshots are optional; the size of
+> a picture of the body is that of section 17.2. A file beside the manifest in the `src/` of a
+> profile or a recipe is refused.
+
 The CI of the community repository calls `entry.check_entry` and fails on: a missing or unreadable
 `entry.json`, `DESCRIPTION.txt` or `CHANGELOG.md`; a changelog without the section of a released
 version; a missing cover; a cover or screenshot that is not exactly 1280x720, or over its size cap;
@@ -2010,20 +2113,20 @@ side of these rules (section 15.2) without reading a file.
 
 | Step | Rules |
 |---|---|
-| entry | `ENT-FILE` (the template of sections 17.1 to 17.4), `ENT-OWNER` (a reserved or foreign owner), **`ENT-TAG`** (an entry whose owner is not `equitysi` lacks the tag `vth-community` in `entry.json`), `ENT-LICENSE`, `ENT-PLACEHOLDER` (a file that still holds the template's placeholder mark, outside `_template`) |
+| entry | `ENT-FILE` (the template of sections 17.1 to 17.4), `ENT-OWNER` (a reserved or foreign owner), **`ENT-TAG`** (an entry whose owner is not `equitysi` lacks the tag `vth-community` in `entry.json`), `ENT-LICENSE`, `ENT-PLACEHOLDER` (a file that still holds the template's placeholder mark, outside `_template`), **`ENT-VERSION-FOLDER`** and **`ENT-RELEASED`** (CCR-41-20, section 17.8) |
 | manifest | `MAN-PARSE` (section 5.1, or the manifest of a copy kind), `MAN-KIND`, `MAN-ADJUSTED` (a source without `adjusted`), `MAN-NAME` (the id, the import path and its folders, section 5.3), `MAN-ENTRYPOINT`, **`PY-ONLY`** (CCR-41-16, section 17.7: compiled code) |
-| syntax | `SYN-PYTHON`, `SYN-JSON`, `SYN-YAML`, `SYN-JS` (`node --check`, which parses and runs nothing), `SYN-HTML` (the content security policy of section 8.3), `SYN-LINT` (the AST lint of an algorithm), `JS-API` (a `vth` namespace the permissions of the file's own version do not name: each version folder is checked against its own manifest, and one the catalog marks yanked, read with `--catalog index.json` or named with `--yanked <version>`, by no step but the secret scan; an entry whose every version is yanked has no version left to check, passes the manifest step without `MAN-PARSE`, and its summary says so), `JS-NET` (a network call without a `connect` origin) |
+| syntax | `SYN-PYTHON`, `SYN-JSON`, `SYN-YAML`, `SYN-JS` (`node --check`, which parses and runs nothing), `SYN-HTML` (the content security policy of section 8.3), `SYN-LINT` (the AST lint of an algorithm), `JS-API` (a `vth` namespace the permissions of the manifest do not name), `JS-NET` (a network call without a `connect` origin) |
 | contract | `CON-SOURCE`, `CON-FRAME` (section 2.1), `CON-STREAM` (a source's recorded stream, replayed through `append_bars` into a temporary dataset, is refused, writes no row or breaks the DataFrame contract; section 2.2), **`CON-POLL`** (CCR-41-17: a package that declares the mode `realtime` and is polled gives no `poll_seconds` from 15 to 300 for an interval of its markets, or its manifest and its class name different modes; section 2.2), `CON-ALGO`, `CON-CONNECTOR`, `CON-PROFILE`, `CON-DATASET`, **`CON-PLUGIN`** (CCR-41-9: a plugin version never calls `vth.ui.setStatus` in its code, outside `tests/`, or calls it with a string or a literal `state` other than `running` and `disconnected`, section 8.4), **`HC-VIEW`** (CCR-41-12: a worker plugin renders a tree `vth.view.v1` refuses, section 8.8) |
-| hard-code | `HC-PATH`, `HC-HOST`, `HC-IP`, `HC-URL` (a host not in the manifest), `HC-ENV` (a secret-like variable not in `credentials`), `HC-USER`, `HC-PROC`, `HC-NET` (an HTTP client in a source: use `self.http`; in a worker plugin `importScripts`, `import(`, `new Worker`, `SharedWorker`, `sendBeacon`, or a network call with an empty `connect`), `HC-PANDAS`, `HC-ORDER` (an order call in a plugin), **`HC-WORKER-DOM`** (a worker plugin names `document`, `window`, `localStorage`, `location.` or `innerHTML`), **`HC-WORKER-BUNDLE`** (a worker plugin's entry is over 1 MB or has an `import` or `export` statement, or its version folder holds another script, page or style file), **`HC-WORKER-BROKER`** (a worker plugin of an owner other than `equitysi` holds `broker.read`, section 8.7), **`HC-IFRAME-READ`** (an iframe plugin of an owner other than `equitysi` lists `system.read`, `usage.read` or `broker.read`, sections 8.6 and 8.7); warnings `W-BUILTIN-SOURCE` and `W-BUILTIN-ALGO` (prefer the built-in) |
+| hard-code | `HC-PATH`, `HC-HOST`, `HC-IP`, `HC-URL` (a host not in the manifest), `HC-ENV` (a secret-like variable not in `credentials`), `HC-USER`, `HC-PROC`, `HC-NET` (an HTTP client in a source: use `self.http`; in a worker plugin `importScripts`, `import(`, `new Worker`, `SharedWorker`, `sendBeacon`, or a network call with an empty `connect`), `HC-PANDAS`, `HC-ORDER` (an order call in a plugin), **`HC-WORKER-DOM`** (a worker plugin names `document`, `window`, `localStorage`, `location.` or `innerHTML`), **`HC-WORKER-BUNDLE`** (a worker plugin's entry is over 1 MB or has an `import` or `export` statement, or its `src/` holds another script, page or style file), **`HC-WORKER-BROKER`** (a worker plugin of an owner other than `equitysi` holds `broker.read`, section 8.7), **`HC-IFRAME-READ`** (an iframe plugin of an owner other than `equitysi` lists `system.read`, `usage.read` or `broker.read`, sections 8.6 and 8.7); warnings `W-BUILTIN-SOURCE` and `W-BUILTIN-ALGO` (prefer the built-in) |
 | secret | `SEC-FILE`, `SEC-PATTERN`, `SEC-URL`, `SEC-ASSIGN`, `SEC-ENTROPY`, `SEC-HISTORY` (every line added in `--base..HEAD`) |
 
 How four rules read their input (PLG-41):
 
 * **A built-in profile entry** (`profiles/equitysi/<name>` whose name, `-` read as `_`, is a
-  profile the core ships) is checked with its one version `1.0.0` and no version folder: the entry
-  step refuses a `profile.yaml` in it (`ENT-FILE`), the manifest step has nothing to parse, and
+  profile the core ships) is checked with its one version `1.0.0` and no `src/`: the entry step
+  refuses a `profile.yaml` in it (`ENT-FILE`), the manifest step has nothing to parse, and
   `CON-PROFILE` loads the core's own profile of that `market_id`. Only the official owner has
-  built-ins: any other profile entry with no version folder fails `MAN-PARSE`.
+  built-ins: any other profile entry with no `src/profile.yaml` fails `MAN-PARSE`.
 * **`CON-CONNECTOR` and `CON-ALGO`** read an entry point as the core's loaders do: a class (an
   algorithm instance too), a zero-argument callable that returns one or a list, tuple or set of
   them, or, for a connector, such a collection itself. Each item is checked; an entry point that
@@ -2106,7 +2209,7 @@ entry:
 
 The manifest parser refuses `native` and `languages` too (section 5.1), and the installer builds a
 package from its source with pip at its commit (section 15.5), so a compiled package is refused
-both when it is checked and when it is installed. `rules.py` lists 50 rules; `PY-ONLY` has its
+both when it is checked and when it is installed. `rules.py` lists 53 rules; `PY-ONLY` has its
 `bad` and `good` fixtures under `check_fixtures/PY-ONLY/`. The checker builds nothing and runs no
 author code for this rule.
 
@@ -2114,3 +2217,52 @@ author code for this rule.
 of section 15.5 and the rules `NAT-LOCK`, `NAT-DEPS`, `NAT-BUILD`, `HC-BUILDNET` and
 `HC-NATIVE-NET` (`check_native.py`) are removed. A v1 catalog line that still lists `wheels` is
 read, and its wheels are ignored.
+
+### 17.8 One version, and the release it is compared with (CCR-41-20)
+
+> Added by CCR-41-20 (FINAL-5104). A version is a release, one commit (section 15.7). The checker
+> refuses the folder a version once was, and a change of code that keeps a released version. Both
+> rules are of the step entry, at level fail, for every kind; `check_release.py` holds them.
+
+**`ENT-VERSION-FOLDER`.** A folder at any depth of the entry whose name is `<major>.<minor>.<patch>`, with
+or without a leading `v` and a `-...` or `+...` at the end, is refused: one finding for each
+topmost folder, which names the manifest that states the version.
+
+**`ENT-RELEASED`.** When the version the manifest states is released, what an install writes must be
+what the release writes. That is the payload of the entry, `release.payload(shape, files)`, and two
+payloads are compared by `release.payload_digest`:
+
+| Shape | Payload |
+|---|---|
+| page | every file of `src/` |
+| profile | the setup object, `profile` of `src/profile.yaml` |
+| recipe | `requests`, `hosts` and `sends` of `src/dataset.json` |
+| package | every file of `src/`, and `[build-system]`, `[project]`, `[tool.setuptools]` and `[tool.vth]` of `pyproject.toml` |
+
+A setup object, a recipe and the tables are compared as values, so a comment or the order of the
+keys changes nothing. `__pycache__` and `*.egg-info` are left out. The README, `assets/`, `docs/`
+and `tests/` may change without a new version, and moving the unchanged code of a version folder to
+`src/` needs none either. A finding names the commit by its first 12 characters and at most five
+files: `src/main.js: 1.0.0 is released at <commit> and ... differs from it`.
+
+The files of the release are read from a git clone with no transport, so nothing is fetched:
+
+1. **The clone** is the one that holds the entry, and the entry's folder in it is its place. A
+   caller that checks a copy names both: `check.run(..., repository=DIR, place=PATH)`,
+   `--repository DIR --place PATH`; an empty `PATH` is the root of a plugin's own repository.
+2. **The commit** is the one the catalog lists for the version (`--catalog index.json`, versions 1
+   to 3), else that of the tag `release.release_tag(version, place)`. The commit the catalog lists
+   counts, wherever a tag points.
+3. **The folder** is the one the catalog names with the commit. With a tag, or with a commit and no
+   folder, it is `src/` (for a package also `pyproject.toml`) and then, with a tag, the version
+   folder of an older release.
+
+Three outcomes besides a finding and none: a version with no release, an entry in no clone and a
+built-in profile have nothing to compare with, and the report says so (`not compared with a release:
+<why>`, `Report.not_compared`); a commit the clone does not have, and a missing tag in a shallow
+clone, end the check with exit code 2 and `fetch the full history and the tags`; so does a release
+that cannot be read. The rule never reports a pass it did not check.
+
+**A yanked version.** When the version the manifest states is yanked in the catalog, or named with
+`--yanked <version>`, only the secret scan reads the entry, whatever its kind, and the summary says
+so. A yank is the way to stop using a version that breaks a rule and must not change.

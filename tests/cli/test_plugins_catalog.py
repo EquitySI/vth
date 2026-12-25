@@ -137,11 +137,20 @@ def test_the_text_is_one_aligned_table(host: Memory) -> None:
     result = CliRunner().invoke(app, ["plugins", "catalog"])
     assert result.exit_code == 0, result.output
     lines = result.stdout.splitlines()
-    assert lines[0].split() == ["Id", "Kind", "Tier", "Installed", "Current", "Latest", "Hosts"]
-    assert lines[1].split() == ["equitysi/demo", "page", "official", "no", "1.0.0"]
-    assert BROKER_HOST in lines[2] and lines[2].split()[3] == "no"
-    assert lines[3].split()[:6] == [
-        "kimnt93/vn30-1d", "dataset", "community", "yes", "1.0.0", "1.1.0",
+    assert lines[0].split() == [
+        "Name",
+        "Id",
+        "Kind",
+        "Tier",
+        "Installed",
+        "Current",
+        "Latest",
+        "Hosts",
+    ]
+    assert lines[1].split() == ["demo", "equitysi/demo", "page", "official", "no", "1.0.0"]
+    assert BROKER_HOST in lines[2] and lines[2].split()[4] == "no"
+    assert lines[3].split()[:7] == [
+        "kimnt93/vn30-1d", "kimnt93/vn30-1d", "dataset", "community", "yes", "1.0.0", "1.1.0",
     ]  # fmt: skip
     assert "revision" in result.stdout and "{" not in result.stdout
 
@@ -330,7 +339,9 @@ def test_a_pinned_copy_offers_no_update_and_a_bad_record_is_skipped(
     assert (dataset["pinned"], dataset["update_available"]) == (True, False)
 
 
-def test_the_list_text_has_owner_and_tier(host: Memory, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_list_text_has_the_id_and_the_tier(
+    host: Memory, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from vector_trading.services import plugin_manager
 
     _list(monkeypatch)
@@ -338,9 +349,9 @@ def test_the_list_text_has_owner_and_tier(host: Memory, monkeypatch: pytest.Monk
     result = CliRunner().invoke(app, ["plugins", "list"])
     assert result.exit_code == 0, result.output
     lines = result.stdout.splitlines()
-    assert lines[0].split()[:4] == ["Name", "Kind", "Owner", "Tier"]
+    assert lines[0].split()[:4] == ["Name", "Id", "Kind", "Tier"]
     [row] = [line for line in lines if line.startswith("kimnt93/vn30-1d")]
-    assert row.split()[:4] == ["kimnt93/vn30-1d", "dataset", "kimnt93", "community"]
+    assert row.split()[:4] == ["kimnt93/vn30-1d", "kimnt93/vn30-1d", "dataset", "community"]
 
 
 # ------------------------------------------------------------------------------ BACK-51

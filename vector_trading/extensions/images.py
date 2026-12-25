@@ -3,19 +3,49 @@
 ``image_header`` reads the type and the size of a WebP, PNG or JPEG without decoding it, and
 ``check_image`` applies the rules of a cover, a screenshot or an asset: the magic bytes match the
 extension, no SVG, no animated WebP or APNG, a size cap and, for a cover or a screenshot, exactly
-1280x720. There is no imaging dependency. The module is pure: bytes in, no disk, no network.
+1280x720. ``check_pictures`` applies the rules of the pictures a ``README.md`` shows. There is no
+imaging dependency. The module is pure: bytes in, no disk, no network.
 """
 
 from __future__ import annotations
 
 import hashlib
+import re
 import struct
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from typing import Final
 
 from vector_trading.errors import ConfigError
-from vector_trading.extensions.contracts import IMAGE_EXTENSIONS, IMAGE_HEIGHT, IMAGE_WIDTH
+from vector_trading.extensions.contracts import (
+    ENTRY_IMAGES_MAX_BYTES,
+    IMAGE_EXTENSIONS,
+    IMAGE_HEIGHT,
+    IMAGE_WIDTH,
+    SHOT_MAX_BYTES,
+)
 
-__all__ = ["Image", "check_image", "image_header"]
+__all__ = [
+    "ENTRY_PICTURES_MAX_BYTES",
+    "PICTURES_MAX",
+    "PICTURE_MAX_BYTES",
+    "PICTURE_PIXELS_MAX",
+    "PICTURE_SIDE_MAX",
+    "Image",
+    "check_image",
+    "check_pictures",
+    "image_header",
+]
+
+#: The most pictures a ``README.md`` shows.
+PICTURES_MAX: Final = 12
+#: The longest side of a picture, in pixels, and the most pixels it has.
+PICTURE_SIDE_MAX: Final = 4096
+PICTURE_PIXELS_MAX: Final = 9_000_000
+#: The largest picture, and all pictures of an entry together (cover and screenshots too).
+PICTURE_MAX_BYTES: Final = SHOT_MAX_BYTES
+ENTRY_PICTURES_MAX_BYTES: Final = ENTRY_IMAGES_MAX_BYTES
+_PICTURE = re.compile(r"assets/[A-Za-z0-9][^/]*")
 
 
 @dataclass(frozen=True)
@@ -143,3 +173,27 @@ def check_image(path: str, data: bytes, *, cap: int, exact: bool = True) -> Imag
     if len(data) > cap:
         raise ConfigError(f"{path}: {len(data)} bytes is over the limit of {cap} bytes.")
     return Image(path, hashlib.sha256(data).hexdigest(), len(data))
+
+
+def check_pictures(files: Mapping[str, bytes], names: Collection[str]) -> None:
+    """The rules of the pictures ``names`` a ``README.md`` shows, each a file of ``files``: directly
+    in ``assets/``, a name that starts with a letter or digit, at most ``PICTURES_MAX`` of them, and
+    each an image (``check_image``) of at most ``PICTURE_MAX_BYTES``, ``PICTURE_SIDE_MAX`` pixels a
+    side and ``PICTURE_PIXELS_MAX`` pixels; else ``ConfigError``."""
+    if len(set(names)) > PICTURES_MAX:
+        raise ConfigError(
+            f"README.md shows {len(set(names))} pictures; it may show at most {PICTURES_MAX}."
+        )
+    for name in sorted(set(names)):
+        if not _PICTURE.fullmatch(name):
+            raise ConfigError(
+                f"{name}: a picture is a file directly in assets/ whose name starts with a letter "
+                "or digit."
+            )
+        check_image(name, files[name], cap=PICTURE_MAX_BYTES, exact=False)
+        _, width, height = image_header(files[name])
+        if max(width, height) > PICTURE_SIDE_MAX or width * height > PICTURE_PIXELS_MAX:
+            raise ConfigError(
+                f"{name}: {width}x{height} is over the limit of {PICTURE_SIDE_MAX} pixels a side "
+                f"and {PICTURE_PIXELS_MAX} pixels."
+            )

@@ -83,6 +83,8 @@ def _child_env(base: Mapping[str, str]) -> dict[str, str]:
     tree and the seven git settings, which take precedence over the person's global and
     system git config. ``transfer.bundleURI=false``: a server may otherwise send a clone to
     bundles on other hosts when the person has turned bundle URIs on.
+    ``PIP_DISABLE_PIP_VERSION_CHECK=1``: pip before 25 does not hand that flag of its command
+    line to the pip it starts for the build, which would ask the index for ``pip`` too.
     """
     env = {
         key: value
@@ -100,6 +102,7 @@ def _child_env(base: Mapping[str, str]) -> dict[str, str]:
         ("filter.lfs.required", "true"),
         ("transfer.bundleURI", "false"),
     )
+    env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GIT_ATTR_SOURCE"] = EMPTY_TREE
     env["GIT_CONFIG_COUNT"] = str(len(settings))

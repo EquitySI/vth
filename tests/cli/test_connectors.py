@@ -521,7 +521,9 @@ def test_a_scheduled_sign_in_exits_6_and_raises_one_alert(
     expire_the_step(home)
     monkeypatch.setenv("VT_RUN_ID", "run-tuesday")
     later = waiting(pbt("connectors", "auth", "fake-otp:main", "--json"))
-    assert later["step"]["expires_at"] > first["step"]["expires_at"]
+    # Whole seconds: both sign-ins can start in the same one. The step that is over would show a time
+    # six minutes earlier.
+    assert later["step"]["expires_at"] >= first["step"]["expires_at"]
     (newer,) = code_alerts(home)
     assert newer["id"] != alert["id"] and newer["count"] == 2
     for path in (home / "data").glob("vt.sqlite*"):

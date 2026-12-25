@@ -8,16 +8,25 @@ the alpha parameter model. The buffer is analysed whole; alpha files are small.
 from __future__ import annotations
 
 import logging
+import os
 import re
+import shutil
+import tempfile
 import threading
 import time
-from typing import Any
+import traceback
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, TypeVar
 
 import jedi
+import parso.cache
 
 from vector_trading import ta
 from vector_trading.services import catalog
 from vector_trading.services.settings import Settings
+
+T = TypeVar("T")
 
 log = logging.getLogger("vector_trading.completion")
 #: Jedi has one compiled subprocess per environment and its results are lazy: reading an item's
@@ -91,6 +100,51 @@ def _prepare(source: str, line: int, column: int) -> tuple[str, int, int]:
     return _PRELUDE + source, line + 1, column
 
 
+def _cache_folder() -> Path | None:
+    """vth's own folder for the files Jedi parsed, or ``None`` when it cannot be used.
+
+    Jedi's default, ``~/.cache/jedi``, belongs to the person's other programs. The files are
+    loaded as Python objects, so nobody but the person may write here.
+    """
+    try:
+        folder = Path.home() / ".vector-trading" / "cache" / "jedi"
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if os.name == "posix":
+            folder.chmod(0o700)
+    except (OSError, RuntimeError):
+        return None
+    return folder
+
+
+def _of_the_cache(error: BaseException) -> bool:
+    """Whether ``error`` was raised while a cache file was read or written: a damaged file can
+    raise almost any type, so the place decides."""
+    frames = traceback.walk_tb(error.__traceback__)
+    return any(frame.f_code.co_filename == parso.cache.__file__ for frame, _line in frames)
+
+
+def _with_cache(work: Callable[[], T]) -> T:
+    """Run one Jedi request; the caller holds :data:`_JEDI_LOCK`.
+
+    Every vth process shares the folder and a file is written in place, so a process can read a
+    file that is half written, or that a killed process left so. The folder is then dropped and
+    the request runs once more, in an empty folder that no other process knows.
+    """
+    folder = _cache_folder()
+    if folder is not None:
+        jedi.settings.cache_directory = str(folder)
+        try:
+            return work()
+        except Exception as error:
+            if not _of_the_cache(error):
+                raise
+            log.warning("the completion cache could not be used and was dropped: %r", error)
+            shutil.rmtree(folder, ignore_errors=True)
+    with tempfile.TemporaryDirectory(prefix="vth-jedi-", ignore_cleanup_errors=True) as fresh:
+        jedi.settings.cache_directory = fresh
+        return work()
+
+
 def _completion_items(prepared: str, line: int, column: int) -> list[dict[str, Any]]:
     """Complete one prepared buffer and read every lazy Jedi attribute.
 
@@ -125,7 +179,7 @@ def _jedi_items(
     try:
         prepared, ln, col = _prepare(source, line, column)
         with _JEDI_LOCK:
-            items = _completion_items(prepared, ln, col)
+            items = _with_cache(lambda: _completion_items(prepared, ln, col))
     except Exception:
         log.exception("jedi completion failed")
         return [], True
@@ -147,7 +201,7 @@ def warm_up() -> None:
             log.debug("jedi warm-up skipped: a completion is already running")
             return
         try:
-            _completion_items(prepared, line, column)
+            _with_cache(lambda: _completion_items(prepared, line, column))
         finally:
             _JEDI_LOCK.release()
     except Exception:
@@ -239,34 +293,47 @@ def hover(source: str, line: int, column: int) -> dict[str, Any]:
                     "contents": f"```python\nta.{spec['name']}({params})\n```\n\n{spec.get('doc') or spec.get('summary')}\n\n"
                     f"*{spec['kind']} · memory {spec['memory']} · tier {spec['tier']} · returns {', '.join(spec['outputs'])}*"
                 }
+
+    def ask() -> str:
+        names = jedi.Script(prepared).help(ln, col)
+        if not names:
+            return ""
+        doc = names[0].docstring(raw=True)
+        return f"```python\n{names[0].description}\n```\n\n{doc}".strip()
+
     try:
         prepared, ln, col = _prepare(source, line, column)
         with _JEDI_LOCK:
-            names = jedi.Script(prepared).help(ln, col)
-            if not names:
-                return {"contents": ""}
-            description = names[0].description
-            doc = names[0].docstring(raw=True)
-    except Exception:
+            return {"contents": _with_cache(ask)}
+    except Exception as error:
+        if _of_the_cache(error):
+            log.exception("jedi hover failed")
         return {"contents": ""}
-    return {"contents": f"```python\n{description}\n```\n\n{doc}".strip()}
 
 
 def signature(source: str, line: int, column: int) -> dict[str, Any]:
     """Signature help for the call around the cursor."""
+
+    def ask() -> dict[str, Any]:
+        sigs = jedi.Script(prepared).get_signatures(ln, col)
+        signatures = [
+            {
+                "label": s.to_string(),
+                "documentation": "",
+                "parameters": [p.to_string() for p in s.params],
+            }
+            for s in sigs
+        ]
+        return {
+            "signatures": signatures,
+            "active_parameter": (sigs[0].index or 0) if sigs else 0,
+        }
+
     try:
         prepared, ln, col = _prepare(source, line, column)
         with _JEDI_LOCK:
-            sigs = jedi.Script(prepared).get_signatures(ln, col)
-            signatures = [
-                {
-                    "label": s.to_string(),
-                    "documentation": "",
-                    "parameters": [p.to_string() for p in s.params],
-                }
-                for s in sigs
-            ]
-            active_parameter = (sigs[0].index or 0) if sigs else 0
-    except Exception:
+            return _with_cache(ask)
+    except Exception as error:
+        if _of_the_cache(error):
+            log.exception("jedi signature help failed")
         return {"signatures": [], "active_parameter": 0}
-    return {"signatures": signatures, "active_parameter": active_parameter}

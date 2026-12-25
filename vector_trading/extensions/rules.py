@@ -43,10 +43,10 @@ __all__ = [
 
 #: The type of an entry is its kind: one of the five (``contracts.PLUGIN_KINDS``).
 Type = PluginKind
-#: The form of an entry, what the steps read: a page is ``plugin`` (a folder per version with
-#: ``vth-plugin.json``), a connector ``broker``, an execution package ``execution``, a dataset
-#: ``data`` (a Python package) or ``dataset`` (a recipe, ``dataset.json`` per version) and a
-#: profile ``profile``. The form is the base entry of a checker fixture (``_base/<form>/``).
+#: The form of an entry, what the steps read: a page is ``plugin`` (``src/vth-plugin.json``), a
+#: connector ``broker``, an execution package ``execution``, a dataset ``data`` (a Python package)
+#: or ``dataset`` (a recipe, ``src/dataset.json``) and a profile ``profile``
+#: (``src/profile.yaml``). The form is the base entry of a checker fixture (``_base/<form>/``).
 Form = Literal["execution", "data", "broker", "plugin", "profile", "dataset"]
 Step = Literal["entry", "manifest", "syntax", "contract", "hardcode", "secret"]
 Level = Literal["fail", "warn"]
@@ -155,15 +155,15 @@ RULES: Final[tuple[Rule, ...]] = (
         "entry",
         _ALL,
         "README.md (or the version 1 entry.json, DESCRIPTION.txt, CHANGELOG.md) or the images "
-        "break the entry template (entry.check_entry).",
+        "break the entry template (entry.check_entry), the change log has no note for the version, "
+        "or src/ of a profile or a recipe holds another file.",
     ),
     _r(
         "ENT-OWNER",
         "entry",
         _ALL,
-        "the folder does not name a valid owner and name: "
-        "<owner>.<slug> for a package, <owner>/<name> for a copy kind; a reserved owner is "
-        "refused.",
+        "the folder does not name a valid owner and name: <kind>/<owner>/<name>, or for a "
+        "package also <owner>.<name>; a reserved owner is refused.",
     ),
     _r(
         "ENT-TAG",
@@ -183,13 +183,29 @@ RULES: Final[tuple[Rule, ...]] = (
         _ALL,
         "a file still holds the template's placeholder mark outside the _template folder.",
     ),
+    _r(
+        "ENT-VERSION-FOLDER",
+        "entry",
+        _ALL,
+        "a folder of the entry, at any depth, is named like a version (1.0.1, v1.0.1): a version "
+        "is a release, not a folder; the code is in src/ and the manifest states the version.",
+    ),
+    _r(
+        "ENT-RELEASED",
+        "entry",
+        _ALL,
+        "the version the manifest states is released and what an install writes (the files of "
+        "src/, the build tables of pyproject.toml, the setup object, the requests) differs from "
+        "that release: a released version never changes.",
+    ),
     # (2) the manifest
     _r(
         "MAN-PARSE",
         "manifest",
         _ALL,
         "the manifest of the type is missing or the core's parser "
-        "refuses it ([tool.vth], vth-plugin.json, profile.yaml, dataset.json).",
+        "refuses it (pyproject.toml, src/vth-plugin.json, src/profile.yaml, src/dataset.json), or "
+        "it states no version.",
     ),
     _r(
         "MAN-KIND",
@@ -303,7 +319,7 @@ RULES: Final[tuple[Rule, ...]] = (
         "CON-PLUGIN",
         "contract",
         ("page",),
-        "a plugin version never calls vth.ui.setStatus, or calls it with a string or a state "
+        "a plugin never calls vth.ui.setStatus, or calls it with a string or a state "
         "other than running or disconnected (the community mock host reports its run here too); "
         "a worker plugin does not start in the worker mock host, draws no view within 2 s, calls "
         "a host method its permissions do not open, or leaves a view.event unanswered.",
@@ -388,7 +404,7 @@ RULES: Final[tuple[Rule, ...]] = (
         "hardcode",
         ("page",),
         "a worker plugin is not one classic script: its entry is over 1 MB or has an import or "
-        "export statement, or its version folder holds another script, page or style file.",
+        "export statement, or src/ holds another script, page or style file.",
     ),
     _r(
         "HC-WORKER-BROKER",

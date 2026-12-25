@@ -236,6 +236,7 @@ PLUGINS_LIST_ITEM_FIELDS: Final = (
     "slug",
     "display",
     "tier",
+    "display_name",
 )
 #: The ``kind`` of a ``vth plugins list`` item: the kinds that install through ``vth plugins``
 #: (a page lists through ``vth plugins js-list``).
@@ -249,6 +250,7 @@ PLUGINS_CHANGE_FIELDS: Final = (
     "error",
     "restart_required",
     "manifest",
+    "display_name",
 )
 #: The item of ``vth plugins js-list`` (``vt.plugins.js.list.v1``).
 JS_LIST_ITEM_FIELDS: Final = (
@@ -265,6 +267,8 @@ JS_LIST_ITEM_FIELDS: Final = (
     "sends",
     "status",
     "error",
+    "display_name",
+    "tier",
 )
 
 #: The execution contract this core implements (Spec 35 section 12); a package declares exactly it.

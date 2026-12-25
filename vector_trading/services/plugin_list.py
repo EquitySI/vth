@@ -1,13 +1,14 @@
 """``vth plugins list`` (``vt.plugins.list.v1``, Spec 37 section 3).
 
 Every catalog row, then every other installed distribution that registers a group, checked in one
-new process when installed, then every profile and dataset installed from a catalog (their install
-records, kind ``profile`` or ``dataset``). Each item carries its version fields (``latest``,
-``update_available``, ``pinned``, ``yanked``) from the local copy of the catalog only, so ``list``
-sends nothing, and its identity (``owner``, ``slug``, ``display``, CCR-37-14) and ``tier``
-(``official`` exactly when the owner is ``equitysi``). The seams (``_distribution``,
-``_install_mode``, ``_check``) are looked up on ``plugin_manager`` at call time, where the tests
-replace them.
+new process when installed, then every installed profile and dataset (their install records, kind
+``profile`` or ``dataset``), with the catalog, the address or the folder it came from. Each item
+carries its version fields (``latest``, ``update_available``, ``pinned``, ``yanked``) from the local
+copy of the catalog only, so ``list`` sends nothing, and its identity (``owner``, ``slug``,
+``display``, CCR-37-14), ``tier`` and ``display_name`` (CCR-37-23). The tier of what is installed
+follows its recorded source (``names.is_official``); a row that is not installed has the tier of its
+owner. The seams (``_distribution``, ``_install_mode``, ``_check``) are looked up on
+``plugin_manager`` at call time, where the tests replace them.
 """
 
 from __future__ import annotations
@@ -18,15 +19,22 @@ from types import ModuleType
 from typing import Any
 
 from vector_trading.errors import ConfigError
-from vector_trading.extensions import ids
+from vector_trading.extensions import ids, names
 from vector_trading.extensions.catalog import CatalogEntry, version_key
-from vector_trading.extensions.entry import tier_of
+from vector_trading.extensions.contracts import TIERS
 from vector_trading.services import plugin_packages
-from vector_trading.services.plugin_check import GROUP_KIND, _entry_package, _others, _source
-from vector_trading.services.plugin_sources import namespaced_id, registry
+from vector_trading.services.plugin_address import source_of
+from vector_trading.services.plugin_check import (
+    GROUP_KIND,
+    _entry_package,
+    _others,
+    _source,
+    _strip_url,
+)
+from vector_trading.services.plugin_sources import lookup, namespaced_id, registry
 from vector_trading.services.plugin_sources.base import SourceCatalog
 
-__all__ = ["list_plugins"]
+__all__ = ["list_plugins", "shown_fields"]
 
 
 def _pm() -> ModuleType:
@@ -74,7 +82,7 @@ def _item(
             item["error"] = f"{spec.name} is installed here, but a new Python process finds none"
     raw = _raw_name(spec, dist)
     item.update(plugin_packages.version_fields(raw, version, source))
-    item.update(_identity(raw))
+    item.update(_identity(raw, source) if dist is not None else _identity(raw))
     if (parts := namespaced_id(raw)) is not None:  # its id and import path (CCR-37-14)
         item.update({"name": raw, "package": ids.import_path(*parts)})
     return item
@@ -91,10 +99,20 @@ def _frozen_item(spec: Any) -> dict[str, Any]:
     }  # fmt: skip
 
 
-def _identity(name: str) -> dict[str, str]:
+def _identity(name: str, source: Any = lookup.FROM_CATALOG) -> dict[str, str]:
     who = plugin_packages.identity(name)
-    tier = tier_of(who.owner)
-    return {"owner": who.owner, "slug": who.slug, "display": who.display, "tier": tier}
+    return {
+        "owner": who.owner, "slug": who.slug, "display": who.display,
+        "tier": TIERS[0 if lookup.official(who.owner, source) else 1],
+        "display_name": plugin_packages.shown_name(name, source),
+    }  # fmt: skip
+
+
+def shown_fields(name: str) -> dict[str, str]:
+    """``display``, ``display_name`` and ``tier`` of the installed distribution ``name``."""
+    dist = _pm()._distribution(name)
+    fields = _identity(name, None if dist is None else _source(dist))
+    return {key: fields[key] for key in ("display", "display_name", "tier")}
 
 
 def _cached_copy(kind: str, item_id: str) -> CatalogEntry | None:
@@ -130,20 +148,29 @@ def _copy_item(kind: str, record: dict[str, Any]) -> dict[str, Any] | None:
     entry = _cached_copy(kind, item_id)
     latest = None if entry is None else entry.latest
     yanked = entry is not None and any(v.yanked for v in entry.versions if v.version == version)
-    origin = record.get("source")
-    source = None
-    if isinstance(origin, dict):
-        source = {"kind": "catalog", "id": origin.get("id"), "url": origin.get("url")}
+    source = source_of(record)
+    listed = source["kind"] == "catalog"
+    if source["kind"] == "git":
+        source = {
+            "kind": "git", "url": _strip_url(str(source.get("url"))),
+            "commit": record.get("commit"), "folder": source.get("folder"),
+        }  # fmt: skip
+    elif source["kind"] == "folder":
+        source = {"kind": "folder", "path": str(source.get("path")), "editable": False}
+    mark = lookup.official(owner, source)
+    shown = source if isinstance(record.get("source"), dict) else None  # an older record names none
     provides = record.get("market_id" if kind == "profile" else "dataset_id")
     return {
         "name": item_id, "kind": kind, "group": None, "package": None, "installed": True,
-        "version": version, "source": source, "status": "ok", "error": None,
+        "version": version, "source": shown, "status": "ok", "error": None,
         "provides": [provides] if isinstance(provides, str) else [],
         "latest": latest,
-        "update_available": latest is not None and not pinned and _newer(latest, version),
-        "pinned": pinned, "yanked": yanked,
+        "update_available": (
+            listed and latest is not None and not pinned and _newer(latest, version)
+        ),
+        "pinned": pinned, "yanked": listed and yanked,
         "owner": owner, "slug": name, "display": ids.display_id(owner, name),
-        "tier": tier_of(owner),
+        "tier": TIERS[0 if mark else 1], "display_name": names.display_name(owner, name, mark),
     }  # fmt: skip
 
 

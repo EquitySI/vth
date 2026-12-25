@@ -40,26 +40,31 @@ from hypothesis import strategies as st
 from typer.testing import CliRunner
 
 from vector_trading import _core
+from vector_trading.cli.commands.live import _session_text
 from vector_trading.cli.main import app as cli_app
 from vector_trading.connectors import demo_guard, registry
 from vector_trading.connectors.credentials import AccountDocument, FileStore
 from vector_trading.connectors.errors import (
     AuthRequired,
     ConnectorConfigError,
+    ConnectorError,
+    ConstraintViolation,
     UnknownOrderState,
     VenueUnavailable,
 )
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import Environment, OrderRequest, OrderType, Side
 from vector_trading.connectors.service import ConnectorService
+from vector_trading.connectors.venues.binance import wire as binance_wire
 from vector_trading.connectors.venues.binance.testing import BinanceMock
 from vector_trading.connectors.venues.binance.testing import ContractCase as BinanceCase
 from vector_trading.connectors.venues.binance.wire import venue_client_order_id
+from vector_trading.connectors.venues.dnse import wire as dnse_wire
 from vector_trading.connectors.venues.dnse.testing import ContractCase as DnseCase
 from vector_trading.connectors.venues.dnse.testing import DnseMock
 from vector_trading.errors import ConfigError
 from vector_trading.services import data as data_service
-from vector_trading.services import live, live_session, live_session_base, paper
+from vector_trading.services import live, live_process, live_session, live_session_base, paper
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.settings import load_settings
 from vector_trading.services.strategies import db as strategy_db
@@ -922,6 +927,7 @@ def test_a_bar_that_fails_before_an_order_goes_on_but_not_forever(world: World) 
         "at": "2026-01-01T00:00:00Z",
         "state": "failed",
         "reason": "VENUE_UNAVAILABLE",
+        "message": "Binance is unavailable (HTTP 503 (-1008))",
     }
     world.on_request = lambda request: None
     world.settle(world.bar())
@@ -972,6 +978,214 @@ def test_an_error_after_an_order_of_the_bar_ends_the_session(
     world.until(lambda: world.outcome is not None)
     ended = world.end()
     assert (ended["stop"]["code"], ended["bar"]["state"]) == (code, "unsettled")
+
+
+# -- the reason a session gives --------------------------------------------------------------------
+
+SPOKEN = ("an order ended", "connectors orders", "after an order")
+
+
+def the_end(world: World) -> dict[str, Any]:
+    """One bar comes and ends the session; what its ``stop`` says."""
+    world.start()
+    world.bar()
+    world.until(lambda: world.outcome is not None)
+    return dict(world.end()["stop"])
+
+
+@pytest.mark.parametrize(
+    ("error", "said", "kept"),
+    [
+        (
+            ConnectorConfigError(f"account '{KEY}' has no list of these.", field="instruments"),
+            "The account has no list of these.",
+            True,
+        ),
+        # Without a field the text is the venue's answer, and it may name an account there.
+        (ConnectorConfigError("the venue says: account 0001 is closed"), "account 0001", False),
+        (ConfigError("the bar is not there"), "the bar is not there", True),
+        (RuntimeError("account 0001"), "account 0001", False),
+        (UnknownOrderState("account 0001", client_order_id="x"), "account 0001", False),
+    ],
+    ids=["a check of vth", "a text of the venue", "a config error", "a bug", "an odd code"],
+)
+def test_a_bar_that_fails_before_an_order_says_so_and_why(
+    world: World, monkeypatch: pytest.MonkeyPatch, error: Exception, said: str, kept: bool
+) -> None:
+    async def broken(*args: Any, **kwargs: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(live, "run_live", broken)
+    stop = the_end(world)
+    assert stop["code"] == "LIVE_SESSION_ERROR" and world.sends() == []
+    assert stop["message"].startswith("no order was sent: the bar failed with ")
+    assert getattr(error, "code", type(error).__name__) in stop["message"]
+    assert (said in stop["message"]) is kept and KEY not in stop["message"]
+    assert not [words for words in SPOKEN if words in stop["message"]]
+
+
+def test_a_refusal_before_the_send_is_not_an_order_that_ended(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The report of the bar holds the error of a check: no order reached the venue."""
+
+    def check(self: Any, ref: Any, *args: Any, **kwargs: Any) -> None:
+        raise ConnectorConfigError(f"account '{ref.key}' has no price.", field="valuation")
+
+    monkeypatch.setattr(ConnectorService, "_check_caps", check)
+    stop = the_end(world)
+    assert world.sends() == [] and stop["cause"] == "CONNECTOR_CONFIG"
+    assert stop["message"] == (
+        "no order was sent: the bar failed with CONNECTOR_CONFIG. The account has no price."
+    )
+
+
+def test_a_bar_that_fails_after_an_order_speaks_of_it(world: World) -> None:
+    real = world.handler
+    world.handler = lambda request: (  # type: ignore[method-assign]
+        (real(request), httpx.Response(500, content=b"account 0001"))[1]
+        if request.method == "POST"
+        else real(request)
+    )
+    stop = the_end(world)
+    assert len(world.sends()) == 1 and stop["cause"] == "ORDER_UNKNOWN"
+    assert stop["message"].startswith("an order ended with ORDER_UNKNOWN")
+    assert f"'vth connectors orders {KEY}'" in stop["message"]
+    assert "no order was sent" not in stop["message"] and "0001" not in stop["message"]
+
+
+def test_a_journal_that_cannot_be_read_leaves_it_open_whether_an_order_was_sent(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(*args: Any, **kwargs: Any) -> Any:
+        journal = world.service(lambda: True).send_journal(KEY).path
+        journal.write_bytes(b"not a line\n")
+        return None  # a report that cannot be read either
+
+    monkeypatch.setattr(live, "run_live", broken)
+    said = the_end(world)["message"]
+    assert "It is not known whether an order was sent." in said and "no order was" not in said
+
+
+@pytest.mark.parametrize("sent", [False, True])
+def test_a_bar_over_its_time_speaks_of_an_order_only_after_one(world: World, sent: bool) -> None:
+    free = threading.Event()
+
+    def on_request(request: httpx.Request) -> None:
+        if request.method == "POST" if sent else request.url.path.endswith("bookTicker"):
+            free.wait(20)
+
+    world.on_request = on_request
+    world.start(bar_timeout=1.0)
+    world.bar()
+    world.until(lambda: world.outcome is not None)
+    free.set()
+    stop = world.end()["stop"]
+    assert stop["code"] == "LIVE_SESSION_TIMEOUT"
+    assert ("No order of it was sent." in stop["message"]) is not sent
+    assert ("connectors orders" in stop["message"]) is sent
+
+
+def test_three_failed_bars_without_an_order_say_that_none_was_sent(world: World) -> None:
+    def down(request: httpx.Request) -> None:
+        if request.url.path.endswith("/account"):
+            world.mock.inject("unavailable")
+
+    world.start()
+    world.on_request = down
+    for _ in range(3):
+        world.settle(world.bar())
+    world.until(lambda: world.outcome is not None)
+    stop = world.end()["stop"]
+    assert (stop["code"], world.sends()) == ("LIVE_SESSION_FAILING", [])
+    assert stop["message"].endswith("No order of the last one was sent.")
+
+
+def dnse_error(status: int, context: dnse_wire.Context) -> ConnectorError:
+    """What the connector makes of a DNSE answer whose code and message name an account."""
+    said = {"code": "A0001", "venue_message": "account 0001"}
+    return dnse_wire.map_error(
+        status=status, context=context, account="dnse-sandbox:main", retry=1.0, **said
+    )
+
+
+CLOCK_WORDS = (
+    "Binance's clock could not be measured: none of three time requests came back within 1500 ms"
+)
+
+
+@pytest.mark.parametrize("bars", [1, 3])
+def test_a_bar_whose_clock_could_not_be_measured_says_so(world: World, bars: int) -> None:
+    """Each answer of Binance's clock takes 2 s, so none of the three measures counts."""
+
+    def slow(request: httpx.Request) -> None:
+        if request.url.path == "/api/v3/time":
+            world.ahead += timedelta(seconds=2)
+
+    world.start()
+    world.on_request = slow
+    for _ in range(bars):
+        world.settle(world.bar())
+    bar = world.status()["bar"]
+    assert (bar["state"], bar["reason"]) == ("failed", "VENUE_UNAVAILABLE")
+    assert bar["message"] == CLOCK_WORDS
+    if bars == 1:
+        shown = " ".join(_session_text(world.status()).split())
+        assert f"failed, VENUE_UNAVAILABLE: {CLOCK_WORDS}" in shown
+        world.stop()
+        return
+    world.until(lambda: world.outcome is not None)
+    stop = world.end()["stop"]
+    assert (stop["code"], stop["cause"]) == ("LIVE_SESSION_FAILING", "VENUE_UNAVAILABLE")
+    assert stop["message"] == (
+        f"3 bars in a row failed with VENUE_UNAVAILABLE. The last one: {CLOCK_WORDS}. "
+        "No order of the last one was sent."
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (VenueUnavailable("could not reach Binance (ConnectError). Check the network and retry."),
+         "could not reach Binance (ConnectError)"),
+        (binance_wire.map_error(500, -1001, "account 0001", None, binance_wire.Context.READ),
+         "Binance is unavailable (HTTP 500 (-1001))"),
+        (VenueUnavailable("DNSE timed out for account 'dnse-sandbox:main'; the outcome is unknown."),
+         "DNSE timed out"),
+        (dnse_error(500, dnse_wire.Context.SIGNED_READ), "DNSE is unavailable"),
+        (dnse_error(429, dnse_wire.Context.SIGNED_READ), "DNSE rate limit reached"),
+        (dnse_error(400, dnse_wire.Context.SUBMIT), "DNSE rejected the order"),
+        (VenueUnavailable("the venue call failed (KeyError). Retry later."),
+         "the venue call failed (KeyError)"),
+        (VenueUnavailable("DNSE's holdings of account 'x' cannot be read: '0001' is no number."),
+         None),
+        (VenueUnavailable("the venue says: account 0001 is closed"), None),
+        (binance_wire.map_error(400, -2010, "account 0001", None, binance_wire.Context.SUBMIT),
+         "Binance rejected the order (-2010)"),
+        (ConstraintViolation("order binance-demo-main-1 is worth 9, above the cap",
+                             problems=[{"field": "max_order_value", "message": "account 0001"},
+                                       {"field": "account 0001", "message": "x"}]),
+         "the order does not pass: max_order_value"),
+        (ConstraintViolation("account 0001"), None),
+    ],
+    ids=lambda value: None if value is None or isinstance(value, str) else type(value).__name__,
+)  # fmt: skip
+def test_a_failed_bar_says_why_in_words_of_vth_only(
+    world: World, monkeypatch: pytest.MonkeyPatch, error: ConnectorError, said: str | None
+) -> None:
+    """In a report, as the service gives it. A text that vth does not know as its own is left out."""
+
+    async def report(*args: Any, bar: datetime, **kwargs: Any) -> Any:
+        first = {**error.to_dict(), "client_order_id": "none"}
+        return {"bar": live_session._iso(bar), "account": KEY, "dry_run": False, "orders": [],
+                "errors": [first]}  # fmt: skip
+
+    monkeypatch.setattr(live, "run_live", report)
+    world.start()
+    world.settle(world.bar())
+    bar = world.stop()["bar"]
+    assert (bar["state"], bar["reason"], bar.get("message")) == ("failed", error.code, said)
+    assert "0001" not in str(bar) and "main" not in str(bar)
 
 
 # -- the clock -------------------------------------------------------------------------------------
@@ -1134,6 +1348,91 @@ def test_a_start_needs_a_hundred_decided_paper_bars(tmp_path: Path, bars: int) -
     assert f"{bars} of 100" in str(caught.value) and not world.files.state.exists()
 
 
+def _paper_problem(world: World, problem: str) -> sqlite3.Connection | None:
+    """The paper database cannot be read; the connection that holds it, if one does."""
+    path = paper.default_db(world.settings)
+    if problem == "damaged":
+        path.write_bytes(b"this is no database, and it is longer than the header of one " * 40)
+        return None
+    holder = sqlite3.connect(path, isolation_level=None)
+    holder.execute("BEGIN EXCLUSIVE")
+    return holder
+
+
+@pytest.fixture
+def short_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A locked database is given up after 50 ms, not after 5 s."""
+    real = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **k: real(*a, **{**k, "timeout": 0.05}))
+
+
+@pytest.mark.usefixtures("short_waits")
+@pytest.mark.parametrize(
+    ("problem", "words"),
+    [("locked", "is locked by another program"), ("damaged", "is damaged or unreadable")],
+)
+def test_a_paper_database_that_cannot_be_read_is_not_zero_bars(
+    world: World, problem: str, words: str
+) -> None:
+    holder = _paper_problem(world, problem)
+    with pytest.raises(live_session.SessionRefused) as caught:
+        world.run()
+    if holder is not None:
+        holder.close()
+    said = str(caught.value)
+    assert caught.value.code == "LIVE_SESSION_NO_EVIDENCE"
+    assert "could not be read" in said and words in said
+    assert "Nothing was started. Try again." in said
+    assert "0 of 100" not in said and "decided bars" not in said and str(world.home) not in said
+    assert world.reached == [] and not world.files.state.exists()
+
+
+@pytest.mark.usefixtures("short_waits")
+@pytest.mark.parametrize("bars", [100, 99])
+def test_a_locked_paper_database_beside_a_good_one(world: World, bars: int) -> None:
+    """Enough bars in the other one start the session as before; too few of them do not."""
+    path = paper.default_db(world.settings)
+    world.paper(bars)
+    shutil.copy(path, path.with_name(f"{path.stem}.1.old"))
+    holder = _paper_problem(world, "locked")
+    assert holder is not None
+    with closing(holder):
+        if bars == 100:
+            world.start()
+            assert world.status()["state"] == "running"
+            assert "100 decided bars" in world.status()["evidence"]
+            return
+        with pytest.raises(live_session.SessionRefused, match="could not be read"):
+            world.run()
+
+
+def test_a_paper_database_of_an_older_vth_still_counts_as_no_evidence(world: World) -> None:
+    path = paper.default_db(world.settings)
+    path.unlink()
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("CREATE TABLE other (x)")
+    with pytest.raises(live_session.SessionRefused, match="0 of 100 decided bars"):
+        world.run()
+
+
+@pytest.mark.usefixtures("short_waits")
+def test_a_version_whose_paper_database_is_locked_is_not_short_of_bars(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    active = {"strategy": "core", "version": 1, "effective_from": "2025-01-01T00:00:00Z"}
+    monkeypatch.setattr(
+        strategy_db, "assigned", lambda conn, key, at: {"active": active, "rows": [active]}
+    )
+    monkeypatch.setattr(evidence, "paper_stage", lambda *a: (False, "Paper stage: 0 of 100."))
+    options = world.options(alpha=None, dataset=None)
+    holder = _paper_problem(world, "locked")
+    assert holder is not None
+    with closing(holder), pytest.raises(live_session.SessionRefused) as caught:
+        live_session.make_plan(world.settings, KEY, options, world.clock())
+    assert "the paper stage of core@1 could not be read" in str(caught.value)
+    assert "0 of 100" not in str(caught.value)
+
+
 @pytest.mark.parametrize("passed", [True, False])
 def test_an_account_with_a_version_uses_the_paper_gate_of_the_assignment(
     world: World, monkeypatch: pytest.MonkeyPatch, passed: bool
@@ -1254,8 +1553,8 @@ def test_a_stop_during_the_start_is_kept(world: World, monkeypatch: pytest.Monke
 # -- the commands ----------------------------------------------------------------------------------
 
 
-def test_the_commands_on_a_demo_account(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """``live start --ndjson`` with nothing injected but the socket and the clock."""
+def the_command_line(world: World, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Any]:
+    """``vth`` on the home of ``world``, with nothing injected but the socket and the clock."""
     from vector_trading.connectors import service as service_module
 
     monkeypatch.setenv("VT_HOME", str(world.home))
@@ -1264,16 +1563,58 @@ def test_the_commands_on_a_demo_account(world: World, monkeypatch: pytest.Monkey
     )
     for name in (service_module, live, live_session, live_session_base):
         monkeypatch.setattr(name, "utc_now", world.clock)
-    for fn in (live_session.start, live_session.status, live_session.stop):
+    for module in (live_session, live_process):
+        for fn in (module.start, module.stop):
+            monkeypatch.setitem(fn.__kwdefaults__, "clock", world.clock)
+    for fn in (live_session.status, live_process.foreground):
         monkeypatch.setitem(fn.__kwdefaults__, "clock", world.clock)
     monkeypatch.setitem(ConnectorService.__init__.__kwdefaults__, "clock", world.clock)
 
-    def pbt(*args: str) -> Any:
-        return CliRunner().invoke(cli_app, [*args, "--home", str(world.home)])
+    return lambda *args: CliRunner().invoke(cli_app, [*args, "--home", str(world.home)])
 
+
+def test_live_start_on_dnse_names_the_missing_market_data(
+    dnse: tuple[World, DnseMock], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sandbox has no list of instruments, so the first bar ends the session."""
+    world, mock = dnse
+    real = world.handler
+    # The sandbox's own answer; the mock lists the instruments of production.
+    world.handler = lambda request: (  # type: ignore[method-assign]
+        httpx.Response(404, content=b"")
+        if request.url.path == "/market/instruments"
+        else real(request)
+    )
+    pbt = the_command_line(world, monkeypatch)
+    found: list[Any] = []
+    args = ("live", "start", world.key, "-a", "steady", "-d", "feed", "--max-order-value",
+            "1000000", "--poll", "0.01", "--foreground", "--json")  # fmt: skip
+    runner = threading.Thread(target=lambda: found.append(pbt(*args)), daemon=True)
+    runner.start()
+    world.until(lambda: world.files.state.exists() or bool(found))
+    world.bar()
+    runner.join(60)
+    (out,) = found
+    data = json.loads(out.stdout)["data"]
+    assert (out.exit_code, data["stop"]["cause"]) == (1, "CONNECTOR_CONFIG")
+    assert "no order was sent" in data["stop"]["message"]
+    assert "the sandbox has no market data" in data["stop"]["message"]
+    assert "an order ended" not in data["stop"]["message"]
+    assert data["counts"]["orders"] == 0 and mock.writes == 0
+
+
+def test_the_help_of_live_start_says_which_dataset_is_needed() -> None:
+    out = CliRunner().invoke(cli_app, ["live", "start", "--help"], env={"COLUMNS": "200"})
+    assert "Needed with --alpha: the dataset its paper session followed." in out.stdout
+    assert "own data recipe" not in out.stdout
+
+
+def test_the_commands_on_a_demo_account(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``live start --foreground --ndjson``, ``live status`` and the stop of a session."""
+    pbt = the_command_line(world, monkeypatch)
     found: list[Any] = []
     args = ("live", "start", KEY, "-a", "steady", "-d", "feed", "--max-order-value", "1000000",
-            "--poll", "0.01", "--ndjson")  # fmt: skip
+            "--poll", "0.01", "--foreground", "--ndjson")  # fmt: skip
     runner = threading.Thread(target=lambda: found.append(pbt(*args)), daemon=True)
     runner.start()
     world.until(lambda: world.files.state.exists())
@@ -1296,6 +1637,40 @@ def test_the_commands_on_a_demo_account(world: World, monkeypatch: pytest.Monkey
     kept = out.stdout + words.stdout + world.files.state.read_text()
     for secret in BinanceCase().credentials().values():
         assert secret not in kept
+
+
+def test_live_status_prints_the_keys_of_a_session_that_runs_around_the_clock(
+    pbt: Callable[..., Any], home: Path
+) -> None:
+    """Without a session, with the state of the release before, and with a wait on disk."""
+    empty = {"wanted": False, "wait": None, "back": {"count": 0, "last_at": None}}
+
+    def shown() -> dict[str, Any]:
+        out = pbt("live", "status", KEY, "--json")
+        assert out.code == 0 and pbt("live", "status", KEY).code == 0
+        data = out.json()["data"]
+        assert set(data) == {
+            *live_session_base.EMPTY, "account", "state", "needs_restart", "wanted", "at"
+        }  # fmt: skip
+        return dict(data)
+
+    data = shown()
+    assert data["state"] == "none" and {key: data[key] for key in empty} == empty
+    files = live_session_base.Files(home, live_session.AccountRef.parse(KEY))
+    state = {**live_session_base.EMPTY, "v": 1, "state": "stopped", "session": "l_00000001"}
+    before = {key: value for key, value in state.items() if key not in empty}
+    files.write(before)
+    data = shown()
+    assert data["state"] == "stopped" and {key: data[key] for key in empty} == empty
+    wait = {"reason": "VENUE", "since": "2026-01-01T00:00:00Z", "next_try": None, "message": "m"}
+    files.write({**state, "state": "running", "wait": wait, "back": {"count": 2, "last_at": None}})
+    lock = FileLock(files.lock)
+    assert lock.try_acquire()
+    data = shown()
+    lock.release()
+    assert (data["state"], data["wait"], data["back"]["count"]) == ("waiting", wait, 2)
+    data = shown()
+    assert (data["state"], data["wait"], data["needs_restart"]) == ("stopped", None, True)
 
 
 def test_the_commands_refuse_an_account_that_is_not_a_demo_one(pbt: Callable[..., Any]) -> None:
@@ -1330,6 +1705,20 @@ def test_every_bot_may_use_the_three_commands_and_no_phone_may() -> None:
     for check in (bots.check_father, lambda argv: bots.check_bot(argv, bot)):
         with pytest.raises(Exception, match="live run"):
             check(["live", "run", "--connector", KEY, "--live"])
+
+
+@pytest.mark.parametrize("bot", ["father", "analyst"])
+def test_no_bot_may_be_the_session_itself(
+    world: World, monkeypatch: pytest.MonkeyPatch, bot: str
+) -> None:
+    pbt = the_command_line(world, monkeypatch)
+    monkeypatch.setenv("VT_BOT_ID", bot)
+    done = pbt("live", "start", KEY, "-a", "steady", "-d", "feed", "--max-order-value", "10",
+               "--foreground", "--json")  # fmt: skip
+    assert done.exit_code == 1
+    error = json.loads(done.output)["error"]
+    assert error["code"] == "BOT_FORBIDDEN" and error["details"]["option"] == "--foreground"
+    assert not world.files.state.exists() and world.reached == []
 
 
 def test_a_reader_that_looks_at_the_lock_does_not_refuse_a_start(world: World) -> None:

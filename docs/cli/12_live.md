@@ -4,7 +4,8 @@ Sources: [Spec 33](../../specs/33_LIVE_CONNECTORS.md) D8, D9, D10 and D12; [Spec
 section 7 for the order limits; conventions in [01_conventions.md](01_conventions.md).
 
 `vth live run` decides **one closed bar** and sends the resulting orders through a connector. It is
-the one-shot live path: no loop, no daemon and no scheduler. The targets come from the same
+the one-shot live path: no loop, no daemon and no scheduler. To decide every new bar on a demo
+account, start a live session: [15_live_session.md](15_live_session.md). The targets come from the same
 `signal_bar` path as [`vth signal`](06_misc_and_later.md), seeded with the connector account's real
 cash and positions instead of `--cash`. The Rust `Simulator` applies `max_order_value` and
 `max_orders_per_bar`; the connector service applies the live guard, the per-account caps and the

@@ -5,7 +5,7 @@ the command's own parser, loads that stored account from the home the command wi
 it to ``live_session_base.require_demo_account``, the one demo check of whatever trades without a
 person. Any doubt is ``False``, and the caller then decides as it does for every other account: an
 answer here only ever adds a permission. ``ConnectorService`` checks the account again before each
-order it sends for an agent (Spec 33 section 14.9).
+order it sends for an agent (Spec 33 section 14.10).
 """
 
 from __future__ import annotations

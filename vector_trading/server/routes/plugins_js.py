@@ -3,8 +3,8 @@
 A plugin is named by its id ``<owner>/<name>`` (CCR-41-6), two path segments checked by
 ``extensions.ids``. ``/plugins-static/<owner>/<name>/<version>/<path>`` serves one installed file
 read-only, with the manifest's own content security policy, for an installed plugin only; the
-one-segment form ``/plugins-static/<name>/<version>/<path>`` is the official owner's plugin
-``equitysi/<name>``, as a bare name is everywhere. ``/api/v1/plugins-js`` lists the installed
+one-segment form ``/plugins-static/<name>/<version>/<path>`` serves only a store folder written
+before the owner folders. ``/api/v1/plugins-js`` lists the installed
 plugins, each item with its ``id``; its ``/<owner>/<name>/datasets`` and ``/<owner>/<name>/history``
 answer the host page (never the plugin: the plugin has an opaque origin and no token) and refuse a
 plugin whose manifest lacks ``market.read``.
@@ -72,9 +72,11 @@ def serve_namespaced(owner: str, name: str, version: str, path: str) -> Response
 
 @static.get("/plugins-static/{name}/{version}/{path:path}")
 def serve(name: str, version: str, path: str) -> Response:
-    """One file of the official owner's plugin ``<name>``: the address before the owner folders."""
+    """One file of a plugin the store still holds as ``<name>/``, the layout before the owner
+    folders. A bare name reaches no page in an owner folder."""
     plugin = _installed(name, version)
-    if plugin is None:
+    root = js_plugins.plugins_root()
+    if plugin is None or js_plugins.plugin_folder(root, name) != root / name:
         return _refuse("NOT_FOUND", "not found", 404)
     return _serve(plugin, path, f"/plugins-static/{name}/{version}")
 

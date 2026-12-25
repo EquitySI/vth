@@ -551,14 +551,16 @@ The plugin packages from `vth plugins list` ([Spec 37](../../specs/37_PLUGIN_PAC
 - `PluginSource` is `{kind: "git", url: str, commit: str?, folder: str?}`, `{kind: "folder", path: str, editable: bool}` or `{kind: "other", url: str}`; `null` when not installed or installed from a package index. No URL holds a user or password.
 - `error` is `"<ExceptionClass>: <message>"`, at most 500 characters, set when `status` is `broken`.
 - `provides` is sorted: `"<id>:<ENVIRONMENT>"` keys for connectors, algorithm names for execution, source ids for a source.
+- Each item also has `owner: str` (`""` for a package whose name has no owner), `slug: str`, `display: str`, `tier: enum(official,community)` and `display_name: str`, how a person reads the plugin: the name alone when it is official, else `<owner>/<name>` ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §8.6.1). `tier` of an installed plugin follows its `source`.
 - `cli` is the absolute path of the `vth` next to this Python, else `"vth"`.
 
 ### 4.50 `vt.plugins.change.v1` **[spec]**
 
 One change from `vth plugins install`, `update` or `remove` ([Spec 37](../../specs/37_PLUGIN_PACKAGES.md) §9).
 
-`{action: enum(install,update,remove), name: str, before: PluginState?, after: PluginState?, status: enum(changed,unchanged,check_failed,dry_run), error: str?, restart_required: bool, manifest: PackageManifest?}`.
+`{action: enum(install,update,remove), name: str, before: PluginState?, after: PluginState?, status: enum(changed,unchanged,check_failed,dry_run), error: str?, restart_required: bool, manifest: PackageManifest?, display_name: str}`.
 
+- `name` is the id or the package name; `display_name` is how a person reads it (§4.49).
 - `PluginState = {version: str, commit: str?}`; `commit` is null for a folder source. `null` means
   not installed.
 - `check_failed` exits 1 with this document and leaves the environment as it was (`after` equals
@@ -577,17 +579,17 @@ server adds `schema` to the same document.
 
 `{changes: enum(terminal,by_hand,none), cli: str, items: list[JsItem], installed: list[JsPlugin], reviews: list[JsReview]}`.
 
-- `JsItem = {name: str, title: str, version: str, commit: str?, source: JsItemSource?, entry: str, icon: str, host_api: int, permissions: list[str], connect: list[str], sends: str, status: enum(ok,broken), error: str?}`; `JsItemSource` is `{kind: "git", url: str, commit: str?, folder: str}` or `{kind: "folder", path: str}`, null for a folder with no `install.json`.
+- `JsItem = {name: str, title: str, version: str, commit: str?, source: JsItemSource?, entry: str, icon: str, host_api: int, permissions: list[str], connect: list[str], sends: str, status: enum(ok,broken), error: str?, display_name: str, tier: enum(official,community)}`; `JsItemSource` is `{kind: "git", url: str, commit: str?, folder: str}` or `{kind: "folder", path: str}`, null for a folder with no `install.json`.
 - `JsPlugin = {manifest: JsManifest, source: JsSource, commit: str?, installed_at: dt, checks: JsChecks, status: enum(ok,broken), error: str?}`; the same plugins as `items`, by name. `JsSource` is `{kind: "git", url: str, folder: str}` or `{kind: "path", path: str}`. `JsManifest` is the `vth-plugin.json` fields (`schema`, `name`, `title`, `version`, `entry`, `icon`, `host_api`, `permissions`, `connect`, `sends`).
 - `JsChecks = {files: int, bytes: int, limit_bytes: int, types_allowed: bool, symlinks: int, submodules: int}`: the install checks as counted.
-- `JsReview = {manifest: JsManifest, source: JsSource, commit: str, staged_at: dt, checks: JsChecks, problems: list[str], installed_version: str?}`: a `js-install --dry-run` kept for a decision, newest first; `commit` is `""` for a `--path`; `problems` holds `"<check>: <message>"` for each failed check and is empty when the plugin can be installed.
+- `JsReview = {plugin_id: str, manifest: JsManifest, source: JsSource, commit: str, staged_at: dt, checks: JsChecks, problems: list[str], installed_version: str?}`: a `js-install --dry-run` kept for a decision, newest first; `commit` is `""` for a `--path`; `problems` holds `"<check>: <message>"` for each failed check and is empty when the plugin can be installed.
 - No URL holds a user or password; `error` is `"<ExceptionClass>: <message>"`, at most 500 characters.
 
 ### 4.52 `vt.plugins.js.change.v1` **[spec]**
 
 One change from `vth plugins js-install` or `js-remove` ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §9.4).
 
-`{action: enum(js-install,js-remove), name: str, before: PluginState?, after: PluginState?, status: enum(changed,unchanged,dry_run), error: str?, manifest: JsManifest?}`.
+`{action: enum(js-install,js-remove), name: str, before: PluginState?, after: PluginState?, status: enum(changed,unchanged,dry_run), error: str?, manifest: JsManifest?, display_name: str}`.
 
 - `js-install --dry-run` installs nothing and exits 0 with `status: "dry_run"`; when a check fails it exits 1 with `vt.error.v1` (`CONFIG_ERROR`, `the dry run failed: <check>: <message>; ...`) and keeps the review with its `problems`.
 - A refusal is `vt.error.v1` (`CONFIG_ERROR`, exit 1). A JS change needs no restart, so there is no `restart_required`.
@@ -617,6 +619,20 @@ refuses it.
 - From the events file: `halt`, `resume`, `enable`, `disable` and `sign_in`; `reason` is the halt's reason, one line of at most 500 characters with every secret value of the account masked.
 - `actor` is `user`, `export`, `bot:<id>` or `device:<id>`; an audit row written before the trail existed reads `null`.
 - `--limit` is 1 to 500 (default 100); `total` counts every item, whatever `--limit`. Items of one instant keep the file order, the later line first and an event before an order. A line of either file that is not a complete row or event is skipped.
+
+### 4.54 `vt.live.session.v1`
+
+The live session of one demo account, from `vth live start`, `live status` and `live stop`
+([Spec 33](../../specs/33_LIVE_CONNECTORS.md) §14.8 and §14.9, [15_live_session.md](15_live_session.md) §5).
+Without a session every key but `account`, `state`, `needs_restart`, `wanted`, `back`, `counts` and `at`
+is `null`.
+
+`{account: str, state: enum(none,starting,running,waiting,stopping,stopped), needs_restart: bool, session: str?, started_at: dt?, started_by: str?, stopped_at: dt?, stop: Stop?, alpha: str?, strategy: str?, dataset: str?, profile: str?, max_order_value: num?, max_orders_per_bar: int?, evidence: str?, bar: Bar?, counts: {decided: int, skipped: int, failed: int, orders: int, errors: int}, checked_at: dt?, wanted: bool, wait: Wait?, back: {count: int, last_at: dt?}, at: dt}`.
+
+- `Stop = {code: str, message: str, cause: str?}`. `code` is a `LIVE_SESSION_*` code.
+- `Bar = {at: dt, state: enum(deciding,done,skipped,failed,unsettled), reason: str?}`.
+- `Wait = {reason: enum(VENUE,SIGN_IN,SETTLING,FEED,RESTART), since: dt, next_try: dt?, message: str}`; `null` unless `state` is `waiting`.
+- The NDJSON events `session`, `bar` and `stopped` of `live start` hold `account`, `session`, `bar`, `counts` and `stop`.
 
 ## 5. The dataset sidecar `vt.dataset.v1`
 

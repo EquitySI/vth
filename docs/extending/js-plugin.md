@@ -37,15 +37,15 @@ The template is copied, never installed from `_template/`. The plugin name is lo
 digits and hyphens, at most 48.
 
 ```text
-make new TYPE=plugin OWNER=<you> SLUG=acme-view
+make new TYPE=page OWNER=<you> SLUG=acme-view
 ```
 
-It makes the folder `plugins/<you>/acme-view` for the plugin `<you>/acme-view`: the version folder
-`1.0.0/` with the page, `tests/` and the entry files.
+It makes the folder `page/<you>/acme-view` for the plugin `<you>/acme-view`: the page in `src/`, its
+tests in `tests/` and its listing in `README.md`.
 
 ## 3. Fill the manifest
 
-Edit `plugins/<you>/acme-view/1.0.0/vth-plugin.json`:
+Edit `page/<you>/acme-view/src/vth-plugin.json`:
 
 ```json
 {
@@ -62,11 +62,12 @@ Edit `plugins/<you>/acme-view/1.0.0/vth-plugin.json`:
 }
 ```
 
-`name` is the plugin name and `version` the name of its folder. `permissions` is `["market.read"]`
-or empty, and `market.*` calls need it. `connect` lists the exact origins the plugin may open
-(`wss://host` or `https://host`, no wildcard, no path, no `http:` or `ws:`); leave it empty if you
-open none, and keep it as short as it can be. `sends` is one sentence that says what data leaves
-the browser and where; the person reads it before installing. Any other key is refused.
+`name` is the plugin name, and `version` the one version of the entry: it is written here and
+nowhere else. `permissions` is `["market.read"]` or empty, and `market.*` calls need it. `connect`
+lists the exact origins the plugin may open (`wss://host` or `https://host`, no wildcard, no path,
+no `http:` or `ws:`); leave it empty if you open none, and keep it as short as it can be. `sends` is
+one sentence that says what data leaves the browser and where; the person reads it before
+installing. Any other key is refused.
 
 ## 4. Write the page
 
@@ -86,8 +87,8 @@ cannot navigate and has DNS prefetch off, but Chromium and Firefox still resolve
 host named in a preconnect hint, and Chromium to the host of a navigation it refuses, which no page
 policy stops (Spec 41 section 8.6). There is no call that
 places an order or reads a token, a file or the clipboard. At most 50 messages a second and 1 MB a
-message. Only `.html .js .css .json .svg .png .woff2 .txt` files are installed from a version
-folder, no symbolic link, and at most 5 MB.
+message. Only `.html .js .css .json .svg .png .woff2 .txt` files are installed from `src/`, no
+symbolic link, and at most 5 MB.
 
 Your scripts run from your files only. The host writes them into the tab's document and allows each
 one by its hash, after a first line that removes WebRTC (`RTCPeerConnection` and the other `RTC`
@@ -95,37 +96,43 @@ names). So an inline `on...` attribute, a `javascript:` link, `eval`, `new Funct
 WebRTC do not work in the tab, and the tab cannot navigate: use `addEventListener` and plain
 functions.
 
-## 5. Write the tests and the entry files
+## 5. Write the tests and the README
 
 `tests/` holds plain `node --test` files that check the pure half of `main.js`. Keep the page's
 logic in functions you can call without a browser, as the template does.
 
-Every entry also has `entry.json` (title, a summary of 140 characters at most, tags, license, alt
-texts), `DESCRIPTION.txt`, `CHANGELOG.md` and three images in `assets/` (a cover and two
-screenshots, 1280x720, WebP, PNG or JPEG). The template's text and images are placeholders.
+`README.md` is the entry's listing and its page in the app. Its front matter, between two `---`
+lines, has `kind`, `title`, `summary` (140 characters at most), `tags`, `license`, `support_url` and
+`changelog`, one note for each version; it may also have a `cover` and up to six `screenshots`
+(1280x720, each with an alt text), the plugin's own `repository` and its `former_names`. Below it
+you write the description in markdown, with no HTML and only `https` links. A picture stands where
+you write its markdown image, whose target is `assets/<file>`: a file directly in `assets/`, a still
+PNG, JPEG (`.jpg`) or WebP, at most 12 of them, each at most 400 KB, 4,096 pixels a side and
+9,000,000 pixels, and at most 3 MB for all pictures of the entry. Replace every
+`vth-template-placeholder` of the template with your own text.
 
 ## 6. Run the checks
 
 ```text
-make check TYPE=plugin ENTRY=plugins/<you>/acme-view
-make build TYPE=plugin ENTRY=plugins/<you>/acme-view
+make check TYPE=page ENTRY=page/<you>/acme-view
+make build TYPE=page ENTRY=page/<you>/acme-view
 ```
 
 `make check` runs the core's checker (entry, manifest, syntax, hard-coded hosts and orders,
-secrets), `node --test` on `tests/`, and loads every version in the mock host: it fails when the
+secrets), `node --test` on `tests/`, and loads the page in the mock host: it fails when the
 page throws, does not call `vth.ui.setStatus` within 2 seconds, calls a method its permissions do
 not open, or reaches an origin `connect` does not list. It fails on the placeholder rule
-(`ENT-PLACEHOLDER`) until `DESCRIPTION.txt`, the summary and the images are your own. `make build`
-reads every version's manifest as `vth plugins install` does.
+(`ENT-PLACEHOLDER`) until the summary and the description of `README.md` are your own. `make build`
+reads the manifest as `vth plugins install` does.
 
 ## 7. Install it from the folder
 
-`--path` takes the version folder, and `--dry-run` shows what would be installed and copies
-nothing:
+`--path` takes the folder that holds `vth-plugin.json`, here `src/`, and `--dry-run` shows what would
+be installed and copies nothing:
 
 ```text
-vth plugins js-install <you>/acme-view --path plugins/<you>/acme-view/1.0.0 --dry-run
-vth plugins js-install <you>/acme-view --path plugins/<you>/acme-view/1.0.0
+vth plugins js-install <you>/acme-view --path page/<you>/acme-view/src --dry-run
+vth plugins js-install <you>/acme-view --path page/<you>/acme-view/src
 ```
 
 Before anything is copied vth prints the title, version, `permissions`, `connect` origins and
@@ -147,13 +154,13 @@ again, and press **Retry now**.
 ## 9. Open the pull request
 
 ```text
-git add plugins/<you>/acme-view && git commit -m "feat: acme-view plugin" && git push -u origin <you>/acme-view
+git add page/<you>/acme-view && git commit -m "feat: acme-view plugin" && git push -u origin <you>/acme-view
 ```
 
-Open a pull request on the community repository with your folder `plugins/<you>/acme-view` and
-nothing else: a pull request touches only folders of its author's login, and never `index.json`.
-The reviewer reads `vth-plugin.json` first: `connect` as short as it can be, `sends` true, and
-tests that fail on any other way out.
+Open a pull request on the community repository with your folder `page/<you>/acme-view` and nothing
+else: a pull request touches only folders of its author's login, and never `index.json`. The
+reviewer reads `vth-plugin.json` first: `connect` as short as it can be, `sends` true, and tests
+that fail on any other way out.
 
 ## 10. How others install it
 
@@ -167,8 +174,10 @@ vth plugins js-list
 vth plugins remove <you>/acme-view
 ```
 
-Nothing updates by itself. To release `1.1.0`, add the folder `1.1.0/` beside `1.0.0/` (a released
-folder never changes) with `"version": "1.1.0"` and its `CHANGELOG.md` section, and open a pull
-request; [Publish, release and update](releases.md) shows how a person then updates, pins and
-rolls back. Next: [your first data source](data-source.md), [your first execution
-algorithm](execution-algo.md), [your first broker](broker.md).
+Nothing updates by itself. To release `1.1.0`, write the higher version in `src/vth-plugin.json`,
+add its note under `changelog` in `README.md` and open a pull request. No folder is copied: the code
+stays in `src/`, and a version is a commit. A released version never changes, so `make check`
+refuses code that differs from the release of the version it states (`ENT-RELEASED`) and a folder
+named like a version (`ENT-VERSION-FOLDER`). [Publish, release and update](releases.md) shows how a
+person then updates, pins and rolls back. Next: [your first data source](data-source.md), [your
+first execution algorithm](execution-algo.md), [your first broker](broker.md).

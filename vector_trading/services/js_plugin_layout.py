@@ -3,11 +3,11 @@
 ``<owner>/<name>/<version>/`` with the ``current.json`` that names the served version. Two older
 layouts stay readable until the first change of the plugin moves it to ``equitysi/<name>/``: the
 flat ``<name>/<commit or folder>/`` with ``<name>/install.json``, and ``vth/<name>/``, the folder of
-the official owner before ``equitysi``. A plugin is keyed by one string, its id ``owner/name``; a
-bare ``name`` and ``vth/name`` are ``equitysi/name`` (``ids.normalize_js_id``). Every path of the
-store is built by ``plugin_folder`` and ``version_folder``: no other code joins an owner, a name
-and a version. ``services.js_plugins`` serves what this reads; ``services.plugin_js_versions``
-changes it.
+the official owner before ``equitysi``. A plugin is keyed by one string, its id ``owner/name``;
+``vth/name`` is ``equitysi/name``, and so is a bare ``name``, only because a flat folder of the
+store has no owner: what a person types is read by ``extensions/names.py``. Every path of the store
+is built by ``plugin_folder`` and ``version_folder``: no other code joins an owner, a name and a
+version. ``services.js_plugins`` serves what this reads; ``services.plugin_js_versions`` changes it.
 """
 
 from __future__ import annotations
@@ -45,8 +45,9 @@ def real_dir(path: Path) -> bool:
 
 
 def split_id(plugin_id: str) -> tuple[str, str]:
-    """``(owner, name)`` of a plugin id ``owner/name``; a bare ``name`` and ``vth/name`` are
-    ``equitysi/name``.
+    """``(owner, name)`` of a plugin id ``owner/name``; ``vth/name`` is ``equitysi/name``. A bare
+    ``name`` is read as ``equitysi/name`` for the store folders written before the owner folders;
+    no caller passes on a bare name that a person or a page gave (Spec 41 section 8.6.1).
 
     This is the one place that holds the rule for an id, so that the rule of the shared id module
     can replace it here and nowhere else. ``ConfigError`` when ``plugin_id`` is not an id."""
@@ -56,9 +57,8 @@ def split_id(plugin_id: str) -> tuple[str, str]:
     if not _OWNER.fullmatch(owner) or not _NAME.fullmatch(name):
         shown = plugin_id[:60]
         raise ConfigError(
-            f"'{shown}' is not a plugin id: use owner/name, or a bare name for "
-            f"{ids.MAINTAINER_OWNER}/name, in lower-case letters, digits and hyphens, starting "
-            "with a letter or digit"
+            f"'{shown}' is not a plugin id: use owner/name, in lower-case letters, "
+            "digits and hyphens, starting with a letter or digit"
         )
     return owner, name
 

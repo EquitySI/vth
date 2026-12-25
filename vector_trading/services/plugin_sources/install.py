@@ -28,14 +28,15 @@ from pathlib import Path
 from typing import Any
 
 from vector_trading.errors import ConfigError
-from vector_trading.extensions import ids
 from vector_trading.extensions.release import other_version
 from vector_trading.services import plugin_js_versions as versions
 from vector_trading.services.plugin_js_store import (
     Notice,
     Progress,
+    _doc,
     _drop_review,
     _host,
+    _names_of,
     _root,
     _state,
 )
@@ -140,10 +141,11 @@ def js_install_from_catalog(
     progress: Progress,
     sources: Sequence[PluginSource] | None = None,
 ) -> dict[str, Any]:
-    """Install ``plugin`` (an id, or a bare name for ``equitysi/name``) at ``version`` (``None`` or
-    ``"latest"`` for the catalog's latest) and make it current; ``vt.plugins.js.change.v1``. A dry
-    run reads and checks everything and changes nothing."""
-    plugin_id = ids.normalize_js_id(plugin)
+    """Install ``plugin`` (what a person typed, read by the name rule over the lines of the
+    catalog) at ``version`` (``None`` or ``"latest"`` for the catalog's latest) and make it current;
+    ``vt.plugins.js.change.v1``. A dry run reads and checks everything and changes nothing."""
+    found = find_item(plugin, sources, command="js-install", notice=notice)
+    plugin_id = found.listing.id
     wanted = None if version in (None, "latest") else versions._check_version(str(version))
     with (
         versions.plugin_lock(),
@@ -153,7 +155,10 @@ def js_install_from_catalog(
     ):
         if dry_run:
             state = _state(plugin_id)
-            return versions._doc("js-install", plugin_id, state, None, "dry_run", staged.manifest)
+            return _doc(
+                "js-install", plugin_id, state, None, "dry_run", staged.manifest,
+                shown=_names_of(plugin_id, staged.source)[0],
+            )  # fmt: skip
         progress("install", 60.0, "copying")
         if installed:
             done = versions._switch(
@@ -162,5 +167,5 @@ def js_install_from_catalog(
                 )  # fmt: skip
         else:
             done = versions.place(staged, action="js-install", notice=notice)
-    _drop_review(ids.parse_js_id(plugin_id, maintainer=True)[1])
+    _drop_review(plugin_id)
     return done

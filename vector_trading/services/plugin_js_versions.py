@@ -2,11 +2,12 @@
 (Spec 41 section 8.2).
 
 Each plugin is ``<owner>/<name>/<version>/`` with ``<name>``'s ``current.json`` naming the version
-the tab loads; the commands change it under the plugin lock, and ``plugin_id`` is ``owner/name``
-or a bare name for ``equitysi/name`` (``vth/name``, the former official owner, is read as
-``equitysi/name``). A plugin installed before the version store (``<name>/<commit or folder>/``
-and ``<name>/install.json``) or under ``vth/<name>/`` stays readable; the first change of it moves
-it to ``equitysi/<name>/<version>/``, with no bulk migration.
+the tab loads; the commands change it under the plugin lock, and ``plugin_id`` is ``owner/name``.
+A person may type a bare or a former name for an installed plugin (``_pid``, Spec 41 section 8.6);
+an install from an address or a folder needs the full id. A plugin installed before the version
+store (``<name>/<commit or folder>/`` and ``<name>/install.json``) or under ``vth/<name>/`` stays
+readable; the first change of it moves it to ``equitysi/<name>/<version>/``, with no bulk
+migration.
 
 No plugin code runs here. Only an install or an update from a git source touches the network, and
 it is the git of Spec 37 section 7 against the URL the person typed or that the install recorded.
@@ -41,20 +42,21 @@ from vector_trading.services.plugin_js_store import (
     RECORD,
     Notice,
     Progress,
-    _drop_review,
+    _doc,
     _host,
+    _keep_review,
+    _manifest_diff,
     _manifest_of,
     _now,
     _pm,
     _root,
+    _shown,
+    _source_of,
     _state,
 )
 from vector_trading.services.plugin_sources import (
-    _check_commit,
     _check_url,
     _clean,
-    _require_git,
-    _resolve_head,
 )
 
 __all__ = [
@@ -85,26 +87,6 @@ def plugin_lock() -> contextlib.AbstractContextManager[None]:
     """One plugin change at a time per Python environment; never waits (Spec 37 section 7)."""
     ctx: contextlib.AbstractContextManager[None] = _pm()._locked()
     return ctx
-
-
-def _doc(
-    action: str,
-    name: str,
-    before: dict[str, Any] | None,
-    after: dict[str, Any] | None,
-    status: str,
-    manifest: JsPluginManifest | dict[str, Any] | None,
-    *,
-    diff: dict[str, Any] | None = None,
-    pruned: list[str] | None = None,
-    error: str | None = None,
-) -> dict[str, Any]:
-    """``vt.plugins.js.change.v1`` (Spec 41 sections 9.4 and 9.5)."""
-    shown = manifest.to_dict() if isinstance(manifest, JsPluginManifest) else manifest
-    return {
-        "action": action, "name": name, "before": before, "after": after, "status": status,
-        "error": error, "manifest": shown, "diff": diff, "pruned": pruned or [],
-    }  # fmt: skip
 
 
 def _new_name(base: Path, prefix: str) -> Path:
@@ -138,9 +120,25 @@ def _version_state(base: Path, version: str) -> dict[str, Any]:
     return {"version": version, "commit": record["commit"] if record else None}
 
 
-def _pid(name: str) -> str:
-    """The id ``owner/name`` of what a person typed: an id, or a bare name for ``equitysi/name``."""
-    return str(_host().canonical_id(name))
+def _pid(text: str, command: str, notice: Notice) -> str:
+    """The id ``owner/name`` of the installed page that a person means by ``text`` for ``vth
+    plugins <command>``: its full id, or a bare or former name that one installed plugin has. The
+    full id of a page that is not installed is given back, so the command itself says so."""
+    host = _host()
+    plugin_id = str(host.canonical_id(text)) if "/" in text else ""
+    if plugin_id and os.path.lexists(host.plugin_folder(_root(), plugin_id)):
+        return plugin_id
+    from vector_trading.services.plugin_sources import lookup
+
+    plugin = lookup.typed(text, command, notice=notice, first="page")
+    if plugin is not None and plugin.kind != "page":
+        raise ConfigError(
+            f"{plugin.full} is a {plugin.kind}, not a page: use vth plugins "
+            f"{command.removeprefix('js-')} {plugin.full}"
+        )
+    if plugin is None and not plugin_id:
+        raise ConfigError(f"{_clean(text, 60)} is not installed; see vth plugins js-list")
+    return plugin_id if plugin is None else plugin.id
 
 
 def _folder_of(plugin_id: str, *, must_exist: bool = True) -> Path:
@@ -252,14 +250,14 @@ def stage(
     manifest, the extension list, no link or submodule, 5 MB) and copy its files to a folder
     ``.stage-*`` of the store that this context removes when it ends.
 
-    ``name`` is the plugin id (a bare name is ``equitysi/name``). The source is a git ``url`` with a
+    ``name`` is the plugin id. The source is a git ``url`` with a
     ``commit`` and the plugin's ``folder``, or a local ``path``. A source of a catalog gives the
     ``path`` of the folder of plain files it read, the ``commit`` that folder was read at and
     ``source``, the record to write into ``install.json`` (for a catalog ``{"kind": "catalog",
     "id", "url", "index_commit"}``). Nothing is placed: the caller holds ``plugin_lock`` and calls
     ``place`` inside this context. A refusal leaves no folder."""
     pj = _pj()
-    plugin_id = _pid(name)
+    plugin_id = str(_host().canonical_id(name))
     slug = _host().split_id(plugin_id)[1]
     root = _root()
     directory: Path | None = None
@@ -280,47 +278,6 @@ def stage(
     finally:
         if directory is not None:
             shutil.rmtree(directory, ignore_errors=True)
-
-
-def _manifest_diff(old: dict[str, Any] | None, new: JsPluginManifest) -> dict[str, Any] | None:
-    """What the new manifest changes in the old: ``None`` when there is no old one."""
-    if old is None:
-        return None
-
-    def sides(key: str, now: tuple[str, ...]) -> dict[str, list[str]]:
-        before = list(old.get(key, []))
-        return {
-            "added": [item for item in now if item not in before],
-            "removed": [item for item in before if item not in now],
-        }
-
-    return {
-        "permissions": sides("permissions", new.permissions),
-        "connect": sides("connect", new.connect),
-        "sends": {"before": old.get("sends", ""), "after": new.sends},
-        "host_api": {"before": old.get("host_api"), "after": new.host_api},
-    }
-
-
-def _widens(diff: dict[str, Any] | None) -> bool:
-    """A new permission or a new ``connect`` origin; no old manifest to compare is a widening."""
-    if diff is None:
-        return True
-    return bool(diff["permissions"]["added"] or diff["connect"]["added"])
-
-
-def _announce_diff(diff: dict[str, Any] | None, notice: Notice) -> None:
-    if diff is None:
-        notice("the installed manifest could not be read, so every permission counts as new")
-        return
-    for key in ("permissions", "connect"):
-        for item in diff[key]["added"]:
-            notice(f"{key}: + {item}")
-        for item in diff[key]["removed"]:
-            notice(f"{key}: - {item}")
-    for key in ("sends", "host_api"):
-        if diff[key]["before"] != diff[key]["after"]:
-            notice(f"{key}: {diff[key]['before']!r} -> {diff[key]['after']!r}")
 
 
 def place(staged: StagedVersion, *, action: str, notice: Notice) -> dict[str, Any]:
@@ -376,33 +333,12 @@ def place(staged: StagedVersion, *, action: str, notice: Notice) -> dict[str, An
         if stale is not None:
             shutil.rmtree(stale, ignore_errors=True)
     _write_current(base, version, pinned, stamp)
-    notice(f"{name}: {version} is now the current version")
+    notice(f"{_shown(name)}: {version} is now the current version")
     return _doc(action, name, before, after, "changed", manifest, diff=diff)
 
 
 def _is_dir(path: Path) -> bool:
     return path.is_dir() and not path.is_symlink()
-
-
-def _check_options(
-    url: str | None, commit: str | None, path: str | None, folder: str | None
-) -> tuple[str | None, str | None, Path | None, str | None]:
-    """The source options of ``js-install``, checked as ``plugin_js.js_install`` checks them."""
-    pj = _pj()
-    if (url is None) == (path is None):
-        raise ConfigError("give exactly one of --url and --path")
-    if url is None and (folder is not None or commit is not None):
-        raise ConfigError("--folder and --commit work only with a git URL")
-    if url is not None and folder is None:
-        raise ConfigError("--folder is required with --url: the plugin's folder in the repository")
-    if folder is not None:
-        folder = pj._check_name(folder)
-    checked_url = _check_url(url) if url is not None else None
-    checked_commit = _check_commit(commit) if commit is not None else None
-    local = Path(os.path.abspath(path)) if path is not None else None
-    if local is not None and not local.is_dir():
-        raise ConfigError(f"{_clean(str(local), 300)} is not a folder")
-    return checked_url, checked_commit, local, folder
 
 
 def js_install(
@@ -416,47 +352,44 @@ def js_install(
     notice: Notice,
     progress: Progress,
 ) -> dict[str, Any]:
-    """``vth plugins js-install``: from an https git URL (``commit`` or ``HEAD``, and the
-    plugin's ``folder``) or a local folder, into ``<owner>/<name>/<version>/``, and make it
-    current; ``name`` is the plugin id, a bare name being ``equitysi/name``. A dry run is the one of
-    ``plugin_js``, which knows no owner: it keeps its review under the name and writes no
-    version."""
+    """``vth plugins js-install``: from an https git URL (its highest release, or ``commit``) or a
+    local folder, into ``<owner>/<name>/<version>/``, and make it current
+    (``plugin_address.js_install``). ``name`` is the full id: nothing here can ask whose plugin a
+    bare name is. A dry run writes no version: it keeps what it found as
+    ``.reviews/<owner>.<name>.json``."""
+    from vector_trading.services import plugin_address
+
+    return plugin_address.js_install(
+        name, url=url, commit=commit, path=path, folder=folder, dry_run=dry_run, notice=notice,
+        progress=progress, check_url=_check_url,
+    )  # fmt: skip
+
+
+def _dry_run(
+    name: str,
+    shown: str,
+    source: dict[str, Any],
+    before: dict[str, Any] | None,
+    at: dict[str, Any],
+    notice: Notice,
+) -> dict[str, Any]:
+    """Check a source, keep the review of it, and refuse one that failed a check."""
     pj = _pj()
-    name = _pid(name)
-    if dry_run:
-        done: dict[str, Any] = pj.js_install(
-            _host().split_id(name)[1], url=url, commit=commit, path=path, folder=folder,
-            dry_run=True, notice=notice, progress=progress,
-        )  # fmt: skip
-        return {**done, "name": name, "diff": None, "pruned": []}
-    checked_url, checked_commit, local, folder = _check_options(url, commit, path, folder)
-    with plugin_lock():
-        before = _state(name)
-        progress("resolve", 5.0, "checking git")
-        if checked_url is not None:
-            _require_git(checked_url)
-            checked_commit = checked_commit or _resolve_head(checked_url)
-            found = _host().layout(_folder_of(name, must_exist=False))
-            same = {"kind": "git", "url": checked_url, "folder": folder}
-            if (
-                before is not None
-                and before["commit"] == checked_commit
-                and found.record is not None
-                and found.record["source"] == same
-            ):
-                return _doc("js-install", name, before, before, "unchanged", _manifest_of(name))
-        progress("inspect", 20.0, "reading the source")
-        with stage(
-            name, url=checked_url, commit=checked_commit, path=local, folder=folder
-        ) as staged:
-            pj._announce(
-                name, checked_url, checked_commit, local, folder, staged.manifest, staged.checks,
-                notice,
-            )  # fmt: skip
-            progress("install", 60.0, "copying")
-            done = place(staged, action="js-install", notice=notice)
-        _drop_review(_host().split_id(name)[1])
-        return done
+    with pj._open(_host().split_id(name)[1], **at, strict=False) as plugin:
+        manifest, checks, problems = plugin.manifest, plugin.checks, plugin.problems
+        pj._announce(shown, *at.values(), manifest, checks, notice)
+    _keep_review(
+        name,
+        {
+            "manifest": manifest.to_dict(), "source": _source_of(source),
+            "commit": at["commit"] or "", "staged_at": _now(),
+            "checks": checks, "problems": problems,
+        },
+    )  # fmt: skip
+    if problems:
+        raise ConfigError(f"the dry run failed: {'; '.join(problems)}")
+    after = {"version": manifest.version, "commit": at["commit"]}
+    return _doc("js-install", name, before, after, "dry_run", manifest, shown=shown)
 
 
 def _installed_version(name: str, version: str) -> Path:
@@ -497,14 +430,14 @@ def _switch(
     record = host.read_record(base / wanted)
     stamp = (record or {}).get("installed_at") or (current or {}).get("installed_at") or _now()
     _write_current(base, wanted, pinned, str(stamp))
-    notice(f"{name}: {wanted} is current" + (", pinned" if pinned else ""))
+    notice(f"{_shown(name)}: {wanted} is current" + (", pinned" if pinned else ""))
     return _doc(action, name, before, _version_state(base, wanted), "changed", _manifest_of(name))
 
 
 def js_use(name: str, version: str, *, notice: Notice, progress: Progress) -> dict[str, Any]:
     """``vth plugins js-use``: switch to an installed version (a rollback); nothing is read from
     a source and a pin stays."""
-    name = _pid(name)
+    name = _pid(name, "js-use", notice)
     with plugin_lock():
         return _switch(name, version, pin=None, action="js-use", notice=notice)
 
@@ -512,14 +445,14 @@ def js_use(name: str, version: str, *, notice: Notice, progress: Progress) -> di
 def js_pin(name: str, version: str | None, *, notice: Notice, progress: Progress) -> dict[str, Any]:
     """``vth plugins js-pin``: pin the current version, or switch to an installed ``version`` and
     pin that; ``js-update --all`` and the update check then skip the plugin."""
-    name = _pid(name)
+    name = _pid(name, "js-pin", notice)
     with plugin_lock():
         return _switch(name, version, pin=True, action="js-pin", notice=notice)
 
 
 def js_unpin(name: str, *, notice: Notice, progress: Progress) -> dict[str, Any]:
     """``vth plugins js-unpin``: take the pin off; the version stays."""
-    name = _pid(name)
+    name = _pid(name, "js-unpin", notice)
     with plugin_lock():
         base = _folder_of(name)
         current, _ = _host().read_current(base)
@@ -533,7 +466,7 @@ def js_prune(name: str, *, notice: Notice, progress: Progress) -> dict[str, Any]
     """``vth plugins js-prune``: delete the installed versions except the current one and the
     previous one (the other version with the newest ``installed_at``), and what an interrupted or
     older install left in the plugin's folder."""
-    name = _pid(name)
+    name = _pid(name, "js-prune", notice)
     host = _host()
     with plugin_lock():
         base = _folder_of(name)
@@ -560,7 +493,9 @@ def js_prune(name: str, *, notice: Notice, progress: Progress) -> dict[str, Any]
             if _LEFTOVER.fullmatch(child.name):
                 touched = True
                 _remove(child)
-        notice(f"{name}: kept {current['version']}" + (f" and {others[0]}" if others else ""))
+        notice(
+            f"{_shown(name)}: kept {current['version']}" + (f" and {others[0]}" if others else "")
+        )
         status = "changed" if touched or gone else "unchanged"
         return _doc("js-prune", name, state, state, status, _manifest_of(name), pruned=gone)
 
@@ -568,19 +503,19 @@ def js_prune(name: str, *, notice: Notice, progress: Progress) -> dict[str, Any]
 def js_remove(name: str, *, notice: Notice, progress: Progress) -> dict[str, Any]:
     """``vth plugins js-remove``: delete the plugin's folder with every version; the owner folder
     goes too when nothing else is in it. ``name`` is the plugin id."""
-    name = _pid(name)
+    name = _pid(name, "js-remove", notice)
     with plugin_lock():
         base = _folder_of(name, must_exist=False)
         if not os.path.lexists(base):
             return _doc("js-remove", name, None, None, "unchanged", None)
-        before, manifest = _state(name), _manifest_of(name)
+        before, manifest, shown = _state(name), _manifest_of(name), _shown(name)
         progress("install", 50.0, "removing")
         _remove(base)
         if base.parent != _root():
             with contextlib.suppress(OSError):
                 base.parent.rmdir()
-        notice(f"{name}: removed")
-        return _doc("js-remove", name, before, None, "changed", manifest)
+        notice(f"{shown}: removed")
+        return _doc("js-remove", name, before, None, "changed", manifest, shown=shown)
 
 
 def _remove(path: Path) -> None:
