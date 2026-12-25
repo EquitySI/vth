@@ -174,8 +174,9 @@ Tests must not use real market data. Only the committed synthetic sample and fix
 | Its subpackages named in `check_coverage.py` (for example `cli` 75%) | the floor listed there | `.github/workflows/check_coverage.py` |
 
 **[CI]** The `coverage-rust` jobs of `ci.yml` run `make coverage-rust`, one crate each, and the
-`coverage` job runs `check_coverage.py`; a pull request fails below these numbers. `make check` runs neither. Coverage is
-a floor, not a goal: a module at 100% without the invariants of section 4 is not well tested.
+`coverage` job runs `check_coverage.py`; a pull request fails below these numbers. `make check` runs
+neither. Coverage is a floor, not a goal: a module at 100% without the invariants of section 4 is
+not well tested.
 
 ## 9. CI pipeline
 
