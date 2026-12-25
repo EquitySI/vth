@@ -112,6 +112,27 @@ class Outcome(NamedTuple):
         return [method for method, _ in self.requests if method != "GET"]
 
 
+def service_on(
+    home: Path,
+    store: MemoryStore,
+    cls: type[OrderDouble],
+    *,
+    proof: Callable[[str, type], str | None] = proved,
+    demo_only: bool = False,
+) -> ConnectorService:
+    """The real service with this one connector, on its recording transport."""
+    return ConnectorService(
+        home,
+        store=store,
+        clock=lambda: T0,
+        monotonic=lambda: 0.0,
+        connectors={cls.id: cls},
+        demo_only=demo_only,
+        demo_transport=cls.network,
+        order_proof=proof,
+    )
+
+
 def call_service(
     cls: type[OrderDouble],
     environment: Environment,
@@ -131,16 +152,7 @@ def call_service(
         store = MemoryStore()
         store.save(stored_account(cls.id, environment, **account))
         refused: ConnectorError | None = None
-        async with ConnectorService(
-            home,
-            store=store,
-            clock=lambda: T0,
-            monotonic=lambda: 0.0,
-            connectors={cls.id: cls},
-            demo_only=demo_only,
-            demo_transport=cls.network,
-            order_proof=proof,
-        ) as service:
+        async with service_on(home, store, cls, proof=proof, demo_only=demo_only) as service:
             if signed_in:
                 await service.auth(target)
             cls.network.requests.clear()
@@ -309,6 +321,72 @@ def valued(draw: Drawn) -> Valued:
     )
 
 
+class _Accounts:
+    """A signed-in account of each "after enable" row, for ``ORDERS`` orders in a row. A new home and
+    sign-in for every order takes three times as long, a longer history takes longer to read, and
+    neither checks more."""
+
+    ORDERS = 6
+
+    def __init__(self) -> None:
+        self.open: dict[str, tuple[ConnectorService, type[OrderDouble], Path, int]] = {}
+
+    def order(self, case: Valued) -> tuple[ConnectorError | None, list[str]]:
+        """Send the order of ``case`` with its switch and its cap; the refusal, and what was written
+        to the venue."""
+        environment = AFTER_ENABLE[case.connector_id]
+        service, cls, home, count = self.open.get(case.connector_id) or self._new(case)
+        account = {"live_enabled": case.enabled, "max_order_value": Decimal(case.cap_cents) / 100}
+        service.store.save(stored_account(case.connector_id, environment, **account))
+        cls.network.requests.clear()
+        order = {
+            **LIMIT_BUY,
+            "client_order_id": f"right-{count}",
+            "qty": str(Decimal(case.units) / 100),
+            "limit_price": str(case.price),
+        }
+        refused: ConnectorError | None = None
+        try:
+            RUN(service.submit(f"{case.connector_id}:main", order, dry_run=False))
+        except ConnectorError as error:
+            refused = error
+        writes = [method for method, _ in cls.network.writes]
+        self.open[case.connector_id] = (service, cls, home, count + 1)
+        if count + 1 == self.ORDERS:
+            self._drop(case.connector_id)
+        return refused, writes
+
+    def _new(self, case: Valued) -> tuple[ConnectorService, type[OrderDouble], Path, int]:
+        environment = AFTER_ENABLE[case.connector_id]
+        cls = double(case.connector_id, environment)
+        home = Path(tempfile.mkdtemp(prefix="ord-r5-"))
+        store = MemoryStore()
+        store.save(stored_account(case.connector_id, environment))
+        service = service_on(home, store, cls)
+        RUN(service.auth(f"{case.connector_id}:main"))
+        return service, cls, home, 0
+
+    def _drop(self, connector_id: str) -> None:
+        service, _, home, _ = self.open.pop(connector_id)
+        RUN(service.aclose())
+        shutil.rmtree(home, ignore_errors=True)
+
+    def close(self) -> None:
+        for connector_id in list(self.open):
+            self._drop(connector_id)
+
+
+ACCOUNTS: list[_Accounts] = []
+
+
+@pytest.fixture
+def _accounts() -> Iterator[None]:
+    ACCOUNTS.append(_Accounts())
+    yield
+    ACCOUNTS.pop().close()
+
+
+@pytest.mark.usefixtures("_accounts")
 @every(
     drawn(valued),
     Valued("okx-sandbox", True, 1, 10_000, 10_000),
@@ -316,24 +394,10 @@ def valued(draw: Drawn) -> Valued:
     Valued("okx-sandbox", False, 1, 10_000, 10_000),
 )
 def test_ord_r5_after_enable_an_order_needs_the_switch_and_the_cap(case: Valued) -> None:
-    environment = AFTER_ENABLE[case.connector_id]
-    order = {
-        **LIMIT_BUY,
-        "qty": str(Decimal(case.units) / 100),
-        "limit_price": str(case.price),
-    }
-    done = call_service(
-        double(case.connector_id, environment),
-        environment,
-        "submit",
-        signed_in=True,
-        order=order,
-        live_enabled=case.enabled,
-        max_order_value=Decimal(case.cap_cents) / 100,
-    )
+    refused, writes = ACCOUNTS[0].order(case)
     may = case.enabled and case.units * case.price <= case.cap_cents
-    assert done.writes == (["POST"] if may else []), (case, done.refused)
-    assert (done.refused is None) is may, case
+    assert writes == (["POST"] if may else []), (case, refused)
+    assert (refused is None) is may, case
 
 
 # ------------------------------------------------------------------------------------------ ORD-R6
