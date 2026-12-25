@@ -604,7 +604,10 @@ The environment is `_child_env(os.environ)`, plus `extra_env`. `_child_env(base)
   `GIT_SHALLOW_FILE`, `GIT_COMMON_DIR`) and `GIT_NAMESPACE`;
 * drops a caller's `GIT_ATTR_SOURCE`;
 * adds `GIT_TERMINAL_PROMPT=0`, `GIT_ATTR_SOURCE` set to the empty tree
-  `4b825dc642cb6eb9a060e54bf8d69288fbee4904`, and the git settings of 7.3.
+  `4b825dc642cb6eb9a060e54bf8d69288fbee4904`, and the git settings of 7.3;
+* sets `PIP_DISABLE_PIP_VERSION_CHECK=1`, whatever the caller's value is: pip before 25 does not
+  hand `--disable-pip-version-check` to the pip it starts for the build requirement, and that one
+  would ask the index for `pip` as well as `setuptools`.
 
 Everything else passes: `HOME`, the proxy variables, pip's and git's own settings. The person's
 other environment variables are not hidden from the build or the check child.

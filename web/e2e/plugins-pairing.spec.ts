@@ -184,6 +184,7 @@ test("a catalog index of version 2 and one of version 1 with the same entries sh
       await page.goto(`${at}/plugins/marketplace`);
       await expect(page.getByRole("heading", { level: 1, name: "Marketplace" })).toBeVisible();
       const kinds = page.getByRole("group", { name: "Kind" }).getByRole("button");
+      await expect(kinds).not.toHaveCount(0); // the heading is there before the catalog
       expect((await kinds.allTextContents()).map((word) => word.replace(/\d+$/, ""))).toEqual(["Profile", "Connector", "Dataset", "Execution", "Page"]);
       shown.push(await cards(page));
       await page.close();
