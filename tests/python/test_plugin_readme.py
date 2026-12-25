@@ -510,9 +510,11 @@ def test_hostile_front_matter_gives_no_change_log_and_the_readme(
     machine: Machine, front: str
 ) -> None:
     machine.put(NEW, f"{DEMO}/README.md", f"---\n{front}---\nthe text\n")
-    began = time.perf_counter()
+    # The limit is for the work of the parser, so it counts the processor time of all threads, not
+    # the wait for a processor: ``deep`` works 1 s, and took 6.5 s on a busy runner.
+    began = time.process_time()
     entry = machine.entry()
-    assert time.perf_counter() - began < 5
+    assert time.process_time() - began < 5
     assert (entry["changelog"], entry["description"]) == (None, "the text\n")
     assert entry["readme"]["state"] == "ready"
 
