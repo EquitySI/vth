@@ -153,9 +153,12 @@ test("Send is at least 32 px wide at 390 px and unchanged at 1280 px", async ({ 
   expect(phone.width).toBeGreaterThanOrEqual(32);
   expect(phone.height).toBeGreaterThanOrEqual(32);
   await page.setViewportSize({ width: 1280, height: 800 });
-  const wide = (await send.boundingBox())!;
-  expect(Math.round(wide.width)).toBe(28);
-  expect(Math.round(wide.height)).toBe(28);
+  // The page draws the wide layout after the window has its new size.
+  const wide = async () => {
+    const box = await send.boundingBox();
+    return box && [Math.round(box.width), Math.round(box.height)];
+  };
+  await expect.poll(wide).toEqual([28, 28]);
 });
 
 // QA-05 N-04: a turn that failed is stored as the server's marker ("The reply failed. Harness 'claude' exited with code 1.": its
