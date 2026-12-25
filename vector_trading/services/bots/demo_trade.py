@@ -113,11 +113,12 @@ def account_of(path: str, command: Any, tail: list[str]) -> AccountRef | None:
     line = _read(path, command, tail)
     if line is None:
         return None
+    given, left, order, _ = line
     try:
-        once = [param.name for param in line.order if not param.multiple]
-        if line.left or len(once) != len(set(once)) or _REFUSED & line.given.keys():
+        once = [param.name for param in order if not param.multiple]
+        if left or len(once) != len(set(once)) or _REFUSED & given.keys():
             return None
-        return AccountRef.parse(line.given[TARGET_OF.get(path) or READ_OF[path]])
+        return AccountRef.parse(given[TARGET_OF.get(path) or READ_OF[path]])
     except Exception:  # whatever is wrong, the account is not known
         return None
 
