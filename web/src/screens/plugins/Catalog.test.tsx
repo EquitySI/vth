@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import type { CatalogEntryText, PluginsApi } from "../../api/plugins";
+import { LanguageProvider } from "../../i18n";
 import { NO_ADDRESS, NO_FILTERS, pluginsAddress, readPluginsAddress } from "./address";
 import { chipsOf, filterCatalog, NoMatch, rowCover, without } from "./Catalog";
 import { chosenOf, Detail } from "./Detail";
@@ -216,6 +217,38 @@ describe("the detail", () => {
     expect((await screen.findAllByText("Community")).length).toBeGreaterThan(0);
     expect(screen.queryByText(/Official/)).toBeNull();
     expect(await screen.findByText("The author wrote no description.")).toBeInTheDocument();
+  });
+
+  it("has the shown name as its heading, the author's title under it, then the marks, above the pictures", async () => {
+    detail(`/plugins?item=${YAHOO.id}`);
+    const heading = await screen.findByRole("heading", { level: 1, name: "yahoo-chart" });
+    expect(document.title).toBe("yahoo-chart - Vector Trading");
+    const pictures = await screen.findByRole("figure", { name: /^Pictures of yahoo-chart/ });
+    const order = [heading, screen.getByText("Yahoo chart"), screen.getAllByText("Official - EquitySI")[0] as HTMLElement, pictures];
+    for (const [at, one] of order.slice(1).entries()) {
+      expect((order[at] as HTMLElement).compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    // The full id stands only in what a person types or copies by hand.
+    const method = screen.getByRole("region", { name: "How to install" });
+    expect(within(method).getByText("vth plugins install equitysi/yahoo-chart --version 1.1.0")).toBeInTheDocument();
+    expect(screen.queryByText("equitysi/yahoo-chart")).toBeNull();
+    expect(screen.getByRole("button", { name: "Install 1.1.0 yahoo-chart" })).toBeInTheDocument();
+  });
+
+  it("names a community plugin by owner and name, also in Vietnamese", async () => {
+    const api = fakeApi();
+    render(
+      <LanguageProvider initial="vi">
+        <MemoryRouter initialEntries={[`/plugins?item=${DNSE.id}&version=9.9.9`]}>
+          <Harness api={api} />
+        </MemoryRouter>
+      </LanguageProvider>,
+    );
+    expect(await screen.findByRole("heading", { level: 1, name: "kimnt93/dnse-data" })).toBeInTheDocument();
+    expect(screen.getByText("DNSE data")).toBeInTheDocument();
+    expect(screen.getAllByText("Cộng đồng").length).toBeGreaterThan(0);
+    expect(screen.getByText("kimnt93/dnse-data không có phiên bản này, nên hiển thị bản mới nhất, 1.2.0.")).toBeInTheDocument();
+    expect(where()).toBe("/plugins?item=kimnt93/dnse-data&version=9.9.9");
   });
 
   it("installs the version chosen, through the review", async () => {

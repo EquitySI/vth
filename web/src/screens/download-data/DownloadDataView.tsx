@@ -1,7 +1,8 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { DatasetRow } from "../../design/contract/datasets";
+import { shownName, tierOf } from "../../design/contract/pluginIds";
 import type { MarketSymbols } from "../../design/contract/universe";
-import { Badge, Button, Card, Checkbox, Columns, Grid, KeyValue, Notice, ProgressBar, Screen, Segmented, Select, Skeleton, Spinner, Stack, Text, TextField } from "../../design/primitives";
+import { Badge, Button, Card, Checkbox, Columns, Grid, KeyValue, Notice, OwnerBadge, ProgressBar, Screen, Segmented, Select, Skeleton, Spinner, Stack, Text, TextField } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import { formatAgo, formatCount, plural } from "../shared/format";
 import { formatBytes, listSummary } from "../datasets/format";
@@ -58,6 +59,24 @@ export interface DownloadDataViewProps extends DownloadDataHandlers {
 
 const SUBTITLE = "Download the symbols of a list into a dataset. The download runs as a job.";
 
+/** The plugin that adds the dataset, by its shown name with the owner's mark: the tier the server sends, else the id's. */
+function Origin({ row }: { row: Sourced }) {
+  if (!row.plugin) {
+    return (
+      <Text size="sm" tone="muted">
+        Built in. No plugin adds it.
+      </Text>
+    );
+  }
+  const tier = row.tier ?? tierOf(row.plugin);
+  return (
+    <Stack direction="row" gap={2} align="center" wrap>
+      <Text size="sm" tone="muted">{`From plugin ${shownName(row.plugin, tier)}`}</Text>
+      {tier === "built_in" ? null : <OwnerBadge tier={tier} />}
+    </Stack>
+  );
+}
+
 function FormCard({ props, rows, row }: { props: DownloadDataViewProps; rows: DatasetRow[]; row: DatasetRow & Sourced }) {
   const { model, now } = props;
   const errors = fieldErrors(model, now);
@@ -68,7 +87,7 @@ function FormCard({ props, rows, row }: { props: DownloadDataViewProps; rows: Da
       <Stack gap={3}>
         <Stack gap={1}>
           <Select label="Dataset" value={row.id} options={rows.map((item) => ({ value: item.id, label: item.id }))} onChange={(dataset) => props.onEdit({ dataset, scope: null })} />
-          <Text size="sm" tone="muted">{row.plugin ? `From plugin ${row.plugin}` : "Built in. No plugin adds it."}</Text>
+          <Origin row={row} />
         </Stack>
         <Stack direction="row" gap={3} align="center" wrap>
           <Text weight="medium">

@@ -108,7 +108,7 @@ describe("the pairing box", () => {
     const api = pairingApi();
     view(api, "/plugins/marketplace?kind=source,execution,connector");
     expect(await screen.findByText("Packages, profiles and datasets ask for a code first")).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "Install Execution algorithms" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Install exec" }));
     await offered(api);
   });
 
@@ -190,7 +190,7 @@ describe("the pairing box", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(api.offers).toHaveBeenCalledTimes(2));
     expect(await screen.findByText("Install from a terminal")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Install Execution algorithms" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Install exec" })).toBeNull();
     expect(api.prepare).not.toHaveBeenCalled();
   });
 
@@ -201,7 +201,7 @@ describe("the pairing box", () => {
     type(modal, "7KQ2-M9");
     fireEvent.click(within(modal).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    fireEvent.click(await screen.findByRole("button", { name: "Install Execution algorithms" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Install exec" }));
     modal = await screen.findByRole("dialog");
     await within(modal).findByRole("textbox", { name: "Code from the terminal" });
     expect(field(modal)).toHaveValue("");

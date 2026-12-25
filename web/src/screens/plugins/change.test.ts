@@ -4,14 +4,17 @@ import {
   canApply,
   changeFlow,
   clockText,
+  doneTitle,
   mainLabel,
   needsOf,
   NO_TICKS,
   refusalOf,
   reviewOf,
+  reviewTitle,
   secondsLeft,
   stagesOf,
   stripText,
+  titleOf,
   versionText,
   WORKER_ACCOUNT_LABEL,
   WORKER_LABEL,
@@ -32,12 +35,23 @@ describe("the review", () => {
     expect(one.sends).toBe("The symbols you chart, to the stream.");
     expect(one.commit).toBe(SHA);
     expect(one.widened).toBeNull();
-    expect(mainLabel(one)).toBe("Install equitysi/yahoo-chart 1.1.0 (3f9a7c1)");
+    expect(mainLabel(one, "official")).toBe("Install yahoo-chart 1.1.0 (3f9a7c1)");
   });
   it("names the update and the roll back by their versions", () => {
     expect(versionText(review({ from_version: "1.0.0" }, "update"))).toBe("1.0.0 to 1.1.0");
-    expect(mainLabel(review({ from_version: "1.1.0", to_version: "1.0.0" }, "use"))).toBe("Use equitysi/yahoo-chart 1.0.0 (3f9a7c1)");
-    expect(mainLabel(review({}, "remove"))).toBe("Remove equitysi/yahoo-chart");
+    expect(mainLabel(review({ from_version: "1.1.0", to_version: "1.0.0" }, "use"), "official")).toBe("Use yahoo-chart 1.0.0 (3f9a7c1)");
+    expect(mainLabel(review({}, "remove"), "official")).toBe("Remove yahoo-chart");
+  });
+  it("names the plugin by its tier in the title, the main button and the result", () => {
+    const { name: id, version } = INSTALL;
+    for (const [tier, name] of [["official", "yahoo-chart"], ["community", "equitysi/yahoo-chart"], [null, "equitysi/yahoo-chart"]] as const) {
+      expect(reviewTitle(review(), tier)).toBe(`Install ${name} 1.1.0`);
+      expect(mainLabel(review(), tier)).toBe(`Install ${name} 1.1.0 (3f9a7c1)`);
+      expect(titleOf({ action: "update", id, tier, from: "1.0.0", version })).toBe(`Update ${name} 1.0.0 to 1.1.0`);
+      expect(doneTitle({ action: "install", id, tier, version })).toBe(`Installed ${name} 1.1.0`);
+      expect(doneTitle({ action: "remove", id, tier })).toBe(`Removed ${name}`);
+    }
+    expect(titleOf({ action: "install", id: "kimnt93.ppo", tier: "community", version: "1.0.0" })).toBe("Install kimnt93/ppo 1.0.0");
   });
 });
 

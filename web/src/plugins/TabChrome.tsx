@@ -1,13 +1,13 @@
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import type { JsPluginItem } from "../api/plugins";
-import { ownerOf, slugOf, tierOf } from "../design/contract/pluginIds";
+import { installedTier, type JsPluginItem } from "../api/plugins";
+import { shownName, shownParts } from "../design/contract/pluginIds";
 import { Badge, Button, CopyCode, EmptyState, Notice, OwnerBadge, PluginBar, PluginFrame, PluginId, Screen, Skeleton, Stack, Text } from "../design/primitives";
 import { copyText } from "../design/primitives/clipboard";
 import type { RunState } from "./host";
 
 // The chrome every JS plugin's tab shares (UX-08m, the design's plugin tab): the back link to Plugins, the title bar with
-// the plugin's id, owner, version, state, the origins it may reach and Reload, the quiet sandbox frame with its caption,
+// the plugin's name, owner's mark, version, state, the origins it may reach and Reload, the quiet sandbox frame with its caption,
 // and the states that are not the plugin's own (starting, did not open, not installed, broken). The host never installs
 // or removes anything here: a command to copy says how, in a terminal.
 
@@ -54,14 +54,15 @@ function Command({ label, value }: { label: string; value: string }) {
   return <CopyCode label={label} value={value} copied={copied} onCopy={() => void copyText(value).then(setCopied)} />;
 }
 
-function Identity({ id }: { id: string }) {
-  const tier = tierOf(id);
+/** Its shown name and its mark, by one tier: a plugin installed by hand is not Official by its name. */
+function Identity({ item }: { item: JsPluginItem }) {
+  const tier = installedTier(item);
   return (
     <>
       <Text variant="mono" size="sm">
-        <PluginId owner={ownerOf(id)} name={slugOf(id)} />
+        <PluginId {...shownParts(item.id, tier)} />
       </Text>
-      {tier === "built_in" ? null : <OwnerBadge tier={tier} />}
+      <OwnerBadge tier={tier} />
     </>
   );
 }
@@ -80,14 +81,14 @@ export function TabBar({ item, status, urgent = false, busy = false, onReload }:
   return (
     <PluginBar
       icon="puzzle"
-      identity={<Identity id={item.id} />}
+      identity={<Identity item={item} />}
       version={item.version}
       status={status}
       originsLabel="May connect to"
       origins={item.connect}
       noOrigins="No network"
       sends={item.sends || undefined}
-      actions={<Button variant={urgent ? "primary" : "secondary"} icon="refresh" label="Reload" context={item.title} busy={busy} onPress={onReload} />}
+      actions={<Button variant={urgent ? "primary" : "secondary"} icon="refresh" label="Reload" context={shownName(item.id, installedTier(item))} busy={busy} onPress={onReload} />}
     />
   );
 }

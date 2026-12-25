@@ -148,11 +148,11 @@ test("the detail reads its text and pictures, and the install review opens; the 
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   const seen = watch(page);
   await page.goto(`${base}/plugins?item=equitysi/yahoo-chart`);
-  await expect(page.getByRole("heading", { level: 1, name: "Yahoo chart" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { level: 1, name: "yahoo-chart", exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByLabel("Description", { exact: true })).toContainText("Candles of any Yahoo symbol", { timeout: 30_000 });
   await page.getByRole("button", { name: /^Install\b/ }).first().click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("heading", { name: /^Install equitysi\/yahoo-chart/ })).toBeVisible({ timeout: 30_000 });
+  await expect(dialog.getByRole("heading", { name: /^Install yahoo-chart/ })).toBeVisible({ timeout: 30_000 });
   await expect(dialog.getByRole("alert")).toContainText("The review could not be read", { timeout: 30_000 });
   await expect(dialog.getByRole("alert")).toContainText("bad_fetch_site");
 

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -91,9 +91,23 @@ describe("a JS plugin tab on the PC", () => {
     items = [ITEM, row("kimnt93/local")];
     view(<JsPluginsPanel exclude={new Set(["equitysi/demo"])} />, "/plugins");
     await screen.findByText("Installed from elsewhere");
-    expect(screen.getByText("kimnt93/local 1.0.0")).toBeInTheDocument();
-    expect(screen.queryByText("equitysi/demo 1.0.0")).toBeNull();
-    expect(screen.getByRole("button", { name: "Open" })).toBeInTheDocument();
+    expect(document.querySelectorAll("[translate=no][dir=ltr]")).toHaveLength(1);
+    expect(document.querySelector("[translate=no][dir=ltr]")).toHaveTextContent(/^kimnt93\/local$/);
+    expect(screen.getByText("1.0.0")).toBeInTheDocument();
+    expect(screen.getByText("Community")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open kimnt93/local" })).toBeInTheDocument();
+  });
+  it("marks one Official only when it came from the catalog, and names it in full otherwise", async () => {
+    const source = { kind: "catalog" as const, id: "github", url: "https://github.com/EquitySI/vth-community", index_commit: "3f9a7c1" };
+    items = [{ ...row("equitysi/gone"), title: "Gone", source }, { ...row("equitysi/hand"), title: "Hand", source: { kind: "folder", path: "x" } }];
+    view(<JsPluginsPanel exclude={new Set()} />, "/plugins");
+    const card = async (title: string) => (await screen.findByRole("heading", { name: title })).closest("[data-tone]") as HTMLElement;
+    const gone = await card("Gone");
+    expect(within(gone).getByText("gone")).toBeInTheDocument();
+    expect(within(gone).getByText("Official - EquitySI")).toBeInTheDocument();
+    const hand = await card("Hand");
+    expect(hand.querySelector("[translate=no][dir=ltr]")).toHaveTextContent(/^equitysi\/hand$/);
+    expect(within(hand).getByText("Community")).toBeInTheDocument();
   });
   it("shows nothing when the catalog lists every installed plugin", async () => {
     view(<JsPluginsPanel exclude={new Set(["equitysi/demo"])} />, "/plugins");

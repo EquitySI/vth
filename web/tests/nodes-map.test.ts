@@ -88,6 +88,15 @@ describe("readiness", () => {
     expect(ready.plugins).toEqual([{ id: "vth-ta-extra", version: "1.1.0", main_version: "1.2.0", match: "older", install: "vth plugins install vth-ta-extra" }]);
   });
 
+  it("keeps the id and the tier the row of a package carries, and its command by the package's name", () => {
+    const package_ = { name: "vth-data-bybit", version: "1.0.0", display: "equitysi.bybit", tier: "official" };
+    const read = (row: typeof package_ | (Omit<typeof package_, "tier"> & { tier?: string })) => readyOf(GPU.id, { ...GPU_REPORT, plugins: [] }, { ...MAIN_REPORT, plugins: [row] }, "2026-12-19T10:00:00Z", true).plugins[0];
+    expect(read(package_)).toMatchObject({ id: "vth-data-bybit", display: "equitysi.bybit", tier: "official", install: "vth plugins install vth-data-bybit" });
+    // A tier this page does not know is no tier: the row is drawn as one without it.
+    expect(read({ ...package_, tier: "partner" })?.tier).toBeUndefined();
+    expect(read({ name: "vth-data-bybit", version: "1.0.0", display: "equitysi.bybit" })?.tier).toBeUndefined();
+  });
+
   it("orders versions by their numbers", () => {
     expect(compareVersions("0.10.0", "0.9.4")).toBe(1);
     expect(compareVersions("1.2", "1.2.0")).toBe(0);

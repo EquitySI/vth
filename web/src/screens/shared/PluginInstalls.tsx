@@ -18,6 +18,7 @@ import {
   type ChangeRequest,
   type ListingKind,
 } from "../../api/plugins";
+import { shownParts } from "../../design/contract/pluginIds";
 import {
   INSTALL_IDLE,
   InstallList,
@@ -36,7 +37,7 @@ import {
 } from "../../design/primitives";
 import { isIconName } from "../../design/primitives/icons";
 import { CODE_TRIES } from "../plugins/pairing";
-import { KIND_ICON, NO_TERMINAL, cliLine, familyOf, offerOf, ownerOf, slugOf, type Offer } from "../plugins/model";
+import { KIND_ICON, NO_TERMINAL, cliLine, familyOf, offerOf, type Offer } from "../plugins/model";
 import { toErrorView, useResource } from "./resource";
 
 // Install in place (UX11-19): the install section of a place that uses a plugin (Datasets, Profiles, Add account, the
@@ -92,8 +93,7 @@ export function itemView(item: CatalogItem): InstallItemView {
   return {
     id: item.id,
     title: item.title,
-    owner: ownerOf(item.id),
-    name: slugOf(item.id),
+    ...shownParts(item.id, item.tier),
     summary: item.summary,
     icon,
     tier: item.tier,

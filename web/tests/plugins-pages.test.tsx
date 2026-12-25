@@ -125,7 +125,7 @@ describe("the plugins page (JS plugins only)", () => {
     await screen.findByText("Yahoo chart");
     expect(screen.queryByText(/^Refreshed:/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
-    expect(await screen.findByText("Refreshed: Yahoo chart is installed")).toBeInTheDocument();
+    expect(await screen.findByText("Refreshed: yahoo-chart is installed")).toBeInTheDocument();
     expect(screen.getByText("It was installed outside this page and has its own tab in the left bar.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText(/^Refreshed:/)).toBeNull();
@@ -209,6 +209,17 @@ describe("the marketplace", () => {
     expect(where()).toBe("/plugins");
   });
 
+  it("finds a plugin by its full id, its name, its title and its owner", async () => {
+    view(fakeApi(), "/plugins/marketplace");
+    await screen.findByText("Yahoo chart");
+    for (const [asked, title] of [["equitysi/yahoo-chart", "Yahoo chart"], ["yahoo-chart", "Yahoo chart"], ["Yahoo ch", "Yahoo chart"], ["equitysi/exec", "Execution algorithms"]] as const) {
+      fireEvent.change(screen.getByRole("searchbox", { name: "Search the marketplace" }), { target: { value: asked } });
+      expect(cards().map((card) => within(card).getByRole("heading").textContent)).toEqual([title]);
+    }
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search the marketplace" }), { target: { value: "kimnt93" } });
+    expect(cards()).toHaveLength(2);
+  });
+
   it("filters by the search into the address, and a search with no result offers to clear it", async () => {
     view(fakeApi(), "/plugins/marketplace");
     await screen.findByText("Yahoo chart");
@@ -275,7 +286,7 @@ describe("the marketplace", () => {
   it("opens an installed JS plugin in its own tab, and any other card at its detail", async () => {
     view(fakeApi({ catalog: listing([INSTALLED_YAHOO, DNSE]) }), "/plugins/marketplace");
     await screen.findByText("Yahoo chart");
-    fireEvent.click(screen.getByRole("button", { name: "Open Yahoo chart" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open yahoo-chart" }));
     expect(where()).toBe("/plugins/equitysi/yahoo-chart");
   });
 });

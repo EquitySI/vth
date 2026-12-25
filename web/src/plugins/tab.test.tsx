@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { missing, textsOf } from "../../tests/i18n-words";
+import { installedTier, type JsItemSource } from "../api/plugins";
+import { LanguageProvider, type Lang } from "../i18n";
 import type { RunState } from "./host";
 import { JsPluginPage } from "./JsPluginPage";
 import { captionOf, installCheckCommand, removeCommand } from "./TabChrome";
@@ -17,6 +19,7 @@ const ITEM = {
   title: "Demo",
   version: "1.0.0",
   commit: null,
+  source: { kind: "catalog", id: "github", url: "https://github.com/EquitySI/vth-community", index_commit: "3f9a7c1" } as JsItemSource,
   entry: "index.html",
   icon: "plugin",
   host_api: 1,
@@ -64,18 +67,20 @@ function Where() {
   return <p data-testid="where">{location.pathname}</p>;
 }
 
-function view(at = "/plugins/equitysi/demo") {
+function view(at = "/plugins/equitysi/demo", lang: Lang = "en") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[at]}>
-        <Routes>
-          <Route path="/plugins/:owner/:name" element={<JsPluginPage />} />
-          <Route path="*" element={<p>elsewhere</p>} />
-        </Routes>
-        <Where />
-      </MemoryRouter>
-    </QueryClientProvider>,
+    <LanguageProvider initial={lang}>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[at]}>
+          <Routes>
+            <Route path="/plugins/:owner/:name" element={<JsPluginPage />} />
+            <Route path="*" element={<p>elsewhere</p>} />
+          </Routes>
+          <Where />
+        </MemoryRouter>
+      </QueryClientProvider>
+    </LanguageProvider>,
   );
 }
 
@@ -121,6 +126,32 @@ describe("the tab of a plugin", () => {
     expect(within(bar()).getByText("Community")).toBeInTheDocument();
     expect(within(bar()).getByText("No network")).toBeInTheDocument();
     expect(screen.getByText("Sandboxed plugin frame: it connects nowhere, nothing leaves this computer")).toBeInTheDocument();
+  });
+
+  it("shows an official plugin by its name alone beside the mark, also in Vietnamese, and keeps the full id in its command", async () => {
+    reported = { state: "crashed", detail: null };
+    for (const [lang, mark, reload] of [["en", "Official - EquitySI", "Reload demo"], ["vi", "Chính thức - EquitySI", "Tải lại demo"]] as const) {
+      view(undefined, lang);
+      await screen.findByText("what the plugin draws");
+      expect(document.querySelector("[translate=no][dir=ltr]")).toHaveTextContent(/^demo$/);
+      expect(screen.getByText(mark)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: reload })).toBeInTheDocument();
+      expect(screen.getByText("vth plugins js-remove equitysi/demo")).toBeInTheDocument();
+      cleanup();
+    }
+  });
+
+  it.each([
+    ["a folder", { kind: "folder", path: "x" }],
+    ["another repository", { kind: "git", url: "https://example.com/x", commit: null, folder: "" }],
+    ["no record", null],
+  ])("is never Official by its name alone: an equitysi plugin from %s has its full id and Community", async (_from, source) => {
+    items = [{ ...ITEM, source }];
+    view();
+    await screen.findByText("what the plugin draws");
+    expect(bar().querySelector("[translate=no][dir=ltr]")).toHaveTextContent(/^equitysi\/demo$/);
+    expect(within(bar()).getByText("Community")).toBeInTheDocument();
+    expect(within(bar()).queryByText(/Official/)).toBeNull();
   });
 
   it("starts the frame again on Reload", async () => {
@@ -196,6 +227,22 @@ describe("the tab of a plugin", () => {
     await screen.findByText("what the plugin draws");
     fireEvent.click(screen.getByRole("button", { name: "Plugins" }));
     expect(screen.getByTestId("where").textContent).toBe("/plugins");
+  });
+});
+
+describe("the tier of an installed plugin", () => {
+  const { source } = ITEM;
+  it("is the server's when it sends one", () => {
+    expect(installedTier({ id: "equitysi/x", source, tier: "community" })).toBe("community");
+    expect(installedTier({ id: "equitysi/x", source: null, tier: "official" })).toBe("official");
+  });
+  it("else is official only for an equitysi id from the catalog", () => {
+    expect(installedTier({ id: "equitysi/x", source })).toBe("official");
+    expect(installedTier({ id: "kimnt93/x", source })).toBe("community");
+    expect(installedTier({ id: "equitysi/x", source: { kind: "folder", path: "x" } })).toBe("community");
+    expect(installedTier({ id: "equitysi/x", source: { kind: "git", url: "https://example.com/x", commit: null, folder: "" } })).toBe("community");
+    expect(installedTier({ id: "equitysi/x", source: null })).toBe("community");
+    expect(installedTier({ id: "equitysi/x" })).toBe("community");
   });
 });
 

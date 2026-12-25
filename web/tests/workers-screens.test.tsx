@@ -9,7 +9,7 @@ import { translate } from "../src/i18n/translate";
 import { vi as CATALOG } from "../src/i18n/vi";
 import { I18nProvider } from "../src/lib/i18n";
 import { systemRoutes } from "../src/routes/system";
-import { FP, GPU, GPU_REPORT, LAPTOP, OTHER_FP, RUNNING_JOB, installMain, jobRow, main, sentOf, type Main } from "./fixtures/workers";
+import { FP, GPU, GPU_REPORT, LAPTOP, MAIN_REPORT, OTHER_FP, RUNNING_JOB, installMain, jobRow, main, sentOf, type Main } from "./fixtures/workers";
 import { RAN_ON_MAIN } from "../src/screens/workers/jobs/jobs";
 
 // The Workers, Add worker, worker, Jobs and job pages (DIST-06) at their addresses, on a fake main: each state the
@@ -129,6 +129,28 @@ describe("Workers", () => {
     open(main({ remote: true }), "/workers");
     expect((await screen.findAllByText(/Only at the main's own console/)).length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "Add worker" })).toBeNull();
+  });
+
+  it("names a package by its id and tier with the mark, and by the package's name when its row has neither", async () => {
+    const before = MAIN_REPORT.plugins;
+    MAIN_REPORT.plugins = [
+      { name: "vth-data-bybit", version: "1.0.0", display: "equitysi.bybit", tier: "official" },
+      { name: "vth-data-okx", version: "1.0.0", display: "kimnt93.okx", tier: "community" },
+      { name: "vth-ta-extra", version: "1.2.0" },
+    ];
+    try {
+      open(main(), `/workers/${GPU.id}`);
+      const table = await screen.findByRole("table", { name: "Plugins on gpu-box" });
+      const row = (name: string) => within(table).getByText(name).closest("[role=row], tr") as HTMLElement;
+      expect(row("bybit").querySelector("[translate=no][dir=ltr]")).toHaveTextContent(/^bybit$/);
+      expect(within(row("bybit")).getByText("Official - EquitySI")).toBeInTheDocument();
+      expect(row("okx").querySelector("[translate=no][dir=ltr]")).toHaveTextContent(/^kimnt93\/okx$/);
+      expect(within(row("okx")).getByText("Community")).toBeInTheDocument();
+      expect(row("vth-ta-extra").querySelector("[data-tier]")).toBeNull();
+      expect(screen.getByText("vth plugins install vth-data-bybit")).toBeInTheDocument();
+    } finally {
+      MAIN_REPORT.plugins = before;
+    }
   });
 
   it("an offline worker's page says it is unverifiable, never that anything is missing", async () => {
