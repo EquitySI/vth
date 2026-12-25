@@ -642,6 +642,12 @@ Targets: p95 under 100 ms for a buffer of 500 lines on the local machine. Jedi r
 worker thread with a 300 ms budget; on timeout the response contains only the registry and column
 items and `"incomplete": true`.
 
+Jedi keeps the files it parsed in `~/.vector-trading/cache/jedi`, a folder of vth's own that only the
+person can open, because the files are loaded as Python objects. vth never touches `~/.cache/jedi`,
+which other programs use. All vth processes share the folder. When a request (`complete`, `hover`,
+`signature` or the warm-up) meets a file that cannot be read, vth drops the folder and runs the request
+once more in an empty temporary folder. A second failure is logged and the answer is empty.
+
 ### 8.3 Editor behaviour
 
 * Completion is triggered by `.`, `(`, `"`, `'`, `,` and by typing; requests are debounced (60 ms) and the
