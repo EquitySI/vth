@@ -96,7 +96,7 @@ def folder() -> Iterator[Path]:
 
 
 def double(connector_id: str, environment: Environment, **attributes: Any) -> type[OrderDouble]:
-    values = {"host": DEMO.get(connector_id, HOST), **attributes}
+    values = {"host": DEMO.get(connector_id, HOST), "in_memory": True, **attributes}
     return order_double(connector_id, environment, **values)
 
 
@@ -172,7 +172,7 @@ def call_service(
             return Outcome(refused, list(cls.network.requests), document.live_enabled)
 
     with folder() as home:
-        return asyncio.run(run(home))
+        return RUN(run(home))
 
 
 def is_order_right(error: ConnectorError | None) -> bool:

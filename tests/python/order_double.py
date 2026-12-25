@@ -74,9 +74,13 @@ class OrderDouble(FakeConnector):
 
     network: ClassVar[Recording]
     built: ClassVar[list[str]]
+    #: Keep the order book in memory, whatever home the process has.
+    in_memory: ClassVar[bool] = False
 
     def __init__(self, config: Any, *args: Any, **kwargs: Any) -> None:
         type(self).built.append(config.account)
+        if self.in_memory:
+            kwargs["root"] = None
         super().__init__(config, *args, **kwargs)
         self._own: httpx.AsyncClient | None = None
 
