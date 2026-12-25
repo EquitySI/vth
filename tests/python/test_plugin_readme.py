@@ -464,10 +464,11 @@ def test_the_change_log_has_at_most_200_versions_and_20000_characters() -> None:
     many = "changelog:\n" + "".join(f"  0.0.{n}: note {n}\n" for n in range(250))
     log = _log(many) or ""
     assert log.count("## ") == 200 and log.startswith("## 0.0.249\n") and "0.0.49\n" not in log
-    long = "changelog:\n" + "".join(f"  0.0.{n}: {'x' * 900}\n" for n in range(100))
+    long = "changelog:\n" + "".join(f"  0.0.{n}: {'x' * 900}\n" for n in range(30))
     log = _log(long) or ""
-    assert 19_990 < len(log) <= 20_000 and log.startswith("## 0.0.99\n")
-    assert len(_log(f"changelog:\n  1.0.0: {'y' * 100_000}\n") or "") <= 20_000
+    assert 19_990 < len(log) <= 20_000 and log.startswith("## 0.0.29\n")
+    log = _log(f"changelog:\n  1.0.0: {'y' * 30_000}\n") or ""
+    assert 19_990 < len(log) <= 20_000 and log.startswith("## 1.0.0\nyyy")
 
 
 BOMB = "a0: &a0 [x, x]\n" + "".join(
@@ -523,6 +524,47 @@ def test_a_bomb_beside_the_change_log_does_not_hide_it() -> None:
     log = "changelog: {1.0.0: First.}\n"
     for bomb in (BOMB, MERGES, f"n: {'9' * 20_000}\n", "d: 2026-99-99\n"):
         assert _log(bomb + log) == "## 1.0.0\nFirst.\n"
+
+
+def _padded(length: int) -> str:
+    """A front matter of ``length`` characters up to its last line end, with one note."""
+    log = "changelog:\n  1.0.0: First.\n# "
+    return log + "x" * (length - len(log)) + "\n"
+
+
+def _nested(levels: int) -> str:
+    """A front matter of ``levels`` mappings and lists inside one another, with one note."""
+    return f"changelog: {{1.0.0: First.}}\nmore: {'[' * (levels - 1)}{']' * (levels - 1)}\n"
+
+
+@pytest.mark.parametrize(
+    ("make", "limit"),
+    [(_padded, readme.FRONT_CHARS), (_nested, readme.FRONT_LEVELS)],
+    ids=["size", "nesting"],
+)
+@pytest.mark.parametrize("line_end", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_a_front_matter_has_a_maximum_size_and_nesting(
+    machine: Machine, make: Callable[[int], str], limit: int, line_end: str
+) -> None:
+    for over, log in ((0, "## 1.0.0\nFirst.\n"), (1, None)):
+        text = f"---\n{make(limit + over)}---\nthe text\n".replace("\n", line_end)
+        machine.put((OLD, NEW)[over], f"{DEMO}/README.md", text)
+        entry = machine.entry(version=("1.0.0", "1.0.1")[over])
+        assert (entry["changelog"], entry["description"]) == (log, "the text\n")
+        assert entry["readme"]["state"] == "ready"
+
+
+@pytest.mark.parametrize(
+    "front", [_padded(readme.FRONT_CHARS + 1), _nested(readme.FRONT_LEVELS + 1)],
+    ids=["size", "nesting"],
+)  # fmt: skip
+def test_the_limits_are_checked_before_the_document_is_composed(
+    monkeypatch: pytest.MonkeyPatch, front: str
+) -> None:
+    composed: list[int] = []
+    monkeypatch.setattr(readme.yaml, "compose", lambda text, **_more: composed.append(len(text)))
+    assert (_log(front), composed) == (None, [])
+    assert (_log("title: Demo\n"), len(composed)) == (None, 1)
 
 
 # ---------------------------------------------------------------------- the pictures it names
