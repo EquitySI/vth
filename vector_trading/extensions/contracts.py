@@ -90,6 +90,14 @@ if TYPE_CHECKING:
         StreamBar,
     )
 
+_SOURCE_NAMES: Final = (
+    "DATASET_SCHEMA", "SOURCE_CONTRACT_REVISION", "SOURCE_MIN_CONTRACT_REVISION", "Bar", "Chunk",
+    "DownloadRequest", "Http", "Market", "Source", "StreamBar",
+)  # fmt: skip
+_EXECUTION_NAMES: Final = (
+    "Decision", "Finish", "ParentOrder", "ParentState", "Refuse", "Send", "Slice", "Snapshot",
+    "Wait",
+)  # fmt: skip
 #: Names read from their own module on first use, so importing this module loads neither the
 #: execution engine, the connectors, the data sources nor polars: name -> (module under
 #: ``vector_trading``, its name there).
@@ -98,38 +106,11 @@ _LAZY: Final[dict[str, tuple[str, str]]] = {
     "CONNECTOR_MIN_CONTRACT_REVISION": ("connectors.base", "MIN_CONTRACT_REVISION"),
     "Connector": ("connectors.base", "Connector"),
     "Constraints": ("connectors.models", "Constraints"),
-    **{
-        name: ("services.sources.base", name)
-        for name in (
-            "DATASET_SCHEMA",
-            "SOURCE_CONTRACT_REVISION",
-            "SOURCE_MIN_CONTRACT_REVISION",
-            "Bar",
-            "Chunk",
-            "DownloadRequest",
-            "Http",
-            "Market",
-            "Source",
-            "StreamBar",
-        )
-    },
+    **{name: ("services.sources.base", name) for name in _SOURCE_NAMES},
     "EXECUTION_CONTRACT_REVISION": ("services.execution.algos.base", "EXEC_CONTRACT_REVISION"),
     "EXEC_CONTRACT_REVISION": ("services.execution.algos.base", "EXEC_CONTRACT_REVISION"),
     "ExecutionAlgo": ("services.execution.algos.base", "ExecutionAlgo"),
-    **{
-        name: ("services.execution.models", name)
-        for name in (
-            "Decision",
-            "Finish",
-            "ParentOrder",
-            "ParentState",
-            "Refuse",
-            "Send",
-            "Slice",
-            "Snapshot",
-            "Wait",
-        )
-    },
+    **{name: ("services.execution.models", name) for name in _EXECUTION_NAMES},
 }
 
 
