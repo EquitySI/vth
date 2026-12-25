@@ -79,14 +79,17 @@ jobs:
     name: web-e2e (${{ matrix.part.name }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.web-e2e != 'false' }}
-    timeout-minutes: 45
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         part:
-          - name: plugins-network
-            specs: e2e/plugins-network
+          # 238 tests in one file, so split by the browser in their titles
+          - name: plugins-network-chromium
+            specs: -- e2e/plugins-network --grep-invert firefox
+          - name: plugins-network-firefox
+            specs: -- e2e/plugins-network --grep firefox
           - name: plugins
             specs: e2e/plugins-[a-mo-z]
           - name: a-o
