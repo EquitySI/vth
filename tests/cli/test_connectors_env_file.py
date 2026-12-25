@@ -516,9 +516,8 @@ def test_on_a_pipe_the_dnse_code_stays_optional(
     keys = json.dumps({"api_key": dnse_testing.API_KEY, "api_secret": dnse_testing.API_SECRET})
     ok(pbt(*args, "--fields-file", "-", "--json", input=keys))
     assert waiting_step(pbt("connectors", "auth", "dnse-sandbox:demo", "--json")) == "otp"
-    out = pbt("connectors", "auth", "dnse-sandbox:demo", "--json")
-    error = document(out)["error"]
-    assert error["details"]["missing"] == ["otp_type"], error
+    # ``waiting_step`` checks exit code 6: nobody gave the code, so the step still waits.
+    assert waiting_step(pbt("connectors", "auth", "dnse-sandbox:demo", "--json")) == "otp"
     assert dnse_venue.emails_sent == 0
 
 
