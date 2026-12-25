@@ -1,6 +1,7 @@
 import type { ScreenState } from "../../design/contract/common";
+import { shownParts } from "../../design/contract/pluginIds";
 import type { Job, MainLink, MainNode, ReadyDataset, ReadyPlugin, Worker, WorkerReady } from "../../design/contract/workers";
-import { Badge, Button, Card, CopyCode, DenseTable, EmptyState, KeyValue, Meter, Notice, Screen, Skeleton, Stack, StatusChip, Text, type DenseColumn } from "../../design/primitives";
+import { Badge, Button, Card, CopyCode, DenseTable, EmptyState, KeyValue, Meter, Notice, OwnerBadge, PluginId, Screen, Skeleton, Stack, StatusChip, Text, type DenseColumn } from "../../design/primitives";
 import { JobStateChip, WorkerStateChip } from "./parts";
 import { formatBytes } from "../datasets/format";
 import { useNow } from "../shared/clock";
@@ -214,6 +215,22 @@ function Match({ label, tone, unverifiable }: { label: string; tone: "success" |
   return <StatusChip label={label} tone={unverifiable ? "muted" : tone} />;
 }
 
+/** A package by its shown name and mark; one whose row carries no id or no tier by the name pip knows it by. */
+function PluginCell({ row, muted }: { row: ReadyPlugin; muted: boolean }) {
+  const tone = muted ? "muted" : undefined;
+  if (!row.display || !row.tier) {
+    return <Text variant="mono" tone={tone}>{row.id}</Text>;
+  }
+  return (
+    <Stack direction="row" gap={2} align="center" wrap>
+      <Text variant="mono" tone={tone}>
+        <PluginId {...shownParts(row.display, row.tier)} />
+      </Text>
+      <OwnerBadge tier={row.tier} />
+    </Stack>
+  );
+}
+
 function Readiness({ ready, worker, copied, onCopy }: { ready: WorkerReady | null; worker: Worker; copied: string | null; onCopy: (text: string) => void }) {
   const now = useNow();
   if (!ready || worker.state === "checking") {
@@ -235,7 +252,7 @@ function Readiness({ ready, worker, copied, onCopy }: { ready: WorkerReady | nul
     { key: "note", header: "Note", clip: true, drop: 2, full: (row) => datasetNote(row.match, row.size_bytes) ?? "", cell: (row) => <Text size="sm" tone="muted">{datasetNote(row.match, row.size_bytes) ?? ""}</Text> },
   ];
   const pluginColumns: DenseColumn<ReadyPlugin>[] = [
-    { key: "id", header: "Plugin", primary: true, cell: (row) => <Text variant="mono" tone={stale ? "muted" : undefined}>{row.id}</Text> },
+    { key: "id", header: "Plugin", primary: true, cell: (row) => <PluginCell row={row} muted={stale} /> },
     { key: "version", header: "On the worker", cell: (row) => <Text variant="mono" tone={stale || row.version === null ? "muted" : undefined}>{row.version ?? "none"}</Text> },
     { key: "main", header: "On the main", cell: (row) => <Text variant="mono" tone="muted">{row.main_version}</Text> },
     { key: "match", header: "Compared with the main", cell: (row) => <Match {...PLUGIN_MATCH[row.match]} unverifiable={stale} /> },

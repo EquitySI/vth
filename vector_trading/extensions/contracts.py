@@ -20,10 +20,6 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Protocol, runtime_checkable
 
-from vector_trading.connectors.base import CONTRACT_REVISION as CONNECTOR_CONTRACT_REVISION
-from vector_trading.connectors.base import MIN_CONTRACT_REVISION as CONNECTOR_MIN_CONTRACT_REVISION
-from vector_trading.connectors.base import Connector
-from vector_trading.connectors.models import Constraints
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.extensions.kinds import (
     CATALOG_KIND_FOLDER,
@@ -56,20 +52,14 @@ from vector_trading.extensions.kinds import (
 )
 from vector_trading.extensions.release import VERSION
 from vector_trading.intervals import INTERVAL_SECONDS
-from vector_trading.services.sources.base import (
-    SOURCE_CONTRACT_REVISION,
-    SOURCE_MIN_CONTRACT_REVISION,
-    Bar,
-    Chunk,
-    DownloadRequest,
-    Http,
-    Market,
-    Source,
-    StreamBar,
-    bars_frame,
-)
 
 if TYPE_CHECKING:
+    from vector_trading.connectors.base import CONTRACT_REVISION as CONNECTOR_CONTRACT_REVISION
+    from vector_trading.connectors.base import (
+        MIN_CONTRACT_REVISION as CONNECTOR_MIN_CONTRACT_REVISION,
+    )
+    from vector_trading.connectors.base import Connector
+    from vector_trading.connectors.models import Constraints
     from vector_trading.extensions.catalog import Catalog
     from vector_trading.services.execution.algos.base import (
         EXEC_CONTRACT_REVISION,
@@ -87,29 +77,40 @@ if TYPE_CHECKING:
         Wait,
     )
     from vector_trading.services.settings import Settings
-    from vector_trading.services.sources.base import DATASET_SCHEMA
+    from vector_trading.services.sources.base import (
+        DATASET_SCHEMA,
+        SOURCE_CONTRACT_REVISION,
+        SOURCE_MIN_CONTRACT_REVISION,
+        Bar,
+        Chunk,
+        DownloadRequest,
+        Http,
+        Market,
+        Source,
+        StreamBar,
+    )
 
+_SOURCE_NAMES: Final = (
+    "DATASET_SCHEMA", "SOURCE_CONTRACT_REVISION", "SOURCE_MIN_CONTRACT_REVISION", "Bar", "Chunk",
+    "DownloadRequest", "Http", "Market", "Source", "StreamBar",
+)  # fmt: skip
+_EXECUTION_NAMES: Final = (
+    "Decision", "Finish", "ParentOrder", "ParentState", "Refuse", "Send", "Slice", "Snapshot",
+    "Wait",
+)  # fmt: skip
 #: Names read from their own module on first use, so importing this module loads neither the
-#: execution engine nor polars: name -> (module under ``vector_trading``, its name there).
+#: execution engine, the connectors, the data sources nor polars: name -> (module under
+#: ``vector_trading``, its name there).
 _LAZY: Final[dict[str, tuple[str, str]]] = {
-    "DATASET_SCHEMA": ("services.sources.base", "DATASET_SCHEMA"),
+    "CONNECTOR_CONTRACT_REVISION": ("connectors.base", "CONTRACT_REVISION"),
+    "CONNECTOR_MIN_CONTRACT_REVISION": ("connectors.base", "MIN_CONTRACT_REVISION"),
+    "Connector": ("connectors.base", "Connector"),
+    "Constraints": ("connectors.models", "Constraints"),
+    **{name: ("services.sources.base", name) for name in _SOURCE_NAMES},
     "EXECUTION_CONTRACT_REVISION": ("services.execution.algos.base", "EXEC_CONTRACT_REVISION"),
     "EXEC_CONTRACT_REVISION": ("services.execution.algos.base", "EXEC_CONTRACT_REVISION"),
     "ExecutionAlgo": ("services.execution.algos.base", "ExecutionAlgo"),
-    **{
-        name: ("services.execution.models", name)
-        for name in (
-            "Decision",
-            "Finish",
-            "ParentOrder",
-            "ParentState",
-            "Refuse",
-            "Send",
-            "Slice",
-            "Snapshot",
-            "Wait",
-        )
-    },
+    **{name: ("services.execution.models", name) for name in _EXECUTION_NAMES},
 }
 
 
@@ -281,11 +282,15 @@ def supported_revisions(kind: str) -> tuple[int, int]:
     """The ``(lowest, highest)`` ``contract_revision`` this core accepts for the package kind
     ``kind`` (``dataset``, ``execution`` or ``connector``; the former ``source`` is ``dataset``)."""
     if kind in ("dataset", "source"):
-        return SOURCE_MIN_CONTRACT_REVISION, SOURCE_CONTRACT_REVISION
+        from vector_trading.services.sources import base as sources_base
+
+        return sources_base.SOURCE_MIN_CONTRACT_REVISION, sources_base.SOURCE_CONTRACT_REVISION
     if kind == "execution":
         revision: int = __getattr__("EXEC_CONTRACT_REVISION")
         return revision, revision
-    return CONNECTOR_MIN_CONTRACT_REVISION, CONNECTOR_CONTRACT_REVISION
+    from vector_trading.connectors import base as connectors_base
+
+    return connectors_base.MIN_CONTRACT_REVISION, connectors_base.CONTRACT_REVISION
 
 
 def append_bars(
@@ -311,6 +316,7 @@ def append_bars(
     from vector_trading.services import data as data_service
     from vector_trading.services import downloads
     from vector_trading.services.settings import load_settings
+    from vector_trading.services.sources.base import bars_frame
 
     if not data_service.ID_RE.match(dataset_id):
         raise ConfigError(f"'{dataset_id}' is not a dataset id.")

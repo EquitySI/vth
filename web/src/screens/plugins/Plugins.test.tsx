@@ -1,8 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
-import type { PluginsApi } from "../../api/plugins";
+import type { CatalogTier, PluginsApi } from "../../api/plugins";
+import { LanguageProvider } from "../../i18n";
 import { readPluginsAddress } from "./address";
+import { ChangeDialog, type ChangeDialogProps } from "./ChangeDialog";
+import { NO_TICKS, reviewOf, type ChangeFlow, type ChangePhase, type Job } from "./change";
 import { NOT_LOCAL, NO_TERMINAL } from "./model";
 import { Plugins } from "./Plugins";
 import { DNSE, fakeApi, item, listing, offers, prepared, refused, SHA } from "./testing";
@@ -43,8 +46,8 @@ function view(api: PluginsApi, at = "/plugins") {
 
 const dialog = () => screen.findByRole("dialog");
 
-async function openVersion(title: string, version: string) {
-  fireEvent.click(await screen.findByRole("button", { name: `Version of ${title}` }));
+async function openVersion(name: string, version: string) {
+  fireEvent.click(await screen.findByRole("button", { name: `Version of ${name}` }));
   fireEvent.click(screen.getByRole("menuitem", { name: new RegExp(`^${version.replace(/\./g, "\\.")}`) }));
 }
 
@@ -122,14 +125,14 @@ describe("the review", () => {
   it("prepares an install of the latest, shows hosts, sends and commit, and applies only on its own button", async () => {
     const api = fakeApi();
     view(api);
-    fireEvent.click(await screen.findByRole("button", { name: "Install Yahoo chart" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Install yahoo-chart" }));
     const modal = await dialog();
     await within(modal).findByText("stream.example.com", { exact: false });
     expect(api.prepare).toHaveBeenCalledWith({ kind: "js", action: "install", name: "equitysi/yahoo-chart", version: "1.1.0" }, expect.anything());
     expect(within(modal).getByText("The symbols you chart, to the stream.")).toBeInTheDocument();
     expect(within(modal).getByText(SHA)).toBeInTheDocument();
     expect(api.apply).not.toHaveBeenCalled();
-    fireEvent.click(within(modal).getByRole("button", { name: "Install equitysi/yahoo-chart 1.1.0 (3f9a7c1)" }));
+    fireEvent.click(within(modal).getByRole("button", { name: "Install yahoo-chart 1.1.0 (3f9a7c1)" }));
     await waitFor(() => expect(api.apply).toHaveBeenCalledWith("confirm-1"));
     expect(api.apply).toHaveBeenCalledTimes(1);
   });
@@ -149,7 +152,7 @@ describe("the review", () => {
   it("installs a chosen version from the version menu", async () => {
     const api = fakeApi();
     view(api);
-    await openVersion("Yahoo chart", "1.0.0");
+    await openVersion("yahoo-chart", "1.0.0");
     await dialog();
     expect(api.prepare).toHaveBeenCalledWith({ kind: "js", action: "install", name: "equitysi/yahoo-chart", version: "1.0.0" }, expect.anything());
   });
@@ -165,7 +168,7 @@ describe("the review", () => {
     });
     const api = fakeApi({ catalog: listing([installed]) });
     view(api);
-    await openVersion("Yahoo chart", "1.0.0");
+    await openVersion("yahoo-chart", "1.0.0");
     await dialog();
     expect(api.prepare).toHaveBeenCalledWith({ kind: "js", action: "use", name: "equitysi/yahoo-chart", version: "1.0.0" }, expect.anything());
   });
@@ -177,9 +180,9 @@ describe("the review", () => {
       review: (request) => prepared(request, { from_version: "1.0.0", widened: { permissions: ["system.read"], hosts: ["https://extra.example.com"] } }),
     });
     view(api);
-    fireEvent.click(await screen.findByRole("button", { name: "Update to 1.1.0 Yahoo chart" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Update to 1.1.0 yahoo-chart" }));
     const modal = await dialog();
-    const main = await within(modal).findByRole("button", { name: "Update equitysi/yahoo-chart to 1.1.0 (3f9a7c1)" });
+    const main = await within(modal).findByRole("button", { name: "Update yahoo-chart to 1.1.0 (3f9a7c1)" });
     expect(within(modal).getByText("Widened: this update asks for more")).toBeInTheDocument();
     expect(within(modal).getByText("extra.example.com", { exact: false })).toBeInTheDocument();
     expect(main).toBeDisabled();
@@ -192,11 +195,11 @@ describe("the review", () => {
   it("lists a yanked version only with Show yanked, sends allow_yanked and asks for its box", async () => {
     const api = fakeApi({ review: (request) => prepared(request, { yanked: true, to_version: "1.0.0" }) });
     view(api);
-    fireEvent.click(await screen.findByRole("button", { name: "Version of DNSE data" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Version of kimnt93/dnse-data" }));
     expect(screen.queryByRole("menuitem", { name: /^1\.0\.0/ })).toBeNull();
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Show yanked/ }));
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("show=yanked"));
-    await openVersion(DNSE.title, "1.0.0");
+    await openVersion(DNSE.id, "1.0.0");
     const modal = await dialog();
     expect(api.prepare).toHaveBeenCalledWith({ kind: "js", action: "install", name: "kimnt93/dnse-data", version: "1.0.0", allow_yanked: true }, expect.anything());
     const main = await within(modal).findByRole("button", { name: "Install kimnt93/dnse-data 1.0.0 (3f9a7c1)" });
@@ -216,7 +219,7 @@ describe("the review", () => {
     cleanup();
     view(fakeApi(), "/plugins?change=install:equitysi/yahoo-chart@1.1.0");
     const plain = await dialog();
-    await within(plain).findByRole("button", { name: /^Install equitysi\/yahoo-chart/ });
+    await within(plain).findByRole("button", { name: /^Install yahoo-chart/ });
     expect(within(plain).queryByText(label)).toBeNull();
   });
 
@@ -224,7 +227,7 @@ describe("the review", () => {
     const api = fakeApi({ review: (request) => prepared(request, { runs_code: true }) });
     view(api, "/plugins?change=install:equitysi/yahoo-chart@1.1.0");
     const modal = await dialog();
-    const main = await within(modal).findByRole("button", { name: /^Install equitysi\/yahoo-chart/ });
+    const main = await within(modal).findByRole("button", { name: /^Install yahoo-chart/ });
     expect(within(modal).getByText("This runs code on this computer with your rights")).toBeInTheDocument();
     expect(main).toBeDisabled();
     fireEvent.click(within(modal).getByRole("checkbox", { name: /runs code on this computer with my rights/ }));
@@ -237,22 +240,22 @@ describe("the review", () => {
       const installed = item({ installed: true, current: "1.1.0" });
       const api = fakeApi({ catalog: listing([installed]) });
       view(api);
-      fireEvent.click(await screen.findByRole("button", { name: "More for Yahoo chart" }));
+      fireEvent.click(await screen.findByRole("button", { name: "More for yahoo-chart" }));
       fireEvent.click(screen.getByRole("menuitem", { name: /^Remove/ }));
       const modal = await dialog();
       expect(api.prepare).toHaveBeenCalledWith({ kind: "js", action: "remove", name: "equitysi/yahoo-chart" }, expect.anything());
-      fireEvent.click(await within(modal).findByRole("button", { name: "Remove equitysi/yahoo-chart" }));
+      fireEvent.click(await within(modal).findByRole("button", { name: "Remove yahoo-chart" }));
       await waitFor(() => expect(api.apply).toHaveBeenCalledTimes(1));
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1_100);
       });
       expect(api.job).toHaveBeenCalledWith("job-1");
-      expect(await within(modal).findByText("Removed equitysi/yahoo-chart")).toBeInTheDocument();
+      expect(await within(modal).findByText("Removed yahoo-chart")).toBeInTheDocument();
       expect(api.catalog.mock.calls.length).toBeGreaterThan(1);
       // Done closes the review, and the row needs no strip of a change the person watched end.
       fireEvent.click(within(modal).getByRole("button", { name: "Done" }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-      expect(screen.queryByText("Removed equitysi/yahoo-chart")).toBeNull();
+      expect(screen.queryByText("Removed yahoo-chart")).toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -263,7 +266,7 @@ describe("the review", () => {
     api.apply.mockRejectedValueOnce(refused("FORBIDDEN", "confirm_expired", "the confirmation expired"));
     view(api, "/plugins?change=install:equitysi/yahoo-chart@1.1.0");
     const modal = await dialog();
-    fireEvent.click(await within(modal).findByRole("button", { name: /^Install equitysi/ }));
+    fireEvent.click(await within(modal).findByRole("button", { name: /^Install yahoo-chart/ }));
     expect(await within(modal).findByText("This review expired")).toBeInTheDocument();
     expect(within(modal).getByText("Nothing was changed.")).toBeInTheDocument();
     fireEvent.click(within(modal).getByRole("button", { name: "Review again" }));
@@ -282,9 +285,113 @@ describe("the review", () => {
   it("pins and unpins with one click and no review", async () => {
     const api = fakeApi({ catalog: listing([item({ installed: true, current: "1.1.0" }), DNSE]) });
     view(api);
-    fireEvent.click(await screen.findByRole("button", { name: "More for Yahoo chart" }));
+    fireEvent.click(await screen.findByRole("button", { name: "More for yahoo-chart" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /^Pin/ }));
     await waitFor(() => expect(api.pin).toHaveBeenCalledWith("equitysi/yahoo-chart", "1.1.0", "js"));
     expect(api.prepare).not.toHaveBeenCalled();
+  });
+});
+
+// Two plugins with one title: the shown name and the mark tell them apart.
+const TWINS = [
+  item({ id: "equitysi/demo", name: "demo", title: "Demo", installed: true, current: "1.0.0", update_available: true }),
+  item({ id: "kimnt93/demo", owner: "kimnt93", tier: "community", name: "demo", title: "Demo", installed: true, current: "1.0.0", update_available: true }),
+];
+
+describe("the name of a plugin", () => {
+  it.each(["/plugins", "/plugins/marketplace"])("tells two plugins of one title apart on %s: the row and the names of its buttons", async (at) => {
+    view(fakeApi({ catalog: listing(TWINS) }), at);
+    const [official, community] = (await screen.findAllByText("Demo")).map((title) => title.closest("tr, article") as HTMLElement) as [HTMLElement, HTMLElement];
+    const name = (row: HTMLElement) => row.querySelector("[translate=no][dir=ltr]")?.textContent;
+    expect(name(official)).toBe("demo");
+    expect(within(official).getByText("Official - EquitySI")).toBeInTheDocument();
+    expect(name(community)).toBe("kimnt93/demo");
+    expect(within(community).getByText("Community")).toBeInTheDocument();
+    const update = at === "/plugins" ? "Update to 1.1.0" : "Update";
+    for (const [row, shown] of [[official, "demo"], [community, "kimnt93/demo"]] as const) {
+      expect(within(row).getByRole("button", { name: `${update} ${shown}` })).toBeInTheDocument();
+      expect(within(row).getByRole("button", { name: `Version of ${shown}` })).toBeInTheDocument();
+    }
+  });
+
+  it("keeps the full id for an equitysi plugin the server calls community", async () => {
+    view(fakeApi({ catalog: listing([item({ tier: "community" })]) }));
+    expect(await screen.findByRole("button", { name: "Install equitysi/yahoo-chart" })).toBeInTheDocument();
+    expect(screen.queryByText(/Official/)).toBeNull();
+  });
+
+  it("is the same in Vietnamese, with the mark in words of that language", async () => {
+    render(
+      <LanguageProvider initial="vi">
+        <MemoryRouter initialEntries={["/plugins"]}>
+          <Harness api={fakeApi({ catalog: listing(TWINS) })} copy={() => undefined} />
+        </MemoryRouter>
+      </LanguageProvider>,
+    );
+    expect(await screen.findByRole("button", { name: "Phiên bản của demo" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Phiên bản của kimnt93/demo" })).toBeInTheDocument();
+    expect(screen.getByText("Chính thức - EquitySI")).toBeInTheDocument();
+    expect(screen.getByText("Cộng đồng")).toBeInTheDocument();
+  });
+});
+
+describe("the dialog of a change", () => {
+  const ID = "equitysi/yahoo-chart";
+  const review = reviewOf(prepared({ kind: "js", action: "install", name: ID, version: "1.1.0" }, { yanked: true }), "install", ID);
+  const job = (state: Job["state"]): Job => ({ id: "j", kind: "js", request: { action: "install", id: ID, version: "1.1.0" }, state, stage: "stage", error: null });
+  const refusal = { kind: "stale" as const, message: "x" };
+  const error = { code: "NETWORK", message: "x", problems: [], retryable: true, command: null };
+  const STEPS: [string, ChangePhase][] = [
+    ["pairing", { step: "pairing", pairing: { state: "asking" } }],
+    ["preparing", { step: "preparing" }],
+    ["review", { step: "review", review, ticks: NO_TICKS }],
+    ["applying", { step: "applying", review, ticks: NO_TICKS }],
+    ["running job", { step: "job", review, job: job("running") }],
+    ["done job", { step: "job", review, job: job("succeeded") }],
+    ["refused", { step: "refused", review, refusal }],
+    ["error", { step: "error", error }],
+  ];
+
+  function open(phase: ChangePhase, tier: CatalogTier | null, lang: "en" | "vi" = "en") {
+    const none = () => undefined;
+    const flow: ChangeFlow = { key: "k", slow: false, phase };
+    const props: ChangeDialogProps = {
+      flow, tier, address: { action: "install", id: ID, version: "1.1.0" }, current: null, cli: `vth plugins install ${ID} --version 1.1.0`, copied: null, pairedUntil: null,
+      item: tier ? item({ tier }) : null, onClose: none, onTick: none, onApply: none, onReviewAgain: none, onOpen: none, onCopy: none, onConfirmCode: none, onAskCode: none,
+    };
+    render(<LanguageProvider initial={lang}><ChangeDialog {...props} /></LanguageProvider>);
+    return screen.getByRole("dialog");
+  }
+  /** The text of the dialog under its title and Close. */
+  const body = (modal: HTMLElement) => within(modal).getByRole("region").textContent ?? "";
+
+  it.each(STEPS)("has the mark as its first line and the shown name in its title: %s", (_step, phase) => {
+    const official = open(phase, "official");
+    expect(within(official).getByRole("heading", { level: 2 })).toHaveTextContent(/^Install yahoo-chart 1\.1\.0$/);
+    expect(body(official)).toMatch(/^Official - EquitySI/);
+    expect(official.textContent?.replace(/vth plugins install equitysi\/yahoo-chart/g, "")).not.toContain(ID);
+    cleanup();
+    const community = open(phase, "community");
+    expect(within(community).getByRole("heading", { level: 2 })).toHaveTextContent(/^Install equitysi\/yahoo-chart 1\.1\.0$/);
+    expect(body(community)).toMatch(/^Community/);
+  });
+
+  it("has the full id and no mark while the tier is not known", () => {
+    const modal = open({ step: "preparing" }, null);
+    expect(within(modal).getByRole("heading", { level: 2 })).toHaveTextContent("Install equitysi/yahoo-chart 1.1.0");
+    expect(modal.querySelector("[data-tier]")).toBeNull();
+  });
+
+  it("says the result and the name of its progress with the shown name", () => {
+    const modal = open({ step: "job", review, job: job("succeeded") }, "official");
+    expect(within(modal).getByText("Installed yahoo-chart 1.1.0")).toBeInTheDocument();
+    expect(within(modal).getByRole("progressbar", { name: "Install progress of yahoo-chart" })).toBeInTheDocument();
+  });
+
+  it("is in Vietnamese with the same name", () => {
+    const modal = open({ step: "review", review, ticks: NO_TICKS }, "official", "vi");
+    expect(within(modal).getByRole("heading", { level: 2 })).toHaveTextContent("Cài yahoo-chart 1.1.0");
+    expect(body(modal)).toMatch(/^Chính thức - EquitySI/);
+    expect(within(modal).getByRole("button", { name: "Cài yahoo-chart 1.1.0 (3f9a7c1)" })).toBeInTheDocument();
   });
 });

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { CatalogItem, CatalogTier } from "../../api/plugins";
+import { shownName } from "../../design/contract/pluginIds";
 import { Button, Card, Checkbox, Dialog, Heading, KeyValue, Notice, Skeleton, Stack, Text } from "../../design/primitives";
 import { ErrorNotice } from "../overview/ErrorNotice";
 import { useNow } from "../shared/clock";
@@ -34,7 +35,7 @@ import {
   type Ticks,
 } from "./change";
 import { JobProgress } from "./JobProgress";
-import { displayId, ownerOf, slugOf } from "./model";
+import { ownerOf, slugOf } from "./model";
 import { PairingBox } from "./PairingBox";
 import { pairingAt } from "./pairing";
 import { OwnerBadge } from "./parts/Badges";
@@ -43,13 +44,15 @@ import { HostChips, IconLine, Quote } from "./parts/Hosts";
 // The change modal (PLG-15, the PLG-05 design): what the person reads before one click changes a plugin. The address
 // names the change; `prepare` showed this review; only the main button calls `apply`. Cancel changes nothing. Then the
 // stages of the job, and the result, the failure or the refusal. A package, a profile or a dataset on a page that is
-// not paired starts with the pairing box (PLG-45) and goes on to the review once the code was right.
+// not paired starts with the pairing box (PLG-45) and goes on to the review once the code was right. The owner's mark is
+// the first line in every step, and the name in every text follows the same tier.
 
 export interface ChangeDialogProps {
   flow: ChangeFlow;
   address: ChangeAddress;
   /** The installed version, while the review is read. */
   current: string | null;
+  /** The catalog item's tier: the mark, and the name in every text; null shows no mark and the full id. */
   tier: CatalogTier | null;
   onClose: () => void;
   onTick: (need: Need, on: boolean) => void;
@@ -68,7 +71,7 @@ export interface ChangeDialogProps {
   /** When this page's pairing ends, for a package, a profile or a dataset; null for a JS plugin. */
   pairedUntil: string | null;
   /** The catalog item, for where an installed profile or dataset is listed. */
-  item?: (Pick<CatalogItem, "kind" | "title" | "tier"> & Partial<Pick<CatalogItem, "plugin_kind">>) | null | undefined;
+  item?: (Pick<CatalogItem, "kind" | "id" | "tier"> & Partial<Pick<CatalogItem, "plugin_kind">>) | null | undefined;
   /** Go to another page of the app (Open Datasets). */
   onGo?: ((address: string) => void) | undefined;
   /** Stop the running job; refused as too late once it installs. */
@@ -76,11 +79,11 @@ export interface ChangeDialogProps {
 }
 
 export function ChangeDialog(props: ChangeDialogProps) {
-  const { flow, address } = props;
+  const { flow, address, tier } = props;
   const now = useNow();
   const { phase } = flow;
   const review = "review" in phase ? phase.review : null;
-  const title = review ? reviewTitle(review) : titleOf({ action: address.action, id: address.id, from: props.current, version: address.version });
+  const title = review ? reviewTitle(review, tier) : titleOf({ action: address.action, id: address.id, tier, from: props.current, version: address.version });
   const tone = address.action === "remove" ? "danger" : "default";
   const expired = phase.step === "review" && isExpired(phase.review, now);
   return (
@@ -93,24 +96,39 @@ export function ChangeDialog(props: ChangeDialogProps) {
       note={phase.step === "review" ? <ReviewNote review={phase.review} ticks={phase.ticks} expired={expired} pairedUntil={props.pairedUntil} /> : undefined}
       actions={<Actions {...props} expired={expired} />}
     >
-      {phase.step === "pairing" ? (
-        <PairingBox pairing={phase.pairing} cli={props.cli} copied={props.copied} onCopy={props.onCopy} onConfirm={props.onConfirmCode} />
-      ) : phase.step === "preparing" ? (
-        <Skeleton label="Reading the plugin from the repository" shape="detail" rows={5} slow={flow.slow} />
-      ) : phase.step === "error" ? (
-        <ErrorNotice title="The review could not be read" error={phase.error} onRetry={props.onReviewAgain} retryLabel="Review again" />
-      ) : phase.step === "refused" ? (
-        <Refused refusal={phase.refusal} />
-      ) : phase.step === "job" ? (
-        <JobProgress review={phase.review} job={phase.job} item={props.item ?? null} onOpen={props.onOpen} onGo={props.onGo ?? (() => undefined)} />
-      ) : (
-        <ReviewBody review={phase.review} ticks={phase.ticks} tier={props.tier} item={props.item ?? null} busy={phase.step === "applying"} onTick={props.onTick} />
-      )}
+      <Stack gap={4}>
+        {tier ? (
+          <Stack direction="row">
+            <OwnerBadge tier={tier} />
+          </Stack>
+        ) : null}
+        <Step {...props} />
+      </Stack>
     </Dialog>
   );
 }
 
-function Actions({ flow, onClose, onApply, onReviewAgain, onAskCode, onCancelJob, expired }: ChangeDialogProps & { expired: boolean }) {
+/** What the step of the flow shows, under the mark. */
+function Step(props: ChangeDialogProps) {
+  const { flow, tier } = props;
+  const { phase } = flow;
+  switch (phase.step) {
+    case "pairing":
+      return <PairingBox pairing={phase.pairing} cli={props.cli} copied={props.copied} onCopy={props.onCopy} onConfirm={props.onConfirmCode} />;
+    case "preparing":
+      return <Skeleton label="Reading the plugin from the repository" shape="detail" rows={5} slow={flow.slow} />;
+    case "error":
+      return <ErrorNotice title="The review could not be read" error={phase.error} onRetry={props.onReviewAgain} retryLabel="Review again" />;
+    case "refused":
+      return <Refused refusal={phase.refusal} />;
+    case "job":
+      return <JobProgress review={phase.review} job={phase.job} item={props.item ?? null} tier={tier} onOpen={props.onOpen} onGo={props.onGo ?? (() => undefined)} />;
+    default:
+      return <ReviewBody review={phase.review} ticks={phase.ticks} tier={tier} item={props.item ?? null} busy={phase.step === "applying"} onTick={props.onTick} />;
+  }
+}
+
+function Actions({ flow, tier, onClose, onApply, onReviewAgain, onAskCode, onCancelJob, expired }: ChangeDialogProps & { expired: boolean }) {
   const { phase } = flow;
   const now = useNow();
   switch (phase.step) {
@@ -175,7 +193,7 @@ function Actions({ flow, onClose, onApply, onReviewAgain, onAskCode, onCancelJob
           ) : (
             <Button
               variant={phase.review.action === "remove" ? "danger" : "primary"}
-              label={mainLabel(phase.review)}
+              label={mainLabel(phase.review, tier)}
               busy={phase.step === "applying"}
               disabled={!canApply(phase.review, phase.ticks)}
               onPress={onApply}
@@ -230,12 +248,12 @@ function ReviewBody({ review, ticks, tier, item, busy, onTick }: { review: Revie
       {needs.includes("yanked") ? (
         <Stack gap={2}>
           <Notice tone="warning" icon="alert" title="Yanked version, chosen on purpose">
-            {`The author withdrew ${displayId(review.id)} ${review.to ?? ""}. Install it only if you know why.`}
+            {`The author withdrew ${shownName(review.id, tier)} ${review.to ?? ""}. Install it only if you know why.`}
           </Notice>
           {tick("yanked")}
         </Stack>
       ) : null}
-      {review.widened ? <Widened review={review} tick={tick("widened")} /> : null}
+      {review.widened ? <Widened review={review} tier={tier} tick={tick("widened")} /> : null}
       {review.action === "use" ? <Text tone="muted">No download: this version is in the plugin folder already, so this only switches to it.</Text> : null}
       <Stack gap={2}>
         <Facts review={review} tier={tier} item={item} />
@@ -243,7 +261,7 @@ function ReviewBody({ review, ticks, tier, item, busy, onTick }: { review: Revie
           {OWNER_NOTE}
         </Text>
       </Stack>
-      {review.action === "remove" ? <Stops kind={review.kind} /> : <Access review={review} />}
+      {review.action === "remove" ? <Stops kind={review.kind} /> : <Access review={review} tier={tier} />}
     </Stack>
   );
 }
@@ -279,7 +297,7 @@ function Facts({ review, tier, item }: { review: Review; tier: CatalogTier | nul
 }
 
 /** What it can do, what it cannot, where it connects, what it says it sends. */
-function Access({ review }: { review: Review }) {
+function Access({ review, tier }: { review: Review; tier: CatalogTier | null }) {
   const worker = workerLabelOf(review);
   return (
     <Stack gap={4}>
@@ -318,7 +336,7 @@ function Access({ review }: { review: Review }) {
       ) : null}
       <Stack gap={2}>
         <Heading level={3}>Connects to</Heading>
-        {review.connect.length === 0 ? <Text>Nothing: it cannot reach the internet.</Text> : <HostChips label={`${displayId(review.id)} connects to`} origins={review.connect} stacked />}
+        {review.connect.length === 0 ? <Text>Nothing: it cannot reach the internet.</Text> : <HostChips label={`${shownName(review.id, tier)} connects to`} origins={review.connect} stacked />}
       </Stack>
       {review.kind === "js" || review.kind === "dataset" ? (
         <Stack gap={2}>
@@ -340,7 +358,7 @@ function Access({ review }: { review: Review }) {
   );
 }
 
-function Widened({ review, tick }: { review: Review; tick: ReactNode }) {
+function Widened({ review, tier, tick }: { review: Review; tier: CatalogTier | null; tick: ReactNode }) {
   const added = review.widened;
   if (!added) {
     return null;
@@ -357,7 +375,7 @@ function Widened({ review, tick }: { review: Review; tick: ReactNode }) {
             </Text>
           </Stack>
         ))}
-        {added.hosts.length > 0 ? <HostChips label={`${displayId(review.id)} now also connects to`} origins={added.hosts} stacked /> : null}
+        {added.hosts.length > 0 ? <HostChips label={`${shownName(review.id, tier)} now also connects to`} origins={added.hosts} stacked /> : null}
         {tick}
       </Stack>
     </Card>

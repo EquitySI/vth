@@ -9,6 +9,8 @@ producer.
 
 :func:`scheduled_sign_in` is the alert of a scheduled ``vth connectors auth`` that ends waiting for
 a code (Spec 33 section 5.1): one per scheduled run, "DNSE needs your code".
+:func:`scheduled_order_refused` is the alert of an agent's scheduled turn with an order command
+that was refused or failed: one per run too.
 
 The third producer is :func:`check_sessions`, run by :class:`AlertCheckThread` while ``vth serve``
 runs: an account that signed in before, whose stored session has expired and whose connector
@@ -35,6 +37,7 @@ __all__ = [
     "AlertCheckThread",
     "check_sessions",
     "connector_alerts",
+    "scheduled_order_refused",
     "scheduled_sign_in",
 ]
 
@@ -49,6 +52,17 @@ _SIGN_IN_WORDS = {
     "required": "A call needed a sign-in and its step is waiting.",
     "failed": "Its stored credentials were refused.",
     "expired": "Its stored session expired.",
+}
+
+
+_NOT_DEMO = "The account is not proved to be a demo account, and an agent trades nothing else."
+_ORDER_WORDS = {
+    "BOT_FORBIDDEN": _NOT_DEMO,
+    "BOT_CONFIRM_REQUIRED": _NOT_DEMO,
+    "LIVE_SESSION_DEMO_ONLY": _NOT_DEMO,
+    "CONNECTOR_HALTED": "The account is halted, or demo-only mode refused it.",
+    "CONNECTOR_AUTH_REQUIRED": "The account needs a sign-in.",
+    "ORDER_CONSTRAINT": "The order breaks a limit of the account or a rule of the venue.",
 }
 
 
@@ -121,6 +135,30 @@ def scheduled_sign_in(
         {"account": account, "environment": environment, "cause": "required"},
         run=run,
     )
+
+
+def scheduled_order_refused(
+    alerts: AlertStore, bot: str, schedule: str, command: str, code: str | None, run: str
+) -> str:
+    """The one alert of the scheduled run ``run`` whose order command was refused or failed.
+
+    It names the bot, the schedule, the command and the reason, and no account. The message is
+    returned: it is the run's error too.
+    """
+    reason = _ORDER_WORDS.get(code or "", f"The error is {code}." if code else "It ended in error.")
+    message = f"'{command}' of bot {bot} did not go through in schedule {schedule}. {reason}"
+    alerts.record(
+        "run_failed",
+        "warning",
+        f"{bot}/{schedule}",
+        run,
+        "/bots/schedules",
+        f"{bot}: a scheduled order was refused",
+        message,
+        {"run_kind": "schedule", "bot": bot, "schedule": schedule, "code": code},
+        run=run,
+    )
+    return message
 
 
 def connector_alerts(alerts: AlertStore) -> OnAlert:

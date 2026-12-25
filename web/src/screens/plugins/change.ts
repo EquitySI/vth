@@ -1,7 +1,8 @@
-import { pluginKindOf, reasonOf as refusalReason, type CatalogItem, type ChangeAction, type ChangeJobState, type ChangeKind, type ChangePrepared, type ChangeStage } from "../../api/plugins";
+import { pluginKindOf, reasonOf as refusalReason, type CatalogItem, type CatalogTier, type ChangeAction, type ChangeJobState, type ChangeKind, type ChangePrepared, type ChangeStage } from "../../api/plugins";
 import type { ErrorView } from "../../design/contract/common";
+import { shownName } from "../../design/contract/pluginIds";
 import { formatCount, plural } from "../shared/format";
-import { displayId, KIND_LABEL, shortCommit } from "./model";
+import { KIND_LABEL, shortCommit } from "./model";
 import { pairingStep, type Pairing, type PairingAction } from "./pairing";
 
 // The change modal's data (PLG-15, the PLG-05 design): the title and the main button, what must be ticked before the
@@ -182,10 +183,11 @@ export function versionText(review: Review): string {
   return review.from !== null && review.from !== review.to ? `${review.from} to ${review.to ?? ""}` : (review.to ?? "");
 }
 
-type Subject = { action: ChangeAction; id: string; from?: string | null | undefined; version?: string | null | undefined };
+/** `tier` names the plugin (`shownName`): the catalog item's, or null while the item is not known. */
+type Subject = { action: ChangeAction; id: string; tier: CatalogTier | null; from?: string | null | undefined; version?: string | null | undefined };
 
-export function titleOf({ action, id, from, version }: Subject): string {
-  const name = displayId(id);
+export function titleOf({ action, id, tier, from, version }: Subject): string {
+  const name = shownName(id, tier);
   switch (action) {
     case "install":
       return `Install ${name} ${version ?? ""}`.trim();
@@ -198,11 +200,12 @@ export function titleOf({ action, id, from, version }: Subject): string {
   }
 }
 
-export const reviewTitle = (review: Review): string => titleOf({ action: review.action, id: review.id, from: review.from, version: review.to });
+export const reviewTitle = (review: Review, tier: CatalogTier | null): string =>
+  titleOf({ action: review.action, id: review.id, tier, from: review.from, version: review.to });
 
-/** The main button: `Install equitysi/system-monitor 1.0.0 (3f9a7c1)`. A remove names no commit. */
-export function mainLabel(review: Review): string {
-  const name = displayId(review.id);
+/** The main button: `Install system-monitor 1.0.0 (3f9a7c1)`. A remove names no commit. */
+export function mainLabel(review: Review, tier: CatalogTier | null): string {
+  const name = shownName(review.id, tier);
   const commit = review.commit === null ? "" : ` (${shortCommit(review.commit)})`;
   switch (review.action) {
     case "install":
@@ -216,8 +219,8 @@ export function mainLabel(review: Review): string {
   }
 }
 
-export function doneTitle({ action, id, version }: Subject): string {
-  const name = displayId(id);
+export function doneTitle({ action, id, tier, version }: Subject): string {
+  const name = shownName(id, tier);
   switch (action) {
     case "install":
       return `Installed ${name} ${version ?? ""}`.trim();

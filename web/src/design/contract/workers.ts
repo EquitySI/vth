@@ -148,7 +148,11 @@ export interface ReadyDataset {
 }
 
 export interface ReadyPlugin {
+  /** The name pip knows the package by. */
   id: string;
+  /** Its full id (`equitysi.bybit`) and its tier: with both, the page shows its name and its mark. */
+  display?: string | undefined;
+  tier?: "official" | "community" | undefined;
   /** The version on the worker; null when missing. */
   version: string | null;
   main_version: string;

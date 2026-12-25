@@ -590,6 +590,11 @@ neither is in the `mobile` scope; a bot reads a fit or a look with `runs show` a
 which are above. `strategies list`, `show` and `history` stay refused: they name accounts, which no
 bot reads ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md) keeps `account` out of the chat too).
 
+`connectors submit`, `connectors cancel`, `connectors halt`, `live run` and `exec run` run only on an
+account that is proved to be a demo account, with `platform_access: "read"` and an origin other than
+`remote` ([Spec 33](33_LIVE_CONNECTORS.md) section 14.10). They are in no table: the account decides,
+not the command, and on any other account they are refused as everything below.
+
 Everything else is refused: other bots, `bots list`, `departments ...`, `bots create/edit/...`,
 `bots agent set/reset`, `chat send`, `chat search`, writes to the platform.
 
@@ -623,6 +628,8 @@ def check_father(argv: list[str], origin: str) -> str   # path, or raises BotFor
 `check_father` steps:
 
 1. Resolve the command path as in Spec 30 4.4 step 2 (no match: `BOT_FORBIDDEN` reason `command`).
+   An order command on a proved demo account returns here, unless the origin is `remote`
+   ([Spec 33](33_LIVE_CONNECTORS.md) section 14.10); on any other account the steps below decide.
 2. Any element `--home` or starting with `--home=`: `BOT_FORBIDDEN` reason `option`.
 3. Path `bots edit` with an element `--arg`, `--clear-args` or `--platform-access` (or their
    `=` forms): reason `option`. Path `bots create` with `--arg` or `--platform-access`: reason

@@ -91,8 +91,8 @@ describe("what the page says around its list", () => {
   });
 
   it("says where an installed profile or dataset went, and nothing for any other kind", () => {
-    expect(addedTo(VN30)).toEqual({ text: "Added to Datasets: VN30 daily is in the list as a dataset.", address: "/research/datasets", open: "Open Datasets" });
-    expect(addedTo(TIGHT)?.text).toBe("Added to Profiles: VN tight is in the list as a community profile.");
+    expect(addedTo(VN30)).toEqual({ text: "Added to Datasets: vn30-1d is in the list as a dataset.", address: "/research/datasets", open: "Open Datasets" });
+    expect(addedTo(TIGHT)?.text).toBe("Added to Profiles: kimnt93/vn-tight is in the list as a community profile.");
     expect(addedTo(YAHOO)).toBeNull();
     expect(addedTo(EXEC)).toBeNull();
   });
@@ -127,7 +127,7 @@ describe("a JS plugin that does not load", () => {
     const row = (await screen.findByText("Does not load")).closest("tr") as HTMLElement;
     expect(within(row).getByText("vth-plugin.json is missing")).toBeInTheDocument();
     expect(within(row).queryByText("Up to date")).toBeNull();
-    fireEvent.click(within(row).getByRole("button", { name: "Install again Yahoo chart" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Install again yahoo-chart" }));
     expect(where()).toBe("/plugins?change=install:equitysi/yahoo-chart@1.1.0");
   });
 
@@ -151,7 +151,7 @@ describe("a new version while the page is open", () => {
     await tick(NEWS_POLL_MS);
     expect(api.catalog).toHaveBeenCalledTimes(2);
     expect(await screen.findByText("A new version came out")).toBeInTheDocument();
-    expect(screen.getByText("Yahoo chart 1.2.0")).toBeInTheDocument();
+    expect(screen.getByText("yahoo-chart 1.2.0")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText("A new version came out")).toBeNull();
   });
@@ -162,7 +162,7 @@ describe("the change modal on the install machine", () => {
     view(api, `/plugins/marketplace?change=install:${EXEC.id}@0.1.0`);
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(await within(dialog).findByRole("checkbox", { name: /runs code on this computer/ }));
-    fireEvent.click(within(dialog).getByRole("button", { name: /^Install equitysi\/exec 0\.1\.0/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Install exec 0\.1\.0/ }));
     await flush();
     return dialog;
   }
@@ -187,9 +187,9 @@ describe("the change modal on the install machine", () => {
     api.job.mockResolvedValue(running({ stage: "stage", percent: 30, log: ["stage: unpacking the wheel into a stage"] }));
     const dialog = await applyPackage(api);
     await tick(1_000);
-    const bar = within(dialog).getByRole("progressbar", { name: "Install progress of equitysi/exec" });
+    const bar = within(dialog).getByRole("progressbar", { name: "Install progress of exec" });
     expect(bar).toHaveAttribute("aria-valuenow", "30");
-    expect(within(dialog).getByRole("log", { name: "Install log of equitysi/exec" })).toHaveTextContent("stage: unpacking the wheel into a stage");
+    expect(within(dialog).getByRole("log", { name: "Install log of exec" })).toHaveTextContent("stage: unpacking the wheel into a stage");
     expect(within(dialog).queryByText(/cannot be cancelled while it runs/)).toBeNull();
     // It installs: a cancel is refused as too late, and the button turns off.
     api.job.mockResolvedValue(running({ stage: "install", percent: 70, cancel: "closed" }));
@@ -202,7 +202,7 @@ describe("the change modal on the install machine", () => {
     expect(within(dialog).getByRole("button", { name: "Cancel the change" })).toBeDisabled();
     api.job.mockResolvedValue({ state: "succeeded", stage: "verify", percent: 100, log: ["verify: checking the install"], cancel: "closed", result: { restart_required: true }, error: null });
     await tick(1_000);
-    expect(within(dialog).getByText("Installed equitysi/exec 0.1.0")).toBeInTheDocument();
+    expect(within(dialog).getByText("Installed exec 0.1.0")).toBeInTheDocument();
     expect(within(dialog).getByText("Restart needed")).toBeInTheDocument();
     expect(within(dialog).getByText(RESTART_TEXT)).toBeInTheDocument();
     expect(within(dialog).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100");
@@ -235,7 +235,7 @@ describe("the change modal on the install machine", () => {
     await tick(1_000);
     answer(new ApiError({ code: "BUSY", message: "the change job ended: succeeded", problems: [{ field: "reason", message: "job_done" }], retryable: false, command: null }));
     await flush();
-    expect(within(dialog).getByText("Installed equitysi/exec 0.1.0")).toBeInTheDocument();
+    expect(within(dialog).getByText("Installed exec 0.1.0")).toBeInTheDocument();
     expect(within(dialog).queryByText("Restart needed")).toBeNull();
   });
 
@@ -243,10 +243,10 @@ describe("the change modal on the install machine", () => {
     const api = fakeApi({ offers: ALL_CLICK, review: (request) => prepared(request, { kind: "dataset" }) });
     view(api, `/plugins/marketplace?change=install:${VN30.id}@1.0.0`);
     const dialog = await screen.findByRole("dialog");
-    fireEvent.click(await within(dialog).findByRole("button", { name: /^Install equitysi\/vn30-1d 1\.0\.0/ }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: /^Install vn30-1d 1\.0\.0/ }));
     await flush();
     await tick(1_000);
-    expect(within(dialog).getByText("Added to Datasets: VN30 daily is in the list as a dataset.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Added to Datasets: vn30-1d is in the list as a dataset.")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Open Datasets" }));
     expect(where()).toBe("/research/datasets");
   });
@@ -255,7 +255,7 @@ describe("the change modal on the install machine", () => {
 describe("words", () => {
   it("every text of the new states has a Vietnamese entry", async () => {
     // Data of the fixtures (titles, summaries, the commit, the error the host gave, the address probe): not words.
-    const data = new Set([...listing().entries.flatMap((one) => [one.title, one.summary]), "vth-plugin.json is missing", "Yahoo chart 1.2.0"]);
+    const data = new Set([...listing().entries.flatMap((one) => [one.title, one.summary]), "vth-plugin.json is missing", "yahoo-chart 1.2.0"]);
     const found = new Set<string>();
     const collect = () => {
       for (const text of missing(textsOf(document.body))) {
@@ -280,7 +280,7 @@ describe("words", () => {
     fireEvent.click(await within(dialog).findByRole("checkbox", { name: /runs code on this computer/ }));
     pkg.job.mockResolvedValue(running({ stage: "install", percent: 70, log: ["install: installing"] }));
     pkg.cancel.mockRejectedValue(refused("BUSY", "too_late", "x"));
-    fireEvent.click(within(dialog).getByRole("button", { name: /^Install equitysi\/exec 0\.1\.0/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Install exec 0\.1\.0/ }));
     await flush();
     await tick(1_000);
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel the change" }));

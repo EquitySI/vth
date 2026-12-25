@@ -215,6 +215,9 @@ export function installCommand(name: string): string {
   return `vth plugins install ${name}`;
 }
 
+/** The tier a row carries; undefined for none, or for one this page does not know. */
+const tierOfRow = (tier: string | undefined): ReadyPlugin["tier"] => (tier === "official" || tier === "community" ? tier : undefined);
+
 /** What a worker has ready, compared with the main, the source of truth. `current` false: the worker did not answer and
  * this is what it last said. */
 export function readyOf(workerId: string, worker: ReadyReport | null, main: ReadyReport | null, checkedAt: string, current: boolean): WorkerReady {
@@ -234,7 +237,7 @@ export function readyOf(workerId: string, worker: ReadyReport | null, main: Read
     const found = installed.get(one.name.toLowerCase());
     const order = found ? compareVersions(found.version, one.version) : 0;
     const match: PluginMatch = !found ? "missing" : order === 0 ? "matches" : order < 0 ? "older" : "newer";
-    return { id: one.name, version: found?.version ?? null, main_version: one.version, match, install: match === "matches" ? null : installCommand(one.name) };
+    return { id: one.name, display: one.display, tier: tierOfRow(one.tier), version: found?.version ?? null, main_version: one.version, match, install: match === "matches" ? null : installCommand(one.name) };
   });
   return { worker_id: workerId, checked_at: checkedAt, current, datasets, plugins, spool: spoolOf(worker) };
 }

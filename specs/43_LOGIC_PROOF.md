@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders (FINAL-54) |
 | **Code** | `logic.json`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -44,7 +44,7 @@ has property tests and planted faults but no Lean proof.
 
 ## 3. The rules
 
-Every rule holds. Section 3.4 says what happens to one that the code breaks.
+Every rule holds. Section 3.5 says what happens to one that the code breaks.
 
 ### 3.1 The execution plan
 
@@ -141,7 +141,19 @@ dataset starts at the first bar of the dataset. Not covered: what a source sends
 less, two writers at a time, and the number `append_bars` returns, other than 0 for no write and
 above 0 for a write.
 
-### 3.4 A known broken rule
+### 3.4 An agent's orders
+
+| ID | Rule |
+|---|---|
+| `AGT-R1` | An agent's order or cancel reaches a venue only if the stored account is proved to be a demo account when the scope decides and again when the write leaves, with `VT_DEMO_ONLY` on, off or unset |
+| `AGT-R2` | For an account that is not proved to be a demo account the scope's answer to `connectors submit`, `connectors cancel`, `connectors halt`, `live run` and `exec run` is the one without the demo rule, for every caller and origin; an answer that differs lets the command run on the demo account it names and on no other. A line that names the account twice keeps the earlier answer too |
+| `AGT-R3` | A scheduled turn in which an order command was refused or failed raises exactly one alert, whatever the number of commands, and its run is not `ok`. A turn without one raises none and keeps its status |
+
+The states of AGT-R1 and AGT-R3 are few, so their tests run every one: each way an account stops being
+a demo account, before the call and during each request of it. The command lines of AGT-R2 are drawn. Not
+covered: a venue's own behaviour, and a change while the write is on its way.
+
+### 3.5 A known broken rule
 
 A rule that the code is known to break keeps its text and is **known broken**. Its bug is in the
 model too, where the rule has one: Lean refutes the rule with the case that breaks it, and the TLA+
