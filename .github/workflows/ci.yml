@@ -164,9 +164,9 @@ jobs:
           - name: python-1
             tests: tests/python/test_[a-e]*.py
           - name: python-2
-            tests: tests/python/test_[f-p]*.py
+            tests: tests/python/test_p*.py
           - name: python-3
-            tests: tests/python --ignore-glob=tests/python/test_[a-p]*.py
+            tests: tests/python --ignore-glob=tests/python/test_[a-ep]*.py
           - name: other
             tests: tests --ignore=tests/api --ignore=tests/cli --ignore=tests/python
     env:
