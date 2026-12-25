@@ -426,12 +426,20 @@ def test_pool_and_editor_help(ready: Callable[..., Any]) -> None:
     )
 
 
-def test_every_command_has_working_help(pbt: Callable[..., Any]) -> None:
+def test_every_command_has_working_help(capsys: pytest.CaptureFixture[str]) -> None:
+    # The whole tree is built once and answers for every command. ``pbt`` builds all of it again
+    # on each call, which made this one test the longest of the suite.
+    from vector_trading.cli.main import root_command
     from vector_trading.cli.runner import REGISTRY
 
+    root = root_command()
+    assert REGISTRY.complete
     for name in REGISTRY:
-        out = pbt(*name.split(), "--help")
-        assert out.code == 0, f"{name}: {out.stderr}"
+        with pytest.raises(SystemExit) as ended:
+            root.main(args=[*name.split(), "--help"], prog_name="vth")
+        out = capsys.readouterr()
+        assert ended.value.code == 0, f"{name}: {out.err}"
+        assert out.out, name
 
 
 # -- metrics, calendar, validate, signal with holdings --------------------------------------------
