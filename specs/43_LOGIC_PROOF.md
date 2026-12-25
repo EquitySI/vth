@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p) |
 | **Code** | `logic.json`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -21,7 +21,7 @@ look for the case nobody thought of.
 | Shared cases | the model and the real code give the same answer to 200,000 fresh cases, so the proof is about this code | `tests/logic/exec_cases.py`, `exec_adapter.py`, `proofs/lean/Main.lean` |
 | Saved answers | 500 of these cases with the answers of the proved model, compared with the code in every `pytest` run, without Lean | `tests/logic/saved/exec.jsonl` |
 | TLA+ model | a model of the run keeps the rule in **every** order of its steps, crashes, refusals and reruns, in a small and a larger world | `proofs/tla/Exec.tla`, `ExecRules.tla` |
-| Recorded runs | the model accepts what the real runtime did in 40 runs, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla` |
+| Recorded runs | the model accepts what the real runtime did in 49 runs, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla` |
 | Saved runs | these runs, compared with the code in every `pytest` run, without a TLA+ checker | `tests/logic/saved/exec_run/` |
 | Planted faults | a deliberate mistake in the code is noticed, one per rule that holds | `faults` in `logic.json` |
 
@@ -44,7 +44,7 @@ has property tests and planted faults but no Lean proof.
 
 ## 3. The rules
 
-Every rule holds but `EXE-R1`, which is known broken (sections 3.2 and 3.4).
+Every rule holds. Section 3.4 says what happens to one that the code breaks.
 
 ### 3.1 The execution plan
 
@@ -73,19 +73,21 @@ case of its test:
 | `EXE-R9` | EXE-R1 for the built-in algorithms whose child price the plan fixes (`market`, `limit`, `twap`, `vwap`) |
 | `EXE-R2` | DONE, EXPIRED and STOPPED are never left. After `CONNECTOR_HALTED` the parent makes 0 venue writes, cancels included. A venue error stops it with no retry. A cap refusal skips one slice and never rolls its qty forward |
 | `EXE-R10` | At the moment a child is handed to the connector service, the clock is before the window end. From the window end on, the parent sends no order; it only cancels its own open children and reconciles. |
+| `EXE-R11` | Whatever attempt reports it, filled quantity is the sum of the fills of all children of the parent, and a run that ends after the window with no halt or venue error leaves none of them resting. |
 
-EXE-R1 is **known broken**
-([#1201](https://github.com/EquitySI/vth/issues/1201), case A) for an algorithm that prices from the
-market. `best-bid-ask` prices a child again on a rerun: when the touch has moved, the sent child gets
-`ORDER_DUPLICATE`, the rerun stops, and the children after it are never sent. EXE-R9 is the same rule
-where that cannot happen. Its tests still hold for `best-bid-ask` that nothing is sent before the plan
-row, and nothing twice.
+EXE-R1 was known broken until #1201 for an algorithm that prices from the market: `best-bid-ask`
+priced a child again on a rerun, the sent child got `ORDER_DUPLICATE`, and the children after it were
+never sent. Now the priced child is in the journal before it is handed over, and a rerun repeats it.
+EXE-R9 is the same rule for the prices that the plan fixes; its tests also hold for `best-bid-ask` that
+nothing is sent before the plan row, and nothing twice. The cases of #1201 are tests of their own, and
+the runtime is really killed after every journal row and every send, for every built-in algorithm.
 
-**The world.** `tests/logic/exec_world.py` runs the real `ExecutionRuntime` with a real journal file.
-The connector service, the market source, the algorithm and the sleeper are ports that work, fail,
-refuse, hang until somebody cancels the call, or see the process die before or after them. A journal
-row can be cut in the middle, or find the disk full. Between and during the calls an order fills, the
-account is halted or resumed, or the window ends.
+**The world.** `tests/logic/exec_world.py` runs the real `ExecutionRuntime` with a real journal
+file. The connector service, the market source, the algorithm and the sleeper are ports that work,
+fail, refuse, hang until somebody cancels the call, or see the process die before or after them. A
+journal row can be cut in the middle, be taken by the disk in two parts, take its time, or find the
+disk full. Between and during the calls an order fills, the account is halted or resumed, or the
+window ends.
 
 **The model.** One action of `proofs/tla/Exec.tla` is one journal row or one call of a port, so the
 process can die between any two. The small world has 2 slices and 2 bad things (a death, a refusal, an
@@ -96,23 +98,30 @@ What the rules mean here:
 
 - EXE-R2 holds **per attempt**, as Spec 35 section 6 words it: a rerun is a new attempt and begins at
   `PLANNED`.
-- `ORDER_UNKNOWN` as the answer to a **cancel** is no venue error: no such order rests, as after a fill
-  a moment before. The run goes on.
+- `ORDER_UNKNOWN` as the answer to a **cancel** is no venue error when no such order rests, as after a
+  fill a moment before: the run goes on. When the venue still lists the order at the end, it is one,
+  and the run ends `STOPPED`.
 - A rerun cannot send what is missing when the window is over, when a line of the journal is torn, or
   when nobody knows whether an order reached the venue (`ORDER_UNKNOWN` for that id for ever). After
   a cap refusal, or when the algorithm finishes early, the attempt first waits for its own orders.
 - EXE-R10 is about the hand-over: the runtime reads the clock after its last wait, directly before
   `ConnectorService.submit`. The time inside the connector service after the hand-over is outside the
   rule, so an order handed over a second before the end can reach the venue after it. A child held
-  back is `not_sent`, and the run ends as any other whose window is over.
+  back is `not_sent`, and the run ends as any other whose window is over. The row of the priced child is
+  written before that reading, so the time of the disk is not outside the rule. "Its own open children"
+  are those of the parent, whichever attempt sent them.
+- EXE-R11 counts what the venue says at the report's reads. When they fail after a stop, nobody knows
+  the sum, and the report says so in `errors` (Spec 35 section 10). A run ends when its last decision
+  falls: an algorithm that refuses a second before the window end stops the run, and its children rest
+  until a rerun after the window cancels them. After a halt they are listed, not cancelled.
 
-What no rule covers. The first two happen in the code today; their cases are tests that are
-expected to fail, in `tests/logic/test_exec_run_rules.py`:
+What no rule covers:
 
 | Case | Issue |
 |---|---|
-| A rerun after the window looks only at the children it handled itself: a `DONE` parent is reported `EXPIRED` with 0 filled, and a child that rests is neither cancelled nor listed | [#1201](https://github.com/EquitySI/vth/issues/1201), cases B and C |
-| A journal row of which the disk took only a part: the run goes on without the whole row | [#1201](https://github.com/EquitySI/vth/issues/1201), short write |
+| A journal from before the row of the priced child: a rerun of `best-bid-ask` stops with `ORDER_DUPLICATE` when the touch has moved, and sends nothing twice. A test holds it to that | none |
+| An algorithm's exception, or a read that fails while a run takes up or ends its children: the command ends with the error and no report, and a rerun goes on | none |
+| A dry run: it reports a plan and reads no fills | none |
 | An order that reaches the venue after the end of the window because the connector service, to which it was handed before the end, took its time | none |
 | Two processes that run the same parent at the same time, and a journal that somebody edits, moves or loses with the disk | none |
 
@@ -140,12 +149,11 @@ checker finds the story that does.
 `known_broken` in `logic.json` holds the link of the open issue. An ordinary `pytest` run skips the
 rule's test and prints the link; the gate runs the test and expects it to fail. Because one failure
 says nothing about the rest, a second rule states the same for every case in which the bug plays no
-part, as EXE-R9 does for EXE-R1, EXE-R6 did for EXE-R4, and EXE-R8 for EXE-R5 and EXE-R7.
+part, as EXE-R9 did for EXE-R1, EXE-R6 for EXE-R4, and EXE-R8 for EXE-R5 and EXE-R7.
 
 Whoever fixes the bug changes the model with the code, proves the rule in place of its refutation,
 removes both marks (`known_broken` in `logic.json` and on the test) and runs `make logic-save`. Until
-then the saved answers or runs fail, on purpose. In `Exec.tla` the bug of EXE-R1 is the action
-`OtherPrice`; the cases marked `xfail` lose their marks with the fix too.
+then the saved answers or runs fail, on purpose. Cases marked `xfail` lose their marks with the fix too.
 
 ## 4. The gate
 
@@ -245,7 +253,7 @@ them.
 
 - [x] `make logic` with no proved file changed prints the not-run line and passes without a gate.
 - [x] A changed proved file without `LOGIC_GATE` fails and names the gate's source and commit.
-- [x] The full set exits 0, notices every planted fault and shows no broken rule but the known one.
+- [x] The full set exits 0, notices every planted fault and shows no broken rule.
 - [x] The model accepts every recorded run of the real runtime and refuses each damaged copy; the
       processes die after the plan row, after each send and after each other journal row.
 - [x] The same batch of bars sent twice is written once; an open bar and a bar before its symbol's
