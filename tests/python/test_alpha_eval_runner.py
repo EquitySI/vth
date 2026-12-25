@@ -58,6 +58,10 @@ def person(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
         if name.startswith("VT_"):
             monkeypatch.delenv(name)
     monkeypatch.setenv("HOME", str(tmp_path))
+    # A step runs at nice 10, so other programs can keep it off the processor for longer than its
+    # 60 s or 120 s. The tests of a time limit set their own; the limits themselves are not used.
+    for limit in ("CHECK_SECONDS", "BACKTEST_SECONDS", "TURN_SECONDS"):
+        monkeypatch.setattr(limits, limit, 3600)
     home = tmp_path / "home"
     (home / "alphas").mkdir(parents=True)
     (home / "alphas" / "probe.py").write_text(_probe(RANKED.format(t=0.5)))

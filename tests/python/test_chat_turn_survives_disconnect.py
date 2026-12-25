@@ -28,6 +28,7 @@ import httpx
 import pytest
 import uvicorn
 
+from tests.cli.test_harness_program_caller import stand_in_harnesses
 from vector_trading.server.app import create_app
 from vector_trading.services.chat import (
     ChatStore,
@@ -207,6 +208,13 @@ def home(tmp_path: Path) -> Path:
 @pytest.fixture(autouse=True)
 def _no_disk_model_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("VT_HOME", str(tmp_path / "vt-home"))
+
+
+@pytest.fixture(autouse=True)
+def _agy_is_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The product gives a harness 2 s to say its version, which a busy machine can miss, and then
+    the turn never starts. The turn itself runs the fake."""
+    stand_in_harnesses(monkeypatch, agy="1.5.29")
 
 
 @pytest.mark.parametrize("drop_after", ["start", "at once"])

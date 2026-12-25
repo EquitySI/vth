@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from tests.cli.conftest import Out
+from tests.cli.test_harness_program_caller import stand_in_harnesses
 from vector_trading.cli.main import app
 from vector_trading.server.app import create_app
 from vector_trading.services.settings import load_settings
@@ -27,7 +28,7 @@ _REPLY = {"event": "result", "result": {"conversation_id": "c-1", "response": "o
 
 
 @pytest.fixture
-def argv_log(home: Path) -> Path:
+def argv_log(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A fake agy set as the harness path; it records each command line it gets."""
     from vector_trading.services.chat import get_config_path, update_harness_config
 
@@ -48,6 +49,7 @@ def argv_log(home: Path) -> Path:
     )
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
     update_harness_config(get_config_path(home), "agy", path=str(script))
+    stand_in_harnesses(monkeypatch, agy="1.2.3")  # the turn itself runs the fake
     return log
 
 
