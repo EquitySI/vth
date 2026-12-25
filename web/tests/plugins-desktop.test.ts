@@ -49,11 +49,11 @@ describe("the reads of the Plugins page", () => {
     answer = (argv) => ok({ argv });
     await plugins.readCatalog();
     await plugins.readOffers();
-    await plugins.readEntryText("equitysi/yahoo-chart");
+    await plugins.readEntryText("equitysi/yahoo-chart", { version: "1.0.0" });
     expect(ran).toEqual([
       ["plugins", "catalog", "--kind", "all"],
       ["plugins", "offers"],
-      ["plugins", "entry", "equitysi/yahoo-chart"],
+      ["plugins", "entry", "equitysi/yahoo-chart", "--version", "1.0.0"],
     ]);
     expect(fetchSpy).not.toHaveBeenCalled();
   });

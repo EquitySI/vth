@@ -10,11 +10,13 @@ import struct
 from typing import Any
 
 import pytest
+import yaml
 
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import contracts, entry, ids, images
 from vector_trading.extensions import readme as readme_module
 from vector_trading.extensions.entry import check_entry, check_image, image_header
+from vector_trading.services.plugin_sources import readme as catalog_readme
 
 # ----------------------------------------------------------------------- image fixtures
 # Only headers are real: nothing is decoded, so the rest of a file is padding.
@@ -737,6 +739,74 @@ def test_the_former_names_of_a_package_follow_the_name_rule_of_a_package() -> No
 def test_a_hostile_front_matter_is_refused_and_does_not_crash(more: str, match: str) -> None:
     with pytest.raises(ConfigError, match=match):
         entry.parse_readme(readme(more=more), kind="page")
+
+
+def _front(more: str = "", length: int = 0) -> str:
+    """A README whose front matter has ``more``, then a comment that makes it ``length``
+    characters long."""
+    fill = f"# {'x' * (length - len(FRONT + more) - 2)}\n" if length else ""
+    return readme(more=more + fill)
+
+
+@pytest.mark.parametrize("line_end", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_a_front_matter_over_the_maximum_size_is_refused_by_its_limit(line_end: str) -> None:
+    inside = _front(length=readme_module.FRONT_CHARS).replace("\n", line_end)
+    assert entry.parse_readme(inside, kind="page").changelog == {"1.0.0": "The first version."}
+    outside = _front(length=readme_module.FRONT_CHARS + 1).replace("\n", line_end)
+    with pytest.raises(ConfigError) as refused:
+        entry.parse_readme(outside, kind="page")
+    assert str(refused.value) == (
+        "entry: the front matter of README.md is too long: at most 32000 characters."
+    )
+
+
+def test_a_front_matter_over_the_maximum_nesting_is_refused_by_its_limit() -> None:
+    def nested(levels: int) -> str:
+        return _front(f"cover: {'[' * (levels - 1)}{']' * (levels - 1)}\n")
+
+    # inside the limit the rule of the field answers, as before
+    with pytest.raises(ConfigError, match="cover must be an object with exactly alt, file"):
+        entry.parse_readme(nested(readme_module.FRONT_LEVELS), kind="page")
+    for call in (
+        lambda text: entry.parse_readme(text, kind="page"),
+        lambda text: check_entry(
+            "page", {"README.md": text.encode(), "src/vth-plugin.json": b"{}"}, ["1.0.0"]
+        ),
+    ):
+        with pytest.raises(ConfigError) as refused:
+            call(nested(readme_module.FRONT_LEVELS + 1))
+        assert str(refused.value) == (
+            "entry: the front matter of README.md is nested too deeply: at most 5 levels."
+        )
+
+
+def test_the_longest_listing_passes_and_its_whole_change_log_is_shown() -> None:
+    """Every field at its longest, and 200 notes that fill the 20 000 characters of the shown
+    change log, in the text that a YAML writer makes of them."""
+    shots = [{"file": f"assets/{n}{'s' * 63}.webp", "alt": "p" * 140} for n in range(7)]
+    notes = {f"1.{n}.0": ("Ghi chú mới. " * 6).strip() for n in range(200)}
+    length = sum(len(f"## {version}\n{note}\n\n") for version, note in notes.items()) - 1
+    notes["1.199.0"] += "." * (contracts.CHANGELOG_MAX - length)
+    listing = {
+        "kind": "page", "title": "t" * 60, "summary": "s" * 140,
+        "tags": ["vth-community", *(f"{n}{'t' * 23}" for n in range(7))],
+        "license": "Proprietary", "support_url": f"https://github.com/{'u' * 181}",
+        "cover": shots[0], "screenshots": shots[1:],
+        "repository": "https://github.com/kimnt93/demo",
+        "former_names": [f"{n}{'f' * 47}" for n in range(10)], "changelog": notes,
+    }  # fmt: skip
+    front = yaml.safe_dump(listing, allow_unicode=True, sort_keys=False)
+    text = f"---\n{front}---\n\nA chart.\n"
+    files = {
+        "README.md": text.encode(), "src/vth-plugin.json": b"{}",
+        **{shot["file"]: webp() for shot in shots},
+    }  # fmt: skip
+    assert check_entry("page", files, list(notes), base="page/kimnt93/demo")
+    log = catalog_readme.changelog(catalog_readme.split(text.encode()).front) or ""
+    assert len(log) == contracts.CHANGELOG_MAX
+    assert [part.split("\n", 1) for part in log.removesuffix("\n").split("\n\n")] == [
+        [f"## {version}", note] for version, note in reversed(notes.items())
+    ]
 
 
 def test_twelve_pictures_of_the_largest_size_pass() -> None:

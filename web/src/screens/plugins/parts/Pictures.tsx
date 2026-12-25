@@ -52,6 +52,40 @@ function useAsset(url: string | null, onFail: () => void): string | null {
   return src !== null && src.url === url ? src.blob : null;
 }
 
+export type AssetState = { state: "loading" | "failed" } | { state: "ok"; src: string };
+
+/** The bytes of many asset addresses, each read once however often the page shows it; the `blob:` addresses are revoked
+ *  when the addresses change or the page goes. An address that is not of the asset route is not read: it failed. */
+export function useAssets(urls: readonly string[]): ReadonlyMap<string, AssetState> {
+  const key = [...new Set(urls)].join("\n");
+  const [read, setRead] = useState<{ key: string; assets: ReadonlyMap<string, AssetState> }>({ key: "", assets: new Map() });
+  useEffect(() => {
+    const stop = new AbortController();
+    const made: string[] = [];
+    const set = (url: string, asset: AssetState) =>
+      setRead((last) => ({ key, assets: new Map([...(last.key === key ? last.assets : []), [url, asset]]) }));
+    setRead({ key, assets: new Map() });
+    for (const url of key === "" ? [] : key.split("\n")) {
+      (isAssetUrl(url) ? readAsset(url, stop.signal) : Promise.reject(new Error("not an asset"))).then(
+        (blob) => {
+          if (stop.signal.aborted) return;
+          const src = URL.createObjectURL(blob);
+          made.push(src);
+          set(url, { state: "ok", src });
+        },
+        () => {
+          if (!stop.signal.aborted) set(url, { state: "failed" });
+        },
+      );
+    }
+    return () => {
+      stop.abort();
+      for (const src of made) URL.revokeObjectURL(src);
+    };
+  }, [key]);
+  return read.key === key ? read.assets : new Map();
+}
+
 export function Cover({ url, alt, size = "row" }: CoverProps) {
   const [state, setState] = useState<{ url: string | null; shown: Shown }>({ url, shown: "loading" });
   const shown = state.url === url ? state.shown : "loading";

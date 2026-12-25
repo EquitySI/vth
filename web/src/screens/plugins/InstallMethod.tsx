@@ -49,7 +49,7 @@ function manualOf(item: CatalogItem, version: string): string[] {
       return [`Copy ${row.folder ?? `plugins/${owner}/${name}/${version}`} of the community repository${at} to ${PLUGINS_HOME}/${owner}/${name}/${version}/ and run ${LIST}`];
     case "profile":
       return [
-        `Copy ${row.folder ?? ""}/profile.yaml of the community repository${at} to your profiles folder as <market_id>.yaml, with the market_id the file names, then run`,
+        `Copy the object under profile, not the whole file, from ${row.folder ?? ""}/profile.yaml of the community repository${at} to your profiles folder as <market_id>.yaml, with the market_id it names, then run`,
         `${CLI} profiles validate <market_id>`,
       ];
     case "dataset":
@@ -63,10 +63,11 @@ function manualOf(item: CatalogItem, version: string): string[] {
           LIST,
         ];
       }
-      if (row.commit === null || item.folder === null) {
+      const folder = row.folder ?? item.folder;
+      if (row.commit === null || folder === null) {
         return [];
       }
-      return [`python -m pip install --no-deps "${item.id} @ git+${item.repo_url}@${row.commit}^0#subdirectory=${item.folder}"`, LIST];
+      return [`python -m pip install --no-deps "${item.id} @ git+${item.repo_url}@${row.commit}^0#subdirectory=${folder}"`, LIST];
     }
   }
 }

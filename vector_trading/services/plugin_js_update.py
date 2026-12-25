@@ -11,6 +11,7 @@ recorded, which is checked again as a typed URL is, and for a catalog source, wh
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -45,6 +46,7 @@ from vector_trading.services.plugin_sources import (
     _check_url,
     _clean,
     lookup,
+    releases,
 )
 from vector_trading.services.plugin_sources.base import PluginSource
 from vector_trading.services.plugin_sources.install import stage_from_catalog
@@ -67,6 +69,39 @@ def _source_of_update(name: str, record: dict[str, Any] | None) -> dict[str, Any
             "there, not from a folder or a repository."
         )
     return source
+
+
+def _other_name(
+    name: str,
+    held: plugin_address.Found,
+    address: Any,
+    version: str | None,
+    commit: str | None,
+    allow_yanked: bool,
+) -> ConfigError:
+    """The refusal of a source whose page is not called ``name`` any more. It names the two commands
+    that replace the plugin, from the ``address`` a person gave and at the ``version`` or ``commit``
+    they named, unless an install from there would refuse the new name."""
+    owner, old = _host().split_id(name)
+    text = f"{_clean(held.where, 2200)} holds the plugin '{held.name}', not {old}"
+    new = f"{owner}/{held.name}"
+    if held.url is None:
+        words = ["--path", str(held.path)]
+    else:
+        folder = str(held.source["folder"])
+        try:
+            releases.identify(held.url, folder, new, held.name, package=False)
+        except ConfigError:
+            return ConfigError(text)
+        words = ["--url", _clean(str(address), 2048), *(["--folder", folder] if folder else [])]
+        if commit is not None:
+            words += ["--commit", commit]
+        elif version is not None and held.chosen is not None and held.chosen.by == "release":
+            words += ["--version", version, *(["--allow-yanked"] if allow_yanked else [])]
+    return ConfigError(
+        f"{text}. If it was renamed, run vth plugins remove {name} and then "
+        f"vth plugins install {new} {shlex.join(words)}"
+    )
 
 
 def _update_one(
@@ -118,6 +153,8 @@ def _update_one(
         return _doc("js-update", name, before, before, "unchanged", previous)
     if held.shape != "page":
         raise ConfigError(f"{held.where} holds a {held.shape}, not a page")
+    if held.name != _host().split_id(name)[1]:
+        raise _other_name(name, held, source.get("url"), wanted, commit, allow_yanked)
     progress("inspect", 20.0, "reading the source")
     args = plugin_address.stage_args(held)
     with stage(name, **args, source=held.source) as staged:
@@ -155,8 +192,9 @@ def _take(
     both = _host().valid_version(version) and _host().valid_version(current)
     if both and to is None and not named and version_key(version) < version_key(current):
         raise ConfigError(
-            f"the source of {name} holds {version}, which is older than {current}: "
-            "name it with --to to go back to it"
+            f"the source of {name} holds {version}, which is older than {current}: to go back to "
+            f"it, name the version, with vth plugins update {name} --version {version} or "
+            f"vth plugins js-update {name} --to {version}"
         )
     diff = _manifest_diff(previous, staged.manifest)
     if same:

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { assetParts } from "../../api/plugins-desktop";
 import { pluginKindOf, type CatalogItem, type CatalogVersion, type PluginsApi } from "../../api/plugins";
 import type { ProfileSource } from "../../api/profiles";
 import type { ProfileRow } from "../../design/contract/profiles";
@@ -7,23 +8,25 @@ import { Badge, Button, Card, Columns, EmptyState, Heading, KeyValue, Notice, Sc
 import { ErrorNotice } from "../overview/ErrorNotice";
 import { useResource } from "../shared/resource";
 import { permissionText } from "./change";
-import { entryLines, InstallMethod } from "./InstallMethod";
-import { actionFor, compareVersions, familyOf, isClickable, newestFirst, ownerOf, shortCommit, statusOf, type ItemStatus } from "./model";
+import { entryLines, InstallMethod, type InstallLines } from "./InstallMethod";
+import { actionFor, compareVersions, familyOf, isClickable, newestFirst, ownerOf, shortCommit, slugOf, statusOf, type ItemStatus } from "./model";
 import { PAIR_FIRST } from "./pairing";
 import type { PluginsContext } from "./Plugins";
 import { KindChip, OwnerBadge } from "./parts/Badges";
 import { HostChips, IconLine } from "./parts/Hosts";
 import { Cover, ShotViewer, type ShotItem } from "./parts/Pictures";
-import { ExtLink, MarkdownText, PlainText, pictureResolver } from "./parts/Words";
+import { parseReadme } from "./parts/readme";
+import { placedPictures, Readme } from "./parts/Readme";
+import { ExtLink, PlainText } from "./parts/Words";
 
 // The detail of one catalog item (PLG-30, the PLG-29 design; `/plugins?item=<id>&version=<v>`). The heading is the
-// shown name with the author's title under it. The left column says what it is (the owner's badge, the kind, how it
-// stands, its pictures, the summary) and, directly under that, how it is installed: the command the click runs and the
-// same thing by hand. Then the description in markdown (no HTML, pictures
-// only from the asset route), a profile's fields, the changelog as plain text, and what it needs. The right column is the install card (one primary action by state and the version) and the
-// facts. A kind that does not change by click here says why and keeps its command; nothing is a dead button.
+// shown name with the author's title under it. The left column says what it is: the owner's badge, the kind, how it stands
+// and the summary; the README of the version shown, with its pictures in place (FINAL-5112); the cover and the screenshots
+// the README does not place itself; a profile's fields; how it is installed, as the command the click runs and the same
+// thing by hand; the changelog as plain text, and what it needs. The right column is the install card (one primary action
+// by state and the version) and the facts. A kind that does not change by click here says why and keeps its command;
+// nothing is a dead button.
 
-export const DESCRIPTION_LIMIT = 8_000;
 export const CHANGELOG_LIMIT = 20_000;
 
 const BACK = "Back to the list";
@@ -84,9 +87,6 @@ export function Detail(props: DetailProps) {
 
 function Loaded(props: DetailProps & { item: CatalogItem }) {
   const { item, context } = props;
-  const text = useResource((signal) => props.api.entry(item.id, signal), { now: props.now });
-  const [shot, setShot] = useState(0);
-  const [open, setOpen] = useState({ description: false, changelog: false });
   const picked = chosenOf(item, props.version);
   const offer = context.offerOf(item);
   const name = shownName(item.id, item.tier);
@@ -101,65 +101,7 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
     );
   }
   const { row, missing } = picked;
-  const lines = entryLines(item, row.version, offer);
   const clickable = isClickable(offer);
-  const pictures: (ShotItem & { url: string | null })[] = [
-    ...(item.cover ? [{ id: "cover", name: "Cover", alt: item.cover.alt || `The cover of ${item.title}`, url: item.cover.url }] : []),
-    ...(text.state.data?.screenshots ?? []).map((image, at) => ({ id: `shot-${at + 1}`, name: `Screenshot ${at + 1}`, alt: image.alt, url: image.url })),
-  ];
-  const at = Math.min(shot, Math.max(0, pictures.length - 1));
-  const description = text.state.data?.description ?? null;
-  const changelog = text.state.data?.changelog ?? null;
-  const main = (
-    <Stack gap={5}>
-      <Stack gap={3}>
-        <Stack direction="row" gap={2} align="center" wrap>
-          <OwnerBadge tier={item.tier} />
-          <KindChip kind={pluginKindOf(item)} />
-          <Standing item={item} broken={context.broken.has(item.id)} />
-        </Stack>
-        {pictures.length > 0 ? (
-          <ShotViewer
-            label={`Pictures of ${name}`}
-            items={pictures}
-            active={at}
-            onSelect={setShot}
-            main={<Cover url={pictures[at]?.url ?? null} alt={pictures[at]?.alt ?? ""} size="hero" />}
-            thumb={(_one, index) => <Cover url={pictures[index]?.url ?? null} alt={pictures[index]?.alt ?? ""} size="shot" />}
-          />
-        ) : null}
-        {item.summary ? <Text>{item.summary}</Text> : null}
-      </Stack>
-      <InstallMethod lines={lines} clickable={clickable} copied={context.copied} onCopy={context.onCopy} />
-      {text.state.error && !text.state.data ? <ErrorNotice tone="warning" title="The description did not load" error={text.state.error} onRetry={text.retry} /> : null}
-      <Stack gap={2}>
-        <Heading level={2}>Description</Heading>
-        <Text size="sm" tone="muted">{`Markdown, up to ${DESCRIPTION_LIMIT.toLocaleString("en-US")} characters. No HTML or script in it is run; a link opens only an https address.`}</Text>
-        {text.state.data === null && !text.state.error ? <Skeleton label="Loading the description" shape="text" rows={3} /> : null}
-        {text.state.data && description === null ? <Text tone="muted">The author wrote no description.</Text> : null}
-        {description !== null ? (
-          <MarkdownText
-            label="Description"
-            text={description}
-            limit={DESCRIPTION_LIMIT}
-            pictureOf={pictureResolver(pictures.flatMap((picture) => (picture.url ? [picture.url] : [])))}
-            expanded={open.description}
-            onToggle={() => setOpen({ ...open, description: !open.description })}
-          />
-        ) : null}
-      </Stack>
-      {pluginKindOf(item) === "profile" ? <ProfileFacts item={item} read={props.api.profiles} now={props.now} /> : null}
-      <Stack gap={2}>
-        <Heading level={2}>Changelog</Heading>
-        <Text size="sm" tone="muted">{`Plain text, up to ${CHANGELOG_LIMIT.toLocaleString("en-US")} characters in all.`}</Text>
-        {text.state.data && changelog === null ? <Text tone="muted">The author wrote no changelog.</Text> : null}
-        {changelog !== null ? (
-          <PlainText label="Changelog" text={changelog} limit={CHANGELOG_LIMIT} expanded={open.changelog} onToggle={() => setOpen({ ...open, changelog: !open.changelog })} />
-        ) : null}
-      </Stack>
-      <Needs item={item} />
-    </Stack>
-  );
   return (
     <Screen title={name} subtitle={item.title} back={back}>
       <Stack gap={4}>
@@ -168,10 +110,79 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
             {`${name} has no such version, so the latest, ${item.latest}, is shown.`}
           </Notice>
         ) : null}
-        <Columns ratio="2:1" main={main} side={<Side {...props} row={row} clickable={clickable} pair={offer.state === "pair"} pin={offer.state === "click"} reason={"reason" in offer ? offer.reason : null} />} />
+        <Columns
+          ratio="2:1"
+          // Another version is another README: the key asks for it again and drops an answer that comes late.
+          main={<About key={row.version} {...props} name={name} version={row.version} lines={entryLines(item, row.version, offer)} clickable={clickable} />}
+          side={<Side {...props} row={row} clickable={clickable} pair={offer.state === "pair"} pin={offer.state === "click"} reason={"reason" in offer ? offer.reason : null} />}
+        />
       </Stack>
       {context.dialog}
     </Screen>
+  );
+}
+
+/** The left column: what one version of the item is, in the words and the pictures of its author. */
+function About({ item, context, api, now, name, version, lines, clickable }: Omit<DetailProps, "version"> & { item: CatalogItem; name: string; version: string; lines: InstallLines; clickable: boolean }) {
+  const entry = useResource((signal) => api.entry(item.id, { version, signal }), { now });
+  const [shot, setShot] = useState(0);
+  const [open, setOpen] = useState(false);
+  const { data } = entry.state;
+  const written = data?.description ?? null;
+  const tree = useMemo(
+    () => (written === null || written.trim() === "" ? null : parseReadme(written, [item.name, item.title, name, slugOf(item.id), item.id])),
+    [written, item.name, item.title, item.id, name],
+  );
+  // The catalog's pictures and the README's have one path in the repository, each at its own revision.
+  const pathOf = (url: string) => assetParts(url)?.[2] ?? url;
+  const placed = new Set(tree ? placedPictures(tree, data?.readme?.pictures ?? []).map((picture) => pathOf(picture.url)) : []);
+  const pictures: (ShotItem & { url: string })[] = [
+    ...(item.cover ? [{ id: "cover", name: "Cover", alt: item.cover.alt || `The cover of ${item.title}`, url: item.cover.url }] : []),
+    ...(data?.screenshots ?? []).map((image, at) => ({ id: `shot-${at + 1}`, name: `Screenshot ${at + 1}`, alt: image.alt, url: image.url })),
+  ].filter((picture) => !placed.has(pathOf(picture.url)));
+  const at = Math.min(shot, Math.max(0, pictures.length - 1));
+  // Without a README nobody knows what the change log says, so the page does not say there is none.
+  const logged = data !== null && (data.readme?.state ?? "ready") === "ready";
+  const changelog = data?.changelog ?? null;
+  return (
+    <Stack gap={5}>
+      <Stack gap={3}>
+        <Stack direction="row" gap={2} align="center" wrap>
+          <OwnerBadge tier={item.tier} />
+          <KindChip kind={pluginKindOf(item)} />
+          <Standing item={item} broken={context.broken.has(item.id)} />
+        </Stack>
+        {item.summary ? <Text>{item.summary}</Text> : null}
+      </Stack>
+      <Readme entry={entry} tree={tree} version={version} />
+      {pictures.length > 0 ? (
+        <ShotViewer
+          label={`Pictures of ${name}`}
+          items={pictures}
+          active={at}
+          onSelect={setShot}
+          main={<Cover url={pictures[at]?.url ?? null} alt={pictures[at]?.alt ?? ""} size="hero" />}
+          thumb={(_one, index) => <Cover url={pictures[index]?.url ?? null} alt={pictures[index]?.alt ?? ""} size="shot" />}
+        />
+      ) : null}
+      {pluginKindOf(item) === "profile" ? <ProfileFacts item={item} read={api.profiles} now={now} /> : null}
+      <Stack gap={2}>
+        <Heading level={2}>How to install</Heading>
+        <InstallMethod lines={lines} clickable={clickable} copied={context.copied} onCopy={context.onCopy} />
+      </Stack>
+      {logged ? (
+        <Stack gap={2}>
+          <Heading level={2}>Changelog</Heading>
+          <Text size="sm" tone="muted">{`Plain text, up to ${CHANGELOG_LIMIT.toLocaleString("en-US")} characters in all.`}</Text>
+          {changelog === null ? (
+            <Text tone="muted">The author wrote no changelog.</Text>
+          ) : (
+            <PlainText label="Changelog" text={changelog} limit={CHANGELOG_LIMIT} expanded={open} onToggle={() => setOpen(!open)} />
+          )}
+        </Stack>
+      ) : null}
+      <Needs item={item} />
+    </Stack>
   );
 }
 

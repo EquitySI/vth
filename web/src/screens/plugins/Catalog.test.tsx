@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
-import type { CatalogEntryText, PluginsApi } from "../../api/plugins";
-import { LanguageProvider } from "../../i18n";
+import type { CatalogEntryText, CatalogItem, PluginsApi } from "../../api/plugins";
+import { LanguageProvider, translate } from "../../i18n";
 import { NO_ADDRESS, NO_FILTERS, pluginsAddress, readPluginsAddress } from "./address";
 import { chipsOf, filterCatalog, NoMatch, rowCover, without } from "./Catalog";
 import { chosenOf, Detail } from "./Detail";
@@ -93,6 +93,24 @@ describe("the install lines", () => {
     expect(entryLines(BUILT_IN, "1.0.0", offerOf(offers(), "profile")).manual.map((line) => line.text)).toEqual(["Part of vth. Nothing to install."]);
   });
 
+  it("name the src folder and the commit of the version for a package and a profile of a version 3 catalog", () => {
+    const at = (one: CatalogItem, folder: string): CatalogItem => ({ ...one, folder: null, versions: one.versions.map((row) => ({ ...row, folder, commit: SHA2 })) });
+    const exec = entryLines(at(EXEC, "execution/equitysi/exec"), "0.1.0", offerOf(offers(), "python"));
+    expect(exec.manual.map((line) => line.text)).toEqual([
+      `python -m pip install --no-deps "equitysi.exec @ git+https://github.com/EquitySI/vth-community@${SHA2}^0#subdirectory=execution/equitysi/exec"`,
+      "vth plugins list",
+    ]);
+    // The version's folder wins over the item's, which is that of the latest.
+    const old = { ...at(EXEC, "execution/equitysi/exec"), folder: "elsewhere" };
+    expect(entryLines(old, "0.1.0", offerOf(offers(), "python")).manual[0]?.text).toContain("#subdirectory=execution/equitysi/exec\"");
+    const tight = entryLines(at(TIGHT, "profile/kimnt93/vn-tight/src"), "1.0.0", offerOf(offers(), "profile"));
+    expect(tight.manual.map((line) => line.text)).toEqual([
+      "Copy the object under profile, not the whole file, from profile/kimnt93/vn-tight/src/profile.yaml of the community repository at commit 0123456 to your profiles folder as <market_id>.yaml, with the market_id it names, then run",
+      "vth profiles validate <market_id>",
+    ]);
+    for (const { text } of tight.manual.slice(0, 1)) expect(translate(text, "vi")).toMatch(/^Chép đối tượng dưới profile, .*profile\/kimnt93\/vn-tight\/src\/profile\.yaml.* 0123456 /);
+  });
+
   it("say why the command cannot work here, and keep it", () => {
     const noGit = offers({ git: null, kinds: { ...offers().kinds, js: { changes: "terminal", reason: "no_git", message: "x" } } });
     const lines = entryLines(YAHOO, "1.1.0", offerOf(noGit, "js"));
@@ -180,10 +198,11 @@ function detail(at: string, entry: CatalogEntryText = text(), data: Parameters<t
 const where = () => screen.getByTestId("where").textContent;
 
 describe("the detail", () => {
-  it("shows the author's text as text: a <script> is letters on the page", async () => {
+  it("shows the author's text as text: a <script> is nowhere on the page, and a note says so", async () => {
     detail(`/plugins?item=${YAHOO.id}`);
-    const description = await screen.findByText(/<script>alert\("not run"\)<\/script>/);
-    expect(description.textContent).toContain("<b>not bold</b>");
+    const description = await screen.findByText(/^not bold Second line\.$/);
+    expect(document.body.textContent).not.toContain("not run");
+    expect(within(description.closest("section") as HTMLElement).getByText("HTML in this README is not shown.")).toBeInTheDocument();
     expect(document.querySelector("main script, [role=main] script")).toBeNull();
     expect(document.body.querySelectorAll("b").length).toBe(0);
     expect(screen.getByText(/1\.1\.0: faster\./)).toBeInTheDocument();
@@ -224,7 +243,7 @@ describe("the detail", () => {
     const heading = await screen.findByRole("heading", { level: 1, name: "yahoo-chart" });
     expect(document.title).toBe("yahoo-chart - Vector Trading");
     const pictures = await screen.findByRole("figure", { name: /^Pictures of yahoo-chart/ });
-    const order = [heading, screen.getByText("Yahoo chart"), screen.getAllByText("Official - EquitySI")[0] as HTMLElement, pictures];
+    const order = [heading, await screen.findByText("Yahoo chart"), screen.getAllByText("Official - EquitySI")[0] as HTMLElement, pictures];
     for (const [at, one] of order.slice(1).entries()) {
       expect((order[at] as HTMLElement).compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
