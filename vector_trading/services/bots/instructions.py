@@ -32,6 +32,7 @@ from vector_trading.services.bots.content import (
 from vector_trading.services.bots.demo_trade import can_trade
 from vector_trading.services.bots.departments import Departments
 from vector_trading.services.bots.errors import (
+    BotError,
     BotForbidden,
     BotInvalid,
     BotNotFound,
@@ -338,6 +339,20 @@ def _write_if_changed(target: Path, data: bytes) -> None:
         atomic_write(target, data)
 
 
+def _offers_trading(root: Path, bot_id: str) -> bool:
+    """Whether the bot reads the platform and a demo account can trade (Spec 31 section 2.6).
+
+    It loads the code of the connectors, a second or more in a new process, so it is asked before
+    :func:`bots_lock` is taken: every bot shares that lock, and turns that start together would
+    wait for one another until it gives up.
+    """
+    try:
+        access = load_bot(bot_dir(root, bot_id)).platform_access
+    except BotError:  # the caller loads the bot again and says what is wrong
+        return False
+    return access == "read" and can_trade(root.parent)
+
+
 def materialize(root: Path, bot_id: str, file: str) -> str | None:
     """Write ``AGENTS.md`` and the instruction file of one bot; return a notice, or ``None``.
 
@@ -348,6 +363,7 @@ def materialize(root: Path, bot_id: str, file: str) -> str | None:
     6.2 is returned. Files are written only when the content differs.
     """
     name = _instruction_file(file)
+    offers_trading = _offers_trading(root, bot_id)
     with bots_lock(root):
         migrate_bot(root, bot_id)
         directory = bot_dir(root, bot_id)
@@ -394,7 +410,7 @@ def materialize(root: Path, bot_id: str, file: str) -> str | None:
             role=info.role,
             department=department,
             builtins=effective,
-            demo_account=bot.platform_access == "read" and can_trade(root.parent),
+            demo_account=bot.platform_access == "read" and offers_trading,
         )
         agents = compose_agents(user, tail)
         _write_if_changed(directory / AGENTS_FILE, agents.encode("utf-8"))

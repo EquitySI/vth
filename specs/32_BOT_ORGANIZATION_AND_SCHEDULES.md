@@ -1519,7 +1519,8 @@ class Claim:
 class Runner:   # implements scheduler.RunExecutor structurally
     def __init__(self, home: Path, clock: Callable[[], datetime], *,
                  spawn: Spawn = spawn_pbt, cancel: Any = None,
-                 on_event: Callable[[dict[str, Any]], None] | None = None) -> None
+                 on_event: Callable[[dict[str, Any]], None] | None = None,
+                 pause: Callable[[], float] = _pause_seconds) -> None   # the wait of step 8a
 
 Spawn = Callable[[list[str], dict[str, str], bytes], Child]
 class Child(Protocol):
@@ -1569,6 +1570,22 @@ class Child(Protocol):
    and gets the alert too. The scheduler does not run the turn again. A line that asks for the help
    of an order command is no order: the guard writes it as `<path> --help`, so it neither fails the
    run nor raises the alert, whatever its answer or exit code was.
+   a. **A turn that did not begin** (FINAL-59). A child that ends with `BOT_BUSY` because it could not
+      take the bots lock ([Spec 31](31_BOT_MODE.md) section 2.6) is followed by another one, at most
+      2 more times, each after a random wait between 1 and 5 s. It stays one run with one record, and
+      the deadline of step 7 counts from the first start; a wait that would pass it is not begun.
+      The next child is started only when it is certain that no turn began: the child exited with an
+      error, its output was read to the end and holds nothing but the `start` line that names the
+      command and that one `error`, and no chat session of this schedule got a message since the run
+      started (the message is stored before the harness starts). Any doubt means no second start, and
+      a turn that began is never repeated (`AGT-R4`, [Spec 43](43_LOGIC_PROOF.md) section 3.4).
+      A cancel during the wait ends the run as in step 7. A shutdown of the scheduler, and a schedule
+      that was changed, paused, deleted or switched off with the home meanwhile, end it with the
+      `BOT_BUSY` of the last child. None of them starts anything.
+   b. **The alert of a lost turn**. An agent run that ends `failed` although it is certain that its turn
+      did not begin (the last `BOT_BUSY`, a harness that is not installed, a schedule that cannot be
+      read) raises one alert `run_failed` with the bot, the schedule and the error code. A turn that
+      starts at the second or third try raises none, and neither does a cancel.
 9. Final line, state update, one audit line (13.4), release the claim, `on_event({"event": "run",
    "run": <final RunInfo>})` when set.
 

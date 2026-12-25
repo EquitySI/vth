@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders (FINAL-54, FINAL-58), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501) |
 | **Code** | `logic.json`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -148,9 +148,11 @@ above 0 for a write.
 | `AGT-R1` | An agent's order or cancel reaches a venue only if the stored account is proved to be a demo account when the scope decides and again when the write leaves, with `VT_DEMO_ONLY` on, off or unset |
 | `AGT-R2` | For an account that is not proved to be a demo account the scope's answer to `connectors submit`, `connectors cancel`, `connectors halt`, `live run` and `exec run`, and to `connectors orders`, `connectors fills`, `connectors positions`, `connectors account` and `connectors log`, is the one without the demo rule, for every caller and origin; an answer that differs lets the command run on the demo account it names and on no other, or prints the help of one of the first five, which opens no account. A line that names the account twice keeps the earlier answer too. The instructions of a bot offer trading only while a proved demo account with a cap is stored |
 | `AGT-R3` | A scheduled turn in which an order command was refused or failed raises exactly one alert, whatever the number of commands, and its run is not `ok`. A turn without one raises none and keeps its status. A line that asks for the help of an order command is no order command |
+| `AGT-R4` | A scheduled turn that began is never started again. A run starts a second or third child only after one that ended with `BOT_BUSY`, wrote nothing but the name of its command and that error, and stored no message in a chat session of the schedule; any doubt means no second start, and a run has at most 3 starts and one record |
 
-The states of AGT-R1 and AGT-R3 are few, so their tests run every one: each way an account stops being
-a demo account, before the call and during each request of it. The command lines of AGT-R2 are drawn, and
+The states of AGT-R1, AGT-R3 and AGT-R4 are few, so their tests run every one: each way an account stops
+being a demo account, before the call and during each request of it; and each kind of line, exit and stored
+message a child can leave, as the first, second and third start of a run. The command lines of AGT-R2 are drawn, and
 the command's own parser says what each of them would do. Not covered: a venue's own behaviour, a change
 while the write is on its way, and a change between the scope's check and a read.
 

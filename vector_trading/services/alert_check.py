@@ -10,7 +10,8 @@ producer.
 :func:`scheduled_sign_in` is the alert of a scheduled ``vth connectors auth`` that ends waiting for
 a code (Spec 33 section 5.1): one per scheduled run, "DNSE needs your code".
 :func:`scheduled_order_refused` is the alert of an agent's scheduled turn with an order command
-that was refused or failed: one per run too.
+that was refused or failed, and :func:`scheduled_turn_lost` that of a turn that did not start: one
+per run too.
 
 The third producer is :func:`check_sessions`, run by :class:`AlertCheckThread` while ``vth serve``
 runs: an account that signed in before, whose stored session has expired and whose connector
@@ -39,6 +40,7 @@ __all__ = [
     "connector_alerts",
     "scheduled_order_refused",
     "scheduled_sign_in",
+    "scheduled_turn_lost",
 ]
 
 logger = logging.getLogger(__name__)
@@ -159,6 +161,26 @@ def scheduled_order_refused(
         run=run,
     )
     return message
+
+
+def scheduled_turn_lost(
+    alerts: AlertStore, bot: str, schedule: str, code: str | None, run: str
+) -> None:
+    """The one alert of the scheduled run ``run`` that failed because its turn did not start."""
+    reason = (
+        "Other vth processes kept the bots busy." if code == "BOT_BUSY" else f"The error is {code}."
+    )
+    alerts.record(
+        "run_failed",
+        "warning",
+        f"{bot}/{schedule}",
+        run,
+        "/bots/schedules",
+        f"{bot}: a scheduled turn did not start",
+        f"The turn of bot {bot} in schedule {schedule} did not start, so it did nothing. {reason}",
+        {"run_kind": "schedule", "bot": bot, "schedule": schedule, "code": code},
+        run=run,
+    )
 
 
 def connector_alerts(alerts: AlertStore) -> OnAlert:

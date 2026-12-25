@@ -10,7 +10,9 @@ The child is the user's own ``vth``: the bot scope applies to the turn because t
 harness with ``VT_BOT_ID`` and ``VT_BOT_ORIGIN=schedule``. The runner itself never loads an agent
 harness and never writes the prompt into an argv, a log line or a run record. A turn in which an
 order command was refused or failed does not end ``ok``: the run fails with
-``SCHEDULE_ORDER_REFUSED`` and raises one alert (FINAL-54).
+``SCHEDULE_ORDER_REFUSED`` and raises one alert (FINAL-54). A turn that certainly did not begin,
+because the bots lock was busy, is started again, at most twice; one that began never is
+(FINAL-59). A turn that did not start at all raises one alert.
 
 A command schedule runs through :class:`CommandRunner`: the same claim, run lines, state update and
 audit line, plus the command's exit code and its run log in the final line. When its schedule names
@@ -23,13 +25,14 @@ import json
 import logging
 import os
 import queue
+import random
 import subprocess
 import sys
 import threading
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Final, Protocol
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol
 
 from vector_trading.connectors import trail
 from vector_trading.services.bots._lock import FileLock
@@ -57,6 +60,9 @@ from vector_trading.services.bots.schedule_model import (
 )
 from vector_trading.services.bots.schedule_store import ScheduleStore
 
+if TYPE_CHECKING:
+    from vector_trading.services.alerts import AlertStore
+
 __all__ = ["Child", "Runner", "Spawn", "spawn_pbt"]
 
 _LOG = logging.getLogger("vector_trading.schedules")
@@ -66,6 +72,10 @@ _POLL_SECONDS: Final = 0.05
 _READER_GRACE_SECONDS: Final = 2.0
 _STDERR_TAIL_CHARS: Final = 2_000
 _STDERR_BUFFER_BYTES: Final = 8_192
+#: How often one run starts its turn at most, and the wait between two starts (section 8.7).
+MAX_STARTS: Final = 3
+PAUSE_SECONDS: Final = (1.0, 5.0)
+_CANCELLED: Final = {"code": "CANCELLED", "message": "the run was cancelled"}
 _REMOVED_ENV: Final = ("VT_BOT_ID", "VT_BOT_DIR", "VT_BOT_ORIGIN", "VT_CANCEL_FILE")
 
 
@@ -188,6 +198,22 @@ def _base_argv() -> list[str]:
     return [sys.executable, "-m", "vector_trading.cli.main"]
 
 
+class _Turn(NamedTuple):
+    """How a turn ended, and whether it began; ``began`` is true in any doubt."""
+
+    status: str
+    error: dict[str, str] | None
+    session_id: str | None = None
+    message_id: str | None = None
+    harness: str | None = None
+    began: bool = True
+
+
+def _pause_seconds() -> float:
+    """The wait before a turn is started again: random, so that turns do not meet a second time."""
+    return random.uniform(*PAUSE_SECONDS)  # noqa: S311 - a wait, not a secret
+
+
 class Runner:
     """Run one schedule as a ``chat send`` subprocess (Spec 32 sections 8.5 to 8.7)."""
 
@@ -201,6 +227,7 @@ class Runner:
         on_event: Callable[[dict[str, Any]], None] | None = None,
         commands: CommandRunner | None = None,
         dispatch: Any = None,
+        pause: Callable[[], float] = _pause_seconds,
     ) -> None:
         self.home = Path(home)
         self.root = bots_root(self.home)
@@ -212,10 +239,12 @@ class Runner:
         self.audit = BotAudit(self.root, clock)
         self.commands = commands
         self.dispatch = dispatch
+        self._pause = pause
         self._detach = threading.Event()
 
     def shutdown(self) -> None:
-        """The scheduler stops: the runs on a worker go on there and recovery takes their end."""
+        """The scheduler stops: the runs on a worker go on there and recovery takes their end, and
+        a turn that has not begun is not started again."""
         self._detach.set()
 
     def _kind_of(self, request: RunRequest) -> str:
@@ -440,6 +469,8 @@ class Runner:
         harness: str | None = None
         exit_code: int | None = None
         log: str | None = None
+        # Whether an agent's turn began. A command run has none, and none is reported lost.
+        began = started.get("kind") != "agent"
         if (
             schedule is not None
             and bot is not None
@@ -466,19 +497,15 @@ class Runner:
                 outcome.log,
             )
         elif schedule is not None and bot is not None and error is None:
-            prompt = str(schedule["prompt"])
-            argv = self._argv(request, schedule)
-            child_env = self._environment()
             since = format_audit_timestamp(self._clock())
-            try:
-                child = self._spawn(argv, child_env, prompt.encode("utf-8"))
-            except Exception as exc:
-                error = {"code": "SCHEDULE_FAILED", "message": str(exc)}
-            else:
-                status, error, session_id, message_id, harness = self._run_child(child, schedule)
-                refused_order = self._refused_order(request, str(started["run_id"]), since)
-                if refused_order is not None and status == "ok":
-                    status, error = "failed", refused_order
+            turn = self._turn(request, schedule)
+            status, error, session_id, message_id, harness, began = turn
+            refused_order = self._refused_order(request, str(started["run_id"]), since)
+            if refused_order is not None and status == "ok":
+                status, error = "failed", refused_order
+            began = began or refused_order is not None
+        if status == "failed" and not began and error is not None and error != _CANCELLED:
+            self._report_lost(request, str(started["run_id"]), error["code"])
 
         finished_at = _timestamp(self._clock)
         final_record: dict[str, Any] = {key: started.get(key) for key in RUN_FIELDS}
@@ -574,12 +601,85 @@ class Runner:
         env["PYTHONIOENCODING"] = "utf-8"
         return env
 
-    def _run_child(
-        self,
-        child: Child,
-        schedule: dict[str, Any],
-    ) -> tuple[str, dict[str, str] | None, str | None, str | None, str | None]:
-        """The status, error, session, message and harness of the turn, from its events."""
+    def _turn(self, request: RunRequest, schedule: dict[str, Any]) -> _Turn:
+        """Run the turn, and start it again while the bots lock kept it from beginning.
+
+        A second child is started only when it is certain that no turn began: the first one ended
+        with ``BOT_BUSY``, sent nothing of an agent (``began``), and no message was stored in a
+        chat session of this schedule. The message comes before the harness, so a turn that could
+        have sent an order left one. Any doubt ends the run.
+        """
+        argv, env = self._argv(request, schedule), self._environment()
+        prompt = str(schedule["prompt"]).encode("utf-8")
+        minutes = int(schedule["timeout_minutes"])
+        deadline = self._clock() + timedelta(minutes=minutes)
+        spoken = self._spoken(request)
+        starts = 0
+        while True:
+            starts += 1
+            try:
+                child = self._spawn(argv, env, prompt)
+            except Exception as exc:
+                # Only the operating system's own refusal says that no process was made.
+                error = {"code": "SCHEDULE_FAILED", "message": str(exc)}
+                return _Turn("failed", error, began=not isinstance(exc, OSError))
+            turn = self._run_child(child, deadline, minutes)
+            if not turn.began and (spoken is None or self._spoken(request) != spoken):
+                turn = turn._replace(began=True)
+            busy = turn.error is not None and turn.error["code"] == "BOT_BUSY"
+            if turn.began or not busy or starts == MAX_STARTS:
+                return turn
+            if not self._may_start_again(request, schedule, deadline):
+                return turn._replace(error=dict(_CANCELLED)) if self._cancelled() else turn
+            _LOG.info("the turn did not begin: %s %s", request.bot_id, request.schedule_id)
+
+    def _cancelled(self) -> bool:
+        return bool(getattr(self.cancel, "cancelled", False))
+
+    def _spoken(self, request: RunRequest) -> frozenset[str] | None:
+        """The chat sessions of the schedule that hold a message, each one a turn that began;
+        ``None`` when they cannot be read."""
+        from vector_trading.services.chat import ChatStore, get_db_path
+
+        path = get_db_path(self.home)
+        try:
+            if not path.exists():
+                return frozenset()
+            sessions = ChatStore(path).list_sessions(limit=sys.maxsize, bot_id=request.bot_id)
+        except Exception as exc:
+            _LOG.warning("the chat sessions were not read: %s", type(exc).__name__)
+            return None
+        return frozenset(
+            session.id
+            for session in sessions
+            if session.schedule_id == request.schedule_id and session.message_count
+        )
+
+    def _may_start_again(
+        self, request: RunRequest, schedule: dict[str, Any], deadline: datetime
+    ) -> bool:
+        """Wait a moment; whether the run may still start its turn after it.
+
+        Not after a cancel or a shutdown, not past the time limit of the run, and not when the
+        schedule was changed, paused or switched off while nothing ran.
+        """
+        left = self._pause()
+        if self._clock() + timedelta(seconds=left) >= deadline:
+            return False
+        while left > 0 and not self._cancelled() and not self._detach.is_set():
+            self._detach.wait(min(left, _POLL_SECONDS))
+            left -= _POLL_SECONDS
+        if self._cancelled() or self._detach.is_set() or self._clock() >= deadline:
+            return False
+        try:
+            now = self.store.get(request.bot_id, request.schedule_id)
+            wanted = request.trigger != "schedule" or bool(self.store.settings()["enabled"])
+        except Exception:
+            return False
+        return wanted and {**now, "state": None} == {**schedule, "state": None}
+
+    def _run_child(self, child: Child, deadline: datetime, timeout_minutes: int) -> _Turn:
+        """The outcome of one child, from its events."""
         events: queue.Queue[dict[str, Any] | None] = queue.Queue()
 
         def read() -> None:
@@ -588,23 +688,22 @@ class Runner:
                     try:
                         payload = json.loads(line)
                     except (json.JSONDecodeError, TypeError):
-                        continue
-                    if isinstance(payload, dict):
-                        events.put(payload)
+                        payload = None
+                    # What cannot be read may be a word of the agent: an event without a name.
+                    events.put(payload if isinstance(payload, dict) else {})
             except Exception:
                 _LOG.debug("the run's stdout reader stopped", exc_info=True)
+                events.put({})
             finally:
                 events.put(None)
 
         reader = threading.Thread(target=read, name="vt-schedule-stdout", daemon=True)
         reader.start()
-        timeout_minutes = int(schedule["timeout_minutes"])
-        deadline = self._clock() + timedelta(minutes=timeout_minutes)
         timed_out = False
         cancelled = False
         exit_code: int | None = None
         while True:
-            if bool(getattr(self.cancel, "cancelled", False)):
+            if self._cancelled():
                 cancelled = True
                 child.kill_tree()
                 break
@@ -623,13 +722,19 @@ class Runner:
         harness: str | None = None
         error: dict[str, str] | None = None
         result_seen = False
+        read_to_the_end = False
+        said: list[Any] = []
         while True:
             try:
                 event = events.get_nowait()
             except queue.Empty:
                 break
             if event is None:
+                read_to_the_end = True
                 continue
+            # Every ``vth`` command names itself first; the start of a turn has a session.
+            if event.get("event") != "start" or not event.keys() <= {"event", "command"}:
+                said.append(event.get("event"))
             session = event.get("session")
             if isinstance(session, dict) and isinstance(session.get("harness"), str):
                 harness = session["harness"]
@@ -656,38 +761,23 @@ class Runner:
                         "message": str(payload.get("message", "")),
                     }
 
+        status = "failed"
         if cancelled:
-            return (
-                "failed",
-                {"code": "CANCELLED", "message": "the run was cancelled"},
-                session_id,
-                message_id,
-                harness,
-            )
-        if timed_out:
-            return (
-                "timeout",
-                {
-                    "code": "SCHEDULE_TIMEOUT",
-                    "message": (
-                        f"the run took longer than {timeout_minutes} minutes and was stopped"
-                    ),
-                },
-                session_id,
-                message_id,
-                harness,
-            )
-        if error is not None:
-            return "failed", error, session_id, message_id, harness
-        if exit_code == 0 and result_seen:
-            return "ok", None, session_id, message_id, harness
-        return (
-            "failed",
-            {"code": "SCHEDULE_FAILED", "message": child.stderr_tail()},
-            session_id,
-            message_id,
-            harness,
-        )
+            error = dict(_CANCELLED)
+        elif timed_out:
+            status = "timeout"
+            error = {
+                "code": "SCHEDULE_TIMEOUT",
+                "message": f"the run took longer than {timeout_minutes} minutes and was stopped",
+            }
+        elif error is None and exit_code == 0 and result_seen:
+            status = "ok"
+        elif error is None:
+            error = {"code": "SCHEDULE_FAILED", "message": child.stderr_tail()}
+        # Certain that no turn began: the child failed by itself, all it wrote was read, and that
+        # was its own start line and at most the one error it ended with.
+        nothing = read_to_the_end and exit_code not in (None, 0) and said in ([], ["error"])
+        return _Turn(status, error, session_id, message_id, harness, began=not nothing)
 
     def _refused_order(self, request: RunRequest, run_id: str, since: str) -> dict[str, str] | None:
         """The error of a turn whose order commands did not all go through, after its one alert.
@@ -713,11 +803,9 @@ class Runner:
                 return None
             command = str(failed[-1]["command"]) if failed else "order"
             from vector_trading.services.alert_check import scheduled_order_refused
-            from vector_trading.services.alerts import AlertStore
-            from vector_trading.services.settings import load_settings
 
             message = scheduled_order_refused(
-                AlertStore(load_settings(self._environment()).db_path, self._clock),
+                self._alerts(),
                 bot,
                 request.schedule_id,
                 command,
@@ -728,6 +816,21 @@ class Runner:
             _LOG.warning("the orders of run %s were not checked: %s", run_id, type(exc).__name__)
             return None
         return {"code": "SCHEDULE_ORDER_REFUSED", "message": message}
+
+    def _alerts(self) -> AlertStore:
+        from vector_trading.services.alerts import AlertStore
+        from vector_trading.services.settings import load_settings
+
+        return AlertStore(load_settings(self._environment()).db_path, self._clock)
+
+    def _report_lost(self, request: RunRequest, run_id: str, code: str) -> None:
+        """The one alert of a run that failed because its turn did not start."""
+        try:
+            from vector_trading.services.alert_check import scheduled_turn_lost
+
+            scheduled_turn_lost(self._alerts(), request.bot_id, request.schedule_id, code, run_id)
+        except Exception as exc:
+            _LOG.warning("the lost run %s raised no alert: %s", run_id, type(exc).__name__)
 
     # -- final state and audit -----------------------------------------------------------------
 

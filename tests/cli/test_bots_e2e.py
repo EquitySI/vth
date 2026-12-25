@@ -494,3 +494,82 @@ def test_the_same_turn_on_a_live_account_reads_nothing_and_raises_one_alert(
     assert (alert["kind"], alert["ref"], alert["count"]) == ("run_failed", run["run_id"], 1)
     told_so = (desk.home / "bots" / bot / "CLAUDE.md").read_text(encoding="utf-8")
     assert "vth connectors submit" not in told_so
+
+
+# -- a scheduled turn that waits for the bots lock (FINAL-59) ------------------------------------------
+
+#: Asked for its version, the last thing before the turn needs the lock, the harness names the ``vth``
+#: that asks and waits until another process holds the lock. Only the first ``vth`` waits.
+SLOW_VERSION = """if "--version" in sys.argv and not os.path.exists(@ASKED@):
+    import time
+
+    with open(@ASKED@ + ".new", "w", encoding="utf-8") as asked:
+        asked.write(str(os.getppid()))
+    os.rename(@ASKED@ + ".new", @ASKED@)
+    for _ in range(150):
+        if os.path.exists(@HELD@):
+            break
+        time.sleep(0.01)
+if "--version" in sys.argv:
+"""
+
+#: Holds the bots lock from that moment until the ``vth`` that asked is gone, so longer than the lock's
+#: own limit: that ``vth`` gave up.
+HOLDER = """
+import os, pathlib, sys, time
+from vector_trading.services.bots._lock import bots_lock
+
+root, asked, held = map(pathlib.Path, sys.argv[1:])
+end = time.monotonic() + 100
+print("ready", flush=True)
+while not asked.exists() and time.monotonic() < end:
+    time.sleep(0.005)
+with bots_lock(root):
+    since = time.monotonic()
+    held.touch()
+    while time.monotonic() < end:
+        try:
+            os.kill(int(asked.read_text()), 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.02)
+print(time.monotonic() - since)
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the holder asks for a process by its number")
+def test_a_due_turn_that_the_lock_kept_waiting_starts_afterwards_and_sends_its_order_once(
+    tmp_path: Path,
+) -> None:
+    desk = _Desk(tmp_path, "trader", [SUBMIT])
+    asked, held, program = (tmp_path / name for name in ("asked", "held", "claude.py"))
+    slow = SLOW_VERSION.replace("@ASKED@", repr(str(asked))).replace("@HELD@", repr(str(held)))
+    script = program.read_text(encoding="utf-8")
+    assert script.count('if "--version" in sys.argv:\n') == 1
+    program.write_text(script.replace('if "--version" in sys.argv:\n', slow), encoding="utf-8")
+    due_at = desk.vth("bots", "schedules", "show", "trader", "trade")["data"]["next_run_at"]
+
+    with subprocess.Popen(
+        [sys.executable, "-c", HOLDER, str(desk.home / "bots"), str(asked), str(held)],
+        cwd=str(REPO_ROOT), stdout=subprocess.PIPE, text=True,
+    ) as holder:  # fmt: skip
+        assert holder.stdout is not None
+        assert holder.stdout.readline() == "ready\n"
+        report = desk.vth("bots", "schedules", "run-due", "--now", due_at)["data"]
+        assert float(holder.stdout.readline()) >= 5.0
+
+    (run,) = report["started"]
+    assert (run["trigger"], run["status"], run["error"]) == ("schedule", "ok", None)
+    assert desk.sent() == ["POST demo-api.binance.com /api/v3/order"]
+    items = desk.vth("connectors", "log", ACCOUNT)["data"]["items"]
+    (sent,) = [item for item in items if item["kind"] == "sent"]
+    assert (sent["schedule"], sent["run"]) == ("trade", run["run_id"])
+    runs = desk.vth("bots", "schedules", "runs", "trader", "trade")["data"]["items"]
+    assert [item["run_id"] for item in runs] == [run["run_id"]]
+    assert desk.vth("alerts", "list")["data"]["items"] == []
+
+    # Two starts: the first one left a session without a message, the second one had the turn.
+    sessions = desk.vth("chat", "sessions", "list")["data"]["items"]
+    assert sorted(item["message_count"] for item in sessions) == [0, 2]
+    # Nothing is left to do for the same fire time.
+    assert desk.vth("bots", "schedules", "run-due", "--now", due_at)["data"]["started"] == []
