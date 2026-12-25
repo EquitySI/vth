@@ -11,7 +11,8 @@ from __future__ import annotations
 import json
 import sys
 import threading
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -19,6 +20,8 @@ from typing import Any, Literal
 import pytest
 
 from vector_trading import _core
+from vector_trading.services.alerts import AlertStore
+from vector_trading.services.bots import schedule_runner
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.paths import lock_path, runs_file, schedule_file
 from vector_trading.services.bots.schedule_model import RunBusy, RunRequest, merge_run_lines
@@ -27,6 +30,7 @@ from vector_trading.services.bots.schedule_store import ScheduleStore
 from vector_trading.services.bots.triggers import TriggerInput
 from vector_trading.services.chat.harnesses import get_db_path
 from vector_trading.services.chat.store import ChatStore
+from vector_trading.services.settings import load_settings
 
 NOW = datetime(2026, 11, 22, 5, 0, tzinfo=UTC)
 STAMP = "2026-11-22T05:00:00Z"
@@ -678,3 +682,304 @@ def test_a_changed_command_fails_the_run_and_does_not_run(home: Path) -> None:
     assert not marker.exists()
     state = ScheduleStore(home, Clock()).get("analyst", "nightly")["state"]
     assert state["last_status"] == "failed"
+
+
+# -- a turn the bots lock kept from beginning (section 8.7, FINAL-59) ------------------------------
+
+COMMAND = '{"event":"start","command":"chat send"}'
+BUSY_MESSAGE = "another vth process is changing bots; try again"
+BUSY = json.dumps({"event": "error", "error": {"code": "BOT_BUSY", "message": BUSY_MESSAGE}})
+
+
+def busy(*more: str) -> FakeChild:
+    """What ``vth chat send`` leaves when it could not take the bots lock."""
+    return FakeChild([COMMAND, *more, BUSY], exit_code=1)
+
+
+def works() -> FakeChild:
+    return FakeChild([COMMAND, session_event("s_ok"), result_event("s_ok", "m_ok")])
+
+
+class Children:
+    """Starts the given children one after another, each after its ``before``."""
+
+    def __init__(self, *children: FakeChild, before: Callable[[], None] = lambda: None) -> None:
+        self.children, self.before = list(children), before
+        self.starts: list[tuple[list[str], dict[str, str], bytes]] = []
+
+    def __call__(self, argv: list[str], env: dict[str, str], prompt: bytes) -> FakeChild:
+        self.starts.append((argv, env, prompt))
+        self.before()
+        return self.children[len(self.starts) - 1]
+
+
+def lines_of(home: Path) -> list[tuple[str, str]]:
+    lines = runs_file(home / "bots", "analyst").read_text(encoding="utf-8").splitlines()
+    return [(line["run_id"], line["status"]) for line in map(json.loads, lines)]
+
+
+def alerts_of(home: Path) -> list[dict[str, Any]]:
+    path = load_settings({"VT_HOME": str(home)}).db_path
+    items: list[dict[str, Any]] = AlertStore(path, Clock()).list()["items"]
+    return items
+
+
+@pytest.fixture(autouse=True)
+def no_other_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("VT_DB_PATH", raising=False)
+
+
+@pytest.mark.parametrize("failures", [1, 2])
+def test_a_turn_that_did_not_begin_is_started_again_in_the_same_run(
+    home: Path, failures: int
+) -> None:
+    add_schedule(home)
+    spawn = Children(*[busy() for _ in range(failures)], works())
+    waits: list[float] = []
+
+    def pause() -> float:
+        waits.append(0.01)
+        return 0.01
+
+    final = start_and_finish(Runner(home, Clock(), spawn=spawn, pause=pause), request(home))
+
+    assert (final["status"], final["error"], final["session_id"]) == ("ok", None, "s_ok")
+    assert len(spawn.starts) == failures + 1 and len(waits) == failures
+    assert all(start == spawn.starts[0] for start in spawn.starts)
+    assert lines_of(home) == [(final["run_id"], "running"), (final["run_id"], "ok")]
+    assert len(run_audit(home)) == 1
+    assert alerts_of(home) == []
+
+
+def test_a_turn_that_never_starts_fails_once_and_raises_one_alert(home: Path) -> None:
+    add_schedule(home)
+    spawn = Children(*[busy() for _ in range(9)])
+
+    final = start_and_finish(Runner(home, Clock(), spawn=spawn, pause=lambda: 0.0), request(home))
+
+    assert len(spawn.starts) == 3
+    assert final["status"] == "failed"
+    assert final["error"] == {"code": "BOT_BUSY", "message": BUSY_MESSAGE}
+    assert lines_of(home) == [(final["run_id"], "running"), (final["run_id"], "failed")]
+    [alert] = alerts_of(home)
+    assert (alert["kind"], alert["ref"], alert["count"]) == ("run_failed", final["run_id"], 1)
+    assert alert["subject"] == "analyst: a scheduled turn did not start"
+
+
+class OpenChild(FakeChild):
+    """It ended, but something still holds its standard output: more lines may come."""
+
+    def lines(self) -> Iterator[str]:
+        yield from self._lines
+        time.sleep(1.0)
+
+
+@pytest.mark.parametrize(
+    "child",
+    [
+        busy(session_event("s_1")),
+        busy('{"event":"start","command":"chat send","session":null}'),
+        busy('{"event":"delta","text":"I bought"}'),
+        busy('{"event":"tool","item":{}}'),
+        busy('{"event":"notice","message":"m"}'),
+        busy("no JSON"),
+        busy("[]"),
+        FakeChild([COMMAND, BUSY, BUSY], exit_code=1),
+        FakeChild([COMMAND, BUSY], exit_code=0),
+        OpenChild([COMMAND, BUSY], exit_code=1),
+    ],
+)
+def test_a_child_that_may_have_begun_its_turn_is_never_followed_by_another(
+    home: Path, monkeypatch: pytest.MonkeyPatch, child: FakeChild
+) -> None:
+    """The second child is in doubt; the first one was not, so a run does start a second one."""
+    monkeypatch.setattr(schedule_runner, "_READER_GRACE_SECONDS", 0.2)
+    add_schedule(home)
+    spawn = Children(busy(), child, works())
+
+    final = start_and_finish(Runner(home, Clock(), spawn=spawn, pause=lambda: 0.0), request(home))
+
+    assert len(spawn.starts) == 2
+    assert (final["status"], final["error"]["code"]) == ("failed", "BOT_BUSY")
+    assert alerts_of(home) == [], "it is not certain that the turn did nothing"
+
+
+@pytest.mark.parametrize("schedule_id", ["daily", "weekly"])
+def test_a_recorded_turn_is_never_started_again(home: Path, schedule_id: str) -> None:
+    """The message is stored before the harness starts, so it is a turn though nothing was said."""
+    add_schedule(home)
+    chat = ChatStore(get_db_path(home))
+
+    def session(schedule: str, *, message: bool) -> None:
+        made = chat.create_session(
+            "claude", "sonnet", title="T", bot_id="analyst", schedule_id=schedule
+        )
+        if message:
+            chat.add_message(made.id, role="user", content="Write the report.")
+
+    session("daily", message=True)  # yesterday's turn is no turn of this run
+
+    def child() -> None:
+        session("daily", message=False)
+        if len(spawn.starts) == 2:
+            session(schedule_id, message=True)
+
+    spawn = Children(busy(), busy(), busy(), before=child)
+    final = start_and_finish(Runner(home, Clock(), spawn=spawn, pause=lambda: 0.0), request(home))
+
+    assert len(spawn.starts) == (2 if schedule_id == "daily" else 3)
+    assert final["error"]["code"] == "BOT_BUSY"
+
+
+def test_chat_sessions_nobody_can_read_mean_no_further_start(home: Path) -> None:
+    add_schedule(home)
+    path = get_db_path(home)
+    path.parent.mkdir(parents=True)
+
+    def damaged(at: int) -> int:
+        """How often the run starts its turn when the file is damaged by child ``at``."""
+
+        def child() -> None:
+            if len(spawn.starts) == at:
+                path.write_bytes(b"not a database" * 100)
+
+        spawn = Children(busy(), busy(), busy(), before=child)
+        runner = Runner(home, Clock(), spawn=spawn, pause=lambda: 0.0)
+        final = start_and_finish(runner, request(home))
+        assert (final["status"], final["error"]["code"]) == ("failed", "BOT_BUSY")
+        return len(spawn.starts)
+
+    assert damaged(at=2) == 2
+    assert damaged(at=0) == 1, "it was damaged before the run"
+
+
+def stopped_in_the_wait(home: Path, stop: Callable[[Runner], None], **options: Any) -> Any:
+    """The run, and its starts, when ``stop`` comes 0.2 s into a wait of 20 s."""
+    spawn = Children(busy(), works())
+    timers: list[threading.Timer] = []
+
+    def pause() -> float:
+        timers.append(threading.Timer(0.2, stop, [runner]))
+        timers[0].start()
+        return 20.0
+
+    runner = Runner(home, Clock(), spawn=spawn, pause=pause, **options)
+    begun = time.monotonic()
+    final = start_and_finish(runner, request(home))
+    assert time.monotonic() - begun < 10
+    assert len(timers) == 1
+    return final, len(spawn.starts)
+
+
+def test_a_cancel_during_the_wait_ends_the_run_and_starts_nothing(home: Path) -> None:
+    add_schedule(home)
+    token = _core.CancelToken()
+    final, starts = stopped_in_the_wait(home, lambda _: token.cancel(), cancel=token)
+    assert starts == 1
+    assert final["status"] == "failed"
+    assert final["error"] == {"code": "CANCELLED", "message": "the run was cancelled"}
+    assert alerts_of(home) == [], "the person who cancelled knows"
+
+
+def test_a_shutdown_during_the_wait_ends_the_run_and_starts_nothing(home: Path) -> None:
+    add_schedule(home)
+    final, starts = stopped_in_the_wait(home, Runner.shutdown)
+    assert starts == 1
+    assert (final["status"], final["error"]["code"]) == ("failed", "BOT_BUSY")
+    assert len(alerts_of(home)) == 1
+    assert FileLock(lock_path(home / "bots", "run-analyst")).try_acquire(), "the claim is free"
+
+
+def pause_schedule(home: Path) -> None:
+    ScheduleStore(home, Clock()).pause("analyst", "daily")
+
+
+def pause_all(home: Path) -> None:
+    ScheduleStore(home, Clock()).set_settings(enabled=False)
+
+
+def delete_schedule(home: Path) -> None:
+    ScheduleStore(home, Clock()).delete("analyst", "daily")
+
+
+@pytest.mark.parametrize("change", [pause_schedule, pause_all, delete_schedule])
+def test_a_schedule_stopped_during_the_wait_is_not_started_again(
+    home: Path, change: Callable[[Path], None]
+) -> None:
+    add_schedule(home)
+    spawn = Children(busy(), works())
+
+    def pause() -> float:
+        change(home)
+        return 0.0
+
+    final = start_and_finish(Runner(home, Clock(), spawn=spawn, pause=pause), request(home))
+    assert len(spawn.starts) == 1
+    assert (final["status"], final["error"]["code"]) == ("failed", "BOT_BUSY")
+    assert len(alerts_of(home)) == 1
+
+
+def test_run_now_of_a_paused_schedule_is_started_again_too(home: Path) -> None:
+    add_schedule(home)
+    pause_schedule(home)
+    spawn = Children(busy(), works())
+    final = start_and_finish(
+        Runner(home, Clock(), spawn=spawn, pause=lambda: 0.0),
+        request(home, trigger="manual", actor="user"),
+    )
+    assert (final["status"], len(spawn.starts)) == ("ok", 2)
+
+
+def test_the_time_limit_of_the_run_covers_every_start(home: Path) -> None:
+    add_schedule(home, timeout_minutes=1)
+    clock = Clock()
+
+    def later() -> None:
+        clock.value += timedelta(seconds=25)
+
+    # 25 s, 50 s and 75 s after the run began: the third child is past the one minute of the run.
+    last = BlockingChild()
+    spawn = Children(busy(), busy(), last, before=later)
+    final = start_and_finish(Runner(home, clock, spawn=spawn, pause=lambda: 0.0), request(home))
+    assert (len(spawn.starts), last.killed) == (3, True)
+    assert (final["status"], final["error"]["code"]) == ("timeout", "SCHEDULE_TIMEOUT")
+
+
+def test_no_wait_goes_past_the_time_limit_of_the_run(home: Path) -> None:
+    add_schedule(home, timeout_minutes=1)
+    spawn = Children(busy(), works())
+    final = start_and_finish(Runner(home, Clock(), spawn=spawn, pause=lambda: 60.0), request(home))
+    assert len(spawn.starts) == 1
+    assert (final["status"], final["error"]["code"]) == ("failed", "BOT_BUSY")
+    assert len(alerts_of(home)) == 1
+
+
+def test_the_wait_is_random_between_one_and_five_seconds(home: Path) -> None:
+    waits = [Runner(home, Clock())._pause() for _ in range(200)]
+    assert 1.0 <= min(waits) < 2.0 and 4.0 < max(waits) <= 5.0
+
+
+def test_a_turn_that_could_not_start_for_another_reason_raises_one_alert_and_is_not_repeated(
+    home: Path,
+) -> None:
+    add_schedule(home)
+    error = {"code": "CONFIG", "message": "Harness 'claude' is not installed or detected."}
+    child = FakeChild([COMMAND, json.dumps({"event": "error", "error": error})], exit_code=1)
+    spawn = Children(child, works())
+    final = start_and_finish(Runner(home, Clock(), spawn=spawn, pause=lambda: 0.0), request(home))
+    assert (len(spawn.starts), final["error"]["code"]) == (1, "CONFIG")
+    [alert] = alerts_of(home)
+    assert (alert["ref"], alert["count"]) == (final["run_id"], 1)
+
+    def refused(*_: Any) -> FakeChild:
+        raise OSError("no more processes")
+
+    again = start_and_finish(Runner(home, Clock(), spawn=refused), request(home))
+    assert again["error"] == {"code": "SCHEDULE_FAILED", "message": "no more processes"}
+    [alert] = alerts_of(home)
+    assert (alert["ref"], alert["count"]) == (again["run_id"], 2)
+
+    _command_schedule(home, home / "marker").write_text("print('changed')\n")
+    command = start_and_finish(Runner(home, Clock()), request(home, schedule_id="nightly"))
+    assert command["status"] == "failed"
+    assert len(alerts_of(home)) == 1, "a command schedule has no turn"

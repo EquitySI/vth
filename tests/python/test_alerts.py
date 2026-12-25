@@ -25,6 +25,7 @@ from vector_trading.errors import CancelledError, ConfigError
 from vector_trading.host import registry
 from vector_trading.services import alerts, paper
 from vector_trading.services import data as data_service
+from vector_trading.services.alert_check import scheduled_turn_lost
 from vector_trading.services.alerts import AlertNotFound, AlertStore, clean
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.store import Store
@@ -826,3 +827,19 @@ def test_by_severity_counts_the_unread_of_the_home_whatever_the_filter(box: Aler
     assert box.list(before="al_2", limit=1)["by_severity"] == expected
     box.mark_read("al_4", through=True)
     assert box.list()["by_severity"] == {"info": 0, "warning": 0, "critical": 0}
+
+
+def test_a_scheduled_turn_that_did_not_start_is_one_alert_of_its_run(box: AlertStore) -> None:
+    for run in ("daily.1", "daily.1", "daily.2"):
+        scheduled_turn_lost(box, "analyst", "daily", "BOT_BUSY", run)
+    (alert,) = box.list()["items"]
+    assert (alert["kind"], alert["severity"], alert["count"]) == ("run_failed", "warning", 2)
+    assert alert["ref"] == "daily.2"
+    assert alert["link"] == "/bots/schedules"
+    assert alert["subject"] == "analyst: a scheduled turn did not start"
+    assert alert["message"] == (
+        "The turn of bot analyst in schedule daily did not start, so it did nothing. "
+        "Other vth processes kept the bots busy."
+    )
+    scheduled_turn_lost(box, "analyst", "weekly", "CONFIG", "weekly.1")
+    assert box.list()["items"][0]["message"].endswith("The error is CONFIG.")

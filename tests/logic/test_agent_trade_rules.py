@@ -1,14 +1,15 @@
-"""The rules of FINAL-54 and FINAL-58 on the real code: an agent trades demo accounts, reads what
-became of its orders there and reads the help of the order commands, and nothing else.
+"""The rules of FINAL-54, FINAL-58 and FINAL-59 on the real code: an agent trades demo accounts, reads
+what became of its orders there and reads the help of the order commands, and nothing else, and its
+scheduled turn runs once.
 
 ``AGT-R1``: an order or a cancel of an agent reaches a venue only if the account is proved demo when
 the scope decides and again right before the send. ``AGT-R2``: for every other account the scope
 answers as it did before, for every command and every caller. ``AGT-R3``: a scheduled turn with a
 refused order command raises one alert and does not end ``ok``; a line that asks for help is no
-order command.
+order command. ``AGT-R4``: a scheduled turn that began is never started again.
 
 The venue is the repository's Binance mock. What reached it is counted below ``httpx``, so
-"nothing was sent" is a fact about the wire, and no test opens a socket. The sets of R1 and R3 are
+"nothing was sent" is a fact about the wire, and no test opens a socket. The sets of R1, R3 and R4 are
 small and finite, so every case runs; the command lines of R2 are drawn.
 """
 
@@ -39,7 +40,7 @@ from vector_trading.connectors.service import ConnectorService
 from vector_trading.connectors.venues.binance.demo import BinanceDemo
 from vector_trading.connectors.venues.binance.testing import BinanceMock, ContractCase
 from vector_trading.services.alerts import AlertStore
-from vector_trading.services.bots import demo_trade, guard, scopes
+from vector_trading.services.bots import demo_trade, guard, schedule_runner, scopes
 from vector_trading.services.bots.audit import BotAudit
 from vector_trading.services.bots.demo_trade import READ_OF, TARGET_OF
 from vector_trading.services.bots.errors import BotConfirmRequired, BotForbidden
@@ -48,6 +49,8 @@ from vector_trading.services.bots.schedule_runner import Runner
 from vector_trading.services.bots.schedule_store import ScheduleStore
 from vector_trading.services.bots.scheduler import run_due
 from vector_trading.services.bots.triggers import TriggerInput
+from vector_trading.services.chat.harnesses import get_db_path
+from vector_trading.services.chat.store import ChatStore
 from vector_trading.services.settings import load_settings
 
 KEY = "binance-demo:main"
@@ -847,6 +850,135 @@ def test_agt_r3_the_alert_says_what_and_why_and_names_no_account(desk: Path) -> 
         "proved to be a demo account, and an agent trades nothing else."
     )
     assert alert["severity"] == "warning" and alert["link"] == "/bots/schedules"
+
+
+# -- AGT-R4 ----------------------------------------------------------------------------------------
+
+COMMAND = json.dumps({"event": "start", "command": "chat send"})
+BUSY = json.dumps({"event": "error", "error": {"code": "BOT_BUSY", "message": "try again"}})
+#: A line of each kind that a turn writes once it has begun, and lines nobody can read.
+WORDS = (
+    *(
+        json.dumps(event)
+        for event in (
+            {"event": "start", "session": {"id": "s_1", "harness": "claude"}},
+            {"event": "start", "attachments": []},
+            *({"event": name} for name in ("delta", "tool", "reasoning", "notice", "progress")),
+            {"event": "result", "ok": True, "data": {}},
+            {"event": "cancelled", "message": "m"},
+            {"event": "error", "error": {"code": "HARNESS", "message": "m"}},
+            {"event": "a new one"},
+            {},
+            [],
+        )
+    ),
+    "",
+    "I bought 0.001 BTC",
+    '{"event": "delta", "te',
+)
+
+
+class Start(NamedTuple):
+    """What one child does: its lines, its exit code, and what it stores in the chat sessions."""
+
+    lines: tuple[str, ...]
+    exit: int = 1
+    stores: str = "a session"
+    #: Its standard output is still open after it ended, or breaks.
+    output: str = "closed"
+
+    def ends_the_run(self) -> bool:
+        """The oracle: true for anything but an empty session, the command's name and ``BOT_BUSY``."""
+        quiet = (self.lines[:1] == (COMMAND,) and len(self.lines) == 2) or len(self.lines) == 1
+        return not (
+            quiet
+            and self.lines[-1] == BUSY
+            and self.exit != 0
+            and self.stores != "a message"
+            and self.output == "closed"
+        )
+
+
+CLEAN = Start((COMMAND, BUSY))
+STARTS = (
+    CLEAN,
+    CLEAN._replace(stores="nothing"),
+    CLEAN._replace(stores="a message"),
+    CLEAN._replace(exit=0),
+    CLEAN._replace(exit=-9),
+    CLEAN._replace(output="open"),
+    CLEAN._replace(output="broken"),
+    *(Start((COMMAND, word, BUSY)) for word in WORDS),
+    *(Start((COMMAND, BUSY, word)) for word in WORDS),
+    Start((COMMAND, BUSY, BUSY)),
+    Start((COMMAND, WORDS[0], WORDS[2], BUSY), stores="a message"),
+    Start((COMMAND, WORDS[0], WORDS[2], WORDS[7]), exit=0, stores="a message"),
+    Start((COMMAND, WORDS[9])),
+    Start((BUSY,)),
+    Start((COMMAND,)),
+    Start(()),
+)
+
+
+class Process:
+    """A child that did what ``what`` says before its first line is read."""
+
+    def __init__(self, home: Path, what: Start) -> None:
+        self.what = what
+        chat = ChatStore(get_db_path(home))
+        if what.stores != "nothing":
+            session = chat.create_session("claude", "m", bot_id="analyst", schedule_id="daily")
+            if what.stores == "a message":
+                chat.add_message(session.id, role="user", content="Trade.")
+
+    def lines(self) -> Iterator[str]:
+        yield from self.what.lines
+        if self.what.output == "open":
+            time.sleep(0.5)
+        if self.what.output == "broken":
+            raise OSError("the pipe broke")
+
+    def wait(self, timeout: float) -> int:
+        return self.what.exit
+
+    def stderr_tail(self) -> str:
+        return ""
+
+    def kill_tree(self) -> None: ...
+
+
+@pytest.mark.parametrize("busy", [0, 1, 2])
+def test_agt_r4_a_turn_that_began_is_never_started_again(
+    desk: Path, monkeypatch: pytest.MonkeyPatch, busy: int
+) -> None:
+    """Every child of :data:`STARTS` after none, one and two that certainly did not begin, all in one
+    home, so the turns of earlier runs are there too."""
+    monkeypatch.setattr(schedule_runner, "_READER_GRACE_SECONDS", 0.1)
+    again = 0
+    for number, what in enumerate(STARTS):
+        moment = NOW + timedelta(minutes=number)
+        plan = [*[CLEAN] * busy, what, *[CLEAN] * 5]
+        started: list[Start] = []
+
+        def spawn(*_: Any, plan: list[Start] = plan, started: list[Start] = started) -> Process:
+            started.append(plan[len(started)])
+            return Process(desk, started[-1])
+
+        runner = Runner(desk, lambda moment=moment: moment, spawn=spawn, pause=lambda: 0.0)
+        request = RunRequest(
+            home=desk, bot_id="analyst", schedule_id="daily", trigger="schedule",
+            actor="scheduler", due_at=None,
+        )  # fmt: skip
+        claim = runner.claim("analyst", 1)
+        run = runner.finish(request, claim, runner.start(request, claim))
+
+        assert not any(child.ends_the_run() for child in started[:-1]), what
+        assert len(started) == (busy + 1 if what.ends_the_run() else 3), what
+        assert run["status"] != "ok" or started[-1].exit == 0, what
+        again += len(started) - busy - 1
+    runs = ScheduleStore(desk, lambda: NOW).runs("analyst")
+    assert len(runs) == len({run["run_id"] for run in runs}) == len(STARTS)
+    assert (again > 0) is (busy < 2)
 
 
 # -- the trail -------------------------------------------------------------------------------------
