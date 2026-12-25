@@ -216,19 +216,25 @@ def _facts(
     if frame is None or missing:
         return info
     ns = _utc_ns(frame["datetime"])
+    info["interval"] = interval_of(frame)  # refuses a file with no rows
     info["symbols"] = sorted(frame["symbol"].cast(pl.String).unique().to_list())
     info["start"] = _iso(min(ns))
     info["end"] = _iso(max(ns))
-    info["interval"] = interval_of(frame)
     return info
 
 
 def interval_of(frame: pl.DataFrame) -> str | None:
-    """The bar size the times of the first symbol show (their smallest step), or ``None``."""
+    """The bar size the times of the first symbol show (their smallest step), or ``None``. A panel
+    without a row that names a symbol is a ``DataError``."""
     if not {"datetime", "symbol"} <= set(frame.columns):
         return None
     symbol = frame["symbol"].cast(pl.String)
-    one = frame.filter(symbol == symbol.drop_nulls().min())
+    first = symbol.drop_nulls().min()
+    if first is None:
+        raise DataError(
+            "the dataset has no rows with a symbol. Load a file that contains at least one bar."
+        )
+    one = frame.filter(symbol == first)
     try:
         times = sorted(set(_utc_ns(one["datetime"])))
     except (DataError, pl.exceptions.PolarsError):

@@ -895,8 +895,8 @@ def _panel_name(symbol_map: dict[str, str], symbol: str) -> str:
 
 
 def _append_to_dataset(settings: Settings, dataset_id: str, frame: pl.DataFrame) -> int:
-    """Merge bars (``datetime, symbol, open..volume``) into the file of a downloaded dataset
-    (last write wins) and return the number of rows that were new or changed."""
+    """Merge bars (``datetime, symbol, open..volume``, one row per bar) into the file of a
+    downloaded dataset (last write wins) and return the number of rows that were new or changed."""
     target = settings.data_dir / f"{dataset_id}.parquet"
     data_migrate.ensure(settings)  # before the lock: the migration takes dataset locks too
     with data_service.locked(target):
@@ -912,7 +912,7 @@ def _append_to_dataset(settings: Settings, dataset_id: str, frame: pl.DataFrame)
         data_service.to_panel(merged)  # the Rust panel validator is the authority
         meta = dataset_meta.identity(target)
         dataset_meta.save(target, merged, meta, created=meta.get("created"))
-    return merged.height - old.height or 1
+    return frame.join(old, on=frame.columns, how="anti").height
 
 
 def run_stream(
