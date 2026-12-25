@@ -1028,6 +1028,7 @@ def add(app: typer.Typer) -> None:
             caller=os.environ.get("VT_BOT_ID"),
             schedule_id=schedule,
         )
+        from vector_trading.services.chat.conversation import Conversation
         from vector_trading.services.chat.items import ITEM_EVENTS, Transcript
 
         transcript = Transcript(home, lambda: datetime.now(UTC))
@@ -1035,8 +1036,9 @@ def add(app: typer.Typer) -> None:
         conversation_id: str | None = sess.conversation_id
         usage: dict[str, Any] | None = None
         write_failed = False
+        conversation = Conversation(store, sess, driver)
         try:
-            for event in driver.send(resolved_path, req):
+            for event in conversation.events(resolved_path, req):
                 ev_name = event.get("event")
                 if ev_name == "delta":
                     delta_str = event.get("text", "")
@@ -1073,9 +1075,11 @@ def add(app: typer.Typer) -> None:
         except CancelledError:
             transcript.stop()
             transcript.save(store.db_path, asked.id)
+            conversation.keep()
             raise
         except Exception as exc:
             transcript.save(store.db_path, asked.id)
+            conversation.keep()
             # A delta vth could not write (a closed pipe) interrupts the turn; it is not a failure.
             if not write_failed:
                 failure = _record_failure(home, h_name, resolved_path, exc)

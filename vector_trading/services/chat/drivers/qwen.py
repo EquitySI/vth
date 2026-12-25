@@ -24,7 +24,9 @@ from vector_trading.services.chat.drivers.base import (
     ListResult,
     ModelInfo,
     SendRequest,
+    opened_conversation,
     prompt_word,
+    read_record,
     spawn_options,
     terminate_process_tree,
 )
@@ -382,7 +384,8 @@ class QwenDriver(Driver):
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 bufsize=1,
                 start_new_session=(sys.platform != "win32"),
                 **spawn_options(request),
@@ -403,6 +406,7 @@ class QwenDriver(Driver):
         watcher_thread.start()
 
         conversation_id: str | None = request.conversation_id
+        opened = False
         accumulated_text = ""
         deltas_emitted = 0
         final_usage: dict[str, Any] | None = None
@@ -415,20 +419,14 @@ class QwenDriver(Driver):
                 for line in proc.stdout:
                     if cancelled.is_set():
                         break
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        data = json.loads(line)
-                    except json.JSONDecodeError:
+                    data = read_record(line)
+                    if data is None:
                         continue
 
-                    if not isinstance(data, dict):
-                        continue
-
-                    sid = data.get("session_id")
-                    if sid and not conversation_id:
-                        conversation_id = str(sid)
+                    if not opened or data.get("type") == "result":
+                        named = opened_conversation(request, data.get("session_id"))
+                        opened = opened or named is not None
+                        conversation_id = named or conversation_id
 
                     ev_type = data.get("type")
                     if ev_type == "stream_event":
@@ -459,8 +457,6 @@ class QwenDriver(Driver):
                             ):
                                 final_usage = dict(msg["usage"])
                     elif ev_type == "result":
-                        if data.get("session_id"):
-                            conversation_id = str(data["session_id"])
                         res_text = data.get("result", "")
                         if "usage" in data and isinstance(data["usage"], dict):
                             final_usage = dict(data["usage"])
@@ -478,6 +474,10 @@ class QwenDriver(Driver):
                             status = "SUCCESS"
                             if not accumulated_text and res_text:
                                 accumulated_text = str(res_text)
+        except BaseException:
+            # Nobody reads the rest of the reply, so the program must not run on.
+            terminate_process_tree(proc)
+            raise
         finally:
             stop_watcher.set()
             watcher_thread.join(timeout=0.5)

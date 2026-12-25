@@ -134,6 +134,7 @@ class ChatStore:
             schedule_id=row["schedule_id"],
             home=bool(row["home"]),
             home_until=row["home_until"],
+            conversation_cut=bool(row["conversation_cut"]),
         )
 
     @staticmethod
@@ -142,7 +143,7 @@ class ChatStore:
             """
             SELECT s.id, s.harness, s.model, s.conversation_id, s.title, s.created_at,
                    s.updated_at, s.reasoning, s.bot_id, s.schedule_id, s.home, s.home_until,
-                   COUNT(m.id) as message_count
+                   s.conversation_cut, COUNT(m.id) as message_count
             FROM sessions s
             LEFT JOIN messages m ON s.id = m.session_id
             WHERE s.id = ?
@@ -171,7 +172,7 @@ class ChatStore:
                 """
                 SELECT s.id, s.harness, s.model, s.conversation_id, s.title, s.created_at,
                        s.updated_at, s.reasoning, s.bot_id, s.schedule_id, s.home, s.home_until,
-                       COUNT(m.id) as message_count
+                       s.conversation_cut, COUNT(m.id) as message_count
                 FROM sessions s
                 LEFT JOIN messages m ON s.id = m.session_id
                 WHERE ? IS NULL OR s.bot_id = ?
@@ -195,7 +196,10 @@ class ChatStore:
         model: str | None = None,
         reasoning: str | None = None,
     ) -> Session:
-        """Update session conversation_id, title, model, or reasoning."""
+        """Update session conversation_id, title, model, or reasoning.
+
+        A ``conversation_id`` given here is one whose turn ended well.
+        """
         now = datetime.now(UTC).isoformat()
         with self._connect() as conn:
             # Check session exists
@@ -216,16 +220,47 @@ class ChatStore:
             conn.execute(
                 """
                 UPDATE sessions
-                SET conversation_id = ?, title = ?, model = ?, reasoning = ?, updated_at = ?
+                SET conversation_id = ?, title = ?, model = ?, reasoning = ?, updated_at = ?,
+                    conversation_cut = CASE WHEN ? THEN 0 ELSE conversation_cut END
                 WHERE id = ?;
                 """,
-                (new_conv, new_title, new_model, new_reasoning, now, session_id),
+                (
+                    new_conv,
+                    new_title,
+                    new_model,
+                    new_reasoning,
+                    now,
+                    conversation_id is not None,
+                    session_id,
+                ),
             )
 
         sess = self.get_session(session_id)
         if sess is None:
             raise ConfigError(f"Chat session '{session_id}' not found.")
         return sess
+
+    def keep_conversation(self, session: Session, conversation_id: str) -> None:
+        """Store the conversation of a turn of ``session`` that was stopped or failed.
+
+        Only while the session is as the turn found it: a harness changed since, the id another
+        turn stored or a deleted session wins, and none of them is an error here.
+        """
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE sessions
+                SET conversation_id = ?, conversation_cut = 1, updated_at = ?
+                WHERE id = ? AND harness = ? AND conversation_id IS ?;
+                """,
+                (
+                    conversation_id,
+                    datetime.now(UTC).isoformat(),
+                    session.id,
+                    session.harness,
+                    session.conversation_id,
+                ),
+            )
 
     @staticmethod
     def _insert_home(

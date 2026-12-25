@@ -24,7 +24,9 @@ from vector_trading.services.chat.drivers.base import (
     ListResult,
     ModelInfo,
     SendRequest,
+    opened_conversation,
     prompt_word,
+    read_record,
     spawn_options,
     terminate_process_tree,
 )
@@ -353,7 +355,8 @@ class OmpDriver(Driver):
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 bufsize=1,
                 start_new_session=(sys.platform != "win32"),
                 **spawn_options(request),
@@ -385,21 +388,15 @@ class OmpDriver(Driver):
                 for line in proc.stdout:
                     if cancelled.is_set():
                         break
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        data = json.loads(line)
-                    except json.JSONDecodeError:
+                    data = read_record(line)
+                    if data is None:
                         continue
 
-                    if not isinstance(data, dict):
-                        continue
-
-                    if data.get("type") == "session" and "id" in data:
-                        conversation_id = str(data["id"])
+                    if data.get("type") == "session":
+                        named = opened_conversation(request, data.get("id"))
+                        conversation_id = named or conversation_id
                     elif "conversation_id" in data and not conversation_id:
-                        conversation_id = str(data["conversation_id"])
+                        conversation_id = opened_conversation(request, data["conversation_id"])
 
                     ev_type = data.get("type") or data.get("event")
                     if ev_type == "message_update":
@@ -445,7 +442,8 @@ class OmpDriver(Driver):
                         if isinstance(res, dict):
                             conv = res.get("conversation_id")
                             if conv:
-                                conversation_id = str(conv)
+                                named = opened_conversation(request, conv)
+                                conversation_id = named or conversation_id
                             res_text = res.get("response", "")
                             if "usage" in res and isinstance(res["usage"], dict):
                                 final_usage = res["usage"]
@@ -457,6 +455,10 @@ class OmpDriver(Driver):
                                 yield {"event": "delta", "text": str(res_text)}
                     elif data.get("errorMessage"):
                         error_message = str(data["errorMessage"])
+        except BaseException:
+            # Nobody reads the rest of the reply, so the program must not run on.
+            terminate_process_tree(proc)
+            raise
         finally:
             stop_watcher.set()
             watcher_thread.join(timeout=0.5)

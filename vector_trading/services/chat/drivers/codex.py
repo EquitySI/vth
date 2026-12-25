@@ -25,7 +25,9 @@ from vector_trading.services.chat.drivers.base import (
     ListResult,
     ModelInfo,
     SendRequest,
+    opened_conversation,
     prompt_word,
+    read_record,
     spawn_options,
     terminate_process_tree,
 )
@@ -128,6 +130,9 @@ DEFAULT_CODEX_MODELS = [
 ITEM_FRAMES = frozenset(
     {"item.started", "item_started", "item.updated", "item.completed", "item_completed"}
 )
+
+#: The frames whose id is the thread this turn runs on, also when another one was asked for.
+THREAD_FRAMES = frozenset({"thread.started", "session_meta"})
 
 
 def _window(value: Any) -> int | None:
@@ -540,7 +545,8 @@ class CodexDriver(Driver):
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 bufsize=1,
                 start_new_session=(sys.platform != "win32"),
                 **spawn_options(request),
@@ -576,15 +582,8 @@ class CodexDriver(Driver):
                 for line in proc.stdout:
                     if cancelled.is_set() or self._timed_out:
                         break
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        data = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-
-                    if not isinstance(data, dict):
+                    data = read_record(line)
+                    if data is None:
                         continue
 
                     thread_id = (
@@ -598,10 +597,10 @@ class CodexDriver(Driver):
                         thread_id = data["payload"].get("thread_id") or data["payload"].get(
                             "session_id"
                         )
-                    if thread_id and not conversation_id:
-                        conversation_id = str(thread_id)
-
-                    ev_type = data.get("type") or data.get("event")
+                    ev_type = str(data.get("type") or data.get("event") or "")
+                    if thread_id and (ev_type in THREAD_FRAMES or not conversation_id):
+                        named = opened_conversation(request, thread_id)
+                        conversation_id = named or conversation_id
 
                     # Delta events
                     if ev_type in (
@@ -636,7 +635,7 @@ class CodexDriver(Driver):
                             else None
                         )
                         if isinstance(item, dict):
-                            yield from codex_events(str(ev_type), item)
+                            yield from codex_events(ev_type, item)
                             completed = ev_type in ("item.completed", "item_completed")
                             if completed and item.get("type") in ASSISTANT_ITEM_TYPES:
                                 text = item.get("text") or item.get("content")
@@ -688,7 +687,7 @@ class CodexDriver(Driver):
                         if isinstance(res, dict):
                             conv = res.get("conversation_id")
                             if conv and not conversation_id:
-                                conversation_id = str(conv)
+                                conversation_id = opened_conversation(request, conv)
                             res_text = res.get("response", "")
                             if "usage" in res and isinstance(res["usage"], dict):
                                 final_usage = res["usage"]
@@ -699,9 +698,6 @@ class CodexDriver(Driver):
                                 deltas_emitted += 1
                                 yield {"event": "delta", "text": str(res_text)}
                     elif "response" in data and "status" in data:
-                        conv = data.get("conversation_id")
-                        if conv and not conversation_id:
-                            conversation_id = str(conv)
                         res_text = data.get("response", "")
                         if "usage" in data and isinstance(data["usage"], dict):
                             final_usage = data["usage"]
@@ -710,6 +706,10 @@ class CodexDriver(Driver):
                             accumulated_text = str(res_text)
                             deltas_emitted += 1
                             yield {"event": "delta", "text": str(res_text)}
+        except BaseException:
+            # Nobody reads the rest of the reply, so the program must not run on.
+            terminate_process_tree(proc)
+            raise
         finally:
             stop_watcher.set()
             watcher_thread.join(timeout=0.5)

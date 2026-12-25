@@ -449,7 +449,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     bot_id TEXT,
     schedule_id TEXT,
     home INTEGER NOT NULL DEFAULT 0,
-    home_until TEXT
+    home_until TEXT,
+    conversation_cut INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS messages (
@@ -470,6 +471,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_home ON sessions(bot_id) WHERE ho
 
 The columns after `updated_at` are added to a database that lacks them (a `PRAGMA table_info` check
 before each `ALTER TABLE`), so an existing database opens unchanged and every old row has `home = 0`.
+`conversation_cut` is 1 while `conversation_id` comes from a turn that did not end well (section 6.5);
+it is private to the store and in no result.
 Every read names its columns, so an older vth ignores the added ones.
 
 | Table | Rows | Written by |
@@ -694,6 +697,31 @@ without bytes, each with `state` `ready`, `too_large` or `not_picture`.
 
 **Scopes.** `chat files add`, `chat pictures` and `chat send --file` are not in the phone's or an operator's scope and
 are denied to every bot (the Father included); a bot reads its own pictures as files.
+
+### 6.5 The conversation of a stopped or failed turn
+
+`codex`, `omp` and `qwen` name their conversation in one of the first records of a turn, long before the
+turn ends. Their drivers report it at once (`SendRequest.on_conversation`), and `chat send` stores it on the
+session when the turn is stopped or fails, so the next message resumes the conversation instead of opening
+a new one without the history. The other drivers do not report it early: their session keeps the id of the
+last turn that ended well.
+
+1. Only a turn that started a new conversation stores its id this way. A turn that resumed one changes
+   nothing, and so does a turn whose harness ended before it named a conversation.
+2. The id is stored only while the session is as the turn found it: a harness changed in the meantime, or an
+   id another turn stored, wins.
+3. An id is 1 to 128 letters, digits and `. _ : -` and starts with a letter or a digit, because it becomes a
+   word of the next command line. Any other value is not taken.
+4. A harness may refuse the conversation of a cut-off turn. That is a turn which resumes such an id and fails
+   before the harness named a conversation and before its first event. The message is then sent once more as
+   a new conversation, after the notice `<harness> did not open the conversation of the stopped turn, so this
+   message starts a new conversation: it does not see the earlier messages`. The notice comes with the first
+   event of that second try; one that fails before it changes nothing and reports its own error. The id of a turn that ended well
+   is never given up this way; the failure is reported as it is.
+
+A stop ends the harness program and every process it started, also one that ignores the first signal or that
+outlived the program (`terminate_process_tree`). A line of a harness's output that is not a JSON object is
+skipped and never ends the turn.
 
 ---
 
