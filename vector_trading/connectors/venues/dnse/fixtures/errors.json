@@ -19,6 +19,14 @@
       "message": "Rate limit exceeded"
     }
   },
+  "quota_used_up": {
+    "status": 403,
+    "body": {
+      "status": "error",
+      "message": "Quota exceeded",
+      "code": "OA-401"
+    }
+  },
   "unavailable": {
     "status": 503,
     "body": {

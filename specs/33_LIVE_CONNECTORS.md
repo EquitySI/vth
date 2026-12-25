@@ -567,7 +567,7 @@ and API report `error.code`, not the class name.
 | `AuthFailed` | `CONNECTOR_AUTH_FAILED` | 1 | 422 | secret-free message |
 | `ChallengeExpired` | `CONNECTOR_CHALLENGE_EXPIRED` | 1 | 401 | - |
 | `ResendUnsupported` (`auth.py`) | `RESEND_UNSUPPORTED` | 1 | 422 | `step`; `connectors auth --resend` on a step whose venue sends no code on request |
-| `RateLimited` | `CONNECTOR_RATE_LIMITED` | 5 | 429 + `Retry-After` | `retry_after` seconds |
+| `RateLimited` | `CONNECTOR_RATE_LIMITED` | 5 | 429 + `Retry-After` | `retry_after` seconds. The venue answered HTTP 429, or DNSE answered HTTP 403 with code `OA-401` (its quota is used up). An order or a cancel that gets it is never sent again by itself |
 | `OrderRejected` | `ORDER_REJECTED` | 1 | 422 | `venue_code`, `retryable` |
 | `DuplicateOrder` | `ORDER_DUPLICATE` | 1 | 422 | `client_order_id` |
 | `ConstraintViolation` | `ORDER_CONSTRAINT` | 1 | 422 | `problems`: `[{"field","message"}]` |

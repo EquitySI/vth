@@ -447,12 +447,17 @@ def test_the_two_step_auth_returns_the_challenge_then_completes(pbt: Pbt) -> Non
     assert step["expires_at"].endswith("Z")
     assert data["account"]["pending"]["step_id"] == "otp"
 
-    text = pbt("connectors", "auth", "fake-otp:main").stdout
-    error = failed(pbt("connectors", "auth", "fake-otp:main", "--json"), "CONNECTOR_CONFIG", 1)
-    assert error["details"]["missing"] == ["otp"]
-    assert error["details"]["step"]["id"] == "otp"
-    assert text == ""  # the error goes to stderr in text mode
+    # Nobody answers: the step still waits, the same one each time, and no new one is started.
+    for _ in range(3):
+        again = waiting(pbt("connectors", "auth", "fake-otp:main", "--json"))
+        assert again["step"] == step
+    out = pbt("connectors", "auth", "fake-otp:main")
+    assert out.code == 6 and "otp (challenge)" in out.stdout
 
+    # An answer without the code is a wrong answer, not nobody.
+    empty = pbt("connectors", "auth", "fake-otp:main", "--field", "otp=", "--json")
+    error = failed(empty, "CONNECTOR_CONFIG", 1)
+    assert error["details"]["field"] == "otp"
     wrong = pbt("connectors", "auth", "fake-otp:main", "--field", "otp=12", "--json")
     assert failed(wrong, "CONNECTOR_CONFIG", 1)["details"]["field"] == "otp"
     done = pbt(
@@ -1459,6 +1464,67 @@ def test_the_schedule_of_a_dnse_sign_in_raises_one_alert_and_asks_for_no_code(
     assert (alert["subject"], alert["count"]) == ("DNSE needs your code", 1)
     assert alert["link"] == f"/connectors?account={DNSE}"
     assert desk[0].emails_sent == 0
+
+
+def test_auth_of_dnse_without_a_terminal_exits_6_each_time_while_the_code_is_awaited(
+    step: Pbt, home: Path, desk: tuple[SandboxDesk, int]
+) -> None:
+    keys = json.dumps({"api_key": dnse_testing.API_KEY, "api_secret": dnse_testing.API_SECRET})
+    add = ("connectors", "add", "dnse-sandbox", "--account", "main", "--env", "sandbox")
+    ok(step(*add, "--fields-file", "-", "--json", input=keys))
+    first = waiting(step("connectors", "auth", DNSE, "--json"))
+    requests = len(desk[0].requests)
+    for _ in range(3):
+        again = waiting(step("connectors", "auth", DNSE, "--json"))
+        assert again["step"] == first["step"]
+        assert again["step"]["id"] == "otp"
+    assert (len(desk[0].requests), desk[0].emails_sent) == (requests, 0)
+    assert code_alerts(home) == []  # only a scheduled run raises one
+
+
+@pytest.mark.parametrize("limit", ["rate_limited", "quota_used_up"])
+def test_a_limit_of_dnse_is_shown_and_the_next_order_needs_no_code(
+    step: Pbt, home: Path, desk: tuple[SandboxDesk, int], limit: str
+) -> None:
+    venue, _ = desk
+    keys = json.dumps({"api_key": dnse_testing.API_KEY, "api_secret": dnse_testing.API_SECRET})
+    code = json.dumps({"otp_type": "email_otp", "passcode": dnse_testing.OTP_CODE})
+    order = {"symbol": "VNM", "side": "BUY", "type": "LIMIT", "tif": "DAY", "qty": "200",
+             "limit_price": "20000"}  # fmt: skip
+    first, second = (json.dumps({**order, "client_order_id": name}) for name in ("one", "two"))
+    submit = ("connectors", "submit", DNSE, "--order", "-", "--live")
+
+    def sent() -> int:
+        return sum(row.method == "POST" and row.path.endswith("/orders") for row in venue.requests)
+
+    add = ("connectors", "add", "dnse-sandbox", "--account", "main", "--env", "sandbox")
+    ok(step(*add, "--fields-file", "-", "--json", input=keys))
+    waiting(step("connectors", "auth", DNSE, "--json"))
+    ok(step("connectors", "auth", DNSE, "--fields-file", "-", "--json", input=code))
+    cap = ("--max-order-value", "10000000", "--caps-currency", "VND")
+    ok(step("connectors", "enable", DNSE, *cap, "--json"))
+
+    # A read.
+    venue.limit_next("GET", limit)
+    read = failed(step("connectors", "account", DNSE, "--json"), "CONNECTOR_RATE_LIMITED", 5)
+    assert read["message"].startswith(f"DNSE rate limit reached for account '{DNSE}'")
+
+    # An order, as a person at a terminal reads it: it is sent once.
+    venue.limit_next("POST", limit)
+    refused = step(*submit, input=first)
+    assert refused.code == 5
+    said = " ".join((refused.stdout + refused.stderr).split())
+    assert f"DNSE rate limit reached for account '{DNSE}'" in said
+    assert "vth does not send the order again by itself." in said
+    assert "otp" not in said and "API key and secret" not in said
+    assert (sent(), venue.writes) == (1, 0)
+
+    # The same id is not sent again; the next order goes out on the same sign-in.
+    failed(step(*submit, "--json", input=first), "ORDER_UNKNOWN", 5)
+    assert sent() == 1
+    ok(step(*submit, "--json", input=second))
+    assert (sent(), venue.writes) == (2, 1)
+    assert (venue.emails_sent, venue.tokens_minted) == (0, 1)
 
 
 def test_the_seam_of_these_tests_leaves_the_demo_guard_in_force(

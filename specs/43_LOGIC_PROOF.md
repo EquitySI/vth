@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders (FINAL-54, FINAL-58) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders (FINAL-54, FINAL-58), the rules of a used-up DNSE limit (FINAL-53) |
 | **Code** | `logic.json`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -44,7 +44,7 @@ has property tests and planted faults but no Lean proof.
 
 ## 3. The rules
 
-Every rule holds. Section 3.5 says what happens to one that the code breaks.
+Every rule holds. Section 3.6 says what happens to one that the code breaks.
 
 ### 3.1 The execution plan
 
@@ -154,7 +154,18 @@ a demo account, before the call and during each request of it. The command lines
 the command's own parser says what each of them would do. Not covered: a venue's own behaviour, a change
 while the write is on its way, and a change between the scope's check and a read.
 
-### 3.5 A known broken rule
+### 3.5 A used-up limit of DNSE
+
+| ID | Rule |
+|---|---|
+| `DNS-R1` | An order or a cancel that DNSE refuses for a limit (HTTP 429, or HTTP 403 with code `OA-401`) is requested exactly once: neither the connector nor the service sends it again, and a further submit of the same id sends nothing |
+| `DNS-R2` | The trading token is kept after every answer of a limit and is used by the next order without a new OTP. An order or a cancel that DNSE refuses with HTTP 401, or with HTTP 403 and another code or none, drops it, and nothing is sent until the `otp` step is done again |
+| `DNS-R3` | A failed answer of DNSE is the rate-limit error exactly for HTTP 429 and for HTTP 403 with code `OA-401`, whatever the request was. HTTP 401, and HTTP 403 with another code or none, stay a refused key |
+
+The tests are in `tests/logic/test_dnse_limit_rules.py`, on the repository's DNSE mock. Not covered: what
+DNSE itself does with an order it refuses for a limit.
+
+### 3.6 A known broken rule
 
 A rule that the code is known to break keeps its text and is **known broken**. Its bug is in the
 model too, where the rule has one: Lean refutes the rule with the case that breaks it, and the TLA+
