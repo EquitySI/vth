@@ -166,6 +166,9 @@ PLANNED ──▶ RUNNING ──▶ DONE
   decision and repeats the sent ids, so D9 answers `duplicate: true` instead of a second order.
 - `halted: true` in the report means the stop was `CONNECTOR_HALTED`; it is the one stop that also
   forbids cancels (a cancel is a venue write).
+- A child is handed to the connector service only while the clock, read again directly before the
+  submit, is before the window end; a child held back by this reading is `not_sent`, and the run goes
+  on to `EXPIRED`.
 - `EXPIRED` cancels only the runtime's own unfilled children, through `service.cancel`; those cancels
   are audited. A `STOPPED` run cancels nothing and reports the resting children it knows.
 - A dry run reports `state: "PLANNED"` and exits 0 even when a slice would be refused; the refusal is a
