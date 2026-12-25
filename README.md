@@ -162,3 +162,5 @@ pytest tests/test_readme_commands.py                # runs every vth command of 
 `make check` needs cargo-deny 0.20.2 (`cargo install --locked --version 0.20.2 cargo-deny`);
 without it the check fails with that install command. `AGENTS.md` lists the reading order and the
 review rules.
+
+<!-- CI-01 proof: a one-document change -->
