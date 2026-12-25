@@ -1073,10 +1073,10 @@ too, and `demo_only=False` cannot turn off what `VT_DEMO_ONLY` turned on.
 > ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 `vth live start <key> --max-order-value N [--alpha NAME --dataset ID] [--max-orders-per-bar N]
-[--poll S]` runs the one-shot run of section 10.1 on every bar that closes after the start, in its own
-process, until it is stopped. `vth live status <key>` and `vth live stop <key>` read and end it. Code:
-`services/live_session.py` (the runner) and `services/live_session_base.py`. The dataset is kept
-current by `vth data live`; the runner opens no connection of its own.
+[--poll S] [--foreground]` runs the one-shot run of section 10.1 on every bar that closes after the start,
+in its own process, until it is stopped. `vth live status <key>` and `vth live stop <key>` read and end it. Code:
+`services/live_session.py` (the runner), `services/live_session_base.py` and `services/live_process.py` (its
+process). The dataset is kept current by `vth data follow`; the runner opens no connection of its own.
 
 - **Demo accounts only.** `require_demo_account(document)` is the one check: it proves the stored
   account with `require_demo_endpoint` (14.7), from its connector, environment, class and that class's
@@ -1088,20 +1088,35 @@ current by `vth data live`; the runner opens no connection of its own.
   sandbox account needs ([Spec 40](40_STRATEGIES.md) section 10.3). An alpha needs a paper session on a
   followed feed of the same dataset with at least 100 decided bars (14.4 rule 4), and the live session runs with
   the parameters, profile and risk settings of the newest one. That a person read the paper report cannot
-  be checked by code.
+  be checked by code. A paper database that is locked or damaged is never counted as 0 bars: when no other one
+  holds enough, the start is refused with a message that says the paper stage could not be read.
 - **One bar at most once.** The bars that exist at the start are history. A new bar is written to the state
   file before it is decided, and a bar at or before the last one written is never decided, by this
   session or a later one. A bar is skipped when a newer one is there, when it is older than two intervals, or
   when the send journal holds an id of it.
 - **One runner per account.** The process holds `locks/<stem>.live.lock`; the operating system frees it when
   the process ends.
-- **Stopping.** `live stop` writes `<stem>.live.stop`, which the runner looks for at every poll and with
+- **A process of its own.** `live start` makes every check, writes the standing request of 14.9 and starts
+  `python -m vector_trading.services.live_process <key>` without a terminal, in a session (Windows: a process
+  group) of its own. It returns once that process runs the session, or clears the request and refuses: with
+  the code of the process, or `LIVE_SESSION_TIMEOUT` after 15 s. `locks/<stem>.live.start.lock` is held
+  meanwhile, so one of two starts at once is refused. The process reads all it runs from the request, so its
+  arguments name the account only, and before each bar and each send it asks whether that request still says
+  `running`. A final end clears the request; a signal and a crash leave it. Its log, `<stem>.live.log`, holds
+  codes and times, no message of a venue; 1 MiB and one older file, mode 0600. `--foreground` runs the session in the
+  command, streams its events and clears the request at its end, also after `Ctrl-C`; a bot is refused it.
+- **Stopping.** `live stop` clears the request and writes `<stem>.live.stop`, which the runner looks for at every poll and with
   the two checks before each send, then waits up to 10 s. An order that is already on its way is finished and recorded; no
   other follows. The halt file, a cancel and a caller that left end the session the same way.
 - **Errors.** A bar goes on to the next only after `ORDER_CONSTRAINT`, `ORDER_REJECTED`, or
   `VENUE_UNAVAILABLE` and `CONNECTOR_RATE_LIMITED` with nothing handed to the venue; three such bars in a row end
   the session. Any other error, an answer that cannot be read and a bar that takes over 300 s end it. No order is
-  sent again.
+  sent again. `stop.message` speaks of an order only when one of the bar was handed to the venue (the send
+  journal says so). Otherwise it says that no order was sent and why the bar failed: the code, and the text of a
+  check that vth made itself, without the account. The text of a venue is not copied.
+  A failed bar says why beside its code (`bar.message`), and the stop after three of them says why the last one
+  failed: only the part of the text that `own_reason` knows as the words of vth's own connectors, or the
+  names of the limits that an order did not pass. Any other text leaves the code alone.
 - **Restart.** When vth or the PC restarts, the session is over and does not come back by itself:
   `live status` says `stopped` with `needs_restart: true` and code `LIVE_SESSION_INTERRUPTED`, and names
   the bar it was deciding, if any.
@@ -1120,24 +1135,25 @@ current by `vth data live`; the runner opens no connection of its own.
 | `session`, `started_at`, `started_by`, `stopped_at` | the session's id, times and actor; null when there is none |
 | `stop` | null, or `{code, message, cause}`; `cause` is the code or the kind of the error behind it |
 | `alpha`, `strategy`, `dataset`, `profile`, `max_order_value`, `max_orders_per_bar`, `evidence` | what runs, and its paper evidence in words |
-| `bar` | null, or the last bar `{at, state, reason}`; `state` is `deciding`, `done`, `skipped`, `failed` or `unsettled` (check the orders) |
+| `bar` | null, or the last bar `{at, state, reason}`, and `message` for a failed bar whose reason vth can say; `state` is `deciding`, `done`, `skipped`, `failed` or `unsettled` (check the orders) |
 | `counts` | `{decided, skipped, failed, orders, errors}` of this session |
 | `checked_at`, `at` | the last look at the dataset (at most about 30 s old), and now |
 
-`live start` exits 0 after a stop that was asked for and 1 after any other end. With `--ndjson` it writes
-the events `session`, `bar` and `stopped`. The codes, each an error of `live start` or the `stop.code` of a session:
+`live start` exits 0 once the session runs and 1 when it is refused. With `--foreground` it exits 0 after a
+stop that was asked for and 1 after any other end, and with `--ndjson` it then writes the events `session`,
+`bar` and `stopped`. The codes, each an error of `live start` or the `stop.code` of a session:
 
 | Code | When |
 |---|---|
 | `LIVE_SESSION_DEMO_ONLY` | the account is not proved to be a demo account |
 | `LIVE_SESSION_RUNNING` | the account has a session |
-| `LIVE_SESSION_NO_EVIDENCE` | the paper evidence is missing or too short |
+| `LIVE_SESSION_NO_EVIDENCE` | the paper evidence is missing or too short, or could not be read |
 | `LIVE_SESSION_STATE` | the account is not configured, or it or the state file cannot be read |
 | `LIVE_SESSION_SIGN_IN` | the sign-in ended |
 | `LIVE_SESSION_HALTED` | the account is halted |
 | `LIVE_SESSION_STOPPED` | a stop was asked for |
 | `LIVE_SESSION_INTERRUPTED` | the process ended without stopping the session |
-| `LIVE_SESSION_TIMEOUT` | a bar took too long |
+| `LIVE_SESSION_TIMEOUT` | a bar took too long, or the process of a start did not run the session in time |
 | `LIVE_SESSION_CLOCK` | the clock went back, or a bar is later than it or too old at the send |
 | `LIVE_SESSION_FAILING` | three bars in a row failed |
 | `LIVE_SESSION_ERROR` | an error the runner cannot classify |

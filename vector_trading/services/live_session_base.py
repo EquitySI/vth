@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import time
 from collections.abc import Callable, Mapping
@@ -84,6 +85,33 @@ class SessionRefused(ConnectorError):
     def __init__(self, code: str, message: str, **details: Any) -> None:
         super().__init__(message, details=details)
         self.code = code  # type: ignore[misc]
+
+
+#: How the connectors of the demo accounts, in vth's own words, begin a failure. Only the part that
+#: matches is shown: what follows may hold the account, a word of the venue or advice for an order.
+_OWN_REASON: Final = re.compile(
+    r"Binance's clock could not be measured: none of three time requests came back within \d+ ms"
+    r"|could not reach Binance \(\w+\)"
+    r"|Binance (?:answered with an unreadable body|is unavailable \(HTTP \d+(?: \(-?\d+\))?\))"
+    r"|Binance blocked the request \(HTTP 403, web application firewall\)"
+    r"|Binance (?:rate limited us|banned this IP for sending too many requests)"
+    r"|Binance rejected the order(?: \(-?\d+\))?"
+    r"|DNSE (?:timed out|could not be reached|is unavailable|rate limit reached|rejected the order)"
+    r"|DNSE returned no (?:stock balance|buying power)"
+    r"|the venue call failed \(\w+\)"
+    r"|another process is sending or cancelling",
+    re.ASCII,
+)
+
+
+def own_reason(code: str, message: str, details: Mapping[str, Any]) -> str | None:
+    """Why a bar failed, in words of vth that name no account; ``None`` when they are not known."""
+    if code == "ORDER_CONSTRAINT":
+        names = [str(problem.get("field")) for problem in details.get("problems") or ()]
+        known = sorted({name for name in names if name.isidentifier()})
+        return f"the order does not pass: {', '.join(known)}" if known else None
+    found = _OWN_REASON.match(message)
+    return None if found is None else found[0]
 
 
 # -- the demo check --------------------------------------------------------------------------------
@@ -456,8 +484,12 @@ def make_plan(settings: Settings, key: str, options: Options, now: datetime) -> 
             raise ConfigError(f"{key} runs {ref}, which pins its data; take out --alpha/--dataset.")
         name, number = parse_ref(ref)
         ctx = evidence.Context(settings, now, [], lambda _: [])
+        # The gate leaves out a database it cannot read, so it is asked before and after it.
+        unread = _unread(settings)
         ok, words = evidence.paper_stage(ctx, conn, name, number, False)
         if not ok:
+            if unread := unread or _unread(settings):
+                raise _not_read(ref, unread)
             raise SessionRefused(NO_EVIDENCE, f"{words} Nothing was started.", account=key)
         pins = strategy_db.version(conn, name, number)["pins"]
     return Plan(dataset=str(pins["data"]["dataset"]), evidence=words, strategy=ref)
@@ -474,6 +506,7 @@ def _alpha_plan(settings: Settings, options: Options) -> Plan:
     need = int(evidence.numbers(settings)["paper_bars"])
     feed = f"dataset:{options.dataset}:follow"
     best = 0
+    unread: list[str] = []
     found: list[tuple[str, Plan]] = []
     for path in evidence._archives(settings):
         try:
@@ -484,7 +517,7 @@ def _alpha_plan(settings: Settings, options: Options) -> Plan:
             if len(rows) != 1:
                 continue  # the bars of a state file belong to its one session
             row = dict(rows[0])
-            if (row["alpha"], row["feed"]) != (options.alpha, feed) or row.get("strategy"):
+            if (row.get("alpha"), row.get("feed")) != (options.alpha, feed) or row.get("strategy"):
                 continue
             best = max(best, bars)
             if bars < need:
@@ -495,8 +528,11 @@ def _alpha_plan(settings: Settings, options: Options) -> Plan:
                 options.dataset, words, str(options.alpha), None, row["profile"], params, risk
             )
             found.append((str(row["started_at"]), plan))
-        except (sqlite3.Error, ValueError, KeyError):
-            continue
+        except (sqlite3.Error, ValueError, KeyError) as exc:
+            if not _older(exc):
+                unread.append(_problem(path, exc))
+    if not found and unread:
+        raise _not_read(str(options.alpha), unread)
     if not found:
         raise SessionRefused(
             NO_EVIDENCE,
@@ -507,3 +543,40 @@ def _alpha_plan(settings: Settings, options: Options) -> Plan:
             need_bars=need,
         )
     return max(found, key=lambda item: item[0])[1]
+
+
+def _older(exc: Exception) -> bool:
+    """Whether the file is readable and lacks a table or a column: it is from an older vth."""
+    code = getattr(exc, "sqlite_errorcode", None)
+    return code is not None and code & 0xFF == sqlite3.SQLITE_ERROR
+
+
+def _problem(path: Path, exc: Exception) -> str:
+    code = getattr(exc, "sqlite_errorcode", None) or 0
+    locked = code & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+    return f"{path.name} {'is locked by another program' if locked else 'is damaged or unreadable'}"
+
+
+def _unread(settings: Settings) -> list[str]:
+    """The paper databases that cannot be read now, each with what is wrong."""
+    found = []
+    for path in evidence._archives(settings):
+        for table in ("sessions", "member_targets", "decisions"):
+            try:
+                with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)) as conn:
+                    conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()  # noqa: S608
+            except sqlite3.Error as exc:
+                if not _older(exc):
+                    found.append(_problem(path, exc))
+                    break
+    return found
+
+
+def _not_read(what: str, unread: list[str]) -> SessionRefused:
+    """The refusal of a start whose paper evidence is not known. It names no number of bars."""
+    return SessionRefused(
+        NO_EVIDENCE,
+        f"the paper stage of {what} could not be read: {'; '.join(unread)}. This does not mean "
+        "that bars are missing. Nothing was started. Try again.",
+        reason="unreadable",
+    )
