@@ -1,5 +1,6 @@
 """The rules of plugin names, NAME-R1 to NAME-R4 (Spec 41 section 8.6), on the real functions of
-``extensions/names.py``; a failure starts with the rule.
+``extensions/names.py``, and NAME-R5 on the services that show the mark; a failure starts with the
+rule.
 
 A case is a small catalog and a set of installed plugins of two owners who share four names, so a
 name often fits two plugins and is often the present name of one and a former name of another. What
@@ -8,13 +9,19 @@ the rules expect is worked out here from the lists, never with the code under te
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
-from typing import NamedTuple
+from pathlib import Path
+from typing import Any, NamedTuple
+from unittest import mock
 
 from logic.every import Drawn, drawn, every
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import names
 from vector_trading.extensions.names import Known, Named
+from vector_trading.services import dataset_tier, plugin_datasets, plugin_list, plugin_profiles
+from vector_trading.services.plugin_sources import lookup
 
 OWNERS = ("equitysi", "kimnt93")
 NAMES = ("demo", "old-demo", "new-demo", "feed")
@@ -234,3 +241,83 @@ def test_name_r4_a_former_address_leads_only_to_its_own_repository(case: Move) -
         assert got == url, f"NAME-R4: {url} is no former address, got {got}"
     else:
         assert got in want, f"NAME-R4: {url} leads to one of {sorted(want)}, got {got}"
+
+
+# ------------------------------------------------------------- one mark for a profile or a dataset
+
+
+class Copy(NamedTuple):
+    """An installed profile and an installed dataset of one id, each with what its record says of
+    where it came from: ``None`` for an older record, which names nothing."""
+
+    owner: str
+    profile: dict[str, Any] | None
+    dataset: dict[str, Any] | None
+
+
+FROM_CATALOG = {"id": "github", "url": "https://github.com/EquitySI/vth-community"}
+FOLDER = {"kind": "folder", "path": "/x/EquitySI/demo"}
+
+
+def _recorded(draw: Drawn) -> dict[str, Any] | None:
+    login, path = draw.choice(LOGINS[:6]), draw.choice(PATHS[:3])
+    url = f"{SCHEMES[0]}{draw.choice(HOSTS[:3])}/{login}/{path}"
+    address = {"kind": "git", "url": url, "folder": "src"}
+    return draw.choice((None, FROM_CATALOG, FOLDER, {**FOLDER, "url": url}, address, address))
+
+
+def copy(draw: Drawn) -> Copy:
+    return Copy(draw.choice(("equitysi", "equitysi", "kimnt93")), _recorded(draw), _recorded(draw))
+
+
+def _official(owner: str, source: dict[str, Any] | None) -> bool:
+    if owner != "equitysi" or source is None or "kind" not in source:
+        return owner == "equitysi"
+    logins = [f"https://github.com/{login}/" for login in LOGINS[:3]]
+    return source["kind"] == "git" and source["url"].startswith(tuple(logins))
+
+
+@contextmanager
+def _machine(case: Copy) -> Iterator[None]:
+    """A machine that holds the two of ``case`` and no other plugin, and no copy of a catalog."""
+    record = {"id": f"{case.owner}/demo", "version": "1.0.0", "commit": None}
+    profile = {**record, "market_id": "demo", "file": "demo.yaml", "source": case.profile}
+    dataset = {**record, "dataset_id": "demo", "source": case.dataset}
+    with ExitStack() as held:
+        for module, name, value in (
+            (plugin_profiles, "_records", [profile]), (plugin_datasets, "_records", [dataset]),
+            (lookup, "_packages", []), (lookup, "_pages", []), (lookup, "lines", ()),
+            (plugin_list, "_cached_copy", None),
+        ):  # fmt: skip
+            held.enter_context(mock.patch.object(module, name, return_value=value))
+        yield
+
+
+@every(
+    drawn(copy),
+    Copy("equitysi", FOLDER, FOLDER),
+    Copy("equitysi", FROM_CATALOG, FOLDER),
+    Copy("equitysi", FOLDER, FROM_CATALOG),
+    Copy("equitysi", None, None),
+)
+def test_name_r5_a_copy_has_one_mark_everywhere(case: Copy) -> None:
+    item = f"{case.owner}/demo"
+    with _machine(case):
+        named = {plugin.kind: plugin.official for plugin in lookup.installed()}
+        listed = {row["kind"]: row["tier"] == "official" for row in plugin_list._copies()}
+        rows = {
+            "profile": dataset_tier.profile_fields(Path("demo.yaml")),
+            "dataset": dataset_tier.item_fields(dataset_tier.dataset_sources()["demo"]),
+        }
+        own = dataset_tier.profile_fields(Path("mine.yaml")), dataset_tier.item_fields(None)
+    for kind, source in (("profile", case.profile), ("dataset", case.dataset)):
+        want, row = _official(case.owner, source), rows[kind]
+        got = {
+            "a typed name": named[kind],
+            "vth plugins list": listed[kind],
+            "its row": row["tier"] == "official",
+        }
+        assert set(got.values()) == {want}, f"NAME-R5: {kind} {item} from {source}: {got}"
+        assert (row["owner"], row["plugin"]) == (case.owner, item), f"NAME-R5: {row}"
+    for row in own:
+        assert row == {"tier": "official", "owner": None, "plugin": None}, f"NAME-R5: {row}"

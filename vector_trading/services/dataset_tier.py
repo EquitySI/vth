@@ -1,9 +1,10 @@
 """Where a dataset or a profile comes from: ``tier``, ``owner`` and ``plugin`` of its row.
 
-A dataset or profile file vth installed from a catalog item has an install record
-(``plugin_datasets``, ``plugin_profiles``); its row takes the item's owner (``owner/name``) and
-the tier of its source (``names.is_official``, CCR-41-23): only an install from the shipped catalog
-writes such a record, so an item of the maintainer is ``official`` and any other ``community``.
+A dataset or profile file that vth installed as a plugin has an install record
+(``plugin_datasets``, ``plugin_profiles``); its row takes the item's owner (``owner/name``) and the
+tier of the source its record names (``names.is_official``, CCR-41-23), as ``vth plugins list``
+does: an item of the maintainer from the shipped catalog or from EquitySI's own address is
+``official``, the same id from a local folder, and any item of another owner, is ``community``.
 Any other row (a built-in, a download, an import, a file the person wrote) is ``official`` with
 no owner and no plugin. Nothing here reads the network.
 """
@@ -19,22 +20,31 @@ from vector_trading.services.plugin_sources import lookup
 
 __all__ = ["dataset_sources", "item_fields", "profile_fields"]
 
-#: The fields of a row that no catalog item installed.
+#: The fields of a row that no plugin installed.
 NOT_INSTALLED: dict[str, Any] = {"tier": TIERS[0], "owner": None, "plugin": None}
 
 
 def item_fields(item_id: str | None) -> dict[str, Any]:
-    """``{tier, owner, plugin}`` of a row installed from the catalog item ``item_id``
-    (``owner/name``); the fields of :data:`NOT_INSTALLED` for None or a malformed id."""
+    """``{tier, owner, plugin}`` of the dataset installed from the item ``item_id``
+    (``owner/name``), by its install record; the fields of :data:`NOT_INSTALLED` for None or a
+    malformed id. An id without a record names no source, so it is not official."""
+    from vector_trading.services import plugin_datasets
+
     if not item_id or "/" not in item_id:
         return dict(NOT_INSTALLED)
+    return _fields(item_id, plugin_datasets.record_of(item_id))
+
+
+def _fields(item_id: str, record: dict[str, Any] | None) -> dict[str, Any]:
+    from vector_trading.services.plugin_address import source_of
+
     owner = item_id.split("/", 1)[0]
-    tier = TIERS[0 if lookup.official(owner, lookup.FROM_CATALOG) else 1]
-    return {"tier": tier, "owner": owner, "plugin": item_id}
+    official = record is not None and lookup.official(owner, source_of(record))
+    return {"tier": TIERS[0 if official else 1], "owner": owner, "plugin": item_id}
 
 
 def dataset_sources(records: Iterable[Mapping[str, Any]] | None = None) -> dict[str, str]:
-    """``{dataset id: catalog item id}`` of every dataset installed from the catalog."""
+    """``{dataset id: item id}`` of every dataset that a plugin installed."""
     if records is None:
         from vector_trading.services import plugin_datasets
 
@@ -47,8 +57,9 @@ def dataset_sources(records: Iterable[Mapping[str, Any]] | None = None) -> dict[
 
 
 def profile_fields(path: Path) -> dict[str, Any]:
-    """``{tier, owner, plugin}`` of the profile file at ``path``."""
+    """``{tier, owner, plugin}`` of the profile file at ``path``, by its install record."""
     from vector_trading.services import plugin_profiles
 
-    origin = plugin_profiles.origin_of(path)
-    return item_fields(origin.split(":", 1)[1] if origin else None)
+    record = next((r for r in plugin_profiles._records() if r.get("file") == path.name), None)
+    item_id = "" if record is None else str(record.get("id"))
+    return _fields(item_id, record) if "/" in item_id else dict(NOT_INSTALLED)
