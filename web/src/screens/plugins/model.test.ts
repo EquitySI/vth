@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NO_ADDRESS, NO_FILTERS, pluginsAddress, readPluginsAddress } from "./address";
 import { CATALOG_KINDS, pluginKindOf } from "../../api/plugins";
+import * as ids from "../../design/contract/pluginIds";
 import { actionFor, changeLine, cliLine, compareVersions, displayId, familyOf, KIND_LABEL, KINDS, NO_TERMINAL, NOT_LOCAL, offerOf, ownerOf, primaryOf, shownKind, slugOf, statusOf, versionChoices } from "./model";
 import { BUILT_IN, DNSE, EXEC, item, listing, offers, pairable, TIGHT, YAHOO } from "./testing";
 
@@ -10,6 +11,8 @@ describe("an id as a person reads it", () => {
     expect(displayId("kimnt93/dnse-data")).toBe("kimnt93/dnse-data");
     expect(ownerOf("kimnt93/dnse-data")).toBe("kimnt93");
     expect(slugOf("equitysi.exec")).toBe("exec");
+    // The one copy of these rules is the contract's.
+    expect([displayId, ownerOf, slugOf]).toEqual([ids.displayId, ids.ownerOf, ids.slugOf]);
   });
   it("puts every Python kind under Packages", () => {
     expect(["source", "execution", "connector"].map((kind) => familyOf(kind as never))).toEqual(["python", "python", "python"]);

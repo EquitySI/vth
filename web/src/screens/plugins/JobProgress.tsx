@@ -1,8 +1,8 @@
-import type { CatalogItem } from "../../api/plugins";
+import type { CatalogItem, CatalogTier } from "../../api/plugins";
+import { shownName } from "../../design/contract/pluginIds";
 import { Badge, InstallProgress, Notice, Stack, Text } from "../../design/primitives";
 import { progressView } from "../shared/PluginInstalls";
 import { doneTitle, STAGE_TEXT, type Job, type Review } from "./change";
-import { displayId } from "./model";
 import { addedTo, RESTART_TEXT } from "./news";
 
 // The job of the change modal on the install machine (UX11-20): the bar with its percent and stage, the six stages and
@@ -14,7 +14,9 @@ export interface JobProgressProps {
   review: Review;
   job: Job;
   /** The catalog item, for where an installed profile or dataset is listed. */
-  item: Pick<CatalogItem, "kind" | "title" | "tier"> | null;
+  item: Pick<CatalogItem, "kind" | "id" | "tier"> | null;
+  /** The tier the dialog's mark shows: it names the plugin. */
+  tier: CatalogTier | null;
   onOpen: (id: string) => void;
   /** Go to another page of the app. */
   onGo: (address: string) => void;
@@ -26,9 +28,9 @@ function viewOf(job: Job) {
   return job.state === "failed" ? { ...view, log: view.log.slice(-5) } : view;
 }
 
-export function JobProgress({ review, job, item, onOpen, onGo }: JobProgressProps) {
+export function JobProgress({ review, job, item, tier, onOpen, onGo }: JobProgressProps) {
   const { request } = job;
-  const name = displayId(request.id);
+  const name = shownName(request.id, tier);
   const tone = job.state === "running" ? "running" : job.state === "succeeded" ? "done" : "failed";
   const added = job.state === "succeeded" && request.action !== "remove" ? addedTo(item) : null;
   return (
@@ -36,7 +38,7 @@ export function JobProgress({ review, job, item, onOpen, onGo }: JobProgressProp
       {job.state === "succeeded" ? (
         <Notice
           tone="success"
-          title={doneTitle({ action: request.action, id: request.id, version: review.to })}
+          title={doneTitle({ action: request.action, id: request.id, tier, version: review.to })}
           action={request.action === "remove" || job.kind !== "js" ? undefined : { label: "Open", onPress: () => onOpen(request.id), variant: "secondary" }}
         />
       ) : null}

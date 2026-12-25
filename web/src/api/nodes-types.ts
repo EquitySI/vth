@@ -86,6 +86,9 @@ export interface ReadyPluginRow {
   name: string;
   version: string;
   kind?: string | undefined;
+  /** Its full id (`equitysi.bybit`) and its tier, from a server that sends them. */
+  display?: string | undefined;
+  tier?: string | undefined;
 }
 
 /** `nodes ready` (vt.nodes.ready.v1): this home's report, or a worker's with NODE. */

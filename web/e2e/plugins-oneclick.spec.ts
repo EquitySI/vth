@@ -113,15 +113,16 @@ test("install at the latest: the review shows the hosts, what it sends and the c
   await expect(page.getByText(/^Checked (just now|\d+ (min|h|days) ago) from$/)).toBeVisible();
   await expect(page.getByText("https://github.com/test/community", { exact: true })).toBeVisible();
   await expect(page.getByText("at commit", { exact: true })).toBeVisible();
-  await row(page, "Yahoo chart").getByRole("button", { name: "Install Yahoo chart" }).click();
+  await row(page, "Yahoo chart").getByRole("button", { name: "Install yahoo-chart" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("heading", { name: "Install equitysi/yahoo-chart 1.1.0" })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Install yahoo-chart 1.1.0" })).toBeVisible();
+  await expect(dialog.getByText("Official - EquitySI").first()).toBeVisible();
   await expect(dialog.getByText("stream.example.com")).toBeVisible({ timeout: 30_000 });
   await expect(dialog.getByText("The symbols you chart, to the stream.")).toBeVisible();
   await expect(dialog.getByText(/^[0-9a-f]{40}$/)).toBeVisible();
   await expect(dialog.getByText(/^This review is good for \d:\d\d$/)).toBeVisible();
   expect(seen.applies()).toBe(0);
-  await confirm(page, /^Install equitysi\/yahoo-chart 1\.1\.0 \([0-9a-f]{7}\)$/, "Installed equitysi/yahoo-chart 1.1.0");
+  await confirm(page, /^Install yahoo-chart 1\.1\.0 \([0-9a-f]{7}\)$/, "Installed yahoo-chart 1.1.0");
   expect(seen.applies()).toBe(1);
   await expect(row(page, "Yahoo chart").getByText("Up to date")).toBeVisible({ timeout: 30_000 });
   expect(folder("equitysi", "yahoo-chart")).toEqual(["1.1.0"]);
@@ -138,7 +139,7 @@ test("a JS plugin that does not load reads Does not load, with Install again", a
     const { page, seen } = await plugins(browser);
     await expect(row(page, "Yahoo chart").getByText("Does not load")).toBeVisible({ timeout: 30_000 });
     await expect(row(page, "Yahoo chart").getByText("Up to date")).toHaveCount(0);
-    await expect(row(page, "Yahoo chart").getByRole("button", { name: "Install again Yahoo chart" })).toBeEnabled();
+    await expect(row(page, "Yahoo chart").getByRole("button", { name: "Install again yahoo-chart" })).toBeEnabled();
     expect(seen.applies()).toBe(0);
     await page.close();
   } finally {
@@ -148,7 +149,7 @@ test("a JS plugin that does not load reads Does not load, with Install again", a
 
 test("Cancel changes nothing", async ({ browser }) => {
   const { page, seen } = await plugins(browser);
-  await row(page, "DNSE data").getByRole("button", { name: "Install DNSE data" }).click();
+  await row(page, "DNSE data").getByRole("button", { name: "Install kimnt93/dnse-data" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText(/^[0-9a-f]{40}$/)).toBeVisible({ timeout: 30_000 });
   await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -163,18 +164,18 @@ test("Cancel changes nothing", async ({ browser }) => {
 
 test("install another plugin at a chosen version", async ({ browser }) => {
   const { page, seen } = await plugins(browser);
-  await row(page, "DNSE data").getByRole("button", { name: "Version of DNSE data" }).click();
+  await row(page, "DNSE data").getByRole("button", { name: "Version of kimnt93/dnse-data" }).click();
   await page.getByRole("menuitem", { name: /^1\.1\.0/ }).click();
   await confirm(page, /^Install kimnt93\/dnse-data 1\.1\.0 \([0-9a-f]{7}\)$/, "Installed kimnt93/dnse-data 1.1.0");
   expect(seen.applies()).toBe(1);
   expect(folder("kimnt93", "dnse-data")).toEqual(["1.1.0"]);
-  await expect(row(page, "DNSE data").getByRole("button", { name: "Update to 1.2.0 DNSE data" })).toBeVisible({ timeout: 30_000 });
+  await expect(row(page, "DNSE data").getByRole("button", { name: "Update to 1.2.0 kimnt93/dnse-data" })).toBeVisible({ timeout: 30_000 });
   await page.close();
 });
 
 test("an update that asks for more needs its own box", async ({ browser }) => {
   const { page, seen } = await plugins(browser);
-  await row(page, "DNSE data").getByRole("button", { name: "Update to 1.2.0 DNSE data" }).click();
+  await row(page, "DNSE data").getByRole("button", { name: "Update to 1.2.0 kimnt93/dnse-data" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("Widened: this update asks for more")).toBeVisible({ timeout: 30_000 });
   await expect(dialog.getByText("api.dnse.com.vn").first()).toBeVisible();
@@ -189,23 +190,23 @@ test("an update that asks for more needs its own box", async ({ browser }) => {
 
 test("roll back to the version in the plugin folder, with no download", async ({ browser }) => {
   const { page } = await plugins(browser);
-  await row(page, "DNSE data").getByRole("button", { name: "Version of DNSE data" }).click();
+  await row(page, "DNSE data").getByRole("button", { name: "Version of kimnt93/dnse-data" }).click();
   await page.getByRole("menuitem", { name: /^1\.1\.0/ }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText(/^No download: this version is in the plugin folder already/)).toBeVisible({ timeout: 30_000 });
   await confirm(page, /^Use kimnt93\/dnse-data 1\.1\.0/, "Now using kimnt93/dnse-data 1.1.0");
-  await expect(row(page, "DNSE data").getByRole("button", { name: "Update to 1.2.0 DNSE data" })).toBeVisible({ timeout: 30_000 });
+  await expect(row(page, "DNSE data").getByRole("button", { name: "Update to 1.2.0 kimnt93/dnse-data" })).toBeVisible({ timeout: 30_000 });
   await page.close();
 });
 
 test("remove", async ({ browser }) => {
   const { page } = await plugins(browser);
-  await row(page, "DNSE data").getByRole("button", { name: "More for DNSE data" }).click();
+  await row(page, "DNSE data").getByRole("button", { name: "More for kimnt93/dnse-data" }).click();
   await page.getByRole("menuitem", { name: /^Remove/ }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("What stops working")).toBeVisible({ timeout: 30_000 });
   await confirm(page, /^Remove kimnt93\/dnse-data$/, "Removed kimnt93/dnse-data");
-  await expect(row(page, "DNSE data").getByRole("button", { name: "Install DNSE data" })).toBeVisible({ timeout: 30_000 });
+  await expect(row(page, "DNSE data").getByRole("button", { name: "Install kimnt93/dnse-data" })).toBeVisible({ timeout: 30_000 });
   expect(folder("kimnt93", "dnse-data")).toEqual([]);
   await page.close();
 });
@@ -237,6 +238,6 @@ for (const [device, width, height, touch] of [
 test("a PC with a mouse at 1024 px keeps the install control", async ({ browser }) => {
   const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
   await page.goto(`${base}/plugins`);
-  await expect(row(page, "DNSE data").getByRole("button", { name: "Install DNSE data" })).toBeVisible({ timeout: 30_000 });
+  await expect(row(page, "DNSE data").getByRole("button", { name: "Install kimnt93/dnse-data" })).toBeVisible({ timeout: 30_000 });
   await page.close();
 });

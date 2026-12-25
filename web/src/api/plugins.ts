@@ -14,6 +14,7 @@
  *  The desktop app has no REST API: there every read runs as a read-only `plugins` command (`plugins-desktop.ts`) and
  *  every change call is refused before it reaches anything, as `plugins offers` tells the page. */
 import { ApiError, type ErrorView } from "../design/contract/common";
+import { tierOf } from "../design/contract/pluginIds";
 import { ApiError as CliError, run } from "./cli";
 import type { ProfileRow } from "../design/contract/profiles";
 import { profilesList, rowOf, type ProfileSource } from "./profiles";
@@ -360,7 +361,8 @@ export const pluginsApi: PluginsApi = {
 /** Where an item's files came from (`items[].source`); null for a folder put there by hand. */
 export type JsItemSource =
   | { kind: "git"; url: string; commit: string | null; folder: string }
-  | { kind: "folder"; path: string };
+  | { kind: "folder"; path: string }
+  | { kind: "catalog"; id: string; url: string; index_commit: string };
 
 /** An item of `vt.plugins.js.list.v1` (Spec 41 section 9.3). */
 export interface JsPluginItem {
@@ -371,6 +373,8 @@ export interface JsPluginItem {
   version: string;
   commit: string | null;
   source?: JsItemSource | null;
+  /** Who stands behind its files, once the server says so (`installedTier`). */
+  tier?: CatalogTier | null | undefined;
   entry: string;
   icon: string;
   host_api: number;
@@ -380,6 +384,11 @@ export interface JsPluginItem {
   status: "ok" | "broken";
   error: string | null;
 }
+
+/** The tier of an installed page: the server's, else official only for an `equitysi` id that came from the catalog. One
+ * installed by hand is never official by its name alone. */
+export const installedTier = ({ id, tier, source }: Pick<JsPluginItem, "id" | "tier" | "source">): CatalogTier =>
+  tier ?? (source?.kind === "catalog" && tierOf(id) === "official" ? "official" : "community");
 
 /** `vth-plugin.json` (schema `vth.plugin.v1`). */
 export interface JsPluginManifest {

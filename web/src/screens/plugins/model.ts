@@ -1,4 +1,7 @@
 import { PLUGIN_KINDS, pluginKindOf, pluginKindOfCatalog, type CatalogItem, type CatalogKind, type CatalogVersion, type ChangeAction, type ChangeOffers, type KindOffer, type PluginKind } from "../../api/plugins";
+import { displayId } from "../../design/contract/pluginIds";
+
+export { displayId, ownerOf, slugOf } from "../../design/contract/pluginIds";
 
 // What the Plugins page does with the catalog (PLG-15, PLG-29 design): the id as a person reads it, the kind's family
 // and chip, what this machine offers per kind, how a row stands, which versions the menu offers and what each one does,
@@ -6,19 +9,6 @@ import { PLUGIN_KINDS, pluginKindOf, pluginKindOfCatalog, type CatalogItem, type
 
 /** The owner of the official items: the lower-cased login of the EquitySI organisation. */
 export const OFFICIAL_OWNER = "equitysi";
-
-/** `kimnt93/ppo` for the package id `kimnt93.ppo`; a plugin, profile or dataset id as it is. */
-export const displayId = (id: string): string => id.replace(/^([a-z0-9-]+)\.(?=[a-z0-9])/, "$1/");
-
-/** The owner part of an id; null when there is none. */
-export function ownerOf(id: string): string | null {
-  return /^([a-z0-9-]+)[/.]/.exec(id)?.[1] ?? null;
-}
-
-/** The part after the owner. */
-export function slugOf(id: string): string {
-  return /^[a-z0-9-]+[/.](.+)$/.exec(id)?.[1] ?? id;
-}
 
 /** The four groups the change API knows a catalog kind by (`kinds` of `plugins/changes`, `kind` of a change): `js` is
  * a page, `python` every package (a connector, a package dataset, an execution algorithm). Never shown: the page shows
