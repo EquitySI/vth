@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 // The marketplace as the community catalog (PLG-30, the PLG-29 design; UX-08m moved it to /plugins/marketplace), on a server of its own whose catalog is a git
 // repository on disk (plugin_catalog.py): no network. The owner's badge, the filters in the address, the detail with
-// its install lines, the author's text shown as text, pictures only from the asset route, the command line the page
+// its install lines, the author's text without its HTML, pictures only from the asset route, the command line the page
 // shows accepted by the typed CLI as it is, and no install control on a phone.
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -142,11 +142,13 @@ test("the filters are the address, and a title opens the detail with them kept",
   await page.close();
 });
 
-test("the description is text: a <script> in it is letters, never run, and no tag of it is drawn", async ({ browser }) => {
+test("the description draws no HTML: a <script> in it is gone, never run, and a note says so", async ({ browser }) => {
   const { page, seen } = await open(browser, "/plugins?item=equitysi/yahoo-chart");
-  const description = page.getByLabel("Description", { exact: true });
-  await expect(description).toContainText('<script>alert("not run")</script>', { timeout: 30_000 });
-  await expect(description).toContainText("<b>not bold</b>");
+  const description = page.getByRole("region", { name: "Description", exact: true });
+  await expect(description).toContainText("Candles of any Yahoo symbol, read through the host.", { timeout: 30_000 });
+  await expect(description).toContainText("not bold");
+  await expect(description).not.toContainText(/not run|[<>]/);
+  await expect(description.getByText("HTML in this README is not shown.")).toBeVisible();
   expect(await description.locator("script, b").count()).toBe(0);
   expect(await page.evaluate(() => [...document.scripts].some((script) => (script.textContent ?? "").includes("not run")))).toBe(false);
   expect(seen.alerts()).toEqual([]);

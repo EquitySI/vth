@@ -54,7 +54,7 @@ export const desktopCatalog = (): Promise<CatalogListing> => read<CatalogListing
 
 export const desktopOffers = (): Promise<ChangeOffers> => read<ChangeOffers>(["plugins", "offers"]);
 
-export const desktopEntry = (id: string): Promise<CatalogEntryText> => read<CatalogEntryText>(["plugins", "entry", id]);
+export const desktopEntry = (id: string, version: string): Promise<CatalogEntryText> => read<CatalogEntryText>(["plugins", "entry", id, "--version", version]);
 
 interface Encoded {
   media: string;

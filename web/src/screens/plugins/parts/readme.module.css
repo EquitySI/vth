@@ -1,0 +1,201 @@
+/* The README of a plugin (FINAL-5112): a bordered region that reads as a document. Everything inside stays inside: a long
+   word breaks, a wide table or a long code line scrolls in its own box, and a picture is at most as wide as the text. */
+.region {
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-5);
+}
+
+.body,
+.body blockquote,
+.body li > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.body {
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-normal);
+  overflow-wrap: anywhere;
+}
+
+.body :is(p, h2, h3, h4, ul, ol, blockquote, pre, hr) {
+  margin: 0;
+}
+
+.body :is(h2, h3, h4) {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+  margin-block-start: var(--space-2);
+}
+
+.body h2 {
+  font-size: var(--font-size-xl);
+}
+
+.body h3 {
+  font-size: var(--font-size-lg);
+}
+
+.body > :first-child {
+  margin-block-start: 0;
+}
+
+.body :is(ul, ol) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-inline-start: var(--space-6);
+}
+
+.body ul {
+  list-style: disc;
+}
+
+.body ol {
+  list-style: decimal;
+}
+
+.body li > div {
+  gap: var(--space-2);
+}
+
+.body li[data-task] {
+  align-items: baseline;
+  display: flex;
+  gap: var(--space-2);
+  margin-inline-start: calc(-1 * var(--space-5));
+}
+
+.body blockquote {
+  border-inline-start: var(--border-width-focus) solid var(--color-border-strong);
+  color: var(--color-text-muted);
+  padding-inline-start: var(--space-3);
+}
+
+.body hr {
+  border: 0;
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
+  inline-size: 100%;
+}
+
+.body pre {
+  background: var(--color-bg-raised);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+  overflow-x: auto;
+  padding: var(--space-3);
+  white-space: pre;
+}
+
+.word {
+  background: var(--color-bg-raised);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+  padding: 0 var(--space-1);
+}
+
+.link {
+  color: var(--color-text-link);
+  text-decoration: underline;
+}
+
+.link svg {
+  display: inline;
+  margin-inline-start: var(--space-1);
+}
+
+.body :is(.link, pre, .table):focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.table {
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+.table table {
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+  inline-size: 100%;
+}
+
+.table :is(th, td) {
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  min-inline-size: 4rem;
+  overflow-wrap: normal;
+  padding: var(--space-1) var(--space-3);
+  text-align: start;
+}
+
+.table tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+.table th {
+  background: var(--color-bg-raised);
+  color: var(--color-text-muted);
+  font-weight: var(--font-weight-medium);
+}
+
+.table [data-align="center"] {
+  text-align: center;
+}
+
+.table [data-align="end"] {
+  text-align: end;
+}
+
+/* A picture has its own shape: never cropped, never wider than the text and never higher than the screen. */
+.figure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  min-width: 0;
+}
+
+.image {
+  align-self: flex-start;
+  block-size: auto;
+  border-radius: var(--radius-sm);
+  display: block;
+  inline-size: auto;
+  max-block-size: 26rem;
+  max-inline-size: 100%;
+}
+
+.caption,
+.note {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  margin: 0;
+}
+
+.loading,
+.unavailable {
+  align-items: center;
+  background: var(--color-bg-hover);
+  block-size: 8rem;
+  border-radius: var(--radius-sm);
+  display: flex;
+  gap: var(--space-2);
+  justify-content: center;
+}
+
+.unavailable {
+  background: var(--color-status-danger-bg);
+  color: var(--color-status-danger);
+}

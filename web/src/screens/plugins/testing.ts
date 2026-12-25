@@ -186,7 +186,7 @@ export function fakeApi(data: { catalog?: CatalogListing; offers?: ChangeOffers;
   const api = {
     catalog: vi.fn(async () => data.catalog ?? listing()),
     offers: vi.fn(async () => data.offers ?? offers()),
-    entry: vi.fn(async (id: string) => ({ id, kind: "js" as const, title: "x", description: null, changelog: null, cover: null, screenshots: [] })),
+    entry: vi.fn(async (id: string, _of: { version: string }) => ({ id, kind: "js" as const, title: "x", description: null, changelog: null, cover: null, screenshots: [] })),
     prepare: vi.fn(async (request: ChangeRequest) => (data.review ? data.review(request) : prepared(request))),
     apply: vi.fn(async (_confirm: string) => ({ job_id: "job-1" })),
     job: vi.fn(async (_id: string): Promise<ChangeJobState> => ({ state: "succeeded", stage: "verify", result: null, error: null })),

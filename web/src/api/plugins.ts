@@ -1,7 +1,7 @@
 /** The plugin catalog and the one-click change API (Spec 41 sections 15 to 17, docs/api/plugins-changes.md).
  *
  *  The page reads the catalog (`GET /api/v1/plugins/catalog?kind=all`, or one kind for a place that installs in place), what this machine offers by click
- *  (`GET /api/v1/plugins/changes`) and the entry text of one item (`GET /api/v1/plugins/entry?id=`). A change is two
+ *  (`GET /api/v1/plugins/changes`) and the README of one version of an item (`GET /api/v1/plugins/entry?id=&version=`). A change is two
  *  calls: `prepare` shows and keeps the plan, `apply` runs exactly that plan, and the page calls `apply` only from the
  *  confirm button of its review. Every call, read or change, sends `X-Requested-By: vth-ui`, and a change call JSON:
  *  a browser sends no `Sec-Fetch-Site` to a plain-http page on a LAN address or name, and the server's read rule lets
@@ -136,12 +136,34 @@ export interface ChangeOffers {
   confirm_seconds: number;
 }
 
-/** `vt.plugins.entry.v1`: the description (markdown, drawn without HTML) and the changelog, and the images by the
- *  asset route. `source` and `revision` name the catalog copy the asset route serves the entry's pictures from. */
+/** A picture that a README names: `assets/<file>`, and its address of the asset route. */
+export interface EntryPicture {
+  file: string;
+  url: string;
+}
+
+/** What is known of the README of a version: `ready`, `missing` (the release has none) or `offline` (the host does not
+ *  answer and this PC has no copy). `version` is that of the text, `cut` says there was more of it, and `pictures` are the
+ *  files it may show. */
+export interface EntryReadme {
+  state: "ready" | "missing" | "offline";
+  from: "release" | "branch" | null;
+  version: string | null;
+  commit: string | null;
+  cut: boolean;
+  pictures: EntryPicture[];
+}
+
+/** `vt.plugins.entry.v1` of one version: the README without its front matter as `description` (markdown, drawn without
+ *  HTML), the changelog, and the images by the asset route. `readme` is null for an entry of a version 1 catalog, which has
+ *  a description and no README. `source` and `revision` name the catalog copy the asset route serves its pictures from. */
 export interface CatalogEntryText {
   id: string;
   source?: string | undefined;
   revision?: string | undefined;
+  version?: string | undefined;
+  commit?: string | null | undefined;
+  readme?: EntryReadme | null | undefined;
   kind: CatalogKind;
   title: string;
   description: string | null;
@@ -274,9 +296,9 @@ export const readCatalogKind = (kind: ListingKind, signal?: AbortSignal): Promis
 export const readOffers = (signal?: AbortSignal): Promise<ChangeOffers> =>
   isDesktop() ? desktop.desktopOffers() : call<ChangeOffers>("/api/v1/plugins/changes", null, signal);
 
-/** The description, the changelog and the pictures of one item. */
-export const readEntryText = (id: string, signal?: AbortSignal): Promise<CatalogEntryText> =>
-  isDesktop() ? desktop.desktopEntry(id) : call<CatalogEntryText>(`/api/v1/plugins/entry?id=${encodeURIComponent(id)}`, null, signal);
+/** The README, the changelog and the pictures of one version of an item. */
+export const readEntryText = (id: string, { version, signal }: { version: string; signal?: AbortSignal }): Promise<CatalogEntryText> =>
+  isDesktop() ? desktop.desktopEntry(id, version) : call<CatalogEntryText>(`/api/v1/plugins/entry?id=${encodeURIComponent(id)}&version=${encodeURIComponent(version)}`, null, signal);
 
 /** Reads the change and keeps its plan on the server; changes nothing. */
 export const prepareChange = (request: ChangeRequest, signal?: AbortSignal): Promise<ChangePrepared> =>
