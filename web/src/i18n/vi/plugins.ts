@@ -62,6 +62,5 @@ export const plugins: Readonly<Record<string, string>> = {
   "HTML in this README is not shown.": "HTML trong README này không được hiển thị.",
   "This PC has no copy of this README and cannot read it now.": "PC này chưa có bản README này và hiện không đọc được.",
   "This is the README of version {}, which this PC has.": "Đây là README của phiên bản {}, bản mà PC này có.",
-  "Shown up to {n} characters; the rest is cut.": "Hiển thị tối đa {} ký tự; phần còn lại bị cắt.",
   "Picture not shown": "Ảnh không được hiển thị",
 };

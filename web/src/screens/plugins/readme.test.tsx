@@ -372,7 +372,7 @@ describe("the states", () => {
     );
     const readme = await region();
     expect(await within(readme).findByText(/^Cancel x$/)).toBeInTheDocument();
-    for (const words of ["HTML trong README này không được hiển thị.", "Đây là README của phiên bản 1.0.0, bản mà PC này có.", "Hiển thị tối đa 8,000 ký tự; phần còn lại bị cắt.", "Ảnh không được hiển thị: Cancel"]) {
+    for (const words of ["HTML trong README này không được hiển thị.", "Đây là README của phiên bản 1.0.0, bản mà PC này có.", "Chỉ hiện tối đa 8,000 ký tự; phần còn lại bị cắt.", "Ảnh không được hiển thị: Cancel"]) {
       expect(within(readme).getByText(words)).toBeInTheDocument();
     }
     show("1.0.0");
