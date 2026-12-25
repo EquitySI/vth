@@ -462,6 +462,44 @@ def test_an_order_in_any_state_is_at_the_venue_and_an_open_one_is_listed(
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("length", [36, 37, 38])
+@pytest.mark.parametrize("connector", ["binance-demo", "binance-sandbox"])
+def test_a_long_id_is_asked_for_as_it_was_sent_and_keeps_its_name(
+    tmp_path: Path, connector: str, length: int
+) -> None:
+    """Binance takes 36 characters and the ids of ``vth live run`` have 38: the question carries the
+    shortened id, the answer the core's. Every service here is a new process with a connector that
+    has sent nothing."""
+    order_id = f"{connector}-main-".ljust(length, "7")
+    assert len(order_id) == length
+
+    async def run() -> None:
+        venue = await opened(tmp_path, connector)
+        await venue.submit(order_id, "lost")
+        venue.advance(90)
+        posted = on_venue(venue)["clientOrderId"]
+        assert len(posted) <= 36 and (posted == order_id) is (length == 36)
+        asked: list[str] = []
+
+        def look(request: httpx.Request) -> httpx.Response:
+            assert request.method == "GET"
+            asked.append(request.url.params["origClientOrderId"])
+            return venue.mock.handler(request)
+
+        venue.answers = [look]
+        state = await find(venue, order_id)
+        assert state["client_order_id"] == order_id
+        venue.answers = [look]
+        answer = await venue.settle(order_id)
+        assert [(line["client_order_id"], line["result"]) for line in answer.lines] == [
+            (order_id, "at_venue")
+        ]
+        assert [state["client_order_id"] for state in answer.open] == [order_id]
+        assert asked == [posted, posted]
+
+    asyncio.run(run())
+
+
 # -- DNSE: the order book of the day ------------------------------------------------------------------
 
 VIETNAM = timezone(timedelta(hours=7))
