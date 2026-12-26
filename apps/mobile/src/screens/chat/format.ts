@@ -110,6 +110,50 @@ export function isRunning(turn: Pick<ChatTurn, "state">): boolean {
   return turn.state === "sending" || turn.state === "streaming";
 }
 
+/** "48 KB", "1.2 MB": the size of a file under its name. */
+export function sizeText(bytes: number): string {
+  if (bytes < 1_000) {
+    return `${bytes}${NBSP}B`;
+  }
+  return bytes < 1_000_000 ? `${Math.round(bytes / 1_000)}${NBSP}KB` : `${(bytes / 1_000_000).toFixed(1)}${NBSP}MB`;
+}
+
+/** "320 ms", "1.9 s", "1 min 4 s": how long a tool call took. */
+export function durationText(ms: number): string {
+  if (ms < 1_000) {
+    return `${ms}${NBSP}ms`;
+  }
+  return ms < 60_000 ? `${(ms / 1_000).toFixed(1)}${NBSP}s` : elapsedText(Math.round(ms / 1_000));
+}
+
+/** "1.4k tokens". */
+export function tokensText(tokens: number): string {
+  return tokens < 1_000 ? `${tokens}${NBSP}tokens` : `${(tokens / 1_000).toFixed(1)}k${NBSP}tokens`;
+}
+
+/** The words a failed turn stores as its reply: "The reply failed. Harness 'pi' error." or, with no sentence, "The reply
+ * failed (CODE).". */
+const FAILED_REPLY = /^The reply failed(?:\.\s+(\S[\s\S]*)|\.| \([A-Z0-9_]+\)\.?)$/;
+
+export interface FailedReply {
+  /** The sentence the PC stored; a code stays on the PC. */
+  reason: string;
+  /** What was asked, to send again; null when there is no question before it. */
+  asked: string | null;
+}
+
+/** The failure a chat ends with, read from its stored last message, so opening the chat again shows it the way the turn
+ * did; null when the chat does not end in one. */
+export function failedReply(messages: readonly { role: "user" | "assistant"; content: string }[]): FailedReply | null {
+  const last = messages[messages.length - 1];
+  const found = last?.role === "assistant" ? FAILED_REPLY.exec(last.content.trim()) : null;
+  if (!found) {
+    return null;
+  }
+  const asked = [...messages].reverse().find((message) => message.role === "user")?.content ?? null;
+  return { reason: found[1] ?? "The harness could not answer.", asked };
+}
+
 // ---- what the phone does not show of the PC ----
 
 /** The short words that stand for what was taken out, in the language of the app. */
