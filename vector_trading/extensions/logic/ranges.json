@@ -1,0 +1,19 @@
+{
+  "about": "The numbers over which the money rules of the simulator are proved (specs/43_LOGIC_PROOF.md, section 3.10). A maximum of `profile` is the largest value of a built-in profile, a minimum the smallest value that a profile may have; no number has more than `decimal_places` decimals. `account` holds what a profile does not say.",
+  "rules": ["REC-R1", "REC-R2", "ACC-R1", "ACC-R2"],
+  "decimal_places": 12,
+  "profile": {
+    "lot_size": {"min": 0.000000000001, "max": 100},
+    "min_qty": {"min": 0.000000000001, "max": 100},
+    "min_notional": {"min": 0, "max": 5},
+    "tick_size": {"min": 0.000000000001, "max": 100000},
+    "taker_fee_bps": {"min": 0, "max": 20},
+    "maker_fee_bps": {"min": 0, "max": 20},
+    "max_leverage": {"min": 1, "max": 5}
+  },
+  "account": {
+    "cash_buffer_pct": {"min": 0, "max": 0.01},
+    "price_ticks": {"min": 1, "max": 100000000},
+    "order_lots": {"min": 1, "max": 1000000000000}
+  }
+}

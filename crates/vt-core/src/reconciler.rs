@@ -80,15 +80,20 @@ const POWERS_OF_TEN: [f64; 13] = [
 ];
 
 /// Removes the binary noise of `units * step` (`3 * 0.1` is `0.30000000000000004`) by rounding to
-/// the decimals of `step`. Steps that are not decimal fractions keep the product as it is.
+/// the decimals of `step`: those of the decimal of at most 12 places that `step` is, else those of
+/// the first one within `1e-9` of it, which is never `0`. Without either the product stays.
 fn clean(product: f64, step: f64) -> f64 {
-    for scale in POWERS_OF_TEN {
+    let exact = |scale: &f64| (step * scale).round() / scale == step;
+    let near = |scale: &f64| {
         let scaled = step * scale;
-        if (scaled - scaled.round()).abs() <= 1e-9 * scaled.max(1.0) {
-            return (product * scale).round() / scale;
-        }
+        let whole = scaled.round();
+        whole != 0.0 && (scaled - whole).abs() <= 1e-9 * scaled.max(1.0)
+    };
+    let scales = || POWERS_OF_TEN.into_iter();
+    match scales().find(exact).or_else(|| scales().find(near)) {
+        Some(scale) => (product * scale).round() / scale,
+        None => product,
     }
-    product
 }
 
 /// Reads a map at keys that only increase, by walking it forward once.
@@ -1244,8 +1249,6 @@ mod tests {
             0.0001,
             0.00001,
             1e-8,
-            1e-12,
-            1e-13,
             0.000_123,
             25.0,
             1.0 / 3.0,
@@ -1265,6 +1268,156 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// What [`clean_with_pow`], the code before the exact reading, took `step` for.
+    fn old_reading(step: f64) -> Option<f64> {
+        (0..=12)
+            .map(|d| libm::pow(10.0, f64::from(d)))
+            .find_map(|scale| {
+                let scaled = step * scale;
+                let near = (scaled - scaled.round()).abs() <= 1e-9 * scaled.max(1.0);
+                near.then(|| scaled.round() / scale)
+            })
+    }
+
+    /// The lots of the built-in profiles.
+    fn built_in_lots() -> Vec<f64> {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../vector_trading/profiles");
+        let mut lots = Vec::new();
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "yaml") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                let lot = text.lines().find_map(|line| line.strip_prefix("lot_size:"));
+                lots.push(lot.unwrap().trim().parse().unwrap());
+            }
+        }
+        lots
+    }
+
+    #[test]
+    fn clean_keeps_its_bits_on_the_lots_of_the_built_in_profiles() {
+        let lots = built_in_lots();
+        assert!(lots.len() >= 6, "{lots:?}");
+        for lot in lots {
+            assert_eq!(old_reading(lot), Some(lot));
+            for i in 0..200_000u32 {
+                // Every count up to 100,000, then ones up to 1e12.
+                let units = if i < 100_000 {
+                    f64::from(i)
+                } else {
+                    libm::pow(10.0, 5.0 + 7.0 * f64::from(i - 100_000) / 1e5).floor()
+                };
+                let product = units * lot;
+                let (got, want) = (clean(product, lot), clean_with_pow(product, lot));
+                assert_eq!(got.to_bits(), want.to_bits(), "{units} lots of {lot}");
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(20_000))]
+
+        /// A decimal lot that was read as itself keeps the bits of every product. One that was read
+        /// as another number now gives the nearest f64 to its own whole lots.
+        #[test]
+        fn clean_keeps_its_bits_on_decimal_lots_that_were_read_correctly(
+            digits in 1u32..=14,
+            part in 0.0f64..1.0,
+            places in 0i32..=12,
+            log_units in 0.0f64..9.0,
+        ) {
+            let most = 10i128.pow(digits);
+            let mantissa = ((part * most as f64) as i128).clamp(1, most - 1);
+            let lot = decimal(mantissa, -places);
+            let units = libm::pow(10.0, log_units).floor();
+            let product = units * lot;
+            let (got, old) = (clean(product, lot), clean_with_pow(product, lot));
+            if old_reading(lot) == Some(lot) {
+                prop_assert_eq!(got.to_bits(), old.to_bits(), "{} lots of {}", units, lot);
+            }
+            let exact = units as i128 * mantissa;
+            if exact < 1_000_000_000_000_000 {
+                prop_assert_eq!(got, decimal(exact, -places), "{} lots of {}", units, lot);
+            }
+        }
+
+        /// Up to 8 places and 8 digits the old code read every decimal lot, so the test above
+        /// compares bits there and is not empty.
+        #[test]
+        fn short_decimal_lots_were_read_correctly(
+            mantissa in 1i128..100_000_000,
+            places in 0i32..=8,
+        ) {
+            let lot = decimal(mantissa, -places);
+            prop_assert_eq!(old_reading(lot), Some(lot));
+        }
+
+        /// A lot that is no decimal of 12 places keeps the bits too: thirds and sevenths, binary
+        /// noise beside a decimal, and any other f64. Only one that was read as 0 differs.
+        #[test]
+        fn clean_keeps_its_bits_on_lots_that_are_no_decimal_fraction(
+            kind in 0u32..3,
+            numerator in 1u32..1_000,
+            denominator in 3u32..1_000,
+            any in -10.0f64..3.0,
+            log_units in 0.0f64..12.0,
+        ) {
+            let lot = match kind {
+                0 => f64::from(numerator) / f64::from(denominator),
+                1 => (f64::from(numerator) * 0.1).next_up(),
+                _ => libm::pow(10.0, any),
+            };
+            let units = libm::pow(10.0, log_units).floor();
+            let product = units * lot;
+            let got = clean(product, lot);
+            // Some of the drawn f64s are decimals of 12 places; the test above is about those.
+            let places = format!("{lot}").split_once('.').map_or(0, |(_, part)| part.len());
+            if places <= 12 {
+                return Ok(());
+            }
+            if old_reading(lot) == Some(0.0) {
+                prop_assert!((got - product).abs() <= 1e-9 * product, "{units} lots of {lot}");
+            } else {
+                let old = clean_with_pow(product, lot);
+                prop_assert_eq!(got.to_bits(), old.to_bits(), "{} lots of {}", units, lot);
+            }
+        }
+    }
+
+    /// Holding 0.4 with target 0 gave no order, and cash 60 at price 100 bought 1.0.
+    #[test]
+    fn a_lot_of_9_or_12_places_is_not_a_whole_unit() {
+        for (lot, bought) in [(1e-9, 0.598_201_798), (1e-12, 0.598_201_798_201)] {
+            let (mut account, rules) = setup(false, lot, 0.0, 1_000.0);
+            account.apply_trade("A", 0.4, 100.0, 0.0);
+            let (intents, rejections) = run(&account, &rules, &[("A", 0.0)], &[("A", 100.0)]);
+            assert_eq!(intents.len(), 1, "lot {lot}: {rejections:?}");
+            assert_eq!(intents[0].delta_qty, -0.4, "lot {lot}");
+
+            let (account, rules) = setup(false, lot, 0.0, 60.0);
+            let (intents, rejections) = run(&account, &rules, &[("A", 1.0)], &[("A", 100.0)]);
+            assert_eq!(intents.len(), 1, "lot {lot}: {rejections:?}");
+            assert_eq!(intents[0].delta_qty, bought, "lot {lot}");
+            assert_eq!(rejections[0].code, RejectCode::NoCash);
+        }
+    }
+
+    /// The same two cases for a lot of 17.00000001, which counted as 17.
+    #[test]
+    fn a_lot_with_a_small_last_place_is_not_a_whole_number() {
+        let lot = 17.000_000_01;
+        let (mut account, rules) = setup(false, lot, 0.0, 10_000.0);
+        account.apply_trade("A", 34.000_000_02, 100.0, 0.0);
+        let (intents, _) = run(&account, &rules, &[("A", 0.0)], &[("A", 100.0)]);
+        assert_eq!(intents.len(), 1);
+        assert_eq!(intents[0].delta_qty, -34.000_000_02);
+
+        let (account, rules) = setup(false, lot, 0.0, 6_000.0);
+        let (intents, _) = run(&account, &rules, &[("A", 1.0)], &[("A", 100.0)]);
+        assert_eq!(intents.len(), 1);
+        assert_eq!(intents[0].delta_qty, 51.000_000_03);
     }
 
     #[test]

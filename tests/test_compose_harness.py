@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -30,10 +31,14 @@ STATE_DIRS = {
     "VT_HARNESS_GEMINI_DIR": "/tmp/.gemini",  # noqa: S108
 }
 VARIABLES = {**PROGRAMS, **PROGRAM_DIRS, **STATE_DIRS}
+#: Codex's ``bwrap`` once more, at the path that Ubuntu's AppArmor profile names: file in the folder, target.
+CODEX_BWRAP = ("codex-resources/bwrap", "/usr/bin/bwrap")
+#: Off in the example: a person names a folder for it and uncomments the mount.
+CODEX_STATE = ("VT_HARNESS_CODEX_STATE_DIR", "/tmp/.codex")  # noqa: S108
 
 
-def _mounts() -> list[dict[str, Any]]:
-    doc = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+def _mounts(text: str | None = None) -> list[dict[str, Any]]:
+    doc = yaml.safe_load(text or EXAMPLE.read_text(encoding="utf-8"))
     assert isinstance(doc, dict)
     assert list(doc["services"]) == ["app"]
     assert list(doc["services"]["app"]) == ["volumes"]
@@ -44,7 +49,7 @@ def _mounts() -> list[dict[str, Any]]:
 
 def test_every_mount_is_a_bind_from_one_required_variable() -> None:
     by_target = {m["target"]: m for m in _mounts()}
-    assert sorted(by_target) == sorted(VARIABLES.values())
+    assert sorted(by_target) == sorted([*VARIABLES.values(), CODEX_BWRAP[1]])
     for variable, target in VARIABLES.items():
         mount = by_target[target]
         assert mount["type"] == "bind"
@@ -54,16 +59,49 @@ def test_every_mount_is_a_bind_from_one_required_variable() -> None:
 
 def test_programs_are_read_only_and_state_folders_writable() -> None:
     by_target = {m["target"]: m for m in _mounts()}
-    for target in (*PROGRAMS.values(), *PROGRAM_DIRS.values()):
+    for target in (*PROGRAMS.values(), *PROGRAM_DIRS.values(), CODEX_BWRAP[1]):
         assert by_target[target]["read_only"] is True
     for target in STATE_DIRS.values():
         assert by_target[target].get("read_only", False) is False
 
 
 def test_codex_is_mounted_as_a_folder_where_vth_finds_it() -> None:
-    [mount] = [m for m in _mounts() if "CODEX" in m["source"]]
+    [mount] = [m for m in _mounts() if m["target"] == PROGRAM_DIRS["VT_HARNESS_CODEX_DIR"]]
     assert "folder" in mount["source"]
     assert Path(mount["target"]) / "bin" / "codex" in CodexDriver()._candidate_paths()
+
+
+def test_the_bwrap_of_codex_is_also_where_apparmor_looks_for_it() -> None:
+    """Both mounts come from the one variable, so they are of the same release."""
+    by_target = {m["target"]: m for m in _mounts()}
+    file, target = CODEX_BWRAP
+    folder = by_target[PROGRAM_DIRS["VT_HARNESS_CODEX_DIR"]]["source"]
+    assert by_target[target]["type"] == "bind"
+    assert by_target[target]["source"] == f"{folder}/{file}"
+
+
+def test_the_state_folder_of_codex_is_a_comment_that_becomes_a_mount() -> None:
+    """A default would mount a person's own sign-in; uncommented it is a mount like the others."""
+    variable, target = CODEX_STATE
+    text = EXAMPLE.read_text(encoding="utf-8")
+    assert target not in {m["target"] for m in _mounts()}
+    head, services = text.split("\nservices:", 1)
+    services = re.sub(r"^      # (- type:|  source:|  target:)", r"      \1", services, flags=re.M)
+    [mount] = [m for m in _mounts(f"{head}\nservices:{services}") if m["target"] == target]
+    assert mount["type"] == "bind"
+    assert mount["source"].startswith("${" + variable + ":?")
+    assert mount.get("read_only", False) is False
+
+
+def test_the_guide_names_every_variable_and_the_sign_in_of_codex() -> None:
+    docs = (ROOT / "docs" / "docker.md").read_text(encoding="utf-8")
+    env = (ROOT / ".env.example").read_text(encoding="utf-8")
+    for variable in (*VARIABLES, CODEX_STATE[0]):
+        assert f"`{variable}`" in docs, variable
+        assert f"# {variable}=" in env, variable
+    for words in (*CODEX_BWRAP, CODEX_STATE[1], "docker exec -it vth /opt/codex/bin/codex login"):
+        assert words in docs, words
+    assert "exec -it vth codex" not in docs, "codex is not on the PATH of the container"
 
 
 def test_the_example_lifts_no_profile_and_says_what_codex_needs() -> None:
@@ -143,6 +181,9 @@ def test_compose_renders_the_documented_mounts(tmp_path: Path) -> None:
         assert mount["type"] == "bind"
         assert mount["source"] == paths[variable]
         assert mount.get("read_only", False) is (variable not in STATE_DIRS)
+    file, target = CODEX_BWRAP
+    assert by_target[target]["source"] == f"{paths['VT_HARNESS_CODEX_DIR']}/{file}"
+    assert by_target[target]["read_only"] is True
     assert by_target["/vth"]["source"].endswith("/.vth")
 
 
