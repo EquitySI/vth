@@ -226,10 +226,12 @@ describe("Chat streaming reducer (Spec 30 Section 6.11)", () => {
   });
 
   it("ignores unknown event types", () => {
-    let turn = initialTurn("s_1");
+    // One starting turn: a second `initialTurn` reads the clock again, and a millisecond later it is another turn.
+    const started = initialTurn("s_1");
+    let turn = started;
     turn = reduce(turn, { event: "notice", text: "Some notice" });
     turn = reduce(turn, { event: "progress", percent: 50 });
     turn = reduce(turn, { event: "unknown_custom", foo: "bar" });
-    expect(turn).toEqual(initialTurn("s_1"));
+    expect(turn).toEqual(started);
   });
 });
