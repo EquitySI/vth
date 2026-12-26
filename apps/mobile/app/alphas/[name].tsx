@@ -4,7 +4,7 @@ import { useDevice } from "../../src/design/primitives";
 import { AlphaDetail } from "../../src/screens/alpha-detail/AlphaDetail";
 import { useOpenAddress } from "../../src/screens/app-shell/AppShell";
 import { Alphas } from "../../src/screens/alphas/Alphas";
-import { OutsideTabs, useBack } from "../../src/screens/runs/RouteChrome";
+import { OutsideTabs, useBack } from "../../src/screens/shared/routeChrome";
 import { useResearchApi } from "../../src/screens/runs/useResearch";
 
 // A tablet opens the alpha beside the library; a phone gives it a screen of its own with Back.

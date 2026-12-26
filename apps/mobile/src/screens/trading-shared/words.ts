@@ -7,6 +7,14 @@ import { EMPTY, formatDecimalString } from "../shared/format";
 export const withCurrency = (value: Decimal | null, currency: string | null): string =>
   value === null ? EMPTY : `${formatDecimalString(value)}${currency ? ` ${currency}` : ""}`;
 
+/** What an account does, as a badge or a dot says it. */
+export const ACCOUNT_STATUS = {
+  live: { label: "Trading", tone: "success", dot: true },
+  ready: { label: "Ready", tone: "info", dot: true },
+  halted: { label: "Halted", tone: "danger", dot: false },
+  needs_auth: { label: "Needs authorization", tone: "warning", dot: false },
+} as const;
+
 export const sideWord = (side: "BUY" | "SELL"): string => (side === "BUY" ? "Buy" : "Sell");
 
 const DECIMAL = /^(-?)(\d+)(?:\.(\d+))?$/;

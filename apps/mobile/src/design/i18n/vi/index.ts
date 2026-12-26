@@ -1,3 +1,6 @@
+import { appops } from "./appops";
+import { appsettings } from "./appsettings";
+import { appshell } from "./appshell";
 import { bots } from "./bots";
 import { common } from "./common";
 import { data } from "./data";
@@ -10,6 +13,6 @@ import { system } from "./system";
 import { trading } from "./trading";
 
 /** One file per area, so several people can fill the catalog without touching each other's lines. */
-export const areas = { common, shell, home, trading, research, data, strategies, bots, schedules, system } as const;
+export const areas = { common, shell, home, trading, research, data, strategies, bots, schedules, system, appshell, appops, appsettings } as const;
 
 export const vi: Readonly<Record<string, string>> = Object.assign({}, ...Object.values(areas));

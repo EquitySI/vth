@@ -1,7 +1,7 @@
 import { useMemo, useReducer, useRef, useState } from "react";
 import type { LiveApi } from "../../api/live";
 import type { ControlState, PaperControl, PaperView, PendingControl } from "../../design/contract/paper";
-import { useActive } from "../overview/useActive";
+import { useActive } from "../shared/active";
 import { nowIso, unpaired, useRefreshOnReturn } from "../runs/useResearch";
 import { toErrorView, useResource } from "../shared/resource";
 import { diffFresh, NO_FRESH, type Fresh } from "./format";

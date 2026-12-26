@@ -6,7 +6,7 @@ import { ApiError } from "../../design/contract/common";
 import { useResource, type Resource } from "../shared/resource";
 import { OverviewView } from "./OverviewView";
 import { PAPER_REFRESH_MS, RECENT_REFRESH_MS, alertsStateOf, type CardKey, type OverviewCards } from "./overview";
-import { useActive } from "./useActive";
+import { useActive } from "../shared/active";
 
 // S-03: loads Home source by source (so a slow or failed one never empties the others), reads paper and the latest
 // runs again while the tab is focused and the app is active, and shows the alerts' counts the app polls once.

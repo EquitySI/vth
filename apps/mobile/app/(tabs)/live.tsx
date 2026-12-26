@@ -1,6 +1,6 @@
 import React from "react";
 import { useOpenAddress } from "../../src/screens/app-shell/AppShell";
-import { InTabs } from "../../src/screens/runs/RouteChrome";
+import { InTabs } from "../../src/screens/shared/routeChrome";
 import { TradingLive } from "../../src/screens/trading-live/TradingLive";
 import { useLiveApi } from "../../src/screens/trading-shared/useLiveApi";
 

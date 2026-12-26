@@ -1,6 +1,6 @@
 import { useReducer } from "react";
 import type { LiveApi } from "../../api/live";
-import { useActive } from "../overview/useActive";
+import { useActive } from "../shared/active";
 import { nowIso, unpaired, useRefreshOnReturn } from "../runs/useResearch";
 import { useResource } from "../shared/resource";
 import { ConnectorsView } from "./ConnectorsView";

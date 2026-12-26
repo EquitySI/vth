@@ -3,7 +3,7 @@ import { BackHandler } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { AccountDetail } from "../../src/screens/account-detail/AccountDetail";
 import { Connectors } from "../../src/screens/connectors/Connectors";
-import { InTabs } from "../../src/screens/runs/RouteChrome";
+import { InTabs } from "../../src/screens/shared/routeChrome";
 import { useLiveApi } from "../../src/screens/trading-shared/useLiveApi";
 
 // Accounts (S-18) and the detail of one account (S-19), two views of one route: `?account=KEY` opens the detail.

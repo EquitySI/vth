@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import type { LiveApi } from "../../api/live";
 import type { LiveAccount } from "../../design/contract/overview";
-import { IDLE_HALT, haltReducer, isHaltOpen, type HaltModel } from "../overview/haltModel";
-import { HaltSheet } from "../overview/HaltSheet";
+import { IDLE_HALT, haltReducer, isHaltOpen, type HaltModel } from "./haltModel";
+import { HaltSheet } from "./HaltSheet";
 import { toErrorView } from "../shared/resource";
 
 // The one halt of the app (Spec 16 section 18.19, D-111): Home, Live and the account open the same sheet, and the sheet

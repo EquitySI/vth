@@ -2,7 +2,7 @@ import React from "react";
 import { useLocalSearchParams } from "expo-router";
 import { useOpenAddress } from "../../../../src/screens/app-shell/AppShell";
 import { useBotsApi } from "../../../../src/screens/bots/useBots";
-import { InTabs, useBack } from "../../../../src/screens/runs/RouteChrome";
+import { InTabs, useBack } from "../../../../src/screens/shared/routeChrome";
 import { Schedules } from "../../../../src/screens/schedules/Schedules";
 
 export default function BotSchedulesRoute() {

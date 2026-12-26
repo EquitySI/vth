@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { useLocalSearchParams } from "expo-router";
-import BotsRoute from "../../../../app/(tabs)/bots/index";
+import AgentsRoute from "../../../../app/(tabs)/agents/index";
 import BotRoute from "../../../../app/(tabs)/bots/[id]/index";
 import BotChatRoute from "../../../../app/(tabs)/bots/[id]/chat";
 import BotMemoryRoute from "../../../../app/(tabs)/bots/[id]/memory";
@@ -53,8 +53,8 @@ const show = (element: React.ReactElement) => renderIn(<NowProvider now={new Dat
 const params = (value: Record<string, string>) => (useLocalSearchParams as jest.Mock).mockReturnValue(value);
 
 describe("the Bots tab", () => {
-  it("/bots lists the bots, and a bot opens its page", async () => {
-    await show(<BotsRoute />);
+  it("/agents lists the bots, and a bot opens its page", async () => {
+    await show(<AgentsRoute />);
 
     await fireEvent.press(await screen.findByRole("button", { name: /Open Scout$/ }));
 
@@ -134,7 +134,7 @@ describe("no PC is paired", () => {
   it("says so on the list instead of failing", async () => {
     (useConnection as jest.Mock).mockReturnValue({ state: "unpaired", transport: null });
 
-    await show(<BotsRoute />);
+    await show(<AgentsRoute />);
 
     expect(await screen.findByText("Not paired with a PC.")).toBeTruthy();
   });

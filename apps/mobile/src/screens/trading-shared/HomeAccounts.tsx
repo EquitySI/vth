@@ -2,7 +2,7 @@ import type { ScreenState } from "../../design/contract/common";
 import type { LiveAccount } from "../../design/contract/overview";
 import { Badge, Button, Dot, GroupList, Inline, Notice, Stack, type DotTone } from "../../design/primitives";
 import { AppFrame } from "../overview/AppFrame";
-import { ACCOUNT_STATUS } from "../overview/Cards";
+import { ACCOUNT_STATUS } from "./words";
 import { SIGN_IN_ON_PC, canHalt, needsSignInTitle } from "../overview/home";
 import { liveCounts } from "../overview/overview";
 import { plural } from "../shared/format";

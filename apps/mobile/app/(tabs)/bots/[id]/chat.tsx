@@ -2,7 +2,7 @@ import React from "react";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { BotChat } from "../../../../src/screens/bot-detail/BotChat";
 import { useBotsApi } from "../../../../src/screens/bots/useBots";
-import { InTabs, useBack } from "../../../../src/screens/runs/RouteChrome";
+import { InTabs, useBack } from "../../../../src/screens/shared/routeChrome";
 
 export default function BotChatRoute() {
   const { id } = useLocalSearchParams<{ id: string }>();

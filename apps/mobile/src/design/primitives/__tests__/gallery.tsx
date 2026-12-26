@@ -61,6 +61,7 @@ import {
   MetricStrip,
   Notice,
   Palette,
+  PaneHint,
   Panes,
   PaneProvider,
   Popover,
@@ -72,6 +73,7 @@ import {
   ReplyBar,
   ReplyMessage,
   RichText,
+  ReorderList,
   RowList,
   RowSwitch,
   RunLegend,
@@ -164,7 +166,7 @@ export const GALLERY: Record<string, () => ReactElement> = {
   AddButton: () => <AddButton label="New chat" onPress={noop} />,
   AppPage: () => <AppPage>{body}</AppPage>,
   AppShell: () => (
-    <AppShell destinations={[{ id: "home", label: "Home", icon: "home", badge: "2", badgeLabel: "2 unread", badgeTone: "danger" }]} active="home" onNavigate={noop} menu={null}>
+    <AppShell destinations={[{ id: "home", label: "Home", icon: "home" }]} active="home" onNavigate={noop}>
       {body}
     </AppShell>
   ),
@@ -237,6 +239,7 @@ export const GALLERY: Record<string, () => ReactElement> = {
   Panes: () => <Panes main={body} side={body} sideLabel="Side" placement="below" />,
   PaneProvider: () => <PaneProvider focused>{body}</PaneProvider>,
   Parts: () => <Parts items={["a", "b"]} />,
+  PaneHint: () => <PaneHint icon="message" title="Choose a chat">It opens here.</PaneHint>,
   Popover: () => <Popover label="Jobs" icon="bell" text="Jobs" title="Jobs" open onOpenChange={noop}>{body}</Popover>,
   PopoverList: () => <PopoverList label="Jobs">{body}</PopoverList>,
   PopoverNote: () => <PopoverNote>{body}</PopoverNote>,
@@ -248,6 +251,7 @@ export const GALLERY: Record<string, () => ReactElement> = {
   ReplyBar: () => <ReplyBar elapsed="3 s">Writing</ReplyBar>,
   ReplyMessage: () => <ReplyMessage label="Bot said" time="now" copy="x">{body}</ReplyMessage>,
   RichText: () => <RichText text={"Open /runs and `code` and **bold**"} onOpen={noop} />,
+  ReorderList: () => <ReorderList label="Places" items={[{ id: "a", label: "Alpha", icon: "home", fixed: "Always first" }, { id: "b", label: "Beta" }]} onOrder={noop} />,
   RowList: () => <RowList label="Rows" items={[{ id: "a", primary: "A", secondary: "b", trailing: "c", onPress: noop, openLabel: "Open" }]} />,
   RowSwitch: () => <RowSwitch label="Morning brief" checked onChange={noop} />,
   RunLegend: () => <RunLegend states={["ok", "failed", "upcoming"]} />,

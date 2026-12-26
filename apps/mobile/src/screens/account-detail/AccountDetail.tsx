@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { haltedHead, needsSignIn, type LiveApi } from "../../api/live";
-import { useActive } from "../overview/useActive";
+import { useActive } from "../shared/active";
 import { nowIso, unpaired, useRefreshOnReturn } from "../runs/useResearch";
 import { useResource } from "../shared/resource";
 import { loadingState } from "../shared/state";

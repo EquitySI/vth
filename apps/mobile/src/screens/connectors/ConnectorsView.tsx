@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import type { AccountRow, ConnectorsList } from "../../design/contract/connectors";
 import { Grid, Heading, Notice, Screen, Section, Skeleton, Stack, Text } from "../../design/primitives";
-import { errorText } from "../overview/HaltSheet";
+import { errorText } from "../shared/refresh";
 import { formatClock, plural } from "../shared/format";
 import { GROUP_LABEL, buildAccountCenter, type PlacedGroup } from "./center";
 import { VenueCardView } from "./VenueCardView";
@@ -33,7 +33,7 @@ function Group({ group, known, children }: { group: PlacedGroup; known: boolean;
 export function ConnectorsView({ list, accounts, open, onRetry, onToggle, onOpenAccount }: ConnectorsViewProps) {
   if (list.status === "loading") {
     return (
-      <Screen title="Accounts" large views>
+      <Screen title="Accounts" large>
         <Stack gap={5}>
           {(["stock_brokers", "crypto_exchanges"] as const).map((group) => (
             <Stack key={group} gap={3}>
@@ -47,7 +47,7 @@ export function ConnectorsView({ list, accounts, open, onRetry, onToggle, onOpen
   }
   if (list.data === null) {
     return (
-      <Screen title="Accounts" large views>
+      <Screen title="Accounts" large>
         <Notice tone="danger" title="The accounts did not load" action={{ label: "Try again", onPress: onRetry }}>
           {list.error ? errorText(list.error) : "The PC did not answer."}
         </Notice>
@@ -62,7 +62,6 @@ export function ConnectorsView({ list, accounts, open, onRetry, onToggle, onOpen
     <Screen
       title="Accounts"
       large
-      views
       subtitle={known && center.accounts > 0 ? `${plural(center.accounts, "account")} on ${plural(connectedVenues, "venue")}` : list.fetched_at ? `Updated ${formatClock(list.fetched_at)} UTC` : undefined}
     >
       {accounts.error !== null && rows === null ? (

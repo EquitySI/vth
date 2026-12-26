@@ -1,6 +1,6 @@
 // The design system. Screens use these and nothing else: no HTML element, className or style.
 // Each one has props that a React Native version can take as they are.
-export { AppShell, ListDetail, type AppShellProps, type BadgeTone, type Destination, type ListDetailProps } from "./appshell";
+export { AppShell, ListDetail, type AppShellProps, type Destination, type ListDetailProps } from "./appshell";
 export {
   BotAvatar,
   ChatLayout,
@@ -56,6 +56,7 @@ export {
   type AdaptiveProps,
   type Device,
   type Platform,
+  type ShellHost,
   type WidthClass,
 } from "./device";
 export {
@@ -145,6 +146,8 @@ export {
   type SidebarProps,
   type SidebarSectionProps,
 } from "./sidebar";
+export { PaneHint } from "./panehint";
+export { ReorderList, type ReorderItem, type ReorderListProps } from "./reorderlist";
 export { Popover, PopoverList, PopoverNote, PopoverRow, type PopoverProps, type PopoverRowProps } from "./popover";
 export type { NavTarget } from "./navlink";
 export { DataGrid, type DataGridColumn, type DataGridProps } from "./datagrid";

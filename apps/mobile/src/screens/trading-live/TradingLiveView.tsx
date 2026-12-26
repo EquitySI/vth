@@ -1,8 +1,8 @@
 import type { ScreenState } from "../../design/contract/common";
 import { Button, Dot, EmptyState, Grid, GroupList, Inline, Notice, Screen, Skeleton, StatBar, Stack, Text, type GroupRow } from "../../design/primitives";
 import { ModeBadge, STATUS_WORD } from "../connectors/badges";
-import { ACCOUNT_STATUS } from "../overview/Cards";
-import { errorText } from "../overview/HaltSheet";
+import { ACCOUNT_STATUS } from "../trading-shared/words";
+import { errorText } from "../shared/refresh";
 import { useNow } from "../shared/clock";
 import { EMPTY, formatAgo, formatClock, formatCount } from "../shared/format";
 import { VersionLine } from "../switch-version/VersionLine";
@@ -156,7 +156,7 @@ export function TradingLiveView(props: TradingLiveViewProps) {
     );
   }
   return (
-    <Screen title="Live" large views subtitle={at}>
+    <Screen title="Live" large subtitle={at}>
       {body}
     </Screen>
   );

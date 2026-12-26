@@ -79,13 +79,6 @@ const PAPER_STATE = {
   none: { label: "None", tone: "muted" },
 } as const;
 
-export const ACCOUNT_STATUS = {
-  live: { label: "Trading", tone: "success", dot: true },
-  ready: { label: "Ready", tone: "info", dot: true },
-  halted: { label: "Halted", tone: "danger", dot: false },
-  needs_auth: { label: "Needs authorization", tone: "warning", dot: false },
-} as const;
-
 export interface Shortcut {
   label: string;
   icon: IconName;

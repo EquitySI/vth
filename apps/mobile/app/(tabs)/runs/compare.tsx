@@ -2,7 +2,7 @@ import React from "react";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useOpenAddress } from "../../../src/screens/app-shell/AppShell";
 import { Compare } from "../../../src/screens/compare/Compare";
-import { InTabs } from "../../../src/screens/runs/RouteChrome";
+import { InTabs } from "../../../src/screens/shared/routeChrome";
 import { useResearchApi } from "../../../src/screens/runs/useResearch";
 
 // `?ids=a,b,c` is the address of today's design; `?id1=&id2=` is the address the app has always opened.

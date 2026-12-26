@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { LiveApi } from "../../api/live";
 import { useRefreshOnReturn } from "../runs/useResearch";
-import { useActive } from "../overview/useActive";
+import { useActive } from "../shared/active";
 import { useBook } from "../trading-shared/useBook";
 import { useHalt } from "../trading-shared/useHalt";
 import { TradingLiveView } from "./TradingLiveView";

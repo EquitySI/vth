@@ -2,7 +2,6 @@
 // run time by imports.test.tsx) and the types (checked by the compiler, since this file imports each one).
 import type {
   BadgeProps,
-  BadgeTone,
   BarStat,
   BlockRow,
   ChartPoint,
@@ -116,6 +115,7 @@ export const VALUES: readonly string[] = [
   "PaneProvider",
   "Panes",
   "Parts",
+  "PaneHint",
   "Popover",
   "PopoverList",
   "PopoverNote",
@@ -125,6 +125,7 @@ export const VALUES: readonly string[] = [
   "ReplyBar",
   "ReplyMessage",
   "RichText",
+  "ReorderList",
   "RowList",
   "RowSwitch",
   "RunLegend",
@@ -188,7 +189,6 @@ export const VALUES: readonly string[] = [
 /** Every type name above, used once, so that an unused import is still an import the compiler resolves. */
 export type ImportedTypes = [
   BadgeProps,
-  BadgeTone,
   BarStat,
   BlockRow,
   ChartPoint,
