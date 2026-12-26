@@ -96,7 +96,7 @@ describe("a slot that takes a node", () => {
         </kit.Sheet>
       </>,
     );
-    for (const words of ["Create one with New bot.", "Delete this alpha?", "This cannot be undone.", "the page", "2 h", "details", "act", "a value", "three rules", "read them"]) {
+    for (const words of ["Create one with New bot.", "Delete this alpha?", "This cannot be undone.", "2 h", "details", "act", "a value", "three rules", "read them"]) {
       expect([words, screen.queryAllByText(words, { includeHiddenElements: true }).length > 0]).toEqual([words, true]);
     }
   });

@@ -9,11 +9,7 @@ export const chat: Readonly<Record<string, string>> = {
   "{} replied": "{} đã trả lời",
   "{} replied to {}": "{} đã trả lời {}",
   "Stopped by you": "Bạn đã dừng",
-  "Switch harness": "Đổi harness",
   "Use as the agent's default": "Dùng làm mặc định của agent",
-  "How did paper do overnight?": "Đêm qua paper chạy thế nào?",
-  "Explain the drawdown of my last run": "Giải thích drawdown của lần chạy gần nhất",
-  "What should I look at first today?": "Hôm nay tôi nên xem gì trước?",
 
   // the thoughts
   "Thinking": "Đang suy nghĩ",
@@ -49,7 +45,11 @@ export const chat: Readonly<Record<string, string>> = {
   "Open {}'s chat": "Mở chat của {}",
 
   // a turn that failed
-  "Connection lost. The reply may still finish on the PC; pull to refresh.": "Mất kết nối. Câu trả lời có thể vẫn chạy xong trên PC; kéo xuống để làm mới.",
+  "Connection lost. The reply may still finish on the PC.": "Mất kết nối. Câu trả lời có thể vẫn chạy xong trên PC.",
+  "The computer did not confirm this message. It may have arrived.": "Máy tính chưa xác nhận tin nhắn này. Có thể tin đã đến nơi.",
+  "Unknown error": "Lỗi không rõ",
+  "The reply did not come.": "Câu trả lời không đến.",
+  "Not paired with a PC.": "Chưa ghép nối với PC.",
   "The harness could not answer.": "Harness không trả lời được.",
 
   // what a reply is drawn with
@@ -83,4 +83,34 @@ export const chat: Readonly<Record<string, string>> = {
   "Cancel the edit of follow-up {n}": "Hủy sửa tin nhắn đang chờ {}",
   "Remove follow-up {n}": "Gỡ tin nhắn đang chờ {}",
   "Send now: follow-up {n}": "Gửi ngay: tin nhắn đang chờ {}",
+
+  // the header of the open chat
+  "Switch chat": "Đổi chat",
+  "Agent off": "Agent đang tắt",
+  "Renew Home": "Làm mới Chat chính",
+  "Starts Home again. It is never renamed or deleted.": "Mở lại Chat chính từ đầu. Chat này không đổi tên và không xóa được.",
+  "Older chats": "Chat cũ hơn",
+
+  // what the chat does, above the message box
+  "A reply is being written in \"{}\".": "Đang có câu trả lời trong \"{}\".",
+  "The computer does not answer. Your message waits here.": "Máy tính không trả lời. Tin nhắn của bạn chờ ở đây.",
+  "A yes in this chat does not approve it. Do it yourself on the computer, or write below how to go on.":
+    "Trả lời đồng ý trong chat này không phải là phê duyệt. Hãy tự làm trên máy tính, hoặc viết bên dưới cách làm tiếp.",
+  "An agent that is off cannot be chatted with. Turn it on in its settings; its earlier messages stay here.":
+    "Không chat được với agent đang tắt. Hãy bật trong cài đặt của agent; các tin nhắn trước vẫn ở đây.",
+
+  // the message box
+  "Queue": "Xếp hàng",
+  "Mention {}": "Nhắc đến {}",
+
+  // the questions: Delete and Renew Home
+  "This removes the chat from the computer. It cannot be undone.": "Chat sẽ bị xóa khỏi máy tính. Không thể hoàn tác.",
+  "This removes the chat and its {} from the computer. It cannot be undone.": "Chat và {} của nó sẽ bị xóa khỏi máy tính. Không thể hoàn tác.",
+  "Renew the Home session of {}?": "Làm mới Chat chính của {}?",
+  "The old Home is kept as \"Home until …\". The new Home is empty, and {} starts it fresh.": "Chat chính cũ được giữ với tên \"Chat chính đến …\". Chat chính mới còn trống, và {} bắt đầu lại từ đầu.",
+  "A Home session is never deleted or renamed, only renewed.": "Chat chính không bao giờ bị xóa hay đổi tên, chỉ được làm mới.",
+  "Home was not renewed": "Chưa làm mới được Chat chính",
+  "The computer did not confirm the new Home": "Máy tính chưa xác nhận Chat chính mới",
+  "It may have started. Look in Chats before you try again.": "Có thể đã bắt đầu. Hãy xem trong Chat trước khi thử lại.",
+  "Update vth on the computer to do this from here.": "Hãy cập nhật vth trên máy tính để làm việc này từ đây.",
 };

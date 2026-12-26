@@ -175,7 +175,7 @@ export function Chat({ client, desk, row, navigate, selected, computer, onBack, 
     <>
       <ChatView
         state={state}
-        known={listed ? { title: listed.title, agent: entry?.agent?.name ?? "Plain chat" } : null}
+        known={listed ? { title: listed.title, agent: listed.bot_id ? "Chat" : "Plain chat" } : null}
         live={live}
         chat={chat}
         entry={entry}

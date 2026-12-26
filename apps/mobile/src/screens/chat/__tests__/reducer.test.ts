@@ -216,7 +216,7 @@ describe("Chat streaming reducer (Spec 30 Section 6.11)", () => {
     const failed = failTransport(turn, new RemoteError("NETWORK", "Socket closed"));
     expect(failed.phase).toBe("failed");
     expect(failed.error).toBe(
-      "Connection lost. The reply may still finish on the PC; pull to refresh."
+      "Connection lost. The reply may still finish on the PC."
     );
     expect(failed.text).toBe("Partial output");
 
