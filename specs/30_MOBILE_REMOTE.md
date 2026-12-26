@@ -46,7 +46,7 @@ A phone app (iOS and Android) that **watches** and **asks**; the PC does all the
   is open (section 14). No access from the public internet by default.
 - No offline cache of server data on the phone (a screen shows what it fetched while open).
 - No relay between computers and no sync of what they hold. The app keeps a pairing for each of
-  several computers and shows one at a time ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md); planned, PH-06: until then it keeps one pairing).
+  several computers and shows one at a time ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 - No biometric lock of the app.
 - No certificate of another authority. With `--tls` the app trusts only the certificate whose
   fingerprint it got from the app link (section 5.9.4, in a build with the pinning module); without
@@ -1172,21 +1172,25 @@ ios`).
 
 ### 6.2 Folder structure and ownership
 
-> **Built in part** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)): PH-03 made the app of eight places. The table
-> below says where it is; the tree after it is what issue #49 made, kept for its history. PH-04 brings the open
-> chat, PH-05 `agents`, `schedules` and `activity`, PH-06 `app-settings` and `computers`. The folders of runs, compare,
-> alphas, datasets, paper and connectors go with PH-05.
+> **Built** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the table says where the app of eight places is. The tree after
+> it is what issue #49 made, kept for its history; of its folders of screens none is left.
 
 | Path in `apps/mobile/` | Holds |
 |---|---|
-| `app/(tabs)/index`, `agents/`, `chat/`, `live`, `activity`, `agents/schedules`, `usage`, `settings/` | one route for each place; `feed` and `/alerts` lead to the Feed and Activity, `computers/` to Settings until PH-06 |
-| `app/(tabs)/{research,runs,paper,connectors,bots}`, `app/{alphas,datasets}` | the pages of before: no place shows them, and a link or a row still opens them |
-| `src/screens/app-shell/` | `places.ts` (the one table of the places that the bar, the rail, More and the links read), the shell, `MoreSheet.tsx` |
+| `app/(tabs)/index`, `agents/`, `chat/`, `live`, `activity`, `agents/schedules`, `usage`, `settings/` | one route for each place, and one for a page of it |
+| `app/(tabs)/computers/`, `app/pair` | the paired computers and the page of each; Pair |
+| `app/+not-found` | every other address: it opens the page that replaced it, else the place it is under, else the Feed |
+| `src/screens/app-shell/` | `places.ts` (the one table of the places that the bar, the rail, More and the links read), the shell, `MoreSheet.tsx`, the computer under a title, and `PerComputer.tsx`, which gives each computer pages of its own |
 | `src/screens/feed/`, `src/screens/chats/` | the Feed with its start sheet; the chats of every agent |
 | `src/screens/chat/` | New chat with its model sheet, and the open chat |
-| `src/screens/shared/` | what several screens use: the list beside its detail, reading again on return, the person's choices |
+| `src/screens/agents/`, `src/screens/schedules/` | the agents, the page of one with its settings, skills, memory and soul, New agent and Build your team; the schedules, one schedule and New schedule |
+| `src/screens/trading-live/`, `src/screens/account-detail/`, `src/screens/trading-shared/` | Live, the page of one account, and Halt with its question |
+| `src/screens/activity/` | the alerts and what the agents did or ask |
+| `src/screens/app-settings/`, `src/screens/computers/`, `src/screens/pair/` | the pages of Settings; the paired computers; pairing |
+| `src/connection/` | the pairings on the device and a link for each computer (6.5, 6.6) |
+| `src/screens/shared/` | what several screens use: the list beside its detail, reading again on return, the person's choices, and `tap.ts`: one press sends one change |
 | `src/prefs/store.ts` | the person's choices, on the device only: the order of the places, the look, the cards of the Feed, what a new chat starts with |
-| `src/api/chats.ts` | the reads of the Feed, Chats and New chat |
+| `src/api/chats.ts`, `src/api/bots.ts`, `src/api/live.ts` | the calls that several screens use; `client.ts` of a screen holds its own |
 | `src/logic/logic.json` | the rules of the app that a wrong result would make unsafe, with their tests |
 | `e2e/` | `runner.ts` (the order of the steps) and one file of steps for each area |
 
@@ -1439,8 +1443,8 @@ The HTTPS rows win over the host class, so an HTTPS target on a public address h
 encrypted" checkbox. "Valid `fp`" means 64 hex characters after normalization; an HTTPS target
 without one never reaches a badge (it is refused, 5.9.2). A build without the module (Expo Go, jest) never shows "Encrypted, pinned".
 
-The same badge is shown on the confirm step and in Settings; with [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md) (planned, PH-06) on the page of
-each computer, from that computer's own address and fingerprint.
+The same badge is shown on the confirm step and on the page of
+each computer ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)), from that computer's own address and fingerprint.
 
 ### 6.8 States every data screen has
 
@@ -1458,7 +1462,7 @@ person asked for also shows "Updating" after 250 ms, and a poll shows nothing
 scheduled after the previous finished), runs only while the screen is focused and the app is `active`,
 and stops on blur and in the background.
 
-### 6.9 Formatting (`src/features/runs/format.ts`, used by every screen)
+### 6.9 Formatting (`src/screens/shared/format.ts`, used by every screen)
 
 | Kind | Keys | Format |
 |---|---|---|
@@ -1471,24 +1475,13 @@ and stops on blur and in the background.
 
 ### 6.10 Screens
 
-> Built ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the
-> tablet and the phone take the design's app shell and narrow screens ([Spec 16](16_WEB_UI.md) section
-> 15), each in `apps/mobile/src/screens/<screen>/`. The screens below keep their argv, data and
-> refresh rules, under the new destinations; the old feature folders for Home, Connectors, Data and
-> Runs are gone.
->
-> In the look of [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md) two things changed: Chat lists the sessions
-> grouped by bot and starts a new one from a sheet with `chat sessions new`, with no harness, model or
-> reasoning picker (6.10.9, [Spec 16](16_WEB_UI.md) section 18.24), and Home shows three figures, not
-> the four of D-134 (Spec 16 section 18.3). Every argv stays within 4.1. The design draws four things
-> the phone has no command for, so the app leaves them out: Home's Jobs running figure (no jobs
-> command), the runs board of Schedules (`bots schedules board` is refused, Spec 32 section 11.1), a
-> market's symbol list (`data markets` is not in the scope) and a search of runs by id (`runs list` has
-> no option for it).
+> Each screen is in `apps/mobile/src/screens/<screen>/`, in the look of [Spec 16](16_WEB_UI.md) section 15. Every argv
+> stays within 4.1. The design draws three things the phone has no command for, so the app leaves them out: the jobs, the runs
+> board of Schedules (`bots schedules board` is refused, Spec 32 section 11.1) and a market's symbol list (`data markets` is not in the
+> scope).
 
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), packages PH-03 to PH-06): the app has the eight places Feed, Agents, Chats, Live,
-> Activity, Schedules, Usage and Settings and starts on the Feed. The notes "Planned" below say what each
-> screen becomes. Until its package is built, a screen is as the rest of its section says.
+> **Built** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the app has the eight places Feed, Agents, Chats, Live, Activity, Schedules, Usage and Settings
+> and starts on the Feed. Usage says "Not available yet": the app does not read `usage summary` yet.
 
 Each screen lists the argv it sends (built by `argv.ts`), the real data it consumes, refresh rules,
 empty text and acceptance criteria. "Real output" examples come from `main` as said at the top.
@@ -1510,7 +1503,7 @@ filled in, from a closed and from a running app, and an invalid one shows the er
 
 #### 6.10.2 Feed (`/(tabs)/index`)
 
-> Built (PH-03, [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the Feed took the place of Home (issues #49, #52, #53). Home, its cards for paper and the
+> Built ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the Feed took the place of Home (issues #49, #52, #53). Home, its cards for paper and the
 > latest runs and its bell are gone: no card of the Feed shows runs, paper or an example figure.
 
 What the app opens on. Each card is a read of its own, so one that fails says so in its place and the others stay.
@@ -1521,10 +1514,10 @@ What the app opens on. Each card is a read of its own, so one that fails says so
 | Alerts | `["alerts", "list", "--unread", "--limit", "3"]` | when the counts of 14.9 change |
 | Live accounts, with Halt | `["connectors", "accounts"]` | every 30 s |
 | Agents | `["bots", "list"]` | every 30 s |
-| Computers | the paired computer and its connection (6.6) | state changes |
+| Computers | the paired computers and the connection of each (6.6) | state changes |
 
 - A card has at most three rows, its count and See all. The order and which cards are shown are the person's choice, kept on
-  the device; the page that changes them comes with PH-06.
+  the device; Settings, Feed changes them (6.10.10).
 - **An older PC** that sends no field `work` (6.10.9) leaves out Waiting for you and Active chats, and one that refuses
   `alerts list` leaves out Alerts. Nothing is shown as empty that could not be read.
 - Every row opens what it names, and its accessible name holds its state and, for an account, Sandbox or Live.
@@ -2099,7 +2092,7 @@ word, and bottom sheets for the menu, the pickers and the confirmations.
 | A paired phone, or a stolen token, halts a live account (`connectors halt`, 13.2, [D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | the row takes one account and `--reason` and writes that account's halt file through `ConnectorService.halt` ([Spec 33](33_LIVE_CONNECTORS.md) D8): it makes no venue call, moves no money and changes no guard, cap, send journal or audit; `resume`, `enable`, `disable`, `add`, `auth`, `remove`, `submit` and `cancel` stay in `REFUSED`, so trading starts again only at the PC; one audit line per call (3.10); the halt raises the alert `live_halted` (14.2), which a device that sends `alerts list` reads, and no other party; a halt whose alert cannot be written is still done. The answer is the change document with the redacted account view, never a field value | `tests/python/test_remote_scopes.py` (the row; `resume` refused), `tests/python/test_alerts_live.py` (a halt through the gateway writes the halt file and one alert; a submit after it is `CONNECTOR_HALTED`) |
 | Something stays after a revoke: a phone, or a stolen token, made or changed an agent, its soul or a schedule | revoking ends the phone, not what it made; so the rows are narrow (4.1): no command, no secret, no harness argument, no platform access, no `--purge`; the remote log has the device and the command, the bots' log the target and the origin `remote`; a deleted agent is in the trash of the PC. **Stated gap:** neither log alone names device and target together, and a phone chat can already change these files through the agent program it runs | `tests/python/test_remote_scopes.py`, `tests/api/test_remote_audit.py` (one line in each log for each change, no typed text) |
 | A schedule added from a phone spends money on a model for as long as it exists | at most 20 schedules a bot and 200 a home, no interval under 5 minutes; the app asks above 24 runs a day; pause all stops every one. The server sets no lower limit for a phone than for the person at the PC | `tests/api/test_remote_gateway.py`; mobile: the question at 288 runs a day |
-| A Halt, or another change, reaches the wrong one of several computers ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md); planned, PH-06) | every change goes through the pairing of the computer its row came from, and no computer forwards to another; the Halt question names the computer when more than one is paired | mobile (PH-06): two computers with the same account key, and the halt reaches only the named one |
+| A Halt, or another change, reaches the wrong one of several computers ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | every change goes through the pairing of the computer its row came from, and no computer forwards to another; the Halt question names the computer when more than one is paired | mobile: `src/screens/shared/__tests__/twoComputers.test.tsx` (each change of a page goes to the computer the page was opened on), the rules HALT-R3 and PHA-R5; `make mobile-e2e`: the same account key and the same agent on two servers, and Halt and Delete reach only the named one |
 | Replay of a pairing request | a code is redeemed once in a transaction | `tests/python/test_remote_store.py::test_code_is_single_use`, `::test_concurrent_redeem_gives_one_device` |
 | Replay of API requests with a sniffed token | same as a stolen token; a VPN prevents the sniffing (TLS mode only when the phone trusts the certificate, 5.9.3) | as above |
 | Reverse proxy or VPN serve tool making requests look local | no loopback exemption; uvicorn `proxy_headers=False`, so `X-Forwarded-For` is ignored for the rate limit and the audit | `tests/api/test_remote_auth.py::test_loopback_needs_a_token`, `::test_forwarded_for_is_ignored` |
@@ -2163,10 +2156,16 @@ The desktop allow-list file holds the four `remote` commands (12.5), so the expo
    slow `chat send`, cancels after the first delta and checks `cancelled` then `CANCELLED`; runs
    `["backtest", "--alpha", "x"]` and checks 403 `FORBIDDEN_COMMAND`; prints its device id.
 6. `vth remote revoke <id> --home H`; the runner calls `me` and checks 401 `UNAUTHORIZED`.
-   PH-01, PH-02, PH-07 and PH-08 add their steps before the revoke: a chat that is held open reads
-   `working` and then `done`, the activity list is read and marked, an agent is made, changed and deleted,
-   its soul is written and a schedule is added, and what stays at the PC is refused with 403
-   ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)). PH-06 adds a second loopback server: one is revoked and the other still works.
+   Before the revoke: a chat that is held open reads `working` and then `done` (`chat_held`), a call without its phone runs
+   on (`chat_detached`), a search finds the chat (`chat_search`), Home is renewed once (`chat_home`), the activity list is
+   read and marked (`activity: list ok`, `activity: read ok`), an agent is made, renamed, opened and deleted (`bots: create ok`,
+   `edit ok`, `page ok`, `delete ok`), its soul is written (`soul: set ok`) and a schedule is previewed and added
+   (`schedules: preview ok`, `add ok`). What stays at the PC is refused with 403: a deletion for good, a command schedule, the
+   deletion of a schedule, starting an account ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+   A second loopback server is a second PC of the same phone ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)). The app moves the one pairing it had
+   and pairs with the second one (`two_computers`). A Halt whose question was opened on the first PC reaches the first one
+   alone after the app turned to the second (`halt_of_two`), and so does the Delete of an agent that both have
+   (`agent_of_two`). When the first PC revokes the phone, the second one still answers and halts its own account (`revoked_of_two`).
 7. Stop the server; check `server.json` is gone; check `audit.log` has lines and contains neither
    the token nor the chat text. Any failure exits non-zero.
 
@@ -2454,7 +2453,7 @@ of #153). Each is medium.
 > Built ([D-109](24_DECISIONS_AND_OPEN_QUESTIONS.md)), except the web UI's parts: the Devices screen of
 > 12.7 and the `/pair` address of the web UI (12.6, 12.9).
 >
-> Amended by [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md) (planned, PH-06): a phone pairs with several computers. Pairing with another one adds it
+> Amended by [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md): a phone pairs with several computers. Pairing with another one adds it
 > and ends no other pairing; each PC still knows only its own devices, and nothing here changes at the PC.
 
 ### 12.1 Goal
@@ -2808,7 +2807,7 @@ the app never follows a redirect (as today).
 
 ### 13.1 Layout
 
-> Built (PH-03, [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): it replaced the five destinations, the bell, the system menu and the chat side panel
+> Built ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): it replaced the five destinations, the bell, the system menu and the chat side panel
 > of [D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md) and [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md).
 
 The app has eight places: Feed, Agents, Chats, Live, Activity, Schedules, Usage and Settings. Feed is always first; the person
@@ -2818,7 +2817,7 @@ section 15):
 - **Below 700 points** a bottom bar shows the first four places and More, a sheet that lists every place. A name opens its
   place, and dragging or the buttons up and down change the order; Reset the order puts the first one back.
 - **From 700 points** a side rail shows all eight, with Arrange at its foot, which opens the same sheet.
-- **From 1 100 points**, a tablet in landscape, the list of chats and the open chat stand side by side.
+- **From 1 100 points**, a tablet in landscape, a list and what is open in it stand side by side; for Agents from 700 points.
 
 No badge stands on the bar or the rail. The computer the app is on, with its connection as a dot and a word, stands under every
 title and leads to the computers. Plugins and the pages that only the PC has are never a place, and an address the app does not
@@ -2850,7 +2849,7 @@ One new row in the allow-list of 4.1, added with the code by the card that build
   and sends `--reason "halted from <device name>"`. It sends the halt once: when no answer comes the app says
   that the halt is not confirmed and offers it again.
 - With more than one computer paired the question names the computer too, and the halt goes only to the
-  computer its row came from ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md); planned, PH-06).
+  computer its row came from ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 - Threat: a stolen token can halt trading but not trade, move money or resume; revoke the device and
   resume at the PC. One audit line per call (3.10).
 - The halt raises `live_halted` once: halting an account that is already halted raises nothing, and a
@@ -2865,35 +2864,17 @@ One new row in the allow-list of 4.1, added with the code by the card that build
 |---|---|---|
 | S-02 App shell | `/(tabs)` | 13.1 and Spec 16 section 18.2; 6.6 and 6.7 here |
 | S-03 Feed | `/(tabs)/index` | 6.10.2 and Spec 16 section 18.3 |
-| S-04, S-05 Alphas | `/alphas`, `/alphas/[name]` | 6.10.6 |
-| S-08, S-09, S-10 Runs | `/(tabs)/runs`, `/(tabs)/runs/[id]`, `/(tabs)/runs/compare` | 6.10.3 to 6.10.5 |
-| S-12, S-13 Datasets | `/datasets`, `/datasets/[id]` | 6.10.7 |
-| S-17 Paper | `/(tabs)/paper` | 6.10.8 |
 | S-43 Live | `/(tabs)/live` | Spec 16 section 18.40, with the halt of 13.2 |
-| S-18, S-19 Connectors and account | `/(tabs)/connectors` | Spec 16 sections 18.18 and 18.19, with the halt of 13.2 |
-| S-21 to S-23 Agents and schedules | `/(tabs)/agents`, `/(tabs)/agents/[id]`, `/(tabs)/bots/[id]/schedules` | Spec 16 sections 18.21 to 18.23 |
+| S-19 One account | `/(tabs)/live?account=KEY` | Spec 16 section 18.19, with the halt of 13.2 |
+| S-21 to S-23 Agents and schedules | `/(tabs)/agents`, `/(tabs)/agents/[id]`, `/(tabs)/agents/schedules` | Spec 16 sections 18.21 to 18.23, Spec 32 section 11 |
 | S-24 Chats, New chat, one chat | `/(tabs)/chat`, `/(tabs)/chat?new=1`, `/(tabs)/chat/[session]` | 6.10.9 and 6.11, and Spec 16 section 18.24 |
 | S-30 Pair | `/pair` | 12.8 |
-| S-31 Settings | `/(tabs)/settings` | 6.10.10 and Spec 16 section 18.28 |
-| S-37 Alerts | `/(tabs)/activity`; `/alerts` leads there | 14.9 and 14.10, and Spec 16 section 18.34 |
+| S-31 Settings and Computers | `/(tabs)/settings`, `/(tabs)/settings/[page]`, `/(tabs)/computers`, `/(tabs)/computers/[id]` | 6.10.10 and Spec 16 section 18.28 |
+| S-37 Activity | `/(tabs)/activity`; `/alerts` leads there | `activity list`, `activity read`: 14.9, 14.10 and 14.14, and Spec 16 section 18.34 |
+| S-49 Usage | `/(tabs)/usage` | none yet: it says "Not available yet" |
 
-**Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the places, their data and the package that builds each. PH-03 is
-built. Until PH-05 the other places show the screens of before: Agents the list of bots, Activity the alerts,
-Schedules a line that leads to the agents, Usage that it is not available yet.
-
-| Place | App route | Data | Package |
-|---|---|---|---|
-| Feed | `/(tabs)` | 6.10.2 | PH-03 |
-| Agents, with an agent's page and settings | `/(tabs)/agents` | `bots list`, `bots show` and the agent rows of 4.1 ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | PH-05 |
-| Chats, New chat, one chat | `/(tabs)/chat` | 6.10.9 and 6.11 | PH-03, PH-04 |
-| Live and one account, with the halt of 13.2 | `/(tabs)/live` | Spec 16 sections 18.19 and 18.40; it is always there, without an account it says "No account yet" | PH-05 |
-| Activity | `/(tabs)/activity` | `activity list`, `activity read` | PH-05 |
-| Schedules | `/(tabs)/schedules` | the schedule rows of 4.1; one that runs a command is read only | PH-05 |
-| Usage | `/(tabs)/usage` | `usage summary`; limits: "The harness did not say how much is used" | PH-05 |
-| Settings and Computers | `/(tabs)/settings` | 6.10.10 | PH-06 |
-
-Runs, alphas, datasets, paper trading and the account center have no screen in the app then: their
-addresses lead to "Open this on the PC".
+Runs, alphas, datasets, paper trading and the account center have no screen in the app. An old address of one opens the place that
+replaced it, else the Feed; an alert about one says "Open this on the PC".
 
 ## 14. Alerts
 
@@ -3246,7 +3227,7 @@ The answer is the envelope of 14.7. A revoked or unknown token gets the 401 of 3
 outside the list the 403 `FORBIDDEN_COMMAND` of 4.4, as for every other command.
 
 - Marking read is the one write of this section, and it changes nothing but `read_at`.
-- With [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md) (planned, PH-05) the app shows the alerts in the place Activity, together with what agents
+- The app shows the alerts ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) in the place Activity, together with what agents
   finished, failed or need (`activity list`), with one read mark per home. These two rows stay as they are.
 - No bot, head or Father scope gains `alerts` ([Spec 31](31_BOT_MODE.md) section 5): a bot that
   marked an alert read would hide it from the person. A bot sees the Alerts page only as its address
@@ -3357,7 +3338,7 @@ The empty answer of `alerts list`:
 ### 14.14 Activity: the alerts and what agents did or ask
 
 > Built (issue #1161, [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)). `vector_trading/services/agent_events.py` owns the table, `vth
-> activity` reads and marks it. The app's place Activity draws it (PH-05).
+> activity` reads and marks it. The app's place Activity draws it.
 
 Beside the alerts the PC records what an agent did or asks of the person, as an **agent event**. An
 event is written where it happens and once:

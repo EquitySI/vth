@@ -15,7 +15,7 @@ owner confirms them.
 | Pair by typing host, port and code; confirm step with encryption badge | available |
 | Pairing by link and typed code, `vtpair://` links | available; a link with `fp=` uses HTTPS |
 | Eight places: a bottom bar with More on a phone, a side rail on a tablet, in the person's own order | available |
-| Feed: what waits, alerts, live accounts with Halt, agents, chats at work, the computer; Search or start new | available |
+| Feed: what waits, alerts, live accounts with Halt, agents, chats at work, the computers; Search or start new | available |
 | Chats of every agent by what they do; New chat with its agent, harness, model and reasoning level | available |
 | One chat: the thoughts, tool calls and answer of each turn, follow-ups that wait, the other chats with a search, harness and model, rename, delete, Renew Home | available |
 | Agents: the list, New agent, Build your team; an agent's chats, settings, schedules, skills, memory and soul; Delete to the trash of the PC | available; the chief of staff's and a department head's soul and schedules are set at the PC |
@@ -271,7 +271,7 @@ token nor the chat text.
 A second server with a home of its own runs beside the first one, as a second PC with an account of the same
 key. The runner pairs with it through the app's own list of computers (`src/connection`), after that list moved
 the pairing of the first PC from the one old entry. The halt of the first PC's account must not reach the
-second one, also while the app is on the second one. After the first PC revoked the phone, the app has the date
+second one, also while the app is on the second one; neither must the Delete of an agent that both have. After the first PC revoked the phone, the app has the date
 the PC gives, and the second PC still answers and halts its own account.
 
 The script then starts a server with `--tls`. `apps/mobile/e2e/tls.ts` reads the fingerprint
