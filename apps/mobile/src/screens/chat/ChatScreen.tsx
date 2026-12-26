@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { BackHandler } from "react-native";
 import { createChatsApi } from "../../api/chats";
 import type { Transport } from "../../api/transport";
 import { useConnection } from "../../connection/provider";
@@ -7,6 +8,7 @@ import { useComputers } from "../app-shell/computers";
 import { Chats } from "../chats/Chats";
 import { CHAT_SHOWS } from "../chats/chats";
 import { BesideList, useBeside } from "../shared/BesideList";
+import { useActive } from "../shared/active";
 import { unpaired } from "../shared/refresh";
 import { Chat } from "./Chat";
 import { EMPTY_NEW_CHAT, NewChat, type NewChatProps } from "./NewChat";
@@ -66,6 +68,18 @@ function ChatPlace({ computer, address }: { computer: string; address: ChatAddre
   const { state: computers, current } = useComputers();
   const reads = useMemo(() => (transport ? createChatsApi(transport) : { agents: unpaired, harnesses: unpaired, models: unpaired }), [transport]);
   const onBack = beside ? undefined : () => navigate("/chat");
+  // Android's own Back does what the button in the header does: the open chat has no page of its own in the history.
+  const covers = useActive() && !beside && (address.session !== undefined || isNewChat(address));
+  useEffect(() => {
+    if (!covers) {
+      return undefined;
+    }
+    const pressed = BackHandler.addEventListener("hardwareBackPress", () => {
+      navigate("/chat");
+      return true;
+    });
+    return () => pressed.remove();
+  }, [covers, navigate]);
 
   const open = address.session ? (
     <Chat

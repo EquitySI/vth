@@ -76,7 +76,7 @@ export function Chat({ client, desk, row, navigate, selected, computer, onBack, 
       changed();
     }
   });
-  const { ended } = live;
+  const { ended, blocked } = live;
   const endedBefore = useRef(ended);
   useEffect(() => {
     if (ended !== endedBefore.current) {
@@ -84,6 +84,14 @@ export function Chat({ client, desk, row, navigate, selected, computer, onBack, 
       readAgain(true);
     }
   }, [ended]);
+  // A text waited for a turn of another device: that turn's answer belongs above it.
+  const blockedBefore = useRef(blocked);
+  useEffect(() => {
+    if (blockedBefore.current === "busy" && blocked === null) {
+      readAgain(false);
+    }
+    blockedBefore.current = blocked;
+  }, [blocked]);
   // The list says that something happened that this device did not ask for.
   const news = entry && `${entry.state} ${entry.updated_at}`;
   const newsBefore = useRef(news);

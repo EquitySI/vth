@@ -75,26 +75,32 @@ function HostText({ host }: { host: ShellHost }) {
     </>
   );
   const name = [host.name, t(host.word)].filter(Boolean).join(", ");
-  const frame = { alignItems: "center", alignSelf: "flex-start", flexDirection: "row", gap: space[2], maxWidth: "100%" } as const;
+  const row = { alignItems: "center", flexDirection: "row", gap: space[2] } as const;
+  const frame = { alignSelf: "flex-start", flexDirection: "row", maxWidth: "100%" } as const;
+  // The button is wider than its words by its padding, so the line around it holds the limit: on the button itself the limit
+  // would take the padding from the name.
   return host.onPress ? (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={name}
-      onPress={host.onPress}
-      style={({ pressed }) => ({
-        ...frame,
-        backgroundColor: pressed ? colors.app.fill : "transparent",
-        borderRadius: radius.lg,
-        marginHorizontal: -space[3],
-        marginVertical: -space[2],
-        minHeight: target.touch,
-        paddingHorizontal: space[3],
-      })}
-    >
-      {line}
-    </Pressable>
+    <View style={frame}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={name}
+        onPress={host.onPress}
+        style={({ pressed }) => ({
+          ...row,
+          backgroundColor: pressed ? colors.app.fill : "transparent",
+          borderRadius: radius.lg,
+          flexShrink: 1,
+          marginHorizontal: -space[3],
+          marginVertical: -space[2],
+          minHeight: target.touch,
+          paddingHorizontal: space[3],
+        })}
+      >
+        {line}
+      </Pressable>
+    </View>
   ) : (
-    <View accessible accessibilityLabel={name} style={frame}>
+    <View accessible accessibilityLabel={name} style={{ ...row, ...frame }}>
       {line}
     </View>
   );

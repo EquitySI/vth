@@ -1,11 +1,11 @@
-import { AppState } from "react-native";
+import { AppState, BackHandler } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react-native";
 import type { CliEvent } from "../../../api/transport";
 import { RemoteError } from "../../../api/errors";
 import { setWidth } from "../../app-shell/__tests__/width";
 import { failure, trackAppState } from "../../runs/__tests__/pc";
-import { CHAT, HOLD_MS, NOW, TALK, TURN_START, box, button, computer, goTo, messageOf, noButton, openPlace, settle, wait, write, type Computer } from "./place";
+import { CHAT, HOLD_MS, NOW, TALK, TURN_START, box, button, computer, goTo, messageOf, noButton, openPlace, settle, wait, work, write, type Computer } from "./place";
 
 jest.mock("expo-clipboard", () => ({ setStringAsync: jest.fn(async () => true) }));
 
@@ -326,5 +326,52 @@ describe("what is read, and when", () => {
     await openPlace(on);
     expect(noButton("Chats")).toBeNull();
     expect(screen.getAllByText(CHAT.title).length).toBeGreaterThan(1);
+  });
+});
+
+describe("a turn of another device", () => {
+  it("shows its answer above the text that waited for it, while that text is being answered", async () => {
+    on.says("s_1", { work: work("working", "writing") });
+    await openPlace(on);
+    await write("And the fees?", "Queue");
+    await wait(1_000);
+    // Between two reads of the row: the runner is the first to learn that the turn is over.
+    on.says("s_1", { work: null });
+    on.stores("s_1", [...TALK, messageOf("m_3", "user", "Asked on the tablet", 60), messageOf("m_4", "assistant", "Read on the phone", 70)]);
+    await wait(2_100);
+    expect(on.texts()).toEqual(["And the fees?"]);
+    expect(screen.getByText("Read on the phone")).toBeTruthy();
+    expect(screen.getAllByText("And the fees?")).toHaveLength(1);
+  });
+});
+
+describe("Back of an Android phone", () => {
+  const back = () => {
+    type Listener = Parameters<typeof BackHandler.addEventListener>[1];
+    const pressed: Listener[] = [];
+    jest.spyOn(BackHandler, "addEventListener").mockImplementation((_event, handler) => {
+      pressed.push(handler);
+      return { remove: () => void pressed.splice(pressed.indexOf(handler), 1) };
+    });
+    // The newest listener that says yes takes the press; without one the system does.
+    return () => act(async () => [...pressed].reverse().some((handler) => handler({} as Parameters<Listener>[0])));
+  };
+
+  it.each([{ session: "s_1" }, { new: "1" }])("leads to the list, as the button in the header does (%p)", async (address) => {
+    const press = back();
+    await openPlace(on, address);
+    await press();
+    expect(on.gone).toEqual(["/chat"]);
+    // The list is the place itself: there the system decides.
+    await press();
+    expect(on.gone).toEqual(["/chat"]);
+  });
+
+  it("is the system's where the list is beside the chat", async () => {
+    setWidth(1_180);
+    const press = back();
+    await openPlace(on);
+    await press();
+    expect(on.gone).toEqual([]);
   });
 });
