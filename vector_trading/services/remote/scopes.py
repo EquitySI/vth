@@ -4,26 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
 
 from vector_trading.cli import runner
 from vector_trading.services.remote import scopes_refused as refused
 from vector_trading.services.remote.audit_command import resolve
 from vector_trading.services.remote.errors import CommandForbidden
-
-OptionKind = Literal["flag", "int", "str"]
-
-
-@dataclass(frozen=True)
-class Rule:
-    """Allowed command rule specifying positional counts, allowed options, and bot bindings."""
-
-    path: str
-    min_positionals: int
-    max_positionals: int
-    options: Mapping[str, OptionKind]
-    bound_positional: int | None = None
-    bound_option: str | None = None
+from vector_trading.services.remote.scopes_agents import AGENT_SETUP
+from vector_trading.services.remote.scopes_rule import OptionKind, Rule
 
 
 @dataclass(frozen=True)
@@ -226,6 +213,7 @@ MOBILE: Mapping[str, Rule] = {
         },
     ),
     "bots show": Rule("bots show", 1, 1, {}),
+    **AGENT_SETUP,
     "bots memory list": Rule("bots memory list", 1, 1, {}),
     "bots memory show": Rule("bots memory show", 1, 2, {}),
     "bots schedules list": Rule(

@@ -905,6 +905,104 @@ def test_the_bots_read_jobs_ask_to_cancel_and_never_retry_or_pair() -> None:
     assert {p for p in runner.REGISTRY if p.startswith("nodes ")} <= FATHER_DENY
 
 
+#: What a paired laptop may run, written out: a row that sets up agents is the phone's alone.
+LAPTOP_PATHS = {
+    "activity list",
+    "activity read",
+    "alerts list",
+    "alerts read",
+    "alphas library",
+    "alphas list",
+    "alphas show",
+    "alphas source",
+    "backtest",
+    "bots commands list",
+    "bots list",
+    "bots memory list",
+    "bots memory show",
+    "bots schedules add",
+    "bots schedules board",
+    "bots schedules delete",
+    "bots schedules edit",
+    "bots schedules list",
+    "bots schedules log",
+    "bots schedules pause",
+    "bots schedules preview",
+    "bots schedules resume",
+    "bots schedules run",
+    "bots schedules runs",
+    "bots schedules show",
+    "bots schedules status",
+    "bots show",
+    "chat harnesses list",
+    "chat models",
+    "chat reasoning",
+    "chat search",
+    "chat send",
+    "chat sessions delete",
+    "chat sessions list",
+    "chat sessions new",
+    "chat sessions rename",
+    "chat sessions show",
+    "check",
+    "compare",
+    "connectors account",
+    "connectors accounts",
+    "connectors doctor",
+    "connectors fills",
+    "connectors halt",
+    "connectors instruments",
+    "connectors list",
+    "connectors orders",
+    "connectors show",
+    "data download",
+    "data list",
+    "data preview",
+    "data show",
+    "data stats",
+    "departments list",
+    "jobs cancel",
+    "jobs list",
+    "jobs show",
+    "live drift",
+    "optimize",
+    "paper pause",
+    "paper resume",
+    "paper start",
+    "paper status",
+    "paper stop",
+    "paper table",
+    "profiles list",
+    "profiles show",
+    "runs compare",
+    "runs list",
+    "runs series",
+    "runs show",
+    "runs steps",
+    "update check",
+    "update install",
+    "usage summary",
+    "version",
+}
+
+
+def test_a_laptop_keeps_its_rows() -> None:
+    """PHR-R6: the same paths, and the same options of the schedule rows the phone changed."""
+    from vector_trading.services.remote.scopes_nodes import operator_rules
+
+    root_command()
+    rules = operator_rules()
+    assert set(rules) == LAPTOP_PATHS
+    for path in ("bots schedules pause", "bots schedules resume"):
+        rule = rules[path]
+        assert (rule.min_positionals, rule.max_positionals) == (0, 2)
+        assert dict(rule.options) == {"--all": "flag"}
+    assert check(["bots", "schedules", "list"], "operator") == "bots schedules list"
+    with pytest.raises(CommandForbidden) as refused:
+        check(["bots", "create", "--name", "Scout"], "operator")
+    assert refused.value.reason == "command"
+
+
 def test_the_worker_scope_is_the_ready_check() -> None:
     from vector_trading.services.remote.scopes_nodes import WORKER
 
