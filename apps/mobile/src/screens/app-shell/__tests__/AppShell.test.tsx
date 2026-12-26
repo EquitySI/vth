@@ -33,7 +33,7 @@ const connect = (connection: object) => (useConnection as jest.Mock).mockReturnV
 beforeEach(() => {
   jest.clearAllMocks();
   setWidth(390);
-  (usePathname as jest.Mock).mockReturnValue("/bots/father");
+  (usePathname as jest.Mock).mockReturnValue("/agents/father");
   connect({});
 });
 

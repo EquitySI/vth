@@ -48,9 +48,6 @@ interface HaltChange {
 /** The page a fills read walks: `connectors fills` lists oldest first, and a page with no fills is the head. */
 export const FILLS_PAGE_CAP = 10;
 
-/** The newest fills the detail shows at first, and how many "Show more" adds (Spec 16 section 18.19). */
-export const FILLS_ROWS = 25;
-
 /** What one account's two reads give the Live card. A null figure is one the PC could not give. */
 export interface LiveFigures {
   currency: string | null;

@@ -41,9 +41,8 @@ async function mount(initialUrl = "/") {
     "(tabs)/_layout": TabsLayout,
     "(tabs)/index": page("home"),
     "(tabs)/research": page("research"),
-    "(tabs)/paper": page("paper"),
-    "(tabs)/connectors": page("connectors"),
-    "(tabs)/runs/[id]": page("run"),
+    "(tabs)/live": page("live"),
+    "(tabs)/agents/schedules": page("schedules"),
     alerts: page("alerts"),
   };
   return await renderRouter(map, { initialUrl });
@@ -232,9 +231,8 @@ describe("the app comes back to the front", () => {
 describe("the target of an alert opens its screen", () => {
   it.each([
     ["/", "home"],
-    ["/paper", "paper"],
-    ["/connectors?account=fake%3Ademo", "connectors"],
-    ["/runs/run_1", "run"],
+    ["/bots/schedules", "schedules"],
+    ["/connectors?account=fake%3Ademo", "live"],
   ])("%s", async (link, screen) => {
     const view = await mount("/alerts");
     await view.findByText("alerts");

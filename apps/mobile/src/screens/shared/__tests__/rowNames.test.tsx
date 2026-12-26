@@ -1,13 +1,16 @@
 import { Platform } from "react-native";
 import { cleanup, screen } from "@testing-library/react-native";
 import type { ReactElement } from "react";
-import { createBotsApi } from "../../../api/bots";
 import { createLiveApi } from "../../../api/live";
 import { iosName } from "../../../design/primitives/__tests__/iosName";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { setWidth } from "../../app-shell/__tests__/width";
-import { Bots } from "../../bots/Bots";
-import { botsPc } from "./botsPc";
+import { Activity } from "../../activity/Activity";
+import { HALTED } from "../../activity/__tests__/pictures";
+import { Agents } from "../../agents/Agents";
+import { createAgentsClient } from "../../agents/client";
+import { world } from "../../agents/__tests__/world";
+import { ago, botsPc, session } from "./botsPc";
 import { AppSchedules } from "../../schedules/AppSchedules";
 import { createSchedulesClient } from "../../schedules/client";
 import { TradingLive } from "../../trading-live/TradingLive";
@@ -22,17 +25,24 @@ jest.mock("expo-router", () => {
   return { useFocusEffect: (callback: () => void | (() => void)) => useEffect(callback, [callback]), useRouter: jest.fn() };
 });
 
-jest.mock("../../../connection/provider", () => ({ useConnection: () => ({ state: "connected", transport: null, server: null, pairing: null }) }));
+const mockComputer: { transport: unknown } = { transport: null };
+jest.mock("../../../connection/provider", () => ({ useConnection: () => ({ state: "connected", ...mockComputer, server: null, pairing: null }) }));
 
 const go = jest.fn();
+/** A computer whose Scout asks for something in a chat. */
+const agentsPc = () => world({ chats: [session("s_ask", { bot_id: "scout", title: "Fees", work: { state: "waiting", activity: null, since: null, needs: { kind: "confirm", command: "data download", at: ago(5) } } })] });
+function activityPc() {
+  const pc = world();
+  pc.activity = [{ ...HALTED, title: "okx:main", agent_id: null, session: null }];
+  return pc;
+}
 const live = () => createLiveApi(livePc().transport, "Phone");
-const bots = () => createBotsApi(botsPc().transport);
 
 /** Each kind of row: its screen, the title of one row, and the words of its status and mark in English and Vietnamese. */
 const ROWS: [string, () => ReactElement, string, { en: string[]; vi: string[] }][] = [
   ["live account", () => <TradingLive api={live()} onOpen={go} />, "binance:main", { en: ["Trading enabled", "Live"], vi: ["Đã bật giao dịch", "Live"] }],
   ["sandbox account", () => <TradingLive api={live()} onOpen={go} />, "fake:main", { en: ["Ready", "Sandbox"], vi: ["Sẵn sàng", "Sandbox"] }],
-  ["bot", () => <Bots api={bots()} navigate={go} />, "Scout", { en: ["Idle"], vi: ["Đang rảnh"] }],
+  ["thing that happened", () => <Activity address={{ filter: "all" }} />, "okx:main", { en: ["Unread", "Critical"], vi: ["Chưa đọc", "Nghiêm trọng"] }],
   [
     "schedule",
     () => <AppSchedules client={createSchedulesClient(botsPc().transport)} adding={null} onOpen={go} onAdd={go} onClose={go} onSwitched={go} />,
@@ -43,7 +53,10 @@ const ROWS: [string, () => ReactElement, string, { en: string[]; vi: string[] }]
 
 const platform = Platform.OS;
 
-beforeEach(() => setWidth(390));
+beforeEach(() => {
+  setWidth(390);
+  mockComputer.transport = activityPc().transport;
+});
 
 afterEach(async () => {
   await cleanup();
@@ -101,4 +114,10 @@ it.each(ROWS)("gives the lines of a %s no name of their own on Android", async (
   Platform.OS = "android";
 
   expect(await nameOf(screenOf, title, "en")).toContain("\uFFFC");
+});
+
+it.each([["en", "1 waits for you"], ["vi", "1 đang chờ bạn"]] as const)("the name of an agent's row holds that it waits for the person (%s)", async (locale, words) => {
+  Platform.OS = "ios";
+  const agents = () => <Agents client={createAgentsClient(agentsPc().transport)} creating={false} onOpen={go} onNew={go} onCreated={go} onClose={go} />;
+  expect((await nameOf(agents, "Scout", locale)).split(", ")).toEqual(expect.arrayContaining(["Scout", "Fees", words]));
 });

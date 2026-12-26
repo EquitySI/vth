@@ -50,6 +50,8 @@ function ActivityPlace({ transport, filter, item }: ActivityAddress & { transpor
   const [pages, setPages] = useState(0);
   const [marking, setMarking] = useState(false);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
+  /** The open item whose read the computer did not take. */
+  const [unread, setUnread] = useState<string | null>(null);
   const tap = useTap(refresh);
   const data = state.data;
 
@@ -78,23 +80,26 @@ function ActivityPlace({ transport, filter, item }: ActivityAddress & { transpor
   }
   const open = listed ?? (last?.id === item ? last : null);
 
-  const markRead = useEffectEvent(async (id: string) => {
-    const outcome = await tap(`read ${id}`, (request) => {
-      patch((list) => withRead(list, id, true));
-      return client.read(id, request);
-    });
+  // Opening one makes it read: the list says so at once, and takes it back when the computer does not take the read.
+  const shown = listed && unread !== listed.id ? { ...state, data: data && withRead(data, listed.id, true) } : state;
+
+  const settle = (id: string, outcome: Outcome<void> | null) => {
     if (outcome === null) {
       return;
     }
     if (outcome.is === "done") {
+      patch((list) => withRead(list, id, true));
       void readCounts();
     } else if (outcome.is === "refused" && /_NOT_FOUND$/.test(outcome.code)) {
       // A newer one of its kind took its place: nothing to put back.
       refresh();
     } else {
-      patch((list) => withRead(list, id, false));
+      setUnread(id);
       setRefusal(refusalOf(outcome));
     }
+  };
+  const markRead = useEffectEvent((id: string) => {
+    void tap(`read ${id}`, (request) => client.read(id, request)).then((outcome) => settle(id, outcome));
   });
   // An item is read as it opens, also from its address. Once: a refusal does not ask again until it is opened again.
   const asked = useRef<string | null>(null);
@@ -104,7 +109,7 @@ function ActivityPlace({ transport, filter, item }: ActivityAddress & { transpor
     } else if (listed && asked.current !== listed.id) {
       asked.current = listed.id;
       if (!listed.read) {
-        void markRead(listed.id);
+        markRead(listed.id);
       }
     }
   }, [item, listed]);
@@ -147,7 +152,7 @@ function ActivityPlace({ transport, filter, item }: ActivityAddress & { transpor
 
   return (
     <ActivityView
-      state={state}
+      state={shown}
       filter={filter}
       open={open?.id ?? null}
       detail={open ? <ActivityDetail key={open.id} item={open} refusal={refusal} onBack={beside ? undefined : back} onOpen={navigate} /> : undefined}
@@ -163,6 +168,7 @@ function ActivityPlace({ transport, filter, item }: ActivityAddress & { transpor
       }}
       onOpen={(entry) => {
         setRefusal(null);
+        setUnread(null);
         navigate(activityAddress(filter, entry.id));
       }}
       onReadAll={readAll}

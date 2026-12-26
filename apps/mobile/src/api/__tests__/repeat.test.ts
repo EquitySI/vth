@@ -37,7 +37,6 @@ const READS: Record<string, string[]> = {
   botsSoulShow: argv.botsSoulShow("b"),
   schedulesList: argv.schedulesList("b"),
   schedulesPreview: argv.schedulesPreview({ every: "1h" }, 5),
-  botScheduleRuns: argv.botScheduleRuns("b"),
   scheduleShow: argv.scheduleShow("b", "s"),
   scheduleRuns: argv.scheduleRuns("b", "s"),
   schedulerStatus: argv.schedulerStatus(),
@@ -54,7 +53,6 @@ const READS: Record<string, string[]> = {
 
 /** Every command of the app that changes something on the PC. */
 const CHANGES: Record<string, string[]> = {
-  chatSessionsNew: argv.chatSessionsNew({ bot: "b" }),
   chatSessionsRename: argv.chatSessionsRename("s", "title"),
   chatSessionsDelete: argv.chatSessionsDelete("s"),
   chatSessionsRenew: argv.chatSessionsRenew("b", "s"),

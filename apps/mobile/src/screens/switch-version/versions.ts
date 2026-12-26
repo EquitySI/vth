@@ -35,8 +35,3 @@ export function pendingText(strategy: AccountStrategy | null): string | null {
   const same = strategy.active?.name === pending.name;
   return `${same ? `@${pending.version}` : versionName(pending.name, pending.version)}${from}`;
 }
-
-/** The whole line in one string: "crypto_core@2, Refit due, @3 from 8 Dec 07:00". */
-export function versionSentence(strategy: AccountStrategy | null): string {
-  return [activeText(strategy), strategy?.active?.due ? "Refit due" : null, pendingText(strategy)].filter(Boolean).join(", ");
-}

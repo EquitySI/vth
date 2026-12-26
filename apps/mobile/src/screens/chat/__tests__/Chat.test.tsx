@@ -265,8 +265,8 @@ describe("a link in a reply", () => {
   };
 
   it("opens a page this app has", async () => {
-    await follow("/paper");
-    expect(on.gone).toEqual(["/paper"]);
+    await follow("/bots/schedules");
+    expect(on.gone).toEqual(["/bots/schedules"]);
   });
 
   it("says that a run opens on the PC", async () => {

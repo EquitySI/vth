@@ -80,15 +80,6 @@ export function formatDateTime(iso: string | null | undefined): string {
   return `${p.y}-${two(p.mo + 1)}-${two(p.d)} ${two(p.h)}:${two(p.mi)}`;
 }
 
-/** 2026-11-22 */
-export function formatDate(iso: string | null | undefined): string {
-  if (!iso) {
-    return EMPTY;
-  }
-  const p = parts(iso);
-  return `${p.y}-${two(p.mo + 1)}-${two(p.d)}`;
-}
-
 /** 04:59:14 */
 export function formatClock(iso: string): string {
   const p = parts(iso);
@@ -99,12 +90,6 @@ export function formatClock(iso: string): string {
 export function formatDay(iso: string): string {
   const p = parts(iso);
   return `${MONTHS[p.mo] ?? ""} ${p.d}`;
-}
-
-/** Nov 2024 */
-export function formatMonth(ms: number): string {
-  const date = new Date(ms);
-  return `${MONTHS[date.getUTCMonth()] ?? ""} ${date.getUTCFullYear()}`;
 }
 
 /** "3 min ago", "2 h ago", "5 days ago", "just now": how long before `now` the time was. */
@@ -141,12 +126,6 @@ export function formatDuration(ms: number | null | undefined): string {
   }
   const whole = Math.round(seconds);
   return `${Math.floor(whole / 60)} min ${whole % 60} s`;
-}
-
-/** 4:23, for a countdown. */
-export function formatCountdown(seconds: number): string {
-  const safe = Math.max(0, Math.round(seconds));
-  return `${Math.floor(safe / 60)}:${two(safe % 60)}`;
 }
 
 /** "1 run", "3 runs". */

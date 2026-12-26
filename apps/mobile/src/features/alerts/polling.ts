@@ -1,6 +1,4 @@
-import { useEffect, useRef, useCallback } from "react";
 import { AppState, type AppStateStatus } from "react-native";
-import { useIsFocused } from "expo-router";
 
 export interface PollChainController {
   start: () => void;
@@ -112,55 +110,4 @@ export function createPollChain(
       }
     },
   };
-}
-
-export function useSafeIsFocused(): boolean {
-  try {
-    return useIsFocused();
-  } catch {
-    return true;
-  }
-}
-
-/**
- * Hook to manage polling lifecycle bound to screen focus and app active state.
- */
-export function usePollChain(
-  action: () => Promise<void> | void,
-  intervalMs: number,
-  enabled = true
-): void {
-  const isFocused = useSafeIsFocused();
-  const actionRef = useRef(action);
-  useEffect(() => {
-    actionRef.current = action;
-  });
-
-  const stableAction = useCallback(() => actionRef.current(), []);
-
-  useEffect(() => {
-    if (!enabled) return;
-
-    let appState: string | null | undefined = AppState.currentState;
-    const controller = createPollChain(
-      stableAction,
-      intervalMs,
-      {
-        isFocused: () => isFocused,
-        isAppActive: () => isStatusActive(appState),
-      }
-    );
-
-    controller.start();
-
-    const sub = AppState.addEventListener("change", (nextState) => {
-      appState = nextState;
-      controller.onAppStateChange(nextState);
-    });
-
-    return () => {
-      controller.stop();
-      sub.remove();
-    };
-  }, [stableAction, intervalMs, enabled, isFocused]);
 }

@@ -386,7 +386,7 @@ describe("the states of the chat", () => {
     await openPlace(on, { session: "s_morning" }, locale);
     expect(screen.getByText(w("Scheduled", "Theo lịch"))).toBeTruthy();
     await fireEvent.press(button(/^(Open schedule|Mở lịch chạy)/));
-    expect(on.gone).toEqual(["/bots/researcher/schedule/morning"]);
+    expect(on.gone).toEqual(["/agents/schedules?schedule=researcher%3Amorning"]);
   });
 
   state("sessions-open", async (w, locale) => {
