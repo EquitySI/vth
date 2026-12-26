@@ -6,12 +6,13 @@ import { ThemeProvider, useTheme } from "../src/theme/ThemeProvider";
 import { I18nProvider, useI18n } from "../src/i18n";
 import { ConnectionProvider, useConnection } from "../src/connection/provider";
 import { ConnectionBanner } from "../src/connection/ConnectionBanner";
+import { SafeTop } from "../src/design/primitives/safetop";
 import { ShellShape } from "../src/screens/app-shell/ShellShape";
 import { AlertCountsProvider } from "../src/features/alerts/AlertCountsProvider";
 
 function RootNavigation() {
   const { state } = useConnection();
-  const { isDark, colors } = useTheme();
+  const { colors } = useTheme();
   const { t } = useI18n();
   const segments = useSegments();
 
@@ -27,7 +28,6 @@ function RootNavigation() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <StatusBar style={isDark ? "light" : "dark"} />
       {/* The shell draws its own banner on the tabs; the screens outside them keep this one. */}
       {segments[0] === "(tabs)" ? null : <ConnectionBanner />}
       <Stack
@@ -89,13 +89,23 @@ function RootNavigation() {
   );
 }
 
+function BelowStatusBar() {
+  const { isDark, colors } = useTheme();
+  return (
+    <SafeTop color={colors.background}>
+      <StatusBar style={isDark ? "light" : "dark"} />
+      <RootNavigation />
+    </SafeTop>
+  );
+}
+
 export default function RootLayout() {
   return (
     <I18nProvider>
       <ThemeProvider>
         <ConnectionProvider>
           <AlertCountsProvider>
-            <RootNavigation />
+            <BelowStatusBar />
           </AlertCountsProvider>
         </ConnectionProvider>
       </ThemeProvider>

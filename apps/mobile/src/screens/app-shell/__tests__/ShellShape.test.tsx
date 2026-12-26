@@ -11,6 +11,7 @@ jest.mock("expo-router", () => {
   const Stack = Object.assign(() => null, { Screen: () => null });
   return { Stack, Redirect: () => null, useSegments: () => [] };
 });
+jest.mock("react-native-safe-area-context", () => jest.requireActual("react-native-safe-area-context/jest/mock").default);
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
 jest.mock("../../../connection/provider", () => ({
   ConnectionProvider: ({ children }: { children: unknown }) => children,

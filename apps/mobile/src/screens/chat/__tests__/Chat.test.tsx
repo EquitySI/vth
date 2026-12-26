@@ -181,7 +181,7 @@ describe("the open chat", () => {
       streams.emit({ event: "delta", text: "Less clear", seq: 2 });
     });
     expect(await screen.findByText(/Less clear/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Stop" }, { timeout: 3_000 })).toBeTruthy();
 
     const reply = message("m_10", "s_scout_new", "assistant", "Less clear, but the trend is up.", 0);
     // The PC has the reply by now: the chat is read again when the turn is done.
@@ -193,6 +193,38 @@ describe("the open chat", () => {
 
     expect(await screen.findByText("Less clear, but the trend is up.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  });
+
+  it("SEND-R1 sends one message for two quick taps on Send, and its reply runs to the end", async () => {
+    await open("s_scout_new");
+    await screen.findByText("Momentum in the large caps.");
+    await fireEvent.changeText(screen.getByLabelText("Message"), "Go");
+
+    const button = screen.getByRole("button", { name: "Send" });
+    await act(async () => {
+      // Both presses are handled before the screen is drawn again.
+      button.props.onClick?.();
+      button.props.onClick?.();
+    });
+    await fireEvent.press(screen.getByRole("button", { name: /^(Sending|Stop)$/ }));
+
+    await waitFor(() => expect(streams.streamed()).toHaveLength(1));
+    expect(streams.cancels).not.toHaveBeenCalled();
+  });
+
+  it("SEND-R2 sends the next message when the reply before it has ended", async () => {
+    await open("s_scout_new");
+    await screen.findByText("Momentum in the large caps.");
+    for (const text of ["One", "Two"]) {
+      await fireEvent.changeText(screen.getByLabelText("Message"), text);
+      await fireEvent.press(await screen.findByRole("button", { name: "Send" }, { timeout: 3_000 }));
+      await act(async () => {
+        streams.emit({ event: "result", ok: true, seq: 1, data: { message: message(`m_${text}`, "s_scout_new", "assistant", `Reply ${text}`, 0), session: { id: "s_scout_new" } } });
+        streams.finish({ ok: true, schema: "vt.chat.send.v1", data: {} } as never);
+      });
+    }
+
+    await waitFor(() => expect(streams.streamed()).toHaveLength(2));
   });
 
   it("sends the text the person typed unchanged, spaces and all", async () => {
@@ -215,7 +247,7 @@ describe("the open chat", () => {
       streams.emit({ event: "delta", text: "Working", seq: 2 });
     });
 
-    await fireEvent.press(await screen.findByRole("button", { name: "Stop" }));
+    await fireEvent.press(await screen.findByRole("button", { name: "Stop" }, { timeout: 3_000 }));
     await act(async () => {
       streams.fail({ kind: "ABORTED" } as never);
     });

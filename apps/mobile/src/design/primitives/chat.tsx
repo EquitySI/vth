@@ -3,6 +3,7 @@ import { Pressable, ScrollView, Text as NativeText, TextInput, View, type Scroll
 import * as Clipboard from "expo-clipboard";
 import { borderWidth, layout, radius, space, target } from "../tokens/tokens";
 import { Icon } from "./icons";
+import { KeyboardRoom } from "./keyboard";
 import { isAppAddress } from "./richparse";
 import { openInApp } from "./richtext";
 import { SpinnerRing } from "./spinner";
@@ -52,7 +53,7 @@ export function ChatLayout({ title, subtitle, picker, meta, badges, actions, ban
   const colors = useColors();
   const transcript = useFollow(follow);
   return (
-    <View style={{ backgroundColor: colors.bg.surface, flex: 1, minHeight: 0 }}>
+    <KeyboardRoom style={{ backgroundColor: colors.bg.surface, flex: 1, minHeight: 0 }}>
       <View style={{ alignItems: "center", borderBottomColor: colors.border.default, borderBottomWidth: borderWidth.thin, flexDirection: "row", flexWrap: "wrap", gap: space[2], paddingHorizontal: space[3], paddingVertical: space[2] }}>
         {back ? (
           <Pressable accessibilityRole="button" accessibilityLabel={back.label} onPress={back.onPress} style={{ alignItems: "center", justifyContent: "center", minHeight: target.touch, minWidth: target.touch }}>
@@ -77,7 +78,7 @@ export function ChatLayout({ title, subtitle, picker, meta, badges, actions, ban
         {children}
       </ScrollView>
       {footer ? <View style={{ alignSelf: "center", maxWidth: layout.content, padding: space[3], width: "100%" }}>{footer}</View> : null}
-    </View>
+    </KeyboardRoom>
   );
 }
 
@@ -97,13 +98,13 @@ export function DockFrame({ header, children, footer, label, follow }: DockFrame
   const colors = useColors();
   const transcript = useFollow(follow);
   return (
-    <View accessibilityLabel={label} style={{ backgroundColor: colors.bg.surface, flex: 1, minHeight: 0 }}>
+    <KeyboardRoom accessibilityLabel={label} style={{ backgroundColor: colors.bg.surface, flex: 1, minHeight: 0 }}>
       <View style={{ alignItems: "center", borderBottomColor: colors.border.default, borderBottomWidth: borderWidth.thin, flexDirection: "row", gap: space[2], padding: space[2] }}>{header}</View>
       <ScrollView ref={transcript} accessibilityLabel="Messages" style={{ flex: 1 }} contentContainerStyle={{ gap: space[3], padding: space[3] }}>
         {children}
       </ScrollView>
       <View style={{ padding: space[2] }}>{footer}</View>
-    </View>
+    </KeyboardRoom>
   );
 }
 
@@ -296,15 +297,31 @@ export interface ComposerProps {
   footnote?: string | undefined;
 }
 
+/** How long the round button waits after Send before it is Stop: a quick second tap reaches neither. */
+const SEND_HOLD_MS = 800;
+
 /** One rounded box: the context, a text area that grows to about eight lines, and a row of tools with Send. The
  * return key is a new line; Send sends. */
 export function Composer(props: ComposerProps) {
   const colors = useColors();
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (!held) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setHeld(false), SEND_HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [held]);
   const { value, onChange, onSend, placeholder, disabled, sendDisabled, running, onStop, chips, tools, note, footnote } = props;
-  const ready = !disabled && !sendDisabled && !running && value.trim() !== "";
-  const stop = Boolean(running && onStop);
-  const name = stop ? "Stop" : running ? "Sending" : "Send";
+  const ready = !disabled && !sendDisabled && !running && !held && value.trim() !== "";
+  const stop = Boolean(running && onStop) && !held;
+  const waits = !stop && (Boolean(running) || held);
+  const name = stop ? "Stop" : waits ? "Sending" : "Send";
   const off = stop ? false : !ready;
+  const send = () => {
+    setHeld(true);
+    onSend();
+  };
   return (
     <View style={{ gap: space[2] }}>
       <View style={{ backgroundColor: colors.bg.surface, borderColor: colors.border.strong, borderRadius: radius.lg, borderWidth: borderWidth.thin, gap: space[2], opacity: disabled ? 0.6 : 1, padding: space[3] }}>
@@ -325,12 +342,12 @@ export function Composer(props: ComposerProps) {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={name}
-            accessibilityState={{ busy: Boolean(running && !stop), disabled: off }}
+            accessibilityState={{ busy: waits, disabled: off }}
             disabled={off}
-            onPress={stop ? onStop : onSend}
+            onPress={stop ? onStop : send}
             style={{ alignItems: "center", backgroundColor: colors.action.primary, borderRadius: radius.pill, height: target.touch, justifyContent: "center", opacity: off ? 0.4 : 1, width: target.touch }}
           >
-            {running && !stop ? (
+            {waits ? (
               <SpinnerRing size={16} color={colors.text.onAction} />
             ) : (
               <InkContext.Provider value={colors.text.onAction}>

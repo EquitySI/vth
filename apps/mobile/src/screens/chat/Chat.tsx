@@ -69,6 +69,7 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
   const data = list.state.data;
   const active = data?.active ?? null;
   const engines = given ?? enginesOf(data?.bots ?? []);
+  /** The reply this screen is waiting for. */
   const running = useRef<AbortController | null>(null);
   const sent = useRef(0);
 
@@ -138,7 +139,8 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
   useEffect(() => () => running.current?.abort(), []);
 
   const send = (sessionId: string, text: string) => {
-    if (!active || sendProblem(text) !== null) {
+    // The ref, not the state: a second press can come before the screen is drawn again.
+    if (!active || running.current || sendProblem(text) !== null) {
       return;
     }
     const controller = new AbortController();
@@ -163,12 +165,14 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     const finished = bot ? onStream?.(bot) : undefined;
     api.send(sessionId, text, (soFar) => dispatch({ type: "delta", text: soFar }), controller.signal, options).then(
       (result) => {
+        running.current = null;
         finished?.();
         dispatch({ type: "done", reply: result.message.id, usage: result.usage });
         patch((view) => withMessage(view, sessionId, result.message));
         refresh();
       },
       (error: unknown) => {
+        running.current = null;
         finished?.();
         dispatch(controller.signal.aborted ? { type: "cancelled" } : { type: "failed", message: toErrorView(error).message });
         refresh();
