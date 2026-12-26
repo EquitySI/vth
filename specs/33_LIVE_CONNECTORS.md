@@ -219,6 +219,22 @@ read from the order audit: `client_order_id`, the venue's order id of the acknow
 order. That id and an unchanged symbol, side, quantity and price are the proof of D9; when a venue id
 was acknowledged twice, the last order owns it.
 
+**A shortened id (CCR-33-15).** Binance takes at most 36 characters and OKX 32 letters and digits, so an
+id such as `binance-demo-main-1796774400-BTCUSDT-1` reaches them as another, shorter one, which does not
+tell the core's id. A connector with `names_by_client_id = True` (`binance*`, `okx*`) works that id out of
+the core's id again, with the same function as `submit`, `cancel` and `find_order`. `remember_orders`
+gives it every order this home handed over, from the send journal and the order audit, also one without an
+answer (its venue id is then empty). So a new process shows open orders and fills under the core's id.
+
+- An id that this home does not know stays as the venue gives it, and one that is empty shows as the
+  venue's number of the order. Its fill is never left out.
+- Two orders of this home that share one id at the venue: no answer tells which of them it is, so that id
+  stays as the venue gives it and the log says so.
+- These are names only. Neither the account lock nor a request is needed for them, no symbol is asked for
+  because of them, and a file that cannot be read is logged and stops neither a read nor a cancel. A
+  journal line written back by hand with `"request": null` (section 5.6) gives no name.
+- Bybit needs none of this: its short id holds the rest of the core's id, so it is read back from the id.
+
 **What became of one order (`find_order`, CCR-33-14).** `async find_order(order, sent_at)` is an optional
 read of a connector, the `FindsOrders` protocol of `service.py`: the `OrderState` in any state, or `None`
 when the venue has no such order. It sends `GET` only. A venue error stays an error, and so does an
@@ -479,7 +495,10 @@ is sent anywhere, and nothing reads it to decide an order.
     `read_at` the service clock as `YYYY-MM-DDTHH:MM:SS.mmmZ`. A page's new fills are appended with
     one write and one `fsync` (and the folder's `fsync` when the file is new). A fill id already in
     the file is not written again: the first line is kept. A journal that is a symbolic link or not
-    a regular file is not written.
+    a regular file is not written. So a fill that an earlier release stored under the venue's shortened
+    id keeps that line when it is read again under the core's id (section 5.3): it is not booked twice,
+    and the page that is returned carries the core's id (`LIV-R24`, [Spec 43](43_LOGIC_PROOF.md)
+    section 3.9).
     A page that holds a fill with an unknown price (section 5.4) is not stored, and the service logs
     it; the position does not move, so the next read gets the page again. A stored line has no `source`.
   - `<stem>.fills.state.json`, replaced atomically after the lines are on disk:
@@ -864,6 +883,7 @@ output.
 | CCR-33-12 | Section 14.9 ([D-146](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1205): the state of a live session that runs around the clock, for demo accounts only. `vt.live.session.v1` gains the keys `wanted`, `wait` and `back` and the state `waiting`; new codes `LIVE_SESSION_CRASHING` and `LIVE_SESSION_UNSETTLED`; new files `<stem>.live.want.json` and `<stem>.live.jsonl`, and the lock `locks/<stem>.live.want.lock`. The runner, the guard, the caps, the send journal and the halt file do not change; no contract revision bump. | Spec 33 |
 | CCR-33-13 | Sections 6, 7, 9, 14.7 and the new 14.11 ([D-148](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1189): the core decides who may order. A fixed table names the connectors that may submit, cancel or be enabled and the package of each, proved by its install; any other connector reads. New reason `orders_refused` and check `order_right`; `okx-sandbox` and `bybit-sandbox` need `live_enabled`; the core creates every connector's HTTP client; `Capabilities.supports_orders` (default true, written only when false) and behaviour 31; a plugin that cannot load is listed with `error`. The caps, the valuation, the send journal and the signatures do not change; no contract revision bump. | Spec 33 |
 | CCR-33-14 | Sections 5.3, 6 and 14.9 ([D-146](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1206): an order without a known result is settled with the venue by reading. A connector gains the optional read `find_order` (the `FindsOrders` protocol), the service `ConnectorService.find_order`, and `ORDER_UNKNOWN` the detail `reason`; `services/live_settle.py` writes the `settled` lines of the session journal and is the first to give `LIVE_SESSION_UNSETTLED`. `submit`, `cancel`, the guard, the caps, the send journal and the audit do not change; no contract revision bump. | Spec 33 |
+| CCR-33-15 | Sections 5.3 and 5.7 (#1268): an order keeps the core's id when its venue got a shorter one. A connector may set `names_by_client_id = True`; `remember_orders` then gives it every order this home handed over, also one without an answer, whose venue id is empty. Binance and OKX do. The ids that are sent, `submit`, `cancel`, the send journal, the caps and the stored fills do not change; no new request and no contract revision bump. | Spec 33 |
 
 ## 13. Checklist
 

@@ -202,7 +202,7 @@ decides whether an order is allowed (C7): it calls the core `check_constraints()
 
 | Venue field | Normalized field |
 |---|---|
-| `clientOrderId` | `OrderState.client_order_id` (mapped back to the core id when this session knows it) |
+| `clientOrderId` | `OrderState.client_order_id` (mapped back to the core id when this home handed the order over; `orderId` when it is empty) |
 | `orderId` | `venue_order_id` (string) |
 | `origQty` / `executedQty` / `cummulativeQuoteQty` | `qty` / `filled_qty` / `avg_fill_price = cummulativeQuoteQty / executedQty` when executed > 0 |
 | `price` (LIMIT only, > 0) | `limit_price` |
@@ -210,7 +210,7 @@ decides whether an order is allowed (C7): it calls the core `check_constraints()
 | `side` | `Side` |
 | `status` | see the status table |
 | `myTrades[].id` | `Fill.fill_id = "<symbol>:<id>"` |
-| `myTrades[].orderId` | looked up to `clientOrderId`, then to the core id when known |
+| `myTrades[].orderId` | looked up to `clientOrderId`, then to the core id when this home handed the order over |
 | `myTrades[].isBuyer` | `Side.BUY` when true, else `SELL` |
 | `myTrades[].qty` / `price` / `commission` / `commissionAsset` / `time` | `Fill.qty` / `price` / `fee` / `fee_currency` / `at` |
 
@@ -240,6 +240,12 @@ publish a character set or length. The connector uses a conservative subset of t
 - any other id (spaces, `/`, Unicode, empty, > 36 chars) becomes
   `base32(sha256(client_order_id))` without padding, truncated to **32** characters. Base32 uses
   `A-Z2-7`, which is inside the conservative subset.
+
+An id that `vth live run` makes on `binance-demo:main` has 38 characters, so it is one of the second kind.
+Open orders and trades carry only the shortened id. `remember_orders` gives the connector the ids of the
+orders this home handed over, and it works the shortened ones out of them with the same function: a new
+process shows the core's id too. An id that this home does not know, and one that two of its orders share,
+stays as Binance gives it. No symbol is polled because of `remember_orders`, so no request is added.
 
 The mapping is deterministic, so a retry in a new process derives the same `newClientOrderId`. Binance may
 accept a reused id once the earlier order is filled, so `submit()` first queries the id with

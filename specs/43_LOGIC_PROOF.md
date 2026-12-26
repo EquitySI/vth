@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61) |
 | **Code** | `logic.json`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -221,6 +221,20 @@ service and the real connector of each demo venue over the repository's mocks, w
 recorded: each kind of wrong answer, for an order that is there and one that is not. LIV-R13 is a table,
 in every order of the book. Not covered: a real venue, whether 90 s are enough for DNSE, and equal orders
 of another program, which the rule takes for ours.
+
+### 3.9 A fill and the id of its order
+
+| ID | Rule |
+|---|---|
+| `LIV-R24` | A fill is booked once, whatever id its order is read under: the core's or the venue's, in the process that sent it or a new one, in any order of the reads, on pages that repeat or turn round their rows. |
+
+The code is that of [Spec 33](33_LIVE_CONNECTORS.md) sections 5.3 and 5.7; the test is in
+`tests/logic/test_fill_id_rules.py`. It runs the real connectors of Binance, OKX and Bybit and the real
+fill journal over drawn stories: up to three orders with ids of 36, 37 and 38 characters or of another
+program, up to four fills, and up to four reads. Each read is by the same process or a new one, which was
+told the orders of this home or was not, from the start or from the cursor of an earlier read. After each
+read the journal holds one line for each fill that was ever read, with the amounts of the venue, and a
+last read from the start misses none. Not covered: a real venue, and a venue that gives one fill two ids.
 
 ## 4. The gate
 

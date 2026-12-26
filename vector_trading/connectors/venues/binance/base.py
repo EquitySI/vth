@@ -167,6 +167,8 @@ class BinanceBase(VenueBase):
     _http: httpx.AsyncClient | None
 
     contract_revision = 2
+    #: ``remember_orders`` needs the core's ids alone: see ``_name``.
+    names_by_client_id = True
     #: Complete host table and markers, shared by both halves (C14); a half never narrows them.
     hosts = HOSTS
     sandbox_headers = MARKERS
@@ -197,7 +199,9 @@ class BinanceBase(VenueBase):
         self._instruments: dict[str, Instrument] = {}
         self._instruments_at: datetime | None = None
         self._records: dict[str, _Record] = {}
+        #: The id at Binance -> the core's id, but for the ids that two core ids share.
         self._reverse: dict[str, str] = {}
+        self._shared_ids: set[str] = set()
         self._order_ids: dict[tuple[str, str], str] = {}
         self._symbols_seen: set[str] = set()
         #: Human-readable notes from the last ``account()`` (for example unpriced balances).
@@ -530,12 +534,40 @@ class BinanceBase(VenueBase):
 
     # ------------------------------------------------------------------ orders
 
-    def _remember(self, core_id: str, symbol: str, venue_id: str) -> None:
-        self._reverse[venue_id] = core_id
+    def remember_orders(self, orders: Mapping[str, tuple[str, OrderRequest]]) -> None:
+        """Take the orders of this home, whichever process sent them, by their core ids.
+
+        Only names are learned. A symbol is not: ``fills_since`` asks for the same symbols as
+        before, so no request is added.
+        """
+        for core_id in orders:
+            self._name(core_id)
+
+    def _name(self, core_id: str) -> None:
+        """Let the id that Binance got for ``core_id`` stand for it (``venue_client_order_id``).
+
+        When two core ids share one id at Binance, no answer tells them apart: that id then stays
+        as Binance gives it, in whatever order the two came.
+        """
+        venue_id = venue_client_order_id(core_id)
+        known = self._reverse.setdefault(venue_id, core_id)
+        if known != core_id and venue_id not in self._shared_ids:
+            self._shared_ids.add(venue_id)
+            logger.warning("binance: two orders share one id at the venue; it is shown as it is")
+
+    def _remember(self, core_id: str, symbol: str) -> None:
+        self._name(core_id)
         self._symbols_seen.add(symbol)
 
     def _core_id(self, venue_id: str) -> str:
+        if venue_id in self._shared_ids:
+            return venue_id
         return self._reverse.get(venue_id, venue_id)
+
+    def _id_of(self, client_id: str, order_id: str) -> str:
+        """The core's id of the order that Binance calls ``client_id``, or ``client_id`` when this
+        home does not know it; Binance's number of the order when it has no client id."""
+        return self._core_id(client_id) if client_id.strip() else order_id
 
     @staticmethod
     def _same_content(order: OrderRequest, venue: Mapping[str, Any]) -> bool:
@@ -677,7 +709,7 @@ class BinanceBase(VenueBase):
         self._records[order.client_order_id] = _Record(
             order.content_key(), ack, order.symbol, venue_id
         )
-        self._remember(order.client_order_id, order.symbol, venue_id)
+        self._remember(order.client_order_id, order.symbol)
         self._order_ids[(order.symbol, str(ack.venue_order_id))] = venue_id
         return replace(ack, duplicate=existing is not None)
 
@@ -754,10 +786,11 @@ class BinanceBase(VenueBase):
         )
         states: list[OrderState] = []
         for row in rows:
-            state = parse_order_state(row, self._core_id)
+            client_id, order_id = str(row.get("clientOrderId") or ""), str(row["orderId"])
+            state = parse_order_state({**row, "clientOrderId": self._id_of(client_id, order_id)})
             if state.status in _OPEN:
                 states.append(state)
-                self._order_ids[(state.symbol, str(row["orderId"]))] = str(row["clientOrderId"])
+                self._order_ids[(state.symbol, order_id)] = client_id
         return states
 
     # ------------------------------------------------------------------ fills
@@ -785,8 +818,8 @@ class BinanceBase(VenueBase):
         return {pair for pair in pairs if pair in known}
 
     async def _client_id_of(self, symbol: str, order_id: str) -> str:
-        venue_id = self._order_ids.get((symbol, order_id))
-        if venue_id is None:
+        client_id = self._order_ids.get((symbol, order_id))
+        if client_id is None:
             try:
                 found = await self._send(
                     "GET",
@@ -798,9 +831,9 @@ class BinanceBase(VenueBase):
             except UnknownOrderState:
                 # Binance archives old orders; the fill is real but its client id is gone.
                 return order_id
-            venue_id = str(found["clientOrderId"])
-            self._order_ids[(symbol, order_id)] = venue_id
-        return self._core_id(venue_id)
+            client_id = str(found.get("clientOrderId") or "")
+            self._order_ids[(symbol, order_id)] = client_id
+        return self._id_of(client_id, order_id)
 
     async def fills_since(self, cursor: str | None) -> FillsPage:
         """Fills strictly after ``cursor``, oldest first, at most ``fills_page_size`` per page.
@@ -810,13 +843,14 @@ class BinanceBase(VenueBase):
         payload with a key derived from the API secret and the account name; a cursor from another
         account, secret or process without those credentials is refused. Symbols polled: the
         ``symbols`` option, symbols traded in this session, symbols in the cursor and held assets
-        paired with the quote asset.
+        paired with the quote asset. A trade that is listed twice, or again after ``cursor``, is one
+        fill, and one with an amount that is no number stops the call: no fill is skipped.
         """
         self.require_authenticated()
         last = self._parse_cursor(cursor)
         symbols = set(self._option_symbols) | self._symbols_seen | set(last)
         symbols |= await self._held_symbols()
-        trades: list[tuple[int, str, int, Mapping[str, Any]]] = []
+        trades: dict[tuple[str, int], Mapping[str, Any]] = {}
         for symbol in sorted(symbols):
             rows = await self._send(
                 "GET",
@@ -828,16 +862,24 @@ class BinanceBase(VenueBase):
                 },
                 signed=True,
             )
-            trades.extend((int(row["time"]), symbol, int(row["id"]), row) for row in rows)
-        trades.sort(key=lambda item: item[:3])
-        page = trades[: self._page_size]
+            for row in rows:
+                if int(row["id"]) > last.get(symbol, -1):
+                    trades[symbol, int(row["id"])] = row
+        ordered = sorted(trades.items(), key=lambda item: (int(item[1]["time"]), *item[0]))
+        page = ordered[: self._page_size]
         if not page:
             return FillsPage(fills=(), cursor=cursor)
         positions = dict(last)
         fills: list[Fill] = []
-        for _, symbol, trade_id, row in page:
+        for (symbol, trade_id), row in page:
             client_id = await self._client_id_of(symbol, str(row["orderId"]))
-            fills.append(parse_fill(row, client_id))
+            fill = parse_fill(row, client_id)
+            if not all(amount.is_finite() for amount in (fill.qty, fill.price, fill.fee)):
+                raise VenueUnavailable(
+                    "Binance returned a trade whose amount is not a number; no fill is skipped, so "
+                    "the call stops. Retry later or report the trade."
+                )
+            fills.append(fill)
             positions[symbol] = max(positions.get(symbol, -1), trade_id)
         return FillsPage(fills=tuple(fills), cursor=self._format_cursor(positions))
 
