@@ -448,6 +448,19 @@ resolved = functools.cache(registry.resolve_account)
 url_problem = functools.cache(demo_guard._url_problem)
 
 
+LOOPS: list[asyncio.AbstractEventLoop] = []
+
+
+def run_again(main: Any) -> Any:
+    """``asyncio.run`` on a loop that an earlier call has left: making and closing one is an eighth of
+    the time of a story. A call that hangs keeps its loop, and the next one takes another."""
+    loop = LOOPS.pop() if LOOPS else asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(main)
+    finally:
+        LOOPS.append(loop)
+
+
 @contextmanager
 def ports_of(world: World) -> Iterator[None]:
     """Put the ports of ``world`` where the session reaches for files, bars and decisions."""
@@ -493,6 +506,7 @@ def ports_of(world: World) -> Iterator[None]:
         (data_service, "load_panel", panel),
         (follows, "listing", lambda settings: rows),
         (os, "fsync", lambda number: None),
+        (asyncio, "run", asyncio.run if world.killed else run_again),
         (registry, "resolve_account", resolved),
         (demo_guard, "_url_problem", url_problem),
     ]
