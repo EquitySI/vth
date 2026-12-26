@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { errorViewOf } from "../../api/errors";
+import { requestId } from "../../api/requestId";
 import { ApiError } from "../../design/contract/common";
 import { isUnconfirmed } from "../chat/chat";
 import { UPDATE_COMPUTER } from "../chat/client";
@@ -19,14 +20,6 @@ export type Outcome<T> =
 /** The chief of staff and a department head are set up at the computer alone. */
 export const SET_ON_COMPUTER = "Set this on the computer.";
 export const NOT_CONFIRMED = "The computer did not confirm it. The page was read again: look whether it is done before you try once more.";
-
-let taps = 0;
-
-/** The id of one tap: 8 to 128 characters the computer takes, never the same twice. */
-export function requestId(): string {
-  taps += 1;
-  return `tap-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12).padEnd(10, "0")}-${taps}`;
-}
 
 export function failureOf(error: unknown): Exclude<Outcome<never>, { is: "done" }> {
   const view = error instanceof ApiError ? error.view : errorViewOf(error, []);

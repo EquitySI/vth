@@ -8,7 +8,8 @@ import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { setWidth } from "../../app-shell/__tests__/width";
 import { Bots } from "../../bots/Bots";
 import { botsPc } from "./botsPc";
-import { Schedules } from "../../schedules/Schedules";
+import { AppSchedules } from "../../schedules/AppSchedules";
+import { createSchedulesClient } from "../../schedules/client";
 import { TradingLive } from "../../trading-live/TradingLive";
 import { livePc } from "../../trading-shared/__tests__/pc";
 import { NowProvider } from "../clock";
@@ -21,16 +22,23 @@ jest.mock("expo-router", () => {
   return { useFocusEffect: (callback: () => void | (() => void)) => useEffect(callback, [callback]), useRouter: jest.fn() };
 });
 
+jest.mock("../../../connection/provider", () => ({ useConnection: () => ({ state: "connected", transport: null, server: null, pairing: null }) }));
+
 const go = jest.fn();
 const live = () => createLiveApi(livePc().transport, "Phone");
 const bots = () => createBotsApi(botsPc().transport);
 
 /** Each kind of row: its screen, the title of one row, and the words of its status and mark in English and Vietnamese. */
 const ROWS: [string, () => ReactElement, string, { en: string[]; vi: string[] }][] = [
-  ["live account", () => <TradingLive api={live()} navigate={go} />, "binance:main", { en: ["Trading enabled", "Live"], vi: ["Đã bật giao dịch", "Live"] }],
-  ["sandbox account", () => <TradingLive api={live()} navigate={go} />, "fake:main", { en: ["Ready", "Sandbox"], vi: ["Sẵn sàng", "Sandbox"] }],
+  ["live account", () => <TradingLive api={live()} onOpen={go} />, "binance:main", { en: ["Trading enabled", "Live"], vi: ["Đã bật giao dịch", "Live"] }],
+  ["sandbox account", () => <TradingLive api={live()} onOpen={go} />, "fake:main", { en: ["Ready", "Sandbox"], vi: ["Sẵn sàng", "Sandbox"] }],
   ["bot", () => <Bots api={bots()} navigate={go} />, "Scout", { en: ["Idle"], vi: ["Đang rảnh"] }],
-  ["schedule", () => <Schedules api={bots()} botId="analyst" navigate={go} onBack={go} />, "Schedule morning", { en: ["Active"], vi: ["Đang dùng"] }],
+  [
+    "schedule",
+    () => <AppSchedules client={createSchedulesClient(botsPc().transport)} adding={null} onOpen={go} onAdd={go} onClose={go} onSwitched={go} />,
+    "Schedule morning",
+    { en: ["Next in 10 h"], vi: ["Lần tới sau 10 giờ"] },
+  ],
 ];
 
 const platform = Platform.OS;

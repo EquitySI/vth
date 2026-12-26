@@ -79,7 +79,7 @@ export const schedules: Readonly<Record<string, string>> = {
   "Edit": "Sửa",
   "Edit {}": "Sửa {}",
   "{} is on": "{} đang bật",
-  "Bot disabled": "Bot đang tắt",
+  "Agent disabled": "Agent đang tắt",
   "All paused": "Tạm dừng hết",
   "Paused": "Đã tạm dừng",
   "Timed out": "Quá giờ",
@@ -192,7 +192,7 @@ export const schedules: Readonly<Record<string, string>> = {
   "Run once when the PC is back": "Chạy một lần khi PC bật lại",
   "Run once when the PC is back, within {n} h": "Chạy một lần khi PC bật lại, trong vòng {} giờ",
   "Run once when the PC is back, within {n} min": "Chạy một lần khi PC bật lại, trong vòng {} phút",
-  "The bot's own": "Theo bot",
+  "The agent's own": "Theo agent",
 
   // the form
   "Edit schedule": "Sửa lịch chạy",

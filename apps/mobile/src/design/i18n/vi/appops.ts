@@ -176,4 +176,62 @@ export const appops: Readonly<Record<string, string>> = {
   "Unsaved changes": "Thay đổi chưa lưu",
   "Discard": "Bỏ thay đổi",
   "It is over its limit by {}.": "Đã vượt giới hạn {}.",
+
+  // Schedules
+  "Schedules of {}": "Lịch chạy của {}",
+  "{n} schedules, {n} on": "{} lịch chạy, {} đang bật",
+  "{n} schedule, {n} on": "{} lịch chạy, {} đang bật",
+  "Turned on": "Đang bật",
+  "Turned off": "Đang tắt",
+  "Needs a look": "Cần xem lại",
+  "Waits: the agent is off": "Đang chờ: agent đang tắt",
+  "Waits: all schedules are paused": "Đang chờ: mọi lịch chạy đang tạm dừng",
+  "Last run failed": "Lần chạy gần nhất bị lỗi",
+  "Last run timed out": "Lần chạy gần nhất quá giờ",
+  "Search schedules": "Tìm lịch chạy",
+  "Filter schedules": "Lọc lịch chạy",
+  "No schedule matches": "Không có lịch chạy nào khớp",
+  "Change the search or the filters to see every schedule.": "Đổi từ khóa hoặc bộ lọc để xem mọi lịch chạy.",
+  "Show all schedules": "Hiện mọi lịch chạy",
+  "No schedule is open": "Chưa mở lịch chạy nào",
+  "Tap one to see its runs and its task here.": "Chạm vào một lịch để xem các lượt chạy và việc của nó ở đây.",
+  "Start it on the PC. What was missed follows each schedule's own rule.": "Khởi động nó trên PC. Lượt bị lỡ theo quy tắc riêng của từng lịch.",
+  "Give an agent a task and a time, and it runs without you.": "Giao cho agent một việc và một giờ, nó sẽ tự chạy.",
+  "The schedules were not resumed": "Chưa tiếp tục được các lịch chạy",
+
+  // one schedule
+  "The schedule was not changed": "Chưa đổi được lịch chạy",
+  "The schedule could not be refreshed": "Không làm mới được lịch chạy",
+  "{} Showing it from {}.": "{} Đang hiện bản từ {}.",
+  "Its schedules do not fire until the agent is turned on.": "Lịch chạy của agent không được kích hoạt cho đến khi bật agent.",
+  "Change or delete it on the PC.": "Đổi hoặc xóa nó trên PC.",
+  "This one runs a command: turn it on or off, run it and change it on the PC.": "Lịch này chạy một câu lệnh: bật tắt, chạy và đổi nó trên PC.",
+
+  "What runs": "Chạy gì",
+  "Agent task": "Việc của agent",
+  "If missed": "Nếu bị lỡ",
+  "Stops after": "Dừng sau",
+  "Exit {n}": "Mã thoát {}",
+
+  // Live and its account
+  "{} has no session, so its balances, open orders and fills cannot be read. Sign in at the PC; the keys are typed there and never pass through this app.":
+    "{} chưa có phiên đăng nhập nên không đọc được số dư, lệnh đang mở và khớp lệnh. Đăng nhập tại PC; key được gõ ở đó và không bao giờ đi qua ứng dụng này.",
+  "{} The PC did not confirm the halt, so it may still be trading. If it keeps failing, halt it at the PC.": "{} PC chưa xác nhận Halt nên tài khoản có thể vẫn đang giao dịch. Nếu vẫn không được, hãy Halt tại PC.",
+  "No account is open": "Chưa mở tài khoản nào",
+  "Tap one to see its orders, its positions and its health here.": "Chạm vào một tài khoản để xem lệnh, vị thế và tình trạng của nó ở đây.",
+  "Connect a broker or an exchange on the PC. It shows here with its Halt.": "Kết nối một công ty chứng khoán hoặc sàn trên PC. Tài khoản sẽ hiện ở đây cùng nút Halt.",
+  "{} {} filled. The orders and the balances were read again.": "Đã khớp {} {}. Lệnh và số dư đã được đọc lại.",
+
+  // New schedule
+  "Pick an agent": "Chọn agent",
+  "Pick the agent that runs it.": "Chọn agent sẽ chạy.",
+  "Write what the agent should do.": "Viết việc agent cần làm.",
+  "Each run opens a new chat with the agent and sends this.": "Mỗi lượt mở một chat mới với agent và gửi nội dung này.",
+  "{n} of {n} characters": "{} trên {} ký tự",
+  "Commands, the harness and missed runs are set on the computer.": "Câu lệnh, harness và lượt bị lỡ được đặt trên máy tính.",
+  "The schedule was not added": "Chưa thêm được lịch chạy",
+  "It runs often": "Lịch này chạy dày",
+  "This runs {n} times a day. Add it?": "Lịch này chạy {} lần một ngày. Thêm nó?",
+  "Add it": "Cứ thêm",
+  "No": "Không",
 };

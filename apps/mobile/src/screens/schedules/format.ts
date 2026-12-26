@@ -8,7 +8,7 @@ export const STATUS_LABEL: Record<ScheduleStatus, string> = {
   active: "Active",
   paused: "Paused",
   done: "Done",
-  "bot-disabled": "Bot disabled",
+  "bot-disabled": "Agent disabled",
   "scheduler-paused": "All paused",
 };
 
@@ -73,7 +73,7 @@ export function misfireText(item: Pick<ScheduleItem, "misfire" | "catchup_minute
 
 export function harnessText(item: Pick<ScheduleItem, "harness" | "model">): string {
   if (!item.harness) {
-    return "The bot's own";
+    return "The agent's own";
   }
   return item.model ? `${item.harness} · ${item.model}` : item.harness;
 }

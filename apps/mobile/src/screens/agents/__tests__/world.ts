@@ -1,6 +1,6 @@
 import { RemoteError } from "../../../api/errors";
 import type { Envelope, RunOptions, Transport } from "../../../api/transport";
-import type { BotInfo, BotSkillInfo, BotTemplateInfo, ChatSession, HarnessInfo, ScheduleInfo } from "../../../api/types";
+import type { BotInfo, BotSkillInfo, BotTemplateInfo, ChatSession, HarnessInfo, RunInfo, ScheduleInfo } from "../../../api/types";
 import { DEPARTMENTS, HARNESSES, ago, ahead, botInfo, schedule, session } from "../../shared/__tests__/botsPc";
 
 // A computer with agents, in memory: it makes, changes and deletes them as the real one does, keeps every call, runs a
@@ -82,6 +82,10 @@ export interface World {
   chats: ChatSession[];
   harnesses: HarnessInfo[];
   scheduler: { enabled: boolean; running: boolean };
+  /** The runs of every schedule, newest first. */
+  runs: RunInfo[];
+  /** The runs that were started from here and wait for their end. */
+  streams: { argv: string[]; requestId: string | undefined; cancelled: boolean; end: (envelope?: Envelope) => void; fail: (error: unknown) => void }[];
   /** Asked for each change before it runs. */
   breaks: (argv: string[]) => Break;
   /** Nothing answers any more. */
@@ -112,6 +116,8 @@ export function world(over: Partial<Pick<World, "bots" | "templates" | "schedule
     chats: over.chats ?? [session("s_home", { title: "Home", bot_id: "scout", home: true, updated_at: ago(200) }), session("s_idea", { title: "Ideas for Friday", bot_id: "scout", updated_at: ago(5) })],
     harnesses: HARNESSES,
     scheduler: { enabled: true, running: true },
+    runs: [],
+    streams: [],
     breaks: () => null,
     down: false,
     held: { match: null, release: () => let_go() },
@@ -209,19 +215,21 @@ export function world(over: Partial<Pick<World, "bots" | "templates" | "schedule
         const found = state.schedules.find((entry) => entry.bot_id === id && entry.id === second);
         return found ? { ...found, next_runs: found.enabled ? [ahead(600), ahead(2040)] : [] } : refusal("SCHEDULE_NOT_FOUND", `schedule '${second}' not found`);
       }
-      case "bots schedules runs":
-        return { bot_id: id, schedule_id: second || null, items: [], total: 0 };
+      case "bots schedules runs": {
+        const items = state.runs.filter((entry) => entry.bot_id === id && (second === "" || entry.schedule_id === second));
+        return { bot_id: id, schedule_id: second || null, items, total: items.length };
+      }
       case "bots schedules status":
         return { ...state.scheduler, holder: null, max_concurrent_runs: 2, default_timezone: "Asia/Ho_Chi_Minh", active_runs: [], counts: { schedules: state.schedules.length, active: 1, paused: 1, done: 0 } };
       case "bots schedules preview": {
         const minutes = everyMinutes(flag(argv, "--every"));
         const perDay = minutes === null ? 1 : Math.floor(1440 / minutes);
-        return { trigger: null, trigger_text: minutes === null ? "Every weekday at 08:00" : `Every ${minutes} minutes`, fires_per_day: perDay, next_runs: [1, 2, 3, 4, 5].map((step) => ahead(step * (minutes ?? 1440))) };
+        return { trigger: null, trigger_text: whenText(argv, minutes), fires_per_day: perDay, next_runs: [1, 2, 3, 4, 5].map((step) => ahead(step * (minutes ?? 1440))) };
       }
       case "bots schedules add": {
         const name = flag(argv, "--name") ?? "Schedule";
         const minutes = everyMinutes(flag(argv, "--every"));
-        const made = schedule(name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), { bot_id: id, name, prompt: stdin ?? "", enabled: !argv.includes("--paused"), status: argv.includes("--paused") ? "paused" : "active", fires_per_day: minutes === null ? 1 : Math.floor(1440 / minutes) });
+        const made = schedule(name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), { bot_id: id, name, prompt: stdin ?? "", trigger_text: whenText(argv, minutes), enabled: !argv.includes("--paused"), status: argv.includes("--paused") ? "paused" : "active", fires_per_day: minutes === null ? 1 : Math.floor(1440 / minutes) });
         state.schedules = [...state.schedules, made];
         return { ...made, next_runs: [] };
       }
@@ -280,7 +288,28 @@ export function world(over: Partial<Pick<World, "bots" | "templates" | "schedule
     }
     return envelope;
   };
-  state.transport = { run, stream: jest.fn() } as unknown as Transport;
+  // A run that is started from here goes on until a test ends it, or until it is stopped.
+  const stream: Transport["stream"] = (argv, _onEvent, options) => {
+    state.sent.push({ argv, requestId: options?.requestId, stdin: undefined });
+    let settle: { resolve: (envelope: Envelope) => void; reject: (error: unknown) => void } | null = null;
+    const done = new Promise<Envelope>((resolve, reject) => {
+      settle = { resolve, reject };
+    });
+    const entry: World["streams"][number] = {
+      argv,
+      requestId: options?.requestId,
+      cancelled: false,
+      end: (envelope = { ok: true, schema: "vt.test.v1", data: {} }) => settle?.resolve(envelope),
+      fail: (error) => settle?.reject(error),
+    };
+    state.streams.push(entry);
+    const cancel = async () => {
+      entry.cancelled = true;
+      entry.end(refusal("CANCELLED", "The run was stopped."));
+    };
+    return { callId: Promise.resolve("call_1"), cancel, done };
+  };
+  state.transport = { run, stream } as unknown as Transport;
   return state;
 }
 
@@ -289,6 +318,9 @@ function everyMinutes(every: string | undefined): number | null {
   const [, count, unit] = /^(\d+)([mhd])$/.exec(every ?? "") ?? [];
   return count === undefined ? null : Number(count) * (unit === "m" ? 1 : unit === "h" ? 60 : 1440);
 }
+
+/** The time of a schedule in words. */
+const whenText = (argv: string[], minutes: number | null): string => (minutes === null ? `Every weekday at ${argv[argv.indexOf("--time") + 1]}` : `Every ${minutes} minutes`);
 
 /** A small stream of numbers that is the same in every run. */
 export function numbers(seed: number) {

@@ -1,5 +1,6 @@
 import type { BotTemplateInfo } from "../../api/types";
-import { failureOf, requestId } from "../shared/tap";
+import { requestId } from "../../api/requestId";
+import { failureOf } from "../shared/tap";
 import type { Hired } from "./client";
 
 // Build your team: one agent for each picked role, made one after the other. A role the computer refuses is named and can be

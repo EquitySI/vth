@@ -1,5 +1,6 @@
 import { RemoteError } from "../../../api/errors";
-import { createTap, requestId } from "../tap";
+import { requestId } from "../../../api/requestId";
+import { createTap } from "../tap";
 
 // One tap is one call: what the screens rely on, without a screen.
 
