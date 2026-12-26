@@ -404,6 +404,45 @@ def test_every_filter_names_tracked_files_and_its_own_workflow() -> None:
                 assert found, f"{filename}: {job}: {path}"
 
 
+def test_every_line_of_a_filter_names_a_job_and_then_its_paths() -> None:
+    """The first word is the job, never a path: `docs README.md` does not watch the folder docs."""
+    for filename in WORKFLOW_FILES:
+        jobs = _load_workflow(filename)["jobs"].values()
+        lists = [step for job in jobs for step in job["steps"] if "FILES" in step.get("env", {})]
+        assert bool(lists) == (filename in FILTERED), filename
+    for filename in FILTERED:
+        for job, paths in _filters(filename).items():
+            assert paths, f"{filename}: {job} has no path"
+
+
+def _watched(paths: list[str]) -> set[str]:
+    git = shutil.which("git")
+    assert git is not None, "needs git"
+    command = [git, "ls-files", "-z", "--", *paths]
+    found = subprocess.run(command, capture_output=True, text=True, check=True).stdout
+    return set(found.split("\0")) - {""}
+
+
+def test_the_docs_job_starts_for_every_file_it_reads() -> None:
+    """The documents and the skills, and what `pip install -e .` builds vth from."""
+    watched = _watched(_filters("docs.yml")["docs"])
+    for path in (
+        "docs",
+        "README.md",
+        "skills",
+        "vector_trading",
+        "crates",
+        "pyproject.toml",
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        ".cargo",
+    ):
+        files = _watched([path])
+        assert files, path
+        assert files <= watched, f"a change under {path} starts no docs job"
+
+
 def test_the_filter_compares_the_merge_commit_with_its_base(tmp_path: Path) -> None:
     """The one script of all filters, in a repository with a merge commit as GitHub makes it."""
     scripts = {_changed_step(filename)["run"] for filename in FILTERED}
