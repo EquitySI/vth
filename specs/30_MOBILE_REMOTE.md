@@ -1329,7 +1329,7 @@ event.
 ### 6.5 Connection store (`src/connection/store.ts`, `computers.ts`)
 
 > **Built** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #1165): the app keeps a pairing for each of several computers. The rules are in
-> `apps/mobile/src/logic/logic.json` (MOVE, KEEP, REVOKE, SWITCH, FORGET, PIN) with their tests.
+> `apps/mobile/src/logic/logic.json` (MOVE, KEEP, REVOKE, SWITCH, FORGET, PIN, HALT-R3, HALT-R4) with their tests.
 
 Every value is in the secure store, written with `keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`:
 
@@ -1400,7 +1400,9 @@ only when no computer it can use is left; with another one left the open page st
 
 **A switch** tries the chosen computer for at most 5 s and then turns to it, also when it does not answer. The open place
 stays, the data and the streams of the computer before go, and a follow-up that waits for one computer is never sent to
-another. A start opens the computer the app was on; one that ended its pairing gives way to another one.
+another. A halt on its way ends at the computer it was sent to; when it fails after the switch, or after that computer ended the
+pairing, the page that is open says so with the account and the computer until the person dismisses it, and nothing is sent
+again. A start opens the computer the app was on; one that ended its pairing gives way to another one.
 
 | Event | Transition |
 |---|---|

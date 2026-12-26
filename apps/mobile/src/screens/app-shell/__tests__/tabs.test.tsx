@@ -11,7 +11,7 @@ import { ThemeProvider } from "../../../theme/ThemeProvider";
 // the three; one with `tabBarButton: () => null` can, and draws no button either way (the navigator draws no bar).
 
 jest.mock("../AppShell", () => ({ AppShell: ({ children }: { children: ReactNode }) => children }));
-jest.mock("../../../connection/provider", () => ({ useConnection: () => ({ computer: "c1" }) }));
+jest.mock("../../../connection/provider", () => ({ useConnection: () => ({ computer: "c1", computers: [], opening: null }) }));
 
 const page = (name: string) =>
   function Page() {
