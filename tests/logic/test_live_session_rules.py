@@ -303,6 +303,14 @@ def test_a_good_read_starts_the_day_of_a_lost_venue_again() -> None:
         assert world.stop is not None and world.stop["code"] == "LIVE_SESSION_STOPPED"
 
 
+def test_a_day_without_a_good_read_ends_the_session() -> None:
+    """LIV-R9: the venue never comes back. The session ends after 24 hours and not much later."""
+    with played(Story(away=((HOUR, 40 * HOUR),), orders=1, bars=30)) as world:
+        assert world.stop is not None and world.stop["code"] == "LIVE_SESSION_FAILING"
+        first, last = (world.book.events[n].at for n in (0, -1))
+        assert 24 * HOUR <= last - first <= 26 * HOUR and orders(world, "submit") == []
+
+
 # -- a death at every step -------------------------------------------------------------------------
 
 BASES = {
