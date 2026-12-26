@@ -16,6 +16,7 @@ from vector_trading.connectors.models import Environment
 from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
 from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.bots.content import BotContent
 from vector_trading.services.bots.errors import BotForbidden
 from vector_trading.services.bots.paths import lock_path
 from vector_trading.services.bots.schedule_store import ScheduleStore
@@ -366,12 +367,12 @@ def phone(tmp_path: Path) -> Iterator[Call]:
 
         def call(*argv: str, status: int = 200, **body: Any) -> Any:
             answer = client.post(
-                "/api/v1/cli",
+                body.pop("route", "/api/v1/cli"),
                 headers={"Authorization": f"Bearer {token}"},
                 json={"argv": list(argv), **body},
             )
             assert answer.status_code == status, answer.text
-            return answer.json()
+            return json.loads(answer.text.splitlines()[-1])  # a stream ends with the envelope
 
         yield call
 
@@ -480,3 +481,79 @@ def test_a_call_sent_again_with_its_request_id_acts_once(phone: Call, tmp_path: 
     other = phone(*argv, request_id="tap-0002")
     assert other["data"]["id"] != "ranger"
     assert len(_agents(tmp_path)) == 4
+
+
+# -- the two rows with standard input (Spec 30 section 3.9, D-150) ---------------------------------
+
+ROUTES = pytest.mark.parametrize("route", ["/api/v1/cli", "/api/v1/cli/stream"])
+SET_SOUL = ("bots", "soul", "set", "--", "scout", "-")
+
+
+@ROUTES
+def test_a_text_reaches_its_command_up_to_the_byte_limit(
+    phone: Call, tmp_path: Path, route: str
+) -> None:
+    """PHR-R9."""
+    soul = tmp_path / "bots" / "scout" / "SOUL.md"
+    text = "\U0001f600" * 4_095 + "abc\n"
+    assert len(text.encode()) == 16_384
+    assert phone(*SET_SOUL, stdin=text, route=route)["ok"] is True
+    assert soul.read_bytes() == text.encode()
+
+    over = phone(*SET_SOUL, stdin="a" + text, route=route, status=403)
+    assert over["error"]["details"] == {"command": "bots soul set", "reason": "size"}
+    other = phone("runs", "list", stdin="x", route=route, status=403)
+    assert other["error"]["details"] == {"command": "", "reason": "stdin"}
+    show = phone("bots", "soul", "show", "--", "scout", stdin="x", route=route, status=403)
+    assert show["error"]["details"]["reason"] == "stdin"
+    assert soul.read_bytes() == text.encode()
+
+
+@ROUTES
+def test_a_missing_text_never_empties_a_file(phone: Call, tmp_path: Path, route: str) -> None:
+    """PHR-R10."""
+    text = "a" * 119 + "\n"
+    phone(*SET_SOUL, stdin=text, route=route)
+    refused = phone(*SET_SOUL, route=route, status=403)
+    assert refused["error"]["details"] == {"command": "bots soul set", "reason": "stdin"}
+    null = phone(*SET_SOUL, stdin=None, route=route, status=403)
+    assert null["error"]["details"]["reason"] == "stdin"
+    assert (tmp_path / "bots" / "scout" / "SOUL.md").read_text(encoding="utf-8") == text
+
+
+def test_a_phone_adds_a_task_and_never_a_command_or_a_file(phone: Call) -> None:
+    """PHR-R11."""
+    add = ("bots", "schedules", "add", "--name", "Morning check")
+
+    def count() -> int:
+        return int(phone("bots", "schedules", "list", "--", "scout")["data"]["total"])
+
+    preview = phone("bots", "schedules", "preview", "--every", "1h", "--count", "3")["data"]
+    assert len(preview["next_runs"]) == 3
+    long = phone(*add, "--every", "1h", "--", "scout", "-", stdin="a" * 8_001)
+    assert long["error"]["code"] == "SCHEDULE_INVALID"
+    for extra in (
+        ("--command", "login"), ("--prompt-file", "a.md"), ("--cron", "0 9 * * *"),
+        ("--on", "w1"), ("--harness", "codex"), ("--timeout", "4h"),
+    ):  # fmt: skip
+        refused = phone(*add, *extra, "--", "scout", "-", stdin="Report.", status=403)
+        assert _refused(refused) == ("FORBIDDEN_COMMAND", "option")
+    assert count() == 0
+
+    text = "- " + "a" * 7_998
+    made = phone(*add, "--every", "1h", "--", "scout", "-", stdin=text)["data"]
+    assert (made["name"], count()) == ("Morning check", 1)
+
+
+def test_a_soul_that_changed_at_the_pc_is_not_overwritten_unseen(
+    phone: Call, tmp_path: Path
+) -> None:
+    """PHR-R12."""
+    shown = phone("bots", "soul", "show", "--", "scout")["data"]["sha256"]
+    match = ("bots", "soul", "set", "--if-match")
+    saved = phone(*match, shown, "--", "scout", "-", stdin="From the phone.\n")["data"]
+    BotContent(BotStore(tmp_path, lambda: NOW)).soul_set("scout", "From the PC.\n")
+    stale = phone(*match, saved["sha256"], "--", "scout", "-", stdin="Again.\n")
+    assert stale["error"]["code"] == "BOT_CONFLICT"
+    soul = tmp_path / "bots" / "scout" / "SOUL.md"
+    assert soul.read_text(encoding="utf-8") == "From the PC.\n"

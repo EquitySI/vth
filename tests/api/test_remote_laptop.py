@@ -269,6 +269,23 @@ def test_the_operator_scope_holds(tmp_path: Path, argv: list[str], allowed: bool
             assert resp.json()["error"]["kind"] == "FORBIDDEN_COMMAND"
 
 
+@pytest.mark.parametrize("route", ["/api/v1/cli", "/api/v1/cli/stream"])
+def test_a_laptop_sends_no_standard_input(tmp_path: Path, route: str) -> None:
+    """PHR-R13: the two rows with standard input are the phone's; a laptop's schedule row has none."""
+    app = _app(tmp_path)
+    argv = ["bots", "schedules", "add", "--name", "A", "--every", "1h", "--", "father", "-"]
+    with TestClient(app) as client:
+        token, _ = _pair_laptop(client, app)
+        headers = {**_cookie(token), **MARK}
+        for words, reason in ((argv, "stdin"), (["bots", "soul", "set", "father", "-"], "command")):
+            answer = client.post(route, json={"argv": words, "stdin": "x"}, headers=headers)
+            assert answer.status_code == 403
+            assert answer.json()["error"]["details"]["reason"] == reason
+        listed = {"argv": ["bots", "schedules", "list"]}
+        found = client.post("/api/v1/cli", json=listed, headers=headers).json()["data"]
+    assert found["total"] == 0
+
+
 def test_a_revoked_or_idle_laptop_gets_the_sign_in_page_again(tmp_path: Path) -> None:
     app = _app(tmp_path)
     with TestClient(app) as client:

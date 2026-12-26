@@ -394,10 +394,13 @@ Creating a code also deletes codes with `expires` older than now minus 86400 s.
 - **Scope check.** `/cli` and `/cli/stream` call `scopes.check(argv)` (section 4.4) before
   `run_in_process`; a refusal is a 403 before any output (for a stream: before the NDJSON response
   starts).
-- **No standard input.** In remote mode a request with `stdin` that is not `null` (or absent) is
-  refused with 403 `FORBIDDEN_COMMAND`, `reason: "stdin"`. The server passes `stdin=""` to
-  `run_in_process`, so no command ever reads the server process's own standard input (today a
-  command given `-` with `stdin: null` would read the terminal the server runs in).
+- **Standard input for two commands only** ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)). After the scope check, one function
+  (`server/routes/cli_stdin.py`) decides for `/cli` and `/cli/stream` by the row's `stdin_bytes` (4.5). A row with 0,
+  which is every row but `bots soul set` and `bots schedules add` of the `mobile` scope and every row of a laptop, refuses
+  a request whose `stdin` is not `null` or absent: 403 `FORBIDDEN_COMMAND`, `reason: "stdin"`, `command` empty. A row
+  with a limit refuses a request without `stdin` (`reason: "stdin"`), so a forgotten text never empties a file, and one
+  over the limit in UTF-8 bytes (`reason: "size"`). The command gets exactly the text that was sent, and every other
+  command `stdin=""`, so none ever reads the server process's own standard input.
 - **Stream limit.** A device may have at most **4** streaming calls running; the fifth gets 429
   `TOO_MANY_CALLS`.
 - **Call owner.** Remote mode records `call_id -> (cancel token, device_id)`. A cancel by the owning
@@ -593,10 +596,9 @@ only where listed.
 
 > Amended by [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md): the rows from `bots templates list` to `bots schedules add`, and
 > `bots schedules pause` and `resume` of Spec 32 section 11.1, which take 0 to 2 positionals and `--all flag`. The rows
-> from `bots templates list` to `chat sessions renew` stand in `scopes_agents.py`; a paired laptop does not get them
+> from `bots templates list` to `bots schedules add` stand in `scopes_agents.py`; a paired laptop does not get them
 > ([Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 3.2) and an agent that works in a phone's chat does not either
-> ([Spec 31](31_BOT_MODE.md) section 5.3). **Planned:** the last four are built by PH-08; until then the server refuses
-> them.
+> ([Spec 31](31_BOT_MODE.md) section 5.3).
 
 ### 4.2 Refused commands
 
@@ -657,7 +659,8 @@ later is refused until someone adds it to one of the two lists on purpose; a tes
 | `profiles list`, `profiles show` | allowed | read only; the epic lists them (no v1 screen uses them) |
 | `--help`, `-h` | refused (`option` / `syntax`) | the gateway refuses help anyway |
 | `update check --prerelease`, `update install --prerelease` | refused (`option`; `--prerelease=...` gives `syntax`) | a pre-release is chosen at the PC (CCR PHN-01). The Father in a phone chat may still run `update check --prerelease`, a check only: `REMOTE_ALLOWED` names command paths, not their option rules ([Spec 31](31_BOT_MODE.md) 5.3 step 7); `update install` is always refused to the Father by its confirm gate (`FATHER_CONFIRM`) |
-| request `stdin` | refused | no allowed command needs it; see 3.9 |
+| request `stdin` | refused, but for `bots soul set` (at most 16 384 bytes) and `bots schedules add` (at most 32 768 bytes: 8 000 characters of at most 4 bytes), which need it | their text may start with `-`, so it cannot be an argument; no other allowed command needs it ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)); see 3.9 |
+| `bots schedules add --command`, `--prompt-file`, `--cron`, `--harness`, `--on` and its other options | refused (`option`) | from the phone a schedule runs the agent's own task; a command, a file, a cron expression, a harness and a worker are chosen at the PC |
 
 ### 4.4 Resolution and parsing algorithm
 
@@ -695,7 +698,7 @@ A value or a positional that must start with `-` (for example chat text) goes af
 app always puts positionals after `--` (section 6.4).
 
 Reasons are exactly: `command`, `option`, `repeated`, `syntax`, `value`, `positional`, `size`,
-`stdin` (the last one is raised by the route, not by `check`).
+`stdin`. The route raises the last one, and `size` once more for a `stdin` over the row's limit, after `check` (3.9).
 
 Examples:
 
@@ -730,6 +733,7 @@ class Rule:
     min_positionals: int
     max_positionals: int                   # 12 for runs compare; never unbounded
     options: Mapping[str, OptionKind]      # {"--alpha": "str", "--asc": "flag", ...}
+    stdin_bytes: int = 0                   # the most UTF-8 bytes of standard input, then also needed; 0: none (3.9)
 
 GLOBAL_FLAGS: Mapping[str, OptionKind] = {"--json": "flag", "--quiet": "flag"}
 MOBILE: Mapping[str, Rule]                 # exactly the rows of 4.1 (with "--ndjson" in chat send's options)
@@ -837,7 +841,7 @@ The banner lists every candidate with its class and marks the chosen one.
 Vector Trading Harness remote server "workstation" on http://100.101.102.103:8765
   network    VPN address: traffic is encrypted by the VPN
   devices    1 paired (list them with: vth remote devices)
-  phone      watch runs, datasets, paper trading, connectors, alerts, activity and usage, mark alerts and activity read, control paper trading, chat, set up and delete agents, update the PC; nothing else
+  phone      watch runs, datasets, paper trading, connectors, alerts, activity and usage, mark alerts and activity read, control paper trading, chat, set up and delete agents, add schedules, update the PC; nothing else
   addresses  100.101.102.103 vpn (chosen), 192.168.1.20 lan, 127.0.0.1 loopback
 ```
 
@@ -1214,15 +1218,15 @@ placeholder until then), `LatestRunsCard` (#52 placeholder until then), `Library
 
 ### 6.3 `Transport`, errors and commands (`src/api/`)
 
-`transport.ts` copies the types of `web/src/api/transport.ts` (header comment names that file) and
-drops `stdin`, which remote mode refuses:
+`transport.ts` copies the types of `web/src/api/transport.ts` (header comment names that file). A call may carry
+`stdin`, for the two commands of 3.9, and `requestId`:
 
 ```ts
 export interface CliError { code: string; message: string; details?: { problems?: string[] } & Record<string, unknown> }
 export interface Envelope<T = unknown> { ok: boolean; schema: string; data?: T; error?: CliError; warnings?: string[] }
 export type CliEvent = { event: string } & Record<string, unknown>;
 
-export interface RunOptions { timeoutMs?: number; signal?: AbortSignal }
+export interface RunOptions { timeoutMs?: number; signal?: AbortSignal; stdin?: string; requestId?: string }
 
 export interface StreamHandle {
   /** Resolves with the call id once the first event arrived, or null if the stream failed first. */
@@ -1288,7 +1292,7 @@ export interface Target { scheme: "http" | "https"; host: string; port: number; 
 | Base URL | `${scheme}://${host}:${port}`; an IPv6 host in brackets |
 | Headers | `Authorization: Bearer <token>` on every request except `pair` and `healthz`; `content-type: application/json` on POST |
 | Redirects | `redirect: "error"` on every request; a 3xx is a `SERVER` error and the request is not repeated |
-| Body of `/cli` and `/cli/stream` | `{"argv": [...]}`; never a `stdin` key |
+| Body of `/cli` and `/cli/stream` | `{"argv": [...]}`; with `stdin` and `request_id` only when the caller gives them ([Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 3.1 for the request id) |
 | Timeouts | `run`: 15 000 ms (30 000 ms for `runs compare` and `data stats`); stream: 15 000 ms until the first event, then none; `pair`, `me`, `unpair`: 10 000 ms; health check `me`: 5 000 ms |
 | Connections | each plain request closes its connection after the answer (`connection: close`), so no request goes out on one that the PC closed while it was idle |
 | Retries | a command that only reads goes out once more, once, when its connection drops, within the same time limit; `src/api/reads.ts` lists these commands, and one that is not in it counts as changing. A command that changes something goes out exactly once: the PC may have run it although its answer was lost, so the person decides what comes next. The connection machine (6.6) and a refresh by the person ask again |
@@ -2052,7 +2056,7 @@ word, and bottom sheets for the menu, the pickers and the confirmations.
 | A fake page or app link points the phone at another host, which relays the code | the app shows the address and its badge and sends nothing until the person confirms; a link that arrives clears the typed code; the code works only on the PC that made it, once; every pairing is in the audit log with its address | mobile `PairFlow.test.tsx` |
 | A forged `Host` header puts another address on the pair page | the page uses only the advertised address | `tests/api/test_remote_pair.py::test_pair_page_ignores_the_host_header_and_the_query` |
 | The pair page framed or scripted by another site | no script, no form, `frame-ancestors 'none'`, `X-Frame-Options: DENY` | `tests/api/test_remote_pair.py::test_pair_page_without_a_token` |
-| Malicious paired phone (run arbitrary commands) | server-side allow-list over the registry; REST routes, web UI and docs not mounted; no `stdin`; at most 4 streams; audit | `tests/python/test_remote_scopes.py` (whole registry), `tests/api/test_remote_auth.py::test_rest_routes_are_not_mounted`, `::test_stdin_is_refused`, `::test_stream_limit` |
+| A paired phone sends a command outside its list | server-side allow-list over the registry; REST routes, web UI and docs not mounted; `stdin` only for two rows, each with a byte limit; at most 4 streams; audit | `tests/python/test_remote_scopes.py` (whole registry), `tests/api/test_remote_auth.py::test_rest_routes_are_not_mounted`, `::test_stdin_is_refused`, `::test_stream_limit`; `tests/api/test_remote_gateway.py::test_a_text_reaches_its_command_up_to_the_byte_limit` |
 | A paired phone updates the PC (`update check`, `update install`, CCR PHN-01) | the phone's rules take only `--force` and `--ndjson`, so the phone's commands cannot ask for a pre-release (4.3); `update check` sends `GET https://api.github.com/repos/<repository>/releases/latest` and, when that is not a stable release of this product, `GET .../releases?per_page=100`, with the program's user agent and no token or user data (`vector_trading/services/updater.py:48-49`, `:200-223`; `USER_AGENT` at `vector_trading/services/sources/base.py:17`); `update install` downloads the release's `SHA256SUMS.txt` and then the chosen wheel, starting only at a release-asset URL of that repository on `github.com` and following redirects only to GitHub's asset hosts, each hop checked before it is requested (`updater.py:280-287`, `:308-354`); the install is refused, with nothing downloaded, when the release has no `SHA256SUMS.txt` or more than one, and refused before the wheel is downloaded when that file has no entry for the wheel or two different digests for it; nothing is installed unless the wheel's SHA256 matches its entry (`updater.py:357-370`, `:482-537`, `:548-562`); with no release signing key pinned in vth (`RELEASE_KEYS` in `vector_trading/services/release_keys.py`, the only key source), the install is refused before any request and nothing is downloaded (`updater.py:452-453`); otherwise it also needs exactly one `SHA256SUMS.txt.minisig` and one `vth-requirements.txt` asset, refused with nothing downloaded when one is missing or doubled (`updater.py:548-562`), downloads `SHA256SUMS.txt` and `SHA256SUMS.txt.minisig` first, and installs nothing unless a pinned key signed that file in the prehashed minisign form with the trusted comment `vth <version> SHA256SUMS.txt`, checked before the lock and the wheel are downloaded (`release_trust.py:158-214`, `updater.py:508-515`); the wheel and `vth-requirements.txt` must match their lines in the signed file, and the lock must hold only `name==version [; marker] --hash=sha256:<hex>` lines (no option line, URL, path, extra or other operator), in ASCII with no coding declaration, checked before the wheel is downloaded (`release_trust.py:259-306`, `updater.py:516-525`); pip is then given one requirements file written by vth from the parsed values, every pinned version with its hashes plus the downloaded wheel by its hash, with `--require-hashes --only-binary=:all:` and without `--upgrade` or `--no-deps`, so, unless the user's own pip settings change this, it installs no file the signed file does not name by hash and builds nothing, and it may fetch the pinned files from the package index pip is configured with (`release_trust.py:309-331`, `updater.py:576-586`); a new process, run in the update's temporary folder, then checks that this Python runs the new version (`updater.py:589-600`); an older release is never installed, even with `--force` (`updater.py:461-465`); stated limits: a leaked release key, a withheld newest release, the first install, which is checked only by hand, and the user's own pip settings, which pip keeps: a constraint file can make it build a pinned package from source with build tools no hash names, a requirement file adds its own packages, and with `--force` on the running version a dry run or another install target passes the new-process check with nothing changed (`SECURITY.md`, "Verify a release"); a source checkout and the desktop sidecar are never changed (`updater.py:448-451`); one audit line per call (3.10). The Father in a phone chat may run `update check --prerelease` (a check) but never `update install` (4.3). **Stated gap:** a phone chat runs an agent CLI on the PC as the user, with a shell; asked in chat it can install anything, a pre-release included, outside these rules ([Spec 31](31_BOT_MODE.md) sections 4.2 and 9.1). The app itself also asks `https://api.github.com/repos/<repository>/releases/latest` for its own APK check (`apps/mobile/src/features/settings/updateControl.ts:77-78`) | `tests/api/test_remote_gateway.py::test_phone_cannot_install_a_prerelease` (403 `option`, the updater never called), `tests/python/test_remote_scopes.py::test_phone_cannot_ask_for_a_prerelease`, `::test_father_from_a_phone_may_check_but_never_installs_a_prerelease`; `tests/services/test_updater.py::test_untrusted_addresses`, `::test_an_untrusted_redirect_is_never_requested`, `::test_a_bad_checksum_stops_before_pip`, `::test_a_release_without_checksums_is_refused_before_any_download`, `::test_checksums_without_the_wheel_are_refused_before_the_wheel_download`, `::test_no_pinned_key_refuses_before_any_request`, `::test_the_shipped_keys_refuse_a_test_signed_release`, `::test_a_release_without_a_signature_or_lock_is_refused_before_any_download`, `::test_a_bad_signature_stops_before_the_lock_and_the_wheel`, `::test_a_bad_lock_stops_before_the_wheel`, `::test_an_older_newest_release_is_refused_even_with_force`, `::test_another_installed_version_is_refused`, `::test_cli_install_refuses_a_bad_signature`, `::test_post_install_fails_the_job_for_a_bad_signature` and the slow `::test_real_pip_*` tests; `tests/services/test_release_trust.py`; `tests/test_release_pipeline.py` |
 | A paired phone makes the PC call a venue with the stored key (the eight `connectors` reads, CCR PHN-01) | the eight rows call only the venue's read methods (`vector_trading/connectors/service.py:759-801`, `:848-918`); every add, auth, enable, disable, resume, remove, submit and cancel command stays in `REFUSED` (4.2), and `connectors halt` is the one write the phone has (next row); `connectors list`, `show` and `accounts` make no venue call; one audit line per call (3.10). They are **not read-only on the PC**: `account`, `orders`, `fills` and `doctor` authenticate with the stored key through `ensure_authenticated` (`service.py:572-579`, `:899-902`), which can rewrite the account file (it clears a session the venue refuses, records a refreshed session and drops an expired pending step, `vector_trading/connectors/auth.py:219-267`); `instruments` builds the connector from the account's stored fields: Binance and OKX ask a public endpoint without the key (`connectors/venues/binance/base.py:380`, `connectors/venues/okx/base.py:378`), DNSE signs the request with the stored API key (`connectors/venues/dnse/base.py:247-276`, `:550-565`) | `tests/python/test_remote_scopes.py::test_registry_coverage_and_disjointness` (the write commands are in `REFUSED`), `::test_spec_4_1_lists_the_update_and_connector_rules` |
 | A paired phone, or a stolen token, halts a live account (`connectors halt`, 13.2, [D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | the row takes one account and `--reason` and writes that account's halt file through `ConnectorService.halt` ([Spec 33](33_LIVE_CONNECTORS.md) D8): it makes no venue call, moves no money and changes no guard, cap, send journal or audit; `resume`, `enable`, `disable`, `add`, `auth`, `remove`, `submit` and `cancel` stay in `REFUSED`, so trading starts again only at the PC; one audit line per call (3.10); the halt raises the alert `live_halted` (14.2), which a device that sends `alerts list` reads, and no other party; a halt whose alert cannot be written is still done. The answer is the change document with the redacted account view, never a field value | `tests/python/test_remote_scopes.py` (the row; `resume` refused), `tests/python/test_alerts_live.py` (a halt through the gateway writes the halt file and one alert; a submit after it is `CONNECTOR_HALTED`) |
@@ -2064,7 +2068,7 @@ word, and bottom sheets for the menu, the pickers and the confirmations.
 | Reverse proxy or VPN serve tool making requests look local | no loopback exemption; uvicorn `proxy_headers=False`, so `X-Forwarded-For` is ignored for the rate limit and the audit | `tests/api/test_remote_auth.py::test_loopback_needs_a_token`, `::test_forwarded_for_is_ignored` |
 | Phone passing path options (`--db`, `--home`, `--out`, `--path`, `--config @file`) | not in any allow-list entry; `--opt=value` and short options refused | `tests/python/test_remote_scopes.py::test_unlisted_options_are_refused` (every real option of every allowed command) |
 | Harness `extra_args` write (code execution) | `chat harnesses set` refused (M-9); `--model` and other values cannot start with `-` | `tests/api/test_remote_gateway.py::test_harness_set_is_refused_and_config_unchanged` |
-| A command reading the server's standard input | `stdin` refused; the server passes `""` | `tests/api/test_remote_gateway.py::test_dash_text_does_not_read_server_stdin` |
+| A command reading the server's standard input | `stdin` refused, or needed by the two rows that take it; the server passes the text that was sent, else `""` | `tests/api/test_remote_gateway.py::test_dash_text_does_not_read_server_stdin`, `::test_a_missing_text_never_empties_a_file` |
 | Token sent elsewhere by a redirect | `redirect: "error"`; requests only to the paired host and port | mobile `http.test.ts::does not follow redirects` (the redirect target never receives a request) |
 | Browser page on the LAN calling the server (CSRF, DNS rebinding) | bearer header required (a browser cannot add it cross-origin without CORS, and remote mode has no CORS outside `/api/v1/export/`, where only an origin listed on an export key gets it, [Spec 38](38_LIVE_EXPORT.md) section 5.4); pairing is rate limited; the Origin rule of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7 refuses an `Origin` that is not the server's own with 403 `ORIGIN_NOT_ALLOWED`; refusals are audited (3.10) | `tests/api/test_remote_auth.py::test_no_cors_headers_in_remote_mode`, `tests/api/test_remote_origin.py` |
 | Leaked export key ([Spec 38](38_LIVE_EXPORT.md)) | the key opens only the read-only paths under `/api/v1/export/`, never the gateway; `vth export keys revoke` takes effect on the next request, and its open streams end within 2 s; per-key topics and exact origins; optional expiry; the access log redacts `key`; usage rows show each new client | `tests/api/test_export_auth.py`, `tests/api/test_export_sse.py` (revocation ends the stream), `tests/api/test_access_log.py` |

@@ -907,6 +907,9 @@ def test_the_bots_read_jobs_ask_to_cancel_and_never_retry_or_pair() -> None:
 
 # -- setting up agents from the phone (Spec 30 section 4.1, D-150) --------------------------------
 
+#: When a schedule fires, in the words a person fills in; never a cron expression.
+TRIGGER = {"--at", "--every", "--repeat", "--time", "--days", "--month-day", "--tz"}
+
 #: Path -> positionals, options with a value, options without one.
 AGENT_ROWS: dict[str, tuple[tuple[int, int], set[str], set[str]]] = {
     "bots templates list": ((0, 0), set(), set()),
@@ -928,8 +931,12 @@ AGENT_ROWS: dict[str, tuple[tuple[int, int], set[str], set[str]]] = {
     "bots skills show": ((2, 2), set(), set()),
     "bots skills enable": ((2, 2), set(), set()),
     "bots skills disable": ((2, 2), set(), set()),
+    "bots soul show": ((1, 1), set(), set()),
+    "bots soul set": ((2, 2), {"--if-match"}, set()),
     "chat sessions home": ((0, 0), {"--bot"}, set()),
     "chat sessions renew": ((0, 0), {"--bot", "--if-home"}, set()),
+    "bots schedules preview": ((0, 0), {*TRIGGER, "--count"}, set()),
+    "bots schedules add": ((2, 2), {*TRIGGER, "--name"}, {"--paused"}),
     "bots schedules pause": ((0, 2), set(), {"--all"}),
     "bots schedules resume": ((0, 2), set(), {"--all"}),
 }
@@ -955,6 +962,46 @@ def test_the_phone_sets_up_agents_with_the_listed_options_only(path: str) -> Non
         with pytest.raises(CommandForbidden) as refused:
             check([*words, name, "1", "--", *["x"] * low])
         assert (refused.value.reason, refused.value.option) == ("option", name)
+
+
+def test_two_rows_take_standard_input() -> None:
+    """PHR-R9: exactly two, each up to the limit of its command, and none in another scope."""
+    from vector_trading.services.remote.scopes_nodes import WORKER, operator_rules
+
+    root_command()
+    assert {path: rule.stdin_bytes for path, rule in MOBILE.items() if rule.stdin_bytes} == {
+        "bots soul set": 16_384,
+        "bots schedules add": 32_768,
+    }
+    assert not [rule for rule in (*operator_rules().values(), *WORKER.values()) if rule.stdin_bytes]
+
+
+@pytest.mark.parametrize("scope", ["mobile", "operator"])
+def test_the_standard_input_of_a_call(scope: str) -> None:
+    """PHR-R9 and R10: at the limit and one byte over, with a 4-byte character on the edge."""
+    from vector_trading.server.routes.cli_stdin import allowed_call
+
+    root_command()
+    argv = ["bots", "schedules", "add", "--every", "1h", "--name", "A", "--", "scout", "-"]
+
+    def refusal(argv: list[str], stdin: str | None) -> tuple[str, str]:
+        with pytest.raises(CommandForbidden) as refused:
+            allowed_call(argv, stdin, scope)
+        return refused.value.command, refused.value.reason
+
+    assert allowed_call(["runs", "list"], None, scope) == ("runs list", "")
+    assert refusal(["runs", "list"], "") == ("", "stdin")
+    assert refusal(["bots", "move", "scout"], "x") == ("bots move", "command")
+    if scope == "operator":  # a laptop's call brings no standard input
+        assert refusal(argv, "x") == ("", "stdin")
+        return
+    edge = "\U0001f600" * 8_192
+    assert allowed_call(argv, edge, scope) == ("bots schedules add", edge)
+    assert refusal(argv, edge[:-1] + "abcde") == ("bots schedules add", "size")
+    assert refusal(argv, None) == ("bots schedules add", "stdin")
+    soul = ["bots", "soul", "set", "--", "scout", "-"]
+    assert allowed_call(soul, "a" * 16_384, scope)[0] == "bots soul set"
+    assert refusal(soul, "a" * 16_385) == ("bots soul set", "size")
 
 
 def test_the_rows_that_set_up_agents_are_the_tables() -> None:
@@ -1105,6 +1152,7 @@ def test_the_worker_scope_is_the_ready_check() -> None:
 def test_the_operator_scope_starts_compute_and_never_trades_or_pairs() -> None:
     from vector_trading.services.remote.scopes_agents import AGENT_SETUP
     from vector_trading.services.remote.scopes_nodes import (
+        OPERATOR_COMMANDS,
         OPERATOR_DENIED_OPTIONS,
         OPERATOR_NEVER,
         operator_rules,
@@ -1114,7 +1162,7 @@ def test_the_operator_scope_starts_compute_and_never_trades_or_pairs() -> None:
     rules = operator_rules()
     # The rows that set up agents are the phone's alone (Spec 28 section 3.2).
     assert set(MOBILE) - set(AGENT_SETUP) <= set(rules)
-    assert not set(AGENT_SETUP) & set(rules)
+    assert not (set(AGENT_SETUP) - OPERATOR_COMMANDS) & set(rules)
     for path in ("backtest", "optimize", "data download", "paper start", "connectors halt"):
         assert path in rules, path
     assert not set(rules) & OPERATOR_NEVER
@@ -1226,7 +1274,6 @@ def test_no_device_registers_and_the_refusal_names_the_command(
         ["bots", "commands", "remove", "ops", "login"],
         ["bots", "secrets", "list", "ops"],
         ["bots", "secrets", "delete", "ops", "API_KEY"],
-        ["bots", "schedules", "add", "ops", "login", "--command", "x-y", "--every", "1d"],
     ],
 )
 def test_the_phone_reads_no_log_and_no_command(argv: list[str]) -> None:
@@ -1234,6 +1281,13 @@ def test_the_phone_reads_no_log_and_no_command(argv: list[str]) -> None:
     with pytest.raises(CommandForbidden) as caught:
         check(argv)
     assert caught.value.reason == "command"
+
+
+def test_the_phone_adds_no_command_schedule() -> None:
+    root_command()
+    with pytest.raises(CommandForbidden) as caught:
+        check(["bots", "schedules", "add", "ops", "login", "--command", "x-y", "--every", "1d"])
+    assert (caught.value.reason, caught.value.option) == ("option", "--command")
 
 
 def test_the_operator_adds_a_command_schedule_and_reads_logs_and_commands() -> None:

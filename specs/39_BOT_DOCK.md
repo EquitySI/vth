@@ -410,12 +410,14 @@ Rules:
 
 | Command | Worker (own bot) | Head | Chief | Phone |
 |---|---|---|---|---|
-| `bots soul show`, `bots profile show` | own id only | itself and its members | allowed | refused |
-| `bots soul set`, `bots soul reset` | not allowed | members only (not itself) | allowed | refused |
+| `bots soul show` | own id only | itself and its members | allowed | allowed |
+| `bots profile show` | own id only | itself and its members | allowed | refused |
+| `bots soul set` | not allowed | members only (not itself) | allowed | allowed |
+| `bots soul reset` | not allowed | members only (not itself) | allowed | refused |
 | `bots migrate` | not allowed | not allowed | denied (`FATHER_DENY`) | refused |
 
-> **Planned** ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-08): the phone's column changes. A paired phone reads a soul (`bots soul show`) and writes it (`bots soul set`).
-> `bots soul reset`, `bots profile show` and `bots migrate` stay refused. The server refuses it until that package is built.
+The phone's column is the person at a paired phone ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A bot that works in a phone's chat does not get these rows
+([Spec 31](31_BOT_MODE.md) section 5.3).
 
 A worker may show its own soul and profile also when its platform access is `none`. A head that
 names itself in `set` or `reset`, a bot of another department or the chief is refused with

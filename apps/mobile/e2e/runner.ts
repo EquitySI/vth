@@ -10,7 +10,7 @@ import { createHomeApi, HOME_RUNS } from "../src/api/home";
 import { createHttpTransport } from "../src/api/http";
 import { createLiveApi } from "../src/api/live";
 import { RemoteError, unwrap } from "../src/api/errors";
-import type { CliEvent, Envelope, Transport } from "../src/api/transport";
+import type { CliEvent, Envelope, RunOptions, Transport } from "../src/api/transport";
 import type {
   AlertsList,
   AlertsReadResult,
@@ -55,9 +55,13 @@ function check(condition: unknown, message: string): asserts condition {
 }
 
 /** The error of a command the PC's scope must refuse; a command that goes through is a failure. */
-async function expectRefused(transport: Transport, args: string[]): Promise<RemoteError> {
+async function expectRefused(
+  transport: Transport,
+  args: string[],
+  options?: RunOptions
+): Promise<RemoteError> {
   try {
-    await transport.run(args);
+    await transport.run(args, options);
   } catch (error) {
     if (error instanceof RemoteError) {
       return error;
@@ -608,29 +612,60 @@ async function main(): Promise<void> {
     );
     milestone("schedules: list ok", { bot: e2eBot, total: schedulesData.total });
 
-    let schedulesAddForbidden: RemoteError | null = null;
-    try {
-      await transport.run(["bots", "schedules", "add", "--", e2eBot, "phone-scan"]);
-    } catch (error) {
-      if (error instanceof RemoteError) {
-        schedulesAddForbidden = error;
-      } else {
-        throw error;
-      }
-    }
-    check(schedulesAddForbidden !== null, "bots schedules add was not refused");
-    check(
-      schedulesAddForbidden.status === 403,
-      `bots schedules add returned status ${schedulesAddForbidden.status}`
+    const soul = "- An agent of the phone run.\n";
+    const written = unwrap(
+      (await transport.run(["bots", "soul", "set", "--", e2eBot, "-"], { stdin: soul })) as Envelope<{
+        sha256: string;
+      }>
     );
-    check(
-      schedulesAddForbidden.kind === "FORBIDDEN_COMMAND",
-      `bots schedules add returned kind ${schedulesAddForbidden.kind}`
+    const read = unwrap(
+      (await transport.run(["bots", "soul", "show", "--", e2eBot])) as Envelope<{
+        text: string;
+        sha256: string;
+      }>
     );
-    milestone("schedules: add refused (403)", {
-      status: schedulesAddForbidden.status,
-      kind: schedulesAddForbidden.kind,
-    });
+    check(read.text === soul && read.sha256 === written.sha256, "the soul is not the one that was sent");
+    milestone("soul: set ok", { bot: e2eBot });
+
+    const every = ["--every", "1h"];
+    const preview = unwrap(
+      (await transport.run(["bots", "schedules", "preview", ...every, "--count", "3"])) as Envelope<{
+        next_runs: unknown[];
+      }>
+    );
+    check(preview.next_runs.length === 3, "bots schedules preview did not give 3 times");
+    milestone("schedules: preview ok", { runs: preview.next_runs.length });
+
+    const add = ["bots", "schedules", "add", "--name", "Phone scan", "--paused", ...every];
+    const task = { stdin: "- Look at the market.\n" };
+    const added = unwrap(
+      (await transport.run([...add, "--", e2eBot, "-"], {
+        ...task,
+        requestId: "e2e-schedule-add",
+      })) as Envelope<{ id: string }>
+    );
+    const schedulesAfter = unwrap(
+      (await transport.run(argv.schedulesList(e2eBot))) as Envelope<SchedulesList>
+    );
+    check(schedulesAfter.total === schedulesData.total + 1, "the added schedule is not in the list");
+    milestone("schedules: add ok", { bot: e2eBot, id: added.id });
+
+    const command = await expectRefused(
+      transport,
+      [...add, "--command", "login", "--", e2eBot, "-"],
+      task
+    );
+    check(command.details.reason === "option", "--command was refused differently");
+    milestone("schedules: command refused (403)", { status: command.status, kind: command.kind });
+    const removal = await expectRefused(transport, [
+      "bots",
+      "schedules",
+      "delete",
+      "--",
+      e2eBot,
+      added.id,
+    ]);
+    milestone("schedules: delete refused (403)", { status: removal.status, kind: removal.kind });
   }
 
   const auditBefore = checkAudit(home, pairing.token, code, [chatText, slowText]);

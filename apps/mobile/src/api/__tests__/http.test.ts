@@ -67,7 +67,7 @@ describe("HttpTransport", () => {
     expect(lastRequest.headers?.["content-type"]).toBe("application/json");
   });
 
-  it("sends argv and never includes stdin in body", async () => {
+  it("sends the argv alone when no text and no request id are given", async () => {
     const transport = createHttpTransport({
       baseUrl: `http://127.0.0.1:${serverPort}`,
       getToken: () => "token",
@@ -76,7 +76,31 @@ describe("HttpTransport", () => {
 
     await transport.run(["runs", "show", "--", "r_123"]);
     expect(lastRequest.body).toEqual({ argv: ["runs", "show", "--", "r_123"] });
-    expect(lastRequest.body.stdin).toBeUndefined();
+  });
+
+  it("sends stdin and request_id on both routes when they are given", async () => {
+    const transport = createHttpTransport({
+      baseUrl: `http://127.0.0.1:${serverPort}`,
+      getToken: () => "token",
+      fetchFn: globalThis.fetch,
+    });
+    const argv = ["bots", "soul", "set", "--", "scout", "-"];
+    const body = { argv, stdin: "- first line\n", request_id: "tap-0001" };
+
+    await transport.run(argv, { stdin: body.stdin, requestId: "tap-0001" });
+    expect(lastRequest.body).toEqual(body);
+    // An empty text is a text: the person cleared the field.
+    await transport.run(argv, { stdin: "" });
+    expect(lastRequest.body).toEqual({ argv, stdin: "" });
+
+    serverHandler = (_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/x-ndjson" });
+      const envelope = { ok: true, schema: "vt.test.v1", data: {} };
+      res.end(`${JSON.stringify({ event: "result", schema: "vt.test.v1", envelope })}\n`);
+    };
+    await transport.stream(argv, () => undefined, { stdin: body.stdin, requestId: "tap-0001" }).done;
+    expect(lastRequest.url).toBe("/api/v1/cli/stream");
+    expect(lastRequest.body).toEqual(body);
   });
 
   it("refuses redirects with redirect: error", async () => {

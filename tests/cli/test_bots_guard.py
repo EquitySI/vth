@@ -777,3 +777,103 @@ def test_a_chat_id_of_another_form_is_not_written_to_the_audit_log(tmp_path: Pat
     assert ran.returncode == 0
     line = BotAudit(bots_root(home), _clock).read(limit=1, actor="father")[0]
     assert "session" not in line
+
+
+# -- a schedule that a paired phone added (Spec 30 section 4.1, D-150) -----------------------------
+
+#: A harness whose turn runs the ``vth`` lines ``@CALLS@`` and keeps what each of them answered.
+ACTING_CLAUDE = """#!@PYTHON@
+import json
+import os
+import subprocess
+import sys
+
+if "--version" in sys.argv:
+    print("9.9.9 (fake claude)")
+    raise SystemExit(0)
+
+answers = []
+for words in @CALLS@:
+    call = subprocess.run(
+        [sys.executable, "-m", "vector_trading.cli.main", *words, "--json"],
+        env={**os.environ, "PYTHONPATH": @ROOT@},
+        input="{}", capture_output=True, text=True, check=False,
+    )
+    answers.append(json.loads(call.stdout))
+with open(@RECORD@, "w", encoding="utf-8") as record:
+    json.dump([os.environ.get("VT_BOT_ORIGIN"), answers], record)
+print(json.dumps({"type": "system", "subtype": "init", "session_id": "conv-1"}), flush=True)
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False,
+    "result": "done", "session_id": "conv-1"}), flush=True)
+"""
+
+
+def test_a_schedule_added_from_a_phone_runs_with_the_rights_of_every_schedule(
+    tmp_path: Path,
+) -> None:
+    """PHR-R14: it fires once at its time, chains nothing and sends no order to a live account."""
+    from fastapi.testclient import TestClient
+
+    from tests.cli.test_harness_program_caller import seed_harness
+    from vector_trading.connectors.credentials import AccountDocument, FileStore
+    from vector_trading.connectors.models import Environment
+    from vector_trading.server.app import create_app
+    from vector_trading.server.remote import RemoteConfig
+    from vector_trading.services.settings import load_settings
+
+    home, store = _setup_home(tmp_path)
+    store.create("scout", name="Scout", platform_access="read", harness="claude")
+    at = _clock()
+    FileStore(home / "connectors", env={}).save(
+        AccountDocument("binance", "main", Environment.LIVE, created_at=at, updated_at=at)
+    )
+    calls = [
+        ["chat", "send", "Go on.", "--bot", "isolated"],
+        ["connectors", "submit", "binance:main", "--order", "-", "--live"],
+    ]
+    record, script = tmp_path / "record.json", tmp_path / "claude.py"
+    source = ACTING_CLAUDE.replace("@PYTHON@", sys.executable).replace("@CALLS@", repr(calls))
+    source = source.replace("@ROOT@", repr(str(REPO_ROOT))).replace("@RECORD@", repr(str(record)))
+    script.write_text(source, encoding="utf-8")
+    script.chmod(0o755)
+    seed_harness(home, "claude", script)
+
+    settings = load_settings({"VT_HOME": str(home)}).ensure()
+    app = create_app(settings, remote=RemoteConfig(name="pc", host="127.0.0.1", port=8765))
+    with TestClient(app) as client:
+        code = app.state.remote.store.create_code(ttl_seconds=300).code
+        paired = {"code": code, "device_name": "Phone", "platform": "ios"}
+        token = client.post("/api/v1/remote/pair", json=paired).json()["token"]
+        words = [
+            "bots",
+            "schedules",
+            "add",
+            "--name",
+            "Check",
+            "--every",
+            "1h",
+            "--",
+            "scout",
+            "-",
+        ]
+        added = client.post(
+            "/api/v1/cli",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"argv": words, "stdin": "Look at the market."},
+        ).json()
+    assert added["ok"] is True, added
+
+    due = added["data"]["next_run_at"]
+    for expected in (1, 0):  # the second look at the same time finds nothing to start
+        fired = _run_pbt(
+            "bots", "schedules", "run-due", "--now", due, "--json", home=home, bot_id=None
+        )
+        assert fired.returncode == 0, fired.stdout + fired.stderr
+        assert len(json.loads(fired.stdout)["data"]["started"]) == expected
+
+    origin, answers = json.loads(record.read_text(encoding="utf-8"))
+    assert origin == "schedule"
+    assert [answer["error"]["code"] for answer in answers] == ["BOT_FORBIDDEN"] * 2
+    entries = BotAudit(bots_root(home), _clock).read(limit=50)
+    refused = [entry["command"] for entry in entries if entry["kind"] == "refused"]
+    assert sorted(refused) == ["chat send", "connectors submit"]

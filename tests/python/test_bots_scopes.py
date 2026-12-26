@@ -892,6 +892,25 @@ def test_father_scope_remote_origin_refuses_non_remote_allowed(
 #: The rows with which a phone sets up agents, and what the chief, a head and a worker answered to
 #: them in a phone's chat before the phone had them.
 PHONE_SETUP = (
+    (
+        "bots soul show scout",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "allowed",
+    ),
+    (
+        "bots soul set -- scout -",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_FORBIDDEN:command",
+    ),
+    ("bots schedules preview --every 1h", "allowed", "allowed", "allowed"),
+    (
+        "bots schedules add --name A --every 1h -- scout -",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_CONFIRM_REQUIRED:remote",
+    ),
     ("bots templates list", "BOT_CONFIRM_REQUIRED:remote", "allowed", "allowed"),
     (
         "bots create --name Scout",
@@ -1420,9 +1439,10 @@ def test_every_soul_profile_and_migrate_command_is_classified_in_every_scope() -
     assert "bots migrate" in FATHER_DENY
     assert "bots migrate" not in FATHER_ALLOWED | FATHER_CONFIRM
 
-    # none of them is for the phone, which keeps its 403
-    assert set(PROFILE_COMMANDS) <= set(REFUSED)
-    assert not set(PROFILE_COMMANDS) & set(MOBILE)
+    # a person at a paired phone reads and writes a soul; the chief in its chat gets none of them
+    phone = {"bots soul show", "bots soul set"}
+    assert set(PROFILE_COMMANDS) & set(MOBILE) == phone
+    assert set(PROFILE_COMMANDS) - phone <= set(REFUSED)
     assert not set(PROFILE_COMMANDS) & set(REMOTE_ALLOWED)
 
     # only migrate stays out of the gateway and so out of the desktop allow-list

@@ -230,3 +230,49 @@ def test_each_change_of_an_agent_leaves_a_line_in_both_logs(tmp_path: Path) -> N
 
 def argv_path(argv: list[str]) -> str:
     return " ".join(argv[: 3 if argv[1] == "schedules" else 2])
+
+
+def test_the_text_typed_on_the_phone_is_in_no_log(tmp_path: Path) -> None:
+    """PHR-R15: one line in each log for a soul and a schedule, on both routes; a task with a
+    secret is refused."""
+    store = BotStore(tmp_path, lambda: datetime.now(UTC))
+    store.create("scout", name="Scout")
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    app = create_app(settings, remote=RemoteConfig(name="pc", host="127.0.0.1", port=8765))
+    soul = ["bots", "soul", "set", "--", "scout", "-"]
+    task = ["bots", "schedules", "add", "--name", "Morning", "--every", "1h", "--", "scout", "-"]
+    before = len(store.audit.read(limit=100))
+    with TestClient(app) as client:
+        headers = _paired(client, app.state.remote)
+
+        def call(route: str, argv: list[str], text: str, request_id: str) -> dict[str, object]:
+            body = {"argv": argv, "stdin": text, "request_id": request_id}
+            answer = client.post(route, headers=headers, json=body)
+            assert answer.status_code == 200, answer.text
+            last: dict[str, object] = json.loads(answer.text.splitlines()[-1])
+            return last
+
+        for route, argv in (("/api/v1/cli", soul), ("/api/v1/cli/stream", task)):
+            assert (
+                call(route, argv, "Privateword for you.\n", f"tap-{len(argv)}-0001")["ok"] is True
+            )
+        refused = call("/api/v1/cli", task, "api_key = abcdefgh12345678\n", "tap-0003")
+    error = refused["error"]
+    assert isinstance(error, dict)
+    assert (error["code"], error["details"]["reason"]) == ("SCHEDULE_INVALID", "secret")
+
+    text = (tmp_path / "remote" / "audit.log").read_text(encoding="utf-8")
+    lines = [json.loads(line) for line in text.splitlines()]
+    assert [line["command"] for line in lines if line["route"] in ("cli", "stream")] == [
+        "bots soul set", "bots schedules add", "bots schedules add",
+    ]  # fmt: skip
+    entries = store.audit.read(limit=100)[: -before or None]
+    assert len([line for line in entries if line["kind"] == "mutation"]) == 2
+    held = [
+        path
+        for path in tmp_path.rglob("*")
+        if path.is_file() and b"Privateword" in path.read_bytes()
+    ]
+    names = sorted(path.relative_to(tmp_path).as_posix() for path in held)
+    # Only the soul itself and the schedule's own file.
+    assert names == ["bots/.schedules/bots/scout.json", "bots/scout/SOUL.md"]

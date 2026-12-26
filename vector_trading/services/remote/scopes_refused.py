@@ -46,9 +46,9 @@ DISTRIBUTED_REFUSED: frozenset[str] = frozenset(
     }
 )
 
-#: Departments, an agent's department, files, commands and secrets stay at the PC, and so do adding
-#: a schedule and the agent page's needs and share requests (UX11-12). What a phone may set up of an
-#: agent is ``scopes_agents.AGENT_SETUP``.
+#: Departments, an agent's department, files, commands and secrets stay at the PC, and so do
+#: changing and deleting a schedule and the agent page's needs and share requests (UX11-12). What a
+#: phone may set up of an agent is ``scopes_agents.AGENT_SETUP``.
 AGENTS_REFUSED: frozenset[str] = frozenset(
     {
         "departments show",
@@ -59,8 +59,6 @@ AGENTS_REFUSED: frozenset[str] = frozenset(
         "bots agent show",
         "bots agent set",
         "bots agent reset",
-        "bots soul show",
-        "bots soul set",
         "bots soul reset",
         "bots profile show",
         "bots templates show",
@@ -79,12 +77,10 @@ AGENTS_REFUSED: frozenset[str] = frozenset(
         "bots files write",
         "bots files delete",
         "bots audit",
-        "bots schedules add",
         "bots schedules board",
         "bots schedules config",
         "bots schedules delete",
         "bots schedules edit",
-        "bots schedules preview",
         "bots schedules run-due",
         "bots schedules daemon",
         "bots schedules log",

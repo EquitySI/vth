@@ -29,7 +29,8 @@ all of them. This spec turns the org chart into an organization and adds time:
    a time of day that repeats, or a cron expression, in a time zone (D-129).
 5. **Schedules are managed** (list, show, add, edit, pause, resume, delete, run now, history) from
    the web UI, the desktop app, the CLI and chat (the chief for every bot, a head for its
-   department, a worker for itself), and watched, paused, resumed and run from the phone.
+   department, a worker for itself), and watched, added, paused, resumed and run from the phone
+   ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 ### 1.2 Non-goals (v1)
 
@@ -46,7 +47,7 @@ all of them. This spec turns the org chart into an organization and adds time:
   section 8.2.
 - No reuse of a chat session: every run opens a new one, and the run links to it (D-129).
 - No queue of runs: a run that cannot start is skipped or waits for the next tick (section 8.5).
-- No creating or editing schedules from the phone.
+- No editing or deleting schedules from the phone; it adds one that runs an agent's task ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 - The desktop app does not start a scheduler by itself (open point 15.1).
 
 ### 1.3 Glossary
@@ -1637,7 +1638,8 @@ skipped: its worker may still run it, and the recovery of dispatched jobs ends i
   `bots schedules run`, schedule changes other than `pause` need the user. The remote restrictions
   do not apply.
 - A run started from the phone (run now through `vth serve --remote`) is still a `schedule`-origin
-  turn: the phone can start only a prompt that someone stored at the PC.
+  turn. So is every run of a schedule that the phone added: it has the rights of one added at the PC and no more
+  ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 - An order on a proved demo account is sent with nobody asked, and its trail names the schedule and
   the run ([Spec 33](33_LIVE_CONNECTORS.md) section 14.10). The turn may read the help of the order
   commands, and the orders, fills, cash, positions and log of that account.
@@ -1936,8 +1938,8 @@ the bot (10.16), with no chat turn. It is refused together with `-`, `--prompt-f
 command with no agent, so it takes no prompt and no harness options; drop <option>`), before the
 prompt is read; a name the bot has not registered is `COMMAND_NOT_FOUND` (also with `--dry-run`).
 Step 2 is skipped. The scopes take it like every other `add` option: the person, a bot on itself
-(and a head on a member, the chief on any bot), the gateway and the `operator` scope; the phone has
-no `add` (Spec 30 4.2). From the `remote` and `schedule` origins `add` is `BOT_CONFIRM_REQUIRED`
+(and a head on a member, the chief on any bot), the gateway and the `operator` scope; the phone's
+`add` has no `--command` (Spec 30 4.3). From the `remote` and `schedule` origins `add` is `BOT_CONFIRM_REQUIRED`
 (5.3 to 5.5), so a chat from the phone or a scheduled turn cannot make one.
 
 `--on WORKER` (a worker's name or node id; stored as the node id, so a later rename or a new worker
@@ -2223,9 +2225,14 @@ Added to `MOBILE`:
 | `bots schedules resume` | 0 to 2 | `--all flag` | `vt.bots.schedules.state.v1` |
 | `bots schedules run` | 2 | `--ndjson flag` | `vt.bots.schedules.run.v1` |
 | `bots schedules status` | 0 | none | `vt.bots.schedules.status.v1` |
+| `bots schedules preview` | 0 | `--at str`, `--every str`, `--repeat str`, `--time str`, `--days str`, `--month-day int`, `--tz str`, `--count int` | `vt.bots.schedules.preview.v1` |
+| `bots schedules add` | 2 (`bot_id`, `-`), the task on standard input, at most 32 768 bytes (Spec 30 3.9) | `--name str`, `--at str`, `--every str`, `--repeat str`, `--time str`, `--days str`, `--month-day int`, `--tz str`, `--paused flag` | `vt.bots.schedules.add.v1` |
 
-Added to `REFUSED` (reason: the phone watches, pauses and runs; it does not create or configure):
-`bots schedules add`, `edit`, `delete`, `preview`, `config`, `run-due`, `daemon`, and `board`
+The last two rows are the phone's alone ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a laptop keeps its own, and a bot that works in a phone's chat
+gets `BOT_CONFIRM_REQUIRED` for `add` (5.3 to 5.5).
+
+Added to `REFUSED` (reason: the phone watches, adds, pauses and runs; it does not change, delete or configure):
+`bots schedules edit`, `delete`, `config`, `run-due`, `daemon`, and `board`
 (D-129: the runs board is a PC view; the phone keeps `runs`). `pause --all` and `resume --all` stop and start the schedules of the whole home, from
 the phone too ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
@@ -2257,7 +2264,7 @@ Both routes are hidden from the tab bar (`href: null` in `app/(tabs)/_layout.tsx
 | Screen | Argv | Shows |
 |---|---|---|
 | Bot (changed) | as Spec 31 | a button "Schedules" (`testID="schedules-button"`) next to "Memory"; session rows with `schedule_id` show a "Scheduled" badge (`testID="badge-scheduled-<session>"`) |
-| Bot schedules | `schedulesList(id)` | a banner when `scheduler.enabled` is false: "All schedules are paused on the PC." or when `scheduler.running` is false: "No scheduler is running on the PC, so schedules do not fire."; one `ScheduleRow` per schedule: name, `trigger_text`, a status badge, "Next: <localTime>" or "Not scheduled"; tap opens the schedule. Empty: "No schedules for this bot. Create them on the PC: web app Schedules tab or vth bots schedules add." Pull to refresh. |
+| Bot schedules | `schedulesList(id)` | a banner when `scheduler.enabled` is false: "All schedules are paused on the PC." or when `scheduler.running` is false: "No scheduler is running on the PC, so schedules do not fire."; one `ScheduleRow` per schedule: name, `trigger_text`, a status badge, "Next: <localTime>" or "Not scheduled"; tap opens the schedule. Empty: "No schedules for this bot. Create them on the PC: web app Schedules tab or vth bots schedules add." (a form comes with PH-05, [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)) Pull to refresh. |
 | Schedule | `scheduleShow`, `scheduleRuns` in parallel | name, trigger text, status badge, next run, the prompt (read only, monospace), buttons "Pause" or "Resume" (no confirmation; disabled while a request runs) and "Run now" (an `Alert` "Run <name> now?" with "Run" and "Cancel"); while a run streams: "Running… keep the app open until the run finishes." and a Stop button (cancels the stream, which stops the run); the last 20 runs: status badge, started (local), duration, error text; a run with `session_id` opens `bots/<id>/chat?session=<session_id>` |
 
 States: those of Spec 30 6.8 (loading, empty, error, forbidden, offline). `SCHEDULE_BUSY` shows its
@@ -2270,8 +2277,8 @@ message verbatim. Test ids: `bot-schedules-list`, `schedule-row-<id>`, `schedule
 `accessibilityLabel` "Chief of staff: manages every bot, department and schedule", badge "Chief of
 staff". `org.ts`: section title "Chief of staff". `BotScreen.tsx`: badge "Chief of staff". Test
 ids unchanged. `apps/mobile/README.md` table row "Bots" gains `bots schedules list`, `show`,
-`runs`, `pause`, `resume`, `run`, `status`; the paragraph after it gains: "The phone can pause,
-resume and run a schedule but cannot create, change or delete one."
+`runs`, `pause`, `resume`, `run`, `status`; the paragraph after it gains: "The phone can add,
+pause, resume and run a schedule but cannot change or delete one."
 
 ---
 
@@ -2653,7 +2660,7 @@ pattern of `tests/cli/test_bots_e2e.py`); the fake harness acts on the prompt it
 | `PYTHONPATH=$PWD .venv/bin/python scripts/export_cli_commands.py && git diff --exit-code apps/desktop/src-tauri/allowlist.json` | exit 0 |
 | `cd web && npx tsc --noEmit && npx vitest run && npx vite build` | exit 0 |
 | `cd apps/mobile && npm run check` | exit 0 |
-| `make mobile-e2e` | exit 0; output includes `schedules: list ok` and `schedules: add refused (403)` |
+| `make mobile-e2e` | exit 0; output includes `schedules: list ok`, `schedules: add ok` and `schedules: command refused (403)` |
 
 ---
 
@@ -2908,7 +2915,7 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
 
 - Owned: `tests/cli/test_org_e2e.py`, `scripts/mobile_e2e.py`, `apps/mobile/e2e/runner.ts` (when
   `VT_E2E_BOT` is set: `bots schedules list -- <bot>` succeeds and prints `schedules: list ok`;
-  `bots schedules add` gets 403 `FORBIDDEN_COMMAND` and prints `schedules: add refused (403)`),
+  `bots schedules add` prints `schedules: add ok`, and with `--command` it gets 403 `FORBIDDEN_COMMAND`),
   `web/e2e/schedules.spec.ts`, `web/tests/fixtures/schedules.ts` (fixes found against the real
   backend), `docs/bots.md` (chief of staff, heads, schedules, hosts and system-scheduler examples
   for `run-due` every minute), `docs/release-notes/bot-organization.md`, `README.md` (the Bots

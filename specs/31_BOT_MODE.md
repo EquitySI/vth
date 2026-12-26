@@ -1097,7 +1097,7 @@ Added to `REFUSED`: every other `bots ...` and `departments ...` path (`bots cre
 
 > Amended by [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md): of these the phone now runs `bots create`, `bots edit`, `bots enable`, `bots disable`,
 > `bots delete`, `bots skills list` and `bots skills show`, and also `bots templates list`, `bots avatar`, `bots skills enable`,
-> `bots skills disable`, `chat sessions home` and `chat sessions renew`, with the options of
+> `bots skills disable`, `chat sessions home`, `chat sessions renew`, `bots soul show` and `bots soul set`, with the options of
 > [Spec 30](30_MOBILE_REMOTE.md) section 4.1 only. An agent made there has no secret, no registered command and no harness
 > argument, and its platform access is the one of its template or the default. A deleted agent goes to
 > the trash of the PC with its schedules. Everything else above stays refused.
@@ -1147,8 +1147,8 @@ and the paragraph after the table gets the sentence: "The phone cannot create, e
 bots or departments, and cannot read a bot's instructions, skills or files. While you chat with the
 Father from the phone, the Father can run only the commands the phone can run."
 
-> Amended by [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md): the paragraph now says that the phone creates, changes, switches off and deletes agents, and
-> that it does not move them, change a department or read their instructions and files.
+> Amended by [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md): the paragraph now says that the phone creates, changes, switches off and deletes agents, edits
+> their souls and adds schedules, and that it does not move them, change a department or read their instructions and files.
 
 ---
 

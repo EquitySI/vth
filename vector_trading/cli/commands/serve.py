@@ -202,7 +202,7 @@ def _format_banner(
         (
             "  phone      watch runs, datasets, paper trading, connectors, alerts, activity and "
             "usage, mark alerts and activity read, control paper trading, chat, set up and "
-            "delete agents, update the PC; nothing else"
+            "delete agents, add schedules, update the PC; nothing else"
         ),
         f"  addresses  {addr_line}",
     ]

@@ -868,7 +868,7 @@ def _check_agent_setup(milestones: dict[str, Any]) -> None:
 
 
 def _check_schedules(milestones: dict[str, Any]) -> None:
-    """The phone lists the bot's schedules and cannot add one (Spec 32 section 14.3)."""
+    """The phone writes the bot's soul and adds a schedule, but no command and no delete (D-150)."""
     listed = milestones.get("schedules: list ok")
     if listed is None:
         raise E2EFailure("the Node runner did not list the schedules of the bot")
@@ -876,12 +876,15 @@ def _check_schedules(milestones: dict[str, Any]) -> None:
         raise E2EFailure(f"the schedule list reported another bot: {listed.get('bot')}")
     if not isinstance(listed.get("total"), int):
         raise E2EFailure("the schedule list reported no total")
-    refused = milestones.get("schedules: add refused (403)")
-    if refused is None:
-        raise E2EFailure("the Node runner did not see the refused schedule add")
-    if refused.get("status") != 403 or refused.get("kind") != "FORBIDDEN_COMMAND":
-        raise E2EFailure(f"the schedule add was refused differently: {refused}")
-    print("  schedules: list ok; add refused (403)")
+    for name in ("soul: set ok", "schedules: preview ok", "schedules: add ok"):
+        if name not in milestones:
+            raise E2EFailure(f"the Node runner did not report '{name}'")
+    for name in ("schedules: command refused (403)", "schedules: delete refused (403)"):
+        refused = milestones.get(name) or {}
+        if (refused.get("status"), refused.get("kind")) != (403, "FORBIDDEN_COMMAND"):
+            raise E2EFailure(f"the Node runner did not see '{name}': {refused}")
+        print(f"  {name}")
+    print("  soul: set ok; schedules: list ok, preview ok, add ok")
 
 
 def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:

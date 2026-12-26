@@ -20,6 +20,8 @@ class Rule:
     options: Mapping[str, OptionKind]
     bound_positional: int | None = None
     bound_option: str | None = None
+    #: The most UTF-8 bytes of standard input a device's call may and must bring; 0 takes none.
+    stdin_bytes: int = 0
 
 
 __all__ = ["OptionKind", "Rule"]

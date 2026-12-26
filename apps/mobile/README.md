@@ -165,7 +165,7 @@ The server enforces a `mobile` scope; the app never decides what is allowed.
 | Profiles | `profiles list`, `profiles show` |
 | Data | `data list`, `data show`, `data preview`, `data stats` |
 | Paper | `paper status`, `paper table`, `paper pause`, `paper resume`, `paper stop [--flatten]` |
-| Bots | `bots list`, `bots show`, `bots memory list`, `bots memory show`, `departments list`; `bots templates list`, `bots create`, `edit`, `enable`, `disable`, `delete`, `avatar`; `bots skills list`, `show`, `enable`, `disable`; `bots schedules list`, `show`, `runs`, `pause`, `resume`, `run`, `status`; `chat sessions home`, `renew`; chat with a bot (`chat send --bot`, `chat sessions new --bot`, `chat sessions list --bot`) |
+| Bots | `bots list`, `bots show`, `bots memory list`, `bots memory show`, `departments list`; `bots templates list`, `bots create`, `edit`, `enable`, `disable`, `delete`, `avatar`; `bots skills list`, `show`, `enable`, `disable`; `bots soul show`, `set`; `bots schedules preview`, `add`, `list`, `show`, `runs`, `pause`, `resume`, `run`, `status`; `chat sessions home`, `renew`; chat with a bot (`chat send --bot`, `chat sessions new --bot`, `chat sessions list --bot`) |
 | Chat | `chat harnesses list`, `chat models`, `chat reasoning`, sessions list/show/new/rename/delete, `chat search`, `chat send` |
 | Connectors | `connectors list`, `show`, `accounts`, `doctor`, `account`, `instruments [--search]`, `orders [--open]`, `fills [--since]` (the Connectors tab, shown only when the PC has an account) |
 | PC update | `update check --force`, `update install --force --ndjson` (Settings -> Update PC) |
@@ -194,14 +194,14 @@ Refused by the server: everything else, including `backtest`, `optimize`, `signa
 `runs delete`, dataset changes and dataset downloads, connector writes, `chat harnesses set`
 (harness `extra_args` would run code on the PC), path options such as `--db`/`--home`/`--out`,
 short options and `--opt=value`.
-There is no request `stdin` in remote mode. A device can run at most four streaming calls at once.
+A request carries `stdin` for `bots soul set` (at most 16,384 bytes) and `bots schedules add` (at most 32,768 bytes) only,
+and both need it. A device can run at most four streaming calls at once.
 The phone sets up bots (D-150 in `specs/24_DECISIONS_AND_OPEN_QUESTIONS.md`): it creates one, also from a template, changes
 its name, description, harness and model, turns it on and off, deletes it, chooses its mark and colour, reads its skills
-and turns them on and off, and opens and renews its Home chat. A deleted bot goes to the trash of the PC with its
-schedules; deleting for good stays at the PC. A bot's soul and adding a schedule come with PH-08; until then the server
-refuses them. The phone never moves a bot, changes a department, its platform access or its harness arguments, or reads or
+and turns them on and off, reads and writes its soul, and opens and renews its Home chat. A deleted bot goes to the trash of the PC with its
+schedules; deleting for good stays at the PC. The phone never moves a bot, changes a department, its platform access or its harness arguments, or reads or
 writes a bot's `AGENTS.md` and files. While you chat with the Father from the phone, the Father does not get these rights:
-it can run only the command paths written out for it (Spec 31 section 5.3 step 7); it may run `update check --prerelease` (a check), but `update install` always needs you to run it. The phone can pause, resume and run a schedule, or pause and resume all of them, but cannot change or delete one.
+it can run only the command paths written out for it (Spec 31 section 5.3 step 7); it may run `update check --prerelease` (a check), but `update install` always needs you to run it. The phone can add a schedule that runs a bot's task, and pause, resume and run one, or pause and resume all of them. It cannot change or delete one, or add one that runs a command or reads a file.
 
 A chat runs an agent CLI on the PC as your user, with a shell. The server's rules limit the
 commands the phone sends, not what that agent does on the PC (Spec 31 section 4.2).
