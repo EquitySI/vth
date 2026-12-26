@@ -1,40 +1,77 @@
-import type { ChatSession, HarnessChoice } from "../../design/contract/chat";
-import type { Option } from "../../design/primitives";
-import { harnessText } from "./format";
+import type { ChatSession as SessionInfo } from "../../api/types";
+import type { ChatBotChoice } from "../../design/contract/chat";
+import { plural } from "../shared/format";
+import { SEARCH_MIN, searchWanted, type ChatSearch } from "./chat";
 
-// The harness and model of an open chat as data: grouped by harness, one that is not ready disabled with its reason.
+// The chats of the switch sheet as data: in groups by agent, the one that spoke last first, plain chats last and Home at the
+// top of its agent. The search looks through the titles and the messages.
 
-export interface Engine {
-  harness: string;
-  model: string;
+const PLAIN = "Plain chats";
+const OLDER = "Older chats";
+
+/** One row of the sheet. */
+export interface SwitchRow {
+  id: string;
+  title: string;
+  /** What is under the title: the line of the message that was found, else how many messages there are. */
+  second?: string | undefined;
+  /** null: the list of the newest chats does not have it. */
+  session: SessionInfo | null;
 }
 
-export const engineValue = (engine: Engine): string => `${engine.harness}:${engine.model || "default"}`;
+export interface SwitchGroup {
+  label: string;
+  rows: SwitchRow[];
+}
 
-/** What a chat sends with: the harness and model picked for it, else the session's own. */
-export function engineOf(session: Pick<ChatSession, "id" | "harness" | "model">, engines: Record<string, string>): Engine {
-  const picked = engines[session.id];
-  if (!picked) {
-    return { harness: session.harness, model: session.model || "default" };
+export interface ChatSwitch {
+  groups: SwitchGroup[];
+  /** The line under the search field. */
+  note?: string | undefined;
+  /** In place of the rows. */
+  empty?: string | undefined;
+}
+
+/** The heading of an agent's chats; an agent that is off says so. */
+export function groupName(agents: readonly ChatBotChoice[], id: string | null): string {
+  if (id === null) {
+    return PLAIN;
   }
-  const at = picked.indexOf(":");
-  return { harness: picked.slice(0, at), model: picked.slice(at + 1) };
+  const agent = agents.find((entry) => entry.id === id);
+  return agent && !agent.enabled ? `${agent.name} (off)` : (agent?.name ?? id);
 }
 
-export function engineOptions(harnesses: readonly HarnessChoice[], current: Engine): Option[] {
-  const known = harnesses.some((harness) => harness.name === current.harness);
-  const all: HarnessChoice[] = known
-    ? [...harnesses]
-    : [...harnesses, { name: current.harness, display_name: current.harness, ready: true, reason: null, login_hint: null, models: [] }];
-  return all.flatMap((harness) => {
-    const models = harness.name === current.harness && !harness.models.includes(current.model) ? [...harness.models, current.model] : harness.models;
-    return models.map((model) => ({
-      value: engineValue({ harness: harness.name, model }),
-      label: harnessText({ harness: harness.name, model }),
-      hint: model === "default" ? "default model" : undefined,
-      group: harness.display_name,
-      disabled: !harness.ready,
-      detail: harness.ready ? undefined : (harness.reason ?? "Not ready"),
-    }));
+function inGroups(rows: readonly SwitchRow[], agents: readonly ChatBotChoice[]): SwitchGroup[] {
+  const time = (row: SwitchRow) => (row.session ? Date.parse(row.session.updated_at) : 0);
+  const groups = new Map<string | null | undefined, SwitchRow[]>();
+  for (const row of [...rows].sort((a, b) => Number(b.session?.home ?? false) - Number(a.session?.home ?? false) || time(b) - time(a))) {
+    const key = row.session ? row.session.bot_id : undefined;
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  const rank = (key: string | null | undefined) => (key === undefined ? -2 : key === null ? -1 : Math.max(...(groups.get(key) ?? []).map(time)));
+  return [...groups.keys()].sort((a, b) => rank(b) - rank(a)).map((key) => ({ label: key === undefined ? OLDER : groupName(agents, key), rows: groups.get(key) ?? [] }));
+}
+
+const rowOf = (session: SessionInfo): SwitchRow => ({ id: session.id, title: session.title, second: plural(session.message_count, "message"), session });
+
+/** What the sheet shows for the words in its search field. */
+export function chatSwitch({ query, found }: ChatSearch, sessions: readonly SessionInfo[], agents: readonly ChatBotChoice[]): ChatSwitch {
+  if (!searchWanted(query)) {
+    return { groups: inGroups(sessions.map(rowOf), agents), note: query.trim() === "" ? undefined : `Type at least ${SEARCH_MIN} characters to search.` };
+  }
+  const words = query.trim();
+  if (found?.query !== words) {
+    return { groups: [], empty: "Searching the chats…" };
+  }
+  if ("error" in found) {
+    return { groups: [], empty: `The search did not finish. ${found.error} Change the words to search again.` };
+  }
+  if (found.hits.length === 0) {
+    return { groups: [], empty: `No chat has "${words}" in its title or messages.` };
+  }
+  const rows = found.hits.map((hit): SwitchRow => {
+    const session = sessions.find((entry) => entry.id === hit.session_id) ?? null;
+    return { ...(session ? rowOf(session) : { id: hit.session_id, title: hit.title, session }), ...(hit.snippet === "" ? {} : { second: hit.snippet }) };
   });
+  return { groups: inGroups(rows, agents), note: `${plural(rows.length, "chat")} with "${words}"` };
 }

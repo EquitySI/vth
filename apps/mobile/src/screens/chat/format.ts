@@ -1,4 +1,4 @@
-import type { ChatBotChoice, ChatSession, ChatTurn, TurnUsage } from "../../design/contract/chat";
+import type { ChatBotChoice, ChatSession, TurnUsage } from "../../design/contract/chat";
 import { formatAgo, formatCount, formatDay } from "../shared/format";
 
 // How a chat reads: who answers, what runs it, when a message was written, and what a turn took.
@@ -95,27 +95,8 @@ export function receiptText({ seconds, usage }: TurnReceipt): string {
   return parts.filter((part) => part !== null).join(DOT);
 }
 
-/** The line under the composer: the PC (not named while null), the harness and the model. */
-export function footnoteText(serverName: string | null | undefined, engine: Pick<ChatSession, "harness" | "model">): string {
-  const model = engine.model === "default" || engine.model === "" ? "default model" : engine.model;
-  return [serverName, engine.harness, model].filter(Boolean).join(DOT);
-}
-
 export function limitText(length: number, limit: number): string {
   return `${formatCount(length)}${NBSP}/${NBSP}${formatCount(limit)} characters`;
-}
-
-/** The turn runs: the composer waits and Stop is offered. */
-export function isRunning(turn: Pick<ChatTurn, "state">): boolean {
-  return turn.state === "sending" || turn.state === "streaming";
-}
-
-/** "48 KB", "1.2 MB": the size of a file under its name. */
-export function sizeText(bytes: number): string {
-  if (bytes < 1_000) {
-    return `${bytes}${NBSP}B`;
-  }
-  return bytes < 1_000_000 ? `${Math.round(bytes / 1_000)}${NBSP}KB` : `${(bytes / 1_000_000).toFixed(1)}${NBSP}MB`;
 }
 
 /** "320 ms", "1.9 s", "1 min 4 s": how long a tool call took. */
@@ -124,11 +105,6 @@ export function durationText(ms: number): string {
     return `${ms}${NBSP}ms`;
   }
   return ms < 60_000 ? `${(ms / 1_000).toFixed(1)}${NBSP}s` : elapsedText(Math.round(ms / 1_000));
-}
-
-/** "1.4k tokens". */
-export function tokensText(tokens: number): string {
-  return tokens < 1_000 ? `${tokens}${NBSP}tokens` : `${(tokens / 1_000).toFixed(1)}k${NBSP}tokens`;
 }
 
 /** The words a failed turn stores as its reply: "The reply failed. Harness 'pi' error." or, with no sentence, "The reply

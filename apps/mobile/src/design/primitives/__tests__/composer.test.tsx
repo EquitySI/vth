@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react-native";
-import { Composer } from "../chat";
+import { Composer } from "../composer";
 import { noop, renderIn, wrap } from "./harness";
 
 // Send turns into Stop at the same place, so a quick second tap must not reach Stop.

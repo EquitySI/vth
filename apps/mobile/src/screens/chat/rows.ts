@@ -1,7 +1,9 @@
-import type { ChatBotChoice, ChatContext, ChatMessageRow } from "../../design/contract/chat";
+import type { ChatBotChoice, ChatMessageRow } from "../../design/contract/chat";
 import type { AgentItem, AgentRef, HarnessId, HarnessInfo, ToolItem, ToolKind, TranscriptItem } from "../../design/contract/chatStream";
+import type { FollowUp } from "./composerModel";
 import { CLEAN_WORDS, cleaned, clockText, dayLabel, failedReply, sameDay, type CleanWords } from "./format";
-import { isFinal, type StoredItem, type Turn } from "./reducer";
+import { placed, type LocalTurn } from "./localTurns";
+import { isFinal, type StoredItem } from "./reducer";
 
 // The rows of a chat, from what the PC keeps of it and what this phone streams: each question, the rows its turn made
 // (thoughts, tool calls, messages to other agents, notices) in their order, then the answer. Pure. Every text of those
@@ -13,12 +15,13 @@ export const STOPPED = "Stopped by you";
 /** Three questions an empty chat offers; one fills the composer. */
 export const SUGGESTIONS: readonly string[] = ["How did paper do overnight?", "Explain the drawdown of my last run", "What should I look at first today?"];
 
-/** A row with what the chat draws beside it: the page sent with a question, a reply that stopped (muted), the line under
+/** A row with what the chat draws beside it: a reply that stopped (muted), the line under
  * a reply. */
 export type ChatItem = TranscriptItem & {
-  context?: ChatContext | null | undefined;
   muted?: boolean | undefined;
   line?: string | undefined;
+  /** What Retry sends: a text of this device by its id, or the words of the stored question. */
+  again?: { id: string } | { text: string } | undefined;
 };
 
 export type Row =
@@ -118,8 +121,12 @@ export interface TranscriptInput {
   stored: readonly StoredItem[];
   /** The rows of turns this phone streamed, by the reply's id: shown until a read of the PC has them. */
   kept?: Readonly<Record<string, readonly StoredItem[]>> | undefined;
-  /** The turn this phone runs, or the last one that failed or was stopped. */
-  turn?: Turn | null | undefined;
+  /** What this phone sent and the messages do not show to its end yet. */
+  turns?: readonly LocalTurn[] | undefined;
+  /** A text that is about to go out: it is shown as sent. */
+  going?: FollowUp | null | undefined;
+  /** The PC works on this chat, whoever asked: a turn the connection was lost to is no failure yet. */
+  working?: boolean | undefined;
   /** Who answers. */
   author: AgentRef;
   bots: readonly ChatBotChoice[];
@@ -129,76 +136,100 @@ export interface TranscriptInput {
   words?: CleanWords | undefined;
 }
 
+/** Said of a text that may not have arrived. */
+export const UNSURE = "The computer did not confirm this message. It may have arrived.";
+
 /** The transcript of a chat. A turn that failed ends with the reason and Retry; one that was stopped keeps what was
- * written, muted, and ends with "Stopped by you". */
+ * written, muted, and ends with "Stopped by you". What this phone sent is drawn at its question, from the stream until the
+ * messages have the answer. */
 export function transcriptOf(input: TranscriptInput): ChatItem[] {
-  const { messages, stored, kept = {}, turn = null, author, bots, words = CLEAN_WORDS } = input;
+  const { messages, stored, kept = {}, turns = [], going = null, working = false, author, bots, words = CLEAN_WORDS } = input;
   const look: Look = { author, bots, words };
   const marker = failedReply(messages);
-  const byQuestion = new Map<string, StoredItem[]>();
+  const { byQuestion, rest } = placed(messages, turns);
+  const saved = new Map<string, StoredItem[]>();
   for (const item of stored) {
     if (item.message_id) {
-      const rows = byQuestion.get(item.message_id);
-      if (rows) {
-        rows.push(item);
-      } else {
-        byQuestion.set(item.message_id, [item]);
-      }
+      saved.set(item.message_id, [...(saved.get(item.message_id) ?? []), item]);
     }
   }
   const rows: ChatItem[] = [];
   const add = (items: readonly StoredItem[], prefix: string, streaming = false) => {
     items.forEach((item, at) => rows.push(...itemRows(item, `${prefix}:${item.id}`, look, streaming && at === items.length - 1)));
   };
-  const reply = (id: string, at: string, text: string, streaming: boolean, extra: { muted?: boolean; line?: string }): ChatItem => ({ id, kind: "assistant", at, text, streaming, meta: null, ...extra });
-  const failure = (id: string, at: string, reason: string, retryable: boolean): ChatItem => {
+  const ask = (id: string, at: string, text: string) =>
+    rows.push({ id, kind: "user", at, text, attachments: [], queued: false });
+  const answer = (id: string, message: Pick<ChatMessageRow, "created_at" | "content" | "harness" | "model">, replyId: string) =>
+    rows.push({ id, kind: "assistant", at: message.created_at, text: message.content, streaming: false, meta: null, line: replyLine(message, input.receipt?.(replyId)) });
+  const fail = (id: string, at: string, reason: string, again: ChatItem["again"]) => {
     const said = cleaned(reason, words);
-    return { id, kind: "error", at, reason: said.gone ? "The harness could not answer." : said.text, retryable, switchable: true };
+    rows.push({ id, kind: "error", at, reason: said.gone ? "The harness could not answer." : said.text, retryable: again !== undefined, switchable: true, again });
   };
-
-  let question: string | null = null;
-  const saved = () => question !== null && byQuestion.has(question);
-  for (const message of marker ? messages.slice(0, -1) : messages) {
-    if (message.role === "user") {
-      question = message.id;
-      rows.push({ id: message.id, kind: "user", at: message.created_at, text: message.content, attachments: [], queued: false, context: message.context });
-      add(byQuestion.get(message.id) ?? [], message.id);
-      continue;
-    }
-    if (!saved()) {
-      add(kept[message.id] ?? [], `kept-${message.id}`);
-    }
-    question = null;
-    rows.push(reply(message.id, message.created_at, message.content, false, { line: replyLine(message, input.receipt?.(message.id)) }));
-  }
-
-  if (turn && turn.phase !== "done") {
+  const draw = ({ id, turn, end }: LocalTurn, itsRows: readonly StoredItem[] = []) => {
     const at = turn.startedAt === null ? "" : new Date(turn.startedAt).toISOString();
-    const stopped = turn.phase === "cancelled";
-    const running = !isFinal(turn);
-    // The PC ends a stopped turn with a notice of its own; the phone says it at once, below what was written.
-    const last = rows[rows.length - 1];
-    if (stopped && saved() && last?.kind === "notice" && last.text === STOPPED) {
-      rows.pop();
+    if (end === "refused") {
+      fail(`${id}-failed`, at, turn.error ?? "", { id });
+      return;
     }
-    // Once a read brought the rows of this turn they are drawn from there.
-    if (!saved()) {
-      add((turn.items ?? []).filter((item) => !(stopped && item.kind === "notice" && item.text === STOPPED)), "live", running && turn.text === "");
+    const running = !isFinal(turn);
+    const stopped = turn.phase === "cancelled";
+    // Once a turn is over its rows come from the PC, when a read has them. The PC ends a stopped turn with a notice of its
+    // own; the phone says it at once, below what was written.
+    const all = running || itsRows.length === 0 ? (turn.items ?? []) : itsRows;
+    add(stopped ? all.filter((item) => item.kind !== "notice" || item.text !== STOPPED) : all, id, running && turn.text === "");
+    if (turn.phase === "done" && turn.message) {
+      const { harness = null, model = null } = turn.message as { harness?: string | null; model?: string | null };
+      answer(`${id}-reply`, { ...turn.message, harness, model }, turn.message.id);
+      return;
     }
     if (turn.text !== "") {
-      rows.push(reply("live-reply", at, turn.text, running, running ? {} : { muted: true }));
+      const unfinished = running || (end === "lost" && working);
+      rows.push({ id: `${id}-reply`, kind: "assistant", at, text: turn.text, streaming: running, meta: null, muted: !unfinished });
     }
     if (stopped) {
-      rows.push({ id: "live-stopped", kind: "notice", at, text: STOPPED });
-    } else if (turn.phase === "failed" && !marker) {
-      rows.push(failure("live-failed", at, turn.error ?? "", true));
+      rows.push({ id: `${id}-stopped`, kind: "notice", at, text: STOPPED });
+    } else if (end === "unsure") {
+      fail(`${id}-failed`, at, UNSURE, { id });
+    } else if (!running && !(end === "lost" && working)) {
+      fail(`${id}-failed`, at, turn.error ?? "", { id });
     }
+  };
+
+  let asked: string | null = null;
+  messages.forEach((message, index) => {
+    if (message.role === "user") {
+      asked = message.id;
+      ask(message.id, message.created_at, message.content);
+      const local = messages[index + 1]?.role === "assistant" ? undefined : byQuestion.get(message.id);
+      if (local) {
+        draw(local, saved.get(message.id));
+      } else {
+        add(saved.get(message.id) ?? [], message.id);
+      }
+      return;
+    }
+    if (asked === null || !saved.has(asked)) {
+      add(kept[message.id] ?? [], `kept-${message.id}`);
+    }
+    asked = null;
+    if (marker && index === messages.length - 1) {
+      fail(message.id, message.created_at, marker.reason, marker.asked === null ? undefined : { text: marker.asked });
+    } else {
+      answer(message.id, message, message.id);
+    }
+  });
+  for (const local of rest) {
+    if (local.end !== "refused") {
+      ask(local.id, local.turn.startedAt === null ? "" : new Date(local.turn.startedAt).toISOString(), local.text);
+    }
+    draw(local);
   }
-  const last = messages[messages.length - 1];
-  if (marker && last) {
-    rows.push(failure(last.id, last.created_at, marker.reason, marker.asked !== null));
+  if (going) {
+    ask(going.id, "", going.text);
   }
-  return rows;
+  // A failure the chat went on from is not tried again; a text the PC does not have, or may not have, still is.
+  const open = new Set(rest.filter(({ end }) => end === "refused" || end === "unsure").map(({ id }) => `${id}-failed`));
+  return rows.map((row, at) => (row.kind === "error" && at < rows.length - 1 && !open.has(row.id) ? { ...row, retryable: false, switchable: false, again: undefined } : row));
 }
 
 /** Calls in a row that fold: one call stays a card of its own. */

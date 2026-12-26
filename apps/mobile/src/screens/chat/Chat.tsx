@@ -1,163 +1,222 @@
-import { useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
-import type { ChatApi, ChatMessageRow } from "../../design/contract/chat";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import * as Clipboard from "expo-clipboard";
+import { OPEN_ON_PC, addressOf } from "../alerts/addresses";
 import { useActive } from "../shared/active";
-import { useRefreshOnReturn } from "../shared/refresh";
+import { nowIso, useRefreshOnReturn } from "../shared/refresh";
 import { toErrorView, useResource } from "../shared/resource";
-import type { ChatDialogHandlers } from "./ChatDialogs";
-import { ChatView, type ChatHandlers } from "./ChatView";
-import {
-  chatReducer,
-  refusalText,
-  rememberedUi,
-  replyTo,
-  sendProblem,
-  titleProblem,
-  withMessage,
-  withSession,
-  type ChatMemory,
-  type Reply,
-} from "./chat";
-import { engineOf } from "./pickers";
+import { AppChatSwitch } from "./AppChatSwitch";
+import { ChatView } from "./ChatView";
+import { isUnconfirmed, refusalText, titleProblem, type ChatDialog } from "./chat";
+import type { ChatClient } from "./client";
+import { chatAddress } from "./context";
+import { authorName, botName } from "./format";
+import type { EngineChoice } from "./modelSheet";
+import { newChatAddress } from "./newChat";
+import type { Desk } from "./openChats";
+import type { ChatRow } from "./useChatEntry";
+import { useEngines } from "./useEngines";
 
-// The container of one open chat: loads its messages, sends a message and streams the reply into it, and runs Rename and
-// Delete. A reply belongs to the place, not to this screen: it goes on when the person goes back to the list, and shows
-// again when the chat opens.
+// The container of one open chat: reads it, reads it again when a turn ended, and asks the questions (Rename, Delete, Renew
+// Home). What is written and sent belongs to the desk above the screens (openChats.ts): it goes on when the person looks
+// elsewhere, and is here again when the chat opens.
 
 export interface ChatProps {
-  api: ChatApi;
-  now: () => string;
+  client: ChatClient;
+  desk: Desk;
+  /** The list of chats, as the place reads it. */
+  row: ChatRow;
   /** Go to an address of this app. */
   navigate: (address: string) => void;
   /** The chat in the address. Another chat is another `Chat`: the caller gives it a key. */
   selected: string;
-  /** The replies on their way, by chat. They outlive the screen. */
-  replies: Map<string, Reply>;
-  /** Keeps the drafts while the person looks at another page. */
-  memory?: { read: () => ChatMemory | undefined; write: (memory: ChatMemory) => void } | undefined;
+  /** The name of the computer. */
+  computer?: string | undefined;
   /** The way back to the list; left out where the list is beside it. */
   onBack?: (() => void) | undefined;
-  /** The list of chats is out of date: a title, a chat or a message changed. */
+  /** The list beside the chat is out of date: a title, a chat or a message changed. */
   onChanged?: (() => void) | undefined;
 }
 
-export function Chat({ api, now, navigate, selected, replies, memory, onBack, onChanged }: ChatProps) {
-  const [ui, dispatch] = useReducer(chatReducer, undefined, () => rememberedUi(memory?.read()));
-  const list = useResource((signal) => api.view(selected, signal), { now });
-  const { patch, refresh } = list;
+/** How long a line such as "Copied" stays. */
+const SAID_MS = 4_000;
+
+/** The pages of the app that a reply may open. A run stays on the computer: what the reply says about it is read there. */
+const opensHere = (address: string): boolean => !/^\/(runs|alphas)\b/.test(address) && addressOf(address, "app") !== null;
+
+export function Chat({ client, desk, row, navigate, selected, computer, onBack, onChanged }: ChatProps) {
+  const { state, retry, refresh, patch } = useResource((signal) => client.open(selected, signal), { now: nowIso });
+  const [chat] = useState(() => desk.open(selected));
+  const live = useSyncExternalStore(chat.subscribe, chat.state);
+  const answering = useSyncExternalStore(desk.subscribe, desk.answering).find((id) => id !== selected);
+  const [dialog, setDialog] = useState<ChatDialog | null>(null);
+  const [sheet, setSheet] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
+  const confirming = useRef(false);
+  const active = useActive();
+  const { data } = state;
+  const { entry, sessions } = row;
+
   // Back on the screen or in the app: read again (never while it is in the background, Spec 30 section 6.8).
-  useRefreshOnReturn(useActive(), refresh);
-  const active = list.state.data?.active ?? null;
-  const [reply, setReply] = useState<Reply | null>(() => replies.get(selected) ?? null);
-  const sent = useRef(0);
+  useRefreshOnReturn(active, refresh);
 
-  useEffect(
-    () => memory?.write({ drafts: ui.drafts, engines: ui.engines, receipts: ui.receipts }),
-    [memory, ui.drafts, ui.engines, ui.receipts],
-  );
-
-  // The client counts a turn's time from its start (Spec 16 section 18.24).
-  const streams = ui.local?.turn.state === "sending" || ui.local?.turn.state === "streaming";
+  const seen = data && !state.stale ? data : null;
   useEffect(() => {
-    if (!streams) {
-      return undefined;
+    if (seen) {
+      chat.seen(seen.session, seen.messages);
     }
-    const timer = setInterval(() => dispatch({ type: "tick" }), 1_000);
-    return () => clearInterval(timer);
-  }, [streams]);
+  }, [chat, seen]);
 
-  // Follows the reply while the chat is open; leaving it stops nothing.
-  const ended = useEffectEvent((of: Reply, outcome: Awaited<Reply["result"]> | null, error: unknown) => {
-    if (outcome) {
-      replies.delete(selected);
-      dispatch({ type: "done", reply: outcome.message.id, usage: outcome.usage });
-      patch((view) => withMessage(view, selected, outcome.message));
-    } else {
-      dispatch(of.stopped ? { type: "cancelled" } : { type: "failed", message: toErrorView(error).message });
-    }
-    refresh();
+  const changed = () => {
+    row.refresh();
     onChanged?.();
+  };
+  const readAgain = useEffectEvent((ended: boolean) => {
+    refresh();
+    if (ended) {
+      changed();
+    }
   });
+  const { ended } = live;
+  const endedBefore = useRef(ended);
   useEffect(() => {
-    if (!reply) {
+    if (ended !== endedBefore.current) {
+      endedBefore.current = ended;
+      readAgain(true);
+    }
+  }, [ended]);
+  // The list says that something happened that this device did not ask for.
+  const news = entry && `${entry.state} ${entry.updated_at}`;
+  const newsBefore = useRef(news);
+  useEffect(() => {
+    const before = newsBefore.current;
+    newsBefore.current = news;
+    if (before !== null && news !== null && news !== before && chat.state().follow.current === null) {
+      readAgain(false);
+    }
+  }, [chat, news]);
+
+  useEffect(() => {
+    if (said === null) {
       return undefined;
     }
-    let here = true;
-    dispatch({ type: "following", reply });
-    const leave = reply.follow((soFar) => dispatch({ type: "delta", text: soFar }));
-    reply.result.then(
-      (result) => here && ended(reply, result, null),
-      (error: unknown) => here && ended(reply, null, error),
-    );
-    return () => {
-      here = false;
-      leave();
-    };
-  }, [reply]);
+    const timer = setTimeout(() => setSaid(null), SAID_MS);
+    return () => clearTimeout(timer);
+  }, [said]);
 
-  const send = (text: string) => {
-    // The reply itself, not the state: a second press can come before the screen is drawn again.
-    const running = replies.get(selected)?.endedAt === null;
-    if (!active || running || sendProblem(text) !== null) {
-      return;
+  const engine: EngineChoice = live.engine ?? { harness: data?.session.harness ?? "", model: data?.session.model || null, level: data?.session.reasoning ?? null };
+  const engines = useEngines(client, data ? engine.harness : null);
+
+  const link = (address: string) => {
+    const agent = /^\/chat\?bot=([^&#]+)$/.exec(address)?.[1];
+    if (agent !== undefined) {
+      const latest = (sessions ?? []).filter((session) => session.bot_id === decodeURIComponent(agent)).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))[0];
+      navigate(latest ? chatAddress(latest.id) : `/chat?agent=${agent}`);
+    } else if (opensHere(address)) {
+      navigate(address);
+    } else {
+      setSaid(OPEN_ON_PC);
     }
-    sent.current += 1;
-    const engine = engineOf(active.session, ui.engines);
-    const message: ChatMessageRow = {
-      id: `m_local_${String(sent.current).padStart(3, "0")}`,
-      role: "user",
-      content: text,
-      created_at: now(),
-      harness: engine.harness,
-      model: engine.model,
-      context: null,
-    };
-    const next = replyTo(selected, text, (onDelta, signal) => api.send(selected, text, onDelta, signal));
-    replies.set(selected, next);
-    dispatch({ type: "draft", session: selected, value: "" });
-    patch((view) => withMessage(view, selected, message));
-    setReply(next);
   };
 
-  const refused = (error: unknown) => dispatch({ type: "dialogRefused", message: refusalText(toErrorView(error)) });
   const confirm = () => {
-    const form = ui.dialog;
-    if (!form || (form.kind === "rename" && titleProblem(form.title) !== null)) {
+    const form = dialog;
+    if (!form || confirming.current) {
       return;
     }
-    dispatch({ type: "dialogSending" });
+    if (form.kind === "rename" && titleProblem(form.title) !== null) {
+      return;
+    }
+    confirming.current = true;
+    setDialog({ ...form, sending: true, refusal: null });
+    const done = () => {
+      confirming.current = false;
+      setDialog(null);
+      changed();
+    };
+    const refused = (error: unknown) => {
+      confirming.current = false;
+      const view = toErrorView(error);
+      const unconfirmed = isUnconfirmed(view.code);
+      setDialog({ ...form, sending: false, refusal: refusalText(view), ...(form.kind === "renew" ? { unconfirmed } : {}) });
+      if (unconfirmed) {
+        changed(); // the list may know more
+      }
+    };
     if (form.kind === "rename") {
-      api.rename(form.id, form.title.trim()).then((session) => {
-        patch((view) => withSession(view, session));
-        dispatch({ type: "closeDialog" });
-        onChanged?.();
+      client.rename(selected, form.title.trim()).then((session) => {
+        patch((view) => ({ ...view, session }));
+        done();
       }, refused);
-    } else {
-      api.remove(form.id).then(() => {
-        dispatch({ type: "closeDialog" });
-        onChanged?.();
+    } else if (form.kind === "delete") {
+      client.remove(selected).then(() => {
+        done();
         navigate("/chat");
       }, refused);
+    } else {
+      client.renewHome(form.agent.id, form.home).then((home) => {
+        done();
+        navigate(chatAddress(home.id));
+      }, refused);
+    }
+  };
+  const close = () => {
+    if (!confirming.current) {
+      setDialog(null);
     }
   };
 
-  const handlers: ChatHandlers = {
-    onRetry: list.retry,
-    onOpen: (id) => navigate(`/chat?session=${encodeURIComponent(id)}`),
-    onNavigate: navigate,
-    onContext: () => undefined,
-    onDraft: (value) => dispatch({ type: "draft", session: selected, value }),
-    onEngine: (value) => dispatch({ type: "engine", session: selected, value }),
-    onSend: () => send(ui.drafts[selected] ?? ""),
-    onStop: () => replies.get(selected)?.stop(),
-    onSendAgain: () => ui.local && send(ui.local.text),
-    onRename: () => active && dispatch({ type: "openRename", id: active.session.id, title: active.session.title }),
-    onDelete: () => active && dispatch({ type: "openDelete", id: active.session.id, title: active.session.title, messages: active.session.message_count }),
-    onOpenSchedule: (session) => navigate(`/bots/${encodeURIComponent(session.bot_id ?? "")}/schedule/${encodeURIComponent(session.schedule_id ?? "")}`),
-  };
-  const dialog: ChatDialogHandlers = {
-    onTitle: (title) => dispatch({ type: "renameTitle", title }),
-    onConfirm: confirm,
-    onClose: () => dispatch({ type: "closeDialog" }),
-  };
-  return <ChatView state={list.state} ui={ui} onBack={onBack} handlers={handlers} dialog={dialog} />;
+  const session = data?.session;
+  const listed = sessions?.find((one) => one.id === selected);
+  const bots = data?.bots ?? [];
+  const agentId = session?.bot_id ?? null;
+  const other = answering === undefined ? undefined : sessions?.find((one) => one.id === answering);
+  const newChat = () => navigate(agentId === null ? newChatAddress() : `/chat?agent=${encodeURIComponent(agentId)}`);
+  return (
+    <>
+      <ChatView
+        state={state}
+        known={listed ? { title: listed.title, agent: entry?.agent?.name ?? "Plain chat" } : null}
+        live={live}
+        chat={chat}
+        entry={entry}
+        engines={engines}
+        engine={engine}
+        computer={computer}
+        elsewhere={other ? { id: other.id, title: other.title } : null}
+        said={said}
+        onLink={link}
+        onOpen={(id) => navigate(chatAddress(id))}
+        onRetry={(again) => ("id" in again ? chat.retry(again.id) : chat.again(again.text))}
+        onBack={onBack}
+        handlers={{
+          onReload: retry,
+          onSwitchChat: sessions ? () => setSheet(true) : undefined,
+          onNew: newChat,
+          onRename: () => session && setDialog({ kind: "rename", title: session.title, current: session.title, sending: false, refusal: null }),
+          onDelete: () => session && setDialog({ kind: "delete", title: session.title, messages: session.message_count, sending: false, refusal: null }),
+          onRenew: () =>
+            session && agentId !== null && setDialog({ kind: "renew", home: session.id, agent: { id: agentId, name: botName(bots, agentId) }, unconfirmed: false, sending: false, refusal: null }),
+          onCopy: () => Clipboard.setStringAsync(chatAddress(selected)).then(
+            () => setSaid("Copied"),
+            () => setSaid("Could not copy"),
+          ),
+          onOpenSchedule: ({ bot_id, schedule_id }) => navigate(`/bots/${encodeURIComponent(bot_id ?? "")}/schedule/${encodeURIComponent(schedule_id ?? "")}`),
+        }}
+        dialog={dialog}
+        dialogHandlers={{ onTitle: (title) => setDialog((form) => (form?.kind === "rename" ? { ...form, title, refusal: null } : form)), onConfirm: confirm, onClose: close }}
+      />
+      {sheet && sessions ? (
+        <AppChatSwitch
+          client={client}
+          sessions={sessions}
+          agents={bots}
+          current={selected}
+          author={session ? authorName(bots, session) : "Chat"}
+          onOpen={(id) => navigate(chatAddress(id))}
+          onNew={newChat}
+          onClose={() => setSheet(false)}
+        />
+      ) : null}
+    </>
+  );
 }

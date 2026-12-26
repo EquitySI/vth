@@ -1,21 +1,30 @@
-import type { ChatApi, SendResult, TurnUsage } from "../../design/contract/chat";
+import type { SendResult, TurnUsage } from "../../design/contract/chat";
 import { ApiError } from "../../design/contract/common";
 import { argv } from "../../api/argv";
-import { messageRowOf } from "../../api/bots";
 import { RemoteError } from "../../api/errors";
 import type { CliEvent, Envelope, StreamHandle, Transport } from "../../api/transport";
 import type { ChatMessage } from "../../api/types";
+import { messageRowOf } from "./client";
 import type { TurnEnd } from "./composerModel";
+import type { EngineChoice } from "./modelSheet";
 import { reattach, isRetryable } from "./reattach";
 import { failTransport, initialTurn, isFinal, reconnectTurn, reduce, stopTurn, type Turn } from "./reducer";
 
-// The streamed `chat send` of the Chat screen. It is the stream of the old Chat screen, moved: the same argv, the same
-// reducer, the same re-attach after a dropped connection (Spec 30 section 11.5) and the same Stop that cancels the
-// attached call and the stream on the PC. The phone sends no harness, model or reasoning flag: the chat answers with
-// its own.
+// The streamed `chat send`: one request, its re-attach after a dropped connection (Spec 30 section 11.5) and the Stop that
+// cancels the attached call and the stream on the PC. The chat answers with its own harness and model; a message names
+// others only when the person picked them here.
 
-const failure = (message: string, code = "COMMAND_ERROR"): ApiError =>
-  new ApiError({ code, message, problems: [], retryable: false, command: "chat send" });
+/** A turn that did not end with an answer: why, and what is known of the text (`end`). */
+export class TurnFailed extends ApiError {
+  constructor(
+    message: string,
+    public end: TurnEnd,
+    public turn: Turn,
+  ) {
+    super({ code: end === "stopped" ? "ABORTED" : "COMMAND_ERROR", message, problems: [], retryable: false, command: "chat send" });
+    this.name = "TurnFailed";
+  }
+}
 
 /** A turn that ended, and what the follow-ups need to know of it: whether the PC had taken the text. */
 export interface SentTurn {
@@ -26,6 +35,13 @@ export interface SentTurn {
 /** The PC answered and refused: nothing of the call ran. */
 const refusedBy = (error: unknown): boolean => error instanceof RemoteError && error.status >= 400 && error.status < 500 && error.status !== 408;
 
+/** What the message says of the harness; nothing when the chat answers with its own. */
+const flagsOf = (engine: EngineChoice): Parameters<typeof argv.chatSendExisting>[2] => ({
+  harness: engine.harness,
+  ...(engine.model === null ? {} : { model: engine.model }),
+  ...(engine.level === null ? {} : { reasoning: engine.level }),
+});
+
 /** Sends `text` once and follows its turn to the end; `onTurn` gets every step of it. A dropped connection is attached
  * again and never sends the text again; `signal` is Stop. */
 export async function sendTurn(
@@ -34,6 +50,7 @@ export async function sendTurn(
   text: string,
   onTurn: (turn: Turn) => void = () => undefined,
   signal?: AbortSignal,
+  engine?: EngineChoice | null,
 ): Promise<SentTurn> {
   let turn: Turn = initialTurn(sessionId);
   let callId: string | null = null;
@@ -64,6 +81,10 @@ export async function sendTurn(
   if (stopped) {
     return { turn: stopTurn(turn), end: "refused" };
   }
+  if (engine && [engine.harness, engine.model, engine.level].some((value) => value?.startsWith("-"))) {
+    // It would be read as another flag.
+    return { turn: { ...turn, phase: "failed", error: "The computer sent a name this app cannot use." }, end: "refused" };
+  }
 
   // Stop: cancel the attached call, then the stream, on the PC.
   const stop = () => {
@@ -82,7 +103,7 @@ export async function sendTurn(
 
   try {
     try {
-      handle = transport.stream(argv.chatSendExisting(sessionId, text), onEvent);
+      handle = transport.stream(argv.chatSendExisting(sessionId, text, engine ? flagsOf(engine) : undefined), onEvent);
       const envelope: Envelope = await handle.done;
       if (!isFinal(turn) && envelope.ok) {
         const message = (envelope.data as { message?: ChatMessage } | null)?.message;
@@ -134,26 +155,12 @@ export async function sendTurn(
 /** A text that was stopped before the PC said that it has it may be there all the same. */
 const endOfStop = (taken: boolean): TurnEnd => (taken ? "stopped" : "unsure");
 
-export function streamSend(transport: Transport): ChatApi["send"] {
-  return async (sessionId, text, onDelta, signal): Promise<SendResult> => {
-    let written = "";
-    const { turn } = await sendTurn(
-      transport,
-      sessionId,
-      text,
-      (next) => {
-        if (next.text !== written) {
-          written = next.text;
-          onDelta(written);
-        }
-      },
-      signal,
-    );
-    if (signal?.aborted || turn.phase === "cancelled") {
-      throw new DOMException("Stopped", "AbortError");
-    }
-    if (turn.phase === "failed" || turn.message === null) {
-      throw failure(turn.error ?? "The reply did not come.");
+/** The send of a reply that somebody waits for: `onDelta` gets the text so far and the whole turn at every step. */
+export function streamSend(transport: Transport) {
+  return async (sessionId: string, text: string, onDelta: (soFar: string, turn: Turn) => void, signal?: AbortSignal): Promise<SendResult> => {
+    const { turn, end } = await sendTurn(transport, sessionId, text, (next) => onDelta(next.text, next), signal);
+    if (end !== "done" || turn.message === null) {
+      throw new TurnFailed(turn.error ?? (end === "stopped" ? "Stopped" : "The reply did not come."), end === "done" ? "failed" : end, turn);
     }
     return { message: messageRowOf(turn.message), usage: (turn.message.usage as TurnUsage | null) ?? null };
   };

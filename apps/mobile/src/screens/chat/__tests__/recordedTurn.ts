@@ -42,8 +42,8 @@ const last = new Map(bodies.flatMap((body) => (body.item ? [[(body.item as { id:
 /** The same turn as `chat sessions show` returns it afterwards. */
 export const STORED = [...last.values()].map((entry) => ({ ...entry, message_id: "m_1" }));
 
-export const QUESTION: ChatMessageRow = { id: "m_1", role: "user", content: "Run vth runs list --limit 5 on /home/someone/work", created_at: at(0), harness: null, model: null, context: null };
-export const REPLY: ChatMessageRow = { id: "m_2", role: "assistant", content: ANSWER, created_at: at(9), harness: "claude", model: "sonnet", context: null };
+export const QUESTION: ChatMessageRow = { id: "m_1", role: "user", content: "Run vth runs list --limit 5 on /home/someone/work", created_at: at(0), harness: null, model: null };
+export const REPLY: ChatMessageRow = { id: "m_2", role: "assistant", content: ANSWER, created_at: at(9), harness: "claude", model: "sonnet" };
 export const BOTS = [
   { id: "chief", name: "Chief", enabled: true },
   { id: "researcher", name: "Researcher", enabled: true },

@@ -1,0 +1,19 @@
+{
+  "covered": ["../screens/chat/Chat.tsx", "../screens/chat/ChatDialogs.tsx", "../screens/chat/chat.ts", "../screens/chat/client.ts", "../api/argv.ts", "../api/reads.ts"],
+  "prepare": [
+    {"command": {"run": ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], "dir": "../.."}, "inputs": ["../../package-lock.json"]}
+  ],
+  "compile": [{"run": ["npx", "tsc", "--noEmit"], "dir": "../.."}],
+  "tests": [
+    {"command": {"run": ["npx", "jest", "--verbose", "src/screens/chat/__tests__/renewHome.test.tsx"], "dir": "../.."}, "results": {"pass": "✓ {test}\\b", "fail": "✕ {test}\\b"}, "only": ["-t", "{test}"], "files": ["../screens/chat/__tests__/renewHome.test.tsx"], "timeout": 600}
+  ],
+  "rules": [
+    {"id": "RENEW-R1", "rule": "Renew Home asks first. One confirmation sends one renewal, which names the Home that is open; two quick taps are one press, and the app never sends it again by itself.", "source": "issue 1163 (PH-04), Renew Home", "allowed": "2 taps in one frame, then the connection drops: 1 `chat sessions renew --bot chief --if-home s_home`", "refused": "the same: 2 renewals, or one without `--if-home`", "tests": ["RENEW-R1"]},
+    {"id": "RENEW-R2", "rule": "A renewal that may have reached the computer is called not confirmed; one the computer refused shows its message.", "source": "issue 1163 (PH-04), Renew Home", "allowed": "NETWORK: `The computer did not confirm the new Home`; BOT_CONFLICT: `Home was not renewed` and the computer's message", "refused": "NETWORK: `Home was not renewed`", "tests": ["RENEW-R2"]}
+  ],
+  "faults": [
+    {"id": "RENEW-F1", "file": "../screens/chat/Chat.tsx", "find": "if (!form || confirming.current) {", "replace": "if (!form) {", "noticed_by": ["RENEW-R1"]},
+    {"id": "RENEW-F2", "file": "../api/argv.ts", "find": "\"renew\", \"--bot\", bot, \"--if-home\", home", "replace": "\"renew\", \"--bot\", bot", "noticed_by": ["RENEW-R1"]},
+    {"id": "RENEW-F3", "file": "../screens/chat/chat.ts", "find": "new Set([\"NETWORK\", ", "replace": "new Set([", "noticed_by": ["RENEW-R2"]}
+  ]
+}

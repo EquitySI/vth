@@ -83,11 +83,6 @@ function withItem(items: readonly StoredItem[], item: StoredItem): StoredItem[] 
   return at < 0 ? [...items, item] : items.map((entry, index) => (index === at ? item : entry));
 }
 
-/** The turn of a screen before anything was sent. */
-export function idleTurn(sessionId: string | null): Turn {
-  return { phase: "done", callId: null, sessionId, text: "", message: null, error: null, startedAt: null, endedAt: null };
-}
-
 export function initialTurn(sessionId: string | null, now: number = Date.now()): Turn {
   return {
     phase: "sending",
@@ -201,7 +196,7 @@ export function failTransport(turn: Turn, _error?: RemoteError, now: number = Da
   return {
     ...turn,
     phase: "failed",
-    error: "Connection lost. The reply may still finish on the PC; pull to refresh.",
+    error: "Connection lost. The reply may still finish on the PC.",
     endedAt: now,
     reconnecting: false,
   };

@@ -1,59 +1,47 @@
-import { useMemo, useState } from "react";
-import { createChatReads } from "../../api/bots";
+import { useEffect, useMemo, useState } from "react";
 import { createChatsApi } from "../../api/chats";
 import type { Transport } from "../../api/transport";
 import { useConnection } from "../../connection/provider";
-import type { ChatApi } from "../../design/contract/chat";
 import { useOpenAddress } from "../app-shell/AppShell";
+import { useComputers } from "../app-shell/computers";
 import { Chats } from "../chats/Chats";
 import { CHAT_SHOWS } from "../chats/chats";
 import { BesideList, useBeside } from "../shared/BesideList";
-import { nowIso, unpaired } from "../shared/refresh";
-import { Chat, type ChatProps } from "./Chat";
+import { unpaired } from "../shared/refresh";
+import { Chat } from "./Chat";
 import { EMPTY_NEW_CHAT, NewChat, type NewChatProps } from "./NewChat";
+import { createChatClient } from "./client";
 import { NotStarted, isNewChat, newChatAddress, startChat, type ChatAddress } from "./newChat";
-import { streamSend } from "./send";
-import type { ChatMemory, Reply } from "./chat";
+import { createDesk, type Desk } from "./openChats";
+import { useChatEntry } from "./useChatEntry";
 
 // Chats over the paired computer: the list alone on a phone, and beside the open chat on a tablet in landscape. The address
 // says what is open: `?session=` a conversation, `?new=1` a new one, with `draft` or `agent` from the page that asked, and
 // `?show=waiting` the list with that filter.
 
-/** The chat's reads and its stream over one transport. Nothing here reads in the background: another client's changes are not
- * listened to (Spec 30 section 6.8), so `subscribe` has nothing to subscribe to. */
-export function chatApiOf(transport: Transport | null): ChatApi {
-  if (!transport) {
-    return { view: unpaired, search: unpaired, harnesses: unpaired, newSession: unpaired, rename: unpaired, remove: unpaired, send: unpaired, subscribe: () => () => undefined };
-  }
-  return { ...createChatReads(transport), send: streamSend(transport), subscribe: () => () => undefined };
-}
-
-/** What outlives a screen of the chats, for one computer: what is typed in each chat and in a new one, and the replies on
- * their way. */
+/** What outlives a screen of the chats, for one computer: the chats this device writes in, and what is written in a new one. */
 interface Kept {
   computer: string;
-  chats: NonNullable<ChatProps["memory"]>;
+  desk: Desk;
   fresh: NewChatProps["memory"];
-  replies: Map<string, Reply>;
 }
 
-function keepFor(computer: string): Kept {
-  let chats: ChatMemory | undefined;
+function keepFor(computer: string, transport: Transport | null): Kept {
   let fresh = EMPTY_NEW_CHAT;
   return {
     computer,
-    chats: { read: () => chats, write: (value) => void (chats = value) },
+    desk: createDesk(transport),
     fresh: { read: () => fresh, write: (part) => void (fresh = { ...fresh, ...part }) },
-    replies: new Map(),
   };
 }
 
 let last: Kept | null = null;
 
-/** The one of this computer; what was kept for another is dropped. */
-function keptFor(computer: string): Kept {
+/** The one of this computer; what was kept for another is dropped, and nothing of it is sent any more. */
+function keptFor(computer: string, transport: Transport | null): Kept {
   if (last?.computer !== computer) {
-    last = keepFor(computer);
+    last?.desk.close();
+    last = keepFor(computer, transport);
   }
   return last;
 }
@@ -68,16 +56,29 @@ function ChatPlace({ computer, address }: { computer: string; address: ChatAddre
   const { transport } = useConnection();
   const navigate = useOpenAddress();
   const beside = useBeside();
-  const [mine] = useState(() => keptFor(computer));
+  const [mine] = useState(() => keptFor(computer, transport));
   const [changes, setChanges] = useState(0);
   const changed = () => setChanges((count) => count + 1);
 
-  const api = useMemo(() => chatApiOf(transport), [transport]);
+  useEffect(() => mine.desk.use(transport), [mine, transport]);
+  const client = useMemo(() => createChatClient(transport), [transport]);
+  const row = useChatEntry(client, address.session);
+  const { state: computers, current } = useComputers();
   const reads = useMemo(() => (transport ? createChatsApi(transport) : { agents: unpaired, harnesses: unpaired, models: unpaired }), [transport]);
   const onBack = beside ? undefined : () => navigate("/chat");
 
   const open = address.session ? (
-    <Chat key={address.session} api={api} now={nowIso} navigate={navigate} selected={address.session} replies={mine.replies} memory={mine.chats} onBack={onBack} onChanged={changed} />
+    <Chat
+      key={address.session}
+      client={client}
+      desk={mine.desk}
+      row={row}
+      navigate={navigate}
+      selected={address.session}
+      computer={computers.data?.find((entry) => entry.id === current)?.name}
+      onBack={onBack}
+      onChanged={changed}
+    />
   ) : isNewChat(address) ? (
     <NewChat
       key={`${address.agent ?? ""} ${address.draft ?? ""}`}
@@ -87,7 +88,7 @@ function ChatPlace({ computer, address }: { computer: string; address: ChatAddre
           throw new NotStarted("Not paired with a PC.", false);
         }
         const reply = await startChat(transport, text, options);
-        mine.replies.set(reply.session, reply);
+        mine.desk.begin(reply);
         changed();
         return reply;
       }}

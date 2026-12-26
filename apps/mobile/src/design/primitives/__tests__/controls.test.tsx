@@ -89,9 +89,6 @@ describe("a slot that takes a node", () => {
         <kit.Dialog title="Delete" actions={null} onClose={noop} note="This cannot be undone.">
           Delete this alpha?
         </kit.Dialog>
-        <kit.Disclosure summary="Sent with it" defaultOpen>
-          the page
-        </kit.Disclosure>
         <kit.RowList label="Rows" items={[{ id: "a", primary: "A", trailing: "2 h", below: "details", action: "act" }]} />
         <kit.SettingRow label="Name">a value</kit.SettingRow>
         <kit.Sheet label="Rules" summary="three rules">

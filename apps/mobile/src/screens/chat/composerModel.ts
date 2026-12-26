@@ -1,3 +1,5 @@
+import type { ChatBotChoice } from "../../design/contract/chat";
+
 // The follow-ups of a chat: what the person writes while a turn runs waits here and goes when the turn is over
 // (Spec 30 section 6.10.9). The PC does not refuse a second message to a chat whose turn still runs, so this is where
 // a turn keeps one sender. `step` is pure; `followUpRunner` does what it asks for through the ports of the screen.
@@ -163,6 +165,13 @@ export interface FollowUpPorts {
   later: (then: () => void) => void;
 }
 
+/** A text that went out before its chat had a list: the first message of a new chat. */
+export interface Begun {
+  item: FollowUp;
+  end: Promise<TurnEnd>;
+  stop: () => void;
+}
+
 export interface FollowUpRunner {
   state: () => FollowUps;
   act: (action: FollowUpAction) => void;
@@ -170,10 +179,10 @@ export interface FollowUpRunner {
   close: () => void;
 }
 
-export function followUpRunner(ports: FollowUpPorts, changed: (state: FollowUps) => void): FollowUpRunner {
-  let state = NO_FOLLOW_UPS;
+export function followUpRunner(ports: FollowUpPorts, changed: (state: FollowUps) => void, begun?: Begun): FollowUpRunner {
+  let state: FollowUps = begun ? { ...NO_FOLLOW_UPS, current: begun.item } : NO_FOLLOW_UPS;
   let open = true;
-  let stop: AbortController | null = null;
+  let stop = begun?.stop ?? null;
 
   const read = (ticket: number) => {
     if (open && state.asking === ticket) {
@@ -191,17 +200,19 @@ export function followUpRunner(ports: FollowUpPorts, changed: (state: FollowUps)
         read(effect.ticket);
       }
     } else if (effect.type === "stop") {
-      stop?.abort();
+      stop?.();
     } else {
-      const { item } = effect;
-      stop = new AbortController();
-      ports.send(item, stop.signal).then(
-        (end) => act({ type: "ended", id: item.id, end }),
-        // Whatever broke, the text may be there.
-        () => act({ type: "ended", id: item.id, end: "unsure" }),
-      );
+      const controller = new AbortController();
+      stop = () => controller.abort();
+      until(effect.item, ports.send(effect.item, controller.signal));
     }
   };
+  const until = (item: FollowUp, end: Promise<TurnEnd>) =>
+    void end.then(
+      (how) => act({ type: "ended", id: item.id, end: how }),
+      // Whatever broke, the text may be there.
+      () => act({ type: "ended", id: item.id, end: "unsure" }),
+    );
   const act = (action: FollowUpAction) => {
     if (!open) {
       return;
@@ -214,6 +225,9 @@ export function followUpRunner(ports: FollowUpPorts, changed: (state: FollowUps)
     }
     next.effects.forEach(run);
   };
+  if (begun) {
+    until(begun.item, begun.end);
+  }
   return {
     state: () => state,
     act,
@@ -221,4 +235,23 @@ export function followUpRunner(ports: FollowUpPorts, changed: (state: FollowUps)
       open = false;
     },
   };
+}
+
+// ---- mentions: `@` and the first letters of an agent, at the end of what is written ----
+
+const TRAILING_MENTION = /(^|\s)@([\w-]*)$/;
+
+/** The letters after the `@` that is being typed; null when none is. */
+export function mentionQuery(draft: string): string | null {
+  const found = TRAILING_MENTION.exec(draft);
+  return found ? (found[2] ?? "") : null;
+}
+
+/** An agent is mentioned by its id. */
+export const insertMention = (draft: string, agent: string): string => draft.replace(TRAILING_MENTION, (_whole, before: string) => `${before}@${agent} `);
+
+/** The agents that are on and fit the letters. */
+export function mentionOptions<T extends Pick<ChatBotChoice, "id" | "name" | "enabled">>(query: string, agents: readonly T[]): T[] {
+  const words = query.toLowerCase();
+  return agents.filter((agent) => agent.enabled && `${agent.name} ${agent.id}`.toLowerCase().includes(words));
 }
