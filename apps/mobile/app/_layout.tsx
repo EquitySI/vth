@@ -9,6 +9,8 @@ import { ConnectionBanner } from "../src/connection/ConnectionBanner";
 import { SafeTop } from "../src/design/primitives/safetop";
 import { ShellShape } from "../src/screens/app-shell/ShellShape";
 import { AlertCountsProvider } from "../src/features/alerts/AlertCountsProvider";
+import { useDevicePrefs } from "../src/prefs/store";
+import { AppPrefsProvider } from "../src/screens/shared/appPrefs";
 
 function RootNavigation() {
   const { state, pairing } = useConnection();
@@ -108,11 +110,13 @@ export default function RootLayout() {
   return (
     <I18nProvider>
       <ThemeProvider>
-        <ConnectionProvider>
-          <AlertCountsProvider>
-            <BelowStatusBar />
-          </AlertCountsProvider>
-        </ConnectionProvider>
+        <AppPrefsProvider value={useDevicePrefs()}>
+          <ConnectionProvider>
+            <AlertCountsProvider>
+              <BelowStatusBar />
+            </AlertCountsProvider>
+          </ConnectionProvider>
+        </AppPrefsProvider>
       </ThemeProvider>
     </I18nProvider>
   );
