@@ -5,7 +5,7 @@ import type { AppPrefs } from "../../../design/contract/appPrefs";
 import type { ScreenState } from "../../../design/contract/common";
 import type { Computer } from "../../../design/contract/computers";
 import { noop, renderIn, type Mode } from "../../../design/primitives/__tests__/harness";
-import { traceTranslations, translate } from "../../../design/i18n/translate";
+import { traceTranslations } from "../../../design/i18n/translate";
 import { setWidth } from "../../app-shell/__tests__/width";
 import { AppShellView, type AppShellViewProps } from "../../app-shell/AppShellView";
 import type { Connection } from "../../app-shell/ConnectionNotice";
@@ -143,7 +143,7 @@ export function stringsIn(value: unknown, into: Set<string> = new Set()): Set<st
 export function stillEnglish(said: ReadonlySet<string>, data: unknown): string[] {
   const names = [...stringsIn([data, COMPUTERS])].filter((text) => /\p{L}{2}/u.test(text)).sort((a, b) => b.length - a.length);
   return wordsShown().filter((text) => {
-    if (said.has(text) || translate(text, "vi") !== text || VIETNAMESE.test(text)) {
+    if (said.has(text) || VIETNAMESE.test(text)) {
       return false;
     }
     const rest = names.reduce((left, name) => left.split(name).join(" "), text).replace(TERM, " ");

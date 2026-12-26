@@ -17,6 +17,8 @@ export interface ChatsProps {
   current?: string | undefined;
   /** What the address asks to show (`/chat?show=waiting`, from the Feed). */
   show?: ChatShow | undefined;
+  /** Counts what was done to a chat beside the list: the list reads again when it changes. */
+  changes?: number | undefined;
   onOpen: (chat: ChatEntry) => void;
   onNew: () => void;
 }
@@ -24,7 +26,7 @@ export interface ChatsProps {
 /** The list as it was left, with the computer it is about. */
 let left: { computer: string; ui: ChatsUi } | null = null;
 
-export function Chats({ current, show, onOpen, onNew }: ChatsProps) {
+export function Chats({ current, show, changes = 0, onOpen, onNew }: ChatsProps) {
   const { transport, state: link } = useConnection();
   const { state: computers, current: here } = useComputers();
   const api = useMemo(() => (transport ? createChatsApi(transport) : null), [transport]);
@@ -54,6 +56,13 @@ export function Chats({ current, show, onOpen, onNew }: ChatsProps) {
   });
   useRefreshOnReturn(active, refresh);
   useRefreshOnLink(link === "connected", refresh);
+  const seen = useRef(changes);
+  useEffect(() => {
+    if (seen.current !== changes) {
+      seen.current = changes;
+      refresh();
+    }
+  }, [changes, refresh]);
 
   const [ui, dispatch] = useReducer(chatsReducer, undefined, () => ({
     ...initialChatsUi,

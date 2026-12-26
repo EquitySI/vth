@@ -77,6 +77,3 @@ export function foundIn(chats: ChatList | null, agents: AgentsView | null, query
     agents: (agents?.items ?? []).filter((agent) => [agent.name, agent.description].some((text) => text.toLowerCase().includes(needle))).slice(0, FOUND),
   };
 }
-
-/** The address of a new chat, with words for its composer: they wait for Send. */
-export const newChatWith = (draft?: string): string => (draft ? `/chat?new=1&draft=${encodeURIComponent(draft)}` : "/chat?new=1");

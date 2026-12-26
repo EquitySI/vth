@@ -40,7 +40,7 @@ let pc: ReturnType<typeof botsPc>;
 beforeEach(() => {
   jest.clearAllMocks();
   pc = botsPc();
-  (useConnection as jest.Mock).mockReturnValue({ state: "connected", transport: pc.transport });
+  (useConnection as jest.Mock).mockReturnValue({ state: "connected", transport: pc.transport, pairing: { deviceId: "d_1", deviceName: "Pixel 8", serverName: "workstation", host: "192.168.1.20", port: 8765, pairedAt: "2026-12-01T00:00:00Z" } });
   (useLocalSearchParams as jest.Mock).mockReturnValue({});
   setWidth(390);
 });
@@ -120,6 +120,13 @@ describe("the Chat routes", () => {
     await show(<ChatRoute />);
 
     expect(await screen.findByText("Momentum in the large caps.")).toBeTruthy();
+  });
+
+  it("/chat?new=1 starts a new one", async () => {
+    params({ new: "1", draft: "How is paper?" });
+    await show(<ChatRoute />);
+
+    expect((await screen.findByLabelText("Message")).props.value).toBe("How is paper?");
   });
 
   it("/chat/<session> opens that chat too", async () => {

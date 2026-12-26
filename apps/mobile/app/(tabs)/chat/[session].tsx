@@ -8,7 +8,7 @@ export default function SessionRoute() {
   const { session } = useLocalSearchParams<{ session?: string }>();
   return (
     <InTabs>
-      <ChatScreen selected={session} />
+      <ChatScreen address={{ session }} />
     </InTabs>
   );
 }

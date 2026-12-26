@@ -148,6 +148,7 @@ export {
 export { PaneHint } from "./panehint";
 export { Avatar, type AvatarProps } from "./avatar";
 export { HarnessBadge } from "./harnessbadge";
+export { ChatPage, ChatStart, ModelButton } from "./appchat";
 export { NeedsBell, RowMark, WorkMark } from "./workmark";
 export { ReorderList, type ReorderItem, type ReorderListProps } from "./reorderlist";
 export { Popover, PopoverList, PopoverNote, PopoverRow, type PopoverProps, type PopoverRowProps } from "./popover";

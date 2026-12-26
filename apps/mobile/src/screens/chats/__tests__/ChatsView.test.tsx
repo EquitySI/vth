@@ -114,7 +114,7 @@ describe("chats", () => {
     await inWays({ state: full(asks), news: "Home waits for you." }, ({ t }) => {
       const news = screen.getByText(t("Home waits for you.", "Trang chủ đang chờ bạn."));
       expect(news.props.accessibilityLiveRegion).toBe("polite");
-      expect(textOf(rowsOf(t("Active now", "Đang hoạt động"))[0]!)).toContain("Home");
+      expect(textOf(rowsOf(t("Active now", "Đang hoạt động"))[0]!)).toContain(t("Home", "Trang chủ"));
     });
   });
 
@@ -153,7 +153,7 @@ describe("chats", () => {
       expect(screen.getByText(t("1 of 8 chats", "1 trên 8 chat"))).toBeTruthy();
       expect(screen.getByRole("button", { name: /Sample of five/ })).toBeTruthy();
       expect(screen.queryByRole("button", { name: /Morning check/ })).toBeNull();
-      expect(screen.getByRole("button", { name: t("Clear filters", "Xóa bộ lọc") })).toBeTruthy();
+      expect(screen.getByRole("button", { name: t("Clear filters", "Bỏ lọc") })).toBeTruthy();
     });
   });
 
@@ -167,7 +167,7 @@ describe("chats", () => {
   it("chats no-match", async () => {
     await inWays({ state: full(READY_CHATS), did: [{ type: "query", value: "zzz" }] }, ({ t }) => {
       expect(screen.getByText(t("No chat matches", "Không có chat nào khớp"))).toBeTruthy();
-      expect(screen.getByRole("button", { name: t("Clear filters", "Xóa bộ lọc") })).toBeTruthy();
+      expect(screen.getByRole("button", { name: t("Clear filters", "Bỏ lọc") })).toBeTruthy();
     });
   });
 
@@ -175,7 +175,7 @@ describe("chats", () => {
     await inWays({ state: full(READY_CHATS), current: "s_home" }, ({ width }) => {
       expect(screen.getByText("The chat s_home")).toBeTruthy();
       // The chat covers the list on a phone and stands beside it on a tablet, with its row marked.
-      expect(screen.queryAllByRole("button", { name: /Home/, selected: true })).toHaveLength(width === LANDSCAPE ? 1 : 0);
+      expect(screen.queryAllByRole("button", { name: /Home|Trang chủ/, selected: true })).toHaveLength(width === LANDSCAPE ? 1 : 0);
     });
   });
 });
@@ -186,7 +186,7 @@ describe("chats of a computer with an older vth", () => {
       expect(screen.queryByLabelText(t("Active now", "Đang hoạt động"))).toBeNull();
       expect(rowOf("Morning check")).toContain("Researcher");
       expect(rowOf("Morning check")).not.toContain(t("Done", "Xong"));
-      expect(screen.getAllByRole("button", { name: /Morning|February|Home|Walk|Dataset|slippage/ })).toHaveLength(7);
+      expect(screen.getAllByRole("button", { name: /Morning|February|Home|Trang chủ|Walk|Dataset|slippage/ })).toHaveLength(7);
       expect(screen.queryByRole("button", { name: t("Filter chats", "Lọc chat") })).toBeNull();
     });
   });

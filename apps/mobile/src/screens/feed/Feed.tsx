@@ -5,6 +5,7 @@ import { useConnection } from "../../connection/provider";
 import type { ScreenState } from "../../design/contract/common";
 import { useAlertCounts } from "../../features/alerts/AlertCountsProvider";
 import { useComputers, useNamedComputer } from "../app-shell/computers";
+import { newChatAddress } from "../chat/newChat";
 import { CHATS_MS } from "../chats/chats";
 import { useActive } from "../shared/active";
 import { nowIso, unpaired, useRefreshOnLink, useRefreshOnReturn } from "../shared/refresh";
@@ -12,7 +13,7 @@ import { useResource } from "../shared/resource";
 import { useHalt } from "../trading-shared/useHalt";
 import { useLiveApi } from "../trading-shared/useLiveApi";
 import { FeedView, type FeedHandlers } from "./FeedView";
-import { CARD_ROWS, FEED_MS, newChatWith, type FeedData, type StartUi } from "./feed";
+import { CARD_ROWS, FEED_MS, type FeedData, type StartUi } from "./feed";
 
 // The container of the Feed: the chats, the agents, the unread alerts and the accounts of the computer the app is on, each read
 // on its own when the Feed opens, on return, and again while it is in front (Spec 30 section 6.8). Halt is the one of Live.
@@ -83,7 +84,7 @@ export function Feed({ onOpen }: { onOpen: (address: string) => void }) {
       }
     },
     onStart: setStart,
-    onNewChat: (draft) => leave(newChatWith(draft)),
+    onNewChat: (draft) => leave(newChatAddress(draft)),
     onPair: () => leave("/pair"),
   };
   return <FeedView data={data} current={current} halt={halt} start={start} handlers={handlers} />;

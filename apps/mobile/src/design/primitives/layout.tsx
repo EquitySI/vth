@@ -48,7 +48,12 @@ export interface ScreenProps {
 }
 
 /** The computer the app is on, as a whole touch target whose text lines up with the title above it. */
-function HostLine({ host }: { host: ShellHost }) {
+export function HostLine() {
+  const { host } = useShellSlots();
+  return host ? <HostText host={host} /> : null;
+}
+
+function HostText({ host }: { host: ShellHost }) {
   const colors = useColors();
   const t = useT();
   const words = { color: colors.text.muted, fontSize: app.context } as const;
@@ -126,7 +131,7 @@ export function Screen({ title, subtitle, back, aside, large, status, host, dock
             {title}
           </NativeText>
           {host && slots.host ? (
-            <HostLine host={slots.host} />
+            <HostLine />
           ) : status ? (
             <Dot
               tone={status.tone}

@@ -1,28 +1,17 @@
 import type { ErrorView } from "../../design/contract/common";
-import type { ChatMessageRow, ChatSearchHit, ChatSession, ChatTurn, ChatView, HarnessChoice, TurnUsage } from "../../design/contract/chat";
+import type { ChatMessageRow, ChatSession, ChatTurn, ChatView, SendResult, TurnUsage } from "../../design/contract/chat";
 import { IDLE_TURN } from "../../design/contract/chat";
 import type { TurnReceipt } from "./format";
 
-// The state of the Chat page that is not data: the search of the session dropdown, the draft and the picked harness
-// and model of each chat, the turn this client sends, and the three questions (New chat, Rename, Delete). The open
-// chat and the attached page are not here: they are in the address. Pure, so the gallery builds a state with it and
-// a test checks it. The helpers at the end change a ChatView the way a live event or a send does.
+// The state of an open chat that is not data: the draft and the picked harness and model of each chat, the turn this
+// client sends, and the two questions (Rename, Delete). The open chat is not here: it is in the address. The helpers at the end change a ChatView the way a live event or a send does.
 
 /** The longest message `chat send` takes (Spec 30 section 6.10.9); the counter shows from COUNTER_FROM. */
 export const SEND_LIMIT = 65_536;
 export const COUNTER_FROM = 60_000;
-/** A search needs this many characters and runs this long after the last key (Spec 29 section 5.3). */
-export const SEARCH_MIN = 2;
-export const SEARCH_DELAY_MS = 300;
 export const TITLE_LIMIT = 200;
 /** The title a chat has until its first message names it. */
 export const NEW_TITLE = "New chat";
-
-export type SearchState =
-  | { status: "idle" }
-  | { status: "loading"; query: string }
-  | { status: "ready"; query: string; hits: ChatSearchHit[] }
-  | { status: "error"; query: string; message: string };
 
 /** The turn this client sent: it belongs to one chat, and `text` is what to send again after a failure. */
 export interface LocalTurn {
@@ -31,18 +20,6 @@ export interface LocalTurn {
   turn: ChatTurn;
   /** Counted from `start` while the turn streams. */
   seconds: number;
-}
-
-export interface NewChatForm {
-  kind: "new";
-  /** The bot to talk to, or "" for a plain chat. */
-  bot: string;
-  /** A plain chat's harness; a bot has its own. */
-  harness: string;
-  /** Null while `chat harnesses list` is loading. */
-  harnesses: HarnessChoice[] | null;
-  sending: boolean;
-  refusal: string | null;
 }
 
 export interface RenameForm {
@@ -64,11 +41,58 @@ export interface DeleteForm {
   refusal: string | null;
 }
 
-export type ChatDialog = NewChatForm | RenameForm | DeleteForm;
+/** A message this device sent and the reply to it. It belongs to no screen: going back to the list or to another place does
+ * not end it, and the chat shows it again when it opens. */
+export interface Reply {
+  /** Empty until the computer has said which chat it made. */
+  session: string;
+  text: string;
+  sentAt: number;
+  soFar: string;
+  /** null while it is on its way. */
+  endedAt: number | null;
+  stopped: boolean;
+  result: Promise<SendResult>;
+  stop: () => void;
+  /** Tells what is written so far, until the answer is called. */
+  follow: (onDelta: (soFar: string) => void) => () => void;
+}
+
+export function replyTo(session: string, text: string, send: (onDelta: (soFar: string) => void, signal: AbortSignal) => Promise<SendResult>): Reply {
+  const controller = new AbortController();
+  const listeners = new Set<(soFar: string) => void>();
+  const onDelta = (soFar: string) => {
+    reply.soFar = soFar;
+    listeners.forEach((listener) => listener(soFar));
+  };
+  const over = () => {
+    reply.endedAt = Date.now();
+  };
+  const result = send(onDelta, controller.signal);
+  const reply: Reply = {
+    session,
+    text,
+    sentAt: Date.now(),
+    soFar: "",
+    endedAt: null,
+    stopped: false,
+    result,
+    stop: () => {
+      reply.stopped = true;
+      controller.abort();
+    },
+    follow: (listener) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+  result.then(over, over);
+  return reply;
+}
+
+export type ChatDialog = RenameForm | DeleteForm;
 
 export interface ChatUi {
-  query: string;
-  search: SearchState;
   /** What is typed in each chat, by session id. */
   drafts: Record<string, string>;
   /** The harness and model picked for a chat, as "harness:model", by session id; unset is the session's own. */
@@ -79,7 +103,7 @@ export interface ChatUi {
   dialog: ChatDialog | null;
 }
 
-export const initialChatUi: ChatUi = { query: "", search: { status: "idle" }, drafts: {}, engines: {}, local: null, receipts: {}, dialog: null };
+export const initialChatUi: ChatUi = { drafts: {}, engines: {}, local: null, receipts: {}, dialog: null };
 
 /** What outlives the page: going to look at the attached page and back keeps what was typed and picked. */
 export type ChatMemory = Pick<ChatUi, "drafts" | "engines" | "receipts">;
@@ -89,33 +113,20 @@ export function rememberedUi(memory: ChatMemory | undefined): ChatUi {
 }
 
 export type ChatAction =
-  | { type: "query"; value: string }
-  | { type: "found"; query: string; hits: ChatSearchHit[] }
-  | { type: "searchFailed"; query: string; message: string }
   | { type: "draft"; session: string; value: string }
   | { type: "engine"; session: string; value: string }
-  | { type: "sending"; session: string; text: string }
+  | { type: "following"; reply: Reply }
   | { type: "delta"; text: string }
   | { type: "tick" }
   | { type: "done"; reply: string; usage: TurnUsage | null }
   | { type: "failed"; message: string }
   | { type: "cancelled" }
-  | { type: "dismissTurn" }
-  | { type: "openNew"; bot: string }
-  | { type: "newBot"; bot: string }
-  | { type: "newHarness"; harness: string }
-  | { type: "harnesses"; harnesses: HarnessChoice[] }
   | { type: "openRename"; id: string; title: string }
   | { type: "renameTitle"; title: string }
   | { type: "openDelete"; id: string; title: string; messages: number }
   | { type: "dialogSending" }
   | { type: "dialogRefused"; message: string }
   | { type: "closeDialog" };
-
-/** A search is wanted once the query has SEARCH_MIN characters that are not spaces. */
-export function searchWanted(query: string): boolean {
-  return query.trim().length >= SEARCH_MIN;
-}
 
 export type SendProblem = "empty" | "too-long" | null;
 
@@ -129,11 +140,6 @@ export function sendProblem(text: string): SendProblem {
 /** The counter shows from 60 000 characters, so a person writing a long message sees the limit coming. */
 export function counterShown(text: string): boolean {
   return text.length >= COUNTER_FROM;
-}
-
-/** The first ready harness: where a new plain chat starts. */
-export function firstReady(harnesses: readonly HarnessChoice[]): string {
-  return harnesses.find((harness) => harness.ready)?.name ?? "";
 }
 
 export function titleProblem(title: string): string | null {
@@ -154,26 +160,14 @@ function localTurn(ui: ChatUi, change: Partial<ChatTurn>): ChatUi {
 
 export function chatReducer(ui: ChatUi, action: ChatAction): ChatUi {
   switch (action.type) {
-    case "query":
-      return {
-        ...ui,
-        query: action.value,
-        search: searchWanted(action.value) ? { status: "loading", query: action.value.trim() } : { status: "idle" },
-      };
-    case "found":
-      return action.query === ui.query.trim() ? { ...ui, search: { status: "ready", query: action.query, hits: action.hits } } : ui;
-    case "searchFailed":
-      return action.query === ui.query.trim() ? { ...ui, search: { status: "error", query: action.query, message: action.message } } : ui;
     case "draft":
       return { ...ui, drafts: { ...ui.drafts, [action.session]: action.value } };
     case "engine":
       return { ...ui, engines: { ...ui.engines, [action.session]: action.value } };
-    case "sending":
-      return {
-        ...ui,
-        drafts: { ...ui.drafts, [action.session]: "" },
-        local: { session: action.session, text: action.text, turn: { state: "sending", text: "", error: null }, seconds: 0 },
-      };
+    case "following": {
+      const { session, text, soFar, sentAt, endedAt } = action.reply;
+      return { ...ui, local: { session, text, turn: { state: soFar === "" ? "sending" : "streaming", text: soFar, error: null }, seconds: Math.floor(((endedAt ?? Date.now()) - sentAt) / 1_000) } };
+    }
     case "delta":
       return localTurn(ui, { state: "streaming", text: action.text });
     case "tick":
@@ -188,22 +182,6 @@ export function chatReducer(ui: ChatUi, action: ChatAction): ChatUi {
       return localTurn(ui, { state: "failed", error: action.message });
     case "cancelled":
       return localTurn(ui, { state: "cancelled" });
-    case "dismissTurn":
-      return { ...ui, local: null };
-    case "openNew":
-      return { ...ui, dialog: { kind: "new", bot: action.bot, harness: "", harnesses: null, sending: false, refusal: null } };
-    case "newBot": {
-      const form = inDialog(ui, "new");
-      return form ? { ...ui, dialog: { ...form, bot: action.bot, refusal: null } } : ui;
-    }
-    case "newHarness": {
-      const form = inDialog(ui, "new");
-      return form ? { ...ui, dialog: { ...form, harness: action.harness, refusal: null } } : ui;
-    }
-    case "harnesses": {
-      const form = inDialog(ui, "new");
-      return form ? { ...ui, dialog: { ...form, harnesses: action.harnesses, harness: form.harness === "" ? firstReady(action.harnesses) : form.harness } } : ui;
-    }
     case "openRename":
       return { ...ui, dialog: { kind: "rename", id: action.id, title: action.title, current: action.title, sending: false, refusal: null } };
     case "renameTitle": {
@@ -291,12 +269,4 @@ export function turnOf(view: ChatView, local: LocalTurn | null): ChatTurn {
     return local.turn;
   }
   return id === null ? IDLE_TURN : view.turn;
-}
-
-/** The chat whose turn this client is running, when it is not the open one: the open chat's composer waits. */
-export function runningElsewhere(view: ChatView, local: LocalTurn | null): ChatSession | null {
-  if (!local || (local.turn.state !== "sending" && local.turn.state !== "streaming") || local.session === view.active?.session.id) {
-    return null;
-  }
-  return view.sessions.find((session) => session.id === local.session) ?? null;
 }

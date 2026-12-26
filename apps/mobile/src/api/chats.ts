@@ -1,20 +1,25 @@
 /**
- * The reads of the Feed and the Chats list (Spec 30 sections 6.10.2 and 6.10.9): the chats of every agent with what each one is
+ * The reads of the Feed, the Chats list and New chat (Spec 30 sections 6.10.2 and 6.10.9): the chats of every agent with what each one is
  * doing, the agents, and the newest unread alerts. Each is a call of its own, so one that fails empties only its part.
  */
 import type { AgentRow, AgentStatus, AgentsView, AvatarArt } from "../design/contract/agents";
 import type { AlertsList } from "../design/contract/alerts";
 import { byUrgency, type ChatEntry, type ChatList } from "../design/contract/chatList";
+import type { HarnessModel, HarnessRow, HarnessState } from "../design/contract/providers";
 import { argv } from "./argv";
 import { SESSIONS, read } from "./bots";
 import type { Transport } from "./transport";
-import type { BotInfo, BotsList, ChatSession, ChatWork } from "./types";
+import type { BotInfo, BotsList, ChatSession, ChatWork, HarnessInfo, ModelInfo, ModelsResult } from "./types";
 
 export interface ChatsApi {
   sessions(signal?: AbortSignal): Promise<ChatSession[]>;
   agents(signal?: AbortSignal): Promise<AgentsView>;
   /** The newest alerts nobody read yet. */
   unread(limit: number, signal?: AbortSignal): Promise<AlertsList>;
+  /** What a new chat can answer with. */
+  harnesses(signal?: AbortSignal): Promise<HarnessRow[]>;
+  /** The models of one harness, each with its reasoning levels. The computer may have to start the harness to ask it. */
+  models(harness: HarnessRow, signal?: AbortSignal): Promise<HarnessModel[]>;
 }
 
 function statusOf(bot: BotInfo): AgentStatus {
@@ -84,10 +89,40 @@ export function chatListOf(sessions: readonly ChatSession[], agents: AgentsView 
   return { items: items.sort(byUrgency), silent: [], states: sessions.length === 0 || sessions.some((session) => session.work !== undefined) };
 }
 
+function harnessStateOf(info: HarnessInfo): HarnessState {
+  if (info.status === "disabled" || !info.enabled) {
+    return "off";
+  }
+  if (info.status !== "ready" || !info.detected || info.state === "not-installed") {
+    return "missing";
+  }
+  return info.state === "needs-login" ? "sign-in" : "ready";
+}
+
+export function harnessRowOf(info: HarnessInfo): HarnessRow {
+  const levels = info.efforts ?? [];
+  const own = info.default_effort ?? null;
+  return {
+    id: info.name,
+    name: info.display_name,
+    state: harnessStateOf(info),
+    models: (info.models ?? []).map((model) => ({ id: model.id, name: model.name, note: null, isDefault: model.is_default, levels, defaultLevel: own !== null && levels.includes(own) ? own : null })),
+  };
+}
+
+/** The list of `chat models` says more than the harness's row: a line for each model and the levels of its own. */
+function modelOf(model: ModelInfo, known: HarnessRow): HarnessModel {
+  const own = known.models[0]?.defaultLevel ?? null;
+  const levels = model.reasoning_levels ?? [];
+  return { id: model.id, name: model.name, note: model.description || null, isDefault: model.is_default, levels, defaultLevel: own !== null && levels.includes(own) ? own : null };
+}
+
 export function createChatsApi(transport: Transport): ChatsApi {
   return {
     sessions: async (signal) => (await read<{ items?: ChatSession[] }>(transport, argv.chatSessionsList(SESSIONS), signal)).items ?? [],
     agents: async (signal) => ({ items: ((await read<BotsList>(transport, argv.botsList(), signal)).items ?? []).map(agentOf) }),
     unread: (limit, signal) => read<AlertsList>(transport, argv.alertsList({ unread: true, limit }), signal),
+    harnesses: async (signal) => ((await read<{ items?: HarnessInfo[] }>(transport, argv.chatHarnessesList(), signal)).items ?? []).map(harnessRowOf),
+    models: async (harness, signal) => ((await read<ModelsResult>(transport, argv.chatModels(harness.id), signal)).items ?? []).map((model) => modelOf(model, harness)),
   };
 }

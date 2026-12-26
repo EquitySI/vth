@@ -474,7 +474,6 @@ function SearchInput({ search, soft }: { search: { label: string; value: string;
         autoCapitalize="none"
         placeholder={search.label}
         placeholderTextColor={colors.text.muted}
-        translate="no"
         value={search.value}
         onChangeText={search.onChange}
         style={{ color: colors.text.default, flex: 1, fontSize: scale.md, minHeight: target.touch, minWidth: 0, padding: 0 }}

@@ -19,6 +19,8 @@ import {
   Button,
   Card,
   ChatLayout,
+  ChatPage,
+  ChatStart,
   Checkbox,
   ChoiceGroups,
   Code,
@@ -63,6 +65,7 @@ import {
   NeedsBell,
   Notice,
   Palette,
+  ModelButton,
   PaneHint,
   Panes,
   PaneProvider,
@@ -247,6 +250,13 @@ export const GALLERY: Record<string, () => ReactElement> = {
   Panes: () => <Panes main={body} side={body} sideLabel="Side" placement="below" />,
   PaneProvider: () => <PaneProvider focused>{body}</PaneProvider>,
   Parts: () => <Parts items={["a", "b"]} />,
+  ChatPage: () => (
+    <ChatPage title="New chat" back={{ label: "Chats", onPress: noop }}>
+      <Plain>What is said</Plain>
+    </ChatPage>
+  ),
+  ChatStart: () => <ChatStart name="Researcher" greeting="How can I help?" agentLabel="Change who answers" onAgent={noop} suggestions={["How did paper do overnight?"]} onSuggestion={noop} />,
+  ModelButton: () => <ModelButton model="Sonnet 5.5" level="Medium" onPress={noop} />,
   PaneHint: () => <PaneHint icon="message" title="Choose a chat">It opens here.</PaneHint>,
   Popover: () => <Popover label="Jobs" icon="bell" text="Jobs" title="Jobs" open onOpenChange={noop}>{body}</Popover>,
   PopoverList: () => <PopoverList label="Jobs">{body}</PopoverList>,

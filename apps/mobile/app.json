@@ -3,7 +3,7 @@
     "name": "VectorTrading",
     "slug": "vectortrading",
     "version": "0.1.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "scheme": "vtpair",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,

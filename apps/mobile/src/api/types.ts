@@ -244,6 +244,12 @@ export interface HarnessInfo {
   extra_args: string[];
   login_hint?: string | null;
   last_turn?: { ok: boolean; at: string; code: string | null; message: string | null } | null;
+  /** The rest is not sent by an older computer. */
+  state?: "ready" | "needs-login" | "not-installed";
+  models?: { id: string; name: string; is_default: boolean }[];
+  /** The reasoning levels of its models together. */
+  efforts?: string[];
+  default_effort?: string | null;
 }
 
 export interface ModelInfo {
