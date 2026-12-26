@@ -150,9 +150,9 @@ class World:
         """A poll of a test is slept; a pause of a session only moves the two clocks."""
         if self.story is not None:
             return self._pass(max(seconds, 20.0))  # a busy PC sleeps longer
+        self.ahead += timedelta(seconds=seconds)
         if seconds > 0.05:
             self.slept += seconds
-            self.ahead += timedelta(seconds=seconds)
             seconds = 0.0005
         time.sleep(seconds)
 

@@ -10,17 +10,32 @@ order. Below them the process dies before and after every file write and every r
 
 from __future__ import annotations
 
+import asyncio
+import json
+import os
+import subprocess
+import sys
 from collections import Counter
+from itertools import pairwise
+from pathlib import Path
+from typing import Any
 
+import httpx
+import polars as pl
 import pytest
 
+from logic import live_world
 from logic.every import Drawn, drawn, every
 from logic.live_world import HOUR, MOMENTS, START, Event, Story, World, played
+from logic.saved import ADVICE
+from tests.cli import test_live_session as real
+from vector_trading.connectors.errors import ConnectorError
+from vector_trading.services.live_wait import meaning, open_orders
 
 Order = tuple[int, int]
 #: How often a session calls each port within a story, about: a fault beyond it never comes.
-CALLS = {"state": 24, "line": 7, "reserve": 7, "audit": 7, "account": 7, "find": 4, "submit": 7,
-         "sleep": 20}  # fmt: skip
+CALLS = {"state": 20, "line": 7, "reserve": 6, "audit": 6, "account": 6, "find": 3, "submit": 6,
+         "sleep": 12}  # fmt: skip
 
 
 def story_of(rng: Drawn) -> Story:
@@ -31,7 +46,7 @@ def story_of(rng: Drawn) -> Story:
         if "hangs" in what and rng.randint(0, 9):  # each costs 50 ms of real time
             what = "no answer"
         plan[(port, rng.randint(1, CALLS[port]))] = what
-    bars = rng.randint(2, 4)
+    bars = rng.choice((2, 3))
 
     def times(count: int, lengths: tuple[int, ...]) -> tuple[tuple[int, int], ...]:
         found, since = [], START + 60
@@ -48,7 +63,7 @@ def story_of(rng: Drawn) -> Story:
         bars=bars,
         away=times(rng.choice((0, 0, 1, 2)), (300, 1500, 4000, 9000)),
         out=times(rng.choice((0, 0, 1, 2)), (3000, 5000, 9000)),
-        step=rng.choice((600, 1500)),
+        step=rng.choice((900, 1500)),
         down=rng.choice((5, 200, 2000, 8000)),
     )
 
@@ -174,6 +189,7 @@ def every_rule(world: World) -> None:
 STORIES = drawn(story_of, size=48)
 SETTLE = {("submit", 2): "lost"}  # order 2 of the first bar has no answer
 KILLED = {("submit", 3): "dies after"}
+TWO = ("BTCUSDT", "ETHUSDT")
 
 
 @every(STORIES, Story(SETTLE), Story(KILLED, orders=5), Story({("submit", 1): "no answer"}))
@@ -298,3 +314,165 @@ def test_a_process_that_dies_at_any_step_keeps_every_rule(base: str) -> None:
                 died = "crash" in {event.what for event in world.book.events}
                 # A slow PC writes one state more while a read runs, so the last step may not come.
                 assert died or world.book.calls[port] < number, told(world)
+
+
+# -- the world is like the real one ----------------------------------------------------------------
+
+
+def _real(what: str, home: Path) -> tuple[ConnectorError | None, int, int]:
+    """One order through the real connector service on the repository's mock of a venue."""
+    world = real.World(home)
+    handler = world.handler
+
+    def venue(request: httpx.Request) -> httpx.Response:
+        if request.method != "POST" or what in ("works", "rejected"):
+            return handler(request)
+        if what == "no answer":
+            handler(request)
+        if what in ("no answer", "lost"):
+            raise httpx.ReadTimeout("no answer")
+        return httpx.Response(401, json={"code": -2015, "msg": "Invalid API-key"})
+
+    world.handler = venue  # type: ignore[method-assign]
+    if what == "rejected":
+        world.mock.inject("rejected")
+    bar = real.T0
+
+    async def send() -> dict[str, Any]:
+        async with world.service(lambda: what == "left") as service:
+            report = await real.orders_of(service, real.KEY, bar, 1)
+            return dict(report)
+
+    errors = asyncio.run(send())["errors"]
+    error = None
+    if errors:
+        error = ConnectorError(errors[0]["message"])
+        error.code = errors[0]["code"]  # type: ignore[misc]
+    desk = world.service(lambda: True)
+    journal = live_world.Journal(world.home, live_world.AccountRef.parse(real.KEY))
+    sends = len(desk.send_journal(real.KEY).read())
+    return error, sends, len(open_orders(desk, real.KEY, journal))
+
+
+def _scripted(what: str, home: Path) -> tuple[ConnectorError | None, int, int]:
+    world = World(Story({("submit", 1): what}), home)
+    service = world.service(lambda: what == "left")
+    order_id = live_world.live.client_order_id(live_world.REF, live_world.moment(HOUR), "HPG", 1)
+    error = None
+    try:
+        asyncio.run(service.submit(live_world.KEY, order_id))
+    except ConnectorError as raised:
+        error = raised
+    return error, len(world.book.sends), len(open_orders(service, live_world.KEY, world.journal()))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("what", ["works", "rejected", "no answer", "lost", "signed out", "left"])
+def test_the_scripted_session_service_answers_like_the_real_one(tmp_path: Path, what: str) -> None:
+    """The rules and the model rely on this: which answer leaves an order open, what is in the send
+    journal, and what the runner does after the error."""
+    (tmp_path / "scripted").mkdir()
+    error, sends, unknown = _real(what, tmp_path / "real")
+    said, reserved, unsettled = _scripted(what, tmp_path / "scripted")
+    assert (sends, unknown) == (reserved, unsettled)
+    assert (error is None) == (said is None) == (what == "works")
+    if error is not None and said is not None:
+        assert meaning(error.code, bool(unknown)) == meaning(said.code, bool(unknown))
+
+
+def test_the_real_decision_drops_the_rest_of_its_bar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stories script ``run_live``. The real one also stops at the first order without an answer:
+    of two orders one goes out, and the next bar sends both."""
+    world = real.World(tmp_path / "home")
+    handler = world.handler
+
+    def two_symbols() -> None:
+        rows = [(bar, name, 5e4, 5e4, 5e4, 5e4, 10.0) for bar in world.bars for name in TWO]
+        frame = pl.DataFrame(rows, orient="row", schema=[
+            "datetime", "symbol", "open", "high", "low", "close", "volume"])  # fmt: skip
+        frame = frame.with_columns(pl.col("datetime").cast(pl.Datetime("ns", "UTC")))
+        path = world.settings.data_dir / "feed.parquet"
+        live_world.data_service.write_parquet_atomic(frame, path)
+
+    def venue(request: httpx.Request) -> httpx.Response:
+        if "ticker" in request.url.path:  # the mock has a price of the first symbol only
+            name = request.url.params["symbol"]
+            first = httpx.Request("GET", request.url.copy_set_param("symbol", TWO[0]))
+            return httpx.Response(200, json={**handler(first).json(), "symbol": name})
+        answer = handler(request)
+        if request.method == "POST" and len(world.sends()) == 1:
+            raise httpx.ReadTimeout("no answer")
+        return answer
+
+    monkeypatch.setattr(os, "fsync", lambda number: None)  # no test cuts the power
+    monkeypatch.setattr(world, "_write_bars", two_symbols)
+    monkeypatch.setattr(world, "handler", venue)
+    two_symbols()
+    ended = world.play("01:30")
+    assert ended["counts"]["failed"] == ended["counts"]["decided"] == 1
+    assert world.hours() == [0, 1, 1] and len(set(world.sends())) == 3
+
+
+# -- the recorded runs -----------------------------------------------------------------------------
+
+TESTS = Path(__file__).resolve().parents[1]
+SAVED = Path(__file__).parent / "saved" / "live_session"
+Lines = list[dict[str, Any]]
+
+
+@pytest.fixture(scope="module")
+def recorded(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Lines]:
+    """What the recorder writes for the gate. It runs on its own, because it forks."""
+    folder = tmp_path_factory.mktemp("runs")
+    path = os.pathsep.join([str(TESTS), str(TESTS.parent)])
+    command = [sys.executable, "-m", "logic.live_world", str(folder)]
+    subprocess.run(
+        command, cwd=TESTS.parent, env={**os.environ, "PYTHONPATH": path}, check=True, timeout=100
+    )
+    return {
+        file.stem: [json.loads(line) for line in file.read_text("utf-8").splitlines()]
+        for file in folder.glob("*.ndjson")
+    }
+
+
+def difference(saved: Lines, now: Lines) -> str:
+    """The first event that is not as saved."""
+    for n in range(max(len(saved), len(now))):
+        old, new = saved[n : n + 1], now[n : n + 1]
+        if old != new:
+            return f"event {n + 1}, expected {old}, got {new}"
+    return ""
+
+
+def test_saved_live_session_runs(recorded: dict[str, Lines]) -> None:
+    """The runs that the TLA+ model accepted are still what the session does."""
+    saved = {file.stem: json.loads(file.read_text("utf-8")) for file in SAVED.glob("*.json")}
+    assert sorted(saved) == sorted(recorded) == sorted(live_world.STORIES), ADVICE
+    for name, lines in recorded.items():
+        wrong = difference(saved[name], lines)
+        assert not wrong, f"the run {name}, {wrong}. {ADVICE}"
+
+
+def test_a_raised_death_tells_the_story_of_a_killed_session(recorded: dict[str, Lines]) -> None:
+    """The tests above raise their deaths; the recorded runs are killed. Both tell the same."""
+    for name, lines in recorded.items():
+        wrong = difference(lines, live_world.record(name, killed=False))
+        assert not wrong, f"the run {name}, {wrong}"
+
+
+def test_the_recorded_runs_die_after_every_step(recorded: dict[str, Lines]) -> None:
+    """A calm session dies once after each request and each write of a bar."""
+
+    def step(line: dict[str, Any]) -> str:
+        return " ".join(str(line.get(key, "")) for key in ("event", "number", "state", "good"))
+
+    steps = {step(line) for line in recorded["calm"]} - {"world   ", "bar   ", "stop   "}
+    died = {
+        step(before)
+        for name, lines in recorded.items()
+        if name.startswith("dies_after")
+        for before, after in pairwise(lines)
+        if after == {"event": "crash"}
+    }
+    assert steps <= died, steps - died

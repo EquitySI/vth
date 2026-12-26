@@ -135,6 +135,26 @@ class Book:
     start: int = 0
 
 
+def moment(seconds: float) -> datetime:
+    return T0 + timedelta(seconds=seconds)
+
+
+@functools.cache
+def document(since: int, ends: int) -> AccountDocument:
+    """The account signed in at ``since``; the sign-in ends at ``ends``, unless that is below 0."""
+    return AccountDocument(
+        connector=REF.connector,
+        account=REF.account,
+        environment=Environment.SANDBOX,
+        created_at=T0,
+        updated_at=T0,
+        max_order_value=Decimal(1000000),
+        caps_currency="VND",
+        authenticated_at=moment(since),
+        session={} if ends < 0 else {"expires_at": moment(ends).isoformat()},
+    )
+
+
 class World:
     """One account, its files and its venue, over every start of its session."""
 
@@ -147,11 +167,8 @@ class World:
 
     # -- time --
 
-    def moment(self, seconds: float) -> datetime:
-        return T0 + timedelta(seconds=seconds)
-
     def clock(self) -> datetime:
-        return self.moment(self.book.now)
+        return moment(self.book.now)
 
     def monotonic(self) -> float:
         return self.book.now
@@ -225,23 +242,13 @@ class World:
 
     def document(self) -> AccountDocument:
         """The account file: the last sign-in, and when it ends."""
-        now, ends, since = self.book.now, None, -HOUR
+        now, ends, since = self.book.now, -1, -HOUR
         for start, until in self.story.out:
             if until <= now:
                 since = until
-            elif ends is None:
-                ends = self.moment(start)
-        return AccountDocument(
-            connector=REF.connector,
-            account=REF.account,
-            environment=Environment.SANDBOX,
-            created_at=T0,
-            updated_at=T0,
-            max_order_value=Decimal(1000000),
-            caps_currency="VND",
-            authenticated_at=self.moment(since),
-            session={} if ends is None else {"expires_at": ends.isoformat()},
-        )
+            elif ends < 0:
+                ends = start
+        return document(since, ends)
 
     def service(self, abandoned: Any) -> Service:
         return Service(self, abandoned)
@@ -375,6 +382,8 @@ class Service:
             inside = threading.current_thread().name == "live-bar"
             world.note("read", said="decision" if inside else "before")
             await world.ask("account", what)
+            if what != "no number":
+                world.note("shown")
             return {"cash": "NaN" if what == "no number" else "1000000", "positions": []}
 
     async def find_order(self, key: str, order_id: str) -> dict[str, Any] | None:
@@ -431,7 +440,7 @@ class Feed(paper.DatasetFeed):
     def _batches(self) -> list[paper.Batch]:
         last = self.world.newest()
         rows = [("HPG", 1.0, 1.0, 1.0, 1.0, 1.0)]
-        return [paper.Batch(self.world.moment(n * HOUR), rows) for n in range(-2, last + 1)]
+        return [paper.Batch(moment(n * HOUR), rows) for n in range(-2, last + 1)]
 
 
 #: Which class serves an account: the real answer, looked up once and not at every look.
@@ -448,7 +457,7 @@ def ports_of(world: World) -> Iterator[None]:
         if not path.name.endswith(".live.json"):
             return write(path, data)
         with world.port("state"):
-            write(path, data)
+            path.write_bytes(data)  # a story dies before or after a write, never within one
             state = json.loads(data)
             bar, wait = state["bar"], state["wait"]
             number = -1 if bar is None else int(
@@ -472,7 +481,7 @@ def ports_of(world: World) -> Iterator[None]:
             return line
 
     def panel(settings: Any, dataset: str) -> Any:
-        return SimpleNamespace(interval="60m", end=world.moment(world.newest() * HOUR))
+        return SimpleNamespace(interval="60m", end=moment(world.newest() * HOUR))
 
     rows = {"running": True, "items": [{"dataset": "feed", "state": "running"}]}
     patches: list[tuple[Any, str, Any]] = [
@@ -509,14 +518,91 @@ def played(story: Story, *, killed: bool = False) -> Iterator[World]:
 
 # -- the recorded runs -----------------------------------------------------------------------------
 
+AWAY = ((HOUR, HOUR + 1500),)
 STORIES: dict[str, Story] = {
-    "calm": Story(),
-    "dies_after_claim": Story({("state", 5): "dies after"}),
+    "calm": Story(bars=2),
+    "one_order": Story(orders=1, bars=3),
+    "venue_away": Story(bars=2, away=AWAY),
+    "venue_away_too_long": Story(bars=2, away=((HOUR, 2 * HOUR + 60),)),
+    "sign_in_ends": Story(bars=3, out=((HOUR + 1800, 2 * HOUR + 900),)),
+    "sign_in_refused": Story({("submit", 1): "signed out"}, bars=3, out=((2 * HOUR, 3 * HOUR),)),
+    "no_answer_but_there": Story({("submit", 1): "no answer"}, bars=2),
+    "no_answer_and_lost": Story({("submit", 2): "lost"}, bars=2),
+    "no_answer_and_unread": Story({("submit", 1): "lost", ("find", 1): "no answer"}, bars=2),
+    "order_refused": Story({("submit", 1): "rejected"}, bars=2),
+    "submit_hangs": Story({("submit", 2): "hangs"}, bars=2),
+    "decision_cannot_read": Story({("account", 2): "no answer"}, bars=2),
+    "no_number": Story({("account", 1): "no number"}, bars=2),
+    # the ids 1 to 3 once each, 4 and 5 never
+    "dies_after_order_3_of_5": Story({("submit", 3): "dies after"}, orders=5, bars=2),
+    "dies_three_times": Story(
+        {
+            ("reserve", 2): "dies after",
+            ("find", 1): "dies after",
+            ("line", 4): "torn",
+        },
+        bars=3,
+    ),
+    "a_bar_closes_while_it_is_dead": Story({("submit", 1): "dies after"}, bars=3, down=HOUR),
+    # a calm session dies after each request and each write of a bar
+    **{
+        f"dies_after_{port}_{number}": Story({(port, number): "dies after"}, bars=2)
+        for port, count in (("account", 2), ("reserve", 2), ("submit", 2), ("audit", 2))
+        for number in range(1, count + 1)
+    },
+    **{f"dies_after_state_{n}": Story({("state", n): "dies after"}, bars=2) for n in range(1, 11)},
+    **{
+        f"dies_settling_{port}_{n}": Story(
+            {("submit", 1): "no answer", (port, n): "dies after"}, bars=2
+        )
+        for port, n in (("line", 2), ("find", 1), ("line", 3))
+    },
 }
 
 
+def told(world: World) -> list[dict[str, Any]]:
+    """The events of a world in the words of ``proofs/tla/LiveSessionRun.tla``."""
+    story, events = world.story, world.book.events
+    lines: list[dict[str, Any]] = [{"event": "world", "bars": story.bars, "orders": story.orders}]
+    newest, shown, over = 0, (-1, None), True
+    for event, after in zip(events, [*events[1:], None], strict=True):
+        while newest < world.newest(event.at):
+            newest += 1
+            lines.append({"event": "bar", "bar": newest})
+        order = {"bar": event.bar, "number": event.number}
+        if event.what in ("start", "crash"):
+            lines.append({"event": event.what})
+            over = event.what == "crash"
+        elif event.what in ("reserve", "submit", "find", "settled"):
+            lines.append({"event": event.what, **order})
+        elif event.what == "answer":
+            said = {"acked": "acked", "ORDER_REJECTED": "rejected"}.get(event.said, "error")
+            lines.append({"event": "answer", **order, "said": said})
+        elif event.what == "read":
+            good = after is not None and after.what == "shown"
+            name = "read_again" if event.said == "decision" else "read"
+            lines.append({"event": name, "good": good})
+        elif event.what == "state":
+            session, state, _ = event.said
+            if state is not None and (event.bar, state) != shown:
+                shown = (event.bar, state)
+                lines.append({"event": "state", "bar": event.bar, "state": state})
+            if session == "stopped" and not over:
+                lines.append({"event": "stop"})
+                over = True
+    return lines
+
+
+def record(name: str, killed: bool = True) -> list[dict[str, Any]]:
+    """One recorded run; its processes really die."""
+    with played(STORIES[name], killed=killed) as world:
+        return told(world)
+
+
 def main(folder: Path) -> None:
-    raise NotImplementedError
+    for name in STORIES:
+        lines = "".join(json.dumps(line) + "\n" for line in record(name))
+        (folder / f"{name}.ndjson").write_text(lines, encoding="utf-8")
 
 
 if __name__ == "__main__":
