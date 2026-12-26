@@ -5,7 +5,9 @@ import { createHttpTransport } from "../src/api/http";
 import type { Target } from "../src/api/pairing";
 import type { CliEvent, Envelope, Transport } from "../src/api/transport";
 import type { ChatSession, SendResult } from "../src/api/types";
+import { createChatsApi } from "../src/api/chats";
 import { harnessItems, isReady, pickHarness } from "../src/features/chat/harness";
+import { startChat } from "../src/screens/chat/newChat";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, delay, milestone, pairDevice, readSignal, type Phone } from "./client";
@@ -206,6 +208,33 @@ export async function chatStep({ transport, chatText }: Phone): Promise<void> {
   const lastTurn = after.find((h) => h.name === "claude")?.last_turn;
   check(lastTurn?.ok === true, "the claude harness row has no good last_turn after the send");
   milestone("chat: harness last_turn ok", { ok: lastTurn.ok, code: lastTurn.code });
+}
+
+/** A new chat with a chosen harness, model and level, the way New chat makes it: one call, and one chat after it. */
+export async function newChatStep({ transport, chatText }: Phone): Promise<void> {
+  const api = createChatsApi(transport);
+  const claude = (await api.harnesses()).find((harness) => harness.id === "claude");
+  check(claude?.state === "ready", "New chat does not offer the fake claude harness");
+  // A model that is not the one a chat gets when none is named, so the answer shows that the choice arrived.
+  const model = (await api.models(claude)).find((entry) => !entry.isDefault && entry.levels.includes("high"));
+  check(model !== undefined, "the model sheet has no second model with a level");
+
+  const before = await api.sessions();
+  const text = `${chatText} chosen`;
+  const reply = await startChat(transport, text, { harness: claude.id, model: model.id, reasoning: "high" });
+  check(reply.session !== "", "New chat was not told which chat it made");
+  const result = await reply.result;
+  check(result.message.content.includes(text), "the reply of the new chat is another one");
+
+  const after = await api.sessions();
+  const made = after.filter((session) => !before.some((known) => known.id === session.id));
+  check(made.length === 1 && made[0].id === reply.session, `one message made ${made.length} chats`);
+  const { harness, model: chosen, reasoning } = made[0];
+  check(
+    harness === claude.id && chosen === model.id && reasoning === "high",
+    `the new chat answers with ${harness}, ${chosen}, ${reasoning}`
+  );
+  milestone("chat_new", { session_id: reply.session, harness, model: chosen, reasoning });
 }
 
 export async function cancelSteps({ target, pairing, transport, slowText }: Phone): Promise<void> {
