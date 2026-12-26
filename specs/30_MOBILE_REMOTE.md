@@ -1474,8 +1474,8 @@ filled in, from a closed and from a running app, and an invalid one shows the er
 
 #### 6.10.2 Feed (`/(tabs)/index`)
 
-> Built (PH-03, [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the Feed took the place of Home (issues #49, #52, #53), with its cards, the bell and
-> the paper and runs figures. No card shows runs, paper or an example figure.
+> Built (PH-03, [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the Feed took the place of Home (issues #49, #52, #53). Home, its cards for paper and the
+> latest runs and its bell are gone: no card of the Feed shows runs, paper or an example figure.
 
 What the app opens on. Each card is a read of its own, so one that fails says so in its place and the others stay.
 
