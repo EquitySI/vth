@@ -19,6 +19,8 @@ import type { Envelope, Transport } from "../src/api/transport";
 import type { RunsPage } from "../src/api/types";
 import { parseAddress, parsePairLink } from "../src/features/pair/link";
 import {
+  argValue,
+  check,
   checkAudit,
   delay,
   milestone,
@@ -31,20 +33,6 @@ import {
 interface PinnedFetch {
   fetch: typeof fetch;
   peerFingerprints: string[];
-}
-
-function check(condition: unknown, message: string): asserts condition {
-  if (!condition) {
-    throw new Error(message);
-  }
-}
-
-function argValue(name: string): string {
-  const index = process.argv.indexOf(name);
-  if (index < 0 || index + 1 >= process.argv.length) {
-    throw new Error(`missing ${name}`);
-  }
-  return process.argv[index + 1];
 }
 
 function checkServerName(host: string, certificate: PeerCertificate): Error | undefined {

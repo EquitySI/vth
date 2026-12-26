@@ -13,18 +13,38 @@ import {
   type PairingOptions,
   type Target,
 } from "../src/api/pairing";
-import type { Envelope, CliEvent, Transport } from "../src/api/transport";
+import type { Envelope, RunOptions, Transport } from "../src/api/transport";
 import type { RunsPage } from "../src/api/types";
 import type { Pairing } from "../src/connection/store";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-export interface ChatStreamResult {
-  envelope: Envelope;
-  events: CliEvent[];
-  deltas: string[];
-  callId: string | null;
+/** The paired phone the steps act as, and the texts it sends. */
+export interface Phone {
+  home: string;
+  target: Target;
+  pairing: Pairing;
+  transport: Transport;
+  code: string;
+  deviceName: string;
+  platform: "ios" | "android";
+  chatText: string;
+  slowText: string;
+}
+
+export function check(condition: unknown, message: string): asserts condition {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
+
+export function argValue(name: string): string {
+  const index = process.argv.indexOf(name);
+  if (index < 0 || index + 1 >= process.argv.length) {
+    throw new Error(`missing ${name}`);
+  }
+  return process.argv[index + 1];
 }
 
 export function milestone(event: string, fields: Record<string, unknown> = {}): void {
@@ -144,139 +164,21 @@ export async function listRuns(transport: Transport): Promise<RunsPage> {
   return page;
 }
 
-export function waitForEvent(
-  events: CliEvent[],
-  predicate: (event: CliEvent) => boolean,
-  timeoutMs = 15000
-): Promise<CliEvent> {
-  const existing = events.find(predicate);
-  if (existing) {
-    return Promise.resolve(existing);
-  }
-  return new Promise((resolve, reject) => {
-    const started = Date.now();
-    const timer = setInterval(() => {
-      const match = events.find(predicate);
-      if (match) {
-        clearInterval(timer);
-        resolve(match);
-      } else if (Date.now() - started > timeoutMs) {
-        clearInterval(timer);
-        reject(new Error("timed out waiting for a stream event"));
-      }
-    }, 10);
-  });
-}
-
-export async function sendChat(
+/** The error of a command the PC's scope must refuse; a command that goes through is a failure. */
+export async function expectRefused(
   transport: Transport,
-  text: string,
-  harness: string
-): Promise<ChatStreamResult> {
-  const events: CliEvent[] = [];
-  const deltas: string[] = [];
-  const handle = transport.stream(argv.chatSendNew(text, { harness }), (event) => {
-    events.push(event);
-    if (event.event === "delta" && typeof event.text === "string") {
-      deltas.push(event.text);
+  args: string[],
+  options?: RunOptions
+): Promise<RemoteError> {
+  try {
+    await transport.run(args, options);
+  } catch (error) {
+    if (error instanceof RemoteError) {
+      return error;
     }
-  });
-  const callId = await handle.callId;
-  const envelope = await handle.done;
-  return { envelope, events, deltas, callId };
-}
-
-export interface SlowChat {
-  events: CliEvent[];
-  deltas: string[];
-  callId: Promise<string | null>;
-  done: Promise<Envelope>;
-  cancel(): Promise<void>;
-  waitForFirstDelta(): Promise<void>;
-}
-
-export function startSlowChat(transport: Transport, text: string, harness: string): SlowChat {
-  const events: CliEvent[] = [];
-  const deltas: string[] = [];
-  const handle = transport.stream(argv.chatSendNew(text, { harness }), (event) => {
-    events.push(event);
-    if (event.event === "delta" && typeof event.text === "string") {
-      deltas.push(event.text);
-    }
-  });
-  return {
-    events,
-    deltas,
-    callId: handle.callId,
-    done: handle.done,
-    cancel: () => handle.cancel(),
-    waitForFirstDelta: async () => {
-      await waitForEvent(events, (event) => event.event === "delta");
-    },
-  };
-}
-
-export interface DetachedChat extends SlowChat {
-  /** Drops the connection the way a phone that loses its network does: no cancel route. */
-  drop(): void;
-  /** The highest `seq` received so far (Spec 30 section 11.4). */
-  lastSeq(): number;
-}
-
-/** A `chat send` stream; the app's transport starts it detached (Spec 30 section 11.2). */
-export function startDetachedChat(transport: Transport, text: string, harness: string): DetachedChat {
-  const controller = new AbortController();
-  const events: CliEvent[] = [];
-  const deltas: string[] = [];
-  const handle = transport.stream(
-    argv.chatSendNew(text, { harness }),
-    (event) => {
-      events.push(event);
-      if (event.event === "delta" && typeof event.text === "string") {
-        deltas.push(event.text);
-      }
-    },
-    { signal: controller.signal }
-  );
-  handle.done.catch(() => undefined);
-  return {
-    events,
-    deltas,
-    callId: handle.callId,
-    done: handle.done,
-    cancel: () => handle.cancel(),
-    waitForFirstDelta: async () => {
-      await waitForEvent(events, (event) => event.event === "delta");
-    },
-    drop: () => controller.abort(),
-    lastSeq: () =>
-      events.reduce((max, event) => (typeof event.seq === "number" && event.seq > max ? event.seq : max), 0),
-  };
-}
-
-/**
- * Cancels a call with the route the app's StreamHandle.cancel() uses, but without aborting the
- * local response, so the stream's `cancelled` and `error` events can be observed.
- */
-export async function cancelCall(
-  target: Target,
-  token: string,
-  callId: string
-): Promise<{ call_id: string; cancelled: boolean }> {
-  const base = `${target.scheme}://${target.host}:${target.port}`;
-  const response = await fetch(`${base}/api/v1/cli/${callId}/cancel`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${token}`,
-      "content-type": "application/json",
-    },
-    body: "{}",
-    redirect: "error",
-  });
-  if (!response.ok) {
-    throw new Error(`cancel returned HTTP ${response.status}`);
+    throw error;
   }
-  return (await response.json()) as { call_id: string; cancelled: boolean };
+  throw new Error(`${args.slice(0, 2).join(" ")} was not refused`);
 }
 
 export async function expectForbidden(transport: Transport): Promise<RemoteError> {
