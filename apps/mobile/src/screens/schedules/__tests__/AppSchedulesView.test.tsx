@@ -13,10 +13,10 @@ describe("app-schedules", () => {
       expect(lineOf("Morning brief")).toContain(t("Next in 3 h", "Lần tới sau 3 giờ"));
       expect(lineOf("Data check")).toContain(t("Last run failed", "Lần chạy gần nhất bị lỗi"));
       expect(lineOf("Broker login")).toContain(t("Command", "Câu lệnh"));
-      expect(lineOf("Weekly review")).toContain(t("Off", "Tắt"));
+      expect(lineOf("Friday review")).toContain(t("Off", "Tắt"));
       expect(lineOf("Index change")).toContain(t("Finished, it ran once", "Xong, chỉ chạy một lần"));
       expect(toggle(t("Morning brief is on", "Morning brief đang bật")).props.accessibilityState.checked).toBe(true);
-      expect(toggle(t("Weekly review is on", "Weekly review đang bật")).props.accessibilityState.checked).toBe(false);
+      expect(toggle(t("Friday review is on", "Friday review đang bật")).props.accessibilityState.checked).toBe(false);
       // A command schedule is only read here, and one that ran once has nothing left to turn on.
       expect(noToggle(/^Broker login/)).toBeNull();
       expect(noToggle(/^Index change/)).toBeNull();
@@ -193,7 +193,7 @@ describe("app-schedules", () => {
 
   it("app-schedules add-filled", async () => {
     await adding(FILLED, ({ t }) => {
-      expect(screen.getByLabelText(t("Name", "Tên")).props.value).toBe("Weekly review");
+      expect(screen.getByLabelText(t("Name", "Tên")).props.value).toBe("Friday review");
       expect(screen.getByText(t("Every Monday at 09:00 (UTC)", "Thứ Hai hằng tuần lúc 09:00 (UTC)"))).toBeTruthy();
       expect(screen.getAllByText(/^2026-12-|^2027-01-/)).toHaveLength(5);
     });
@@ -202,7 +202,7 @@ describe("app-schedules", () => {
   it("app-schedules add-refused", async () => {
     await adding({ ...FILLED, failure: { open: false, text: "The computer said no." } }, ({ t }) => {
       expect(screen.getByText(t("The schedule was not added", "Chưa thêm được lịch chạy"))).toBeTruthy();
-      expect(screen.getByLabelText(t("Name", "Tên")).props.value).toBe("Weekly review");
+      expect(screen.getByLabelText(t("Name", "Tên")).props.value).toBe("Friday review");
       expect(button(t("Try again", "Thử lại"))).toBeTruthy();
     });
   });

@@ -28,7 +28,7 @@ export const BRIEF = row(CHIEF, "morning-brief", "Morning brief", { prompt: "Wri
 export const LOGIN = row(CHIEF, "login", "Broker login", { kind: "command", command: "broker-login", prompt: null });
 export const WATCH = row(SCOUT, "watch", "Intraday check", { trigger_text: "Every 30 minutes", next_run_at: later(20) });
 export const DATA = row(SCOUT, "data", "Data check", { last_run: { run_id: "data.1", status: "failed", started_at: ago(60), finished_at: ago(59) } });
-export const REVIEW = row(SCOUT, "review", "Weekly review", { enabled: false, status: "paused", next_run_at: null });
+export const REVIEW = row(SCOUT, "review", "Friday review", { enabled: false, status: "paused", next_run_at: null });
 export const ONCE = row(SCOUT, "once", "Index change", { trigger_text: "Once on 2026-12-01 at 09:00 (UTC)", status: "done", next_run_at: null });
 
 export const listOf = (items: ScheduleRow[], scheduler = { enabled: true, running: true }): SchedulesData => ({ scheduler, items, agents: [{ id: "scout", name: "Scout" }] });
@@ -97,4 +97,4 @@ export const known = (form: ScheduleForm, runs = 1): ScheduleForm => ({
   ...form,
   preview: { is: "known", of: whenKey(whenOf(form)), info: { trigger: BRIEF.trigger, trigger_text: "Every Monday at 09:00 (UTC)", fires_per_day: runs, next_runs: [1, 2, 3, 4, 5].map((week) => later(week * 10_080)) } },
 });
-export const FILLED = known({ ...emptyForm("scout", "UTC"), name: "Weekly review", task: "Review the runs of this week.", repeat: "weekly", days: ["mon"], time: "09:00" });
+export const FILLED = known({ ...emptyForm("scout", "UTC"), name: "Friday review", task: "Review the runs of this week.", repeat: "weekly", days: ["mon"], time: "09:00" });

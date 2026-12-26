@@ -1,17 +1,24 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import type { ReactElement } from "react";
 import { Keyboard, Platform, StyleSheet, View, type KeyboardEvent, type TextStyle, type ViewStyle } from "react-native";
-import { act, cleanup, screen } from "@testing-library/react-native";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react-native";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { iosName } from "../../../design/primitives/__tests__/iosName";
 import { noop, renderIn } from "../../../design/primitives/__tests__/harness";
 import { SafeTop } from "../../../design/primitives/safetop";
 import { appTextScale, space, target } from "../../../design/tokens/tokens";
 import { vi } from "../../../design/i18n/vi";
+import { AboutPage } from "../../app-settings/AboutPage";
+import { TroubleshootingPage } from "../../app-settings/TroubleshootingPage";
+import { at as settingsAt } from "../../app-settings/__tests__/states";
 import { UsagePlace } from "../../app-shell/PlainPlaces";
 import { setWidth } from "../../app-shell/__tests__/width";
 import { ChatsView } from "../../chats/ChatsView";
 import { EMPTY_CHATS, READY_CHATS } from "../../chats/__tests__/entries";
 import { chatsReducer, initialChatsUi, type ChatsAction } from "../../chats/chats";
+import type { ChatDialog } from "../../chat/chat";
+import { ChatDialogs } from "../../chat/ChatDialogs";
 import { NewChatView, type NewChatViewProps } from "../../chat/NewChatView";
 import { agentToStart, engineToStart } from "../../chat/newChat";
 import { NEW_CHAT, NO_DEFAULTS } from "../../chat/__tests__/newChatParts";
@@ -26,10 +33,13 @@ import { HARNESSES, listPicture, pagePicture } from "../../agents/__tests__/pict
 import { TEMPLATES } from "../../agents/__tests__/world";
 import { initialAgentsUi } from "../../agents/list";
 import { blankAgent, initialNewAgent, type NewAgentUi } from "../../agents/newAgent";
-import { addingPicture, listOf as schedulesOf, schedulePicture, schedulesPicture } from "../../schedules/__tests__/pictures";
+import { TeamView } from "../../agents/TeamView";
+import { rolesOf } from "../../agents/team";
+import { ComputerPage } from "../../computers/ComputerPage";
+import { BRIEF, Detail, FILLED, addingPicture, page as pageOf, listOf as schedulesOf, schedulePicture, schedulesPicture } from "../../schedules/__tests__/pictures";
 import { MAIN, accountPicture, haltOf, livePicture } from "../../trading-live/__tests__/pictures";
 import { fullState } from "../state";
-import { COMPUTERS, EDGES, Frame, LANDSCAPE, NOW_ISO, PHONE, type FrameProps } from "./states";
+import { COMPUTERS, EDGES, Frame, LANDSCAPE, LAPTOP, NOW_ISO, PHONE, type FrameProps } from "./states";
 
 // The rules that hold on every new screen and sheet of the app: clear of the four edges of the device, above the keyboard, rows
 // whose names hold their state and Sandbox or Live, one empty state, and words that fit a small phone in both languages.
@@ -106,11 +116,57 @@ const SHEETS: [string, () => ReactElement][] = [
   ["the model of an agent", () => settings({ model: "main" })],
 ];
 
-/** The questions before a change that is hard to take back. */
-const QUESTIONS: [string, () => ReactElement][] = [
-  ["the question before Halt", () => accountPicture({ halt: haltOf({ phase: "asking", key: MAIN.key }) })],
-  ["the question before Delete", () => settings({ remove: { sending: false, failure: null } })],
-  ["the question before Resume all", () => schedulesPicture({ ui: { over: "resume-all" } })],
+const chatAsks = (dialog: ChatDialog) => framed("/chat", <ChatDialogs dialog={dialog} handlers={{ onTitle: noop, onConfirm: noop, onClose: noop }} />);
+const RENAME: ChatDialog = { kind: "rename", title: "Ideas for Monday", current: "Ideas", sending: false, refusal: null };
+
+const ROLES = rolesOf(TEMPLATES, []);
+const TEAM_ASKS = (
+  <TeamView
+    state={fullState(ROLES, NOW_ISO)}
+    asked={ROLES.open}
+    ui={{ picked: null, hire: { plan: ROLES.open.map(({ id, name }) => ({ template: id, name, state: "waiting", text: null, tap: null, before: [], agent: null })), phase: "ask" } }}
+    handlers={{ onRetry: noop, onPicking: noop, onPick: noop, onAsk: noop, onHire: noop, onClose: noop, onBlank: noop }}
+  />
+);
+const FORGET = (
+  <ComputerPage computer={LAPTOP} current={false} trying={false} last={false} ask={{ what: "forget", busy: false, problem: null }} onUse={noop} onPair={noop} onRename={noop} onName={noop} onSave={noop} onForget={noop} onForgetYes={noop} onClose={noop} onBack={noop} />
+);
+const VERSION = fullState({ version: "0.3.0", engine: "0.3.0", python: "3.12.3" }, NOW_ISO);
+const RESET = <TroubleshootingPage state={VERSION} computer={LAPTOP} trying={false} copied={false} onTry={noop} onCopy={noop} onRetry={noop} onComputers={noop} onBack={noop} />;
+const INSTALL = (
+  <AboutPage
+    state={VERSION}
+    appVersion="0.1.0"
+    device={null}
+    connected
+    app={{ busy: null, check: null, outcome: null, onCheck: noop, onInstall: noop, onOta: noop }}
+    update={{
+      flow: { step: "checked", info: { current_version: "0.3.0", latest_version: "0.4.0", update_available: true, install_mode: "pip_wheel", published_at: null, notes: "" } },
+      asking: true,
+      onCheck: noop,
+      onAskInstall: noop,
+      onCloseDialog: noop,
+      onInstall: noop,
+    }}
+    onRetry={noop}
+    onBack={noop}
+  />
+);
+
+/** Every question the app asks before it changes something; the button that asks it, where the page keeps that itself, else "". */
+const QUESTIONS: [string, () => ReactElement, string][] = [
+  ["the question before Halt", () => accountPicture({ halt: haltOf({ phase: "asking", key: MAIN.key }) }), ""],
+  ["the question before Delete", () => settings({ remove: { sending: false, failure: null } }), ""],
+  ["the question before Resume all", () => schedulesPicture({ ui: { over: "resume-all" } }), ""],
+  ["the question before Run now", () => schedulesPicture({ current: `${BRIEF.bot_id}:${BRIEF.id}`, detail: <Detail state={fullState(pageOf(BRIEF), NOW_ISO)} ui={{ asking: true }} /> }), ""],
+  ["the question of a schedule that runs often", () => addingPicture({ ...FILLED, asking: true }), ""],
+  ["the question before Hire", () => listPicture({ team: TEAM_ASKS }), ""],
+  ["Rename of a chat", () => chatAsks(RENAME), ""],
+  ["the question before Delete of a chat", () => chatAsks({ kind: "delete", title: "Ideas", messages: 12, sending: false, refusal: null }), ""],
+  ["the question before Renew of Home", () => chatAsks({ kind: "renew", home: "s_home", agent: { id: "scout", name: "Scout" }, unconfirmed: false, sending: false, refusal: null }), ""],
+  ["the question before Forget of a computer", () => framed(`/computers/${LAPTOP.id}`, FORGET), ""],
+  ["the question before Reset", () => settingsAt({ page: "troubleshooting", detail: RESET }), "Reset everything"],
+  ["the question before Install", () => settingsAt({ page: "about", detail: INSTALL }), ""],
 ];
 
 /** The app's root around it, on a device with an edge to keep clear of on each side. */
@@ -123,15 +179,24 @@ const onDevice = (element: ReactElement) => (
 type Node = ReturnType<typeof screen.getByTestId>;
 const styleOf = (node: Node): ViewStyle & TextStyle => StyleSheet.flatten(node.props.style as ViewStyle & TextStyle) ?? {};
 
-/** The space that a node and what is around it, up to `end`, keep free on one side. */
+/** The space that a node and what is around it keep free on one side of its window: a sheet or a question is one of its own. */
 function kept(node: Node, side: "Top" | "Right" | "Bottom" | "Left"): number {
   let sum = 0;
-  for (let at: Node | null = node; at; at = at.parent as Node | null) {
+  for (let at: Node | null = node; at && String(at.type) !== "Modal"; at = at.parent as Node | null) {
     const style = styleOf(at);
     const [one, both] = side === "Top" || side === "Bottom" ? [style[`padding${side}`], style.paddingVertical] : [style[`padding${side}`], style.paddingHorizontal];
     sum += Number(one ?? both ?? style.padding ?? 0);
   }
   return sum;
+}
+
+/** Draws a question, asked with the button of its page where the page keeps that itself, and gives its last button. */
+async function asked(element: ReactElement, press: string) {
+  await renderIn(element);
+  if (press) {
+    await fireEvent.press(screen.getByRole("button", { name: press }));
+  }
+  return within(screen.getByTestId("dialog"));
 }
 
 const SIDES = ["Top", "Right", "Bottom", "Left"] as const;
@@ -151,6 +216,17 @@ describe.each([PHONE, LANDSCAPE])("the edges of a device %i points wide", (width
     const title = screen.getByTestId("bottom-sheet").children.length > 0 ? screen.getAllByRole("header").at(-1)! : null;
     for (const side of SIDES) {
       expect(kept(title!, side)).toBeGreaterThanOrEqual(edge[side]);
+    }
+  });
+
+  it.each(QUESTIONS)("are kept clear by %s", async (_name, element, press) => {
+    setWidth(width);
+    const question = await asked(onDevice(element()), press);
+
+    const [title, last] = [question.getByRole("header"), question.getAllByRole("button").at(-1)!];
+    for (const side of SIDES) {
+      expect(kept(title, side)).toBeGreaterThanOrEqual(edge[side]);
+      expect(kept(last, side)).toBeGreaterThanOrEqual(edge[side]);
     }
   });
 
@@ -197,6 +273,7 @@ describe("an open keyboard", () => {
     ["the boxes and Create of New agent", () => newAgent(blankAgent), ["Name", "What it does", "Create"]],
     ["the boxes and Save of Edit agent", () => settings(EDITING), ["Name", "What it does", "Save"]],
     ["the soul and Save", () => pagePicture({ place: "soul", soul: { ui: { ...initialSoulUi, draft: "Be brief." } } }), ["Who it is and how it speaks", "Save"]],
+    ["the title and Save of Rename", () => chatAsks(RENAME), ["Title", "Save"]],
     ["the search of Search or start new", () => <FeedPicture start={{ query: "re", typing: true }} />, ["Search or start new"]],
   ] as const)("does not cover %s", async (_name, element, labels) => {
     await renderIn(element());
@@ -211,6 +288,14 @@ describe("an open keyboard", () => {
   });
 });
 
+describe("the questions of this file", () => {
+  it("are all that the app asks", () => {
+    const files = readdirSync(join(__dirname, "../../.."), { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".tsx") && !file.includes("__tests__") && !file.includes("primitives"));
+    const uses = files.flatMap((file) => readFileSync(join(__dirname, "../../..", file), "utf8").match(/<Dialog$|<Dialog\s/gm) ?? []);
+    expect(uses).toHaveLength(QUESTIONS.length);
+  });
+});
+
 describe.each(["en", "vi"] as const)("the name of a row (%s)", (locale) => {
   const ROWS: [string, () => ReactElement, string, { en: string[]; vi: string[] }][] = [
     ["a chat that waits", SCREENS[1]![1], "Morning check", { en: ["Asks for your approval"], vi: ["Đang xin bạn duyệt"] }],
@@ -218,7 +303,7 @@ describe.each(["en", "vi"] as const)("the name of a row (%s)", (locale) => {
     ["an agent that is off", SHEETS[3]![1], "Risk watcher", { en: ["Off"], vi: ["Tắt"] }],
     ["a harness that is signed out", SHEETS[5]![1], "Antigravity", { en: ["Sign in on the PC"], vi: ["Đăng nhập trên PC"] }],
     ["an agent of the list that is off", () => listPicture(), "Risk analyst", { en: ["Off"], vi: ["Tắt"] }],
-    ["a schedule that is off", () => schedulesPicture(), "Weekly review", { en: ["Off"], vi: ["Tắt"] }],
+    ["a schedule that is off", () => schedulesPicture(), "Friday review", { en: ["Off"], vi: ["Tắt"] }],
     ["a schedule whose last run failed", () => schedulesPicture(), "Data check", { en: ["Last run failed"], vi: ["Lần chạy gần nhất bị lỗi"] }],
     ["a live account", () => livePicture(), "binance:main", { en: ["Live"], vi: ["Live"] }],
     ["a sandbox account that was signed out", () => livePicture(), "bybit-sandbox:test", { en: ["Sandbox", "Needs sign-in"], vi: ["Sandbox", "Cần đăng nhập"] }],
@@ -276,10 +361,14 @@ describe("the words of the app on a small phone", () => {
       return text ? [{ text, size: fontSize * appTextScale.largest, most: Number(node.props.numberOfLines ?? 0) }] : [];
     });
 
-  it.each([...SCREENS, ...SHEETS, ...QUESTIONS])("fit on %s, in Vietnamese at the largest size", async (_name, element) => {
+  const ALL = [...SCREENS, ...SHEETS].map(([name, element]): (typeof QUESTIONS)[number] => [name, element, ""]);
+  it.each([...ALL, ...QUESTIONS])("fit on %s, in Vietnamese at the largest size", async (_name, element, press) => {
     for (const width of [320, 360, 390, 411]) {
       setWidth(width);
       await renderIn(element(), "light", "vi");
+      if (press) {
+        await fireEvent.press(screen.getByRole("button", { name: String(vi[press]) }));
+      }
       const own = lines().filter(({ text }) => VIETNAMESE.has(text));
       expect(own.length).toBeGreaterThan(0);
       const cut = own.filter(({ text, size, most }) => {
