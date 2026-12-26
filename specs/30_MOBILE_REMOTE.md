@@ -394,7 +394,10 @@ Creating a code also deletes codes with `expires` older than now minus 86400 s.
 - **Scope check.** `/cli` and `/cli/stream` call `scopes.check(argv)` (section 4.4) before
   `run_in_process`; a refusal is a 403 before any output (for a stream: before the NDJSON response
   starts).
-- **Standard input for two commands only** ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)). After the scope check, one function
+- **Which agents.** The phone sets up the other agents; the chief's soul and schedules are set at the PC, and so are a department head's. After the scope check and before any text is looked at, `bots soul set` and
+  `bots schedules add` of the `mobile` scope refuse these agents, however the id is written: 403 `FORBIDDEN_COMMAND`,
+  `reason: "agent"`. While the departments file cannot be read, they refuse every agent.
+- **Standard input for two commands only** ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)). After these two checks, the same function
   (`server/routes/cli_stdin.py`) decides for `/cli` and `/cli/stream` by the row's `stdin_bytes` (4.5). A row with 0,
   which is every row but `bots soul set` and `bots schedules add` of the `mobile` scope and every row of a laptop, refuses
   a request whose `stdin` is not `null` or absent: 403 `FORBIDDEN_COMMAND`, `reason: "stdin"`, `command` empty. A row
@@ -598,7 +601,7 @@ only where listed.
 > `bots schedules pause` and `resume` of Spec 32 section 11.1, which take 0 to 2 positionals and `--all flag`. The rows
 > from `bots templates list` to `bots schedules add` stand in `scopes_agents.py`; a paired laptop does not get them
 > ([Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 3.2) and an agent that works in a phone's chat does not either
-> ([Spec 31](31_BOT_MODE.md) section 5.3).
+> ([Spec 31](31_BOT_MODE.md) section 5.3). The phone sets up the other agents; the chief's soul and schedules are set at the PC, and so are a department head's (3.9).
 
 ### 4.2 Refused commands
 
@@ -698,7 +701,7 @@ A value or a positional that must start with `-` (for example chat text) goes af
 app always puts positionals after `--` (section 6.4).
 
 Reasons are exactly: `command`, `option`, `repeated`, `syntax`, `value`, `positional`, `size`,
-`stdin`. The route raises the last one, and `size` once more for a `stdin` over the row's limit, after `check` (3.9).
+`agent`, `stdin`. The route raises the last two, and `size` once more for a `stdin` over the row's limit, after `check` (3.9).
 
 Examples:
 
@@ -734,6 +737,7 @@ class Rule:
     max_positionals: int                   # 12 for runs compare; never unbounded
     options: Mapping[str, OptionKind]      # {"--alpha": "str", "--asc": "flag", ...}
     stdin_bytes: int = 0                   # the most UTF-8 bytes of standard input, then also needed; 0: none (3.9)
+    not_leads: bool = False                # refused for the chief of staff and a department head (3.9)
 
 GLOBAL_FLAGS: Mapping[str, OptionKind] = {"--json": "flag", "--quiet": "flag"}
 MOBILE: Mapping[str, Rule]                 # exactly the rows of 4.1 (with "--ndjson" in chat send's options)

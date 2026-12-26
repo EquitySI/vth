@@ -14,6 +14,7 @@ from vector_trading.cli.main import root_command
 from vector_trading.connectors.credentials import AccountDocument, FileStore
 from vector_trading.connectors.models import Environment
 from vector_trading.connectors.venues.binance.demo import BinanceDemo
+from vector_trading.services.bots.departments import Departments
 from vector_trading.services.bots.errors import BotConfirmRequired, BotForbidden
 from vector_trading.services.bots.model import Bot, HarnessSettings
 from vector_trading.services.bots.scopes import (
@@ -33,7 +34,9 @@ from vector_trading.services.bots.scopes import (
     head_rules,
     parse_bot,
 )
-from vector_trading.services.remote.scopes import GLOBAL_FLAGS, MOBILE, REFUSED
+from vector_trading.services.bots.store import BotStore
+from vector_trading.services.remote.errors import CommandForbidden
+from vector_trading.services.remote.scopes import GLOBAL_FLAGS, MOBILE, REFUSED, Rule
 from vector_trading.services.settings import load_settings
 
 
@@ -2301,3 +2304,82 @@ def test_every_agent_reads_a_demo_account_and_no_other(accounts: Path, path: str
     assert _decisions(_trade(path, DEMO), "remote")[:2] == ["BOT_FORBIDDEN"] * 2
     with pytest.raises(BotForbidden):
         check_bot(_trade(path, DEMO), _make_bot("analyst", platform_access="none"))
+
+
+# ----- a schedule that a phone adds (Spec 30 section 3.9, D-150) -----
+
+PHONE_ROLES = {"worker": "scout", "head": "lead"}
+
+
+def _lines_of(rule: Rule, target: str) -> list[list[str]]:
+    """Lines the parser takes for ``rule`` that name ``target``: with each option it has, and with
+    the options that a scope binds or needs."""
+    bot, department = ["--bot", target], ["--department", "research"]
+    bases = [[], bot, [*bot, "--new"], ["--target", target], department]
+    lines = []
+    for base in bases:
+        if not {word for word in base if word.startswith("--")} <= set(rule.options):
+            continue
+        extras: list[list[str]] = [[]]
+        for name, kind in rule.options.items():
+            if name not in base:
+                extras.append([name] if kind == "flag" else [name, "1"])
+        for count in range(rule.min_positionals, min(rule.max_positionals, 3) + 1):
+            places = [target, "x1", "x2"][:count]
+            lines += [[*rule.path.split(), *base, *extra, "--", *places] for extra in extras]
+    return lines
+
+
+def _may_run(role: str, origin: str) -> set[str]:
+    """Every command of the registry that ``role`` may run with ``origin``, on a line of its own
+    scope for itself or for a member, or on a demo account."""
+    bot = _make_bot(PHONE_ROLES[role])
+    rules = head_rules(bot) if role == "head" else bot_rules(bot)
+    found = set()
+    for path in runner.REGISTRY:
+        lines = [path.split()]
+        if path in rules:
+            lines += [line for name in ("lead", "scout") for line in _lines_of(rules[path], name)]
+        if path in TRADES or path in READS:
+            lines.append(_trade(path, DEMO))
+        for line in lines:
+            try:
+                if role == "head":
+                    check_head(line, bot, "research", ["lead", "scout"], origin)
+                else:
+                    check_bot(line, bot, origin=origin)
+            except (BotForbidden, BotConfirmRequired):
+                continue
+            found.add(path)
+            break
+    return found
+
+
+@pytest.mark.parametrize("role", PHONE_ROLES)
+def test_a_schedule_from_a_phone_has_the_rights_of_the_agents_phone_chat(
+    accounts: Path, role: str
+) -> None:
+    """PHR-R16: and the orders and reads of a demo account, which every scheduled turn has. The
+    phone sets up no schedule of an agent with more: that is done at the PC."""
+    from vector_trading.server.routes.cli_stdin import allowed_call
+
+    root_command()
+    bots = BotStore(accounts, lambda: datetime(2026, 12, 26, tzinfo=UTC))
+    bots.create("lead", name="Lead")
+    bots.create("scout", name="Scout")
+    desk = Departments(bots.root, lambda: datetime(2026, 12, 26, tzinfo=UTC))
+    desk.create("research", name="Research")
+    for bot_id in ("lead", "scout"):
+        desk.add_member("research", bot_id)
+    desk.edit("research", head="lead")
+
+    chat, scheduled = _may_run(role, "remote"), _may_run(role, "schedule")
+    assert {"bots show", "runs list"} <= chat & scheduled
+    more = scheduled - chat - set(TRADES) - set(READS)
+    line = ["bots", "schedules", "add", "--every", "1h", "--", PHONE_ROLES[role], "-"]
+    if not more:
+        assert allowed_call(line, "Report.", "mobile", bots.root)[0] == "bots schedules add"
+        return
+    with pytest.raises(CommandForbidden) as refused:
+        allowed_call(line, "Report.", "mobile", bots.root)
+    assert refused.value.reason == "agent"

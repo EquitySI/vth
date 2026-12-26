@@ -63,8 +63,11 @@ AGENT_SETUP: Mapping[str, Rule] = {
     "bots skills enable": Rule("bots skills enable", 2, 2, {}),
     "bots skills disable": Rule("bots skills disable", 2, 2, {}),
     "bots soul show": Rule("bots soul show", 1, 1, {}),
-    # The text comes on standard input, within the command's own limit.
-    "bots soul set": Rule("bots soul set", 2, 2, {"--if-match": "str"}, stdin_bytes=16_384),
+    # The text comes on standard input, within the command's own limit. The phone sets up the other
+    # agents; the chief's soul and schedules, and a department head's, are set at the PC.
+    "bots soul set": Rule(
+        "bots soul set", 2, 2, {"--if-match": "str"}, stdin_bytes=16_384, not_leads=True
+    ),
     "chat sessions home": Rule("chat sessions home", 0, 0, {"--bot": "str"}),
     "chat sessions renew": Rule("chat sessions renew", 0, 0, {"--bot": "str", "--if-home": "str"}),
     # Fire times of a trigger, nothing is saved. A cron expression is typed at the PC.
@@ -77,6 +80,7 @@ AGENT_SETUP: Mapping[str, Rule] = {
         2,
         {**_TRIGGER, "--name": "str", "--paused": "flag"},
         stdin_bytes=32_768,
+        not_leads=True,
     ),
 }
 

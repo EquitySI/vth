@@ -1098,7 +1098,7 @@ Added to `REFUSED`: every other `bots ...` and `departments ...` path (`bots cre
 > Amended by [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md): of these the phone now runs `bots create`, `bots edit`, `bots enable`, `bots disable`,
 > `bots delete`, `bots skills list` and `bots skills show`, and also `bots templates list`, `bots avatar`, `bots skills enable`,
 > `bots skills disable`, `chat sessions home`, `chat sessions renew`, `bots soul show` and `bots soul set`, with the options of
-> [Spec 30](30_MOBILE_REMOTE.md) section 4.1 only. An agent made there has no secret, no registered command and no harness
+> [Spec 30](30_MOBILE_REMOTE.md) section 4.1 only. The phone sets up the other agents; the chief's soul and schedules are set at the PC, and so are a department head's. An agent made there has no secret, no registered command and no harness
 > argument, and its platform access is the one of its template or the default. A deleted agent goes to
 > the trash of the PC with its schedules. Everything else above stays refused.
 

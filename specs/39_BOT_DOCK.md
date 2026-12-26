@@ -412,12 +412,12 @@ Rules:
 |---|---|---|---|---|
 | `bots soul show` | own id only | itself and its members | allowed | allowed |
 | `bots profile show` | own id only | itself and its members | allowed | refused |
-| `bots soul set` | not allowed | members only (not itself) | allowed | allowed |
+| `bots soul set` | not allowed | members only (not itself) | allowed | allowed, for the other agents |
 | `bots soul reset` | not allowed | members only (not itself) | allowed | refused |
 | `bots migrate` | not allowed | not allowed | denied (`FATHER_DENY`) | refused |
 
 The phone's column is the person at a paired phone ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A bot that works in a phone's chat does not get these rows
-([Spec 31](31_BOT_MODE.md) section 5.3).
+([Spec 31](31_BOT_MODE.md) section 5.3). The phone sets up the other agents; the chief's soul and schedules are set at the PC, and so are a department head's.
 
 A worker may show its own soul and profile also when its platform access is `none`. A head that
 names itself in `set` or `reset`, a bot of another department or the chief is refused with

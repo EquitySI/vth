@@ -201,7 +201,7 @@ its name, description, harness and model, turns it on and off, deletes it, choos
 and turns them on and off, reads and writes its soul, and opens and renews its Home chat. A deleted bot goes to the trash of the PC with its
 schedules; deleting for good stays at the PC. The phone never moves a bot, changes a department, its platform access or its harness arguments, or reads or
 writes a bot's `AGENTS.md` and files. While you chat with the Father from the phone, the Father does not get these rights:
-it can run only the command paths written out for it (Spec 31 section 5.3 step 7); it may run `update check --prerelease` (a check), but `update install` always needs you to run it. The phone can add a schedule that runs a bot's task, and pause, resume and run one, or pause and resume all of them. It cannot change or delete one, or add one that runs a command or reads a file.
+it can run only the command paths written out for it (Spec 31 section 5.3 step 7); it may run `update check --prerelease` (a check), but `update install` always needs you to run it. The phone can add a schedule that runs a bot's task, and pause, resume and run one, or pause and resume all of them. It cannot change or delete one, or add one that runs a command or reads a file. The phone sets up the other agents; the chief's soul and schedules are set at the PC, and so are a department head's.
 
 A chat runs an agent CLI on the PC as your user, with a shell. The server's rules limit the
 commands the phone sends, not what that agent does on the PC (Spec 31 section 4.2).

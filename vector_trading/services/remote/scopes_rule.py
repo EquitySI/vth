@@ -22,6 +22,9 @@ class Rule:
     bound_option: str | None = None
     #: The most UTF-8 bytes of standard input a device's call may and must bring; 0 takes none.
     stdin_bytes: int = 0
+    #: The first positional names an agent other than the chief of staff and a department head:
+    #: their soul and schedules are set at the PC.
+    not_leads: bool = False
 
 
 __all__ = ["OptionKind", "Rule"]

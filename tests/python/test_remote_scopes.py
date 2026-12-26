@@ -977,7 +977,7 @@ def test_two_rows_take_standard_input() -> None:
 
 
 @pytest.mark.parametrize("scope", ["mobile", "operator"])
-def test_the_standard_input_of_a_call(scope: str) -> None:
+def test_the_standard_input_of_a_call(tmp_path: Path, scope: str) -> None:
     """PHR-R9 and R10: at the limit and one byte over, with a 4-byte character on the edge."""
     from vector_trading.server.routes.cli_stdin import allowed_call
 
@@ -986,22 +986,65 @@ def test_the_standard_input_of_a_call(scope: str) -> None:
 
     def refusal(argv: list[str], stdin: str | None) -> tuple[str, str]:
         with pytest.raises(CommandForbidden) as refused:
-            allowed_call(argv, stdin, scope)
+            allowed_call(argv, stdin, scope, tmp_path)
         return refused.value.command, refused.value.reason
 
-    assert allowed_call(["runs", "list"], None, scope) == ("runs list", "")
+    assert allowed_call(["runs", "list"], None, scope, tmp_path) == ("runs list", "")
     assert refusal(["runs", "list"], "") == ("", "stdin")
     assert refusal(["bots", "move", "scout"], "x") == ("bots move", "command")
     if scope == "operator":  # a laptop's call brings no standard input
         assert refusal(argv, "x") == ("", "stdin")
         return
     edge = "\U0001f600" * 8_192
-    assert allowed_call(argv, edge, scope) == ("bots schedules add", edge)
+    assert allowed_call(argv, edge, scope, tmp_path) == ("bots schedules add", edge)
     assert refusal(argv, edge[:-1] + "abcde") == ("bots schedules add", "size")
     assert refusal(argv, None) == ("bots schedules add", "stdin")
     soul = ["bots", "soul", "set", "--", "scout", "-"]
-    assert allowed_call(soul, "a" * 16_384, scope)[0] == "bots soul set"
+    assert allowed_call(soul, "a" * 16_384, scope, tmp_path)[0] == "bots soul set"
     assert refusal(soul, "a" * 16_385) == ("bots soul set", "size")
+
+
+#: What a person or a program may write for the chief of staff. The PC takes the first one only.
+CHIEF_FORMS = ("father", "Father", "FATHER", " father", "father ", "father\n", "./father", "father/",
+    "fa\u0301ther", "\uff46\uff41\uff54\uff48\uff45\uff52")  # fmt: skip
+
+
+def test_the_chiefs_soul_and_schedules_are_set_at_the_pc(tmp_path: Path) -> None:
+    """PHR-R16: the phone sets up the other agents, before any text is looked at."""
+    from vector_trading.server.routes.cli_stdin import allowed_call
+
+    root_command()
+
+    def refusal(argv: list[str], stdin: str | None) -> tuple[str, str]:
+        with pytest.raises(CommandForbidden) as refused:
+            allowed_call(argv, stdin, "mobile", tmp_path)
+        return refused.value.command, refused.value.reason
+
+    soul, add = ["bots", "soul", "set"], ["bots", "schedules", "add", "--every", "1h"]
+    for form in CHIEF_FORMS:
+        for line in (soul, add):
+            for text in ("Report.", None, "a" * 40_000):
+                for argv in ([*line, "--", form, "-"], [*line, form, "-"]):
+                    assert refusal(argv, text) == (" ".join(line[:3]), "agent"), (argv, text)
+    # An id that only looks like it is another agent.
+    for other in ("fathers", "the-father", "father-2", "fat-her"):
+        assert allowed_call([*soul, "--", other, "-"], "x", "mobile", tmp_path)[1] == "x"
+    # What the phone read and changed of the chief before stays.
+    for argv in (["bots", "soul", "show", "father"], ["bots", "schedules", "list", "father"]):
+        assert allowed_call(argv, None, "mobile", tmp_path)[1] == ""
+
+
+def test_the_agents_of_a_broken_departments_file_are_set_at_the_pc(tmp_path: Path) -> None:
+    """PHR-R16: nobody can tell who is a head then."""
+    from vector_trading.server.routes.cli_stdin import allowed_call
+
+    root_command()
+    argv = ["bots", "soul", "set", "--", "scout", "-"]
+    assert allowed_call(argv, "x", "mobile", tmp_path) == ("bots soul set", "x")
+    (tmp_path / "departments.json").write_text("{", encoding="utf-8")
+    with pytest.raises(CommandForbidden) as refused:
+        allowed_call(argv, "x", "mobile", tmp_path)
+    assert refused.value.reason == "agent"
 
 
 def test_the_rows_that_set_up_agents_are_the_tables() -> None:

@@ -2229,7 +2229,8 @@ Added to `MOBILE`:
 | `bots schedules add` | 2 (`bot_id`, `-`), the task on standard input, at most 32 768 bytes (Spec 30 3.9) | `--name str`, `--at str`, `--every str`, `--repeat str`, `--time str`, `--days str`, `--month-day int`, `--tz str`, `--paused flag` | `vt.bots.schedules.add.v1` |
 
 The last two rows are the phone's alone ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a laptop keeps its own, and a bot that works in a phone's chat
-gets `BOT_CONFIRM_REQUIRED` for `add` (5.3 to 5.5).
+gets `BOT_CONFIRM_REQUIRED` for `add` (5.3 to 5.5). The phone sets up the other agents; the chief's soul and schedules are set at the PC, and so are a department head's
+([Spec 30](30_MOBILE_REMOTE.md) section 3.9).
 
 Added to `REFUSED` (reason: the phone watches, adds, pauses and runs; it does not change, delete or configure):
 `bots schedules edit`, `delete`, `config`, `run-due`, `daemon`, and `board`

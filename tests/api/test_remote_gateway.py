@@ -17,6 +17,7 @@ from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.content import BotContent
+from vector_trading.services.bots.departments import Departments
 from vector_trading.services.bots.errors import BotForbidden
 from vector_trading.services.bots.paths import lock_path
 from vector_trading.services.bots.schedule_store import ScheduleStore
@@ -557,3 +558,41 @@ def test_a_soul_that_changed_at_the_pc_is_not_overwritten_unseen(
     assert stale["error"]["code"] == "BOT_CONFLICT"
     soul = tmp_path / "bots" / "scout" / "SOUL.md"
     assert soul.read_text(encoding="utf-8") == "From the PC.\n"
+
+
+@ROUTES
+def test_a_phone_sets_up_the_other_agents_and_not_the_chief_or_a_head(
+    phone: Call, tmp_path: Path, route: str
+) -> None:
+    """PHR-R16: the chief's soul and schedules are set at the PC, and so are a department head's."""
+    store = BotStore(tmp_path, lambda: NOW)
+    store.ensure_father()
+    store.create("lead", name="Lead")
+    desk = Departments(store.root, lambda: NOW)
+    desk.create("research", name="Research")
+    desk.add_member("research", "lead")
+    desk.add_member("research", "scout")
+    desk.edit("research", head="lead")
+    names = ("father", "lead", "scout")
+    files = {name: store.root / name / "SOUL.md" for name in names}
+    before = {name: path.read_bytes() for name, path in files.items()}
+    add = ("bots", "schedules", "add", "--name", "Morning", "--every", "1h", "--")
+
+    for name in ("father", " Father ", "lead", "LEAD"):
+        for line in (SET_SOUL[:4], add):
+            for body in ({"stdin": "Privateword.\n"}, {}, {"request_id": "tap-0001", "stdin": "x"}):
+                refused = phone(*line, name, "-", route=route, status=403, **body)["error"]
+                assert (refused["kind"], refused["details"]["reason"]) == (
+                    "FORBIDDEN_COMMAND",
+                    "agent",
+                )
+                assert "at the PC" in refused["message"]
+    assert {name: path.read_bytes() for name, path in files.items()} == before
+    assert phone("bots", "schedules", "list")["data"]["total"] == 0
+    held = [p for p in tmp_path.rglob("*") if p.is_file() and b"Privateword" in p.read_bytes()]
+    assert held == []
+    lines = (tmp_path / "remote" / "audit.log").read_text(encoding="utf-8").splitlines()
+    assert sum(json.loads(line).get("reason") == "agent" for line in lines) == 24
+
+    assert phone(*SET_SOUL, stdin="Brief.\n", route=route)["ok"] is True
+    assert phone(*add, "scout", "-", stdin="Report.", route=route)["ok"] is True
