@@ -13,9 +13,11 @@ import os
 import subprocess
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from vector_trading.services.bots._lock import is_locked
 from vector_trading.services.bots.paths import (
@@ -23,8 +25,9 @@ from vector_trading.services.bots.paths import (
     lock_path,
     scheduler_file,
 )
+from vector_trading.services.bots.schedule_runner import Runner
 from vector_trading.services.bots.schedule_store import ScheduleStore
-from vector_trading.services.bots.scheduler import STOP_TIMEOUT_SECONDS, SchedulerThread
+from vector_trading.services.bots.scheduler import STOP_TIMEOUT_SECONDS, SchedulerThread, run_due
 from vector_trading.services.bots.triggers import TriggerInput
 
 NOW = "2026-11-22T05:30:00Z"
@@ -243,6 +246,66 @@ def test_the_second_process_returns_busy(tmp_path: Path) -> None:
         "waiting": 0,
         "repaired": 0,
     }
+
+
+_STOPPED_SCRIPT = """
+import os
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from vector_trading.services.bots import schedule_runner, scheduler
+
+home, moment, stops_at = Path(sys.argv[1]), datetime.fromisoformat(sys.argv[2]), sys.argv[3]
+
+
+def spawn(*_):
+    raise AssertionError("a turn began")
+
+
+class Pool(scheduler.ThreadPoolExecutor):
+    def submit(self, *_):
+        os._exit(9)
+
+
+class Runner(schedule_runner.Runner):
+    def start(self, request, claim):
+        started = super().start(request, claim)
+        if stops_at == "before":
+            os._exit(9)
+        return started
+
+
+scheduler.ThreadPoolExecutor = Pool
+scheduler.run_due(home, lambda: moment, Runner(home, lambda: moment, spawn=spawn))
+"""
+
+
+@pytest.mark.parametrize(
+    ("stops_at", "turns", "next_run_at"),
+    [("before", 1, "2026-11-22T05:30:00Z"), ("after", 0, "2026-11-22T06:00:00Z")],
+)
+def test_a_process_that_stops_beside_the_write_of_the_due_time_gives_no_second_turn(
+    tmp_path: Path, stops_at: str, turns: int, next_run_at: str
+) -> None:
+    """Before it the due time is still there and starts once; after it the turn is lost, not doubled."""
+    store = _seed(tmp_path)
+    command = [sys.executable, "-c", _STOPPED_SCRIPT, str(tmp_path), NOW, stops_at]
+    assert subprocess.run(command, env=_child_env(), check=False).returncode == 9
+    assert store.get("analyst", "daily")["state"]["next_run_at"] == next_run_at
+
+    begun: list[str] = []
+
+    def spawn(*_: Any) -> Any:
+        begun.append("a turn")
+        raise OSError("no harness")
+
+    for minutes in (30, 31, 32):
+        moment = BASE + timedelta(minutes=minutes)
+        run_due(tmp_path, lambda at=moment: at, Runner(tmp_path, lambda at=moment: at, spawn=spawn))
+    assert len(begun) == turns
+    codes = [run["error"]["code"] for run in store.runs("analyst")]
+    assert codes == ["SCHEDULE_FAILED"] * turns + ["SCHEDULE_INTERRUPTED"]
 
 
 class _IdleExecutor:

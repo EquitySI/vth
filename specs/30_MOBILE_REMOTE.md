@@ -2758,6 +2758,7 @@ with `[path]` and a secret-shaped value with `[redacted]` before it stores it.
 | `needs_sign_in` | `account`, `environment`, `cause` (`required`, `failed` or `expired`), and `run` (a short digest of the run id) when a scheduled sign-in raised it |
 | `run_finished`, `run_failed` | of the newest run: `run_kind` (`backtest`, `optimization` or `compare`), `alpha`, `dataset`, `duration_ms`, `total_return` and `sharpe_ratio` (null when the run has none), `error` (text or null) |
 | `run_failed` of an agent's scheduled turn with a refused order | `run_kind` (`schedule`), `bot`, `schedule`, `code` (the error code of the refusal, or null), `run` (a short digest of the run id) |
+| `run_failed` of a scheduled turn that did not start | `run_kind` (`schedule`), `bot`, `schedule`, `code` (the error code that kept the turn from starting, such as `BOT_BUSY`), `run` (a short digest of the run id) |
 | `examples_done` | `done`, `failed`, `skipped` (the step counts of Spec 18 section 8.3) |
 
 ```ts
@@ -2887,6 +2888,7 @@ when its alert does not.
 | `paper_stopped`, `paper_paused` | `run_paper` (`vector_trading/services/paper.py`) | when it returns (`stopped` when the session was stopped, else `data_end`), on `CancelledError` (`cancelled`), on any other exception (`error`, and the exception goes on), and where the engine sets `paused` |
 | `run_finished`, `run_failed` | `Store.finish_run` (`vector_trading/services/store.py`) | after the run's end is committed; its state decides the kind |
 | `run_failed` | an agent's scheduled turn (`scheduled_order_refused`, `vector_trading/services/alert_check.py`) | when the turn ends and an order command in it was refused or failed: one alert per run, whose object is `<bot>/<schedule>`, whose `ref` is the run id and whose `link` is `/bots/schedules`; it names no account ([Spec 33](33_LIVE_CONNECTORS.md) section 14.10) |
+| `run_failed` | a scheduled turn that did not start (`scheduled_turn_lost`, `vector_trading/services/alert_check.py`) | when the run ends `failed` although it is certain that its turn did not begin, or when the scheduler gives up a due time it could not start: one alert per run, with the subject "<bot>: a scheduled turn did not start" and the object, `ref` and `link` of the row above. A due time that starts at a later tick raises none ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 8.4 and 8.7) |
 | `examples_done` | `vth examples generate` | once, at its end; an answer with `already: true` raises nothing |
 
 Rules:

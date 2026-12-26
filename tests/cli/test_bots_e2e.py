@@ -23,6 +23,7 @@ import pytest
 from tests.cli.test_harness_program_caller import seed_harness
 from vector_trading.connectors.credentials import FileStore
 from vector_trading.connectors.models import Environment
+from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.instructions import MARKER
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -568,8 +569,93 @@ def test_a_due_turn_that_the_lock_kept_waiting_starts_afterwards_and_sends_its_o
     assert [item["run_id"] for item in runs] == [run["run_id"]]
     assert desk.vth("alerts", "list")["data"]["items"] == []
 
-    # Two starts: the first one left a session without a message, the second one had the turn.
+    # Two starts: the first one left no session, the second one had the turn (FINAL-60).
     sessions = desk.vth("chat", "sessions", "list")["data"]["items"]
-    assert sorted(item["message_count"] for item in sessions) == [0, 2]
+    assert [item["message_count"] for item in sessions] == [2]
     # Nothing is left to do for the same fire time.
     assert desk.vth("bots", "schedules", "run-due", "--now", due_at)["data"]["started"] == []
+
+
+# -- a due time that meets a busy lock is not lost (FINAL-60) ------------------------------------------
+
+#: One scheduler that lives over two ticks, as in ``vth serve``. It says when the running line of the
+#: first tick is written and goes on when it is told to: the lock is held from there on.
+TWO_TICKS = """
+import json, sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from vector_trading.services.bots.schedule_runner import Runner
+from vector_trading.services.bots.scheduler import Scheduler
+
+
+def say(what):
+    print(json.dumps(what), flush=True)
+
+
+class Told(Runner):
+    told = False
+
+    def start(self, request, claim):
+        started = super().start(request, claim)
+        if not self.told:
+            self.told = True
+            say("running")
+            sys.stdin.readline()
+        return started
+
+
+home, now = Path(sys.argv[1]), datetime.fromisoformat(sys.argv[2])
+scheduler = Scheduler(home, lambda: now, Told(home, lambda: now), host="daemon")
+assert scheduler.try_acquire()
+for _ in range(3):
+    try:
+        report = scheduler.tick()
+        scheduler.wait_idle()
+        say([len(report.started), len(report.skipped), report.waiting])
+    except Exception as exc:  # as the loop of the scheduler does
+        say(type(exc).__name__)
+    sys.stdin.readline()
+    now += timedelta(seconds=30)
+scheduler.shutdown()
+"""
+
+
+def test_a_lock_held_over_one_tick_delays_the_due_turn_and_its_one_order(tmp_path: Path) -> None:
+    desk = _Desk(tmp_path, "trader", [SUBMIT])
+    due_at = desk.vth("bots", "schedules", "show", "trader", "trade")["data"]["next_run_at"]
+    env = {key: value for key, value in os.environ.items() if not key.startswith("VT_")}
+    env.update(VT_HOME=str(desk.home), PYTHONPATH=desk.paths)
+    lock = FileLock(desk.home / "bots" / ".lock")
+    with subprocess.Popen(
+        [sys.executable, "-c", TWO_TICKS, str(desk.home), due_at],
+        cwd=str(REPO_ROOT), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    ) as scheduler:  # fmt: skip
+        assert scheduler.stdin is not None and scheduler.stdout is not None
+
+        def go_on() -> Any:
+            assert scheduler.stdin is not None and scheduler.stdout is not None
+            scheduler.stdin.write("\n")
+            scheduler.stdin.flush()
+            return json.loads(scheduler.stdout.readline())
+
+        assert json.loads(scheduler.stdout.readline()) == "running"
+        assert lock.try_acquire()
+        try:
+            first = go_on()
+        finally:
+            lock.release()
+        assert not desk.wire.exists(), "nothing was sent while the lock was held"
+        ticks = [first, go_on(), go_on()]
+        scheduler.stdin.close()
+
+    assert desk.sent() == ["POST demo-api.binance.com /api/v3/order"]
+    assert ticks == [[0, 0, 1], [1, 0, 0], [0, 0, 0]]
+    runs = desk.vth("bots", "schedules", "runs", "trader", "trade")["data"]["items"]
+    ends = [(run["due_at"], run["status"], (run["error"] or {}).get("code")) for run in runs]
+    assert ends == [(due_at, "ok", None), (due_at, "failed", "BOT_BUSY")]
+    items = desk.vth("connectors", "log", ACCOUNT)["data"]["items"]
+    assert [item["run"] for item in items if item["kind"] == "sent"] == [runs[0]["run_id"]]
+    assert desk.vth("alerts", "list")["data"]["items"] == []
+    sessions = desk.vth("chat", "sessions", "list")["data"]["items"]
+    assert [item["message_count"] for item in sessions] == [2]

@@ -8,11 +8,12 @@ an old database.
 
 from __future__ import annotations
 
+import functools
 import json
 import sqlite3
 import stat
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -24,9 +25,11 @@ from tests.cli.conftest import Out
 from tests.cli.test_harness_program_caller import seed_harness
 from vector_trading.cli import runner
 from vector_trading.cli.main import app, root_command
+from vector_trading.services.bots import _lock, instructions
 from vector_trading.services.bots.schedule_store import ScheduleStore
 from vector_trading.services.bots.store import BotStore
 from vector_trading.services.bots.triggers import TriggerInput, local_text
+from vector_trading.services.chat import harnesses
 from vector_trading.services.chat.store import ChatStore
 from vector_trading.services.settings import load_settings
 
@@ -513,3 +516,87 @@ def test_schedule_id_column_and_migration(tmp_path: Path) -> None:
     assert [item.schedule_id for item in store.list_sessions() if item.id == session.id] == [
         "daily"
     ]
+
+
+# -- a turn that ends before the agent starts (FINAL-60) ---------------------------------------------
+
+
+def _send_report(pbt: Callable[..., Out], *where: str) -> Out:
+    return pbt("chat", "send", "--json", *where, "-", input="Write the report.")
+
+
+NEW_SESSIONS = {
+    "scheduled": ("--schedule", "daily", "--new", "--bot", "analyst", "--", "new"),
+    "bot": ("--new", "--bot", "analyst", "--", "new"),
+}
+
+
+@pytest.fixture
+def busy_bots(setup: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Another holder takes the bots lock when the turn asks for its harness, the last step before the
+    bot's instructions are written under that lock."""
+    monkeypatch.setattr(instructions, "bots_lock", functools.partial(_lock.bots_lock, timeout=0.05))
+    holder = _lock.FileLock(setup[1] / "bots" / ".lock")
+    detect = harnesses.detect_harness
+
+    def detect_then_busy(*args: Any) -> Any:
+        found = detect(*args)
+        assert holder.try_acquire()
+        return found
+
+    monkeypatch.setattr(harnesses, "detect_harness", detect_then_busy)
+    yield
+    holder.release()
+
+
+@pytest.mark.usefixtures("busy_bots")
+@pytest.mark.parametrize("where", NEW_SESSIONS.values(), ids=NEW_SESSIONS)
+def test_a_turn_that_meets_a_busy_bots_lock_leaves_no_new_session(
+    setup: tuple[Path, Path],
+    pbt: Callable[..., Out],
+    where: tuple[str, ...],
+) -> None:
+    record_file, home = setup
+    res = _send_report(pbt, *where)
+    assert res.json()["error"]["code"] == "BOT_BUSY"
+    assert not record_file.exists(), "no harness turn may start"
+    assert ChatStore(home / "chat" / "chat.sqlite3").list_sessions() == []
+
+
+@pytest.mark.usefixtures("busy_bots")
+@pytest.mark.parametrize("messages", [0, 2])
+def test_a_session_that_existed_stays_as_it_is_after_a_busy_bots_lock(
+    setup: tuple[Path, Path],
+    pbt: Callable[..., Out],
+    messages: int,
+) -> None:
+    _record_file, home = setup
+    chat = ChatStore(home / "chat" / "chat.sqlite3")
+    old = chat.create_session("claude", "sonnet", title="Old", bot_id="analyst", reasoning="low")
+    for number in range(messages):
+        chat.add_message(old.id, role="user", content=f"m{number}")
+    before = [item.to_dict() for item in chat.list_sessions()]
+    res = _send_report(pbt, "--", old.id)
+    assert res.json()["error"]["code"] == "BOT_BUSY"
+    assert [item.to_dict() for item in chat.list_sessions()] == before
+
+
+def test_a_harness_that_is_gone_or_a_message_nobody_can_store_leaves_no_new_session(
+    setup: tuple[Path, Path], pbt: Callable[..., Out], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record_file, home = setup
+    chat = ChatStore(home / "chat" / "chat.sqlite3")
+
+    def refused(*_: Any, **__: Any) -> Any:
+        raise sqlite3.OperationalError("database or disk is full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ChatStore, "add_message", refused)
+        assert _send_report(pbt, *NEW_SESSIONS["bot"]).json()["ok"] is False
+    assert chat.list_sessions() == []
+
+    monkeypatch.setattr(harnesses, "detect_harness", lambda *_: (None, None))
+    res = _send_report(pbt, *NEW_SESSIONS["scheduled"])
+    assert "is not installed or detected" in res.json()["error"]["message"]
+    assert chat.list_sessions() == []
+    assert not record_file.exists()
