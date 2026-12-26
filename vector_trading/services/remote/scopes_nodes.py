@@ -3,8 +3,9 @@
 - ``worker``: what a main may run at a worker it paired with through the gateway: ``version`` and
   ``nodes ready``. Dispatched compute jobs go through the node routes of ``vth serve --node``
   (``server/node_routes.py``), checked by ``services/dispatch/rules.py``.
-- ``operator``: a laptop or desktop paired with the main. Everything the ``mobile`` scope reads,
-  plus starting backtests, optimizations and data downloads, paper control, schedules (a command
+- ``operator``: a laptop or desktop paired with the main. Everything the ``mobile`` scope reads
+  less the phone's rows that set up agents (``AGENT_SETUP``), plus starting backtests,
+  optimizations and data downloads, paper control, schedules (a command
   schedule of a registered command included), run logs, halting an account and the job list.
   Never a live run, a key, an account's setup, pairing or devices, and never registering a command
   or a secret.
@@ -25,6 +26,7 @@ from typing import Any
 from vector_trading.product import PROG
 from vector_trading.services.remote.errors import CommandForbidden
 from vector_trading.services.remote.scopes import MOBILE, SCOPES, OptionKind, Rule
+from vector_trading.services.remote.scopes_agents import AGENT_SETUP
 
 #: Commands that run only when the person types them on the PC's own terminal (Spec 32 section
 #: 10.16): every device scope refuses them, and so do the bot scopes.
@@ -156,7 +158,7 @@ def _operator_rules() -> Mapping[str, Rule]:
     from vector_trading.cli.main import root_command
 
     root = root_command()
-    rules: dict[str, Rule] = dict(MOBILE)
+    rules = {path: rule for path, rule in MOBILE.items() if path not in AGENT_SETUP}
     for path in sorted(OPERATOR_COMMANDS - OPERATOR_NEVER):
         rules[path] = _derived(path, root)
     return rules

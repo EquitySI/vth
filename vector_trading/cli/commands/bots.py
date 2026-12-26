@@ -368,7 +368,7 @@ def add(app: typer.Typer) -> None:
         items = [infos[bot_id] for bot_id in ids]
         status = _status(env, items)
         for info in items:
-            info.update(status[info["id"]])
+            info.update(status[info["id"]], avatar=services.store.avatar(info["id"]))
         rows = [
             {
                 "id": info["id"],
@@ -408,7 +408,7 @@ def add(app: typer.Typer) -> None:
     def bots_show(env: Env, bot_id: Annotated[str, typer.Argument(help="Bot id.")]) -> Result:
         """Show one bot and its statistics."""
         store = _services(env).store
-        info = store.info(store.get(bot_id))
+        info = {**store.info(store.get(bot_id)), "avatar": store.avatar(bot_id)}
         return Result("vt.bots.show.v1", info, _bot_record(info))
 
     # -- avatar -------------------------------------------------------------------------------

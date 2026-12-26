@@ -1,4 +1,4 @@
-// Ported from web/src/api/transport.ts (without stdin, which remote mode refuses; see Spec 30 Section 6.3)
+// Ported from web/src/api/transport.ts (Spec 30 Section 6.3)
 
 export interface CliError {
   code: string;
@@ -19,6 +19,13 @@ export type CliEvent = { event: string } & Record<string, unknown>;
 export interface RunOptions {
   timeoutMs?: number;
   signal?: AbortSignal;
+  /**
+   * The text the command reads on its standard input. The PC takes it for `bots soul set` and `bots schedules add`
+   * alone, which need it, and refuses it for every other command (Spec 30 Section 3.9).
+   */
+  stdin?: string;
+  /** Names one tap, 8 to 128 characters: the PC runs a second request with the same id not again. */
+  requestId?: string;
 }
 
 export interface StreamHandle {

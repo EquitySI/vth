@@ -15,7 +15,8 @@ That TLS check is the Node runner pinning the peer certificate; it is not a phon
 
 It prepares the bots of the home for the bot steps of the Node runner: the department `research`
 and the bot `analyst` with the fake `claude` harness. The runner receives the bot id in
-`VT_E2E_BOT`. After the runner the instruction file of the bot must start with the generated
+`VT_E2E_BOT`. Before the runner it holds a turn of the fake harness open and reads the field `work` of
+the chat: `working`, then `done` (Spec 29 section 5.4). After the runner the instruction file of the bot must start with the generated
 marker and the bots audit log must hold no chat text.
 
 Run from the repository root with the project venv: `make mobile-e2e`.
@@ -84,11 +85,11 @@ if "-p" in args:
         prompt = args[index + 1]
 
 print(json.dumps({"type": "system", "subtype": "init", "session_id": "sess-mobile-e2e"}), flush=True)
-if " gate" in prompt or " hold" in prompt:
+if " gate" in prompt or " hold" in prompt or " work" in prompt:
     # Detached chat (Spec 30 section 11): wait for a file the runner writes (gate) or never (hold).
     print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
         "delta": {"type": "text_delta", "text": "wait "}}}), flush=True)
-    gate = @GATE@ if " gate" in prompt else @HOLD@
+    gate = @GATE@ if " gate" in prompt else @HOLD@ if " hold" in prompt else @WORK@
     deadline = time.time() + 120
     while not os.path.exists(gate) and time.time() < deadline:
         time.sleep(0.05)
@@ -173,6 +174,7 @@ def _write_fake_harness(home: Path) -> Path:
         FAKE_HARNESS.replace("@PYTHON@", sys.executable)
         .replace("@GATE@", repr(str(home / "e2e-gate")))
         .replace("@HOLD@", repr(str(home / "e2e-hold")))
+        .replace("@WORK@", repr(str(home / "e2e-work")))
     )
     path.write_text(script, encoding="utf-8")
     path.chmod(0o755)
@@ -245,6 +247,73 @@ def _prepare_home(home: Path) -> None:
     if bot.get("id") != E2E_BOT_ID or bot.get("department") != E2E_DEPARTMENT_ID:
         raise E2EFailure(f"the bot {E2E_BOT_ID} was not created in {E2E_DEPARTMENT_ID}")
     print(f"  bot {E2E_BOT_ID} in {E2E_DEPARTMENT_ID} with the claude harness")
+
+
+def _session_work(home: Path, title: str) -> dict[str, Any] | None:
+    """The field ``work`` of the chat with this title, as ``chat sessions list`` gives it."""
+    rows = _cli(home, "chat", "sessions", "list")["data"]["items"]
+    row = next((item for item in rows if item["title"] == title), None)
+    return None if row is None else row["work"]
+
+
+def _check_work(home: Path) -> None:
+    """A chat reads as ``working`` while its harness runs, then as ``done`` (Spec 29 section 5.4)."""
+    text = "e2e held work"
+    argv = [sys.executable, "-m", "vector_trading.cli.main", "chat", "send", "--harness", "claude"]
+    argv += ["--home", str(home), "--new", "--", "new", text]
+    env = {**os.environ, "PYTHONPATH": str(ROOT)}
+    turn = subprocess.Popen(  # noqa: S603 - argv is built here
+        argv, cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    try:
+        deadline = time.monotonic() + 30
+        work = None
+        while time.monotonic() < deadline and turn.poll() is None:
+            work = _session_work(home, text)
+            if work is not None and work["activity"] == "writing":
+                break
+            time.sleep(0.2)
+        if work is None or (work["state"], work["activity"]) != ("working", "writing"):
+            raise E2EFailure(f"the chat of a held turn does not read as working: {work}")
+        (home / "e2e-work").write_text("", encoding="utf-8")
+        if turn.wait(timeout=30) != 0:
+            raise E2EFailure(f"the held turn ended with code {turn.returncode}")
+        work = _session_work(home, text)
+        if work is None or (work["state"], work["activity"]) != ("done", None):
+            raise E2EFailure(f"the chat of a finished turn does not read as done: {work}")
+    finally:
+        if turn.poll() is None:
+            turn.kill()
+            turn.wait(timeout=5.0)
+    print("  chat: work working (writing), then done")
+
+
+def _ask_for_confirmation(home: Path) -> None:
+    """An agent runs a command that needs the person (Spec 30 section 14.14)."""
+    argv = [sys.executable, "-m", "vector_trading.cli.main", "paper", "start"]
+    argv += ["--alpha", "e2e_private_name", "--feed", "replay:none", "--json"]
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(ROOT),
+        "VT_HOME": str(home),
+        "VT_BOT_ID": "father",
+        "VT_BOT_ORIGIN": "local",
+    }
+    result = _run(argv, timeout=60.0, env=env)
+    if '"BOT_CONFIRM_REQUIRED"' not in result.stdout:
+        raise E2EFailure(f"an agent's command did not ask for a confirmation: {result.stdout}")
+
+
+def _check_activity(milestones: dict[str, Any]) -> None:
+    """The phone read what an agent asks, and marked it read (Spec 30 section 14.14)."""
+    listed = milestones.get("activity: list ok") or {}
+    if listed.get("agent") != "father" or listed.get("details") != {"command": "paper start"}:
+        raise E2EFailure(f"the runner did not find the event of the agent: {listed}")
+    read = milestones.get("activity: read ok")
+    if not read or (read.get("marked"), read.get("unread")) != (1, 0):
+        raise E2EFailure(f"the runner did not mark the event read: {read}")
+    print("  activity: list ok")
+    print("  activity: read ok")
 
 
 def _check_plain_http_gets_no_answer(port: int) -> None:
@@ -785,8 +854,21 @@ def _check_bot_sessions(milestones: dict[str, Any]) -> None:
     print("  bots: sessions list ok")
 
 
+def _check_agent_setup(milestones: dict[str, Any]) -> None:
+    """The phone sets up an agent; destroying one and starting an account stay refused (D-150)."""
+    for name in ("bots: create ok", "bots: edit ok", "bots: delete ok"):
+        if not (milestones.get(name) or {}).get("id"):
+            raise E2EFailure(f"the runner did not report '{name}'")
+        print(f"  {name}")
+    for name in ("bots: purge refused (403)", "connectors: enable refused (403)"):
+        refused = milestones.get(name) or {}
+        if (refused.get("status"), refused.get("kind")) != (403, "FORBIDDEN_COMMAND"):
+            raise E2EFailure(f"the runner did not see '{name}': {refused}")
+        print(f"  {name}")
+
+
 def _check_schedules(milestones: dict[str, Any]) -> None:
-    """The phone lists the bot's schedules and cannot add one (Spec 32 section 14.3)."""
+    """The phone writes the bot's soul and adds a schedule, but no command and no delete (D-150)."""
     listed = milestones.get("schedules: list ok")
     if listed is None:
         raise E2EFailure("the Node runner did not list the schedules of the bot")
@@ -794,12 +876,15 @@ def _check_schedules(milestones: dict[str, Any]) -> None:
         raise E2EFailure(f"the schedule list reported another bot: {listed.get('bot')}")
     if not isinstance(listed.get("total"), int):
         raise E2EFailure("the schedule list reported no total")
-    refused = milestones.get("schedules: add refused (403)")
-    if refused is None:
-        raise E2EFailure("the Node runner did not see the refused schedule add")
-    if refused.get("status") != 403 or refused.get("kind") != "FORBIDDEN_COMMAND":
-        raise E2EFailure(f"the schedule add was refused differently: {refused}")
-    print("  schedules: list ok; add refused (403)")
+    for name in ("soul: set ok", "schedules: preview ok", "schedules: add ok"):
+        if name not in milestones:
+            raise E2EFailure(f"the Node runner did not report '{name}'")
+    for name in ("schedules: command refused (403)", "schedules: delete refused (403)"):
+        refused = milestones.get(name) or {}
+        if (refused.get("status"), refused.get("kind")) != (403, "FORBIDDEN_COMMAND"):
+            raise E2EFailure(f"the Node runner did not see '{name}': {refused}")
+        print(f"  {name}")
+    print("  soul: set ok; schedules: list ok, preview ok, add ok")
 
 
 def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
@@ -812,6 +897,8 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
     try:
         print(f"remote E2E in {home}")
         _prepare_home(home)
+        _check_work(home)
+        _ask_for_confirmation(home)
 
         print(f"  serve --remote on 127.0.0.1:{port}")
         server = _start_server(home, port, out_path, err_path)
@@ -847,10 +934,12 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
         _check_detached(home, milestones)
         _check_halt(home, milestones)
         _check_alerts(home, milestones)
+        _check_activity(milestones)
 
         print("  checking the bot of the home")
         _check_bots(home, [chat_text, slow_text])
         _check_bot_sessions(milestones)
+        _check_agent_setup(milestones)
         _check_schedules(milestones)
 
         print("  stopping the server")

@@ -398,6 +398,21 @@ def test_the_route_answers_the_summary_for_a_plugin_with_usage_read(
         assert secret not in answer.text
 
 
+def test_a_turn_without_usage_changes_nothing_in_the_routes_answer(
+    root: Path, client: TestClient, store: ChatStore
+) -> None:
+    """``unknown_turns`` is of ``vth usage summary`` alone."""
+    put(root)
+    turn(store, "2026-03-01", {"input_tokens": 9})
+    params = {"plugin": "equitysi/cost", "group_by": "model"}
+    before = client.get("/api/v1/usage/summary", params=params).json()
+    turn(store, "2026-03-01", None)
+    after = client.get("/api/v1/usage/summary", params=params).json()
+
+    assert set(after) == {"rows", "revision"}
+    assert after["rows"] == before["rows"]
+
+
 def test_the_route_takes_the_time_window(root: Path, client: TestClient, store: ChatStore) -> None:
     put(root)
     turn(store, "2026-03-01", {"input_tokens": 1})

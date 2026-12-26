@@ -71,6 +71,9 @@ class BotAudit:
             "exit": fields.get("exit"),
             "duration_ms": int(fields.get("duration_ms", 0)),
         }
+        # Only a line of a chat turn has it: the id of the chat the command came from.
+        if fields.get("session"):
+            entry["session"] = str(fields["session"])
         line = json.dumps(entry, separators=(",", ":"), ensure_ascii=False) + "\n"
         with _WRITE_LOCK:
             self._ensure_root()

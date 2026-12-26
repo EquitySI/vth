@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ from vector_trading.cli.main import root_command
 from vector_trading.connectors.credentials import AccountDocument, FileStore
 from vector_trading.connectors.models import Environment
 from vector_trading.connectors.venues.binance.demo import BinanceDemo
+from vector_trading.services.bots.departments import Departments
 from vector_trading.services.bots.errors import BotConfirmRequired, BotForbidden
 from vector_trading.services.bots.model import Bot, HarnessSettings
 from vector_trading.services.bots.scopes import (
@@ -32,7 +34,9 @@ from vector_trading.services.bots.scopes import (
     head_rules,
     parse_bot,
 )
-from vector_trading.services.remote.scopes import GLOBAL_FLAGS, MOBILE, REFUSED
+from vector_trading.services.bots.store import BotStore
+from vector_trading.services.remote.errors import CommandForbidden
+from vector_trading.services.remote.scopes import GLOBAL_FLAGS, MOBILE, REFUSED, Rule
 from vector_trading.services.settings import load_settings
 
 
@@ -433,6 +437,84 @@ def test_bot_scope_refusal_reasons_and_messages(
     assert str(exc.value) == expected_msg
 
 
+#: What the chief of staff may run while the person writes from a phone, written out: a row the
+#: phone gains later is not an agent's (Spec 31 section 5.3 step 7).
+AGENTS_REMOTE = {
+    "activity list",
+    "activity read",
+    "alerts list",
+    "alerts read",
+    "alphas library",
+    "alphas list",
+    "alphas show",
+    "alphas source",
+    "bots agent show",
+    "bots audit",
+    "bots commands list",
+    "bots files list",
+    "bots files read",
+    "bots list",
+    "bots memory list",
+    "bots memory show",
+    "bots schedules board",
+    "bots schedules config",
+    "bots schedules list",
+    "bots schedules log",
+    "bots schedules pause",
+    "bots schedules preview",
+    "bots schedules resume",
+    "bots schedules run",
+    "bots schedules runs",
+    "bots schedules show",
+    "bots schedules status",
+    "bots show",
+    "bots skills list",
+    "bots skills show",
+    "chat harnesses list",
+    "chat models",
+    "chat reasoning",
+    "chat search",
+    "chat send",
+    "chat sessions delete",
+    "chat sessions list",
+    "chat sessions new",
+    "chat sessions rename",
+    "chat sessions show",
+    "connectors account",
+    "connectors accounts",
+    "connectors doctor",
+    "connectors fills",
+    "connectors halt",
+    "connectors instruments",
+    "connectors list",
+    "connectors orders",
+    "connectors show",
+    "data list",
+    "data preview",
+    "data show",
+    "data stats",
+    "departments list",
+    "departments show",
+    "live drift",
+    "paper pause",
+    "paper resume",
+    "paper status",
+    "paper stop",
+    "paper table",
+    "profiles list",
+    "profiles show",
+    "runs compare",
+    "runs list",
+    "runs series",
+    "runs show",
+    "runs steps",
+    "update check",
+    "update install",
+    "usage summary",
+    "version",
+}
+
+
 def test_father_sets_partition_registry_and_remote_allowed_is_subset() -> None:
     """FATHER_ALLOWED, FATHER_CONFIRM, FATHER_DENY partition runner.REGISTRY; REMOTE_ALLOWED <= REGISTRY."""
     root_command()
@@ -444,28 +526,7 @@ def test_father_sets_partition_registry_and_remote_allowed_is_subset() -> None:
     assert reg == (FATHER_ALLOWED | FATHER_CONFIRM | FATHER_DENY)
 
     assert reg >= REMOTE_ALLOWED
-    expected_remote = set(MOBILE.keys()) | {
-        "bots agent show",
-        "bots skills list",
-        "bots skills show",
-        "bots files list",
-        "bots files read",
-        "departments show",
-        "bots audit",
-        "bots schedules list",
-        "bots schedules show",
-        "bots schedules runs",
-        "bots schedules pause",
-        "bots schedules resume",
-        "bots schedules run",
-        "bots schedules status",
-        "bots schedules preview",
-        "bots schedules config",
-        "bots schedules board",
-        "bots schedules log",
-        "bots commands list",
-    }
-    assert expected_remote == set(REMOTE_ALLOWED)
+    assert set(REMOTE_ALLOWED) == AGENTS_REMOTE
 
 
 @pytest.mark.parametrize(
@@ -828,6 +889,123 @@ def test_father_scope_remote_origin_refuses_non_remote_allowed(
     assert str(exc.value) == (
         f"'{expected_cmd}' is not available while the user chats from a phone; "
         "ask the user to run it at the PC"
+    )
+
+
+#: The rows with which a phone sets up agents, and what the chief, a head and a worker answered to
+#: them in a phone's chat before the phone had them.
+PHONE_SETUP = (
+    (
+        "bots soul show scout",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "allowed",
+    ),
+    (
+        "bots soul set -- scout -",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_FORBIDDEN:command",
+    ),
+    ("bots schedules preview --every 1h", "allowed", "allowed", "allowed"),
+    (
+        "bots schedules add --name A --every 1h -- scout -",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_CONFIRM_REQUIRED:remote",
+    ),
+    ("bots templates list", "BOT_CONFIRM_REQUIRED:remote", "allowed", "allowed"),
+    (
+        "bots create --name Scout",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_FORBIDDEN:bound",
+        "BOT_FORBIDDEN:command",
+    ),
+    (
+        "bots edit --name New -- scout",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_FORBIDDEN:command",
+    ),
+    (
+        "bots enable scout",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_FORBIDDEN:command",
+    ),
+    (
+        "bots disable scout",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_FORBIDDEN:command",
+    ),
+    (
+        "bots delete scout",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_CONFIRM_REQUIRED:confirm",
+        "BOT_FORBIDDEN:command",
+    ),
+    (
+        "bots avatar --style 1 -- scout",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_FORBIDDEN:command",
+        "BOT_FORBIDDEN:command",
+    ),
+    ("bots skills list scout", "allowed", "allowed", "allowed"),
+    ("bots skills show scout notes", "allowed", "allowed", "allowed"),
+    (
+        "bots skills enable scout notes",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_FORBIDDEN:command",
+        "BOT_FORBIDDEN:command",
+    ),
+    (
+        "bots skills disable scout notes",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_FORBIDDEN:command",
+        "BOT_FORBIDDEN:command",
+    ),
+    (
+        "chat sessions home --bot scout",
+        "BOT_FORBIDDEN:command",
+        "BOT_FORBIDDEN:command",
+        "BOT_FORBIDDEN:command",
+    ),
+    (
+        "chat sessions renew --bot scout",
+        "BOT_FORBIDDEN:command",
+        "BOT_FORBIDDEN:command",
+        "BOT_FORBIDDEN:command",
+    ),
+    ("bots schedules pause --all", "allowed", "BOT_FORBIDDEN:option", "BOT_FORBIDDEN:option"),
+    (
+        "bots schedules resume --all",
+        "BOT_CONFIRM_REQUIRED:confirm",
+        "BOT_FORBIDDEN:option",
+        "BOT_FORBIDDEN:option",
+    ),
+)
+
+
+@pytest.mark.parametrize(("line", "chief", "head", "worker"), PHONE_SETUP, ids=lambda v: v[:24])
+def test_an_agent_in_a_phones_chat_gains_no_row_of_the_phone(
+    line: str, chief: str, head: str, worker: str
+) -> None:
+    """PHR-R1: the phone runs these rows itself; the answers to an agent stay the same."""
+    argv = line.split()
+    root_command()
+
+    def answer(check: Callable[[], object]) -> str:
+        try:
+            check()
+        except (BotForbidden, BotConfirmRequired) as refused:
+            return f"{refused.code}:{refused.details['reason']}"
+        return "allowed"
+
+    assert answer(lambda: check_father(argv, "remote")) == chief
+    assert answer(lambda: check_head(argv, "lead", "research", ["scout"], "remote")) == head
+    assert (
+        answer(lambda: check_bot(argv, "scout", platform_access="read", origin="remote")) == worker
     )
 
 
@@ -1264,9 +1442,10 @@ def test_every_soul_profile_and_migrate_command_is_classified_in_every_scope() -
     assert "bots migrate" in FATHER_DENY
     assert "bots migrate" not in FATHER_ALLOWED | FATHER_CONFIRM
 
-    # none of them is for the phone, which keeps its 403
-    assert set(PROFILE_COMMANDS) <= set(REFUSED)
-    assert not set(PROFILE_COMMANDS) & set(MOBILE)
+    # a person at a paired phone reads and writes a soul; the chief in its chat gets none of them
+    phone = {"bots soul show", "bots soul set"}
+    assert set(PROFILE_COMMANDS) & set(MOBILE) == phone
+    assert set(PROFILE_COMMANDS) - phone <= set(REFUSED)
     assert not set(PROFILE_COMMANDS) & set(REMOTE_ALLOWED)
 
     # only migrate stays out of the gateway and so out of the desktop allow-list
@@ -1415,10 +1594,14 @@ def test_the_chief_is_sent_to_the_pc_when_the_user_is_on_a_phone(argv: list[str]
         ["alerts", "list", "--limit", "0"],
         ["alerts", "read", "al_1"],
         ["alerts", "read", "--through", "--", "al_1"],
+        ["activity", "list"],
+        ["activity", "list", "--agent", "analyst"],
+        ["activity", "read", "ev_1"],
+        ["activity", "read", "--through", "--", "al_1", "ev_1"],
     ],
 )
-def test_no_bot_head_or_father_runs_an_alerts_command(argv: list[str]) -> None:
-    """A bot that marked an alert read would hide it from the person."""
+def test_no_bot_head_or_father_runs_an_alerts_or_activity_command(argv: list[str]) -> None:
+    """A bot that marked an alert or its own event read would hide it from the person."""
     path = " ".join(argv[:2])
     root_command()
     assert path in FATHER_DENY
@@ -1436,7 +1619,18 @@ def test_no_bot_head_or_father_runs_an_alerts_command(argv: list[str]) -> None:
 def test_no_scope_table_of_a_bot_or_a_head_holds_an_alerts_command() -> None:
     tables = (PLATFORM_READ, BOT_SELF, bot_rules(_make_bot("analyst", platform_access="read")))
     for table in (*tables, head_rules()):
-        assert not [path for path in table if path.startswith("alerts")]
+        assert not [path for path in table if path.startswith(("alerts", "activity", "usage"))]
+
+
+def test_the_usage_sums_are_the_chiefs_alone() -> None:
+    argv = ["usage", "summary", "--by", "harness"]
+    root_command()
+    for origin in ("local", "remote", "schedule"):
+        assert check_father(argv, origin) == "usage summary"
+        with pytest.raises(BotForbidden):
+            check_head(argv, "lead", "research", ["analyst"], origin)
+        with pytest.raises(BotForbidden):
+            check_bot(argv, "analyst", platform_access="read", origin=origin)
 
 
 # -- the runs board, ids from names and the repeat options (D-129, D-130) ------------------------
@@ -2110,3 +2304,82 @@ def test_every_agent_reads_a_demo_account_and_no_other(accounts: Path, path: str
     assert _decisions(_trade(path, DEMO), "remote")[:2] == ["BOT_FORBIDDEN"] * 2
     with pytest.raises(BotForbidden):
         check_bot(_trade(path, DEMO), _make_bot("analyst", platform_access="none"))
+
+
+# ----- a schedule that a phone adds (Spec 30 section 3.9, D-150) -----
+
+PHONE_ROLES = {"worker": "scout", "head": "lead"}
+
+
+def _lines_of(rule: Rule, target: str) -> list[list[str]]:
+    """Lines the parser takes for ``rule`` that name ``target``: with each option it has, and with
+    the options that a scope binds or needs."""
+    bot, department = ["--bot", target], ["--department", "research"]
+    bases = [[], bot, [*bot, "--new"], ["--target", target], department]
+    lines = []
+    for base in bases:
+        if not {word for word in base if word.startswith("--")} <= set(rule.options):
+            continue
+        extras: list[list[str]] = [[]]
+        for name, kind in rule.options.items():
+            if name not in base:
+                extras.append([name] if kind == "flag" else [name, "1"])
+        for count in range(rule.min_positionals, min(rule.max_positionals, 3) + 1):
+            places = [target, "x1", "x2"][:count]
+            lines += [[*rule.path.split(), *base, *extra, "--", *places] for extra in extras]
+    return lines
+
+
+def _may_run(role: str, origin: str) -> set[str]:
+    """Every command of the registry that ``role`` may run with ``origin``, on a line of its own
+    scope for itself or for a member, or on a demo account."""
+    bot = _make_bot(PHONE_ROLES[role])
+    rules = head_rules(bot) if role == "head" else bot_rules(bot)
+    found = set()
+    for path in runner.REGISTRY:
+        lines = [path.split()]
+        if path in rules:
+            lines += [line for name in ("lead", "scout") for line in _lines_of(rules[path], name)]
+        if path in TRADES or path in READS:
+            lines.append(_trade(path, DEMO))
+        for line in lines:
+            try:
+                if role == "head":
+                    check_head(line, bot, "research", ["lead", "scout"], origin)
+                else:
+                    check_bot(line, bot, origin=origin)
+            except (BotForbidden, BotConfirmRequired):
+                continue
+            found.add(path)
+            break
+    return found
+
+
+@pytest.mark.parametrize("role", PHONE_ROLES)
+def test_a_schedule_from_a_phone_has_the_rights_of_the_agents_phone_chat(
+    accounts: Path, role: str
+) -> None:
+    """PHR-R16: and the orders and reads of a demo account, which every scheduled turn has. The
+    phone sets up no schedule of an agent with more: that is done at the PC."""
+    from vector_trading.server.routes.cli_stdin import allowed_call
+
+    root_command()
+    bots = BotStore(accounts, lambda: datetime(2026, 12, 26, tzinfo=UTC))
+    bots.create("lead", name="Lead")
+    bots.create("scout", name="Scout")
+    desk = Departments(bots.root, lambda: datetime(2026, 12, 26, tzinfo=UTC))
+    desk.create("research", name="Research")
+    for bot_id in ("lead", "scout"):
+        desk.add_member("research", bot_id)
+    desk.edit("research", head="lead")
+
+    chat, scheduled = _may_run(role, "remote"), _may_run(role, "schedule")
+    assert {"bots show", "runs list"} <= chat & scheduled
+    more = scheduled - chat - set(TRADES) - set(READS)
+    line = ["bots", "schedules", "add", "--every", "1h", "--", PHONE_ROLES[role], "-"]
+    if not more:
+        assert allowed_call(line, "Report.", "mobile", bots.root)[0] == "bots schedules add"
+        return
+    with pytest.raises(CommandForbidden) as refused:
+        allowed_call(line, "Report.", "mobile", bots.root)
+    assert refused.value.reason == "agent"

@@ -14,6 +14,7 @@ import secrets
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -27,9 +28,11 @@ from vector_trading.cli.main import root_command
 from vector_trading.server.caller import watch_caller
 from vector_trading.server.remote import RemoteState, error_response
 from vector_trading.server.routes import cli_jobs
+from vector_trading.server.routes.cli_stdin import allowed_call
 from vector_trading.server.running import RunningCalls
+from vector_trading.services.bots.paths import bots_root
 from vector_trading.services.job_registry import JOB_ID_RE, REQUEST_ID_RE
-from vector_trading.services.remote import audit_command, scopes, scopes_nodes
+from vector_trading.services.remote import audit_command, scopes_nodes
 from vector_trading.services.remote.calls import CallLimitReached
 from vector_trading.services.remote.errors import CommandForbidden
 
@@ -93,6 +96,10 @@ def _root() -> Any:
     return root_command()
 
 
+def _bots(request: Request) -> Path:
+    return bots_root(request.app.state.ctx.settings.home)
+
+
 def _shared(request: Request) -> runner.Shared:
     ctx = request.app.state.ctx
     origin = (
@@ -154,25 +161,10 @@ def _run_call(body: CliCall, request: Request, gone: Callable[[], bool]) -> Any:
     stdin_val = body.stdin
 
     if is_remote:
-        # Refuse request stdin (Spec 30 §3.9)
-        if body.stdin is not None:
-            if remote_state is not None:
-                _audit(
-                    remote_state,
-                    "cli",
-                    device_id,
-                    client_ip,
-                    status=403,
-                    ok=False,
-                    code="FORBIDDEN_COMMAND",
-                    reason="stdin",
-                    t0=t0,
-                )
-            raise CommandForbidden(command="", reason="stdin")
-
-        stdin_val = ""  # Pass stdin="" to runner in remote mode
         try:
-            cmd_path = scopes.check(body.argv, device.scope if device else "mobile")
+            cmd_path, stdin_val = allowed_call(
+                body.argv, body.stdin, device.scope if device else "mobile", _bots(request)
+            )
         except CommandForbidden as exc:
             if remote_state is not None:
                 _audit(
@@ -280,27 +272,11 @@ def stream(body: StreamCall, request: Request) -> Any:
     stdin_val = body.stdin
 
     if is_remote:
-        # 1. Refuse request stdin (Spec 30 §3.9)
-        if body.stdin is not None:
-            if remote_state is not None:
-                _audit(
-                    remote_state,
-                    "stream",
-                    device_id,
-                    client_ip,
-                    status=403,
-                    ok=False,
-                    code="FORBIDDEN_COMMAND",
-                    reason="stdin",
-                    t0=t0,
-                )
-            raise CommandForbidden(command="", reason="stdin")
-
-        stdin_val = ""  # Pass stdin="" to runner in remote mode
-
-        # 2. Scope check
+        # 1. Scope, agent and standard input (Spec 30 §3.9)
         try:
-            cmd_path = scopes.check(argv, device.scope if device else "mobile")
+            cmd_path, stdin_val = allowed_call(
+                argv, body.stdin, device.scope if device else "mobile", _bots(request)
+            )
         except CommandForbidden as exc:
             if remote_state is not None:
                 _audit(
@@ -334,7 +310,7 @@ def stream(body: StreamCall, request: Request) -> Any:
                 )
             raise CommandForbidden(command=cmd_path or "", reason="detach")
 
-        # 3. Stream concurrency limit (at most 4 per device)
+        # 2. Stream concurrency limit (at most 4 per device)
         if remote_state is not None and device is not None:
             with remote_state.lock:
                 active = remote_state.active_device_streams.get(device.id, set())

@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import json
 import os
 import re
+import sqlite3
 import stat
 import sys
 import threading
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from vector_trading.errors import CancelledError, ConfigError
+from vector_trading.services.chat import records
 from vector_trading.services.chat.drivers import AntigravityDriver, SendRequest
 from vector_trading.services.chat.harnesses import (
     HarnessConfig,
@@ -25,6 +31,7 @@ from vector_trading.services.chat.harnesses import (
     turn_message,
     update_harness_config,
 )
+from vector_trading.services.chat.records import TurnWork, need_confirm, shown_work, stamp
 from vector_trading.services.chat.store import ChatStore
 
 
@@ -478,3 +485,198 @@ def test_turns_recorded_at_the_same_time_in_one_process_are_all_kept(tmp_path: P
         thread.join()
 
     assert sorted(load_turns(tmp_path)) == names
+
+
+# -- what a chat is doing: the field `work` (Spec 29 section 5.4) ---------------------------------
+
+WORK_AT = datetime(2026, 12, 26, 5, 0, 0, tzinfo=UTC)
+
+
+def _work_store(tmp_path: Path) -> tuple[ChatStore, str]:
+    store = ChatStore(tmp_path / "chat" / "chat.sqlite3")
+    return store, store.create_session("claude", "haiku", title="Private title", bot_id="scout").id
+
+
+def _work_of(store: ChatStore, session_id: str) -> dict[str, Any] | None:
+    session = store.get_session(session_id)
+    assert session is not None
+    work: dict[str, Any] | None = session.to_dict()["work"]
+    return work
+
+
+def _raw_work(**fields: Any) -> str:
+    """A stored work of a turn that started at ``WORK_AT`` in process 4242."""
+    at = stamp(WORK_AT)
+    stored = {"state": "working", "activity": "command", "since": at, "beat": at, "pid": 4242}
+    return json.dumps({**stored, "turn": "m_1", "needs": None, **fields})
+
+
+def test_an_old_database_gets_the_work_column_and_its_chats_have_no_work(tmp_path: Path) -> None:
+    db_path = tmp_path / "chat.sqlite3"
+    with contextlib.closing(sqlite3.connect(db_path)) as conn, conn:
+        conn.execute(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, harness TEXT NOT NULL, "
+            "model TEXT NOT NULL, conversation_id TEXT, title TEXT NOT NULL, "
+            "created_at TEXT NOT NULL, updated_at TEXT NOT NULL);"
+        )
+        conn.execute("INSERT INTO sessions VALUES ('s_old','agy','m',NULL,'Old','2026','2026');")
+
+    listed = ChatStore(db_path).list_sessions()
+
+    with contextlib.closing(sqlite3.connect(db_path)) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(sessions);")}
+    assert "work_json" in columns
+    assert [(s.id, s.to_dict()["work"]) for s in listed] == [("s_old", None)]
+
+
+def test_a_turn_is_working_then_done_and_updated_at_stays(tmp_path: Path) -> None:
+    store, sid = _work_store(tmp_path)
+    before = store.get_session(sid)
+    assert before is not None
+
+    with TurnWork(functools.partial(store.change_work, sid), "m_1", clock=lambda: WORK_AT) as turn:
+        assert _work_of(store, sid) == {
+            "state": "working",
+            "activity": "thinking",
+            "since": "2026-12-26T05:00:00Z",
+            "needs": None,
+        }
+        turn.saw({"event": "tool", "key": "1", "name": "Bash", "input": "cat /home/u/secret"})
+        turn.step()
+        running = _work_of(store, sid)
+        assert running is not None
+        assert running["activity"] == "command"
+
+    assert _work_of(store, sid) == {
+        "state": "done",
+        "activity": None,
+        "since": "2026-12-26T05:00:00Z",
+        "needs": None,
+    }
+    after = store.get_session(sid)
+    assert after is not None
+    assert after.updated_at == before.updated_at
+
+
+@pytest.mark.parametrize(
+    ("error", "state"),
+    [
+        (ConfigError("no"), "failed"),
+        (RuntimeError("no"), "failed"),
+        (CancelledError("stop"), "done"),
+        (BrokenPipeError(), "done"),
+    ],
+)
+def test_how_a_turn_ended_is_its_state(tmp_path: Path, error: Exception, state: str) -> None:
+    store, sid = _work_store(tmp_path)
+
+    with (
+        pytest.raises(type(error)),
+        TurnWork(functools.partial(store.change_work, sid), "m_1"),
+    ):
+        raise error
+
+    work = _work_of(store, sid)
+    assert work is not None
+    assert (work["state"], work["activity"]) == (state, None)
+
+
+@pytest.mark.parametrize(
+    ("age", "alive", "state"),
+    [(29, False, "working"), (31, True, "working"), (31, False, "failed")],
+)
+def test_a_turn_whose_process_is_gone_reads_as_failed(age: int, alive: bool, state: str) -> None:
+    now = WORK_AT + timedelta(seconds=age)
+
+    work = shown_work(_raw_work(), now, alive=lambda pid: alive and pid == 4242)
+
+    assert work is not None
+    assert work["state"] == state
+    assert work["activity"] == ("command" if state == "working" else None)
+    assert work["since"] == "2026-12-26T05:00:00Z"
+
+
+def test_a_running_turn_writes_its_heartbeat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, sid = _work_store(tmp_path)
+    monkeypatch.setattr(records, "STEP_SECONDS", 60.0)
+    moments = iter([WORK_AT, WORK_AT + timedelta(seconds=10), WORK_AT + timedelta(seconds=11)])
+
+    def beat() -> str:
+        with contextlib.closing(sqlite3.connect(store.db_path)) as conn:
+            raw = conn.execute("SELECT work_json FROM sessions WHERE id = ?;", (sid,)).fetchone()
+        return str(json.loads(raw[0])["beat"])
+
+    with TurnWork(
+        functools.partial(store.change_work, sid), "m_1", clock=lambda: next(moments)
+    ) as turn:
+        turn.step()  # nothing changed and no heartbeat is due
+        assert beat() == "2026-12-26T05:00:00Z"
+        monkeypatch.setattr(records, "HEARTBEAT_SECONDS", 0.0)
+        turn.step()
+        assert beat() == "2026-12-26T05:00:10Z"
+
+
+def test_the_later_of_two_turns_in_one_chat_is_shown(tmp_path: Path) -> None:
+    store, sid = _work_store(tmp_path)
+    write = functools.partial(store.change_work, sid)
+
+    with TurnWork(write, "m_2"):
+        with TurnWork(write, "m_1"):
+            pass
+        ended = _work_of(store, sid)
+    with TurnWork(write, "m_3"):
+        first = TurnWork(write, "m_4")
+        first.saw({"event": "delta", "text": "x"})
+        first.step()
+        running = _work_of(store, sid)
+
+    assert ended is not None
+    assert ended["state"] == "done"
+    assert running is not None
+    assert (running["state"], running["activity"]) == ("working", "thinking")
+
+
+def test_a_need_makes_a_finished_chat_wait_until_the_person_writes(tmp_path: Path) -> None:
+    store, sid = _work_store(tmp_path)
+    write = functools.partial(store.change_work, sid)
+    need = {"kind": "confirm", "command": "paper start", "at": "2026-12-26T05:00:00Z"}
+
+    with TurnWork(write, "m_1"):
+        store.change_work(sid, need_confirm("paper start", WORK_AT), bot_id="scout")
+        during = _work_of(store, sid)
+    ended = _work_of(store, sid)
+    with TurnWork(write, "m_2", keep_needs=True):  # an agent wrote to the chat
+        pass
+    by_agent = _work_of(store, sid)
+    with TurnWork(write, "m_3"):  # the person wrote
+        cleared = _work_of(store, sid)
+
+    assert during is not None and ended is not None
+    assert by_agent is not None and cleared is not None
+    assert (during["state"], during["needs"]) == ("working", need)
+    assert (ended["state"], ended["needs"]) == ("waiting", need)
+    assert (by_agent["state"], by_agent["needs"]) == ("waiting", need)
+    assert (cleared["state"], cleared["needs"]) == ("working", None)
+
+
+def test_a_need_is_kept_only_on_a_chat_of_the_same_agent(tmp_path: Path) -> None:
+    store, sid = _work_store(tmp_path)
+    with TurnWork(functools.partial(store.change_work, sid), "m_1"):
+        pass
+
+    store.change_work(sid, need_confirm("paper start", WORK_AT), bot_id="other")
+
+    work = _work_of(store, sid)
+    assert work is not None
+    assert work["needs"] is None
+
+
+def test_a_file_that_cannot_be_written_never_fails_the_turn() -> None:
+    def busy(change: Any) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    with TurnWork(busy, "m_1") as turn:
+        turn.saw({"event": "delta", "text": "x"})
+        turn.step()

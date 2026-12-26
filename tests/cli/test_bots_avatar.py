@@ -262,7 +262,9 @@ def test_the_gateway_takes_a_base64_picture_and_reads_it_back(
     assert (_vt(home) / "avatar.webp").read_bytes() == WEBP
 
 
-def test_a_phone_is_refused_the_avatar(home: Path, raw: Callable[..., Out]) -> None:
+def test_a_phone_chooses_a_mark_and_is_refused_a_picture_file(
+    home: Path, raw: Callable[..., Out]
+) -> None:
     _ok(raw("bots", "create", "analyst", "--json"))
     settings = load_settings({"VT_HOME": str(home)}).ensure()
     remote_app = create_app(settings, remote=RemoteConfig(name="pc", host="127.0.0.1", port=8765))
@@ -274,8 +276,13 @@ def test_a_phone_is_refused_the_avatar(home: Path, raw: Callable[..., Out]) -> N
             json={"code": code.code, "device_name": "Phone", "platform": "ios"},
         )
         headers = {"Authorization": f"Bearer {paired.json()['token']}"}
-        res = client.post(
-            "/api/v1/cli", headers=headers, json={"argv": ["bots", "avatar", "analyst"]}
-        )
+        argv = ["bots", "avatar", "--style", "3", "--tint", "2", "--read", "--", "analyst"]
+        marked = client.post("/api/v1/cli", headers=headers, json={"argv": argv})
+        argv = ["bots", "avatar", "--file", "-", "--", "analyst"]
+        res = client.post("/api/v1/cli", headers=headers, json={"argv": argv})
+    assert marked.json()["data"] == {
+        "bot_id": "analyst", "style": 3, "tint": 2, "picture": None,
+    }  # fmt: skip
     assert res.status_code == 403
     assert res.json()["error"]["kind"] == "FORBIDDEN_COMMAND"
+    assert res.json()["error"]["details"]["reason"] == "option"

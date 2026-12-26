@@ -293,7 +293,7 @@ def test_harness_change_errors(pbt: Callable[..., Out], fakes: Fakes) -> None:
     assert unchanged["harness"] == "claude"
 
 
-def test_a_phone_token_is_refused_on_the_three_paths(
+def test_a_phone_token_reads_and_renews_the_home_and_is_refused_the_harness(
     pbt: Callable[..., Out], home: Path, fakes: Fakes
 ) -> None:
     sid = _data(pbt("chat", "sessions", "home", "--bot", "ab", "--json"))["session"]["id"]
@@ -309,16 +309,16 @@ def test_a_phone_token_is_refused_on_the_three_paths(
         assert paired.status_code == 200
         headers = {"Authorization": f"Bearer {paired.json()['token']}"}
 
-        for argv in (
-            ["chat", "sessions", "home", "--bot", "ab"],
-            ["chat", "sessions", "renew", "--bot", "ab"],
-            ["chat", "sessions", "harness", sid, "--harness", "qwen"],
-        ):
-            res = client.post("/api/v1/cli", headers=headers, json={"argv": argv})
-            assert res.status_code == 403, argv
-            error = res.json()["error"]
-            assert error["kind"] == "FORBIDDEN_COMMAND"
-            assert error["details"] == {"command": " ".join(argv[:3]), "reason": "command"}
+        argv = ["chat", "sessions", "home", "--bot", "ab"]
+        read = client.post("/api/v1/cli", headers=headers, json={"argv": argv})
+        assert read.json()["data"]["session"]["id"] == sid
+
+        argv = ["chat", "sessions", "harness", sid, "--harness", "qwen"]
+        res = client.post("/api/v1/cli", headers=headers, json={"argv": argv})
+        assert res.status_code == 403
+        error = res.json()["error"]
+        assert error["kind"] == "FORBIDDEN_COMMAND"
+        assert error["details"] == {"command": "chat sessions harness", "reason": "command"}
 
         gone = client.post(
             "/api/v1/cli", headers=headers, json={"argv": ["chat", "sessions", "delete", sid]}
@@ -326,4 +326,11 @@ def test_a_phone_token_is_refused_on_the_three_paths(
         assert gone.json()["ok"] is False
         assert gone.json()["error"]["code"] == "BOT_FORBIDDEN"
         assert gone.json()["error"]["details"]["reason"] == "home"
-    assert _data(pbt("chat", "sessions", "home", "--bot", "ab", "--json"))["session"]["id"] == sid
+        assert (
+            _data(pbt("chat", "sessions", "home", "--bot", "ab", "--json"))["session"]["id"] == sid
+        )
+
+        argv = ["chat", "sessions", "renew", "--bot", "ab", "--if-home", sid]
+        renewed = client.post("/api/v1/cli", headers=headers, json={"argv": argv}).json()["data"]
+        assert renewed["home"]["id"] != sid
+        assert renewed["previous"]["id"] == sid
