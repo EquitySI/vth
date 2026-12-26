@@ -41,11 +41,19 @@ export function DeviceProvider({ value, children }: { value: Device; children: R
   return <DeviceContext.Provider value={value}>{children}</DeviceContext.Provider>;
 }
 
-/** What the app's shell lends to the screen under it: the open tab's views, drawn under a large title, and the PC
- * the phone is paired with. */
+/** The computer the app is on, for the line under a large title. */
+export interface ShellHost {
+  /** null before it is known. */
+  name: string | null;
+  word: string;
+  tone: "success" | "warning" | "danger" | "muted";
+  /** Pressed, it leads to the paired computers. */
+  onPress?: (() => void) | undefined;
+}
+
+/** What the app's shell lends to the screen under it. */
 export interface ShellSlots {
-  views?: ReactNode | undefined;
-  host?: { name: string; word: string; tone: "success" | "warning" | "danger" | "muted" } | undefined;
+  host?: ShellHost | undefined;
 }
 
 const ShellContext = createContext<ShellSlots>({});

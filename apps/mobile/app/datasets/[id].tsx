@@ -4,7 +4,7 @@ import { useDevice } from "../../src/design/primitives";
 import { useOpenAddress } from "../../src/screens/app-shell/AppShell";
 import { DatasetDetail } from "../../src/screens/dataset-detail/DatasetDetail";
 import { Datasets } from "../../src/screens/datasets/Datasets";
-import { OutsideTabs, useBack } from "../../src/screens/runs/RouteChrome";
+import { OutsideTabs, useBack } from "../../src/screens/shared/routeChrome";
 import { useResearchApi } from "../../src/screens/runs/useResearch";
 
 // A tablet opens the dataset beside the list; a phone gives it a screen of its own with Back.

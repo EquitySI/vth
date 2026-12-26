@@ -64,7 +64,7 @@ describe("the status bar", () => {
     setWidth(390);
     await mount({ state: "offline" });
 
-    expect(above(screen.getByText("No network on this phone") as never)).toBeGreaterThanOrEqual(47);
+    expect(above(screen.getByText("No network on this device") as never)).toBeGreaterThanOrEqual(47);
   });
 
   it("has the loading shape below it, the side rail of a tablet too", async () => {

@@ -30,25 +30,18 @@ describe("the large title", () => {
     expect(screen.getByRole("header", { name: "Bots" })).toBeTruthy();
   });
 
-  it("draws the tab's views and the paired PC under the title when the shell lends them", async () => {
+  it("names the computer under the title when the shell lends it, and pressing it leads on", async () => {
+    const onPress = jest.fn();
     await renderIn(
-      <AppShell
-        destinations={[{ id: "bots", label: "Bots", icon: "bot" }]}
-        active="bots"
-        onNavigate={noop}
-        menu={null}
-        viewsUnderTitle
-        views={{ label: "Bots views", links: [{ id: "chat", label: "Chat", current: false, href: "/chat", onPress: noop }] }}
-        host={{ name: "workstation", word: "Connected", tone: "success" }}
-      >
-        <Screen title="Bots" large host views>
+      <AppShell destinations={[{ id: "agents", label: "Agents", icon: "bot" }]} active="agents" onNavigate={noop} host={{ name: "workstation", word: "Reconnecting", tone: "warning", onPress }}>
+        <Screen title="Agents" large host>
           <Text>body</Text>
         </Screen>
       </AppShell>,
     );
-    expect(screen.getAllByLabelText("Bots views")).toHaveLength(1);
-    expect(screen.getByText(/workstation/)).toBeTruthy();
-    expect(screen.getByText("Chat")).toBeTruthy();
+    expect(screen.getAllByText("Reconnecting").length).toBeGreaterThan(0);
+    await fireEvent.press(screen.getByRole("button", { name: "workstation, Reconnecting" }));
+    expect(onPress).toHaveBeenCalledTimes(1);
   });
 });
 

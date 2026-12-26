@@ -5,10 +5,15 @@ import { StatusBar } from "expo-status-bar";
 import { ThemeProvider, useTheme } from "../src/theme/ThemeProvider";
 import { I18nProvider, useI18n } from "../src/i18n";
 import { ConnectionProvider, useConnection } from "../src/connection/provider";
-import { ConnectionBanner } from "../src/connection/ConnectionBanner";
 import { SafeTop } from "../src/design/primitives/safetop";
+import { ConnectionBanner } from "../src/screens/app-shell/ConnectionNotice";
 import { ShellShape } from "../src/screens/app-shell/ShellShape";
 import { AlertCountsProvider } from "../src/features/alerts/AlertCountsProvider";
+import { useDevicePrefs } from "../src/prefs/store";
+import { AppPrefsProvider } from "../src/screens/shared/appPrefs";
+
+/** The routes with the app's shell around them, which draws the banner of the connection itself. */
+const SHELLED: ReadonlySet<string> = new Set(["(tabs)", "alphas", "datasets", "alerts"]);
 
 function RootNavigation() {
   const { state, pairing } = useConnection();
@@ -31,8 +36,7 @@ function RootNavigation() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      {/* The shell draws its own banner on the tabs; the screens outside them keep this one. */}
-      {segments[0] === "(tabs)" ? null : <ConnectionBanner />}
+      {SHELLED.has(segments[0] ?? "") ? null : <ConnectionBanner />}
       <Stack
         screenOptions={{
           headerStyle: {
@@ -108,11 +112,13 @@ export default function RootLayout() {
   return (
     <I18nProvider>
       <ThemeProvider>
-        <ConnectionProvider>
-          <AlertCountsProvider>
-            <BelowStatusBar />
-          </AlertCountsProvider>
-        </ConnectionProvider>
+        <AppPrefsProvider value={useDevicePrefs()}>
+          <ConnectionProvider>
+            <AlertCountsProvider>
+              <BelowStatusBar />
+            </AlertCountsProvider>
+          </ConnectionProvider>
+        </AppPrefsProvider>
       </ThemeProvider>
     </I18nProvider>
   );

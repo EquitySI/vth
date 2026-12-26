@@ -9,7 +9,6 @@ import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { setWidth } from "../../app-shell/__tests__/width";
 import { Bots } from "../../bots/Bots";
 import { botsPc } from "../../bots/__tests__/pc";
-import { chatApiOf } from "../../chat/ChatScreen";
 import { Datasets } from "../../datasets/Datasets";
 import { Runs } from "../../runs/Runs";
 import { fullPc } from "../../runs/__tests__/pc";
@@ -37,7 +36,7 @@ const ROWS: [string, () => ReactElement, string, { en: string[]; vi: string[] }]
   ["dataset", () => <Datasets api={research()} onNavigate={go} open={null} />, "binance_spot_1d", { en: ["Valid"], vi: ["Hợp lệ"] }],
   ["live account", () => <TradingLive api={live()} navigate={go} />, "binance:main", { en: ["Trading enabled", "Live"], vi: ["Đã bật giao dịch", "Live"] }],
   ["sandbox account", () => <TradingLive api={live()} navigate={go} />, "fake:main", { en: ["Ready", "Sandbox"], vi: ["Sẵn sàng", "Sandbox"] }],
-  ["bot", () => <Bots api={bots()} chat={chatApiOf(botsPc().transport)} navigate={go} />, "Scout", { en: ["Idle"], vi: ["Đang rảnh"] }],
+  ["bot", () => <Bots api={bots()} navigate={go} />, "Scout", { en: ["Idle"], vi: ["Đang rảnh"] }],
   ["schedule", () => <Schedules api={bots()} botId="analyst" navigate={go} onBack={go} />, "Schedule morning", { en: ["Active"], vi: ["Đang dùng"] }],
 ];
 

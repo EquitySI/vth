@@ -1,11 +1,10 @@
 import { AppState, StyleSheet } from "react-native";
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react-native";
 import { createBotsApi } from "../../../api/bots";
 import { UpdatingMark } from "../../../design/primitives";
 import { UPDATING_WAIT_MS } from "../../../design/primitives/updatingmark";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { setWidth } from "../../app-shell/__tests__/width";
-import { chatApiOf } from "../../chat/ChatScreen";
 import { failure, trackAppState } from "../../runs/__tests__/pc";
 import { NowProvider } from "../../shared/clock";
 import { Bots } from "../Bots";
@@ -16,7 +15,7 @@ jest.mock("expo-router", () => {
   return { useFocusEffect: (callback: () => void | (() => void)) => useEffect(callback, [callback]), useRouter: jest.fn() };
 });
 
-// S-21 on the phone: the bots by department, a search bar, and the add button, which starts a chat in one tap
+// S-21 on the phone: the bots by department, a search bar, and the add button, which opens a new chat
 // (Spec 16 section 18.21, Spec 30 section 6.10.9).
 
 let pc: ReturnType<typeof botsPc>;
@@ -37,7 +36,7 @@ afterEach(async () => {
 const open = (navigate = jest.fn()) =>
   renderIn(
     <NowProvider now={new Date()}>
-      <Bots api={createBotsApi(pc.transport)} chat={chatApiOf(pc.transport)} navigate={navigate} />
+      <Bots api={createBotsApi(pc.transport)} navigate={navigate} />
       <UpdatingMark />
     </NowProvider>,
   ).then(() => navigate);
@@ -107,57 +106,13 @@ describe("the list", () => {
 });
 
 describe("New chat", () => {
-  it("lists the bots and the plain chat, with no harness, model or reasoning picker", async () => {
-    await open();
-    await fireEvent.press(await screen.findByRole("button", { name: "New chat" }));
-
-    expect(await screen.findByText("No bot (plain chat)")).toBeTruthy();
-    expect(screen.getByText("The chat starts with claude.")).toBeTruthy();
-    expect(screen.queryByLabelText(/^(Harness|Model|Reasoning)/)).toBeNull();
-    expect(screen.queryByRole("combobox")).toBeNull();
-  });
-
-  it("starts a chat with a bot with one tap: `chat sessions new --bot`, then opens it", async () => {
+  it("opens the screen of a new chat and makes nothing by itself", async () => {
     const navigate = await open();
-    await fireEvent.press(await screen.findByRole("button", { name: "New chat" }));
-    await screen.findByText("No bot (plain chat)");
 
-    await fireEvent.press(screen.getAllByText("Scout").at(-1) as never);
-
-    await waitFor(() => expect(navigate).toHaveBeenCalled());
-    expect(pc.sent().filter((argv) => argv[2] === "new")).toEqual([["chat", "sessions", "new", "--bot", "scout"]]);
-    expect(navigate).toHaveBeenCalledWith("/chat?session=s_new");
-  });
-
-  it("starts a plain chat with the first ready harness: `chat sessions new --harness`", async () => {
-    const navigate = await open();
     await fireEvent.press(await screen.findByRole("button", { name: "New chat" }));
 
-    await fireEvent.press(await screen.findByText("No bot (plain chat)"));
-
-    await waitFor(() => expect(navigate).toHaveBeenCalled());
-    expect(pc.sent().filter((argv) => argv[2] === "new")).toEqual([["chat", "sessions", "new", "--harness", "claude"]]);
-    expect(navigate).toHaveBeenCalledWith("/chat?session=s_new");
-  });
-
-  it("says when no harness is ready, and starts nothing", async () => {
-    pc.answers["chat harnesses"] = { items: [] };
-    await open();
-    await fireEvent.press(await screen.findByRole("button", { name: "New chat" }));
-
-    expect(await screen.findByText("No harness is ready on the PC. Set one up there first.")).toBeTruthy();
-    expect(pc.sent().some((argv) => argv[2] === "new")).toBe(false);
-  });
-
-  it("shows the PC's refusal word for word and keeps the sheet", async () => {
-    pc.answers["chat sessions new"] = failure("BOT_DISABLED", "Scout is off.");
-    await open();
-    await fireEvent.press(await screen.findByRole("button", { name: "New chat" }));
-    await screen.findByText("No bot (plain chat)");
-
-    await fireEvent.press(screen.getAllByText("Scout").at(-1) as never);
-
-    expect(await screen.findByText(/Scout is off\./)).toBeTruthy();
+    expect(navigate).toHaveBeenCalledWith("/chat?new=1");
+    expect(pc.sent().filter((argv) => argv[2] === "new")).toEqual([]);
   });
 });
 

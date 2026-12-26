@@ -23,7 +23,7 @@ import {
   type BadgeProps,
   type DotTone,
 } from "../../design/primitives";
-import { errorText } from "../overview/HaltSheet";
+import { errorText } from "../shared/refresh";
 import { fiveMetrics } from "../runs/metrics";
 import { formatClock, formatCount, formatDateTime, formatDay, plural } from "../shared/format";
 import {
@@ -463,7 +463,6 @@ function SessionBody(props: PaperSessionViewProps & { view: PaperView }) {
       title="Paper"
       subtitle={`${session.strategy ? "Strategy " : ""}${session.alpha} on ${session.profile}, ${session.interval} bars`}
       large
-      views
       status={{ tone: DOT[phase], label: meta.label, announce: true }}
     >
       {state.stale && state.error ? (
@@ -579,14 +578,14 @@ export function PaperSessionView(props: PaperSessionViewProps) {
   const { state, onRetry } = props;
   if (state.status === "loading") {
     return (
-      <Screen title="Paper" large views>
+      <Screen title="Paper" large>
         <Loading slow={state.slow} />
       </Screen>
     );
   }
   if (state.status === "error" || !state.data) {
     return (
-      <Screen title="Paper" large views>
+      <Screen title="Paper" large>
         <Notice tone="danger" title="The paper status did not load" action={{ label: "Try again", onPress: onRetry }}>
           {state.error ? errorText(state.error) : "The paper status did not answer."}
         </Notice>
@@ -595,7 +594,7 @@ export function PaperSessionView(props: PaperSessionViewProps) {
   }
   if (state.status === "empty" || state.data.status.session === null) {
     return (
-      <Screen title="Paper" large views>
+      <Screen title="Paper" large>
         <NoSession />
       </Screen>
     );

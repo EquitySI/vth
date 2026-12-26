@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { useLocalSearchParams } from "expo-router";
-import BotsRoute from "../../../../app/(tabs)/bots/index";
+import AgentsRoute from "../../../../app/(tabs)/agents/index";
 import BotRoute from "../../../../app/(tabs)/bots/[id]/index";
 import BotChatRoute from "../../../../app/(tabs)/bots/[id]/chat";
 import BotMemoryRoute from "../../../../app/(tabs)/bots/[id]/memory";
@@ -40,7 +40,7 @@ let pc: ReturnType<typeof botsPc>;
 beforeEach(() => {
   jest.clearAllMocks();
   pc = botsPc();
-  (useConnection as jest.Mock).mockReturnValue({ state: "connected", transport: pc.transport });
+  (useConnection as jest.Mock).mockReturnValue({ state: "connected", transport: pc.transport, pairing: { deviceId: "d_1", deviceName: "Pixel 8", serverName: "workstation", host: "192.168.1.20", port: 8765, pairedAt: "2026-12-01T00:00:00Z" } });
   (useLocalSearchParams as jest.Mock).mockReturnValue({});
   setWidth(390);
 });
@@ -53,8 +53,8 @@ const show = (element: React.ReactElement) => renderIn(<NowProvider now={new Dat
 const params = (value: Record<string, string>) => (useLocalSearchParams as jest.Mock).mockReturnValue(value);
 
 describe("the Bots tab", () => {
-  it("/bots lists the bots, and a bot opens its page", async () => {
-    await show(<BotsRoute />);
+  it("/agents lists the bots, and a bot opens its page", async () => {
+    await show(<AgentsRoute />);
 
     await fireEvent.press(await screen.findByRole("button", { name: /Open Scout$/ }));
 
@@ -122,6 +122,13 @@ describe("the Chat routes", () => {
     expect(await screen.findByText("Momentum in the large caps.")).toBeTruthy();
   });
 
+  it("/chat?new=1 starts a new one", async () => {
+    params({ new: "1", draft: "How is paper?" });
+    await show(<ChatRoute />);
+
+    expect((await screen.findByLabelText("Message")).props.value).toBe("How is paper?");
+  });
+
   it("/chat/<session> opens that chat too", async () => {
     params({ session: "s_scout_new" });
     await show(<SessionRoute />);
@@ -134,7 +141,7 @@ describe("no PC is paired", () => {
   it("says so on the list instead of failing", async () => {
     (useConnection as jest.Mock).mockReturnValue({ state: "unpaired", transport: null });
 
-    await show(<BotsRoute />);
+    await show(<AgentsRoute />);
 
     expect(await screen.findByText("Not paired with a PC.")).toBeTruthy();
   });

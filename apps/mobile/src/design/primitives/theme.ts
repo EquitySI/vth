@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { AccessibilityInfo, Platform, type TextStyle } from "react-native";
 import { useTheme } from "../../theme/ThemeProvider";
-import { appFontSize, elevation, fontWeight, themes, type ColorTheme } from "../tokens/tokens";
+import type { AccentId } from "../contract/appPrefs";
+import { accents, appDensity, appFontSize, elevation, fontWeight, themes, type ColorTheme, type ThemeName } from "../tokens/tokens";
 import type { Tone } from "./text";
 
 // What the primitives read to draw themselves: the design's colors for the app's theme (light or dark, the person's
@@ -13,11 +14,38 @@ function inApp(theme: ColorTheme): ColorTheme {
   return { ...theme, bg: { ...theme.bg, canvas: theme.app.page, surface: theme.app.card } };
 }
 
-const APP_THEMES = { light: inApp(themes.light), dark: inApp(themes.dark) } as const;
+// An accent takes the place of the blue: links, focus, and the marks and tints of "info". The ring is the fill on a light
+// page and the text colour on a dark one, as the blue's is.
+function inAccent(name: ThemeName, accent: AccentId): ColorTheme {
+  const theme = inApp(themes[name]);
+  const { text, fill, tint } = accents[accent][name];
+  return {
+    ...theme,
+    text: { ...theme.text, link: text },
+    border: { ...theme.border, focus: name === "light" ? fill : text },
+    status: { ...theme.status, info: text, infoFill: fill, infoBg: tint },
+  };
+}
 
-/** The design's colors for the theme the app is in (the person's pick or the system's). */
+const drawn = new Map<string, ColorTheme>();
+
+/** The design's colors for the theme the app is in (the person's pick or the system's) and the accent they picked. */
 export function useColors(): ColorTheme {
-  return useTheme().isDark ? APP_THEMES.dark : APP_THEMES.light;
+  const { isDark, accent } = useTheme();
+  const name = isDark ? "dark" : "light";
+  const key = `${name} ${accent}`;
+  const known = drawn.get(key);
+  if (known) {
+    return known;
+  }
+  const made = inAccent(name, accent);
+  drawn.set(key, made);
+  return made;
+}
+
+/** The least height of a list's row and the room over and under its text; a row is never under the touch target. */
+export function useDensity(): { rowMin: number; rowPad: number } {
+  return appDensity[useTheme().density];
 }
 
 /** What a raised control or card casts: the design's elevation as a shadow and an Android elevation. */

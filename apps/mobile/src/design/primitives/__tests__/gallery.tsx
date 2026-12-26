@@ -2,10 +2,10 @@ import type { ReactElement } from "react";
 import { Text as Plain } from "react-native";
 import {
   ActionBar,
-  AlertBell,
   Adaptive,
   AppPage,
   AppShell,
+  Avatar,
   BareField,
   Badge,
   BarCopy,
@@ -19,6 +19,8 @@ import {
   Button,
   Card,
   ChatLayout,
+  ChatPage,
+  ChatStart,
   Checkbox,
   ChoiceGroups,
   Code,
@@ -46,6 +48,7 @@ import {
   FeedList,
   FilterChips,
   Grid,
+  HarnessBadge,
   Heading,
   HeatGrid,
   HintButton,
@@ -59,8 +62,11 @@ import {
   Menu,
   Meter,
   MetricStrip,
+  NeedsBell,
   Notice,
   Palette,
+  ModelButton,
+  PaneHint,
   Panes,
   PaneProvider,
   Popover,
@@ -72,7 +78,9 @@ import {
   ReplyBar,
   ReplyMessage,
   RichText,
+  ReorderList,
   RowList,
+  RowMark,
   RowSwitch,
   RunLegend,
   RunStrip,
@@ -124,6 +132,7 @@ import {
   UpdatingMark,
   UserMessage,
   WindowFrame,
+  WorkMark,
   Workspace,
   AddButton,
   BottomSheet,
@@ -158,16 +167,20 @@ const data: Row[] = [
 /** One element for each control of the kit, with props as the design gives them. The test below draws each in the
  * light and the dark theme. */
 export const GALLERY: Record<string, () => ReactElement> = {
-  AlertBell: () => <AlertBell unread={3} worst="warning" onPress={noop} />,
   ActionBar: () => <ActionBar label="Actions"><Button label="Run" onPress={noop} /></ActionBar>,
   Adaptive: () => <Adaptive pc={body} app={body} />,
   AddButton: () => <AddButton label="New chat" onPress={noop} />,
   AppPage: () => <AppPage>{body}</AppPage>,
   AppShell: () => (
-    <AppShell destinations={[{ id: "home", label: "Home", icon: "home", badge: "2", badgeLabel: "2 unread", badgeTone: "danger" }]} active="home" onNavigate={noop} menu={null}>
+    <AppShell destinations={[{ id: "home", label: "Home", icon: "home" }]} active="home" onNavigate={noop}>
       {body}
     </AppShell>
   ),
+  Avatar: () => <Avatar name="Researcher" art={{ style: 2, seed: "Researcher", tint: 1 }} status="replying" />,
+  HarnessBadge: () => <HarnessBadge harness="codex" />,
+  NeedsBell: () => <NeedsBell label="1 waits for you" />,
+  RowMark: () => <RowMark icon="message" tone="info" />,
+  WorkMark: () => <WorkMark state="working" label="Working" />,
   BareField: () => <BareField>{body}</BareField>,
   Badge: () => <Badge label="Running" tone="info" dot />,
   BarCopy: () => <BarCopy label="Copy address" value="/runs" />,
@@ -237,6 +250,14 @@ export const GALLERY: Record<string, () => ReactElement> = {
   Panes: () => <Panes main={body} side={body} sideLabel="Side" placement="below" />,
   PaneProvider: () => <PaneProvider focused>{body}</PaneProvider>,
   Parts: () => <Parts items={["a", "b"]} />,
+  ChatPage: () => (
+    <ChatPage title="New chat" back={{ label: "Chats", onPress: noop }}>
+      <Plain>What is said</Plain>
+    </ChatPage>
+  ),
+  ChatStart: () => <ChatStart name="Researcher" greeting="How can I help?" agentLabel="Change who answers" onAgent={noop} suggestions={["How did paper do overnight?"]} onSuggestion={noop} />,
+  ModelButton: () => <ModelButton model="Sonnet 5.5" level="Medium" onPress={noop} />,
+  PaneHint: () => <PaneHint icon="message" title="Choose a chat">It opens here.</PaneHint>,
   Popover: () => <Popover label="Jobs" icon="bell" text="Jobs" title="Jobs" open onOpenChange={noop}>{body}</Popover>,
   PopoverList: () => <PopoverList label="Jobs">{body}</PopoverList>,
   PopoverNote: () => <PopoverNote>{body}</PopoverNote>,
@@ -248,6 +269,7 @@ export const GALLERY: Record<string, () => ReactElement> = {
   ReplyBar: () => <ReplyBar elapsed="3 s">Writing</ReplyBar>,
   ReplyMessage: () => <ReplyMessage label="Bot said" time="now" copy="x">{body}</ReplyMessage>,
   RichText: () => <RichText text={"Open /runs and `code` and **bold**"} onOpen={noop} />,
+  ReorderList: () => <ReorderList label="Places" items={[{ id: "a", label: "Alpha", icon: "home", fixed: "Always first" }, { id: "b", label: "Beta" }]} onOrder={noop} />,
   RowList: () => <RowList label="Rows" items={[{ id: "a", primary: "A", secondary: "b", trailing: "c", onPress: noop, openLabel: "Open" }]} />,
   RowSwitch: () => <RowSwitch label="Morning brief" checked onChange={noop} />,
   RunLegend: () => <RunLegend states={["ok", "failed", "upcoming"]} />,
