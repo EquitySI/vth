@@ -70,7 +70,7 @@ export const bots: Readonly<Record<string, string>> = {
   "The bot was not created": "Chưa tạo được bot",
   "A bot with this name already exists. Pick another name.": "Đã có bot trùng tên. Hãy chọn tên khác.",
   "Loading the choices": "Đang tải các lựa chọn",
-  "What it does": "Việc bot làm",
+  "What it does": "Việc nó làm",
   "More": "Thêm",
   "Hide more": "Thu gọn",
   "Department": "Phòng ban",

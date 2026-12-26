@@ -81,6 +81,7 @@ describe("feed", () => {
       expect(screen.getByText(t("Nothing has happened yet", "Chưa có gì xảy ra"))).toBeTruthy();
       expect(screen.getByText(t("Ask your Chief of staff something. What needs you shows here.", "Hãy hỏi Chief of staff một điều. Việc cần đến bạn sẽ hiện ở đây."))).toBeTruthy();
       expect(screen.getByRole("button", { name: t("New chat", "Chat mới") })).toBeTruthy();
+      expect(screen.getByRole("button", { name: t("Build your team", "Xây dựng đội của bạn") })).toBeTruthy();
       expect(cards(way)).toEqual([card("agents"), card("computers")]);
     });
   });
@@ -194,7 +195,8 @@ describe("feed", () => {
   it("feed start", async () => {
     await inWays({ start: { query: "", typing: false } }, ({ t }) => {
       const sheet = within(screen.getByTestId("bottom-sheet"));
-      expect(within(sheet.getByLabelText(t("Start new", "Tạo mới"))).getAllByRole("button")).toHaveLength(2);
+      expect(within(sheet.getByLabelText(t("Start new", "Tạo mới"))).getAllByRole("button")).toHaveLength(3);
+      expect(sheet.getByText(t("New agent", "Agent mới"))).toBeTruthy();
       expect(sheet.getByText(t("Pair a computer", "Ghép nối máy tính"))).toBeTruthy();
       expect(within(sheet.getByLabelText(t("Recent chats", "Chat gần đây"))).getAllByRole("button")).toHaveLength(3);
     });

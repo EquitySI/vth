@@ -274,9 +274,12 @@ export function FeedView({ data, current, halt, start, handlers }: FeedViewProps
     return (
       <Stack gap={4}>
         {first ? (
-          <PaneHint icon="sparkles" title="Nothing has happened yet" action={{ label: "New chat", onPress: () => handlers.onNewChat() }}>
-            Ask your Chief of staff something. What needs you shows here.
-          </PaneHint>
+          <>
+            <PaneHint icon="sparkles" title="Nothing has happened yet" action={{ label: "New chat", onPress: () => handlers.onNewChat() }}>
+              Ask your Chief of staff something. What needs you shows here.
+            </PaneHint>
+            <Button variant="secondary" fill icon="bot" label="Build your team" onPress={() => go("/agents")} />
+          </>
         ) : null}
         {widthClass === "tabletWide" && cards.length > 1 ? <Columns ratio="1:1" main={drawn(left)} side={drawn(right)} /> : drawn(cards)}
       </Stack>
@@ -308,6 +311,7 @@ export function FeedView({ data, current, halt, start, handlers }: FeedViewProps
           onChat={handlers.onChat}
           onAgent={handlers.onAgent}
           onNewChat={handlers.onNewChat}
+          onNewAgent={() => go("/agents?new=1")}
           onPair={handlers.onPair}
           onClose={() => handlers.onStart(null)}
         />

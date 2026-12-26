@@ -21,11 +21,12 @@ export interface StartSheetProps {
   onAgent: (id: string) => void;
   /** With words: the new chat has them in its composer; they wait for Send. */
   onNewChat: (draft?: string) => void;
+  onNewAgent: () => void;
   onPair: () => void;
   onClose: () => void;
 }
 
-export function StartSheet({ ui, chats, agents, loading, onQuery, onChat, onAgent, onNewChat, onPair, onClose }: StartSheetProps) {
+export function StartSheet({ ui, chats, agents, loading, onQuery, onChat, onAgent, onNewChat, onNewAgent, onPair, onClose }: StartSheetProps) {
   const now = useNow();
   const words = ui.query.trim();
   const found = foundIn(chats, agents, ui.query);
@@ -33,6 +34,7 @@ export function StartSheet({ ui, chats, agents, loading, onQuery, onChat, onAgen
     words === ""
       ? [
           { id: "chat", lead: <RowMark icon="message" tone="info" />, title: "New chat", onPress: () => onNewChat() },
+          { id: "agent", lead: <RowMark icon="bot" tone="info" />, title: "New agent", onPress: onNewAgent },
           { id: "pair", lead: <RowMark icon="plug" tone="info" />, title: "Pair a computer", onPress: onPair },
         ]
       : [{ id: "chat", lead: <RowMark icon="message" tone="info" />, title: `New chat with "${words}"`, onPress: () => onNewChat(words) }];

@@ -25,6 +25,7 @@ import {
   TextField,
   WideButton,
   WorkMark,
+  useT,
 } from "../../design/primitives";
 import { ChatDialogs } from "../chat/ChatDialogs";
 import { ModelSheet, type ModelStep } from "../chat/ModelSheet";
@@ -206,6 +207,7 @@ function Schedules({ page, running, handlers }: { page: AgentPageData; running: 
 }
 
 function EditSheet({ form, name, onUi, onSave }: { form: EditForm; name: string; onUi: AgentHandlers["onUi"]; onSave: () => unknown }) {
+  const t = useT();
   const problems = { name: nameProblem(form.name, []), description: descriptionProblem(form.description) };
   const put = (part: Partial<EditForm>) => onUi({ edit: { ...form, ...part } });
   return (
@@ -222,8 +224,8 @@ function EditSheet({ form, name, onUi, onSave }: { form: EditForm; name: string;
             {form.failure}
           </Notice>
         ) : null}
-        <TextField label="Name" value={form.name} onChange={(value) => put({ name: value })} error={problems.name ?? undefined} disabled={form.saving} maxLength={NAME_LIMIT} />
-        <TextArea label="What it does" value={form.description} onChange={(value) => put({ description: value })} rows={4} error={problems.description ?? undefined} disabled={form.saving} />
+        <TextField label={t("Name")} value={form.name} onChange={(value) => put({ name: value })} error={problems.name ?? undefined} disabled={form.saving} maxLength={NAME_LIMIT} />
+        <TextArea label={t("What it does")} value={form.description} onChange={(value) => put({ description: value })} rows={4} error={problems.description ?? undefined} disabled={form.saving} />
       </Stack>
     </BottomSheet>
   );

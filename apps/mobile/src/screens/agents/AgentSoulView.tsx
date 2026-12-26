@@ -1,6 +1,6 @@
 import type { BotSoul } from "../../api/types";
 import type { ScreenState } from "../../design/contract/common";
-import { GroupCard, Notice, RichText, Skeleton, Stack, Text, TextArea } from "../../design/primitives";
+import { GroupCard, Notice, RichText, Skeleton, Stack, Text, TextArea, useT } from "../../design/primitives";
 import { SET_ON_COMPUTER } from "../shared/tap";
 import { bytesText, limitText, utf8Length } from "./memory";
 import { SOUL_LIMIT } from "./soul";
@@ -39,6 +39,7 @@ export interface AgentSoulViewProps {
 }
 
 export function AgentSoulView({ state, ui, locked, onRetry, onDraft, onReload, onOverwrite }: AgentSoulViewProps) {
+  const t = useT();
   const { data } = state;
   if (state.status === "loading") {
     return (
@@ -85,7 +86,7 @@ export function AgentSoulView({ state, ui, locked, onRetry, onDraft, onReload, o
       ) : null}
       <GroupCard>
         <TextArea
-          label="Who it is and how it speaks"
+          label={t("Who it is and how it speaks")}
           value={text}
           onChange={onDraft}
           rows={14}

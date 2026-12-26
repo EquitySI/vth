@@ -68,7 +68,7 @@ function AgentsPlace({ transport, address }: { transport: Transport | null; addr
           <AgentPage key={id} client={client} id={id} tab={tab} created={address.created === "1"} beside={beside} navigate={navigate} onBack={() => navigate("/agents")} onChanged={() => setChanges((count) => count + 1)} />
         )
       }
-      hint={{ icon: "bot", title: "Choose an agent", text: "It opens here, beside the list." }}
+      hint={{ icon: "bot", title: "Choose an agent", text: "Its page opens here, beside the list." }}
     />
   );
 }

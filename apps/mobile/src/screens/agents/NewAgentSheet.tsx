@@ -1,6 +1,6 @@
 import type { BotTemplateInfo } from "../../api/types";
 import type { ScreenState } from "../../design/contract/common";
-import { Avatar, BottomSheet, Button, GroupList, Notice, Section, Skeleton, Stack, Text, TextArea, TextField } from "../../design/primitives";
+import { Avatar, BottomSheet, Button, GroupList, Notice, Section, Skeleton, Stack, Text, TextArea, TextField, useT } from "../../design/primitives";
 import { ModelSheet } from "../chat/ModelSheet";
 import { engineToStart } from "../chat/newChat";
 import { harnessIn, levelName, modelIn } from "../chat/modelSheet";
@@ -52,6 +52,7 @@ function Roles({ roles, onRole, onRetryRoles, onClose }: NewAgentSheetProps) {
 
 export function NewAgentSheet(props: NewAgentSheetProps) {
   const { ui, engines, taken, onUi, onCreate, onClose } = props;
+  const t = useT();
   if (ui.step === "role") {
     return <Roles {...props} />;
   }
@@ -80,13 +81,13 @@ export function NewAgentSheet(props: NewAgentSheetProps) {
             {ui.failure.text}
           </Notice>
         ) : null}
-        <TextField label="Name" value={ui.name} onChange={(name) => onUi({ name })} placeholder="Name the agent" error={shown.name ?? undefined} disabled={ui.creating} maxLength={NAME_LIMIT} />
+        <TextField label={t("Name")} value={ui.name} onChange={(name) => onUi({ name })} placeholder={t("Name the agent")} error={shown.name ?? undefined} disabled={ui.creating} maxLength={NAME_LIMIT} />
         <TextArea
-          label="What it does"
+          label={t("What it does")}
           rows={3}
           value={ui.description}
           onChange={(description) => onUi({ description })}
-          placeholder="Who it is and what it does"
+          placeholder={t("Who it is and what it does")}
           error={shown.description ?? undefined}
           disabled={ui.creating}
         />
