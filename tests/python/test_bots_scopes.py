@@ -433,6 +433,84 @@ def test_bot_scope_refusal_reasons_and_messages(
     assert str(exc.value) == expected_msg
 
 
+#: What the chief of staff may run while the person writes from a phone, written out: a row the
+#: phone gains later is not an agent's (Spec 31 section 5.3 step 7).
+AGENTS_REMOTE = {
+    "activity list",
+    "activity read",
+    "alerts list",
+    "alerts read",
+    "alphas library",
+    "alphas list",
+    "alphas show",
+    "alphas source",
+    "bots agent show",
+    "bots audit",
+    "bots commands list",
+    "bots files list",
+    "bots files read",
+    "bots list",
+    "bots memory list",
+    "bots memory show",
+    "bots schedules board",
+    "bots schedules config",
+    "bots schedules list",
+    "bots schedules log",
+    "bots schedules pause",
+    "bots schedules preview",
+    "bots schedules resume",
+    "bots schedules run",
+    "bots schedules runs",
+    "bots schedules show",
+    "bots schedules status",
+    "bots show",
+    "bots skills list",
+    "bots skills show",
+    "chat harnesses list",
+    "chat models",
+    "chat reasoning",
+    "chat search",
+    "chat send",
+    "chat sessions delete",
+    "chat sessions list",
+    "chat sessions new",
+    "chat sessions rename",
+    "chat sessions show",
+    "connectors account",
+    "connectors accounts",
+    "connectors doctor",
+    "connectors fills",
+    "connectors halt",
+    "connectors instruments",
+    "connectors list",
+    "connectors orders",
+    "connectors show",
+    "data list",
+    "data preview",
+    "data show",
+    "data stats",
+    "departments list",
+    "departments show",
+    "live drift",
+    "paper pause",
+    "paper resume",
+    "paper status",
+    "paper stop",
+    "paper table",
+    "profiles list",
+    "profiles show",
+    "runs compare",
+    "runs list",
+    "runs series",
+    "runs show",
+    "runs steps",
+    "update check",
+    "update install",
+    "usage summary",
+    "version",
+}
+
+
 def test_father_sets_partition_registry_and_remote_allowed_is_subset() -> None:
     """FATHER_ALLOWED, FATHER_CONFIRM, FATHER_DENY partition runner.REGISTRY; REMOTE_ALLOWED <= REGISTRY."""
     root_command()
@@ -444,28 +522,7 @@ def test_father_sets_partition_registry_and_remote_allowed_is_subset() -> None:
     assert reg == (FATHER_ALLOWED | FATHER_CONFIRM | FATHER_DENY)
 
     assert reg >= REMOTE_ALLOWED
-    expected_remote = set(MOBILE.keys()) | {
-        "bots agent show",
-        "bots skills list",
-        "bots skills show",
-        "bots files list",
-        "bots files read",
-        "departments show",
-        "bots audit",
-        "bots schedules list",
-        "bots schedules show",
-        "bots schedules runs",
-        "bots schedules pause",
-        "bots schedules resume",
-        "bots schedules run",
-        "bots schedules status",
-        "bots schedules preview",
-        "bots schedules config",
-        "bots schedules board",
-        "bots schedules log",
-        "bots commands list",
-    }
-    assert expected_remote == set(REMOTE_ALLOWED)
+    assert set(REMOTE_ALLOWED) == AGENTS_REMOTE
 
 
 @pytest.mark.parametrize(
