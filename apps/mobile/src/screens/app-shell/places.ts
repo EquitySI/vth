@@ -84,6 +84,11 @@ export function scheduleAddress(agent: string, id: string): string {
   return `${APP_PLACES.schedules.address}?schedule=${encodeURIComponent(`${agent}:${id}`)}`;
 }
 
+/** One account: over the list of Live on a phone, beside it on a wide screen. */
+export function accountAddress(key: string): string {
+  return `${APP_PLACES.live.address}?account=${encodeURIComponent(key)}`;
+}
+
 export function agentAddress(id: string, tab?: string): string {
   return `${APP_PLACES.agents.address}/${encodeURIComponent(id)}${tab ? `?tab=${tab}` : ""}`;
 }

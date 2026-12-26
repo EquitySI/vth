@@ -5,10 +5,15 @@ import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { setWidth } from "../../app-shell/__tests__/width";
 import { FixedAppPrefs } from "../../shared/appPrefs";
 import { NowProvider } from "../../shared/clock";
+import { SchedulesScreen } from "../../schedules/SchedulesScreen";
 import { AgentsScreen } from "../AgentsScreen";
+import { LiveScreen } from "../../trading-live/LiveScreen";
 import type { World } from "./world";
 
-// The real screens of the Agents place over a computer in memory, with an address that the screens change themselves, and a
+/** The computer the app is on: all a page needs of it is the way to it. */
+type Computer = Pick<World, "transport">;
+
+// The real screens of the Agents, the Schedules and the Live place over a computer in memory, with an address that the screens change themselves, and a
 // second computer to turn to while something is open.
 
 const mockPlace = { go: (_address: string): void => undefined, link: null as unknown, redraw: (): void => undefined };
@@ -31,15 +36,22 @@ function Place({ start, gone }: { start: string; gone: string[] }) {
   }, [gone]);
   const url = new URL(address, "http://app");
   const [, place, id] = url.pathname.split("/");
-  // Another place of the app than the agents: it is not what these tests are about.
-  if (place !== "agents" || id === "schedules") {
+  const query = Object.fromEntries(url.searchParams);
+  if (place === "agents" && id === "schedules") {
+    return <SchedulesScreen address={query} />;
+  }
+  if (place === "live") {
+    return <LiveScreen account={query["account"]} />;
+  }
+  // Another place of the app: it is not what these tests are about.
+  if (place !== "agents") {
     return null;
   }
-  return <AgentsScreen address={{ ...(id ? { id: decodeURIComponent(id) } : {}), ...Object.fromEntries(url.searchParams) }} />;
+  return <AgentsScreen address={{ ...(id ? { id: decodeURIComponent(id) } : {}), ...query }} />;
 }
 
 /** The app is on this computer from now on. */
-export function turnTo(world: World, name = "workstation") {
+export function turnTo(world: Computer, name = "workstation") {
   (useConnection as jest.Mock).mockReturnValue({
     state: "connected",
     transport: world.transport,
@@ -49,7 +61,7 @@ export function turnTo(world: World, name = "workstation") {
 }
 
 /** Another computer while the page stays open. */
-export const switchTo = async (world: World, name: string) => {
+export const switchTo = async (world: Computer, name: string) => {
   turnTo(world, name);
   await act(async () => mockPlace.redraw());
   await settle();
@@ -60,7 +72,7 @@ export interface Opened {
   gone: string[];
 }
 
-export async function open(world: World, address: string, { locale = "en", width = 390 }: { locale?: "en" | "vi"; width?: number } = {}): Promise<Opened> {
+export async function open(world: Computer, address: string, { locale = "en", width = 390 }: { locale?: "en" | "vi"; width?: number } = {}): Promise<Opened> {
   const gone: string[] = [];
   setWidth(width);
   turnTo(world);

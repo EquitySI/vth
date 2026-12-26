@@ -27,6 +27,7 @@ import type { LiveAccount } from "../design/contract/overview";
 import type { LastOrder } from "../design/contract/trading";
 import { argv } from "./argv";
 import { CommandError, errorViewOf, unwrap } from "./errors";
+import { requestId } from "./requestId";
 import type { Envelope, Transport } from "./transport";
 import type {
   ConnectorAccount,
@@ -79,9 +80,10 @@ export interface LiveApi {
   halt(key: string, signal?: AbortSignal): Promise<{ key: string; updated_at: string | null }>;
 }
 
-async function read<T>(transport: Transport, args: string[], signal: AbortSignal | undefined): Promise<T> {
+async function read<T>(transport: Transport, args: string[], signal: AbortSignal | undefined, tap?: string): Promise<T> {
   try {
-    const envelope = await transport.run(args, signal ? { signal } : undefined);
+    const options = { ...(signal ? { signal } : {}), ...(tap === undefined ? {} : { requestId: tap }) };
+    const envelope = await transport.run(args, signal || tap ? options : undefined);
     return unwrap<T>(envelope as Envelope<T>);
   } catch (error) {
     throw error instanceof ApiError ? error : new ApiError(errorViewOf(error, args));
@@ -323,7 +325,7 @@ export function createLiveApi(transport: Transport, deviceName: string): LiveApi
     },
 
     async halt(key, signal) {
-      const change = await read<HaltChange>(transport, argv.connectorsHalt(key, deviceName), signal);
+      const change = await read<HaltChange>(transport, argv.connectorsHalt(key, deviceName), signal, requestId());
       if (change.action !== "halt" || change.key !== key || change.account?.halted !== true) {
         const error = new CommandError("HALT_NOT_CONFIRMED", `The PC did not report ${key} as halted.`, ["Check the account on the PC."]);
         throw new ApiError({

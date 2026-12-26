@@ -15,15 +15,15 @@ import { sideWord, sums, withCurrency } from "../trading-shared/words";
 // (Spec 16 section 18.40). No figure of "today" is here: the CLI has no source for it.
 
 export const SIGN_IN = "Sign in on the PC";
-export const ON_THE_PC = "Open this on the PC";
 
 export interface TradingLiveViewProps {
   state: ScreenState<BookAccount[]>;
   halt: HaltControls;
+  /** The account that is open beside the list. */
+  current?: string | undefined;
   onRetry: () => void;
   /** Read one account again: the Retry of a card whose read failed. */
   onReread: (key: string) => void;
-  onAccounts: () => void;
   onOpen: (key: string) => void;
 }
 
@@ -84,7 +84,7 @@ function Figures({ account, now, onReread }: { account: BookAccount; now: Date; 
   );
 }
 
-function accountRow(account: BookAccount, now: Date, { halt, onOpen, onReread }: Pick<TradingLiveViewProps, "halt" | "onOpen" | "onReread">): GroupRow {
+function accountRow(account: BookAccount, now: Date, { halt, current, onOpen, onReread }: Pick<TradingLiveViewProps, "halt" | "current" | "onOpen" | "onReread">): GroupRow {
   const halted = account.status === "halted";
   return {
     id: account.key,
@@ -98,6 +98,7 @@ function accountRow(account: BookAccount, now: Date, { halt, onOpen, onReread }:
     ),
     onPress: () => onOpen(account.key),
     openLabel: `Open ${account.key}`,
+    current: current === account.key,
     action: halted ? undefined : <Button variant="danger" size="sm" icon="halt" label="Halt" context={account.key} popup="dialog" onPress={() => halt.ask(account.key)} />,
     below: (
       <Stack gap={2}>
@@ -113,13 +114,12 @@ export function TradingLiveView(props: TradingLiveViewProps) {
   const { state, halt } = props;
   const now = useNow();
   const accounts = state.data;
-  const at = state.fetched_at ? `Updated ${formatClock(state.fetched_at)} UTC` : undefined;
   let body;
   if (!accounts) {
     body =
       state.status === "error" ? (
         <Notice tone="danger" title="Live did not load" action={{ label: "Try again", onPress: props.onRetry }}>
-          {state.error ? errorText(state.error) : "The PC did not answer."}
+          {state.error ? errorText(state.error) : "The computer did not answer."}
         </Notice>
       ) : (
         <Skeleton label="Loading live" shape="grouped" rows={4} slow={state.slow} />
@@ -127,8 +127,7 @@ export function TradingLiveView(props: TradingLiveViewProps) {
   } else if (accounts.length === 0) {
     body = (
       <EmptyState icon="plug" title="No account yet">
-        <Text tone="muted">Add a broker or an exchange on the PC first.</Text>
-        <Button variant="link" label="Open Accounts" onPress={props.onAccounts} />
+        <Text tone="muted">Connect a broker or an exchange on the PC. It shows here with its Halt.</Text>
       </EmptyState>
     );
   } else {
@@ -139,16 +138,16 @@ export function TradingLiveView(props: TradingLiveViewProps) {
             {errorText(state.error)}
           </Notice>
         ) : null}
+        {state.fetched_at ? <Text size="sm" tone="muted">{`Updated ${formatClock(state.fetched_at)} UTC`}</Text> : null}
         <HaltedNotice halt={halt} />
         <Totals accounts={accounts} />
         <GroupList label="Accounts" rows={accounts.map((account) => accountRow(account, now, props))} />
-        <GroupList label="Orders, Positions and Logs" rows={[{ id: "pc", title: "Orders, Positions and Logs", second: ON_THE_PC }]} />
         {halt.sheet(accounts.find((account) => account.key === halt.model.key) ?? null)}
       </Stack>
     );
   }
   return (
-    <Screen title="Live" large subtitle={at}>
+    <Screen title="Live" large host>
       {body}
     </Screen>
   );

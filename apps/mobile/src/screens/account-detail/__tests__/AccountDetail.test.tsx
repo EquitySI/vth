@@ -88,7 +88,7 @@ describe("the account", () => {
   it("goes back to the list", async () => {
     const onBack = jest.fn();
     await open("binance:main", livePc(), onBack);
-    await fireEvent.press(screen.getByRole("button", { name: /Accounts/ }));
+    await fireEvent.press(screen.getByRole("button", { name: "Live" }));
     expect(onBack).toHaveBeenCalled();
   });
 });

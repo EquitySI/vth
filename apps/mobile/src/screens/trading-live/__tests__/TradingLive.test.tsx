@@ -32,10 +32,10 @@ afterEach(async () => {
   await cleanup();
 });
 
-const open = (pc: Pc, navigate = jest.fn()) =>
+const open = (pc: Pc, onOpen = jest.fn()) =>
   renderIn(
     <>
-      <TradingLive api={createLiveApi(pc.transport, "Pixel 8")} navigate={navigate} />
+      <TradingLive api={createLiveApi(pc.transport, "Pixel 8")} onOpen={onOpen} />
       <UpdatingMark />
     </>,
   );
@@ -100,18 +100,12 @@ describe("Live's cards", () => {
     expect(screen.getAllByText("-").length).toBeGreaterThan(0);
   });
 
-  it("names Orders, Positions and Logs as the PC's", async () => {
-    await open(livePc());
-    await act(async () => undefined);
-    expect(screen.getByText("Open this on the PC")).toBeTruthy();
-  });
-
   it("opens an account from its card", async () => {
-    const navigate = jest.fn();
-    await open(livePc(), navigate);
+    const onOpen = jest.fn();
+    await open(livePc(), onOpen);
     await act(async () => undefined);
     await fireEvent.press(button(/Open binance:main$/));
-    expect(navigate).toHaveBeenCalledWith("/connectors?account=binance:main");
+    expect(onOpen).toHaveBeenCalledWith("binance:main");
   });
 });
 
@@ -171,13 +165,11 @@ describe("states of the first read", () => {
     expect(screen.getByText(/The connector store is unreadable\./)).toBeTruthy();
   });
 
-  it("says there is no account yet and where to look", async () => {
-    const navigate = jest.fn();
-    await open(livePc({ "connectors accounts": { accounts: [] } }), navigate);
+  it("says there is no account yet and where one is connected", async () => {
+    await open(livePc({ "connectors accounts": { accounts: [] } }));
     await act(async () => undefined);
     expect(screen.getByText("No account yet")).toBeTruthy();
-    await fireEvent.press(button(/Open Accounts/));
-    expect(navigate).toHaveBeenCalledWith("/connectors");
+    expect(screen.getByText("Connect a broker or an exchange on the PC. It shows here with its Halt.")).toBeTruthy();
   });
 });
 
@@ -204,8 +196,8 @@ describe("Halt on Live", () => {
     expect(halts(pc)).toEqual([["connectors", "halt", "--reason", "halted from Pixel 8", "--", "binance:main"]]);
     expect(screen.getByText("binance:main is halted")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Halt binance:main$/ })).toBeNull();
-    // The halt changes the card without reading the accounts again.
-    expect(count(pc, "connectors accounts")).toBe(1);
+    // The halt changes the card at once, and the accounts are read again.
+    expect(count(pc, "connectors accounts")).toBe(2);
     await fireEvent.press(button(/^Dismiss$/));
     expect(screen.queryByText("binance:main is halted")).toBeNull();
   });

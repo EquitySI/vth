@@ -31,6 +31,8 @@ export interface AccountDetailViewProps {
   halt: HaltControls;
   /** How many fills are asked for: "Show more" adds a page. */
   fillRows: number;
+  /** The fills that came while the page was open, newest first. */
+  fresh: readonly AccountFill[];
   /** The way back to the list, when the list is not beside the account. */
   onBack?: (() => void) | undefined;
   onRetry: (block: BlockName | "head") => void;
@@ -39,6 +41,9 @@ export interface AccountDetailViewProps {
 
 /** The account's state as the app's dot, under the large title. */
 const DOT: Record<AccountHead["status"], DotTone> = { live: "success", ready: "info", halted: "danger", needs_auth: "warning" };
+
+/** The newest fills that get a notice of their own; every new one is marked in the list. */
+const NOTES = 3;
 
 export const SIGN_IN_ON_PC = "Sign in on the PC";
 
@@ -111,7 +116,7 @@ function OpenOrders({ orders }: { orders: OpenOrder[] }) {
   );
 }
 
-function Fills({ fills }: { fills: AccountFill[] }) {
+function Fills({ fills, fresh }: { fills: AccountFill[]; fresh: ReadonlySet<string> }) {
   if (fills.length === 0) {
     return <Text tone="muted">No fills yet. Orders that fill on the venue appear here.</Text>;
   }
@@ -130,6 +135,7 @@ function Fills({ fills }: { fills: AccountFill[] }) {
             <Stack direction="row" gap={2} align="baseline" wrap>
               <Text weight="medium">{fill.symbol}</Text>
               <Text size="sm" tone="muted">{sideWord(fill.side)}</Text>
+              {fresh.has(fill.fill_id) ? <Badge label="New" tone="info" announce /> : null}
             </Stack>
           ),
         },
@@ -269,9 +275,9 @@ function AccountCard({ account, halt }: { account: AccountHead; halt: HaltContro
   );
 }
 
-export function AccountDetailView({ accountKey, blocks, halt, fillRows, onBack, onRetry, onMoreFills }: AccountDetailViewProps) {
+export function AccountDetailView({ accountKey, blocks, halt, fillRows, fresh, onBack, onRetry, onMoreFills }: AccountDetailViewProps) {
   const { head } = blocks;
-  const back = onBack ? { label: "Accounts", onPress: onBack } : undefined;
+  const back = onBack ? { label: "Live", onPress: onBack } : undefined;
   if (head.status === "error" || (head.status !== "loading" && head.data === null)) {
     return (
       <Screen title={accountKey} large back={back}>
@@ -299,6 +305,11 @@ export function AccountDetailView({ accountKey, blocks, halt, fillRows, onBack, 
           {errorText(head.error)}
         </Notice>
       ) : null}
+      {fresh.slice(0, NOTES).map((fill) => (
+        <Notice key={fill.fill_id} tone="info" title={`${sideWord(fill.side)} order on ${fill.symbol} filled at ${amount(fill.price)}`}>
+          {`${amount(fill.qty)} ${fill.symbol} filled. The orders and the balances were read again.`}
+        </Notice>
+      ))}
       {account ? (
         <AccountCard account={account} halt={halt} />
       ) : (
@@ -353,7 +364,7 @@ export function AccountDetailView({ accountKey, blocks, halt, fillRows, onBack, 
           >
             {(fills) => (
               <Stack gap={3}>
-                <Fills fills={fills} />
+                <Fills fills={fills} fresh={new Set(fresh.map((fill) => fill.fill_id))} />
                 {hasMoreFills(fills, fillRows) ? (
                   <Stack direction="row" gap={2} wrap>
                     <Button variant="secondary" label={`Show ${FILLS_PAGE} more`} onPress={onMoreFills} />
