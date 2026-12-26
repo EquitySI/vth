@@ -21,6 +21,9 @@ export type RemoteErrorKind =
 export const CERTIFICATE_MESSAGE =
   "The PC presented a different certificate. If its addresses changed or its certificate was renewed, pair again.";
 
+/** A request with the token of a pairing that the PC ended, or that was forgotten on this device. */
+export const UNPAIRED_MESSAGE = "This device was unpaired on the computer. Pair it again.";
+
 export class RemoteError extends Error {
   constructor(
     public kind: RemoteErrorKind,

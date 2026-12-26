@@ -142,6 +142,7 @@ export { IdentityCard, RoleCard, type RoleCardProps } from "./agentcard";
 export { HarnessBadge } from "./harnessbadge";
 export { ChatPage, ChatStart, ModelButton } from "./appchat";
 export { NeedsBell, RowMark, WorkMark } from "./workmark";
+export { AccentArt, AgentViewArt, DensityArt, FeedSketch, PreviewBox, RowIcon, TextSizeArt, ThemeArt, TileChoice, type FeedSketchCard, type TileChoiceProps, type TileOption } from "./appsettings";
 export { ReorderList, type ReorderItem, type ReorderListProps } from "./reorderlist";
 export { Popover, PopoverList, PopoverNote, PopoverRow, type PopoverProps, type PopoverRowProps } from "./popover";
 export type { NavTarget } from "./navlink";

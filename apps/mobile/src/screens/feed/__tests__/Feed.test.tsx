@@ -1,6 +1,7 @@
 import { AppState } from "react-native";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react-native";
 import FeedRoute from "../../../../app/(tabs)/index";
+import { pairedAs } from "../../../connection/__tests__/connected";
 import { useConnection } from "../../../connection/provider";
 import { renderIn, wrap } from "../../../design/primitives/__tests__/harness";
 import { useAlertCounts } from "../../../features/alerts/AlertCountsProvider";
@@ -43,7 +44,7 @@ const connect = (pc: Pc, state = "connected") =>
     state,
     transport: pc.transport,
     server: null,
-    pairing: { deviceId: "d_1", deviceName: "Pixel 8", serverName: "workstation", host: "100.101.102.103", port: 8765, pairedAt: ago(9000) },
+    ...pairedAs({ deviceId: "d_1", deviceName: "Pixel 8", serverName: "workstation", host: "100.101.102.103", port: 8765, pairedAt: ago(9000) }),
   });
 const counts = (unread: number, newest: string | null) => (useAlertCounts as jest.Mock).mockReturnValue({ counts: { unread, worst: null, newest }, state: "ready", refresh: jest.fn() });
 

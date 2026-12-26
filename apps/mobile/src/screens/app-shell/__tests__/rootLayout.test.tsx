@@ -8,7 +8,8 @@ import RootLayout from "../../../../app/_layout";
 import TabsLayout from "../../../../app/(tabs)/_layout";
 import PairRoute from "../../../../app/pair";
 import { redirectSystemPath } from "../../../../app/+native-intent";
-import { connectionStore } from "../../../connection/store";
+import { STORAGE_KEY } from "../../../connection/store";
+import { secureItems } from "../../../connection/__tests__/pcs";
 import { appRouteOf } from "../../../features/alerts/links";
 import { PAIRING, fetchOf as mockFetchOf, newPc, type Pc } from "./pc";
 
@@ -16,16 +17,18 @@ import { PAIRING, fetchOf as mockFetchOf, newPc, type Pc } from "./pc";
 
 let mockPc: Pc;
 jest.mock("expo/fetch", () => ({ fetch: (url: string, init: { body?: string }) => mockFetchOf(mockPc)(url, init) }));
-jest.mock("../../../connection/store", () => ({ connectionStore: { load: jest.fn(), save: jest.fn(), clear: jest.fn() } }));
+jest.mock("expo-secure-store");
 
 jest.mock("../AppShell", () => ({ AppShell: ({ children }: { children: ReactNode }) => children }));
-jest.mock("../updateNotice", () => ({ UpdateNoticeProvider: ({ children }: { children: ReactNode }) => children }));
 
-const CODE_WRONG = "The code is wrong, used or expired. Make a new one on the PC.";
-const UNPAIRED = "This phone was unpaired on the PC. Pair it again.";
+const CODE_WRONG = "The code is wrong, used or expired. Make a new one on the computer.";
+const UNPAIRED = "This device was unpaired on the computer. Pair it again.";
 const LINK = "vtpair://100.101.102.103:8765?name=other";
 
-const store = connectionStore as jest.Mocked<typeof connectionStore>;
+/** What the secure store of the phone holds. */
+let items: Record<string, string> = {};
+const paired = () => (items = secureItems({ [STORAGE_KEY]: JSON.stringify(PAIRING) }));
+const unpaired = () => (items = secureItems());
 const netInfo: { listeners: ((state: { isConnected: boolean }) => void)[] } = { listeners: [] };
 let appState: ((state: AppStateStatus) => void)[] = [];
 
@@ -72,9 +75,7 @@ beforeEach(() => {
     return () => (netInfo.listeners = netInfo.listeners.filter((entry) => entry !== listener));
   });
   jest.spyOn(Linking, "getInitialURL").mockResolvedValue(null);
-  store.load.mockResolvedValue(PAIRING);
-  store.save.mockResolvedValue(undefined);
-  store.clear.mockResolvedValue(undefined);
+  paired();
 });
 
 afterEach(async () => {
@@ -93,7 +94,7 @@ async function pairWith(view: View, code: string) {
 
 describe("a wrong code says so", () => {
   beforeEach(() => {
-    store.load.mockResolvedValue(null);
+    unpaired();
     mockPc.codeIsRight = false;
   });
 
@@ -122,7 +123,7 @@ describe("a phone the PC revoked lands on Pair and says why", () => {
     mockPc.known = false;
     await comeBack();
     await waitFor(() => expect(view.getPathname()).toBe("/pair"));
-    await waitFor(() => expect(store.clear).toHaveBeenCalled());
+    await waitFor(() => expect(JSON.stringify(items)).not.toContain("-token"));
   }
 
   it("PAIR-R2 when it was paired before this start", async () => {
@@ -150,6 +151,7 @@ describe("a phone the PC revoked lands on Pair and says why", () => {
   it("NAV-R2 and shows nothing of the PC from any screen that was open", async () => {
     for (const path of ["/research", "/alerts", `/pair?link=${encodeURIComponent(LINK)}`]) {
       mockPc = newPc();
+      paired();
       const view = await mount();
       await view.findByText("home");
       await act(async () => router.push(path as never));
@@ -165,25 +167,25 @@ describe("a phone the PC revoked lands on Pair and says why", () => {
   });
 
   it("PAIR-R2 when the address was typed in this start", async () => {
-    store.load.mockResolvedValue(null);
+    unpaired();
     const view = await mount();
     await fireEvent.changeText(await view.findByLabelText("Address shown on your PC"), "127.0.0.1:8765");
     await pairWith(view, "ABCD2345");
+    await fireEvent.press(await view.findByRole("button", { name: "Open the Feed" }));
     await waitFor(() => expect(view.getPathname()).toBe("/"));
-    store.load.mockResolvedValue(PAIRING);
     await revoke(view);
 
     expect(await view.findByText(UNPAIRED)).toBeTruthy();
   });
 
   it("PAIR-R2 when a link started the app", async () => {
-    store.load.mockResolvedValue(null);
+    unpaired();
     (Linking.getInitialURL as jest.Mock).mockResolvedValue(LINK);
     const view = await mount(redirectSystemPath({ path: LINK, initial: true }));
     await waitFor(() => expect(view.getByLabelText("Address shown on your PC").props.value).toBe(LINK));
     await pairWith(view, "ABCD2345");
+    await fireEvent.press(await view.findByRole("button", { name: "Open the Feed" }));
     await waitFor(() => expect(view.getPathname()).toBe("/"));
-    store.load.mockResolvedValue(PAIRING);
     await revoke(view);
 
     expect(await view.findByText(UNPAIRED)).toBeTruthy();
@@ -244,17 +246,16 @@ describe("the target of an alert opens its screen", () => {
 });
 
 describe("a phone without a pairing", () => {
-  it("NAV-R2 opens on Pair and reads its connection once", async () => {
-    store.load.mockResolvedValue(null);
+  it("NAV-R2 opens on Pair", async () => {
+    unpaired();
     const view = await mount();
 
     expect(await view.findByLabelText("Address shown on your PC")).toBeTruthy();
     expect(view.getPathname()).toBe("/pair");
-    expect(store.load).toHaveBeenCalledTimes(1);
   });
 
   it("NAV-R2 stays on Pair while it has no network", async () => {
-    store.load.mockResolvedValue(null);
+    unpaired();
     const view = await mount();
     await view.findByLabelText("Address shown on your PC");
 

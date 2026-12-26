@@ -1,5 +1,6 @@
 import { cleanup, screen, within } from "@testing-library/react-native";
 import RootLayout from "../../../../app/_layout";
+import { pairedAs } from "../../../connection/__tests__/connected";
 import { useConnection } from "../../../connection/provider";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { LANDSCAPE, PHONE, inEveryWay } from "../../shared/__tests__/states";
@@ -42,7 +43,7 @@ it("the shape of the shell has the places, the Feed's title with Connecting unde
 });
 
 it("the app shows that shape and no spinner while the connection is checked", async () => {
-  (useConnection as jest.Mock).mockReturnValue({ state: "checking", pairing: null, server: null });
+  (useConnection as jest.Mock).mockReturnValue({ state: "checking", server: null, ...pairedAs(null) });
   await renderIn(<RootLayout />);
 
   expect(screen.getByLabelText("Main navigation")).toBeTruthy();

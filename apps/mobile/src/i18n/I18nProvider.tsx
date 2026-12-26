@@ -7,17 +7,12 @@ import React, {
   useState,
 } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { en } from "./en";
-import { vi } from "./vi";
 import {
   DEFAULT_LOCALE,
   LOCALE_STORAGE_KEY,
   type I18nContextValue,
   type Locale,
-  type Translations,
 } from "./types";
-
-const DICTIONARIES: Record<Locale, Translations> = { en, vi };
 
 export function isValidLocale(value: unknown): value is Locale {
   return value === "en" || value === "vi";
@@ -27,7 +22,6 @@ export function isValidLocale(value: unknown): value is Locale {
 const defaultContext: I18nContextValue = {
   locale: DEFAULT_LOCALE,
   setLocale: () => {},
-  t: en,
 };
 
 const I18nContext = createContext<I18nContextValue>(defaultContext);
@@ -65,7 +59,6 @@ export function I18nProvider({
     () => ({
       locale,
       setLocale,
-      t: DICTIONARIES[locale] ?? en,
     }),
     [locale, setLocale]
   );

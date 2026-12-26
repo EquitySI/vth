@@ -80,6 +80,15 @@ export function formatDateTime(iso: string | null | undefined): string {
   return `${p.y}-${two(p.mo + 1)}-${two(p.d)} ${two(p.h)}:${two(p.mi)}`;
 }
 
+/** 2026-11-22 */
+export function formatDate(iso: string | null | undefined): string {
+  if (!iso) {
+    return EMPTY;
+  }
+  const p = parts(iso);
+  return `${p.y}-${two(p.mo + 1)}-${two(p.d)}`;
+}
+
 /** 04:59:14 */
 export function formatClock(iso: string): string {
   const p = parts(iso);

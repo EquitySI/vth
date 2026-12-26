@@ -3,12 +3,15 @@ import { View } from "react-native";
 import { Stack, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { ThemeProvider, useTheme } from "../src/theme/ThemeProvider";
-import { I18nProvider, useI18n } from "../src/i18n";
+import { useT } from "../src/design/i18n";
+import { I18nProvider } from "../src/i18n";
 import { ConnectionProvider, useConnection } from "../src/connection/provider";
 import { SafeTop } from "../src/design/primitives/safetop";
 import { ConnectionBanner } from "../src/screens/app-shell/ConnectionNotice";
 import { ShellShape } from "../src/screens/app-shell/ShellShape";
 import { AlertCountsProvider } from "../src/features/alerts/AlertCountsProvider";
+import { PairingsUnreadable } from "../src/screens/app-shell/PairingsUnreadable";
+import { ofOneComputer } from "../src/screens/app-shell/PerComputer";
 import { useDevicePrefs } from "../src/prefs/store";
 import { AppPrefsProvider } from "../src/screens/shared/appPrefs";
 
@@ -16,9 +19,9 @@ import { AppPrefsProvider } from "../src/screens/shared/appPrefs";
 const SHELLED: ReadonlySet<string> = new Set(["(tabs)", "alphas", "datasets", "alerts"]);
 
 function RootNavigation() {
-  const { state, pairing } = useConnection();
+  const { state, computers, unreadable } = useConnection();
   const { colors } = useTheme();
-  const { t } = useI18n();
+  const t = useT();
   const segments = useSegments();
 
   // The shape of the shell, not a spinner, until the first check answers (Spec 16 section 17.6). A later check leaves
@@ -27,17 +30,22 @@ function RootNavigation() {
   if (!checked && state !== "checking") {
     setChecked(true);
   }
+  // What is paired could not be read: that is said, and nobody is asked to pair again.
+  if (unreadable) {
+    return <PairingsUnreadable />;
+  }
   if (!checked && state === "checking") {
     return <ShellShape />;
   }
 
-  // Without a pairing Pair is the only screen there is, so nothing of the PC stays on the screen or behind it.
-  const paired = pairing !== null && state !== "unpaired" && state !== "unauthorized";
+  // Without a computer that can be used Pair is the only screen there is, so nothing of a PC stays on the screen or behind it.
+  const paired = computers.some((computer) => computer.link !== null || computer.unread);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       {SHELLED.has(segments[0] ?? "") ? null : <ConnectionBanner />}
       <Stack
+        screenLayout={ofOneComputer}
         screenOptions={{
           headerStyle: {
             backgroundColor: colors.surface,
@@ -54,35 +62,35 @@ function RootNavigation() {
             name="alphas/index"
             options={{
               headerShown: true,
-              title: t.tabs.alphas,
+              title: t("Alphas"),
             }}
           />
           <Stack.Screen
             name="alphas/[name]"
             options={{
               headerShown: true,
-              title: t.tabs.alphaDetail,
+              title: t("Alpha"),
             }}
           />
           <Stack.Screen
             name="alerts"
             options={{
               headerShown: true,
-              title: t.alerts.title,
+              title: t("Alerts"),
             }}
           />
           <Stack.Screen
             name="datasets/index"
             options={{
               headerShown: true,
-              title: t.tabs.datasets,
+              title: t("Datasets"),
             }}
           />
           <Stack.Screen
             name="datasets/[id]"
             options={{
               headerShown: true,
-              title: t.tabs.datasetDetail,
+              title: t("Dataset"),
             }}
           />
         </Stack.Protected>

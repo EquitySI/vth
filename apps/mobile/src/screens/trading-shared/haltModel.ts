@@ -9,6 +9,8 @@ export interface HaltModel {
   phase: HaltPhase;
   /** The account the sheet is about; null while idle. */
   key: string | null;
+  /** The computer that account is on, as it was when the question opened; left out when only one is paired. */
+  computer?: string | undefined;
   /** What the PC answered when the halt failed; the sheet shows it verbatim. */
   error: ErrorView | null;
 }
@@ -16,7 +18,7 @@ export interface HaltModel {
 export const IDLE_HALT: HaltModel = { phase: "idle", key: null, error: null };
 
 export type HaltAction =
-  | { type: "ask"; key: string }
+  | { type: "ask"; key: string; computer?: string | undefined }
   | { type: "cancel" }
   | { type: "send" }
   | { type: "failed"; error: ErrorView }
@@ -27,11 +29,11 @@ export function haltReducer(model: HaltModel, action: HaltAction): HaltModel {
   switch (action.type) {
     case "ask":
       // One action at a time: while a halt is on its way, another cannot be asked.
-      return model.phase === "sending" ? model : { phase: "asking", key: action.key, error: null };
+      return model.phase === "sending" ? model : { phase: "asking", key: action.key, computer: action.computer, error: null };
     case "cancel":
       return model.phase === "asking" || model.phase === "failed" ? IDLE_HALT : model;
     case "send":
-      return (model.phase === "asking" || model.phase === "failed") && model.key ? { phase: "sending", key: model.key, error: null } : model;
+      return (model.phase === "asking" || model.phase === "failed") && model.key ? { ...model, phase: "sending", error: null } : model;
     case "failed":
       return model.phase === "sending" ? { ...model, phase: "failed", error: action.error } : model;
     case "done":

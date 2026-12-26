@@ -1,6 +1,3 @@
-import { Redirect } from "expo-router";
+import { ComputersRoute } from "../../../src/screens/computers/ComputersRoute";
 
-// The paired computer is in Settings.
-export default function ComputersRoute() {
-  return <Redirect href="/settings" />;
-}
+export default ComputersRoute;

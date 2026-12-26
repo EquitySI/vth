@@ -2,6 +2,7 @@ import { StyleSheet, Text, type ViewStyle } from "react-native";
 import { cleanup, screen } from "@testing-library/react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import RootLayout from "../../../../app/_layout";
+import { pairedAs } from "../../../connection/__tests__/connected";
 import { useConnection } from "../../../connection/provider";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { setWidth } from "./width";
@@ -43,7 +44,7 @@ function above(node: Node): number {
 }
 
 const mount = (connection: object) => {
-  (useConnection as jest.Mock).mockReturnValue({ pairing: null, server: null, error: null, ...connection });
+  (useConnection as jest.Mock).mockReturnValue({ server: null, error: null, ...pairedAs(null), ...connection });
   return renderIn(
     <SafeAreaInsetsContext.Provider value={mockInsets}>
       <RootLayout />

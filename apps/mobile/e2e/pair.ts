@@ -2,7 +2,7 @@
 import { createHttpTransport } from "../src/api/http";
 import type { Transport } from "../src/api/transport";
 import { formatCodeInput, normalizeCrockfordCode, parseAddress, parsePairLink } from "../src/features/pair/link";
-import { argValue, check, milestone, pairDevice, requiredEnv, targetFromArgs, whoAmI, type Phone } from "./client";
+import { argValue, check, computersOf, milestone, pairDevice, requiredEnv, targetFromArgs, until, whoAmI, type Phone, type TwoComputers } from "./client";
 
 /** The code as the person types it and as the Pair screen then sends it. */
 export function typedCode(code: string): string {
@@ -63,4 +63,29 @@ export async function pairSteps(): Promise<Phone> {
   });
 
   return { home, target, pairing, transport, code, deviceName, platform, chatText, slowText };
+}
+
+/** The phone was paired by an app that knew one computer. The app moves that pairing, then pairs with a second computer. */
+export async function secondComputerSteps({ pairing, deviceName, platform }: Phone): Promise<TwoComputers> {
+  const stored = new Map([["vt.pairing.v1", JSON.stringify(pairing)]]);
+  const computers = await computersOf(stored);
+  await computers.start();
+  const [moved] = computers.snapshot().computers;
+  check(moved !== undefined && computers.snapshot().computers.length === 1, "the pairing was not moved");
+  const first = moved.id;
+  await until(() => computers.linkOf(first)?.view.state === "connected", "the moved pairing does not work");
+  check(computers.linkOf(first)?.view.me?.device_id === pairing.deviceId, "the moved pairing is another device");
+  check(!stored.has("vt.pairing.v1"), "the old entry is still there after the move");
+
+  const address = parseAddress(requiredEnv("VT_E2E_SECOND_LINK"));
+  check(address.ok, "the app refused the link of the second PC");
+  const { scheme, host, port } = address.target;
+  const second = await computers.pair({ scheme, host, port }, typedCode(requiredEnv("VT_E2E_SECOND_CODE")), deviceName, platform);
+  await until(() => computers.linkOf(second.id)?.view.state === "connected", "the second computer does not answer");
+  const { computers: both, current } = computers.snapshot();
+  check(both.length === 2 && second.id !== first, "the second computer is not beside the first one");
+  check(current === first, "pairing the second computer turned the app away from the first");
+  check(computers.linkOf(first)?.pairing.token === pairing.token, "pairing the second computer changed the first pairing");
+  milestone("two_computers", { names: both.map((one) => one.serverName), second_device_id: computers.linkOf(second.id)?.pairing.deviceId });
+  return { computers, first, second: second.id };
 }

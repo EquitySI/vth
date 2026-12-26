@@ -3,8 +3,6 @@ import { Text } from "react-native";
 import { render, renderHook, act, waitFor, cleanup } from "@testing-library/react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
-  en,
-  vi,
   I18nProvider,
   LocaleProvider,
   useI18n,
@@ -12,26 +10,7 @@ import {
   DEFAULT_LOCALE,
 } from "../index";
 
-function collectShape(obj: Record<string, unknown>, prefix = ""): Map<string, string> {
-  const entries = new Map<string, string>();
-  for (const key of Object.keys(obj).sort()) {
-    const path = prefix ? `${prefix}.${key}` : key;
-    const val = obj[key];
-    if (typeof val === "object" && val !== null) {
-      for (const [childPath, childType] of collectShape(
-        val as Record<string, unknown>,
-        path
-      )) {
-        entries.set(childPath, childType);
-      }
-    } else {
-      entries.set(path, typeof val);
-    }
-  }
-  return entries;
-}
-
-describe("i18n dictionaries & provider", () => {
+describe("the language of the app", () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     await AsyncStorage.clear();
@@ -41,51 +20,14 @@ describe("i18n dictionaries & provider", () => {
     cleanup();
   });
 
-  it("has 1:1 key and value-type parity between en and vi", () => {
-    const enShape = collectShape(en as unknown as Record<string, unknown>);
-    const viShape = collectShape(vi as unknown as Record<string, unknown>);
-
-    expect(Array.from(viShape.keys())).toEqual(Array.from(enShape.keys()));
-    for (const [key, type] of enShape.entries()) {
-      expect(viShape.get(key)).toBe(type);
-    }
-  });
-
-  it("has non-empty string values in both en and vi", () => {
-    const checkValues = (obj: Record<string, unknown>, prefix = "") => {
-      for (const [key, val] of Object.entries(obj)) {
-        const path = prefix ? `${prefix}.${key}` : key;
-        if (typeof val === "string") {
-          expect({ path, empty: val.trim().length === 0 }).toEqual({
-            path,
-            empty: false,
-          });
-        } else if (typeof val === "object" && val !== null) {
-          checkValues(val as Record<string, unknown>, path);
-        }
-      }
-    };
-    checkValues(en as unknown as Record<string, unknown>);
-    checkValues(vi as unknown as Record<string, unknown>);
-  });
-
-  it("preserves quant, trading, and technical terms in original English inside vi", () => {
-    expect(vi.tabs.paper).toBe("Paper");
-    expect(vi.tabs.connectors).toBe("Connectors");
-    expect(vi.tabs.alphas).toBe("Alphas");
-    expect(vi.tabs.datasets).toBe("Datasets");
-    expect(vi.tabs.runs).toBe("Runs");
-    expect(vi.pair.certFingerprint).toContain("SHA-256");
-  });
-
   it("provides a safe default 'en' context when used outside I18nProvider", async () => {
     function IsolatedLabel() {
-      const { locale, t } = useI18n();
-      return <Text testID="isolated-text">{`${locale}:${t.tabs.settings}`}</Text>;
+      const { locale } = useI18n();
+      return <Text testID="isolated-text">{locale}</Text>;
     }
 
     const { getByTestId } = await render(<IsolatedLabel />);
-    expect(getByTestId("isolated-text").props.children).toBe("en:Settings");
+    expect(getByTestId("isolated-text").props.children).toBe("en");
   });
 
   it("defaults to 'en' when AsyncStorage is empty and exports LocaleProvider alias", async () => {
@@ -99,7 +41,6 @@ describe("i18n dictionaries & provider", () => {
 
     const { result } = await renderHook(() => useI18n(), { wrapper });
     expect(result.current.locale).toBe("en");
-    expect(result.current.t.tabs.home).toBe("Home");
   });
 
   it("switches locale and persists it to AsyncStorage under vt-mobile-locale", async () => {
@@ -114,7 +55,6 @@ describe("i18n dictionaries & provider", () => {
     });
 
     expect(result.current.locale).toBe("vi");
-    expect(result.current.t.tabs.settings).toBe("Cài đặt");
     expect(AsyncStorage.setItem).toHaveBeenCalledWith("vt-mobile-locale", "vi");
 
     await act(async () => {
@@ -122,7 +62,6 @@ describe("i18n dictionaries & provider", () => {
     });
 
     expect(result.current.locale).toBe("en");
-    expect(result.current.t.tabs.settings).toBe("Settings");
     expect(AsyncStorage.setItem).toHaveBeenCalledWith("vt-mobile-locale", "en");
   });
 
@@ -137,7 +76,6 @@ describe("i18n dictionaries & provider", () => {
 
     await waitFor(() => {
       expect(result.current.locale).toBe("vi");
-      expect(result.current.t.tabs.home).toBe("Trang chủ");
     });
   });
 

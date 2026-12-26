@@ -16,7 +16,7 @@ export interface DiagnosticsContext {
   pairing: SafePairing | null;
   server: ServerInfo | null;
   serverVersion?: string | null;
-  recentErrors?: DiagnosticError[];
+  recentErrors?: readonly DiagnosticError[];
 }
 
 const SINGLE_WORD_COMMANDS = new Set([

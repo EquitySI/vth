@@ -1,15 +1,16 @@
 import { StyleSheet, type TextStyle, type ViewStyle } from "react-native";
-import { act, fireEvent, screen, within } from "@testing-library/react-native";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { DEFAULT_PREFS, type AppPrefs, type PlaceId } from "../../../design/contract/appPrefs";
+import type { Computer } from "../../../design/contract/computers";
 import { FloatingBar, GroupList, Screen, Section, Skeleton } from "../../../design/primitives";
 import { tabLabelSize } from "../../../design/primitives/appshell";
-import { noop, renderIn } from "../../../design/primitives/__tests__/harness";
+import { noop, renderIn, wrap } from "../../../design/primitives/__tests__/harness";
 import { accents, appTextScale, layout, space } from "../../../design/tokens/tokens";
 import { PrefsStore, prefsStore, useDevicePrefs } from "../../../prefs/store";
 import { AppPrefsProvider } from "../../shared/appPrefs";
-import { COMPUTERS, EDGES, Frame, LANDSCAPE, NOW_ISO, PHONE, TABLET, WORKSTATION, inEveryWay, type FrameProps } from "../../shared/__tests__/states";
-import { emptyState, fullState, loadingState } from "../../shared/state";
+import { COMPUTERS, EDGES, Frame, LANDSCAPE, NOW_ISO, PHONE, TABLET, WORKSTATION, inEveryWay, textOf, type FrameProps } from "../../shared/__tests__/states";
+import { emptyState, errorState, fullState, loadingState } from "../../shared/state";
 import { AppShellView } from "../AppShellView";
 import { SchedulesPlace, UsagePlace } from "../PlainPlaces";
 import { APP_PLACES } from "../places";
@@ -68,8 +69,7 @@ afterEach(async () => {
   await prefer(DEFAULT_PREFS);
 });
 
-// One test for each state of the shell in the design that this package draws. The states of the Computers sheet come with
-// several computers.
+// One test for each state of the shell in the design; "app-shell unpaired-notice" is with the Pair page it draws.
 describe("app-shell", () => {
   const frame = (props: Partial<FrameProps> = {}) => (
     <Frame address="/chat" {...props}>
@@ -166,6 +166,105 @@ describe("app-shell", () => {
     }, { data: [PAGE] });
   });
 
+  /** The sheet of the computers, and the button of a row in it. */
+  const computersIn = () => within(screen.getByTestId("bottom-sheet"));
+  const all = fullState([...COMPUTERS], NOW_ISO);
+  const words = (locale: "en" | "vi", en: string, vi: string) => (locale === "vi" ? vi : en);
+
+  it("app-shell computers", async () => {
+    await inEveryWay(frame({ address: "/", computers: all, sheet: "computers" }), ({ locale }) => {
+      const sheet = computersIn();
+      expect(sheet.getByRole("header").props.children).toBe(words(locale, "Computers", "Máy tính"));
+      for (const name of ["workstation", "laptop", "office-server"]) {
+        expect(sheet.getByText(name)).toBeTruthy();
+      }
+      expect(textOf(sheet.getByRole("button", { name: /workstation/ }))).toMatch(words(locale, "2 wait for you", "2"));
+      expect(sheet.getByRole("button", { name: /workstation/ }).props.accessibilityState).toMatchObject({ checked: true });
+      expect(sheet.getByRole("button", { name: words(locale, "Pair a computer", "Ghép nối máy tính") })).toBeTruthy();
+      expect(sheet.getByRole("button", { name: words(locale, "Manage computers", "Quản lý máy tính") })).toBeTruthy();
+      expect(sheet.queryByText(/Main|Relay/)).toBeNull();
+    }, { data: [PAGE] });
+  });
+
+  it("app-shell realtime", async () => {
+    // The office answers again while the list is open.
+    const back = all.data!.map((row) => (row.id === "c_office" ? { ...row, state: "connected" as const, working: 1, waiting: 0 } : row));
+    await renderIn(frame({ address: "/", computers: all, sheet: "computers" }));
+    expect(textOf(computersIn().getByRole("button", { name: /office-server/ }))).toContain("Not reachable");
+    await screen.rerender(wrap(frame({ address: "/", computers: fullState(back, NOW_ISO), sheet: "computers" })));
+    expect(textOf(computersIn().getByRole("button", { name: /office-server/ }))).toMatch(/Connected.*1 working/);
+    await cleanup();
+    await inEveryWay(frame({ address: "/", computers: fullState(back, NOW_ISO), sheet: "computers" }), () => undefined, { data: [PAGE] });
+  });
+
+  it("app-shell computers-loading", async () => {
+    await inEveryWay(frame({ address: "/", computers: loadingState(), sheet: "computers" }), ({ locale }) => {
+      expect(computersIn().getByLabelText(words(locale, "Loading the paired computers", "Đang tải danh sách máy tính"))).toBeTruthy();
+      expect(computersIn().queryByRole("button", { name: /Manage|Quản lý/ })).toBeNull();
+    }, { data: [PAGE] });
+  });
+
+  it("app-shell computers-error", async () => {
+    const onRetry = jest.fn();
+    const failed = errorState<Computer[]>({ code: "STORAGE", message: "The list of paired computers could not be read.", problems: [], retryable: true, command: null });
+    await inEveryWay(frame({ address: "/", computers: failed, sheet: "computers", onRetry }), async ({ locale }) => {
+      expect(computersIn().getByText(words(locale, "The computers did not load", "Không tải được danh sách máy tính"))).toBeTruthy();
+      await fireEvent.press(computersIn().getByRole("button", { name: words(locale, "Try again", "Thử lại") }));
+    }, { data: [PAGE, failed] });
+    expect(onRetry).toHaveBeenCalledTimes(4);
+  });
+
+  it("app-shell computers-none", async () => {
+    await inEveryWay(frame({ address: "/", computers: emptyState([], NOW_ISO), sheet: "computers" }), ({ locale }) => {
+      expect(computersIn().getByText(words(locale, "No computer is paired", "Chưa ghép nối máy tính nào"))).toBeTruthy();
+      expect(computersIn().getByRole("button", { name: words(locale, "Pair a computer", "Ghép nối máy tính") })).toBeTruthy();
+    }, { data: [PAGE] });
+  });
+
+  it("app-shell computer-revoked", async () => {
+    const onOpen = jest.fn();
+    const onComputer = jest.fn();
+    const rows = all.data!.map((row) => (row.id === "c_office" ? { ...row, state: "revoked" as const } : row));
+    await inEveryWay(frame({ address: "/", computers: fullState(rows, NOW_ISO), sheet: "computers", onOpen, onComputer }), async ({ locale }) => {
+      const row = computersIn().getByRole("button", { name: /office-server/ });
+      expect(textOf(row)).toContain(words(locale, "Unpaired there", "Đã bị hủy ghép nối"));
+      await fireEvent.press(row);
+    }, { data: [PAGE] });
+    // It leads to pairing it again, never to the computer.
+    expect(onOpen).toHaveBeenCalledWith("/computers?pair=1");
+    expect(onComputer).not.toHaveBeenCalled();
+  });
+
+  it("app-shell switching", async () => {
+    await inEveryWay(frame({ address: "/", computers: all, current: "c_workstation", opening: "c_laptop" }), ({ locale }) => {
+      expect(screen.getByRole("button", { name: words(locale, "laptop, Connecting", "laptop, Đang kết nối") })).toBeTruthy();
+      expect(screen.getByText(PAGE)).toBeTruthy();
+    }, { data: [PAGE] });
+  });
+
+  it("app-shell switched", async () => {
+    await inEveryWay(frame({ address: "/", computers: all, current: "c_laptop" }), ({ locale }) => {
+      expect(screen.getByRole("button", { name: words(locale, "laptop, Connected", "laptop, Đã kết nối") })).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+    }, { data: [PAGE] });
+  });
+
+  it("app-shell switched-unreachable", async () => {
+    await inEveryWay(frame({ address: "/", computers: all, current: "c_office", connection: "unreachable" }), ({ locale }) => {
+      expect(screen.getByText(words(locale, "Cannot reach office-server at 100.101.102.140:8765", "Không kết nối được office-server tại 100.101.102.140:8765"))).toBeTruthy();
+      expect(screen.getByRole("button", { name: words(locale, "Retry", "Thử lại") })).toBeTruthy();
+    }, { data: [PAGE] });
+  });
+
+  it("turns to the computer that is pressed, and closes the list", async () => {
+    const onComputer = jest.fn();
+    await renderIn(frame({ address: "/", computers: all, onComputer }));
+    await fireEvent.press(screen.getByRole("button", { name: "workstation, Connected" }));
+    await fireEvent.press(computersIn().getByRole("button", { name: /laptop/ }));
+    expect(onComputer).toHaveBeenCalledWith("c_laptop");
+    expect(screen.queryByTestId("bottom-sheet")).toBeNull();
+  });
+
   it("app-shell offline", async () => {
     await inEveryWay(frame({ connection: "offline" }), ({ locale }) => {
       expect(screen.getByText(locale === "vi" ? "Thiết bị không có mạng" : "No network on this device")).toBeTruthy();
@@ -235,10 +334,12 @@ describe("the tab bar and the side rail", () => {
     expect(onOpen.mock.calls.flat()).toEqual(["/", "/agents", "/chat", "/live", "/activity", "/agents/schedules", "/usage", "/settings"]);
   });
 
-  it("leads from the line under the title to the paired computers", async () => {
+  it("leads from the line under the title to the list of computers, and from there to their page", async () => {
     const onOpen = jest.fn();
     await draw(PHONE, { onOpen });
     await fireEvent.press(screen.getByRole("button", { name: "workstation, Connected" }));
+    expect(onOpen).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Manage computers" }));
     expect(onOpen).toHaveBeenCalledWith("/computers");
   });
 
@@ -264,7 +365,7 @@ describe("More", () => {
   function OnThisDevice({ store }: { store: PrefsStore }) {
     return (
       <AppPrefsProvider value={useDevicePrefs(store)}>
-        <AppShellView address="/chat" onOpen={onOpen} link={{ connection: "connected", onRetry: noop }} computers={fullState([...COMPUTERS], NOW_ISO)} current={WORKSTATION.id}>
+        <AppShellView address="/chat" onOpen={onOpen} link={{ connection: "connected", onRetry: noop }} computers={fullState([...COMPUTERS], NOW_ISO)} current={WORKSTATION.id} onComputer={noop} onComputersRetry={noop}>
           <Page />
         </AppShellView>
       </AppPrefsProvider>

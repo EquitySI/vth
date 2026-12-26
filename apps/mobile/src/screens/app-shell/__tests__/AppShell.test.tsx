@@ -2,12 +2,15 @@ import { cleanup, fireEvent, screen } from "@testing-library/react-native";
 import { Text } from "react-native";
 import { usePathname } from "expo-router";
 import { CERTIFICATE_MESSAGE } from "../../../api/errors";
+import * as tls from "../../../api/tls";
+import type { PairedComputer } from "../../../connection/computers";
+import type { LinkView } from "../../../connection/link";
 import { useConnection } from "../../../connection/provider";
 import { Screen } from "../../../design/primitives";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { AppShell } from "../AppShell";
 import { ConnectionBanner } from "../ConnectionNotice";
-import { computerOf, workWords } from "../computers";
+import { computerOf, toldApart, unpairedNotice, workWords } from "../computers";
 import { setWidth } from "./width";
 
 // The app's own shell: the open route, the one paired computer and its link, handed to the design's shell.
@@ -16,19 +19,28 @@ const mockNavigate = jest.fn();
 jest.mock("expo-router", () => ({ usePathname: jest.fn(), useRouter: () => ({ navigate: mockNavigate }) }));
 jest.mock("../../../connection/provider", () => ({ useConnection: jest.fn() }));
 
-const PAIRING = {
-  scheme: "http" as const,
+const LINK: LinkView = { state: "connected", error: null, me: null };
+const ROW: PairedComputer = {
+  id: "d_1",
+  scheme: "http",
   host: "192.168.1.50",
   port: 8765,
-  deviceId: "d_1",
-  deviceName: "Phone",
   serverName: "workstation",
   serverVersion: "0.3.0",
-  homeLabel: "trading",
+  name: null,
   pairedAt: "2026-11-22T04:30:00Z",
+  revokedAt: null,
+  unread: false,
+  pinned: false,
+  link: LINK,
+  seen: null,
+  work: null,
 };
 const retry = jest.fn();
-const connect = (connection: object) => (useConnection as jest.Mock).mockReturnValue({ state: "connected", server: null, pairing: PAIRING, error: null, retry, ...connection });
+const open = jest.fn(async () => undefined);
+const reload = jest.fn(async () => undefined);
+const connect = (connection: object) =>
+  (useConnection as jest.Mock).mockReturnValue({ state: "connected", computer: "d_1", computers: [ROW], opening: null, error: null, retry, open, reload, ...connection });
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -72,6 +84,24 @@ describe("the shell of the app", () => {
   });
 });
 
+describe("a computer that ended the pairing while another one is there", () => {
+  it("is said over its pages, with the way to pair it again", async () => {
+    connect({ state: "unpaired", computers: [{ ...ROW, link: null, revokedAt: "2026-12-20T09:00:00Z" }, { ...ROW, id: "d_2", name: "laptop" }] });
+    await draw();
+    expect(screen.getByText("workstation does not accept this device any more")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "workstation, Unpaired there" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Pair it again" }));
+    expect(mockNavigate).toHaveBeenCalledWith("/computers?pair=1");
+  });
+
+  it("asks the secure store again, not the computer, for one whose entry could not be read", async () => {
+    connect({ state: "unpaired", computers: [{ ...ROW, link: null, unread: true }, { ...ROW, id: "d_2" }] });
+    await draw();
+    await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+    expect([reload.mock.calls.length, retry.mock.calls.length]).toEqual([1, 0]);
+  });
+});
+
 describe("the banner of a page without a shell", () => {
   it.each([
     ["offline", "No network on this device"],
@@ -83,8 +113,8 @@ describe("the banner of a page without a shell", () => {
     expect(screen.getByText(text)).toBeTruthy();
   });
 
-  it.each(["connected", "checking", "unpaired", "unauthorized"])("is nothing while %s", async (state) => {
-    connect({ state, pairing: state === "unpaired" ? null : PAIRING });
+  it.each(["connected", "checking", "unpaired"])("is nothing while %s", async (state) => {
+    connect({ state, ...(state === "unpaired" ? { computers: [], computer: null } : {}) });
     await renderIn(<ConnectionBanner />);
     expect(screen.toJSON()).toBeNull();
   });
@@ -98,11 +128,49 @@ describe("the paired computer", () => {
     ["8.8.8.8", "public"],
     ["workstation.local", null],
   ])("at %s is reached by %s", (host, route) => {
-    expect(computerOf({ ...PAIRING, host }, "connected", null).route).toBe(route);
+    expect(computerOf({ ...ROW, host }).route).toBe(route);
   });
 
-  it("takes the name and the version it answers with", () => {
-    expect(computerOf(PAIRING, "connected", { name: "office", version: "0.4.0" })).toMatchObject({ id: "d_1", name: "office", version: "0.4.0", state: "connected", address: "192.168.1.50:8765" });
+  it("takes the name and the version it answers with, else those of the last time it answered", () => {
+    const seen = { at: "2026-12-20T09:00:00Z", name: "office", version: "0.4.0" };
+    const me = { server: { name: "office-2", version: "0.5.0", home_label: "" } } as LinkView["me"];
+    expect(computerOf({ ...ROW, seen })).toMatchObject({ id: "d_1", name: "office", version: "0.4.0", state: "connected", address: "192.168.1.50:8765", last_seen: seen.at });
+    expect(computerOf({ ...ROW, seen, link: { ...LINK, me } })).toMatchObject({ name: "office-2", version: "0.5.0" });
+    expect(computerOf({ ...ROW, seen, name: "My desk" }).name).toBe("My desk");
+  });
+
+  it("without a key is to be paired again, unless its entry could just not be read", () => {
+    const revokedAt = "2026-12-20T09:00:00Z";
+    expect(computerOf({ ...ROW, link: null, revokedAt })).toMatchObject({ state: "revoked", revoked_at: revokedAt });
+    expect(computerOf({ ...ROW, link: null }).state).toBe("revoked");
+    expect(computerOf({ ...ROW, link: null, unread: true }).state).toBe("unreachable");
+  });
+
+  it("is why Pair is shown only when none can be used", () => {
+    const gone = { ...ROW, link: null };
+    expect(unpairedNotice([])).toBeNull();
+    expect(unpairedNotice([gone, { ...ROW, id: "d_2" }])).toBeNull();
+    expect(unpairedNotice([{ ...gone, revokedAt: "2026-12-20T09:00:00Z" }])).toBe("This device was unpaired on the computer. Pair it again.");
+    expect(unpairedNotice([gone])).toBe("The key of the pairing is not on this device any more. Pair it again.");
+  });
+
+  it("says how it is protected, and calls a certificate pinned only when this build checks it", () => {
+    const pinning = jest.spyOn(tls, "isPinningAvailable").mockReturnValue(true);
+    const at = (over: object) => computerOf({ ...ROW, ...over }).encryption;
+    expect(at({ scheme: "https", pinned: true })).toBe("Encrypted, pinned");
+    expect(at({ scheme: "https", pinned: false })).not.toMatch(/pinned/);
+    expect(at({ scheme: "http", pinned: true })).not.toMatch(/pinned/);
+    expect(at({ host: "100.101.102.103" })).toBe("Encrypted by your VPN");
+    expect(at({ host: "8.8.8.8" })).toBe("Public address, not encrypted");
+    pinning.mockReturnValue(false);
+    expect(at({ scheme: "https", pinned: true })).toBe("Encrypted, not pinned");
+    pinning.mockRestore();
+  });
+
+  it("has its address in its name only when another one has the same name", () => {
+    const [one, two, three] = [ROW, { ...ROW, id: "d_2", host: "192.168.1.51" }, { ...ROW, id: "d_3", name: "laptop" }].map(computerOf);
+    expect(toldApart([one!, two!, three!]).map((row) => row.name)).toEqual(["workstation (192.168.1.50:8765)", "workstation (192.168.1.51:8765)", "laptop"]);
+    expect(toldApart([one!, three!]).map((row) => row.name)).toEqual(["workstation", "laptop"]);
   });
 
   it("says what waits before what works, and nothing when it is not known", () => {

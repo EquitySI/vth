@@ -20,6 +20,11 @@ and the bot `analyst` with the fake `claude` harness. The runner receives the bo
 the chat: `working`, then `done` (Spec 29 section 5.4). After the runner the instruction file of the bot must start with the generated
 marker and the bots audit log must hold no chat text.
 
+A second remote server with a home of its own runs beside the first one, as a second PC of the same phone. It has a fake
+sandbox account with the same key. The Node runner pairs with it through the app's own list of computers. The halt of
+the first PC must not reach the second one; after the first PC revoked the phone, the app shows the date the PC gives,
+and the second PC still answers and halts its own account.
+
 Run from the repository root with the project venv: `make mobile-e2e`.
 """
 
@@ -62,6 +67,9 @@ E2E_BOT_ID = "analyst"
 #: The fake sandbox account the Node runner halts (Spec 30 section 13.2): no venue, no money.
 E2E_ACCOUNT_ID = "main"
 E2E_ACCOUNT_KEY = f"fake:{E2E_ACCOUNT_ID}"
+
+#: The PC beside the first one, with an account of the same key.
+E2E_SECOND_NAME = "mobile-e2e-second-pc"
 
 #: The name the first Node device pairs with; the halt's reason is "halted from <name>".
 E2E_DEVICE_NAME = "Mobile E2E phone"
@@ -212,6 +220,27 @@ def _prepare_home(home: Path) -> None:
         raise E2EFailure("the fake claude harness is not ready")
     print("  fake claude harness configured")
 
+    _add_account(home)
+
+    print(f"  department {E2E_DEPARTMENT_ID}")
+    _cli(home, "departments", "create", E2E_DEPARTMENT_ID)
+    print(f"  bot {E2E_BOT_ID}")
+    bot = _cli(
+        home,
+        "bots",
+        "create",
+        E2E_BOT_ID,
+        "--department",
+        E2E_DEPARTMENT_ID,
+        "--harness",
+        "claude",
+    )["data"]
+    if bot.get("id") != E2E_BOT_ID or bot.get("department") != E2E_DEPARTMENT_ID:
+        raise E2EFailure(f"the bot {E2E_BOT_ID} was not created in {E2E_DEPARTMENT_ID}")
+    print(f"  bot {E2E_BOT_ID} in {E2E_DEPARTMENT_ID} with the claude harness")
+
+
+def _add_account(home: Path) -> None:
     print(f"  connector account {E2E_ACCOUNT_KEY} (fake, sandbox)")
     # The fake connector asks for two fields; these are made-up values for a connector that calls no
     # venue, so the process list may show them.
@@ -240,23 +269,6 @@ def _prepare_home(home: Path) -> None:
         "--field",
         "api_secret=e2e-fake-secret",
     )
-
-    print(f"  department {E2E_DEPARTMENT_ID}")
-    _cli(home, "departments", "create", E2E_DEPARTMENT_ID)
-    print(f"  bot {E2E_BOT_ID}")
-    bot = _cli(
-        home,
-        "bots",
-        "create",
-        E2E_BOT_ID,
-        "--department",
-        E2E_DEPARTMENT_ID,
-        "--harness",
-        "claude",
-    )["data"]
-    if bot.get("id") != E2E_BOT_ID or bot.get("department") != E2E_DEPARTMENT_ID:
-        raise E2EFailure(f"the bot {E2E_BOT_ID} was not created in {E2E_DEPARTMENT_ID}")
-    print(f"  bot {E2E_BOT_ID} in {E2E_DEPARTMENT_ID} with the claude harness")
 
 
 def _session_work(home: Path, title: str) -> dict[str, Any] | None:
@@ -392,6 +404,7 @@ def _start_server(
     err_path: Path,
     *,
     tls: bool = False,
+    name: str = "mobile-e2e-pc",
 ) -> subprocess.Popen[bytes]:
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT)
@@ -410,7 +423,7 @@ def _start_server(
         "--home",
         str(home),
         "--name",
-        "mobile-e2e-tls-pc" if tls else "mobile-e2e-pc",
+        name,
     ]
     with out_path.open("wb") as out, err_path.open("wb") as err:
         return subprocess.Popen(  # noqa: S603 - argv and file handles are built here
@@ -613,8 +626,11 @@ def _run_node(
     server_name: str,
     err_path: Path,
     with_link_check: bool,
+    second: dict[str, Any],
 ) -> dict[str, Any]:
     env = _node_env(code, link, app_link, chat_text, slow_text, server_name)
+    env["VT_E2E_SECOND_LINK"] = str(second["link"])
+    env["VT_E2E_SECOND_CODE"] = str(second["code"])
     if with_link_check:
         env["VT_E2E_WITH_LINK"] = "1"
     runner = ROOT / "apps" / "mobile" / "e2e" / "runner.ts"
@@ -780,6 +796,34 @@ def _check_halt(home: Path, milestones: dict[str, Any]) -> None:
     )
 
 
+def _check_two(home: Path, second_home: Path, milestones: dict[str, Any]) -> None:
+    """Spec 30 section 6.5: the first PC ended the phone's pairing and the second one did not; each halt is on its own PC."""
+    names = milestones.get("two_computers", {}).get("names")
+    if names != ["mobile-e2e-pc", E2E_SECOND_NAME]:
+        raise E2EFailure(f"the runner's list of computers is {names}")
+    if milestones.get("halt_of_two", {}).get("second") is not False:
+        raise E2EFailure("the runner did not report the second PC's account as not halted")
+
+    device_id = milestones["paired"]["device_id"]
+    devices = {item["id"]: item for item in _cli(home, "remote", "devices")["data"]["items"]}
+    ended = milestones.get("revoked_of_two", {})
+    if not ended.get("revoked_at") or ended["revoked_at"] != devices[device_id]["revoked_at"]:
+        raise E2EFailure(f"the app does not show the date of the revoke: {ended}")
+    second_id = milestones["two_computers"]["second_device_id"]
+    second_devices = _cli(second_home, "remote", "devices")["data"]["items"]
+    if [(item["id"], item["revoked"]) for item in second_devices] != [(second_id, False)]:
+        raise E2EFailure("the second PC does not list the phone once, as active")
+
+    log = _cli(second_home, "connectors", "log", E2E_ACCOUNT_KEY)["data"]["items"]
+    halts = [item for item in log if item.get("kind") == "halt"]
+    if [item.get("actor") for item in halts] != [f"device:{second_id}"]:
+        raise E2EFailure(f"the second PC's log does not hold its own halt alone: {halts}")
+    print(
+        f"  two computers: {ended['revoked']} ended the pairing at {ended['revoked_at']}; "
+        f"{ended['working']} still answers; each has the one halt meant for it"
+    )
+
+
 def _check_alerts(home: Path, milestones: dict[str, Any]) -> None:
     """Spec 30 sections 14.7 to 14.9: the phone read the alerts and marked them read."""
     count = milestones.get("alerts_count")
@@ -932,7 +976,10 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
     out_path = home / "server.out"
     err_path = home / "server.err"
     node_err = home / "node.err"
+    second_home = home / "second-pc"
+    second_err_path = home / "second-server.err"
     server: subprocess.Popen[bytes] | None = None
+    second_server: subprocess.Popen[bytes] | None = None
     try:
         print(f"remote E2E in {home}")
         _prepare_home(home)
@@ -955,6 +1002,22 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
             raise E2EFailure(f"vth remote pair returned another link: {link}")
         print(f"  pairing code {code} (valid {pair['ttl_seconds']} s) at {link}")
 
+        second_port = _free_port()
+        second_home.mkdir()
+        print(f"  serve --remote on 127.0.0.1:{second_port} (the second PC)")
+        _add_account(second_home)
+        second_server = _start_server(
+            second_home,
+            second_port,
+            home / "second-server.out",
+            second_err_path,
+            name=E2E_SECOND_NAME,
+        )
+        _wait_health(second_port, second_server)
+        second = _cli(second_home, "remote", "pair")["data"]
+        if second.get("link") != f"http://127.0.0.1:{second_port}/pair":
+            raise E2EFailure(f"vth remote pair of the second PC returned {second.get('link')}")
+
         suffix = uuid.uuid4().hex[:12]
         chat_text = f"mobile e2e hello {suffix}"
         slow_text = f"mobile e2e slow {suffix}"
@@ -969,10 +1032,12 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
             str(pair.get("name", "")),
             node_err,
             with_link_check,
+            second,
         )
         _check_new_chat(home, milestones)
         _check_detached(home, milestones)
         _check_halt(home, milestones)
+        _check_two(home, second_home, milestones)
         _check_alerts(home, milestones)
         _check_activity(milestones)
 
@@ -982,14 +1047,19 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
         _check_agent_setup(milestones)
         _check_schedules(milestones)
 
-        print("  stopping the server")
+        print("  stopping the servers")
         _stop_server(server)
         server = None
+        _stop_server(second_server)
+        second_server = None
         _check_server_json_gone(home)
+        _check_server_json_gone(second_home)
         print("  server.json removed")
 
         lines = _check_audit(home, code, [chat_text, slow_text])
         print(f"  audit log {lines} lines, no code, no chat text, no authorization header")
+        second_lines = _check_audit(second_home, str(second["code"]), [chat_text, slow_text])
+        print(f"  audit log of the second PC {second_lines} lines, the same")
 
         tls_milestones: dict[str, Any] = {}
         if with_tls_check:
@@ -1000,7 +1070,9 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
             cert_path = home / "remote" / "tls" / "cert.pem"
 
             print(f"  serve --remote --tls on 127.0.0.1:{tls_port}")
-            server = _start_server(home, tls_port, tls_out_path, tls_err_path, tls=True)
+            server = _start_server(
+                home, tls_port, tls_out_path, tls_err_path, tls=True, name="mobile-e2e-tls-pc"
+            )
             tls_health = _wait_health(tls_port, server, scheme="https", cafile=cert_path)
             print(f"  /healthz https {json.dumps(tls_health, sort_keys=True)}")
             _check_plain_http_gets_no_answer(tls_port)
@@ -1077,15 +1149,23 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
         return 0
     except E2EFailure as exc:
         print(f"E2E FAILED: {exc}", file=sys.stderr)
-        if server is not None:
-            _stop_server(server)
-        for path in (err_path, node_err, home / "tls-server.err", home / "tls-node.err"):
+        for running in (server, second_server):
+            if running is not None:
+                _stop_server(running)
+        for path in (
+            err_path,
+            second_err_path,
+            node_err,
+            home / "tls-server.err",
+            home / "tls-node.err",
+        ):
             if path.exists() and _tail(path):
                 print(f"{path.name}:\n{_tail(path)}", file=sys.stderr)
         return 1
     finally:
-        if server is not None:
-            _stop_server(server)
+        for running in (server, second_server):
+            if running is not None:
+                _stop_server(running)
         if keep:
             print(f"kept {home}")
         else:

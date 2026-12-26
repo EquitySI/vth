@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { act, fireEvent, screen } from "@testing-library/react-native";
+import { pairedAs } from "../../../connection/__tests__/connected";
 import { useConnection } from "../../../connection/provider";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { Activity } from "../../activity/Activity";
@@ -61,7 +62,7 @@ export function turnTo(world: Computer, name = "workstation") {
     state: "connected",
     transport: world.transport,
     server: null,
-    pairing: { deviceId: `d_${name}`, deviceName: "Pixel 8", serverName: name, host: "192.168.1.20", port: 8765, pairedAt: "2026-12-01T00:00:00Z" },
+    ...pairedAs({ deviceId: `d_${name}`, deviceName: "Pixel 8", serverName: name, host: "192.168.1.20", port: 8765, pairedAt: "2026-12-01T00:00:00Z" }),
   });
 }
 

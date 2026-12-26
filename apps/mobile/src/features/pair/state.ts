@@ -1,6 +1,7 @@
-// The Pair screen as a state and a reducer (Spec 30 section 12.8): type the address and the code,
-// check the address, pair, and what each failure leaves in the form. Pure.
+// Pairing as a state and a reducer (Spec 30 section 12.8), for the Pair page and for the sheet over Computers: type the
+// address and the code, check the address, pair, and what each failure leaves in the form. Pure.
 
+import type { CodeAnswer } from "../../design/contract/devices";
 import {
   formatCodeInput,
   formatHostPort,
@@ -13,20 +14,18 @@ import {
 
 export type PairStep = "enter" | "confirm" | "pairing" | "paired" | "error";
 
-export type PairFailureKind =
-  | AddressErrorKind
-  | "PAIR_CODE_INVALID"
-  | "NETWORK"
-  | "TIMEOUT"
-  | "VALIDATION";
-
-export interface PairFailure {
-  kind: PairFailureKind;
-  /** The server's own message; read for VALIDATION only. */
-  message: string;
-  /** BAD_ADDRESS from an opened app link rather than a typed address (Spec 30 section 5.7). */
-  link?: boolean;
-}
+export type PairFailure =
+  /** `link`: from an opened app link rather than a typed address (Spec 30 section 5.7). */
+  | { kind: AddressErrorKind; link?: boolean }
+  /** `answer` is null when the computer does not say which; `triesLeft` counts the wrong codes it still takes. */
+  | { kind: "CODE"; answer: CodeAnswer | null; triesLeft: number | null }
+  | { kind: "UNREACHABLE" }
+  /** It showed another certificate than the one of the link: nothing was sent. */
+  | { kind: "CERTIFICATE" }
+  /** The computer said no; the message is its own. */
+  | { kind: "REFUSED"; message: string }
+  /** It did not end here on the device. */
+  | { kind: "FAILED"; message: string };
 
 export interface PairState {
   step: PairStep;
@@ -38,11 +37,15 @@ export interface PairState {
   device_name: string;
   /** The "not encrypted" tick of a public address. */
   public_ack: boolean;
-  /** The tick of an encrypted link: the person compared the certificate fingerprint with the PC's by eye. */
+  /** The certificate fingerprint of an encrypted link was compared with the one the computer shows. */
   fp_confirmed: boolean;
   error: PairFailure | null;
-  /** The pairing lock of one PC (429): it outlasts a step back and an edit. */
+  /** The lock of the address that answered too many wrong codes. */
   lock: { address: string; seconds: number } | null;
+  /** The request has had no answer for a while: "Still working...". */
+  slow: boolean;
+  /** The computer that was paired. */
+  paired: { id: string; name: string } | null;
 }
 
 export type PairAction =
@@ -55,7 +58,10 @@ export type PairAction =
   | { type: "next" }
   | { type: "back" }
   | { type: "pair" }
-  | { type: "paired" }
+  | { type: "slow" }
+  /** The person stopped waiting: back to the address to check. */
+  | { type: "cancel" }
+  | { type: "paired"; id: string; name: string }
   | { type: "failed"; failure: PairFailure }
   | { type: "locked"; seconds: number }
   | { type: "tick" };
@@ -71,34 +77,43 @@ export function initialPair(deviceName: string): PairState {
     fp_confirmed: false,
     error: null,
     lock: null,
+    slow: false,
+    paired: null,
   };
 }
 
-/** 1 to 64 characters after trimming, none of them a control character (Spec 30 section 3.4). */
-export function validDeviceName(name: string): boolean {
+export const NAME_MAX = 64;
+
+/** What is wrong with the name of this device: 1 to 64 characters after trimming, none of them a control character
+ * (Spec 30 section 3.4). */
+export function nameProblem(name: string): string | null {
   const trimmed = name.trim();
   const length = Array.from(trimmed).length;
-  return length >= 1 && length <= 64 && !/[\u0000-\u001F\u007F-\u009F]/.test(trimmed);
+  if (length === 0) {
+    return "Type a name for this device, so you know it in the list.";
+  }
+  if (length > NAME_MAX) {
+    return `Use at most ${NAME_MAX} characters; this name has ${length}.`;
+  }
+  return /[\u0000-\u001F\u007F-\u009F]/.test(trimmed) ? "Remove the control characters from this name." : null;
 }
 
 export function canNext(state: PairState): boolean {
   return state.address_text.trim() !== "" && normalizeCrockfordCode(state.code) !== null;
 }
 
-/** The seconds left before this PC takes another code; 0 when it is not locked. */
+/** The seconds left before this computer takes another code; 0 when it is not locked. */
 export function lockSeconds(state: PairState): number {
   const { lock, target } = state;
   if (!lock || !target) return 0;
   return lock.address === formatHostPort(target.host, target.port) ? lock.seconds : 0;
 }
 
-/** The confirm step is shown for everything that happens after the address was accepted. */
-export function onConfirmStep(state: PairState): boolean {
-  if (!state.target) return false;
-  if (state.step === "error") {
-    return state.error?.kind !== "PAIR_CODE_INVALID";
-  }
-  return state.step !== "enter";
+/** What is drawn: the form of the address and the code, the check of the address with all that came after it, or the end. */
+export function layoutOf(state: PairState): "form" | "check" | "paired" {
+  if (state.step === "paired") return "paired";
+  if (!state.target || state.step === "enter" || state.error?.kind === "CODE") return "form";
+  return "check";
 }
 
 export function pairReducer(state: PairState, action: PairAction): PairState {
@@ -108,7 +123,7 @@ export function pairReducer(state: PairState, action: PairAction): PairState {
   switch (action.type) {
     case "link": {
       if (busy || action.url === state.address_text) return state;
-      // A code typed for one PC is never carried to the address of a link that arrives later.
+      // A code typed for one computer is never carried to the address of a link that arrives later.
       const valid = parsePairLink(action.url) !== null;
       return {
         ...state,
@@ -118,7 +133,7 @@ export function pairReducer(state: PairState, action: PairAction): PairState {
         code: "",
         public_ack: false,
         fp_confirmed: false,
-        error: valid ? null : { kind: "BAD_ADDRESS", message: "", link: true },
+        error: valid ? null : { kind: "BAD_ADDRESS", link: true },
       };
     }
     case "address":
@@ -134,9 +149,7 @@ export function pairReducer(state: PairState, action: PairAction): PairState {
             error: null,
           };
     case "code":
-      return busy
-        ? state
-        : { ...state, step: "enter", code: formatCodeInput(action.text), error: null };
+      return busy ? state : { ...state, step: "enter", code: formatCodeInput(action.text), error: null };
     case "device-name":
       return busy ? state : { ...state, device_name: action.text };
     case "ack":
@@ -147,34 +160,27 @@ export function pairReducer(state: PairState, action: PairAction): PairState {
       if (busy || !canNext(state)) return state;
       const parsed = parseAddress(state.address_text);
       if (!parsed.ok) {
-        return {
-          ...state,
-          step: "error",
-          target: null,
-          error: { kind: parsed.kind, message: "" },
-        };
+        return { ...state, step: "error", target: null, error: { kind: parsed.kind } };
       }
-      return {
-        ...state,
-        step: "confirm",
-        target: parsed.target,
-        public_ack: false,
-        fp_confirmed: false,
-        error: null,
-      };
+      return { ...state, step: "confirm", target: parsed.target, public_ack: false, fp_confirmed: false, error: null };
     }
     case "back":
       return busy ? state : { ...state, step: "enter", public_ack: false, fp_confirmed: false, error: null };
     case "pair":
-      return busy ? state : { ...state, step: "pairing", error: null };
+      return busy ? state : { ...state, step: "pairing", error: null, slow: false };
+    case "slow":
+      return state.step === "pairing" ? { ...state, slow: true } : state;
+    case "cancel":
+      return state.step === "pairing" ? { ...state, step: "confirm", slow: false } : state;
     case "paired":
-      return { ...state, step: "paired", code: "", error: null };
+      return { ...state, step: "paired", code: "", error: null, slow: false, paired: { id: action.id, name: action.name } };
     case "failed":
       return {
         ...state,
         step: "error",
-        // A wrong, used or expired code cannot work again.
-        code: action.failure.kind === "PAIR_CODE_INVALID" ? "" : state.code,
+        slow: false,
+        // Typed again: a wrong code is not the one that is shown, a used or expired one cannot work again.
+        code: action.failure.kind === "CODE" ? "" : state.code,
         error: action.failure,
       };
     case "locked":
@@ -183,10 +189,8 @@ export function pairReducer(state: PairState, action: PairAction): PairState {
             ...state,
             step: "confirm",
             error: null,
-            lock: {
-              address: formatHostPort(state.target.host, state.target.port),
-              seconds: action.seconds,
-            },
+            slow: false,
+            lock: { address: formatHostPort(state.target.host, state.target.port), seconds: action.seconds },
           }
         : state;
     case "tick": {

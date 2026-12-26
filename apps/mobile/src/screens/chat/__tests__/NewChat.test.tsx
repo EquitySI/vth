@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AppState } from "react-native";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react-native";
 import { RemoteError } from "../../../api/errors";
+import { pairedAs } from "../../../connection/__tests__/connected";
 import { useConnection } from "../../../connection/provider";
 import type { NewChatDefaults } from "../../../design/contract/appPrefs";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
@@ -70,7 +71,7 @@ async function open(address: ChatAddress = { new: "1" }, defaults: Partial<NewCh
     state: "connected",
     transport: streams.transport,
     server: null,
-    pairing: { deviceId: `d_${device}`, deviceName: "Pixel 8", serverName: "workstation", host: "192.168.1.20", port: 8765, pairedAt: "2026-12-01T00:00:00Z" },
+    ...pairedAs({ deviceId: `d_${device}`, deviceName: "Pixel 8", serverName: "workstation", host: "192.168.1.20", port: 8765, pairedAt: "2026-12-01T00:00:00Z" }),
   });
   const view = await renderIn(
     <NowProvider now={new Date()}>

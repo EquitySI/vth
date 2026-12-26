@@ -84,6 +84,8 @@ const paths = {
   bell: "M12 3v2m6 11v-5a6 6 0 0 0-12 0v5l-2 3h16l-2-3ZM10 21a2 2 0 0 0 4 0",
   panelLeft: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm4 0v16",
   more: "M5 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm7 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm7 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z",
+  laptop: "M5 6a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v9H5V6Zm-3 9h20v1a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-1Z",
+  mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Zm-6 8a6 6 0 0 0 12 0M12 17v4m-3 0h6",
 } as const;
 
 export type IconName = keyof typeof paths;
