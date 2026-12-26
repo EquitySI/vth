@@ -1,6 +1,6 @@
 import type { CliEvent, Envelope, StreamHandle, Transport } from "../../../api/transport";
 import type { BotInfo, ChatMessage, ChatSession, Department, HarnessInfo, RunInfo, ScheduleDetail, ScheduleInfo } from "../../../api/types";
-import { makePc, type Answer, type Pc } from "../../runs/__tests__/pc";
+import { makePc, type Answer, type Pc } from "./pc";
 
 // A paired PC for the tests of the Bots tab and Chat: every answer has the shape the CLI sends, keyed by the command
 // and its subcommand, and every call (run or stream) is kept so a test reads exactly what was sent.

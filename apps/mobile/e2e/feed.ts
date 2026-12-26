@@ -2,7 +2,7 @@
 import { argv } from "../src/api/argv";
 import { chatListOf, createChatsApi } from "../src/api/chats";
 import { unwrap } from "../src/api/errors";
-import { createHomeApi } from "../src/api/home";
+import { createLiveApi } from "../src/api/live";
 import type { Envelope } from "../src/api/transport";
 import type { ConnectorAccounts } from "../src/api/types";
 import { CARD_ROWS } from "../src/screens/feed/feed";
@@ -14,7 +14,7 @@ export async function feedStep({ transport }: Phone, bot: string | undefined): P
     api.sessions(),
     api.agents(),
     api.unread(CARD_ROWS),
-    createHomeApi(transport).live(),
+    createLiveApi(transport, "e2e").states(),
   ]);
 
   const rawAccounts = unwrap(

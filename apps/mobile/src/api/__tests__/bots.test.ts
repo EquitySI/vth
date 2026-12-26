@@ -1,6 +1,6 @@
 import { ApiError } from "../../design/contract/common";
-import { botsPc, withStreams } from "../../screens/bots/__tests__/pc";
-import { failure } from "../../screens/runs/__tests__/pc";
+import { botsPc, withStreams } from "../../screens/shared/__tests__/botsPc";
+import { failure } from "../../screens/shared/__tests__/pc";
 import { createBotsApi, engineOf, runScheduleNow } from "../bots";
 
 // The reads and the few writes of the Bots tab and Chat: each is a call of the phone's allow-list (Spec 30 section

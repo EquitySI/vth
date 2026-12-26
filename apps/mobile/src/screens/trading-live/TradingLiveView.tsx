@@ -1,6 +1,6 @@
 import type { ScreenState } from "../../design/contract/common";
 import { Button, Dot, EmptyState, Grid, GroupList, Inline, Notice, Screen, Skeleton, StatBar, Stack, Text, type GroupRow } from "../../design/primitives";
-import { ModeBadge, STATUS_WORD } from "../connectors/badges";
+import { ModeBadge, STATUS_WORD } from "../trading-shared/badges";
 import { ACCOUNT_STATUS } from "../trading-shared/words";
 import { errorText } from "../shared/refresh";
 import { useNow } from "../shared/clock";

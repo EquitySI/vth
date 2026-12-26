@@ -6,7 +6,7 @@ import { useConnection } from "../../../connection/provider";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { useAlertCounts } from "../../../features/alerts/AlertCountsProvider";
 import { setWidth } from "../../app-shell/__tests__/width";
-import { failure, type Pc } from "../../runs/__tests__/pc";
+import { failure, type Pc } from "../../shared/__tests__/pc";
 import { ACCOUNTS as WIRE, account, haltChange, livePc, wordsOf } from "../../trading-shared/__tests__/pc";
 import { Feed } from "../Feed";
 import { FEED_MS } from "../feed";

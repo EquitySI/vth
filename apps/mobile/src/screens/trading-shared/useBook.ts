@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react
 import { haltedHead, needsSignIn, type LiveApi, type LiveFigures } from "../../api/live";
 import type { ErrorView, ScreenState } from "../../design/contract/common";
 import type { AccountHead } from "../../design/contract/connectors";
-import { nowIso, unpaired } from "../runs/useResearch";
+import { nowIso, unpaired } from "../shared/refresh";
 import { toErrorView, useResource } from "../shared/resource";
 
 // The rows of Live, kept up while the tab is open (Spec 16 section 18.40, Spec 30 section 6.8). `connectors accounts` is

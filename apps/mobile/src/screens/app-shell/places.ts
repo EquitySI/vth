@@ -2,8 +2,7 @@ import { BAR_PLACES, type PlaceId } from "../../design/contract/appPrefs";
 import { useLang, type IconName } from "../../design/primitives";
 
 // The places of the phone and tablet app: the one table the tab bar, the side rail, the More sheet and the routes read.
-// A place has an address; everything under it (`/agents/father`) belongs to it. A page of today that has no place of
-// its own yet is under `also`, or it has none (Research, Runs, Data).
+// A place has an address; everything under it (`/agents/father`) belongs to it.
 
 export interface AppPlaceDef {
   id: PlaceId;
@@ -19,10 +18,10 @@ export interface AppPlaceDef {
 
 export const APP_PLACES: Readonly<Record<PlaceId, AppPlaceDef>> = {
   feed: { id: "feed", label: "Feed", vi: "Bảng tin", icon: "home", address: "/" },
-  agents: { id: "agents", label: "Agents", icon: "bot", address: "/agents", also: ["/bots"] },
+  agents: { id: "agents", label: "Agents", icon: "bot", address: "/agents" },
   chats: { id: "chats", label: "Chats", icon: "message", address: "/chat" },
-  live: { id: "live", label: "Live", icon: "zap", address: "/live", also: ["/connectors", "/paper"] },
-  activity: { id: "activity", label: "Activity", icon: "bell", address: "/activity", also: ["/alerts"] },
+  live: { id: "live", label: "Live", icon: "zap", address: "/live" },
+  activity: { id: "activity", label: "Activity", icon: "bell", address: "/activity" },
   schedules: { id: "schedules", label: "Schedules", icon: "calendar", address: "/agents/schedules" },
   usage: { id: "usage", label: "Usage", icon: "chart", address: "/usage" },
   // The paired computers open from the line under a title and from Settings; they are not a place of the bar.
@@ -65,20 +64,41 @@ export function appPlaceOf(address: string): PlaceId | null {
   return found?.id ?? null;
 }
 
-/** Pages of today that no place holds: an alert, a run or a link still opens them. */
-const PAGES: readonly string[] = ["/pair", "/research", "/runs", "/alphas", "/datasets"];
-
 /** An address of the web, or of the app before, whose page the app has under a name of its own. The query goes along. */
 const SAME_PAGE: Readonly<Record<string, string>> = {
   "/feed": APP_PLACES.feed.address,
   "/bots": APP_PLACES.agents.address,
   "/schedules": APP_PLACES.schedules.address,
   "/schedules/runs": APP_PLACES.schedules.address,
+  "/bots/schedules": APP_PLACES.schedules.address,
   "/alerts": APP_PLACES.activity.address,
   "/trading": APP_PLACES.live.address,
-  // One account (`?account=<key>`) has a page of its own.
-  "/live/accounts": "/connectors",
+  "/paper": APP_PLACES.live.address,
+  // One account (`?account=<key>`) opens in Live.
+  "/connectors": APP_PLACES.live.address,
+  "/live/accounts": APP_PLACES.live.address,
 };
+
+/** One schedule: over the list on a phone, beside it on a wide screen. */
+export function scheduleAddress(agent: string, id: string): string {
+  return `${APP_PLACES.schedules.address}?schedule=${encodeURIComponent(`${agent}:${id}`)}`;
+}
+
+export function agentAddress(id: string, tab?: string): string {
+  return `${APP_PLACES.agents.address}/${encodeURIComponent(id)}${tab ? `?tab=${tab}` : ""}`;
+}
+
+function decoded(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+/** A bot's pages of the app before: the bot itself, its chat, memory and schedules, and one schedule. */
+const OLD_BOT = /^\/bots\/([^/]+)(?:\/(chat|memory|schedules|schedule\/([^/]+)))?$/;
+const TAB_OF: Readonly<Record<string, string>> = { chat: "chats", memory: "memory", schedules: "schedules" };
 
 /** The address the app opens for any address: the same page under the app's name, its own, or the Feed. */
 export function appAddressOf(address: string): string {
@@ -87,5 +107,10 @@ export function appAddressOf(address: string): string {
   if (same !== undefined) {
     return `${same}${address.slice(path.length)}`;
   }
-  return appPlaceOf(path) !== null || PAGES.some((page) => under(path, page)) ? address : APP_START;
+  const old = OLD_BOT.exec(path);
+  if (old) {
+    const [, id = "", page, schedule] = old;
+    return schedule === undefined ? agentAddress(decoded(id), page && TAB_OF[page]) : scheduleAddress(decoded(id), decoded(schedule));
+  }
+  return appPlaceOf(path) !== null || under(path, "/pair") ? address : APP_START;
 }

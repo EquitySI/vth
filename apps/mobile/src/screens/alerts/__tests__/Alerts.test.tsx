@@ -5,7 +5,7 @@ import { appRouteOf } from "../../../features/alerts/links";
 import type { Alert } from "../../../api/types";
 import { countsOf, largeAlerts, listOf, newAlert, readyAlerts } from "../../../features/alerts/__tests__/fixtures";
 import { setWidth } from "../../app-shell/__tests__/width";
-import { failure, makePc, type Pc } from "../../runs/__tests__/pc";
+import { failure, makePc, type Pc } from "../../shared/__tests__/pc";
 import { Alerts, REFRESH_MS, type AlertsProps } from "../Alerts";
 import { createAlertsApi } from "../alertsApi";
 

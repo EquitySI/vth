@@ -5,10 +5,10 @@ import { UpdatingMark } from "../../../design/primitives";
 import { UPDATING_WAIT_MS } from "../../../design/primitives/updatingmark";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { setWidth } from "../../app-shell/__tests__/width";
-import { failure, trackAppState } from "../../runs/__tests__/pc";
+import { failure, trackAppState } from "../../shared/__tests__/pc";
 import { NowProvider } from "../../shared/clock";
 import { Bots } from "../Bots";
-import { botsPc } from "./pc";
+import { botsPc } from "../../shared/__tests__/botsPc";
 
 jest.mock("expo-router", () => {
   const { useEffect } = jest.requireActual("react");

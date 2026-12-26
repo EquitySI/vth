@@ -1,7 +1,7 @@
 import { onlyReads } from "../../../api/reads";
 import type { ChatSession } from "../../../api/types";
-import { BOTS, SESSIONS, botInfo, botsPc, session } from "../../bots/__tests__/pc";
-import { failure } from "../../runs/__tests__/pc";
+import { BOTS, SESSIONS, botInfo, botsPc, session } from "../../shared/__tests__/botsPc";
+import { failure } from "../../shared/__tests__/pc";
 import { UPDATE_COMPUTER, createChatClient, snippetOf } from "../client";
 
 // What the open chat asks its computer: the commands, the shape of the answers, and what an older vth leaves out.

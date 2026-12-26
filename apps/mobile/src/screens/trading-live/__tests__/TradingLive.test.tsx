@@ -4,7 +4,7 @@ import { createLiveApi } from "../../../api/live";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { UpdatingMark } from "../../../design/primitives";
 import { UPDATING_WAIT_MS } from "../../../design/primitives/updatingmark";
-import { failure, type Pc } from "../../runs/__tests__/pc";
+import { failure, type Pc } from "../../shared/__tests__/pc";
 import { ACCOUNTS_MS } from "../../trading-shared/useBook";
 import { livePc, orders, SENT_WORDS, wordsOf } from "../../trading-shared/__tests__/pc";
 import { TradingLive } from "../TradingLive";

@@ -2,7 +2,8 @@ import { useReducer } from "react";
 import type { BotsApi } from "../../api/bots";
 import { useResource } from "../shared/resource";
 import { newChatAddress } from "../chat/newChat";
-import { nowIso, unpaired, useActive, useRefreshOnReturn } from "../runs/useResearch";
+import { useActive } from "../shared/active";
+import { nowIso, unpaired, useRefreshOnReturn } from "../shared/refresh";
 import { BotsView } from "./BotsView";
 import { botAddress, botsReducer, initialBotsUi } from "./bots";
 

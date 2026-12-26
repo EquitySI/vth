@@ -1,11 +1,28 @@
 import type { Decimal } from "../../design/contract/common";
-import { EMPTY, formatDecimalString } from "../shared/format";
+import type { AccountRow } from "../../design/contract/connectors";
+import { EMPTY, formatCount, formatDecimalString } from "../shared/format";
 
 // The words and the sums of the live trading views. Money is a decimal string and stays one: it is shown as given,
 // and added exactly (never as a float, never across two currencies).
 
 export const withCurrency = (value: Decimal | null, currency: string | null): string =>
   value === null ? EMPTY : `${formatDecimalString(value)}${currency ? ` ${currency}` : ""}`;
+
+/** "Order 500 USDT" and "Day 5,000 USDT, 20 orders": the two lines of an account's limits. */
+export function limitLines(account: Pick<AccountRow, "caps_currency" | "max_order_value" | "max_notional_per_day" | "max_orders_per_day">): string[] {
+  const { caps_currency: currency } = account;
+  if (account.max_order_value === null && account.max_notional_per_day === null && account.max_orders_per_day === null) {
+    return ["No limits set"];
+  }
+  const day = [
+    account.max_notional_per_day === null ? null : withCurrency(account.max_notional_per_day, currency),
+    account.max_orders_per_day === null ? null : `${formatCount(account.max_orders_per_day)} orders`,
+  ].filter((part): part is string => part !== null);
+  return [
+    account.max_order_value === null ? "No order limit" : `Order ${withCurrency(account.max_order_value, currency)}`,
+    day.length === 0 ? "No daily limit" : `Day ${day.join(", ")}`,
+  ];
+}
 
 /** What an account does, as a badge or a dot says it. */
 export const ACCOUNT_STATUS = {

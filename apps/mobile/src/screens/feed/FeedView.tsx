@@ -12,7 +12,7 @@ import { usePlaceName } from "../app-shell/places";
 import { shortAgo } from "../chat/format";
 import { chatRow } from "../chats/chatRow";
 import { WORK_WORD, lineOf, whoOf } from "../chats/chats";
-import { ModeBadge, STATUS_WORD } from "../connectors/badges";
+import { ModeBadge, STATUS_WORD } from "../trading-shared/badges";
 import { useAppPrefs } from "../shared/appPrefs";
 import { useNow } from "../shared/clock";
 import { HaltedNotice, type HaltControls } from "../trading-shared/useHalt";

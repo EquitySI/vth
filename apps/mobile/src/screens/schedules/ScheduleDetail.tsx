@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { BotsApi } from "../../api/bots";
 import { chatAddress } from "../chat/context";
-import { nowIso, unpaired, useActive, useRefreshOnReturn } from "../runs/useResearch";
+import { useActive } from "../shared/active";
+import { nowIso, unpaired, useRefreshOnReturn } from "../shared/refresh";
 import { toErrorView, useResource } from "../shared/resource";
 import { ScheduleDetailView, initialScheduleUi, type ScheduleDetailUi } from "./ScheduleDetailView";
 

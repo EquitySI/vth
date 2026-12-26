@@ -1,3 +1,4 @@
+import type { ErrorView } from "../design/contract/common";
 import type { Envelope } from "./transport";
 
 export type RemoteErrorKind =
@@ -53,4 +54,24 @@ export function unwrap<T>(envelope: Envelope<T>): T {
   const msg = envelope.error?.message || "Command failed";
   const problems = envelope.error?.details?.problems || [];
   throw new CommandError(code, msg, problems);
+}
+
+const RETRYABLE = new Set(["NETWORK", "TIMEOUT", "SERVER", "TOO_MANY_CALLS"]);
+
+/** The error of a call as the screen shows it: the CLI's message and problems verbatim, and the command's path. */
+export function errorViewOf(error: unknown, args: readonly string[]): ErrorView {
+  const command = args.filter((part) => !part.startsWith("-")).slice(0, 2).join(" ") || null;
+  if (error instanceof CommandError) {
+    return {
+      code: error.code,
+      message: error.message,
+      problems: error.problems.map((message) => ({ field: "", message })),
+      retryable: false,
+      command,
+    };
+  }
+  if (error instanceof RemoteError) {
+    return { code: error.kind, message: error.message, problems: [], retryable: RETRYABLE.has(error.kind), command };
+  }
+  return { code: "NETWORK", message: "Cannot reach the PC.", problems: [], retryable: true, command };
 }

@@ -1,5 +1,5 @@
 import { RemoteError } from "../../../api/errors";
-import { botsPc, message, withStreams } from "../../bots/__tests__/pc";
+import { botsPc, message, withStreams } from "../../shared/__tests__/botsPc";
 import { streamSend } from "../send";
 
 // The stream of `chat send`, moved from the old Chat screen with its argv, its re-attach and its Stop unchanged

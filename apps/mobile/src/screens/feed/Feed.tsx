@@ -1,6 +1,5 @@
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { chatListOf, createChatsApi } from "../../api/chats";
-import { createHomeApi } from "../../api/home";
 import { useConnection } from "../../connection/provider";
 import type { ScreenState } from "../../design/contract/common";
 import { useAlertCounts } from "../../features/alerts/AlertCountsProvider";
@@ -24,15 +23,15 @@ export function Feed({ onOpen }: { onOpen: (address: string) => void }) {
   const { transport, state: link } = useConnection();
   const { state: computers, current } = useComputers();
   const api = useMemo(() => (transport ? createChatsApi(transport) : null), [transport]);
-  const accounts = useMemo(() => (transport ? createHomeApi(transport) : null), [transport]);
+  const accounts = useLiveApi();
   const active = useActive();
   const every = (refreshMs: number) => ({ now: nowIso, ...(active ? { refreshMs } : {}) });
 
   const sessions = useResource((signal) => (api ? api.sessions(signal) : unpaired()), every(CHATS_MS));
   const agents = useResource((signal) => (api ? api.agents(signal) : unpaired()), every(FEED_MS));
-  const live = useResource((signal) => (accounts ? accounts.live(signal) : unpaired()), every(FEED_MS));
+  const live = useResource((signal) => (accounts ? accounts.states(signal) : unpaired()), every(FEED_MS));
   const alerts = useResource((signal) => (api ? api.unread(CARD_ROWS, signal) : unpaired()), { now: nowIso });
-  const halt = useHalt(useLiveApi(), {
+  const halt = useHalt(accounts, {
     computer: useNamedComputer(),
     // The row says it at once; the next read has the last word, so an account that is resumed gets its Halt back.
     onHalted: (key) => live.patch((rows) => rows.map((account) => (account.key === key ? { ...account, status: "halted" } : account))),

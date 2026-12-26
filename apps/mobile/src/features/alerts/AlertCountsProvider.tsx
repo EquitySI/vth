@@ -22,7 +22,7 @@ import React, {
 import { AppState, type AppStateStatus } from "react-native";
 import type { AlertsCounts } from "../../api/types";
 import { useConnection } from "../../connection/provider";
-import { createPollChain } from "../paper/polling";
+import { createPollChain } from "./polling";
 import { isForbidden, listAlerts } from "./api";
 
 export const COUNTS_POLL_MS = 30_000;

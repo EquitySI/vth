@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react-native";
 import { createLiveApi } from "../../../api/live";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
-import { failure, type Pc } from "../../runs/__tests__/pc";
+import { failure, type Pc } from "../../shared/__tests__/pc";
 import { SENT_WORDS, doctor, fill, livePc, wordsOf } from "../../trading-shared/__tests__/pc";
 import { AccountDetail } from "../AccountDetail";
 

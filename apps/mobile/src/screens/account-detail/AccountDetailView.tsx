@@ -9,8 +9,8 @@ import type {
   OpenOrder,
 } from "../../design/contract/connectors";
 import { Badge, Button, Card, Divider, EmptyState, Grid, Heading, KeyValue, Notice, Screen, Skeleton, Stack, Stat, Table, Text, type DotTone } from "../../design/primitives";
-import { ModeBadge, STATUS_WORD, modeWords } from "../connectors/badges";
-import { limitLines } from "../connectors/format";
+import { ModeBadge, STATUS_WORD, modeWords } from "../trading-shared/badges";
+import { limitLines } from "../trading-shared/words";
 import { errorText } from "../shared/refresh";
 import { useNow } from "../shared/clock";
 import { formatAgo, formatClock, formatDateTime, plural } from "../shared/format";

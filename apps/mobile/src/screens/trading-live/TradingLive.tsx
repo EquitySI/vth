@@ -1,5 +1,5 @@
 import type { LiveApi } from "../../api/live";
-import { useRefreshOnReturn } from "../runs/useResearch";
+import { useRefreshOnReturn } from "../shared/refresh";
 import { useActive } from "../shared/active";
 import { useBook } from "../trading-shared/useBook";
 import { useHalt } from "../trading-shared/useHalt";

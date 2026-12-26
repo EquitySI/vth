@@ -3,15 +3,11 @@ import { cleanup, screen } from "@testing-library/react-native";
 import type { ReactElement } from "react";
 import { createBotsApi } from "../../../api/bots";
 import { createLiveApi } from "../../../api/live";
-import { createResearchApi } from "../../../api/research";
 import { iosName } from "../../../design/primitives/__tests__/iosName";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { setWidth } from "../../app-shell/__tests__/width";
 import { Bots } from "../../bots/Bots";
-import { botsPc } from "../../bots/__tests__/pc";
-import { Datasets } from "../../datasets/Datasets";
-import { Runs } from "../../runs/Runs";
-import { fullPc } from "../../runs/__tests__/pc";
+import { botsPc } from "./botsPc";
 import { Schedules } from "../../schedules/Schedules";
 import { TradingLive } from "../../trading-live/TradingLive";
 import { livePc } from "../../trading-shared/__tests__/pc";
@@ -26,14 +22,11 @@ jest.mock("expo-router", () => {
 });
 
 const go = jest.fn();
-const research = () => createResearchApi(fullPc().transport);
 const live = () => createLiveApi(livePc().transport, "Phone");
 const bots = () => createBotsApi(botsPc().transport);
 
 /** Each kind of row: its screen, the title of one row, and the words of its status and mark in English and Vietnamese. */
 const ROWS: [string, () => ReactElement, string, { en: string[]; vi: string[] }][] = [
-  ["run", () => <Runs api={research()} onNavigate={go} />, "r_1", { en: ["Succeeded"], vi: ["Thành công"] }],
-  ["dataset", () => <Datasets api={research()} onNavigate={go} open={null} />, "binance_spot_1d", { en: ["Valid"], vi: ["Hợp lệ"] }],
   ["live account", () => <TradingLive api={live()} navigate={go} />, "binance:main", { en: ["Trading enabled", "Live"], vi: ["Đã bật giao dịch", "Live"] }],
   ["sandbox account", () => <TradingLive api={live()} navigate={go} />, "fake:main", { en: ["Ready", "Sandbox"], vi: ["Sẵn sàng", "Sandbox"] }],
   ["bot", () => <Bots api={bots()} navigate={go} />, "Scout", { en: ["Idle"], vi: ["Đang rảnh"] }],

@@ -2,8 +2,8 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 import { createBotsApi } from "../../../api/bots";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { setWidth } from "../../app-shell/__tests__/width";
-import { botsPc, schedule, withStreams } from "../../bots/__tests__/pc";
-import { failure } from "../../runs/__tests__/pc";
+import { botsPc, schedule, withStreams } from "../../shared/__tests__/botsPc";
+import { failure } from "../../shared/__tests__/pc";
 import { NowProvider } from "../../shared/clock";
 import { ScheduleDetail } from "../ScheduleDetail";
 import { Schedules } from "../Schedules";

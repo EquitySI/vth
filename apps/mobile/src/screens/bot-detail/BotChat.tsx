@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import type { BotsApi } from "../../api/bots";
 import { Notice, Screen, Skeleton } from "../../design/primitives";
 import { chatAddress } from "../chat/context";
-import { nowIso, unpaired } from "../runs/useResearch";
+import { nowIso, unpaired } from "../shared/refresh";
 import { useResource } from "../shared/resource";
 
 // `/bots/<id>/chat`, a link of today: the bot's latest chat, or a new one with it, opened in Chat.

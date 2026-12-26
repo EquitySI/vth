@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react-native";
 import { RemoteError } from "../../../api/errors";
 import { setWidth } from "../../app-shell/__tests__/width";
-import { failure } from "../../runs/__tests__/pc";
+import { failure } from "../../shared/__tests__/pc";
 import { HOME, NOW, TURN_START, button, computer, noButton, openPlace, settle, wait, write, type Computer } from "./place";
 
 // Renew Home, from the menu of the Home chat of an agent (issue 1163): it asks, sends one command, and says what became of it.

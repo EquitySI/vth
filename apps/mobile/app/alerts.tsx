@@ -1,6 +1,3 @@
-import { Redirect } from "expo-router";
+import { OldAddress } from "../src/screens/shared/OldAddress";
 
-// The alerts are in Activity.
-export default function AlertsRoute() {
-  return <Redirect href="/activity" />;
-}
+export default OldAddress;

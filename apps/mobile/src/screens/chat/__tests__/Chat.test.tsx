@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, screen, within } from "@testing-library/react-
 import type { CliEvent } from "../../../api/transport";
 import { RemoteError } from "../../../api/errors";
 import { setWidth } from "../../app-shell/__tests__/width";
-import { failure, trackAppState } from "../../runs/__tests__/pc";
+import { failure, trackAppState } from "../../shared/__tests__/pc";
 import { CHAT, HOLD_MS, NOW, TALK, TURN_START, box, button, computer, goTo, messageOf, noButton, openPlace, settle, wait, work, write, type Computer } from "./place";
 
 jest.mock("expo-clipboard", () => ({ setStringAsync: jest.fn(async () => true) }));

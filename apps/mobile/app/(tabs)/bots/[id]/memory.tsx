@@ -1,4 +1,3 @@
-import BotDetailRoute from "./index";
+import { OldAddress } from "../../../../src/screens/shared/OldAddress";
 
-// `/bots/<id>/memory`: a link of today. The bot's page lists its memory files, read only.
-export default BotDetailRoute;
+export default OldAddress;

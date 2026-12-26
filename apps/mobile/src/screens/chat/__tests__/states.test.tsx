@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen, within } from "@testing-library/react-native";
 import type { CliEvent } from "../../../api/transport";
 import { setWidth } from "../../app-shell/__tests__/width";
-import { failure } from "../../runs/__tests__/pc";
+import { failure } from "../../shared/__tests__/pc";
 import { CHAT, HOLD_MS, NOW, TALK, box, button, computer, goTo, messageOf, noButton, openPlace, settle, wait, work, write, type Computer } from "./place";
 import { ANSWER, SECRETS, TURN } from "./recordedTurn";
 

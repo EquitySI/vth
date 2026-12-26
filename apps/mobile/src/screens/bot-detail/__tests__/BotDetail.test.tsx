@@ -2,8 +2,8 @@ import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react-nati
 import { createBotsApi } from "../../../api/bots";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { setWidth } from "../../app-shell/__tests__/width";
-import { failure } from "../../runs/__tests__/pc";
-import { botsPc } from "../../bots/__tests__/pc";
+import { failure } from "../../shared/__tests__/pc";
+import { botsPc } from "../../shared/__tests__/botsPc";
 import { NowProvider } from "../../shared/clock";
 import { BotDetail } from "../BotDetail";
 

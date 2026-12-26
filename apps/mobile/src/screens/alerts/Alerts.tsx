@@ -3,7 +3,7 @@ import type { AlertsCounts } from "../../api/types";
 import type { AppRoute } from "../../features/alerts/links";
 import { appRouteOf } from "../../features/alerts/links";
 import { useActive } from "../shared/active";
-import { nowIso, unpaired, useRefreshOnReturn } from "../runs/useResearch";
+import { nowIso, unpaired, useRefreshOnReturn } from "../shared/refresh";
 import { toErrorView, useResource } from "../shared/resource";
 import { AlertsView } from "./AlertsView";
 import type { AlertsApi } from "./alertsApi";

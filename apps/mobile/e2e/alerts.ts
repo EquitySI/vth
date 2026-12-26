@@ -38,7 +38,7 @@ export async function alertSteps({ transport }: Phone, haltKey: string): Promise
   const route = appRouteOf(newest.link);
   check(
     route !== null &&
-      route.pathname === "/(tabs)/connectors" &&
+      route.pathname === "/(tabs)/live" &&
       route.params?.account === haltKey,
     "the app's link table does not open the halted account"
   );

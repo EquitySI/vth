@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import * as Clipboard from "expo-clipboard";
-import { OPEN_ON_PC, addressOf } from "../alerts/addresses";
+import { OPEN_ON_PC, appRouteOf } from "../../features/alerts/links";
+import { scheduleAddress } from "../app-shell/places";
 import { useActive } from "../shared/active";
 import { nowIso, useRefreshOnReturn } from "../shared/refresh";
 import { toErrorView, useResource } from "../shared/resource";
@@ -39,9 +40,6 @@ export interface ChatProps {
 
 /** How long a line such as "Copied" stays. */
 const SAID_MS = 4_000;
-
-/** The pages of the app that a reply may open. A run stays on the computer: what the reply says about it is read there. */
-const opensHere = (address: string): boolean => !/^\/(runs|alphas)\b/.test(address) && addressOf(address, "app") !== null;
 
 export function Chat({ client, desk, row, navigate, selected, computer, onBack, onChanged }: ChatProps) {
   const { state, retry, refresh, patch } = useResource((signal) => client.open(selected, signal), { now: nowIso });
@@ -119,7 +117,7 @@ export function Chat({ client, desk, row, navigate, selected, computer, onBack, 
     if (agent !== undefined) {
       const latest = (sessions ?? []).filter((session) => session.bot_id === decodeURIComponent(agent)).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))[0];
       navigate(latest ? chatAddress(latest.id) : `/chat?agent=${agent}`);
-    } else if (opensHere(address)) {
+    } else if (appRouteOf(address) !== null) {
       navigate(address);
     } else {
       setSaid(OPEN_ON_PC);
@@ -208,7 +206,7 @@ export function Chat({ client, desk, row, navigate, selected, computer, onBack, 
             () => setSaid("Copied"),
             () => setSaid("Could not copy"),
           ),
-          onOpenSchedule: ({ bot_id, schedule_id }) => navigate(`/bots/${encodeURIComponent(bot_id ?? "")}/schedule/${encodeURIComponent(schedule_id ?? "")}`),
+          onOpenSchedule: ({ bot_id, schedule_id }) => navigate(scheduleAddress(bot_id ?? "", schedule_id ?? "")),
         }}
         dialog={dialog}
         dialogHandlers={{ onTitle: (title) => setDialog((form) => (form?.kind === "rename" ? { ...form, title, refusal: null } : form)), onConfirm: confirm, onClose: close }}

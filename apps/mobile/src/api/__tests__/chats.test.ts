@@ -1,4 +1,4 @@
-import { ago, botInfo, session } from "../../screens/bots/__tests__/pc";
+import { ago, botInfo, session } from "../../screens/shared/__tests__/botsPc";
 import { agentOf, chatListOf } from "../chats";
 import type { ChatWork } from "../types";
 

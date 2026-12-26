@@ -1,4 +1,4 @@
-import { makePc, type Answer, type Pc } from "../../runs/__tests__/pc";
+import { makePc, type Answer, type Pc } from "../../shared/__tests__/pc";
 
 // A paired PC for the tests of the Live tab: every answer has the shape the CLI sends (`vt.connectors.*.v1`,
 // `vt.live.drift.v1`, `vt.paper.*.v1`), keyed by the command and its subcommand, and every call is kept so a test reads

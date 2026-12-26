@@ -1,6 +1,6 @@
 import { ApiError } from "../../design/contract/common";
 import { argv } from "../../api/argv";
-import { errorViewOf } from "../../api/home";
+import { errorViewOf } from "../../api/errors";
 import type { Transport } from "../../api/transport";
 import type { AlertsList, AlertsQuery, AlertsReadResult } from "../../api/types";
 import { listAlerts, readAlerts } from "../../features/alerts/api";

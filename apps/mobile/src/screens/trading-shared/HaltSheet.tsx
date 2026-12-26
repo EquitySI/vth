@@ -1,6 +1,6 @@
 import type { LiveAccount } from "../../design/contract/overview";
 import { Button, Dialog, Notice, Stack, Text } from "../../design/primitives";
-import { ModeBadge } from "../connectors/badges";
+import { ModeBadge } from "./badges";
 import { errorText } from "../shared/refresh";
 import type { HaltModel } from "./haltModel";
 

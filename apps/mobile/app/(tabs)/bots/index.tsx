@@ -1,6 +1,3 @@
-import { Redirect } from "expo-router";
+import { OldAddress } from "../../../src/screens/shared/OldAddress";
 
-// The agents' address of before.
-export default function BotsRoute() {
-  return <Redirect href="/agents" />;
-}
+export default OldAddress;

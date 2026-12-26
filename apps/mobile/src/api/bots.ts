@@ -14,8 +14,7 @@ import type {
   MemoryRow,
 } from "../design/contract/bots";
 import { argv } from "./argv";
-import { errorViewOf } from "./home";
-import { unwrap } from "./errors";
+import { errorViewOf, unwrap } from "./errors";
 import type { Envelope, Transport } from "./transport";
 import type {
   BotInfo,
