@@ -132,7 +132,7 @@
     {"id": "REVOKE-F1", "file": "../../src/connection/store.ts", "find": " || this.entries.get(id)?.token !== token) {", "replace": ") {", "noticed_by": ["REVOKE-R1"]},
     {"id": "REVOKE-F2", "file": "../../src/connection/store.ts", "find": "(row === line ? { ...line, slot: null, revokedAt: at } : row)", "replace": "({ ...row, slot: null, revokedAt: at })", "noticed_by": ["REVOKE-R1"]},
     {"id": "SWITCH-F1", "file": "../../src/connection/computers.ts", "find": "if (this.view.opening !== id) {", "replace": "if (this.view.opening === undefined) {", "noticed_by": ["SWITCH-R1"]},
-    {"id": "SWITCH-F2", "file": "../../src/screens/chat/ChatScreen.tsx", "find": "if (last?.computer !== computer) {", "replace": "if (last === null) {", "noticed_by": ["SWITCH-R2"]},
+    {"id": "SWITCH-F2", "file": "../../src/screens/chat/ChatScreen.tsx", "find": "if (last?.computer !== computer) {", "replace": "if (!last?.computer) {", "noticed_by": ["SWITCH-R2"]},
     {"id": "FORGET-F1", "file": "../../src/connection/store.ts", "find": "dropping: line.slot === null ? list.dropping : [...list.dropping, line.slot],", "replace": "dropping: list.dropping,", "noticed_by": ["FORGET-R1"]},
     {"id": "FORGET-F2", "file": "../../src/connection/computers.ts", "find": "    const { kept, pairing } = await this.store.forget(id)", "replace": "    void tellUnpaired(this.links.get(id)!.pairing, { timeoutMs: HEALTH_CHECK_TIMEOUT_MS, fetchFn: this.options.fetchFn });\n    const { kept, pairing } = await this.store.forget(id)", "noticed_by": ["FORGET-R1"]},
     {"id": "PIN-F1", "file": "../../src/connection/link.ts", "find": "      fp: pairing.fp,", "replace": "      fp: undefined,", "noticed_by": ["PIN-R1"]},
