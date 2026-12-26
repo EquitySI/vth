@@ -649,13 +649,13 @@ lacks is not served until a spec adds it. The rounds of 2026-12-07 (datasets) an
 | Metrics | `fee_rate`, `turnover`, `win_rate` and `round_trips` on run rows, books, legs, optimization steps and Compare | the same keys of `metrics`; `fee_rate` is fees paid over the starting cash | holds | 17.5 |
 | Metrics | the paper session's figures | `metrics` in `paper status`: a `MetricsLine` over the session so far, or null | added | 18.17 |
 | Metrics | the Home's equity line | `paper.curve`, the newest 60 rows of `paper table equity`, oldest first | added, then removed with the PC's Home cards by [D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md) | 18.3 |
-| Chat | `ChatWork`, a turn's time and steps | `work` of a chat session: `state` (`working`, `waiting`, `failed` or `done`), `activity` (a word of a fixed list), `since` and `needs`; a turn's steps are its `items` ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | renamed | 18.24, Spec 29 section 6 |
+| Chat | `ChatWork`, a turn's time and steps | `work` of a chat session: `state` (`working`, `waiting`, `failed` or `done`), `activity` (a word of a fixed list), `since` and `needs`; a turn's steps are its `items` ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | renamed | 18.24, Spec 29 section 5.4 |
 | Chat | `ChatNote`, a memory note written or a task handed on | none: the stream has no such event; a bot's writes are in `bots audit` | rejected | Spec 31 |
 | Chat | whether a bot's chat takes a harness and a model | yes: `chat send --harness --model --reasoning`; a bot's new session takes them, else the bot's own (Spec 31), and an existing one changes as Spec 29 section 5.3 says; the PC shows the pickers on every session, the phone shows none | holds | 18.24 |
 | Chat, shell | `workstation`, the PC's name | `server_name`: `server.name` of `remote status` (`serve --remote --name`, by default the host name); null while the remote server is off, and then the name is not shown | renamed | 18.1, 18.24 |
 | Chat | `ChatAttachment`, things to attach | page context: the picked run's or dataset's address, sent with `--context-url`, one a message, on the PC only; the list is the newest rows of `runs list` and `data list` | renamed | 18.24, Spec 29 section 6.3 |
 | Shell | `SidebarBot.running`, a turn runs | none on a bot: a chat session has it, `work.state` is `working`; the PC's sidebar still marks a bot busy while this window streams a turn of it, as the dock does (`busy`) | renamed | 18.1, 18.24, Spec 39 section 9.4 |
-| Shell | `SidebarBot.activity`, what a bot is on | none on a bot: `work.activity` of its chat session, a word of a fixed list, never a command line or a file path | renamed | 18.24, Spec 29 section 6 |
+| Shell | `SidebarBot.activity`, what a bot is on | none on a bot: `work.activity` of its chat session, a word of a fixed list, never a command line or a file path | renamed | 18.24, Spec 29 section 5.4 |
 | Shell | `SidebarBot.automations` | `schedules`, from `bots schedules list` | renamed | 18.1 |
 | Shell | `accounts` in the shell | `accounts`: key, environment and status of each row of `connectors accounts`, which the shell reads already | added | 18.1 |
 | Shell | `onHalted`, an event when an account halts | none: the shell reads `connectors accounts` every 30 s and the alerts every 15 s; a halt sent from this window takes the account from its answer | rejected | 18.1 |
@@ -2567,7 +2567,9 @@ streamed `chat send` and `["chat", "harnesses", "list"]`. Types: `ChatSession` a
 ```ts
 interface ChatView {
   sessions: { id: string; title: string; harness: string; model: string; bot_id: string | null;
-              updated_at: string; message_count: number }[];
+              updated_at: string; message_count: number;
+              work?: { state: "working" | "waiting" | "failed" | "done"; activity: string | null; since: string;
+                       needs: { kind: "confirm"; command: string; at: string } | null } | null }[];  // Spec 29 section 5.4
   active: { session: { id: string; title: string; harness: string; model: string };
             messages: { id: string; role: "user" | "assistant"; content: string; created_at: string }[] } | null;
   turn: { state: "idle" | "sending" | "streaming" | "done" | "failed" | "cancelled";
@@ -2596,8 +2598,8 @@ has the harness and model pickers, a bot's included: `chat send --harness --mode
 given, [Spec 31](31_BOT_MODE.md)); the phone shows none. **Attach** lists the newest rows of
 `runs list` and `data list`, and the one picked goes with the message as its page context: its
 address, sent with `--context-url`, one a message, on the PC only (Spec 29 section 6.3). While a turn
-streams, the client counts its time from `start` and shows the result's `usage` at the end; nothing
-else of a turn is stored (13.4).
+streams, the client counts its time from `start` and shows the result's `usage` at the end. What a turn does
+is on its session, `work`, for every client; one without it (an older vth) shows no state (13.4).
 
 **On the tablet and the phone** ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Chat, a view of Bots,
 lists the sessions grouped by bot (the bot's name from `bots list`; a session without a bot under

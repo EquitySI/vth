@@ -67,6 +67,7 @@ _COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
         ("home", "INTEGER NOT NULL DEFAULT 0"),
         ("home_until", "TEXT"),
         ("conversation_cut", "INTEGER NOT NULL DEFAULT 0"),
+        ("work_json", "TEXT"),
     ),
     "messages": (
         ("harness", "TEXT"),

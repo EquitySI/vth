@@ -1826,7 +1826,7 @@ Acceptance:
 #### 6.10.9 Chat (`/(tabs)/chat`, `/(tabs)/chat/[session]`, issue #54)
 
 > **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Chats is a place of its own (PH-03). It lists the chats of every agent by what
-> they do, the field `work` of a session: a word of a fixed list, never a command line or a file path. New
+> they do, the field `work` of a session ([Spec 29](29_CHAT_HARNESSES.md) section 5.4, served since PH-01): a word of a fixed list, never a command line or a file path. New
 > chat takes an agent, a harness, a model and a reasoning level; the permission level is named, says "Not
 > available yet" and cannot be pressed. In the open chat (PH-04) what is written while a turn runs waits in
 > the composer and goes once, when the turn ends; the menu of a Home chat renews it
@@ -1911,7 +1911,12 @@ export interface ModelInfo { id: string; name: string; description: string; is_d
 export interface ModelsResult { harness: string; items: ModelInfo[]; source: "live" | "static"; note: string | null }
 export interface ReasoningResult { harness: string; model: string | null; items: string[]; source: string; note: string | null }
 export interface ChatSession { id: string; harness: string; model: string; reasoning: string | null; conversation_id: string | null;
-  title: string; created_at: string; updated_at: string; message_count: number }
+  title: string; created_at: string; updated_at: string; message_count: number;
+  work?: ChatWork | null }   // absent from an older vth: show no state
+/** What a chat is doing (Spec 29 section 5.4): fixed words, never text of the chat. */
+export interface ChatWork { state: "working" | "waiting" | "failed" | "done";
+  activity: "thinking" | "writing" | "reading" | "searching" | "editing" | "command" | "web" | "agent" | "tool" | null;
+  since: string; needs: { kind: "confirm"; command: string; at: string } | null }
 export interface ChatMessage { id: string; session_id: string; role: "user" | "assistant"; content: string;
   created_at: string; usage: Record<string, unknown> | null }
 export interface SearchHit { message_id: string; session_id: string; session_title: string; harness: string; model: string;

@@ -1293,6 +1293,7 @@ several processes do not interleave on POSIX), mode `0600`, renamed to `audit.lo
 | `code` | string or null | the error code |
 | `exit` | int or null | the exit code for `command` lines |
 | `duration_ms` | int | |
+| `session` | string | only on a `command` or `refused` line of a chat turn: the id of the chat, from `VT_CHAT_SESSION` ([Spec 29](29_CHAT_HARNESSES.md) section 5.4) |
 
 Never in the audit log: argv beyond the command path and target id, chat text, file contents, memory
 text, file paths below `files/`, environment values.

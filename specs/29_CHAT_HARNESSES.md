@@ -459,7 +459,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     schedule_id TEXT,
     home INTEGER NOT NULL DEFAULT 0,
     home_until TEXT,
-    conversation_cut INTEGER NOT NULL DEFAULT 0
+    conversation_cut INTEGER NOT NULL DEFAULT 0,
+    work_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS messages (
@@ -483,7 +484,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_home ON sessions(bot_id) WHERE ho
 The columns after `updated_at` are added to a database that lacks them (a `PRAGMA table_info` check
 before each `ALTER TABLE`), so an existing database opens unchanged and every old row has `home = 0`.
 `conversation_cut` is 1 while `conversation_id` comes from a turn that did not end well (section 6.5);
-it is private to the store and in no result. `messages.thread_usage` is private in the same way: the
+it is private to the store and in no result. `work_json` is what the chat is doing (section 5.4). `messages.thread_usage` is private in the same way: the
 conversation id and the token total of a harness that counts the conversation and not the turn (section 6.2).
 Every read names its columns, so an older vth ignores the added ones.
 
@@ -496,7 +497,7 @@ Every read names its columns, so an older vth ignores the added ones.
 - A user message stores its text as typed. `context_json` is `NULL` unless page context was sent with it.
 - An assistant message stores the `harness` and `model` that answered it.
 - `Message.to_dict` carries `harness`, `model` and `context` (`null` when absent); `Session.to_dict` carries
-  `home` (boolean) and `home_until` (`YYYY-MM-DDTHH:MM:SSZ` or `null`).
+  `home` (boolean) and `home_until` (`YYYY-MM-DDTHH:MM:SSZ` or `null`), and `work` (section 5.4).
 
 ### 5.2 Home session
 
@@ -532,6 +533,41 @@ session both go through it. A harness that differs from the stored one starts fr
 reasoning (the bot's, when it is the bot's harness) unless they are given; a model of one harness is never
 carried to another.
 
+### 5.4 What a chat is doing (`work`)
+
+Every session a command returns (`chat sessions list`, `chat sessions show`, the `start` event and the
+result of `chat send`) has the field `work` ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)). It is `null` for a chat without a turn since this
+field exists, and an older vth sends none: a client then shows no state.
+
+```json
+{"work": {"state": "working", "activity": "command", "since": "2026-12-26T05:00:00Z", "needs": null}}
+```
+
+| Field | Value |
+|---|---|
+| `state` | `working`: a turn runs. `waiting`: the turn ended well and the person must confirm a command. `failed`: the turn failed, or its process is gone. `done`: it ended well, or the person stopped it |
+| `activity` | while `working`: `thinking`, `writing`, `reading`, `searching`, `editing`, `command`, `web`, `agent` or `tool`; else `null` |
+| `since` | the UTC time the turn started (`working`), was last heard of (a process that is gone) or ended |
+| `needs` | `null`, or `{"kind": "confirm", "command", "at"}`: the registered path of the command and when it was refused |
+
+1. **Fixed words only.** `activity` comes from the kind of an event and the name of a tool, never from what the
+   tool was asked to do; a tool vth does not know is `tool`. `needs.command` is a registered command path, never a
+   command line. No chat text, title or file path gets into `work`. A harness that reports no steps (section 6)
+   shows `thinking`, then `writing`.
+2. **Written by `chat send`**, which the terminal, the web, the phone and the schedules all go through: at the
+   start, while the turn runs at most once a second and only when the activity changed, and at the end. A write
+   does not touch `updated_at`, or the list would move at every step, and one that fails changes nothing for the
+   turn.
+3. **A turn whose process died.** While it runs the turn writes a heartbeat every 10 s. A reader that finds one
+   older than 30 s and whose process is gone shows `failed`, the rule of the job registry
+   ([Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 3.1).
+4. **What it needs.** `chat send` gives a bot's harness the session's id in `VT_CHAT_SESSION`. When the guard
+   refuses a command of that turn with `BOT_CONFIRM_REQUIRED` ([Spec 31](31_BOT_MODE.md) section 5), it stores the
+   command's path in `needs`, on a session of that bot only; the refusal itself is the same. The next message of the
+   person in that chat clears it; one that another agent sends does not.
+5. **Two turns in one chat.** A second message to a chat whose turn still runs is not refused. The later turn is the
+   one `work` shows, and the earlier one writes nothing more to it.
+
 ### Search
 Full-text search indexing is implemented using SQLite `FTS5` virtual tables over `messages(content, session_id)`.
 If `FTS5` is unavailable in the Python SQLite build, search gracefully falls back to `LIKE %query%`.
@@ -543,7 +579,7 @@ If `FTS5` is unavailable in the Python SQLite build, search gracefully falls bac
 When a user sends a prompt, Vector Trading Harness passes the user's text unchanged to the agent CLI without any system prompt, prefix, or templating. The one exception is page context (section 6.3), which the caller asks for with `--context-url`; without that option nothing is added.
 
 When invoked with `--ndjson` or via `POST /api/v1/cli/stream`, `vth chat send` emits NDJSON events. The gateway stream carries `delta` with or without `--ndjson` in the argv. On the command line `delta` is printed only with `--ndjson`; plain output stays the reply text and `--json` output stays one JSON document:
-1. `{"event": "start", "command": "chat send"}`, which every command sends, then `{"event": "start", "session": {...}}`: a client reads the one with `session`
+1. `{"event": "start", "command": "chat send"}`, which every command sends, then `{"event": "start", "session": {...}}`: a client reads the one with `session`, whose `work.state` is `working` (section 5.4)
 2. `{"event": "delta", "text": "..."}` (partial response tokens/chunks)
 3. `{"event": "result", "ok": true, "schema": "vt.chat.send.v1", "data": {"session": {...}, "message": {...}, "conversation_id": "...", "usage": {...}, "items": [...], "evaluation": {...} | null}}`, where `items` are the turn's reasoning, tool calls, agent messages and notices, each with the `message_id` of the question
 
@@ -756,7 +792,7 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 | `vth chat harnesses set <name>` | `vt.chat.harness_set.v1` | G | | Configure harness path, default model, enabled state, extra args and the custom provider (`--provider-name`, `--provider-url`, `--provider-key-secret`, section 2.4); path, extra args and the provider only on a person's own terminal, section 3 rule 5 |
 | `vth chat models <harness> [--refresh]` | `vt.chat.models.v1` | G | | List models supported by the harness |
 | `vth chat reasoning <harness> [--model M] [--refresh]` | `vt.chat.reasoning.v1` | G | | List reasoning levels supported by the harness |
-| `vth chat sessions list` | `vt.chat.sessions.list.v1` | G | | List stored chat sessions |
+| `vth chat sessions list` | `vt.chat.sessions.list.v1` | G | | List stored chat sessions, each with `work`: what the chat is doing (section 5.4) |
 | `vth chat sessions show <id>` | `vt.chat.sessions.show.v1` | G | | Show session detail and message history |
 | `vth chat sessions new` | `vt.chat.sessions.new.v1` | G | | Create a new chat session |
 | `vth chat sessions rename <id> <title>` | `vt.chat.sessions.rename.v1` | G | | Rename a session |

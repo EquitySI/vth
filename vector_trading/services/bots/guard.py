@@ -3,13 +3,16 @@
 The guard resolves the caller's role from ``departments.json`` on every call, so a changed head
 or a demoted head takes effect on the next command. This module imports only the standard
 library, ``cli.runner``, ``services.remote.scopes``, ``services.bots.{authority,scopes,errors,
-audit}`` and ``services.bots.departments`` so CLI start-up stays fast.
+audit}`` and ``services.bots.departments`` so CLI start-up stays fast. The chat store, which a
+refused command's need goes to, is imported only then.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
+import sqlite3
 import sys
 import time
 import unicodedata
@@ -46,6 +49,7 @@ FIX_ACCOUNT: Final = "read the form with: vth {command} --help"
 #: Added to the refusal of an order command whose line names no account (FINAL-58).
 NAME_ACCOUNT: Final = "the line must name a demo account as <connector>:<account>"
 
+_SESSION_RE: Final = re.compile(r"\As_[0-9a-f]{12}\Z", re.ASCII)
 _ID_RE: Final = re.compile(r"\A(?!.*--)[a-z][a-z0-9-]{0,30}[a-z0-9]\Z", re.ASCII)
 _RESERVED_NON_FATHER: Final = frozenset(
     {
@@ -336,6 +340,7 @@ def _write_refused_audit(
     target: str | None,
     code: str,
     duration_ms: int,
+    session: str | None,
 ) -> None:
     if not home_raw:
         return
@@ -350,7 +355,30 @@ def _write_refused_audit(
         code=code,
         exit=None,
         duration_ms=duration_ms,
+        session=session,
     )
+
+
+def _session_of(environ: Mapping[str, str]) -> str | None:
+    """The chat this process answers in (``VT_CHAT_SESSION``, set by ``chat send``)."""
+    value = environ.get("VT_CHAT_SESSION", "")
+    return value if _SESSION_RE.match(value) else None
+
+
+def _store_need(home: Path, bot_id: str, session: str, command: str) -> None:
+    """Keep on the bot's chat that the person must confirm ``command`` (Spec 29 section 5.4).
+
+    It only tells the person: the refusal is the same whether this works or not.
+    """
+    from vector_trading.services.chat.harnesses import get_db_path
+    from vector_trading.services.chat.records import need_confirm
+    from vector_trading.services.chat.store import ChatStore
+
+    db_path = get_db_path(home)
+    if not db_path.is_file():
+        return
+    with contextlib.suppress(sqlite3.Error, OSError):
+        ChatStore(db_path).change_work(session, need_confirm(command, _clock()), bot_id=bot_id)
 
 
 def _fix_text(role: str, exc: BotError) -> str:
@@ -431,9 +459,19 @@ def enforce(argv: list[str], environ: Mapping[str, str]) -> None:
         cmd_name = exc.details.get("command") or resolved_cmd or None
         target = _extract_target(cmd_name, argv)
         duration_ms = int((time.perf_counter() - t0) * 1000)
+        session = _session_of(environ)
         _write_refused_audit(
-            home_raw, bot_id, origin, _audited(cmd_name, argv), target, exc.code, duration_ms
+            home_raw,
+            bot_id,
+            origin,
+            _audited(cmd_name, argv),
+            target,
+            exc.code,
+            duration_ms,
+            session,
         )
+        if isinstance(exc, BotConfirmRequired) and session is not None and resolved_cmd:
+            _store_need(Path(home_raw), bot_id, session, resolved_cmd)
         needs_account = (
             lacks_demo_account(argv, bot, origin)
             if isinstance(exc, BotForbidden) and bot is not None
@@ -469,6 +507,7 @@ def record_command(
         code=None,
         exit=exit_code,
         duration_ms=duration_ms,
+        session=_session_of(environ),
     )
 
 

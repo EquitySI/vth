@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import functools
 import json
 import os
 import resource
@@ -17,7 +18,9 @@ from vector_trading.services.bots.audit import BotAudit
 from vector_trading.services.bots.guard import FIX_CONFIRM, FIX_FORBIDDEN
 from vector_trading.services.bots.paths import bots_root
 from vector_trading.services.bots.store import BotStore
-from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
+from vector_trading.services.chat.harnesses import KNOWN_DRIVERS, get_db_path
+from vector_trading.services.chat.records import TurnWork
+from vector_trading.services.chat.store import ChatStore
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -32,6 +35,7 @@ def _run_pbt(
     bot_id: str | None,
     origin: str | None = None,
     stdin: str | None = None,
+    session: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env["PYTHONPATH"] = str(REPO_ROOT)
@@ -47,6 +51,10 @@ def _run_pbt(
         env["VT_BOT_ORIGIN"] = origin
     else:
         env.pop("VT_BOT_ORIGIN", None)
+    if session is not None:
+        env["VT_CHAT_SESSION"] = session
+    else:
+        env.pop("VT_CHAT_SESSION", None)
 
     return subprocess.run(
         [sys.executable, "-m", "vector_trading.cli.main", *args],
@@ -83,6 +91,13 @@ def test_guard_module_imports_nothing_heavy() -> None:
         "vector_trading.services.bots.errors",
         "vector_trading.services.bots.audit",
     }
+    # The chat store is loaded only for a refused command that needs the person's confirmation.
+    late = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_store_need"
+    )
+    tree.body.remove(late)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -696,3 +711,69 @@ def test_the_help_of_an_order_command_is_printed_and_audited_as_help(tmp_path: P
         ("refused", "exec run --help", False),
         ("command", "connectors submit --help", True),
     ]
+
+
+# -- what the chat of a refused command needs (Spec 29 section 5.4) --------------------------------
+
+
+def _chat_of(home: Path, bot_id: str) -> tuple[ChatStore, str]:
+    """A chat of ``bot_id`` whose turn ended well."""
+    store = ChatStore(get_db_path(home))
+    session = store.create_session("claude", "haiku", bot_id=bot_id).id
+    with TurnWork(functools.partial(store.change_work, session), "m_1"):
+        pass
+    return store, session
+
+
+def _needs(store: ChatStore, session: str) -> Any:
+    found = store.get_session(session)
+    assert found is not None
+    assert found.work is not None
+    return found.work["needs"]
+
+
+def test_a_command_to_confirm_is_kept_as_the_need_of_its_chat(tmp_path: Path) -> None:
+    home, _ = _setup_home(tmp_path)
+    store, session = _chat_of(home, "father")
+    argv = ("paper", "start", "--alpha", "momentum", "--feed", "replay:x", "--json")
+
+    without = _run_pbt(*argv, home=home, bot_id="father")
+    refused = _run_pbt(*argv, home=home, bot_id="father", session=session)
+
+    # The refusal is word for word the one of a command that names no chat.
+    assert (refused.returncode, refused.stdout) == (without.returncode, without.stdout)
+    assert json.loads(refused.stdout)["error"]["code"] == "BOT_CONFIRM_REQUIRED"
+    need = _needs(store, session)
+    assert (need["kind"], need["command"]) == ("confirm", "paper start")
+    assert set(need) == {"kind", "command", "at"}
+    lines = BotAudit(bots_root(home), _clock).read(limit=2, actor="father")
+    assert [line.get("session") for line in lines] == [session, None]
+
+
+def test_a_forbidden_command_and_another_agents_chat_get_no_need(tmp_path: Path) -> None:
+    home, _ = _setup_home(tmp_path)
+    store, own = _chat_of(home, "analyst")
+    _, other = _chat_of(home, "father")
+
+    denied = _run_pbt("runs", "delete", "r1", "--json", home=home, bot_id="analyst", session=own)
+    foreign = _run_pbt(
+        *("bots", "delete", "analyst", "--purge", "--json"),
+        home=home,
+        bot_id="father",
+        session=own,
+    )
+
+    assert json.loads(denied.stdout)["error"]["code"] == "BOT_FORBIDDEN"
+    assert json.loads(foreign.stdout)["error"]["code"] == "BOT_CONFIRM_REQUIRED"
+    assert _needs(store, own) is None
+    assert _needs(store, other) is None
+
+
+def test_a_chat_id_of_another_form_is_not_written_to_the_audit_log(tmp_path: Path) -> None:
+    home, _ = _setup_home(tmp_path)
+
+    ran = _run_pbt("bots", "list", "--json", home=home, bot_id="father", session="s_1 my own words")
+
+    assert ran.returncode == 0
+    line = BotAudit(bots_root(home), _clock).read(limit=1, actor="father")[0]
+    assert "session" not in line
