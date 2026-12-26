@@ -592,9 +592,11 @@ only where listed.
 > such a run as an unknown id.
 
 > Amended by [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md): the rows from `bots templates list` to `bots schedules add`, and
-> `bots schedules pause` and `resume` of Spec 32 section 11.1, which take 0 to 2 positionals and `--all flag`. **Planned:**
-> the rows from `bots templates list` to `chat sessions renew` and the two changed ones are built by PH-07, the last four by
-> PH-08; until then the server refuses them.
+> `bots schedules pause` and `resume` of Spec 32 section 11.1, which take 0 to 2 positionals and `--all flag`. The rows
+> from `bots templates list` to `chat sessions renew` stand in `scopes_agents.py`; a paired laptop does not get them
+> ([Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 3.2) and an agent that works in a phone's chat does not either
+> ([Spec 31](31_BOT_MODE.md) section 5.3). **Planned:** the last four are built by PH-08; until then the server refuses
+> them.
 
 ### 4.2 Refused commands
 
@@ -633,6 +635,11 @@ later is refused until someone adds it to one of the two lists on purpose; a tes
 
 > Amended by [Spec 31](31_BOT_MODE.md) section 9.1 and by [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 11.1 (`bots schedules add`, `edit`, `delete`, `preview`, `config`, `run-due`, `daemon` are refused).
 
+> Amended by [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md): the rows of 4.1 that set up an agent are no longer refused. Refused stay what they leave out:
+> `bots delete --purge`, `bots create` and `edit` with `--platform-access`, `--department`, `--arg` or `--clear-args`, and `bots avatar
+> --file` (reason `option`); and `bots move`, `bots agent`, `bots files`, `bots skills set` and `delete`, `bots shared-skills`, `bots
+> commands`, `bots secrets` and `chat sessions harness`.
+
 > Amended by [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 10.16 and 10.17 (FINAL-03): `bots schedules log` (a run log can hold a script's output), `bots commands add`, `list`, `remove` and `bots secrets set`, `list`, `delete` are refused. `bots commands add` and `bots secrets set` work only on a command the person types on the PC's own terminal: every device scope (`mobile` and `operator`) refuses them with reason `terminal` and the message `'<path>' works only on a command the person types on the PC's own terminal; type it there: vth <argv>`. The `operator` scope gains `bots schedules log` and `bots commands list`, and `bots schedules add` and `edit` take `--command` there.
 
 ### 4.3 Questions the epic left open
@@ -649,7 +656,7 @@ later is refused until someone adds it to one of the two lists on purpose; a tes
 | `alphas library` | allowed | read only; it is the alpha list with metrics the Alphas screen shows |
 | `profiles list`, `profiles show` | allowed | read only; the epic lists them (no v1 screen uses them) |
 | `--help`, `-h` | refused (`option` / `syntax`) | the gateway refuses help anyway |
-| `update check --prerelease`, `update install --prerelease` | refused (`option`; `--prerelease=...` gives `syntax`) | a pre-release is chosen at the PC (CCR PHN-01). The Father in a phone chat may still run `update check --prerelease`, a check only: `REMOTE_ALLOWED` takes the command paths of `MOBILE`, not its option rules ([Spec 31](31_BOT_MODE.md) 5.3 step 7); `update install` is always refused to the Father by its confirm gate (`FATHER_CONFIRM`) |
+| `update check --prerelease`, `update install --prerelease` | refused (`option`; `--prerelease=...` gives `syntax`) | a pre-release is chosen at the PC (CCR PHN-01). The Father in a phone chat may still run `update check --prerelease`, a check only: `REMOTE_ALLOWED` names command paths, not their option rules ([Spec 31](31_BOT_MODE.md) 5.3 step 7); `update install` is always refused to the Father by its confirm gate (`FATHER_CONFIRM`) |
 | request `stdin` | refused | no allowed command needs it; see 3.9 |
 
 ### 4.4 Resolution and parsing algorithm
@@ -830,7 +837,7 @@ The banner lists every candidate with its class and marks the chosen one.
 Vector Trading Harness remote server "workstation" on http://100.101.102.103:8765
   network    VPN address: traffic is encrypted by the VPN
   devices    1 paired (list them with: vth remote devices)
-  phone      watch runs, datasets, paper trading, connectors, alerts, activity and usage, mark alerts and activity read, control paper trading, chat, update the PC; nothing else
+  phone      watch runs, datasets, paper trading, connectors, alerts, activity and usage, mark alerts and activity read, control paper trading, chat, set up and delete agents, update the PC; nothing else
   addresses  100.101.102.103 vpn (chosen), 192.168.1.20 lan, 127.0.0.1 loopback
 ```
 

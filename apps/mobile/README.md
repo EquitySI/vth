@@ -165,10 +165,12 @@ The server enforces a `mobile` scope; the app never decides what is allowed.
 | Profiles | `profiles list`, `profiles show` |
 | Data | `data list`, `data show`, `data preview`, `data stats` |
 | Paper | `paper status`, `paper table`, `paper pause`, `paper resume`, `paper stop [--flatten]` |
-| Bots | `bots list`, `bots show`, `bots memory list`, `bots memory show`, `departments list`; `bots schedules list`, `show`, `runs`, `pause`, `resume`, `run`, `status`; chat with a bot (`chat send --bot`, `chat sessions new --bot`, `chat sessions list --bot`) |
+| Bots | `bots list`, `bots show`, `bots memory list`, `bots memory show`, `departments list`; `bots templates list`, `bots create`, `edit`, `enable`, `disable`, `delete`, `avatar`; `bots skills list`, `show`, `enable`, `disable`; `bots schedules list`, `show`, `runs`, `pause`, `resume`, `run`, `status`; `chat sessions home`, `renew`; chat with a bot (`chat send --bot`, `chat sessions new --bot`, `chat sessions list --bot`) |
 | Chat | `chat harnesses list`, `chat models`, `chat reasoning`, sessions list/show/new/rename/delete, `chat search`, `chat send` |
 | Connectors | `connectors list`, `show`, `accounts`, `doctor`, `account`, `instruments [--search]`, `orders [--open]`, `fills [--since]` (the Connectors tab, shown only when the PC has an account) |
 | PC update | `update check --force`, `update install --force --ndjson` (Settings -> Update PC) |
+| Activity | `alerts list`, `alerts read`, `activity list`, `activity read` |
+| Usage | `usage summary` |
 | Meta | `version` |
 
 The connector commands only read from the venue, but the PC calls the venue with the account's
@@ -193,10 +195,13 @@ Refused by the server: everything else, including `backtest`, `optimize`, `signa
 (harness `extra_args` would run code on the PC), path options such as `--db`/`--home`/`--out`,
 short options and `--opt=value`.
 There is no request `stdin` in remote mode. A device can run at most four streaming calls at once.
-Setting up a bot (creating, changing, turning on and off, deleting, its picture mark, its skill switches) comes to the
-phone with PH-07, its soul and adding a schedule with PH-08 (D-150 in `specs/24_DECISIONS_AND_OPEN_QUESTIONS.md`). Until
-then the phone does none of it. It never moves a bot, changes a department, or reads or writes a bot's `AGENTS.md` and
-files. While you chat with the Father from the phone, the Father can run only the command paths the phone can run plus a few bot commands (Spec 31 section 5.3 step 7); it may run `update check --prerelease` (a check), but `update install` always needs you to run it. The phone can pause, resume and run a schedule but cannot change or delete one.
+The phone sets up bots (D-150 in `specs/24_DECISIONS_AND_OPEN_QUESTIONS.md`): it creates one, also from a template, changes
+its name, description, harness and model, turns it on and off, deletes it, chooses its mark and colour, reads its skills
+and turns them on and off, and opens and renews its Home chat. A deleted bot goes to the trash of the PC with its
+schedules; deleting for good stays at the PC. A bot's soul and adding a schedule come with PH-08; until then the server
+refuses them. The phone never moves a bot, changes a department, its platform access or its harness arguments, or reads or
+writes a bot's `AGENTS.md` and files. While you chat with the Father from the phone, the Father does not get these rights:
+it can run only the command paths written out for it (Spec 31 section 5.3 step 7); it may run `update check --prerelease` (a check), but `update install` always needs you to run it. The phone can pause, resume and run a schedule, or pause and resume all of them, but cannot change or delete one.
 
 A chat runs an agent CLI on the PC as your user, with a shell. The server's rules limit the
 commands the phone sends, not what that agent does on the PC (Spec 31 section 4.2).

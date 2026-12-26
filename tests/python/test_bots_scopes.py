@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -885,6 +886,104 @@ def test_father_scope_remote_origin_refuses_non_remote_allowed(
     assert str(exc.value) == (
         f"'{expected_cmd}' is not available while the user chats from a phone; "
         "ask the user to run it at the PC"
+    )
+
+
+#: The rows with which a phone sets up agents, and what the chief, a head and a worker answered to
+#: them in a phone's chat before the phone had them.
+PHONE_SETUP = (
+    ("bots templates list", "BOT_CONFIRM_REQUIRED:remote", "allowed", "allowed"),
+    (
+        "bots create --name Scout",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_FORBIDDEN:bound",
+        "BOT_FORBIDDEN:command",
+    ),
+    (
+        "bots edit --name New -- scout",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_FORBIDDEN:command",
+    ),
+    (
+        "bots enable scout",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_FORBIDDEN:command",
+    ),
+    (
+        "bots disable scout",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_FORBIDDEN:command",
+    ),
+    (
+        "bots delete scout",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_CONFIRM_REQUIRED:confirm",
+        "BOT_FORBIDDEN:command",
+    ),
+    (
+        "bots avatar --style 1 -- scout",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_FORBIDDEN:command",
+        "BOT_FORBIDDEN:command",
+    ),
+    ("bots skills list scout", "allowed", "allowed", "allowed"),
+    ("bots skills show scout notes", "allowed", "allowed", "allowed"),
+    (
+        "bots skills enable scout notes",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_FORBIDDEN:command",
+        "BOT_FORBIDDEN:command",
+    ),
+    (
+        "bots skills disable scout notes",
+        "BOT_CONFIRM_REQUIRED:remote",
+        "BOT_FORBIDDEN:command",
+        "BOT_FORBIDDEN:command",
+    ),
+    (
+        "chat sessions home --bot scout",
+        "BOT_FORBIDDEN:command",
+        "BOT_FORBIDDEN:command",
+        "BOT_FORBIDDEN:command",
+    ),
+    (
+        "chat sessions renew --bot scout",
+        "BOT_FORBIDDEN:command",
+        "BOT_FORBIDDEN:command",
+        "BOT_FORBIDDEN:command",
+    ),
+    ("bots schedules pause --all", "allowed", "BOT_FORBIDDEN:option", "BOT_FORBIDDEN:option"),
+    (
+        "bots schedules resume --all",
+        "BOT_CONFIRM_REQUIRED:confirm",
+        "BOT_FORBIDDEN:option",
+        "BOT_FORBIDDEN:option",
+    ),
+)
+
+
+@pytest.mark.parametrize(("line", "chief", "head", "worker"), PHONE_SETUP, ids=lambda v: v[:24])
+def test_an_agent_in_a_phones_chat_gains_no_row_of_the_phone(
+    line: str, chief: str, head: str, worker: str
+) -> None:
+    """PHR-R1: the phone runs these rows itself; the answers to an agent stay the same."""
+    argv = line.split()
+    root_command()
+
+    def answer(check: Callable[[], object]) -> str:
+        try:
+            check()
+        except (BotForbidden, BotConfirmRequired) as refused:
+            return f"{refused.code}:{refused.details['reason']}"
+        return "allowed"
+
+    assert answer(lambda: check_father(argv, "remote")) == chief
+    assert answer(lambda: check_head(argv, "lead", "research", ["scout"], "remote")) == head
+    assert (
+        answer(lambda: check_bot(argv, "scout", platform_access="read", origin="remote")) == worker
     )
 
 

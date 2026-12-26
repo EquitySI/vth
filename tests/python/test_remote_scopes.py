@@ -205,11 +205,11 @@ def test_unlisted_options_are_refused() -> None:
         (["runs", "list show"], None, "command", None),
         (["runs\tlist"], None, "command", None),
         # 403 option
-        (["bots", "create", "analyst"], None, "command", None),
-        (["bots", "edit", "analyst", "--name", "A"], None, "command", None),
-        (["bots", "delete", "analyst"], None, "command", None),
+        (["bots", "create", "analyst"], None, "positional", None),
+        (["bots", "edit", "analyst", "--name", "A"], "bots edit", None, None),
+        (["bots", "delete", "analyst"], "bots delete", None, None),
         (["bots", "agent", "show", "analyst"], None, "command", None),
-        (["bots", "skills", "list", "analyst"], None, "command", None),
+        (["bots", "skills", "list", "analyst"], "bots skills list", None, None),
         (["bots", "files", "list", "analyst"], None, "command", None),
         (["bots", "audit"], None, "command", None),
         (["departments", "create", "research"], None, "command", None),
@@ -905,6 +905,92 @@ def test_the_bots_read_jobs_ask_to_cancel_and_never_retry_or_pair() -> None:
     assert {p for p in runner.REGISTRY if p.startswith("nodes ")} <= FATHER_DENY
 
 
+# -- setting up agents from the phone (Spec 30 section 4.1, D-150) --------------------------------
+
+#: Path -> positionals, options with a value, options without one.
+AGENT_ROWS: dict[str, tuple[tuple[int, int], set[str], set[str]]] = {
+    "bots templates list": ((0, 0), set(), set()),
+    "bots create": (
+        (0, 0),
+        {"--name", "--description", "--harness", "--model", "--reasoning", "--template"},
+        set(),
+    ),
+    "bots edit": (
+        (1, 1),
+        {"--name", "--description", "--harness", "--model", "--reasoning"},
+        {"--clear-model", "--clear-reasoning"},
+    ),
+    "bots enable": ((1, 1), set(), set()),
+    "bots disable": ((1, 1), set(), set()),
+    "bots delete": ((1, 1), set(), set()),
+    "bots avatar": ((1, 1), {"--style", "--tint"}, {"--read"}),
+    "bots skills list": ((1, 1), set(), set()),
+    "bots skills show": ((2, 2), set(), set()),
+    "bots skills enable": ((2, 2), set(), set()),
+    "bots skills disable": ((2, 2), set(), set()),
+    "chat sessions home": ((0, 0), {"--bot"}, set()),
+    "chat sessions renew": ((0, 0), {"--bot", "--if-home"}, set()),
+    "bots schedules pause": ((0, 2), set(), {"--all"}),
+    "bots schedules resume": ((0, 2), set(), {"--all"}),
+}
+
+
+@pytest.mark.parametrize("path", AGENT_ROWS)
+def test_the_phone_sets_up_agents_with_the_listed_options_only(path: str) -> None:
+    """PHR-R2: each row takes its options, and refuses every other option of the command."""
+    (low, high), valued, flags = AGENT_ROWS[path]
+    root = root_command()
+    words = path.split()
+    given = [part for name in sorted(valued) for part in (name, "1")]
+    for count in range(low, high + 1):
+        assert check([*words, *given, *sorted(flags), "--", *["x"] * count]) == path
+    for count in {low - 1, high + 1} - {-1}:
+        with pytest.raises(CommandForbidden) as refused:
+            check([*words, "--", *["x"] * count])
+        assert refused.value.reason == "positional"
+    real = {name for param in _find_command(root, path).params for name in param.opts}
+    named = {name for name in real if name.startswith("--")} | {"--home"}
+    assert valued | flags <= named
+    for name in named - valued - flags - {"--json", "--quiet"}:
+        with pytest.raises(CommandForbidden) as refused:
+            check([*words, name, "1", "--", *["x"] * low])
+        assert (refused.value.reason, refused.value.option) == ("option", name)
+
+
+def test_the_rows_that_set_up_agents_are_the_tables() -> None:
+    from vector_trading.services.remote.scopes_agents import AGENT_SETUP
+
+    changed = {"bots schedules pause", "bots schedules resume"}
+    assert set(AGENT_SETUP) == set(AGENT_ROWS) - changed
+    assert set(AGENT_SETUP) <= set(MOBILE)
+    rows = _spec_4_1_rows()
+    for path, rule in AGENT_SETUP.items():
+        written = set(re.findall(r"`(--[a-z-]+) (?:flag|int|str)`", rows[path]))
+        assert written == set(rule.options), path
+
+
+@pytest.mark.parametrize(
+    ("path", "reason"),
+    [
+        *((path, "command") for path in (
+            "connectors add", "connectors auth", "connectors enable", "connectors resume",
+            "connectors submit", "connectors cancel", "live run", "exec run", "paper start",
+            "export keys create",
+        )),
+        ("bots secrets set", "terminal"),
+        ("bots commands add", "terminal"),
+    ],
+)  # fmt: skip
+def test_keys_orders_and_live_starts_stay_refused_to_the_phone(path: str, reason: str) -> None:
+    """PHR-R5."""
+    root_command()
+    assert path not in MOBILE
+    with pytest.raises(CommandForbidden) as refused:
+        check([*path.split(), "--", "binance:main"])
+    assert refused.value.reason == reason
+    assert check(["connectors", "halt", "--", "binance:main"]) == "connectors halt"
+
+
 #: What a paired laptop may run, written out: a row that sets up agents is the phone's alone.
 LAPTOP_PATHS = {
     "activity list",
@@ -1017,6 +1103,7 @@ def test_the_worker_scope_is_the_ready_check() -> None:
 
 
 def test_the_operator_scope_starts_compute_and_never_trades_or_pairs() -> None:
+    from vector_trading.services.remote.scopes_agents import AGENT_SETUP
     from vector_trading.services.remote.scopes_nodes import (
         OPERATOR_DENIED_OPTIONS,
         OPERATOR_NEVER,
@@ -1025,7 +1112,9 @@ def test_the_operator_scope_starts_compute_and_never_trades_or_pairs() -> None:
 
     root_command()
     rules = operator_rules()
-    assert set(MOBILE) <= set(rules)
+    # The rows that set up agents are the phone's alone (Spec 28 section 3.2).
+    assert set(MOBILE) - set(AGENT_SETUP) <= set(rules)
+    assert not set(AGENT_SETUP) & set(rules)
     for path in ("backtest", "optimize", "data download", "paper start", "connectors halt"):
         assert path in rules, path
     assert not set(rules) & OPERATOR_NEVER

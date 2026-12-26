@@ -2219,15 +2219,15 @@ Added to `MOBILE`:
 | `bots schedules list` | 0 to 1 (`bot_id`) | `--department str`, `--status str` | `vt.bots.schedules.list.v1` |
 | `bots schedules show` | 2 (`bot_id`, `schedule_id`) | none | `vt.bots.schedules.show.v1` |
 | `bots schedules runs` | 1 to 2 | `--limit int`, `--status str` | `vt.bots.schedules.runs.v1` |
-| `bots schedules pause` | 2 | none | `vt.bots.schedules.state.v1` |
-| `bots schedules resume` | 2 | none | `vt.bots.schedules.state.v1` |
+| `bots schedules pause` | 0 to 2 (`bot_id`, `schedule_id`, or none with `--all`) | `--all flag` | `vt.bots.schedules.state.v1` |
+| `bots schedules resume` | 0 to 2 | `--all flag` | `vt.bots.schedules.state.v1` |
 | `bots schedules run` | 2 | `--ndjson flag` | `vt.bots.schedules.run.v1` |
 | `bots schedules status` | 0 | none | `vt.bots.schedules.status.v1` |
 
 Added to `REFUSED` (reason: the phone watches, pauses and runs; it does not create or configure):
 `bots schedules add`, `edit`, `delete`, `preview`, `config`, `run-due`, `daemon`, and `board`
-(D-129: the runs board is a PC view; the phone keeps `runs`). `pause --all` and `resume --all` are
-refused by the option list.
+(D-129: the runs board is a PC view; the phone keeps `runs`). `pause --all` and `resume --all` stop and start the schedules of the whole home, from
+the phone too ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 ### 11.2 Routes and files
 

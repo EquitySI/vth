@@ -177,7 +177,8 @@ operator adds a worker and recovers a lost one: [`docs/distributed_mode.md`](../
   it answers, `worker_confirmed`; forgets the token; cancels the jobs placed on it that did not
   start) and `nodes ready ID` at the main.
 - **Scopes.** `worker`: `version` and `nodes ready` (dispatched jobs use the node routes of
-  section 3.3). `operator` (a laptop or desktop): the `mobile` rules plus `backtest`, `compare`,
+  section 3.3). `operator` (a laptop or desktop): the `mobile` rules, without the rows that set up agents
+  (`scopes_agents.AGENT_SETUP`, [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md): they are the phone's alone), plus `backtest`, `compare`,
   `check`, `optimize`, `data download`, `paper start|status|pause|resume|stop|table`, the
   `bots schedules` commands a person uses, `connectors halt` and `jobs list|show|cancel`, each with
   the command's own options but `--home` and the options that name a file on the main; never

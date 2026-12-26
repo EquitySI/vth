@@ -797,8 +797,8 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 | `vth chat sessions new` | `vt.chat.sessions.new.v1` | G | | Create a new chat session |
 | `vth chat sessions rename <id> <title>` | `vt.chat.sessions.rename.v1` | G | | Rename a session |
 | `vth chat sessions delete <id>` | `vt.chat.sessions.delete.v1` | G | | Delete a session and its messages; the current Home of a bot is refused with `BOT_FORBIDDEN` (section 5.2) |
-| `vth chat sessions home --bot <id>` | `vt.chat.sessions.home.v1` | G | | The Home session of a bot, created on the first request: `{session, created}`; `BOT_NOT_FOUND`; refused to a bot's own process and to the phone |
-| `vth chat sessions renew --bot <id> [--if-home <sid>]` | `vt.chat.sessions.renew.v1` | G | | End the Home and start a new one: `{home, previous}`; a stale `--if-home` gives `BOT_CONFLICT`; refused to a bot's own process and to the phone |
+| `vth chat sessions home --bot <id>` | `vt.chat.sessions.home.v1` | G | | The Home session of a bot, created on the first request: `{session, created}`; `BOT_NOT_FOUND`; refused to a bot's own process |
+| `vth chat sessions renew --bot <id> [--if-home <sid>]` | `vt.chat.sessions.renew.v1` | G | | End the Home and start a new one: `{home, previous}`; a stale `--if-home` gives `BOT_CONFLICT`; refused to a bot's own process |
 | `vth chat sessions harness <id> --harness H [--model M] [--reasoning R]` | `vt.chat.sessions.harness.v1` | G | | Change the harness of a session: `{session, conversation_reset}`; `CONFIG_ERROR` for an unknown harness or session; refused to a bot's own process and to the phone |
 | `vth chat search <query>` | `vt.chat.search.v1` | G | | Search across stored sessions and messages |
 | `vth chat send <session|--new> <text>` | `vt.chat.send.v1` | G | S | Send text to a harness session, streaming output (`-` for stdin) |

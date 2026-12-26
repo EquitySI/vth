@@ -536,11 +536,12 @@ exactly when the bot does. `bot.json` and its schema `vt.bot.v1` do not change.
 
 | Command | Worker | Head | Chief | Phone |
 |---|---|---|---|---|
-| `bots templates list`, `bots templates show` | allowed, also with platform access `none` | allowed | allowed | refused |
-| `bots create ... --template` | as `bots create` | as `bots create` (`--department` of its own, `--template` allowed) | as `bots create` | refused |
+| `bots templates list` | allowed, also with platform access `none` | allowed | allowed | allowed |
+| `bots templates show` | allowed, also with platform access `none` | allowed | allowed | refused |
+| `bots create ... --template` | as `bots create` | as `bots create` (`--department` of its own, `--template` allowed) | as `bots create` | allowed, without `--department` |
 
-> **Planned** ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-07): the phone's column changes. A paired phone lists the templates (`bots templates list`) and makes an agent from one
-> (`bots create --template`). `bots templates show` stays refused. The server refuses it until that package is built.
+The phone's column is [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md): a paired phone lists the templates and makes an agent from one. The chief that
+works in a phone's chat does not ([Spec 31](31_BOT_MODE.md) section 5.3 step 7).
 
 The two read commands show package texts and no bot data. `--template` is in the option map of the head's
 `bots create` row; the chief's forbidden options (`--arg`, `--platform-access`) are unchanged. The

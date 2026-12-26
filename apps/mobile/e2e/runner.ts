@@ -561,26 +561,42 @@ async function main(): Promise<void> {
       session_id: botSendResult.session?.id,
     });
 
-    let createForbidden: RemoteError | null = null;
-    try {
-      await transport.run(["bots", "create", "x"]);
-    } catch (error) {
-      if (error instanceof RemoteError) {
-        createForbidden = error;
-      } else {
-        throw error;
-      }
+    // Setting up an agent (Spec 30 section 4.1, D-150): made, renamed and put in the trash.
+    interface AgentInfo {
+      id: string;
+      name: string;
     }
-    check(createForbidden !== null, "bots create was not refused");
-    check(createForbidden.status === 403, `bots create returned status ${createForbidden.status}`);
-    check(
-      createForbidden.kind === "FORBIDDEN_COMMAND",
-      `bots create returned kind ${createForbidden.kind}`
+    const made = unwrap(
+      (await transport.run(["bots", "create", "--name", "Phone helper"])) as Envelope<AgentInfo>
     );
-    milestone("bots: create refused (403)", {
-      status: createForbidden.status,
-      kind: createForbidden.kind,
-    });
+    milestone("bots: create ok", { id: made.id });
+    const renamed = unwrap(
+      (await transport.run([
+        "bots",
+        "edit",
+        "--name",
+        "Phone scout",
+        "--",
+        made.id,
+      ])) as Envelope<AgentInfo>
+    );
+    check(renamed.id === made.id && renamed.name === "Phone scout", "bots edit kept the old name");
+    milestone("bots: edit ok", { id: renamed.id });
+    const purge = await expectRefused(transport, ["bots", "delete", "--purge", "--", made.id]);
+    check(purge.status === 403 && purge.details.reason === "option", "--purge was not refused");
+    milestone("bots: purge refused (403)", { status: purge.status, kind: purge.kind });
+    const deleted = unwrap(
+      (await transport.run(["bots", "delete", "--", made.id])) as Envelope<{
+        purged: boolean;
+        trash: string | null;
+      }>
+    );
+    check(!deleted.purged && deleted.trash !== null, "bots delete did not use the trash");
+    const botsLeft = unwrap((await transport.run(argv.botsList())) as Envelope<BotsList>);
+    check(!botsLeft.items.some((bot) => bot.id === made.id), "the deleted agent is still listed");
+    milestone("bots: delete ok", { id: made.id });
+    const enable = await expectRefused(transport, ["connectors", "enable", "--", "fake:main"]);
+    milestone("connectors: enable refused (403)", { status: enable.status, kind: enable.kind });
 
     const schedulesEnvelope = (await transport.run(
       argv.schedulesList(e2eBot)

@@ -3,13 +3,25 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
+from vector_trading.connectors.credentials import AccountDocument, FileStore
+from vector_trading.connectors.models import Environment
 from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
+from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.bots.errors import BotForbidden
+from vector_trading.services.bots.paths import lock_path
+from vector_trading.services.bots.schedule_store import ScheduleStore
+from vector_trading.services.bots.scopes import check_bot
+from vector_trading.services.bots.store import BotStore
+from vector_trading.services.bots.triggers import TriggerInput
 from vector_trading.services.remote.scopes import MOBILE
 from vector_trading.services.settings import load_settings
 
@@ -335,3 +347,136 @@ def test_phone_cannot_install_a_prerelease(tmp_path: Path, monkeypatch: Any) -> 
         assert kind == "install"
         assert kwargs["include_prerelease"] is False
         assert kwargs["force"] is True
+
+
+# -- setting up agents from the phone (Spec 30 section 4.1, D-150) --------------------------------
+
+NOW = datetime(2026, 12, 26, 5, 0, tzinfo=UTC)
+Call = Callable[..., Any]
+
+
+@pytest.fixture
+def phone(tmp_path: Path) -> Iterator[Call]:
+    """A paired phone at a scratch home with the chief of staff and the agent ``scout``."""
+    BotStore(tmp_path, lambda: NOW).create("scout", name="Scout")
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    app = create_app(settings, remote=RemoteConfig(name="pc", host="127.0.0.1", port=8765))
+    with TestClient(app) as client:
+        _, token = _pair_device(client, app)
+
+        def call(*argv: str, status: int = 200, **body: Any) -> Any:
+            answer = client.post(
+                "/api/v1/cli",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"argv": list(argv), **body},
+            )
+            assert answer.status_code == status, answer.text
+            return answer.json()
+
+        yield call
+
+
+def _agents(home: Path) -> list[str]:
+    return [item["id"] for item in BotStore(home, lambda: NOW).list()]
+
+
+def _refused(answer: Any) -> tuple[str, str]:
+    error = answer["error"]
+    return error.get("kind") or error["code"], error["details"]["reason"]
+
+
+def test_an_agent_made_from_a_phone_has_no_account_secret_command_or_argument(
+    phone: Call, tmp_path: Path
+) -> None:
+    """PHR-R3: and it is refused an order on a live account like every other agent."""
+    at = datetime(2026, 12, 24, tzinfo=UTC)
+    FileStore(tmp_path / "connectors", env={}).save(
+        AccountDocument("binance", "main", Environment.LIVE, created_at=at, updated_at=at)
+    )
+    made = phone("bots", "create", "--name", "Back Tester", "--template", "backtester")["data"]
+
+    assert (made["id"], made["template"]) == ("back-tester", "backtester")
+    assert made["harness"]["extra_args"] == []
+    assert made["platform_access"] == "read"  # the template's
+    assert _agents(tmp_path) == ["father", "back-tester", "scout"]
+    folder = tmp_path / "bots" / "back-tester"
+    names = [path.name for path in folder.rglob("*")]
+    assert not [name for name in names if "secret" in name or "command" in name]
+
+    argv = ["connectors", "submit", "binance:main", "--order", "-", "--live"]
+    bot = BotStore(tmp_path, lambda: NOW).get("back-tester")
+    for origin in ("local", "remote", "schedule"):
+        with pytest.raises(BotForbidden):
+            check_bot(argv, bot, origin=origin)
+
+    refused = phone("bots", "create", "--arg", "--yolo", "--name", "Other", status=403)
+    assert _refused(refused) == ("FORBIDDEN_COMMAND", "option")
+    refused = phone("bots", "edit", "--platform-access", "none", "--", "scout", status=403)
+    assert _refused(refused) == ("FORBIDDEN_COMMAND", "option")
+    refused = phone("bots", "create", "scout2", status=403)
+    assert _refused(refused) == ("FORBIDDEN_COMMAND", "positional")
+    assert len(_agents(tmp_path)) == 3
+
+
+def test_a_phone_changes_an_agent(phone: Call, tmp_path: Path) -> None:
+    """PHR-R2 at the gateway: the answers of the other rows."""
+    assert phone("bots", "templates", "list")["data"]["items"]
+    edited = phone("bots", "edit", "--name", "Ranger", "--model", "haiku", "--", "scout")["data"]
+    assert (edited["name"], edited["harness"]["model"]) == ("Ranger", "haiku")
+    cleared = phone("bots", "edit", "--clear-model", "--", "scout")["data"]
+    assert cleared["harness"]["model"] is None
+    assert phone("bots", "disable", "--", "scout")["data"]["enabled"] is False
+    assert phone("bots", "enable", "--", "scout")["data"]["enabled"] is True
+    skill = phone("bots", "skills", "list", "--", "scout")["data"]["items"][0]["name"]
+    assert phone("bots", "skills", "show", "--", "scout", skill)["ok"] is True
+    for word in ("disable", "enable"):
+        assert phone("bots", "skills", word, "--", "scout", skill)["ok"] is True
+    for word, on in (("pause", False), ("resume", True)):
+        answer = phone("bots", "schedules", word, "--all")["data"]
+        assert (answer["scope"], answer["scheduler_enabled"]) == ("all", on)
+
+
+def test_a_delete_from_a_phone_keeps_the_agent_and_its_schedules_in_the_trash(
+    phone: Call, tmp_path: Path
+) -> None:
+    """PHR-R4: nothing is destroyed, the chief stays, and a running turn is waited for."""
+    BotStore(tmp_path, lambda: NOW).create("analyst", name="Analyst")
+    schedules = ScheduleStore(tmp_path, lambda: NOW)
+    for name in ("daily", "weekly"):
+        schedules.add(
+            "scout", name, prompt="Report.\n", trigger=TriggerInput(cron="0 8 * * *", tz="UTC")
+        )
+    assert phone("bots", "schedules", "list", "--", "scout")["data"]["total"] == 2
+
+    refused = phone("bots", "delete", "--purge", "--", "scout", status=403)
+    assert _refused(refused) == ("FORBIDDEN_COMMAND", "option")
+    assert phone("bots", "delete", "--", "father")["error"]["code"] == "BOT_FORBIDDEN"
+    running = FileLock(lock_path(tmp_path / "bots", "run-scout"))
+    assert running.try_acquire()
+    assert phone("bots", "delete", "--", "scout")["error"]["code"] == "SCHEDULE_BUSY"
+    running.release()
+    assert len(_agents(tmp_path)) == 3
+
+    gone = phone("bots", "delete", "--", "scout")["data"]
+    assert gone["purged"] is False
+    assert _agents(tmp_path) == ["father", "analyst"]
+    trash = tmp_path / gone["trash"]
+    assert [path.name for path in (tmp_path / "bots" / ".trash").iterdir()] == [trash.name]
+    kept = "".join(
+        path.read_text(encoding="utf-8") for path in trash.rglob("*.json") if path.is_file()
+    )
+    assert '"daily"' in kept and '"weekly"' in kept
+    assert phone("bots", "schedules", "list")["data"]["total"] == 0  # none is left to fire
+
+
+def test_a_call_sent_again_with_its_request_id_acts_once(phone: Call, tmp_path: Path) -> None:
+    """PHR-R7."""
+    argv = ("bots", "create", "--name", "Ranger")
+    first = phone(*argv, request_id="tap-0001")
+    again = phone(*argv, request_id="tap-0001")
+    assert first["data"]["id"] == again["data"]["id"] == "ranger"
+    assert _agents(tmp_path) == ["father", "ranger", "scout"]
+
+    other = phone(*argv, request_id="tap-0002")
+    assert other["data"]["id"] != "ranger"
+    assert len(_agents(tmp_path)) == 4

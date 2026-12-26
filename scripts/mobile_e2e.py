@@ -854,6 +854,19 @@ def _check_bot_sessions(milestones: dict[str, Any]) -> None:
     print("  bots: sessions list ok")
 
 
+def _check_agent_setup(milestones: dict[str, Any]) -> None:
+    """The phone sets up an agent; destroying one and starting an account stay refused (D-150)."""
+    for name in ("bots: create ok", "bots: edit ok", "bots: delete ok"):
+        if not (milestones.get(name) or {}).get("id"):
+            raise E2EFailure(f"the runner did not report '{name}'")
+        print(f"  {name}")
+    for name in ("bots: purge refused (403)", "connectors: enable refused (403)"):
+        refused = milestones.get(name) or {}
+        if (refused.get("status"), refused.get("kind")) != (403, "FORBIDDEN_COMMAND"):
+            raise E2EFailure(f"the runner did not see '{name}': {refused}")
+        print(f"  {name}")
+
+
 def _check_schedules(milestones: dict[str, Any]) -> None:
     """The phone lists the bot's schedules and cannot add one (Spec 32 section 14.3)."""
     listed = milestones.get("schedules: list ok")
@@ -923,6 +936,7 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
         print("  checking the bot of the home")
         _check_bots(home, [chat_text, slow_text])
         _check_bot_sessions(milestones)
+        _check_agent_setup(milestones)
         _check_schedules(milestones)
 
         print("  stopping the server")

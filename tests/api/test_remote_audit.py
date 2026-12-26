@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
+from vector_trading.services.bots.store import BotStore
 from vector_trading.services.remote.audit import AuditLog
 from vector_trading.services.settings import load_settings
 
@@ -185,3 +187,46 @@ def test_an_unresolved_command_is_audited_as_null(tmp_path: Path) -> None:
     assert [e["command"] for e in forbidden] == [None] * 6 + ["runs delete"]
     assert {e["route"] for e in forbidden} == {"cli", "stream"}
     assert all(e["reason"] == "command" for e in forbidden)
+
+
+def test_each_change_of_an_agent_leaves_a_line_in_both_logs(tmp_path: Path) -> None:
+    """PHR-R8: the remote log names the device and the command, the bots' log the target and the
+    origin, and neither a typed word."""
+    store = BotStore(tmp_path, lambda: datetime.now(UTC))
+    store.create("scout", name="Scout")
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    app = create_app(settings, remote=RemoteConfig(name="pc", host="127.0.0.1", port=8765))
+    changes = (
+        ["bots", "create", "--name", "Secretname"],
+        ["bots", "edit", "--name", "Secretname", "--description", "Secretname", "--", "scout"],
+        ["bots", "disable", "--", "scout"],
+        ["bots", "enable", "--", "scout"],
+        ["bots", "avatar", "--style", "2", "--", "scout"],
+        ["bots", "schedules", "pause", "--all"],
+        ["bots", "schedules", "resume", "--all"],
+        ["bots", "delete", "--", "scout"],
+    )
+    before = len(store.audit.read(limit=100))
+    with TestClient(app) as client:
+        headers = _paired(client, app.state.remote)
+        for argv in changes:
+            answer = client.post("/api/v1/cli", headers=headers, json={"argv": argv})
+            assert answer.json()["ok"] is True, answer.text
+
+    text = (tmp_path / "remote" / "audit.log").read_text(encoding="utf-8")
+    remote = [line for line in map(json.loads, text.splitlines()) if line["route"] == "cli"]
+    commands = [argv_path(argv) for argv in changes]
+    assert [line["command"] for line in remote] == commands
+    assert all(line["device_id"].startswith("d_") for line in remote)
+    assert "Secretname" not in text
+
+    entries = store.audit.read(limit=100)[: -before or None]
+    bots = [line for line in entries if line["kind"] == "mutation" and line["origin"] == "remote"]
+    assert sorted(line["command"] for line in bots) == sorted(commands)
+    targets = {line["command"]: line["target"] for line in bots}
+    assert targets["bots edit"] == targets["bots delete"] == targets["bots avatar"] == "scout"
+    assert "Secretname" not in json.dumps(entries)
+
+
+def argv_path(argv: list[str]) -> str:
+    return " ".join(argv[: 3 if argv[1] == "schedules" else 2])
