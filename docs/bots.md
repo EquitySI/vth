@@ -182,6 +182,10 @@ at the shifted time; an ambiguous time in a fall-back gap fires once, at the ear
   (default 6 hours), and `--misfire skip` records one `skipped` reason `missed`.
 - A run has a timeout (default 30 minutes, `--timeout 30m`). A stopped scheduler marks an
   interrupted run `failed` with `SCHEDULE_INTERRUPTED` on the next start.
+- A turn that could not start because other `vth` processes kept the bots busy (`BOT_BUSY`) is tried up
+  to 2 more times within the same run, a few seconds apart. A turn that began is never started again.
+  Each try that did not start may leave an empty chat session.
+- A scheduled turn that could not start ends `failed` and raises one alert.
 - Statuses: `active`, `paused`, `done` (a one-time schedule that fired), `bot-disabled` and
   `scheduler-paused` (the home's kill switch is on). Run statuses: `running`, `ok`, `failed`,
   `timeout`, `skipped`.

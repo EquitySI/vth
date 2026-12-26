@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import subprocess
+import sys
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -14,6 +16,8 @@ import pytest
 from vector_trading.connectors.credentials import AccountDocument, FileStore
 from vector_trading.connectors.demo_guard import DEMO_ENDPOINTS
 from vector_trading.connectors.models import Environment
+from vector_trading.services.bots import instructions
+from vector_trading.services.bots._lock import is_locked
 from vector_trading.services.bots.builtin import builtins_for
 from vector_trading.services.bots.content import BotContent, SkillInfo
 from vector_trading.services.bots.departments import Departments
@@ -712,3 +716,71 @@ def test_the_demo_text_is_the_one_of_the_specification_and_its_commands_work() -
         "connectors submit", "connectors cancel", "connectors orders", "connectors fills",
         "connectors account", "connectors log",
     }  # fmt: skip
+
+
+# -- the bots lock is short (FINAL-59) ---------------------------------------------------------------
+
+
+def test_the_demo_account_is_asked_before_the_lock_and_only_for_a_bot_that_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _store(tmp_path)
+    store.create("blind", name="Blind", platform_access="none")
+    asked: list[bool] = []
+
+    def can_trade(home: Path) -> bool:
+        assert home == tmp_path
+        asked.append(is_locked(store.root / ".lock"))
+        return True
+
+    monkeypatch.setattr(instructions, "can_trade", can_trade)
+    assert PLATFORM_DEMO not in _instructions(store, "blind")
+    assert asked == []
+    assert PLATFORM_DEMO in _instructions(store, "analyst")
+    assert asked == [False]
+
+
+def test_a_bot_that_loses_its_access_before_the_lock_is_offered_no_trading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _store(tmp_path)
+
+    def can_trade(home: Path) -> bool:
+        store.edit("analyst", platform_access="none")
+        return True
+
+    monkeypatch.setattr(instructions, "can_trade", can_trade)
+    assert PLATFORM_DEMO not in _instructions(store, "analyst")
+
+
+#: One new process writes the instructions of a bot and says which modules it loaded in the lock.
+LOADED_IN_THE_LOCK = """
+import contextlib, json, pathlib, sys
+from vector_trading.services.bots import instructions
+
+real, loaded = instructions.bots_lock, []
+
+@contextlib.contextmanager
+def watched(root):
+    with real(root):
+        before = set(sys.modules)
+        yield
+        loaded.extend(sorted(set(sys.modules) - before))
+
+instructions.bots_lock = watched
+root = pathlib.Path(sys.argv[1])
+instructions.materialize(root, "analyst", "AGENTS.md")
+print(json.dumps(loaded))
+"""
+
+
+def test_a_new_process_loads_no_connector_code_while_it_holds_the_lock(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _account(tmp_path, "binance-demo", Environment.SANDBOX)
+    done = subprocess.run(
+        [sys.executable, "-c", LOADED_IN_THE_LOCK, str(store.root)],
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    loaded = json.loads(done.stdout)
+    assert [name for name in loaded if "connector" in name or "live_session" in name] == []
+    assert PLATFORM_DEMO in (store.root / "analyst" / "AGENTS.md").read_text(encoding="utf-8")
