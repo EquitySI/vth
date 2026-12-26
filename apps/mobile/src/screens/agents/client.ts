@@ -24,8 +24,8 @@ import { UPDATE_COMPUTER } from "../chat/client";
 import { unpaired } from "../shared/refresh";
 import type { AgentNeed, AgentPageData } from "./page";
 
-// What the Agents pages ask one computer and what they change there (Spec 30 sections 4.1 and 6.10.3). A change takes the id
-// of the tap that asked for it and goes out once.
+// What the Agents pages ask one computer and what they change there (Spec 30 section 4.1, Spec 16 sections 18.21 and 18.22).
+// A change takes the id of the tap that asked for it and goes out once.
 
 /** What New agent sends; what is null is left to the computer. */
 export interface NewAgent {

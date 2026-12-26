@@ -4,7 +4,7 @@ import type { Transport } from "../../api/transport";
 import type { BotInfo, BotsList, RunInfo, ScheduleDetail, ScheduleInfo, SchedulePreviewInfo, ScheduleState, SchedulerState, SchedulerStatus, SchedulesList, SchedulesRuns } from "../../api/types";
 import { unpaired } from "../shared/refresh";
 
-// What Schedules asks one computer and what it changes there (Spec 30 section 6.10.6). A change takes the id of the tap that
+// What Schedules asks one computer and what it changes there (Spec 32 section 11.2). A change takes the id of the tap that
 // asked for it and goes out once.
 
 /** A schedule with the name of its agent. */

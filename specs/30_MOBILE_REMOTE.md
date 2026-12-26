@@ -1500,16 +1500,15 @@ What the app opens on. Each card is a read of its own, so one that fails says so
 
 Tests: `src/screens/feed/__tests__/`, one render test for each of the 18 states, with a PC of today and with an older one.
 
-#### 6.10.3 Runs (`/(tabs)/runs`, issue #52)
+#### 6.10.3 Runs
 
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-05): the app has no Runs screen any more; a link to one says "Open this on the PC".
-> The rows of 4.1 stay for apps of an earlier version.
+Not a screen of the app any more ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a link to a run says "Open this on the PC", and the old
+address leads to the Feed. What follows is the contract of the commands: the PC's page ([Spec 16](16_WEB_UI.md) section
+18.8) reads the same, and an app of an earlier version still sends them, so their rows of 4.1 stay.
 
 Argv: `["runs", "list", "--page", P, "--page-size", "20", ("--alpha", A)?, ("--state", S)?, ("--kind", K)?]`.
-Filters: alpha (names from `["alphas", "list"]`), state (`running`, `succeeded`, `failed`,
-`cancelled`), kind (`backtest`, `optimization`). Infinite list: the next page loads when the end is
-reached and `page * page_size < total`. Pull to refresh reloads page 1. While a loaded run has state
-`running`, page 1 reloads every 10 s. Empty: "No runs match these filters."
+A phone asks for 20 a page. States: `running`, `succeeded`, `failed`, `cancelled`; kinds: `backtest`,
+`optimization`.
 
 Real output (`vt.runs.list.v1`, one item, `request`, `metrics` and `diagnostics` cut):
 
@@ -1545,27 +1544,17 @@ Backtest `metrics` keys (real): `total_return`, `cagr`, `annual_volatility`, `sh
 (real): `combinations`, `in_sample_only`, `rank_correlation`, `best_train`, `best_test`,
 `test_percentile_of_best`, `warning`, `objective`, `split_time`. Any value may be `null`.
 
-Acceptance:
-- [ ] Paging loads page 2 only when `1 * 20 < total`, and stops at the last page (mocked transport).
-- [ ] Changing a filter reloads from page 1 with exactly the argv above.
-- [ ] Polling every 10 s runs only while a `running` run is loaded and the screen is focused.
+#### 6.10.4 Run detail
 
-#### 6.10.4 Run detail (`/(tabs)/runs/[id]`, issue #52)
-
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-05): the app has no run detail any more; a link to one says "Open this on the PC".
-> The rows of 4.1 stay for apps of an earlier version.
+Not a screen of the app any more ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a link to a run says "Open this on the PC", and the old
+address leads to the Feed. What follows is the contract of the commands: the PC's page ([Spec 16](16_WEB_UI.md) section
+18.9) reads the same, and an app of an earlier version still sends them, so their rows of 4.1 stay.
 
 Argv: `["runs", "show", "--", id]` (`vt.runs.show.v1`, `data.run` is a `Run`). Backtest:
 `["runs", "series", "--what", "equity", "--max-points", "400", "--", id]` and trades pages
 `["runs", "series", "--what", "trades", "--page", P, "--page-size", "50", "--", id]`. Optimization:
 `["runs", "steps", "--page", P, "--page-size", "25", "--", id]` (an optimization has no equity
-table: `runs series` answers `ALPHA_NOT_FOUND` "run 'o_...' has no 'equity' table"). Refresh every
-10 s while `state === "running"`.
-
-Metrics grid: backtest `total_return`, `cagr`, `sharpe_ratio`, `sortino_ratio`, `max_drawdown`,
-`calmar_ratio`, `win_rate`, `profit_factor`, `trades`, `fees_paid`; optimization `objective`,
-`combinations`, `best_train`, `best_test`, `rank_correlation`, `split_time` and `warning` as a
-warning line. `error` (a failed run) is shown above the grid.
+table: `runs series` answers `ALPHA_NOT_FOUND` "run 'o_...' has no 'equity' table").
 
 Real output, equity (`vt.runs.series.v1`, `--max-points 5`; columns cut to two values each):
 
@@ -1579,7 +1568,7 @@ Real output, equity (`vt.runs.series.v1`, `--max-points 5`; columns cut to two v
 
 The server keeps the first, last, minimum and maximum row of each bucket, so it returns up to about
 `max_points + 4` rows (400 gave 338 rows for 1 500 bars), and returns **every** row when
-`max_points < 4`. The app always sends 400.
+`max_points < 4`. A phone sends 400.
 
 Real output, trades:
 
@@ -1612,28 +1601,13 @@ export interface Step { index: number; params: Record<string, unknown>; train: n
 export interface StepsPage { total: number; page: number; page_size: number; objective: string; steps: Step[] }
 ```
 
-Chart (`LineChart` on `react-native-svg`, math in `chart.ts`): x proportional to time; y from the
-minimum to the maximum with 5 % padding (equal values: plus or minus 1 % of the value, or plus or
-minus 1 when the value is 0). Equity on top, drawdown below it as an area from 0 down. Points with
-`null` break the line. Before drawing, `chart.ts` reduces the points to at most twice the chart
-width in pixels with the same per-bucket min/max rule as the server. Touch scrub: the nearest point
-by x shows its date, equity and drawdown; releasing hides it. Accessibility label: "Equity from
-<first date> to <last date>, start <v0>, end <vN>, lowest drawdown <min>".
+#### 6.10.5 Compare
 
-Acceptance:
-- [ ] `chart.ts` unit tests: scaling (including all-equal and single-point series), the reduction
-  keeps first, last, min and max of each bucket, scrub maps an x to the nearest index.
-- [ ] A backtest shows metrics, chart and trades; trades page 2 loads `--page 2`.
-- [ ] An optimization shows the steps table and no chart, and never calls `runs series`.
-- [ ] A failed run shows its `error` text.
+Not a screen of the app any more ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a link to a comparison says "Open this on the PC", and the old
+address leads to the Feed. What follows is the contract of the commands: the PC's page ([Spec 16](16_WEB_UI.md) section
+18.10) reads the same, and an app of an earlier version still sends them, so their rows of 4.1 stay.
 
-#### 6.10.5 Compare (`/(tabs)/runs/compare`, issue #52, optional in v1)
-
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-05): the app has no Compare screen any more; a link to one says "Open this on the PC".
-> The rows of 4.1 stay for apps of an earlier version.
-
-Selecting two runs in the list (long press) opens Compare: `["runs", "compare", "--max-points",
-"400", "--", id1, id2]`.
+Argv: `["runs", "compare", "--max-points", "400", "--", id1, id2]`.
 
 Real output (`vt.runs.compare.v1`, metrics cut to two keys):
 
@@ -1645,16 +1619,14 @@ Real output (`vt.runs.compare.v1`, metrics cut to two keys):
             "r_1d0b8483":{"total_return":-0.07022193591207893,"sharpe_ratio":-1.616187426901234}}}}
 ```
 
-Acceptance: [ ] two curves on one chart and a metrics table with one column per run.
+#### 6.10.6 Alphas
 
-#### 6.10.6 Alphas (`/alphas`, `/alphas/[name]`, issue #52)
-
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-05): the app has no alpha screens any more; a link to one says "Open this on the PC".
-> The rows of 4.1 stay for apps of an earlier version.
+Not a screen of the app any more ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a link to an alpha says "Open this on the PC", and the old
+address leads to the Feed. What follows is the contract of the commands: the PC's page ([Spec 16](16_WEB_UI.md) section
+18.4) reads the same, and an app of an earlier version still sends them, so their rows of 4.1 stay.
 
 List: `["alphas", "library"]`. Detail: `["alphas", "show", "--", name]` and
-`["alphas", "source", "--", name]`. A button "Runs of this alpha" opens Runs filtered by
-`--alpha name`. Refresh on focus. Empty: "No alphas in this home."
+`["alphas", "source", "--", name]`.
 
 Real output (`vt.alphas.library.v1`, one item):
 
@@ -1693,23 +1665,17 @@ export interface AlphaShow { name: string; description: string; file: string; so
 export interface AlphaSource { name: string; source: string }
 ```
 
-The app shows the file name only (the last path component of `file`), never the full path.
+A page shows the file name only (the last path component of `file`), never the full path.
 
-Acceptance:
-- [ ] The list shows name, description, runs, Sharpe and total return; an alpha with `error` shows
-  an "Import error" badge and the text.
-- [ ] Source renders in a monospace, horizontally scrollable, read-only view with a Copy button
-  (`expo-clipboard`); no edit control exists.
+#### 6.10.7 Datasets
 
-#### 6.10.7 Datasets (`/datasets`, `/datasets/[id]`, issue #52)
-
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-05): the app has no dataset screens any more; a link to one says "Open this on the PC".
-> The rows of 4.1 stay for apps of an earlier version.
+Not a screen of the app any more ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a link to a dataset says "Open this on the PC", and the old
+address leads to the Feed. What follows is the contract of the commands: the PC's page ([Spec 16](16_WEB_UI.md) section
+18.12) reads the same, and an app of an earlier version still sends them, so their rows of 4.1 stay.
 
 List: `["data", "list"]`. Detail: `["data", "show", "--", id]`, preview
-`["data", "preview", "--limit", "50", ("--symbol", S)?, "--", id]` (symbol picker from `symbols`),
-stats `["data", "stats", "--", id]` (30 s timeout). Refresh on focus. Empty: "No datasets in this
-home."
+`["data", "preview", "--limit", "50", ("--symbol", S)?, "--", id]`, stats
+`["data", "stats", "--", id]` (30 s timeout).
 
 Real output (`vt.data.list.v1` item; `vt.data.show.v1` adds `columns` and `recipe`):
 
@@ -1766,22 +1732,17 @@ export interface SymbolStats { symbol: string; rows: number; start: string; end:
 export interface DataStats { dataset: string; rows: number; columns: ColumnStats[]; per_symbol: SymbolStats[] }
 ```
 
-Acceptance:
-- [ ] The list shows id, interval, symbol count, date range, rows and an "invalid" badge when
-  `valid` is false.
-- [ ] Preview renders a horizontally scrollable table; choosing a symbol re-sends with `--symbol`.
-- [ ] A missing dataset (`DATA_ERROR`) shows the error state with the CLI message.
+#### 6.10.8 Paper
 
-#### 6.10.8 Paper (`/(tabs)/paper`, issue #53)
+Not a screen of the app any more ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a link to the paper session says "Open this on the PC", and the old
+address leads to Live. What follows is the contract of the commands: the PC's page ([Spec 16](16_WEB_UI.md) section
+18.17) reads the same, and an app of an earlier version still sends them, so their rows of 4.1 stay.
 
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-05): the app has no Paper screen, and so no pause, resume and stop any more; a link to one says "Open this on the PC".
-> The rows of 4.1 stay for apps of an earlier version.
+The app shows no paper session, and so has no pause, resume and stop.
 
-Argv: status `["paper", "status"]` every 3 s; the selected table tab
-`["paper", "table", "--limit", "50", "--", T]` with `T` in `fills`, `decisions`, `events` every 3 s;
-the equity chart `["paper", "table", "--limit", "300", "--", "equity"]` every 15 s. Controls:
+Argv: status `["paper", "status"]`; a table `["paper", "table", "--limit", "50", "--", T]` with `T` in `fills`,
+`decisions`, `events`; the equity `["paper", "table", "--limit", "300", "--", "equity"]`. Controls:
 `["paper", "pause"]`, `["paper", "resume"]`, `["paper", "stop"]`, `["paper", "stop", "--flatten"]`.
-Polling follows 6.8 (focused and `active` only, no overlap).
 
 Real output (`vt.paper.status.v1`; `vt.paper.control.v1` has the same `data` shape; events cut to
 one):
@@ -1798,7 +1759,7 @@ one):
  "events":[{"at":"2026-11-22T05:00:15Z","code":"CONTROL_PAUSED","details":{"flatten":false,"by":"cli"}}]}}
 ```
 
-Real output (`vt.paper.table.v1`, `--limit 2`; rows come oldest first, the app shows newest first):
+Real output (`vt.paper.table.v1`, `--limit 2`; rows come oldest first):
 
 ```json
 {"name":"equity","columns":{"datetime":["2024-03-03T11:00:00Z","2024-03-03T12:00:00Z"],"cash":[16.955892331393045,16.955892331393045],
@@ -1828,32 +1789,8 @@ export interface PaperStatus { session: PaperSession | null; control_state: Cont
 export interface PaperTable { name: "equity" | "fills" | "decisions" | "events"; columns: Columns }
 ```
 
-There are no "open orders" in paper trading: orders fill on the next bar, so the screen shows
-positions, fills, decisions and events. Per position the app derives mark price
-`market_value / qty` and unrealized P&L `market_value - qty * avg_price`.
-
-States:
-
-| Case | Detection | Shows |
-|---|---|---|
-| no session | `CommandError` code `PAPER_ERROR` from `paper status` | "No paper session on the PC. Start one at the PC with: vth paper start" |
-| stale | `control_state === "running"` and phone time minus `last_bar` is more than 3 bar lengths (`interval`: `1m` 60 s, `5m` 300, `15m` 900, `30m` 1800, `60m` 3600, `120m` 7200, `240m` 14400, `1d` 86400; unknown: 3600) | amber badge "No new bar since <last_bar>"; the PC loop may have stopped |
-| waiting | `last_bar === null` | "Waiting for the first bar" |
-| stopping | `control_state === "stopped"` and `stop_file === true` | "Stop requested" (plus "positions will be closed" when `flatten_on_stop`) |
-| forbidden, offline | 6.8 | |
-
-Controls (buttons shown by state): Pause when `running`; Resume when `paused`; Stop and "Stop and
-close positions" when `running` or `paused`. Each opens a confirm dialog that names the action, the
-session id and the alpha, for example "Stop paper session p_406287ca (mom_demo)? The loop on the PC
-stops on its next bar." and "Stop paper session p_406287ca (mom_demo) and close all its positions at
-the next bar?". The returned envelope's `data` replaces the shown status at once.
-
-Acceptance:
-- [ ] Fake timers: status polls every 3 s while focused and active; nothing is sent while blurred or
-  in the background; polling resumes on focus; a slow response delays the next poll (no overlap).
-- [ ] Each control sends exactly its argv only after confirm; cancel sends nothing.
-- [ ] The no-session, stale, waiting and stopping states render from fixtures built from the real
-  output above.
+There are no "open orders" in paper trading: orders fill on the next bar. Without a session `paper status` answers
+`PAPER_ERROR`.
 
 #### 6.10.9 Chat (`/(tabs)/chat`, `/(tabs)/chat/[session]`, issue #54)
 
@@ -3266,59 +3203,54 @@ outside the list the 403 `FORBIDDEN_COMMAND` of 4.4, as for every other command.
   the list as read for 30 days, the audit log names the device, and a halt still shows in the
   top bar and in the account center. Revoke the device.
 
-### 14.9 The app: the badge, the Alerts screen and the tablet
+### 14.9 The app: Activity and the links
 
-> Built ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the
-> bell is the design kit's `AlertBell` in the header of Home and in the rail, and the badge comes from the
-> one counts poll (`apps/mobile/src/features/alerts/AlertCountsProvider.tsx`) under the polling rules of
-> 6.8. The Alerts screen is `apps/mobile/src/screens/alerts/` in the design's look: no pull to
-> refresh (the kit has none), the list reads again every 30 s while the screen is active, and
-> the link table below is `appRouteOf` in `apps/mobile/src/features/alerts/links.ts`.
+Built ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)). The app has no bell, no badge and no Alerts screen. The alerts and the events of the
+agents (14.14) are one list in the place Activity, `/activity`, in `apps/mobile/src/screens/activity/`; the Feed
+has a card with the newest unread alerts (6.10.2). What a person sees is in [Spec 16](16_WEB_UI.md) section 18.34.
 
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-03 and PH-05): the bell, the badge and the Alerts screen go. The Feed has a card
-> with the newest alerts, and Activity lists alerts and agents' events together with Mark all read; the bar
-> and the rail carry no badge. `/alerts` leads to Activity. The link table keeps its rule, a link without a
-> screen says "Open this on the PC", and then holds for `/paper` and `/runs/<id>` too, while an account opens
-> in Live.
+- **The list.** `["activity", "list", "--limit", "200"]` when the place opens, when the person comes back to it, and
+  every 30 s while it is in front, under the polling rules of 6.8; 200 is the most the command gives, and the list
+  says so when the PC holds more. When an agent's question is among them, `["chat", "sessions", "list"]` says which
+  chats still wait for an answer: such a question stays under "Needs you" also after it was read. A vth without
+  `activity` answers 403, and the app then lists the alerts alone (`alerts list --limit 200`) and says so.
+- **The count.** The app sends `["alerts", "list", "--limit", "0"]` when it comes to the front, every 30 s while it is
+  there and after a mark (`apps/mobile/src/features/alerts/AlertCountsProvider.tsx`). A new `newest` makes the Feed and
+  Activity read their lists again at once.
+- **Reading.** Opening an item marks it read: `["activity", "read", "--", id]`. Mark all read sends the newest `al_`
+  and the newest `ev_` id shown with `--through`, so what came after the list was read stays unread. Each is one
+  request with its own `request_id`, never sent again by the app (6.4). A refused mark puts the dot back and says so.
+- **One item** is `/activity?item=<id>` (`?alert=<al_...>` opens the same): over the list on a phone and on a tablet
+  held upright, beside it from 1,100 points. It shows the whole message, the time and the details in words, and one
+  button for where it leads. An id that is not in the list any more says that it is gone.
+- **The links.** `appRouteOf` in `apps/mobile/src/features/alerts/links.ts` maps an alert's `link`, and
+  `opensOf` in `activity.ts` every item. An alert's code, command or path is never shown.
 
-- **The count.** The app shell (S-02) sends `["alerts", "list", "--limit", "0"]` when the app
-  becomes active, every 30 s while it is active, and after every `alerts read`, under the polling
-  rules of 6.8: nothing runs in the background.
-- **Phone Home.** A bell in the Home header carries the unread count as a badge: hidden at 0, `99+`
-  above 99, in the colour of `worst`. The Home tab icon carries the same badge, so it shows on every
-  tab. The bell opens `/alerts`, a stacked screen like `/alphas`.
-- **The Alerts screen** (`/alerts`). All and Unread at the top, Mark all read in the header, newest
-  first, 50 to a page with the next page loaded at the end of the list (`--before`), pull to
-  refresh, and a refresh on focus and every 30 s while focused. A row shows the severity's icon and
-  word, the subject, up to four lines of the message, the local time (6.9), `x2` when `count` is
-  above 1, and a dot while unread. A tap marks the alert read (`alerts read <id>`) and opens its
-  link. Mark all read sends `alerts read <newest id shown> --through`, so an alert that came after
-  the list loaded stays unread.
-- **The tablet** (700 points and up, [Spec 16](16_WEB_UI.md) section 15). The bell sits at the bottom
-  of the side rail, above the system menu, with the same badge, and `/alerts` is a list and a
-  detail. Selecting a row marks it read and shows its full message, its time, its `details` as
-  label and value lines, and Open for its link.
-
-| `link` | App route |
+| Item | Opens |
 |---|---|
-| `/connectors?account=<key>` | `/(tabs)/connectors`, with the account pane of `<key>` open |
-| `/paper` | `/(tabs)/paper` |
-| `/runs/<id>` | `/(tabs)/runs/[id]` |
-| `/` | `/(tabs)` (Home; the router has no address `/(tabs)/index`) |
-| any other | none: the row shows "Open this on the PC" ([Spec 16](16_WEB_UI.md) section 15) |
+| an alert with `/connectors?account=<key>` | the account in Live, `/live?account=<key>` |
+| an alert with `/bots/schedules` | the schedule its details name, `/agents/schedules?schedule=<bot>:<id>`, else Schedules |
+| an alert with `/paper`, `/runs/<id>`, `/` or any other link | its text in Activity, which says "Open this on the PC" |
+| an agent's event with a chat | the chat: "Answer in the chat" for a question, else "Open the chat" |
+| an agent's event with a schedule and no chat | the schedule |
+
+**Old addresses.** Each address of the app before still opens, for a saved link or a chat may hold one: `/alerts` leads to
+Activity, `/bots` and what is under it to Agents and Schedules, `/connectors` and `/paper` to Live, and `/research`,
+`/runs`, `/alphas` and `/datasets` with what is under them to the Feed. The table is `appAddressOf` in
+`apps/mobile/src/screens/app-shell/places.ts`.
 
 ### 14.10 States
 
-| State | When | Alerts screen | Badge |
-|---|---|---|---|
-| loading | the first answer has not come | the loading state of 6.8 | none yet |
-| empty | `total` is 0 | "No alerts. The PC lists here when a live account halts, paper trading stops or pauses, an account needs a sign-in, a run ends, or the examples are ready." With Unread: "No unread alerts." | hidden |
-| error | `CommandError` | the message and `problems` verbatim, and Retry; `ALERT_NOT_FOUND` after a tap still opens the link and reloads the list | the last count, dimmed |
-| forbidden | `FORBIDDEN_COMMAND` for `alerts list`: the PC runs a vth without alerts | "Update the PC to see alerts here." | no bell |
-| full | at least one alert | the list (14.4) | the count |
-| offline, unreachable | the connection is not `connected` | the last list, dimmed, under the banner (6.6) | the last count, dimmed |
+| State | When | Activity |
+|---|---|---|
+| loading | the first answer has not come | the shape of the list; after 10 s also "Still working..." |
+| empty | the list holds nothing | "Nothing has happened yet"; a filter that leaves nothing says so in its own words |
+| error | `CommandError`, or no answer | "The activity did not load" and Try again; a list that was there stays, with the reason above it |
+| alerts only | 403 for `activity list`: the PC runs a vth without it | the alerts, and the line "What agents did is in their chats." |
+| full | at least one item | Needs you, Today, Yesterday and Earlier, each newest first, 50 rows and Show more |
+| offline, unreachable | the connection is not `connected` | the last list under the banner (6.6) |
 
-The empty answer:
+The empty answer of `alerts list`:
 
 ```json
 {"ok": true, "schema": "vt.alerts.list.v1", "data": {"unread": 0, "total": 0, "worst": null, "newest": null, "next": null, "items": []}}

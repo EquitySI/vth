@@ -3,12 +3,11 @@
  *
  * The app shell asks `alerts list --limit 0` when the app becomes active, every 30 s while it is
  * active and the connection is `connected`, and after every `alerts read` (`refresh()`). Nothing
- * runs in the background. The bell, the Home tab's badge and the Alerts screen read the same
- * counts through `useAlertCounts()`; none of them polls by itself.
+ * runs in the background. The Feed and Activity read the same counts through `useAlertCounts()` and
+ * read their list again when a new alert came.
  *
- * `FORBIDDEN_COMMAND` means the PC runs a vth without alerts: the state becomes `forbidden`, the
- * bell and the badge go away, and nothing asks again until the app restarts. The counts live in
- * memory only.
+ * `FORBIDDEN_COMMAND` means the PC runs a vth without alerts: the state becomes `forbidden` and
+ * nothing asks again until the app restarts. The counts live in memory only.
  */
 import React, {
   createContext,

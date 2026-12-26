@@ -18,10 +18,13 @@ owner confirms them.
 | Feed: what waits, alerts, live accounts with Halt, agents, chats at work, the computer; Search or start new | available |
 | Chats of every agent by what they do; New chat with its agent, harness, model and reasoning level | available |
 | One chat: the thoughts, tool calls and answer of each turn, follow-ups that wait, the other chats with a search, harness and model, rename, delete, Renew Home | available |
-| Agents, Live with Halt, Activity (the alerts) | available with the screens of before; the new ones come with PH-05 |
-| Schedules, Usage | Schedules leads to the agents, Usage says it is not available yet, until PH-05 |
+| Agents: the list, New agent, Build your team; an agent's chats, settings, schedules, skills, memory and soul; Delete to the trash of the PC | available; the chief of staff's and a department head's soul and schedules are set at the PC |
+| Schedules of every agent: on and off, Run now, Resume all, one schedule with its runs, New schedule | available; one is changed or deleted at the PC |
+| Live: every account with Halt, and one account with its orders, positions, fills and health | available, read only but for Halt |
+| Activity: the alerts and the events of the agents in one list, Mark all read | available |
+| Usage | says it is not available yet |
 | Settings: server, encryption, theme, diagnostics, unpair | available |
-| Runs, alphas, datasets, paper, accounts | no place shows them; a link still opens them until PH-05 |
+| Runs, alphas, datasets, paper | on the PC; a link says "Open this on the PC", and an old address leads to a place of the app |
 | TLS with a pinned certificate | server available; the app stores and confirms the fingerprint (see below) |
 
 The transport, argv builders, pairing functions, error mapping, connection store, connection state
@@ -38,7 +41,7 @@ Node against a real server.
 | `src/screens/shared/` | what several screens use |
 | `src/prefs/store.ts` | the person's choices, kept on the device only |
 | `src/design/` | the tokens, the primitives, the data contracts and the texts in both languages |
-| `src/logic/logic.json` | the rules a wrong result would make unsafe, each with its test |
+| `src/logic/logic.json`, `src/logic/agents.json` | the rules a wrong result would make unsafe, each with its test |
 
 A new text goes into the catalog in English and Vietnamese (`src/design/i18n/vi/`). A new screen has one render test for
 each of its states, titled `<screen> <state>`.
@@ -269,6 +272,10 @@ from the app link, verifies that the served certificate has that SHA-256, refuse
 and drives the app's pairing, `me` and `runs list` code over HTTPS. This is the Node runner pinning
 the peer certificate, not a phone check: managed Expo cannot pin a certificate, as the TLS section
 above says.
+
+The agent steps use the calls of the app's own pages (`src/screens/agents/client.ts`, `src/screens/schedules/client.ts`): an
+agent is made, renamed, turned off and on, given a schedule and put in the trash, and a soul saved over an older
+version is refused.
 
 The link and TLS steps run by default. `scripts/mobile_e2e.py --no-link-check` and
 `--no-tls-check` skip them for a quicker run.

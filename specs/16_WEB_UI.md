@@ -2316,6 +2316,12 @@ blocks. Halt: a confirmation sheet "Halt `binance:main`? New orders stop until s
 the PC."; while sent, the button shows "Halting..."; after it, the status badge is `halted`. A drift
 `null` value is shown as `-` with its reason, never as 0 (Spec 33 section 10.2).
 
+**On the app** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) an account is a page of Live, `/live?account=KEY`: over the list on a phone and on a
+tablet held upright, beside it from 1,100 points. Balances, orders and fills are read again every 30 s while the page is
+in front, the health and the drift when it opens or the person comes back. Halt is there from the first moment, also
+while the page loads or did not load. A fill that came while the page was open is marked New. The code is in
+`apps/mobile/src/screens/account-detail/`.
+
 **The version it runs** ([D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md)): `AccountDetailView`
 gains the `strategy` of 18.18 and `history: AssignmentRow[]`, the account's last 10 changes from
 `["strategies", "history", KEY, "--limit", "10"]` ([Spec 40](40_STRATEGIES.md) section 11.4). The PC
@@ -2361,7 +2367,7 @@ run. A refusal shows the guard's code and `problems[0].field` (Spec 33 D8).
 ### 18.21 Bots (S-21)
 
 Source: `["bots", "list"]` (`vt.bots.list.v1`, `{items: BotInfo[], total}`), `["departments",
-"list"]`; the app: the Bots tab, as built.
+"list"]`; the app's place Agents is at the end of this section.
 
 ```ts
 interface BotsView {
@@ -2391,11 +2397,27 @@ T, "--name", N, ...]` makes the id from the name ([Spec 31](31_BOT_MODE.md) sect
 with the bot; the page then opens `/bots/<id>`. Names may repeat; the list and the page title show the
 name, never the id.
 
+**The app: Agents** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md); `apps/mobile/src/screens/agents/`, every call in `client.ts`). The app
+says "agent" for a bot. `/agents` lists all agents, read every 15 s in front: what waits or works first, then the newest,
+the ones that are off last, or by name; a search, a filter (Waits for you, Working, Idle, Off or paused), 50 rows and
+Show more. A tap opens the agent (18.22), over the list on a phone and beside it from 700 points.
+
+- **New agent** (`/agents?new=1`) starts from a role (`["bots", "templates", "list"]`) or from nothing, then asks for
+  the name, what it does and the model. `["bots", "create", "--name", N, ("--description", D)?, ("--template", T)?,
+  ("--harness", H, "--model", M, "--reasoning", R)?]` goes out once for a press of Create. A name another agent has is
+  refused before anything is sent.
+- **Build your team** shows when there is nobody but the chief of staff. It hires the picked roles one after the other,
+  `["bots", "create", "--template", T]` each. A role the computer refuses is named, the others go on, and Try again asks
+  for the failed ones alone. When an answer is lost, nobody knows whether the agent was made: the app reads the list
+  first and asks again, with the same `request_id`, only when the agent is not there. So a second try never makes a
+  second agent.
+- A vth that does not have one of these commands answers 403, and the app says "Update vth on the computer to do this
+  from here."
+
 ### 18.22 Bot workspace and bot view (S-22)
 
 PC source: `["bots", "show", ID]`, `["bots", "profile", "show", ID]`, the files, memory and skills
-commands, as built ([Spec 39](39_BOT_DOCK.md) section 8). App source: `bots show`, the memory list and
-the bot's sessions, as built (`/(tabs)/bots/[id]`).
+commands, as built ([Spec 39](39_BOT_DOCK.md) section 8). The app's page is at the end of this section.
 
 ```ts
 interface BotView {
@@ -2415,8 +2437,7 @@ interface BotView {
  "memory": [{"name": "MEMORY.md", "bytes": 1840, "updated_at": "2026-12-05T18:00:00Z"}]}
 ```
 
-States: the app shows the bot read-only with a Chat button; the PC opens the editors of Spec 39
-section 8.
+States: the PC opens the editors of Spec 39 section 8.
 
 **Its chats and its runs** ([D-129](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the PC's bot page
 lists the bot's chats (its Home chat first, then the newest) and its latest runs:
@@ -2426,11 +2447,30 @@ lists the bot's chats (its Home chat first, then the newest) and its latest runs
 link to its chat session (`/chat?session=<session_id>`); a failed or timed-out run shows its error's
 message. With none: "No scheduled runs in the last 7 days." The part loads and fails on its own.
 
-On the app ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)) the bot view lists its chats and its latest
-runs without the board, which the phone may not read (row 54): `["bots", "schedules", "runs",
-"--limit", "10", "--", ID]` and, for the schedules' names, `["bots", "schedules", "list", "--", ID]`;
-each run that has a `session_id` shows its schedule's name, its status, its start and its duration,
-and opens its chat. With no schedule: "This bot has no schedule."; with no run: "No run yet."
+**The app: an agent's page** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)), `/agents/<id>`, and `?tab=` for a page of it. It reads
+`bots show`, `bots list`, `departments list`, the agent's chats, its schedules and `["activity", "list", "--agent", ID]`
+every 15 s in front; the list, the departments and the events may fail without costing the page.
+
+| Page | What it holds |
+|---|---|
+| Chats | what needs the person, then the chats, its Home among them; New chat; Renew Home, which asks |
+| Settings | model and reasoning level (`bots edit`); Permissions, "Not available yet"; the computer; Active (`bots enable`, `disable`); the four pages below; Delete |
+| Schedules | its schedules with Run now, All schedules, New schedule (18.23) |
+| Skills | `bots skills list`, own, shared and built in, each with its text and a switch (`bots skills enable`, `disable`); a search |
+| Memory | `bots memory list` and one note, read only, and how full it is |
+| Soul | `bots soul show`, and Save with `["bots", "soul", "set", "--if-match", SHA, "--", ID, "-"]`, the text on standard input |
+
+- A **soul** is saved over the version that was read. When another one is on the computer (`BOT_CONFLICT`), nothing is
+  written: the page says "Changed on the computer" and offers Reload and Overwrite.
+- **The chief of staff and every department head**: the soul is read only and there is no New schedule, with "Set this
+  on the computer." in their place. The server refuses both (403, reason `agent`), and the app says the same when it did
+  not know.
+- **Delete** asks first and says what goes: "It goes to the trash of workstation with its 2 schedules, which stop." It is
+  off while the agent works, and the chief of staff has none. Deleting for good stays at the PC.
+- A switch moves at once and goes back when the computer refuses. One press sends one request; when its answer is lost,
+  the page says "Not confirmed" and is read again, and nothing is sent a second time by itself.
+- A change goes to the computer the page was opened on, also when the person turns to another one meanwhile
+  ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 ### 18.23 Schedules (S-23) and the runs board (S-47)
 
@@ -2443,11 +2483,8 @@ names), `["bots", "schedules", "show", BOT, ID]` and `["bots", "schedules", "run
 ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 7.8, 10.16 and 10.17) also `["bots",
 "commands", "list", BOT]`, `["bots", "secrets", "list", BOT]` (names only) and `["bots", "schedules",
 "log", BOT, RUN_ID, "--tail", "200"]`. Actions: pause,
-resume and run now on every platform; add, edit, delete, pause all and resume all on the PC only. The
-app keeps the screens of Spec 32 section 11.3 in the look of [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md):
-the schedules as grouped rows, each with a switch for pause and resume, which ask nothing; Run now,
-which asks; the bot and status filters in a sheet; and one schedule with its last 20 runs. The runs
-board is not on the app (row 54).
+resume, run now, add and resume all on every platform; edit, delete and pause all on the PC only
+([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)). The app's screen is at the end of this section; the runs board is not on the app (row 54).
 
 **The list** (`/bots/schedules`, PC): one row per schedule, in the order of `list`: the bot's name
 (from `bots list`), the schedule's name, `trigger_text`, the status, the next run, and the strip of
@@ -2531,8 +2568,19 @@ interface SchedulesView {
 ```
 
 The example leaves out the other fields of ScheduleInfo. Empty: "No schedules. Add one with New
-schedule." (app: "No schedules. Add one on the PC from a bot's page."); the board with no run: "No runs
-in this window", with the fire times to come still drawn.
+schedule."; the board with no run: "No runs in this window", with the fire times to come still drawn.
+
+**The app: Schedules** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md); argv and rules in [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 11), `/agents/schedules`. The schedules
+of every agent, grouped by agent, 50 rows and Show more, with a search, an agent filter and Turned on, Turned off and
+Needs a look. A row says when it runs, its next run or why it waits, and how the last run ended when it did not end
+well; its switch turns it on and off. A scheduler that is paused or does not run is said above the list, with Resume all.
+One schedule shows its runs on a timeline of 24 hours or 7 days and as rows, its settings, its next runs and its task;
+Run now asks, and a run that was started here can be stopped.
+
+**New schedule** asks for the agent, a name, the task (at most 8,000 characters) and when: Once, Every, or Repeats, with
+a time zone. The next five runs come from `preview` while the time is typed. Create goes out only when the computer has
+said how often that time runs; more than 24 runs a day ask first, "This runs 288 times a day. Add it?". The app sets no
+harness, misfire, catch-up or timeout, and makes no command schedule.
 
 ### 18.24 Chat (S-24)
 
@@ -2885,7 +2933,7 @@ offers Alpha or Hedge; Hedge picks the alpha leg, the ratio and one symbol of th
 
 ### 18.34 Alerts (S-37)
 
-Built with [Spec 30](30_MOBILE_REMOTE.md) section 14 (`web/src/screens/alerts/`, `apps/mobile/src/screens/alerts/`; [D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)),
+Built with [Spec 30](30_MOBILE_REMOTE.md) section 14 (`web/src/screens/alerts/`, `apps/mobile/src/screens/activity/`; [D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)),
 which defines the alert, its kinds, the commands and the app's screens (`activity list` joins the alerts with
 what agents did or ask, section 14.14 there; the PC's page shows the alerts alone); this section is the PC's page
 and the view every platform shares. Source: `["alerts", "list", "--limit", "50"]`, with `--unread`
@@ -2903,7 +2951,7 @@ interface AlertsView {
   newest: string | null;
   items: Alert[];                  // newest first (Spec 30 section 14.6)
   next: string | null;             // the --before value of the next page
-  selected: string | null;         // the alert in the detail: beside the list (PC) or the detail (tablet)
+  selected: string | null;         // the alert in the detail beside the list
   notified: string | null;         // PC: the newest id this window has notified
 }
 ```
@@ -2929,14 +2977,13 @@ interface AlertsView {
 | Platform | Where | What it shows |
 |---|---|---|
 | Desktop, web | the top bar's bell (the unread count, in the colour of `worst`), Home's Unread alerts figure (18.3), and `/alerts` | a table of severity (icon and word), time, subject and message, with unread rows in bold and Open on each row; All and Unread; Mark all read; the selected alert's detail beside the list when the view is wide enough (14.4) |
-| Tablet | the bell at the bottom of the side rail, above the system menu; `/alerts` | a list and a detail ([Spec 30](30_MOBILE_REMOTE.md) section 14.9) |
-| Phone | the bell in the Home header and the badge on the Home tab; `/alerts` | one list; a tap marks the alert read and opens its link (Spec 30 section 14.9) |
+| Tablet and phone | the place Activity, `/activity`; the Feed's card with the newest unread alerts; no bell and no badge | the alerts and the events of the agents in one list ([Spec 30](30_MOBILE_REMOTE.md) section 14.9) |
 
-- **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-03 and PH-05): on the tablet and the phone the place Activity replaces the two rows
-  above. It lists the alerts and the events of the agents together, newest first (`activity list`): a
-  command that needs the person, a run or a turn that failed or finished, a skill an agent asks to share.
-  Mark all read stops at the newest row shown (`activity read --through`). No badge on the bar or the
-  rail; the Feed has a card with the newest alerts. The PC keeps the alerts as they are here.
+- **Activity** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), the app) puts what needs the person first (a question of an agent, its failure
+  not read yet, an unread `critical` alert), then Today, Yesterday and Earlier, with All, Unread and Needs you above.
+  An item says in words what happened, never a code, a command or a path; opening it marks it read and shows its
+  whole text, its details and where it leads. Mark all read stops at the newest item shown
+  (`activity read --through`). The PC keeps the alerts as they are here.
 - Opening an alert, from its row, its Open or its notification, marks it read and opens its `link`
   in the main view.
 - **Notifications.** The shell reads the counts every 15 s (18.1). When `newest` is a later id
@@ -2948,12 +2995,14 @@ interface AlertsView {
 - The PC holds no alert rule of its own: what an alert is, its severity and its words come from
   `vth` (section 2, rule 1).
 
-| State | Desktop and web | Tablet and phone |
-|---|---|---|
-| `loading` | the table's skeleton; the top bar's bell shows no count | [Spec 30](30_MOBILE_REMOTE.md) section 14.10 |
-| `empty` | "No alerts. The PC lists here when a live account halts, paper trading stops or pauses, an account needs a sign-in, a run ends, or the examples are ready."; with Unread, "No unread alerts."; no primary action | the same words |
-| `error` | the `ErrorView` of 17.2 and Retry; the top bar's bell shows `-` with the error as its tooltip | Spec 30 section 14.10; a PC without alerts hides the bell |
-| `full` | the example above | the same alerts, newest first |
+The states of Activity are in [Spec 30](30_MOBILE_REMOTE.md) section 14.10.
+
+| State | Desktop and web |
+|---|---|
+| `loading` | the table's skeleton; the top bar's bell shows no count |
+| `empty` | "No alerts. The PC lists here when a live account halts, paper trading stops or pauses, an account needs a sign-in, a run ends, or the examples are ready."; with Unread, "No unread alerts."; no primary action |
+| `error` | the `ErrorView` of 17.2 and Retry; the top bar's bell shows `-` with the error as its tooltip |
+| `full` | the example above |
 
 ### 18.35 Data settings and cache (S-38, PC)
 
@@ -3370,10 +3419,10 @@ answer, and the account shows a notice above the table until dismissed. A null f
 `needs_auth`, "Sign in on the PC"; for a failed read, its error and Retry on that row. Empty: "No
 accounts yet. Add one in Accounts."
 
-**The app** ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Live is one card an account, read only but for Halt, and is always there;
-without an account it says "No account yet". Planned (PH-05): a card opens one account's page (18.19) in
-Live, and no total "Real profit today" is shown, because nothing stores it. With several computers paired the
-Halt question names the computer, and the halt goes only there ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06).
+**The app** ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Live is one row an account, read only but for Halt, and is always there;
+without an account it says "No account yet". A row says the state and Sandbox or Live in words and opens the account's
+page (18.19) in Live, `/live?account=KEY`. No total "Real profit today" is shown, because nothing stores it. With several
+computers paired the Halt question names the computer, and the halt goes only there ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06).
 
 ### 18.41 Orders (S-44, PC)
 

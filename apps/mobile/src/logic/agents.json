@@ -199,8 +199,8 @@
     {
       "id": "PHA-F6",
       "file": "../../src/screens/schedules/addSchedule.ts",
-      "find": "  if (info === null) {\n    return { is: \"wait\" };\n  }\n  if (info.fires_per_day",
-      "replace": "  if (info !== null && info.fires_per_day",
+      "find": "  const info = previewOf(form);\n  if (info === null)",
+      "replace": "  const info = previewOf(form) ?? (form.preview.is === \"known\" ? form.preview.info : null);\n  if (info === null)",
       "noticed_by": [
         "PHA-R3"
       ]

@@ -2239,47 +2239,40 @@ the phone too ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 ### 11.2 Routes and files
 
-```text
-apps/mobile/app/(tabs)/bots/[id]/schedules.tsx         -> features/bots/BotSchedulesScreen
-apps/mobile/app/(tabs)/bots/[id]/schedule/[sid].tsx    -> features/bots/ScheduleScreen
-apps/mobile/src/features/bots/  BotSchedulesScreen.tsx ScheduleScreen.tsx ScheduleRow.tsx schedules.ts
-```
+Schedules is a place of the app, `/(tabs)/agents/schedules` ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)); `?schedule=<bot>:<id>` opens one schedule over
+the list on a phone and beside it from 1,100 points, `?add=1` the sheet New schedule (`&agent=<bot>` fills in the agent). An agent's own schedules are a page
+of its settings. The code is in `apps/mobile/src/screens/schedules/`: `client.ts` holds every call, `appSchedules.ts` how
+a row reads, `addSchedule.ts` the form and its rules. The argv come from `src/api/argv.ts`.
 
-Both routes are hidden from the tab bar (`href: null` in `app/(tabs)/_layout.tsx`).
-`src/api/argv.ts` adds `schedulesList(botId)` -> `["bots", "schedules", "list", "--", id]`,
-`scheduleShow(botId, id)` -> `["bots", "schedules", "show", "--", bot, id]`,
-`scheduleRuns(botId, id)` -> `["bots", "schedules", "runs", "--limit", "20", "--", bot, id]`,
-`schedulePause` / `scheduleResume` -> `["bots", "schedules", "pause" | "resume", "--", bot, id]`,
-`scheduleRun(botId, id)` -> `["bots", "schedules", "run", "--ndjson", "--", bot, id]` (stream),
-`schedulerStatus()` -> `["bots", "schedules", "status"]`. `src/api/types.ts` adds
-`ScheduleTrigger`, `ScheduleLastRun`, `ScheduleInfo`, `ScheduleDetail`, `SchedulesList`,
-`RunInfo`, `SchedulesRuns`, `ScheduleState`, `SchedulerStatus` (field for field as section 10) and
-`ChatSession.schedule_id: string | null`. `schedules.ts` holds pure helpers: `statusLabel(status)`
-(`active` "Active", `paused` "Paused", `done` "Done", `bot-disabled` "Bot disabled",
-`scheduler-paused` "All paused"), `runStatusLabel` (`running` "Running", `ok` "OK", `failed`
-"Failed", `timeout` "Timed out", `skipped` "Skipped"), `formatDuration(ms)` ("2 min 41 s",
-"7 s"), `localTime(utc)` (device time zone, `2026-11-23 09:00`).
+| Use | Argv |
+|---|---|
+| the list, every agent's | `["bots", "schedules", "list"]`, and `["bots", "list"]` for the names; every 15 s in front |
+| one schedule | `["bots", "schedules", "show", "--", bot, id]` and `["bots", "schedules", "runs", "--limit", "20", "--", bot, id]` |
+| on, off | `["bots", "schedules", "resume" or "pause", "--", bot, id]` |
+| Resume all | `["bots", "schedules", "resume", "--all"]` |
+| Run now | `["bots", "schedules", "run", "--ndjson", "--", bot, id]`, a stream; Stop ends the run |
+| the time zone a new one starts with | `["bots", "schedules", "status"]` |
+| the next five runs of a time | `["bots", "schedules", "preview", ..., "--count", "5"]` |
+| New schedule | `["bots", "schedules", "add", "--name", N, ..., "--", bot, "-"]`, the task on standard input |
 
 ### 11.3 Screens
 
-| Screen | Argv | Shows |
-|---|---|---|
-| Bot (changed) | as Spec 31 | a button "Schedules" (`testID="schedules-button"`) next to "Memory"; session rows with `schedule_id` show a "Scheduled" badge (`testID="badge-scheduled-<session>"`) |
-| Bot schedules | `schedulesList(id)` | a banner when `scheduler.enabled` is false: "All schedules are paused on the PC." or when `scheduler.running` is false: "No scheduler is running on the PC, so schedules do not fire."; one `ScheduleRow` per schedule: name, `trigger_text`, a status badge, "Next: <localTime>" or "Not scheduled"; tap opens the schedule. Empty: "No schedules for this bot. Create them on the PC: web app Schedules tab or vth bots schedules add." (a form comes with PH-05, [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)) Pull to refresh. |
-| Schedule | `scheduleShow`, `scheduleRuns` in parallel | name, trigger text, status badge, next run, the prompt (read only, monospace), buttons "Pause" or "Resume" (no confirmation; disabled while a request runs) and "Run now" (an `Alert` "Run <name> now?" with "Run" and "Cancel"); while a run streams: "Running… keep the app open until the run finishes." and a Stop button (cancels the stream, which stops the run); the last 20 runs: status badge, started (local), duration, error text; a run with `session_id` opens `bots/<id>/chat?session=<session_id>` |
+What a person sees is in [Spec 16](16_WEB_UI.md) section 18.23. What the phone keeps to:
 
-States: those of Spec 30 6.8 (loading, empty, error, forbidden, offline). `SCHEDULE_BUSY` shows its
-message verbatim. Test ids: `bot-schedules-list`, `schedule-row-<id>`, `scheduler-banner`,
-`schedule-detail`, `pause-button`, `resume-button`, `run-now-button`, `run-row-<run_id>`.
+- One tap sends one request with one `request_id`. When its answer is lost, the app says "Not confirmed" and reads the
+  list again; it never sends the change again by itself (Spec 30 section 6.4).
+- A switch moves at once and goes back when the computer refuses. Turning on or off asks nothing. Run now on a schedule's page and Resume all
+  ask; Run now in an agent's own list does not.
+- A new schedule goes out only after the computer has said how often its time runs. More than 24 runs a day ask first:
+  "This runs 288 times a day. Add it?" ([D-87](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+- No New schedule for the chief of staff and a department head: their schedules are set at the computer. A command
+  schedule is only read. Nothing edits or deletes a schedule ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+- A vth that does not know `add` answers 403, and the app says "Update vth on the computer to do this from here."
 
 ### 11.4 Naming
 
-`FatherCard.tsx`: title "Chief of staff", subtitle "Manages every bot, department and schedule",
-`accessibilityLabel` "Chief of staff: manages every bot, department and schedule", badge "Chief of
-staff". `org.ts`: section title "Chief of staff". `BotScreen.tsx`: badge "Chief of staff". Test
-ids unchanged. `apps/mobile/README.md` table row "Bots" gains `bots schedules list`, `show`,
-`runs`, `pause`, `resume`, `run`, `status`; the paragraph after it gains: "The phone can add,
-pause, resume and run a schedule but cannot change or delete one."
+The app says "agent" for a bot and "Chief of staff" for the father, whose line is "Leads the team". `apps/mobile/README.md` lists the
+commands of the phone.
 
 ---
 
