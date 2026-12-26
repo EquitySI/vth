@@ -5,7 +5,8 @@ import { normalizeFingerprint } from "../api/tls";
 // The pairings of this device, in the secure store: one entry for each computer, and beside them the list of the computers,
 // which holds no token. The system may end the app between any two steps and any step may fail, so the list also names the
 // entry that is being written (`adding`) and the ones that have to go (`dropping`): the next start finishes both. An old entry
-// goes only after the new one was read back and the list names it. The rules are MOVE-R1 to MOVE-R6 of src/logic/logic.json.
+// goes only after the new one was read back and the list names it. The rules are in src/logic/logic.json (MOVE, KEEP,
+// REVOKE, FORGET).
 
 export interface Pairing {
   scheme: "http" | "https";
