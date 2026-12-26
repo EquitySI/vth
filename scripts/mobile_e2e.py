@@ -22,7 +22,7 @@ marker and the bots audit log must hold no chat text.
 
 A second remote server with a home of its own runs beside the first one, as a second PC of the same phone. It has a fake
 sandbox account with the same key. The Node runner pairs with it through the app's own list of computers. The halt of
-the first PC must not reach the second one; after the first PC revoked the phone, the app shows the date the PC gives,
+the first PC, and the Delete of an agent that both have, must not reach the second one; after the first PC revoked the phone, the app shows the date the PC gives,
 and the second PC still answers and halts its own account.
 
 Run from the repository root with the project venv: `make mobile-e2e`.
@@ -803,6 +803,13 @@ def _check_two(home: Path, second_home: Path, milestones: dict[str, Any]) -> Non
         raise E2EFailure(f"the runner's list of computers is {names}")
     if milestones.get("halt_of_two", {}).get("second") is not False:
         raise E2EFailure("the runner did not report the second PC's account as not halted")
+    twin = milestones.get("agent_of_two", {}).get("id")
+    held = [
+        twin in {item["id"] for item in _cli(pc, "bots", "list")["data"]["items"]}
+        for pc in (home, second_home)
+    ]
+    if held != [False, True]:
+        raise E2EFailure(f"the Delete of agent {twin} on the first PC left it on the two as {held}")
 
     device_id = milestones["paired"]["device_id"]
     devices = {item["id"]: item for item in _cli(home, "remote", "devices")["data"]["items"]}

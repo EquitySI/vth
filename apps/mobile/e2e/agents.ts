@@ -7,7 +7,7 @@ import { requestId } from "../src/api/requestId";
 import { ApiError } from "../src/design/contract/common";
 import { createAgentsClient } from "../src/screens/agents/client";
 import { createSchedulesClient } from "../src/screens/schedules/client";
-import { check, expectRefused, milestone, type Phone } from "./client";
+import { check, expectRefused, milestone, type Phone, type TwoComputers } from "./client";
 
 export async function agentSteps({ transport, chatText }: Phone, e2eBot: string): Promise<void> {
   const botsEnvelope = (await transport.run(argv.botsList())) as Envelope<BotsList>;
@@ -129,4 +129,29 @@ export async function agentSteps({ transport, chatText }: Phone, e2eBot: string)
   milestone("schedules: command refused (403)", { status: command.status, kind: command.kind });
   const removal = await expectRefused(transport, ["bots", "schedules", "delete", "--", e2eBot, added.id]);
   milestone("schedules: delete refused (403)", { status: removal.status, kind: removal.kind });
+}
+
+// Two computers have an agent with the same id. Its page was opened on the first one and the app is on the second one by the
+// time of the press: Delete reaches the first one alone (D-151).
+export async function agentOfTwoSteps({ computers, first, second }: TwoComputers): Promise<void> {
+  const agentsOf = (id: string) => {
+    const link = computers.linkOf(id);
+    check(link !== null, "a computer has no pairing");
+    return createAgentsClient(link.transport);
+  };
+  const [here, there] = [agentsOf(first), agentsOf(second)];
+  const twin = { name: "Phone twin", description: "On both computers.", template: null, harness: null, model: null, level: null };
+  const made = await here.create(twin, requestId());
+  check((await there.create(twin, requestId())).id === made.id, "the two computers gave the agent another id");
+
+  await computers.open(first);
+  const opened = agentsOf(first);
+  await computers.open(second);
+  check(computers.snapshot().current === second, "the app did not turn to the second computer");
+  await opened.remove(made.id, requestId());
+  const isOn = async (agents: typeof here) => (await agents.roster()).some((bot) => bot.id === made.id);
+  const left = { first: await isOn(here), second: await isOn(there) };
+  check(!left.first, "the agent of the first computer is still there");
+  check(left.second, "Delete on the first computer reached the agent of the second one");
+  milestone("agent_of_two", { id: made.id, ...left });
 }
