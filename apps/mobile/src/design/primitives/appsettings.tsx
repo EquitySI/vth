@@ -48,6 +48,7 @@ const TILE_LETTERS = { sm: 6, md: 6.5, lg: 9.5 } as const;
 export function TileChoice<T extends string>({ label, value, options, onChange, size = "md" }: TileChoiceProps<T>) {
   const colors = useColors();
   const { textSize } = useTheme();
+  const t = useT();
   const least = TILE_LETTERS[size] * app.rowTitle * appTextScale[textSize];
   return (
     <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ flexDirection: "row", flexWrap: "wrap", gap: space[3] }}>
@@ -57,6 +58,8 @@ export function TileChoice<T extends string>({ label, value, options, onChange, 
           <Pressable
             key={option.value}
             accessibilityRole="radio"
+            // The drawing has nothing to say, not even its letters.
+            accessibilityLabel={[option.label, option.note].flatMap((text) => (text ? [t(text)] : [])).join(", ")}
             accessibilityState={{ checked: chosen }}
             aria-checked={chosen}
             onPress={() => onChange(option.value)}

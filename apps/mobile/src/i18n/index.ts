@@ -1,5 +1,3 @@
-export { en } from "./en";
-export { vi } from "./vi";
 export {
   I18nProvider,
   LocaleProvider,
@@ -12,5 +10,4 @@ export {
   SUPPORTED_LOCALES,
   type I18nContextValue,
   type Locale,
-  type Translations,
 } from "./types";

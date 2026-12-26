@@ -3,7 +3,8 @@ import { View } from "react-native";
 import { Stack, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { ThemeProvider, useTheme } from "../src/theme/ThemeProvider";
-import { I18nProvider, useI18n } from "../src/i18n";
+import { useT } from "../src/design/i18n";
+import { I18nProvider } from "../src/i18n";
 import { ConnectionProvider, useConnection } from "../src/connection/provider";
 import { SafeTop } from "../src/design/primitives/safetop";
 import { ConnectionBanner } from "../src/screens/app-shell/ConnectionNotice";
@@ -20,7 +21,7 @@ const SHELLED: ReadonlySet<string> = new Set(["(tabs)", "alphas", "datasets", "a
 function RootNavigation() {
   const { state, computers, unreadable } = useConnection();
   const { colors } = useTheme();
-  const { t } = useI18n();
+  const t = useT();
   const segments = useSegments();
 
   // The shape of the shell, not a spinner, until the first check answers (Spec 16 section 17.6). A later check leaves
@@ -61,35 +62,35 @@ function RootNavigation() {
             name="alphas/index"
             options={{
               headerShown: true,
-              title: t.tabs.alphas,
+              title: t("Alphas"),
             }}
           />
           <Stack.Screen
             name="alphas/[name]"
             options={{
               headerShown: true,
-              title: t.tabs.alphaDetail,
+              title: t("Alpha"),
             }}
           />
           <Stack.Screen
             name="alerts"
             options={{
               headerShown: true,
-              title: t.alerts.title,
+              title: t("Alerts"),
             }}
           />
           <Stack.Screen
             name="datasets/index"
             options={{
               headerShown: true,
-              title: t.tabs.datasets,
+              title: t("Datasets"),
             }}
           />
           <Stack.Screen
             name="datasets/[id]"
             options={{
               headerShown: true,
-              title: t.tabs.datasetDetail,
+              title: t("Dataset"),
             }}
           />
         </Stack.Protected>

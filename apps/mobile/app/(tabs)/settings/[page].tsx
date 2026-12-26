@@ -1,6 +1,3 @@
-// A page of Settings: today the screen is one page.
-import { Settings } from "../../../src/screens/settings/Settings";
+import { SettingsRoute } from "../../../src/screens/app-settings/SettingsRoute";
 
-export default function SettingsPageRoute() {
-  return <Settings />;
-}
+export default SettingsRoute;

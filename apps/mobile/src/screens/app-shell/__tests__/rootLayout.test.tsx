@@ -20,7 +20,6 @@ jest.mock("expo/fetch", () => ({ fetch: (url: string, init: { body?: string }) =
 jest.mock("expo-secure-store");
 
 jest.mock("../AppShell", () => ({ AppShell: ({ children }: { children: ReactNode }) => children }));
-jest.mock("../updateNotice", () => ({ UpdateNoticeProvider: ({ children }: { children: ReactNode }) => children }));
 
 const CODE_WRONG = "The code is wrong, used or expired. Make a new one on the computer.";
 const UNPAIRED = "This device was unpaired on the computer. Pair it again.";

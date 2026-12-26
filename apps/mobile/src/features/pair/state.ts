@@ -1,6 +1,7 @@
 // Pairing as a state and a reducer (Spec 30 section 12.8), for the Pair page and for the sheet over Computers: type the
 // address and the code, check the address, pair, and what each failure leaves in the form. Pure.
 
+import type { CodeAnswer } from "../../design/contract/devices";
 import {
   formatCodeInput,
   formatHostPort,
@@ -12,8 +13,6 @@ import {
 } from "./link";
 
 export type PairStep = "enter" | "confirm" | "pairing" | "paired" | "error";
-
-export type CodeAnswer = "wrong" | "used" | "expired";
 
 export type PairFailure =
   /** `link`: from an opened app link rather than a typed address (Spec 30 section 5.7). */

@@ -12,7 +12,6 @@ import { ThemeProvider } from "../../../theme/ThemeProvider";
 
 jest.mock("../AppShell", () => ({ AppShell: ({ children }: { children: ReactNode }) => children }));
 jest.mock("../../../connection/provider", () => ({ useConnection: () => ({ computer: "c1" }) }));
-jest.mock("../updateNotice", () => ({ UpdateNoticeProvider: ({ children }: { children: ReactNode }) => children }));
 
 const page = (name: string) =>
   function Page() {

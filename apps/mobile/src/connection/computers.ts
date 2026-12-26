@@ -31,6 +31,7 @@ export interface ComputersView {
   current: string | null;
   /** The id of the one that is tried before the app turns to it. */
   opening: string | null;
+  /** The last failures of the computer the app is on: what goes wrong with another one is not said of it. */
   recentErrors: readonly DiagnosticError[];
 }
 
@@ -46,18 +47,21 @@ const PAIR_TIMEOUT_MS = 30_000;
 const FULL = `This device keeps at most ${MAX_COMPUTERS} computers. Forget one of them first.`;
 const NOT_KEPT = "The pairing could not be kept on this device. Make a new code and try again.";
 
+const NO_ERRORS: readonly DiagnosticError[] = [];
+
 const dateOf = (text: string | undefined): string => (text !== undefined && !Number.isNaN(Date.parse(text)) ? text : new Date().toISOString());
 
 export class Computers {
   private kept: Kept = { computers: [], current: null };
   private readonly links = new Map<string, ComputerLink>();
   private readonly work = new Map<string, PairedComputer["work"]>();
+  private readonly errors = new Map<string, readonly DiagnosticError[]>();
   /** Tokens a computer refused in this run: an answer of the store from just before does not bring one back. */
   private readonly ended = new Set<string>();
   private readonly seen = new SeenStore();
   private readonly store: ConnectionStore;
   private readonly listeners = new Set<() => void>();
-  private view: ComputersView = { phase: "opening", computers: [], current: null, opening: null, recentErrors: [] };
+  private view: ComputersView = { phase: "opening", computers: [], current: null, opening: null, recentErrors: NO_ERRORS };
   private active = true;
   private online = true;
 
@@ -84,7 +88,8 @@ export class Computers {
       seen: this.seen.of(line.id),
       work: this.links.has(line.id) ? (this.work.get(line.id) ?? null) : null,
     }));
-    this.view = { ...this.view, computers, ...part };
+    const view = { ...this.view, computers, ...part };
+    this.view = { ...view, recentErrors: this.errors.get(view.current ?? "") ?? NO_ERRORS };
     this.listeners.forEach((told) => told());
   }
 
@@ -117,7 +122,10 @@ export class Computers {
       changed: () => this.show(),
       answered: (answer) => this.answered(id, link, answer),
       refused: (error) => void this.refused(id, link, error),
-      failed: (error) => this.show({ recentErrors: [...this.view.recentErrors.slice(-9), error] }),
+      failed: (error) => {
+        this.errors.set(id, [...(this.errors.get(id) ?? []).slice(-9), error]);
+        this.show();
+      },
     });
     return link;
   }
@@ -268,6 +276,7 @@ export class Computers {
     });
     this.take(kept);
     this.seen.drop(id);
+    this.errors.delete(id);
     this.show(this.view.current === id ? { current: kept.current } : {});
     if (pairing) {
       void tellUnpaired(pairing, { timeoutMs: HEALTH_CHECK_TIMEOUT_MS, fetchFn: this.options.fetchFn });

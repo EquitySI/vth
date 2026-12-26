@@ -2,11 +2,12 @@ import { useEffect, useReducer, useRef, type Dispatch } from "react";
 import { Platform } from "react-native";
 import * as Device from "expo-device";
 import { RemoteError } from "../../api/errors";
+import type { CodeAnswer } from "../../design/contract/devices";
 import { normalizeFingerprint } from "../../api/tls";
 import { getEncryptionBadge, type EncryptionBadge } from "../../connection/address";
 import { useConnection } from "../../connection/provider";
 import { normalizeCrockfordCode } from "../../features/pair/link";
-import { initialPair, layoutOf, lockSeconds, nameProblem, pairReducer, type CodeAnswer, type PairAction, type PairState } from "../../features/pair/state";
+import { initialPair, layoutOf, lockSeconds, nameProblem, pairReducer, type PairAction, type PairState } from "../../features/pair/state";
 import { SLOW_AFTER_MS } from "../shared/state";
 
 // One pairing, for the Pair page and for the sheet over Computers: the state of features/pair/state.ts, the confirmed request sent once,
