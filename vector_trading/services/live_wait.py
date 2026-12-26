@@ -25,7 +25,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Final, Literal
 
 from vector_trading.connectors.credentials import AccountDocument
-from vector_trading.connectors.errors import ConnectorError, VenueUnavailable
+from vector_trading.connectors.errors import AuthRequired, ConnectorError, VenueUnavailable
 from vector_trading.connectors.service import AccountRef, ConnectorService, utc_now
 from vector_trading.services import follows
 from vector_trading.services.bots._lock import FileLock
@@ -317,11 +317,10 @@ class Waiting:
         """Whether a live sign-in is stored, newer than one the venue refused (LIV-R19)."""
         if self.refused is not None and (document.authenticated_at or _EPOCH) <= self.refused:
             return False
-        try:
+        with contextlib.suppress(SessionRefused):
             require_sign_in(document, self.clock())
-        except SessionRefused:
-            return False
-        return True
+            return True
+        return False
 
     def _asked(self) -> tuple[Plan, datetime]:
         """The plan and the options of the standing request, and its time. A comeback runs exactly
@@ -495,6 +494,8 @@ class Waiting:
                 while (left := until - self.monotonic()) > 0:
                     await asyncio.sleep(0)  # a call that was left ends here
                     self.sleep(min(left, 1.0))
+                if not self._signed_in(stored(self.desk, self.ref)):
+                    raise AuthRequired()  # it ended while this waited: the venue is not asked
 
             async with self.connect(lambda: True) as service:
                 lent = _Lent(self.journal, call)
@@ -524,9 +525,9 @@ class Waiting:
 
     def _read(self, work: Work, seconds: float) -> tuple[str, Any]:
         """Run ``work`` and look at the session meanwhile; leave it when it takes too long."""
-        call = Call(work, "live-read")
         looked = self.monotonic()
         deadline = looked + seconds
+        call = Call(work, "live-read")
         try:
             while not call.done.wait(0.05):
                 now = self.monotonic()
@@ -581,11 +582,11 @@ class Waiting:
             until = self.monotonic() + pause
             while (left := until - self.monotonic()) > 0:
                 self._pause(min(left, _LOOK_EVERY))
-                self.look()
+                if not self._signed_in(self.look()):
+                    return
         if pause is None or self.pauses.over():
-            raise Ended(
-                FAILING, "the venue gave no good answer for 24 hours. Nothing is sent.", code
-            )
+            said = "the venue gave no good answer for 24 hours. Nothing is sent."
+            raise Ended(FAILING, said, code)
 
     # -- the end of a session for an error: the runner has the words --
 

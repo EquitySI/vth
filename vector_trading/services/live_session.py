@@ -370,8 +370,8 @@ class _Runner(Waiting):
                     clock=self.clock,
                 )
 
-        call = Call(work, "live-bar")
         deadline = self.monotonic() + self.options.bar_timeout
+        call = Call(work, "live-bar")
         asked = False
         while not call.done.wait(0.05):
             now = self.monotonic()
