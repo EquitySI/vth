@@ -239,7 +239,13 @@ class MayLackMarketData(Protocol):
 
 @runtime_checkable
 class RemembersOrders(Protocol):
-    """A connector whose venue keeps no client id: it is told the orders this home sent."""
+    """A connector that cannot read the core's ids off the venue: it is told the orders this home
+    sent. DNSE keeps no client id; Binance and OKX get a shortened one.
+
+    One with ``names_by_client_id = True`` works the shortened id out of the core's id. It is told
+    every order this home handed over, also one without an answer, whose venue id is then ``""``.
+    Any other is told the orders the venue acknowledged, each venue id once.
+    """
 
     def remember_orders(self, orders: Mapping[str, tuple[str, OrderRequest]]) -> None:
         """Client id -> (the venue's order id, the order as it was sent)."""
@@ -1190,13 +1196,17 @@ class ConnectorService:
         return connector, document
 
     def _remember_orders(self, connector: Connector, ref: AccountRef) -> None:
-        """Tell a connector whose venue keeps no client id which orders this home sent.
+        """Tell a connector that asks for them the orders this home sent (``RemembersOrders``).
 
-        The source is the order audit: a real submit with the venue's acknowledgement. A venue id
-        that several client ids were acknowledged with belongs to the last of them (a sandbox may
-        start its numbers again), and a row that is not an order is no evidence.
+        For a venue that keeps no client id the source is the order audit: a real submit with the
+        venue's acknowledgement. A venue id that several client ids were acknowledged with belongs
+        to the last of them (a sandbox may start its numbers again), and a row that is not an order
+        is no evidence.
         """
         if not isinstance(connector, RemembersOrders):
+            return
+        if getattr(connector, "names_by_client_id", False):
+            connector.remember_orders(self._handed_over_orders(ref))
             return
         owner: dict[str, tuple[str, OrderRequest]] = {}
         for row in self.audit(ref.key).read():
@@ -1216,6 +1226,42 @@ class ConnectorService:
         connector.remember_orders(
             {order_id: (venue_id, order) for venue_id, (order_id, order) in owner.items()}
         )
+
+    def _handed_over_orders(self, ref: AccountRef) -> dict[str, tuple[str, OrderRequest]]:
+        """Every order this home handed over: client id -> (the venue's id or ``""``, the order).
+
+        The send journal has an order before it is sent, so a fill that another process reads
+        meanwhile has its name; the order audit has those from before the journal. Only names come
+        from here: a file that cannot be read is logged and never stops a read or a cancel. The
+        account lock is not taken: a read must not wait for a submit.
+        """
+
+        def read(source: Callable[[], T], nothing: T) -> T:
+            try:
+                return source()
+            except (ConnectorConfigError, OSError, ValueError, RecursionError) as exc:
+                logger.warning(
+                    "%s: the sent orders could not all be read (%s); an order id may show as the "
+                    "venue has it",
+                    ref.key,
+                    type(exc).__name__,
+                )
+                return nothing
+
+        rows: list[dict[str, Any]] = read(self.audit(ref.key).read, [])
+        journal: dict[str, Reservation] = read(self.send_journal(ref.key).read, {})
+        acks = {
+            str(row.get("client_order_id")): row["result"].get("venue_order_id")
+            for row in rows
+            if row.get("action") == "submit" and isinstance(row.get("result"), dict)
+        }
+        orders: dict[str, tuple[str, OrderRequest]] = {}
+        for order_id, sent in reservations(journal, rows).items():
+            with contextlib.suppress(ConnectorConfigError):
+                order = _order_request(sent.request or {})
+                if order.client_order_id == order_id:
+                    orders[order_id] = (str(acks.get(order_id) or ""), order)
+        return orders
 
     # ------------------------------------------------------------------ accounts
 
@@ -2120,7 +2166,8 @@ class ConnectorService:
                 "live_enabled is set" if document.live_enabled else "live_enabled is not set",
                 ConnectorConfigError(
                     f"account '{ref.key}' is {document.environment.value} and not enabled. Run "
-                    f"'vth connectors enable {ref.key} --max-order-value N' to allow real orders.",
+                    f"'vth connectors enable {ref.key} --max-order-value N --caps-currency C' to "
+                    "allow real orders.",
                     field="live_enabled",
                 ),
             )
@@ -2132,7 +2179,7 @@ class ConnectorService:
             f"cap {cap}" if cap is not None else "no max_order_value is set",
             ConnectorConfigError(
                 f"account '{ref.key}' has no max_order_value; a real order needs a cap. Run "
-                f"'vth connectors enable {ref.key} --max-order-value N'.",
+                f"'vth connectors enable {ref.key} --max-order-value N --caps-currency C'.",
                 field="max_order_value",
             ),
         )
@@ -2557,7 +2604,8 @@ class ConnectorService:
                 "live_enabled was cleared before the send",
                 ConnectorConfigError(
                     f"account '{ref.key}' was disabled before order {request.client_order_id} "
-                    f"was sent. Run 'vth connectors enable {ref.key} --max-order-value N'.",
+                    f"was sent. Run 'vth connectors enable {ref.key} --max-order-value N "
+                    "--caps-currency C'.",
                     field="live_enabled",
                 ),
             )

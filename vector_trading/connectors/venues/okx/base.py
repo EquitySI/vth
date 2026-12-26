@@ -129,6 +129,8 @@ class OkxBase(VenueBase):
     """The OKX v5 spot flow both halves inherit; never registered on its own."""
 
     contract_revision = 2
+    #: ``remember_orders`` needs the core's ids alone: see ``_name``.
+    names_by_client_id = True
     #: Complete host table and markers, shared by both halves (C14); a half never narrows them.
     hosts = HOSTS
     sandbox_headers = MARKERS
@@ -150,7 +152,9 @@ class OkxBase(VenueBase):
         self._instruments: dict[str, Instrument] = {}
         self._instruments_at: datetime | None = None
         self._records: dict[str, _Record] = {}
+        #: The id at OKX -> the core's id, but for the ids that two core ids share.
         self._reverse: dict[str, str] = {}
+        self._shared_ids: set[str] = set()
         self._order_ids: dict[tuple[str, str], str] = {}
         self._symbols_seen: set[str] = set()
         #: Human-readable notes from the last ``account()`` (for example unpriced balances).
@@ -478,19 +482,38 @@ class OkxBase(VenueBase):
 
     # ------------------------------------------------------------------ orders
 
+    def remember_orders(self, orders: Mapping[str, tuple[str, OrderRequest]]) -> None:
+        """Take the orders of this home, whichever process sent them, by their core ids."""
+        for core_id in orders:
+            self._name(core_id)
+
+    def _name(self, core_id: str) -> None:
+        """Let the id that OKX got for ``core_id`` stand for it (``venue_client_order_id``).
+
+        When two core ids share one id at OKX, no answer tells them apart: that id then stays as
+        OKX gives it, in whatever order the two came.
+        """
+        venue_id = venue_client_order_id(core_id)
+        known = self._reverse.setdefault(venue_id, core_id)
+        if known != core_id and venue_id not in self._shared_ids:
+            self._shared_ids.add(venue_id)
+            logger.warning("okx: two orders share one id at the venue; it is shown as it is")
+
     def _core_id(self, venue_id: str) -> str:
+        if venue_id in self._shared_ids:
+            return venue_id
         return self._reverse.get(venue_id, venue_id)
 
     def _core_id_for_fill(self, row: Mapping[str, Any]) -> str:
         venue_cid = str(row.get("clOrdId") or "")
-        if venue_cid:
+        if venue_cid.strip():
             return self._core_id(venue_cid)
         symbol = str(row.get("instId") or "")
         ord_id = str(row.get("ordId") or "")
         return self._order_ids.get((symbol, ord_id), ord_id)
 
-    def _remember(self, core_id: str, symbol: str, venue_id: str, ord_id: str | None) -> None:
-        self._reverse[venue_id] = core_id
+    def _remember(self, core_id: str, symbol: str, ord_id: str | None) -> None:
+        self._name(core_id)
         self._symbols_seen.add(symbol)
         if ord_id:
             self._order_ids[(symbol, ord_id)] = core_id
@@ -643,7 +666,7 @@ class OkxBase(VenueBase):
         self._records[order.client_order_id] = _Record(
             order.content_key(), ack, order.symbol, venue_id
         )
-        self._remember(order.client_order_id, order.symbol, venue_id, ack.venue_order_id)
+        self._remember(order.client_order_id, order.symbol, ack.venue_order_id)
         return replace(ack, duplicate=duplicate)
 
     async def _place(self, order: OrderRequest, venue_id: str, ord_type: str) -> OrderAck:
@@ -851,6 +874,11 @@ class OkxBase(VenueBase):
             return FillsPage(fills=(), cursor=cursor)
         new_cursor = fills_cursor(*self._fill_key(page[-1]))
         fills = tuple(parse_fill(row, self._core_id_for_fill(row)) for row in page)
+        if not all(n.is_finite() for fill in fills for n in (fill.qty, fill.price, fill.fee)):
+            raise VenueUnavailable(
+                "OKX returned a fill whose amount is not a number; no fill is skipped, so the call "
+                "stops. Retry later or report the fill."
+            )
         return FillsPage(fills=fills, cursor=new_cursor)
 
     # ------------------------------------------------------------------ doctor
