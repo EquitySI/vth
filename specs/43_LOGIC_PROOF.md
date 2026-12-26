@@ -298,6 +298,9 @@ reference, which needs Java.
    the first time takes minutes.
 6. A rule, a generator, a time limit or an outcome count is never weakened to get a pass. A rule that
    the code breaks is a bug: fix it, or mark it `known_broken` with the link of an open issue.
+7. Each pytest suite of a manifest has the option `-o faulthandler_timeout=0`. Every other pytest run
+   prints all stacks when a test takes over 120 s; with Python 3.11 to 3.13 that print can crash the
+   worker, and the gate would call the rule broken. The time limits of the gate stay as they are.
 
 A pull request that changes a proved file holds the `## Logic proof` section that `make logic-full`
 prints, unchanged.

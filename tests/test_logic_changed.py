@@ -13,6 +13,8 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -303,3 +305,19 @@ def test_every_manifest_is_known_and_covers_files_that_exist() -> None:
     for name, manifest in known.items():
         globs = globs_of(name, manifest["covered"])
         assert [g for g in globs if not any(matches(file, g) for file in listed)] == [], name
+
+
+def test_no_pytest_suite_of_the_gate_prints_stacks() -> None:
+    """The stack print of a slow test can crash Python 3.11 to 3.13, and the gate then calls the rule
+    broken. Every other pytest run keeps it."""
+    suites = [
+        suite["command"]
+        for manifest in manifests().values()
+        for suite in manifest["tests"]
+        if suite["results"] == "pytest" or "pytest" in suite["command"]
+    ]
+    assert suites
+    for command in suites:
+        assert ("-o", "faulthandler_timeout=0") in pairwise(command), command
+    options = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert options["tool"]["pytest"]["ini_options"]["faulthandler_timeout"] == 120
