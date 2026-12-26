@@ -172,7 +172,7 @@ describe("one computer", () => {
   it("sends no command of an https pairing in a build that cannot check the certificate", async () => {
     secureItems(kept({ ...DESK, scheme: "https", fp: "ab".repeat(32) }));
     const connection = await start(null as never);
-    await expect(connection.current.transport!.run(["version"])).rejects.toMatchObject({ kind: "NETWORK" });
+    await act(async () => void (await expect(connection.current.transport!.run(["version"])).rejects.toMatchObject({ kind: "NETWORK" })));
   });
 });
 
