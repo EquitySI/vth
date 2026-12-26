@@ -246,13 +246,23 @@ def test_five_orders_known_and_four_known() -> None:
             (2, n) for n in range(1, 6)
         ]
         assert orders(world, "settled") == [(1, 4)]
+        assert shown(world, 1) == ["deciding", "unsettled", "failed"]
+
+
+def shown(world: World, bar: int) -> list[str]:
+    """What the state file said of ``bar``, without repeats."""
+    said = [event.said[1] for event in world.book.events
+            if event.what == "state" and event.bar == bar]  # fmt: skip
+    return [state for n, state in enumerate(said) if n == 0 or state != said[n - 1]]
 
 
 def test_a_crash_after_order_three_of_five() -> None:
-    """LIV-R14: ids 1 to 3 once each, 4 and 5 never, the next bar gets new ids."""
+    """LIV-R14: ids 1 to 3 once each, 4 and 5 never, the next bar gets new ids. The bar that was cut
+    off is ``failed`` once its orders are known."""
     with played(Story(KILLED, orders=5, bars=2)) as world:
         every_rule(world)
         assert orders(world, "submit") == [(1, 1), (1, 2), (1, 3)] + [(2, n) for n in range(1, 6)]
+        assert (shown(world, 1), shown(world, 2)) == (["deciding", "failed"], ["deciding", "done"])
 
 
 def test_the_venue_is_back_in_time_and_too_late() -> None:
