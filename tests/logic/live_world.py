@@ -140,7 +140,7 @@ class World:
 
     def __init__(self, story: Story, home: Path, *, killed: bool = False) -> None:
         self.story, self.home, self.killed = story, home, killed
-        self.end = story.bars * HOUR + 2400
+        self.end = story.bars * HOUR + 4500
         self.book = Book()
         self.dead = False
         self.stop: dict[str, Any] | None = None
@@ -200,7 +200,12 @@ class World:
             self.note("trouble", said=f"{name}: {what}")
         if what == "dies before":
             self.die()
-        yield what
+        try:
+            yield what
+        except Exception:
+            if what == "dies after":  # the answer was an error, and nobody hears that either
+                self.die()
+            raise
         if what == "dies after":
             self.die()
 
