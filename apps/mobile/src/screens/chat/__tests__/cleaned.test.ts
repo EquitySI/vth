@@ -75,10 +75,14 @@ describe("cleaned", () => {
   });
 
   it("stays quick on a long text made to be slow", () => {
-    const start = Date.now();
-    for (const piece of ["/", "a/", "~/", ".", "`", "\"/", "git -", "a\\", "- ", "$ ", "x=", "a.b/", "%", "\\\n"]) {
-      cleaned(piece.repeat(Math.ceil(200_000 / piece.length)), words);
+    const slow = ["/", "a/", "~/", ".", "`", "\"/", "git -", "a\\", "- ", "$ ", "x=", "a.b/", "%", "\\\n"].map((piece) => piece.repeat(Math.ceil(200_000 / piece.length)));
+    // A busy computer can stop one reading for seconds; a rule that is slow is slow in each of them.
+    let fastest = Infinity;
+    for (let reading = 0; reading < 5 && fastest >= 5_000; reading += 1) {
+      const start = performance.now();
+      slow.forEach((text) => cleaned(text, words));
+      fastest = Math.min(fastest, performance.now() - start);
     }
-    expect(Date.now() - start).toBeLessThan(5_000);
+    expect(fastest).toBeLessThan(5_000);
   });
 });

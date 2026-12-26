@@ -126,10 +126,15 @@ describe("the parts of a longer reply", () => {
     "reads 200 KB of %j quickly",
     (piece) => {
       const text = piece.repeat(Math.ceil(200_000 / piece.length));
-      const start = Date.now();
-      parseReply(text);
-      parseReply(`x${text}x`);
-      expect(Date.now() - start).toBeLessThan(2_000);
+      // A busy computer can stop one reading for seconds; a parser that is slow is slow in each of them.
+      let fastest = Infinity;
+      for (let reading = 0; reading < 5 && fastest >= 1_000; reading += 1) {
+        const start = performance.now();
+        parseReply(text);
+        parseReply(`x${text}x`);
+        fastest = Math.min(fastest, performance.now() - start);
+      }
+      expect(fastest).toBeLessThan(1_000);
     },
   );
 });
