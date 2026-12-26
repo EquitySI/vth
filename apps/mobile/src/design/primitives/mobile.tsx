@@ -4,6 +4,7 @@ import { app, borderWidth, layout, radius, space, target } from "../tokens/token
 import { Button, Checkbox } from "./controls";
 import { useInCard, InGroupCardContext } from "./grouped";
 import { Icon, type IconName } from "./icons";
+import { RowLine } from "./spoken";
 import { InkContext, MONO, SCRIM, shadow, size as scale, useColors, weight as weights } from "./theme";
 
 // The pieces of the phone and tablet look: a labelled section, a grouped list of rows, a status dot with its word,
@@ -208,14 +209,14 @@ export function GroupList({ label, rows }: { label: string; rows: readonly Group
                 {row.title}
               </NativeText>
               {row.second ? (
-                <NativeText numberOfLines={row.wrap ? 2 : 1} style={{ color: colors.text.muted, fontSize: scale.md }}>
+                <RowLine numberOfLines={row.wrap ? 2 : 1} style={{ color: colors.text.muted, fontSize: scale.md }}>
                   {row.second}
-                </NativeText>
+                </RowLine>
               ) : null}
               {row.meta ? (
-                <NativeText numberOfLines={row.wrap ? 2 : 1} style={{ color: colors.text.muted, fontSize: scale.sm }}>
+                <RowLine numberOfLines={row.wrap ? 2 : 1} style={{ color: colors.text.muted, fontSize: scale.sm }}>
                   {row.meta}
-                </NativeText>
+                </RowLine>
               ) : null}
             </View>
             {row.value ? <NativeText style={{ color: colors.text.muted, flexShrink: 1, fontSize: scale.md, maxWidth: "60%", textAlign: "right" }}>{row.value}</NativeText> : null}

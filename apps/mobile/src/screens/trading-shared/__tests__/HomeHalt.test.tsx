@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react-native";
 import { useMemo } from "react";
+import { createHttpTransport } from "../../../api/http";
 import { createLiveApi } from "../../../api/live";
 import type { LiveAccount } from "../../../design/contract/overview";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
@@ -18,7 +19,7 @@ const ACCOUNTS: LiveAccount[] = [
   { key: "binance-sandbox:main", environment: "SANDBOX", status: "halted" },
 ];
 
-function Home({ pc, onOpen = jest.fn() }: { pc: Pc; onOpen?: (address: string) => void }) {
+function Home({ pc, onOpen = jest.fn() }: { pc: Pick<Pc, "transport">; onOpen?: (address: string) => void }) {
   const api = useMemo(() => createLiveApi(pc.transport, "Kim's phone"), [pc]);
   const halt = useHalt(api);
   return (
@@ -30,7 +31,10 @@ function Home({ pc, onOpen = jest.fn() }: { pc: Pc; onOpen?: (address: string) =
 
 const halts = (pc: Pc) => pc.sent().filter((argv) => wordsOf(argv) === "connectors halt");
 
-afterEach(cleanup);
+afterEach(async () => {
+  await cleanup();
+  jest.useRealTimers();
+});
 
 describe("Halt on Home", () => {
   it("offers Halt on every account that is not halted, and only there", async () => {
@@ -101,6 +105,30 @@ describe("Halt on Home", () => {
     expect(screen.queryByText("2 accounts halted")).toBeNull();
     // The failed halt did not mark the account: it still offers Halt.
     expect(screen.getAllByRole("button", { name: /^Halt binance:main$/ }).length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ["the connection drops", () => Promise.reject(new Error("fetch failed: The network connection was lost."))],
+    ["the PC does not answer in time", (signal: AbortSignal) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("Aborted"))))],
+    ["the answer breaks off", () => Promise.resolve({ ok: true, status: 200, headers: { get: () => null }, json: () => new Promise(() => undefined) })],
+  ])("HALT-R1 sends one halt for each press when %s, and none by itself", async (_name, answer) => {
+    jest.useFakeTimers();
+    const sent: string[] = [];
+    const fetchFn = ((_url: string, init: { body: string; signal: AbortSignal }) => {
+      sent.push(init.body);
+      return answer(init.signal);
+    }) as unknown as typeof fetch;
+    await renderIn(<Home pc={{ transport: createHttpTransport({ baseUrl: "http://pc:8765", fetchFn }) }} />);
+    await fireEvent.press(screen.getByRole("button", { name: /^Halt binance:main$/ }));
+    await fireEvent.press(screen.getAllByRole("button", { name: /^Halt binance:main$/ }).at(-1)!);
+    await act(async () => jest.advanceTimersByTimeAsync(600_000));
+
+    expect(screen.getByText("The halt of binance:main is not confirmed")).toBeTruthy();
+    expect(sent).toHaveLength(1);
+
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    await act(async () => jest.advanceTimersByTimeAsync(600_000));
+    expect(sent).toHaveLength(2);
   });
 
   it("sends nothing but a halt: every argv is a read or `connectors halt`", async () => {

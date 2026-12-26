@@ -206,7 +206,7 @@ describe("Halt on the account, as NEXT-35 had it", () => {
     await open("binance:main", pc);
     await halt();
     await confirm();
-    expect(screen.getByText("binance:main was not halted")).toBeTruthy();
+    expect(screen.getByText("The halt of binance:main is not confirmed")).toBeTruthy();
     expect(screen.getByText(/Cannot reach the PC\./)).toBeTruthy();
     expect(screen.getByText("Trading enabled")).toBeTruthy();
   });
@@ -232,7 +232,7 @@ describe("Halt on the account, as NEXT-35 had it", () => {
     await open("binance:main", pc);
     await halt();
     await confirm();
-    expect(screen.getByText("binance:main was not halted")).toBeTruthy();
+    expect(screen.getByText("The halt of binance:main is not confirmed")).toBeTruthy();
     expect(screen.queryByText(/refused until someone resumes it/)).toBeNull();
   });
 

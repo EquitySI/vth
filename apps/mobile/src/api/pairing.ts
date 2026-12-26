@@ -1,5 +1,6 @@
 import { RemoteError } from "./errors";
-import { formatBaseUrl, selectFetch } from "./http";
+import { formatBaseUrl, networkError, readJson, selectFetch } from "./http";
+import { sendRead } from "./reads";
 import { normalizeFingerprint } from "./tls";
 import type { Pairing } from "../connection/store";
 
@@ -177,7 +178,7 @@ export async function me(
     controller.abort();
   }, timeoutMs);
 
-  try {
+  const ask = async (): Promise<MeResponse> => {
     const response = await fetchFn(`${base}/api/v1/remote/me`, {
       method: "GET",
       headers: {
@@ -187,31 +188,27 @@ export async function me(
       signal: controller.signal,
       redirect: "error",
     });
-
-    clearTimeout(timer);
-
     if (response.status === 401) {
       throw new RemoteError("UNAUTHORIZED", "This phone was unpaired on the PC. Pair it again.", 401);
     }
-
     if (!response.ok) {
       throw new RemoteError("SERVER", `me request failed with status ${response.status}`, response.status);
     }
+    return (await readJson(response, controller.signal)) as MeResponse;
+  };
 
-    try {
-      return (await response.json()) as MeResponse;
-    } catch {
-      throw new RemoteError("BAD_RESPONSE", "Invalid JSON response from me endpoint", response.status);
-    }
+  try {
+    return await sendRead(ask, controller.signal);
   } catch (err: any) {
-    clearTimeout(timer);
     if (err instanceof RemoteError) {
       throw err;
     }
     if (timedOut) {
       throw new RemoteError("TIMEOUT", "Request to me timed out");
     }
-    throw new RemoteError("NETWORK", err.message || "Failed to reach server");
+    throw networkError(err, "Failed to reach server");
+  } finally {
+    clearTimeout(timer);
   }
 }
 

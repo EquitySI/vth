@@ -7,7 +7,7 @@ import { appRouteOf } from "../../../features/alerts/links";
 const APP = join(__dirname, "../../../../app");
 
 const FILES: Record<string, string[]> = {
-  "/(tabs)/index": ["(tabs)/index.tsx"],
+  "/(tabs)": ["(tabs)/index.tsx"],
   "/(tabs)/paper": ["(tabs)/paper.tsx"],
   "/(tabs)/connectors": ["(tabs)/connectors.tsx"],
   "/(tabs)/runs/[id]": ["(tabs)/runs/[id].tsx", "(tabs)/runs/[id]/index.tsx"],
@@ -15,7 +15,7 @@ const FILES: Record<string, string[]> = {
 
 describe("the link table of 14.9", () => {
   it.each([
-    ["/", "/(tabs)/index"],
+    ["/", "/(tabs)"],
     ["/paper", "/(tabs)/paper"],
     ["/connectors?account=binance:main", "/(tabs)/connectors"],
     ["/runs/r_5a0b9c12", "/(tabs)/runs/[id]"],

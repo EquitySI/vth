@@ -164,6 +164,23 @@ describe("the chat in the panel", () => {
     expect(await screen.findByText("The alerts first.")).toBeTruthy();
   });
 
+  it("SEND-R1 sends one message for two quick taps on Send, and stops nothing", async () => {
+    await draw(1200);
+    await screen.findByText("Good morning. Three things need you.");
+    await fireEvent.changeText(screen.getByLabelText("Message"), "What first?");
+
+    const button = screen.getByRole("button", { name: "Send" });
+    await act(async () => {
+      // Both presses are handled before the panel is drawn again.
+      button.props.onClick?.();
+      button.props.onClick?.();
+    });
+    await fireEvent.press(screen.getByRole("button", { name: /^(Sending|Stop)$/ }));
+
+    expect(streams.streamed()).toHaveLength(1);
+    expect(streams.cancels).not.toHaveBeenCalled();
+  });
+
   it("opens the chat in Chat", async () => {
     await draw(1200);
     await screen.findByText("Good morning. Three things need you.");
