@@ -42,7 +42,7 @@ const NOTHING: Record<ActivityFilter, { title: string; text: string }> = {
 };
 
 /** An older vth tells its alerts only. */
-export const ALERTS_ONLY = "What agents did is in their chats.";
+const ALERTS_ONLY = "What agents did is in their chats.";
 
 function rowOf(item: ActivityItem, now: Date, props: ActivityViewProps): GroupRow {
   const words = wordsOf(item);

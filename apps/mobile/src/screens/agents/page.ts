@@ -75,7 +75,7 @@ export function deleteText(name: string, computer: string, schedules: number): s
 
 /** The most the computer takes. */
 export const NAME_LIMIT = 64;
-export const DESCRIPTION_LIMIT = 500;
+const DESCRIPTION_LIMIT = 500;
 
 export const HYPHEN = "Start with a letter or a digit, not with a hyphen.";
 

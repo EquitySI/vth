@@ -150,6 +150,19 @@ describe("New schedule", () => {
     expect(pc.changes()).toHaveLength(1);
   });
 
+  it("asks for the next runs again when Create is pressed after they did not come", async () => {
+    pc.answers.set("bots schedules preview", () => ({ ok: false, schema: "vt.error.v1", error: { code: "INTERNAL", message: "It did not work.", details: {} } }));
+    await fill(null);
+    expect(screen.getByText("It did not work.")).toBeTruthy();
+    pc.answers.delete("bots schedules preview");
+    await press("Create");
+    await wait(500);
+    expect(pc.changes()).toEqual([]);
+    expect(screen.queryByText("It did not work.")).toBeNull();
+    await press("Create");
+    expect(pc.changes()).toHaveLength(1);
+  });
+
   it("does not offer the chief of staff or a department head", async () => {
     await open(pc, `${LIST}?add=1`);
     await fireEvent.press(screen.getByLabelText("Agent"));

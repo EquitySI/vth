@@ -131,6 +131,8 @@ interface AddPlaceProps {
 function AddPlace({ client, open, agents, onReadAgain, onAdded, onClose }: AddPlaceProps) {
   const [form, setForm] = useState<ScheduleForm | null>(null);
   const [asked, setAsked] = useState(open);
+  /** Counts the presses of Create after the next runs did not come: each asks for them again. */
+  const [again, setAgain] = useState(0);
   // Opened from an agent's page it is for that agent, whatever was typed before.
   if (asked !== open) {
     setAsked(open);
@@ -176,7 +178,7 @@ function AddPlace({ client, open, agents, onReadAgain, onAdded, onClose }: AddPl
       clearTimeout(timer);
       controller.abort();
     };
-  }, [client, wanted]);
+  }, [client, wanted, again]);
 
   if (open === null || form === null) {
     return null;
@@ -185,6 +187,9 @@ function AddPlace({ client, open, agents, onReadAgain, onAdded, onClose }: AddPl
     const step = nextStep(form, said);
     if (step.is === "fix") {
       put({ tried: true, asking: false });
+      if (form.preview.is === "refused") {
+        setAgain((count) => count + 1);
+      }
       return;
     }
     if (step.is === "ask") {

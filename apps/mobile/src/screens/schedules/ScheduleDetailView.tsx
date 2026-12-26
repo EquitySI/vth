@@ -34,7 +34,7 @@ import { RANGES, timelineOf, type RunRange } from "./timeline";
 // asks first. A command schedule is only read here: no switch, no Run now, and its log stays on the computer.
 
 /** Runs shown first, and added by "Show more". */
-export const RUN_ROWS = 20;
+const RUN_ROWS = 20;
 
 const TONE: Record<string, DotTone> = { success: "success", warning: "warning", danger: "danger", info: "info" };
 

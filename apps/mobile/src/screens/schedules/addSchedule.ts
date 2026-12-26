@@ -13,7 +13,7 @@ import type { NewSchedule, SchedulesClient, SchedulesData } from "./client";
 
 /** The most a task holds. */
 export const TASK_LIMIT = 8_000;
-export const TASK_BYTES = 32_768;
+const TASK_BYTES = 32_768;
 export const NAME_LIMIT = 64;
 export const MIN_INTERVAL_MINUTES = 5;
 /** More runs a day than this ask first (D-87). */

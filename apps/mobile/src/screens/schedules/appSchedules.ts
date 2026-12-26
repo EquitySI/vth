@@ -49,7 +49,7 @@ export const isOn = (item: Pick<ScheduleInfo, "enabled" | "status">): boolean =>
 export const canSwitch = (item: Pick<ScheduleInfo, "kind" | "status">): boolean => !isCommand(item) && item.status !== "done";
 
 /** Its last run went wrong. */
-export const needsLook = (item: Pick<ScheduleInfo, "last_run">): boolean => lastWord(item) !== null;
+const needsLook = (item: Pick<ScheduleInfo, "last_run">): boolean => lastWord(item) !== null;
 
 /** The state of a schedule in one word with a dot; the word alone says it. */
 export function stateOf(item: ScheduleInfo, now: Date): { tone: DotTone; word: string } {

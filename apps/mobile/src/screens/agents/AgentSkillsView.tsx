@@ -9,7 +9,7 @@ import { bodyOf } from "./memory";
 // The skills of an agent, opened from its settings: every skill it can use with where it comes from and a switch for this
 // agent. A row opens the text of the skill. One that another of the same name stands in for, or that cannot be used, says so.
 
-export const SOURCE_WORD: Record<BotSkillInfo["source"], string> = { own: "Own", shared: "Shared", builtin: "Built in" };
+const SOURCE_WORD: Record<BotSkillInfo["source"], string> = { own: "Own", shared: "Shared", builtin: "Built in" };
 const OVERRIDDEN_WORD: Record<BotSkillInfo["source"], string> = { own: "Replaced by its own", shared: "Replaced by the shared one", builtin: "Replaced by the built in one" };
 const RANK: Record<BotSkillInfo["source"], number> = { own: 0, shared: 1, builtin: 2 };
 
@@ -17,7 +17,7 @@ const RANK: Record<BotSkillInfo["source"], number> = { own: 0, shared: 1, builti
 export const skillKey = (skill: Pick<BotSkillInfo, "source" | "name">): string => `${skill.source} ${skill.name}`;
 
 /** Its own first, then the shared ones, then those built in; by name inside. */
-export function foundSkills(skills: readonly BotSkillInfo[], query: string): BotSkillInfo[] {
+function foundSkills(skills: readonly BotSkillInfo[], query: string): BotSkillInfo[] {
   const needle = query.trim().toLowerCase();
   return skills
     .filter((skill) => needle === "" || skill.name.toLowerCase().includes(needle) || skill.description.toLowerCase().includes(needle))
