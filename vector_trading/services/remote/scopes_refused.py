@@ -46,14 +46,51 @@ DISTRIBUTED_REFUSED: frozenset[str] = frozenset(
     }
 )
 
-#: The agent page's needs, skill switches, share requests (UX11-12) and avatar (UX11-13) stay at
-#: the PC.
+#: Departments, an agent's department, files, commands and secrets stay at the PC, and so do
+#: changing and deleting a schedule and the agent page's needs and share requests (UX11-12). What a
+#: phone may set up of an agent is ``scopes_agents.AGENT_SETUP``.
 AGENTS_REFUSED: frozenset[str] = frozenset(
     {
-        "bots avatar",
+        "departments show",
+        "departments create",
+        "departments edit",
+        "departments delete",
+        "bots move",
+        "bots agent show",
+        "bots agent set",
+        "bots agent reset",
+        "bots soul reset",
+        "bots profile show",
+        "bots templates show",
+        "bots shared-skills list",
+        "bots shared-skills show",
+        "bots shared-skills set",
+        "bots shared-skills delete",
+        "bots migrate",
+        "bots skills set",
+        "bots skills delete",
+        "bots memory set",
+        "bots memory append",
+        "bots memory delete",
+        "bots files list",
+        "bots files read",
+        "bots files write",
+        "bots files delete",
+        "bots audit",
+        "bots schedules board",
+        "bots schedules config",
+        "bots schedules delete",
+        "bots schedules edit",
+        "bots schedules run-due",
+        "bots schedules daemon",
+        "bots schedules log",
+        "bots commands add",
+        "bots commands list",
+        "bots commands remove",
+        "bots secrets set",
+        "bots secrets list",
+        "bots secrets delete",
         "bots needs",
-        "bots skills enable",
-        "bots skills disable",
         "bots shared-skills request",
         "bots shared-skills pending",
         "bots shared-skills approve",

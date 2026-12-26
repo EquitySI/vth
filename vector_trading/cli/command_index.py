@@ -148,6 +148,14 @@ COMMANDS: dict[str, Entry] = {
         deprecated=False,
         panel=None,
     ),
+    "activity": Entry(
+        modules=("activity",),
+        help="Read what happened: the alerts, and what agents finished, failed or ask.",
+        short_help=None,
+        hidden=False,
+        deprecated=False,
+        panel=None,
+    ),
     "alphas": Entry(
         modules=("alphas",),
         help="The alpha files: list, show, create, edit, lint.",
@@ -247,6 +255,14 @@ COMMANDS: dict[str, Entry] = {
     "chat": Entry(
         modules=("chat",),
         help="Chat with coding agent CLI harnesses.",
+        short_help=None,
+        hidden=False,
+        deprecated=False,
+        panel=None,
+    ),
+    "usage": Entry(
+        modules=("usage",),
+        help="Tokens and cost of the chat turns.",
         short_help=None,
         hidden=False,
         deprecated=False,

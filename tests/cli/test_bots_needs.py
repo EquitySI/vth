@@ -22,8 +22,6 @@ from vector_trading.services.settings import load_settings
 
 NEW_COMMANDS = (
     ["bots", "needs", "analyst"],
-    ["bots", "skills", "enable", "analyst", "schedules"],
-    ["bots", "skills", "disable", "analyst", "schedules"],
     ["bots", "shared-skills", "request", "analyst", "notes"],
     ["bots", "shared-skills", "pending"],
     ["bots", "shared-skills", "approve", "sr_000000000000"],

@@ -181,6 +181,15 @@ export function isChatSend(argv: string[]): boolean {
   return argv[0] === "chat" && argv[1] === "send";
 }
 
+/** The body of a call. A field that was not given is not in it: the PC refuses even an empty `stdin` where none belongs. */
+function callBody(argv: string[], options?: RunOptions): Record<string, unknown> {
+  return {
+    argv,
+    ...(options?.stdin === undefined ? {} : { stdin: options.stdin }),
+    ...(options?.requestId === undefined ? {} : { request_id: options.requestId }),
+  };
+}
+
 export function createHttpTransport(options: HttpTransportOptions): Transport {
   const { baseUrl, getToken, onUnauthorized } = options;
   const base = baseUrl.replace(/\/+$/, "");
@@ -236,7 +245,7 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
           const response = await fetchFn(`${base}/api/v1/cli`, {
             method: "POST",
             headers,
-            body: JSON.stringify({ argv }),
+            body: JSON.stringify(callBody(argv, runOpts)),
             signal: controller.signal,
             redirect: "error",
           });
@@ -281,8 +290,8 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
       onEvent: (event: CliEvent) => void,
       runOpts?: RunOptions
     ): StreamHandle {
-      const body = isChatSend(argv) ? { argv, detach: true } : { argv };
-      return openStream(body, argv, null, onEvent, runOpts);
+      const body = callBody(argv, runOpts);
+      return openStream(isChatSend(argv) ? { ...body, detach: true } : body, argv, null, onEvent, runOpts);
     },
 
     attach(

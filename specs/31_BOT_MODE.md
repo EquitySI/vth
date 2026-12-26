@@ -40,7 +40,8 @@ D-69), the web UI and the desktop app (same React build), and the mobile app (wa
 - No shared department folder, no bot-to-bot messaging other than the Father delegating one chat
   turn (section 6.4), no schedules or triggers, no bot templates beyond the two defaults.
 - No bots screen in the terminal UI (`apps/tui`).
-- No editing of bots, departments, instructions, skills, memory or files from the phone.
+- No editing of departments, instructions, skill texts, memory or files from the phone. It sets up agents by the rows of
+  9.1 ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 - No secrets in any bot file the platform writes (section 12).
 
 ### 1.3 Glossary
@@ -628,7 +629,7 @@ def check_father(argv: list[str], origin: str) -> str   # path, or raises BotFor
 
 | Set | Paths | Result |
 |---|---|---|
-| `FATHER_DENY` | `serve`, `ui`, `tui`, `remote pair`, `remote devices`, `remote revoke`, `remote status`, `chat harnesses set`, `data inspect`, `data validate`, `export keys create`, `export keys list`, `export keys show`, `export keys revoke` ([Spec 38](38_LIVE_EXPORT.md)), `export act grant`, `export act list`, `export act revoke`, `export actions list`, `export actions show`, `export actions deny`, `export actions log`, `export actions confirm` ([Spec 38](38_LIVE_EXPORT.md) section 7.4), `plugins install`, `plugins update`, `plugins remove` ([Spec 37](37_PLUGIN_PACKAGES.md) section 5), `alphas auto-eval`, `alphas eval-run`, `alphas eval-step` ([Spec 29](29_CHAT_HARNESSES.md) section 9) | `BOT_FORBIDDEN` reason `command` |
+| `FATHER_DENY` | `activity list`, `activity read` (an agent that marked its own event read would hide it from the person, [Spec 30](30_MOBILE_REMOTE.md) section 14.14), `serve`, `ui`, `tui`, `remote pair`, `remote devices`, `remote revoke`, `remote status`, `chat harnesses set`, `data inspect`, `data validate`, `export keys create`, `export keys list`, `export keys show`, `export keys revoke` ([Spec 38](38_LIVE_EXPORT.md)), `export act grant`, `export act list`, `export act revoke`, `export actions list`, `export actions show`, `export actions deny`, `export actions log`, `export actions confirm` ([Spec 38](38_LIVE_EXPORT.md) section 7.4), `plugins install`, `plugins update`, `plugins remove` ([Spec 37](37_PLUGIN_PACKAGES.md) section 5), `alphas auto-eval`, `alphas eval-run`, `alphas eval-step` ([Spec 29](29_CHAT_HARNESSES.md) section 9) | `BOT_FORBIDDEN` reason `command` |
 | `FATHER_CONFIRM` | `paper start`, `data download`, `data refresh`, `data live`, `data follow`, `data unfollow` ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 4.2), `data quotes`, `data import`, `data delete`, `runs delete`, `alphas delete`, `ohlcv delete`, `ohlcv sync` | `BOT_CONFIRM_REQUIRED` |
 | `FATHER_ALLOWED` | every other path in `runner.REGISTRY` (listed explicitly in the module so a new command fails the test of 13.1 until someone classifies it) | allowed |
 
@@ -648,8 +649,11 @@ def check_father(argv: list[str], origin: str) -> str   # path, or raises BotFor
 6. Path in `FATHER_DENY`: forbidden; in `FATHER_CONFIRM`: confirm required.
 7. Origin `remote` and path not in `REMOTE_ALLOWED`: `BOT_CONFIRM_REQUIRED` with reason `remote`
    and message `'<path>' is not available while the user chats from a phone; ask the user to run it at the PC`.
-   `REMOTE_ALLOWED` = the keys of `MOBILE` (after 9.1) plus `bots agent show`, `bots skills list`,
-   `bots skills show`, `bots files list`, `bots files read`, `departments show`, `bots audit`.
+   `REMOTE_ALLOWED` is written out in the module, path by path: the reads and the small controls of a
+   phone, plus `bots agent show`, `bots skills list`, `bots skills show`, `bots files list`, `bots files read`,
+   `departments show`, `bots audit` and the schedule reads. A row the phone gains later is not in it: the
+   chief that works in a phone's chat still asks before it makes, changes or deletes an agent
+   ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 8. Return the path.
 
 `BOT_CONFIRM_REQUIRED` message (exact): `'<path>' needs the user's confirmation; ask the user to run:
@@ -880,6 +884,10 @@ Times are UTC `YYYY-MM-DDTHH:MM:SSZ`. Paths in JSON are relative to the home (ne
 The Father: `"kind": "father"`, `"department": null`, `"is_head": false`. `stats.files` counts
 regular files below `files/` (no links), recursively.
 
+`bots list` and `bots show` add `"avatar": {"style": 3, "tint": 2, "picture": null}`, the data of `bots avatar`
+without a call for each agent. `tint` and `picture` may be null; a picture is `{"mime", "bytes", "sha256"}`, never its
+content, which `bots avatar --read` gives. A client that does not know the field ignores it.
+
 `Department` (the `data` of `vt.departments.show.v1`, `create`, `edit`; items of `list`):
 
 ```json
@@ -1087,6 +1095,13 @@ Added to `REFUSED`: every other `bots ...` and `departments ...` path (`bots cre
 `bots files write`, `bots files delete`, `bots audit`, `departments show`, `departments create`,
 `departments edit`, `departments delete`). Reason: the phone watches and chats; it does not edit.
 
+> Amended by [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md): of these the phone now runs `bots create`, `bots edit`, `bots enable`, `bots disable`,
+> `bots delete`, `bots skills list` and `bots skills show`, and also `bots templates list`, `bots avatar`, `bots skills enable`,
+> `bots skills disable`, `chat sessions home`, `chat sessions renew`, `bots soul show` and `bots soul set`, with the options of
+> [Spec 30](30_MOBILE_REMOTE.md) section 4.1 only. An agent made there has no secret, no registered command and no harness
+> argument, and its platform access is the one of its template or the default. A deleted agent goes to
+> the trash of the PC with its schedules. Everything else above stays refused.
+
 A phone chatting with the Father: the Father's `vth` calls get `VT_BOT_ORIGIN=remote` and are limited
 to `REMOTE_ALLOWED` (5.3 step 7). The harness itself can still run any program on the PC, exactly
 as a plain phone chat can today (Spec 30); 4.2 applies.
@@ -1131,6 +1146,9 @@ States: those of Spec 30 6.8 (loading, empty, error, forbidden, offline).
 and the paragraph after the table gets the sentence: "The phone cannot create, edit, move or delete
 bots or departments, and cannot read a bot's instructions, skills or files. While you chat with the
 Father from the phone, the Father can run only the commands the phone can run."
+
+> Amended by [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md): the paragraph now says that the phone creates, changes, switches off and deletes agents, edits
+> their souls and adds schedules, and that it does not move them, change a department or read their instructions and files.
 
 ---
 
@@ -1293,9 +1311,14 @@ several processes do not interleave on POSIX), mode `0600`, renamed to `audit.lo
 | `code` | string or null | the error code |
 | `exit` | int or null | the exit code for `command` lines |
 | `duration_ms` | int | |
+| `session` | string | only on a `command` or `refused` line of a chat turn: the id of the chat, from `VT_CHAT_SESSION` ([Spec 29](29_CHAT_HARNESSES.md) section 5.4) |
 
 Never in the audit log: argv beyond the command path and target id, chat text, file contents, memory
 text, file paths below `files/`, environment values.
+
+What the person should see of it stands in the activity list instead ([Spec 30](30_MOBILE_REMOTE.md) section
+14.14): a command that waits for their confirmation, and an agent's request to share a skill. No bot,
+head or Father scope reads or marks that list.
 
 ---
 
@@ -1339,7 +1362,7 @@ Fixtures for the client packages are the JSON objects of section 7 (copied, type
 | `PYTHONPATH=$PWD .venv/bin/python scripts/export_cli_commands.py && git diff --exit-code apps/desktop/src-tauri/allowlist.json` | exit 0 (the committed list is current) |
 | `cd web && npx tsc --noEmit && npx vitest run && npx vite build` | exit 0; vitest reports 0 failed |
 | `cd apps/mobile && npm run check` | exit 0 (typecheck, lint with 0 warnings, jest 0 failed) |
-| `make mobile-e2e` | exit 0; the output includes the lines `bots: list ok`, `bots: chat with analyst ok`, `bots: create refused (403)` |
+| `make mobile-e2e` | exit 0; the output includes the lines `bots: list ok`, `bots: chat with analyst ok`, `bots: create ok`, `bots: edit ok`, `bots: delete ok`, `bots: purge refused (403)` |
 | `VT_HOME=$(mktemp -d) .venv/bin/vth bots list --json` | exit 0; `data.total` is 1 and `data.items[0].id` is `father`; the home now has `bots/father/AGENT.md` |
 | `H=$(mktemp -d); VT_HOME=$H VT_BOT_ID=analyst .venv/bin/vth bots list --json` | after `vth bots create analyst` in `H`: exit 1 and `"code":"BOT_FORBIDDEN"` with reason `command` |
 

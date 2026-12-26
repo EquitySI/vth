@@ -534,9 +534,11 @@ def test_the_template_commands_are_classified_in_every_scope() -> None:
     # a head creates with a template, a worker does not create at all
     assert HEAD["bots create"].rule.options["--template"] == "str"
     assert "bots create" not in BOT_SELF
-    # the phone refuses all three
-    assert {*paths, "bots create"} <= set(REFUSED)
-    assert not {*paths, "bots create"} & (set(MOBILE) | set(REMOTE_ALLOWED))
+    # the phone lists the templates and creates from one; an agent in its chat does neither
+    assert {"bots templates list", "bots create"} <= set(MOBILE)
+    assert MOBILE["bots create"].options["--template"] == "str"
+    assert "bots templates show" in REFUSED
+    assert not {*paths, "bots create"} & set(REMOTE_ALLOWED)
 
 
 # ----- the roles of the design (UX11-13) -----

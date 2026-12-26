@@ -377,7 +377,7 @@ def test_the_local_gateway_lists_shows_and_creates_from_a_template(client: TestC
     assert made["data"]["template"] == "quant-researcher"
 
 
-def test_a_phone_token_still_gets_403_for_create_and_the_template_commands(
+def test_a_phone_token_lists_templates_and_never_names_an_id_or_reads_one(
     home: Path, pbt: Callable[..., Out]
 ) -> None:
     pbt("bots", "list", "--json")
@@ -393,18 +393,19 @@ def test_a_phone_token_still_gets_403_for_create_and_the_template_commands(
         assert paired.status_code == 200
         headers = {"Authorization": f"Bearer {paired.json()['token']}"}
 
-        for argv in (
-            ["bots", "create", "qr"],
-            ["bots", "create", "qr", "--template", "quant-researcher"],
-            ["bots", "templates", "list"],
-            ["bots", "templates", "show", "quant-researcher"],
+        for argv, reason in (
+            (["bots", "create", "qr"], "positional"),
+            (["bots", "create", "qr", "--template", "quant-researcher"], "positional"),
+            (["bots", "templates", "show", "quant-researcher"], "command"),
         ):
             res = client.post("/api/v1/cli", headers=headers, json={"argv": argv})
             assert res.status_code == 403, argv
             error = res.json()["error"]
             assert error["kind"] == "FORBIDDEN_COMMAND", argv
-            assert error["details"]["reason"] == "command", argv
+            assert error["details"]["reason"] == reason, argv
 
+        templates = {"argv": ["bots", "templates", "list"]}
+        assert client.post("/api/v1/cli", headers=headers, json=templates).json()["ok"] is True
         # the phone still reads what it read before
         listed = client.post("/api/v1/cli", headers=headers, json={"argv": ["bots", "list"]})
         assert listed.status_code == 200

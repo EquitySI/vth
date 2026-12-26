@@ -72,7 +72,7 @@ def test_bots_list_items_gain_the_status_fields(pbt: Callable[..., Out]) -> None
     items = ok(pbt("bots", "list", "--json"))["items"]
 
     for item in items:
-        assert BOT_INFO_FIELDS | {"replying", "paused", "last_spoke_at"} == set(item)
+        assert BOT_INFO_FIELDS | {"avatar", "replying", "paused", "last_spoke_at"} == set(item)
         assert (item["replying"], item["paused"], item["last_spoke_at"]) == (False, False, None)
     assert items[1]["description"] == "Reads runs."
     assert "Status" in pbt("bots", "list").stdout.splitlines()[0]
@@ -90,7 +90,7 @@ def test_bots_list_on_an_empty_home_has_only_the_father(pbt: Callable[..., Out])
     assert father["platform_access"] == "read"
     assert father["dir"] == "bots/father"
     assert father["stats"]["skills"] == 0
-    assert set(father) == BOT_INFO_FIELDS | {"replying", "paused", "last_spoke_at"}
+    assert set(father) == BOT_INFO_FIELDS | {"avatar", "replying", "paused", "last_spoke_at"}
 
 
 def test_bots_list_text_has_the_columns_of_the_spec(pbt: Callable[..., Out]) -> None:
@@ -880,6 +880,17 @@ def test_bots_help_of_every_command(pbt: Callable[..., Out]) -> None:
         out = pbt(*path)
         assert out.code == 0, path
         assert out.stdout.strip(), path
+
+
+def test_the_list_and_show_carry_the_avatar(pbt: Callable[..., Out]) -> None:
+    make_bot(pbt, "analyst")
+    ok(pbt("bots", "avatar", "analyst", "--style", "4", "--json"))
+    avatar = {"style": 4, "tint": None, "picture": None}
+
+    assert ok(pbt("bots", "show", "analyst", "--json"))["avatar"] == avatar
+    items = {item["id"]: item for item in ok(pbt("bots", "list", "--json"))["items"]}
+    assert items["analyst"]["avatar"] == avatar
+    assert set(items["father"]["avatar"]) == {"style", "tint", "picture"}
 
 
 def test_bots_json_envelope_has_the_shape_of_the_spec(pbt: Callable[..., Out]) -> None:

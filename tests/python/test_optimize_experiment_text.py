@@ -414,7 +414,7 @@ def test_the_phone_cannot_send_the_text(settings: Settings) -> None:
             assert answer.status_code == 403
             error = answer.json()["error"]
             assert error["kind"] == "FORBIDDEN_COMMAND"
-            assert error["details"]["reason"] == "stdin"
+            assert error["details"]["reason"] == "command"
     assert _runs(settings) == 0
 
 

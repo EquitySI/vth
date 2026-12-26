@@ -11,7 +11,7 @@ import contextlib
 import json
 import sqlite3
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -25,11 +25,21 @@ from vector_trading.services.chat.records import (
     Message,
     Session,
     parse_stamp,
+    shown_work,
     stamp,
+    stored_work,
 )
 from vector_trading.services.sqlite_wait import WAIT_SECONDS, begin_write
 
 __all__ = ["ChatStore", "HomeDefaults", "Message", "Session"]
+
+#: The sessions a read returns; the caller adds its WHERE and what follows it.
+_SESSIONS = """
+    SELECT s.id, s.harness, s.model, s.conversation_id, s.title, s.created_at, s.updated_at,
+           s.reasoning, s.bot_id, s.schedule_id, s.home, s.home_until, s.conversation_cut,
+           s.work_json, COUNT(m.id) as message_count
+    FROM sessions s LEFT JOIN messages m ON s.id = m.session_id
+"""
 
 
 class ChatStore:
@@ -81,31 +91,9 @@ class ChatStore:
         schedule_id: str | None = None,
     ) -> Session:
         """Create a new chat session."""
-        session_id = f"s_{uuid.uuid4().hex[:12]}"
         now = datetime.now(UTC).isoformat()
-        with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO sessions
-                    (id, harness, model, conversation_id, title,
-                     created_at, updated_at, reasoning, bot_id, schedule_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-                """,
-                (
-                    session_id,
-                    harness,
-                    model,
-                    conversation_id,
-                    title,
-                    now,
-                    now,
-                    reasoning,
-                    bot_id,
-                    schedule_id,
-                ),
-            )
-        return Session(
-            id=session_id,
+        session = Session(
+            id=f"s_{uuid.uuid4().hex[:12]}",
             harness=harness,
             model=model,
             conversation_id=conversation_id,
@@ -117,6 +105,18 @@ class ChatStore:
             bot_id=bot_id,
             schedule_id=schedule_id,
         )
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO sessions
+                    (id, harness, model, conversation_id, title,
+                     created_at, updated_at, reasoning, bot_id, schedule_id)
+                VALUES (:id, :harness, :model, :conversation_id, :title,
+                        :created_at, :updated_at, :reasoning, :bot_id, :schedule_id);
+                """,
+                vars(session),
+            )
+        return session
 
     @staticmethod
     def _session_from_row(row: sqlite3.Row) -> Session:
@@ -135,22 +135,12 @@ class ChatStore:
             home=bool(row["home"]),
             home_until=row["home_until"],
             conversation_cut=bool(row["conversation_cut"]),
+            work=shown_work(row["work_json"], datetime.now(UTC)),
         )
 
     @staticmethod
     def _read_session(conn: sqlite3.Connection, session_id: str) -> Session | None:
-        row = conn.execute(
-            """
-            SELECT s.id, s.harness, s.model, s.conversation_id, s.title, s.created_at,
-                   s.updated_at, s.reasoning, s.bot_id, s.schedule_id, s.home, s.home_until,
-                   s.conversation_cut, COUNT(m.id) as message_count
-            FROM sessions s
-            LEFT JOIN messages m ON s.id = m.session_id
-            WHERE s.id = ?
-            GROUP BY s.id;
-            """,
-            (session_id,),
-        ).fetchone()
+        row = conn.execute(f"{_SESSIONS} WHERE s.id = ? GROUP BY s.id;", (session_id,)).fetchone()
         return ChatStore._session_from_row(row) if row else None
 
     @staticmethod
@@ -169,17 +159,8 @@ class ChatStore:
         """List sessions ordered by most recently updated."""
         with self._connect() as conn:
             rows = conn.execute(
-                """
-                SELECT s.id, s.harness, s.model, s.conversation_id, s.title, s.created_at,
-                       s.updated_at, s.reasoning, s.bot_id, s.schedule_id, s.home, s.home_until,
-                       s.conversation_cut, COUNT(m.id) as message_count
-                FROM sessions s
-                LEFT JOIN messages m ON s.id = m.session_id
-                WHERE ? IS NULL OR s.bot_id = ?
-                GROUP BY s.id
-                ORDER BY s.updated_at DESC
-                LIMIT ?;
-                """,
+                f"{_SESSIONS} WHERE ? IS NULL OR s.bot_id = ? "
+                "GROUP BY s.id ORDER BY s.updated_at DESC LIMIT ?;",
                 (bot_id, bot_id, limit),
             ).fetchall()
             return [self._session_from_row(row) for row in rows]
@@ -216,6 +197,7 @@ class ChatStore:
             new_title = title if title is not None else existing["title"]
             new_model = model if model is not None else existing["model"]
             new_reasoning = reasoning if reasoning is not None else existing["reasoning"]
+            ended_well = conversation_id is not None
 
             conn.execute(
                 """
@@ -224,21 +206,36 @@ class ChatStore:
                     conversation_cut = CASE WHEN ? THEN 0 ELSE conversation_cut END
                 WHERE id = ?;
                 """,
-                (
-                    new_conv,
-                    new_title,
-                    new_model,
-                    new_reasoning,
-                    now,
-                    conversation_id is not None,
-                    session_id,
-                ),
+                (new_conv, new_title, new_model, new_reasoning, now, ended_well, session_id),
             )
 
         sess = self.get_session(session_id)
         if sess is None:
             raise ConfigError(f"Chat session '{session_id}' not found.")
         return sess
+
+    def change_work(
+        self,
+        session_id: str,
+        change: Callable[[dict[str, Any] | None], dict[str, Any] | None],
+        bot_id: str | None = None,
+    ) -> None:
+        """Write what ``change`` makes of the session's stored work; ``None`` writes nothing.
+
+        ``updated_at`` stays, or the list would move at every step of a turn. With ``bot_id`` only
+        a session of that bot is changed.
+        """
+        with self._immediate() as conn:
+            row = conn.execute(
+                "SELECT work_json FROM sessions WHERE id = ? AND (? IS NULL OR bot_id = ?);",
+                (session_id, bot_id, bot_id),
+            ).fetchone()
+            work = None if row is None else change(stored_work(row["work_json"]))
+            if work is not None:
+                conn.execute(
+                    "UPDATE sessions SET work_json = ? WHERE id = ?;",
+                    (json.dumps(work), session_id),
+                )
 
     def keep_conversation(self, session: Session, conversation_id: str) -> None:
         """Store the conversation of a turn of ``session`` that was stopped or failed.

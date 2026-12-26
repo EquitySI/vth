@@ -7,6 +7,7 @@ import stat
 import subprocess
 import sys
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,8 @@ import pytest
 from tests.cli.conftest import Out
 from tests.cli.test_harness_program_caller import as_person, seed_harness, stand_in_harnesses
 from tests.python.test_chat_items import BEARER, CLAUDE_STREAM, CODEX_STREAM, SECRET
+from vector_trading.services.chat import ChatStore, get_db_path
+from vector_trading.services.chat.records import need_confirm
 
 
 def _make_fake_agy(directory: Path) -> Path:
@@ -764,3 +767,98 @@ def test_harness_models_carry_their_context_window(pbt: Callable[..., Out], home
     seed_harness(home, "agy", _make_fake_agy(home))
     agy = pbt("chat", "models", "agy", "--json").json()["data"]["items"]
     assert {m["context_window"] for m in agy} == {None}
+
+
+# -- what a chat is doing (Spec 29 section 5.4) ----------------------------------------------------
+
+
+def _work(pbt: Callable[..., Out], session: str) -> dict[str, Any]:
+    """The chat's ``work``, the same in the list and in the open chat."""
+    rows = pbt("chat", "sessions", "list", "--json").json()["data"]["items"]
+    listed = next(row["work"] for row in rows if row["id"] == session)
+    shown = pbt("chat", "sessions", "show", session, "--json").json()["data"]["session"]["work"]
+    assert listed == shown
+    return dict(listed)
+
+
+@posix_only
+def test_a_turn_reports_working_at_its_start_and_done_at_its_end(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    seed_harness(home, "claude", _fake_cli(home, "claude"))
+
+    events = pbt("chat", "send", "--harness", "claude", "--new", "--ndjson", "new", PROMPT).lines()
+
+    start = next(e for e in events if e["event"] == "start" and "session" in e)["session"]
+    result = next(e for e in events if e["event"] == "result")["data"]["session"]
+    assert set(start["work"]) == {"state", "activity", "since", "needs"}
+    assert (start["work"]["state"], start["work"]["activity"]) == ("working", "thinking")
+    assert (result["work"]["state"], result["work"]["activity"]) == ("done", None)
+    assert _work(pbt, result["id"]) == result["work"]
+
+
+@posix_only
+def test_a_chat_reads_as_working_while_its_harness_runs(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    fake = _fake_cli(home, "claude", "paced")
+    seed_harness(home, "claude", fake)
+    argv = [sys.executable, "-m", "vector_trading.cli.main", "chat", "send", "--ndjson"]
+    argv += ["--harness", "claude", "--home", str(home), "--new", "--", "new", PROMPT]
+
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        assert proc.stdout is not None
+        session = ""
+        for line in proc.stdout:
+            event = json.loads(line)
+            session = event.get("session", {}).get("id", session)
+            if event["event"] == "delta":
+                break
+        during = _work(pbt, session)
+        (fake.parent / "go").touch()
+        proc.stdout.read()
+        proc.wait(timeout=30)
+
+    assert during["state"] == "working"
+    assert during["activity"] in ("thinking", "writing")
+    assert _work(pbt, session)["state"] == "done"
+
+
+@posix_only
+def test_a_failed_and_a_stopped_turn_report_failed_and_done(
+    pbt: Callable[..., Out], home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _fake_cli(home, "claude", "stderr")
+    seed_harness(home, "claude", fake)
+    pbt("chat", "send", "--harness", "claude", "--new", "new", PROMPT)
+    session = pbt("chat", "sessions", "list", "--json").json()["data"]["items"][0]["id"]
+    failed = _work(pbt, session)
+
+    (fake.parent / "mode").write_text("sleep", encoding="utf-8")
+    cancel_file = home / "cancel"
+    cancel_file.write_text("", encoding="utf-8")
+    monkeypatch.setenv("VT_CANCEL_FILE", str(cancel_file))
+    pbt("chat", "send", session, PROMPT)
+    monkeypatch.delenv("VT_CANCEL_FILE")
+
+    assert (failed["state"], failed["activity"]) == ("failed", None)
+    assert _work(pbt, session)["state"] == "done"
+
+
+@posix_only
+def test_the_next_message_of_the_person_clears_what_a_chat_needs(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    seed_harness(home, "claude", _fake_cli(home, "claude"))
+    sent = pbt("chat", "send", "--harness", "claude", "--new", "--json", "new", PROMPT)
+    session = sent.json()["data"]["session"]["id"]
+    store = ChatStore(get_db_path(home))
+    store.change_work(session, need_confirm("paper start", datetime(2026, 12, 26, tzinfo=UTC)))
+    waiting = _work(pbt, session)
+
+    assert pbt("chat", "send", session, "yes").code == 0
+
+    assert waiting["state"] == "waiting"
+    assert waiting["needs"]["command"] == "paper start"
+    after = _work(pbt, session)
+    assert (after["state"], after["needs"]) == ("done", None)

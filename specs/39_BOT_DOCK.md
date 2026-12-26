@@ -410,9 +410,14 @@ Rules:
 
 | Command | Worker (own bot) | Head | Chief | Phone |
 |---|---|---|---|---|
-| `bots soul show`, `bots profile show` | own id only | itself and its members | allowed | refused |
-| `bots soul set`, `bots soul reset` | not allowed | members only (not itself) | allowed | refused |
+| `bots soul show` | own id only | itself and its members | allowed | allowed |
+| `bots profile show` | own id only | itself and its members | allowed | refused |
+| `bots soul set` | not allowed | members only (not itself) | allowed | allowed |
+| `bots soul reset` | not allowed | members only (not itself) | allowed | refused |
 | `bots migrate` | not allowed | not allowed | denied (`FATHER_DENY`) | refused |
+
+The phone's column is the person at a paired phone ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A bot that works in a phone's chat does not get these rows
+([Spec 31](31_BOT_MODE.md) section 5.3).
 
 A worker may show its own soul and profile also when its platform access is `none`. A head that
 names itself in `set` or `reset`, a bot of another department or the chief is refused with
@@ -533,8 +538,12 @@ exactly when the bot does. `bot.json` and its schema `vt.bot.v1` do not change.
 
 | Command | Worker | Head | Chief | Phone |
 |---|---|---|---|---|
-| `bots templates list`, `bots templates show` | allowed, also with platform access `none` | allowed | allowed | refused |
-| `bots create ... --template` | as `bots create` | as `bots create` (`--department` of its own, `--template` allowed) | as `bots create` | refused |
+| `bots templates list` | allowed, also with platform access `none` | allowed | allowed | allowed |
+| `bots templates show` | allowed, also with platform access `none` | allowed | allowed | refused |
+| `bots create ... --template` | as `bots create` | as `bots create` (`--department` of its own, `--template` allowed) | as `bots create` | allowed, without `--department` |
+
+The phone's column is [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md): a paired phone lists the templates and makes an agent from one. The chief that
+works in a phone's chat does not ([Spec 31](31_BOT_MODE.md) section 5.3 step 7).
 
 The two read commands show package texts and no bot data. `--template` is in the option map of the head's
 `bots create` row; the chief's forbidden options (`--arg`, `--platform-access`) are unchanged. The
@@ -768,6 +777,9 @@ The Bot Dock layout is the base of the workspace on every device. What the works
    button, the shortcut) or as `vt-dock` restores it.
 
 ### 9.3 The dock on the tablet: the chat side panel
+
+> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-03 and PH-04): this panel goes. Chats is a place of the app, one tap away on every
+> width, with the list beside the open chat on a tablet; what follows holds until then.
 
 On a tablet 1 100 points wide or more ([Spec 16](16_WEB_UI.md) section 15), the app shows the bot chat
 as a side panel on the right, beside the list and detail:

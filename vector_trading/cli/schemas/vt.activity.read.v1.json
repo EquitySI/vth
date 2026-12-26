@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.activity.read.v1.json",
+  "title": "vt.activity.read.v1",
+  "description": "The items one call marked read: `vth activity read ID [ID] [--through] --json`.",
+  "type": "object",
+  "required": [
+    "ok",
+    "schema",
+    "data"
+  ],
+  "properties": {
+    "ok": {
+      "const": true
+    },
+    "schema": {
+      "const": "vt.activity.read.v1"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "marked",
+        "unread"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "marked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unread": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

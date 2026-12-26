@@ -205,11 +205,11 @@ def test_unlisted_options_are_refused() -> None:
         (["runs", "list show"], None, "command", None),
         (["runs\tlist"], None, "command", None),
         # 403 option
-        (["bots", "create", "analyst"], None, "command", None),
-        (["bots", "edit", "analyst", "--name", "A"], None, "command", None),
-        (["bots", "delete", "analyst"], None, "command", None),
+        (["bots", "create", "analyst"], None, "positional", None),
+        (["bots", "edit", "analyst", "--name", "A"], "bots edit", None, None),
+        (["bots", "delete", "analyst"], "bots delete", None, None),
         (["bots", "agent", "show", "analyst"], None, "command", None),
-        (["bots", "skills", "list", "analyst"], None, "command", None),
+        (["bots", "skills", "list", "analyst"], "bots skills list", None, None),
         (["bots", "files", "list", "analyst"], None, "command", None),
         (["bots", "audit"], None, "command", None),
         (["departments", "create", "research"], None, "command", None),
@@ -495,6 +495,60 @@ def test_the_phone_gets_nothing_more_of_the_alerts(argv: list[str]) -> None:
 def test_spec_4_1_lists_the_alerts_rules() -> None:
     rows = _spec_4_1_rows()
     for path in ("alerts list", "alerts read"):
+        written = set(re.findall(r"`(--[a-z-]+) (?:flag|int|str)`", rows[path]))
+        assert written == set(MOBILE[path].options), path
+
+
+# -- activity and usage (Spec 30 section 14.14) ---------------------------------------------------
+
+
+def test_the_phone_lists_and_marks_the_activity_and_reads_the_usage() -> None:
+    root_command()
+    assert {
+        path: (
+            MOBILE[path].min_positionals,
+            MOBILE[path].max_positionals,
+            dict(MOBILE[path].options),
+        )
+        for path in ("activity list", "activity read", "usage summary")
+    } == {
+        "activity list": (0, 0, {"--unread": "flag", "--limit": "int", "--agent": "str"}),
+        "activity read": (1, 2, {"--through": "flag"}),
+        "usage summary": (0, 0, {"--by": "str", "--since": "str", "--until": "str"}),
+    }
+    for argv in (
+        ["activity", "list", "--unread", "--limit", "50", "--agent", "analyst"],
+        ["activity", "read", "--", "ev_31"],
+        ["activity", "read", "--through", "--", "al_9", "ev_31"],
+        ["usage", "summary", "--by", "day", "--since", "2026-12-01T00:00:00Z"],
+    ):
+        assert check(argv) == " ".join(argv[:2])
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["activity", "list", "ev_1"],
+        ["activity", "list", "--home", "/x"],
+        ["activity", "list", "--ndjson"],
+        ["activity", "read"],
+        ["activity", "read", "al_1", "ev_1", "ev_2"],
+        ["activity", "read", "ev_1", "--agent", "analyst"],
+        ["activity", "delete", "ev_1"],
+        ["usage", "summary", "claude"],
+        ["usage", "summary", "--by", "day", "--home", "/x"],
+        ["usage", "limits"],
+    ],
+)
+def test_the_phone_gets_nothing_more_of_activity_and_usage(argv: list[str]) -> None:
+    root_command()
+    with pytest.raises(CommandForbidden):
+        check(argv)
+
+
+def test_spec_4_1_lists_the_activity_and_usage_rules() -> None:
+    rows = _spec_4_1_rows()
+    for path in ("activity list", "activity read", "usage summary"):
         written = set(re.findall(r"`(--[a-z-]+) (?:flag|int|str)`", rows[path]))
         assert written == set(MOBILE[path].options), path
 
@@ -851,6 +905,237 @@ def test_the_bots_read_jobs_ask_to_cancel_and_never_retry_or_pair() -> None:
     assert {p for p in runner.REGISTRY if p.startswith("nodes ")} <= FATHER_DENY
 
 
+# -- setting up agents from the phone (Spec 30 section 4.1, D-150) --------------------------------
+
+#: When a schedule fires, in the words a person fills in; never a cron expression.
+TRIGGER = {"--at", "--every", "--repeat", "--time", "--days", "--month-day", "--tz"}
+
+#: Path -> positionals, options with a value, options without one.
+AGENT_ROWS: dict[str, tuple[tuple[int, int], set[str], set[str]]] = {
+    "bots templates list": ((0, 0), set(), set()),
+    "bots create": (
+        (0, 0),
+        {"--name", "--description", "--harness", "--model", "--reasoning", "--template"},
+        set(),
+    ),
+    "bots edit": (
+        (1, 1),
+        {"--name", "--description", "--harness", "--model", "--reasoning"},
+        {"--clear-model", "--clear-reasoning"},
+    ),
+    "bots enable": ((1, 1), set(), set()),
+    "bots disable": ((1, 1), set(), set()),
+    "bots delete": ((1, 1), set(), set()),
+    "bots avatar": ((1, 1), {"--style", "--tint"}, {"--read"}),
+    "bots skills list": ((1, 1), set(), set()),
+    "bots skills show": ((2, 2), set(), set()),
+    "bots skills enable": ((2, 2), set(), set()),
+    "bots skills disable": ((2, 2), set(), set()),
+    "bots soul show": ((1, 1), set(), set()),
+    "bots soul set": ((2, 2), {"--if-match"}, set()),
+    "chat sessions home": ((0, 0), {"--bot"}, set()),
+    "chat sessions renew": ((0, 0), {"--bot", "--if-home"}, set()),
+    "bots schedules preview": ((0, 0), {*TRIGGER, "--count"}, set()),
+    "bots schedules add": ((2, 2), {*TRIGGER, "--name"}, {"--paused"}),
+    "bots schedules pause": ((0, 2), set(), {"--all"}),
+    "bots schedules resume": ((0, 2), set(), {"--all"}),
+}
+
+
+@pytest.mark.parametrize("path", AGENT_ROWS)
+def test_the_phone_sets_up_agents_with_the_listed_options_only(path: str) -> None:
+    """PHR-R2: each row takes its options, and refuses every other option of the command."""
+    (low, high), valued, flags = AGENT_ROWS[path]
+    root = root_command()
+    words = path.split()
+    given = [part for name in sorted(valued) for part in (name, "1")]
+    for count in range(low, high + 1):
+        assert check([*words, *given, *sorted(flags), "--", *["x"] * count]) == path
+    for count in {low - 1, high + 1} - {-1}:
+        with pytest.raises(CommandForbidden) as refused:
+            check([*words, "--", *["x"] * count])
+        assert refused.value.reason == "positional"
+    real = {name for param in _find_command(root, path).params for name in param.opts}
+    named = {name for name in real if name.startswith("--")} | {"--home"}
+    assert valued | flags <= named
+    for name in named - valued - flags - {"--json", "--quiet"}:
+        with pytest.raises(CommandForbidden) as refused:
+            check([*words, name, "1", "--", *["x"] * low])
+        assert (refused.value.reason, refused.value.option) == ("option", name)
+
+
+def test_two_rows_take_standard_input() -> None:
+    """PHR-R9: exactly two, each up to the limit of its command, and none in another scope."""
+    from vector_trading.services.remote.scopes_nodes import WORKER, operator_rules
+
+    root_command()
+    assert {path: rule.stdin_bytes for path, rule in MOBILE.items() if rule.stdin_bytes} == {
+        "bots soul set": 16_384,
+        "bots schedules add": 32_768,
+    }
+    assert not [rule for rule in (*operator_rules().values(), *WORKER.values()) if rule.stdin_bytes]
+
+
+@pytest.mark.parametrize("scope", ["mobile", "operator"])
+def test_the_standard_input_of_a_call(scope: str) -> None:
+    """PHR-R9 and R10: at the limit and one byte over, with a 4-byte character on the edge."""
+    from vector_trading.server.routes.cli_stdin import allowed_call
+
+    root_command()
+    argv = ["bots", "schedules", "add", "--every", "1h", "--name", "A", "--", "scout", "-"]
+
+    def refusal(argv: list[str], stdin: str | None) -> tuple[str, str]:
+        with pytest.raises(CommandForbidden) as refused:
+            allowed_call(argv, stdin, scope)
+        return refused.value.command, refused.value.reason
+
+    assert allowed_call(["runs", "list"], None, scope) == ("runs list", "")
+    assert refusal(["runs", "list"], "") == ("", "stdin")
+    assert refusal(["bots", "move", "scout"], "x") == ("bots move", "command")
+    if scope == "operator":  # a laptop's call brings no standard input
+        assert refusal(argv, "x") == ("", "stdin")
+        return
+    edge = "\U0001f600" * 8_192
+    assert allowed_call(argv, edge, scope) == ("bots schedules add", edge)
+    assert refusal(argv, edge[:-1] + "abcde") == ("bots schedules add", "size")
+    assert refusal(argv, None) == ("bots schedules add", "stdin")
+    soul = ["bots", "soul", "set", "--", "scout", "-"]
+    assert allowed_call(soul, "a" * 16_384, scope)[0] == "bots soul set"
+    assert refusal(soul, "a" * 16_385) == ("bots soul set", "size")
+
+
+def test_the_rows_that_set_up_agents_are_the_tables() -> None:
+    from vector_trading.services.remote.scopes_agents import AGENT_SETUP
+
+    changed = {"bots schedules pause", "bots schedules resume"}
+    assert set(AGENT_SETUP) == set(AGENT_ROWS) - changed
+    assert set(AGENT_SETUP) <= set(MOBILE)
+    rows = _spec_4_1_rows()
+    for path, rule in AGENT_SETUP.items():
+        written = set(re.findall(r"`(--[a-z-]+) (?:flag|int|str)`", rows[path]))
+        assert written == set(rule.options), path
+
+
+@pytest.mark.parametrize(
+    ("path", "reason"),
+    [
+        *((path, "command") for path in (
+            "connectors add", "connectors auth", "connectors enable", "connectors resume",
+            "connectors submit", "connectors cancel", "live run", "exec run", "paper start",
+            "export keys create",
+        )),
+        ("bots secrets set", "terminal"),
+        ("bots commands add", "terminal"),
+    ],
+)  # fmt: skip
+def test_keys_orders_and_live_starts_stay_refused_to_the_phone(path: str, reason: str) -> None:
+    """PHR-R5."""
+    root_command()
+    assert path not in MOBILE
+    with pytest.raises(CommandForbidden) as refused:
+        check([*path.split(), "--", "binance:main"])
+    assert refused.value.reason == reason
+    assert check(["connectors", "halt", "--", "binance:main"]) == "connectors halt"
+
+
+#: What a paired laptop may run, written out: a row that sets up agents is the phone's alone.
+LAPTOP_PATHS = {
+    "activity list",
+    "activity read",
+    "alerts list",
+    "alerts read",
+    "alphas library",
+    "alphas list",
+    "alphas show",
+    "alphas source",
+    "backtest",
+    "bots commands list",
+    "bots list",
+    "bots memory list",
+    "bots memory show",
+    "bots schedules add",
+    "bots schedules board",
+    "bots schedules delete",
+    "bots schedules edit",
+    "bots schedules list",
+    "bots schedules log",
+    "bots schedules pause",
+    "bots schedules preview",
+    "bots schedules resume",
+    "bots schedules run",
+    "bots schedules runs",
+    "bots schedules show",
+    "bots schedules status",
+    "bots show",
+    "chat harnesses list",
+    "chat models",
+    "chat reasoning",
+    "chat search",
+    "chat send",
+    "chat sessions delete",
+    "chat sessions list",
+    "chat sessions new",
+    "chat sessions rename",
+    "chat sessions show",
+    "check",
+    "compare",
+    "connectors account",
+    "connectors accounts",
+    "connectors doctor",
+    "connectors fills",
+    "connectors halt",
+    "connectors instruments",
+    "connectors list",
+    "connectors orders",
+    "connectors show",
+    "data download",
+    "data list",
+    "data preview",
+    "data show",
+    "data stats",
+    "departments list",
+    "jobs cancel",
+    "jobs list",
+    "jobs show",
+    "live drift",
+    "optimize",
+    "paper pause",
+    "paper resume",
+    "paper start",
+    "paper status",
+    "paper stop",
+    "paper table",
+    "profiles list",
+    "profiles show",
+    "runs compare",
+    "runs list",
+    "runs series",
+    "runs show",
+    "runs steps",
+    "update check",
+    "update install",
+    "usage summary",
+    "version",
+}
+
+
+def test_a_laptop_keeps_its_rows() -> None:
+    """PHR-R6: the same paths, and the same options of the schedule rows the phone changed."""
+    from vector_trading.services.remote.scopes_nodes import operator_rules
+
+    root_command()
+    rules = operator_rules()
+    assert set(rules) == LAPTOP_PATHS
+    for path in ("bots schedules pause", "bots schedules resume"):
+        rule = rules[path]
+        assert (rule.min_positionals, rule.max_positionals) == (0, 2)
+        assert dict(rule.options) == {"--all": "flag"}
+    assert check(["bots", "schedules", "list"], "operator") == "bots schedules list"
+    with pytest.raises(CommandForbidden) as refused:
+        check(["bots", "create", "--name", "Scout"], "operator")
+    assert refused.value.reason == "command"
+
+
 def test_the_worker_scope_is_the_ready_check() -> None:
     from vector_trading.services.remote.scopes_nodes import WORKER
 
@@ -865,7 +1150,9 @@ def test_the_worker_scope_is_the_ready_check() -> None:
 
 
 def test_the_operator_scope_starts_compute_and_never_trades_or_pairs() -> None:
+    from vector_trading.services.remote.scopes_agents import AGENT_SETUP
     from vector_trading.services.remote.scopes_nodes import (
+        OPERATOR_COMMANDS,
         OPERATOR_DENIED_OPTIONS,
         OPERATOR_NEVER,
         operator_rules,
@@ -873,7 +1160,9 @@ def test_the_operator_scope_starts_compute_and_never_trades_or_pairs() -> None:
 
     root_command()
     rules = operator_rules()
-    assert set(MOBILE) <= set(rules)
+    # The rows that set up agents are the phone's alone (Spec 28 section 3.2).
+    assert set(MOBILE) - set(AGENT_SETUP) <= set(rules)
+    assert not (set(AGENT_SETUP) - OPERATOR_COMMANDS) & set(rules)
     for path in ("backtest", "optimize", "data download", "paper start", "connectors halt"):
         assert path in rules, path
     assert not set(rules) & OPERATOR_NEVER
@@ -985,7 +1274,6 @@ def test_no_device_registers_and_the_refusal_names_the_command(
         ["bots", "commands", "remove", "ops", "login"],
         ["bots", "secrets", "list", "ops"],
         ["bots", "secrets", "delete", "ops", "API_KEY"],
-        ["bots", "schedules", "add", "ops", "login", "--command", "x-y", "--every", "1d"],
     ],
 )
 def test_the_phone_reads_no_log_and_no_command(argv: list[str]) -> None:
@@ -993,6 +1281,13 @@ def test_the_phone_reads_no_log_and_no_command(argv: list[str]) -> None:
     with pytest.raises(CommandForbidden) as caught:
         check(argv)
     assert caught.value.reason == "command"
+
+
+def test_the_phone_adds_no_command_schedule() -> None:
+    root_command()
+    with pytest.raises(CommandForbidden) as caught:
+        check(["bots", "schedules", "add", "ops", "login", "--command", "x-y", "--every", "1d"])
+    assert (caught.value.reason, caught.value.option) == ("option", "--command")
 
 
 def test_the_operator_adds_a_command_schedule_and_reads_logs_and_commands() -> None:

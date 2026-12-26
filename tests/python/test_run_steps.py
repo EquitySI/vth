@@ -519,7 +519,7 @@ def test_a_version_1_file_upgrades_and_its_old_run_still_reads(
     store = Store(settings.db_path)
     try:
         versions = _query(settings.db_path, "SELECT version FROM schema_migrations ORDER BY 1")
-        assert [v["version"] for v in versions] == [1, 2, 3, 4, 5]
+        assert [v["version"] for v in versions] == [1, 2, 3, 4, 5, 6]
         assert _old_payload(settings.db_path) == before
         assert _rows(settings.db_path, "o_old00001") == []
 
@@ -592,4 +592,4 @@ def test_writing_rows_changes_no_schema(settings: Settings, store: Store) -> Non
     finally:
         conn.close()
     expected = store_module._expected_shapes(store_module._migrations())
-    assert shape == expected[max(expected)] and max(expected) == 5
+    assert shape == expected[max(expected)] and max(expected) == 6

@@ -32,6 +32,7 @@ A phone app (iOS and Android) that **watches** and **asks**; the PC does all the
   resumes or stops paper trading, chats with the agent CLIs installed on the PC (Spec 29), and
   starts the PC update (`update check`, `update install`: the newest published release, 4.1). It
   also reads the alerts the PC recorded and marks them read (section 14).
+- It sets up agents and adds schedules for them: the rows of section 4.1 that [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md) names.
 
 ### 1.2 Non-goals (v1)
 
@@ -39,14 +40,17 @@ A phone app (iOS and Android) that **watches** and **asks**; the PC does all the
   optimize launch, no `paper start`, no settings or harness configuration, no connector account,
   auth, live-guard or order command (4.2). The one download the phone may start is the PC update:
   `update install` installs the newest published release on the PC. The phone's commands cannot
-  ask for a pre-release (4.3); a pre-release is chosen at the PC.
+  ask for a pre-release (4.3); a pre-release is chosen at the PC. Setting up an agent or adding a
+  schedule gives it no account, no key and no command to run (4.1).
 - No push notifications, no cloud relay and no background fetch; the app reads the alerts while it
   is open (section 14). No access from the public internet by default.
 - No offline cache of server data on the phone (a screen shows what it fetched while open).
-- No multi-server switching: one paired PC at a time.
+- No relay between computers and no sync of what they hold. The app keeps a pairing for each of
+  several computers and shows one at a time ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md); planned, PH-06: until then it keeps one pairing).
 - No biometric lock of the app.
-- No certificate pinning in the app. TLS mode exists on the server only (MOB-09a, section 5.9); the
-  supported way to encrypt phone traffic is a VPN address. Pinning in the app is MOB-09b, issue #78.
+- No certificate of another authority. With `--tls` the app trusts only the certificate whose
+  fingerprint it got from the app link (section 5.9.4, in a build with the pinning module); without
+  TLS the way to encrypt phone traffic is a VPN address.
 
 ### 1.3 Glossary
 
@@ -192,8 +196,9 @@ below; `details` values are strings; `problems` is `[]`; `request_id` is `q_` + 
 
 | Status | `kind` | When | `details` | Extra header |
 |---|---|---|---|---|
-| 401 | `UNAUTHORIZED` | no, malformed, unknown or revoked token | `{}` | `WWW-Authenticate: Bearer` |
-| 401 | `PAIR_CODE_INVALID` | pairing code unknown, used, expired or malformed (one message for all) | `{}` | |
+| 401 | `UNAUTHORIZED` | no, malformed or unknown token, or one that this request revoked (`idle`, 3.9) | `{}` | `WWW-Authenticate: Bearer` |
+| 401 | `DEVICE_REVOKED` | the token of a device revoked earlier | `{"revoked_at": "<UTC time>"}` | `WWW-Authenticate: Bearer` |
+| 401 | `PAIR_CODE_INVALID` | a phone's pairing code is unknown, used, expired or malformed (one kind and message for all) | `{"answer": "PAIR_CODE_WRONG" or "PAIR_CODE_USED" or "PAIR_CODE_EXPIRED", "tries_left": <int>}`: why, and the wrong codes this address may still type | |
 | 403 | `FORBIDDEN_COMMAND` | the scope refuses the argv or `stdin` (section 4) | `{"command", "reason"}` and `"option"` when `reason` is `option` | |
 | 404 | `NOT_FOUND` | authenticated request to a route outside 3.2 | `{}` | |
 | 422 | `ConfigError` | the request body does not validate (existing handler) | `{}` | |
@@ -207,6 +212,7 @@ Messages (exact):
 | `kind` | `message` |
 |---|---|
 | `UNAUTHORIZED` | `a valid device token is required; pair this phone again with: vth remote pair` |
+| `DEVICE_REVOKED` | `this device was revoked on <YYYY-MM-DD>; pair it again with a new code` |
 | `PAIR_CODE_INVALID` | `the pairing code is wrong, used or expired; create a new one on the PC with: vth remote pair` |
 | `PAIR_RATE_LIMITED` | `too many wrong pairing codes; try again in <n> s` |
 | `FORBIDDEN_COMMAND` | `'<command>' is not allowed from a phone (<reason>)`; when the command did not resolve: `this command is not allowed from a phone (<reason>)` |
@@ -295,7 +301,10 @@ In memory, per server process, with an injected monotonic clock (`Callable[[], f
 ```
 
 `POST /api/v1/remote/unpair` (no body) revokes the calling device and returns 200
-`{"device_id": "d_8f9a2b1c3d", "revoked": true}`. The next request with that token gets 401.
+`{"device_id": "d_8f9a2b1c3d", "revoked": true}`. The next request with that token gets 401
+`DEVICE_REVOKED` (3.3). Both routes speak for the PC that answers and for one device of it: a phone
+paired with several computers ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)) has another device id and token at each, `me` says whether that
+one computer answers, and `unpair` ends that one pairing.
 
 ### 3.7 Codes and tokens
 
@@ -385,10 +394,13 @@ Creating a code also deletes codes with `expires` older than now minus 86400 s.
 - **Scope check.** `/cli` and `/cli/stream` call `scopes.check(argv)` (section 4.4) before
   `run_in_process`; a refusal is a 403 before any output (for a stream: before the NDJSON response
   starts).
-- **No standard input.** In remote mode a request with `stdin` that is not `null` (or absent) is
-  refused with 403 `FORBIDDEN_COMMAND`, `reason: "stdin"`. The server passes `stdin=""` to
-  `run_in_process`, so no command ever reads the server process's own standard input (today a
-  command given `-` with `stdin: null` would read the terminal the server runs in).
+- **Standard input for two commands only** ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)). After the scope check, one function
+  (`server/routes/cli_stdin.py`) decides for `/cli` and `/cli/stream` by the row's `stdin_bytes` (4.5). A row with 0,
+  which is every row but `bots soul set` and `bots schedules add` of the `mobile` scope and every row of a laptop, refuses
+  a request whose `stdin` is not `null` or absent: 403 `FORBIDDEN_COMMAND`, `reason: "stdin"`, `command` empty. A row
+  with a limit refuses a request without `stdin` (`reason: "stdin"`), so a forgotten text never empties a file, and one
+  over the limit in UTF-8 bytes (`reason: "size"`). The command gets exactly the text that was sent, and every other
+  command `stdin=""`, so none ever reads the server process's own standard input.
 - **Stream limit.** A device may have at most **4** streaming calls running; the fifth gets 429
   `TOO_MANY_CALLS`.
 - **Call owner.** Remote mode records `call_id -> (cancel token, device_id)`. A cancel by the owning
@@ -505,6 +517,9 @@ only where listed.
 | `version` | 0 | none | `vt.version.v1` |
 | `alerts list` | 0 | `--unread flag`, `--limit int`, `--before str` | `vt.alerts.list.v1` |
 | `alerts read` | 1 (`alert_id`) | `--through flag` | `vt.alerts.read.v1` |
+| `activity list` | 0 | `--unread flag`, `--limit int`, `--agent str` | `vt.activity.list.v1` |
+| `activity read` | 1 to 2 (one `al_` id, one `ev_` id) | `--through flag` | `vt.activity.read.v1` |
+| `usage summary` | 0 | `--by str`, `--since str`, `--until str` | `vt.usage.summary.v1` |
 | `update check` | 0 | `--force flag` | `vt.update.check.v1` |
 | `update install` | 0 | `--force flag`, `--ndjson flag` | `vt.update.install.v1` (streamed) |
 | `connectors list` | 0 | none | `vt.connectors.list.v1` |
@@ -547,6 +562,23 @@ only where listed.
 | `chat sessions delete` | 1 (`session_id`) | none | `vt.chat.sessions.delete.v1` |
 | `chat search` | 1 (`query`) | `--limit int` | `vt.chat.search.v1` |
 | `chat send` | exactly 2 (`target`, `text`, section 6.12) | `--new flag`, `--harness str`, `--model str`, `--reasoning str`, `--ndjson flag` | `vt.chat.send.v1` |
+| `bots templates list` | 0 | none | `vt.bots.templates.v1` |
+| `bots create` | 0 (the PC makes the id from the name) | `--name str`, `--description str`, `--harness str`, `--model str`, `--reasoning str`, `--template str` | `vt.bots.create.v1` |
+| `bots edit` | 1 (`bot_id`) | `--name str`, `--description str`, `--harness str`, `--model str`, `--clear-model flag`, `--reasoning str`, `--clear-reasoning flag` | `vt.bots.edit.v1` |
+| `bots enable` | 1 (`bot_id`) | none | `vt.bots.state.v1` |
+| `bots disable` | 1 (`bot_id`) | none | `vt.bots.state.v1` |
+| `bots delete` | 1 (`bot_id`) | none (no `--purge`) | `vt.bots.delete.v1` |
+| `bots avatar` | 1 (`bot_id`) | `--style int`, `--tint int`, `--read flag` (no `--file`) | `vt.bots.avatar.v1` |
+| `bots skills list` | 1 (`bot_id`) | none | `vt.bots.skills.list.v1` |
+| `bots skills show` | 2 (`bot_id`, `skill`) | none | `vt.bots.skills.show.v1` |
+| `bots skills enable` | 2 (`bot_id`, `skill`) | none | `vt.bots.skills.switch.v1` |
+| `bots skills disable` | 2 (`bot_id`, `skill`) | none | `vt.bots.skills.switch.v1` |
+| `chat sessions home` | 0 | `--bot str` | `vt.chat.sessions.home.v1` |
+| `chat sessions renew` | 0 | `--bot str`, `--if-home str` | `vt.chat.sessions.renew.v1` |
+| `bots soul show` | 1 (`bot_id`) | none | `vt.bots.soul.v1` |
+| `bots soul set` | 2 (`bot_id`, `-`), with standard input of at most 16 384 bytes | `--if-match str` | `vt.bots.soul.v1` |
+| `bots schedules preview` | 0 | `--at str`, `--every str`, `--repeat str`, `--time str`, `--days str`, `--month-day int`, `--tz str`, `--count int` (no `--cron`) | `vt.bots.schedules.preview.v1` |
+| `bots schedules add` | 2 (`bot_id`, `-`), with standard input of at most 32 768 bytes | `--name str`, `--at str`, `--every str`, `--repeat str`, `--time str`, `--days str`, `--month-day int`, `--tz str`, `--paused flag` | `vt.bots.schedules.add.v1` |
 
 > Amended by [Spec 31](31_BOT_MODE.md) section 9.1 (bots and departments rows) and by [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 11.1 (`bots schedules list`, `show`, `runs`, `pause`, `resume`, `run`, `status`).
 >
@@ -561,6 +593,12 @@ only where listed.
 > a strategy fit and a holdout look off the phone. `runs list` leaves out the run kinds
 > `strategy_fit` and `strategy_holdout`, and `runs show`, `series`, `steps` and `compare` answer
 > such a run as an unknown id.
+
+> Amended by [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md): the rows from `bots templates list` to `bots schedules add`, and
+> `bots schedules pause` and `resume` of Spec 32 section 11.1, which take 0 to 2 positionals and `--all flag`. The rows
+> from `bots templates list` to `bots schedules add` stand in `scopes_agents.py`; a paired laptop does not get them
+> ([Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 3.2) and an agent that works in a phone's chat does not either
+> ([Spec 31](31_BOT_MODE.md) section 5.3).
 
 ### 4.2 Refused commands
 
@@ -599,6 +637,11 @@ later is refused until someone adds it to one of the two lists on purpose; a tes
 
 > Amended by [Spec 31](31_BOT_MODE.md) section 9.1 and by [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 11.1 (`bots schedules add`, `edit`, `delete`, `preview`, `config`, `run-due`, `daemon` are refused).
 
+> Amended by [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md): the rows of 4.1 that set up an agent are no longer refused. Refused stay what they leave out:
+> `bots delete --purge`, `bots create` and `edit` with `--platform-access`, `--department`, `--arg` or `--clear-args`, and `bots avatar
+> --file` (reason `option`); and `bots move`, `bots agent`, `bots files`, `bots skills set` and `delete`, `bots shared-skills`, `bots
+> commands`, `bots secrets` and `chat sessions harness`.
+
 > Amended by [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 10.16 and 10.17 (FINAL-03): `bots schedules log` (a run log can hold a script's output), `bots commands add`, `list`, `remove` and `bots secrets set`, `list`, `delete` are refused. `bots commands add` and `bots secrets set` work only on a command the person types on the PC's own terminal: every device scope (`mobile` and `operator`) refuses them with reason `terminal` and the message `'<path>' works only on a command the person types on the PC's own terminal; type it there: vth <argv>`. The `operator` scope gains `bots schedules log` and `bots commands list`, and `bots schedules add` and `edit` take `--command` there.
 
 ### 4.3 Questions the epic left open
@@ -615,8 +658,9 @@ later is refused until someone adds it to one of the two lists on purpose; a tes
 | `alphas library` | allowed | read only; it is the alpha list with metrics the Alphas screen shows |
 | `profiles list`, `profiles show` | allowed | read only; the epic lists them (no v1 screen uses them) |
 | `--help`, `-h` | refused (`option` / `syntax`) | the gateway refuses help anyway |
-| `update check --prerelease`, `update install --prerelease` | refused (`option`; `--prerelease=...` gives `syntax`) | a pre-release is chosen at the PC (CCR PHN-01). The Father in a phone chat may still run `update check --prerelease`, a check only: `REMOTE_ALLOWED` takes the command paths of `MOBILE`, not its option rules ([Spec 31](31_BOT_MODE.md) 5.3 step 7); `update install` is always refused to the Father by its confirm gate (`FATHER_CONFIRM`) |
-| request `stdin` | refused | no allowed command needs it; see 3.9 |
+| `update check --prerelease`, `update install --prerelease` | refused (`option`; `--prerelease=...` gives `syntax`) | a pre-release is chosen at the PC (CCR PHN-01). The Father in a phone chat may still run `update check --prerelease`, a check only: `REMOTE_ALLOWED` names command paths, not their option rules ([Spec 31](31_BOT_MODE.md) 5.3 step 7); `update install` is always refused to the Father by its confirm gate (`FATHER_CONFIRM`) |
+| request `stdin` | refused, but for `bots soul set` (at most 16 384 bytes) and `bots schedules add` (at most 32 768 bytes: 8 000 characters of at most 4 bytes), which need it | their text may start with `-`, so it cannot be an argument; no other allowed command needs it ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)); see 3.9 |
+| `bots schedules add --command`, `--prompt-file`, `--cron`, `--harness`, `--on` and its other options | refused (`option`) | from the phone a schedule runs the agent's own task; a command, a file, a cron expression, a harness and a worker are chosen at the PC |
 
 ### 4.4 Resolution and parsing algorithm
 
@@ -654,7 +698,7 @@ A value or a positional that must start with `-` (for example chat text) goes af
 app always puts positionals after `--` (section 6.4).
 
 Reasons are exactly: `command`, `option`, `repeated`, `syntax`, `value`, `positional`, `size`,
-`stdin` (the last one is raised by the route, not by `check`).
+`stdin`. The route raises the last one, and `size` once more for a `stdin` over the row's limit, after `check` (3.9).
 
 Examples:
 
@@ -689,6 +733,7 @@ class Rule:
     min_positionals: int
     max_positionals: int                   # 12 for runs compare; never unbounded
     options: Mapping[str, OptionKind]      # {"--alpha": "str", "--asc": "flag", ...}
+    stdin_bytes: int = 0                   # the most UTF-8 bytes of standard input, then also needed; 0: none (3.9)
 
 GLOBAL_FLAGS: Mapping[str, OptionKind] = {"--json": "flag", "--quiet": "flag"}
 MOBILE: Mapping[str, Rule]                 # exactly the rows of 4.1 (with "--ndjson" in chat send's options)
@@ -796,7 +841,7 @@ The banner lists every candidate with its class and marks the chosen one.
 Vector Trading Harness remote server "workstation" on http://100.101.102.103:8765
   network    VPN address: traffic is encrypted by the VPN
   devices    1 paired (list them with: vth remote devices)
-  phone      watch runs, datasets, paper trading, connectors and alerts, mark alerts read, control paper trading, chat, update the PC; nothing else
+  phone      watch runs, datasets, paper trading, connectors, alerts, activity and usage, mark alerts and activity read, control paper trading, chat, set up and delete agents, add schedules, update the PC; nothing else
   addresses  100.101.102.103 vpn (chosen), 192.168.1.20 lan, 127.0.0.1 loopback
 ```
 
@@ -808,6 +853,9 @@ pair a phone: code ABCD-EFGH, expires 2026-11-22T04:35:00Z (in 5 min)
 ```
 
 An IPv6 address is written in brackets in the URL lines.
+
+The `phone` line names what the `mobile` scope (4.1) allows, in the words of the program: a change of the
+scope that a person should know changes the line here and in `cli/commands/serve.py` together.
 
 With `--tls` the first line says `https://`, the network line is the following whatever the address
 class, a line `  fingerprint <64 hex characters>` follows the addresses line, and the pairing link starts
@@ -1120,6 +1168,13 @@ ios`).
 
 ### 6.2 Folder structure and ownership
 
+> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the routes become one a place, `/(tabs)/index` (the Feed),
+> `agents`, `chat`, `live`, `activity`, `schedules`, `usage` and `settings`, and every route is registered at
+> once by PH-03. New folders of `src/screens/`: `feed`, `chats`, `app-shell/places.ts` and the More sheet
+> (PH-03), the open chat (PH-04), `agents`, `schedules`, `activity` (PH-05), `app-settings` and
+> `computers` (PH-06). The folders of Home, runs, compare, alphas, datasets, paper and connectors go with
+> PH-05, and every old address leads to the place that replaced it. The tree below is what issue #49 made.
+
 Issue #49 creates **every** file below; a screen or card it does not implement is a placeholder that
 renders `<Placeholder title="..."/>`. Later issues replace only the files of their feature folder
 and add files there; they do not touch route files or another feature's files.
@@ -1163,15 +1218,15 @@ placeholder until then), `LatestRunsCard` (#52 placeholder until then), `Library
 
 ### 6.3 `Transport`, errors and commands (`src/api/`)
 
-`transport.ts` copies the types of `web/src/api/transport.ts` (header comment names that file) and
-drops `stdin`, which remote mode refuses:
+`transport.ts` copies the types of `web/src/api/transport.ts` (header comment names that file). A call may carry
+`stdin`, for the two commands of 3.9, and `requestId`:
 
 ```ts
 export interface CliError { code: string; message: string; details?: { problems?: string[] } & Record<string, unknown> }
 export interface Envelope<T = unknown> { ok: boolean; schema: string; data?: T; error?: CliError; warnings?: string[] }
 export type CliEvent = { event: string } & Record<string, unknown>;
 
-export interface RunOptions { timeoutMs?: number; signal?: AbortSignal }
+export interface RunOptions { timeoutMs?: number; signal?: AbortSignal; stdin?: string; requestId?: string }
 
 export interface StreamHandle {
   /** Resolves with the call id once the first event arrived, or null if the stream failed first. */
@@ -1237,9 +1292,10 @@ export interface Target { scheme: "http" | "https"; host: string; port: number; 
 | Base URL | `${scheme}://${host}:${port}`; an IPv6 host in brackets |
 | Headers | `Authorization: Bearer <token>` on every request except `pair` and `healthz`; `content-type: application/json` on POST |
 | Redirects | `redirect: "error"` on every request; a 3xx is a `SERVER` error and the request is not repeated |
-| Body of `/cli` and `/cli/stream` | `{"argv": [...]}`; never a `stdin` key |
+| Body of `/cli` and `/cli/stream` | `{"argv": [...]}`; with `stdin` and `request_id` only when the caller gives them ([Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 3.1 for the request id) |
 | Timeouts | `run`: 15 000 ms (30 000 ms for `runs compare` and `data stats`); stream: 15 000 ms until the first event, then none; `pair`, `me`, `unpair`: 10 000 ms; health check `me`: 5 000 ms |
-| Retries | none inside the transport; the connection machine (6.6) and pull to refresh retry |
+| Connections | each plain request closes its connection after the answer (`connection: close`), so no request goes out on one that the PC closed while it was idle |
+| Retries | a command that only reads goes out once more, once, when its connection drops, within the same time limit; `src/api/reads.ts` lists these commands, and one that is not in it counts as changing. A command that changes something goes out exactly once: the PC may have run it although its answer was lost, so the person decides what comes next. The connection machine (6.6) and a refresh by the person ask again |
 | Positionals | always after a `--` element: `["runs", "show", "--", id]`; options before it |
 | Options | long names only, value as a separate element, never `--opt=value` |
 | Output flags | none for `run` (the gateway returns the envelope); `--ndjson` for `chat send` streams (without it the gateway sends no `delta` events) |
@@ -1254,6 +1310,11 @@ connection closed before the command finished". The call id is the `call_id` of 
 event.
 
 ### 6.5 Connection store (`src/connection/store.ts`)
+
+> **Planned** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06): one entry for each computer, each in its own secure-store key with its
+> own address, token, device id and certificate fingerprint, and beside them the list of the computers and
+> which one the app shows, which hold no token. The pairing of `vt.pairing.v1` becomes the first entry
+> without pairing again. `clear` ends one entry and leaves the others.
 
 One secure-store key, `vt.pairing.v1`, holding JSON:
 
@@ -1273,6 +1334,11 @@ export interface Pairing {
   Screens get a `Transport` from the provider, not the token.
 
 ### 6.6 Connection state machine (`src/connection/machine.ts`, pure, timers injected)
+
+> **Planned** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06): one state for each computer. A 401 (`UNAUTHORIZED` or `DEVICE_REVOKED`)
+> marks only the computer that answered it, with the date of `revoked_at` when the PC gives one; its entry
+> stays in the list, says so and offers to pair again, and the other computers are not touched. The app shows
+> Pair by itself only when no computer is left.
 
 | State | Meaning | Banner |
 |---|---|---|
@@ -1320,7 +1386,8 @@ The HTTPS rows win over the host class, so an HTTPS target on a public address h
 encrypted" checkbox. "Valid `fp`" means 64 hex characters after normalization; an HTTPS target
 without one never reaches a badge (it is refused, 5.9.2). A build without the module (Expo Go, jest) never shows "Encrypted, pinned".
 
-The same badge is shown on the confirm step, on the Home connection card and in Settings.
+The same badge is shown on the confirm step and in Settings; with [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md) (planned, PH-06) on the page of
+each computer, from that computer's own address and fingerprint.
 
 ### 6.8 States every data screen has
 
@@ -1366,12 +1433,20 @@ and stops on blur and in the background.
 > market's symbol list (`data markets` is not in the scope) and a search of runs by id (`runs list` has
 > no option for it).
 
+> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), packages PH-03 to PH-06): the app has the eight places Feed, Agents, Chats, Live,
+> Activity, Schedules, Usage and Settings and starts on the Feed. The notes "Planned" below say what each
+> screen becomes. Until its package is built, a screen is as the rest of its section says.
+
 Each screen lists the argv it sends (built by `argv.ts`), the real data it consumes, refresh rules,
 empty text and acceptance criteria. "Real output" examples come from `main` as said at the top.
 
 #### 6.10.1 Pair (`/pair`)
 
 Section 12.8 specifies this screen: the address and a typed code.
+
+> **Planned** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06): pairing is a sheet over the open place, reached from the list of computers
+> and shown by itself when none is paired. It adds a computer and replaces none, and its check step shows the
+> certificate's fingerprint and "Encrypted, pinned".
 
 **A start with no link.** A start from the launcher has no link, and the router then hands
 `+native-intent.tsx` the root address of the app's own scheme, `vtpair:///`, on Android and on iOS. A
@@ -1381,6 +1456,12 @@ opens an empty Pair form with no error. Every other `vtpair://` address opens Pa
 filled in, from a closed and from a running app, and an invalid one shows the error of 5.7.
 
 #### 6.10.2 Home (`/(tabs)/index`, issues #49, #52, #53)
+
+> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-03): the Feed takes the place of Home. Six cards of at most three rows: Waiting
+> for you and Active chats (`chat sessions list`, the field `work` of 6.10.9; both are left out when the PC
+> does not send it), Alerts (`alerts list`), Live accounts with Halt (`connectors accounts`), Agents
+> (`bots list`) and Computers. Each row opens what it names. A bar "Search or start new" floats over the
+> cards. No card shows runs, paper or an example figure.
 
 | Card | Argv | Refresh |
 |---|---|---|
@@ -1402,6 +1483,9 @@ Acceptance:
 - [ ] Leaving the tab or backgrounding the app stops both timers (fake timers and a mocked `AppState`).
 
 #### 6.10.3 Runs (`/(tabs)/runs`, issue #52)
+
+> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-05): the app has no Runs screen any more; a link to one says "Open this on the PC".
+> The rows of 4.1 stay for apps of an earlier version.
 
 Argv: `["runs", "list", "--page", P, "--page-size", "20", ("--alpha", A)?, ("--state", S)?, ("--kind", K)?]`.
 Filters: alpha (names from `["alphas", "list"]`), state (`running`, `succeeded`, `failed`,
@@ -1449,6 +1533,9 @@ Acceptance:
 - [ ] Polling every 10 s runs only while a `running` run is loaded and the screen is focused.
 
 #### 6.10.4 Run detail (`/(tabs)/runs/[id]`, issue #52)
+
+> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-05): the app has no run detail any more; a link to one says "Open this on the PC".
+> The rows of 4.1 stay for apps of an earlier version.
 
 Argv: `["runs", "show", "--", id]` (`vt.runs.show.v1`, `data.run` is a `Run`). Backtest:
 `["runs", "series", "--what", "equity", "--max-points", "400", "--", id]` and trades pages
@@ -1524,6 +1611,9 @@ Acceptance:
 
 #### 6.10.5 Compare (`/(tabs)/runs/compare`, issue #52, optional in v1)
 
+> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-05): the app has no Compare screen any more; a link to one says "Open this on the PC".
+> The rows of 4.1 stay for apps of an earlier version.
+
 Selecting two runs in the list (long press) opens Compare: `["runs", "compare", "--max-points",
 "400", "--", id1, id2]`.
 
@@ -1540,6 +1630,9 @@ Real output (`vt.runs.compare.v1`, metrics cut to two keys):
 Acceptance: [ ] two curves on one chart and a metrics table with one column per run.
 
 #### 6.10.6 Alphas (`/alphas`, `/alphas/[name]`, issue #52)
+
+> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-05): the app has no alpha screens any more; a link to one says "Open this on the PC".
+> The rows of 4.1 stay for apps of an earlier version.
 
 List: `["alphas", "library"]`. Detail: `["alphas", "show", "--", name]` and
 `["alphas", "source", "--", name]`. A button "Runs of this alpha" opens Runs filtered by
@@ -1591,6 +1684,9 @@ Acceptance:
   (`expo-clipboard`); no edit control exists.
 
 #### 6.10.7 Datasets (`/datasets`, `/datasets/[id]`, issue #52)
+
+> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-05): the app has no dataset screens any more; a link to one says "Open this on the PC".
+> The rows of 4.1 stay for apps of an earlier version.
 
 List: `["data", "list"]`. Detail: `["data", "show", "--", id]`, preview
 `["data", "preview", "--limit", "50", ("--symbol", S)?, "--", id]` (symbol picker from `symbols`),
@@ -1659,6 +1755,9 @@ Acceptance:
 - [ ] A missing dataset (`DATA_ERROR`) shows the error state with the CLI message.
 
 #### 6.10.8 Paper (`/(tabs)/paper`, issue #53)
+
+> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-05): the app has no Paper screen, and so no pause, resume and stop any more; a link to one says "Open this on the PC".
+> The rows of 4.1 stay for apps of an earlier version.
 
 Argv: status `["paper", "status"]` every 3 s; the selected table tab
 `["paper", "table", "--limit", "50", "--", T]` with `T` in `fills`, `decisions`, `events` every 3 s;
@@ -1740,6 +1839,13 @@ Acceptance:
 
 #### 6.10.9 Chat (`/(tabs)/chat`, `/(tabs)/chat/[session]`, issue #54)
 
+> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Chats is a place of its own (PH-03). It lists the chats of every agent by what
+> they do, the field `work` of a session ([Spec 29](29_CHAT_HARNESSES.md) section 5.4, served since PH-01): a word of a fixed list, never a command line or a file path. New
+> chat takes an agent, a harness, a model and a reasoning level; the permission level is named, says "Not
+> available yet" and cannot be pressed. In the open chat (PH-04) what is written while a turn runs waits in
+> the composer and goes once, when the turn ends; the menu of a Home chat renews it
+> (`chat sessions renew --bot B --if-home ID`, [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+
 | Use | Argv |
 |---|---|
 | harnesses | `["chat", "harnesses", "list"]` |
@@ -1819,7 +1925,12 @@ export interface ModelInfo { id: string; name: string; description: string; is_d
 export interface ModelsResult { harness: string; items: ModelInfo[]; source: "live" | "static"; note: string | null }
 export interface ReasoningResult { harness: string; model: string | null; items: string[]; source: string; note: string | null }
 export interface ChatSession { id: string; harness: string; model: string; reasoning: string | null; conversation_id: string | null;
-  title: string; created_at: string; updated_at: string; message_count: number }
+  title: string; created_at: string; updated_at: string; message_count: number;
+  work?: ChatWork | null }   // absent from an older vth: show no state
+/** What a chat is doing (Spec 29 section 5.4): fixed words, never text of the chat. */
+export interface ChatWork { state: "working" | "waiting" | "failed" | "done";
+  activity: "thinking" | "writing" | "reading" | "searching" | "editing" | "command" | "web" | "agent" | "tool" | null;
+  since: string; needs: { kind: "confirm"; command: string; at: string } | null }
 export interface ChatMessage { id: string; session_id: string; role: "user" | "assistant"; content: string;
   created_at: string; usage: Record<string, unknown> | null }
 export interface SearchHit { message_id: string; session_id: string; session_title: string; harness: string; model: string;
@@ -1846,6 +1957,12 @@ Acceptance:
   disconnect no longer stops the turn on the PC: the reply is stored when it ends, 3.9).
 
 #### 6.10.10 Settings (`/(tabs)/settings`, issue #55)
+
+> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06): Settings has nine pages (Appearance, Tabs, Feed cards, Agent view,
+> New chat, Voice, Notifications, Troubleshooting, About), and Computers lists every paired computer with its
+> state, how many chats work or wait there, Pair and Forget. Forget calls `unpair` there when the computer
+> answers and ends that entry alone. A setting nothing serves yet says "Not available yet" and cannot be
+> pressed.
 
 Shows: server name, `host:port`, badge, server version (`["version"]`: `{"version":"0.1.0",
 "engine":"0.1.0","python":"3.12.3"}` real output), device name and id, scope, paired date (`me`
@@ -1939,16 +2056,19 @@ word, and bottom sheets for the menu, the pickers and the confirmations.
 | A fake page or app link points the phone at another host, which relays the code | the app shows the address and its badge and sends nothing until the person confirms; a link that arrives clears the typed code; the code works only on the PC that made it, once; every pairing is in the audit log with its address | mobile `PairFlow.test.tsx` |
 | A forged `Host` header puts another address on the pair page | the page uses only the advertised address | `tests/api/test_remote_pair.py::test_pair_page_ignores_the_host_header_and_the_query` |
 | The pair page framed or scripted by another site | no script, no form, `frame-ancestors 'none'`, `X-Frame-Options: DENY` | `tests/api/test_remote_pair.py::test_pair_page_without_a_token` |
-| Malicious paired phone (run arbitrary commands) | server-side allow-list over the registry; REST routes, web UI and docs not mounted; no `stdin`; at most 4 streams; audit | `tests/python/test_remote_scopes.py` (whole registry), `tests/api/test_remote_auth.py::test_rest_routes_are_not_mounted`, `::test_stdin_is_refused`, `::test_stream_limit` |
+| A paired phone sends a command outside its list | server-side allow-list over the registry; REST routes, web UI and docs not mounted; `stdin` only for two rows, each with a byte limit; at most 4 streams; audit | `tests/python/test_remote_scopes.py` (whole registry), `tests/api/test_remote_auth.py::test_rest_routes_are_not_mounted`, `::test_stdin_is_refused`, `::test_stream_limit`; `tests/api/test_remote_gateway.py::test_a_text_reaches_its_command_up_to_the_byte_limit` |
 | A paired phone updates the PC (`update check`, `update install`, CCR PHN-01) | the phone's rules take only `--force` and `--ndjson`, so the phone's commands cannot ask for a pre-release (4.3); `update check` sends `GET https://api.github.com/repos/<repository>/releases/latest` and, when that is not a stable release of this product, `GET .../releases?per_page=100`, with the program's user agent and no token or user data (`vector_trading/services/updater.py:48-49`, `:200-223`; `USER_AGENT` at `vector_trading/services/sources/base.py:17`); `update install` downloads the release's `SHA256SUMS.txt` and then the chosen wheel, starting only at a release-asset URL of that repository on `github.com` and following redirects only to GitHub's asset hosts, each hop checked before it is requested (`updater.py:280-287`, `:308-354`); the install is refused, with nothing downloaded, when the release has no `SHA256SUMS.txt` or more than one, and refused before the wheel is downloaded when that file has no entry for the wheel or two different digests for it; nothing is installed unless the wheel's SHA256 matches its entry (`updater.py:357-370`, `:482-537`, `:548-562`); with no release signing key pinned in vth (`RELEASE_KEYS` in `vector_trading/services/release_keys.py`, the only key source), the install is refused before any request and nothing is downloaded (`updater.py:452-453`); otherwise it also needs exactly one `SHA256SUMS.txt.minisig` and one `vth-requirements.txt` asset, refused with nothing downloaded when one is missing or doubled (`updater.py:548-562`), downloads `SHA256SUMS.txt` and `SHA256SUMS.txt.minisig` first, and installs nothing unless a pinned key signed that file in the prehashed minisign form with the trusted comment `vth <version> SHA256SUMS.txt`, checked before the lock and the wheel are downloaded (`release_trust.py:158-214`, `updater.py:508-515`); the wheel and `vth-requirements.txt` must match their lines in the signed file, and the lock must hold only `name==version [; marker] --hash=sha256:<hex>` lines (no option line, URL, path, extra or other operator), in ASCII with no coding declaration, checked before the wheel is downloaded (`release_trust.py:259-306`, `updater.py:516-525`); pip is then given one requirements file written by vth from the parsed values, every pinned version with its hashes plus the downloaded wheel by its hash, with `--require-hashes --only-binary=:all:` and without `--upgrade` or `--no-deps`, so, unless the user's own pip settings change this, it installs no file the signed file does not name by hash and builds nothing, and it may fetch the pinned files from the package index pip is configured with (`release_trust.py:309-331`, `updater.py:576-586`); a new process, run in the update's temporary folder, then checks that this Python runs the new version (`updater.py:589-600`); an older release is never installed, even with `--force` (`updater.py:461-465`); stated limits: a leaked release key, a withheld newest release, the first install, which is checked only by hand, and the user's own pip settings, which pip keeps: a constraint file can make it build a pinned package from source with build tools no hash names, a requirement file adds its own packages, and with `--force` on the running version a dry run or another install target passes the new-process check with nothing changed (`SECURITY.md`, "Verify a release"); a source checkout and the desktop sidecar are never changed (`updater.py:448-451`); one audit line per call (3.10). The Father in a phone chat may run `update check --prerelease` (a check) but never `update install` (4.3). **Stated gap:** a phone chat runs an agent CLI on the PC as the user, with a shell; asked in chat it can install anything, a pre-release included, outside these rules ([Spec 31](31_BOT_MODE.md) sections 4.2 and 9.1). The app itself also asks `https://api.github.com/repos/<repository>/releases/latest` for its own APK check (`apps/mobile/src/features/settings/updateControl.ts:77-78`) | `tests/api/test_remote_gateway.py::test_phone_cannot_install_a_prerelease` (403 `option`, the updater never called), `tests/python/test_remote_scopes.py::test_phone_cannot_ask_for_a_prerelease`, `::test_father_from_a_phone_may_check_but_never_installs_a_prerelease`; `tests/services/test_updater.py::test_untrusted_addresses`, `::test_an_untrusted_redirect_is_never_requested`, `::test_a_bad_checksum_stops_before_pip`, `::test_a_release_without_checksums_is_refused_before_any_download`, `::test_checksums_without_the_wheel_are_refused_before_the_wheel_download`, `::test_no_pinned_key_refuses_before_any_request`, `::test_the_shipped_keys_refuse_a_test_signed_release`, `::test_a_release_without_a_signature_or_lock_is_refused_before_any_download`, `::test_a_bad_signature_stops_before_the_lock_and_the_wheel`, `::test_a_bad_lock_stops_before_the_wheel`, `::test_an_older_newest_release_is_refused_even_with_force`, `::test_another_installed_version_is_refused`, `::test_cli_install_refuses_a_bad_signature`, `::test_post_install_fails_the_job_for_a_bad_signature` and the slow `::test_real_pip_*` tests; `tests/services/test_release_trust.py`; `tests/test_release_pipeline.py` |
 | A paired phone makes the PC call a venue with the stored key (the eight `connectors` reads, CCR PHN-01) | the eight rows call only the venue's read methods (`vector_trading/connectors/service.py:759-801`, `:848-918`); every add, auth, enable, disable, resume, remove, submit and cancel command stays in `REFUSED` (4.2), and `connectors halt` is the one write the phone has (next row); `connectors list`, `show` and `accounts` make no venue call; one audit line per call (3.10). They are **not read-only on the PC**: `account`, `orders`, `fills` and `doctor` authenticate with the stored key through `ensure_authenticated` (`service.py:572-579`, `:899-902`), which can rewrite the account file (it clears a session the venue refuses, records a refreshed session and drops an expired pending step, `vector_trading/connectors/auth.py:219-267`); `instruments` builds the connector from the account's stored fields: Binance and OKX ask a public endpoint without the key (`connectors/venues/binance/base.py:380`, `connectors/venues/okx/base.py:378`), DNSE signs the request with the stored API key (`connectors/venues/dnse/base.py:247-276`, `:550-565`) | `tests/python/test_remote_scopes.py::test_registry_coverage_and_disjointness` (the write commands are in `REFUSED`), `::test_spec_4_1_lists_the_update_and_connector_rules` |
 | A paired phone, or a stolen token, halts a live account (`connectors halt`, 13.2, [D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | the row takes one account and `--reason` and writes that account's halt file through `ConnectorService.halt` ([Spec 33](33_LIVE_CONNECTORS.md) D8): it makes no venue call, moves no money and changes no guard, cap, send journal or audit; `resume`, `enable`, `disable`, `add`, `auth`, `remove`, `submit` and `cancel` stay in `REFUSED`, so trading starts again only at the PC; one audit line per call (3.10); the halt raises the alert `live_halted` (14.2), which a device that sends `alerts list` reads, and no other party; a halt whose alert cannot be written is still done. The answer is the change document with the redacted account view, never a field value | `tests/python/test_remote_scopes.py` (the row; `resume` refused), `tests/python/test_alerts_live.py` (a halt through the gateway writes the halt file and one alert; a submit after it is `CONNECTOR_HALTED`) |
+| Something stays after a revoke: a phone, or a stolen token, made or changed an agent, its soul or a schedule | revoking ends the phone, not what it made; so the rows are narrow (4.1): no command, no secret, no harness argument, no platform access, no `--purge`; the remote log has the device and the command, the bots' log the target and the origin `remote`; a deleted agent is in the trash of the PC. **Stated gap:** neither log alone names device and target together, and a phone chat can already change these files through the agent program it runs | `tests/python/test_remote_scopes.py`, `tests/api/test_remote_audit.py` (one line in each log for each change, no typed text) |
+| A schedule added from a phone spends money on a model for as long as it exists | at most 20 schedules a bot and 200 a home, no interval under 5 minutes; the app asks above 24 runs a day; pause all stops every one. The server sets no lower limit for a phone than for the person at the PC | `tests/api/test_remote_gateway.py`; mobile: the question at 288 runs a day |
+| A Halt, or another change, reaches the wrong one of several computers ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md); planned, PH-06) | every change goes through the pairing of the computer its row came from, and no computer forwards to another; the Halt question names the computer when more than one is paired | mobile (PH-06): two computers with the same account key, and the halt reaches only the named one |
 | Replay of a pairing request | a code is redeemed once in a transaction | `tests/python/test_remote_store.py::test_code_is_single_use`, `::test_concurrent_redeem_gives_one_device` |
 | Replay of API requests with a sniffed token | same as a stolen token; a VPN prevents the sniffing (TLS mode only when the phone trusts the certificate, 5.9.3) | as above |
 | Reverse proxy or VPN serve tool making requests look local | no loopback exemption; uvicorn `proxy_headers=False`, so `X-Forwarded-For` is ignored for the rate limit and the audit | `tests/api/test_remote_auth.py::test_loopback_needs_a_token`, `::test_forwarded_for_is_ignored` |
 | Phone passing path options (`--db`, `--home`, `--out`, `--path`, `--config @file`) | not in any allow-list entry; `--opt=value` and short options refused | `tests/python/test_remote_scopes.py::test_unlisted_options_are_refused` (every real option of every allowed command) |
 | Harness `extra_args` write (code execution) | `chat harnesses set` refused (M-9); `--model` and other values cannot start with `-` | `tests/api/test_remote_gateway.py::test_harness_set_is_refused_and_config_unchanged` |
-| A command reading the server's standard input | `stdin` refused; the server passes `""` | `tests/api/test_remote_gateway.py::test_dash_text_does_not_read_server_stdin` |
+| A command reading the server's standard input | `stdin` refused, or needed by the two rows that take it; the server passes the text that was sent, else `""` | `tests/api/test_remote_gateway.py::test_dash_text_does_not_read_server_stdin`, `::test_a_missing_text_never_empties_a_file` |
 | Token sent elsewhere by a redirect | `redirect: "error"`; requests only to the paired host and port | mobile `http.test.ts::does not follow redirects` (the redirect target never receives a request) |
 | Browser page on the LAN calling the server (CSRF, DNS rebinding) | bearer header required (a browser cannot add it cross-origin without CORS, and remote mode has no CORS outside `/api/v1/export/`, where only an origin listed on an export key gets it, [Spec 38](38_LIVE_EXPORT.md) section 5.4); pairing is rate limited; the Origin rule of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7 refuses an `Origin` that is not the server's own with 403 `ORIGIN_NOT_ALLOWED`; refusals are audited (3.10) | `tests/api/test_remote_auth.py::test_no_cors_headers_in_remote_mode`, `tests/api/test_remote_origin.py` |
 | Leaked export key ([Spec 38](38_LIVE_EXPORT.md)) | the key opens only the read-only paths under `/api/v1/export/`, never the gateway; `vth export keys revoke` takes effect on the next request, and its open streams end within 2 s; per-key topics and exact origins; optional expiry; the access log redacts `key`; usage rows show each new client | `tests/api/test_export_auth.py`, `tests/api/test_export_sse.py` (revocation ends the stream), `tests/api/test_access_log.py` |
@@ -2005,10 +2125,18 @@ The desktop allow-list file holds the four `remote` commands (12.5), so the expo
    slow `chat send`, cancels after the first delta and checks `cancelled` then `CANCELLED`; runs
    `["backtest", "--alpha", "x"]` and checks 403 `FORBIDDEN_COMMAND`; prints its device id.
 6. `vth remote revoke <id> --home H`; the runner calls `me` and checks 401 `UNAUTHORIZED`.
+   PH-01, PH-02, PH-07 and PH-08 add their steps before the revoke: a chat that is held open reads
+   `working` and then `done`, the activity list is read and marked, an agent is made, changed and deleted,
+   its soul is written and a schedule is added, and what stays at the PC is refused with 403
+   ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)). PH-06 adds a second loopback server: one is revoked and the other still works.
 7. Stop the server; check `server.json` is gone; check `audit.log` has lines and contains neither
    the token nor the chat text. Any failure exits non-zero.
 
 ### 8.4 What cannot be verified on the build machine
+
+The screens of [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md) and [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md) are looked at on virtual devices once for each wave of packages, on a Mac:
+an iPhone and an iPad, upright and on its side, an Android phone and an Android tablet, one device at a
+time. Not run there: a real phone, push, two devices at once.
 
 There is no Java, Android SDK, Xcode, simulator or phone here. Not verifiable: native builds (APK,
 AAB, IPA), the OS opening `vtpair://` links, the secure store on real hardware, iOS
@@ -2016,9 +2144,8 @@ local-network permission and ATS behaviour with `NSAllowsLocalNetworking` (in pa
 CGNAT addresses and host names), Android cleartext traffic, behaviour on a real VPN, and the
 release workflow. For TLS mode (5.9) also not verifiable: an HTTPS request from the app to the
 generated certificate on iOS or Android (expected to fail while the phone does not trust the
-certificate), whether iOS or Android accepts that self-signed `CA:false` certificate when it is
-installed as trusted, and any certificate pinning in the app (none exists in v1; issue #78 needs a
-native build). That a client trusting another certificate is refused is verified only with a
+certificate) and whether iOS or Android accepts that self-signed `CA:false` certificate when it is
+installed as trusted. The pinning module of 5.9.4 needs a native build, so it is not run here either. That a client trusting another certificate is refused is verified only with a
 Python client. Verifiable: TypeScript, lint, jest, both `expo export` bundles, the Python
 suite and the end-to-end run of the API client under Node. Each PR lists what it could not verify.
 
@@ -2288,6 +2415,9 @@ of #153). Each is medium.
 
 > Built ([D-109](24_DECISIONS_AND_OPEN_QUESTIONS.md)), except the web UI's parts: the Devices screen of
 > 12.7 and the `/pair` address of the web UI (12.6, 12.9).
+>
+> Amended by [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md) (planned, PH-06): a phone pairs with several computers. Pairing with another one adds it
+> and ends no other pairing; each PC still knows only its own devices, and nothing here changes at the PC.
 
 ### 12.1 Goal
 
@@ -2508,6 +2638,11 @@ A public or `any` address shows the red "not encrypted" line of 6.7 under the li
 
 ### 12.8 Pair screen (S-30, tablet and phone)
 
+> **Planned** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06): a sheet that adds a computer. `replaces` goes, and with it the replace notice;
+> a computer that is paired already is paired again in its own entry. The error says why a code failed, from
+> `details.answer` and `details.tries_left` (3.3): wrong, with the tries left, used, or expired. The check
+> step compares the certificate the PC presents with the fingerprint before anything is sent (5.9.4).
+
 Paths in: the Pair tab or button (empty form); the app link from the pair page or a message
 (`+native-intent.tsx`, address prefilled, as built); Settings, Pair with another PC (6.10.10).
 
@@ -2632,6 +2767,12 @@ the app never follows a redirect (as today).
 
 ### 13.1 Layout
 
+> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-03; it replaces the destinations, the bell and the badge below): eight places,
+> Feed, Agents, Chats, Live, Activity, Schedules, Usage and Settings, with Feed always first and the others in
+> the person's own order, kept on the device. Below 700 points a bottom bar shows the first four and More;
+> from 700 points a side rail shows them all, and landscape shows list and detail side by side. No badge on
+> the bar. The computer the app is on stands under every title. There is no chat side panel: Chats is one tap away.
+
 The app takes the design's app shell and narrow screens ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)),
 in the look of [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md), and keeps every route of today, so the
 links of 14.9 and of pairing still open. The width decides the layout ([Spec 16](16_WEB_UI.md) section
@@ -2661,7 +2802,10 @@ One new row in the allow-list of 4.1, added with the code by the card that build
   the PC still works while halted; an execution run stops at the halt and lists its resting orders
   without cancelling them ([Spec 35](35_EXECUTION_MODEL.md)).
 - The app asks first ("Halt `binance:main`? New orders stop until someone resumes it on the PC.")
-  and sends `--reason "halted from <device name>"`.
+  and sends `--reason "halted from <device name>"`. It sends the halt once: when no answer comes the app says
+  that the halt is not confirmed and offers it again.
+- With more than one computer paired the question names the computer too, and the halt goes only to the
+  computer its row came from ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md); planned, PH-06).
 - Threat: a stolen token can halt trading but not trade, move money or resume; revoke the device and
   resume at the PC. One audit line per call (3.10).
 - The halt raises `live_halted` once: halting an account that is already halted raises nothing, and a
@@ -2686,6 +2830,22 @@ One new row in the allow-list of 4.1, added with the code by the card that build
 | S-30 Pair | `/pair` | 12.8 |
 | S-31 Settings | `/(tabs)/settings` | 6.10.10 and Spec 16 section 18.28 |
 | S-37 Alerts | `/alerts` | 14.9 and 14.10, and Spec 16 section 18.34 |
+
+**Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the places, their data and the package that builds each.
+
+| Place | App route | Data | Package |
+|---|---|---|---|
+| Feed | `/(tabs)` | 6.10.2 | PH-03 |
+| Agents, with an agent's page and settings | `/(tabs)/agents` | `bots list`, `bots show` and the agent rows of 4.1 ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | PH-05 |
+| Chats, New chat, one chat | `/(tabs)/chat` | 6.10.9 and 6.11 | PH-03, PH-04 |
+| Live and one account, with the halt of 13.2 | `/(tabs)/live` | Spec 16 sections 18.19 and 18.40; it is always there, without an account it says "No account yet" | PH-05 |
+| Activity | `/(tabs)/activity` | `activity list`, `activity read` | PH-05 |
+| Schedules | `/(tabs)/schedules` | the schedule rows of 4.1; one that runs a command is read only | PH-05 |
+| Usage | `/(tabs)/usage` | `usage summary`; limits: "The harness did not say how much is used" | PH-05 |
+| Settings and Computers | `/(tabs)/settings` | 6.10.10 | PH-06 |
+
+Runs, alphas, datasets, paper trading and the account center have no screen in the app then: their
+addresses lead to "Open this on the PC".
 
 ## 14. Alerts
 
@@ -3037,7 +3197,9 @@ Content-Type: application/json
 The answer is the envelope of 14.7. A revoked or unknown token gets the 401 of 3.3, and a command
 outside the list the 403 `FORBIDDEN_COMMAND` of 4.4, as for every other command.
 
-- Marking read is the phone's one new write, and it changes nothing but `read_at`.
+- Marking read is the one write of this section, and it changes nothing but `read_at`.
+- With [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md) (planned, PH-05) the app shows the alerts in the place Activity, together with what agents
+  finished, failed or need (`activity list`), with one read mark per home. These two rows stay as they are.
 - No bot, head or Father scope gains `alerts` ([Spec 31](31_BOT_MODE.md) section 5): a bot that
   marked an alert read would hide it from the person. A bot sees the Alerts page only as its address
   ([Spec 39](39_BOT_DOCK.md) section 9.7).
@@ -3054,6 +3216,12 @@ outside the list the 403 `FORBIDDEN_COMMAND` of 4.4, as for every other command.
 > 6.8. The Alerts screen is `apps/mobile/src/screens/alerts/` in the design's look: no pull to
 > refresh (the kit has none), the list reads again every 30 s while the screen is active, and
 > the link table below is `appRouteOf` in `apps/mobile/src/features/alerts/links.ts`.
+
+> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-03 and PH-05): the bell, the badge and the Alerts screen go. The Feed has a card
+> with the newest alerts, and Activity lists alerts and agents' events together with Mark all read; the bar
+> and the rail carry no badge. `/alerts` leads to Activity. The link table keeps its rule, a link without a
+> screen says "Open this on the PC", and then holds for `/paper` and `/runs/<id>` too, while an account opens
+> in Live.
 
 - **The count.** The app shell (S-02) sends `["alerts", "list", "--limit", "0"]` when the app
   becomes active, every 30 s while it is active, and after every `alerts read`, under the polling
@@ -3078,7 +3246,7 @@ outside the list the 403 `FORBIDDEN_COMMAND` of 4.4, as for every other command.
 | `/connectors?account=<key>` | `/(tabs)/connectors`, with the account pane of `<key>` open |
 | `/paper` | `/(tabs)/paper` |
 | `/runs/<id>` | `/(tabs)/runs/[id]` |
-| `/` | `/(tabs)/index` |
+| `/` | `/(tabs)` (Home; the router has no address `/(tabs)/index`) |
 | any other | none: the row shows "Open this on the PC" ([Spec 16](16_WEB_UI.md) section 15) |
 
 ### 14.10 States
@@ -3142,3 +3310,67 @@ The empty answer:
 - The `alert` state of a drift report ([Spec 33](33_LIVE_CONNECTORS.md) section 10.2) is not an alert
   of this list; a later kind may raise one.
 - A read state per device, snoozing, muting, and settings per kind.
+
+### 14.14 Activity: the alerts and what agents did or ask
+
+> Built (issue #1161, [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)). `vector_trading/services/agent_events.py` owns the table, `vth
+> activity` reads and marks it. The app's place Activity draws it (PH-05).
+
+Beside the alerts the PC records what an agent did or asks of the person, as an **agent event**. An
+event is written where it happens and once:
+
+| Kind | Written by | When | Title | `details` |
+|---|---|---|---|---|
+| `confirm` | the guard (`services/bots/guard.py`) | it refused an agent's command until the person confirms it (`BOT_CONFIRM_REQUIRED`) | "Researcher needs your confirmation" | `command`: the path of the command, never its arguments |
+| `share` | a share request (`services/bots/share_requests.py`) | an agent asked to share a skill, or to delete a shared one; not when the person asked | "Researcher asks to share a skill" | `skill`, `action` (`add` or `delete`) |
+| `failed` | `chat send`, or the schedule runner for a scheduled turn | the turn or the run failed or timed out | "Researcher failed", "Researcher: a scheduled run failed" | `schedule` and `code` for a schedule |
+| `finished` | the same | a chat turn of 60 seconds or more, or a schedule's run, ended well | "Researcher finished", "Researcher: a scheduled run finished" | `schedule` for a schedule |
+
+- **One row, not two.** A schedule's run is a `chat send --schedule`: `chat send` and the guard write
+  nothing for it, and the schedule runner writes one row when the run ends. That row is `confirm` when
+  the run left a command that waits for the person. A run that an alert tells already (14.2,
+  `run_failed` of an agent's scheduled turn) has no event beside it, and neither has a run that was
+  skipped or cancelled. A turn that another agent started writes none. A chat turn that waits for a
+  confirmation is not told as finished.
+- **One unread row for each kind and object.** The object is the schedule, else the chat, else the
+  agent. A new event replaces the unread one, with a new id and `count` one higher; a read one stays.
+- **Fixed text.** A title is one of the sentences above with the agent's name, or "A chat" for a chat
+  without an agent. No event holds chat text or a command line.
+- **Store and clean-up.** Table `agent_events`, version 6 of the home's store
+  ([Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) section 5.3), with the rules of 14.6: 500 events kept, a read one 30 days,
+  any 90 days. A write that fails is logged and changes nothing for the turn, the run or the refusal.
+
+`vth activity list [--unread] [--limit N] [--agent ID]` answers `vt.activity.list.v1`: the alerts and
+the agent events in one list, newest first by time. `--limit` is 0 to 200, 50 by default. `--agent`
+keeps the events of one agent and the alerts that name it. `total` counts what the filters keep,
+`unread` the whole home. An item of type `alert` has its `subject` as `title`, and `severity`,
+`message` and `link` besides. The read mark is the one of the alert, so `alerts read` and `activity
+read` change the same one.
+
+`vth activity read ID [ID] [--through]` answers `vt.activity.read.v1`. It takes one id, or one `al_` id
+and one `ev_` id. `--through` also marks every older unread item of the same series, so Mark all read
+sends the newest id shown of each series and what came later stays unread. An id the store does not
+hold gives `ACTIVITY_NOT_FOUND`; with `--through` an id that a newer event replaced still marks the
+older ones.
+
+```json
+{"ok": true, "schema": "vt.activity.list.v1", "data": {"unread": 1, "total": 1, "items": [
+  {"type": "agent", "id": "ev_31", "kind": "confirm", "agent_id": "researcher", "session": "s_84f910c7ed5c",
+   "title": "Researcher needs your confirmation", "details": {"command": "data download"},
+   "at": "2026-12-23T08:12:40Z", "read": false, "count": 1}]}}
+```
+
+```json
+{"ok": true, "schema": "vt.activity.read.v1", "data": {"marked": 1, "unread": 0}}
+```
+
+The phone has both commands (4.1), and `usage summary` ([Spec 41](41_EXTENSION_INTERFACES.md) section 8.6) for the place Usage. No bot,
+head or Father scope has the two activity commands ([Spec 31](31_BOT_MODE.md) section 5.3): an agent that marked its own
+event read would hide it from the person. The Father may read `usage summary`, which is sums only.
+
+Not covered: a command run of a schedule that the recovery of dispatched jobs settles later writes no
+event.
+
+Tests: `tests/python/test_agent_events.py`, `tests/cli/test_activity_cmd.py`, `tests/cli/test_usage_cmd.py`, the rows in
+`tests/python/test_remote_scopes.py` and `test_bots_scopes.py`, and `scripts/mobile_e2e.py` (`activity: list ok`,
+`activity: read ok`).
