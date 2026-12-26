@@ -18,7 +18,6 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from importlib import metadata
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -182,14 +181,15 @@ class Scripted:
 LOOP = asyncio.new_event_loop()
 
 
-#: Read once: ``settle`` looks for installed connectors in each call, 100,000 times in the gate.
-INSTALLED = tuple(metadata.entry_points(group=registry.ENTRY_POINT_GROUP))
+#: Read once: ``settle`` proves the account in each call, 100,000 times in the gate, and reads the
+#: installed connectors for it. The proof itself is the real one, on the real class.
+CONNECTORS = registry.discover()
 
 
 def tell(story: Story) -> tuple[Scripted, InMemory, list[Any]]:
     """Call ``settle`` with every order, as often as the story says; its outcomes in turn."""
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(metadata, "entry_points", lambda *, group: INSTALLED)
+        patch.setattr(registry, "discover", lambda: CONNECTORS)
         return _tell(story)
 
 
