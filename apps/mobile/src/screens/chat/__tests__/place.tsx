@@ -23,7 +23,6 @@ jest.mock("expo-router", () => {
 });
 jest.mock("../../../connection/provider", () => ({ useConnection: jest.fn() }));
 jest.mock("../../app-shell/AppShell", () => ({ useOpenAddress: () => (address: string) => mockPlace.go(address), useShell: jest.fn() }));
-jest.mock("expo-clipboard", () => ({ setStringAsync: jest.fn(async () => true) }));
 
 /** The day of the recorded turn. */
 export const NOW = new Date("2026-12-27T08:00:00Z");
@@ -181,3 +180,5 @@ export async function wait(ms: number) {
 
 /** The time a press holds the round button. */
 export const HOLD_MS = 800;
+
+export const TURN_START = { event: "start", call_id: "c_1", seq: 1, session: { id: "s_1" } } as CliEvent;

@@ -110,6 +110,10 @@ export async function sendTurn(
         onEvent({ event: "result", ok: true, data: { message } } as CliEvent);
       } else if (!envelope.ok) {
         refused = true;
+        if (!isFinal(turn) && envelope.error) {
+          // The reason came with the answer alone, not as an event before it.
+          onEvent({ event: "error", error: envelope.error } as unknown as CliEvent);
+        }
       }
     } catch (error) {
       // A detached call (its events carry `seq`) keeps running on the PC: re-attach to it.

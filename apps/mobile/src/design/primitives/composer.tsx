@@ -75,7 +75,7 @@ function Mentions({ agents, onPick }: { agents: readonly ComposerMention[]; onPi
 
 export function Composer(props: ComposerProps) {
   const colors = useColors();
-  const [held, setHeld] = useState<"send" | "stop" | null>(null);
+  const [held, setHeld] = useState<"send" | "queue" | "stop" | null>(null);
   // The state is drawn a moment later: a second press in the same moment finds this.
   const holding = useRef(false);
   useEffect(() => {
@@ -95,7 +95,7 @@ export function Composer(props: ComposerProps) {
   const busy = held === "send" || (running && !stops);
   const name = busy ? "Sending" : stops ? "Stop" : waits ? "Queue" : "Send";
   const off = busy || !free || (!stops && !typed);
-  const press = (what: "send" | "stop", act: () => void) => () => {
+  const press = (what: "send" | "queue" | "stop", act: () => void) => () => {
     if (!holding.current) {
       holding.current = true;
       setHeld(what);
@@ -127,7 +127,7 @@ export function Composer(props: ComposerProps) {
               accessibilityRole="button"
               accessibilityState={{ disabled: !free }}
               disabled={!free}
-              onPress={press("send", onSend)}
+              onPress={press("queue", onSend)}
               style={{ alignItems: "center", backgroundColor: free ? colors.action.primary : colors.bg.hover, borderRadius: radius.pill, flexDirection: "row", gap: space[1], height: target.touch, paddingHorizontal: space[3] }}
             >
               <InkContext.Provider value={free ? colors.text.onAction : colors.text.muted}>

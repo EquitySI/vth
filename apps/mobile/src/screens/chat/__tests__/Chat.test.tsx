@@ -1,284 +1,330 @@
 import { AppState } from "react-native";
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react-native";
-import { UpdatingMark } from "../../../design/primitives";
-import { UPDATING_WAIT_MS } from "../../../design/primitives/updatingmark";
-import { renderIn } from "../../../design/primitives/__tests__/harness";
+import * as Clipboard from "expo-clipboard";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react-native";
+import type { CliEvent } from "../../../api/transport";
+import { RemoteError } from "../../../api/errors";
 import { setWidth } from "../../app-shell/__tests__/width";
-import { MESSAGES, SESSIONS, botsPc, message, withStreams } from "../../bots/__tests__/pc";
 import { failure, trackAppState } from "../../runs/__tests__/pc";
-import { NowProvider } from "../../shared/clock";
-import { Chat } from "../Chat";
-import { chatApiOf } from "../ChatScreen";
-import type { Reply } from "../chat";
+import { CHAT, HOLD_MS, NOW, TALK, TURN_START, box, button, computer, goTo, messageOf, noButton, openPlace, settle, wait, write, type Computer } from "./place";
 
-jest.mock("expo-router", () => {
-  const { useEffect } = jest.requireActual("react");
-  return { useFocusEffect: (callback: () => void | (() => void)) => useEffect(callback, [callback]), useRouter: jest.fn() };
-});
+jest.mock("expo-clipboard", () => ({ setStringAsync: jest.fn(async () => true) }));
 
-// The open chat on the phone and the tablet, with its streamed answer (Spec 16 section 18.24, Spec 30 section 6.10.9). The
-// list it was opened from and a new chat have tests of their own.
+// What the open chat does (Spec 16 section 18.24, Spec 30 section 6.10.9): one message for one press, a reply that outlives the
+// screen, and what is read again and when. How each state looks is in states.test.tsx.
 
-let pc: ReturnType<typeof botsPc>;
-let streams: ReturnType<typeof withStreams>;
-let app: ReturnType<typeof trackAppState>;
+let on: Computer;
 
 beforeEach(() => {
-  pc = botsPc();
-  streams = withStreams(pc);
-  app = trackAppState(AppState, jest.spyOn);
+  jest.useFakeTimers({ now: NOW });
+  on = computer();
   setWidth(390);
 });
-
 afterEach(async () => {
+  await cleanup();
   jest.restoreAllMocks();
   jest.useRealTimers();
-  await cleanup();
 });
 
-const draw = (navigate = jest.fn(), replies = new Map<string, Reply>()) => {
-  const { transport } = streams;
-  return renderIn(
-    <NowProvider now={new Date()}>
-      <Chat api={chatApiOf(transport)} now={() => new Date().toISOString()} navigate={navigate} selected="s_scout_new" replies={replies} onBack={() => navigate("/chat")} />
-      <UpdatingMark />
-    </NowProvider>,
-  );
-};
-const open = async () => {
-  const navigate = jest.fn();
-  await draw(navigate);
-  return navigate;
+const delta = (text: string, seq: number) => ({ event: "delta", text, seq }) as CliEvent;
+const lists = () => on.pc.sent().filter((argv) => argv[2] === "list").length;
+const shows = () => on.pc.sent().filter((argv) => argv[2] === "show").length;
+const twice = async (name: string) => {
+  const { onClick } = button(name).props;
+  await act(async () => {
+    // Both presses are handled before the screen is drawn again.
+    onClick?.();
+    onClick?.();
+  });
+  await settle();
 };
 
-describe("the open chat", () => {
-  it("shows the messages of the chat that was asked for, with a way back to the list on a phone", async () => {
-    const navigate = await open();
-
-    expect(await screen.findByText("What looks good this week?")).toBeTruthy();
-    expect(screen.getByText("Momentum in the large caps.")).toBeTruthy();
-    expect(pc.sent()).toContainEqual(["chat", "sessions", "show", "--", "s_scout_new"]);
-    await fireEvent.press(screen.getByRole("button", { name: /Chats/ }));
-    expect(navigate).toHaveBeenCalledWith("/chat");
-  });
-
-  it("says why the chat did not open and reads again on Try again", async () => {
-    const answer = pc.answers["chat sessions show"];
-    pc.answers["chat sessions show"] = failure("SERVER", "The chat store is locked.");
-    await open();
-
-    expect(await screen.findByText("The chat store is locked.")).toBeTruthy();
-    pc.answers["chat sessions show"] = answer;
-    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
-
-    expect(await screen.findByText("Momentum in the large caps.")).toBeTruthy();
-  });
-
-  it("sends a message with no flag, streams the answer into the chat and reads it again when it is done", async () => {
-    await open();
-    await screen.findByText("Momentum in the large caps.");
-
-    await fireEvent.changeText(screen.getByLabelText("Message"), "And the small caps?");
-    await fireEvent.press(screen.getByRole("button", { name: "Send" }));
-
-    await waitFor(() => expect(streams.streamed()).toEqual([["chat", "send", "--ndjson", "--", "s_scout_new", "And the small caps?"]]));
-    expect(screen.getByText("And the small caps?")).toBeTruthy();
-    await act(async () => {
-      streams.emit({ event: "start", call_id: "c1", seq: 1, session: { id: "s_scout_new" } });
-      streams.emit({ event: "delta", text: "Less clear", seq: 2 });
-    });
-    expect(await screen.findByText(/Less clear/)).toBeTruthy();
-    expect(await screen.findByRole("button", { name: "Stop" }, { timeout: 3_000 })).toBeTruthy();
-
-    const reply = message("m_10", "s_scout_new", "assistant", "Less clear, but the trend is up.", 0);
-    // The PC has the reply by now: the chat is read again when the turn is done.
-    pc.answers["chat sessions show"] = () => ({ session: SESSIONS[0], messages: [...MESSAGES, reply] });
-    await act(async () => {
-      streams.emit({ event: "result", ok: true, seq: 3, data: { message: reply, session: { id: "s_scout_new" } } });
-      streams.finish({ ok: true, schema: "vt.chat.send.v1", data: {} } as never);
-    });
-
-    expect(await screen.findByText("Less clear, but the trend is up.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
-  });
-
+describe("one press, one message", () => {
   it("SEND-R1 sends one message for two quick taps on Send, and its reply runs to the end", async () => {
-    await open();
-    await screen.findByText("Momentum in the large caps.");
-    await fireEvent.changeText(screen.getByLabelText("Message"), "Go");
+    await openPlace(on);
+    await fireEvent.changeText(box(), "Go");
+    await twice("Send");
+    await on.tell(TURN_START, delta("Working", 2));
+    await fireEvent.press(button(/^(Sending|Stop)$/));
+    await wait(300);
+    await fireEvent.press(button(/^(Sending|Stop)$/));
+    expect(on.texts()).toEqual(["Go"]);
+    expect(on.streams.cancels).not.toHaveBeenCalled();
+  });
 
-    const button = screen.getByRole("button", { name: "Send" });
-    await act(async () => {
-      // Both presses are handled before the screen is drawn again.
-      button.props.onClick?.();
-      button.props.onClick?.();
-    });
-    await fireEvent.press(screen.getByRole("button", { name: /^(Sending|Stop)$/ }));
+  it("SEND-R1 queues one text for two quick taps on Queue, and stops nothing", async () => {
+    await openPlace(on);
+    await write("Go");
+    await on.tell(TURN_START);
+    await wait(HOLD_MS);
+    await fireEvent.changeText(box(), "Then this");
+    await twice("Queue");
+    await fireEvent.press(button("Stop"));
+    expect(screen.getByText("Queued follow-ups (1)")).toBeTruthy();
+    expect(on.streams.cancels).not.toHaveBeenCalled();
+  });
 
-    await waitFor(() => expect(streams.streamed()).toHaveLength(1));
-    expect(streams.cancels).not.toHaveBeenCalled();
+  it("SEND-R1 stops once for two quick taps on Stop, and sends nothing of what is typed", async () => {
+    await openPlace(on);
+    await write("Go");
+    await on.tell(TURN_START);
+    await wait(HOLD_MS);
+    await fireEvent.changeText(box(), "Not yet");
+    await twice("Stop");
+    await on.cancelled();
+    await fireEvent.press(button(/^(Send|Sending|Queue|Stop)$/));
+    await wait(HOLD_MS);
+    expect(on.streams.cancels).toHaveBeenCalledTimes(1);
+    expect(on.texts()).toEqual(["Go"]);
+    expect(box().props.value).toBe("Not yet");
   });
 
   it("SEND-R2 sends the next message when the reply before it has ended", async () => {
-    await open();
-    await screen.findByText("Momentum in the large caps.");
+    await openPlace(on);
     for (const text of ["One", "Two"]) {
-      await fireEvent.changeText(screen.getByLabelText("Message"), text);
-      await fireEvent.press(await screen.findByRole("button", { name: "Send" }, { timeout: 3_000 }));
-      await act(async () => {
-        streams.emit({ event: "result", ok: true, seq: 1, data: { message: message(`m_${text}`, "s_scout_new", "assistant", `Reply ${text}`, 0), session: { id: "s_scout_new" } } });
-        streams.finish({ ok: true, schema: "vt.chat.send.v1", data: {} } as never);
-      });
+      await write(text);
+      await on.tell(TURN_START);
+      await on.ends("s_1", text, `Reply ${text}`);
+      await wait(HOLD_MS);
+      expect(screen.getByText(`Reply ${text}`)).toBeTruthy();
     }
-
-    await waitFor(() => expect(streams.streamed()).toHaveLength(2));
+    expect(on.texts()).toEqual(["One", "Two"]);
+    expect(noButton("Stop")).toBeNull();
   });
 
-  it("sends the text the person typed unchanged, spaces and all", async () => {
-    await open();
-    await screen.findByText("Momentum in the large caps.");
-
-    await fireEvent.changeText(screen.getByLabelText("Message"), "  two  spaces\n ");
-    await fireEvent.press(screen.getByRole("button", { name: "Send" }));
-
-    await waitFor(() => expect(streams.streamed()).toEqual([["chat", "send", "--ndjson", "--", "s_scout_new", "  two  spaces\n "]]));
+  it("sends the text the person typed unchanged, spaces and all, and names no harness", async () => {
+    await openPlace(on);
+    await write("  two  spaces\n ");
+    expect(on.streams.streamed()).toEqual([["chat", "send", "--ndjson", "--", "s_1", "  two  spaces\n "]]);
+    expect(box().props.value).toBe("");
   });
 
-  it("stops the reply with Stop: the call is cancelled on the PC", async () => {
-    await open();
-    await screen.findByText("Momentum in the large caps.");
-    await fireEvent.changeText(screen.getByLabelText("Message"), "Go");
-    await fireEvent.press(screen.getByRole("button", { name: "Send" }));
-    await act(async () => {
-      streams.emit({ event: "start", call_id: "c1", seq: 1, session: { id: "s_scout_new" } });
-      streams.emit({ event: "delta", text: "Working", seq: 2 });
-    });
-
-    await fireEvent.press(await screen.findByRole("button", { name: "Stop" }, { timeout: 3_000 }));
-    await act(async () => {
-      streams.fail({ kind: "ABORTED" } as never);
-    });
-
-    await waitFor(() => expect(streams.cancels).toHaveBeenCalledTimes(1));
-    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
-  });
-
-  it("shows a failed turn word for word and offers to send it again", async () => {
-    await open();
-    await screen.findByText("Momentum in the large caps.");
-    await fireEvent.changeText(screen.getByLabelText("Message"), "Go");
-    await fireEvent.press(screen.getByRole("button", { name: "Send" }));
-
-    await act(async () => {
-      streams.emit({ event: "start", call_id: "c1", seq: 1, session: { id: "s_scout_new" } });
-      streams.emit({ event: "error", seq: 2, error: { code: "HARNESS_FAILED", message: "The harness crashed." } });
-      streams.finish({ ok: false, schema: "vt.error.v1", error: { code: "HARNESS_FAILED", message: "The harness crashed." } } as never);
-    });
-
-    expect(await screen.findByText("The harness crashed.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Send again" })).toBeTruthy();
-  });
-
-  it("has no harness, model or Attach control on the phone", async () => {
-    await open();
-    await screen.findByText("Momentum in the large caps.");
-
-    expect(screen.queryByLabelText(/^(Harness|Model|Reasoning|Engine)/)).toBeNull();
-    expect(screen.queryByRole("button", { name: /Attach/ })).toBeNull();
+  it("takes no message over the limit, and says how much is too much", async () => {
+    await openPlace(on);
+    await fireEvent.changeText(box(), "x".repeat(65_537));
+    expect(button("Send")).toBeDisabled();
+    expect(screen.getByText(/^65,537.*65,536 characters\. Shorten the message to send it\.$/)).toBeTruthy();
   });
 });
 
-describe("going back to the list", () => {
-  it("does not stop a reply, and the chat shows it again when it opens", async () => {
-    const replies = new Map<string, Reply>();
-    const view = await draw(jest.fn(), replies);
-    await screen.findByText("Momentum in the large caps.");
-    await fireEvent.changeText(screen.getByLabelText("Message"), "Go");
-    await fireEvent.press(screen.getByRole("button", { name: "Send" }));
-    await act(async () => {
-      streams.emit({ event: "start", call_id: "c1", seq: 1, session: { id: "s_scout_new" } });
-      streams.emit({ event: "delta", text: "Working", seq: 2 });
-    });
-
-    await view.unmount();
-    await act(async () => streams.emit({ event: "delta", text: " on it", seq: 3 }));
-    expect(streams.cancels).not.toHaveBeenCalled();
-
-    await draw(jest.fn(), replies);
-    expect(await screen.findByText("Working on it")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
-    // It still runs: what is written now waits.
-    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
-    expect(streams.streamed()).toHaveLength(1);
+describe("the reply", () => {
+  it("is read again when it is over, with one row for the question and one for the answer", async () => {
+    await openPlace(on);
+    await write("And the fees?");
+    expect(screen.getAllByText("And the fees?")).toHaveLength(1);
+    await on.tell(TURN_START, delta("Less", 2));
+    const before = shows();
+    await on.ends("s_1", "And the fees?", "Less than last week.");
+    expect(shows()).toBe(before + 1);
+    expect(screen.getAllByText("And the fees?")).toHaveLength(1);
+    expect(screen.getAllByText("Less than last week.")).toHaveLength(1);
   });
 
-  it("keeps why a reply failed meanwhile", async () => {
-    const replies = new Map<string, Reply>();
-    const view = await draw(jest.fn(), replies);
-    await screen.findByText("Momentum in the large caps.");
-    await fireEvent.changeText(screen.getByLabelText("Message"), "Go");
-    await fireEvent.press(screen.getByRole("button", { name: "Send" }));
-    await view.unmount();
-    await act(async () => {
-      streams.emit({ event: "start", call_id: "c1", seq: 1, session: { id: "s_scout_new" } });
-      streams.emit({ event: "error", seq: 2, error: { code: "HARNESS_FAILED", message: "The harness crashed." } });
-      streams.finish({ ok: false, schema: "vt.error.v1", error: { code: "HARNESS_FAILED", message: "The harness crashed." } } as never);
-    });
+  it("goes on when the chat is left, and is there again, with what waits, when it opens", async () => {
+    await openPlace(on);
+    await write("Go");
+    await on.tell(TURN_START, delta("Working", 2));
+    await wait(HOLD_MS);
+    await write("Then this", "Queue");
+    await fireEvent.press(button("Chats"));
+    await on.tell(delta(" on it", 3));
+    expect(on.streams.cancels).not.toHaveBeenCalled();
 
-    await draw(jest.fn(), replies);
+    await goTo("/chat?session=s_1");
+    await settle();
+    expect(screen.getByText("Working on it")).toBeTruthy();
+    expect(button("Stop")).toBeTruthy();
+    expect(screen.getByText("Queued follow-ups (1)")).toBeTruthy();
+    await on.ends("s_1", "Go", "Done.");
+    expect(on.texts()).toEqual(["Go", "Then this"]);
+  });
 
-    expect(await screen.findByText("The harness crashed.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Send again" })).toBeTruthy();
+  it("keeps the pause of the list while the person looks elsewhere", async () => {
+    await openPlace(on);
+    await write("Go");
+    await on.tell(TURN_START);
+    await wait(HOLD_MS);
+    await write("Then this", "Queue");
+    await wait(HOLD_MS);
+    await fireEvent.press(button("Stop"));
+    await on.cancelled();
+    await goTo("/chat");
+    await wait(60_000);
+    await goTo("/chat?session=s_1");
+    await settle();
+    expect(screen.getByText("Paused: Send now or Resume")).toBeTruthy();
+    expect(on.texts()).toEqual(["Go"]);
+  });
+
+  it("keeps why it failed meanwhile", async () => {
+    await openPlace(on);
+    await write("Go");
+    await goTo("/chat");
+    await on.tell(TURN_START, { event: "error", seq: 2, error: { code: "HARNESS_FAILED", message: "The harness crashed." } } as CliEvent);
+    await act(async () => on.streams.finish({ ok: false, schema: "vt.error.v1", error: { code: "HARNESS_FAILED", message: "The harness crashed." } } as never));
+    await goTo("/chat?session=s_1");
+    await settle();
+    expect(screen.getByText("The harness crashed.")).toBeTruthy();
+    expect(button("Retry")).toBeTruthy();
+  });
+
+  it("a refused message is back in the list with the reason", async () => {
+    await openPlace(on);
+    await write("Go");
+    await act(async () => on.streams.finish({ ok: false, schema: "vt.error.v1", error: { code: "BOT_DISABLED", message: "Chief is off." } } as never));
+    await wait(HOLD_MS);
+    expect(screen.getByText("Chief is off.")).toBeTruthy();
+    expect(screen.getByText("Queued follow-ups (1)")).toBeTruthy();
+    expect(on.texts()).toEqual(["Go"]);
+  });
+
+  it("a message that may not have arrived is sent again only by the person", async () => {
+    await openPlace(on);
+    await write("Go");
+    await act(async () => on.streams.fail(new RemoteError("NETWORK", "Connection lost")));
+    await wait(10 * 60_000);
+    expect(on.texts()).toEqual(["Go"]);
+    expect(screen.getByText("The computer did not confirm this message. It may have arrived.")).toBeTruthy();
+    await fireEvent.press(button("Retry"));
+    await settle();
+    expect(on.texts()).toEqual(["Go", "Go"]);
+  });
+
+  it("waits, and says so, while the computer does not answer", async () => {
+    await openPlace(on);
+    on.pc.answers["chat sessions list"] = failure("SERVER", "locked");
+    await write("Go");
+    expect(on.texts()).toEqual([]);
+    expect(screen.getByText("The computer does not answer. Your message waits here.")).toBeTruthy();
   });
 });
 
-describe("a refresh", () => {
-  it("keeps the messages, and says Updating after 250 ms when the person comes back", async () => {
-    jest.useFakeTimers();
-    await open();
-    await act(async () => undefined);
-    expect(screen.getByText("Momentum in the large caps.")).toBeTruthy();
+describe("the header", () => {
+  it("copies the address of the chat, and says so for a moment", async () => {
+    await openPlace(on);
+    await fireEvent.press(button("Chat actions"));
+    await fireEvent.press(screen.getByRole("menuitem", { name: "Copy address" }));
+    await settle();
+    expect(Clipboard.setStringAsync).toHaveBeenLastCalledWith("/chat?session=s_1");
+    expect(screen.getByText("Copied")).toBeTruthy();
+    await wait(4_000);
+    expect(screen.queryByText("Copied")).toBeNull();
+  });
 
-    (pc.run as jest.Mock).mockImplementationOnce(() => new Promise(() => undefined));
-    await act(async () => {
-      app.send("background");
-    });
-    await act(async () => {
-      app.send("active");
-    });
-    await act(async () => {
-      await jest.advanceTimersByTimeAsync(UPDATING_WAIT_MS - 50);
-    });
-    expect(screen.queryByText("Updating")).toBeNull();
-    await act(async () => {
-      await jest.advanceTimersByTimeAsync(100);
-    });
+  it("starts a new chat with the same agent, or without one", async () => {
+    await openPlace(on);
+    await fireEvent.press(button("New chat"));
+    await goTo("/chat?session=s_plain");
+    await settle();
+    await fireEvent.press(button("New chat"));
+    expect(on.gone.filter((address) => !address.includes("session"))).toEqual(["/chat?agent=chief", "/chat?new=1"]);
+  });
 
-    expect(screen.getByText("Momentum in the large caps.")).toBeTruthy();
-    expect(screen.getByText("Updating")).toBeTruthy();
+  it("does not delete a chat whose reply is being written", async () => {
+    await openPlace(on);
+    await write("Go");
+    await on.tell(TURN_START);
+    await fireEvent.press(button("Chat actions"));
+    await fireEvent.press(screen.getByRole("menuitem", { name: "Delete chat" }));
+    expect(screen.queryByText("Delete this chat?")).toBeNull();
   });
 });
 
-describe("what runs in the background", () => {
-  it("sends nothing on a timer, with the app in front or in the background", async () => {
-    jest.useFakeTimers();
-    await open();
-    await act(async () => {
-      await jest.advanceTimersByTimeAsync(10);
-    });
-    const first = pc.run.mock.calls.length;
+describe("the box", () => {
+  it("names an agent for an @", async () => {
+    await openPlace(on);
+    await fireEvent.changeText(box(), "Ask @res");
+    await fireEvent.press(button("Mention Researcher"));
+    expect(box().props.value).toBe("Ask @researcher ");
+    // One that is off cannot be asked.
+    await fireEvent.changeText(box(), "@risk");
+    expect(screen.getByText("No agent matches.")).toBeTruthy();
+  });
 
-    await act(async () => {
-      await jest.advanceTimersByTimeAsync(10 * 60_000);
-    });
-    await act(async () => {
-      app.send("background");
-    });
-    await act(async () => {
-      await jest.advanceTimersByTimeAsync(10 * 60_000);
-    });
+  it("sends with the model that was picked, and the chat keeps it", async () => {
+    await openPlace(on);
+    await fireEvent.press(button(/^Sonnet 5\.5/));
+    await fireEvent.press(button(/Opus 5\.5/));
+    await fireEvent.press(within(screen.getByTestId("bottom-sheet")).getByText("Done"));
+    await write("Go");
+    expect(on.streams.streamed()[0]).toEqual(["chat", "send", "--ndjson", "--harness", "claude", "--model", "opus", "--", "s_1", "Go"]);
+    on.says("s_1", { model: "opus" });
+    await on.tell(TURN_START);
+    await on.ends("s_1", "Go", "Done.");
+    await wait(HOLD_MS);
+    await write("Again");
+    expect(on.streams.streamed()[1]).toEqual(["chat", "send", "--ndjson", "--", "s_1", "Again"]);
+  });
+});
 
-    expect(pc.run.mock.calls.length).toBe(first);
-    expect(streams.streamed()).toEqual([]);
+describe("a link in a reply", () => {
+  const follow = async (address: string) => {
+    on.stores("s_1", [messageOf("m_1", "user", "Where?"), messageOf("m_2", "assistant", `Look [there](${address}).`, 9)]);
+    await openPlace(on);
+    await fireEvent.press(screen.getByRole("link", { name: /there/ }));
+    await settle();
+  };
+
+  it("opens a page this app has", async () => {
+    await follow("/paper");
+    expect(on.gone).toEqual(["/paper"]);
+  });
+
+  it("says that a run opens on the PC", async () => {
+    await follow("/runs/r_1");
+    expect(on.gone).toEqual([]);
+    expect(screen.getByText("Open this on the PC")).toBeTruthy();
+  });
+});
+
+describe("what is read, and when", () => {
+  it("in front only the list, every 15 seconds; in the background nothing", async () => {
+    const app = trackAppState(AppState, jest.spyOn);
+    await openPlace(on);
+    const first = shows();
+    const before = lists();
+    await wait(60_000);
+    expect(lists()).toBe(before + 4);
+    expect(shows()).toBe(first);
+    await act(async () => app.send("background"));
+    const asked = on.pc.sent().length;
+    await wait(10 * 60_000);
+    expect(on.pc.sent()).toHaveLength(asked);
+    expect(on.texts()).toEqual([]);
+    await act(async () => app.send("active"));
+    await settle();
+    expect(shows()).toBe(first + 1);
+  });
+
+  it("a chat that did not change is not read again; one that did is", async () => {
+    await openPlace(on);
+    const first = shows();
+    on.says("s_1", { updated_at: NOW.toISOString(), message_count: 4 });
+    on.stores("s_1", [...TALK, messageOf("m_3", "user", "From the tablet", 60), messageOf("m_4", "assistant", "Answered there", 70)]);
+    await wait(15_000);
+    expect(shows()).toBe(first + 1);
+    expect(screen.getByText("Answered there")).toBeTruthy();
+    await wait(15_000);
+    expect(shows()).toBe(first + 1);
+  });
+
+  it("keeps the messages when a read fails, says so, and reads again on Try again", async () => {
+    await openPlace(on);
+    const show = on.pc.answers["chat sessions show"];
+    on.pc.answers["chat sessions show"] = failure("SERVER", "The chat store is locked.");
+    on.says("s_1", { updated_at: NOW.toISOString() });
+    await wait(15_000);
+    expect(screen.getByText("The chat could not be refreshed")).toBeTruthy();
+    expect(screen.getByLabelText("Messages with Chief")).toBeTruthy();
+    on.pc.answers["chat sessions show"] = show;
+    await fireEvent.press(button("Try again"));
+    await settle();
+    expect(screen.queryByText("The chat could not be refreshed")).toBeNull();
+  });
+
+  it("beside the list on a tablet the open chat has no way back of its own", async () => {
+    setWidth(1194);
+    await openPlace(on);
+    expect(noButton("Chats")).toBeNull();
+    expect(screen.getAllByText(CHAT.title).length).toBeGreaterThan(1);
   });
 });

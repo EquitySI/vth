@@ -1,12 +1,20 @@
 import type { CliEvent } from "../../../api/transport";
 import { initialTurn, reduce, stopTurn, storedItems, failTransport, type Turn } from "../reducer";
-import { STOPPED, announceOf, followOf, replyLine, rowsOf, toolKindOf, transcriptOf, type ChatItem, type TranscriptInput } from "../rows";
+import type { TurnEnd } from "../composerModel";
+import type { LocalTurn } from "../localTurns";
+import { STOPPED, UNSURE, announceOf, followOf, replyLine, rowsOf, toolKindOf, transcriptOf, type ChatItem, type TranscriptInput } from "../rows";
 import { ANSWER, AUTHOR, BOTS, QUESTION, REPLY, RESULT, SECRETS, STORED, TURN } from "./recordedTurn";
 
 const NOW = new Date("2026-12-27T08:00:00Z");
 const START = Date.parse("2026-12-27T07:56:00Z");
 const after = (events: readonly CliEvent[]): Turn => events.reduce((turn, event) => reduce(turn, event, START), initialTurn("s_1", START));
-const chat = (input: Partial<TranscriptInput>) => transcriptOf({ messages: [QUESTION], stored: [], author: AUTHOR, bots: BOTS, ...input });
+/** What the end of a turn was for this device. */
+const endOf = ({ phase, error }: Turn): TurnEnd | null =>
+  phase === "done" ? "done" : phase === "cancelled" ? "stopped" : phase === "failed" ? (error?.startsWith("Connection lost") ? "lost" : "failed") : null;
+const mine = (turn: Turn, over: Partial<LocalTurn> = {}): LocalTurn => ({ id: "live", text: QUESTION.content, after: null, turn, end: endOf(turn), ...over });
+/** `turn` is one that this device asked for. */
+const chat = ({ turn, ...input }: Partial<TranscriptInput> & { turn?: Turn }) =>
+  transcriptOf({ messages: [QUESTION], stored: [], author: AUTHOR, bots: BOTS, turns: turn ? [mine(turn)] : [], ...input });
 const kinds = (items: readonly ChatItem[]) => items.map((item) => item.kind);
 const ITEMS = ["notice", "reasoning", "tool", "tool", "tool", "agent", "agent", "tool", "reasoning"];
 
@@ -114,7 +122,7 @@ describe("how a turn ends", () => {
   it("failed: ends with the reason and Retry, without a path", () => {
     const turn = reduce(after(TURN.slice(0, 5)), { event: "error", error: { code: "HARNESS_FAILED", message: "The harness wrote to /home/someone/log.txt and stopped." } } as CliEvent, START);
     const items = chat({ turn });
-    expect(items[items.length - 1]).toEqual({ id: "live-failed", kind: "error", at: "2026-12-27T07:56:00.000Z", reason: "The harness wrote to a file on the PC and stopped.", retryable: true, switchable: true });
+    expect(items[items.length - 1]).toEqual({ id: "live-failed", kind: "error", at: "2026-12-27T07:56:00.000Z", reason: "The harness wrote to a file on the PC and stopped.", retryable: true, switchable: true, again: { id: "live" } });
     expect(chat({ turn: failTransport(initialTurn("s_1", START)) }).slice(-1)).toMatchObject([{ kind: "error", reason: expect.stringContaining("Connection lost") }]);
   });
 
@@ -130,6 +138,54 @@ describe("how a turn ends", () => {
 
   it("an answer that only begins with those words stays an answer", () => {
     expect(kinds(chat({ messages: [QUESTION, { ...REPLY, content: "The reply failed to arrive because the feed was closed." }] }))).toEqual(["user", "assistant"]);
+  });
+});
+
+describe("what this device sent, beside the messages of the last read", () => {
+  const start = () => initialTurn("s_1", START);
+  const other = { ...QUESTION, id: "m_9", content: "Another question" };
+
+  it("draws a text the messages do not have yet under them, with its question", () => {
+    const items = chat({ messages: [QUESTION, REPLY], turns: [mine(after(TURN), { id: "t_1", text: "And the fees?", after: "m_2" })] });
+    expect(items.filter((item) => item.kind === "user")).toMatchObject([{ id: "m_1" }, { id: "t_1", text: "And the fees?" }]);
+    expect(kinds(items).slice(-1)).toEqual(["assistant"]);
+  });
+
+  it("draws the question once when a read has it, and the answer once when a read has that", () => {
+    expect(kinds(chat({ turns: [mine(after(TURN))] })).filter((kind) => kind === "user")).toHaveLength(1);
+    const done = chat({ messages: [QUESTION, REPLY], turns: [mine({ ...after(TURN), phase: "done" })] });
+    expect(kinds(done)).toEqual(["user", "assistant"]);
+  });
+
+  it("does not take an older question with the same words for the one just sent", () => {
+    const items = chat({ messages: [QUESTION, REPLY], turns: [mine(start(), { id: "t_1", after: "m_2" })] });
+    expect(items.filter((item) => item.kind === "user").map((item) => item.id)).toEqual(["m_1", "t_1"]);
+  });
+
+  it("shows a text that is about to go as sent", () => {
+    expect(chat({ messages: [], going: { id: "t_1", text: "Hello" } })).toMatchObject([{ id: "t_1", kind: "user", text: "Hello", queued: false }]);
+  });
+
+  it("says of a text that may not have arrived just that, and offers it again by its id", () => {
+    const items = chat({ messages: [other], turns: [mine({ ...start(), phase: "failed", error: "Connection lost" }, { id: "t_1", end: "unsure" })] });
+    expect(items.slice(-2)).toMatchObject([{ kind: "user", id: "t_1" }, { kind: "error", reason: UNSURE, again: { id: "t_1" } }]);
+  });
+
+  it("says why a text was refused; the text itself waits in the list above the box", () => {
+    const items = chat({ messages: [], turns: [mine({ ...start(), phase: "failed", error: "Chief is off." }, { id: "t_1", end: "refused" })] });
+    expect(items).toMatchObject([{ kind: "error", reason: "Chief is off.", again: { id: "t_1" } }]);
+  });
+
+  it("calls a turn the connection was lost to no failure while the computer works on it", () => {
+    const lost = mine(failTransport(after(TURN)));
+    expect(kinds(chat({ turns: [lost], working: true }))).not.toContain("error");
+    expect(kinds(chat({ turns: [lost] })).slice(-1)).toEqual(["error"]);
+  });
+
+  it("offers no second try for a failure the chat went on from", () => {
+    const items = chat({ messages: [QUESTION, { ...REPLY, content: "The reply failed (X)." }], turns: [mine(start(), { id: "t_1", text: "Go on", after: "m_2" })] });
+    expect(items.find((item) => item.kind === "error")).toMatchObject({ retryable: false, switchable: false });
+    expect(items.find((item) => item.kind === "error")?.again).toBeUndefined();
   });
 });
 
