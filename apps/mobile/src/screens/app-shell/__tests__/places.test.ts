@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { DEFAULT_TABS } from "../../../design/contract/appPrefs";
 import { appRouteOf } from "../../../features/alerts/links";
-import { APP_PLACES, appAddressOf, appPlaceOf, splitPlaces } from "../places";
+import { APP_PLACES, appAddressOf, appPlaceOf, landingOf, splitPlaces } from "../places";
 
 // The places and their addresses, and the routes of the app that stand behind them.
 
@@ -88,6 +88,21 @@ describe("the address the app opens", () => {
   });
 });
 
+describe("where an address leads that no route has", () => {
+  it.each([
+    ["/alerts?alert=al_1", "/activity?alert=al_1"],
+    ["/runs/r_1", "/"],
+    ["/agents/scout/files", "/agents"],
+    ["/agents/schedules/morning", "/agents/schedules"],
+    ["/computers/c_1/x", "/settings"],
+    ["/chat/s_1/x", "/chat"],
+    ["/pair/x", "/"],
+    ["/usage", "/"],
+  ])("%s leads to %s, never to itself", (address, leads) => {
+    expect(landingOf(address)).toBe(leads);
+  });
+});
+
 describe("the link table of Spec 30 section 14.9", () => {
   it.each([
     ["/connectors?account=demo%3Amain", "/(tabs)/live"],
@@ -106,7 +121,7 @@ describe("the link table of Spec 30 section 14.9", () => {
 });
 
 describe("the routes", () => {
-  it.each(["alphas/index", "alphas/[name]", "datasets/index", "datasets/[id]", "pair", "alerts"])("keeps /%s outside the tabs", (name) => {
+  it.each(["pair", "+not-found"])("keeps %s outside the tabs", (name) => {
     expect(existsSync(join(APP, `${name}.tsx`))).toBe(true);
   });
 
@@ -117,14 +132,14 @@ describe("the routes", () => {
 
   it.each(names)("declares (tabs)/%s in the navigator, without a button of its own", (name) => {
     const declared = layout.split("\n").find((line) => line.includes(`name="${name}"`)) ?? "";
-    expect(declared).toMatch(/place\(|legacy\(/);
+    expect(declared).toContain("place(");
   });
 
   it("draws no bar of the navigator, and hides no route in a way that cannot be opened", () => {
     expect(layout).toContain("tabBar={() => null}");
-    // `hidden` is the one place that hides them, and it is not `href: null`, which expo-router 58 cannot open
+    // `place` is the one place that hides them, and it is not `href: null`, which expo-router 58 cannot open
     // (tabs.test.tsx opens every one of them).
-    expect(layout).toContain("const hidden = { tabBarButton: () => null };");
+    expect(layout).toContain("const place = (title: string) => ({ tabBarButton: () => null, title });");
     expect(layout.replace(/^\s*\/\/.*$/gm, "")).not.toContain("href: null");
   });
 });

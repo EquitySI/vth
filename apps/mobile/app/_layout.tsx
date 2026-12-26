@@ -3,7 +3,6 @@ import { View } from "react-native";
 import { Stack, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { ThemeProvider, useTheme } from "../src/theme/ThemeProvider";
-import { useT } from "../src/design/i18n";
 import { I18nProvider } from "../src/i18n";
 import { ConnectionProvider, useConnection } from "../src/connection/provider";
 import { SafeTop } from "../src/design/primitives/safetop";
@@ -15,13 +14,9 @@ import { ofOneComputer } from "../src/screens/app-shell/PerComputer";
 import { useDevicePrefs } from "../src/prefs/store";
 import { AppPrefsProvider } from "../src/screens/shared/appPrefs";
 
-/** The routes with the app's shell around them, which draws the banner of the connection itself. */
-const SHELLED: ReadonlySet<string> = new Set(["(tabs)", "alphas", "datasets", "alerts"]);
-
 function RootNavigation() {
   const { state, computers, unreadable } = useConnection();
   const { colors } = useTheme();
-  const t = useT();
   const segments = useSegments();
 
   // The shape of the shell, not a spinner, until the first check answers (Spec 16 section 17.6). A later check leaves
@@ -43,64 +38,17 @@ function RootNavigation() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      {SHELLED.has(segments[0] ?? "") ? null : <ConnectionBanner />}
+      {/* The shell around the places draws the banner of the connection itself. */}
+      {segments[0] === "(tabs)" ? null : <ConnectionBanner />}
       <Stack
         screenLayout={ofOneComputer}
-        screenOptions={{
-          headerStyle: {
-            backgroundColor: colors.surface,
-          },
-          headerTintColor: colors.text,
-          contentStyle: {
-            backgroundColor: colors.background,
-          },
-        }}
+        screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}
       >
         <Stack.Protected guard={paired}>
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen
-            name="alphas/index"
-            options={{
-              headerShown: true,
-              title: t("Alphas"),
-            }}
-          />
-          <Stack.Screen
-            name="alphas/[name]"
-            options={{
-              headerShown: true,
-              title: t("Alpha"),
-            }}
-          />
-          <Stack.Screen
-            name="alerts"
-            options={{
-              headerShown: true,
-              title: t("Alerts"),
-            }}
-          />
-          <Stack.Screen
-            name="datasets/index"
-            options={{
-              headerShown: true,
-              title: t("Datasets"),
-            }}
-          />
-          <Stack.Screen
-            name="datasets/[id]"
-            options={{
-              headerShown: true,
-              title: t("Dataset"),
-            }}
-          />
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="+not-found" />
         </Stack.Protected>
-        <Stack.Screen
-          name="pair"
-          options={{
-            headerShown: false,
-            presentation: "modal",
-          }}
-        />
+        <Stack.Screen name="pair" options={{ presentation: "modal" }} />
       </Stack>
     </View>
   );

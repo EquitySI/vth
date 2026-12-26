@@ -119,3 +119,12 @@ export function appAddressOf(address: string): string {
   }
   return appPlaceOf(path) !== null || under(path, "/pair") ? address : APP_START;
 }
+
+/** Where an address leads that no route has. One under a place (`/agents/scout/files`) opens the place. Never the address
+ * itself: the app would turn in a circle. */
+export function landingOf(address: string): string {
+  const path = pathOf(address);
+  const place = appPlaceOf(path);
+  const ways = [appAddressOf(address), place === null ? APP_START : APP_PLACES[place].address];
+  return ways.find((way) => pathOf(way) !== path) ?? APP_START;
+}

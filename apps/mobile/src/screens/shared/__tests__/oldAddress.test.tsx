@@ -1,56 +1,60 @@
 import { Text } from "react-native";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { cleanup, renderRouter, waitFor } from "expo-router/testing-library";
-import { OldAddress } from "../OldAddress";
+import NotFoundRoute from "../../../../app/+not-found";
 
-// Every address of the app before still opens (Spec 30 section 14.9): a saved link, a notification or a chat may hold one.
+// Every address of the app before still opens (Spec 30 section 14.9): a saved link, a notification or a chat may hold one. No
+// file is kept for them: the one route for an unknown address leads on.
 
 const APP = join(__dirname, "..", "..", "..", "..", "app");
 
-/** The route file, an address of it, and where it leads. */
-const OLD: readonly (readonly [file: string, address: string, leads: string])[] = [
-  ["alerts", "/alerts", "/activity"],
-  ["alphas/index", "/alphas", "/"],
-  ["alphas/[name]", "/alphas/mom_demo", "/"],
-  ["datasets/index", "/datasets", "/"],
-  ["datasets/[id]", "/datasets/sample_panel", "/"],
-  ["(tabs)/research", "/research", "/"],
-  ["(tabs)/runs/index", "/runs", "/"],
-  ["(tabs)/runs/[id]", "/runs/r_1", "/"],
-  ["(tabs)/runs/compare", "/runs/compare", "/"],
-  ["(tabs)/paper", "/paper", "/live"],
-  ["(tabs)/connectors", "/connectors?account=fake%3Amain", "/live?account=fake%3Amain"],
-  ["(tabs)/bots/index", "/bots", "/agents"],
-  ["(tabs)/bots/[id]/index", "/bots/scout", "/agents/scout"],
-  ["(tabs)/bots/[id]/chat", "/bots/scout/chat", "/agents/scout?tab=chats"],
-  ["(tabs)/bots/[id]/memory", "/bots/scout/memory", "/agents/scout?tab=memory"],
-  ["(tabs)/bots/[id]/schedules", "/bots/scout/schedules", "/agents/scout?tab=schedules"],
-  ["(tabs)/bots/[id]/schedule/[sid]", "/bots/scout/schedule/morning", "/agents/schedules?schedule=scout%3Amorning"],
+const OLD: readonly (readonly [address: string, leads: string])[] = [
+  ["/alerts", "/activity"],
+  ["/alerts?alert=al_1", "/activity?alert=al_1"],
+  ["/alphas", "/"],
+  ["/alphas/mom_demo", "/"],
+  ["/datasets", "/"],
+  ["/datasets/sample_panel", "/"],
+  ["/research", "/"],
+  ["/runs", "/"],
+  ["/runs/r_1", "/"],
+  ["/runs/compare", "/"],
+  ["/paper", "/live"],
+  ["/connectors", "/live"],
+  ["/connectors?account=fake%3Amain", "/live?account=fake%3Amain"],
+  ["/bots", "/agents"],
+  ["/bots/scout", "/agents/scout"],
+  ["/bots/scout/chat", "/agents/scout?tab=chats"],
+  ["/bots/scout/memory", "/agents/scout?tab=memory"],
+  ["/bots/scout/schedules", "/agents/scout?tab=schedules"],
+  ["/bots/scout/schedule/morning", "/agents/schedules?schedule=scout%3Amorning"],
+  ["/bots/schedules", "/agents/schedules"],
+  ["/menu", "/"],
 ];
 
-const filesUnder = (dir: string): string[] =>
-  readdirSync(dir, { withFileTypes: true }).flatMap((item) => (item.isDirectory() ? filesUnder(join(dir, item.name)) : [join(dir, item.name)]));
+/** An address under a place that has no page: the place opens, and the app does not turn in a circle. */
+const NOWHERE: typeof OLD = [
+  ["/agents/scout/files", "/agents"],
+  ["/live/orders", "/live"],
+  ["/nothing-here", "/"],
+];
 
 const Page = () => <Text>page</Text>;
+const PAGES = ["index", "activity", "live", "agents/index", "agents/[id]", "agents/schedules"];
 
 afterEach(async () => {
   await cleanup();
 });
 
-it("has a case for every route file that only leads on", () => {
-  const files = filesUnder(APP)
-    .filter((file) => readFileSync(file, "utf8").includes("OldAddress"))
-    .map((file) => relative(APP, file).split(sep).join("/").replace(/\.tsx$/, ""));
-  expect(OLD.map(([file]) => file).sort()).toEqual(files.sort());
+it.each(PAGES)("the app has the page %s, where they lead", (page) => {
+  expect(existsSync(join(APP, "(tabs)", `${page}.tsx`))).toBe(true);
 });
 
-it.each(OLD)("%s: %s leads to %s", async (file, address, leads) => {
-  expect(existsSync(join(APP, `${file}.tsx`))).toBe(true);
-  const view = await renderRouter(
-    { index: Page, activity: Page, live: Page, "agents/index": Page, "agents/[id]": Page, "agents/schedules": Page, [file]: OldAddress },
-    { initialUrl: address },
-  );
+it.each([...OLD, ...NOWHERE])("%s leads to %s", async (address, leads) => {
+  const pages = Object.fromEntries(PAGES.map((page) => [`(tabs)/${page}`, Page]));
+  const view = await renderRouter({ ...pages, "+not-found": NotFoundRoute }, { initialUrl: address });
   await waitFor(() => expect(view.getPathname()).toBe(leads.split("?")[0]));
   expect(view.getSearchParams()).toMatchObject(Object.fromEntries(new URLSearchParams(leads.split("?")[1])));
+  expect(view.queryByText("page")).toBeTruthy();
 });

@@ -6,6 +6,7 @@ import * as Linking from "expo-linking";
 import type { ReactNode } from "react";
 import RootLayout from "../../../../app/_layout";
 import TabsLayout from "../../../../app/(tabs)/_layout";
+import NotFoundRoute from "../../../../app/+not-found";
 import PairRoute from "../../../../app/pair";
 import { redirectSystemPath } from "../../../../app/+native-intent";
 import { STORAGE_KEY } from "../../../connection/store";
@@ -43,10 +44,10 @@ async function mount(initialUrl = "/") {
     pair: PairRoute,
     "(tabs)/_layout": TabsLayout,
     "(tabs)/index": page("home"),
-    "(tabs)/research": page("research"),
     "(tabs)/live": page("live"),
+    "(tabs)/activity": page("activity"),
     "(tabs)/agents/schedules": page("schedules"),
-    alerts: page("alerts"),
+    "+not-found": NotFoundRoute,
   };
   return await renderRouter(map, { initialUrl });
 }
@@ -149,7 +150,7 @@ describe("a phone the PC revoked lands on Pair and says why", () => {
   });
 
   it("NAV-R2 and shows nothing of the PC from any screen that was open", async () => {
-    for (const path of ["/research", "/alerts", `/pair?link=${encodeURIComponent(LINK)}`]) {
+    for (const path of ["/live", "/agents/schedules", `/pair?link=${encodeURIComponent(LINK)}`]) {
       mockPc = newPc();
       paired();
       const view = await mount();
@@ -158,7 +159,7 @@ describe("a phone the PC revoked lands on Pair and says why", () => {
       await revoke(view);
 
       expect(await view.findByText(UNPAIRED)).toBeTruthy();
-      for (const text of ["home", "research", "alerts"]) {
+      for (const text of ["home", "live", "schedules"]) {
         expect(view.queryByText(text, { includeHiddenElements: true })).toBeNull();
       }
       expect(router.canGoBack()).toBe(false);
@@ -196,12 +197,12 @@ describe("the app comes back to the front", () => {
   it("NAV-R1 keeps the screen that was open", async () => {
     const view = await mount();
     await view.findByText("home");
-    await act(async () => router.push("/research"));
-    expect(view.getByText("research")).toBeTruthy();
+    await act(async () => router.push("/live"));
+    expect(view.getByText("live")).toBeTruthy();
     await comeBack();
 
-    expect(await view.findByText("research")).toBeTruthy();
-    expect(view.getPathname()).toBe("/research");
+    expect(await view.findByText("live")).toBeTruthy();
+    expect(view.getPathname()).toBe("/live");
   });
 
   it.each(["before", "after"])("NAV-R1 opens Pair with the address when a pairing link came %s the app was in front", async (when) => {
@@ -236,8 +237,8 @@ describe("the target of an alert opens its screen", () => {
     ["/bots/schedules", "schedules"],
     ["/connectors?account=fake%3Ademo", "live"],
   ])("%s", async (link, screen) => {
-    const view = await mount("/alerts");
-    await view.findByText("alerts");
+    const view = await mount("/activity");
+    await view.findByText("activity");
 
     await act(async () => router.push(appRouteOf(link) as never));
 

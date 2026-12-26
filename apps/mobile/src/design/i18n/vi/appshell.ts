@@ -19,10 +19,7 @@ export const appshell: Readonly<Record<string, string>> = {
   "Loading the Feed": "Đang tải Bảng tin",
   "Opens a dialog": "Mở một hộp thoại",
 
-  // places whose own screens are still to come
-  "Every agent has its own schedules": "Mỗi agent có lịch chạy riêng",
-  "Open an agent to see what it runs and when.": "Mở một agent để xem agent đó chạy gì và khi nào.",
-  "Open Agents": "Mở Agent",
+  // the place whose own screen is still to come
   "Not available yet": "Chưa có",
   "What your agents use will be here.": "Mức dùng của các agent sẽ hiện ở đây.",
 

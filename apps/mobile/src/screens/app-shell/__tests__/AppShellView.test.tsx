@@ -12,7 +12,7 @@ import { AppPrefsProvider } from "../../shared/appPrefs";
 import { COMPUTERS, EDGES, Frame, LANDSCAPE, NOW_ISO, PHONE, TABLET, WORKSTATION, inEveryWay, textOf, type FrameProps } from "../../shared/__tests__/states";
 import { emptyState, errorState, fullState, loadingState } from "../../shared/state";
 import { AppShellView } from "../AppShellView";
-import { SchedulesPlace, UsagePlace } from "../PlainPlaces";
+import { UsagePlace } from "../PlainPlaces";
 import { APP_PLACES } from "../places";
 import { setWidth } from "./width";
 
@@ -438,20 +438,7 @@ describe("the edges of the device", () => {
   });
 });
 
-describe("the places without a screen of their own yet", () => {
-  it("Schedules leads to the agents", async () => {
-    const onOpen = jest.fn();
-    await inEveryWay(
-      <Frame address="/agents/schedules">
-        <SchedulesPlace onOpen={onOpen} />
-      </Frame>,
-      async ({ locale }) => {
-        await fireEvent.press(screen.getByRole("button", { name: locale === "vi" ? "Mở Agent" : "Open Agents" }));
-        expect(onOpen).toHaveBeenLastCalledWith("/agents");
-      },
-    );
-  });
-
+describe("the place without a screen of its own yet", () => {
   it("Usage says it is not available yet", async () => {
     await inEveryWay(
       <Frame address="/usage">

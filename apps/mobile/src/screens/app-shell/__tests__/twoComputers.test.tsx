@@ -36,7 +36,7 @@ async function start(initialUrl = "/") {
     "(tabs)/_layout": TabsLayout,
     "(tabs)/index": FeedRoute,
     "(tabs)/chat/index": ChatRoute,
-    alerts: page("alerts of a computer"),
+    "(tabs)/activity": page("activity of a computer"),
   };
   return await renderRouter(map, { initialUrl });
 }
@@ -199,10 +199,10 @@ describe("a revoke while another computer can still be used", () => {
   it("NAV-R2 has nothing of the revoked one on the page, and Pair is not forced on the person", async () => {
     const view = await start();
     await screen.findByRole("button", { name: `Halt ${KEY}` });
-    await act(async () => router.push("/alerts"));
+    await act(async () => router.push("/activity"));
     revoke(desk);
     await comeBack();
-    expect(view.getPathname()).toBe("/alerts");
+    expect(view.getPathname()).toBe("/activity");
     await act(async () => router.back());
     expect(view.getPathname()).toBe("/");
     await waitFor(() => expect(screen.queryByText(KEY, { includeHiddenElements: true })).toBeNull());
@@ -214,14 +214,14 @@ describe("a revoke while another computer can still be used", () => {
   it("NAV-R2 has no screen but Pair when the last one that could be used is revoked too", async () => {
     const view = await start();
     await screen.findByRole("button", { name: `Halt ${KEY}` });
-    await act(async () => router.push("/alerts"));
+    await act(async () => router.push("/activity"));
     revoke(desk);
     revoke(lab);
     await comeBack();
     await waitFor(() => expect(view.getPathname()).toBe("/pair"));
     expect(await screen.findByText(UNPAIRED)).toBeTruthy();
     expect(router.canGoBack()).toBe(false);
-    for (const text of [KEY, "alerts of a computer"]) {
+    for (const text of [KEY, "activity of a computer"]) {
       expect(screen.queryByText(text, { includeHiddenElements: true })).toBeNull();
     }
   });
