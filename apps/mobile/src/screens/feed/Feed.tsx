@@ -4,9 +4,11 @@ import { useConnection } from "../../connection/provider";
 import type { ScreenState } from "../../design/contract/common";
 import { useAlertCounts } from "../../features/alerts/AlertCountsProvider";
 import { useComputers, useNamedComputer } from "../app-shell/computers";
+import { agentAddress } from "../app-shell/places";
 import { newChatAddress } from "../chat/newChat";
 import { CHATS_MS } from "../chats/chats";
 import { useActive } from "../shared/active";
+import { useAppPrefs } from "../shared/appPrefs";
 import { nowIso, unpaired, useRefreshOnLink, useRefreshOnReturn } from "../shared/refresh";
 import { useResource } from "../shared/resource";
 import { useHalt } from "../trading-shared/useHalt";
@@ -20,6 +22,7 @@ import { CARD_ROWS, FEED_MS, type FeedData, type StartUi } from "./feed";
 const withData = <T, U>(state: ScreenState<T>, change: (data: T) => U): ScreenState<U> => ({ ...state, data: state.data === null ? null : change(state.data) });
 
 export function Feed({ onOpen }: { onOpen: (address: string) => void }) {
+  const { prefs } = useAppPrefs();
   const { transport, state: link } = useConnection();
   const { state: computers, current } = useComputers();
   const api = useMemo(() => (transport ? createChatsApi(transport) : null), [transport]);
@@ -75,7 +78,7 @@ export function Feed({ onOpen }: { onOpen: (address: string) => void }) {
   const handlers: FeedHandlers = {
     onGo: leave,
     onChat: (chat) => leave(`/chat?session=${encodeURIComponent(chat.id)}`),
-    onAgent: (id) => leave(`/agents/${encodeURIComponent(id)}`),
+    onAgent: (id) => leave(agentAddress(id, prefs.agentView)),
     onComputer: (one) => leave(one.state === "revoked" ? "/pair" : "/computers"),
     onRetry: (part) => {
       if (part !== "computers") {

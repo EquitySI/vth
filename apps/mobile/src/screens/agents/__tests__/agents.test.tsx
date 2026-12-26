@@ -32,7 +32,7 @@ describe("New agent", () => {
     await press("Create");
     expect(pc.commands()).toEqual(["bots create --name Macro reader"]);
     expect(names().filter((name) => name === "Macro reader")).toHaveLength(1);
-    expect(gone.at(-1)).toBe("/agents/macro-reader?created=1");
+    expect(gone.at(-1)).toBe("/agents/macro-reader?tab=chats&created=1");
     expect(screen.getByText("Macro reader is ready")).toBeTruthy();
   });
 
@@ -60,7 +60,7 @@ describe("New agent", () => {
     const { gone } = await openAndFill("Macro reader");
     await press("Create");
     expect(pc.changes()).toHaveLength(1);
-    expect(gone.at(-1)).toBe("/agents/macro-reader?created=1");
+    expect(gone.at(-1)).toBe("/agents/macro-reader?tab=chats&created=1");
   });
 
   it("starts from a role, whose name, words and model it takes", async () => {
@@ -304,6 +304,18 @@ describe("an agent's page", () => {
   it("an agent that is gone says so in words, without its id", async () => {
     await open(pc, "/agents/nobody");
     expect(screen.getByText("It is not on the computer any more.")).toBeTruthy();
+  });
+
+  it.each(["chats", "settings"] as const)("a tap on an agent opens its %s when the person chose that, and the address says so", async (agentView) => {
+    const { gone } = await open(pc, "/agents", { prefs: { agentView } });
+    await press(/^Scout/);
+    expect(gone.at(-1)).toBe(`/agents/scout?tab=${agentView}`);
+    expect(screen.queryByRole("switch", { name: /^Active/ }) !== null).toBe(agentView === "settings");
+  });
+
+  it.each(["chats", "settings"] as const)("an address without a page opens its %s too", async (agentView) => {
+    await open(pc, "/agents/scout", { prefs: { agentView } });
+    expect(screen.queryByRole("switch", { name: /^Active/ }) !== null).toBe(agentView === "settings");
   });
 
   it("opens an agent beside the list on a tablet", async () => {

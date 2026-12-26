@@ -4,6 +4,7 @@ import FeedRoute from "../../../../app/(tabs)/index";
 import { pairedAs } from "../../../connection/__tests__/connected";
 import { useConnection } from "../../../connection/provider";
 import { renderIn, wrap } from "../../../design/primitives/__tests__/harness";
+import { FixedAppPrefs } from "../../shared/appPrefs";
 import { useAlertCounts } from "../../../features/alerts/AlertCountsProvider";
 import { useOpenAddress } from "../../app-shell/AppShell";
 import { setWidth } from "../../app-shell/__tests__/width";
@@ -88,6 +89,18 @@ describe("the Feed", () => {
     expect(textOf(rowsOf("Agents")[0]!)).toMatch(/Scout.*1 working.*/);
     expect(rowsOf("Agents")).toHaveLength(2);
     expect(textOf(rowsOf("Computers")[0]!)).toMatch(/workstation.*Connected.*VPN/);
+  });
+
+  it.each(["chats", "settings"] as const)("opens an agent at its %s when the person chose that", async (agentView) => {
+    connect(pcOf());
+    await renderIn(
+      <FixedAppPrefs part={{ agentView }}>
+        <FeedRoute />
+      </FixedAppPrefs>,
+    );
+    await act(async () => undefined);
+    await fireEvent.press(rowsOf("Agents")[0]!);
+    expect(open).toHaveBeenLastCalledWith(`/agents/scout?tab=${agentView}`);
   });
 
   it("asks for three unread alerts, and again only when the counts of the app say something else", async () => {

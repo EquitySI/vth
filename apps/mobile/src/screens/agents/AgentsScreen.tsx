@@ -6,6 +6,7 @@ import { agentAddress } from "../app-shell/places";
 import { BesideList, useBeside } from "../shared/BesideList";
 import { OnComputer } from "../shared/OnComputer";
 import { useActive } from "../shared/active";
+import { useAppPrefs } from "../shared/appPrefs";
 import { AgentPage } from "./AgentPage";
 import { Agents } from "./Agents";
 import { createAgentsClient } from "./client";
@@ -30,6 +31,8 @@ const INNER = new Set(["schedules", "skills", "memory", "soul"]);
 function AgentsPlace({ transport, address }: { transport: Transport | null; address: AgentsAddress }) {
   const navigate = useOpenAddress();
   const beside = useBeside("tablet");
+  // What the person chose to see first of an agent (Settings, Agent view).
+  const { prefs } = useAppPrefs();
   // The client of the computer the page was opened on, for as long as the page is there.
   const client = useMemo(() => createAgentsClient(transport), [transport]);
   const [changes, setChanges] = useState(0);
@@ -57,9 +60,9 @@ function AgentsPlace({ transport, address }: { transport: Transport | null; addr
           current={id}
           creating={address.new === "1"}
           changes={changes}
-          onOpen={(agent) => navigate(agentAddress(agent))}
+          onOpen={(agent) => navigate(agentAddress(agent, prefs.agentView))}
           onNew={() => navigate("/agents?new=1")}
-          onCreated={(agent) => navigate(`${agentAddress(agent)}?created=1`)}
+          onCreated={(agent) => navigate(`${agentAddress(agent, prefs.agentView)}&created=1`)}
           onClose={() => navigate("/agents")}
         />
       }

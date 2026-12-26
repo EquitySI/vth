@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { act, fireEvent, screen } from "@testing-library/react-native";
 import { pairedAs } from "../../../connection/__tests__/connected";
 import { useConnection } from "../../../connection/provider";
+import type { AppPrefs } from "../../../design/contract/appPrefs";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { Activity } from "../../activity/Activity";
 import { filterOf } from "../../activity/activity";
@@ -78,13 +79,13 @@ export interface Opened {
   gone: string[];
 }
 
-export async function open(world: Computer, address: string, { locale = "en", width = 390 }: { locale?: "en" | "vi"; width?: number } = {}): Promise<Opened> {
+export async function open(world: Computer, address: string, { locale = "en", width = 390, prefs }: { locale?: "en" | "vi"; width?: number; prefs?: Partial<AppPrefs> } = {}): Promise<Opened> {
   const gone: string[] = [];
   setWidth(width);
   turnTo(world);
   await renderIn(
     <NowProvider now={new Date()}>
-      <FixedAppPrefs>
+      <FixedAppPrefs part={prefs}>
         <Place start={address} gone={gone} />
       </FixedAppPrefs>
     </NowProvider>,
