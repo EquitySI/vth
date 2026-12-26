@@ -43,7 +43,7 @@ Node against a real server.
 | `src/screens/shared/` | what several screens use |
 | `src/prefs/store.ts` | the person's choices, kept on the device only |
 | `src/design/` | the tokens, the primitives, the data contracts and the texts in both languages |
-| `src/logic/logic.json`, `src/logic/agents.json` | the rules a wrong result would make unsafe, each with its test |
+| `src/logic/logic.json` | the rules a wrong result would make unsafe, each with its test |
 
 A new text goes into the catalog in English and Vietnamese (`src/design/i18n/vi/`). A new screen has one render test for
 each of its states, titled `<screen> <state>`.
