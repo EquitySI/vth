@@ -12,7 +12,8 @@ harness and never writes the prompt into an argv, a log line or a run record. A 
 order command was refused or failed does not end ``ok``: the run fails with
 ``SCHEDULE_ORDER_REFUSED`` and raises one alert (FINAL-54). A turn that certainly did not begin,
 because the bots lock was busy, is started again, at most twice; one that began never is
-(FINAL-59). A turn that did not start at all raises one alert.
+(FINAL-59). A turn that did not start at all raises one alert; while its due time stays, the
+scheduler tries it again and none is raised (FINAL-60).
 
 A command schedule runs through :class:`CommandRunner`: the same claim, run lines, state update and
 audit line, plus the command's exit code and its run log in the final line. When its schedule names
@@ -21,6 +22,7 @@ a worker (``on``), ``services/dispatch/command_run`` sends it there as a job ins
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -35,7 +37,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol
 
 from vector_trading.connectors import trail
-from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.bots._lock import FileLock, bots_lock
 from vector_trading.services.bots.audit import BotAudit, format_audit_timestamp
 from vector_trading.services.bots.authority import origin_of
 from vector_trading.services.bots.command_runner import CommandRunner
@@ -356,6 +358,37 @@ class Runner:
             self.on_event({"event": "run", "run": info})
         return info
 
+    def fail(
+        self,
+        request: RunRequest,
+        started: dict[str, Any],
+        error: dict[str, str],
+        *,
+        given_up: bool,
+    ) -> dict[str, Any]:
+        """Write the ``failed`` line of a run whose turn never started and return its RunInfo.
+
+        ``given_up``: no later tick tries its due time again, which raises the one alert. The line
+        comes last under one hold of the bots lock, so a call that raised can be repeated.
+        """
+        finished_at = _timestamp(self._clock)
+        record: dict[str, Any] = {key: started.get(key) for key in RUN_FIELDS}
+        record.update(
+            finished_at=finished_at,
+            status="failed",
+            error=error,
+            duration_ms=_duration_ms(str(started.get("started_at", "")), finished_at),
+        )
+        info = run_info(record)
+        with bots_lock(self.root):
+            with contextlib.suppress(ScheduleInvalid):  # a damaged schedule file keeps no line back
+                self._update_state(request, info, finished_at)
+            info = run_info(self.store.append_run(record))
+        self._write_audit(request, info, error["code"])
+        if given_up:
+            self.report_lost(request, str(info["run_id"]), error["code"])
+        return info
+
     def repair(self) -> int:
         """Mark runs left ``running`` by a stopped process as ``failed`` (section 8.7).
 
@@ -505,7 +538,7 @@ class Runner:
                 status, error = "failed", refused_order
             began = began or refused_order is not None
         if status == "failed" and not began and error is not None and error != _CANCELLED:
-            self._report_lost(request, str(started["run_id"]), error["code"])
+            self.report_lost(request, str(started["run_id"]), error["code"])
 
         finished_at = _timestamp(self._clock)
         final_record: dict[str, Any] = {key: started.get(key) for key in RUN_FIELDS}
@@ -823,8 +856,8 @@ class Runner:
 
         return AlertStore(load_settings(self._environment()).db_path, self._clock)
 
-    def _report_lost(self, request: RunRequest, run_id: str, code: str) -> None:
-        """The one alert of a run that failed because its turn did not start."""
+    def report_lost(self, request: RunRequest, run_id: str, code: str) -> None:
+        """The one alert of a run that failed, or a due time given up, because no turn started."""
         try:
             from vector_trading.services.alert_check import scheduled_turn_lost
 
