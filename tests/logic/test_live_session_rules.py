@@ -311,6 +311,14 @@ def test_a_day_without_a_good_read_ends_the_session() -> None:
         assert 24 * HOUR <= last - first <= 26 * HOUR and orders(world, "submit") == []
 
 
+def test_the_pauses_between_two_reads_get_longer() -> None:
+    """LIV-R9: 5, 10, 20 and 40 s after each read of the account that had no answer, never less."""
+    with played(Story(away=((HOUR, HOUR + 130),), orders=1, bars=1, step=1)) as world:
+        reads = [event.at for event in world.book.events if event.what == "read"]
+        gaps = [later - before for before, later in pairwise(reads)]
+        assert [round(gap / 5) * 5 for gap in gaps[:4]] == [5, 10, 20, 40], gaps
+
+
 # -- a death at every step -------------------------------------------------------------------------
 
 BASES = {

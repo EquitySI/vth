@@ -1086,13 +1086,15 @@ def test_three_bars_in_a_row_with_a_refused_order_or_no_end_end_the_session(
     async def hangs(*args: Any, **kwargs: Any) -> Any:
         await asyncio.sleep(20)
 
+    limit = {}
     if failed == "rejected":
         world.on_request = lambda request: (
             world.mock.inject("rejected") if request.method == "POST" else None
         )
     else:
         monkeypatch.setattr(live, "run_live", hangs)
-    ended = world.play("08:00", bar_timeout=0.2)
+        limit = {"bar_timeout": 0.2}  # real time: a busy PC needs longer for a real decision
+    ended = world.play("08:00", **limit)
     code = "ORDER_REJECTED" if failed == "rejected" else "LIVE_SESSION_TIMEOUT"
     assert (ended["stop"]["code"], ended["stop"]["cause"]) == ("LIVE_SESSION_FAILING", code)
     assert ended["counts"]["failed"] == 3 and len(world.sends()) == (3 if len(world.sends()) else 0)
@@ -1719,19 +1721,61 @@ def test_a_read_that_hangs_is_left_and_read_again(
 ) -> None:
     """The first read of the account never ends: a stop is still seen, and the next one is good."""
     free, seen = threading.Event(), Counter[str]()
+    answered: list[bool] = []
 
     def on_request(request: httpx.Request) -> None:
         seen[request.url.path] += 1
         if request.url.path == "/api/v3/account" and seen["/api/v3/account"] == 1:
             world._to(world.clock() + timedelta(seconds=live_wait.READ_SECONDS + 1))
-            free.wait(20)
+            answered.append(free.wait(20))
 
     world.on_request = on_request
     try:
         ended = world.play("01:30")
+        assert answered == []  # the session went on while that read still hung
     finally:
         free.set()
     assert world.hours() == [0, 1] and ended["counts"]["decided"] == 2
+
+
+def test_a_stop_ends_a_session_whose_read_hangs(world: World) -> None:
+    """The stop comes while the venue holds the read: the session does not wait for its answer."""
+    free = threading.Event()
+    answered: list[bool] = []
+
+    def on_request(request: httpx.Request) -> None:
+        if request.url.path == "/api/v3/account":
+            world.gone = True
+            answered.append(free.wait(20))
+
+    world.on_request = on_request
+    try:
+        ended = world.play("01:30")
+        assert answered == []
+    finally:
+        free.set()
+    assert ended["stop"]["code"] == "LIVE_SESSION_STOPPED" and world.sends() == []
+
+
+def test_a_read_that_was_left_writes_nothing_into_the_journal(world: World) -> None:
+    """Its answer may still come, when another session of the account runs already."""
+
+    async def work(call: live_wait.Call) -> None:
+        return None
+
+    ref = live_session.AccountRef.parse(KEY)
+    lock = FileLock(live_session_base.Files(world.home, ref).lock)
+    live_wait.take_lock(lock, KEY)
+    try:
+        journal, call = Journal(world.home, ref, lock), live_wait.Call(work, "a read")
+        line = {"at": "2026-01-01T00:00:00Z", "session": "l_00000001", "event": "waiting"}
+        live_wait._Lent(journal, call).append(line)
+        call.leave()
+        with pytest.raises(asyncio.CancelledError):
+            live_wait._Lent(journal, call).append(line)
+        assert len(journal.read()) == 1
+    finally:
+        lock.release()
 
 
 def _dies_at_the_third(home: str) -> None:
