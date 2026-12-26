@@ -26,7 +26,8 @@ function decoded(value: string): string | null {
 
 export function appRouteOf(link: string): AppRoute | null {
   if (link === "/") {
-    return { pathname: "/(tabs)/index" };
+    // The router has no path for "index": Home is the group itself.
+    return { pathname: "/(tabs)" };
   }
   if (link === "/paper") {
     return { pathname: "/(tabs)/paper" };

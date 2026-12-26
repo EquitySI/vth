@@ -260,6 +260,15 @@ describe("Pair screen: address and typed code (Spec 30 section 12.8)", () => {
     expect(mockPair).not.toHaveBeenCalled();
   });
 
+  it("takes the link of the route when another one started the app", async () => {
+    (Linking.getInitialURL as jest.Mock).mockResolvedValue("vtpair://10.0.0.5:8765?name=DevStation");
+    (useLocalSearchParams as jest.Mock).mockReturnValue({ link: "vtpair://10.0.0.6:8765?name=other" });
+    await open();
+    await act(async () => undefined);
+
+    expect(field("Address shown on your PC").props.value).toBe("vtpair://10.0.0.6:8765?name=other");
+  });
+
   it("never carries a typed code to the address of a later link", async () => {
     await open();
     await enter("10.0.0.5:8765", "ABCDEFGH");

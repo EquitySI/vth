@@ -28,7 +28,7 @@ describe("the link table of Spec 30 section 14.9", () => {
     ["/connectors?account=demo%3Amain", "/(tabs)/connectors"],
     ["/paper", "/(tabs)/paper"],
     ["/runs/r_20261201_1", "/(tabs)/runs/[id]"],
-    ["/", "/(tabs)/index"],
+    ["/", "/(tabs)"],
   ])("opens %s at %s, a file that exists", (link, pathname) => {
     const route = appRouteOf(link);
     expect(route?.pathname).toBe(pathname);

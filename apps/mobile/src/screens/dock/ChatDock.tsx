@@ -18,7 +18,8 @@ export interface ChatDockProps {
 
 export function ChatDock({ api, navigate, onClose }: ChatDockProps) {
   const [draft, setDraft] = useState("");
-  const running = useRef<AbortController | null>(null);
+  /** The reply the panel is waiting for, and the chat it belongs to. */
+  const running = useRef<{ session: string; controller: AbortController } | null>(null);
   const sent = useRef(0);
   const resource = useResource<DockData>(
     async (signal) => {
@@ -55,16 +56,28 @@ export function ChatDock({ api, navigate, onClose }: ChatDockProps) {
     if (!data || !session || text === "" || data.turn?.state === "streaming") {
       return;
     }
+    // The ref, not the state: a second press can come before the panel is drawn again.
+    if (running.current?.session === session) {
+      return;
+    }
     const controller = new AbortController();
-    running.current = controller;
+    const mine = { session, controller };
+    running.current = mine;
+    const settled = () => {
+      if (running.current === mine) {
+        running.current = null;
+      }
+    };
     sent.current += 1;
     setDraft("");
     patch((view) => dockReducer(view, { type: "send", text, at: nowIso(), id: `m_dock_${sent.current}` }));
     api.send(session, text, (soFar) => patch((view) => dockReducer(view, { type: "stream", text: soFar })), controller.signal).then(
       (result) => {
+        settled();
         patch((view) => dockReducer(view, { type: "done", at: nowIso(), id: result.message.id, content: result.message.content }));
       },
       (error: unknown) => {
+        settled();
         patch((view) => dockReducer(view, controller.signal.aborted ? { type: "cancelled" } : { type: "failed", message: toErrorView(error).message }));
       },
     );
@@ -86,7 +99,7 @@ export function ChatDock({ api, navigate, onClose }: ChatDockProps) {
       draft={draft}
       onDraft={setDraft}
       onSend={send}
-      onStop={() => running.current?.abort()}
+      onStop={() => running.current?.controller.abort()}
       onClose={onClose}
       onSendContext={() => undefined}
       onSession={(id) => void open(id)}

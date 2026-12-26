@@ -50,13 +50,9 @@ export function Pair() {
   );
   const sending = useRef(false);
 
-  const handleIncomingLink = useCallback(
-    (url: string) => {
-      clearNotice?.();
-      dispatch({ type: "link", url });
-    },
-    [clearNotice],
-  );
+  // The link that started the app is read again each time this screen opens, also after a revoke, so a link never takes
+  // the reason of the revoke away: Next does.
+  const handleIncomingLink = useCallback((url: string) => dispatch({ type: "link", url }), []);
 
   // The link passed through the route (from +native-intent).
   useEffect(() => {
@@ -66,13 +62,14 @@ export function Pair() {
   // Deep links via expo-linking (cold start and warm events).
   useEffect(() => {
     Linking.getInitialURL().then((url) => {
-      if (url && /^vtpair:\/\//i.test(url)) handleIncomingLink(url);
+      // A link opened later comes through the route, and is the one the person means.
+      if (url && !params.link && /^vtpair:\/\//i.test(url)) handleIncomingLink(url);
     });
     const subscription = Linking.addEventListener("url", (event) => {
       if (event.url && /^vtpair:\/\//i.test(event.url)) handleIncomingLink(event.url);
     });
     return () => subscription.remove();
-  }, [handleIncomingLink]);
+  }, [params.link, handleIncomingLink]);
 
   const locked = state.lock !== null;
   useEffect(() => {

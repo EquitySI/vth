@@ -2,6 +2,7 @@ import { fetch as expoFetch } from "expo/fetch";
 import type { CliEvent, Envelope, RunOptions, StreamHandle, Transport } from "./transport";
 import { RemoteError } from "./errors";
 import { parseNdjsonStream } from "./ndjson";
+import { isDroppedConnection, onlyReads, sendRead } from "./reads";
 import { createPinnedFetch, getPinnedHttpNative, normalizeFingerprint } from "./tls";
 
 export interface HttpTransportOptions {
@@ -20,6 +21,39 @@ export interface HttpTransportOptions {
 }
 
 /**
+ * Every connection closes after its answer. The PC closes an idle one after a few seconds, and a request sent on it just
+ * then is lost; the app may hold several of those, so a second try can be lost too. Android's HTTP client also sends
+ * such a request again by itself, a Halt too.
+ */
+const plainFetch = ((url: string, init: RequestInit) =>
+  expoFetch(url, { ...init, headers: { ...init.headers, connection: "close" } } as never)) as unknown as typeof fetch;
+
+/**
+ * The body of an answer. The wait ends with `signal`: on Android a body that broke off neither arrives nor fails, and a
+ * Halt would wait for it forever.
+ */
+export async function readJson(response: Response, signal: AbortSignal): Promise<unknown> {
+  let stop: () => void = () => undefined;
+  const stopped = new Promise<never>((_resolve, reject) => {
+    stop = () => reject(new Error("Aborted"));
+    signal.addEventListener("abort", stop);
+  });
+  if (signal.aborted) {
+    stop();
+  }
+  try {
+    return await Promise.race([response.json(), stopped]);
+  } catch (error) {
+    if ((error as Error | null)?.name === "SyntaxError") {
+      throw new RemoteError("BAD_RESPONSE", "Invalid JSON response from server", response.status);
+    }
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
+/**
  * The fetch for one target. A `fetchFn` passed in wins (tests and the Node end-to-end runner use it, with
  * their own certificate check). Otherwise `https` goes only through the pinning module, so the platform
  * trust store never decides about a PC's certificate, and `http` goes through `expo/fetch`. An `https`
@@ -33,7 +67,7 @@ export function selectFetch(
 ): typeof fetch {
   if (scheme === "https" && pinnedFetchFn) return pinnedFetchFn;
   if (fetchFn) return fetchFn;
-  if (scheme === "http") return expoFetch as unknown as typeof fetch;
+  if (scheme === "http") return plainFetch;
   const native = getPinnedHttpNative();
   if (native && fp && normalizeFingerprint(fp) !== null) {
     return createPinnedFetch(native, fp);
@@ -59,14 +93,19 @@ export function formatBaseUrl(
   return `${scheme}://${formattedHost}:${port}`;
 }
 
+/** The platform's own words for a dropped connection name a Java class or the address: a person gets a sentence. */
+export const networkError = (error: Error, fallback: string) =>
+  new RemoteError("NETWORK", isDroppedConnection(error) ? "The connection to the PC was lost." : error.message || fallback);
+
 async function mapErrorResponse(
   response: Response,
+  signal: AbortSignal,
   onUnauthorized?: () => void | Promise<void>
 ): Promise<RemoteError> {
   const status = response.status;
   let body: any = null;
   try {
-    body = await response.json();
+    body = await readJson(response, signal);
   } catch {
     // Non-JSON or empty response body
   }
@@ -193,29 +232,23 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
 
       try {
         const headers = await getHeaders();
-        const response = await fetchFn(`${base}/api/v1/cli`, {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ argv }),
-          signal: controller.signal,
-          redirect: "error",
-        });
-
-        clearTimeout(timer);
-
-        if (!response.ok) {
-          throw await mapErrorResponse(response, onUnauthorized);
-        }
-
-        try {
-          const env = (await response.json()) as Envelope;
-          options.onCommandSuccess?.();
-          return env;
-        } catch {
-          throw new RemoteError("BAD_RESPONSE", "Invalid JSON response from server", response.status);
-        }
+        const send = async (): Promise<Envelope> => {
+          const response = await fetchFn(`${base}/api/v1/cli`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ argv }),
+            signal: controller.signal,
+            redirect: "error",
+          });
+          if (!response.ok) {
+            throw await mapErrorResponse(response, controller.signal, onUnauthorized);
+          }
+          return (await readJson(response, controller.signal)) as Envelope;
+        };
+        const env = await (onlyReads(argv) ? sendRead(send, controller.signal) : send());
+        options.onCommandSuccess?.();
+        return env;
       } catch (err: any) {
-        clearTimeout(timer);
         let remoteErr: RemoteError;
         if (err instanceof RemoteError) {
           remoteErr = err;
@@ -224,7 +257,7 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
         } else if (externalSignal?.aborted || err.name === "AbortError") {
           remoteErr = new RemoteError("ABORTED", "Request aborted");
         } else {
-          remoteErr = new RemoteError("NETWORK", err.message || "Network request failed");
+          remoteErr = networkError(err, "Network request failed");
         }
         if (
           remoteErr.kind === "NETWORK" ||
@@ -236,6 +269,7 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
         }
         throw remoteErr;
       } finally {
+        clearTimeout(timer);
         if (externalSignal) {
           externalSignal.removeEventListener("abort", abortHandler);
         }
@@ -332,7 +366,7 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
 
           if (!response.ok) {
             resolveCallId(null);
-            throw await mapErrorResponse(response, onUnauthorized);
+            throw await mapErrorResponse(response, controller.signal, onUnauthorized);
           }
 
           if (!response.body) {
@@ -360,7 +394,7 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
           } else if (isCancelled || externalSignal?.aborted || err.name === "AbortError") {
             remoteErr = new RemoteError("ABORTED", "Stream aborted");
           } else {
-            remoteErr = new RemoteError("NETWORK", err.message || "Stream network connection failed");
+            remoteErr = networkError(err, "Stream network connection failed");
           }
           if (
             remoteErr.kind === "NETWORK" ||
