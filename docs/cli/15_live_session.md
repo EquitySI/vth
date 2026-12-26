@@ -11,7 +11,8 @@ this.
 
 ```text
 vth live start <connector>:<account> --max-order-value N [--alpha NAME --dataset ID]
-               [--max-orders-per-bar N] [--poll S] [--foreground] [--json|--ndjson]
+               [--max-orders-per-bar N] [--poll S] [--foreground] [--orders-checked]
+               [--json|--ndjson]
 vth live status <connector>:<account> [--json]
 vth live stop <connector>:<account> [--json]
 ```
@@ -81,13 +82,14 @@ vth live start binance-demo:main --alpha steady --dataset btc_1h   # exit 1: --m
 | `--max-orders-per-bar N` | `50` | The most orders of one bar. |
 | `--poll S` | `5` | Seconds between two looks for a new bar, more than 0 and at most 3600. |
 | `--foreground` | off | The command itself is the session, until it ends. |
+| `--orders-checked` | off | You looked at the venue: each order without a known result counts as settled. Only for you at a terminal (section 7). |
 | `--json` | off | One JSON document: once the session runs or, with `--foreground`, when it is over. |
 | `--ndjson` | off | One JSON line for each event of the command. |
 
 **The session runs in a process of its own.** The command makes every check, writes down that the
 session is wanted and starts the process. It returns with the status once the session runs, after at most
 about 15 s. Then the session goes on without the command: a closed terminal, a chat that ends or a server
-that stops does not end it. A crash of its process or a restart of the PC does (section 6). One account has
+that stops does not end it. A crash of its process or a restart of the PC does (section 7). One account has
 one session, however it was started.
 
 When nothing follows the dataset, the command says so: `No feed keeps 'btc_1h' current. Run: vth data
@@ -135,7 +137,7 @@ vth live status binance-demo:main --json   # exit 0: vt.live.session.v1
 | `none` | The account never had a session, and nobody asked to stop one. |
 | `starting` | A start checks the account and the evidence. |
 | `running` | It waits for a bar or decides one. |
-| `waiting` | It lives but decides nothing; `wait` says why. No session of this version waits: it ends instead (section 6). |
+| `waiting` | It lives but decides nothing; `wait` says why (section 6). |
 | `stopping` | A stop was asked for, and a call that is on its way finishes. |
 | `stopped` | It is over; `stop` says why. With `needs_restart` its process died: nothing runs and nothing starts it again. |
 
@@ -173,7 +175,7 @@ The three commands answer with `vt.live.session.v1` ([07_json_schemas.md](07_jso
 | `checked_at` | the last look at the dataset, up to about 30 s old |
 | `wanted` | whether the session is asked to run. `live start` sets it; `live stop` and an end that is not a crash clear it |
 | `wait` | null, or `{reason, since, next_try, message}` while the state is `waiting` |
-| `back` | `{count, last_at}`: how often the session came back by itself. No session of this version does, so 0 and null |
+| `back` | `{count, last_at}`: how often the session came back after its process died. No command of this version does that, so 0 and null |
 | `at` | the time of this answer |
 
 | `bar.state` | Meaning |
@@ -182,25 +184,55 @@ The three commands answer with `vt.live.session.v1` ([07_json_schemas.md](07_jso
 | `done` | Decided, and every order has an answer. |
 | `skipped` | Left out; `reason` says why. |
 | `failed` | An error, and no order of the bar is in doubt. `reason` is its code and `message` says why. |
-| `unsettled` | An order may be at the venue without an answer. Check the orders (section 6). |
+| `unsettled` | An order may be at the venue without an answer. The session asks what became of it (section 6). |
 
-## 6. What ends a session
+## 6. When a session waits
+
+A session that lost the venue or its sign-in stays alive and goes on by itself. Meanwhile it sends nothing.
+`live status --json` shows the state `waiting` and, in `wait`, the reason:
+
+| `wait.reason` | What happened | What you do |
+|---|---|---|
+| `VENUE` | The venue does not answer, or answers with an amount that is no number. The account is read again after 5, 10, 20 s and so on, at most 300 s, or as long as the venue asks for, at most 900 s. | Nothing. After 24 hours without a good answer the session ends. |
+| `SIGN_IN` | The sign-in ended, or the venue refused it. The venue is not asked for anything. | Run `vth connectors auth`. The session sees the new sign-in and goes on. It waits as long as it takes. |
+| `SETTLING` | An order has no known result: the venue gave no answer, or the bar was cut off. The session asks the venue what became of it, by reading only. | Nothing. It takes about 100 s when the venue answers. |
+| `FEED` | No bar came for three intervals, and nothing follows the dataset. | Run `vth data follow` and keep `vth serve` running. |
+
+- Only reads are repeated, and only before a bar is decided. **An order is never sent a second time.**
+- After a wait only the newest bar is decided, and only when it is at most two intervals old. The bars before it
+  are skipped, and so is a bar that closed without a sign-in.
+- When an order got no answer, the rest of that bar's orders is dropped. The next bar starts from the positions
+  that the account really has.
+- A night or a weekend without bars is no wait while the dataset is followed.
+
+## 7. What ends a session
 
 Each of these ends it, and nothing starts it again by itself:
 
 - `live stop`, `vth connectors halt`, or `Ctrl-C` in the terminal of a session with `--foreground`;
-- an error it cannot classify, and every error or silence after an order was handed to the venue, except
-  a clear refusal of the order;
-- three failed bars in a row. A bar fails without ending the session when the order was refused, or when
-  the venue could not be reached and nothing was handed to it;
-- an ended sign-in;
+- an error it cannot classify;
+- an order without an answer when the venue cannot say clearly what became of it;
+- three failed bars in a row. A bar counts when an order of it was refused or when it took too long, not when
+  the venue could not be reached;
+- 24 hours without a good answer of the venue;
 - the end of its process: a crash, a signal or a restart of the PC. The status then says `stopped` with
   `needs_restart` and `LIVE_SESSION_INTERRUPTED`, and `wanted` stays true: nobody asked for this end.
 
-Before you start again after an order without an answer, compare what `vth` sent with what the venue has:
+**`LIVE_SESSION_UNSETTLED`** says that the venue's answer about an order is not clear, for example because two
+equal orders are there. Nothing more is sent, and a new start ends the same way until you have looked. Compare what
+`vth` sent with what the venue has:
 
 ```bash
 vth connectors orders binance-demo:main   # exit 1: CONNECTOR_CONFIG
+```
+
+Then start the session with its options and `--orders-checked`. That is your word that you know what became of
+these orders: vth asks no more about them, and names each one. Only a person who types the command in a terminal
+can use this option. A script, a bot and a chat are refused with `BOT_FORBIDDEN`, and so is every start on
+Windows, where vth cannot tell who types.
+
+```bash
+vth live start binance-demo:main --alpha steady --dataset btc_1h --max-order-value 1000 --orders-checked   # exit 1: BOT_FORBIDDEN
 ```
 
 The code is in `error.code` when the start was refused and in `stop.code` when a session ended:
@@ -211,29 +243,28 @@ The code is in `error.code` when the start was refused and in `stop.code` when a
 | `LIVE_SESSION_RUNNING` | The account has a session. | See `live status`; stop it first to start another one. |
 | `LIVE_SESSION_NO_EVIDENCE` | The paper evidence is missing or too short, or its database could not be read. | Let the paper session run until it has 100 decided bars. When it could not be read, try again. |
 | `LIVE_SESSION_STATE` | The account does not exist, or it or a file of the session cannot be read. | Add the account. For a file: check the orders, move the file away, start again. |
-| `LIVE_SESSION_SIGN_IN` | The sign-in ended. | `vth connectors auth`, then start again. |
+| `LIVE_SESSION_SIGN_IN` | The account had no live sign-in at the start. | `vth connectors auth`, then start again. |
 | `LIVE_SESSION_HALTED` | The account is halted. | `vth connectors resume` when you are sure, then start again. |
 | `LIVE_SESSION_STOPPED` | Somebody asked for a stop. | Nothing. |
 | `LIVE_SESSION_INTERRUPTED` | The process ended without stopping the session. | Check the orders when the message names a bar, then start again. |
-| `LIVE_SESSION_TIMEOUT` | A bar took more than 300 s, or the process of a start did not run the session within 15 s. | After a bar: check the orders. Then start again. |
+| `LIVE_SESSION_TIMEOUT` | The process of a start did not run the session within 15 s. As `cause` or `bar.reason`: a bar took more than 300 s. | Start again. |
 | `LIVE_SESSION_CLOCK` | The clock of the PC went back, or a bar does not fit it. | Set the clock, then start again. |
-| `LIVE_SESSION_FAILING` | Three bars in a row failed; `cause` is the last code, and the message says why the last one failed. | Remove the cause, then start again. |
+| `LIVE_SESSION_FAILING` | Three bars in a row failed, or the venue gave no good answer for 24 hours; `cause` is the last code, and the message says which. | Remove the cause, then start again. |
 | `LIVE_SESSION_ERROR` | An error the session does not go on after; `cause` names it, and the message says whether an order was sent. | Remove the cause; after an order also check the orders. Then start again. |
 
-Two more codes are reserved, and no command of this version gives them: `LIVE_SESSION_CRASHING` and
-`LIVE_SESSION_UNSETTLED`.
+One more code is reserved, and no command of this version gives it: `LIVE_SESSION_CRASHING`.
 
-## 7. DNSE
+## 8. DNSE
 
 A session on `dnse-sandbox` starts, but it **ends at its first bar** with `LIVE_SESSION_ERROR` and cause
 `CONNECTOR_CONFIG`: the sandbox has no list of instruments, which every bar needs. It also takes no MARKET
 order, and a session sends only those. No order is sent, and the message says that the sandbox has no market
 data. Use `binance-demo` or `binance-sandbox` for a session that trades.
 
-The sign-in of DNSE lasts 8 hours and needs a person: run `vth connectors auth dnse-sandbox:main` and
+The sign-in of DNSE lasts 8 hours and needs a person. When it ends, the session waits for the next one: run `vth connectors auth dnse-sandbox:main` and
 type the code at the prompt. vth never stores a code and never fills one in.
 
-## 8. Who may use them
+## 9. Who may use them
 
 You and your bots, without a confirmation, because no live account can be reached. A paired phone is
 refused. The order audit and `vth connectors log` show the orders of a session with the actor `live`.

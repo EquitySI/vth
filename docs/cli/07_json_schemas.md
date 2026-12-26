@@ -631,9 +631,9 @@ is `null`.
 `{account: str, state: enum(none,starting,running,waiting,stopping,stopped), needs_restart: bool, session: str?, started_at: dt?, started_by: str?, stopped_at: dt?, stop: Stop?, alpha: str?, strategy: str?, dataset: str?, profile: str?, max_order_value: num?, max_orders_per_bar: int?, evidence: str?, bar: Bar?, counts: {decided: int, skipped: int, failed: int, orders: int, errors: int}, checked_at: dt?, wanted: bool, wait: Wait?, back: {count: int, last_at: dt?}, at: dt}`.
 
 - `Stop = {code: str, message: str, cause: str?}`. `code` is a `LIVE_SESSION_*` code.
-- `Bar = {at: dt, state: enum(deciding,done,skipped,failed,unsettled), reason: str?}`.
+- `Bar = {at: dt, state: enum(deciding,done,skipped,failed,unsettled), reason: str?}`; optional `message: str`, why a bar failed, when vth can say it.
 - `Wait = {reason: enum(VENUE,SIGN_IN,SETTLING,FEED,RESTART), since: dt, next_try: dt?, message: str}`; `null` unless `state` is `waiting`.
-- The NDJSON events `session`, `bar` and `stopped` of `live start` hold `account`, `session`, `bar`, `counts` and `stop`.
+- The NDJSON events `session`, `bar` and `stopped` come only from `live start --foreground`. They hold `account`, `session`, `bar`, `counts` and `stop`.
 
 ## 5. The dataset sidecar `vt.dataset.v1`
 

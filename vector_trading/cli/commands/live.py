@@ -307,6 +307,19 @@ def demo_service(settings: Any) -> Callable[[Callable[[], bool]], Any]:
     return connect
 
 
+def _orders_checked(env: Env, options: Any, connect: Any) -> list[str]:
+    """``--orders-checked``: the word of a person at their own terminal, and of nobody else."""
+    from vector_trading.cli.commands import bot_commands
+    from vector_trading.services import live_session, live_wait
+
+    if not bot_commands.typed_here("--orders-checked"):
+        argv = ["live", "start", options.target, "--orders-checked"]
+        raise bot_commands.terminal_refusal("live start --orders-checked", argv)
+    live_session.check_options(options)
+    ids = live_wait.orders_checked(env.settings, options.target, connect)
+    return [f"settled by your word: {order_id}" for order_id in ids]
+
+
 def add(app: typer.Typer) -> None:
     @cmd(live_app, "run", "vt.live.run.v1", group="live", gateway=False)
     def live_run(
@@ -439,6 +452,14 @@ def add(app: typer.Typer) -> None:
             bool,
             typer.Option("--foreground", help="Run it in this command and stream its events."),
         ] = False,
+        orders_checked: Annotated[
+            bool,
+            typer.Option(
+                "--orders-checked",
+                help="You looked at the venue: settle each order without a known result by your "
+                "word. Only for a person at a terminal.",
+            ),
+        ] = False,
     ) -> Result:
         """Trade a demo account on every new bar until stopped (demo accounts only).
 
@@ -462,12 +483,13 @@ def add(app: typer.Typer) -> None:
             poll=poll,
         )
         connect = demo_service(env.settings)
+        warnings = _orders_checked(env, options, connect) if orders_checked else []
         if not foreground:
             data = live_process.start(
                 env.settings, options, connect, cancel=env.cancel, actor=env.actor
             )
             said = live_process.no_feed(env.settings, data["dataset"])
-            warnings = [] if said is None else [said]
+            warnings += [] if said is None else [said]
             return Result("vt.live.session.v1", data, _session_text(data), warnings=warnings)
 
         def emit(name: str, payload: dict[str, Any]) -> None:
@@ -489,7 +511,8 @@ def add(app: typer.Typer) -> None:
         )
         asked = (data["stop"] or {}).get("code") == live_session.STOPPED
         code = EXIT_OK if asked else EXIT_USER
-        return Result("vt.live.session.v1", data, _session_text(data), exit_code=code)
+        text = _session_text(data)
+        return Result("vt.live.session.v1", data, text, exit_code=code, warnings=warnings)
 
     @cmd(live_app, "status", "vt.live.session.v1", group="live")
     def live_status(env: Env, target: Target) -> Result:
