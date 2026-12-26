@@ -882,6 +882,17 @@ def test_bots_help_of_every_command(pbt: Callable[..., Out]) -> None:
         assert out.stdout.strip(), path
 
 
+def test_the_list_and_show_carry_the_avatar(pbt: Callable[..., Out]) -> None:
+    make_bot(pbt, "analyst")
+    ok(pbt("bots", "avatar", "analyst", "--style", "4", "--json"))
+    avatar = {"style": 4, "tint": None, "picture": None}
+
+    assert ok(pbt("bots", "show", "analyst", "--json"))["avatar"] == avatar
+    items = {item["id"]: item for item in ok(pbt("bots", "list", "--json"))["items"]}
+    assert items["analyst"]["avatar"] == avatar
+    assert set(items["father"]["avatar"]) == {"style", "tint", "picture"}
+
+
 def test_bots_json_envelope_has_the_shape_of_the_spec(pbt: Callable[..., Out]) -> None:
     make_bot(pbt, "analyst")
 
