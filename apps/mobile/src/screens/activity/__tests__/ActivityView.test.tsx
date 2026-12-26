@@ -139,7 +139,7 @@ describe("Activity in each of its states", () => {
     opened(QUESTION, ({ t, width }) => {
       expect(button(t("Answer in the chat", "Trả lời trong chat"))).toBeEnabled();
       expect(screen.getAllByText(t("Needs you", "Cần bạn")).length).toBeGreaterThan(0);
-      expect(screen.getAllByText(t("It asks before it goes on. Its chat says for what.", "Agent hỏi trước khi làm tiếp. Chat của agent nói rõ việc gì.")).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(t("It asks before it goes on. Its chat says for what.", "Agent hỏi trước khi làm. Xem chat của nó.")).length).toBeGreaterThan(0);
       expect(noRows()).toBe(width < 1100);
     }));
 

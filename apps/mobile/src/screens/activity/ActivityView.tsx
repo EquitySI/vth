@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { ActivityItem, ActivityList } from "../../design/contract/activity";
 import type { ScreenState } from "../../design/contract/common";
-import { Badge, Button, Dot, EmptyState, GroupList, Inline, Notice, Parts, Screen, Section, Segmented, Skeleton, Stack, Text, type GroupRow } from "../../design/primitives";
+import { Badge, Button, Dot, GroupList, Inline, Notice, PaneHint, Parts, Screen, Section, Segmented, Skeleton, Stack, Text, type GroupRow } from "../../design/primitives";
 import { usePlaceName } from "../app-shell/places";
 import { BesideList } from "../shared/BesideList";
 import { useNow } from "../shared/clock";
@@ -101,9 +101,9 @@ function Content({ props }: { props: ActivityViewProps }) {
       ) : null}
       {list.alertsOnly ? <Text size="sm" tone="muted">{ALERTS_ONLY}</Text> : null}
       {found.length === 0 ? (
-        <EmptyState icon={filter === "needs" ? "check" : "bell"} title={NOTHING[filter].title}>
+        <PaneHint icon={filter === "needs" ? "check" : "bell"} title={NOTHING[filter].title}>
           {NOTHING[filter].text}
-        </EmptyState>
+        </PaneHint>
       ) : (
         groupsOf(shown, now, props.open).map((group) => (
           <Section key={group.id} label={group.label} count={group.items.length}>

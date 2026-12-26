@@ -80,17 +80,17 @@ export function haltOf(model: Partial<HaltModel> = {}, last: string | null = nul
 
 const HINT = { icon: "zap", title: "No account is open", text: "Tap one to see its orders, its positions and its health here." } as const;
 
-function ways(list: Partial<TradingLiveViewProps>, detail: ReactNode, check: Check, data: unknown) {
-  return inEveryWay(
-    <Frame address="/live">
-      <BesideList list={<TradingLiveView state={full(ACCOUNTS)} halt={haltOf()} onRetry={noop} onReread={noop} onOpen={noop} {...list} />} detail={detail} hint={HINT} />
-    </Frame>,
-    (way) => check({ ...way, t: (en, vi) => (way.locale === "vi" ? vi : en) }),
-    { data: [ACCOUNTS, list.state?.data, data] },
-  );
-}
+/** Live in the app's shell; `detail` is the account over it or beside it. */
+export const livePicture = (list: Partial<TradingLiveViewProps> = {}, detail?: ReactNode) => (
+  <Frame address="/live">
+    <BesideList list={<TradingLiveView state={full(ACCOUNTS)} halt={haltOf()} onRetry={noop} onReread={noop} onOpen={noop} {...list} />} detail={detail} hint={HINT} />
+  </Frame>
+);
 
-export const liveWays = (over: Partial<TradingLiveViewProps>, check: Check) => ways(over, undefined, check, null);
+const ways = (element: ReactNode, check: Check, data: unknown) =>
+  inEveryWay(element, (way) => check({ ...way, t: (en, vi) => (way.locale === "vi" ? vi : en) }), { data: [ACCOUNTS, data] });
+
+export const liveWays = (over: Partial<TradingLiveViewProps>, check: Check) => ways(livePicture(over), check, over.state?.data);
 
 const later = (minutes: number): string => new Date(NOW.getTime() - minutes * 60_000).toISOString();
 export const fill = (id: string, minutes: number, over: Partial<AccountFill> = {}): AccountFill =>
@@ -148,10 +148,16 @@ export interface DetailDraw {
   fresh?: AccountFill[];
 }
 
+const drawn = (over: Partial<DetailDraw>): DetailDraw => ({ account: MAIN, blocks: loaded(), ...over });
+
 /** An account over Live, or beside it. */
+export const accountPicture = (over: Partial<DetailDraw> = {}) => {
+  const draw = drawn(over);
+  return livePicture({ current: draw.account.key }, <Detail {...draw} />);
+};
 export const accountWays = (over: Partial<DetailDraw>, check: Check) => {
-  const draw: DetailDraw = { account: MAIN, blocks: loaded(), ...over };
-  return ways({ current: draw.account.key }, <Detail {...draw} />, check, [draw.blocks, draw.fresh]);
+  const { blocks, fresh } = drawn(over);
+  return ways(accountPicture(over), check, [blocks, fresh]);
 };
 
 export const button = (name: string | RegExp) => screen.getByRole("button", { name });

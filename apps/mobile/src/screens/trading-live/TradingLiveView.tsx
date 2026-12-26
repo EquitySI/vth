@@ -1,5 +1,5 @@
 import type { ScreenState } from "../../design/contract/common";
-import { Button, Dot, EmptyState, Grid, GroupList, Inline, Notice, Screen, Skeleton, StatBar, Stack, Text, type GroupRow } from "../../design/primitives";
+import { Button, Dot, Grid, GroupList, Inline, Notice, PaneHint, Screen, Skeleton, Stack, StatBar, Text, type GroupRow } from "../../design/primitives";
 import { ModeBadge, STATUS_WORD } from "../trading-shared/badges";
 import { ACCOUNT_STATUS } from "../trading-shared/words";
 import { errorText } from "../shared/refresh";
@@ -126,9 +126,9 @@ export function TradingLiveView(props: TradingLiveViewProps) {
       );
   } else if (accounts.length === 0) {
     body = (
-      <EmptyState icon="plug" title="No account yet">
+      <PaneHint icon="plug" title="No account yet">
         <Text tone="muted">Connect a broker or an exchange on the PC. It shows here with its Halt.</Text>
-      </EmptyState>
+      </PaneHint>
     );
   } else {
     body = (

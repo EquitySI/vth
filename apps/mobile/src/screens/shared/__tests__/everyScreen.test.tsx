@@ -7,7 +7,7 @@ import { noop, renderIn } from "../../../design/primitives/__tests__/harness";
 import { SafeTop } from "../../../design/primitives/safetop";
 import { appTextScale, space, target } from "../../../design/tokens/tokens";
 import { vi } from "../../../design/i18n/vi";
-import { SchedulesPlace, UsagePlace } from "../../app-shell/PlainPlaces";
+import { UsagePlace } from "../../app-shell/PlainPlaces";
 import { setWidth } from "../../app-shell/__tests__/width";
 import { ChatsView } from "../../chats/ChatsView";
 import { EMPTY_CHATS, READY_CHATS } from "../../chats/__tests__/entries";
@@ -16,6 +16,18 @@ import { NewChatView, type NewChatViewProps } from "../../chat/NewChatView";
 import { agentToStart, engineToStart } from "../../chat/newChat";
 import { NEW_CHAT, NO_DEFAULTS } from "../../chat/__tests__/newChatParts";
 import { FeedPicture } from "../../feed/__tests__/feedParts";
+import { ActivityDetail } from "../../activity/ActivityDetail";
+import { ActivityView, type ActivityViewProps } from "../../activity/ActivityView";
+import { READY as READY_ACTIVITY, RUN_FAILED, listOf as activityOf } from "../../activity/__tests__/pictures";
+import { initialAgentUi, type AgentUi } from "../../agents/AgentPageView";
+import { initialSoulUi } from "../../agents/AgentSoulView";
+import { NewAgentSheet } from "../../agents/NewAgentSheet";
+import { HARNESSES, listPicture, pagePicture } from "../../agents/__tests__/pictures";
+import { TEMPLATES } from "../../agents/__tests__/world";
+import { initialAgentsUi } from "../../agents/list";
+import { blankAgent, initialNewAgent, type NewAgentUi } from "../../agents/newAgent";
+import { addingPicture, listOf as schedulesOf, schedulePicture, schedulesPicture } from "../../schedules/__tests__/pictures";
+import { MAIN, accountPicture, haltOf, livePicture } from "../../trading-live/__tests__/pictures";
 import { fullState } from "../state";
 import { COMPUTERS, EDGES, Frame, LANDSCAPE, NOW_ISO, PHONE, type FrameProps } from "./states";
 
@@ -46,12 +58,37 @@ const framed = (address: string, children: ReactElement, over: Partial<FrameProp
   </Frame>
 );
 
+const activity = (props: Partial<ActivityViewProps> = {}) =>
+  framed(
+    "/activity",
+    <ActivityView state={fullState(READY_ACTIVITY, NOW_ISO)} filter="all" open={null} fresh={new Set()} pages={0} refusal={null} onRetry={noop} onFilter={noop} onOpen={noop} onReadAll={noop} onMore={noop} onDismiss={noop} {...props} />,
+  );
+const newAgent = (ui: NewAgentUi) =>
+  listPicture({
+    team: <NewAgentSheet ui={ui} roles={fullState(TEMPLATES, NOW_ISO)} engines={{ harnesses: HARNESSES, loading: false }} taken={[]} onUi={noop} onRole={noop} onCreate={noop} onRetryRoles={noop} onClose={noop} />,
+  });
+const settings = (ui: Partial<AgentUi>) => pagePicture({ place: "settings", ui: { ...initialAgentUi, ...ui } });
+
+const EDITING: Partial<AgentUi> = { edit: { name: "Scout", description: "Finds ideas.", saving: false, failure: null } };
+
 const SCREENS: [string, () => ReactElement][] = [
   ["the Feed", () => <FeedPicture />],
   ["Chats", () => framed("/chat", chats())],
   ["New chat", () => framed("/chat?new=1", newChat())],
-  ["Schedules", () => framed("/agents/schedules", <SchedulesPlace onOpen={noop} />)],
+  ["Schedules", () => schedulesPicture()],
   ["Usage", () => framed("/usage", <UsagePlace />)],
+  ["a schedule", () => schedulePicture()],
+  ["Agents", () => listPicture()],
+  ["an agent", () => pagePicture()],
+  ["an agent's settings", () => settings({})],
+  ["an agent's skills", () => pagePicture({ place: "skills" })],
+  ["an agent's memory", () => pagePicture({ place: "memory" })],
+  ["an agent's soul", () => pagePicture({ place: "soul" })],
+  ["an agent's schedules", () => pagePicture({ place: "schedules" })],
+  ["Live", () => livePicture()],
+  ["an account", () => accountPicture()],
+  ["Activity", () => activity()],
+  ["one thing of Activity", () => activity({ open: RUN_FAILED.id, detail: <ActivityDetail item={RUN_FAILED} onBack={noop} onOpen={noop} /> })],
 ];
 
 const SHEETS: [string, () => ReactElement][] = [
@@ -62,6 +99,18 @@ const SHEETS: [string, () => ReactElement][] = [
   ["the model sheet", () => framed("/chat?new=1", newChat({ open: "main" }))],
   ["the harnesses", () => framed("/chat?new=1", newChat({ open: "harness" }))],
   ["the reasoning levels", () => framed("/chat?new=1", newChat({ open: "level" }))],
+  ["New schedule", () => addingPicture()],
+  ["the roles of New agent", () => newAgent(initialNewAgent)],
+  ["the form of New agent", () => newAgent(blankAgent)],
+  ["Edit agent", () => settings(EDITING)],
+  ["the model of an agent", () => settings({ model: "main" })],
+];
+
+/** The questions before a change that is hard to take back. */
+const QUESTIONS: [string, () => ReactElement][] = [
+  ["the question before Halt", () => accountPicture({ halt: haltOf({ phase: "asking", key: MAIN.key }) })],
+  ["the question before Delete", () => settings({ remove: { sending: false, failure: null } })],
+  ["the question before Resume all", () => schedulesPicture({ ui: { over: "resume-all" } })],
 ];
 
 /** The app's root around it, on a device with an edge to keep clear of on each side. */
@@ -142,6 +191,12 @@ describe("an open keyboard", () => {
   it.each([
     ["the message box and Send of New chat", SCREENS[2]![1], ["Message", "Send"]],
     ["the search of Chats", SCREENS[1]![1], ["Search chats"]],
+    ["the search of Agents", () => listPicture(), ["Find an agent"]],
+    ["the search of Schedules", () => schedulesPicture(), ["Search schedules"]],
+    ["the boxes of New schedule", () => addingPicture(), ["Name", "Task"]],
+    ["the boxes and Create of New agent", () => newAgent(blankAgent), ["Name", "What it does", "Create"]],
+    ["the boxes and Save of Edit agent", () => settings(EDITING), ["Name", "What it does", "Save"]],
+    ["the soul and Save", () => pagePicture({ place: "soul", soul: { ui: { ...initialSoulUi, draft: "Be brief." } } }), ["Who it is and how it speaks", "Save"]],
     ["the search of Search or start new", () => <FeedPicture start={{ query: "re", typing: true }} />, ["Search or start new"]],
   ] as const)("does not cover %s", async (_name, element, labels) => {
     await renderIn(element());
@@ -150,7 +205,7 @@ describe("an open keyboard", () => {
     });
 
     for (const label of labels) {
-      const node = screen.getAllByLabelText(label).at(-1)!;
+      const node = screen.queryAllByLabelText(label).at(-1) ?? screen.getByRole("button", { name: label });
       expect(kept(node, "Bottom")).toBeGreaterThanOrEqual(BOTTOM - TOP);
     }
   });
@@ -162,6 +217,13 @@ describe.each(["en", "vi"] as const)("the name of a row (%s)", (locale) => {
     ["a chat on the Feed", SCREENS[0]![1], "Morning check", { en: ["Asks for your approval"], vi: ["Đang xin bạn duyệt"] }],
     ["an agent that is off", SHEETS[3]![1], "Risk watcher", { en: ["Off"], vi: ["Tắt"] }],
     ["a harness that is signed out", SHEETS[5]![1], "Antigravity", { en: ["Sign in on the PC"], vi: ["Đăng nhập trên PC"] }],
+    ["an agent of the list that is off", () => listPicture(), "Risk analyst", { en: ["Off"], vi: ["Tắt"] }],
+    ["a schedule that is off", () => schedulesPicture(), "Weekly review", { en: ["Off"], vi: ["Tắt"] }],
+    ["a schedule whose last run failed", () => schedulesPicture(), "Data check", { en: ["Last run failed"], vi: ["Lần chạy gần nhất bị lỗi"] }],
+    ["a live account", () => livePicture(), "binance:main", { en: ["Live"], vi: ["Live"] }],
+    ["a sandbox account that was signed out", () => livePicture(), "bybit-sandbox:test", { en: ["Sandbox", "Needs sign-in"], vi: ["Sandbox", "Cần đăng nhập"] }],
+    ["a halted account", () => livePicture(), "okx:main", { en: ["Live", "Halted"], vi: ["Live", "Đã Halt"] }],
+    ["an unread alert", () => activity(), "binance:main", { en: ["Unread"], vi: ["Chưa đọc"] }],
   ];
 
   it.each(ROWS)("holds the state of %s", async (_name, element, title, words) => {
@@ -180,7 +242,11 @@ describe("a screen with nothing in it", () => {
     ["Chats", () => framed("/chat", chats([], EMPTY_CHATS)), true],
     ["a search of Chats", () => framed("/chat", chats([{ type: "query", value: "zzz" }])), true],
     ["New chat without an agent", () => framed("/chat?new=1", newChat({ agents: [] })), true],
-    ["Schedules", SCREENS[3]![1], true],
+    ["Agents", () => listPicture({ state: fullState({ items: [] }, NOW_ISO), chats: [] }), true],
+    ["a search of Agents", () => listPicture({ ui: { ...initialAgentsUi, query: "zzz" } }), true],
+    ["Schedules", () => schedulesPicture({ state: fullState(schedulesOf([]), NOW_ISO) }), true],
+    ["Live", () => livePicture({ state: fullState([], NOW_ISO) }), true],
+    ["Activity", () => activity({ state: fullState(activityOf([]), NOW_ISO) }), true],
     ["Usage", SCREENS[4]![1], true],
   ] as const)("says so in the one way the app has, in the middle: %s", async (_name, element, empty) => {
     await renderIn(element());
@@ -210,7 +276,7 @@ describe("the words of the app on a small phone", () => {
       return text ? [{ text, size: fontSize * appTextScale.largest, most: Number(node.props.numberOfLines ?? 0) }] : [];
     });
 
-  it.each([...SCREENS, ...SHEETS])("fit on %s, in Vietnamese at the largest size", async (_name, element) => {
+  it.each([...SCREENS, ...SHEETS, ...QUESTIONS])("fit on %s, in Vietnamese at the largest size", async (_name, element) => {
     for (const width of [320, 360, 390, 411]) {
       setWidth(width);
       await renderIn(element(), "light", "vi");

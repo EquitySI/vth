@@ -136,20 +136,28 @@ function PageOf({ skills, memory, soul, ...over }: PageDraw) {
 export type Check = (way: Way & { t: (english: string, vietnamese: string) => string }) => void | Promise<void>;
 
 const ways = (element: React.ReactNode, check: Check, data: unknown) =>
-  inEveryWay(<Frame address="/agents">{element}</Frame>, (way) => check({ ...way, t: (en, vi) => (way.locale === "vi" ? vi : en) }), {
+  inEveryWay(element, (way) => check({ ...way, t: (en, vi) => (way.locale === "vi" ? vi : en) }), {
     data: [READY_AGENTS, READY_CHATS, PAGE, HARNESSES, TEMPLATES, NAMES, SKILLS, MEMORY, SOUL, WORKSTATION, data],
     widths: [PHONE, TABLET, 1180],
   });
 
-/** The list in every way; `open` is the agent beside it. */
-export const listWays = (over: Partial<AgentsViewProps> & { open?: boolean }, check: Check) => {
-  const { open = false, ...list } = over;
-  return ways(<BesideList from="tablet" list={<AgentsView {...drawList({ ...list, current: open ? "scout" : undefined })} />} detail={open ? <PageOf /> : undefined} hint={HINT} />, check, list.state?.data);
-};
+export type ListDraw = Partial<AgentsViewProps> & { open?: boolean };
 
-/** An agent's page in every way. */
-export const pageWays = (over: PageDraw, check: Check) =>
-  ways(<BesideList from="tablet" list={<AgentsView {...drawList({ current: "scout" })} />} detail={<PageOf {...over} />} hint={HINT} />, check, [over.state?.data, over.skills, over.memory, over.soul, over.ui]);
+/** The list; `open` is the agent beside it. */
+export const listPicture = ({ open = false, ...list }: ListDraw = {}) => (
+  <Frame address="/agents">
+    <BesideList from="tablet" list={<AgentsView {...drawList({ ...list, current: open ? "scout" : undefined })} />} detail={open ? <PageOf /> : undefined} hint={HINT} />
+  </Frame>
+);
+export const listWays = (over: ListDraw, check: Check) => ways(listPicture(over), check, over.state?.data);
+
+/** An agent's page. */
+export const pagePicture = (over: PageDraw = {}) => (
+  <Frame address="/agents">
+    <BesideList from="tablet" list={<AgentsView {...drawList({ current: "scout" })} />} detail={<PageOf {...over} />} hint={HINT} />
+  </Frame>
+);
+export const pageWays = (over: PageDraw, check: Check) => ways(pagePicture(over), check, [over.state?.data, over.skills, over.memory, over.soul, over.ui]);
 
 export const settingsWays = (over: PageDraw, check: Check, place: AgentPlace = "settings") => pageWays({ place, ...over }, check);
 
