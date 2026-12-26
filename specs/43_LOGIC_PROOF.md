@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61) |
-| **Code** | `logic.json`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
-| **Related** | [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the money rules of the simulator (PROOF-00d) |
+| **Code** | `logic.json`, `crates/vt-core/logic.json`, `crates/vt-core/tests/logic_*.rs`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
+| **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
 ---
 
@@ -23,10 +23,12 @@ look for the case nobody thought of.
 | TLA+ model | a model of the run keeps the rule in **every** order of its steps, crashes, refusals and reruns, in a small and a larger world | `proofs/tla/Exec.tla`, `ExecRules.tla` |
 | Recorded runs | the model accepts what the real runtime did in 49 runs, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla` |
 | Saved runs | these runs, compared with the code in every `pytest` run, without a TLA+ checker | `tests/logic/saved/exec_run/` |
-| Planted faults | a deliberate mistake in the code is noticed, one per rule that holds | `faults` in `logic.json` |
+| Property test in Rust | the same for the money rules of the core, over the numbers of one file | `crates/vt-core/tests/logic_*.rs`, `vector_trading/extensions/logic/ranges.json` |
+| Planted faults | a deliberate mistake in the code is noticed, at least one per rule that holds | `faults` in both manifests |
 
-`logic.json` is the manifest: every rule word for word with its source, an allowed and a refused case,
-its tests and its proof, and the files it covers. A rule about floats and files, such as `DATA-R1`,
+`logic.json` is the manifest of the Python code, and `crates/vt-core/logic.json` that of the Rust core:
+every rule word for word with its source, an allowed and a refused case, its tests and its proof, and
+the files it covers. A rule about floats and files, such as `DATA-R1`,
 has property tests and planted faults but no Lean proof.
 
 ## 2. What the proofs cover
@@ -132,14 +134,14 @@ the scripted service with the real one.
 
 | ID | Rule |
 |---|---|
-| `DATA-R1` | `append_bars` upserts on (symbol, datetime), so the same batch twice writes once. It writes only bars with end ≤ now, and never before that symbol's first bar |
+| `DATA-R1` | `append_bars` upserts on (symbol, datetime), so the same batch twice writes once. It writes only bars with end ≤ now, and never before that symbol's first bar. It returns the number of rows that are new or changed; a row identical to the stored one is not counted |
 
 The test writes real datasets and works out each bar on its own: the last update that may be written,
 else the stored bar. It sends a batch, the same batch again, another batch, and the first one
 backwards, with `now` exactly at a bar's end and one second beside it. A symbol that is new in the
-dataset starts at the first bar of the dataset. Not covered: what a source sends, a price of 0 or
-less, two writers at a time, and the number `append_bars` returns, other than 0 for no write and
-above 0 for a write.
+dataset starts at the first bar of the dataset. The number `append_bars` returns is compared with the
+rows that differ from the stored ones. Not covered: what a source sends, a price of 0 or less, and two
+writers at a time.
 
 ### 3.4 An agent's orders
 
@@ -236,6 +238,43 @@ told the orders of this home or was not, from the start or from the cursor of an
 read the journal holds one line for each fill that was ever read, with the amounts of the venue, and a
 last read from the start misses none. Not covered: a real venue, and a venue that gives one fill two ids.
 
+### 3.10 The money of the simulator
+
+| ID | Rule |
+|---|---|
+| `REC-R1` | Every intent is a whole number of lots, within the tolerance of Spec 08 §4.3. A reduction never exceeds the position, and a target of 0 closes every whole lot without being blocked |
+| `REC-R2` | An increase is cut to buying power, and `NO_CASH` is recorded only when at least one lot was cut. With `allow_short` false and leverage 1, cash and positions never go below 0 |
+| `ACC-R1` | equity − initial cash = realized + unrealized − fees within 1e−6 relative. A reduce books −dq·(p − a0), and a flip books q0·(p − a0) and resets the average to p |
+| `ACC-R2` | After a buy, gross ≤ equity × L, with the fee counted at max(1, L) |
+| `WGT-R1` | After the weight pipeline every enabled limit holds within 1e−12 relative, no step scales a weight up, and halted weights are 0 |
+
+These rules are in the second manifest, `crates/vt-core/logic.json`. The simulator calculates with f64
+([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) section 5), so they have property tests with the tolerances of
+the specs and no Lean proof.
+
+**The numbers.** `vector_trading/extensions/logic/ranges.json` holds the ranges that REC-R1 to ACC-R2 are
+proved over: each number of a profile from the smallest value that a profile may have to the largest one
+of a built-in profile, with at most 12 decimal places, and the cash buffer, the price in ticks and the
+lots of an order. The generators read the file. `logic_ranges.rs` fails when they draw anything else, when
+a built-in profile lies outside, or when a range ends elsewhere than at the largest built-in value. Outside
+these ranges nothing is claimed.
+
+What the rules mean here:
+
+- REC-R1 and REC-R2 run stories of up to three decisions for up to three symbols, with price moves between
+  them and holdings on and off the lot grid. The 50 left of 150 held at a lot of 100 are recorded
+  `BELOW_MIN_QTY` by the next decision (Spec 08, E12).
+- A quantity is compared as an exact decimal, not with a tolerance. The tolerance of Spec 08 section 4.3
+  only says when a holding a little short of a whole lot counts as one.
+- Buying power is worked out again from cash and positions. The rounding to lots may pass it by its
+  tolerance, so with a cash buffer below 0.0001 % cash may fall below 0 by that much and no more.
+- "1e−6 relative" is relative to the larger one of equity and initial cash.
+- In balanced mode "every enabled limit" includes a net weight of 0. The steps of the pipeline are compared
+  by switching on one limit after the other.
+
+Not covered: a missing price, or one that is NaN or 0; the pause after a daily loss, which also sets every
+weight to 0; fills at another price than that of the decision; infinite weights and weights above a million.
+
 ## 4. The gate
 
 The gate is the script `logic_gate.py`. It is not part of this repository, so that a change cannot
@@ -246,26 +285,36 @@ reference, which needs Java.
 
 | Command | What runs |
 |---|---|
-| `make logic`, also the last step of `make check` | the quick set: property tests, proofs, shared cases, the small model, recorded runs |
+| `make logic`, also the last step of `make check` | the quick set of each manifest: property tests, proofs, shared cases, the small model, recorded runs |
 | `make logic-full`, also in `make check-all` | the same, the larger model, TLC's word on both models and each recorded run, every planted fault and a second check of the proofs |
-| `make logic-save` | writes the saved answers and runs again, after a change on purpose |
-| `python3 scripts/logic_changed.py` | only says whether a proved file changed |
+| `make logic-save` | writes the saved answers and runs of `logic.json` again, after a change on purpose; the Rust manifest has none |
+| `python3 "$LOGIC_GATE" run --manifest crates/vt-core/logic.json` | the quick set of the Rust manifest alone; with `--full` every planted fault too |
+| `python3 scripts/logic_changed.py` | only says whether a proved file changed, and of which manifest |
 
 1. The gate runs only when the branch changed a **proved file** since the merge base with
-   `origin/main`, uncommitted files included: `logic.json`, a file of `proofs/` or `tests/logic/`, or a
-   file that `covered` in `logic.json` names. `covered` lists the files that hold the proved functions
-   and those they call.
+   `origin/main`, uncommitted files included, and only for the manifest whose file it is: a file that its
+   `covered` names, the manifest itself, and
+   - for `logic.json` a file of `proofs/` or `tests/logic/`,
+   - for `crates/vt-core/logic.json` a file `crates/vt-core/tests/logic_*.rs`, or `ranges.json`, which
+     belongs to both.
+
+   `covered` lists the files that hold the proved functions and those they call. When both run, a broken
+   rule in either one fails the step.
 2. Otherwise the step prints `logic: not run, no proved file changed since <sha>` and passes. It needs no
    tool.
 3. When a proved file changed and the gate, Lean, Java (full set) or a checker is missing, the step fails. It fails too
-   when there is no `origin/main` to compare with.
+   when there is no `origin/main` to compare with. The Rust manifest needs `cargo` and none of the others.
 4. Exit 0 of the gate: every rule holds or is known broken, and every safeguard passed. Exit 1: a rule
    or a safeguard broke. Exit 2: something was not shown. Only 0 passes.
-5. The gate works in a copy of the checkout. It builds no Rust: the copy uses the extension that is
-   installed in the active environment, as `pytest` does (`tests/logic/core.py`), so run
-   `maturin develop` first after a Rust change.
+5. The gate works in a copy of the checkout. `logic.json` builds no Rust: its copy uses the extension that
+   is installed in the active environment, as `pytest` does (`tests/logic/core.py`), so run
+   `maturin develop` first after a Rust change. The Rust manifest builds `vt-core` in a copy of its own;
+   the first time takes minutes.
 6. A rule, a generator, a time limit or an outcome count is never weakened to get a pass. A rule that
    the code breaks is a bug: fix it, or mark it `known_broken` with the link of an open issue.
+7. Each pytest suite of a manifest has the option `-o faulthandler_timeout=0`. Every other pytest run
+   prints all stacks when a test takes over 120 s; with Python 3.11 to 3.13 that print can crash the
+   worker, and the gate would call the rule broken. The time limits of the gate stay as they are.
 
 A pull request that changes a proved file holds the `## Logic proof` section that `make logic-full`
 prints, unchanged.
@@ -333,6 +382,10 @@ them.
 ## 6. Acceptance checklist
 
 - [x] `make logic` with no proved file changed prints the not-run line and passes without a gate.
+- [x] A change of only the Rust files runs only the Rust manifest, one of only the Python files only
+      `logic.json`.
+- [x] Each generator of the money rules draws exactly the ranges of `ranges.json`, which hold every
+      built-in profile.
 - [x] A changed proved file without `LOGIC_GATE` fails and names the gate's source and commit.
 - [x] The full set exits 0, notices every planted fault and shows no broken rule.
 - [x] The model accepts every recorded run of the real runtime and refuses each damaged copy; the
