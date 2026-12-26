@@ -267,6 +267,7 @@ def test_the_venue_is_back_in_time_and_too_late() -> None:
     STORIES,
     Story(out=((2 * HOUR + 1800, 2 * HOUR + 2700),), step=60),
     Story(out=((HOUR + 5, 3 * HOUR),)),
+    Story(out=((2 * HOUR - 300, 2 * HOUR + 900),), bars=3, step=300),  # bar 2 closes meanwhile
     Story({("submit", 1): "signed out"}, out=((2 * HOUR, 3 * HOUR),)),
 )
 def test_liv_r19_no_sign_in_no_order(story: Story) -> None:
