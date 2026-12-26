@@ -76,3 +76,13 @@ export function useTap(readAgain: () => void): Tap {
     return taps.current(button, send);
   }, []);
 }
+
+/** Whether the page is still there when an answer comes: one that was left takes nobody anywhere. */
+export function useStillOpen(): () => boolean {
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => void (open.current = false);
+  }, []);
+  return useCallback(() => open.current, []);
+}

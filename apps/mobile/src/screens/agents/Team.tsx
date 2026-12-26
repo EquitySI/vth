@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { BotTemplateInfo } from "../../api/types";
 import { nowIso } from "../shared/refresh";
 import { useResource } from "../shared/resource";
+import { useStillOpen } from "../shared/tap";
 import { TeamView, initialTeamUi, type TeamUi } from "./TeamView";
 import type { AgentsClient } from "./client";
 import { hireTeam, planOf, rolesOf } from "./team";
@@ -27,15 +28,11 @@ export function Team({ client, onHiring, onBlank }: TeamProps) {
   const [ui, setUi] = useState<TeamUi>(initialTeamUi);
   /** The roles of the sheet: one that is hired leaves the list of the open ones, not the sheet. */
   const [asked, setAsked] = useState<readonly BotTemplateInfo[]>([]);
-  const gone = useRef(false);
+  const stillOpen = useStillOpen();
   const working = useRef(false);
-  useEffect(() => {
-    gone.current = false;
-    return () => void (gone.current = true);
-  }, []);
 
   const put = (hire: TeamUi["hire"]) => {
-    if (!gone.current) {
+    if (stillOpen()) {
       setUi((now) => ({ ...now, hire }));
     }
   };
@@ -46,7 +43,7 @@ export function Team({ client, onHiring, onBlank }: TeamProps) {
     working.current = true;
     const { plan } = ui.hire;
     put({ plan, phase: "hiring" });
-    const end = await hireTeam(plan, { roster: () => client.roster(), hire: client.hire }, (now) => put({ plan: now, phase: "hiring" }), () => gone.current);
+    const end = await hireTeam(plan, { roster: () => client.roster(), hire: client.hire }, (now) => put({ plan: now, phase: "hiring" }), () => !stillOpen());
     working.current = false;
     put({ plan: end, phase: "ended" });
   };

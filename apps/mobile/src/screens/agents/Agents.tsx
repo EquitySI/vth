@@ -8,7 +8,7 @@ import { useEngines } from "../chat/useEngines";
 import { useActive } from "../shared/active";
 import { nowIso, useRefreshOnLink, useRefreshOnReturn } from "../shared/refresh";
 import { useResource } from "../shared/resource";
-import { useTap } from "../shared/tap";
+import { useStillOpen, useTap } from "../shared/tap";
 import { AgentsView } from "./AgentsView";
 import { NewAgentSheet } from "./NewAgentSheet";
 import { Team } from "./Team";
@@ -133,6 +133,7 @@ function NewAgentPlace({ client, start, taken, onReadAgain, onCreated, onClose }
   const roles = useResource((signal) => client.templates(signal), { now: nowIso });
   const engines = useEngines(client, ui.engine?.harness ?? null);
   const tap = useTap(onReadAgain);
+  const stillOpen = useStillOpen();
   const put = (part: Partial<NewAgentUi>) => setUi((now) => ({ ...now, ...part }));
   const create = async () => {
     const problems = problemsOf(ui, taken);
@@ -147,7 +148,9 @@ function NewAgentPlace({ client, start, taken, onReadAgain, onCreated, onClose }
     }
     if (outcome.is === "done") {
       onReadAgain();
-      onCreated(outcome.value.id);
+      if (stillOpen()) {
+        onCreated(outcome.value.id);
+      }
       return;
     }
     put({ creating: false, tried: true, failure: { open: outcome.is === "open", text: outcome.text } });

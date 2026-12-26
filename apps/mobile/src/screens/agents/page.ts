@@ -46,6 +46,12 @@ export const isLocked = (agent: Pick<AgentRow, "kind" | "is_head">): boolean => 
 
 export const isChief = (agent: Pick<AgentRow, "kind">): boolean => agent.kind === "father";
 
+/** The agent after a change: the answer of the computer to it does not say whether a turn runs. */
+export function changedAgent(agent: AgentRow, next: AgentRow): AgentRow {
+  const { name, description, harness, reasoning, enabled } = next;
+  return { ...agent, name, description, harness, reasoning, enabled, status: enabled && agent.status !== "off" ? agent.status : next.status };
+}
+
 /** A turn of it runs now. */
 export const isWorking = (page: Pick<AgentPageData, "agent" | "chats">): boolean => page.agent.status === "replying" || page.chats.some((chat) => chat.working);
 

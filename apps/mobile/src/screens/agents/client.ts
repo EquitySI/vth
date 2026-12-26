@@ -1,5 +1,5 @@
 import { argv } from "../../api/argv";
-import { change, flagValue, read } from "../../api/bots";
+import { change, flagValue, read, runScheduleNow } from "../../api/bots";
 import { agentOf, createChatsApi, type ChatsApi } from "../../api/chats";
 import type { Transport } from "../../api/transport";
 import type {
@@ -72,6 +72,8 @@ export interface AgentsClient extends Pick<ChatsApi, "sessions" | "agents" | "ha
   setSkill(id: string, skill: string, on: boolean, tap: string): Promise<void>;
   /** Writes the soul over the version with the digest `sha256`; BOT_CONFLICT when another one is there. */
   saveSoul(id: string, text: string, sha256: string, tap: string): Promise<BotSoul>;
+  /** Runs a schedule of the agent now; resolves when the run has ended. */
+  runNow(id: string, schedule: string, tap: string): Promise<void>;
 }
 
 /** A read that an older vth does not know: it says how to get it. */
@@ -127,6 +129,7 @@ export function createAgentsClient(transport: Transport | null): AgentsClient {
       renewHome: unpaired,
       setSkill: unpaired,
       saveSoul: unpaired,
+      runNow: unpaired,
     };
   }
   const { sessions, agents, harnesses, models } = createChatsApi(transport);
@@ -203,5 +206,6 @@ export function createAgentsClient(transport: Transport | null): AgentsClient {
     renewHome: async (id, home, tap) => void (await change(transport, argv.chatSessionsRenew(flagValue(id, ["chat", "sessions"]), flagValue(home, ["chat", "sessions"])), tap)),
     setSkill: async (id, skill, on, tap) => void (await change(transport, argv.botsSkillsTurn(id, skill, on), tap)),
     saveSoul: (id, text, sha256, tap) => change<BotSoul>(transport, argv.botsSoulSet(id, sha256), tap, text),
+    runNow: (id, schedule, tap) => runScheduleNow(transport, id, schedule, undefined, tap),
   };
 }
