@@ -557,6 +557,9 @@ FATHER_DENY: frozenset[str] = frozenset(
     {
         "alerts list",
         "alerts read",
+        # An agent that marked its own event read would hide it from the person.
+        "activity list",
+        "activity read",
         "examples generate",
         "connectors add",
         "connectors auth",
@@ -866,6 +869,7 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "sources list",
         "sources symbols",
         "ta list",
+        "usage summary",
         "version",
     }
 )

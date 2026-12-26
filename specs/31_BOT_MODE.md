@@ -628,7 +628,7 @@ def check_father(argv: list[str], origin: str) -> str   # path, or raises BotFor
 
 | Set | Paths | Result |
 |---|---|---|
-| `FATHER_DENY` | `serve`, `ui`, `tui`, `remote pair`, `remote devices`, `remote revoke`, `remote status`, `chat harnesses set`, `data inspect`, `data validate`, `export keys create`, `export keys list`, `export keys show`, `export keys revoke` ([Spec 38](38_LIVE_EXPORT.md)), `export act grant`, `export act list`, `export act revoke`, `export actions list`, `export actions show`, `export actions deny`, `export actions log`, `export actions confirm` ([Spec 38](38_LIVE_EXPORT.md) section 7.4), `plugins install`, `plugins update`, `plugins remove` ([Spec 37](37_PLUGIN_PACKAGES.md) section 5), `alphas auto-eval`, `alphas eval-run`, `alphas eval-step` ([Spec 29](29_CHAT_HARNESSES.md) section 9) | `BOT_FORBIDDEN` reason `command` |
+| `FATHER_DENY` | `activity list`, `activity read` (an agent that marked its own event read would hide it from the person, [Spec 30](30_MOBILE_REMOTE.md) section 14.14), `serve`, `ui`, `tui`, `remote pair`, `remote devices`, `remote revoke`, `remote status`, `chat harnesses set`, `data inspect`, `data validate`, `export keys create`, `export keys list`, `export keys show`, `export keys revoke` ([Spec 38](38_LIVE_EXPORT.md)), `export act grant`, `export act list`, `export act revoke`, `export actions list`, `export actions show`, `export actions deny`, `export actions log`, `export actions confirm` ([Spec 38](38_LIVE_EXPORT.md) section 7.4), `plugins install`, `plugins update`, `plugins remove` ([Spec 37](37_PLUGIN_PACKAGES.md) section 5), `alphas auto-eval`, `alphas eval-run`, `alphas eval-step` ([Spec 29](29_CHAT_HARNESSES.md) section 9) | `BOT_FORBIDDEN` reason `command` |
 | `FATHER_CONFIRM` | `paper start`, `data download`, `data refresh`, `data live`, `data follow`, `data unfollow` ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 4.2), `data quotes`, `data import`, `data delete`, `runs delete`, `alphas delete`, `ohlcv delete`, `ohlcv sync` | `BOT_CONFIRM_REQUIRED` |
 | `FATHER_ALLOWED` | every other path in `runner.REGISTRY` (listed explicitly in the module so a new command fails the test of 13.1 until someone classifies it) | allowed |
 
@@ -1297,6 +1297,10 @@ several processes do not interleave on POSIX), mode `0600`, renamed to `audit.lo
 
 Never in the audit log: argv beyond the command path and target id, chat text, file contents, memory
 text, file paths below `files/`, environment values.
+
+What the person should see of it stands in the activity list instead ([Spec 30](30_MOBILE_REMOTE.md) section
+14.14): a command that waits for their confirmation, and an agent's request to share a skill. No bot,
+head or Father scope reads or marks that list.
 
 ---
 

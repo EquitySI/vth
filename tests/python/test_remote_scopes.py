@@ -499,6 +499,60 @@ def test_spec_4_1_lists_the_alerts_rules() -> None:
         assert written == set(MOBILE[path].options), path
 
 
+# -- activity and usage (Spec 30 section 14.14) ---------------------------------------------------
+
+
+def test_the_phone_lists_and_marks_the_activity_and_reads_the_usage() -> None:
+    root_command()
+    assert {
+        path: (
+            MOBILE[path].min_positionals,
+            MOBILE[path].max_positionals,
+            dict(MOBILE[path].options),
+        )
+        for path in ("activity list", "activity read", "usage summary")
+    } == {
+        "activity list": (0, 0, {"--unread": "flag", "--limit": "int", "--agent": "str"}),
+        "activity read": (1, 2, {"--through": "flag"}),
+        "usage summary": (0, 0, {"--by": "str", "--since": "str", "--until": "str"}),
+    }
+    for argv in (
+        ["activity", "list", "--unread", "--limit", "50", "--agent", "analyst"],
+        ["activity", "read", "--", "ev_31"],
+        ["activity", "read", "--through", "--", "al_9", "ev_31"],
+        ["usage", "summary", "--by", "day", "--since", "2026-12-01T00:00:00Z"],
+    ):
+        assert check(argv) == " ".join(argv[:2])
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["activity", "list", "ev_1"],
+        ["activity", "list", "--home", "/x"],
+        ["activity", "list", "--ndjson"],
+        ["activity", "read"],
+        ["activity", "read", "al_1", "ev_1", "ev_2"],
+        ["activity", "read", "ev_1", "--agent", "analyst"],
+        ["activity", "delete", "ev_1"],
+        ["usage", "summary", "claude"],
+        ["usage", "summary", "--by", "day", "--home", "/x"],
+        ["usage", "limits"],
+    ],
+)
+def test_the_phone_gets_nothing_more_of_activity_and_usage(argv: list[str]) -> None:
+    root_command()
+    with pytest.raises(CommandForbidden):
+        check(argv)
+
+
+def test_spec_4_1_lists_the_activity_and_usage_rules() -> None:
+    rows = _spec_4_1_rows()
+    for path in ("activity list", "activity read", "usage summary"):
+        written = set(re.findall(r"`(--[a-z-]+) (?:flag|int|str)`", rows[path]))
+        assert written == set(MOBILE[path].options), path
+
+
 # -- the live halt from the phone (Spec 30 section 13.2, D-111) ----------------------------------
 
 #: What the app sends: the reason first, the account after ``--`` (section 6.4).

@@ -365,11 +365,24 @@ def _session_of(environ: Mapping[str, str]) -> str | None:
     return value if _SESSION_RE.match(value) else None
 
 
-def _store_need(home: Path, bot_id: str, session: str, command: str) -> None:
-    """Keep on the bot's chat that the person must confirm ``command`` (Spec 29 section 5.4).
+def _store_need(
+    home: Path, bot_id: str, session: str | None, command: str, environ: Mapping[str, str]
+) -> None:
+    """Keep that the person must confirm ``command``: as an event (Spec 30 section 14.14) and on
+    the bot's chat (Spec 29 section 5.4). In a scheduled turn the runner writes the event.
 
     It only tells the person: the refusal is the same whether this works or not.
     """
+    if origin_of(environ) != "schedule":
+        from vector_trading.services.agent_events import AgentEvents
+        from vector_trading.services.settings import load_settings
+
+        with contextlib.suppress(Exception):
+            AgentEvents(home, load_settings(dict(environ)).db_path, _clock).record(
+                "confirm", bot_id, session=session, details={"command": command}
+            )
+    if session is None:
+        return
     from vector_trading.services.chat.harnesses import get_db_path
     from vector_trading.services.chat.records import need_confirm
     from vector_trading.services.chat.store import ChatStore
@@ -470,8 +483,8 @@ def enforce(argv: list[str], environ: Mapping[str, str]) -> None:
             duration_ms,
             session,
         )
-        if isinstance(exc, BotConfirmRequired) and session is not None and resolved_cmd:
-            _store_need(Path(home_raw), bot_id, session, resolved_cmd)
+        if isinstance(exc, BotConfirmRequired) and resolved_cmd:
+            _store_need(Path(home_raw), bot_id, session, resolved_cmd, environ)
         needs_account = (
             lacks_demo_account(argv, bot, origin)
             if isinstance(exc, BotForbidden) and bot is not None

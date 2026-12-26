@@ -461,6 +461,50 @@ async function main(): Promise<void> {
       kind: withBefore.kind,
       command: withBefore.details.command,
     });
+
+    // Activity (Spec 30 section 14.14): the alerts, read by now, and the one command of an agent that
+    // waits for the person, which the script had refused before the server started.
+    interface ActivityItem {
+      type: string;
+      id: string;
+      kind: string;
+      agent_id: string | null;
+      title: string;
+      details: Record<string, string>;
+      read: boolean;
+    }
+    interface Activity {
+      unread: number;
+      items: ActivityItem[];
+    }
+    const activity = async () =>
+      unwrap((await transport.run(["activity", "list", "--limit", "50"])) as Envelope<Activity>);
+    const found = await activity();
+    const asked = found.items.find((item) => item.type === "agent" && item.kind === "confirm");
+    check(asked !== undefined && !asked.read, "activity list has no unread event of the agent");
+    check(
+      found.items.some((item) => item.id === newest.id && item.read),
+      "activity list does not show the alert that was marked read"
+    );
+    milestone("activity: list ok", {
+      id: asked.id,
+      agent: asked.agent_id,
+      title: asked.title,
+      details: asked.details,
+    });
+    const activityRead = unwrap(
+      (await transport.run([
+        "activity",
+        "read",
+        "--through",
+        "--",
+        newest.id,
+        asked.id,
+      ])) as Envelope<{ marked: number; unread: number }>
+    );
+    const activityAfter = await activity();
+    check(activityAfter.items.find((item) => item.id === asked.id)?.read === true, "the event is unread");
+    milestone("activity: read ok", { marked: activityRead.marked, unread: activityAfter.unread });
   }
 
   const e2eBot = process.env.VT_E2E_BOT;

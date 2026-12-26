@@ -350,6 +350,9 @@ and `runs series`, have no file yet.
 | `vt.version.v1` | `version` | `version`, `engine`, `python` |
 | `vt.alerts.list.v1` | `alerts list` | `unread`, `total`, `worst`, `newest`, `next`, `items [{id, kind, severity, subject, message, time, read, read_at, count, ref, link, details {}}]` ([Spec 30](30_MOBILE_REMOTE.md) section 14.7) |
 | `vt.alerts.read.v1` | `alerts read` | `marked`, `unread`, `worst`, `newest` ([Spec 30](30_MOBILE_REMOTE.md) section 14.7) |
+| `vt.activity.list.v1` | `activity list` | `unread`, `total`, `items [{type, id, kind, agent_id, session, title, details {}, at, read, count}]`, an item of type `alert` also with `severity`, `message` and `link` ([Spec 30](30_MOBILE_REMOTE.md) section 14.14) |
+| `vt.activity.read.v1` | `activity read` | `marked`, `unread` ([Spec 30](30_MOBILE_REMOTE.md) section 14.14) |
+| `vt.usage.summary.v1` | `usage summary` | `by`, `since`, `until`, `rows [{key, turns, input_tokens, output_tokens, cache_tokens, cost_usd, cost_known}]`, `unknown_turns` ([Spec 41](41_EXTENSION_INTERFACES.md) section 8.6) |
 
 `vt.error.v1` is `{"ok": false, "schema": "vt.error.v1", "error": {code, message, details}}`
 (section 3.3).

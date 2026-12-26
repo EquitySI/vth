@@ -288,6 +288,34 @@ def _check_work(home: Path) -> None:
     print("  chat: work working (writing), then done")
 
 
+def _ask_for_confirmation(home: Path) -> None:
+    """An agent runs a command that needs the person (Spec 30 section 14.14)."""
+    argv = [sys.executable, "-m", "vector_trading.cli.main", "paper", "start"]
+    argv += ["--alpha", "e2e_private_name", "--feed", "replay:none", "--json"]
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(ROOT),
+        "VT_HOME": str(home),
+        "VT_BOT_ID": "father",
+        "VT_BOT_ORIGIN": "local",
+    }
+    result = _run(argv, timeout=60.0, env=env)
+    if '"BOT_CONFIRM_REQUIRED"' not in result.stdout:
+        raise E2EFailure(f"an agent's command did not ask for a confirmation: {result.stdout}")
+
+
+def _check_activity(milestones: dict[str, Any]) -> None:
+    """The phone read what an agent asks, and marked it read (Spec 30 section 14.14)."""
+    listed = milestones.get("activity: list ok") or {}
+    if listed.get("agent") != "father" or listed.get("details") != {"command": "paper start"}:
+        raise E2EFailure(f"the runner did not find the event of the agent: {listed}")
+    read = milestones.get("activity: read ok")
+    if not read or (read.get("marked"), read.get("unread")) != (1, 0):
+        raise E2EFailure(f"the runner did not mark the event read: {read}")
+    print("  activity: list ok")
+    print("  activity: read ok")
+
+
 def _check_plain_http_gets_no_answer(port: int) -> None:
     """Plain HTTP on the TLS port gets no HTTP answer (Spec 30 section 5.9.1)."""
     request = b"GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
@@ -854,6 +882,7 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
         print(f"remote E2E in {home}")
         _prepare_home(home)
         _check_work(home)
+        _ask_for_confirmation(home)
 
         print(f"  serve --remote on 127.0.0.1:{port}")
         server = _start_server(home, port, out_path, err_path)
@@ -889,6 +918,7 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
         _check_detached(home, milestones)
         _check_halt(home, milestones)
         _check_alerts(home, milestones)
+        _check_activity(milestones)
 
         print("  checking the bot of the home")
         _check_bots(home, [chat_text, slow_text])

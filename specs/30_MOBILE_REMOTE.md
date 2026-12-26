@@ -514,6 +514,9 @@ only where listed.
 | `version` | 0 | none | `vt.version.v1` |
 | `alerts list` | 0 | `--unread flag`, `--limit int`, `--before str` | `vt.alerts.list.v1` |
 | `alerts read` | 1 (`alert_id`) | `--through flag` | `vt.alerts.read.v1` |
+| `activity list` | 0 | `--unread flag`, `--limit int`, `--agent str` | `vt.activity.list.v1` |
+| `activity read` | 1 to 2 (one `al_` id, one `ev_` id) | `--through flag` | `vt.activity.read.v1` |
+| `usage summary` | 0 | `--by str`, `--since str`, `--until str` | `vt.usage.summary.v1` |
 | `update check` | 0 | `--force flag` | `vt.update.check.v1` |
 | `update install` | 0 | `--force flag`, `--ndjson flag` | `vt.update.install.v1` (streamed) |
 | `connectors list` | 0 | none | `vt.connectors.list.v1` |
@@ -827,7 +830,7 @@ The banner lists every candidate with its class and marks the chosen one.
 Vector Trading Harness remote server "workstation" on http://100.101.102.103:8765
   network    VPN address: traffic is encrypted by the VPN
   devices    1 paired (list them with: vth remote devices)
-  phone      watch runs, datasets, paper trading, connectors and alerts, mark alerts read, control paper trading, chat, update the PC; nothing else
+  phone      watch runs, datasets, paper trading, connectors, alerts, activity and usage, mark alerts and activity read, control paper trading, chat, update the PC; nothing else
   addresses  100.101.102.103 vpn (chosen), 192.168.1.20 lan, 127.0.0.1 loopback
 ```
 
@@ -3296,3 +3299,67 @@ The empty answer:
 - The `alert` state of a drift report ([Spec 33](33_LIVE_CONNECTORS.md) section 10.2) is not an alert
   of this list; a later kind may raise one.
 - A read state per device, snoozing, muting, and settings per kind.
+
+### 14.14 Activity: the alerts and what agents did or ask
+
+> Built (issue #1161, [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)). `vector_trading/services/agent_events.py` owns the table, `vth
+> activity` reads and marks it. The app's place Activity draws it (PH-05).
+
+Beside the alerts the PC records what an agent did or asks of the person, as an **agent event**. An
+event is written where it happens and once:
+
+| Kind | Written by | When | Title | `details` |
+|---|---|---|---|---|
+| `confirm` | the guard (`services/bots/guard.py`) | it refused an agent's command until the person confirms it (`BOT_CONFIRM_REQUIRED`) | "Researcher needs your confirmation" | `command`: the path of the command, never its arguments |
+| `share` | a share request (`services/bots/share_requests.py`) | an agent asked to share a skill, or to delete a shared one; not when the person asked | "Researcher asks to share a skill" | `skill`, `action` (`add` or `delete`) |
+| `failed` | `chat send`, or the schedule runner for a scheduled turn | the turn or the run failed or timed out | "Researcher failed", "Researcher: a scheduled run failed" | `schedule` and `code` for a schedule |
+| `finished` | the same | a chat turn of 60 seconds or more, or a schedule's run, ended well | "Researcher finished", "Researcher: a scheduled run finished" | `schedule` for a schedule |
+
+- **One row, not two.** A schedule's run is a `chat send --schedule`: `chat send` and the guard write
+  nothing for it, and the schedule runner writes one row when the run ends. That row is `confirm` when
+  the run left a command that waits for the person. A run that an alert tells already (14.2,
+  `run_failed` of an agent's scheduled turn) has no event beside it, and neither has a run that was
+  skipped or cancelled. A turn that another agent started writes none. A chat turn that waits for a
+  confirmation is not told as finished.
+- **One unread row for each kind and object.** The object is the schedule, else the chat, else the
+  agent. A new event replaces the unread one, with a new id and `count` one higher; a read one stays.
+- **Fixed text.** A title is one of the sentences above with the agent's name, or "A chat" for a chat
+  without an agent. No event holds chat text or a command line.
+- **Store and clean-up.** Table `agent_events`, version 6 of the home's store
+  ([Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) section 5.3), with the rules of 14.6: 500 events kept, a read one 30 days,
+  any 90 days. A write that fails is logged and changes nothing for the turn, the run or the refusal.
+
+`vth activity list [--unread] [--limit N] [--agent ID]` answers `vt.activity.list.v1`: the alerts and
+the agent events in one list, newest first by time. `--limit` is 0 to 200, 50 by default. `--agent`
+keeps the events of one agent and the alerts that name it. `total` counts what the filters keep,
+`unread` the whole home. An item of type `alert` has its `subject` as `title`, and `severity`,
+`message` and `link` besides. The read mark is the one of the alert, so `alerts read` and `activity
+read` change the same one.
+
+`vth activity read ID [ID] [--through]` answers `vt.activity.read.v1`. It takes one id, or one `al_` id
+and one `ev_` id. `--through` also marks every older unread item of the same series, so Mark all read
+sends the newest id shown of each series and what came later stays unread. An id the store does not
+hold gives `ACTIVITY_NOT_FOUND`; with `--through` an id that a newer event replaced still marks the
+older ones.
+
+```json
+{"ok": true, "schema": "vt.activity.list.v1", "data": {"unread": 1, "total": 1, "items": [
+  {"type": "agent", "id": "ev_31", "kind": "confirm", "agent_id": "researcher", "session": "s_84f910c7ed5c",
+   "title": "Researcher needs your confirmation", "details": {"command": "data download"},
+   "at": "2026-12-23T08:12:40Z", "read": false, "count": 1}]}}
+```
+
+```json
+{"ok": true, "schema": "vt.activity.read.v1", "data": {"marked": 1, "unread": 0}}
+```
+
+The phone has both commands (4.1), and `usage summary` ([Spec 41](41_EXTENSION_INTERFACES.md) section 8.6) for the place Usage. No bot,
+head or Father scope has the two activity commands ([Spec 31](31_BOT_MODE.md) section 5.3): an agent that marked its own
+event read would hide it from the person. The Father may read `usage summary`, which is sums only.
+
+Not covered: a command run of a schedule that the recovery of dispatched jobs settles later writes no
+event.
+
+Tests: `tests/python/test_agent_events.py`, `tests/cli/test_activity_cmd.py`, `tests/cli/test_usage_cmd.py`, the rows in
+`tests/python/test_remote_scopes.py` and `test_bots_scopes.py`, and `scripts/mobile_e2e.py` (`activity: list ok`,
+`activity: read ok`).

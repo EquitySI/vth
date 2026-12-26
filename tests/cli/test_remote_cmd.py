@@ -801,8 +801,8 @@ def test_serve_banner_phone_line_is_the_spec_text() -> None:
     got = [line for line in banner.splitlines() if line.startswith("  phone  ")]
     assert got == wanted
     assert got == [
-        "  phone      watch runs, datasets, paper trading, connectors and alerts, mark alerts "
-        "read, control paper trading, chat, update the PC; nothing else"
+        "  phone      watch runs, datasets, paper trading, connectors, alerts, activity and usage, "
+        "mark alerts and activity read, control paper trading, chat, update the PC; nothing else"
     ]
 
 

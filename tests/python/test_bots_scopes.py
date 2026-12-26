@@ -1415,10 +1415,14 @@ def test_the_chief_is_sent_to_the_pc_when_the_user_is_on_a_phone(argv: list[str]
         ["alerts", "list", "--limit", "0"],
         ["alerts", "read", "al_1"],
         ["alerts", "read", "--through", "--", "al_1"],
+        ["activity", "list"],
+        ["activity", "list", "--agent", "analyst"],
+        ["activity", "read", "ev_1"],
+        ["activity", "read", "--through", "--", "al_1", "ev_1"],
     ],
 )
-def test_no_bot_head_or_father_runs_an_alerts_command(argv: list[str]) -> None:
-    """A bot that marked an alert read would hide it from the person."""
+def test_no_bot_head_or_father_runs_an_alerts_or_activity_command(argv: list[str]) -> None:
+    """A bot that marked an alert or its own event read would hide it from the person."""
     path = " ".join(argv[:2])
     root_command()
     assert path in FATHER_DENY
@@ -1436,7 +1440,18 @@ def test_no_bot_head_or_father_runs_an_alerts_command(argv: list[str]) -> None:
 def test_no_scope_table_of_a_bot_or_a_head_holds_an_alerts_command() -> None:
     tables = (PLATFORM_READ, BOT_SELF, bot_rules(_make_bot("analyst", platform_access="read")))
     for table in (*tables, head_rules()):
-        assert not [path for path in table if path.startswith("alerts")]
+        assert not [path for path in table if path.startswith(("alerts", "activity", "usage"))]
+
+
+def test_the_usage_sums_are_the_chiefs_alone() -> None:
+    argv = ["usage", "summary", "--by", "harness"]
+    root_command()
+    for origin in ("local", "remote", "schedule"):
+        assert check_father(argv, origin) == "usage summary"
+        with pytest.raises(BotForbidden):
+            check_head(argv, "lead", "research", ["analyst"], origin)
+        with pytest.raises(BotForbidden):
+            check_bot(argv, "analyst", platform_access="read", origin=origin)
 
 
 # -- the runs board, ids from names and the repeat options (D-129, D-130) ------------------------

@@ -2898,7 +2898,8 @@ offers Alpha or Hedge; Hedge picks the alpha leg, the ratio and one symbol of th
 ### 18.34 Alerts (S-37)
 
 Built with [Spec 30](30_MOBILE_REMOTE.md) section 14 (`web/src/screens/alerts/`, `apps/mobile/src/screens/alerts/`; [D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)),
-which defines the alert, its kinds, the commands and the app's screens; this section is the PC's page
+which defines the alert, its kinds, the commands and the app's screens (`activity list` joins the alerts with
+what agents did or ask, section 14.14 there; the PC's page shows the alerts alone); this section is the PC's page
 and the view every platform shares. Source: `["alerts", "list", "--limit", "50"]`, with `--unread`
 for the Unread filter and `--before <next>` for the next page (`vt.alerts.list.v1`);
 `["alerts", "read", "<id>"]` when an alert is opened, and
