@@ -1332,6 +1332,9 @@ class RunExecutor(Protocol):
     def start(self, request: RunRequest, claim: Claim) -> dict[str, Any]: ...    # writes the running line; returns RunInfo
     def finish(self, request: RunRequest, claim: Claim, started: dict[str, Any]) -> dict[str, Any]: ...  # runs the turn; returns the final RunInfo; releases the claim
     def skip(self, request: RunRequest, reason: str) -> dict[str, Any]: ...      # writes one skipped line; returns RunInfo
+    def fail(self, request: RunRequest, started: dict[str, Any], error: dict[str, str], *,
+             given_up: bool) -> dict[str, Any]: ...      # the failed line of a turn that never started; one alert when given_up
+    def report_lost(self, request: RunRequest, run_id: str, code: str) -> None: ...      # the one alert of a due time given up
     def repair(self) -> int: ...                                                 # 8.7; returns the number of runs repaired
 
 @dataclass
@@ -1340,7 +1343,7 @@ class TickReport:
     now: str
     started: list[dict[str, Any]]                 # RunInfo (status running) of runs submitted this tick
     skipped: list[dict[str, Any]]
-    waiting: int                                  # due schedules left for the next tick (no free slot)
+    waiting: int                                  # due schedules left for the next tick (no free slot, or the turn could not start)
 
 class Scheduler:
     def __init__(self, home: Path, clock: Callable[[], datetime], executor: RunExecutor, *,
@@ -1370,6 +1373,7 @@ tick():
   if bots root does not exist: return TickReport("idle", ...)
   settings = settings()
   executor.repair() on the first tick after acquiring the lock
+  write the failed lines that an earlier tick still owes (below)
   if not settings.enabled: write heartbeat; return TickReport("paused", ...)   # nothing changes
   for bot_id in list_bot_ids(root):                          # "father" first, then sorted
       bot = load bot.json; skip the bot if it fails to load or bot.enabled is false
@@ -1386,23 +1390,49 @@ tick():
               decision = FIRE
           else:
               decision = SKIP("missed")
-          if decision is SKIP: skipped += executor.skip(request(missed_count=len(fires)), "missed"); advance(s); continue
+          if a failed line of this bot is still owed: waiting += 1; continue
+          if decision is SKIP: skip(s, "missed"); continue
           try claim = executor.claim(bot_id, settings.max_concurrent_runs)
-          except RunBusy("overlap"): skipped += executor.skip(request, "overlap"); advance(s); continue
+          except RunBusy("overlap"): skip(s, "overlap"); continue
           except RunBusy("capacity"): waiting += 1; continue                 # stays due
-          started += executor.start(request(missed_count=len(fires) - 1, late_seconds=late), claim)
-          advance(s)
-          pool.submit(executor.finish, request, claim, started_info)
+          try:
+              started_info = executor.start(request(missed_count=len(fires) - 1, late_seconds=late), claim)
+              advance(s)                                             # raises when s is not due at `due` any more
+              pool.submit(executor.finish, request, claim, started_info)
+          except error: did_not_start(s, error); waiting += 1; continue
+          started += started_info
   write heartbeat
   return TickReport("done", ...)
 
-advance(s):   under bots_lock, re-read the file; when s still exists:
+skip(s, reason):   under one hold of bots_lock:
+  skipped += executor.skip(request(missed_count=len(fires)), reason); advance(s)
+
+advance(s):   under bots_lock, re-read the file; when s still exists and its next_run_at is still `due`:
   once     -> state.done = true, state.next_run_at = null
   otherwise -> state.next_run_at = next fire strictly after now (Rust)
 ```
 
 `request` is `RunRequest(home, bot_id, schedule_id, trigger="schedule", actor="scheduler",
 due_at=due, late_seconds=..., missed_count=...)`.
+
+**A turn that cannot start** (FINAL-60). A turn is handed to the pool only after its due time was moved
+on, so one due time never gives two turns, also when vth stops between the two steps: a stop before the
+move leaves the due time for the next start of vth, a stop after it loses the turn (`AGT-R5`,
+[Spec 43](43_LOGIC_PROOF.md) section 3.4). When anything between the claim and the pool fails:
+
+- No turn starts, also when the pool kept the task and reported an error, and the claim is released.
+- The run's line ends `failed`, with `BOT_BUSY` when the bots lock was busy ([Spec 31](31_BOT_MODE.md)
+  section 2.6), with another error's own code, or with `SCHEDULE_FAILED`. This line needs the lock too:
+  when it cannot be written, the next ticks write it first, and the bot starts no run before that. A
+  scheduler that stops meanwhile leaves it to `repair()` (8.7). A lock that is busy before the `running`
+  line leaves no line.
+- A due time that could not be written stays as it was, so the next tick tries it again by the rules
+  above. An error of one schedule does not keep the others of the tick back.
+- One alert, the one of 8.7 step 8b, is raised when the due time is given up in the end: it became too
+  late or met another run after a tick could not start its turn, the pool took no turn after the move, or
+  the schedule was changed, paused or deleted before the move. A due time that starts at a later tick
+  raises none, and neither does one that is skipped without a try. After a restart only the run lines tell
+  that a try was made.
 
 Consequences, all tested with a fake clock: a schedule fires at most once per tick; a machine that
 was off or asleep, a disabled bot, or the kill switch make fire times late, and when evaluation
@@ -1585,7 +1615,11 @@ class Child(Protocol):
    b. **The alert of a lost turn**. An agent run that ends `failed` although it is certain that its turn
       did not begin (the last `BOT_BUSY`, a harness that is not installed, a schedule that cannot be
       read) raises one alert `run_failed` with the bot, the schedule and the error code. A turn that
-      starts at the second or third try raises none, and neither does a cancel.
+      starts at the second or third try raises none, and neither does a cancel. A due time that the
+      scheduler could not start and gave up raises the same alert (8.4).
+   c. **No empty session.** `chat send` stores a new session only when nothing but the harness is left to
+      start, so a turn that ends before it, as with `BOT_BUSY`, leaves none. A session that existed before
+      is kept.
 9. Final line, state update, one audit line (13.4), release the claim, `on_event({"event": "run",
    "run": <final RunInfo>})` when set.
 

@@ -6,6 +6,10 @@ algorithm with the grace and misfire rules, :class:`SchedulerThread` (the loop o
 ``vth bots schedules daemon``) and :func:`run_due` (one pass for the operating system's scheduler
 and for tests). It never executes a chat turn itself: the executor writes run lines, claims the
 per-bot lock and the global slots, and runs the child process.
+
+A turn is handed to the pool only after its due time was moved on, so one due time never gives two
+turns. Whatever fails before that releases the claim and starts nothing: the due time stays as it
+is and the next tick tries it again (FINAL-60).
 """
 
 from __future__ import annotations
@@ -24,9 +28,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Literal, Protocol
 
-from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.bots._lock import FileLock, bots_lock
 from vector_trading.services.bots.atomic import atomic_write
-from vector_trading.services.bots.errors import BotInvalid, BotNotFound, ScheduleInvalid
+from vector_trading.services.bots.errors import (
+    BotBusy,
+    BotError,
+    BotInvalid,
+    BotNotFound,
+    ScheduleInvalid,
+    ScheduleNotFound,
+)
 from vector_trading.services.bots.model import load_bot
 from vector_trading.services.bots.paths import (
     bots_root,
@@ -85,6 +96,12 @@ def _parse_utc(text: str) -> datetime:
     return datetime.strptime(text, _TIMESTAMP_FORMAT).replace(tzinfo=UTC)
 
 
+def _release(claim: Claim) -> None:
+    """Give back both locks of a claim; idempotent."""
+    claim.slot_lock.release()
+    claim.bot_lock.release()
+
+
 def _ensure_dir(path: Path) -> None:
     """Create ``path`` with the private directory mode of the schedules layout."""
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -112,6 +129,22 @@ class RunExecutor(Protocol):
         """Write one skipped run line and return its RunInfo."""
         ...
 
+    def fail(
+        self,
+        request: RunRequest,
+        started: dict[str, Any],
+        error: dict[str, str],
+        *,
+        given_up: bool,
+    ) -> dict[str, Any]:
+        """Write the failed line of a run whose turn never started and return its RunInfo; one
+        alert when its due time is ``given_up``."""
+        ...
+
+    def report_lost(self, request: RunRequest, run_id: str, code: str) -> None:
+        """Raise the one alert of a due time that is given up without a turn."""
+        ...
+
     def repair(self) -> int:
         """Repair interrupted runs and return how many were repaired."""
         ...
@@ -135,6 +168,16 @@ class _Pending:
     request: RunRequest
     started: dict[str, Any]
     future: Future[dict[str, Any]]
+
+
+@dataclass
+class _Unwritten:
+    """The end of a run whose turn did not start, kept until its line is written."""
+
+    request: RunRequest
+    started: dict[str, Any]
+    error: dict[str, str]
+    given_up: bool
 
 
 class Scheduler:
@@ -166,6 +209,9 @@ class Scheduler:
         self._repaired = 0
         self._pending: list[_Pending] = []
         self._completed: list[dict[str, Any]] = []
+        self._unwritten: list[_Unwritten] = []
+        #: Per schedule, the last due time whose turn did not start here, and the error code.
+        self._unstarted: dict[tuple[str, str], tuple[str | None, str]] = {}
         self._next_due: datetime | None = None
         self._closed = False
 
@@ -178,7 +224,7 @@ class Scheduler:
 
     @property
     def repaired(self) -> int:
-        """The number of interrupted runs repaired on the first tick after acquisition."""
+        """The number of interrupted runs repaired since the acquisition."""
         return self._repaired
 
     def try_acquire(self) -> bool:
@@ -249,8 +295,9 @@ class Scheduler:
         store = ScheduleStore(self.home, lambda: now, actor="scheduler", origin="local")
         settings = store.settings()
         if self._repair_pending:
-            self._repaired = self._executor.repair()
+            self._repaired += self._executor.repair()
             self._repair_pending = False
+        self._write_ends()
         if not settings["enabled"]:
             self._write_heartbeat(now_text)
             return TickReport("paused", now_text)
@@ -270,7 +317,18 @@ class Scheduler:
             if schedules is None:
                 continue
             for schedule in sorted(schedules, key=lambda item: item["id"]):
-                outcome = self._advance_due(store, bot_id, schedule, now, max_slots)
+                if self._closed:
+                    break  # stopped during a wait for a lock: the rest stays due
+                try:
+                    outcome = self._advance_due(store, bot_id, schedule, now, max_slots)
+                except Exception as exc:
+                    logger.warning(
+                        "schedule '%s' of bot '%s' waits for the next tick: %s",
+                        schedule["id"],
+                        bot_id,
+                        exc,
+                    )
+                    outcome = "waiting", {}
                 if outcome is None:
                     continue
                 kind, value = outcome
@@ -316,6 +374,8 @@ class Scheduler:
         if due > now:
             self._note_next(due, now)
             return None
+        if any(item.request.bot_id == bot_id for item in self._unwritten):
+            return "waiting", {}  # a bot has one run at a time, and the last one has no end yet
         late = int((now - due).total_seconds())
         fires = self._fires(schedule["trigger"], due, next_text, now)
         count = len(fires)
@@ -323,28 +383,132 @@ class Scheduler:
         within_catchup = schedule["misfire"] == "run-once" and late <= (
             int(schedule["catchup_minutes"]) * 60
         )
+        skipping = self._request(bot_id, schedule, next_text, late, count)
         if not within_grace and not within_catchup:
-            skipped = self._executor.skip(
-                self._request(bot_id, schedule, next_text, late, count), "missed"
-            )
-            self._advance(store, bot_id, schedule, now)
-            return "skipped", skipped
+            return "skipped", self._skip(store, skipping, "missed", now)
         try:
             claim = self._executor.claim(bot_id, max_slots)
         except RunBusy as busy:
             if busy.reason == "overlap":
-                skipped = self._executor.skip(
-                    self._request(bot_id, schedule, next_text, late, count), "overlap"
-                )
-                self._advance(store, bot_id, schedule, now)
-                return "skipped", skipped
+                return "skipped", self._skip(store, skipping, "overlap", now)
             return "waiting", {}
         request = self._request(bot_id, schedule, next_text, late, count - 1)
-        started = self._executor.start(request, claim)
-        self._advance(store, bot_id, schedule, now)
-        future = self._pool.submit(self._executor.finish, request, claim, started)
+        started = self._start_turn(store, request, claim, now)
+        return ("waiting", {}) if started is None else ("started", started)
+
+    def _skip(
+        self, store: ScheduleStore, request: RunRequest, reason: str, now: datetime
+    ) -> dict[str, Any]:
+        """Skip one due time: its line and the next due time under one hold of the bots lock, so a
+        busy lock leaves neither; one alert when an earlier tick could not start its turn."""
+        code = self._kept_from_starting(store, request)
+        with bots_lock(self.root):
+            skipped = self._executor.skip(request, reason)
+            self._advance(store, request, now)
+        if code is not None:
+            self._executor.report_lost(request, str(skipped["run_id"]), code)
+        return skipped
+
+    def _kept_from_starting(self, store: ScheduleStore, request: RunRequest) -> str | None:
+        """The error code of an earlier try of this due time, by this scheduler or, from the run
+        lines, by one before it; ``None`` when nobody tried."""
+        due_at, code = self._unstarted.get((request.bot_id, request.schedule_id), (None, ""))
+        if due_at == request.due_at:
+            return code
+        for run in store.runs(request.bot_id, request.schedule_id, limit=500, status="failed"):
+            if run["due_at"] == request.due_at:
+                return str((run["error"] or {}).get("code") or "SCHEDULE_FAILED")
+        return None
+
+    # -- the start of a turn -------------------------------------------------------------------
+
+    def _start_turn(
+        self, store: ScheduleStore, request: RunRequest, claim: Claim, now: datetime
+    ) -> dict[str, Any] | None:
+        """Write the running line, move the due time on, and only then hand the turn to the pool.
+
+        ``None`` when the turn did not start: whatever failed, the claim is free and the turn never
+        runs, also when the pool kept it and reported an error.
+        """
+        started: dict[str, Any] | None = None
+        # Taken once: by the pool when it begins the run, or below when the run must not begin.
+        begins = threading.Lock()
+        try:
+            started = self._executor.start(request, claim)
+            if not self._advance(store, request, now):
+                raise RuntimeError("the schedule was changed or deleted before its turn started")
+            future = self._pool.submit(self._finish, begins, request, claim, started)
+        except Exception as exc:
+            if not begins.acquire(blocking=False):
+                logger.warning("the pool began a run and reported an error: %s", exc)
+                return started
+            self._did_not_start(store, request, claim, started, exc)
+            return None
+        # A run that a shutdown takes out of the pool never releases its claim itself.
+        future.add_done_callback(lambda _: _release(claim))
         self._pending.append(_Pending(request=request, started=started, future=future))
-        return "started", started
+        return started
+
+    def _finish(
+        self, begins: threading.Lock, request: RunRequest, claim: Claim, started: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Run the turn on the pool, unless :meth:`_start_turn` has given it up."""
+        if not begins.acquire(blocking=False):
+            return started
+        return self._executor.finish(request, claim, started)
+
+    def _did_not_start(
+        self,
+        store: ScheduleStore,
+        request: RunRequest,
+        claim: Claim,
+        started: dict[str, Any] | None,
+        exc: Exception,
+    ) -> None:
+        """End the run of a turn that did not start and release its claim."""
+        try:
+            code = exc.code if isinstance(exc, BotError) else "SCHEDULE_FAILED"
+            logger.warning(
+                "the turn of schedule '%s' of bot '%s' did not start: %s",
+                request.schedule_id,
+                request.bot_id,
+                exc,
+            )
+            self._unstarted[(request.bot_id, request.schedule_id)] = (request.due_at, code)
+            if started is None:
+                # A busy lock wrote nothing. After another error the running line may be there.
+                self._repair_pending = self._repair_pending or not isinstance(exc, BotBusy)
+            else:
+                error = {"code": code, "message": str(exc)}
+                given_up = not self._still_due(store, request)
+                self._unwritten.append(_Unwritten(request, started, error, given_up))
+                self._write_ends()
+        finally:
+            _release(claim)
+
+    @staticmethod
+    def _still_due(store: ScheduleStore, request: RunRequest) -> bool:
+        """Whether a later tick finds the due time of ``request`` again."""
+        try:
+            state = store.get(request.bot_id, request.schedule_id)["state"]
+        except (BotNotFound, ScheduleNotFound):
+            return False
+        except (BotError, OSError):
+            return True  # a file that cannot be read now: its due time is still in it
+        return bool(state["next_run_at"] == request.due_at)
+
+    def _write_ends(self) -> None:
+        """Write the failed lines that are still owed; what a busy lock or a full disk refuses waits
+        for the next tick."""
+        for item in list(self._unwritten):
+            try:
+                self._executor.fail(item.request, item.started, item.error, given_up=item.given_up)
+            except (BotBusy, OSError) as exc:
+                logger.warning("the end of run %s waits: %s", item.started["run_id"], exc)
+                return
+            except Exception as exc:
+                logger.warning("the end of run %s is lost: %s", item.started["run_id"], exc)
+            self._unwritten.remove(item)
 
     def _request(
         self,
@@ -376,25 +540,28 @@ class Scheduler:
             fires.append(text)
         return fires
 
-    def _advance(
-        self,
-        store: ScheduleStore,
-        bot_id: str,
-        schedule: dict[str, Any],
-        now: datetime,
-    ) -> None:
-        """Move ``state`` past this fire time under the bots lock (section 8.4)."""
-        if schedule["trigger"]["kind"] == "once":
-            updated = store.set_state(bot_id, schedule["id"], done=True, next_run_at=None)
-        else:
-            upcoming = next_runs(schedule["trigger"], now, 1)
-            updated = store.set_state(
-                bot_id,
-                schedule["id"],
-                next_run_at=upcoming[0] if upcoming else None,
-            )
-        if updated is not None and updated["state"]["next_run_at"] is not None:
-            self._note_next(_parse_utc(updated["state"]["next_run_at"]), now)
+    def _advance(self, store: ScheduleStore, request: RunRequest, now: datetime) -> bool:
+        """Move ``state`` past the due time of ``request`` under the bots lock (section 8.4).
+
+        ``False``, and nothing is written, when that due time is no longer the stored one: somebody
+        changed, paused or deleted the schedule since the tick read it.
+        """
+        bot_id, schedule_id = request.bot_id, request.schedule_id
+        with bots_lock(self.root):
+            try:
+                stored = store.get(bot_id, schedule_id)
+            except (BotNotFound, ScheduleNotFound):
+                return False
+            if stored["state"]["next_run_at"] != request.due_at:
+                return False
+            if stored["trigger"]["kind"] == "once":
+                store.set_state(bot_id, schedule_id, done=True, next_run_at=None)
+                return True
+            upcoming = next_runs(stored["trigger"], now, 1)
+            store.set_state(bot_id, schedule_id, next_run_at=upcoming[0] if upcoming else None)
+        if upcoming:
+            self._note_next(_parse_utc(upcoming[0]), now)
+        return True
 
     def _note_next(self, due: datetime, now: datetime) -> None:
         """Remember the earliest future fire time for the loop's wait."""

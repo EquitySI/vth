@@ -12,23 +12,30 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Callable
-from concurrent.futures import Future
+import threading
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from vector_trading.services.bots._lock import FileLock, is_locked
+from vector_trading.services.alerts import AlertStore
+from vector_trading.services.bots import schedule_runner, schedule_store
+from vector_trading.services.bots import scheduler as scheduler_module
+from vector_trading.services.bots._lock import FileLock, bots_lock, is_locked
 from vector_trading.services.bots.paths import (
     bots_root,
     lock_path,
+    runs_file,
     schedule_file,
     scheduler_file,
     settings_file,
 )
 from vector_trading.services.bots.schedule_model import Claim, RunBusy, RunRequest
+from vector_trading.services.bots.schedule_runner import Runner
 from vector_trading.services.bots.schedule_store import ScheduleStore
 from vector_trading.services.bots.scheduler import (
     GRACE_SECONDS,
@@ -38,6 +45,7 @@ from vector_trading.services.bots.scheduler import (
     run_due,
 )
 from vector_trading.services.bots.triggers import TriggerInput
+from vector_trading.services.settings import load_settings
 from vector_trading.version import __version__
 
 BASE = datetime(2026, 11, 22, 5, 0, tzinfo=UTC)
@@ -599,7 +607,6 @@ def test_a_due_command_schedule_fires_through_the_real_runner(tmp_path: Path) ->
     import sys
 
     from vector_trading.services.bots.commands import CommandRegistry
-    from vector_trading.services.bots.schedule_runner import Runner
 
     home = make_home(tmp_path)
     clock = Clock()
@@ -628,3 +635,297 @@ def test_a_due_command_schedule_fires_through_the_real_runner(tmp_path: Path) ->
     state = state_of(home, clock)
     assert state["last_status"] == "ok"
     assert state["next_run_at"] == "2026-11-22T06:00:00Z"
+
+
+# -- a turn that cannot start (FINAL-60) ---------------------------------------------------------
+
+
+class Answered:
+    """The child of a turn that began and ended well."""
+
+    def lines(self) -> Iterator[str]:
+        yield json.dumps({"event": "result", "ok": True, "data": {}})
+
+    def wait(self, timeout: float) -> int:
+        return 0
+
+    def stderr_tail(self) -> str:
+        return ""
+
+    def kill_tree(self) -> None: ...
+
+
+class Office(Runner):
+    """The real executor. It counts the turns, and another holder of the bots lock comes right after
+    the running line was written: just when the scheduler moves the due time on."""
+
+    def __init__(self, home: Path, clock: Clock) -> None:
+        self.turns: list[str] = []
+        super().__init__(home, clock, spawn=self._child)
+        self.holder = FileLock(bots_root(home) / ".lock")
+        #: How often the holder still comes, and whether it leaves before the end is written.
+        self.comes, self.leaves = 0, False
+
+    def _child(self, *_: Any) -> Answered:
+        self.turns.append("a turn")
+        return Answered()
+
+    def start(self, request: RunRequest, claim: Claim) -> dict[str, Any]:
+        started = super().start(request, claim)
+        if self.comes:
+            self.comes -= 1
+            assert self.holder.try_acquire()
+        return started
+
+    def fail(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        if self.leaves:
+            self.holder.release()
+        return super().fail(*args, **kwargs)
+
+    def free(self) -> bool:
+        names = ("run-analyst", "slot-0", "slot-1")
+        return not any(is_locked(lock_path(self.root, name)) for name in names)
+
+    def lines(self) -> list[tuple[str, str | None]]:
+        """The run lines as they were written: the status, and the reason or the error code."""
+        path = runs_file(self.root, "analyst")
+        found = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        return [(run["status"], run["reason"] or (run["error"] or {}).get("code")) for run in found]
+
+    def alerts(self) -> list[dict[str, Any]]:
+        store = AlertStore(load_settings({"VT_HOME": str(self.home)}).db_path, self._clock)
+        items: list[dict[str, Any]] = store.list()["items"]
+        return items
+
+
+BUSY_RUN = [("running", None), ("failed", "BOT_BUSY")]
+GOOD_RUN = [("running", None), ("ok", None)]
+
+
+@pytest.fixture
+def office(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Office]:
+    monkeypatch.delenv("VT_DB_PATH", raising=False)
+    # The same lock with the same answer, without its wait of 5 s.
+    for module in (schedule_store, schedule_runner, scheduler_module):
+        monkeypatch.setattr(module, "bots_lock", partial(bots_lock, timeout=0.05), raising=False)
+    office = Office(make_home(tmp_path), Clock())
+    yield office
+    office.holder.release()
+
+
+def due_office(office: Office, **options: Any) -> Scheduler:
+    """A schedule that is due now, and its scheduler."""
+    clock = office._clock
+    assert isinstance(clock, Clock)
+    seed(office.home, clock, **options)
+    clock.set(BASE + timedelta(minutes=30))
+    return Scheduler(office.home, clock, office, host="serve", pool=SyncPool())
+
+
+def later(office: Office, seconds: float) -> None:
+    clock = office._clock
+    assert isinstance(clock, Clock)
+    clock.advance(seconds)
+
+
+TRIGGERS = (TriggerInput(every="30m"), TriggerInput(at="2026-11-22 05:30"))
+
+
+@pytest.mark.parametrize("trigger", TRIGGERS, ids=["interval", "once"])
+@pytest.mark.parametrize("leaves", [True, False], ids=["one-write", "whole-tick"])
+def test_a_lock_held_while_the_due_time_is_written_starts_the_turn_at_the_next_tick(
+    office: Office, trigger: TriggerInput, leaves: bool
+) -> None:
+    scheduler = due_office(office, trigger=trigger)
+    office.comes, office.leaves = 1, leaves
+
+    report = scheduler.tick()
+
+    assert (report.started, report.skipped, report.waiting) == ([], [], 1)
+    assert office.free(), "the claim is still held"
+    assert office.turns == []
+    assert state_of(office.home, Clock())["next_run_at"] == DUE
+    # The line of the end needs the lock too: held longer, it is written by the next tick.
+    assert office.lines() == BUSY_RUN[: 2 if leaves else 1]
+
+    office.holder.release()
+    later(office, TICK_SECONDS)
+    report = scheduler.tick()
+
+    assert [run["due_at"] for run in report.started] == [DUE]
+    assert office.lines() == BUSY_RUN + GOOD_RUN
+    later(office, TICK_SECONDS)
+    assert scheduler.tick().started == []
+    assert office.turns == ["a turn"]
+    assert office.free()
+    assert office.alerts() == [], "the due time was not lost"
+    state = state_of(office.home, Clock())
+    assert state["done"] is (trigger.at is not None)
+    assert state["last_status"] == "ok"
+
+
+def test_a_bot_whose_last_run_has_no_end_yet_starts_no_other(office: Office) -> None:
+    scheduler = due_office(office)
+    office.comes = 1
+    scheduler.tick()
+    later(office, TICK_SECONDS)
+    assert scheduler.tick().waiting == 1  # the holder is still there
+    assert office.lines() == BUSY_RUN[:1] and office.turns == []
+    office.holder.release()
+    later(office, TICK_SECONDS)
+    assert len(scheduler.tick().started) == 1
+    assert office.lines() == BUSY_RUN + GOOD_RUN
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("reason", ["missed", "overlap"])
+def test_a_due_time_given_up_in_the_end_raises_one_alert(
+    office: Office, reason: str, restart: bool
+) -> None:
+    scheduler = due_office(office, misfire="skip")
+    office.comes, office.leaves = 2, True
+    for _ in range(2):
+        scheduler.tick()
+        later(office, TICK_SECONDS)
+    assert office.alerts() == []
+    if restart:
+        scheduler = Scheduler(office.home, office._clock, office, host="serve", pool=SyncPool())
+    other = FileLock(lock_path(office.root, "run-analyst"))
+    if reason == "missed":
+        later(office, GRACE_SECONDS)
+    else:
+        assert other.try_acquire()
+
+    (skipped,) = scheduler.tick().skipped
+    other.release()
+    later(office, TICK_SECONDS)
+    scheduler.tick()
+
+    assert office.lines() == [*BUSY_RUN, *BUSY_RUN, ("skipped", reason)]
+    assert office.turns == []
+    (alert,) = office.alerts()
+    assert (alert["kind"], alert["ref"], alert["count"]) == ("run_failed", skipped["run_id"], 1)
+    assert alert["subject"] == "analyst: a scheduled turn did not start"
+    assert alert["details"]["code"] == "BOT_BUSY"
+
+
+def test_a_lock_that_is_busy_before_the_run_has_a_line_leaves_none_and_is_not_forgotten(
+    office: Office,
+) -> None:
+    scheduler = due_office(office, misfire="skip")
+    assert office.holder.try_acquire()
+    report = scheduler.tick()
+    assert (report.status, report.waiting, office.free()) == ("done", 1, True)
+    assert not runs_file(office.root, "analyst").exists()
+
+    later(office, GRACE_SECONDS + 1)
+    assert scheduler.tick().waiting == 1  # not even the skip can be written
+    office.holder.release()
+    assert len(scheduler.tick().skipped) == 1
+    assert office.lines() == [("skipped", "missed")]
+    assert [alert["details"]["code"] for alert in office.alerts()] == ["BOT_BUSY"]
+
+
+def test_a_due_time_that_nobody_tried_is_missed_without_an_alert(office: Office) -> None:
+    scheduler = due_office(office, misfire="skip")
+    later(office, GRACE_SECONDS + 1)
+    assert len(scheduler.tick().skipped) == 1
+    assert office.alerts() == []
+
+
+def test_another_error_while_the_due_time_is_written_releases_the_claim_too(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scheduler = due_office(office)
+    write, full = ScheduleStore.set_state, [True]
+
+    def set_state(store: ScheduleStore, *args: Any, **fields: Any) -> Any:
+        if "next_run_at" in fields and full:
+            full.clear()
+            raise OSError("no space left on device")
+        return write(store, *args, **fields)
+
+    monkeypatch.setattr(ScheduleStore, "set_state", set_state)
+    assert scheduler.tick().waiting == 1
+    assert office.free() and office.turns == []
+    assert office.lines() == [("running", None), ("failed", "SCHEDULE_FAILED")]
+    later(office, TICK_SECONDS)
+    assert len(scheduler.tick().started) == 1
+    assert office.turns == ["a turn"] and office.alerts() == []
+
+
+class ClosedPool:
+    """A pool that reports an error, and may keep the task all the same."""
+
+    def __init__(self) -> None:
+        self.kept: list[Callable[[], Any]] = []
+
+    def submit(self, function: Callable[..., Any], *args: Any) -> Future[Any]:
+        self.kept.append(lambda: function(*args))
+        raise RuntimeError("can't start new thread")
+
+
+def test_a_pool_that_takes_no_turn_releases_the_claim_and_the_turn_never_runs(
+    office: Office,
+) -> None:
+    scheduler = due_office(office)
+    pool = ClosedPool()
+    scheduler._pool = pool  # type: ignore[assignment]
+
+    assert scheduler.tick().started == []
+    assert office.free()
+    assert office.lines() == [("running", None), ("failed", "SCHEDULE_FAILED")]
+    pool.kept[0]()
+    assert office.turns == []
+    # The due time was moved on, so no tick starts it again and the person is told.
+    assert state_of(office.home, Clock())["next_run_at"] == "2026-11-22T06:00:00Z"
+    assert [alert["count"] for alert in office.alerts()] == [1]
+
+
+@pytest.mark.parametrize("change", ["pause", "delete"])
+def test_a_schedule_changed_before_its_turn_starts_gets_no_turn(
+    office: Office, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    scheduler = due_office(office)
+    start = office.start
+
+    def then_changed(request: RunRequest, claim: Claim) -> dict[str, Any]:
+        started = start(request, claim)
+        getattr(ScheduleStore(office.home, office._clock), change)("analyst", "daily")
+        return started
+
+    monkeypatch.setattr(office, "start", then_changed)
+    assert scheduler.tick().started == []
+    assert office.turns == [] and office.free()
+    assert office.lines() == [("running", None), ("failed", "SCHEDULE_FAILED")]
+    if change == "pause":
+        assert state_of(office.home, Clock())["next_run_at"] is None
+
+
+def test_a_shutdown_releases_the_claims_of_the_runs_that_still_wait_in_the_pool(
+    office: Office,
+) -> None:
+    scheduler = due_office(office)
+    go = threading.Event()
+    pool = ThreadPoolExecutor(max_workers=1)
+    scheduler._pool, scheduler._owns_pool = pool, True
+    pool.submit(go.wait)
+    try:
+        assert len(scheduler.tick().started) == 1
+        assert not office.free()
+        scheduler.shutdown()
+        assert office.free() and office.turns == []
+    finally:
+        go.set()
+
+
+def test_one_schedule_that_cannot_start_keeps_no_other_back(office: Office) -> None:
+    scheduler = due_office(office)
+    make_bot(office.root, "junior")
+    ScheduleStore(office.home, Clock()).add(
+        "junior", "daily", prompt="Read.", trigger=TriggerInput(every="30m")
+    )
+    office.comes, office.leaves = 1, True
+    report = scheduler.tick()
+    assert report.waiting == 1
+    assert [run["bot_id"] for run in report.started] == ["junior"]
