@@ -57,6 +57,8 @@ describe("a section", () => {
     expect(screen.getByText("5")).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "See all runs" }));
     expect(onPress).toHaveBeenCalledTimes(1);
+    // A hidden text inside a text is drawn on Android and keeps its width on iOS, so the rest is in the name alone.
+    expect(within(screen.getByRole("button", { name: "See all runs" })).getByText("See all")).toHaveTextContent("See all", { exact: true });
   });
 });
 

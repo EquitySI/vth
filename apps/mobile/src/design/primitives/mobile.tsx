@@ -1,5 +1,6 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { Modal, Pressable, ScrollView, Text as NativeText, TextInput, View } from "react-native";
+import { useT } from "../i18n";
 import { app, borderWidth, layout, radius, space, target } from "../tokens/tokens";
 import { Button, Checkbox } from "./controls";
 import { useInCard, InGroupCardContext } from "./grouped";
@@ -103,6 +104,7 @@ export interface SectionProps {
 }
 
 export function Section({ label, count, link, note, children }: SectionProps) {
+  const t = useT();
   const colors = useColors();
   const head = { color: colors.text.muted, fontSize: app.section, fontWeight: weights.medium } as const;
   return (
@@ -116,12 +118,12 @@ export function Section({ label, count, link, note, children }: SectionProps) {
         {link ? (
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel={link.context ? `${t(link.label)} ${t(link.context)}` : undefined}
             onPress={link.onPress}
             style={{ alignItems: "center", flexDirection: "row", marginLeft: "auto", minHeight: target.touch, minWidth: target.touch, paddingHorizontal: space[3] }}
           >
             <NativeText style={{ ...head, color: colors.text.link, fontWeight: undefined }}>
               {link.label}
-              {link.context ? <NativeText style={{ height: 0, opacity: 0 }}>{` ${link.context}`}</NativeText> : null}
             </NativeText>
           </Pressable>
         ) : null}
