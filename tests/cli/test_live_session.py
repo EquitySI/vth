@@ -503,7 +503,7 @@ def test_a_bar_older_than_two_intervals_is_left(world: World) -> None:
     world.ahead = HOUR * 3
     world.settle(world.bar())
     world.stop()
-    assert world.sends() == [] and world.end()["counts"]["skipped"] == 1
+    assert world.reached == [] and world.end()["counts"]["skipped"] == 1
 
 
 def test_a_bar_that_live_run_already_sent_is_left(world: World) -> None:
@@ -1978,14 +1978,15 @@ def test_a_callback_that_fails_never_touches_the_session(
             free.wait(20)
         raise SystemExit if fails == "exits" else RuntimeError("secret-word")
 
-    monkeypatch.setattr(live_wait, "_TELL_SECONDS", 0.2)
+    if fails == "hangs":
+        monkeypatch.setattr(live_wait, "_TELL_SECONDS", 0.2)
     monkeypatch.setattr(world, "changes", type("L", (), {"append": staticmethod(on_change)}))
     world.on_request = down(world)
     back = [("00:25", lambda: setattr(world, "on_request", lambda request: None))]
     ended = world.play("01:30", back)
+    assert called == (["waiting"] if fails == "hangs" else ["waiting", "back", "stopped"])
     free.set()
     assert ended["counts"]["decided"] == 2 and len(world.sends()) == 2
-    assert called == (["waiting"] if fails == "hangs" else ["waiting", "back", "stopped"])
 
 
 def test_a_halt_during_a_wait_ends_the_session(world: World) -> None:
