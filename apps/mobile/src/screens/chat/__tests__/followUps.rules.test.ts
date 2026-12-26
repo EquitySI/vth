@@ -33,9 +33,10 @@ it.each([
 });
 
 it.each(Object.keys(RUNS))("the saved run %s is still what the code does", async (name) => {
-  const events = await recorded(name);
-  if (process.env.FOLLOW_UP_RUNS) {
-    writeFileSync(join(process.env.FOLLOW_UP_RUNS, `${name}.ndjson`), events.map((event) => `${JSON.stringify(event)}\n`).join(""));
+  const folder = process.env.FOLLOW_UP_RUNS;
+  const events = await recorded(name, folder !== undefined);
+  if (folder !== undefined) {
+    writeFileSync(join(folder, `${name}.ndjson`), events.map((event) => `${JSON.stringify(event)}\n`).join(""));
     return;
   }
   const file = join(SAVED, `${name}.json`);

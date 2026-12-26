@@ -388,10 +388,15 @@ export const RUNS: Record<string, string[]> = {
   restarted: ["write", "answer", "take", "started", "write", "restart", "write", "answer", "again", "over done"],
 };
 
-export async function recorded(name: string): Promise<RunEvent[]> {
+/** Tells one of `RUNS`. A move that the code no longer makes possible fails the test of the saved run; for the model
+ * (`forModel`) it is left out, so the model is given what the changed code did and can refuse it. */
+export async function recorded(name: string, forModel = false): Promise<RunEvent[]> {
   const world = new World();
   for (const move of RUNS[name] ?? []) {
     if (!world.moves().includes(move)) {
+      if (forModel) {
+        continue;
+      }
       throw new Error(`${name}: ${move} cannot happen after ${world.story.join(", ")}`);
     }
     await world.play(move);

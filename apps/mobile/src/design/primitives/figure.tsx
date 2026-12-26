@@ -4,7 +4,7 @@ import { Icon, type IconName } from "./icons";
 import { InkContext, size as scale, useColors, weight as weights } from "./theme";
 
 /** What stands for a picture or a chart of a reply: the phone draws neither, and loads nothing for them. */
-export const OPEN_ON_PC = "Open it on the PC";
+const OPEN_ON_PC = "Open it on the PC";
 
 export interface OnThePcProps {
   icon: IconName;

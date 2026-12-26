@@ -18,7 +18,7 @@ const STATUS_WORD: Record<ToolStatus, string> = { running: "Running", done: "Don
 const VISIBLE_LINES = 8;
 
 /** Under every opened call. */
-export const FULL_ON_PC = "The full input and output are on the PC.";
+const FULL_ON_PC = "The full input and output are on the PC.";
 
 export interface ToolCallProps {
   kind: ToolKind;
