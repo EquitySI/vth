@@ -9,9 +9,9 @@
 // This file holds the order of the steps; the steps of each area are in a file of their own.
 import { activitySteps, alertSteps } from "./alerts";
 import { agentSteps } from "./agents";
-import { cancelSteps, chatStep, detachedStep, heldStep } from "./chat";
+import { cancelSteps, chatStep, detachedStep, heldStep, newChatStep } from "./chat";
 import { milestone } from "./client";
-import { homeStep } from "./home";
+import { feedStep } from "./feed";
 import { liveSteps } from "./live";
 import { pairSteps } from "./pair";
 import { forbiddenStep, runsStep } from "./research";
@@ -19,9 +19,12 @@ import { auditStep, revokeSteps } from "./revoke";
 
 async function main(): Promise<void> {
   const phone = await pairSteps();
-  await homeStep(phone, await runsStep(phone));
+  const bot = process.env.VT_E2E_BOT;
+  await runsStep(phone);
+  await feedStep(phone, bot);
 
   await chatStep(phone);
+  await newChatStep(phone);
   await cancelSteps(phone);
   await detachedStep(phone);
   await forbiddenStep(phone);
@@ -31,7 +34,6 @@ async function main(): Promise<void> {
     await liveSteps(phone, account);
     await activitySteps(phone, await alertSteps(phone, account));
   }
-  const bot = process.env.VT_E2E_BOT;
   if (bot) {
     await agentSteps(phone, bot);
   }

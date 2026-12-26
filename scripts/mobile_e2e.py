@@ -3,7 +3,8 @@
 
 Starts a real `vth serve --remote` on loopback with a temporary home and a fake `claude` chat
 harness, creates a pairing code with `vth remote pair --json`, then runs the app's own API client
-under Node against it: pair with the address from the `link` of the answer and the typed code, `me`, `runs list`, a streamed and a cancelled `chat send`, a detached
+under Node against it: pair with the address from the `link` of the answer and the typed code, `me`, `runs list`, the
+reads of the Feed, a streamed `chat send`, a new chat with a chosen harness, model and level, a cancelled `chat send`, a detached
 `chat send` whose connection drops and that a re-attach finishes (section 11), a forbidden command,
 revoke (which also stops a detached call nobody is attached to) and 401. Finally it stops the server, checks that `server.json` is gone and that the
 audit log holds neither the token nor the chat text.
@@ -654,6 +655,23 @@ def _check_audit(home: Path, code: str, texts: list[str], *, min_lines: int = 6)
     return len(lines)
 
 
+def _check_new_chat(home: Path, milestones: dict[str, Any]) -> None:
+    """The Feed was read, and the PC holds the chat the phone made with what the person chose."""
+    feed = milestones.get("feed") or {}
+    if feed.get("accounts") != 1 or not feed.get("agents") or not feed.get("chats"):
+        raise E2EFailure(f"the runner did not read the Feed: {feed}")
+    made = milestones.get("chat_new") or {}
+    session_id = str(made.get("session_id", ""))
+    rows = _cli(home, "chat", "sessions", "list")["data"]["items"]
+    row = next((item for item in rows if item["id"] == session_id), None)
+    if row is None:
+        raise E2EFailure(f"the PC does not hold the new chat of the phone: {made}")
+    chosen = (row["harness"], row["model"], row["reasoning"])
+    if chosen != (made.get("harness"), made.get("model"), made.get("reasoning")):
+        raise E2EFailure(f"the new chat of the phone answers with {chosen}")
+    print(f"  feed: read; new chat: {' '.join(map(str, chosen))}")
+
+
 def _check_detached(home: Path, milestones: dict[str, Any]) -> None:
     """Spec 30 section 11: the runner re-attached, and the revoke stopped the held call."""
     detached = milestones.get("chat_detached")
@@ -931,6 +949,7 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
             node_err,
             with_link_check,
         )
+        _check_new_chat(home, milestones)
         _check_detached(home, milestones)
         _check_halt(home, milestones)
         _check_alerts(home, milestones)

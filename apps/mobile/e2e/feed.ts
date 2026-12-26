@@ -1,42 +1,56 @@
-// Home.
+// The Feed and the list of chats, read with the app's own API as their screens read them (Spec 30 section 6.10.2).
 import { argv } from "../src/api/argv";
+import { chatListOf, createChatsApi } from "../src/api/chats";
 import { unwrap } from "../src/api/errors";
-import { createHomeApi, HOME_RUNS } from "../src/api/home";
+import { createHomeApi } from "../src/api/home";
 import type { Envelope } from "../src/api/transport";
 import type { ConnectorAccounts } from "../src/api/types";
+import { CARD_ROWS } from "../src/screens/feed/feed";
 import { check, milestone, type Phone } from "./client";
 
-export async function homeStep({ transport }: Phone, newestRun: string): Promise<void> {
-  // Home's three sources as the phone reads them (Spec 30 section 6.10.2), with the app's own API: the live accounts,
-  // paper, and the five latest runs, which hold the run the backtest step stored.
-  const homeApi = createHomeApi(transport);
-  const homeLive = await homeApi.live();
+export async function feedStep({ transport }: Phone, bot: string | undefined): Promise<void> {
+  const api = createChatsApi(transport);
+  const [sessions, agents, alerts, accounts] = await Promise.all([
+    api.sessions(),
+    api.agents(),
+    api.unread(CARD_ROWS),
+    createHomeApi(transport).live(),
+  ]);
+
   const rawAccounts = unwrap(
     (await transport.run(argv.connectorsAccounts())) as Envelope<ConnectorAccounts>
   ).accounts;
   check(
-    homeLive.map((account) => account.key).join() === rawAccounts.map((account) => account.key).join(),
-    "Home's live accounts differ from connectors accounts"
+    accounts.map((account) => account.key).join() === rawAccounts.map((account) => account.key).join(),
+    "the Feed's accounts differ from connectors accounts"
   );
   check(
-    homeLive.every((account) => ["live", "ready", "halted", "needs_auth"].includes(account.status)),
-    "Home gave an account a status it does not have"
+    accounts.every((account) => ["live", "ready", "halted", "needs_auth"].includes(account.status)),
+    "the Feed gave an account a status it does not have"
   );
-  const homePaper = await homeApi.paper();
+
+  // The script held a turn open before the server started and let it finish: its chat reads as done.
+  const chats = chatListOf(sessions, agents, { id: "e2e", name: "E2E" });
+  check(chats.items.length >= 1, "the Feed has no chat");
+  check(chats.states, "this PC does not say what its chats are doing");
   check(
-    ["none", "running", "paused", "stopped"].includes(homePaper.state),
-    "Home's paper has a state it does not have"
+    chats.items.every((chat) => chat.state === "done"),
+    "a chat of a finished turn does not read as done"
   );
-  const homeRuns = await homeApi.recentRuns();
-  check(homeRuns.length >= 1 && homeRuns.length <= HOME_RUNS, "Home's latest runs are not one to five");
+
+  const chief = agents.items.find((agent) => agent.kind === "father");
+  check(chief !== undefined, "the Feed's agents have no chief");
+  check(bot === undefined || agents.items.some((agent) => agent.id === bot), `the Feed does not list ${bot}`);
+
+  check(alerts.items.length >= 1 && alerts.items.length <= CARD_ROWS, "the Alerts card has no or too many rows");
   check(
-    homeRuns.some((run) => run.id === newestRun),
-    "Home's latest runs do not hold the run the backtest step stored"
+    alerts.items.every((alert) => !alert.read) && alerts.items.some((alert) => alert.kind === "run_finished"),
+    "the Alerts card does not hold the unread alert of the backtest"
   );
-  milestone("home", {
-    accounts: homeLive.length,
-    paper: homePaper.state,
-    runs: homeRuns.length,
-    first: homeRuns[0].id,
+  milestone("feed", {
+    accounts: accounts.length,
+    agents: agents.items.length,
+    alerts: alerts.unread,
+    chats: chats.items.length,
   });
 }

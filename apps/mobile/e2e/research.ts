@@ -1,13 +1,11 @@
 // The runs of the PC, and a command the scope of a phone does not have.
 import { check, expectForbidden, listRuns, milestone, type Phone } from "./client";
 
-/** The id of the newest run: the one the backtest step stored. */
-export async function runsStep({ transport }: Phone): Promise<string> {
+export async function runsStep({ transport }: Phone): Promise<void> {
   const page = await listRuns(transport);
   check(page.total >= 1, "runs list is empty; the backtest step did not store a run");
   check(page.items.length >= 1, "runs list returned no items");
   milestone("runs", { total: page.total, items: page.items.length, first: page.items[0].id });
-  return page.items[0].id;
 }
 
 export async function forbiddenStep({ transport }: Phone): Promise<void> {
