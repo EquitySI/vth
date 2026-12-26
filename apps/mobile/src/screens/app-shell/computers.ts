@@ -1,5 +1,6 @@
 import { useMemo } from "react";
-import { classifyHost } from "../../connection/address";
+import { classifyHost, getEncryptionBadge } from "../../connection/address";
+import { isPinningAvailable } from "../../api/tls";
 import type { ConnectionState } from "../../connection/machine";
 import type { PairedComputer } from "../../connection/computers";
 import { useConnection } from "../../connection/provider";
@@ -50,6 +51,15 @@ const STATE: Readonly<Record<ConnectionState, ComputerState>> = {
 /** A name of the network does not say how the device reaches it. */
 const ROUTE: Readonly<Record<ReturnType<typeof classifyHost>, ComputerRoute | null>> = { loopback: "lan", lan: "lan", vpn: "vpn", name: null, public: "public" };
 
+/** What protects the way to a computer. "Encrypted, pinned" only when this build checks the certificate on every request. */
+function encryptionOf({ scheme, host, pinned }: PairedComputer): string {
+  if (scheme === "https" && pinned) {
+    return isPinningAvailable() ? "Encrypted, pinned" : "Encrypted, not pinned";
+  }
+  const badge = getEncryptionBadge(host);
+  return badge.badge === "VPN" ? (badge.subtitle ?? badge.badge) : badge.badge;
+}
+
 /** A paired computer as the lists show it. */
 export function computerOf(paired: PairedComputer): Computer {
   const { link, seen } = paired;
@@ -60,6 +70,7 @@ export function computerOf(paired: PairedComputer): Computer {
     state: link ? STATE[link.state] : paired.unread ? "unreachable" : "revoked",
     route: ROUTE[classifyHost(paired.host)],
     address: formatHostPort(paired.host, paired.port),
+    encryption: encryptionOf(paired),
     version: link?.me?.server.version ?? seen?.version ?? (paired.serverVersion || null),
     last_seen: seen?.at ?? null,
     paired_at: paired.pairedAt,
@@ -67,6 +78,11 @@ export function computerOf(paired: PairedComputer): Computer {
     working: paired.work?.working ?? null,
     waiting: paired.work?.waiting ?? null,
   };
+}
+
+/** Two computers can have one name: then the address is in it, so a list and a question say which one is meant. */
+export function toldApart(rows: readonly Computer[]): Computer[] {
+  return rows.map((row) => (rows.some((other) => other.id !== row.id && other.name === row.name) ? { ...row, name: `${row.name} (${row.address})` } : row));
 }
 
 export interface Computers {
@@ -80,7 +96,7 @@ export interface Computers {
 export function useComputers(): Computers {
   const { computers, computer, opening } = useConnection();
   return useMemo(() => {
-    const rows = computers.map(computerOf);
+    const rows = toldApart(computers.map(computerOf));
     const state = rows.length === 0 ? emptyState(rows, "") : fullState(rows, "");
     return { state: { ...state, fetched_at: null }, current: computer, opening };
   }, [computers, computer, opening]);

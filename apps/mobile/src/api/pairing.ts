@@ -37,6 +37,8 @@ export interface Target {
 export interface PairingOptions {
   timeoutMs?: number;
   fetchFn?: typeof fetch;
+  /** The person stopped waiting (`pair` only). */
+  signal?: AbortSignal | undefined;
 }
 
 export function normalizePairCode(code: string): string {
@@ -70,6 +72,11 @@ export async function pair(
     timedOut = true;
     controller.abort();
   }, timeoutMs);
+  const stop = () => controller.abort();
+  options?.signal?.addEventListener("abort", stop);
+  if (options?.signal?.aborted) {
+    stop();
+  }
 
   try {
     const response = await fetchFn(`${base}/api/v1/remote/pair`, {
@@ -112,9 +119,13 @@ export async function pair(
     if (err instanceof RemoteError) {
       throw err;
     }
+    if (options?.signal?.aborted) {
+      throw new RemoteError("ABORTED", "The pairing was stopped.");
+    }
     throw new RemoteError(timedOut ? "TIMEOUT" : "NETWORK", `Cannot reach ${target.host}:${target.port}.`);
   } finally {
     clearTimeout(timer);
+    options?.signal?.removeEventListener("abort", stop);
   }
 }
 

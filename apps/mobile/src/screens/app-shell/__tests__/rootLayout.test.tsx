@@ -22,7 +22,7 @@ jest.mock("expo-secure-store");
 jest.mock("../AppShell", () => ({ AppShell: ({ children }: { children: ReactNode }) => children }));
 jest.mock("../updateNotice", () => ({ UpdateNoticeProvider: ({ children }: { children: ReactNode }) => children }));
 
-const CODE_WRONG = "The code is wrong, used or expired. Make a new one on the PC.";
+const CODE_WRONG = "The code is wrong, used or expired. Make a new one on the computer.";
 const UNPAIRED = "This device was unpaired on the computer. Pair it again.";
 const LINK = "vtpair://100.101.102.103:8765?name=other";
 
@@ -173,6 +173,7 @@ describe("a phone the PC revoked lands on Pair and says why", () => {
     const view = await mount();
     await fireEvent.changeText(await view.findByLabelText("Address shown on your PC"), "127.0.0.1:8765");
     await pairWith(view, "ABCD2345");
+    await fireEvent.press(await view.findByRole("button", { name: "Open the Feed" }));
     await waitFor(() => expect(view.getPathname()).toBe("/"));
     await revoke(view);
 
@@ -185,6 +186,7 @@ describe("a phone the PC revoked lands on Pair and says why", () => {
     const view = await mount(redirectSystemPath({ path: LINK, initial: true }));
     await waitFor(() => expect(view.getByLabelText("Address shown on your PC").props.value).toBe(LINK));
     await pairWith(view, "ABCD2345");
+    await fireEvent.press(await view.findByRole("button", { name: "Open the Feed" }));
     await waitFor(() => expect(view.getPathname()).toBe("/"));
     await revoke(view);
 

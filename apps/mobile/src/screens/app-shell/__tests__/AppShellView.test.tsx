@@ -210,7 +210,7 @@ describe("app-shell", () => {
     await inEveryWay(frame({ address: "/", computers: failed, sheet: "computers", onRetry }), async ({ locale }) => {
       expect(computersIn().getByText(words(locale, "The computers did not load", "Không tải được danh sách máy tính"))).toBeTruthy();
       await fireEvent.press(computersIn().getByRole("button", { name: words(locale, "Try again", "Thử lại") }));
-    }, { data: [PAGE] });
+    }, { data: [PAGE, failed] });
     expect(onRetry).toHaveBeenCalledTimes(4);
   });
 

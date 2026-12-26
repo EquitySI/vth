@@ -413,9 +413,14 @@ export class ConnectionStore {
     });
   }
 
+  /** The id of the computer in the list that this address means; a new pairing with it takes the place of the one before. */
+  idOf(one: Address): string | null {
+    return sameComputer(this.list.computers, one)?.id ?? null;
+  }
+
   /** Whether one more computer has room; one that is in the list is paired again in its own line. */
   hasRoom(one: Address): boolean {
-    return this.list.computers.length < MAX_COMPUTERS || sameComputer(this.list.computers, one) !== undefined;
+    return this.list.computers.length < MAX_COMPUTERS || this.idOf(one) !== null;
   }
 
   /** Keeps a new pairing. The one it took the place of is answered, so the computer can be told that it is not used any more.

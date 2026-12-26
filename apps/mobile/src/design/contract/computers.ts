@@ -22,6 +22,8 @@ export interface Computer {
   route: ComputerRoute | null;
   /** host:port, without a scheme. */
   address: string;
+  /** Whether what is sent to it is encrypted, and by what; left out when it is not known. */
+  encryption?: string | undefined;
   /** The vth it runs; null until it has answered once. */
   version: string | null;
   /** When it last answered; null when it is not known. */

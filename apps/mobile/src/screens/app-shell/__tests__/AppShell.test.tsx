@@ -2,6 +2,7 @@ import { cleanup, fireEvent, screen } from "@testing-library/react-native";
 import { Text } from "react-native";
 import { usePathname } from "expo-router";
 import { CERTIFICATE_MESSAGE } from "../../../api/errors";
+import * as tls from "../../../api/tls";
 import type { PairedComputer } from "../../../connection/computers";
 import type { LinkView } from "../../../connection/link";
 import { useConnection } from "../../../connection/provider";
@@ -9,7 +10,7 @@ import { Screen } from "../../../design/primitives";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { AppShell } from "../AppShell";
 import { ConnectionBanner } from "../ConnectionNotice";
-import { computerOf, unpairedNotice, workWords } from "../computers";
+import { computerOf, toldApart, unpairedNotice, workWords } from "../computers";
 import { setWidth } from "./width";
 
 // The app's own shell: the open route, the one paired computer and its link, handed to the design's shell.
@@ -30,6 +31,7 @@ const ROW: PairedComputer = {
   pairedAt: "2026-11-22T04:30:00Z",
   revokedAt: null,
   unread: false,
+  pinned: false,
   link: LINK,
   seen: null,
   work: null,
@@ -84,7 +86,7 @@ describe("the shell of the app", () => {
 
 describe("a computer that ended the pairing while another one is there", () => {
   it("is said over its pages, with the way to pair it again", async () => {
-    connect({ state: "unpaired", computers: [{ ...ROW, link: null, revokedAt: "2026-12-20T09:00:00Z" }, { ...ROW, id: "d_2" }] });
+    connect({ state: "unpaired", computers: [{ ...ROW, link: null, revokedAt: "2026-12-20T09:00:00Z" }, { ...ROW, id: "d_2", name: "laptop" }] });
     await draw();
     expect(screen.getByText("workstation does not accept this device any more")).toBeTruthy();
     expect(screen.getByRole("button", { name: "workstation, Unpaired there" })).toBeTruthy();
@@ -150,6 +152,25 @@ describe("the paired computer", () => {
     expect(unpairedNotice([gone, { ...ROW, id: "d_2" }])).toBeNull();
     expect(unpairedNotice([{ ...gone, revokedAt: "2026-12-20T09:00:00Z" }])).toBe("This device was unpaired on the computer. Pair it again.");
     expect(unpairedNotice([gone])).toBe("The key of the pairing is not on this device any more. Pair it again.");
+  });
+
+  it("says how it is protected, and calls a certificate pinned only when this build checks it", () => {
+    const pinning = jest.spyOn(tls, "isPinningAvailable").mockReturnValue(true);
+    const at = (over: object) => computerOf({ ...ROW, ...over }).encryption;
+    expect(at({ scheme: "https", pinned: true })).toBe("Encrypted, pinned");
+    expect(at({ scheme: "https", pinned: false })).not.toMatch(/pinned/);
+    expect(at({ scheme: "http", pinned: true })).not.toMatch(/pinned/);
+    expect(at({ host: "100.101.102.103" })).toBe("Encrypted by your VPN");
+    expect(at({ host: "8.8.8.8" })).toBe("Public address, not encrypted");
+    pinning.mockReturnValue(false);
+    expect(at({ scheme: "https", pinned: true })).toBe("Encrypted, not pinned");
+    pinning.mockRestore();
+  });
+
+  it("has its address in its name only when another one has the same name", () => {
+    const [one, two, three] = [ROW, { ...ROW, id: "d_2", host: "192.168.1.51" }, { ...ROW, id: "d_3", name: "laptop" }].map(computerOf);
+    expect(toldApart([one!, two!, three!]).map((row) => row.name)).toEqual(["workstation (192.168.1.50:8765)", "workstation (192.168.1.51:8765)", "laptop"]);
+    expect(toldApart([one!, three!]).map((row) => row.name)).toEqual(["workstation", "laptop"]);
   });
 
   it("says what waits before what works, and nothing when it is not known", () => {

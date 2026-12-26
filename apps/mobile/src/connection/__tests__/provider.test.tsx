@@ -196,7 +196,7 @@ describe("several computers", () => {
     const { transport } = connection.current;
     const before = desk.calls.length;
     let id = "";
-    await act(async () => void (id = await connection.current.pair({ scheme: "http", host: "10.0.0.2", port: 8765 }, "ABCD-2345", " Pixel 8 ", "android")));
+    await act(async () => void ({ id } = await connection.current.pair({ scheme: "http", host: "10.0.0.2", port: 8765 }, "ABCD-2345", " Pixel 8 ", "android")));
     await wait();
     expect(states(connection)).toEqual({ d_desk: "connected", d_lab_1: "connected" });
     expect(id).toBe("d_lab_1");
@@ -246,6 +246,31 @@ describe("several computers", () => {
     expect(desk.calls).not.toContain("unpair desk-token");
     expect(connection.current.state).toBe("connected");
     expect(items).toEqual(kept(DESK));
+  });
+
+  it("KEEP-R2 knows the computer of an address before anything is sent, by the line the new pairing would take", async () => {
+    secureItems(kept(DESK, LAB));
+    const connection = await start();
+    const calls = [desk.calls.length, lab.calls.length];
+    expect(connection.current.known({ scheme: "http", host: "10.0.0.2", port: 8765 })).toBe("d_lab");
+    expect(connection.current.known({ scheme: "http", host: "10.0.0.2", port: 8766 })).toBeNull();
+    expect(connection.current.known({ scheme: "http", host: "10.0.0.9", port: 8765 })).toBeNull();
+    expect([desk.calls.length, lab.calls.length]).toEqual(calls);
+  });
+
+  it("KEEP-R1 a pairing that is stopped before it was answered leaves everything as it was", async () => {
+    const items = secureItems(kept(DESK));
+    const connection = await start();
+    lab.hold = new Promise(() => undefined);
+    const stop = new AbortController();
+    const asked = connection.current.pair({ scheme: "http", host: "10.0.0.2", port: 8765 }, "ABCD2345", "Pixel 8", "android", stop.signal).catch((error: unknown) => error);
+    await wait();
+    await act(async () => stop.abort());
+    expect(await asked).toMatchObject({ kind: "ABORTED" });
+    await wait(60_000);
+    expect(lab.calls.filter((call) => call.startsWith("pair"))).toHaveLength(1);
+    expect(items).toMatchObject(kept(DESK));
+    expect(states(connection)).toEqual({ d_desk: "connected" });
   });
 
   it("REVOKE-R1 a refused token ends that computer's pairing alone, with its date", async () => {

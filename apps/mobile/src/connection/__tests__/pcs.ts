@@ -55,10 +55,9 @@ export function networkOf(pcs: Record<string, FakePc>): typeof fetch {
     if (body.argv) {
       pc?.sent.push(body.argv);
     }
-    await pc?.hold;
-    if (init.signal?.aborted) {
-      throw new Error("Aborted");
-    }
+    // As the real one: a request that is given up fails at once, whatever the computer does.
+    const stopped = new Promise<never>((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(new Error("Aborted"))));
+    await Promise.race([pc?.hold, stopped]);
     if (!pc || pc.down) {
       throw new Error("Could not connect to the server.");
     }

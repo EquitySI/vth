@@ -22,6 +22,7 @@ export function pairedRow(pairing: PairingLike, more: Partial<PairedComputer> = 
     pairedAt: pairing.pairedAt,
     revokedAt: null,
     unread: false,
+    pinned: false,
     link: { state: "connected", error: null, me: null },
     seen: null,
     work: null,
@@ -35,4 +36,5 @@ export const pairedAs = <T extends PairingLike>(pairing: T | null) => ({
   computers: pairing ? [pairedRow(pairing)] : [],
   opening: null,
   unreadable: false,
+  known: () => null,
 });

@@ -14,6 +14,8 @@ import { MAX_COMPUTERS, connectionStore, type ConnectionStore, type Kept, type K
 
 /** A computer as the screens know it: without its token and its fingerprint. */
 export interface PairedComputer extends Omit<KeptComputer, "pairing" | "fp" | "device"> {
+  /** A certificate was compared when it was paired, and every request checks it. */
+  pinned: boolean;
   /** null: this device has no key for it (any more), or it cannot be read now (`unread`). */
   link: LinkView | null;
   seen: Seen | null;
@@ -37,6 +39,9 @@ export interface ComputersOptions {
   jitter: () => number;
   store?: ConnectionStore;
 }
+
+/** Long enough to say "Still working..." first; the person can stop it before. */
+const PAIR_TIMEOUT_MS = 30_000;
 
 const FULL = `This device keeps at most ${MAX_COMPUTERS} computers. Forget one of them first.`;
 const NOT_KEPT = "The pairing could not be kept on this device. Make a new code and try again.";
@@ -72,8 +77,9 @@ export class Computers {
   }
 
   private show(part: Partial<ComputersView> = {}): void {
-    const computers = this.kept.computers.map(({ pairing: _pairing, fp: _fp, device: _device, ...line }) => ({
+    const computers = this.kept.computers.map(({ pairing: _pairing, fp, device: _device, ...line }) => ({
       ...line,
+      pinned: fp !== null,
       link: this.links.get(line.id)?.view ?? null,
       seen: this.seen.of(line.id),
       work: this.links.has(line.id) ? (this.work.get(line.id) ?? null) : null,
@@ -213,13 +219,19 @@ export class Computers {
     return this.kept.computers.some((computer) => computer.id === id);
   }
 
-  /** Pairs with a computer and answers its id. Every other computer stays as it is; one that is paired again gets the new
-   * pairing in its own line once it is kept, and only then is told that the one before is not used any more. */
-  async pair(target: Target, code: string, deviceName: string, platform: "ios" | "android"): Promise<string> {
+  /** The paired computer that an address means, before anything is sent to it. */
+  known(target: Target & { name?: string | null }): string | null {
+    return this.store.idOf({ ...target, serverName: target.name ?? "" });
+  }
+
+  /** Pairs with a computer and answers its id and its name. Every other computer stays as it is; one that is paired again gets the new
+   * pairing in its own line once it is kept, and only then is told that the one before is not used any more. `signal` stops
+   * the wait for its answer; what it has answered is kept. */
+  async pair(target: Target, code: string, deviceName: string, platform: "ios" | "android", signal?: AbortSignal): Promise<{ id: string; name: string }> {
     if (!this.store.hasRoom({ ...target, serverName: "" })) {
       throw new RemoteError("SERVER", FULL);
     }
-    const answer = await askToPair(target, code, deviceName, platform, { fetchFn: this.options.fetchFn });
+    const answer = await askToPair(target, code, deviceName, platform, { fetchFn: this.options.fetchFn, signal, timeoutMs: PAIR_TIMEOUT_MS });
     const pairing: Pairing = {
       scheme: target.scheme,
       host: target.host,
@@ -246,7 +258,7 @@ export class Computers {
     if (open !== kept.current) {
       await this.run(() => this.store.select(open!)).catch(() => undefined);
     }
-    return id;
+    return { id, name: kept.computers.find((computer) => computer.id === id)?.name ?? pairing.serverName };
   }
 
   /** Forgets a pairing on this device, then tells that computer when it answers. Throws when the device could not forget it. */

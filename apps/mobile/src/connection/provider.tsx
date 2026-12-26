@@ -30,8 +30,10 @@ export interface ConnectionContextValue {
   /** The secure store does not answer: what is paired is not known. */
   unreadable: boolean;
   recentErrors: readonly DiagnosticError[];
-  /** Pairs with one more computer, or with one again, and answers its id. */
-  pair: (target: Target, code: string, deviceName: string, platform: "ios" | "android") => Promise<string>;
+  /** Pairs with one more computer, or with one again, and answers its id and its name. */
+  pair: (target: Target, code: string, deviceName: string, platform: "ios" | "android", signal?: AbortSignal) => Promise<{ id: string; name: string }>;
+  /** The id of the paired computer that an address means; null for a new one. */
+  known: (target: Target & { name?: string | null }) => string | null;
   /** Turns the app to a computer. */
   open: (id: string) => Promise<void>;
   forget: (id: string) => Promise<void>;
@@ -98,6 +100,7 @@ export function ConnectionProvider({ children, fetchFn, jitterFn = defaultJitter
       unreadable: phase === "unreadable",
       recentErrors: view.recentErrors,
       pair: (...asked) => computers.pair(...asked),
+      known: (target) => computers.known(target),
       open: (one) => computers.open(one),
       forget: (one) => computers.forget(one),
       rename: (one, name) => computers.rename(one, name),

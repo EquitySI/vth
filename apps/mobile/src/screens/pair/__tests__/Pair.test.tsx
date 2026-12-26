@@ -47,6 +47,8 @@ describe("Pair screen: address and typed code (Spec 30 section 12.8)", () => {
 
   const mockRouter = { replace: jest.fn(), push: jest.fn() };
   const mockPair = jest.fn();
+  const mockOpen = jest.fn();
+  const connected = (over: object = {}) => ({ pair: mockPair, open: mockOpen, known: () => null, pairing: null, computer: null, state: "unpaired", computers: [], ...over });
 
   afterEach(async () => {
     jest.useRealTimers();
@@ -55,10 +57,11 @@ describe("Pair screen: address and typed code (Spec 30 section 12.8)", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    mockPair.mockReset().mockResolvedValue(undefined);
+    mockPair.mockReset().mockResolvedValue({ id: "c_1", name: "workstation" });
+    mockOpen.mockReset().mockResolvedValue(undefined);
     (useRouter as jest.Mock).mockReturnValue(mockRouter);
     (useLocalSearchParams as jest.Mock).mockReturnValue({});
-    (useConnection as jest.Mock).mockReturnValue({ pair: mockPair, pairing: null, state: "unpaired", computers: [] });
+    (useConnection as jest.Mock).mockReturnValue(connected());
     (Linking.getInitialURL as jest.Mock).mockResolvedValue(null);
     (Linking as unknown as { __clearListeners: () => void }).__clearListeners();
   });
@@ -72,7 +75,7 @@ describe("Pair screen: address and typed code (Spec 30 section 12.8)", () => {
     await fireEvent.press(screen.getByRole("button", { name }));
   };
   const tick = async (label: string) => {
-    await fireEvent.press(screen.getByLabelText(label));
+    await fireEvent.press(screen.getByRole("checkbox", { name: new RegExp(label) }));
   };
   const enter = async (address: string, code: string) => {
     await type("Address shown on your PC", address);
@@ -113,7 +116,6 @@ describe("Pair screen: address and typed code (Spec 30 section 12.8)", () => {
     await enter("http://100.101.102.103:8765/pair", "abcd-efgh");
 
     expect(screen.getByText("Check that this is the address on your PC")).toBeTruthy();
-    expect(screen.getByText("100.101.102.103")).toBeTruthy();
     expect(screen.getByText("100.101.102.103:8765")).toBeTruthy();
     expect(screen.getByText("VPN")).toBeTruthy();
     expect(screen.getByText("ABCD-EFGH")).toBeTruthy();
@@ -128,13 +130,19 @@ describe("Pair screen: address and typed code (Spec 30 section 12.8)", () => {
       "ABCDEFGH",
       "Alex's phone",
       expect.any(String),
+      expect.any(AbortSignal),
     );
+    // The last step stays until the person goes on.
+    expect(screen.getByText("Paired with workstation")).toBeTruthy();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    await press("Open the Feed");
+    expect(mockOpen).toHaveBeenCalledWith("c_1");
     expect(mockRouter.replace).toHaveBeenCalledWith("/(tabs)");
   });
 
   it("locks the confirm step while the request is on its way", async () => {
-    let answer: () => void = () => undefined;
-    mockPair.mockReturnValue(new Promise<void>((resolve) => (answer = resolve)));
+    let answer: (paired: { id: string; name: string }) => void = () => undefined;
+    mockPair.mockReturnValue(new Promise((resolve) => (answer = resolve)));
     await open();
     await enter("10.0.0.5:8765", "ABCDEFGH");
     await press(PAIR);
@@ -145,7 +153,7 @@ describe("Pair screen: address and typed code (Spec 30 section 12.8)", () => {
     expect(screen.getByText("Pairing with the PC...")).toBeTruthy();
     expect(field("Name of this phone").props.editable).toBe(false);
     expect(screen.getByRole("button", { name: "Change the address or the code" })).toBeDisabled();
-    await act(async () => answer());
+    await act(async () => answer({ id: "c_1", name: "workstation" }));
   });
 
   it("goes back to the form with what was typed", async () => {
@@ -158,10 +166,10 @@ describe("Pair screen: address and typed code (Spec 30 section 12.8)", () => {
   });
 
   it.each([
-    ["the pc", "This is not the address shown on your PC"],
+    ["the pc", "This is not the address the computer shows"],
     [
       "https://10.0.0.5:8765/pair",
-      "Open the link from the PC's pair page so the app gets the certificate fingerprint",
+      "Open the link from the computer's pair page so the app gets the certificate fingerprint",
     ],
   ])("refuses %j under the address field and sends nothing", async (address, message) => {
     await open();
@@ -172,13 +180,20 @@ describe("Pair screen: address and typed code (Spec 30 section 12.8)", () => {
     expect(mockPair).not.toHaveBeenCalled();
   });
 
-  it("clears a wrong, used or expired code and says so under it", async () => {
-    mockPair.mockRejectedValue(new RemoteError("PAIR_CODE_INVALID", "invalid pairing code"));
+  it.each([
+    [{ answer: "PAIR_CODE_WRONG", tries_left: 4 }, "This code is wrong. Check it on the computer and type it again. 4 tries left."],
+    [{ answer: "PAIR_CODE_WRONG", tries_left: 0 }, "This code is wrong. Check it on the computer and type it again."],
+    [{ answer: "PAIR_CODE_USED", tries_left: 4 }, "This code was used already. Make a new one on the computer."],
+    [{ answer: "PAIR_CODE_EXPIRED", tries_left: 4 }, "This code has expired. Make a new one on the computer."],
+    // A computer with an older version does not say which.
+    [{}, "The code is wrong, used or expired. Make a new one on the computer."],
+  ])("clears a code that did not work and says why under it: %j", async (details, message) => {
+    mockPair.mockRejectedValue(new RemoteError("PAIR_CODE_INVALID", "invalid pairing code", 401, details as never));
     await open();
     await enter("10.0.0.5:8765", "ABCDEFGH");
     await press(PAIR);
 
-    expect(screen.getByText("The code is wrong, used or expired. Make a new one on the PC.")).toBeTruthy();
+    expect(screen.getByText(message)).toBeTruthy();
     expect(field("Code").props.value).toBe("");
     expect(field("Address shown on your PC").props.value).toBe("10.0.0.5:8765");
     expect(mockRouter.replace).not.toHaveBeenCalled();
@@ -191,7 +206,7 @@ describe("Pair screen: address and typed code (Spec 30 section 12.8)", () => {
     await enter("10.0.0.5:8765", "ABCDEFGH");
     await press(PAIR);
 
-    expect(screen.getByText("Too many wrong codes. Try again in 3 s.")).toBeTruthy();
+    expect(screen.getByText("Try again in 3 s.")).toBeTruthy();
     expect(screen.getByRole("button", { name: PAIR })).toBeDisabled();
     // The lock outlasts a step back.
     await press("Change the address or the code");
@@ -202,7 +217,7 @@ describe("Pair screen: address and typed code (Spec 30 section 12.8)", () => {
     await act(async () => {
       jest.advanceTimersByTime(1000);
     });
-    expect(screen.getByText("Too many wrong codes. Try again in 2 s.")).toBeTruthy();
+    expect(screen.getByText("Try again in 2 s.")).toBeTruthy();
     await act(async () => {
       jest.advanceTimersByTime(2000);
     });
@@ -218,19 +233,16 @@ describe("Pair screen: address and typed code (Spec 30 section 12.8)", () => {
     await enter("[fd7a:115c:a1e0::1]:8765", "ABCDEFGH");
     await press(PAIR);
 
-    expect(
-      screen.getByText(
-        "Cannot reach [fd7a:115c:a1e0::1]:8765. Is vth serve --remote running, and is this phone on the same network or VPN?",
-      ),
-    ).toBeTruthy();
+    expect(screen.getByText("Cannot reach [fd7a:115c:a1e0::1]:8765.")).toBeTruthy();
   });
 
   it("shows the server's message for a refused field", async () => {
-    mockPair.mockRejectedValue(new RemoteError("INVALID_REQUEST", "device_name must be 1 to 64 characters"));
+    mockPair.mockRejectedValue(new RemoteError("INVALID_REQUEST", "device_name must be 1 to 64 characters", 422));
     await open();
     await enter("10.0.0.5:8765", "ABCDEFGH");
     await press(PAIR);
 
+    expect(screen.getByText("The computer did not accept the pairing")).toBeTruthy();
     expect(screen.getByText("device_name must be 1 to 64 characters")).toBeTruthy();
   });
 
@@ -291,7 +303,7 @@ describe("Pair screen: address and typed code (Spec 30 section 12.8)", () => {
     (useLocalSearchParams as jest.Mock).mockReturnValue({ link: "http://malicious-site.example:8765/pair" });
     await open();
 
-    expect(screen.getByText("This is not a Vector Trading Harness pairing link")).toBeTruthy();
+    expect(screen.getByText("This is not a pairing link of Vector Trading")).toBeTruthy();
     expect(mockPair).not.toHaveBeenCalled();
   });
 
@@ -318,13 +330,14 @@ describe("Pair screen: address and typed code (Spec 30 section 12.8)", () => {
     await press(PAIR);
     expect(mockPair).not.toHaveBeenCalled();
 
-    await tick("I compared this fingerprint with the one shown on the PC.");
+    await tick("I compared this fingerprint with the one shown on the computer.");
     await press(PAIR);
     expect(mockPair).toHaveBeenCalledWith(
       { scheme: "https", host: "host", port: 8765, fp: FP },
       "ABCDEFGH",
       expect.any(String),
       expect.any(String),
+      expect.any(AbortSignal),
     );
   });
 
@@ -339,9 +352,39 @@ describe("Pair screen: address and typed code (Spec 30 section 12.8)", () => {
   });
 
   it("says so when the PC revoked this phone", async () => {
-    (useConnection as jest.Mock).mockReturnValue({ pair: mockPair, pairing: null, state: "unauthorized", computers: [pairedRow(GONE, { link: null, revokedAt: "2026-12-06T09:00:00Z" })] });
+    (useConnection as jest.Mock).mockReturnValue(connected({ computer: "dv_1", state: "unauthorized", computers: [pairedRow(GONE, { link: null, revokedAt: "2026-12-06T09:00:00Z" })] }));
     await open();
 
     expect(screen.getByText("This device was unpaired on the computer. Pair it again.")).toBeTruthy();
+  });
+
+  it("stops waiting when the page is left, and says after a while that it still works", async () => {
+    jest.useFakeTimers();
+    mockPair.mockReturnValue(new Promise(() => undefined));
+    await open();
+    await enter("10.0.0.5:8765", "ABCDEFGH");
+    await press(PAIR);
+    await act(async () => {
+      jest.advanceTimersByTime(10_000);
+    });
+    expect(screen.getByText(/^Still working/)).toBeTruthy();
+    const signal = mockPair.mock.calls[0][4] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    await cleanup();
+    expect(signal.aborted).toBe(true);
+  });
+
+  it("adds a computer from a link while another one is open, and leads back to the app", async () => {
+    const row = pairedRow({ ...GONE, deviceId: "dv_2" });
+    (useConnection as jest.Mock).mockReturnValue(connected({ computer: "dv_2", state: "connected", computers: [row], known: () => "dv_2" }));
+    (useLocalSearchParams as jest.Mock).mockReturnValue({ link: "vtpair://10.0.0.5:8765?name=workstation" });
+    await open();
+    expect(screen.queryByText("This device is not paired yet")).toBeNull();
+    await type("Code", "ABCDEFGH");
+    await press("Next");
+    expect(screen.getByText("It is paired already, as workstation. The new pairing takes its place.")).toBeTruthy();
+    await press("Back");
+    expect(mockRouter.replace).toHaveBeenCalledWith("/(tabs)");
+    expect(mockPair).not.toHaveBeenCalled();
   });
 });
