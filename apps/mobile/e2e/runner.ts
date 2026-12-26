@@ -9,7 +9,7 @@
 // This file holds the order of the steps; the steps of each area are in a file of their own.
 import { activitySteps, alertSteps } from "./alerts";
 import { agentSteps } from "./agents";
-import { cancelSteps, chatStep, detachedStep, heldStep, newChatStep } from "./chat";
+import { cancelSteps, chatStep, detachedStep, heldStep, homeStep, newChatStep } from "./chat";
 import { milestone } from "./client";
 import { feedStep } from "./feed";
 import { liveSteps } from "./live";
@@ -36,6 +36,7 @@ async function main(): Promise<void> {
   }
   if (bot) {
     await agentSteps(phone, bot);
+    await homeStep(phone, bot);
   }
 
   const audit = auditStep(phone);

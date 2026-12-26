@@ -1,11 +1,40 @@
 {
-  "covered": ["../../src/api/reads.ts", "../../src/api/http.ts", "../../src/api/pairing.ts", "../../src/api/argv.ts", "../../src/screens/trading-shared/HaltSheet.tsx", "../../src/screens/trading-shared/haltModel.ts", "../../src/screens/trading-shared/useHalt.tsx", "../../src/screens/chat/Chat.tsx", "../../src/screens/chat/NewChat.tsx", "../../src/screens/chat/newChat.ts", "../../src/screens/chat/chat.ts", "../../src/design/primitives/chat.tsx", "../../src/screens/pair/Pair.tsx", "../../src/connection/provider.tsx", "../../app/_layout.tsx", "../../src/design/contract/appPrefs.ts"],
+  "covered": [
+    "../../src/api/reads.ts",
+    "../../src/api/http.ts",
+    "../../src/api/pairing.ts",
+    "../../src/api/argv.ts",
+    "../../src/screens/trading-shared/HaltSheet.tsx",
+    "../../src/screens/trading-shared/haltModel.ts",
+    "../../src/screens/trading-shared/useHalt.tsx",
+    "../../src/screens/chat/Chat.tsx",
+    "../../src/screens/chat/NewChat.tsx",
+    "../../src/screens/chat/newChat.ts",
+    "../../src/screens/chat/chat.ts",
+    "../../src/design/primitives/composer.tsx",
+    "../../src/screens/pair/Pair.tsx",
+    "../../src/connection/provider.tsx",
+    "../../app/_layout.tsx",
+    "../../src/design/contract/appPrefs.ts",
+    "../../src/screens/chat/openChats.ts",
+    "../../src/screens/chat/localTurns.ts",
+    "../../src/screens/chat/send.ts",
+    "../../src/screens/chat/client.ts",
+    "../../src/screens/chat/ChatDialogs.tsx",
+    "../../src/screens/chat/composerModel.ts",
+    "../../src/screens/chat/__tests__/followUpsWorld.ts",
+    "tla/**",
+    "saved/followUps/**"
+  ],
   "prepare": [
     {"command": {"run": ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], "dir": "../.."}, "inputs": ["../../package-lock.json"]}
   ],
-  "compile": [{"run": ["npx", "tsc", "--noEmit"], "dir": "../.."}],
+  "compile": [
+    {"run": ["npx", "tsc", "--noEmit"], "dir": "../.."}
+  ],
   "tests": [
-    {"command": {"run": ["npx", "jest", "--verbose", "src/api/__tests__/repeat.test.ts", "src/screens/trading-shared/__tests__/HaltSheet.test.tsx", "src/screens/feed/__tests__/FeedHalt.test.tsx", "src/design/primitives/__tests__/composer.test.tsx", "src/screens/chat/__tests__/Chat.test.tsx", "src/screens/chat/__tests__/NewChat.test.tsx", "src/screens/app-shell/__tests__/rootLayout.test.tsx", "src/design/contract/__tests__/appPrefs.test.ts"], "dir": "../.."}, "results": {"pass": "✓ {test}\\b", "fail": "✕ {test}\\b"}, "only": ["-t", "{test}"], "files": ["../../src/api/__tests__/repeat.test.ts", "../../src/screens/trading-shared/__tests__/HaltSheet.test.tsx", "../../src/screens/feed/__tests__/FeedHalt.test.tsx", "../../src/design/primitives/__tests__/composer.test.tsx", "../../src/screens/chat/__tests__/Chat.test.tsx", "../../src/screens/chat/__tests__/NewChat.test.tsx", "../../src/screens/app-shell/__tests__/rootLayout.test.tsx", "../../src/design/contract/__tests__/appPrefs.test.ts"], "timeout": 600}
+    {"command": {"run": ["npx", "jest", "--verbose", "src/api/__tests__/repeat.test.ts", "src/screens/trading-shared/__tests__/HaltSheet.test.tsx", "src/screens/feed/__tests__/FeedHalt.test.tsx", "src/design/primitives/__tests__/composer.test.tsx", "src/screens/chat/__tests__/Chat.test.tsx", "src/screens/chat/__tests__/NewChat.test.tsx", "src/screens/app-shell/__tests__/rootLayout.test.tsx", "src/design/contract/__tests__/appPrefs.test.ts", "src/screens/chat/__tests__/openChats.test.ts", "src/screens/chat/__tests__/renewHome.test.tsx"], "dir": "../.."}, "results": {"pass": "✓ {test}\\b", "fail": "✕ {test}\\b"}, "only": ["-t", "{test}"], "files": ["../../src/api/__tests__/repeat.test.ts", "../../src/screens/trading-shared/__tests__/HaltSheet.test.tsx", "../../src/screens/feed/__tests__/FeedHalt.test.tsx", "../../src/design/primitives/__tests__/composer.test.tsx", "../../src/screens/chat/__tests__/Chat.test.tsx", "../../src/screens/chat/__tests__/NewChat.test.tsx", "../../src/screens/app-shell/__tests__/rootLayout.test.tsx", "../../src/design/contract/__tests__/appPrefs.test.ts", "../../src/screens/chat/__tests__/openChats.test.ts", "../../src/screens/chat/__tests__/renewHome.test.tsx"], "timeout": 600},
+    {"command": {"run": ["npx", "jest", "--verbose", "src/screens/chat/__tests__/followUps.rules.test.ts"], "dir": "../.."}, "results": {"pass": "✓ {test}\\b", "fail": "✕ {test}\\b"}, "only": ["-t", "{test}"], "files": ["../../src/screens/chat/__tests__/followUps.rules.test.ts"], "timeout": 1800}
   ],
   "rules": [
     {"id": "REPEAT-R1", "rule": "A request that changes something, or that the list of reads does not name, goes out exactly once, whatever fails.", "source": "FINAL-49 (issue 1148), point 1", "allowed": "`connectors halt`, connection lost: 1 request, then the failure is shown", "refused": "the same halt: 2 requests", "tests": ["REPEAT-R1"]},
@@ -19,6 +48,15 @@
     {"id": "NEWCHAT-R1", "rule": "One press on Send makes one chat with one message; two quick taps are one press, and the app sends nothing again by itself.", "source": "PH-03 (issue 1162), rules on every new screen: two quick taps on Send", "allowed": "taps in one frame: 1 `chat send --new`; the connection lost: still 1", "refused": "the same: 2 chats", "tests": ["NEWCHAT-R1"]},
     {"id": "NEWCHAT-R2", "rule": "A new chat that did not start keeps what was written, and is called not confirmed whenever the message may have reached the computer.", "source": "PH-03 (issue 1162), New chat: a refusal keeps the text", "allowed": "refused: `The chat did not start`, the text in the box; NETWORK: `The computer did not confirm the chat`, the text in the box", "refused": "refused: an empty box; or NETWORK: `The chat did not start`", "tests": ["NEWCHAT-R2"]},
     {"id": "NEWCHAT-R3", "rule": "The reply of a new chat runs to its end in the chat that opens, and going back to the list does not stop it.", "source": "PH-03 (issue 1162), rules on every new screen: its reply runs to the end", "allowed": "the chat opens, the list opens: 0 stops, the reply in the chat", "refused": "the same: 1 stop, or a chat without the reply", "tests": ["NEWCHAT-R3"]},
+    {"id": "QUEUE-R1", "rule": "A turn has one sender: a text goes only after a read, asked after the last turn of this app ended, says that no turn of the chat runs.", "source": "issue 1163 (PH-04), the follow-ups", "allowed": "another device's turn runs: 0 sends; it is over: 1 send", "refused": "another device's turn runs: 1 send", "tests": ["QUEUE-R1"], "tla": {"model": "followUps", "properties": ["QUEUE_R1"], "off": {"AskFirst": "FALSE"}}},
+    {"id": "QUEUE-R2", "rule": "The texts go in the order of the list; only one the person picked goes before the others.", "source": "issue 1163 (PH-04), the follow-ups", "allowed": "texts 1, 2, 3, Send now on 3: 1, 3, 2", "refused": "texts 1, 2, 3: 1, 3, 2", "tests": ["QUEUE-R2"], "tla": {"model": "followUps", "properties": ["QUEUE_R2"], "off": {"InOrder": "FALSE"}}},
+    {"id": "QUEUE-R3", "rule": "A text that reached the PC, or may have, is never sent again by the app, also after a dropped connection or a restart.", "source": "issue 1163 (PH-04), the follow-ups", "allowed": "the connection drops before the PC answered: 1 send, and the person may send it again", "refused": "the same story: the app sends it a second time", "tests": ["QUEUE-R3"], "tla": {"model": "followUps", "properties": ["QUEUE_R3"], "off": {"SetApart": "FALSE"}}},
+    {"id": "QUEUE-R4", "rule": "Stop, or a turn that failed, pauses the list: nothing goes until the person presses Resume or Send now, or writes a new text, which goes alone.", "source": "issue 1163 (PH-04), the follow-ups", "allowed": "2 texts wait, Stop: 0 sends; Resume: 2 sends", "refused": "2 texts wait, Stop: 1 send", "tests": ["QUEUE-R4"], "tla": {"model": "followUps", "properties": ["QUEUE_R4"], "off": {"Hold": "FALSE"}}},
+    {"id": "QUEUE-R5", "rule": "No text is lost: it waits, is on its way, is shown as not confirmed, or is at the PC, until the person takes it away or the app is closed.", "source": "issue 1163 (PH-04), the follow-ups", "allowed": "the PC refuses text 1: it is the first of the list again", "refused": "the PC refuses text 1: the list is empty", "tests": ["QUEUE-R5"], "tla": {"model": "followUps", "properties": ["QUEUE_R5"], "off": {"PutBack": "FALSE"}}},
+    {"id": "QUEUE-R6", "rule": "A list that is not paused gets on: every text in it goes sooner or later.", "source": "issue 1163 (PH-04), the follow-ups", "allowed": "the PC is busy at 3 reads and free at the 4th: 1 send", "refused": "the PC is busy at the first read: 0 sends for ever", "tests": ["QUEUE-R6"], "tla": {"model": "followUps", "properties": ["QUEUE_R6"], "off": {"AskAgain": "FALSE"}}},
+    {"id": "QUEUE-R7", "rule": "A chat has one list and one sender on the device: two open screens of it, and a new chat's first message with the follow-ups after it, use the same.", "source": "issue 1163 (PH-04), one sender per turn", "allowed": "the chat open twice, a text on each: 1 send, and the second after the first reply ended", "refused": "the same: 2 sends while the first reply runs", "tests": ["QUEUE-R7"]},
+    {"id": "RENEW-R1", "rule": "Renew Home asks first. One confirmation sends one renewal, which names the Home that is open; two quick taps are one press, and the app never sends it again by itself.", "source": "issue 1163 (PH-04), Renew Home", "allowed": "2 taps in one frame, then the connection drops: 1 `chat sessions renew --bot chief --if-home s_home`", "refused": "the same: 2 renewals, or one without `--if-home`", "tests": ["RENEW-R1"]},
+    {"id": "RENEW-R2", "rule": "A renewal that may have reached the computer is called not confirmed; one the computer refused shows its message.", "source": "issue 1163 (PH-04), Renew Home", "allowed": "NETWORK: `The computer did not confirm the new Home`; BOT_CONFLICT: `Home was not renewed` and the computer's message", "refused": "NETWORK: `Home was not renewed`", "tests": ["RENEW-R2"]},
     {"id": "PAIR-R1", "rule": "A wrong code says so on the form, by link and by typing.", "source": "FINAL-39 (issue 1130), point 1", "allowed": "wrong code: the form with the message", "refused": "wrong code: the form without it", "tests": ["PAIR-R1"]},
     {"id": "PAIR-R2", "rule": "After a revoke Pair says that the PC unpaired the phone, however it was paired and whichever request learns it.", "source": "FINAL-39 (issue 1130), point 2", "allowed": "revoked, the next poll answers 401: Pair with the message", "refused": "the same: Pair without it", "tests": ["PAIR-R2"]},
     {"id": "NAV-R1", "rule": "A check of the connection after the first one keeps the open screen, and a pairing link opened meanwhile opens Pair.", "source": "FINAL-39 (issue 1130), scope added on _layout.tsx", "allowed": "Research open, the app comes back: Research", "refused": "the same: Home", "tests": ["NAV-R1"]},
@@ -32,14 +70,25 @@
     {"id": "REPEAT-F4", "file": "../../src/api/http.ts", "find": "Promise.race([response.json(), stopped])", "replace": "Promise.race([response.json()])", "noticed_by": ["REPEAT-R3", "HALT-R1"]},
     {"id": "REPEAT-F5", "file": "../../src/api/http.ts", "find": ", connection: \"close\"", "replace": "", "noticed_by": ["REPEAT-R4"]},
     {"id": "HALT-F1", "file": "../../src/screens/trading-shared/HaltSheet.tsx", "find": "new Set([\"NETWORK\", ", "replace": "new Set([", "noticed_by": ["HALT-R2", "HALT-R1"]},
-    {"id": "SEND-F1", "file": "../../src/design/primitives/chat.tsx", "find": "Boolean(running && onStop) && !held", "replace": "Boolean(running && onStop)", "noticed_by": ["SEND-R1"]},
-    {"id": "SEND-F2", "file": "../../src/screens/chat/Chat.tsx", "find": "!active || running ||", "replace": "!active ||", "noticed_by": ["SEND-R1"]},
-    {"id": "SEND-F3", "file": "../../src/design/primitives/chat.tsx", "find": "const SEND_HOLD_MS = 800;", "replace": "const SEND_HOLD_MS = 5_000;", "noticed_by": ["SEND-R2"]},
+    {"id": "SEND-F1", "file": "../../src/design/primitives/composer.tsx", "find": "const SEND_HOLD_MS = 800;", "replace": "const SEND_HOLD_MS = 0;", "noticed_by": ["SEND-R1"]},
+    {"id": "SEND-F2", "file": "../../src/design/primitives/composer.tsx", "find": "if (!holding.current) {", "replace": "if (holding.current !== null) {", "noticed_by": ["SEND-R1"]},
+    {"id": "SEND-F3", "file": "../../src/design/primitives/composer.tsx", "find": "const SEND_HOLD_MS = 800;", "replace": "const SEND_HOLD_MS = 5_000;", "noticed_by": ["SEND-R2"]},
     {"id": "NEWCHAT-F1", "file": "../../src/screens/chat/NewChat.tsx", "find": "memory.read().starting || !data ||", "replace": "!data ||", "noticed_by": ["NEWCHAT-R1"]},
     {"id": "NEWCHAT-F2", "file": "../../src/screens/chat/NewChat.tsx", "find": "const OPEN_AFTER_MS = 800;", "replace": "const OPEN_AFTER_MS = 0;", "noticed_by": ["NEWCHAT-R1"]},
     {"id": "NEWCHAT-F3", "file": "../../src/screens/chat/newChat.ts", "find": "new Set([\"NETWORK\", ", "replace": "new Set([", "noticed_by": ["NEWCHAT-R2"]},
     {"id": "NEWCHAT-F4", "file": "../../src/screens/chat/NewChat.tsx", "find": "memory.write({ problem: error, starting: null })", "replace": "memory.write({ ...EMPTY_NEW_CHAT, problem: error })", "noticed_by": ["NEWCHAT-R2"]},
-    {"id": "NEWCHAT-F5", "file": "../../src/screens/chat/Chat.tsx", "find": "      here = false;\n      leave();", "replace": "      here = false;\n      reply.stop();", "noticed_by": ["NEWCHAT-R3"]},
+    {"id": "NEWCHAT-F5", "file": "../../src/screens/chat/openChats.ts", "find": "begin: (reply) => void add(reply.session, reply),", "replace": "begin: (reply) => (reply.stop(), void add(reply.session, reply)),", "noticed_by": ["NEWCHAT-R3"]},
+    {"id": "QUEUE-F1", "file": "../../src/screens/chat/composerModel.ts", "find": "if (action.busy !== false) {", "replace": "if (action.busy === null) {", "noticed_by": ["QUEUE-R1", "runs:followUps"]},
+    {"id": "QUEUE-F2", "file": "../../src/screens/chat/composerModel.ts", "find": "if (action.ticket !== state.asking || item === null) {", "replace": "if (state.asking === null || item === null) {", "noticed_by": ["QUEUE-R1", "runs:followUps"]},
+    {"id": "QUEUE-F3", "file": "../../src/screens/chat/composerModel.ts", "find": "(state.queue[0]?.id ?? null)", "replace": "(state.queue[state.queue.length - 1]?.id ?? null)", "noticed_by": ["QUEUE-R2", "runs:followUps"]},
+    {"id": "QUEUE-F4", "file": "../../src/screens/chat/composerModel.ts", "find": "const queue = end === \"refused\" ?", "replace": "const queue = end === \"refused\" || end === \"unsure\" ?", "noticed_by": ["QUEUE-R3", "runs:followUps"]},
+    {"id": "QUEUE-F5", "file": "../../src/screens/chat/composerModel.ts", "find": "hold: \"stopped\", picked: null", "replace": "hold: state.hold, picked: null", "noticed_by": ["QUEUE-R4", "runs:followUps"]},
+    {"id": "QUEUE-F6", "file": "../../src/screens/chat/composerModel.ts", "find": "end === \"refused\" ? [item, ...state.queue] : state.queue", "replace": "state.queue", "noticed_by": ["QUEUE-R5", "runs:followUps"]},
+    {"id": "QUEUE-F7", "file": "../../src/screens/chat/composerModel.ts", "find": "return ask(state, true);", "replace": "return same;", "noticed_by": ["QUEUE-R6", "runs:followUps"]},
+    {"id": "QUEUE-F8", "file": "../../src/screens/chat/openChats.ts", "find": "open: (session) => chats.get(session) ?? add(session),", "replace": "open: (session) => add(session),", "noticed_by": ["QUEUE-R7"]},
+    {"id": "RENEW-F1", "file": "../../src/screens/chat/Chat.tsx", "find": "if (!form || confirming.current) {", "replace": "if (!form) {", "noticed_by": ["RENEW-R1"]},
+    {"id": "RENEW-F2", "file": "../../src/api/argv.ts", "find": "\"renew\", \"--bot\", bot, \"--if-home\", home", "replace": "\"renew\", \"--bot\", bot", "noticed_by": ["RENEW-R1"]},
+    {"id": "RENEW-F3", "file": "../../src/screens/chat/chat.ts", "find": "new Set([\"NETWORK\", ", "replace": "new Set([", "noticed_by": ["RENEW-R2"]},
     {"id": "PAIR-F1", "file": "../../app/_layout.tsx", "find": "if (!checked && state === \"checking\")", "replace": "if (state === \"checking\")", "noticed_by": ["PAIR-R1", "NAV-R1"]},
     {"id": "PAIR-F2", "file": "../../src/connection/provider.tsx", "find": "    setUnauthorizedNotice(\"This phone was unpaired on the PC. Pair it again.\");\n", "replace": "", "noticed_by": ["PAIR-R2"]},
     {"id": "NAV-F1", "file": "../../app/_layout.tsx", "find": "pairing !== null && state !== \"unpaired\" && state !== \"unauthorized\"", "replace": "true", "noticed_by": ["NAV-R2"]},
@@ -47,6 +96,11 @@
     {"id": "PLACE-F2", "file": "../../src/design/contract/appPrefs.ts", "find": "[...new Set<PlaceId>([FIRST_PLACE, ...asked, ...DEFAULT_TABS])]", "replace": "[...new Set<PlaceId>([...asked, FIRST_PLACE, ...DEFAULT_TABS])]", "noticed_by": ["PLACE-R1"]}
   ],
   "assumptions": [
-    {"text": "iOS and Android name a dropped connection with the texts in `reads.ts`", "guard": {"none": "the texts come from the platforms; seen on the simulator and the emulator before the merge, and an unknown text only means that a read is not repeated"}}
+    {"text": "iOS and Android name a dropped connection with the texts in `reads.ts`", "guard": {"none": "the texts come from the platforms; seen on the simulator and the emulator before the merge, and an unknown text only means that a read is not repeated"}},
+    {"text": "another device starts no turn between the read and the text that follows it", "guard": {"none": "the PC takes a second text while a turn runs, and only the PC could refuse it; the app keeps the time between the two short"}},
+    {"text": "a text whose connection broke is at the PC, and its turn shows as running, before the next read is answered, or it never arrives", "guard": {"none": "only the PC could tell; the list waits for the person after such a break"}}
+  ],
+  "tla": [
+    {"name": "followUps", "dir": "tla", "module": "FollowUpsRules", "statements": ["tla/FollowUpsRules.tla"], "small": "small.cfg", "full": "full.cfg", "runs": {"record": {"run": ["env", "FOLLOW_UP_RUNS={out}", "npx", "jest", "src/screens/chat/__tests__/followUps.rules.test.ts", "-t", "the saved run"], "dir": "../.."}, "module": "FollowUpsRun", "config": "run.cfg", "damage": [{"run": "other_device", "do": "drop", "at": {"event": "again"}}, {"run": "calm", "do": "swap", "at": {"event": "answer"}}, {"run": "stop_pauses", "do": "change", "at": {"event": "stop"}, "set": {"held": false}}, {"run": "calm", "do": "double", "at": {"event": "take"}}], "saved": {"dir": "saved/followUps", "test": "the saved run"}}}
   ]
 }

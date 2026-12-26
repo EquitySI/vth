@@ -1,13 +1,17 @@
-// The chat: a reply, a cancelled one, one whose connection drops, and one that only the revoke stops.
+// The chat: a reply and the search that finds it, a cancelled one, one whose connection drops, Home that starts again, and one
+// that only the revoke stops.
 import { argv } from "../src/api/argv";
 import { RemoteError, unwrap } from "../src/api/errors";
 import { createHttpTransport } from "../src/api/http";
 import type { Target } from "../src/api/pairing";
 import type { CliEvent, Envelope, Transport } from "../src/api/transport";
-import type { ChatSession, SendResult } from "../src/api/types";
+import type { ChatSession, HarnessInfo, SendResult } from "../src/api/types";
 import { createChatsApi } from "../src/api/chats";
-import { harnessItems, isReady, pickHarness } from "../src/features/chat/harness";
+import { ApiError } from "../src/design/contract/common";
+import { createChatClient } from "../src/screens/chat/client";
 import { startChat } from "../src/screens/chat/newChat";
+import { initialTurn, reduce } from "../src/screens/chat/reducer";
+import { transcriptOf } from "../src/screens/chat/rows";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, delay, milestone, pairDevice, readSignal, type Phone } from "./client";
@@ -156,21 +160,12 @@ async function cancelCall(
 }
 
 export async function chatStep({ transport, chatText }: Phone): Promise<void> {
-  // The harness list as the phone's picker reads it (Spec 30 §6.10.9): `data.items`, every
-  // harness with its readiness, and the fake `claude` is the one the choice rule picks.
-  const harnesses = harnessItems(unwrap(await transport.run(argv.chatHarnessesList())));
-  check(harnesses.length >= 1, "chat harnesses list returned no data.items");
-  check(
-    harnesses.every((h) => "login_hint" in h && "last_turn" in h),
-    "a harness row has no login_hint or last_turn"
-  );
-  const claude = harnesses.find((h) => h.name === "claude");
-  check(claude !== undefined && isReady(claude), "the fake claude harness is not ready");
-  check(pickHarness(harnesses, "claude") === "claude", "the choice rule did not keep claude");
-  milestone("chat: harnesses list ok", {
-    total: harnesses.length,
-    ready: harnesses.filter(isReady).map((h) => h.name),
-  });
+  // The harness list as the model sheet reads it (Spec 30 §6.10.9): every harness with its readiness.
+  const client = createChatClient(transport);
+  const harnesses = await client.harnesses();
+  const ready = harnesses.filter((harness) => harness.state === "ready").map((harness) => harness.id);
+  check(ready.includes("claude"), "the fake claude harness is not ready");
+  milestone("chat: harnesses list ok", { total: harnesses.length, ready });
 
   const chat = await sendChat(transport, chatText, "claude");
   check(chat.callId !== null, "chat send had no call id");
@@ -204,10 +199,27 @@ export async function chatStep({ transport, chatText }: Phone): Promise<void> {
   });
 
   // After a good turn the harness row carries it, so the phone can show readiness.
-  const after = harnessItems(unwrap(await transport.run(argv.chatHarnessesList())));
+  const { items: after } = unwrap((await transport.run(argv.chatHarnessesList())) as Envelope<{ items: HarnessInfo[] }>);
   const lastTurn = after.find((h) => h.name === "claude")?.last_turn;
   check(lastTurn?.ok === true, "the claude harness row has no good last_turn after the send");
   milestone("chat: harness last_turn ok", { ok: lastTurn.ok, code: lastTurn.code });
+
+  // The open chat: its messages, and that nothing runs in it any more.
+  const chatNow = await client.open(sentSession);
+  check(
+    chatNow.messages.map((message) => message.role).join() === "user,assistant",
+    "the open chat does not hold the question and the answer"
+  );
+  check(!(await client.working(sentSession)), "a chat whose turn is over reads as working");
+
+  // The sheet that switches the chat finds it by a word of a message.
+  const hits = await client.search(chatText);
+  const hit = hits.find((found) => found.session_id === sentSession);
+  check(hit !== undefined, "the search through the messages did not find the chat");
+  check(hit.snippet.includes(chatText), "the hit does not show the line with the words");
+  check(new Set(hits.map((found) => found.session_id)).size === hits.length, "the search gave a chat twice");
+  check((await client.search(`${chatText} nowhere`)).length === 0, "the search found words nobody wrote");
+  milestone("chat_search", { session_id: sentSession, hits: hits.length });
 }
 
 /** A new chat with a chosen harness, model and level, the way New chat makes it: one call, and one chat after it. */
@@ -353,14 +365,51 @@ export async function detachedStep({ home, target, transport, deviceName, platfo
   });
 }
 
+/** Renew Home, as the menu of the Home chat sends it: once for the Home that was open, and refused when it is no longer it. */
+export async function homeStep({ transport }: Phone, bot: string): Promise<void> {
+  const client = createChatClient(transport);
+  const { session: home } = unwrap(
+    (await transport.run(["chat", "sessions", "home", "--bot", bot])) as Envelope<{ session: ChatSession }>
+  );
+  const renewed = await client.renewHome(bot, home.id);
+  check(renewed.home && renewed.id !== home.id, "Renew Home did not start another Home");
+  let refused: string | null = null;
+  try {
+    await client.renewHome(bot, home.id);
+  } catch (error) {
+    refused = error instanceof ApiError ? error.view.code : String(error);
+  }
+  check(refused === "BOT_CONFLICT", `a second renewal of the same Home ended with ${refused}`);
+  const homes = (await client.sessions()).filter((session) => session.bot_id === bot && session.home);
+  check(homes.length === 1 && homes[0].id === renewed.id, "the agent has another Home than the renewed one");
+  milestone("chat_home", { previous: home.id, home: renewed.id, second: refused });
+}
+
 /** The id of the call it leaves running. */
 export async function heldStep({ transport, slowText }: Phone): Promise<string> {
-  // A detached call with nobody attached that only the revoke can stop (Spec 30 section 11.7).
-  const held = startDetachedChat(transport, `${slowText} hold`, "claude");
+  // A detached call with nobody attached that only the revoke can stop (Spec 30 section 11.7). Before it waits, the agent
+  // thinks and runs a tool: the rows the open chat draws of that, in words, with no command and no path of the PC.
+  const text = `${slowText} hold`;
+  const held = startDetachedChat(transport, text, "claude");
   await held.waitForFirstDelta();
   const heldId = await held.callId;
   check(heldId !== null, "the held stream had no call id");
+  const turn = held.events.reduce((before, event) => reduce(before, event), initialTurn(null));
+  check(turn.sessionId !== null, "the held stream did not name its chat");
+  const rows = transcriptOf({
+    messages: [],
+    stored: [],
+    turns: [{ id: "held", text, after: null, turn, end: null }],
+    author: { id: "claude", name: "Claude" },
+    bots: [],
+  });
+  const thought = rows.find((row) => row.kind === "reasoning");
+  const tool = rows.find((row) => row.kind === "tool");
+  check(thought?.kind === "reasoning" && thought.text.includes("BTC/USDT"), "the held turn has no thought");
+  check(tool?.kind === "tool" && tool.title === "Ran a command" && tool.status === "done", "the held turn has no tool row");
+  check(!/\/home\/|--limit/.test(JSON.stringify(rows)), "a row of the held turn shows a path or a command of the PC");
+  check(await createChatClient(transport).working(turn.sessionId), "a chat whose turn runs does not read as working");
   held.drop();
-  milestone("chat_held", { call_id: heldId });
+  milestone("chat_held", { call_id: heldId, rows: rows.map((row) => row.kind) });
   return heldId;
 }

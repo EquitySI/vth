@@ -88,6 +88,15 @@ if "-p" in args:
 print(json.dumps({"type": "system", "subtype": "init", "session_id": "sess-mobile-e2e"}), flush=True)
 if " gate" in prompt or " hold" in prompt or " work" in prompt:
     # Detached chat (Spec 30 section 11): wait for a file the runner writes (gate) or never (hold).
+    if " hold" in prompt:
+        # Before it waits: a thought and a finished tool call, with a path and a command the phone never shows.
+        print(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "thinking", "thinking": "I look at /home/e2e/paper.csv, then BTC/USDT."},
+            {"type": "tool_use", "id": "t1", "name": "Bash",
+             "input": {"command": "vth runs list --limit 5"}}]}}), flush=True)
+        print(json.dumps({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t1",
+             "content": "/home/e2e/runs.csv: 5 rows"}]}}), flush=True)
     print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
         "delta": {"type": "text_delta", "text": "wait "}}}), flush=True)
     gate = @GATE@ if " gate" in prompt else @HOLD@ if " hold" in prompt else @WORK@
@@ -670,6 +679,15 @@ def _check_new_chat(home: Path, milestones: dict[str, Any]) -> None:
     if chosen != (made.get("harness"), made.get("model"), made.get("reasoning")):
         raise E2EFailure(f"the new chat of the phone answers with {chosen}")
     print(f"  feed: read; new chat: {' '.join(map(str, chosen))}")
+    if not (milestones.get("chat_search") or {}).get("hits"):
+        raise E2EFailure("the search through the messages found no chat")
+    renewed = milestones.get("chat_home") or {}
+    homes = {item["id"]: item["home"] for item in rows if item["bot_id"] == E2E_BOT_ID}
+    if homes.get(str(renewed.get("home"))) is not True:
+        raise E2EFailure(f"the PC has another Home than the phone renewed: {renewed}")
+    if homes.get(str(renewed.get("previous")), False) is not False:
+        raise E2EFailure(f"the old Home still is the Home: {renewed}")
+    print("  chat: found by a word of a message; Home renewed once, the second time refused")
 
 
 def _check_detached(home: Path, milestones: dict[str, Any]) -> None:
@@ -677,8 +695,11 @@ def _check_detached(home: Path, milestones: dict[str, Any]) -> None:
     detached = milestones.get("chat_detached")
     if not detached or detached.get("other_device") != "CALL_NOT_FOUND":
         raise E2EFailure("the runner did not re-attach to a detached chat call")
-    if "chat_held" not in milestones:
+    held = milestones.get("chat_held")
+    if not held:
         raise E2EFailure("the runner did not leave a detached call running for the revoke")
+    if not {"reasoning", "tool"} <= set(held.get("rows") or []):
+        raise E2EFailure(f"the held call gave the phone no thought or no tool row: {held}")
     audit = home / "remote" / "audit.log"
     deadline = time.monotonic() + 15.0
     while True:
@@ -701,7 +722,7 @@ def _check_detached(home: Path, milestones: dict[str, Any]) -> None:
     print(
         f"  detached chat: re-attached after seq {detached['after']}, "
         f"{detached['replayed']} events replayed; another device got CALL_NOT_FOUND; "
-        "the revoke stopped the held call"
+        "the held call gave a thought and a tool row; the revoke stopped it"
     )
 
 

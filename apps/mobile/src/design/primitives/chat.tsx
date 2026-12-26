@@ -4,9 +4,7 @@ import * as Clipboard from "expo-clipboard";
 import { borderWidth, layout, radius, space, target } from "../tokens/tokens";
 import { Icon } from "./icons";
 import { KeyboardRoom } from "./keyboard";
-import { isAppAddress, openInApp } from "./richparse";
 import { InkContext, size as scale, useColors, weight as weights } from "./theme";
-import { AsText } from "./words";
 
 // The pieces of a conversation beside its rows (message, toolcall, transcript...) and its message box (composer).
 
