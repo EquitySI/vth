@@ -15,9 +15,11 @@ import functools
 import json
 import multiprocessing
 import os
+import pickle
 import shutil
 import signal
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -39,13 +41,12 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from typer.testing import CliRunner
 
+from tests.python.test_caller_file_reads import CHILD, TERMINAL, VTH, _env, _local
 from vector_trading import _core
-from vector_trading.cli.commands.live import _session_text
 from vector_trading.cli.main import app as cli_app
 from vector_trading.connectors import demo_guard, registry
 from vector_trading.connectors.credentials import AccountDocument, FileStore
 from vector_trading.connectors.errors import (
-    AuthRequired,
     ConnectorConfigError,
     ConnectorError,
     ConstraintViolation,
@@ -56,7 +57,7 @@ from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import Environment, OrderRequest, OrderType, Side
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.connectors.venues.binance import wire as binance_wire
-from vector_trading.connectors.venues.binance.testing import BinanceMock
+from vector_trading.connectors.venues.binance.testing import BinanceMock, Recorded
 from vector_trading.connectors.venues.binance.testing import ContractCase as BinanceCase
 from vector_trading.connectors.venues.binance.wire import venue_client_order_id
 from vector_trading.connectors.venues.dnse import wire as dnse_wire
@@ -64,8 +65,18 @@ from vector_trading.connectors.venues.dnse.testing import ContractCase as DnseCa
 from vector_trading.connectors.venues.dnse.testing import DnseMock
 from vector_trading.errors import ConfigError
 from vector_trading.services import data as data_service
-from vector_trading.services import live, live_process, live_session, live_session_base, paper
+from vector_trading.services import (
+    follows,
+    live,
+    live_process,
+    live_session,
+    live_session_base,
+    live_wait,
+    paper,
+)
 from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.live_journal import Journal
+from vector_trading.services.live_want import Want
 from vector_trading.services.settings import load_settings
 from vector_trading.services.strategies import db as strategy_db
 from vector_trading.services.strategies import evidence
@@ -112,6 +123,12 @@ class World:
         }
         self.key = KEY
         self.ahead = timedelta(0)
+        #: What the runner slept without real time passing, in seconds.
+        self.slept = 0.0
+        self.changes: list[live_session.Change] = []
+        #: What happens when, while :meth:`play` runs the session: nothing sleeps for real then.
+        self.story: dict[datetime, Callable[[], None]] | None = None
+        self.feeding = True
         self.bars: list[datetime] = [T0 - HOUR * n for n in range(3, 0, -1)]
         self.now = T0 - timedelta(minutes=30)
         #: Called with each request before the venue answers it.
@@ -125,6 +142,19 @@ class World:
 
     def clock(self) -> datetime:
         return self.now + self.ahead
+
+    def monotonic(self) -> float:
+        return time.monotonic() + self.slept
+
+    def sleep(self, seconds: float) -> None:
+        """A poll of a test is slept; a pause of a session only moves the two clocks."""
+        if self.story is not None:
+            return self._pass(max(seconds, 20.0))  # a busy PC sleeps longer
+        if seconds > 0.05:
+            self.slept += seconds
+            self.ahead += timedelta(seconds=seconds)
+            seconds = 0.0005
+        time.sleep(seconds)
 
     # -- the venue --
 
@@ -158,8 +188,9 @@ class World:
         """The bar of every order that reached the venue: each must be in the send journal."""
         kept = self.service(lambda: True).send_journal(self.key).read()
         names = {venue_client_order_id(name): name for name in kept}
+        sent = [names[order] for order in self.sends()] if self.key == KEY else list(kept)
         prefix = self.key.replace(":", "-") + "-"
-        return [int(names[sent].removeprefix(prefix).split("-")[0]) for sent in self.sends()]
+        return [int(name.removeprefix(prefix).split("-")[0]) for name in sent]
 
     # -- the data --
 
@@ -214,8 +245,8 @@ class World:
         )
         return replace(base, **changes)
 
-    def run(self, **changes: Any) -> dict[str, Any]:
-        """``live start`` in this thread."""
+    def run(self, comeback: bool = False, **changes: Any) -> dict[str, Any]:
+        """``live start`` in this thread, or the return of its session."""
         return live_session.start(
             self.settings,
             self.options(**changes),
@@ -224,6 +255,10 @@ class World:
             emit=lambda name, payload: self.events.append((name, payload)),
             gone=lambda: self.gone,
             clock=self.clock,
+            monotonic=self.monotonic,
+            sleep=self.sleep,
+            comeback=comeback,
+            on_change=self.changes.append,
         )
 
     def start(self, **changes: Any) -> None:
@@ -279,6 +314,45 @@ class World:
     def stop(self) -> dict[str, Any]:
         return live_session.stop(self.settings, self.key, clock=self.clock)
 
+    def _pass(self, seconds: float) -> None:
+        """Time passes: each hour brings its bar two minutes later, and the story goes on."""
+        until = self.clock() + timedelta(seconds=seconds)
+        while self.story:
+            bar = self.bars[-1] + HOUR
+            due = min([*self.story, *([bar + timedelta(minutes=2)] if self.feeding else [])])
+            if due > until:
+                break
+            self._to(max(due, self.clock()))
+            if due in self.story:
+                self.story.pop(due)()
+            else:
+                self.bars.append(bar)
+                self._write_bars()
+        self._to(until)
+
+    def _to(self, moment: datetime) -> None:
+        self.slept += (moment - self.clock()).total_seconds()
+        self.ahead += moment - self.clock()
+
+    def play(self, end: str, story: Any = (), **changes: Any) -> dict[str, Any]:
+        """Run a session in this thread until ``end``, a time ``HH:MM`` of the first day, with a new
+        bar each hour. ``story`` holds pairs of a time and what happens then."""
+        self.cancel = _core.CancelToken()
+        self.story = {at(moment): act for moment, act in story}
+        self.story[at(end)] = self.cancel.cancel
+        try:
+            return self.run(**{"poll": 60.0, **changes})
+        finally:
+            self.story = None
+
+    def told(self) -> list[tuple[str, str | None]]:
+        """The kinds and reasons (or codes) of the changes that the session told."""
+        return [(change.kind, change.reason or change.code) for change in self.changes]
+
+    def hours(self) -> list[int]:
+        """The hour of the bar of every order that reached the venue."""
+        return [(epoch - int(T0.timestamp())) // 3600 for epoch in self.epochs()]
+
     def document(self) -> AccountDocument:
         connector, _, account = self.key.partition(":")
         found = self.store.load(connector, account)
@@ -288,6 +362,13 @@ class World:
     @property
     def files(self) -> live_session_base.Files:
         return live_session_base.Files(self.home, live_session.AccountRef.parse(self.key))
+
+
+def at(text: str) -> datetime:
+    """``HH:MM`` of the first day; ``-HH:MM`` of the day before."""
+    hours, _, minutes = text.lstrip("-").partition(":")
+    day = T0 - timedelta(days=1) if text.startswith("-") else T0
+    return day + timedelta(hours=int(hours), minutes=int(minutes))
 
 
 @functools.lru_cache
@@ -426,18 +507,15 @@ def test_a_bar_older_than_two_intervals_is_left(world: World) -> None:
 
 
 def test_a_bar_that_live_run_already_sent_is_left(world: World) -> None:
+    async def by_hand() -> None:
+        async with world.service(lambda: False) as service:
+            await orders_of(service, KEY, world.bars[-1] + HOUR, 1)
+
+    asyncio.run(by_hand())
     world.start()
-    world.on_request = lambda request: None
-    bar = world.bars[-1] + HOUR
-    world.service(lambda: False).send_journal(KEY).reserve(
-        live.client_order_id(live_session.AccountRef.parse(KEY), bar, "BTCUSDT", 1),
-        world.clock(),
-        Decimal("1"),
-        OrderRequest("x", "BTCUSDT", Side.BUY, OrderType.MARKET, Decimal("1")).to_dict(),
-    )
     world.settle(world.bar())
     world.stop()
-    assert world.sends() == []
+    assert len(world.sends()) == 1
     assert world.end()["bar"]["reason"] == "an order of it was already sent"
 
 
@@ -477,6 +555,9 @@ def test_liv_r1_one_bar_is_decided_and_sent_at_most_once(steps: list[str]) -> No
         def raised(self: Any, bar: datetime, exc: BaseException) -> None:
             raise exc
 
+        def failed_read(self: Any, errors: Any, *rest: Any) -> None:
+            raise next(iter(errors))
+
         def on_request(request: httpx.Request) -> None:
             if dying["at"] == "die before":
                 raise Died
@@ -488,6 +569,7 @@ def test_liv_r1_one_bar_is_decided_and_sent_at_most_once(steps: list[str]) -> No
         patch.setattr(live, "run_live", spy)
         patch.setattr(live_session._Runner, "_finish", finish)
         patch.setattr(live_session._Runner, "_raised", raised)
+        patch.setattr(live_session._Runner, "_failed_read", failed_read)
         world.on_request = on_request
         world.start()
         for step in steps:
@@ -549,7 +631,7 @@ def test_liv_r2_nothing_is_sent_after_a_stop(at: int, how: str) -> None:
         ended = world.end()
         after = world.reached[seen["stopped at"] :]
         assert seen["stopped at"] and "POST /api/v3/order" not in after, after
-        assert ended["state"] == "stopped" and ended["bar"]["state"] != "deciding"
+        assert ended["state"] == "stopped" and (ended["bar"] or {}).get("state") != "deciding"
         code = "LIVE_SESSION_HALTED" if how == "halt" else "LIVE_SESSION_STOPPED"
         assert ended["stop"]["code"] == code
 
@@ -812,36 +894,99 @@ UNKNOWN: dict[str, Callable[[httpx.Request], httpx.Response]] = {
     "an empty answer": _answer(200, b""),
     "not JSON": _answer(200, b"<html>"),
     "a list": _answer(200, b"[]"),
-    "no status": _answer(200, b'{"orderId": 1}'),
-    "a word nobody knows": _answer(200, b'{"orderId": 1, "status": "WAT", "symbol": "BTCUSDT"}'),
     "a server error": _answer(500, b"{}"),
     "a gateway error": _answer(503, b""),
     "an odd status": _answer(302, b""),
 }
 
 
+ODD: dict[str, Callable[[], BaseException]] = {
+    "a bug": lambda: RuntimeError("x"),
+    "no key": lambda: KeyError("x"),
+    "a code nobody knows": lambda: live_session.SessionRefused("SOMETHING_NEW", "x"),
+    "a wrong field": lambda: ConnectorConfigError("x", field="qty"),
+    "a duplicate": lambda: live_session.SessionRefused("ORDER_DUPLICATE", "x"),
+}
+
+
 @rule
-@given(name=st.sampled_from(sorted(UNKNOWN)), bars=st.integers(min_value=0, max_value=2))
-def test_liv_r5_an_answer_nobody_can_read_ends_the_session(name: str, bars: int) -> None:
-    """LIV-R5: the venue answers an order with neither a success nor a known error."""
-    with a_world() as world:
+@given(
+    name=st.sampled_from(sorted(ODD)),
+    bars=st.integers(min_value=0, max_value=2),
+    sent=st.booleans(),
+    told=st.booleans(),
+)
+def test_liv_r5_an_error_nobody_knows_ends_the_session(
+    name: str, bars: int, sent: bool, told: bool
+) -> None:
+    """LIV-R5: an error outside the table of LIV-R8, before or after an order reached the venue,
+    raised by the decision or told by its report. The session is over and sends nothing more."""
+    with a_world() as world, pytest.MonkeyPatch.context() as patch:
         world.start()
         for _ in range(bars):
             world.settle(world.bar())
-        real = world.handler
+        real, error = live.run_live, ODD[name]()
 
-        def handler(request: httpx.Request) -> httpx.Response:
-            answer = real(request)
-            return UNKNOWN[name](request) if request.method == "POST" else answer
+        async def broken(*args: Any, **kwargs: Any) -> Any:
+            report = await real(*args, **kwargs) if sent else {"bar": live._iso(kwargs["bar"]),
+                "account": KEY, "dry_run": False, "orders": [], "errors": []}  # fmt: skip
+            if not told or not isinstance(error, ConnectorError):
+                raise error
+            return {**report, "errors": [{**error.to_dict(), "client_order_id": "x"}]}
 
-        world.handler = handler  # type: ignore[method-assign]
+        patch.setattr(live, "run_live", broken)
         world.bar()
         world.until(lambda: world.outcome is not None)
         ended = world.end()
         world.bar()
-        assert len(world.sends()) == bars + 1
+        assert len(world.sends()) == bars + sent
         assert ended["state"] == "stopped" and ended["stop"]["code"] == "LIVE_SESSION_ERROR"
-        assert ended["bar"]["state"] == "unsettled"
+
+
+@pytest.mark.parametrize("body", [b'{"orderId": 1}', b'{"orderId": 1, "status": "WAT"}'], ids=str)
+def test_an_order_at_the_venue_in_a_state_nobody_knows_ends_the_session(
+    world: World, body: bytes
+) -> None:
+    """The venue has the order, so there is nothing to settle; what it does there is not known."""
+    real = world.handler
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        answer = real(request)
+        return httpx.Response(200, content=body) if request.method == "POST" else answer
+
+    world.handler = handler  # type: ignore[method-assign]
+    ended = world.play("02:30")
+    assert (ended["stop"]["code"], ended["stop"]["cause"]) == ("LIVE_SESSION_ERROR", "REPORT")
+    assert ended["bar"]["state"] == "unsettled" and len(world.sends()) == 1
+
+
+@rule
+@given(
+    name=st.sampled_from(sorted(UNKNOWN)),
+    bars=st.integers(min_value=0, max_value=1),
+)
+def test_an_answer_nobody_can_read_is_settled_and_never_sent_again(name: str, bars: int) -> None:
+    """The venue answers an order with neither a success nor a known error: it is asked what became
+    of the order, the rest of the bar is dropped, and the next bar goes on with a new order."""
+    with a_world() as world:
+        odd, answered = bars + 1, []
+        real = world.handler
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            answer = real(request)
+            if request.method == "POST" and len(world.sends()) == odd:
+                answered.append(world.clock())
+                return UNKNOWN[name](request)
+            if answered and request.url.path == "/api/v3/order" and request.method == "GET":
+                answered.append(world.clock())
+            return answer
+
+        world.handler = handler  # type: ignore[method-assign]
+        ended = world.play(f"0{bars + 1}:30")
+        assert world.hours() == list(range(bars + 2)) and len(set(world.sends())) == bars + 2
+        assert answered[1] - answered[0] >= timedelta(seconds=90)
+        assert (ended["counts"]["failed"], ended["counts"]["decided"]) == (1, bars + 1)
+        assert ("waiting", "SETTLING") in world.told() and ("back", "SETTLING") in world.told()
 
 
 @pytest.mark.parametrize(
@@ -904,39 +1049,55 @@ def test_a_call_that_hangs_is_left_and_sends_nothing_later(world: World, blocks:
     else:
         world.on_request = on_request
     world.start(bar_timeout=0.5)
-    world.bar()
-    world.until(lambda: world.outcome is not None)
-    ended = world.end()
-    assert (ended["stop"]["code"], ended["bar"]["state"]) == ("LIVE_SESSION_TIMEOUT", "unsettled")
+    world.settle(world.bar())
+    bar = world.status()["bar"]
+    assert (bar["state"], bar["reason"]) == ("failed", "LIVE_SESSION_TIMEOUT")
     free.set()
     time.sleep(0.5)
-    assert world.sends() == []
+    assert world.sends() == [] and world.stop()["counts"]["failed"] == 1
 
 
-def test_a_bar_that_fails_before_an_order_goes_on_but_not_forever(world: World) -> None:
-    """No answer to a read: the next bar goes on; the third failure in a row ends the session."""
+def down(world: World, path: str = "/") -> Callable[[httpx.Request], None]:
+    """The venue answers nothing to a request whose path ends so."""
 
-    def down(request: httpx.Request) -> None:
-        if request.url.path.endswith("/account"):
-            world.mock.inject("unavailable")
+    def on_request(request: httpx.Request) -> None:
+        if request.url.path.endswith(path) or path == "/":
+            raise httpx.ConnectError("no way", request=request)
 
-    world.start()
-    world.on_request = down
-    world.settle(world.bar())
-    assert world.status()["bar"] == {
-        "at": "2026-01-01T00:00:00Z",
-        "state": "failed",
-        "reason": "VENUE_UNAVAILABLE",
-        "message": "Binance is unavailable (HTTP 503 (-1008))",
-    }
-    world.on_request = lambda request: None
-    world.settle(world.bar())
-    assert len(world.sends()) == 1
-    world.on_request = down
-    for _ in range(3):
-        world.settle(world.bar())
-    world.until(lambda: world.outcome is not None)
-    assert world.end()["stop"]["code"] == "LIVE_SESSION_FAILING" and len(world.sends()) == 1
+    return on_request
+
+
+def test_a_read_that_fails_in_a_decision_fails_the_bar_and_does_not_end_the_session(
+    world: World,
+) -> None:
+    """The account can be read and the price cannot: each bar is over and none is decided again, and
+    more than three of them do not end the session."""
+    world.on_request = down(world, "bookTicker")
+    ended = world.play("05:30", [("05:01", lambda: setattr(world, "on_request", lambda _: None))])
+    assert ended["stop"]["code"] == "LIVE_SESSION_STOPPED"
+    assert (ended["counts"]["failed"], ended["counts"]["decided"]) == (5, 1)
+    assert world.hours() == [5] and ("waiting", "VENUE") in world.told()
+
+
+@pytest.mark.parametrize("failed", ["rejected", "over its time"])
+def test_three_bars_in_a_row_with_a_refused_order_or_no_end_end_the_session(
+    world: World, monkeypatch: pytest.MonkeyPatch, failed: str
+) -> None:
+    async def hangs(*args: Any, **kwargs: Any) -> Any:
+        await asyncio.sleep(20)
+
+    if failed == "rejected":
+        world.on_request = lambda request: (
+            world.mock.inject("rejected") if request.method == "POST" else None
+        )
+    else:
+        monkeypatch.setattr(live, "run_live", hangs)
+    ended = world.play("08:00", bar_timeout=0.2)
+    code = "ORDER_REJECTED" if failed == "rejected" else "LIVE_SESSION_TIMEOUT"
+    assert (ended["stop"]["code"], ended["stop"]["cause"]) == ("LIVE_SESSION_FAILING", code)
+    assert ended["counts"]["failed"] == 3 and len(world.sends()) == (3 if len(world.sends()) else 0)
+    assert bool(world.sends()) is (failed == "rejected")
+    assert world.told() == [("stopped", "LIVE_SESSION_FAILING")] or failed != "rejected"
 
 
 def test_a_rejected_order_is_not_sent_again_and_the_next_bar_goes_on(world: World) -> None:
@@ -952,9 +1113,8 @@ def test_a_rejected_order_is_not_sent_again_and_the_next_bar_goes_on(world: Worl
 @pytest.mark.parametrize(
     ("error", "code"),
     [
-        (UnknownOrderState("?", client_order_id="x"), "LIVE_SESSION_ERROR"),
-        (VenueUnavailable("?"), "LIVE_SESSION_ERROR"),
-        (AuthRequired(), "LIVE_SESSION_SIGN_IN"),
+        (ConnectorConfigError("?"), "LIVE_SESSION_ERROR"),
+        (live_session.SessionRefused("LIVE_SESSION_CLOCK", "?"), "LIVE_SESSION_CLOCK"),
         (ConfigError("the bar is not there"), "LIVE_SESSION_ERROR"),
     ],
     ids=lambda item: type(item).__name__ if isinstance(item, Exception) else item,
@@ -1005,9 +1165,8 @@ def the_end(world: World) -> dict[str, Any]:
         (ConnectorConfigError("the venue says: account 0001 is closed"), "account 0001", False),
         (ConfigError("the bar is not there"), "the bar is not there", True),
         (RuntimeError("account 0001"), "account 0001", False),
-        (UnknownOrderState("account 0001", client_order_id="x"), "account 0001", False),
     ],
-    ids=["a check of vth", "a text of the venue", "a config error", "a bug", "an odd code"],
+    ids=["a check of vth", "a text of the venue", "a config error", "a bug"],
 )
 def test_a_bar_that_fails_before_an_order_says_so_and_why(
     world: World, monkeypatch: pytest.MonkeyPatch, error: Exception, said: str, kept: bool
@@ -1040,16 +1199,19 @@ def test_a_refusal_before_the_send_is_not_an_order_that_ended(
     )
 
 
-def test_a_bar_that_fails_after_an_order_speaks_of_it(world: World) -> None:
-    real = world.handler
-    world.handler = lambda request: (  # type: ignore[method-assign]
-        (real(request), httpx.Response(500, content=b"account 0001"))[1]
-        if request.method == "POST"
-        else real(request)
-    )
+def test_a_bar_that_fails_after_an_order_speaks_of_it(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = live.run_live
+
+    async def broken(*args: Any, **kwargs: Any) -> Any:
+        await real(*args, **kwargs)
+        raise ConnectorConfigError("account 0001")
+
+    monkeypatch.setattr(live, "run_live", broken)
     stop = the_end(world)
-    assert len(world.sends()) == 1 and stop["cause"] == "ORDER_UNKNOWN"
-    assert stop["message"].startswith("an order ended with ORDER_UNKNOWN")
+    assert len(world.sends()) == 1 and stop["cause"] == "CONNECTOR_CONFIG"
+    assert stop["message"].startswith("an order ended with CONNECTOR_CONFIG")
     assert f"'vth connectors orders {KEY}'" in stop["message"]
     assert "no order was sent" not in stop["message"] and "0001" not in stop["message"]
 
@@ -1068,37 +1230,26 @@ def test_a_journal_that_cannot_be_read_leaves_it_open_whether_an_order_was_sent(
 
 
 @pytest.mark.parametrize("sent", [False, True])
-def test_a_bar_over_its_time_speaks_of_an_order_only_after_one(world: World, sent: bool) -> None:
+def test_a_stop_of_a_bar_that_hangs_speaks_of_an_order_only_after_one(
+    world: World, sent: bool
+) -> None:
     free = threading.Event()
 
     def on_request(request: httpx.Request) -> None:
         if request.method == "POST" if sent else request.url.path.endswith("bookTicker"):
+            world.cancel.cancel()
             free.wait(20)
 
     world.on_request = on_request
-    world.start(bar_timeout=1.0)
+    world.start(stop_grace=0.2)
     world.bar()
     world.until(lambda: world.outcome is not None)
     free.set()
-    stop = world.end()["stop"]
-    assert stop["code"] == "LIVE_SESSION_TIMEOUT"
+    ended = world.end()
+    stop = ended["stop"]
+    assert (stop["code"], ended["bar"]["state"]) == ("LIVE_SESSION_STOPPED", "unsettled")
     assert ("No order of it was sent." in stop["message"]) is not sent
     assert ("connectors orders" in stop["message"]) is sent
-
-
-def test_three_failed_bars_without_an_order_say_that_none_was_sent(world: World) -> None:
-    def down(request: httpx.Request) -> None:
-        if request.url.path.endswith("/account"):
-            world.mock.inject("unavailable")
-
-    world.start()
-    world.on_request = down
-    for _ in range(3):
-        world.settle(world.bar())
-    world.until(lambda: world.outcome is not None)
-    stop = world.end()["stop"]
-    assert (stop["code"], world.sends()) == ("LIVE_SESSION_FAILING", [])
-    assert stop["message"].endswith("No order of the last one was sent.")
 
 
 def dnse_error(status: int, context: dnse_wire.Context) -> ConnectorError:
@@ -1114,33 +1265,20 @@ CLOCK_WORDS = (
 )
 
 
-@pytest.mark.parametrize("bars", [1, 3])
-def test_a_bar_whose_clock_could_not_be_measured_says_so(world: World, bars: int) -> None:
-    """Each answer of Binance's clock takes 2 s, so none of the three measures counts."""
+def test_a_wait_for_a_clock_that_could_not_be_measured_says_so(world: World) -> None:
+    """Each answer of Binance's clock takes 2 s, so none of the three measures counts. The account
+    cannot be read then, and the bar is not claimed."""
 
     def slow(request: httpx.Request) -> None:
         if request.url.path == "/api/v3/time":
             world.ahead += timedelta(seconds=2)
 
-    world.start()
+    shown: list[dict[str, Any]] = []
     world.on_request = slow
-    for _ in range(bars):
-        world.settle(world.bar())
-    bar = world.status()["bar"]
-    assert (bar["state"], bar["reason"]) == ("failed", "VENUE_UNAVAILABLE")
-    assert bar["message"] == CLOCK_WORDS
-    if bars == 1:
-        shown = " ".join(_session_text(world.status()).split())
-        assert f"failed, VENUE_UNAVAILABLE: {CLOCK_WORDS}" in shown
-        world.stop()
-        return
-    world.until(lambda: world.outcome is not None)
-    stop = world.end()["stop"]
-    assert (stop["code"], stop["cause"]) == ("LIVE_SESSION_FAILING", "VENUE_UNAVAILABLE")
-    assert stop["message"] == (
-        f"3 bars in a row failed with VENUE_UNAVAILABLE. The last one: {CLOCK_WORDS}. "
-        "No order of the last one was sent."
-    )
+    ended = world.play("00:30", [("00:20", lambda: shown.append(world.status()))])
+    assert (shown[0]["state"], shown[0]["wait"]["reason"]) == ("waiting", "VENUE")
+    assert CLOCK_WORDS in shown[0]["wait"]["message"] and shown[0]["wait"]["next_try"]
+    assert ended["bar"] is None and world.sends() == [] and ended["wait"] is None
 
 
 @pytest.mark.parametrize(
@@ -1257,24 +1395,87 @@ def dnse(world: World) -> tuple[World, DnseMock]:
     return world, mock
 
 
-def test_a_sign_in_that_ends_between_two_bars_ends_the_session(
-    dnse: tuple[World, DnseMock],
+def orders_of(service: Any, target: str, bar: datetime, count: int) -> Any:
+    """What a decision of ``count`` orders does with them, as ``run_live`` does it."""
+
+    async def send() -> dict[str, Any]:
+        orders, errors = [], []
+        for number in range(1, count + 1):
+            order_id = live.client_order_id(
+                live_session.AccountRef.parse(target), bar, "HPG", number
+            )
+            order = {"client_order_id": order_id, "symbol": "HPG", "side": "BUY", "type": "LIMIT",
+                     "qty": "100", "limit_price": "1000000", "tif": "DAY"}  # fmt: skip
+            if target == KEY:
+                order = {"client_order_id": order_id, "symbol": "BTCUSDT", "side": "BUY",
+                         "type": "MARKET", "qty": "0.01"}  # fmt: skip
+            try:
+                price = Decimal(60000 if target == KEY else 1000000)
+                done = await service.submit(target, order, dry_run=False, reference_price=price)
+            except ConnectorError as error:
+                errors.append({**error.to_dict(), "client_order_id": order_id})
+                break
+            orders.append({**order, "status": done["ack"]["status"]})
+        return {"bar": live._iso(bar), "account": target, "dry_run": False, "orders": orders,
+                "errors": errors}  # fmt: skip
+
+    return send()
+
+
+def test_the_sign_in_of_dnse_ends_and_returns_and_no_order_goes_out_between(
+    dnse: tuple[World, DnseMock], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     world, mock = dnse
     expires = world.document().session_expires_at()
+    assert expires is not None and at("07:00") < expires < at("08:00")
+    posts: list[datetime] = []
+    asked: list[datetime] = []
+
+    def on_request(request: httpx.Request) -> None:
+        asked.append(world.clock())
+        if request.method == "POST" and "order" in request.url.path:
+            posts.append(world.clock())
+
+    async def one(settings: Any, *, service: Any, target: str, bar: datetime, **rest: Any) -> Any:
+        return await orders_of(service, target, bar, 1)
+
+    async def sign_in() -> None:
+        async with world.service(lambda: False) as service:
+            await service.auth(world.key)
+            await service.auth(world.key, DnseCase().answers()["otp"])
+
+    def again() -> None:
+        before = len(asked)
+        # Another process signs in: the session shares nothing with it but the account file.
+        thread = threading.Thread(target=lambda: asyncio.run(sign_in()))
+        thread.start()
+        thread.join()
+        del asked[before:]
+
+    shown: list[dict[str, Any]] = []
+    monkeypatch.setattr(live, "run_live", one)
+    world.on_request = on_request
+    story = [("07:50", lambda: shown.append(world.status())), ("08:40", again)]
+    ended = world.play("09:30", story)
+    assert shown, ended["stop"]
+    assert (shown[0]["state"], shown[0]["wait"]["reason"]) == ("waiting", "SIGN_IN")
+    assert f"vth connectors auth {world.key}" in shown[0]["wait"]["message"]
+    assert world.told()[:2] == [("waiting", "SIGN_IN"), ("back", "SIGN_IN")]
+    assert ended["stop"]["code"] == "LIVE_SESSION_STOPPED"
+    # The bar 08:00 closed without a sign-in and is left out.
+    assert world.hours() == [0, 1, 2, 3, 4, 5, 6, 7, 9] and mock.writes >= 9
+    assert not [moment for moment in asked if expires <= moment < at("08:40")]
+    assert ended["counts"]["skipped"] == 1 and len(posts) == 9
+
+
+def test_a_start_without_a_sign_in_is_refused(dnse: tuple[World, DnseMock]) -> None:
+    world, _ = dnse
+    expires = world.document().session_expires_at()
     assert expires is not None
-    world.start()
-    assert world.status()["state"] == "running"
     world.now = expires
-    world.until(lambda: world.outcome is not None)
-    ended = world.end()
-    assert ended["stop"]["code"] == "LIVE_SESSION_SIGN_IN"
-    assert "vth connectors auth dnse-sandbox:main" in ended["stop"]["message"]
-    assert mock.writes == 0 and not [r for r in world.reached if r.startswith("POST")]
-    # A start without the sign-in is refused the same way.
     with pytest.raises(live_session.SessionRefused) as caught:
         world.run()
-    assert caught.value.code == "LIVE_SESSION_SIGN_IN"
+    assert caught.value.code == "LIVE_SESSION_SIGN_IN" and world.reached == []
 
 
 def test_a_sign_in_that_ends_in_the_middle_of_a_bar_sends_nothing(
@@ -1311,10 +1512,519 @@ def test_a_sign_in_that_ends_in_the_middle_of_a_bar_sends_nothing(
     monkeypatch.setattr(live, "run_live", one_order)
     ends["now"] = True
     world.start()
-    world.bar()
-    world.until(lambda: world.outcome is not None)
-    assert world.end()["stop"]["code"] in ("LIVE_SESSION_SIGN_IN", "LIVE_SESSION_CLOCK")
+    world.settle(world.bar())
     assert mock.writes == 0
+    world.until(lambda: world.status()["state"] == "waiting")
+    shown = world.status()
+    assert (shown["wait"]["reason"], shown["bar"]["state"]) == ("SIGN_IN", "failed")
+    assert shown["bar"]["reason"] in ("LIVE_SESSION_SIGN_IN", "CONNECTOR_AUTH_REQUIRED")
+
+
+# -- waiting, settling and coming back (Spec 33 section 14.9) --------------------------------------
+
+
+def lost(world: World, number: int, arrives: bool) -> None:
+    """The answer of order ``number`` never comes; the venue has the order when ``arrives``."""
+    real, seen = world.handler, Counter[str]()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen[request.method] += 1
+        if (request.method, seen["POST"]) == ("POST", number):
+            if arrives:
+                real(request)
+            else:  # it left this PC, so it counts as one sent
+                world.mock.requests.append(
+                    Recorded("POST", request.url.path, request.url.query.decode(), None)
+                )
+            raise httpx.ReadError("gone", request=request)
+        return real(request)
+
+    world.handler = handler  # type: ignore[method-assign]
+
+
+def many(count: int) -> Any:
+    """A decision of ``count`` orders in place of ``run_live``."""
+
+    async def run_live(settings: Any, *, service: Any, target: str, bar: Any, **rest: Any) -> Any:
+        return await orders_of(service, target, bar, count)
+
+    return run_live
+
+
+def ids(world: World, bar: datetime, numbers: range) -> list[str]:
+    ref = live_session.AccountRef.parse(KEY)
+    names = [live.client_order_id(ref, bar, "HPG", number) for number in numbers]
+    return [venue_client_order_id(name) for name in names]
+
+
+def test_the_venue_is_away_for_three_bars_and_the_fourth_sends_one_order(world: World) -> None:
+    world.on_request = down(world)
+    shown: list[dict[str, Any]] = []
+    story = [
+        ("02:30", lambda: shown.append(world.status())),
+        ("03:01", lambda: setattr(world, "on_request", lambda request: None)),
+    ]
+    ended = world.play("03:30", story)
+    assert (shown[0]["state"], shown[0]["wait"]["reason"]) == ("waiting", "VENUE")
+    assert shown[0]["wait"]["next_try"] and "could not reach Binance" in shown[0]["wait"]["message"]
+    assert world.hours() == [3] and len(world.sends()) == 1
+    assert ended["counts"] == {"decided": 1, "skipped": 3, "failed": 0, "orders": 1, "errors": 0}
+    assert ended["stop"]["code"] == "LIVE_SESSION_STOPPED"
+    assert world.told() == [
+        ("waiting", "VENUE"),
+        ("back", "VENUE"),
+        ("stopped", "LIVE_SESSION_STOPPED"),
+    ]
+    journal = Journal(world.home, live_session.AccountRef.parse(KEY)).read()
+    assert [line["event"] for line in journal] == ["started", "waiting", "resumed", "stopped"]
+
+
+def test_a_venue_that_is_back_in_time_gets_the_bar_once(world: World) -> None:
+    world.on_request = down(world)
+    back = [("00:25", lambda: setattr(world, "on_request", lambda request: None))]
+    ended = world.play("00:55", back)
+    assert world.hours() == [0] and ended["counts"]["skipped"] == 0
+
+
+@pytest.mark.parametrize("arrives", [True, False])
+def test_an_order_without_an_answer_is_settled_and_the_rest_of_its_bar_is_dropped(
+    world: World, monkeypatch: pytest.MonkeyPatch, arrives: bool
+) -> None:
+    """Order 3 of 5 gets no answer: orders 4 and 5 are never sent, and the next bar sends five."""
+    monkeypatch.setattr(live, "run_live", many(5))
+    lost(world, 3, arrives)
+    asked: list[str] = []
+    world.on_request = lambda request: asked.append(f"{request.method} {request.url.path}")
+    ended = world.play("01:30")
+    assert Counter(world.sends()) == Counter(
+        ids(world, at("00:00"), range(1, 4)) + ids(world, at("01:00"), range(1, 6))
+    )
+    (settled,) = Journal(world.home, live_session.AccountRef.parse(KEY)).settled().values()
+    assert settled["result"] == ("at_venue" if arrives else "not_at_venue")
+    assert ended["counts"]["failed"] == 1 and ended["counts"]["decided"] == 1
+    assert world.told()[:2] == [("waiting", "SETTLING"), ("back", "SETTLING")]
+
+
+def test_an_answer_that_is_not_clear_ends_the_session_until_a_person_looked(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = ConnectorService.find_order
+
+    async def unclear(self: Any, target: str, order_id: str) -> Any:
+        error = UnknownOrderState("two of them", client_order_id=order_id)
+        error.details["reason"] = "ambiguous"
+        raise error
+
+    monkeypatch.setattr(ConnectorService, "find_order", unclear)
+    lost(world, 1, True)
+    ended = world.play("02:30")
+    assert ended["stop"]["code"] == "LIVE_SESSION_UNSETTLED", ended["stop"]
+    assert len(world.sends()) == 1
+    assert "--orders-checked" in ended["stop"]["message"]
+    assert world.told()[-1] == ("stopped", "LIVE_SESSION_UNSETTLED")
+    # A start alone asks again and ends the same way: nothing is decided.
+    assert world.play("03:30")["stop"]["code"] == "LIVE_SESSION_UNSETTLED"
+    assert len(world.sends()) == 1
+    checked = live_wait.orders_checked(world.settings, KEY, world.service, clock=world.clock)
+    assert len(checked) == 1
+    assert live_wait.orders_checked(world.settings, KEY, world.service, clock=world.clock) == []
+    journal = Journal(world.home, live_session.AccountRef.parse(KEY))
+    assert journal.settled()[checked[0]]["result"] == "by_person"
+    monkeypatch.setattr(ConnectorService, "find_order", real)
+    assert world.play("01:30")["counts"]["decided"] == 1 and world.hours() == [0, 1]
+
+
+def test_a_session_without_a_feed_waits_and_a_quiet_one_with_a_feed_runs(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    states: dict[str, str] = {}
+    shown: list[tuple[str, Any]] = []
+
+    def listing(settings: Any) -> dict[str, Any]:
+        rows = [{"dataset": name, "state": state} for name, state in states.items()]
+        return {"running": True, "items": rows}
+
+    def look() -> None:
+        status = world.status()
+        shown.append((status["state"], (status["wait"] or {}).get("reason")))
+
+    monkeypatch.setattr(follows, "listing", listing)
+    world.feeding = False
+    story = [
+        ("02:20", look),  # three intervals after the start at 23:30 the day before are not over
+        ("02:40", look),
+        ("02:50", lambda: states.update(feed="running", other="stopped")),
+        ("02:55", look),
+        ("06:00", lambda: states.update(feed="stopped", other="running")),
+        ("06:05", look),
+        ("06:10", lambda: setattr(world, "feeding", True)),
+        ("07:30", look),
+    ]
+    ended = world.play("07:40", story)
+    wait, runs = ("waiting", "FEED"), ("running", None)
+    assert shown == [runs, wait, runs, wait, runs]
+    assert ended["stop"]["code"] == "LIVE_SESSION_STOPPED" and world.hours() == [6, 7]
+
+
+def test_a_list_of_feeds_that_cannot_be_read_counts_as_no_feed(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(settings: Any) -> Any:
+        raise OSError("no list")
+
+    monkeypatch.setattr(follows, "listing", broken)
+    world.feeding = False
+    assert world.play("04:00")["stop"]["code"] == "LIVE_SESSION_STOPPED"
+    assert world.told()[0] == ("waiting", "FEED")
+
+
+def test_a_venue_that_stays_away_for_a_day_ends_the_session(world: World) -> None:
+    world.on_request = down(world)
+    real = world._pass
+    world._pass = lambda seconds: real(max(seconds, 290.0))  # type: ignore[method-assign]
+    ended = world.play("47:00")
+    assert (ended["stop"]["code"], ended["stop"]["cause"]) == (
+        "LIVE_SESSION_FAILING",
+        "VENUE_UNAVAILABLE",
+    )
+    # The first bar comes at 00:02, and the first read of its account fails then.
+    assert at("24:02") <= live_session._parse(ended["stopped_at"]) <= at("24:30")
+    assert world.sends() == [] and world.told()[-1] == ("stopped", "LIVE_SESSION_FAILING")
+
+
+@pytest.mark.parametrize(
+    "free",
+    ["NaN", "Infinity", "one", "9" * 5000 + "x", "\u0661\u0000", None],
+    ids=repr,
+)
+def test_an_amount_that_is_no_number_is_no_good_read(world: World, free: Any) -> None:
+    body = world.mock.account_body
+    world.mock.account_body = {**body, "balances": [{"asset": "USDT", "free": free, "locked": "0"}]}
+    good = [("01:10", lambda: setattr(world.mock, "account_body", body))]
+    ended = world.play("01:30", good)
+    assert ("waiting", "VENUE") in world.told() and world.hours() == [1], ended["stop"]
+    assert ended["stop"]["code"] == "LIVE_SESSION_STOPPED"
+    assert "9" * 20 not in str(ended)
+
+
+def test_an_amount_below_every_number_is_no_cash(world: World) -> None:
+    """The connector counts no balance below zero, so nothing is there to decide with."""
+    rows = [{"asset": "USDT", "free": "-Infinity", "locked": "0"}]
+    world.mock.account_body = {**world.mock.account_body, "balances": rows}
+    assert world.play("01:30")["stop"]["code"] == "LIVE_SESSION_ERROR" and world.sends() == []
+
+
+def test_a_read_that_hangs_is_left_and_read_again(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first read of the account never ends: a stop is still seen, and the next one is good."""
+    free, seen = threading.Event(), Counter[str]()
+
+    def on_request(request: httpx.Request) -> None:
+        seen[request.url.path] += 1
+        if request.url.path == "/api/v3/account" and seen["/api/v3/account"] == 1:
+            world._to(world.clock() + timedelta(seconds=live_wait.READ_SECONDS + 1))
+            free.wait(20)
+
+    world.on_request = on_request
+    try:
+        ended = world.play("01:30")
+    finally:
+        free.set()
+    assert world.hours() == [0, 1] and ended["counts"]["decided"] == 2
+
+
+def _dies_at_the_third(home: str) -> None:
+    """A session whose process is killed while the venue holds the third order of five."""
+    world = World(Path(home))
+    live.run_live = many(5)
+    real = world.handler
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        answer = real(request)
+        if len(world.sends()) == 3:
+            kept = (world.mock._orders, world.mock.requests, world.bars, world.clock())
+            (world.home / "venue").write_bytes(pickle.dumps(kept))
+            os.kill(os.getpid(), signal.SIGKILL)
+        return answer
+
+    world.handler = handler  # type: ignore[method-assign]
+    world.play("02:00")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGKILL")
+def test_a_session_killed_after_three_of_five_orders_comes_back_and_sends_no_fourth(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    want(world)
+    child = multiprocessing.get_context("spawn").Process(
+        target=_dies_at_the_third, args=(str(world.home),)
+    )
+    child.start()
+    child.join(60)
+    assert child.exitcode == -signal.SIGKILL
+    before = world.files.read()
+    assert before is not None and before["bar"]["state"] == "deciding"
+    kept = pickle.loads((world.home / "venue").read_bytes())  # noqa: S301 - this test wrote it
+    world.mock._orders, world.mock.requests, world.bars, world.now = kept
+    monkeypatch.setattr(live, "run_live", many(5))
+    ended = world.play("01:30", comeback=True)
+    first = ids(world, at("00:00"), range(1, 4))
+    assert world.sends() == first + ids(world, at("01:00"), range(1, 6))
+    assert ended["session"] == before["session"] and ended["back"]["count"] == 1
+    assert ended["started_at"] == before["started_at"]
+    assert world.told()[:3] == [("back", "RESTART"), ("waiting", "SETTLING"), ("back", "SETTLING")]
+    # Again: the same bars, and nothing of them is sent again.
+    assert world.play("01:50", comeback=True)["back"]["count"] == 2
+    assert len(world.sends()) == 8
+
+
+def want(world: World, **changes: Any) -> Want:
+    """The standing request that ``live start`` writes."""
+    made = Want(world.home, live_session.AccountRef.parse(KEY), clock=world.clock)
+    options = world.options(poll=60.0, **changes)
+    made.ask_running(
+        options, live_session.make_plan(world.settings, KEY, options, world.clock()), "bot:father"
+    )
+    return made
+
+
+def test_a_comeback_runs_the_stored_plan_and_nothing_of_the_caller(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[dict[str, Any]] = []
+    real = live.run_live
+
+    async def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs)
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(live, "run_live", spy)
+    want(world, max_order_value=5000.0, max_orders_per_bar=3)
+    world.paper(120, id="p_00000002", params='{"weight": 0.4}')  # a newer paper session
+    world.files.stop.write_bytes(b"stop\n")  # of an earlier session
+    world.play("00:30", comeback=True, max_order_value=None, alpha="other", poll=1.0)
+    assert (world.files.read() or {})["stop"]["code"] == "LIVE_SESSION_STOPPED" and len(seen) == 1
+    assert (seen[0]["params"], seen[0]["alpha"]) == ({"weight": 0.2}, "steady")
+    assert (seen[0]["max_order_value"], seen[0]["max_orders_per_bar"]) == (5000.0, 3)
+
+
+def no_file(world: World) -> None:
+    Want(world.home, live_session.AccountRef.parse(KEY)).path.unlink()
+
+
+def a_damaged_file(world: World) -> None:
+    Want(world.home, live_session.AccountRef.parse(KEY)).path.write_bytes(b"{")
+
+
+def a_stop(world: World) -> None:
+    Want(world.home, live_session.AccountRef.parse(KEY), clock=world.clock).ask_stopped(1, "user")
+    world.files.stop.write_bytes(b"stop\n")
+
+
+def no_caps(world: World) -> None:
+    world.store.save(replace(world.document(), max_order_value=None))
+
+
+def a_halt(world: World) -> None:
+    world.service(lambda: True).halt(KEY, "not now")
+
+
+def a_live_one(world: World) -> None:
+    world.store.save(replace(world.document(), environment=Environment.LIVE, live_enabled=True))
+
+
+def no_account(world: World) -> None:
+    world.store.delete(*KEY.split(":"))
+
+
+def no_paper(world: World) -> None:
+    world.paper(3)
+
+
+def no_dataset(world: World) -> None:
+    (world.settings.data_dir / "feed.parquet").unlink()
+
+
+def a_damaged_state(world: World) -> None:
+    world.files.state.write_bytes(b"[]")
+
+
+@pytest.mark.parametrize(
+    ("change", "code", "told"),
+    [
+        (no_file, "LIVE_SESSION_STOPPED", False),
+        (a_stop, "LIVE_SESSION_STOPPED", False),
+        (a_damaged_file, "LIVE_SESSION_STATE", True),
+        (no_caps, None, True),
+        (a_halt, "LIVE_SESSION_HALTED", True),
+        (a_live_one, "LIVE_SESSION_DEMO_ONLY", True),
+        (no_account, "LIVE_SESSION_STATE", True),
+        (no_paper, "LIVE_SESSION_NO_EVIDENCE", True),
+        (no_dataset, None, True),
+        (a_damaged_state, "LIVE_SESSION_STATE", True),
+    ],
+    ids=lambda value: getattr(value, "__name__", ""),
+)
+def test_a_comeback_is_refused_when_something_changed(
+    world: World, change: Any, code: str | None, told: bool
+) -> None:
+    want(world)
+    change(world)
+    kept = world.files.state.read_bytes() if world.files.state.exists() else None
+    with pytest.raises(Exception) as caught:  # noqa: PT011 - each case names its code
+        world.play("02:00", comeback=True)
+    assert getattr(caught.value, "code", None) == code or code is None
+    assert [change.kind for change in world.changes] == (["stopped"] if told else [])
+    assert world.reached == []
+    assert (world.files.state.read_bytes() if world.files.state.exists() else None) == kept
+    assert FileLock(world.files.lock).try_acquire()
+
+
+def test_a_comeback_reads_the_request_after_it_took_the_lock_and_removed_the_stop(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stop that comes between two of its steps wins, whichever step it is."""
+    made = want(world)
+    world.files.stop.write_bytes(b"stop\n")
+    real = Want.read
+    seen: list[tuple[bool, bool]] = []
+
+    def read(self: Want) -> Any:
+        seen.append((world.files.locked(), world.files.stop_asked()))
+        return real(self)
+
+    monkeypatch.setattr(Want, "read", read)
+    world.play("00:30", comeback=True)
+    assert seen[0] == (True, False) and len(world.sends()) == 1
+    lock = FileLock(world.files.lock)
+    assert lock.try_acquire()
+    with pytest.raises(live_session.SessionRefused) as caught:
+        world.run(comeback=True)
+    assert caught.value.code == "LIVE_SESSION_RUNNING"
+    lock.release()
+    made.ask_stopped(1, "user")
+    with pytest.raises(live_session.SessionRefused) as caught:
+        world.run(comeback=True)
+    assert caught.value.code == "LIVE_SESSION_STOPPED" and len(world.sends()) == 1
+
+
+@pytest.mark.parametrize("fails", ["raises", "exits", "hangs"])
+def test_a_callback_that_fails_never_touches_the_session(
+    world: World, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    called: list[str] = []
+    free = threading.Event()
+
+    def on_change(change: Any) -> None:
+        called.append(change.kind)
+        if fails == "hangs":
+            free.wait(20)
+        raise SystemExit if fails == "exits" else RuntimeError("secret-word")
+
+    monkeypatch.setattr(live_wait, "_TELL_SECONDS", 0.2)
+    monkeypatch.setattr(world, "changes", type("L", (), {"append": staticmethod(on_change)}))
+    world.on_request = down(world)
+    back = [("00:25", lambda: setattr(world, "on_request", lambda request: None))]
+    ended = world.play("01:30", back)
+    free.set()
+    assert ended["counts"]["decided"] == 2 and len(world.sends()) == 2
+    assert called == (["waiting"] if fails == "hangs" else ["waiting", "back", "stopped"])
+
+
+def test_a_halt_during_a_wait_ends_the_session(world: World) -> None:
+    world.on_request = down(world)
+    ended = world.play("05:00", [("01:30", lambda: a_halt(world))])
+    assert ended["stop"]["code"] == "LIVE_SESSION_HALTED" and world.sends() == []
+    assert live_session._parse(ended["stopped_at"]) < at("01:32")
+
+
+def test_a_refused_sign_in_waits_for_a_newer_one(world: World) -> None:
+    """The venue refuses the key: nothing is asked again until the account was signed in anew."""
+    real = world.handler
+    refusing = {"now": True}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        answer = real(request)
+        if refusing["now"] and "/account" in request.url.path:
+            return httpx.Response(401, json={"code": -2015, "msg": "Invalid API-key"})
+        return answer
+
+    world.handler = handler  # type: ignore[method-assign]
+    asked: list[int] = []
+
+    def sign_in() -> None:
+        asked.append(len(world.reached))
+        refusing["now"] = False
+        document = world.document()
+        world.store.save(replace(document, authenticated_at=world.clock()))
+
+    story = [("00:20", lambda: asked.append(len(world.reached))), ("03:30", sign_in)]
+    ended = world.play("04:30", story)
+    assert asked[0] == asked[1] and world.told()[0] == ("waiting", "SIGN_IN")
+    assert world.hours() == [4] and ended["counts"]["decided"] == 1
+
+
+def an_open_order(world: World) -> str:
+    """An order of the session that left without an answer, as the files hold it."""
+    order_id = live.client_order_id(live_session.AccountRef.parse(KEY), T0, "BTCUSDT", 1)
+    order = OrderRequest(order_id, "BTCUSDT", Side.BUY, OrderType.MARKET, Decimal("1"))
+    world.service(lambda: False).send_journal(KEY).reserve(
+        order_id, world.clock(), Decimal("1"), order.to_dict()
+    )
+    return order_id
+
+
+STARTED = ("live", "start", KEY, "-a", "steady", "-d", "feed", "--max-order-value", "1000000",
+           "--orders-checked")  # fmt: skip
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a pseudo-terminal")
+def test_a_person_at_a_terminal_settles_the_orders_and_nobody_else(world: World) -> None:
+    """The real ``vth`` and a real session process. No bar closes, so no venue is asked."""
+    order_id = an_open_order(world)
+    journal = Journal(world.home, live_session.AccountRef.parse(KEY))
+    script = [VTH, *STARTED, "--json"]
+    child = [sys.executable, "-c", TERMINAL, sys.executable, "-c", CHILD, VTH, *STARTED, "--json"]
+    bot = [sys.executable, "-c", TERMINAL, VTH, *STARTED, "--json"]
+    for command, extra in ((script, {}), (child, {}), (bot, {"VT_BOT_ID": "father"})):
+        done = subprocess.run(
+            command, capture_output=True, text=True, env=_env(world.home, **extra), timeout=60,
+            start_new_session=True, stdin=subprocess.DEVNULL,
+        )  # fmt: skip
+        assert done.returncode == 1, done.stdout + done.stderr
+        error = json.loads(done.stdout)["error"]
+        assert error["code"] == "BOT_FORBIDDEN", error
+        assert journal.read() == [] and not world.files.state.exists()
+    done = _local(world.home, *STARTED)
+    try:
+        assert done.returncode == 0, done.stdout + done.stderr
+        said = json.loads(done.stdout)
+        assert said["data"]["state"] == "running"
+        assert f"settled by your word: {order_id}" in json.dumps(said)
+        assert [(line["event"], line.get("result")) for line in journal.read()][:2] == [
+            ("settled", "by_person"),
+            ("started", None),
+        ]
+        # A session that runs is not touched, by a person either.
+        again = _local(world.home, *STARTED)
+        assert json.loads(again.stdout)["error"]["code"] == "LIVE_SESSION_RUNNING"
+    finally:
+        stopped = _local(world.home, "live", "stop", KEY)
+    assert json.loads(stopped.stdout)["data"]["state"] == "stopped"
+
+
+def test_orders_checked_needs_the_limits_of_a_start_first(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.cli.commands import bot_commands
+
+    an_open_order(world)
+    vth = the_command_line(world, monkeypatch)
+    monkeypatch.setattr(bot_commands, "typed_here", lambda *words: True)
+    done = vth("live", "start", KEY, "-a", "steady", "-d", "feed", "--orders-checked", "--json")
+    assert done.exit_code == 1 and "--max-order-value" in done.stdout
+    assert Journal(world.home, live_session.AccountRef.parse(KEY)).read() == []
 
 
 # -- the start -------------------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-"""The live session runner: ``live start``, ``live status`` and ``live stop`` (Spec 33 §14.8).
+"""The live session runner: ``live start``, ``live status`` and ``live stop`` (Spec 33 §14.8-9).
 
 One runner per account calls the one-shot run (``services.live.run_live``) once for each bar that
 closes after the start. It runs on demo accounts only: :func:`require_demo_account` proves the
@@ -17,16 +17,20 @@ The rules, each with a property test in ``tests/cli/test_live_session.py``:
 - LIV-R4: one runner per account; the operating system frees the lock of a process that dies.
 - LIV-R5: an error the runner cannot classify ends the session. No order is sent again.
 
+This module decides bars and says what an error means. What a session does in between (it reads,
+waits for a lost venue or sign-in, and settles an order without an answer) is
+``services.live_wait``, with LIV-R10, LIV-R14, LIV-R15 and LIV-R19 in
+``tests/logic/test_live_session_rules.py``. After the claim of a bar nothing is repeated.
+
 The process that runs ``live start`` is the session. When it dies, or the PC restarts, the lock is
 free and the state still says ``running``: ``live status`` reports ``stopped`` with
-``needs_restart`` and nothing starts by itself.
+``needs_restart``. ``start(..., comeback=True)`` goes on with the standing request; nothing calls
+it by itself yet.
 """
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
-import contextvars
 import math
 import threading
 import time
@@ -38,11 +42,11 @@ from typing import Any, Final
 from vector_trading import _core
 from vector_trading.connectors.credentials import AccountDocument
 from vector_trading.connectors.errors import ConnectorError
-from vector_trading.connectors.service import AccountRef, ConnectorService, utc_now
+from vector_trading.connectors.service import AccountRef, utc_now
 from vector_trading.errors import ConfigError
 from vector_trading.services import data as data_service
 from vector_trading.services import live
-from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.live_errors import NOT_PLACED
 from vector_trading.services.live_session_base import (
     CLOCK,
     DEMO_ONLY,
@@ -50,12 +54,9 @@ from vector_trading.services.live_session_base import (
     ERROR,
     FAILING,
     HALTED,
-    RUNNING,
-    SIGN_IN,
-    STATE,
     STOPPED,
     TIMEOUT,
-    Files,
+    Change,
     Options,
     Plan,
     SendGate,
@@ -63,55 +64,60 @@ from vector_trading.services.live_session_base import (
     make_plan,
     own_reason,
     require_demo_account,
-    require_sign_in,
-    signed_out,
     status,
     stop,
 )
-from vector_trading.services.paper import DatasetFeed, _iso
+from vector_trading.services.live_wait import (
+    CLOCK_SLACK,
+    Call,
+    Connect,
+    Emit,
+    Waiting,
+    meaning,
+    open_orders,
+    stored,
+    take_lock,
+)
+from vector_trading.services.live_wait import Ended as _Ended
+from vector_trading.services.paper import DatasetFeed, _iso, _parse
 from vector_trading.services.settings import Settings
 
 __all__ = [
     "STOPPED",
+    "AccountRef",
+    "Change",
+    "Connect",
+    "Emit",
     "Options",
     "SendGate",
     "SessionRefused",
+    "check_options",
     "require_demo_account",
     "start",
     "status",
     "stop",
 ]
 
-#: The order was refused and is known not to be at the venue: the next bar may go on.
-_NOT_PLACED: Final = frozenset({"ORDER_CONSTRAINT", "ORDER_REJECTED"})
-#: The venue did not answer. The next bar may go on only when the bar handed nothing to it.
-_NOT_REACHED: Final = frozenset({"VENUE_UNAVAILABLE", "CONNECTOR_RATE_LIMITED"})
-_AUTH: Final = frozenset(
-    {"CONNECTOR_AUTH_REQUIRED", "CONNECTOR_AUTH_FAILED", "CONNECTOR_CHALLENGE_EXPIRED"}
-)
 _ACKED: Final = frozenset({"PENDING", "NEW", "PARTIALLY_FILLED", "FILLED", "CANCELED", "EXPIRED"})
-#: This many failed bars in a row end the session.
+#: This many bars in a row whose orders were refused, or that took too long, end the session.
 MAX_FAILURES: Final = 3
-#: A clock that goes back by more than this, or a bar later than now by more, ends the session.
-CLOCK_SLACK: Final = timedelta(seconds=60)
-_LOCK_WAIT: Final = 1.0
-_CHECKED_EVERY: Final = timedelta(seconds=30)
-
-
-class _Ended(Exception):
-    """The session ends here, with this code, message and cause."""
-
-    def __init__(self, code: str, message: str, cause: str | None = None) -> None:
-        super().__init__(message)
-        self.stop = {"code": code, "message": message, "cause": cause}
 
 
 # -- the runner ------------------------------------------------------------------------------------
 
 
-#: Builds the connector service of one bar; the argument is its ``abandoned`` predicate.
-Connect = Callable[[Callable[[], bool]], ConnectorService]
-Emit = Callable[[str, dict[str, Any]], None]
+def check_options(options: Options) -> None:
+    """Refuse a session without its limits."""
+    value = options.max_order_value
+    if value is None or not math.isfinite(value) or value <= 0:
+        raise ConfigError(
+            "live start needs --max-order-value: a finite number greater than zero, the largest "
+            "value of one order."
+        )
+    if options.max_orders_per_bar < 1:
+        raise ConfigError("--max-orders-per-bar must be at least 1.")
+    if not math.isfinite(options.poll) or not 0 < options.poll <= 3600:
+        raise ConfigError("--poll must be more than 0 and at most 3600 seconds.")
 
 
 def start(
@@ -125,71 +131,51 @@ def start(
     gone: Callable[[], bool] | None = None,
     clock: Callable[[], datetime] = utc_now,
     monotonic: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+    comeback: bool = False,
+    on_change: Callable[[Change], None] | None = None,
 ) -> dict[str, Any]:
     """Run the session in this process until it ends; return its status.
 
     ``connect`` builds a demo-only ``ConnectorService`` whose ``abandoned`` is the predicate it is
     given and whose ``demo_transport`` is a ``SendGate`` with the same predicate.
+
+    ``comeback``: go on with the standing request of the account (``live_want``), with its options
+    and its plan; of ``options`` only the target and the two times count. ``on_change`` is told of
+    each wait, return and stop, from another thread; what it does never touches the session.
     """
-    value = options.max_order_value
-    if value is None or not math.isfinite(value) or value <= 0:
-        raise ConfigError(
-            "live start needs --max-order-value: a finite number greater than zero, the largest "
-            "value of one order."
-        )
-    if options.max_orders_per_bar < 1:
-        raise ConfigError("--max-orders-per-bar must be at least 1.")
-    if not math.isfinite(options.poll) or not 0 < options.poll <= 3600:
-        raise ConfigError("--poll must be more than 0 and at most 3600 seconds.")
+    if not comeback:
+        check_options(options)
     parts = (settings, options, connect, cancel, emit, actor, gone, clock, monotonic)
-    return _Runner(*parts).run()
+    return _Runner(*parts, sleep, on_change).run(comeback)
 
 
-class _Runner:
-    def __init__(
-        self,
-        settings: Settings,
-        options: Options,
-        connect: Connect,
-        cancel: Any,
-        emit: Emit,
-        actor: str,
-        gone: Callable[[], bool] | None,
-        clock: Callable[[], datetime],
-        monotonic: Callable[[], float],
-    ) -> None:
-        self.settings, self.options, self.connect = settings, options, connect
-        self.cancel, self.emit, self.actor, self.gone = cancel, emit, actor, gone
-        self.clock, self.monotonic = clock, monotonic
-        self.ref = AccountRef.parse(options.target)
-        self.files = Files(settings.home, self.ref)
-        self.lock = FileLock(self.files.lock)
-        #: Reads the account and its halt file; its predicate is always true, so it never sends.
-        self.desk = connect(lambda: True)
-        self.state: dict[str, Any] = {}
-        self.failures = 0
-        self.interval = timedelta(0)
-        self.drift: timedelta | None = None
+class _Runner(Waiting):
+    #: Bars in a row whose order was refused or that took too long.
+    failures = 0
+    comeback = False
+    #: The account as the last good reads before a claim used it.
+    signed: AccountDocument
 
     # -- the start --
 
-    def run(self) -> dict[str, Any]:
-        self._account()
-        deadline = self.monotonic() + _LOCK_WAIT
-        while not self.lock.try_acquire():
-            if self.monotonic() >= deadline:
-                raise SessionRefused(
-                    RUNNING,
-                    f"a live session of '{self.ref.key}' is running. One account has one "
-                    f"session: see 'vth live status {self.ref.key}'.",
-                    account=self.ref.key,
-                )
-            time.sleep(0.05)
+    def run(self, comeback: bool = False) -> dict[str, Any]:
+        self.comeback = comeback
+        if not comeback:
+            self._account()  # an account that is refused leaves no lock file
+        take_lock(self.lock, self.ref.key)
         try:
             # First of all: a stop asked for from here on belongs to this session.
             with contextlib.suppress(FileNotFoundError):
                 self.files.stop.unlink()
-            feed, plan = self._prepare()
+            try:
+                feed, plan = self._prepare(comeback)
+            except Exception as exc:
+                code = exc.code if isinstance(exc, SessionRefused) else ERROR
+                if comeback and code != STOPPED:  # a person who stopped it knows
+                    said = str(exc) if code != ERROR else self._unclassified(exc).stop["message"]
+                    self._tell("stopped", said, code=code)
+                raise
             ended: dict[str, Any] | None = None
             try:
                 ended = self._loop(feed, plan)
@@ -197,31 +183,14 @@ class _Runner:
                 self._finish(ended)
         finally:
             self.lock.release()
+            self.teller.close()
         return status(self.settings, self.ref.key, clock=self.clock)
 
-    def _account(self) -> AccountDocument:
-        """The stored account, proved to be a demo one and signed in, or a refusal."""
-        if not self.desk.demo_only:
-            raise SessionRefused(DEMO_ONLY, "the connector service is not in demo-only mode.")
-        try:
-            document = self.desk.store.load(self.ref.connector, self.ref.account)
-        except Exception as exc:
-            raise SessionRefused(
-                STATE, f"account '{self.ref.key}' cannot be read. Nothing was sent."
-            ) from exc
-        if document is None:
-            raise SessionRefused(
-                STATE,
-                f"account '{self.ref.key}' does not exist. Add it with 'vth connectors add'. "
-                "Nothing was sent.",
-            )
-        require_demo_account(document)
-        require_sign_in(document, self.clock())
-        return document
-
-    def _prepare(self) -> tuple[DatasetFeed, Plan]:
+    def _prepare(self, comeback: bool = False) -> tuple[DatasetFeed, Plan]:
+        plan, asked_at = self._asked() if comeback else (None, None)
         before = self.files.read()
-        document = self._account()
+        # A session that comes back may wait for its sign-in; a start needs one.
+        document = stored(self.desk, self.ref) if comeback else self._account()
         if document.max_order_value is None or document.caps_currency is None:
             raise ConfigError(
                 f"account '{self.ref.key}' has no caps. Run 'vth connectors enable "
@@ -230,13 +199,38 @@ class _Runner:
         if self.desk.halted(self.ref.key):
             raise SessionRefused(HALTED, self._halted())
         now = self.clock()
-        plan = make_plan(self.settings, self.ref.key, self.options, now)
+        proved = make_plan(self.settings, self.ref.key, self.options, now)
+        if plan is None:
+            plan = proved
+        elif (proved.strategy, proved.alpha, proved.dataset) != (
+            plan.strategy,
+            plan.alpha,
+            plan.dataset,
+        ):
+            raise ConfigError(
+                f"account '{self.ref.key}' does not run what its session was started with any "
+                "more. Start it again. Nothing was started."
+            )
         panel = data_service.load_panel(self.settings, plan.dataset)
         self.interval = timedelta(seconds=int(_core.panel_seconds(panel.interval)))
         feed = DatasetFeed(
             self.settings, plan.dataset, follow=True, poll=self.options.poll, sleep=self._pause
         )
         feed.history()  # every bar that exists now is history: it is never decided
+        back = dict(EMPTY["back"])
+        # The session that the request started goes on; an older one is over.
+        kept: dict[str, Any] = {}
+        if asked_at is not None:
+            back = {"count": 1, "last_at": _iso(now)}
+            if (
+                before is not None
+                and before["started_at"]
+                and _parse(before["started_at"]) >= asked_at
+            ):
+                kept = {
+                    key: before[key] for key in ("session", "started_at", "started_by", "counts")
+                }
+                back["count"] += before["back"]["count"]
         self.state = {
             **EMPTY,
             "v": 1,
@@ -256,16 +250,11 @@ class _Runner:
             "bar": None if before is None else before["bar"],
             "counts": dict(EMPTY["counts"]),
             "checked_at": _iso(now),
+            "back": back,
+            **kept,
         }
         self.files.write(self.state)
         return feed, plan
-
-    def _halted(self) -> str:
-        key = self.ref.key
-        return f"account '{key}' is halted. Run 'vth connectors resume {key}', then start again."
-
-    def _shown(self) -> dict[str, Any]:
-        return {key: self.state[key] for key in ("account", "session", "bar", "counts", "stop")}
 
     # -- the loop --
 
@@ -273,6 +262,10 @@ class _Runner:
         """Decide each new bar until the session ends; return why it ended."""
         try:
             self.emit("session", self._shown())
+            self._write_event("back" if self.comeback else "started")
+            if self.comeback:
+                self._tell("back", "the session came back by itself.", reason="RESTART")
+            self.ready(account=False)  # what an earlier process left without an answer
             for batch in feed.batches(self):
                 self._bar(batch.time, plan)
         except _Ended as end:
@@ -283,53 +276,21 @@ class _Runner:
             return self._unclassified(exc).stop
         return _Ended(ERROR, "the bars of the dataset ended.").stop
 
-    def check(self) -> None:
-        """End the session when it must not go on. The feed calls this before every read."""
-        if self._stop_asked():
-            raise _Ended(STOPPED, "a stop was asked for. Nothing more is sent.")
-        if self.desk.halted(self.ref.key):
-            raise _Ended(HALTED, self._halted())
-        self._account()
-        now = self.clock()
-        drift = now - _EPOCH - timedelta(seconds=self.monotonic())
-        if self.drift is not None and drift < self.drift - CLOCK_SLACK:
-            raise _Ended(CLOCK, "the clock of this PC went back. Check it, then start again.")
-        self.drift = drift
-        last = datetime.fromisoformat(self.state["checked_at"])
-        if now - last >= _CHECKED_EVERY:
-            self.state["checked_at"] = _iso(now)
-            self.files.write(self.state)
-
-    def _stop_asked(self) -> bool:
-        return bool(
-            self.cancel.cancelled
-            or self.files.stop_asked()
-            or (self.gone is not None and self.gone())
-        )
-
-    def _pause(self, seconds: float) -> None:
-        """Wait for the next poll, or until a stop is asked for."""
-        until = self.monotonic() + seconds
-        while (left := until - self.monotonic()) > 0 and not self._stop_asked():
-            time.sleep(min(left, 0.2))
-
     def _bar(self, bar: datetime, plan: Plan) -> None:
         self.check()
-        now = self.clock()
+        self.heard = self.clock()
         done = self.state["bar"]
-        if done is not None and bar <= datetime.fromisoformat(done["at"]):
+        if done is not None and bar <= _parse(done["at"]):
             return
-        if bar > now + CLOCK_SLACK:
+        if bar > self.clock() + CLOCK_SLACK:
             raise _Ended(CLOCK, f"bar {_iso(bar)} is later than the clock of this PC.")
-        newest = data_service.load_panel(self.settings, plan.dataset).end
-        if newest is not None and newest > bar:
-            return self._skip(bar, "a newer bar is there")
-        if now - bar > 2 * self.interval:
-            return self._skip(bar, "it is older than two bars")
-        if self._handed_over(bar):
-            return self._skip(bar, "an order of it was already sent")
+        if (late := self._late(bar, plan)) is not None:
+            return self._skip(bar, late)
+        self.signed = self.ready(account=True)
+        if (late := self._late(bar, plan)) is not None:  # time passed while it waited
+            return self._skip(bar, late)
         # The claim is on disk before anything is decided: a crash from here on leaves a bar
-        # that no later session decides.
+        # that no later session decides, and nothing of it is repeated.
         self._note(bar, "deciding")
         kind, value = self._decide(bar, plan)
         if kind == "report":
@@ -337,13 +298,18 @@ class _Runner:
         else:
             self._raised(bar, value)
 
-    def _note(
-        self, bar: datetime, state: str, reason: str | None = None, message: str | None = None
-    ) -> None:
-        said = {} if message is None else {"message": message}
-        self.state["bar"] = {"at": _iso(bar), "state": state, "reason": reason, **said}
-        self.files.write(self.state)
-        self.emit("bar", self._shown())
+    def _late(self, bar: datetime, plan: Plan) -> str | None:
+        """Why ``bar`` is not decided any more; ``None`` when it may be (LIV-R15)."""
+        if self.missed is not None and bar <= self.missed:
+            return "it closed without a sign-in"
+        newest = data_service.load_panel(self.settings, plan.dataset).end
+        if newest is not None and newest > bar:
+            return "a newer bar is there"
+        if self.clock() - bar > 2 * self.interval:
+            return "it is older than two bars"
+        if self._handed_over(bar):
+            return "an order of it was already sent"
+        return None
 
     def _skip(self, bar: datetime, reason: str) -> None:
         self.state["counts"]["skipped"] += 1
@@ -379,18 +345,12 @@ class _Runner:
     def _decide(self, bar: datetime, plan: Plan) -> tuple[str, Any]:
         """Run ``run_live`` on ``bar`` in a thread, so that a call that hangs can be left.
 
-        A call that outlives its time is cancelled and can send nothing later: ``over`` is set,
+        A call that outlives its time is cancelled and can send nothing later: ``left`` is set,
         and the service asks :meth:`_before_send` before each send.
         """
-        over, done = threading.Event(), threading.Event()
-        box: list[tuple[str, Any]] = []
-        running: list[tuple[asyncio.AbstractEventLoop, asyncio.Task[Any]]] = []
 
-        async def work() -> dict[str, Any]:
-            task = asyncio.current_task()
-            if task is not None:
-                running.append((asyncio.get_running_loop(), task))
-            async with self.connect(lambda: self._before_send(bar, over)) as service:
+        async def work(call: Call) -> dict[str, Any]:
+            async with self.connect(lambda: self._before_send(bar, call.left)) as service:
                 if not service.demo_only:
                     raise SessionRefused(DEMO_ONLY, "the service is not in demo-only mode.")
                 return await live.run_live(
@@ -410,42 +370,30 @@ class _Runner:
                     clock=self.clock,
                 )
 
-        def thread() -> None:
-            try:
-                box.append(("report", asyncio.run(work())))
-            except BaseException as exc:  # carried to the runner, which ends the session
-                box.append(("error", exc))
-            finally:
-                done.set()
-
-        context = contextvars.copy_context()
-        threading.Thread(target=context.run, args=(thread,), name="live-bar", daemon=True).start()
+        call = Call(work, "live-bar")
         deadline = self.monotonic() + self.options.bar_timeout
         asked = False
-        while not done.wait(0.05):
+        while not call.done.wait(0.05):
             now = self.monotonic()
             if not asked and self._stop_asked():
                 asked, deadline = True, min(deadline, now + self.options.stop_grace)
             if now >= deadline:
                 break
-        if not done.is_set():
-            over.set()
-            for loop, task in running:
-                with contextlib.suppress(RuntimeError):
-                    loop.call_soon_threadsafe(task.cancel)
-            done.wait(2.0)
-            self._note(bar, "unsettled", "it was cut off")
-            raise _Ended(
-                STOPPED if asked else TIMEOUT,
-                f"bar {_iso(bar)} did not finish in time and was cut off. "
-                + (
-                    "No order of it was sent."
-                    if self._sent(bar) is False
-                    else "Nothing more is sent. Check 'vth connectors orders "
-                    f"{self.ref.key}' for an order without an answer."
-                ),
-            )
-        return box[0]
+        if call.done.is_set():
+            return call.outcome
+        call.leave()
+        call.done.wait(2.0)
+        cut = f"bar {_iso(bar)} did not finish in time and was cut off."
+        if not asked:
+            return "error", SessionRefused(TIMEOUT, cut)
+        self._note(bar, "unsettled", "it was cut off")
+        rest = (
+            "No order of it was sent."
+            if self._sent(bar) is False
+            else f"Nothing more is sent. Check 'vth connectors orders {self.ref.key}' for an order "
+            "without an answer."
+        )
+        raise _Ended(STOPPED, f"{cut} {rest}")
 
     def _report(self, bar: datetime, report: Any) -> None:
         """Read the report of the bar; end the session on what cannot be classified."""
@@ -473,39 +421,58 @@ class _Runner:
             counts["decided"] += 1
             return self._note(bar, "done")
         first = errors[0]
-        if codes[0] in _NOT_PLACED or (
-            codes[0] in _NOT_REACHED and not self._journal_has(str(first["client_order_id"]))
-        ):
-            return self._failed(bar, codes[0], str(first.get("message")), first.get("details"))
-        settled = codes[0] in _AUTH or codes[0] == "CANCELLED" or codes[0].startswith("LIVE_")
-        self._note(bar, "failed" if settled else "unsettled", codes[0])
-        self._account()  # an account that is no demo account any more is the reason to give
-        said = str(first.get("message", ""))
-        raise self._classified(codes[0], first.get("details") or {}, said, self._sent(bar))
+        code, said, details = codes[0], str(first.get("message", "")), first.get("details") or {}
+        if not self._goes_on(bar, code, said, details):
+            known = code == "CANCELLED" or code.startswith("LIVE_")
+            self._note(bar, "failed" if known else "unsettled", code)
+            stored(self.desk, self.ref)  # an account that is no demo one any more is the reason
+            raise self._classified(code, details, said, self._sent(bar))
 
     def _raised(self, bar: datetime, exc: BaseException) -> None:
-        """An error before the report: nothing of the bar may have been sent to go on."""
-        sent = self._handed_over(bar)
+        """An error before the report."""
         code = exc.code if isinstance(exc, ConnectorError) else type(exc).__name__
-        if code in _NOT_REACHED and not sent:
-            return self._failed(bar, code, str(exc), getattr(exc, "details", None))
+        details = exc.details if isinstance(exc, ConnectorError) else {}
+        if self._goes_on(bar, code, str(exc), details):
+            return
+        sent = self._handed_over(bar)
         self._note(bar, "unsettled" if sent else "failed", code)
-        self._account()
+        stored(self.desk, self.ref)
         if isinstance(exc, ConnectorError):
-            raise self._classified(code, exc.details, str(exc), sent) from exc
+            raise self._classified(code, details, str(exc), sent) from exc
         raise self._unclassified(exc, sent) from exc
 
-    def _failed(self, bar: datetime, code: str, said: str, details: Any) -> None:
-        """A bar that failed for a known reason with no order in doubt: go on, but not forever."""
-        self.failures += 1
+    def _goes_on(self, bar: datetime, code: str, said: str, details: Mapping[str, Any]) -> bool:
+        """What ``code`` means for a claimed bar (LIV-R8): ``False`` when it ends the session.
+
+        The bar is over in any case, with the orders it did not send. Only an order that was
+        refused and a bar over its time count towards :data:`MAX_FAILURES`; a lost venue has the
+        24 hours of LIV-R9.
+        """
+        try:
+            unknown = bool(open_orders(self.desk, self.ref.key, self.journal))
+        except Exception:
+            self._note(bar, "unsettled", code)
+            raise
+        what = meaning(code, unknown)
+        if what.kind == "end":
+            return False
         self.state["counts"]["failed"] += 1
-        why = own_reason(code, said, details or {})
-        self._note(bar, "failed", code, why)
+        why = own_reason(code, said, details)
+        self._note(bar, "unsettled" if unknown else "failed", code, why)
+        if code in NOT_PLACED or code == TIMEOUT:
+            self.failures += 1
         if self.failures >= MAX_FAILURES:
             none = " No order of the last one was sent." if self._sent(bar) is False else ""
             last = "" if why is None else f" The last one: {why}."
             text = f"{self.failures} bars in a row failed with {code}.{last}{none}"
             raise _Ended(FAILING, text, code)
+        if what.reason == "SIGN_IN":
+            self.refuse(self.signed)
+        elif what.reason == "VENUE":
+            self.lost(code, said, details, "VENUE")
+        if what.kind != "go_on" or unknown:
+            self.ready(account=what.reason == "VENUE")
+        return True
 
     def _classified(
         self, code: str, details: Mapping[str, Any], message: str, sent: bool | None
@@ -515,8 +482,6 @@ class _Runner:
         # ``base_url``: the connector's own refusal of a host that is not its sandbox's.
         if details.get("reason") == "demo_only" or details.get("field") == "base_url":
             return _Ended(DEMO_ONLY, f"account '{key}' is not proved to be a demo account.", code)
-        if code in _AUTH:
-            return _Ended(SIGN_IN, signed_out(key), code)
         if code == "CANCELLED":
             return _Ended(STOPPED, "a stop was asked for. The next order was not sent.", code)
         if code == "CONNECTOR_HALTED":
@@ -575,17 +540,14 @@ class _Runner:
         except Exception:
             return None
 
-    def _journal_has(self, order_id: str) -> bool:
-        return order_id in self.desk.send_journal(self.ref.key).read()
-
     def _finish(self, ended: dict[str, Any] | None) -> None:
         """Write the end of the session. ``None``: the process was told to die at once."""
-        self.state["state"] = "stopped"
-        self.state["stopped_at"] = _iso(self.clock())
-        self.state["stop"] = ended or _Ended(STOPPED, "the runner was interrupted.").stop
+        stop = ended or _Ended(STOPPED, "the runner was interrupted.").stop
+        now = _iso(self.clock())
+        self.state |= {"state": "stopped", "stopped_at": now, "stop": stop, "wait": None}
         with contextlib.suppress(OSError):  # then the state reads as interrupted
             self.files.write(self.state)
+        with contextlib.suppress(OSError, SessionRefused):
+            self._write_event("stopped")
         self.emit("stopped", self._shown())
-
-
-_EPOCH: Final = datetime.fromisoformat("1970-01-01T00:00:00+00:00")
+        self._tell("stopped", stop["message"], code=stop["code"])
