@@ -4,6 +4,8 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
+# The build type-checks the web tests, which import this file from beside web/ (tests/test_dockerfile_web.py).
+COPY vector_trading/examples/manifest.json /vector_trading/examples/manifest.json
 RUN npm run build
 
 FROM python:3.12-slim AS build

@@ -508,7 +508,7 @@ duration_ms, request_json, metrics_json, diagnostics_json, events_json, error) a
 trades, positions, or the steps of an optimization). Version 2 adds the `runs` columns config_hash,
 config_json and engine_version, and the tables `run_steps` and `run_artifacts`; version 3 the
 `run_series` columns format and chart; version 4 the `alerts` table; version 5 the strategy tables of
-[Spec 40](40_STRATEGIES.md) section 9.2. A database without `schema_migrations` that has exactly the
+[Spec 40](40_STRATEGIES.md) section 9.2; version 6 the `agent_events` table. A database without `schema_migrations` that has exactly the
 version 1 tables is treated as version 1 and upgraded in place, and an unknown shape raises
 `StoreError` (Spec 12 section 5.5).
 

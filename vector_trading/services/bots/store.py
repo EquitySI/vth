@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Final, Protocol
 from vector_trading.services.bots._lock import bots_lock, is_locked
 from vector_trading.services.bots.atomic import atomic_write
 from vector_trading.services.bots.audit import BotAudit
+from vector_trading.services.bots.avatar import read_avatar
 from vector_trading.services.bots.defaults import (
     BOT_AGENT_MD,
     CHIEF_AGENT_MD,
@@ -464,6 +465,15 @@ class BotStore:
     def get(self, bot_id: str) -> Bot:
         """Load one bot, or raise :class:`BotNotFound`."""
         return load_bot(self._existing_dir(bot_id))
+
+    def avatar(self, bot_id: str) -> dict[str, Any]:
+        """The ``avatar`` of ``bots list`` and ``bots show`` (Spec 31 section 7.1): the mark and
+        what the picture is, never the picture itself."""
+        found = read_avatar(self.root, bot_id)
+        picture = found["picture"]
+        if picture is not None:
+            picture = {key: picture[key] for key in ("mime", "bytes", "sha256")}
+        return {"style": found["style"], "tint": found["tint"], "picture": picture}
 
     def stats(self, bot_id: str) -> dict[str, Any]:
         """Return the ``stats`` object of BotInfo (Spec 31 section 7.1)."""

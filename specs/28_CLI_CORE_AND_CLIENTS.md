@@ -177,7 +177,8 @@ operator adds a worker and recovers a lost one: [`docs/distributed_mode.md`](../
   it answers, `worker_confirmed`; forgets the token; cancels the jobs placed on it that did not
   start) and `nodes ready ID` at the main.
 - **Scopes.** `worker`: `version` and `nodes ready` (dispatched jobs use the node routes of
-  section 3.3). `operator` (a laptop or desktop): the `mobile` rules plus `backtest`, `compare`,
+  section 3.3). `operator` (a laptop or desktop): the `mobile` rules, without the rows that set up agents
+  (`scopes_agents.AGENT_SETUP`, [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md): they are the phone's alone), plus `backtest`, `compare`,
   `check`, `optimize`, `data download`, `paper start|status|pause|resume|stop|table`, the
   `bots schedules` commands a person uses, `connectors halt` and `jobs list|show|cancel`, each with
   the command's own options but `--home` and the options that name a file on the main; never
@@ -347,6 +348,8 @@ exists, has its text and JSON form and a test.
 | research | `research summary --since --until` (`vt.research.summary.v1`): counts of runs, alphas that ran and strategies in the window from `runs.created`, each alpha's latest succeeded backtest inside it, runs per UTC day; no metric over the window itself (not in the `mobile` scope: it counts strategies) | G | | [x] |
 | research | `research summary` gains `profiles` (`[{id, runs, strategies}]`: each profile a run of the window used, with those runs, and the strategies whose newest version pins it; most runs first) (UX11-05) | G | | [x] |
 | alerts | `alerts list` (`vt.alerts.list.v1`: `--unread`, `--limit` 0 to 200, `--before`) and `alerts read` (`vt.alerts.read.v1`: `--through`): the alerts the PC recorded ([Spec 30](30_MOBILE_REMOTE.md) section 14.7; in the `mobile` scope, not a bot's or the Father's) | G | | [x] |
+| activity | `activity list` (`vt.activity.list.v1`: `--unread`, `--limit` 0 to 200, `--agent`) and `activity read` (`vt.activity.read.v1`: one `al_` and one `ev_` id, `--through`): the alerts and what agents did or ask, in one list ([Spec 30](30_MOBILE_REMOTE.md) section 14.14; in the `mobile` scope, not a bot's or the Father's) | G | | [x] |
+| usage | `usage summary --by harness\|model\|day` (`vt.usage.summary.v1`: `--since` included, `--until` excluded): the tokens and the cost of the stored chat turns, with the number of turns whose harness reported none ([Spec 41](41_EXTENSION_INTERFACES.md) section 8.6; in the `mobile` scope and the Father's) | G | | [x] |
 | alphas | `alphas list`, `show`, `new` (`--show` previews), `source`, `save`, `delete`, `lint`, `validate`, `library`, `pool`, `suggest-name` | G | | [x] |
 | alphas | `alphas evals`, `auto-eval` (`on` only by a person: the local web switch or their own terminal; Spec 29 section 9) | G | | [x] |
 | alphas | `alphas eval-run`, `eval-step` (internal: started by `chat send` and the supervisor, not through the gateway; Spec 29 section 9) | | | [x] |
@@ -376,7 +379,7 @@ exists, has its text and JSON form and a test.
 | paper | `paper status`, `pause`, `resume`, `stop`, `table` | G | | [x] |
 | chat | `chat harnesses`, `chat harnesses set`, `chat models`, `chat reasoning` | G | | [x] |
 | chat | `chat harnesses` rows gain `provider_id`, `state` (`ready`, `needs-login` after a turn failed for its sign-in, `not-installed`), `hint`, `models` (the driver's fixed list, or the list `chat models` cached; `models_source` `static`, `cache` or `none`; no harness program is started), `efforts`, `default_effort` and `color` (the token `harness.<id>`); `chat harnesses set --effort` sets the effort a new session starts with (checked against the known efforts; empty removes it). A chat's `/model` and `/effort` are `chat sessions harness ID --model --reasoning` | G | | [x] |
-| chat | `chat sessions list`, `chat sessions show`, `chat sessions new`, `chat sessions rename`, `chat sessions delete`, `chat sessions home`, `chat sessions renew`, `chat sessions harness` ([Spec 29](29_CHAT_HARNESSES.md) section 5.2) | G | | [x] |
+| chat | `chat sessions list`, `chat sessions show`, `chat sessions new`, `chat sessions rename`, `chat sessions delete`, `chat sessions home`, `chat sessions renew`, `chat sessions harness` ([Spec 29](29_CHAT_HARNESSES.md) section 5.2); a session has `work`, what the chat is doing: `working`, `waiting`, `failed` or `done` (section 5.4 there) | G | | [x] |
 | chat | `chat search` | G | | [x] |
 | chat | `chat send` | G | S | [x] |
 | chat | `chat files add SESSION --name NAME -` (`vt.chat.files.add.v1`: `{session_id, added, file, files}`, each file `{name, kind, mime, bytes, sha256}`; `--base64` when standard input holds base64): copies the file from standard input into the session's folder, at most 10 files of 10 MiB, of a type its bytes prove under a matching extension, under a plain name that stays in the folder; the same name with other bytes is refused. `chat send --file NAME` (repeat; `claude` and `codex` only) hands those files to the harness, which sends them to its model provider; `chat send` gains `attachments`. `chat pictures SESSION [ID...]` (`vt.chat.pictures.v1`): the pictures the agent wrote to `VT_CHAT_PICTURES_DIR`, as `img:<id>` in base64, PNG, JPEG, GIF or WebP proven by their bytes, at most 2 MiB each; no id lists them without bytes. Not in the `mobile` scope; denied to the Father, and `chat send --file` too ([Spec 29](29_CHAT_HARNESSES.md) section 6.4, UX11-38) | G | | [x] |

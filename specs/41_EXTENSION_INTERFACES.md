@@ -717,6 +717,11 @@ address and no connection list. Disk lists real filesystems only (no `/proc`, `/
 `process` is the vth server process only; no other process is ever listed. The numbers describe the
 machine that runs the vth server, and the tab says "this server".
 
+`vth usage summary --by harness|model|day` (`vt.usage.summary.v1`) gives a person the same rows, from the
+same `services/usage_summary.py`. The command adds `unknown_turns`, the stored answers of the same time
+whose harness reported no use at all; the plugin's answer above does not have it. Neither asks a harness
+for a limit or a balance ([D-99](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+
 A usage row's `key` is a day (`YYYY-MM-DD`, UTC), a model or a harness name. A figure the harness
 did not report is `null` and `cost_known` is `false`: it is never 0, and a plugin shows "unknown".
 The rows read only token and cost figures and the `harness` and `model` of a stored turn: **never

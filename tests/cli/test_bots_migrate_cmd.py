@@ -326,7 +326,7 @@ def test_the_desktop_allow_list_has_the_profile_commands_and_not_migrate() -> No
     assert "bots migrate" not in names
 
 
-def test_a_phone_token_is_refused_for_migrate_soul_and_profile(
+def test_a_phone_token_reads_a_soul_and_is_refused_for_migrate_reset_and_profile(
     home: Path, v1: Path, pbt: Callable[..., Out]
 ) -> None:
     pbt("bots", "list", "--json")
@@ -347,8 +347,6 @@ def test_a_phone_token_is_refused_for_migrate_soul_and_profile(
             ["bots", "migrate"],
             ["bots", "migrate", "--dry-run"],
             ["bots", "migrate", "--rollback"],
-            ["bots", "soul", "show", "analyst"],
-            ["bots", "soul", "set", "analyst", "-"],
             ["bots", "soul", "reset", "analyst"],
             ["bots", "profile", "show", "analyst"],
         ):
@@ -357,6 +355,13 @@ def test_a_phone_token_is_refused_for_migrate_soul_and_profile(
             error = res.json()["error"]
             assert error["kind"] == "FORBIDDEN_COMMAND", argv
             assert error["details"]["reason"] == "command", argv
+
+        # it reads a soul, and a write that brings no text is refused (Spec 30 section 3.9)
+        show = {"argv": ["bots", "soul", "show", "analyst"]}
+        assert client.post("/api/v1/cli", headers=headers, json=show).status_code == 200
+        write = {"argv": ["bots", "soul", "set", "analyst", "-"]}
+        res = client.post("/api/v1/cli", headers=headers, json=write)
+        assert (res.status_code, res.json()["error"]["details"]["reason"]) == (403, "stdin")
 
         # the phone still reads what it read before
         listed = client.post(

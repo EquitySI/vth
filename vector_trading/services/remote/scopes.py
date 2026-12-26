@@ -4,26 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
 
 from vector_trading.cli import runner
 from vector_trading.services.remote import scopes_refused as refused
 from vector_trading.services.remote.audit_command import resolve
 from vector_trading.services.remote.errors import CommandForbidden
-
-OptionKind = Literal["flag", "int", "str"]
-
-
-@dataclass(frozen=True)
-class Rule:
-    """Allowed command rule specifying positional counts, allowed options, and bot bindings."""
-
-    path: str
-    min_positionals: int
-    max_positionals: int
-    options: Mapping[str, OptionKind]
-    bound_positional: int | None = None
-    bound_option: str | None = None
+from vector_trading.services.remote.scopes_agents import AGENT_SETUP
+from vector_trading.services.remote.scopes_rule import OptionKind, Rule
 
 
 @dataclass(frozen=True)
@@ -48,6 +35,14 @@ MOBILE: Mapping[str, Rule] = {
         "alerts list", 0, 0, {"--unread": "flag", "--limit": "int", "--before": "str"}
     ),
     "alerts read": Rule("alerts read", 1, 1, {"--through": "flag"}),
+    # The alerts and what agents did, in one list (section 14.14), and the sums of the chat turns.
+    "activity list": Rule(
+        "activity list", 0, 0, {"--unread": "flag", "--limit": "int", "--agent": "str"}
+    ),
+    "activity read": Rule("activity read", 1, 2, {"--through": "flag"}),
+    "usage summary": Rule(
+        "usage summary", 0, 0, {"--by": "str", "--since": "str", "--until": "str"}
+    ),
     "runs list": Rule(
         "runs list",
         0,
@@ -218,6 +213,7 @@ MOBILE: Mapping[str, Rule] = {
         },
     ),
     "bots show": Rule("bots show", 1, 1, {}),
+    **AGENT_SETUP,
     "bots memory list": Rule("bots memory list", 1, 1, {}),
     "bots memory show": Rule("bots memory show", 1, 2, {}),
     "bots schedules list": Rule(
@@ -239,8 +235,8 @@ MOBILE: Mapping[str, Rule] = {
             "--status": "str",
         },
     ),
-    "bots schedules pause": Rule("bots schedules pause", 2, 2, {}),
-    "bots schedules resume": Rule("bots schedules resume", 2, 2, {}),
+    "bots schedules pause": Rule("bots schedules pause", 0, 2, {"--all": "flag"}),
+    "bots schedules resume": Rule("bots schedules resume", 0, 2, {"--all": "flag"}),
     "bots schedules run": Rule("bots schedules run", 2, 2, {"--ndjson": "flag"}),
     "bots schedules status": Rule("bots schedules status", 0, 0, {}),
     # Connectors: the read surface, and the one write the phone has: stopping an account (D-111,
@@ -367,8 +363,6 @@ REFUSED: frozenset[str] = frozenset(
         "metrics list",
         "chat harnesses",
         "chat harnesses set",
-        "chat sessions home",
-        "chat sessions renew",
         "chat sessions harness",
         "doctor",
         "config show",
@@ -413,57 +407,6 @@ REFUSED: frozenset[str] = frozenset(
         "plugins js-outdated",
         "plugins source list",
         *refused.PLUGIN_READS_REFUSED,
-        "departments show",
-        "departments create",
-        "departments edit",
-        "departments delete",
-        "bots create",
-        "bots edit",
-        "bots enable",
-        "bots disable",
-        "bots delete",
-        "bots move",
-        "bots agent show",
-        "bots agent set",
-        "bots agent reset",
-        "bots soul show",
-        "bots soul set",
-        "bots soul reset",
-        "bots profile show",
-        "bots templates list",
-        "bots templates show",
-        "bots shared-skills list",
-        "bots shared-skills show",
-        "bots shared-skills set",
-        "bots shared-skills delete",
-        "bots migrate",
-        "bots skills list",
-        "bots skills show",
-        "bots skills set",
-        "bots skills delete",
-        "bots memory set",
-        "bots memory append",
-        "bots memory delete",
-        "bots files list",
-        "bots files read",
-        "bots files write",
-        "bots files delete",
-        "bots audit",
-        "bots schedules add",
-        "bots schedules board",
-        "bots schedules config",
-        "bots schedules delete",
-        "bots schedules edit",
-        "bots schedules preview",
-        "bots schedules run-due",
-        "bots schedules daemon",
-        "bots schedules log",
-        "bots commands add",
-        "bots commands list",
-        "bots commands remove",
-        "bots secrets set",
-        "bots secrets list",
-        "bots secrets delete",
     ]
 )
 

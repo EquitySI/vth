@@ -16,6 +16,7 @@ import json
 import os
 import secrets
 import stat
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -135,6 +136,20 @@ class ShareRequests:
             duration_ms=0,
         )
 
+    def _tell(self, bot_id: str, skill: str, action: str) -> None:
+        """Tell the person that an agent asked (Spec 30 section 14.14); their own request is not
+        news to them."""
+        if self._store.actor == "user":
+            return
+        from vector_trading.services.agent_events import AgentEvents
+        from vector_trading.services.settings import load_settings
+
+        home = self.root.parent
+        settings = load_settings({**os.environ, "VT_HOME": str(home)})
+        AgentEvents(home, settings.db_path, lambda: datetime.now(UTC)).record(
+            "share", bot_id, details={"skill": skill, "action": action}
+        )
+
     def _own_text(self, bot_id: str, skill: str) -> tuple[str, str]:
         info = next((item for item in scan_skills(self.root, bot_id) if item.name == skill), None)
         if info is None:
@@ -193,6 +208,7 @@ class ShareRequests:
                 items.append(entry)
             _write(self.root, items)
         self._audit("bots shared-skills request", skill)
+        self._tell(bot_id, skill, action)
         return {**public(entry), "replaced": same is not None}
 
     def pending(self, bot_id: str | None = None) -> dict[str, Any]:

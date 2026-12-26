@@ -24,6 +24,7 @@ from vector_trading.services.chat.items import (
     Transcript,
     session_items,
 )
+from vector_trading.services.chat.records import activity_of
 
 SECRET = "sk-live-4f9a8b7c6d5e4f3a2b1c"  # noqa: S105 (a fake key the tests look for)
 BEARER = "Bearer 9f8e7d6c5b4a39281706f5e4d3c2b1a0"
@@ -532,3 +533,33 @@ def test_frames_of_an_unexpected_shape_never_fail_the_turn(odd: Any) -> None:
         for event in chat_items.claude_events({"message": {"content": content}}, set()):
             transcript.add(event)
     assert len(transcript.items) <= MAX_ITEMS
+
+
+@pytest.mark.parametrize(
+    ("event", "activity"),
+    [
+        ({"event": "delta", "text": "Reading"}, "writing"),
+        ({"event": "reasoning", "text": "I read"}, "thinking"),
+        ({"event": "agent", "name": "scout", "text": "Bash"}, "agent"),
+        ({"event": "tool", "name": "Read"}, "reading"),
+        ({"event": "tool", "name": "Grep"}, "searching"),
+        ({"event": "tool", "name": "Glob"}, "searching"),
+        ({"event": "tool", "name": "edit"}, "editing"),
+        ({"event": "tool", "name": "Write"}, "editing"),
+        ({"event": "tool", "name": "Bash"}, "command"),
+        ({"event": "tool", "name": "shell"}, "command"),
+        ({"event": "tool", "name": "web_search"}, "web"),
+        ({"event": "tool", "name": "WebFetch"}, "web"),
+        ({"event": "tool", "name": "github.create_issue"}, "tool"),
+        ({"event": "tool", "name": "/home/u/vth/run.sh"}, "tool"),
+        ({"event": "tool"}, "tool"),
+        ({"event": "tool", "key": "1", "state": "done", "output": "x"}, "thinking"),
+        ({"event": "notice", "message": "tool"}, None),
+        ({"event": "result"}, None),
+    ],
+)
+def test_the_activity_is_a_fixed_word_from_the_tool_name(
+    event: dict[str, Any], activity: str | None
+) -> None:
+    assert activity_of(event) == activity
+    assert activity_of({**event, "input": f"cat /home/u/{SECRET}"}) == activity

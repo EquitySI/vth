@@ -25,13 +25,14 @@ jobs:
         with:
           fetch-depth: 2
 
-      # One line per job: its name, then the files it checks. The first parent of the merge commit
-      # is the base of the pull request. When git cannot tell, the job runs.
+      # One line per job: its name, then the files it checks (so `docs docs`: the job, then the
+      # folder) and those that vth is built from. The first parent of the merge commit is the base
+      # of the pull request. When git cannot tell, the job runs.
       - name: Find the jobs with a changed file
         id: changed
         env:
           FILES: |
-            docs README.md skills .github/workflows/docs.yml
+            docs docs README.md skills vector_trading crates pyproject.toml Cargo.toml Cargo.lock rust-toolchain.toml .cargo .github/workflows/docs.yml
         run: |
           set -f
           while read -r job paths; do

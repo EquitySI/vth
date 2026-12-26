@@ -451,6 +451,7 @@ class Runner:
                     due_at=record.get("due_at"),
                 )
                 self._write_audit(request, repaired_info, "SCHEDULE_INTERRUPTED")
+                self._tell(request, repaired_info)
                 repaired += 1
         return repaired
 
@@ -504,6 +505,7 @@ class Runner:
         log: str | None = None
         # Whether an agent's turn began. A command run has none, and none is reported lost.
         began = started.get("kind") != "agent"
+        alerted = False  # an alert tells this run already
         if (
             schedule is not None
             and bot is not None
@@ -513,6 +515,7 @@ class Runner:
         ):
             run, refused = self._on_worker(request, schedule, started)
             if run is not None:
+                self._tell(request, run)
                 return run
             status, reason, error = refused.status, refused.reason, refused.error
         elif (
@@ -537,8 +540,10 @@ class Runner:
             if refused_order is not None and status == "ok":
                 status, error = "failed", refused_order
             began = began or refused_order is not None
+            alerted = refused_order is not None
         if status == "failed" and not began and error is not None and error != _CANCELLED:
             self.report_lost(request, str(started["run_id"]), error["code"])
+            alerted = True
 
         finished_at = _timestamp(self._clock)
         final_record: dict[str, Any] = {key: started.get(key) for key in RUN_FIELDS}
@@ -559,6 +564,8 @@ class Runner:
         if schedule is not None:
             self._update_state(request, final, finished_at)
         self._write_audit(request, final, error["code"] if error is not None else None)
+        if not alerted:
+            self._tell(request, final)
         if status == "ok":
             _LOG.info("run finished: %s %s ok", request.bot_id, request.schedule_id)
         else:
@@ -864,6 +871,43 @@ class Runner:
             scheduled_turn_lost(self._alerts(), request.bot_id, request.schedule_id, code, run_id)
         except Exception as exc:
             _LOG.warning("the lost run %s raised no alert: %s", run_id, type(exc).__name__)
+
+    def _tell(self, request: RunRequest, info: dict[str, Any]) -> None:
+        """The run's one row in the activity list (Spec 30 section 14.14): ``chat send`` and the
+        guard write none for a scheduled turn. A skipped, cancelled or open run has no row."""
+        kind = {"ok": "finished", "failed": "failed"}.get(str(info["status"]))
+        if kind is None or (info["error"] or {}).get("code") == "CANCELLED":
+            return
+        from vector_trading.services.agent_events import AgentEvents
+        from vector_trading.services.settings import load_settings
+
+        session = info["session_id"]
+        details = {"code": info["error"]["code"]} if info["error"] else {}
+        try:
+            command = self._command_to_confirm(session) if kind == "finished" else None
+            if command is not None:
+                kind, details = "confirm", {"command": command}
+            db_path = load_settings(self._environment()).db_path
+        except Exception as exc:
+            _LOG.warning("run %s has no activity row: %s", info["run_id"], type(exc).__name__)
+            return
+        AgentEvents(self.home, db_path, self._clock).record(
+            kind,
+            request.bot_id,
+            session=session,
+            schedule=request.schedule_id,
+            details=details,
+        )
+
+    def _command_to_confirm(self, session_id: str | None) -> str | None:
+        """The command the person must confirm after a turn of this chat, else ``None``."""
+        if session_id is None:
+            return None
+        from vector_trading.services.chat import ChatStore, get_db_path
+
+        session = ChatStore(get_db_path(self.home)).get_session(session_id)
+        needs = None if session is None or session.work is None else session.work["needs"]
+        return None if needs is None else str(needs["command"])
 
     # -- final state and audit -----------------------------------------------------------------
 

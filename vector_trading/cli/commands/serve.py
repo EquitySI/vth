@@ -200,8 +200,9 @@ def _format_banner(
         f"  network    {net_line}",
         f"  devices    {active_devices_count} paired (list them with: vth remote devices)",
         (
-            "  phone      watch runs, datasets, paper trading, connectors and alerts, mark alerts "
-            "read, control paper trading, chat, update the PC; nothing else"
+            "  phone      watch runs, datasets, paper trading, connectors, alerts, activity and "
+            "usage, mark alerts and activity read, control paper trading, chat, set up and "
+            "delete agents, add schedules, update the PC; nothing else"
         ),
         f"  addresses  {addr_line}",
     ]

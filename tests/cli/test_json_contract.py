@@ -318,6 +318,9 @@ SCHEMA_RUNS: dict[str, tuple[str, ...]] = {
     # replaces the first (one unread alert per kind and alpha), so al_2 is the one there is.
     "vt.alerts.list.v1": ("alerts", "list"),
     "vt.alerts.read.v1": ("alerts", "read", "al_2"),
+    "vt.activity.list.v1": ("activity", "list"),
+    "vt.activity.read.v1": ("activity", "read", "al_2"),
+    "vt.usage.summary.v1": ("usage", "summary", "--by", "harness"),
 }  # fmt: skip
 
 PAPER_START = (
@@ -437,6 +440,9 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "version": ((), None),
     "alerts list": ((), None),
     "alerts read": (("al_2",), None),
+    "activity list": ((), None),
+    "activity read": (("al_2",), None),
+    "usage summary": (("--by", "day"), None),
     "doctor": ((), None),
     "config show": ((), None),
     "update check": (("--force",), None),

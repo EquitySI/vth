@@ -1,5 +1,13 @@
 [
   {
+    "name": "activity list",
+    "stream": false
+  },
+  {
+    "name": "activity read",
+    "stream": false
+  },
+  {
     "name": "alerts list",
     "stream": false
   },
@@ -1030,6 +1038,10 @@
   {
     "name": "update install",
     "stream": true
+  },
+  {
+    "name": "usage summary",
+    "stream": false
   },
   {
     "name": "version",

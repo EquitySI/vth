@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -1120,3 +1121,25 @@ def test_audit_rotates_at_five_mebibytes(tmp_path: Path) -> None:
 def test_audit_timestamp_has_milliseconds() -> None:
     moment = datetime(2026, 11, 22, 4, 35, 12, 345_678, tzinfo=UTC)
     assert format_audit_timestamp(moment) == "2026-11-22T04:35:12.345Z"
+
+
+def test_the_avatar_of_the_list_says_what_the_picture_is_and_never_holds_it(tmp_path: Path) -> None:
+    """Spec 31 section 7.1: an agent with neither, with a mark, and with a picture."""
+    from vector_trading.services.bots.avatar import default_style, set_mark, set_picture
+
+    store = BotStore(tmp_path, lambda: datetime(2026, 12, 26, tzinfo=UTC))
+    store.create("scout", name="Scout")
+    plain = {"style": default_style("scout"), "tint": None, "picture": None}
+    assert store.avatar("scout") == plain
+
+    set_mark(store.root, "scout", style=3, tint=2)
+    assert store.avatar("scout") == {"style": 3, "tint": 2, "picture": None}
+
+    raw = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+    set_picture(store.root, "scout", raw)
+    digest = hashlib.sha256(raw).hexdigest()
+    assert store.avatar("scout") == {
+        "style": 3,
+        "tint": 2,
+        "picture": {"mime": "image/png", "bytes": len(raw), "sha256": digest},
+    }

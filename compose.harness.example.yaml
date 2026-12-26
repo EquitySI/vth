@@ -1,13 +1,17 @@
 # Opt-in: the harness CLIs installed on the host (claude, agy, codex), used inside the vth container.
-# Copy it to compose.harness.yaml, set the five variables (in .env or the shell) and start with
+# Copy it to compose.harness.yaml, delete the mounts of the CLIs you do not use, set the variables of the
+# others (in .env or the shell) and start with
 #   VT_COMPOSE_FILES="compose.yaml compose.traefik.yaml compose.harness.yaml" make docker-up
 # (leave compose.traefik.yaml out without Traefik). See docs/docker.md, "Harness CLIs in the container".
 #
 #   VT_HARNESS_CLAUDE_BIN  the claude program on the host (one self-contained file)  -> /usr/local/bin/claude, read-only
 #   VT_HARNESS_AGY_BIN     the agy program on the host                               -> /usr/local/bin/agy, read-only
-#   VT_HARNESS_CODEX_DIR   the codex release folder on the host (bin/codex and its files) -> /opt/codex, read-only
+#   VT_HARNESS_CODEX_DIR   the codex release folder on the host (bin/codex and its files) -> /opt/codex, read-only,
+#                          and the bwrap program in it, once more                    -> /usr/bin/bwrap, read-only
 #   VT_HARNESS_CLAUDE_DIR  the claude state folder on the host (its ~/.claude)       -> /tmp/.claude, read-write
 #   VT_HARNESS_GEMINI_DIR  the gemini/agy state folder on the host (its ~/.gemini)   -> /tmp/.gemini, read-write
+#   VT_HARNESS_CODEX_STATE_DIR  off until you uncomment its mount: a new folder for codex's sign-in and settings
+#                          in the container, not your own ~/.codex                   -> /tmp/.codex, read-write
 #
 # HOME is /tmp in the container (compose.yaml) and the container runs as VT_UID:VT_GID, so the state
 # folders must belong to that user. Anything that can run a command in the container (a bot, a plugin,
@@ -32,6 +36,15 @@ services:
         source: ${VT_HARNESS_CODEX_DIR:?set VT_HARNESS_CODEX_DIR to the codex release folder on the host, see docs/docker.md}
         target: /opt/codex
         read_only: true
+      # The path that Ubuntu's AppArmor profile for bwrap names: codex's sandbox needs it there.
+      - type: bind
+        source: ${VT_HARNESS_CODEX_DIR:?set VT_HARNESS_CODEX_DIR to the codex release folder on the host, see docs/docker.md}/codex-resources/bwrap
+        target: /usr/bin/bwrap
+        read_only: true
+      # Keeps codex's sign-in and settings when the container is made again.
+      # - type: bind
+      #   source: ${VT_HARNESS_CODEX_STATE_DIR:?set VT_HARNESS_CODEX_STATE_DIR to a new folder on the host, see docs/docker.md}
+      #   target: /tmp/.codex
       - type: bind
         source: ${VT_HARNESS_CLAUDE_DIR:?set VT_HARNESS_CLAUDE_DIR to the claude state folder on the host, see docs/docker.md}
         target: /tmp/.claude

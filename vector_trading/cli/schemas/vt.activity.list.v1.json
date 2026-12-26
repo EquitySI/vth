@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.activity.list.v1.json",
+  "title": "vt.activity.list.v1",
+  "description": "The alerts and what agents did or ask, newest first: `vth activity list --json`.",
+  "type": "object",
+  "required": [
+    "ok",
+    "schema",
+    "data"
+  ],
+  "properties": {
+    "ok": {
+      "const": true
+    },
+    "schema": {
+      "const": "vt.activity.list.v1"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "unread",
+        "total",
+        "items"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "unread": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "type",
+                  "id",
+                  "kind",
+                  "agent_id",
+                  "session",
+                  "title",
+                  "details",
+                  "at",
+                  "read",
+                  "count",
+                  "severity",
+                  "message",
+                  "link"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "type": {
+                    "const": "alert"
+                  },
+                  "id": {
+                    "type": "string",
+                    "pattern": "^al_[0-9]+$"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "agent_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 80
+                  },
+                  "details": {
+                    "type": "object"
+                  },
+                  "at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "read": {
+                    "type": "boolean"
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "session": {
+                    "type": "null"
+                  },
+                  "severity": {
+                    "enum": [
+                      "info",
+                      "warning",
+                      "critical"
+                    ]
+                  },
+                  "message": {
+                    "type": "string",
+                    "maxLength": 280
+                  },
+                  "link": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type",
+                  "id",
+                  "kind",
+                  "agent_id",
+                  "session",
+                  "title",
+                  "details",
+                  "at",
+                  "read",
+                  "count"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "type": {
+                    "const": "agent"
+                  },
+                  "id": {
+                    "type": "string",
+                    "pattern": "^ev_[0-9]+$"
+                  },
+                  "kind": {
+                    "enum": [
+                      "confirm",
+                      "failed",
+                      "finished",
+                      "share"
+                    ]
+                  },
+                  "agent_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 80
+                  },
+                  "details": {
+                    "type": "object"
+                  },
+                  "at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "read": {
+                    "type": "boolean"
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "session": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

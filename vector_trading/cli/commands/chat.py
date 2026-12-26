@@ -2,7 +2,9 @@
 
 import contextlib
 import dataclasses
+import functools
 import os
+import time
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -225,6 +227,21 @@ def _record_failure(home: Path, harness: str, binary_path: str, exc: Exception) 
         code, text, message = "INTERNAL", "", None
     record_turn(home, harness, False, code, message)
     return failed_reply(harness, text, code, binary_path)
+
+
+def _tell_turn(env: Env, session: Any, failed: bool, seconds: float) -> None:
+    """The one row of a turn in the activity list (Spec 30 section 14.14): it failed, or it ran for
+    a minute or more. A turn that waits for a confirmation has the guard's row already."""
+    from datetime import UTC, datetime
+
+    from vector_trading.services.agent_events import MIN_TURN_SECONDS, AgentEvents
+
+    waiting = session.work is not None and session.work["needs"] is not None
+    if not failed and (waiting or seconds < MIN_TURN_SECONDS):
+        return
+    AgentEvents(env.settings.home, env.settings.db_path, lambda: datetime.now(UTC)).record(
+        "failed" if failed else "finished", session.bot_id, session=session.id
+    )
 
 
 def _resolve_send_args(
@@ -862,6 +879,7 @@ def add(app: typer.Typer) -> None:
             record_turn,
         )
         from vector_trading.services.chat.harness_home import driver_at_home
+        from vector_trading.services.chat.records import TurnWork
 
         check_argv_value(model, "--model")
         check_argv_value(reasoning, "--reasoning")
@@ -1019,120 +1037,138 @@ def add(app: typer.Typer) -> None:
                     remove_session_folder(home, sess.id)
             raise
         req_env = {**(req_env or {}), "VT_CHAT_PICTURES_DIR": pictures}
-        if page is None:
-            env.event("start", session=sess.to_dict(), **shown)
-        else:
-            env.event("start", session=sess.to_dict(), context=page.to_event(), **shown)
-        if notice is not None:
-            env.notice(notice)
+        if bot_obj is not None:
+            req_env["VT_CHAT_SESSION"] = sess.id  # the guard stores a refused command's need there
 
-        req = SendRequest(
-            prompt=sent_prompt,
-            session_id=sess.id,
-            model=selected_model,
-            reasoning=selected_reasoning,
-            conversation_id=sess.conversation_id,
-            extra_args=extra_args,
-            cancel_token=env.cancel,
-            cwd=req_cwd,
-            env=req_env,
-            files=[f.path for f in attached],
-            provider=endpoint,
-            thread_usage=store.thread_usage(sess.id, sess.conversation_id),
-        )
-        from vector_trading.services.alpha_eval import turn as alpha_eval
+        # What a chat needs is cleared when the person writes in it, not when an agent does.
+        by_agent = bool(os.environ.get("VT_BOT_ID"))
+        # The schedule runner tells a scheduled turn, and an agent's own turn tells what it asked.
+        tells = schedule is None and not by_agent
+        started = time.monotonic()
+        with TurnWork(
+            functools.partial(store.change_work, sess.id), asked.id, keep_needs=by_agent
+        ) as work:
+            working = store.get_session(sess.id)
+            sess = dataclasses.replace(sess, work=working.work if working is not None else None)
+            if page is None:
+                env.event("start", session=sess.to_dict(), **shown)
+            else:
+                env.event("start", session=sess.to_dict(), context=page.to_event(), **shown)
+            if notice is not None:
+                env.notice(notice)
 
-        watch = alpha_eval.watch(
-            env.settings,
-            bot=bot_obj.id if bot_obj is not None else None,
-            origin=origin,
-            caller=os.environ.get("VT_BOT_ID"),
-            schedule_id=schedule,
-        )
-        from vector_trading.services.chat.conversation import Conversation
-        from vector_trading.services.chat.items import ITEM_EVENTS, Transcript
+            req = SendRequest(
+                prompt=sent_prompt,
+                session_id=sess.id,
+                model=selected_model,
+                reasoning=selected_reasoning,
+                conversation_id=sess.conversation_id,
+                extra_args=extra_args,
+                cancel_token=env.cancel,
+                cwd=req_cwd,
+                env=req_env,
+                files=[f.path for f in attached],
+                provider=endpoint,
+                thread_usage=store.thread_usage(sess.id, sess.conversation_id),
+            )
+            from vector_trading.services.alpha_eval import turn as alpha_eval
 
-        transcript = Transcript(home, lambda: datetime.now(UTC))
-        full_reply = ""
-        conversation_id: str | None = sess.conversation_id
-        usage: dict[str, Any] | None = None
-        thread_usage: dict[str, Any] | None = None
-        write_failed = False
-        conversation = Conversation(store, sess, driver)
-        try:
-            for event in conversation.events(resolved_path, req):
-                ev_name = event.get("event")
-                if ev_name == "delta":
-                    delta_str = event.get("text", "")
-                    full_reply += delta_str
-                    try:
-                        env.event("delta", text=delta_str)
-                    except Exception:
-                        write_failed = True
-                        raise
-                elif ev_name in ITEM_EVENTS:
-                    if attached and event.get("output"):
-                        # A tool's result may hold an attached file's bytes: never kept or shown.
-                        event = {**event, "output": ""}
-                    item = transcript.add(event)
-                    try:
-                        if item is None:
-                            pass
-                        elif item["kind"] == "notice":
-                            env.notice(item["text"])
-                        else:
-                            env.event(item["kind"], item=item)
-                    except Exception:
-                        write_failed = True
-                        raise
-                elif ev_name == "result":
-                    if event.get("model"):
-                        selected_model = str(event["model"])
-                    if event.get("conversation_id"):
-                        conversation_id = str(event["conversation_id"])
-                    if event.get("usage"):
-                        usage = event["usage"]
-                    thread_usage = event.get("thread_usage")
-                    if event.get("response") and not full_reply:
-                        full_reply = str(event["response"])
-        except CancelledError:
-            transcript.stop()
+            watch = alpha_eval.watch(
+                env.settings,
+                bot=bot_obj.id if bot_obj is not None else None,
+                origin=origin,
+                caller=os.environ.get("VT_BOT_ID"),
+                schedule_id=schedule,
+            )
+            from vector_trading.services.chat.conversation import Conversation
+            from vector_trading.services.chat.items import ITEM_EVENTS, Transcript
+
+            transcript = Transcript(home, lambda: datetime.now(UTC))
+            full_reply = ""
+            conversation_id: str | None = sess.conversation_id
+            usage: dict[str, Any] | None = None
+            thread_usage: dict[str, Any] | None = None
+            write_failed = False
+            conversation = Conversation(store, sess, driver)
+            try:
+                for event in conversation.events(resolved_path, req):
+                    work.saw(event)
+                    ev_name = event.get("event")
+                    if ev_name == "delta":
+                        delta_str = event.get("text", "")
+                        full_reply += delta_str
+                        try:
+                            env.event("delta", text=delta_str)
+                        except Exception:
+                            write_failed = True
+                            raise
+                    elif ev_name in ITEM_EVENTS:
+                        if attached and event.get("output"):
+                            # A tool's result may hold an attached file's bytes: never kept.
+                            event = {**event, "output": ""}
+                        item = transcript.add(event)
+                        try:
+                            if item is None:
+                                pass
+                            elif item["kind"] == "notice":
+                                env.notice(item["text"])
+                            else:
+                                env.event(item["kind"], item=item)
+                        except Exception:
+                            write_failed = True
+                            raise
+                    elif ev_name == "result":
+                        if event.get("model"):
+                            selected_model = str(event["model"])
+                        if event.get("conversation_id"):
+                            conversation_id = str(event["conversation_id"])
+                        if event.get("usage"):
+                            usage = event["usage"]
+                        thread_usage = event.get("thread_usage")
+                        if event.get("response") and not full_reply:
+                            full_reply = str(event["response"])
+            except CancelledError:
+                transcript.stop()
+                transcript.save(store.db_path, asked.id)
+                conversation.keep()
+                raise
+            except Exception as exc:
+                transcript.save(store.db_path, asked.id)
+                conversation.keep()
+                # A delta vth could not write (a closed pipe) interrupts the turn; no failure.
+                if not write_failed:
+                    failure = _record_failure(home, h_name, resolved_path, exc)
+                    # The reply of a turn that failed is stored, so a reload still shows it.
+                    store.add_message(
+                        sess.id,
+                        role="assistant",
+                        content=failure,
+                        harness=h_name,
+                        model=selected_model,
+                    )
+                    if tells:
+                        _tell_turn(env, sess, True, 0.0)
+                raise
+            record_turn(home, h_name, True, None, None)
             transcript.save(store.db_path, asked.id)
-            conversation.keep()
-            raise
-        except Exception as exc:
-            transcript.save(store.db_path, asked.id)
-            conversation.keep()
-            # A delta vth could not write (a closed pipe) interrupts the turn; it is not a failure.
-            if not write_failed:
-                failure = _record_failure(home, h_name, resolved_path, exc)
-                # The reply of a turn that failed is stored, so a reload still shows it.
-                store.add_message(
-                    sess.id,
-                    role="assistant",
-                    content=failure,
-                    harness=h_name,
-                    model=selected_model,
-                )
-            raise
-        record_turn(home, h_name, True, None, None)
-        transcript.save(store.db_path, asked.id)
 
-        asst_msg = store.add_message(
-            sess.id,
-            role="assistant",
-            content=full_reply,
-            usage=usage,
-            harness=h_name,
-            model=selected_model,
-            thread_usage=(conversation_id, thread_usage),
-        )
+            asst_msg = store.add_message(
+                sess.id,
+                role="assistant",
+                content=full_reply,
+                usage=usage,
+                harness=h_name,
+                model=selected_model,
+                thread_usage=(conversation_id, thread_usage),
+            )
         final_sess = store.update_session(
             sess.id,
             conversation_id=conversation_id,
             model=selected_model,
             reasoning=selected_reasoning,
         )
+        if tells:
+            _tell_turn(env, final_sess, False, time.monotonic() - started)
 
         evaluation = alpha_eval.finish(
             watch, session_id=sess.id, message_id=asst_msg.id, reap=env.shared is not None
