@@ -72,7 +72,7 @@ def test_bots_list_items_gain_the_status_fields(pbt: Callable[..., Out]) -> None
     items = ok(pbt("bots", "list", "--json"))["items"]
 
     for item in items:
-        assert BOT_INFO_FIELDS | {"replying", "paused", "last_spoke_at"} == set(item)
+        assert BOT_INFO_FIELDS | {"avatar", "replying", "paused", "last_spoke_at"} == set(item)
         assert (item["replying"], item["paused"], item["last_spoke_at"]) == (False, False, None)
     assert items[1]["description"] == "Reads runs."
     assert "Status" in pbt("bots", "list").stdout.splitlines()[0]
@@ -90,7 +90,7 @@ def test_bots_list_on_an_empty_home_has_only_the_father(pbt: Callable[..., Out])
     assert father["platform_access"] == "read"
     assert father["dir"] == "bots/father"
     assert father["stats"]["skills"] == 0
-    assert set(father) == BOT_INFO_FIELDS | {"replying", "paused", "last_spoke_at"}
+    assert set(father) == BOT_INFO_FIELDS | {"avatar", "replying", "paused", "last_spoke_at"}
 
 
 def test_bots_list_text_has_the_columns_of_the_spec(pbt: Callable[..., Out]) -> None:
