@@ -50,6 +50,7 @@ from vector_trading.services.bots import (
     schedule_store,
     scheduler,
     scopes,
+    turn_start,
 )
 from vector_trading.services.bots._lock import is_locked
 from vector_trading.services.bots.audit import BotAudit
@@ -1038,7 +1039,7 @@ class Shift:
         self.turns: list[str | None] = []
         self.kept: list[Callable[[], Any]] = []
         patch.setattr(os, "fsync", lambda _: None)  # a process stops here, not the computer
-        for module in (schedule_store, schedule_runner, scheduler):
+        for module in (schedule_store, schedule_runner, turn_start):
             patch.setattr(module, "bots_lock", self.lock)
         self.begin()
 

@@ -23,8 +23,7 @@ from typing import Any
 import pytest
 
 from vector_trading.services.alerts import AlertStore
-from vector_trading.services.bots import schedule_runner, schedule_store
-from vector_trading.services.bots import scheduler as scheduler_module
+from vector_trading.services.bots import schedule_runner, schedule_store, turn_start
 from vector_trading.services.bots._lock import FileLock, bots_lock, is_locked
 from vector_trading.services.bots.paths import (
     bots_root,
@@ -706,7 +705,7 @@ GOOD_RUN = [("running", None), ("ok", None)]
 def office(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Office]:
     monkeypatch.delenv("VT_DB_PATH", raising=False)
     # The same lock with the same answer, without its wait of 5 s.
-    for module in (schedule_store, schedule_runner, scheduler_module):
+    for module in (schedule_store, schedule_runner, turn_start):
         monkeypatch.setattr(module, "bots_lock", partial(bots_lock, timeout=0.05), raising=False)
     office = Office(make_home(tmp_path), Clock())
     yield office

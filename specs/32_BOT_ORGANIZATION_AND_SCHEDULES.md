@@ -1415,7 +1415,8 @@ advance(s):   under bots_lock, re-read the file; when s still exists and its nex
 `request` is `RunRequest(home, bot_id, schedule_id, trigger="schedule", actor="scheduler",
 due_at=due, late_seconds=..., missed_count=...)`.
 
-**A turn that cannot start** (FINAL-60). A turn is handed to the pool only after its due time was moved
+**A turn that cannot start** (FINAL-60, `services/bots/turn_start.py`: `skip`, `_advance` and the start
+of a turn). A turn is handed to the pool only after its due time was moved
 on, so one due time never gives two turns, also when vth stops between the two steps: a stop before the
 move leaves the due time for the next start of vth, a stop after it loses the turn (`AGT-R5`,
 [Spec 43](43_LOGIC_PROOF.md) section 3.4). When anything between the claim and the pool fails:
