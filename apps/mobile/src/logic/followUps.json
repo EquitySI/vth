@@ -1,0 +1,41 @@
+{
+  "covered": [
+    "../screens/chat/composerModel.ts",
+    "../screens/chat/__tests__/followUpsWorld.ts",
+    "tla/**",
+    "saved/followUps/**"
+  ],
+  "prepare": [
+    {"command": {"run": ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], "dir": "../.."}, "inputs": ["../../package-lock.json"]}
+  ],
+  "compile": [
+    {"run": ["npx", "tsc", "--noEmit"], "dir": "../.."}
+  ],
+  "tests": [
+    {"command": {"run": ["npx", "jest", "--verbose", "src/screens/chat/__tests__/followUps.rules.test.ts"], "dir": "../.."}, "results": {"pass": "✓ {test}\\b", "fail": "✕ {test}\\b"}, "only": ["-t", "{test}"], "files": ["../screens/chat/__tests__/followUps.rules.test.ts"], "timeout": 1800}
+  ],
+  "tla": [
+    {"name": "followUps", "dir": "tla", "module": "FollowUpsRules", "statements": ["tla/FollowUpsRules.tla"], "small": "small.cfg", "full": "full.cfg", "runs": {"record": {"run": ["env", "FOLLOW_UP_RUNS={out}", "npx", "jest", "src/screens/chat/__tests__/followUps.rules.test.ts", "-t", "the saved run"], "dir": "../.."}, "module": "FollowUpsRun", "config": "run.cfg", "damage": [{"run": "other_device", "do": "drop", "at": {"event": "again"}}, {"run": "calm", "do": "swap", "at": {"event": "answer"}}, {"run": "stop_pauses", "do": "change", "at": {"event": "stop"}, "set": {"held": false}}, {"run": "calm", "do": "double", "at": {"event": "take"}}], "saved": {"dir": "saved/followUps", "test": "the saved run"}}}
+  ],
+  "rules": [
+    {"id": "QUEUE-R1", "rule": "A turn has one sender: a text goes only after a read, asked after the last turn of this app ended, says that no turn of the chat runs.", "source": "issue 1163 (PH-04), the follow-ups", "allowed": "another device's turn runs: 0 sends; it is over: 1 send", "refused": "another device's turn runs: 1 send", "tests": ["QUEUE-R1"], "tla": {"model": "followUps", "properties": ["QUEUE_R1"], "off": {"AskFirst": "FALSE"}}},
+    {"id": "QUEUE-R2", "rule": "The texts go in the order of the list; only one the person picked goes before the others.", "source": "issue 1163 (PH-04), the follow-ups", "allowed": "texts 1, 2, 3, Send now on 3: 1, 3, 2", "refused": "texts 1, 2, 3: 1, 3, 2", "tests": ["QUEUE-R2"], "tla": {"model": "followUps", "properties": ["QUEUE_R2"], "off": {"InOrder": "FALSE"}}},
+    {"id": "QUEUE-R3", "rule": "A text that reached the PC, or may have, is never sent again by the app, also after a dropped connection or a restart.", "source": "issue 1163 (PH-04), the follow-ups", "allowed": "the connection drops before the PC answered: 1 send, and the person may send it again", "refused": "the same story: the app sends it a second time", "tests": ["QUEUE-R3"], "tla": {"model": "followUps", "properties": ["QUEUE_R3"], "off": {"SetApart": "FALSE"}}},
+    {"id": "QUEUE-R4", "rule": "Stop, or a turn that failed, pauses the list: nothing goes until the person presses Resume or Send now, or writes a new text, which goes alone.", "source": "issue 1163 (PH-04), the follow-ups", "allowed": "2 texts wait, Stop: 0 sends; Resume: 2 sends", "refused": "2 texts wait, Stop: 1 send", "tests": ["QUEUE-R4"], "tla": {"model": "followUps", "properties": ["QUEUE_R4"], "off": {"Hold": "FALSE"}}},
+    {"id": "QUEUE-R5", "rule": "No text is lost: it waits, is on its way, is shown as not confirmed, or is at the PC, until the person takes it away or the app is closed.", "source": "issue 1163 (PH-04), the follow-ups", "allowed": "the PC refuses text 1: it is the first of the list again", "refused": "the PC refuses text 1: the list is empty", "tests": ["QUEUE-R5"], "tla": {"model": "followUps", "properties": ["QUEUE_R5"], "off": {"PutBack": "FALSE"}}},
+    {"id": "QUEUE-R6", "rule": "A list that is not paused gets on: every text in it goes sooner or later.", "source": "issue 1163 (PH-04), the follow-ups", "allowed": "the PC is busy at 3 reads and free at the 4th: 1 send", "refused": "the PC is busy at the first read: 0 sends for ever", "tests": ["QUEUE-R6"], "tla": {"model": "followUps", "properties": ["QUEUE_R6"], "off": {"AskAgain": "FALSE"}}}
+  ],
+  "faults": [
+    {"id": "QUEUE-F1", "file": "../screens/chat/composerModel.ts", "find": "if (action.busy !== false) {", "replace": "if (action.busy === null) {", "noticed_by": ["QUEUE-R1", "runs:followUps"]},
+    {"id": "QUEUE-F2", "file": "../screens/chat/composerModel.ts", "find": "if (action.ticket !== state.asking || item === null) {", "replace": "if (state.asking === null || item === null) {", "noticed_by": ["QUEUE-R1", "runs:followUps"]},
+    {"id": "QUEUE-F3", "file": "../screens/chat/composerModel.ts", "find": "(state.queue[0]?.id ?? null)", "replace": "(state.queue[state.queue.length - 1]?.id ?? null)", "noticed_by": ["QUEUE-R2", "runs:followUps"]},
+    {"id": "QUEUE-F4", "file": "../screens/chat/composerModel.ts", "find": "const queue = end === \"refused\" ?", "replace": "const queue = end === \"refused\" || end === \"unsure\" ?", "noticed_by": ["QUEUE-R3", "runs:followUps"]},
+    {"id": "QUEUE-F5", "file": "../screens/chat/composerModel.ts", "find": "hold: \"stopped\", picked: null", "replace": "hold: state.hold, picked: null", "noticed_by": ["QUEUE-R4", "runs:followUps"]},
+    {"id": "QUEUE-F6", "file": "../screens/chat/composerModel.ts", "find": "end === \"refused\" ? [item, ...state.queue] : state.queue", "replace": "state.queue", "noticed_by": ["QUEUE-R5", "runs:followUps"]},
+    {"id": "QUEUE-F7", "file": "../screens/chat/composerModel.ts", "find": "return ask(state, true);", "replace": "return same;", "noticed_by": ["QUEUE-R6", "runs:followUps"]}
+  ],
+  "assumptions": [
+    {"text": "another device starts no turn between the read and the text that follows it", "guard": {"none": "the PC takes a second text while a turn runs, and only the PC could refuse it; the app keeps the time between the two short"}},
+    {"text": "a text whose connection broke is at the PC, and its turn shows as running, before the next read is answered, or it never arrives", "guard": {"none": "only the PC could tell; the list waits for the person after such a break"}}
+  ]
+}
