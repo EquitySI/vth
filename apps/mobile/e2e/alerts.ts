@@ -1,9 +1,12 @@
 // The alerts, and Activity, which shows them beside what an agent waits for.
 import { argv } from "../src/api/argv";
 import { unwrap } from "../src/api/errors";
+import { requestId } from "../src/api/requestId";
 import type { Envelope } from "../src/api/transport";
-import type { AlertsList, AlertsReadResult } from "../src/api/types";
+import type { ActivityListResult, AlertsList, AlertsReadResult } from "../src/api/types";
+import type { AgentEvent } from "../src/design/contract/activity";
 import { appRouteOf } from "../src/features/alerts/links";
+import { createActivityClient } from "../src/screens/activity/client";
 import { check, expectRefused, milestone, type Phone } from "./client";
 
 /** The id of the newest alert: the one of the halt. */
@@ -86,45 +89,28 @@ export async function alertSteps({ transport }: Phone, haltKey: string): Promise
 export async function activitySteps({ transport }: Phone, newestAlert: string): Promise<void> {
   // Activity (Spec 30 section 14.14): the alerts, read by now, and the one command of an agent that
   // waits for the person, which the script had refused before the server started.
-  interface ActivityItem {
-    type: string;
-    id: string;
-    kind: string;
-    agent_id: string | null;
-    title: string;
-    details: Record<string, string>;
-    read: boolean;
-  }
-  interface Activity {
-    unread: number;
-    items: ActivityItem[];
-  }
-  const activity = async () =>
-    unwrap((await transport.run(["activity", "list", "--limit", "50"])) as Envelope<Activity>);
-  const found = await activity();
-  const asked = found.items.find((item) => item.type === "agent" && item.kind === "confirm");
+  const activity = createActivityClient(transport);
+  const found = await activity.list();
+  check(!found.alertsOnly, "activity list was not answered");
+  const asked = found.items.find((item): item is AgentEvent => item.type === "agent" && item.kind === "confirm");
   check(asked !== undefined && !asked.read, "activity list has no unread event of the agent");
   check(
     found.items.some((item) => item.id === newestAlert && item.read),
     "activity list does not show the alert that was marked read"
   );
+  // The app names an agent's question in its own words; the command it is about is in the computer's answer alone.
+  const answer = unwrap(
+    (await transport.run(argv.activityList({ limit: 50 }))) as Envelope<ActivityListResult>
+  );
+  const event = answer.items.find((item) => item.id === asked.id);
   milestone("activity: list ok", {
     id: asked.id,
     agent: asked.agent_id,
     title: asked.title,
-    details: asked.details,
+    details: event?.details,
   });
-  const activityRead = unwrap(
-    (await transport.run([
-      "activity",
-      "read",
-      "--through",
-      "--",
-      newestAlert,
-      asked.id,
-    ])) as Envelope<{ marked: number; unread: number }>
-  );
-  const activityAfter = await activity();
-  check(activityAfter.items.find((item) => item.id === asked.id)?.read === true, "the event is unread");
-  milestone("activity: read ok", { marked: activityRead.marked, unread: activityAfter.unread });
+  await activity.readThrough([newestAlert, asked.id], requestId());
+  const after = await activity.list();
+  check(after.items.find((item) => item.id === asked.id)?.read === true, "the event is unread");
+  milestone("activity: read ok", { marked: found.unread - after.unread, unread: after.unread });
 }
