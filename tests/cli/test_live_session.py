@@ -1925,6 +1925,18 @@ def test_a_comeback_is_refused_when_something_changed(
     assert FileLock(world.files.lock).try_acquire()
 
 
+def test_a_comeback_is_refused_when_the_account_runs_something_else(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The request holds one version of a strategy; the account was given another one since."""
+    want(world)
+    other = live_session_base.Plan(dataset="feed", evidence="100 decided bars", strategy="core@2")
+    monkeypatch.setattr(live_session, "make_plan", lambda *args: other)
+    with pytest.raises(ConfigError, match="does not run what its session was started with"):
+        world.play("02:00", comeback=True)
+    assert world.reached == [] and [change.kind for change in world.changes] == ["stopped"]
+
+
 def test_a_comeback_reads_the_request_after_it_took_the_lock_and_removed_the_stop(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2056,6 +2068,33 @@ def test_a_person_at_a_terminal_settles_the_orders_and_nobody_else(world: World)
     finally:
         stopped = _local(world.home, "live", "stop", KEY)
     assert json.loads(stopped.stdout)["data"]["state"] == "stopped"
+
+
+def test_the_word_of_a_person_counts_for_a_demo_account_only(world: World) -> None:
+    a_live_one(world)
+    with pytest.raises(live_session.SessionRefused) as caught:
+        live_wait.orders_checked(world.settings, KEY, world.service, clock=world.clock)
+    assert caught.value.code == "LIVE_SESSION_DEMO_ONLY"
+    assert Journal(world.home, live_session.AccountRef.parse(KEY)).read() == []
+
+
+def test_a_halt_between_the_send_journal_and_the_wire_stops_the_order(world: World) -> None:
+    """The service has looked at the halt file and written the id; the last look sees the halt."""
+    service = world.service
+
+    def halts(abandoned: Callable[[], bool], **kwargs: Any) -> ConnectorService:
+        def look() -> bool:
+            desk = service(lambda: True)
+            if desk.send_journal(KEY).read() and not desk.halted(KEY):
+                a_halt(world)
+            return abandoned()
+
+        return service(look, **kwargs)
+
+    world.service = halts  # type: ignore[method-assign]
+    ended = world.play("01:30")
+    assert ended["stop"]["code"] == "LIVE_SESSION_HALTED" and world.sends() == []
+    assert len(service(lambda: True).send_journal(KEY).read()) == 1
 
 
 def test_orders_checked_needs_the_limits_of_a_start_first(
