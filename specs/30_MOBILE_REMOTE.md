@@ -2881,7 +2881,7 @@ replaced it, else the Feed; an alert about one says "Open this on the PC".
 > Built on the PC ([D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the table (14.6), `AlertStore`, the
 > commands (14.7), the phone's two rows (14.8) and the producers of `run_finished`, `run_failed`,
 > `paper_stopped`, `paper_paused`, `examples_done`, `live_halted` and `needs_sign_in`. Built: the
-> screens (14.9, 14.10), `apps/mobile/src/screens/alerts/`. It amends M-8 (section 2) for one thing only: the
+> screens (14.9, 14.10), `apps/mobile/src/screens/activity/`. It amends M-8 (section 2) for one thing only: the
 > PC records alerts, and the app reads them while it is open. Push notifications, a cloud relay and
 > background fetch stay out (14.13). [Spec 16](16_WEB_UI.md) section 18.34 holds the screens of every
 > platform.
