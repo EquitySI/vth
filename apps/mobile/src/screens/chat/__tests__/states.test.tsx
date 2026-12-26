@@ -106,6 +106,14 @@ describe("the states of the chat", () => {
     expect(shown[shown.length - 1]).toBe(9);
   });
 
+  it("chat realtime in Vietnamese", async () => {
+    const { rerender } = await draw({ input: { turn: after(4) } }, "vi");
+    expect(button(/^Đang suy nghĩ/)).toBeTruthy();
+    await rerender(wrap(<DrawnChat input={{ turn: after(TURN.length) }} />, "light", "vi"));
+    expect(screen.queryByRole("button", { name: /^Đang suy nghĩ/ })).toBeNull();
+    expect(screen.getAllByText("Đã suy nghĩ")).toHaveLength(2);
+  });
+
   it("chat streaming-reasoning", async () => {
     await draw({ input: { turn: after(4) } });
     const row = button(/^Thinking/);
@@ -150,6 +158,13 @@ describe("the states of the chat", () => {
     expect(screen.queryByRole("button", { name: "Copy reply" })).toBeNull();
   });
 
+  it("chat streaming-output in Vietnamese", async () => {
+    await draw({ input: { turn: after(TURN.length - 1) } }, "vi");
+    expect(screen.getByText("Paper is up")).toBeTruthy();
+    expect(screen.getByTestId("caret")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Sao chép câu trả lời" })).toBeNull();
+  });
+
   it("chat stopped", async () => {
     await draw({ input: { turn: stopTurn(after(TURN.length - 1)) } });
     expect(screen.getByText("Paper is up")).toBeTruthy();
@@ -185,6 +200,13 @@ describe("the states of the chat", () => {
     await fireEvent.press(button("Read a file Done"));
     expect(screen.queryByText("Output")).toBeNull();
     expect(screen.getAllByText("The full input and output are on the PC.")).toHaveLength(2);
+  });
+
+  it("chat tool-failed in Vietnamese", async () => {
+    await draw({ input: { turn: after(9) } }, "vi");
+    await fireEvent.press(button("3 lần dùng công cụ 1 lỗi"));
+    expect(button("Đã chạy một lệnh Lỗi")).toBeTruthy();
+    expect(button("Đã đọc một tệp Xong")).toBeTruthy();
   });
 
   it("chat agent-to-agent", async () => {
@@ -290,7 +312,7 @@ describe("the states of the follow-ups", () => {
     expect(onEdit).toHaveBeenCalledTimes(1);
   });
 
-  it("chat-composer queued in Vietnamese", async () => {
+  it("chat-composer queued, queue-paused and queue-edit in Vietnamese", async () => {
     await queue({ paused: true, onResume: noop, editing: "f_1" }, "vi");
     expect(screen.getByText("Tin nhắn tiếp theo đang chờ (2)")).toBeTruthy();
     expect(screen.getByText("Đã tạm dừng: chọn Gửi ngay hoặc Tiếp tục")).toBeTruthy();

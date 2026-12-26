@@ -170,6 +170,67 @@ describe("the states of a reply", () => {
   });
 });
 
+describe("the states of a reply in Vietnamese", () => {
+  const vi = (text: string, props: Partial<MarkdownReplyProps> = {}) => draw(text, props, "vi");
+
+  it.each(["loading", "image-failed", "image-viewer", "plot"])("chat-markdown %s in Vietnamese", async () => {
+    await vi(PLOT);
+    expect(screen.getByLabelText("Ảnh: Drawdown of mom_demo")).toBeTruthy();
+    expect(screen.getByText("Hãy mở trên PC")).toBeTruthy();
+  });
+
+  it("chat-markdown error in Vietnamese", async () => {
+    await renderIn(<ErrorRow reason="The harness could not answer." onRetry={noop} />, "light", "vi");
+    expect(screen.getByText("Harness không trả lời được.")).toBeTruthy();
+    expect(button("Thử lại")).toBeTruthy();
+  });
+
+  it("chat-markdown slow in Vietnamese", async () => {
+    await renderIn(<ToolCall kind="mcp" title="Used a tool" status="running" output="" />, "light", "vi");
+    expect(button("Đã dùng một công cụ Đang chạy")).toBeTruthy();
+  });
+
+  it("chat-markdown large in Vietnamese", async () => {
+    await vi(`| Day | Bars |\n|---|---|\n${"| day | 1 |\n".repeat(500)}`);
+    expect(screen.getByText("8 dòng đầu trong 500 dòng")).toBeTruthy();
+    await fireEvent.press(button("Hiện 200 dòng"));
+    expect(button("Xem thêm 200")).toBeTruthy();
+  });
+
+  it("chat-markdown realtime in Vietnamese", async () => {
+    const at = (parts: number) => <MarkdownReply text={RANK.slice(0, parts).join("\n\n")} />;
+    const { rerender } = await renderIn(at(2), "light", "vi");
+    expect(screen.queryByText("Hãy mở trên PC")).toBeNull();
+    await rerender(wrap(at(5), "light", "vi"));
+    expect(screen.getByText("Hãy mở trên PC")).toBeTruthy();
+  });
+
+  it("chat-markdown rank-alphas in Vietnamese", async () => {
+    await vi(RANK.join("\n\n"));
+    expect(screen.getByText("Biểu đồ")).toBeTruthy();
+    expect(screen.getByLabelText("Bảng: Rank, Alpha, Return")).toBeTruthy();
+  });
+
+  it("chat-markdown query-data in Vietnamese", async () => {
+    await vi(QUERY);
+    expect(screen.getByLabelText("Mã, sql")).toBeTruthy();
+    expect(button("Sao chép mã")).toBeTruthy();
+  });
+
+  it("chat-markdown table-collapsed in Vietnamese", async () => {
+    await vi(QUERY);
+    expect(screen.getByText("8 dòng đầu trong 24 dòng")).toBeTruthy();
+    expect(button("Bars").props.accessibilityHint).toBe("Sắp xếp theo cột này");
+  });
+
+  it("chat-markdown link-hover in Vietnamese", async () => {
+    // The address stays as it is, also when it reads like a word of the app.
+    await vi("See [Cancel](/research) now.", { view: { hover: "/research" } });
+    expect(screen.getByRole("link", { name: "Cancel" })).toBeTruthy();
+    expect(screen.getByText("/research")).toBeTruthy();
+  });
+});
+
 describe("a link in a reply", () => {
   it.each(["https://example.com/x", "http://127.0.0.1:7878/", "//example.com", "javascript:alert(1)", "file:///etc/hosts", "intent://x", "/\\example.com"])("does not open %s", async (address) => {
     const onOpen = jest.fn();
