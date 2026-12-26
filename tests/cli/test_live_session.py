@@ -2059,6 +2059,7 @@ def test_a_person_at_a_terminal_settles_the_orders_and_nobody_else(world: World)
         said = json.loads(done.stdout)
         assert said["data"]["state"] == "running"
         assert f"settled by your word: {order_id}" in json.dumps(said)
+        world.until(lambda: len(journal.read()) >= 2)  # the process writes it once it runs
         assert [(line["event"], line.get("result")) for line in journal.read()][:2] == [
             ("settled", "by_person"),
             ("started", None),
