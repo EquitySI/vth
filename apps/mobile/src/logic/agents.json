@@ -1,0 +1,274 @@
+{
+  "covered": [
+    "../../src/api/bots.ts",
+    "../../src/api/requestId.ts",
+    "../../src/api/live.ts",
+    "../../src/screens/shared/tap.ts",
+    "../../src/screens/shared/flips.ts",
+    "../../src/screens/shared/OnComputer.tsx",
+    "../../src/screens/agents/client.ts",
+    "../../src/screens/agents/team.ts",
+    "../../src/screens/agents/soul.ts",
+    "../../src/screens/agents/AgentPage.tsx",
+    "../../src/screens/agents/AgentSettings.tsx",
+    "../../src/screens/agents/AgentPageView.tsx",
+    "../../src/screens/agents/Agents.tsx",
+    "../../src/screens/agents/Team.tsx",
+    "../../src/screens/schedules/client.ts",
+    "../../src/screens/schedules/addSchedule.ts",
+    "../../src/screens/schedules/AppSchedules.tsx",
+    "../../src/screens/activity/client.ts",
+    "../../src/screens/activity/Activity.tsx",
+    "../../src/screens/trading-live/LiveScreen.tsx",
+    "../../src/screens/agents/__tests__/world.ts"
+  ],
+  "prepare": [
+    {
+      "command": {
+        "run": [
+          "npm",
+          "ci",
+          "--ignore-scripts",
+          "--no-audit",
+          "--no-fund"
+        ],
+        "dir": "../.."
+      },
+      "inputs": [
+        "../../package-lock.json"
+      ]
+    }
+  ],
+  "compile": [
+    {
+      "run": [
+        "npx",
+        "tsc",
+        "--noEmit"
+      ],
+      "dir": "../.."
+    }
+  ],
+  "tests": [
+    {
+      "command": {
+        "run": [
+          "npx",
+          "jest",
+          "--verbose",
+          "src/screens/shared/__tests__/tap.test.ts",
+          "src/api/__tests__/bots.test.ts",
+          "src/screens/agents/__tests__/agents.test.tsx",
+          "src/screens/agents/__tests__/team.test.ts",
+          "src/screens/schedules/__tests__/addSchedule.test.ts",
+          "src/screens/schedules/__tests__/schedules.test.tsx",
+          "src/screens/trading-live/__tests__/live.test.tsx",
+          "src/screens/activity/__tests__/activity.test.tsx"
+        ],
+        "dir": "../.."
+      },
+      "results": {
+        "pass": "✓ {test}\\b",
+        "fail": "✕ {test}\\b"
+      },
+      "only": [
+        "-t",
+        "{test}"
+      ],
+      "files": [
+        "../../src/screens/shared/__tests__/tap.test.ts",
+        "../../src/api/__tests__/bots.test.ts",
+        "../../src/screens/agents/__tests__/agents.test.tsx",
+        "../../src/screens/agents/__tests__/team.test.ts",
+        "../../src/screens/schedules/__tests__/addSchedule.test.ts",
+        "../../src/screens/schedules/__tests__/schedules.test.tsx",
+        "../../src/screens/trading-live/__tests__/live.test.tsx",
+        "../../src/screens/activity/__tests__/activity.test.tsx"
+      ],
+      "timeout": 600
+    }
+  ],
+  "rules": [
+    {
+      "id": "PHA-R1",
+      "rule": "One tap sends one change: each tap has its own request id, the button takes no second press while it works, and a change whose answer was lost is not sent again by itself: the page is read again.",
+      "source": "vth#1164; spec 28 section 3.1",
+      "allowed": "one tap on Create: 1 call, 1 agent",
+      "refused": "two quick taps on Create: 2 calls; or a dropped connection: a second call by itself",
+      "tests": [
+        "PHA-R1"
+      ]
+    },
+    {
+      "id": "PHA-R2",
+      "rule": "Delete asks and says what goes, and goes to the trash; the chief of staff has no Delete, and an agent that works is not deleted.",
+      "source": "vth#1164; D-150",
+      "allowed": "Delete, then Delete in the question: 1 call without --purge",
+      "refused": "Cancel: 1 call; the chief of staff's page: a Delete",
+      "tests": [
+        "PHA-R2"
+      ]
+    },
+    {
+      "id": "PHA-R3",
+      "rule": "A schedule of more than 24 runs a day is added after a Yes alone.",
+      "source": "vth#1164; D-150; D-87",
+      "allowed": "every hour, 24 a day: added without a question",
+      "refused": "every 5 minutes, 288 a day, and No: 1 call",
+      "tests": [
+        "PHA-R3"
+      ]
+    },
+    {
+      "id": "PHA-R4",
+      "rule": "A soul is saved over the version that was read; when another one is there, nothing is written before the person chooses.",
+      "source": "vth#1164; spec 31 section 7.2",
+      "allowed": "unchanged on the computer: saved",
+      "refused": "changed on the computer: it is written over without Overwrite",
+      "tests": [
+        "PHA-R4"
+      ]
+    },
+    {
+      "id": "PHA-R5",
+      "rule": "A change goes to the computer whose page is open, also when the person turns to another one while a question is open or an answer is on its way.",
+      "source": "vth#1164; D-151",
+      "allowed": "two computers with an agent scout, Delete on the first one's: 1 call to the first",
+      "refused": "the same Delete: 1 call to the second",
+      "tests": [
+        "PHA-R5"
+      ]
+    },
+    {
+      "id": "PHA-R6",
+      "rule": "Build your team never makes a second agent of a role: one whose answer was lost is looked for before the role is asked for again.",
+      "source": "the order for PH-05, point 5",
+      "allowed": "the answer is lost and the agent is there: it counts as hired",
+      "refused": "the answer is lost, Try again: 2 agents of the role",
+      "tests": [
+        "PHA-R6"
+      ]
+    }
+  ],
+  "faults": [
+    {
+      "id": "PHA-F1",
+      "file": "../../src/screens/shared/tap.ts",
+      "find": "    if (working.has(button)) {\n      return null;\n    }\n",
+      "replace": "",
+      "noticed_by": [
+        "PHA-R1"
+      ]
+    },
+    {
+      "id": "PHA-F2",
+      "file": "../../src/screens/shared/tap.ts",
+      "find": "      if (failure.is === \"open\") {\n        readAgain();\n      }\n",
+      "replace": "",
+      "noticed_by": [
+        "PHA-R1"
+      ]
+    },
+    {
+      "id": "PHA-F3",
+      "file": "../../src/api/bots.ts",
+      "find": "{ requestId, ...(stdin === undefined ? {} : { stdin }) }",
+      "replace": "{ ...(stdin === undefined ? {} : { stdin }) }",
+      "noticed_by": [
+        "PHA-R1"
+      ]
+    },
+    {
+      "id": "PHA-F4",
+      "file": "../../src/screens/agents/AgentSettings.tsx",
+      "find": "disabled: working, onPress: onDelete",
+      "replace": "disabled: false, onPress: onDelete",
+      "noticed_by": [
+        "PHA-R2"
+      ]
+    },
+    {
+      "id": "PHA-F5",
+      "file": "../../src/screens/schedules/addSchedule.ts",
+      "find": "info.fires_per_day > MOST_RUNS_A_DAY && !said",
+      "replace": "info.fires_per_day > MOST_RUNS_A_DAY + 1 && !said",
+      "noticed_by": [
+        "PHA-R3"
+      ]
+    },
+    {
+      "id": "PHA-F6",
+      "file": "../../src/screens/schedules/addSchedule.ts",
+      "find": "  if (info === null) {\n    return { is: \"wait\" };\n  }\n  if (info.fires_per_day",
+      "replace": "  if (info !== null && info.fires_per_day",
+      "noticed_by": [
+        "PHA-R3"
+      ]
+    },
+    {
+      "id": "PHA-F7",
+      "file": "../../src/screens/agents/soul.ts",
+      "find": "outcome.code === \"BOT_CONFLICT\" ? { is: \"changed\" }",
+      "replace": "outcome.code === \"BOT_CONFLICT\" ? overwriteSoul(tap, client, agent, text)",
+      "noticed_by": [
+        "PHA-R4"
+      ]
+    },
+    {
+      "id": "PHA-F8",
+      "file": "../../src/screens/shared/OnComputer.tsx",
+      "find": "<Fragment key={nameOf(transport)}>",
+      "replace": "<Fragment>",
+      "noticed_by": [
+        "PHA-R5"
+      ]
+    },
+    {
+      "id": "PHA-F9",
+      "file": "../../src/screens/agents/team.ts",
+      "find": "const lost = hire.tap === null ? undefined : madeFor(hire, roster, claimed());",
+      "replace": "const lost = undefined as Hired | undefined;",
+      "noticed_by": [
+        "PHA-R6"
+      ]
+    },
+    {
+      "id": "PHA-F10",
+      "file": "../../src/screens/agents/team.ts",
+      "find": "!hire.before.includes(bot.id) && ",
+      "replace": "",
+      "noticed_by": [
+        "PHA-R6"
+      ]
+    },
+    {
+      "id": "PHA-F11",
+      "file": "../../src/screens/activity/client.ts",
+      "find": "if (!notKnown(error) || id === undefined",
+      "replace": "if (id === undefined",
+      "noticed_by": [
+        "PHA-R1"
+      ]
+    }
+  ],
+  "assumptions": [
+    {
+      "text": "the computer runs a request id once: the same id with the same words gives the answer of the first run",
+      "guard": {
+        "none": "the server keeps it (spec 28 section 3.1) and has its own tests; an older vth does not, and there a team member whose answer was lost is looked for first"
+      }
+    },
+    {
+      "text": "an agent that is there after a lost answer, was not there before it and comes from the same template is the one that was asked for",
+      "guard": {
+        "none": "somebody at the computer may have made the same role in the same seconds; then the role counts as hired and nothing is made twice"
+      }
+    },
+    {
+      "text": "a Transport belongs to one computer for its whole life, and another computer gives another Transport",
+      "guard": {
+        "none": "the connection part keeps it; the test with two paired computers comes with that part"
+      }
+    }
+  ]
+}
