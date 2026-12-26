@@ -2680,12 +2680,11 @@ PC source: `useThemePref`, the locale, `["version"]`, `["update", "check"]`, the
 install`; on desktop also the app's own update status (`web/src/api/desktop.ts`). App source:
 [Spec 30](30_MOBILE_REMOTE.md) section 6.10.10, plus the device's pairing data.
 
-**Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06): the app's Settings are nine pages: Appearance (theme, language, accent, text
+**Built** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #1165): the app's Settings are a list with nine pages: Appearance (theme, language, accent, text
 size, density; a row is never below 44 points), Tabs (the order of the places), Feed cards, Agent view, New
-chat (the agent and model it starts with), Voice, Notifications, Troubleshooting and About. They are kept
-on the device. The computers have a list of their own, each with its state, its page, Pair again and
-Forget; `device` below is then one a computer. A setting nothing serves yet is named, says "Not available
-yet" and cannot be pressed.
+chats (the agent and model one starts with), Voice, Notifications, Troubleshooting and About. A tenth page names the Example
+fund. The choices are kept on the device and take effect at once. The computers have a list of their own, each with its state, its page, Pair it again and
+Forget. A setting nothing serves yet is named, says "Not available yet" and cannot be pressed.
 
 On the PC, Settings sends no check of its own when it opens: it shows the answer of the shell's one
 check per page load (section 18.1, `useUpdateCheck`, without `--force`). Check for updates sends
@@ -2710,7 +2709,7 @@ interface SettingsView {
   install: { state: "idle" | "running" | "done" | "failed"; message: string | null };
   device: { id: string; name: string; scope: "mobile"; paired_at: string;
             server_name: string; host: string; port: number;
-            badge: "loopback" | "vpn" | "lan" | "name" | "public" | "encrypted_not_pinned" } | null;   // app only
+            badge: "loopback" | "vpn" | "lan" | "name" | "public" | "encrypted_pinned" | "encrypted_not_pinned" } | null;   // app only; one for each computer
 }
 ```
 

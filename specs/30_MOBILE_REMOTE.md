@@ -1326,14 +1326,18 @@ lines, `JSON.parse` each line; a line that is not a JSON object fails the stream
 connection closed before the command finished". The call id is the `call_id` of the first `start`
 event.
 
-### 6.5 Connection store (`src/connection/store.ts`)
+### 6.5 Connection store (`src/connection/store.ts`, `computers.ts`)
 
-> **Planned** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06): one entry for each computer, each in its own secure-store key with its
-> own address, token, device id and certificate fingerprint, and beside them the list of the computers and
-> which one the app shows, which hold no token. The pairing of `vt.pairing.v1` becomes the first entry
-> without pairing again. `clear` ends one entry and leaves the others.
+> **Built** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #1165): the app keeps a pairing for each of several computers. The rules are in
+> `apps/mobile/src/logic/logic.json` (MOVE, KEEP, REVOKE, SWITCH, FORGET, PIN) with their tests.
 
-One secure-store key, `vt.pairing.v1`, holding JSON:
+Every value is in the secure store, written with `keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`:
+
+| Key | Holds |
+|---|---|
+| `vt.computer.<n>`, `n` from 0 to 23 | the pairing of one computer, below, with its token |
+| `vt.computers.v1` | the list: one line for each computer, the one the app is on, the entry that is being written (`adding`) and those that have to go (`dropping`). It holds no token |
+| `vt.pairing.v1` | the one pairing of an app from before the list; it is moved (below) and then deleted |
 
 ```ts
 export interface Pairing {
@@ -1341,21 +1345,43 @@ export interface Pairing {
   token: string; deviceId: string; deviceName: string;
   serverName: string; serverVersion: string; homeLabel: string; pairedAt: string;
 }
+
+export interface Line {
+  id: string;                // the same for as long as the computer is in the list, also when it is paired again
+  slot: number | "v1" | null; // its entry; null: its token is not on this device any more
+  device: string; scheme: "http" | "https"; host: string; port: number; fp: string | null;
+  serverName: string; serverVersion: string;
+  name: string | null;       // what this device calls it; null: the computer's own name
+  pairedAt: string;
+  revokedAt: string | null;  // when the computer unpaired this device
+}
 ```
 
-- Written with `keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`.
-- `load(): Promise<Pairing | null>` returns `null` for a missing, unreadable or invalid value (and
-  deletes an invalid one). `save(p)`, `clear()`. Every call is wrapped in try/catch; an error is
-  reported as a `RemoteError("SERVER", "secure storage failed")` without the value.
-- The token is never in React state that is rendered, in AsyncStorage, in a log or in diagnostics.
-  Screens get a `Transport` from the provider, not the token.
+- **Order of the steps.** A new entry is written, read back and compared, then the list names it, and only then is an old
+  entry deleted. The app may end, or a step fail, before and after each of them: the next start has every pairing once and
+  finishes what was left.
+- **The move of the one old pairing.** The first start after the update moves `vt.pairing.v1` into an entry of its own, with
+  the same address, token, device id, fingerprint and date. It sends nothing, and a second start changes nothing.
+- **A store that does not answer is not an empty one.** While nothing can be read, the app says "The pairings cannot be read
+  now", changes nothing and does not ask to pair again. It reads again when the person asks or the app comes back to the front.
+  When only one entry cannot be read, that computer is "Not reachable" and the others work.
+- A line without its entry stays in the list and can be paired again; an entry without a line gets one.
+- **One computer never touches another.** Pairing a computer again renews its own line, after the new pairing is kept, and
+  then `unpair` is sent to it for the old token. Another computer at the same address is another line.
+- At most 16 computers. The next one is refused before a code is sent: "This device keeps at most 16 computers. Forget one of
+  them first."
+- **Forget** deletes the entry first and then calls `unpair` on that computer, once, for as long as it takes to answer or
+  5 s. When the entry cannot be deleted nothing changed, here or there.
+- An error of the store is a `RemoteError` with a text of its own and never the value.
+- The token is never in React state that is rendered, in AsyncStorage, in a log or in diagnostics. Screens get a `Transport`
+  from the provider, not the token. A `Transport` belongs to one computer for its whole life: after a switch the app has
+  another one, and a page that changes something keeps the one of the computer it was opened on.
+- When each computer last answered, with its name and version then, is in AsyncStorage (`vt.computers.seen.v1`).
 
 ### 6.6 Connection state machine (`src/connection/machine.ts`, pure, timers injected)
 
-> **Planned** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06): one state for each computer. A 401 (`UNAUTHORIZED` or `DEVICE_REVOKED`)
-> marks only the computer that answered it, with the date of `revoked_at` when the PC gives one; its entry
-> stays in the list, says so and offers to pair again, and the other computers are not touched. The app shows
-> Pair by itself only when no computer is left.
+> **Built** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #1165): every paired computer has a link of its own (`src/connection/link.ts`) with this
+> machine, its own transport and its own timers. The banner is about the computer the app is on.
 
 | State | Meaning | Banner |
 |---|---|---|
@@ -1364,16 +1390,26 @@ export interface Pairing {
 | `connected` | last `me` or command succeeded | none |
 | `reconnecting` | a transport failure; retries running | "Reconnecting to <server name>..." |
 | `unreachable` | 5 retries in a row failed; retries continue every 30 s | "Cannot reach <server name> at <host>:<port>" with a Retry button |
-| `offline` | the phone has no network (NetInfo `isConnected === false`) | "No network on this phone" |
-| `unauthorized` | a 401 `UNAUTHORIZED` | none: storage is cleared, then `unpaired` with the notice "This phone was unpaired on the PC. Pair it again." |
+| `offline` | the device has no network (NetInfo `isConnected === false`) | "No network on this device" |
+| (ended) | a 401 `UNAUTHORIZED` or `DEVICE_REVOKED`: the link is closed and its token deleted | "<server name> does not accept this device any more" with Pair it again |
+
+**A 401 ends the pairing of the computer that answered it, and of no other.** Its line stays in the list with the date of
+`revoked_at`, or with the present time when the PC gives none, and offers to pair it again. A late 401 for a token that was
+replaced since ends nothing. The app opens Pair by itself, with "This device was unpaired on the computer. Pair it again.",
+only when no computer it can use is left; with another one left the open page stays, without the data of the computer that ended.
+
+**A switch** tries the chosen computer for at most 5 s and then turns to it, also when it does not answer. The open place
+stays, the data and the streams of the computer before go, and a follow-up that waits for one computer is never sent to
+another. A start opens the computer the app was on; one that ended its pairing gives way to another one.
 
 | Event | Transition |
 |---|---|
-| app start | pairing stored: `checking`; else `unpaired` |
+| app start, a new pairing | `checking` |
 | `me` or any command succeeds | `connected`; failure count 0 |
 | `NETWORK`, `TIMEOUT` or `SERVER` (5xx) from `me` or any command | `reconnecting`; schedule a retry |
+| `CERTIFICATE` | `unreachable`; no retry by itself (5.9.4) |
 | retry fails, count reaches 5 | `unreachable` |
-| `UNAUTHORIZED` from anything | clear storage, `unauthorized`, then `unpaired` |
+| 401 from anything | the pairing of this computer ends (above) |
 | `FORBIDDEN_COMMAND`, `NOT_FOUND`, `TOO_MANY_CALLS`, a `CommandError` | no change (the screen shows it; 6.8) |
 | NetInfo offline | `offline`; timers stopped |
 | NetInfo online, or app returns to `active` | `checking` at once |
@@ -1461,14 +1497,14 @@ empty text and acceptance criteria. "Real output" examples come from `main` as s
 
 Section 12.8 specifies this screen: the address and a typed code.
 
-> **Planned** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06): pairing is a sheet over the open place, reached from the list of computers
-> and shown by itself when none is paired. It adds a computer and replaces none, and its check step shows the
-> certificate's fingerprint and "Encrypted, pinned".
+> **Built** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #1165): `/pair` is the page of a device without a computer it can use, and of an opened pairing
+> link. With a computer the app can use, Pair a computer opens the sheet over Computers (`/computers?pair=1`), which adds one
+> and replaces none. Both have the same steps and rules. `/pair` has Back only when a computer can be used.
 
 **A start with no link.** A start from the launcher has no link, and the router then hands
 `+native-intent.tsx` the root address of the app's own scheme, `vtpair:///`, on Android and on iOS. A
 `vtpair://` address with nothing after it but slashes is therefore no pairing link: it goes to `/`, the
-normal start. The connection state (6.6) decides from there: a stored pairing opens Home, no pairing
+normal start. The stored computers (6.5) decide from there: one that can be used opens the Feed, none
 opens an empty Pair form with no error. Every other `vtpair://` address opens Pair with the address
 filled in, from a closed and from a running app, and an invalid one shows the error of 5.7.
 
@@ -1998,30 +2034,44 @@ Acceptance:
 - [ ] Two quick taps on Renew Home renew once, with `--if-home`; a refusal shows the PC's message.
 - [ ] No row shows a command line or a file path of a tool call that has both.
 
-#### 6.10.10 Settings (`/(tabs)/settings`, issue #55)
+#### 6.10.10 Settings and Computers (`/settings`, `/computers`, issues #55 and #1165)
 
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06): Settings has nine pages (Appearance, Tabs, Feed cards, Agent view,
-> New chat, Voice, Notifications, Troubleshooting, About), and Computers lists every paired computer with its
-> state, how many chats work or wait there, Pair and Forget. Forget calls `unpair` there when the computer
-> answers and ends that entry alone. A setting nothing serves yet says "Not available yet" and cannot be
-> pressed.
+> **Built** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #1165). It replaces the one Settings page of issue #55.
 
-Shows: server name, `host:port`, badge, server version (`["version"]`: `{"version":"0.1.0",
-"engine":"0.1.0","python":"3.12.3"}` real output), device name and id, scope, paired date (`me`
-`created`), app version, theme (System, Light, Dark; AsyncStorage `vt.theme`). Actions: "Copy
-diagnostics", "Pair with another PC" (opens Pair; 6.10.1 replacement rule), "Unpair this phone"
-(confirm; `POST /api/v1/remote/unpair`, then clear storage even if the call failed, then Pair).
+Settings is a list with a page for each subject (`/settings/<page>`); on a tablet in landscape the list stays beside the page.
+Reset everything puts every choice back and keeps the computers, the chats and the language. The choices are on the device
+only, in AsyncStorage (`vt.app.v1`; the language in `vt-mobile-locale`), and take effect at once.
+
+| Page | Holds |
+|---|---|
+| Appearance (`appearance`) | theme (Auto, Light, Dark), accent, text size, the space of the lists and the language, with a preview. A row is never under 44 pt |
+| Tabs (`tabs`) | the order of the places; Feed stays first |
+| Feed cards (`feed`) | which cards the Feed shows and their order |
+| Agent view (`agent-view`) | what a tap on an agent opens first: its chats or its settings |
+| New chats (`new-chat`) | the agent and the model a new chat starts with; a choice the computer does not have is named, and the chat starts without it |
+| Voice, Notifications, Example fund (`voice`, `notifications`, `example-fund`) | what nothing serves to a phone yet: named, "Not available yet", and not pressable |
+| Troubleshooting (`troubleshooting`) | the state of the computer, Check the connection, Copy diagnostics, Reset everything |
+| About (`about`) | this device on the computer, the versions there, Check for updates and Install (`update check`, `update install`), and the version and update of the app |
+
+A link of the web's `/settings?tab=` opens the page with the same subject.
+
+**Computers** lists every paired computer with its state (Connected, Connecting, Reconnecting, Not reachable, Unpaired there), how
+many chats wait or work there, how it is reached, and since when it is away. The line under a title opens the same list as a
+sheet to switch. The page of a computer (`/computers/<id>`) has Use this computer, the address, what protects the way to it
+(6.7), when it last answered, the date of the pairing, its version, Rename and Forget. A name given here is only on this device. Two
+computers with one name show their address too. An ended pairing says "This device was unpaired there on <date>" with Pair it
+again. Forget asks first and says that everything on the computer keeps running.
 
 Diagnostics text (`diagnostics.ts`), one `key: value` per line: app version, platform and OS
-version, connection state, server name, `host:port`, address class, device id, server version, and
-the last 10 errors as `time kind code command` (command path only). It never contains the token,
-a pairing code, argv values or chat text.
+version, connection state, and of the computer the app is on: server name, `host:port`, address class, device id, server
+version, and the last 10 errors as `time kind code command` (command path only). It never contains the token,
+a pairing code, argv values or chat text, and nothing of another computer.
 
 Acceptance:
-- [ ] Unpair clears secure storage and shows Pair, also when the server is unreachable.
-- [ ] A test builds diagnostics after a pairing, a chat send and a failed pair, and asserts the
+- [x] Forget deletes the entry in the secure store, also when the computer is unreachable, and leaves the others.
+- [x] A test builds diagnostics after a pairing, a chat send and a failed pair, and asserts the
   token, the code and the chat text do not occur in it.
-- [ ] Theme persists across a restart (mocked AsyncStorage).
+- [x] Every choice persists across a restart (mocked AsyncStorage).
 
 ### 6.11 Chat streaming events and the reducer (`src/screens/chat/reducer.ts`)
 
@@ -2689,61 +2739,64 @@ A public or `any` address shows the red "not encrypted" line of 6.7 under the li
 
 ### 12.8 Pair screen (S-30, tablet and phone)
 
-> **Planned** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06): a sheet that adds a computer. `replaces` goes, and with it the replace notice;
-> a computer that is paired already is paired again in its own entry. The error says why a code failed, from
-> `details.answer` and `details.tries_left` (3.3): wrong, with the tries left, used, or expired. The check
-> step compares the certificate the PC presents with the fingerprint before anything is sent (5.9.4).
+> **Built** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #1165): the page and the sheet Pair a computer add a computer. The state is
+> `src/features/pair/state.ts`, the texts of the errors `src/features/pair/words.ts`.
 
-Paths in: the Pair tab or button (empty form); the app link from the pair page or a message
-(`+native-intent.tsx`, address prefilled, as built); Settings, Pair with another PC (6.10.10).
+Paths in: a start without a usable computer (empty form); the app link from the pair page or a message
+(`+native-intent.tsx`, address prefilled); Pair a computer and Pair it again in Computers (6.10.10).
 
 ```ts
 type PairStep = "enter" | "confirm" | "pairing" | "paired" | "error";
 
-interface PairScreenState {
+interface PairState {
   step: PairStep;
   address_text: string;                     // as typed, or the prefilled app link
   target: { scheme: "http" | "https"; host: string; port: number; name: string | null;
             fp: string | null; address_class: "loopback" | "vpn" | "lan" | "name" | "public" } | null;
   code: string;                             // as typed; shown ABCD-EFGH
   device_name: string;                      // prefilled from the device, 1 to 64 characters
-  replaces: string | null;                  // the server name of the pairing this replaces
   public_ack: boolean;                      // the "not encrypted" tick of a public address
-  error: { kind: "BAD_ADDRESS" | "HTTPS_NO_FP" | "PAIR_CODE_INVALID" | "PAIR_RATE_LIMITED"
-                 | "NETWORK" | "TIMEOUT" | "VALIDATION";
-           message: string; retry_after: number | null } | null;
+  fp_confirmed: boolean;                    // the fingerprint tick of an encrypted link (5.9.2)
+  error: { kind: "BAD_ADDRESS" | "HTTPS_NO_FP"; link?: boolean }
+       | { kind: "CODE"; answer: "wrong" | "used" | "expired" | null; triesLeft: number | null }
+       | { kind: "UNREACHABLE" | "CERTIFICATE" }
+       | { kind: "REFUSED" | "FAILED"; message: string } | null;
+  lock: { address: string; seconds: number } | null;   // after PAIR_RATE_LIMITED, for that address
+  slow: boolean;                            // no answer for a while
+  paired: { id: string; name: string } | null;
 }
-```
-
-```json
-{"step": "confirm", "address_text": "http://100.101.102.103:8765/pair",
- "target": {"scheme": "http", "host": "100.101.102.103", "port": 8765, "name": null, "fp": null, "address_class": "vpn"},
- "code": "ABCD-EFGH", "device_name": "Alex's phone", "replaces": null, "public_ack": false, "error": null}
 ```
 
 ```json
 {"step": "error", "address_text": "100.101.102.103:8765",
  "target": {"scheme": "http", "host": "100.101.102.103", "port": 8765, "name": null, "fp": null, "address_class": "vpn"},
- "code": "ABCD-EFGX", "device_name": "Alex's phone", "replaces": null, "public_ack": false,
- "error": {"kind": "PAIR_CODE_INVALID", "message": "The code is wrong, used or expired. Make a new one on the PC.", "retry_after": null}}
+ "code": "", "device_name": "Alex's phone", "public_ack": false, "fp_confirmed": false,
+ "error": {"kind": "CODE", "answer": "wrong", "triesLeft": 3}, "lock": null, "slow": false, "paired": null}
 ```
 
 | State | Shows |
 |---|---|
-| empty (`enter`) | two fields, "Address shown on your PC" and "Code", the device name, and Next |
-| `confirm` | the server name (or the host), `host:port`, the badge, "Check that this is the address on your PC", the device name, the replace notice when a pairing exists, and Pair |
-| loading (`pairing`) | Pair shows a spinner; the fields are locked |
-| error | the message of the table below under the field it concerns; the code field is cleared on `PAIR_CODE_INVALID` |
-| full (`paired`) | Home |
+| empty (`enter`) | the address, the code, and Next; the page also asks the name of the device here |
+| `confirm` | the server name of the link, `host:port`, the badge (6.7), the ticks a public address or an encrypted link needs, the name of the device, and Pair. A computer at this address that is paired already is named: "It is paired already, as <name>. The new pairing takes its place." |
+| loading (`pairing`) | a spinner and, after a while, "Still working..."; the sheet has Cancel, which stops the wait. The request is sent once and waits at most 30 s |
+| error | the message of the table below; the code field is cleared after a code that did not work |
+| full (`paired`) | the page: "Paired with <name>" and Open the Feed; the sheet: Use it now, and Done, which keeps the app where it is |
 
 | Error | Text |
 |---|---|
-| `BAD_ADDRESS` | "This is not the address shown on your PC" |
-| `HTTPS_NO_FP` | "Open the link from the PC's pair page so the app gets the certificate fingerprint" |
-| `PAIR_CODE_INVALID` | "The code is wrong, used or expired. Make a new one on the PC." |
-| `PAIR_RATE_LIMITED` | "Too many wrong codes. Try again in N s." with a countdown; Pair is disabled until 0 |
-| `NETWORK`, `TIMEOUT` | "Cannot reach HOST:PORT. Is `vth serve --remote` running, and is this phone on the same network or VPN?" |
-| `VALIDATION` | the server's message (422) |
+| `BAD_ADDRESS` | "This is not the address the computer shows"; from an opened link "This is not a pairing link of Vector Trading" |
+| `HTTPS_NO_FP` | "Open the link from the computer's pair page so the app gets the certificate fingerprint" |
+| `CODE`, wrong | "This code is wrong. Check it on the computer and type it again. N tries left." (no count when the PC gives none) |
+| `CODE`, used | "This code was used already. Make a new one on the computer." |
+| `CODE`, expired | "This code has expired. Make a new one on the computer." |
+| `CODE`, the PC does not say which | "The code is wrong, used or expired. Make a new one on the computer." |
+| `PAIR_RATE_LIMITED` | "Too many wrong codes" with "Try again in N s." counted down; Pair is disabled until 0, for that address |
+| `UNREACHABLE` (`NETWORK`, `TIMEOUT`) | "Cannot reach HOST:PORT." with "Check that the computer is on and awake, that Vector Trading runs there, and that this device is on the same network or VPN." |
+| `CERTIFICATE` | "This is not the computer of the link" with "It showed another certificate, so the code was not sent. Make a new link on the computer and open it here." |
+| `REFUSED` | "The computer did not accept the pairing" with the server's message (422, 5xx) |
+| `FAILED` | "The pairing did not finish" with the reason on the device, such as a pairing that could not be kept |
+
+The reasons of a code come from `details.answer` and `details.tries_left` (3.3). No text names how long a code lasts.
 
 Nothing is sent before the person confirms; the code goes only to the confirmed host and port, and
 the app never follows a redirect (as today).
