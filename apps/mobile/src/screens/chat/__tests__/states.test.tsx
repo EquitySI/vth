@@ -467,6 +467,7 @@ describe("the states of the chat", () => {
     on.pc.answers["chat sessions rename"] = () => ({ ...CHAT, title: "Fees" });
     await openPlace(on, { session: "s_1" }, locale);
     await menu(w, w("Rename chat", "Đổi tên chat"));
+    expect(screen.getByLabelText(w("Title", "Tiêu đề"))).toBeTruthy();
     expect(screen.getByText(w("Title", "Tiêu đề"))).toBeTruthy();
     const title = screen.getByDisplayValue("Paper overnight");
     expect(button(w("Save", "Lưu"))).toBeDisabled();

@@ -1,3 +1,4 @@
+import { useT } from "../../design/i18n";
 import { Button, Dialog, Notice, Stack, Text, TextField } from "../../design/primitives";
 import { plural } from "../shared/format";
 import { TITLE_LIMIT, titleProblem, type ChatDialog, type DeleteForm, type RenameForm, type RenewForm } from "./chat";
@@ -21,6 +22,7 @@ function Refusal({ title, message }: { title: string; message: string | null }) 
 }
 
 function Rename({ form, handlers }: { form: RenameForm; handlers: ChatDialogHandlers }) {
+  const t = useT();
   const problem = titleProblem(form.title);
   return (
     <Dialog
@@ -36,7 +38,7 @@ function Rename({ form, handlers }: { form: RenameForm; handlers: ChatDialogHand
     >
       <Stack gap={4}>
         <Refusal title="The chat was not renamed" message={form.refusal} />
-        <TextField label="Title" value={form.title} onChange={handlers.onTitle} maxLength={TITLE_LIMIT + 20} hint={`1 to ${TITLE_LIMIT} characters.`} error={problem ?? undefined} />
+        <TextField label={t("Title")} value={form.title} onChange={handlers.onTitle} maxLength={TITLE_LIMIT + 20} hint={`1 to ${TITLE_LIMIT} characters.`} error={problem ?? undefined} />
       </Stack>
     </Dialog>
   );
