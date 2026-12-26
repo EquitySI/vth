@@ -120,7 +120,7 @@ class Desk:
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.paths.append(f"{request.method} {request.url.path}")
-        answer = self.mock.handler(request)
+        answer: httpx.Response = self.mock.handler(request)
         if self.lost and request.method == "POST":
             raise httpx.ReadTimeout("no answer")
         if request.url.path not in FILL_PATHS or answer.status_code != 200:
@@ -135,9 +135,9 @@ class Desk:
         return httpx.Response(200, json=body)
 
     def service(self) -> ConnectorService:
-        desk = self
+        desk, real = self, CLASSES[self.connector]
 
-        class Mocked(CLASSES[self.connector]):  # type: ignore[misc]
+        class Mocked(real):  # type: ignore[misc, valid-type]
             def __init__(self, config: Any, **kwargs: Any) -> None:
                 kwargs["http"] = httpx.AsyncClient(transport=httpx.MockTransport(desk.handle))
                 super().__init__(config, **kwargs)
@@ -336,7 +336,7 @@ async def test_a_connector_without_the_service_knows_its_own_orders(
     made = desk.connector_alone()
     await made.connect()
     await made.auth(desk.fields)
-    asked = {**desk.order(mine), "side": Side.BUY, "type": OrderType.LIMIT}
+    asked: dict[str, Any] = {**desk.order(mine), "side": Side.BUY, "type": OrderType.LIMIT}
     asked |= {name: Decimal(desk.order(mine)[name]) for name in ("qty", "limit_price")}
     await made.submit(OrderRequest(**asked))
     desk.fill(sent_as(connector, mine), "0.001")
@@ -423,6 +423,36 @@ async def test_the_order_of_another_program_stays_as_the_venue_names_it(
             assert sorted(await desk.open_ids(service)) == sorted(expected)
         assert await desk.all_fills(service) == expected
     assert desk.booked() == expected
+
+
+@pytest.mark.parametrize("shown", ["left out", None, "", " "])
+@pytest.mark.parametrize("connector", SHORTENS)
+@sync
+async def test_an_old_order_that_lost_its_client_id_keeps_its_fill(
+    tmp_path: Path, connector: str, shown: str | None
+) -> None:
+    """The order is over, so no list of open orders names it. Binance is asked for the order, OKX
+    has the id in the fill itself: without one, the fill shows the venue's number of the order."""
+    desk = Desk(tmp_path, connector)
+    await desk.ready()
+    number = desk.foreign("old")
+    desk.fill("old", "0.005")
+    name = "clientOrderId" if desk.kind == "binance" else "clOrdId"
+    find = getattr(desk.mock, "_find", None)
+
+    def without(row: dict[str, Any]) -> dict[str, Any]:
+        rest = {key: value for key, value in row.items() if key != name}
+        return rest if shown == "left out" else {**rest, name: shown}
+
+    if find is None:
+        desk.listed = lambda rows: [without(row) for row in rows]
+    else:
+        desk.mock._find = lambda params: without(find(params))
+    for _ in range(2):
+        desk.paths.clear()
+        assert await desk.all_fills(desk.service()) == [(number, "0.005")]
+        assert ("GET /api/v3/order" in desk.paths) == (desk.kind == "binance")
+    assert desk.booked() == [(number, "0.005")]
 
 
 @pytest.mark.parametrize("connector", ["binance-demo", "okx-sandbox"])
@@ -569,6 +599,47 @@ async def test_binance_does_not_give_a_trade_before_the_cursor_again(tmp_path: P
     assert [fill["qty"] for fill in page["fills"]] == ["0.002"]
 
 
+@pytest.mark.parametrize("turned", [False, True])
+@pytest.mark.parametrize("size", [1, 2, 3, 4])
+@sync
+async def test_binance_gives_the_trades_of_two_symbols_by_time(
+    tmp_path: Path, size: int, turned: bool
+) -> None:
+    """Each symbol counts its trades by itself: the numbers of one say nothing about the time of the
+    other. The order is time, then symbol, then number, on both sides of each cut."""
+    desk = Desk(tmp_path, "binance-demo", page=size)
+    held = [{"asset": coin, "free": "9", "locked": "0"} for coin in ("BTC", "ETH", "USDT")]
+    desk.mock.account_body = {**desk.mock.account_body, "balances": held}
+    await desk.ready()
+    trades = [  # the order they are given in: symbol, number, milliseconds
+        ("BTCUSDT", 900, 1),
+        ("ETHUSDT", 5, 2),
+        ("BTCUSDT", 901, 3),
+        ("BTCUSDT", 902, 3),
+        ("ETHUSDT", 6, 3),
+        ("ETHUSDT", 7, 4),
+    ]
+    for symbol, number, at in trades:
+        order = {"symbol": symbol, "orderId": number, "origQty": "0.001", "side": "BUY"}
+        desk.mock._next_trade = number
+        desk.mock._trade(order, Decimal("50000"))
+        desk.mock._trades[symbol][-1]["time"] = desk.mock.server_ms + at
+    if turned:
+        desk.listed = lambda rows: rows[::-1]
+    expected = [f"{symbol}:{number}" for symbol, number, _ in trades]
+    cursor, found = None, []
+    for start in range(0, len(expected), size):
+        page = await desk.service().fills(desk.key, cursor)
+        assert [fill["fill_id"] for fill in page["fills"]] == expected[start : start + size]
+        found += [fill["fill_id"] for fill in page["fills"]]
+        cursor = page["cursor"]
+    assert found == expected
+    assert (await desk.service().fills(desk.key, cursor))["fills"] == []
+    rows, unreadable = desk.service().fill_journal(desk.key).read()
+    assert sorted(row["fill_id"] for row in rows) == sorted(expected) and unreadable == 0
+    assert len(desk.booked()) == len(expected)
+
+
 # -- amounts ----------------------------------------------------------------------------------------
 
 AMOUNTS = {
@@ -576,6 +647,10 @@ AMOUNTS = {
     "okx": ("fillSz", "fillPx", "fee"),
     "bybit": ("execQty", "execPrice", "execFee"),
 }
+
+
+def with_amount(name: str, amount: str, rows: list[Any]) -> list[Any]:
+    return [{**row, name: amount} for row in rows]
 
 
 @pytest.mark.parametrize("bad", ["NaN", "Infinity", "-Infinity", "sNaN"])
@@ -590,7 +665,7 @@ async def test_an_amount_that_is_no_number_is_never_booked(
     await desk.submit(await desk.ready(), mine)
     desk.fill(sent_as(connector, mine), "0.001")
     for name in AMOUNTS[desk.kind]:
-        desk.listed = lambda rows, name=name: [{**row, name: bad} for row in rows]
+        desk.listed = functools.partial(with_amount, name, bad)
         with pytest.raises(VenueUnavailable):
             await desk.service().fills(desk.key)
         assert desk.booked() == []
