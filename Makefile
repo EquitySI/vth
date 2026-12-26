@@ -33,8 +33,9 @@ PYTEST_MAIN := -p no:xdist
 PYTEST_SERIAL :=
 endif
 
-# The logic gate (Spec 43): it runs only when the branch changed a proved file, and then LOGIC_GATE
-# names the gate's script. `make check` runs the quick set, `make check-all` the full set.
+# The logic gate (Spec 43): each of its two manifests, logic.json and crates/vt-core/logic.json, runs
+# only when the branch changed a proved file of it, and then LOGIC_GATE names the gate's script.
+# `make check` runs the quick set, `make check-all` the full set.
 LOGIC ?= $(PYTHON) scripts/logic_changed.py
 LOGIC_SET := --quick
 
@@ -118,7 +119,7 @@ verify:
 	exit $$status
 
 # The logic gate alone: the quick set, the full set (every planted fault too), and the saved answers of
-# the proved model, written again after a change on purpose.
+# the proved model, written again after a change on purpose (the Rust manifest saves none).
 logic:
 	@echo "Running: $(LOGIC) $(LOGIC_SET)"
 	@$(LOGIC) $(LOGIC_SET)

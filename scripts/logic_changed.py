@@ -5,10 +5,12 @@
     python3 scripts/logic_changed.py --quick   # no: say so, exit 0. yes: run the quick set of the gate
     python3 scripts/logic_changed.py --full    # the same with the full set
 
-A proved file is the manifest ``logic.json``, a proof, a logic test or a file its ``covered`` names;
-changed means against the merge base with ``origin/main``, uncommitted files included. When nothing
-changed no tool is needed. Else the environment variable ``LOGIC_GATE`` names ``logic_gate.py``, and a
-missing gate or tool fails. Only the standard library is used.
+There are two manifests, ``logic.json`` for the Python code and ``crates/vt-core/logic.json`` for the
+Rust core, and each one runs only for its own files. A proved file is a manifest, a proof, a logic
+test or a file that ``covered`` names; changed means against the merge base with ``origin/main``,
+uncommitted files included. When nothing changed no tool is needed. Else the environment variable
+``LOGIC_GATE`` names ``logic_gate.py``, and a missing gate or tool fails. Only the standard library is
+used.
 """
 
 from __future__ import annotations
@@ -22,10 +24,18 @@ import subprocess
 import sys
 from collections.abc import Iterable
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = "logic.json"
-ALWAYS = (MANIFEST, "proofs/**", "tests/logic/**")
+MAIN = "logic.json"
+# Each manifest with the proved files beside it that its `covered` does not name, from the root.
+MANIFESTS = {
+    MAIN: ("proofs/**", "tests/logic/**"),
+    "crates/vt-core/logic.json": (
+        "crates/vt-core/tests/logic_*.rs",
+        "vector_trading/extensions/logic/ranges.json",
+    ),
+}
 BASE = "origin/main"
 SOURCE = "https://github.com/kimnt93/swe-skills"
 TESTED = "1b163771d9d0903e85860123438af613049c46b8"
@@ -64,23 +74,37 @@ def matches(name: str, glob: str) -> bool:
     )
 
 
-def proved(names: Iterable[str], covered: Iterable[str]) -> list[str]:
-    """Those of ``names`` that are proved files."""
-    globs = (*ALWAYS, *covered)
-    return sorted({name for name in names if any(matches(name, glob) for glob in globs)})
+def globs_of(manifest: str, covered: Iterable[str]) -> list[str]:
+    """The proved files of a manifest, from the root. ``covered`` is relative to its folder."""
+    folder = Path(manifest).parent
+    return [manifest, *MANIFESTS[manifest], *((folder / glob).as_posix() for glob in covered)]
 
 
-def changed(root: Path) -> tuple[str, list[str]]:
-    """The commit compared with, and the proved files that differ from it. A branch that takes a file
-    out of ``covered`` changes the manifest, so the gate runs for it too."""
+class Changed(NamedTuple):
+    """A manifest, its proved files that differ, and whether it has proofs beside its tests."""
+
+    manifest: str
+    files: list[str]
+    proofs: bool
+
+
+def changed(root: Path) -> tuple[str, list[Changed]]:
+    """The commit compared with, and what differs from it for each manifest. A branch that takes a
+    file out of ``covered`` changes the manifest, so the gate runs for it too."""
     base = git(root, "merge-base", "HEAD", BASE).strip()
     names = git(root, "diff", "--name-only", "-z", "--no-renames", base).split("\0")
     names += git(root, "ls-files", "-z", "-o", "--exclude-standard").split("\0")
-    try:
-        covered = json.loads((root / MANIFEST).read_text(encoding="utf-8"))["covered"]
-    except (OSError, ValueError, KeyError) as error:
-        raise CannotTell(f"{MANIFEST} cannot be read ({type(error).__name__}: {error})") from None
-    return base, proved(names, covered)
+    found = []
+    for manifest in MANIFESTS:
+        try:
+            data = json.loads((root / manifest).read_text(encoding="utf-8"))
+            globs = globs_of(manifest, data["covered"])
+        except (OSError, ValueError, KeyError) as error:
+            reason = f"{type(error).__name__}: {error}"
+            raise CannotTell(f"{manifest} cannot be read ({reason})") from None
+        files = {name for name in names if any(matches(name, glob) for glob in globs)}
+        found.append(Changed(manifest, sorted(files), "lean" in data or "tla" in data))
+    return base, found
 
 
 def missing_tools(gate: str) -> list[str]:
@@ -94,6 +118,20 @@ def missing_tools(gate: str) -> list[str]:
     return [line for line in lines if not line.endswith("only `run --full` uses it")]
 
 
+def some(files: list[str]) -> str:
+    return ", ".join(files[:3]) + (f" and {len(files) - 3} more" if len(files) > 3 else "")
+
+
+def run(gate: str, manifest: str, full: bool) -> int:
+    """The gate for one manifest. It starts `python3`, which has to be this one, with the project's
+    packages, and `cargo`, which rustup installs into a folder that need not be on `PATH`."""
+    places = [Path(sys.executable).parent, os.environ.get("PATH", ""), Path.home() / ".cargo/bin"]
+    env = {**os.environ, "PATH": os.pathsep.join(str(place) for place in places if str(place))}
+    command = [sys.executable, gate, "run", *(["--full"] if full else [])]
+    command += [] if manifest == MAIN else ["--manifest", manifest]
+    return subprocess.run(command, cwd=ROOT, env=env, check=False).returncode  # noqa: S603
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Run the logic gate when a proved file changed.")
     group = parser.add_mutually_exclusive_group()
@@ -101,25 +139,31 @@ def main(argv: list[str]) -> int:
     group.add_argument("--full", action="store_true", help="run the full set when one changed")
     values = parser.parse_args(argv)
     try:
-        base, files = changed(ROOT)
+        base, found = changed(ROOT)
     except CannotTell as error:
         print(
             f"error: cannot tell whether a proved file changed since {BASE}: {error}",
             file=sys.stderr,
         )
         return 1
-    if not files:
+    due = [each for each in found if each.files]
+    if not due:
         print(f"logic: not run, no proved file changed since {base}")
         return 0
-    some = ", ".join(files[:3]) + (f" and {len(files) - 3} more" if len(files) > 3 else "")
-    print(f"logic: changed since {base}: {some}", flush=True)
+    for each in found:
+        if each.files:
+            print(f"logic: {each.manifest}: changed since {base}: {some(each.files)}")
+        else:
+            print(f"logic: {each.manifest} not run, none of its proved files changed")
+    sys.stdout.flush()
     if not (values.quick or values.full):
         return 3
     gate = os.environ.get("LOGIC_GATE", "").strip()
     if not gate or not Path(gate).is_file():
-        print(NO_GATE.format(changed=some), end="", file=sys.stderr)
+        names = "; ".join(some(each.files) for each in due)
+        print(NO_GATE.format(changed=names), end="", file=sys.stderr)
         return 1
-    missing = missing_tools(gate)
+    missing = missing_tools(gate) if any(each.proofs for each in due) else []
     if missing:
         print(
             "error: a proved file changed, and the logic gate lacks a tool:",
@@ -129,11 +173,9 @@ def main(argv: list[str]) -> int:
         )
         print('Install it once per machine: python3 "$LOGIC_GATE" setup', file=sys.stderr)
         return 1
-    # The gate starts `python3`: it has to be this one, which has the project's packages.
-    path = f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"
-    command = [sys.executable, gate, "run", *(["--full"] if values.full else [])]
-    done = subprocess.run(command, cwd=ROOT, env={**os.environ, "PATH": path}, check=False)  # noqa: S603
-    return done.returncode
+    statuses = [run(gate, each.manifest, values.full) for each in due]
+    # A broken rule (1) says more than one that was not shown (2).
+    return 1 if 1 in statuses else next((status for status in statuses if status), 0)
 
 
 if __name__ == "__main__":

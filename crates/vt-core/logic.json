@@ -1,0 +1,25 @@
+{
+  "covered": ["src/reconciler.rs", "src/sim_account.rs", "src/risk/weights.rs"],
+  "prepare": [
+    {"command": ["cargo", "test", "--locked", "--no-run", "--test", "logic_reconciler", "--test", "logic_account", "--test", "logic_weights", "--test", "logic_ranges"], "inputs": ["../../Cargo.lock", "../../rust-toolchain.toml", "Cargo.toml"], "timeout": 3600}
+  ],
+  "compile": [["cargo", "test", "--locked", "--no-run", "--test", "logic_reconciler", "--test", "logic_account", "--test", "logic_weights", "--test", "logic_ranges"]],
+  "tests": [
+    {"command": ["cargo", "test", "--locked", "--no-fail-fast", "--test", "logic_reconciler", "--test", "logic_account", "--test", "logic_weights", "--test", "logic_ranges", "--", "--include-ignored"], "results": "cargo", "only": ["{test}"], "files": ["tests/logic_reconciler.rs", "tests/logic_account.rs", "tests/logic_weights.rs", "tests/logic_ranges.rs"], "timeout": 900}
+  ],
+  "rules": [
+    {"id": "REC-R1", "rule": "Every intent is a whole number of lots, within the tolerance of Spec 08 §4.3. A reduction never exceeds the position, and a target of 0 closes every whole lot without being blocked", "source": "Spec 08 §4.2 to §4.3, E8, E12; `reconciler.rs` `round_toward_zero_of`, `closing_qty`", "allowed": "E8: holding 0.3 @ 10, target 0: SELL 0.3, though below tolerance and `min_notional`", "refused": "lot 100, holding 150, target 0: SELL 200 (must be SELL 100, with the 50 left recorded `BELOW_MIN_QTY`)", "package": "PROOF-00d", "tests": ["rec_r1_orders_are_whole_lots_and_an_exit_closes_every_one"]},
+    {"id": "REC-R2", "rule": "An increase is cut to buying power, and `NO_CASH` is recorded only when at least one lot was cut. With `allow_short` false and leverage 1, cash and positions never go below 0", "source": "Spec 08 §3.4, §4.2, E2, E3", "allowed": "E2: SELL 100 A, BUY 199.20 B, `NO_CASH` wanted 200, allowed 199.20", "refused": "`NO_CASH` with allowed = wanted; position −0.5 with `allow_short` false", "package": "PROOF-00d", "tests": ["rec_r2_an_increase_is_cut_to_the_buying_power"]},
+    {"id": "ACC-R1", "rule": "equity − initial cash = realized + unrealized − fees within 1e−6 relative. A reduce books −dq·(p − a0), and a flip books q0·(p − a0) and resets the average to p", "source": "Spec 08 §3.5, Spec 20 §4 I1; `sim_account.rs` `apply_trade`", "allowed": "+10 @ 100, flip to −5 @ 110: realized 100, average 110", "refused": "the flip booking −dq·(p − a0) = 150", "package": "PROOF-00d", "tests": ["acc_r1_the_profit_is_what_the_fills_booked"]},
+    {"id": "ACC-R2", "rule": "After a buy, gross ≤ equity × L, with the fee counted at max(1, L)", "source": "Spec 08 §3.4; `sim_account.rs` `max_open_qty`", "allowed": "L 5, 10 bps, cash 10,000, price 100: 496.51", "refused": "498.50 (gross 49,850 > 49,750.75)", "package": "PROOF-00d", "tests": ["acc_r2_a_buy_leaves_the_gross_value_within_the_leverage"]},
+    {"id": "WGT-R1", "rule": "After the weight pipeline every enabled limit holds within 1e−12 relative, no step scales a weight up, and halted weights are 0", "source": "Spec 09 §3; `risk/weights.rs` `apply_weight_pipeline`", "allowed": "gross 1.5, limit 1.0: every weight × 2/3", "refused": "a weight made larger by the gross step", "package": "PROOF-00d", "tests": ["wgt_r1_every_limit_holds_and_no_step_scales_up"]}
+  ],
+  "faults": [
+    {"id": "REC-F1", "file": "src/reconciler.rs", "find": "    } else {\n        whole\n    }\n", "replace": "    } else {\n        whole + lot\n    }\n", "noticed_by": ["REC-R1"]},
+    {"id": "REC-F2", "file": "src/reconciler.rs", "find": "        if allowed < round_toward_zero(wanted.abs(), trade.rules.lot_size) {\n", "replace": "        if allowed <= round_toward_zero(wanted.abs(), trade.rules.lot_size) {\n", "noticed_by": ["REC-R2"]},
+    {"id": "REC-F3", "file": "src/reconciler.rs", "find": "    match scales().find(exact).or_else(|| scales().find(near)) {\n", "replace": "    let near = |scale: &f64| near(scale) || step * scale <= 1e-9;\n    match scales().find(near).or_else(|| scales().find(exact)) {\n", "noticed_by": ["REC-R1"]},
+    {"id": "ACC-F1", "file": "src/sim_account.rs", "find": "            (price, q0 * (price - a0))\n", "replace": "            (price, -dq * (price - a0))\n", "noticed_by": ["ACC-R1"]},
+    {"id": "ACC-F2", "file": "src/sim_account.rs", "find": "        room.max(0.0) / (price * (1.0 + self.max_leverage.max(1.0) * fee_rate))\n", "replace": "        room.max(0.0) / price\n", "noticed_by": ["ACC-R2"]},
+    {"id": "WGT-F1", "file": "src/risk/weights.rs", "find": "        let factor = config.max_gross_leverage / gross;\n", "replace": "        let factor = gross / config.max_gross_leverage;\n", "noticed_by": ["WGT-R1"]}
+  ]
+}
