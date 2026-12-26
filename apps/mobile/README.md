@@ -193,7 +193,10 @@ Refused by the server: everything else, including `backtest`, `optimize`, `signa
 (harness `extra_args` would run code on the PC), path options such as `--db`/`--home`/`--out`,
 short options and `--opt=value`.
 There is no request `stdin` in remote mode. A device can run at most four streaming calls at once.
-The phone cannot create, edit, move or delete bots or departments, and cannot read a bot's instructions, skills or files. While you chat with the Father from the phone, the Father can run only the command paths the phone can run plus a few bot commands (Spec 31 section 5.3 step 7); it may run `update check --prerelease` (a check), but `update install` always needs you to run it. The phone can pause, resume and run a schedule but cannot create, change or delete one.
+Setting up a bot (creating, changing, turning on and off, deleting, its picture mark, its skill switches) comes to the
+phone with PH-07, its soul and adding a schedule with PH-08 (D-150 in `specs/24_DECISIONS_AND_OPEN_QUESTIONS.md`). Until
+then the phone does none of it. It never moves a bot, changes a department, or reads or writes a bot's `AGENTS.md` and
+files. While you chat with the Father from the phone, the Father can run only the command paths the phone can run plus a few bot commands (Spec 31 section 5.3 step 7); it may run `update check --prerelease` (a check), but `update install` always needs you to run it. The phone can pause, resume and run a schedule but cannot change or delete one.
 
 A chat runs an agent CLI on the PC as your user, with a shell. The server's rules limit the
 commands the phone sends, not what that agent does on the PC (Spec 31 section 4.2).
@@ -211,7 +214,8 @@ vth remote revoke --all
 A revoked token fails on the next request (there is no server cache) and a running stream of that
 device is cancelled within two seconds. **Settings -> Unpair this phone** calls the unpair route and
 clears the local pairing even if the server cannot be reached. Pairing another PC replaces the
-stored pairing after calling `unpair` on the old one.
+stored pairing after calling `unpair` on the old one, until PH-06 lets the app keep a pairing for each of several
+computers (D-151).
 
 ## End-to-end check
 

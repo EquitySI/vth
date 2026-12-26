@@ -414,6 +414,9 @@ Rules:
 | `bots soul set`, `bots soul reset` | not allowed | members only (not itself) | allowed | refused |
 | `bots migrate` | not allowed | not allowed | denied (`FATHER_DENY`) | refused |
 
+> **Planned** ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-08): the phone's column changes. A paired phone reads a soul (`bots soul show`) and writes it (`bots soul set`).
+> `bots soul reset`, `bots profile show` and `bots migrate` stay refused. The server refuses it until that package is built.
+
 A worker may show its own soul and profile also when its platform access is `none`. A head that
 names itself in `set` or `reset`, a bot of another department or the chief is refused with
 `BOT_FORBIDDEN`. The classification is in `services/bots/scopes.py` (`BOT_SELF`, `HEAD`,
@@ -535,6 +538,9 @@ exactly when the bot does. `bot.json` and its schema `vt.bot.v1` do not change.
 |---|---|---|---|---|
 | `bots templates list`, `bots templates show` | allowed, also with platform access `none` | allowed | allowed | refused |
 | `bots create ... --template` | as `bots create` | as `bots create` (`--department` of its own, `--template` allowed) | as `bots create` | refused |
+
+> **Planned** ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-07): the phone's column changes. A paired phone lists the templates (`bots templates list`) and makes an agent from one
+> (`bots create --template`). `bots templates show` stays refused. The server refuses it until that package is built.
 
 The two read commands show package texts and no bot data. `--template` is in the option map of the head's
 `bots create` row; the chief's forbidden options (`--arg`, `--platform-access`) are unchanged. The
@@ -768,6 +774,9 @@ The Bot Dock layout is the base of the workspace on every device. What the works
    button, the shortcut) or as `vt-dock` restores it.
 
 ### 9.3 The dock on the tablet: the chat side panel
+
+> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-03 and PH-04): this panel goes. Chats is a place of the app, one tap away on every
+> width, with the list beside the open chat on a tablet; what follows holds until then.
 
 On a tablet 1 100 points wide or more ([Spec 16](16_WEB_UI.md) section 15), the app shows the bot chat
 as a side panel on the right, beside the list and detail:
