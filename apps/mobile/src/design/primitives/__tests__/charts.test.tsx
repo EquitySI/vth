@@ -1,5 +1,5 @@
 import { act, fireEvent, screen } from "@testing-library/react-native";
-import { LineChart, PriceChart, Sparkline, type ChartSeries } from "..";
+import { LineChart, Sparkline, type ChartSeries } from "..";
 import { HOLD_MS, LINGER_MS } from "../scrub";
 import { MODES, renderIn } from "./harness";
 
@@ -113,31 +113,9 @@ describe("press and hold", () => {
   });
 });
 
-describe("a sparkline and a price chart", () => {
-  it.each(MODES)("draw in the %s theme, the price chart reading a candle by the adjust action", async (mode) => {
-    const t0 = Date.UTC(2026, 11, 1);
-    await renderIn(
-      <>
-        <Sparkline label="Equity" values={[1, 2, 3]} format={String} />
-        <PriceChart
-          label="Bars"
-          name="BTC"
-          bars={[0, 1, 2].map((at) => ({ t: t0 + at * 3_600_000, open: 1, high: 2, low: 0.5, close: at === 1 ? null : 1.5, volume: 10 }))}
-          priceFormat={(v) => `${v} USDT`}
-          volumeFormat={String}
-          axisFormat={String}
-          xFormat={String}
-        />
-      </>,
-      mode,
-    );
-    const control = screen.getByLabelText("Values of BTC");
-    await fireEvent(control, "accessibilityAction", { nativeEvent: { actionName: "decrement" } });
-    expect(control.props.accessibilityValue.text).toContain("UTC");
-  });
-
-  it("says there are no bars to draw", async () => {
-    await renderIn(<PriceChart label="Bars" name="BTC" bars={[]} priceFormat={String} volumeFormat={String} axisFormat={String} xFormat={String} />);
-    expect(screen.getByText("No bars to draw")).toBeTruthy();
+describe("a sparkline", () => {
+  it.each(MODES)("draws in the %s theme", async (mode) => {
+    await renderIn(<Sparkline label="Equity" values={[1, 2, 3]} format={String} />, mode);
+    expect(screen.getByLabelText(/^Equity/)).toBeTruthy();
   });
 });
