@@ -58,7 +58,8 @@ export function unwrap<T>(envelope: Envelope<T>): T {
 
 const RETRYABLE = new Set(["NETWORK", "TIMEOUT", "SERVER", "TOO_MANY_CALLS"]);
 
-/** The error of a call as the screen shows it: the CLI's message and problems verbatim, and the command's path. */
+/** The error of a call as the screen shows it: the CLI's message and problems verbatim, and the command's path. An agent
+ * that is set up at the computer alone (the chief of staff, a department head) has a code of its own. */
 export function errorViewOf(error: unknown, args: readonly string[]): ErrorView {
   const command = args.filter((part) => !part.startsWith("-")).slice(0, 2).join(" ") || null;
   if (error instanceof CommandError) {
@@ -69,6 +70,12 @@ export function errorViewOf(error: unknown, args: readonly string[]): ErrorView 
       retryable: false,
       command,
     };
+  }
+  if (error instanceof RemoteError && error.kind === "FORBIDDEN_COMMAND" && error.details.reason === "agent") {
+    return { code: "FORBIDDEN_AGENT", message: "Set this on the computer.", problems: [], retryable: false, command };
+  }
+  if (error instanceof RangeError) {
+    return { code: "USAGE", message: "A name, a text or a model cannot start with a hyphen.", problems: [], retryable: false, command };
   }
   if (error instanceof RemoteError) {
     return { code: error.kind, message: error.message, problems: [], retryable: RETRYABLE.has(error.kind), command };

@@ -366,6 +366,67 @@ export interface BotInfo {
   last_spoke_at?: string | null;
   /** Spec 31 section 7: the mark the owner chose. A `picture` names a file, never its content. */
   avatar?: { style: number; tint: number | null; picture: { mime: string; bytes: number; sha256: string } | null };
+  /** The template it was made from; an older vth leaves it out. */
+  template?: string | null;
+}
+
+/** One role of `bots templates list` (Spec 39 section 6.4). */
+export interface BotTemplateInfo {
+  id: string;
+  version: number;
+  name: string;
+  description: string;
+  skills: string[];
+  role: string;
+  department: string;
+  harness: string;
+  model: string | null;
+  head: boolean;
+  reach: string[];
+  avatar: { style: number; tint: number | null };
+  available: boolean;
+  /** Why it cannot be hired yet. */
+  reason: string | null;
+}
+
+export interface BotSkillInfo {
+  name: string;
+  description: string;
+  bytes: number;
+  source: "own" | "shared" | "builtin";
+  valid: boolean;
+  enabled: boolean;
+  /** Why it cannot be on, or null. */
+  blocked_reason: string | null;
+  new: boolean;
+  /** For a hidden one: the kind of the skill that is used in its place. */
+  overridden: "own" | "shared" | "builtin" | null;
+}
+
+/** `bots skills list`: the skills the agent has, and the ones another of the same name stands in for. */
+export interface BotSkillsList {
+  bot_id: string;
+  items: BotSkillInfo[];
+  hidden: BotSkillInfo[];
+}
+
+export interface BotSkillText {
+  name: string;
+  description: string;
+  text: string;
+  bytes: number;
+  sha256: string;
+  updated_at: string | null;
+}
+
+/** `bots soul show` and `set` (Spec 39 section 5.1). */
+export interface BotSoul {
+  bot: string;
+  file: string;
+  text: string;
+  bytes: number;
+  sha256: string;
+  default: boolean;
 }
 
 export interface BotsList {
@@ -947,4 +1008,51 @@ export interface AlertsQuery {
   limit: number;
   /** `--before`: the alerts older than this id. */
   before?: string | null;
+}
+
+/** What an agent did or asks for (Spec 30 section 14.10); the sentence is the computer's own. */
+export interface AgentEventInfo {
+  type: "agent";
+  /** `ev_31`. */
+  id: string;
+  kind: "confirm" | "share" | "failed" | "finished";
+  agent_id: string | null;
+  session: string | null;
+  title: string;
+  details: Record<string, unknown>;
+  at: string;
+  read: boolean;
+  count: number;
+}
+
+/** An alert in `activity list`: its subject is the title, and its fields beside. */
+export interface ActivityAlertInfo {
+  type: "alert";
+  /** `al_1047`. */
+  id: string;
+  kind: AlertKind;
+  title: string;
+  severity: Severity;
+  message: string;
+  link: string;
+  details: Record<string, unknown>;
+  at: string;
+  read: boolean;
+  count: number;
+  agent_id: string | null;
+  session: string | null;
+}
+
+export interface ActivityListResult {
+  unread: number;
+  total: number;
+  items: (AgentEventInfo | ActivityAlertInfo)[];
+}
+
+/** `bots schedules preview`. */
+export interface SchedulePreviewInfo {
+  trigger: ScheduleTrigger;
+  trigger_text: string;
+  fires_per_day: number;
+  next_runs: string[];
 }

@@ -89,6 +89,15 @@ export async function read<T>(transport: Transport, args: string[], signal: Abor
   }
 }
 
+/** One changing command: sent once, with the name of the tap that asked for it, so the computer never runs it twice. */
+export async function change<T>(transport: Transport, args: string[], requestId: string, stdin?: string): Promise<T> {
+  try {
+    return unwrap<T>((await transport.run(args, { requestId, ...(stdin === undefined ? {} : { stdin }) })) as Envelope<T>);
+  } catch (error) {
+    throw new ApiError(errorViewOf(error, args));
+  }
+}
+
 /** `claude · sonnet`, or the chat default when a bot has no harness of its own. */
 export function engineOf(harness: { name: string | null; model: string | null }): string | null {
   if (harness.name === null) {
@@ -213,9 +222,9 @@ export function createBotsApi(transport: Transport): BotsApi {
 }
 
 /** Runs the schedule now on the PC and resolves when its turn has ended (`bots schedules run`, streamed). */
-export function runScheduleNow(transport: Transport, botId: string, id: string, signal?: AbortSignal): Promise<void> {
+export function runScheduleNow(transport: Transport, botId: string, id: string, signal?: AbortSignal, requestId?: string): Promise<void> {
   const args = argv.scheduleRun(botId, id);
-  const handle = transport.stream(args, () => undefined);
+  const handle = transport.stream(args, () => undefined, requestId === undefined ? undefined : { requestId });
   signal?.addEventListener("abort", () => void handle.cancel(), { once: true });
   return handle.done.then(
     (envelope) => {

@@ -1,10 +1,29 @@
 /**
- * Argv builders for all Vector Trading Harness CLI commands sent by the mobile app.
+ * Argv builders for every CLI command the mobile app sends.
  * Adheres strictly to Spec 30 Section 6.4:
  * - Positionals always after a '--' element
  * - Options use long names only, value as separate element
  * - Output flags: none for run; --ndjson for chat send streams
  */
+
+/** When a schedule runs, as `bots schedules preview` and `add` take it: one time, an interval, or a time of day. */
+export type ScheduleWhen =
+  | { at: string; tz: string }
+  | { every: string }
+  | { repeat: "daily" | "weekdays" | "weekly" | "monthly"; time: string; days?: string; "month-day"?: string; tz: string };
+
+/** A value that follows an option: one that starts with a hyphen would be read as another option, so it never leaves. */
+function optionValue(option: string, value: string): string {
+  if (value.startsWith("-")) {
+    throw new RangeError(`--${option} takes no value that starts with a hyphen`);
+  }
+  return value;
+}
+
+/** `{ name: "Scout" }` as `--name Scout`; what is not given is left out. */
+function optionsOf(options: Record<string, string | undefined>): string[] {
+  return Object.entries(options).flatMap(([option, value]) => (value === undefined ? [] : [`--${option}`, optionValue(option, value)]));
+}
 
 export const argv = {
   // Runs
@@ -32,90 +51,6 @@ export const argv = {
       args.push("--kind", options.kind);
     }
     return args;
-  },
-
-  runsShow(id: string): string[] {
-    return ["runs", "show", "--", id];
-  },
-
-  runsSeriesEquity(id: string, maxPoints = 400): string[] {
-    return ["runs", "series", "--what", "equity", "--max-points", String(maxPoints), "--", id];
-  },
-
-  runsSeriesTrades(id: string, page = 1, pageSize = 50): string[] {
-    return ["runs", "series", "--what", "trades", "--page", String(page), "--page-size", String(pageSize), "--", id];
-  },
-
-  runsSteps(id: string, page = 1, pageSize = 25): string[] {
-    return ["runs", "steps", "--page", String(page), "--page-size", String(pageSize), "--", id];
-  },
-
-  runsCompare(id1: string, id2: string, maxPoints = 400): string[] {
-    return ["runs", "compare", "--max-points", String(maxPoints), "--", id1, id2];
-  },
-
-  // Alphas
-  alphasList(): string[] {
-    return ["alphas", "list"];
-  },
-
-  alphasLibrary(): string[] {
-    return ["alphas", "library"];
-  },
-
-  alphasShow(name: string): string[] {
-    return ["alphas", "show", "--", name];
-  },
-
-  alphasSource(name: string): string[] {
-    return ["alphas", "source", "--", name];
-  },
-
-  // Data
-  dataList(): string[] {
-    return ["data", "list"];
-  },
-
-  dataShow(id: string): string[] {
-    return ["data", "show", "--", id];
-  },
-
-  dataPreview(id: string, limit = 50, symbol?: string): string[] {
-    const args = ["data", "preview", "--limit", String(limit)];
-    if (symbol) {
-      args.push("--symbol", symbol);
-    }
-    args.push("--", id);
-    return args;
-  },
-
-  dataStats(id: string): string[] {
-    return ["data", "stats", "--", id];
-  },
-
-  // Paper
-  paperStatus(): string[] {
-    return ["paper", "status"];
-  },
-
-  paperTable(table: "equity" | "fills" | "decisions" | "events", limit = 50): string[] {
-    return ["paper", "table", "--limit", String(limit), "--", table];
-  },
-
-  paperEquityTable(limit = 300): string[] {
-    return ["paper", "table", "--limit", String(limit), "--", "equity"];
-  },
-
-  paperPause(): string[] {
-    return ["paper", "pause"];
-  },
-
-  paperResume(): string[] {
-    return ["paper", "resume"];
-  },
-
-  paperStop(flatten = false): string[] {
-    return flatten ? ["paper", "stop", "--flatten"] : ["paper", "stop"];
   },
 
   // Chat
@@ -250,9 +185,76 @@ export const argv = {
     return args;
   },
 
+  // Setting up an agent (Spec 30 Section 4.1, D-150). Every value of an option is checked by `optionValue` first.
+  botsTemplatesList(): string[] {
+    return ["bots", "templates", "list"];
+  },
+
+  botsCreate(agent: { name?: string; description?: string; harness?: string; model?: string; reasoning?: string; template?: string }): string[] {
+    return ["bots", "create", ...optionsOf(agent)];
+  },
+
+  botsEdit(id: string, changes: { name?: string; description?: string; harness?: string; model?: string | null; reasoning?: string | null }): string[] {
+    const { model, reasoning, ...words } = changes;
+    return [
+      "bots",
+      "edit",
+      ...optionsOf(words),
+      ...(model === null ? ["--clear-model"] : optionsOf({ model })),
+      ...(reasoning === null ? ["--clear-reasoning"] : optionsOf({ reasoning })),
+      "--",
+      id,
+    ];
+  },
+
+  botsTurn(id: string, on: boolean): string[] {
+    return ["bots", on ? "enable" : "disable", "--", id];
+  },
+
+  /** To the trash of the computer. `--purge` has no builder: the phone never deletes for good. */
+  botsDelete(id: string): string[] {
+    return ["bots", "delete", "--", id];
+  },
+
+  botsSkillsList(id: string): string[] {
+    return ["bots", "skills", "list", "--", id];
+  },
+
+  botsSkillsShow(id: string, skill: string): string[] {
+    return ["bots", "skills", "show", "--", id, skill];
+  },
+
+  botsSkillsTurn(id: string, skill: string, on: boolean): string[] {
+    return ["bots", "skills", on ? "enable" : "disable", "--", id, skill];
+  },
+
+  botsSoulShow(id: string): string[] {
+    return ["bots", "soul", "show", "--", id];
+  },
+
+  /** The new soul goes on the standard input; `read` is the digest of the version it was written from. */
+  botsSoulSet(id: string, read: string): string[] {
+    return ["bots", "soul", "set", ...optionsOf({ "if-match": read }), "--", id, "-"];
+  },
+
   // Schedules (Spec 32 Section 11.2)
-  schedulesList(botId: string): string[] {
-    return ["bots", "schedules", "list", "--", botId];
+  /** The schedules of one agent, or without it of all of them. */
+  schedulesList(botId?: string): string[] {
+    return botId === undefined ? ["bots", "schedules", "list"] : ["bots", "schedules", "list", "--", botId];
+  },
+
+  schedulesPreview(when: ScheduleWhen, count: number): string[] {
+    return ["bots", "schedules", "preview", ...optionsOf({ ...when, count: String(count) })];
+  },
+
+  /** The task goes on the standard input. */
+  schedulesAdd(botId: string, name: string, when: ScheduleWhen, paused: boolean): string[] {
+    return ["bots", "schedules", "add", ...optionsOf({ name, ...when }), ...(paused ? ["--paused"] : []), "--", botId, "-"];
+  },
+
+  /** Every schedule of the computer fires again. Pausing them all is the computer's. */
+  schedulesResumeAll(): string[] {
+    return ["bots", "schedules", "resume", "--all"];
   },
 
   /** The latest runs of every schedule of one bot, newest first (a bot's view; never the board, which is refused). */
@@ -287,14 +289,6 @@ export const argv = {
   // Connectors: the read surface (Spec 33 D11) and one write, `connectorsHalt` (Spec 30 section
   // 13.2, D-111). No other write path gets a builder here: resume, enable, disable, add, auth,
   // remove, submit and cancel stay refused by the PC's scope and absent from the app.
-  connectorsList(): string[] {
-    return ["connectors", "list", "--json"];
-  },
-
-  connectorsShow(id: string): string[] {
-    return ["connectors", "show", "--json", "--", id];
-  },
-
   connectorsAccounts(): string[] {
     return ["connectors", "accounts", "--json"];
   },
@@ -305,15 +299,6 @@ export const argv = {
 
   connectorsAccount(key: string): string[] {
     return ["connectors", "account", "--json", "--", key];
-  },
-
-  connectorsInstruments(target: string, search?: string): string[] {
-    const args = ["connectors", "instruments"];
-    if (search) {
-      args.push("--search", search);
-    }
-    args.push("--json", "--", target);
-    return args;
   },
 
   connectorsOrders(key: string, openOnly = false): string[] {
@@ -378,6 +363,16 @@ export const argv = {
   /** One alert, or with `through` that alert and every older unread one. */
   alertsRead(id: string, through: boolean): string[] {
     return through ? ["alerts", "read", "--through", "--", id] : ["alerts", "read", "--", id];
+  },
+
+  // Activity (Spec 30 Section 14.10): the alerts and what the agents did, in one list.
+  activityList(query: { unread?: boolean; limit: number; agent?: string }): string[] {
+    return ["activity", "list", ...(query.unread ? ["--unread"] : []), ...optionsOf({ limit: String(query.limit), agent: query.agent })];
+  },
+
+  /** One of each kind at most; with `through` also every older unread one of the same kind. */
+  activityRead(ids: readonly string[], through: boolean): string[] {
+    return ["activity", "read", ...(through ? ["--through"] : []), "--", ...ids];
   },
 
   // Version

@@ -140,6 +140,7 @@ export {
 } from "./sidebar";
 export { PaneHint } from "./panehint";
 export { Avatar, type AvatarProps } from "./avatar";
+export { IdentityCard, RoleCard, type RoleCardProps } from "./agentcard";
 export { HarnessBadge } from "./harnessbadge";
 export { ChatPage, ChatStart, ModelButton } from "./appchat";
 export { NeedsBell, RowMark, WorkMark } from "./workmark";
