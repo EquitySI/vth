@@ -15,8 +15,10 @@ import {
 } from "../src/api/pairing";
 import type { Envelope, RunOptions, Transport } from "../src/api/transport";
 import type { RunsPage } from "../src/api/types";
+import type { Computers } from "../src/connection/computers";
 import type { Pairing } from "../src/connection/store";
 import { readFileSync, existsSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -31,6 +33,15 @@ export interface Phone {
   platform: "ios" | "android";
   chatText: string;
   slowText: string;
+}
+
+/** Two computers of one device, in the app's own list of them. */
+export interface TwoComputers {
+  computers: Computers;
+  /** The one of the phone's first pairing, which the PC revokes at the end. */
+  first: string;
+  /** The one that keeps working. */
+  second: string;
 }
 
 export function check(condition: unknown, message: string): asserts condition {
@@ -60,6 +71,8 @@ export type RequiredEnvName =
   | "VT_E2E_DEVICE_NAME"
   | "VT_E2E_PLATFORM"
   | "VT_E2E_SERVER_NAME"
+  | "VT_E2E_SECOND_LINK"
+  | "VT_E2E_SECOND_CODE"
   | "VT_E2E_TLS_LINK"
   | "VT_E2E_TLS_APP_LINK"
   | "VT_E2E_TLS_CODE"
@@ -76,6 +89,8 @@ const E2E_ENV: Record<RequiredEnvName, string | undefined> = {
   VT_E2E_DEVICE_NAME: process.env.VT_E2E_DEVICE_NAME,
   VT_E2E_PLATFORM: process.env.VT_E2E_PLATFORM,
   VT_E2E_SERVER_NAME: process.env.VT_E2E_SERVER_NAME,
+  VT_E2E_SECOND_LINK: process.env.VT_E2E_SECOND_LINK,
+  VT_E2E_SECOND_CODE: process.env.VT_E2E_SECOND_CODE,
   VT_E2E_TLS_LINK: process.env.VT_E2E_TLS_LINK,
   VT_E2E_TLS_APP_LINK: process.env.VT_E2E_TLS_APP_LINK,
   VT_E2E_TLS_CODE: process.env.VT_E2E_TLS_CODE,
@@ -153,6 +168,39 @@ export async function whoAmI(
   options?: PairingOptions
 ): Promise<MeResponse> {
   return me(pairing, options);
+}
+
+/** The two native stores of the app, in memory: Node has neither. */
+const NATIVE_STORES: Record<string, string> = {
+  "expo-secure-store": "export const AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY = 0;",
+  "@react-native-async-storage/async-storage":
+    "const kept = new Map(); export default { getItem: async (key) => kept.get(key) ?? null, setItem: async (key, value) => void kept.set(key, value) };",
+};
+
+/** The app's own list of computers, on a device whose secure store holds `stored`. Its requests are the app's. */
+export async function computersOf(stored: Map<string, string>): Promise<Computers> {
+  registerHooks({
+    resolve: (specifier, context, next) => {
+      const source = NATIVE_STORES[specifier];
+      return source === undefined ? next(specifier, context) : { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true };
+    },
+  });
+  const { Computers: List } = await import("../src/connection/computers");
+  const { ConnectionStore } = await import("../src/connection/store");
+  const store = new ConnectionStore({
+    get: async (key) => stored.get(key) ?? null,
+    set: async (key, value) => void stored.set(key, value),
+    remove: async (key) => void stored.delete(key),
+  });
+  return new List({ jitter: () => 1, store });
+}
+
+/** Waits until the list of computers says so. */
+export async function until(ready: () => boolean, message: string): Promise<void> {
+  for (let waited = 0; !ready(); waited += 50) {
+    check(waited < 10_000, message);
+    await delay(50);
+  }
 }
 
 export async function listRuns(transport: Transport): Promise<RunsPage> {

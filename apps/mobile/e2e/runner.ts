@@ -5,6 +5,8 @@
 // from the PC's link and the typed code, as the Pair screen does. It prints one JSON milestone per
 // step on stdout, and waits on stdin for a second code and for the orchestrator to revoke the
 // device. The token and the pairing code never appear in a milestone or in the runner's stderr.
+// The phone is also paired with a second PC, through the app's own list of computers: the halt goes to one of the two, and
+// when the first PC ends its pairing the second one keeps working.
 //
 // This file holds the order of the steps; the steps of each area are in a file of their own.
 import { activitySteps, alertSteps } from "./alerts";
@@ -12,13 +14,14 @@ import { agentSteps } from "./agents";
 import { cancelSteps, chatStep, detachedStep, heldStep, homeStep, newChatStep } from "./chat";
 import { milestone } from "./client";
 import { feedStep } from "./feed";
-import { liveSteps } from "./live";
-import { pairSteps } from "./pair";
+import { haltOfTwoSteps } from "./live";
+import { pairSteps, secondComputerSteps } from "./pair";
 import { forbiddenStep, runsStep } from "./research";
-import { auditStep, revokeSteps } from "./revoke";
+import { auditStep, revokeSteps, revokedOfTwoSteps } from "./revoke";
 
 async function main(): Promise<void> {
   const phone = await pairSteps();
+  const two = await secondComputerSteps(phone);
   const bot = process.env.VT_E2E_BOT;
   await runsStep(phone);
   await feedStep(phone, bot);
@@ -31,7 +34,7 @@ async function main(): Promise<void> {
 
   const account = process.env.VT_E2E_ACCOUNT;
   if (account) {
-    await liveSteps(phone, account);
+    await haltOfTwoSteps(phone, two, account);
     await activitySteps(phone, await alertSteps(phone, account));
   }
   if (bot) {
@@ -41,6 +44,10 @@ async function main(): Promise<void> {
 
   const audit = auditStep(phone);
   await revokeSteps(phone, await heldStep(phone), audit);
+  if (account) {
+    await revokedOfTwoSteps(phone, two, account);
+  }
+  two.computers.close();
   milestone("ok", { device_id: phone.pairing.deviceId });
 }
 
