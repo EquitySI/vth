@@ -70,6 +70,7 @@ export function AlertCountsProvider({ children }: { children: React.ReactNode })
 
   useEffect(() => {
     current.current = transport;
+    forbidden.current = false;
   }, [transport]);
 
   useEffect(() => {
@@ -128,14 +129,12 @@ export function AlertCountsProvider({ children }: { children: React.ReactNode })
     };
   }, [running, fetchCounts]);
 
-  // Unpaired: forget what the last PC said (state adjusted while rendering, as React documents).
+  // Another computer, or none: forget what the one before said (state adjusted while rendering, as React documents).
   const [owner, setOwner] = useState(transport);
   if (owner !== transport) {
     setOwner(transport);
-    if (transport === null) {
-      setCounts(null);
-      setState((previous) => (previous === "forbidden" ? previous : "loading"));
-    }
+    setCounts(null);
+    setState("loading");
   }
 
   const value = useMemo<AlertCountsValue>(

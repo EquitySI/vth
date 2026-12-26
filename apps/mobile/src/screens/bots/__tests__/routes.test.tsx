@@ -8,6 +8,7 @@ import BotSchedulesRoute from "../../../../app/(tabs)/bots/[id]/schedules";
 import ScheduleRoute from "../../../../app/(tabs)/bots/[id]/schedule/[sid]";
 import ChatRoute from "../../../../app/(tabs)/chat/index";
 import SessionRoute from "../../../../app/(tabs)/chat/[session]";
+import { pairedAs } from "../../../connection/__tests__/connected";
 import { useConnection } from "../../../connection/provider";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { setWidth } from "../../app-shell/__tests__/width";
@@ -40,7 +41,7 @@ let pc: ReturnType<typeof botsPc>;
 beforeEach(() => {
   jest.clearAllMocks();
   pc = botsPc();
-  (useConnection as jest.Mock).mockReturnValue({ state: "connected", transport: pc.transport, pairing: { deviceId: "d_1", deviceName: "Pixel 8", serverName: "workstation", host: "192.168.1.20", port: 8765, pairedAt: "2026-12-01T00:00:00Z" } });
+  (useConnection as jest.Mock).mockReturnValue({ state: "connected", transport: pc.transport, ...pairedAs({ deviceId: "d_1", deviceName: "Pixel 8", serverName: "workstation", host: "192.168.1.20", port: 8765, pairedAt: "2026-12-01T00:00:00Z" }) });
   (useLocalSearchParams as jest.Mock).mockReturnValue({});
   setWidth(390);
 });

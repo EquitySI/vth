@@ -15,6 +15,9 @@ export interface Link {
   /** The computer showed a certificate that is not the pinned one: waiting does not help. */
   certificate?: boolean | undefined;
   onRetry: () => void;
+  /** This device has no key for the computer the app is on: another one can be used, or this one paired again. */
+  ended?: boolean | undefined;
+  onPair?: (() => void) | undefined;
 }
 
 /** Without a pairing there is no link to say anything about. */
@@ -29,12 +32,27 @@ const CONNECTION: Readonly<Record<ConnectionState, Connection>> = {
 };
 
 export function useLink(): Link {
-  const { state, error, retry } = useConnection();
-  return { connection: CONNECTION[state], certificate: error === CERTIFICATE_MESSAGE, onRetry: () => void retry() };
+  const { state, error, retry, reload, computers, computer } = useConnection();
+  const open = computers.find((row) => row.id === computer);
+  // Its entry could not be read: the store is asked again, not the computer.
+  const unread = open !== undefined && open.link === null && open.unread;
+  return {
+    connection: unread ? "unreachable" : CONNECTION[state],
+    certificate: error === CERTIFICATE_MESSAGE,
+    onRetry: () => void (unread ? reload() : retry()),
+    ended: open !== undefined && open.link === null && !open.unread,
+  };
 }
 
 export function ConnectionNotice({ link, computer }: { link: Link; computer: Pick<Computer, "name" | "address"> | undefined }) {
   const name = computer?.name ?? "the computer";
+  if (link.ended) {
+    return (
+      <Notice banner tone="warning" icon="phone" title={`${name} does not accept this device any more`} action={link.onPair ? { label: "Pair it again", onPress: link.onPair } : undefined}>
+        Pair it again, or use another computer.
+      </Notice>
+    );
+  }
   switch (link.connection) {
     case "reconnecting":
       return <Notice banner tone="warning" icon="refresh" title={`Reconnecting to ${name}...`} />;
@@ -57,5 +75,6 @@ export function ConnectionNotice({ link, computer }: { link: Link; computer: Pic
 
 /** The banner of a page without a shell. */
 export function ConnectionBanner() {
-  return <ConnectionNotice link={useLink()} computer={useComputers().state.data?.[0]} />;
+  const { state, current } = useComputers();
+  return <ConnectionNotice link={useLink()} computer={state.data?.find((row) => row.id === current)} />;
 }

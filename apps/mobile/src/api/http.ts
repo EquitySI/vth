@@ -8,7 +8,8 @@ import { createPinnedFetch, getPinnedHttpNative, normalizeFingerprint } from "./
 export interface HttpTransportOptions {
   baseUrl: string;
   getToken?: () => Promise<string | null> | string | null;
-  onUnauthorized?: () => void | Promise<void>;
+  /** The PC refused the token (401); the error has its details, such as `revoked_at`. */
+  onUnauthorized?: (error: RemoteError) => void | Promise<void>;
   onCommandSuccess?: () => void;
   onTransportFailure?: (err: RemoteError, argv?: string[]) => void;
   timeoutMs?: number;
@@ -97,10 +98,16 @@ export function formatBaseUrl(
 export const networkError = (error: Error, fallback: string) =>
   new RemoteError("NETWORK", isDroppedConnection(error) ? "The connection to the PC was lost." : error.message || fallback);
 
+/** The details of a refusal, `error.details` of its body; none when it has no body that can be read. */
+export async function detailsOf(response: Response, signal: AbortSignal): Promise<Record<string, string>> {
+  const body = (await readJson(response, signal).catch(() => null)) as { error?: { details?: Record<string, string> } } | null;
+  return body?.error?.details ?? {};
+}
+
 async function mapErrorResponse(
   response: Response,
   signal: AbortSignal,
-  onUnauthorized?: () => void | Promise<void>
+  onUnauthorized?: HttpTransportOptions["onUnauthorized"]
 ): Promise<RemoteError> {
   const status = response.status;
   let body: any = null;
@@ -128,10 +135,9 @@ async function mapErrorResponse(
     : parseInt(details.retry_after || "0", 10) || 0;
 
   if (status === 401) {
-    if (onUnauthorized) {
-      void onUnauthorized();
-    }
-    return new RemoteError("UNAUTHORIZED", msg, status, details, retryAfterS);
+    const refused = new RemoteError("UNAUTHORIZED", msg, status, details, retryAfterS);
+    void onUnauthorized?.(refused);
+    return refused;
   }
 
   if (status === 403) {

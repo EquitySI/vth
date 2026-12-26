@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 import * as Linking from "expo-linking";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { RemoteError } from "../../../api/errors";
+import { pairedRow } from "../../../connection/__tests__/connected";
 import { useConnection } from "../../../connection/provider";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { Pair } from "../Pair";
@@ -38,6 +39,7 @@ jest.mock("expo-linking", () => {
   };
 });
 
+const GONE = { deviceId: "dv_1", serverName: "workstation", host: "10.0.0.5", port: 8765, pairedAt: "2026-12-01T09:00:00Z" };
 const FP = "0123456789abcdef".repeat(4);
 
 describe("Pair screen: address and typed code (Spec 30 section 12.8)", () => {
@@ -56,7 +58,7 @@ describe("Pair screen: address and typed code (Spec 30 section 12.8)", () => {
     mockPair.mockReset().mockResolvedValue(undefined);
     (useRouter as jest.Mock).mockReturnValue(mockRouter);
     (useLocalSearchParams as jest.Mock).mockReturnValue({});
-    (useConnection as jest.Mock).mockReturnValue({ pair: mockPair, pairing: null, state: "unpaired" });
+    (useConnection as jest.Mock).mockReturnValue({ pair: mockPair, pairing: null, state: "unpaired", computers: [] });
     (Linking.getInitialURL as jest.Mock).mockResolvedValue(null);
     (Linking as unknown as { __clearListeners: () => void }).__clearListeners();
   });
@@ -336,22 +338,10 @@ describe("Pair screen: address and typed code (Spec 30 section 12.8)", () => {
     expect(mockPair).not.toHaveBeenCalled();
   });
 
-  it("says which pairing a new one replaces", async () => {
-    (useConnection as jest.Mock).mockReturnValue({
-      pair: mockPair,
-      pairing: { serverName: "old-pc" },
-      state: "connected",
-    });
-    await open();
-    await enter("10.0.0.5:8765", "ABCDEFGH");
-
-    expect(screen.getByText("This replaces the pairing with old-pc")).toBeTruthy();
-  });
-
   it("says so when the PC revoked this phone", async () => {
-    (useConnection as jest.Mock).mockReturnValue({ pair: mockPair, pairing: null, state: "unauthorized" });
+    (useConnection as jest.Mock).mockReturnValue({ pair: mockPair, pairing: null, state: "unauthorized", computers: [pairedRow(GONE, { link: null, revokedAt: "2026-12-06T09:00:00Z" })] });
     await open();
 
-    expect(screen.getByText("This phone was unpaired on the PC. Pair it again.")).toBeTruthy();
+    expect(screen.getByText("This device was unpaired on the computer. Pair it again.")).toBeTruthy();
   });
 });

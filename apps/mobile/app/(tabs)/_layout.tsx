@@ -3,6 +3,7 @@ import { Tabs } from "expo-router";
 import { useTheme } from "../../src/theme/ThemeProvider";
 import { useI18n } from "../../src/i18n";
 import { AppShell } from "../../src/screens/app-shell/AppShell";
+import { ofOneComputer } from "../../src/screens/app-shell/PerComputer";
 import { UpdateNoticeProvider } from "../../src/screens/app-shell/updateNotice";
 
 // The app's shell (Spec 16 section 15): eight places in the person's order, in a tab bar with More under 700 points and in a
@@ -22,6 +23,7 @@ export default function TabsLayout() {
       <AppShell>
         <Tabs
           tabBar={() => null}
+          screenLayout={ofOneComputer}
           screenOptions={{
             headerShown: false,
             headerStyle: { backgroundColor: colors.surface },

@@ -1,15 +1,20 @@
 import { useMemo } from "react";
 import { classifyHost } from "../../connection/address";
 import type { ConnectionState } from "../../connection/machine";
-import { useConnection, type SafePairing } from "../../connection/provider";
+import type { PairedComputer } from "../../connection/computers";
+import { useConnection } from "../../connection/provider";
 import type { ScreenState } from "../../design/contract/common";
 import type { Computer, ComputerRoute, ComputerState } from "../../design/contract/computers";
 import type { DotTone } from "../../design/primitives";
 import { formatHostPort } from "../../features/pair/link";
-import { fullState } from "../shared/state";
+import { emptyState, fullState } from "../shared/state";
 
 // The computers of this device, and a paired computer in words: the line under a title, the Feed's card and a chat say the
-// same thing the same way. The app holds one pairing, so the list has that one.
+// same thing the same way.
+
+export const COMPUTERS_ADDRESS = "/computers";
+export const PAIR_ADDRESS = `${COMPUTERS_ADDRESS}?pair=1`;
+export const computerAddress = (id: string): string => `${COMPUTERS_ADDRESS}/${encodeURIComponent(id)}`;
 
 export const COMPUTER_STATE: Readonly<Record<ComputerState, { word: string; tone: Exclude<DotTone, "info"> }>> = {
   connected: { word: "Connected", tone: "success" },
@@ -45,19 +50,22 @@ const STATE: Readonly<Record<ConnectionState, ComputerState>> = {
 /** A name of the network does not say how the device reaches it. */
 const ROUTE: Readonly<Record<ReturnType<typeof classifyHost>, ComputerRoute | null>> = { loopback: "lan", lan: "lan", vpn: "vpn", name: null, public: "public" };
 
-/** The one pairing as a computer of the list. */
-export function computerOf(pairing: SafePairing, state: ConnectionState, server: { name: string; version: string } | null): Computer {
+/** A paired computer as the lists show it. */
+export function computerOf(paired: PairedComputer): Computer {
+  const { link, seen } = paired;
   return {
-    id: pairing.deviceId,
-    name: server?.name ?? pairing.serverName,
-    state: STATE[state],
-    route: ROUTE[classifyHost(pairing.host)],
-    address: formatHostPort(pairing.host, pairing.port),
-    version: server?.version ?? pairing.serverVersion ?? null,
-    last_seen: null,
-    paired_at: pairing.pairedAt,
-    working: null,
-    waiting: null,
+    id: paired.id,
+    name: paired.name ?? link?.me?.server.name ?? seen?.name ?? paired.serverName,
+    // Without a key only pairing it again helps, unless its entry could just not be read.
+    state: link ? STATE[link.state] : paired.unread ? "unreachable" : "revoked",
+    route: ROUTE[classifyHost(paired.host)],
+    address: formatHostPort(paired.host, paired.port),
+    version: link?.me?.server.version ?? seen?.version ?? (paired.serverVersion || null),
+    last_seen: seen?.at ?? null,
+    paired_at: paired.pairedAt,
+    revoked_at: paired.revokedAt,
+    working: paired.work?.working ?? null,
+    waiting: paired.work?.waiting ?? null,
   };
 }
 
@@ -65,14 +73,17 @@ export interface Computers {
   state: ScreenState<Computer[]>;
   /** The id of the one the app is on; null when nothing is paired. */
   current: string | null;
+  /** The id of the one that is tried before the app turns to it. */
+  opening: string | null;
 }
 
 export function useComputers(): Computers {
-  const { state, pairing, server } = useConnection();
+  const { computers, computer, opening } = useConnection();
   return useMemo(() => {
-    const rows = pairing ? [computerOf(pairing, state, server)] : [];
-    return { state: { ...fullState(rows, ""), fetched_at: null }, current: rows[0]?.id ?? null };
-  }, [pairing, server, state]);
+    const rows = computers.map(computerOf);
+    const state = rows.length === 0 ? emptyState(rows, "") : fullState(rows, "");
+    return { state: { ...state, fetched_at: null }, current: computer, opening };
+  }, [computers, computer, opening]);
 }
 
 /** The name of the computer the app is on when there is more than one: a question about it says which. */
@@ -80,4 +91,14 @@ export function useNamedComputer(): string | undefined {
   const { state, current } = useComputers();
   const rows = state.data ?? [];
   return rows.length > 1 ? rows.find((row) => row.id === current)?.name : undefined;
+}
+
+/** Why the app has no computer to show; null when one is usable, or when none was ever paired. */
+export function unpairedNotice(computers: readonly PairedComputer[]): string | null {
+  if (computers.length === 0 || computers.some((computer) => computer.link)) {
+    return null;
+  }
+  return computers.some((computer) => computer.revokedAt !== null)
+    ? "This device was unpaired on the computer. Pair it again."
+    : "The key of the pairing is not on this device any more. Pair it again.";
 }

@@ -21,7 +21,7 @@ export function Settings() {
   const router = useRouter();
   const { mode, setMode } = useTheme();
   const { locale, setLocale } = useI18n();
-  const { pairing, server, meResponse, state, recentErrors, transport, unpair } = useConnection();
+  const { pairing, server, meResponse, state, recentErrors, transport, computer, forget } = useConnection();
   const notice = useUpdateNotice();
 
   const [showUnpairConfirm, setShowUnpairConfirm] = useState(false);
@@ -118,7 +118,7 @@ export function Settings() {
 
   const handleConfirmUnpair = async () => {
     setShowUnpairConfirm(false);
-    await unpair();
+    if (computer) await forget(computer);
     router.replace("/pair");
   };
 

@@ -9,6 +9,8 @@ import { SafeTop } from "../src/design/primitives/safetop";
 import { ConnectionBanner } from "../src/screens/app-shell/ConnectionNotice";
 import { ShellShape } from "../src/screens/app-shell/ShellShape";
 import { AlertCountsProvider } from "../src/features/alerts/AlertCountsProvider";
+import { PairingsUnreadable } from "../src/screens/app-shell/PairingsUnreadable";
+import { ofOneComputer } from "../src/screens/app-shell/PerComputer";
 import { useDevicePrefs } from "../src/prefs/store";
 import { AppPrefsProvider } from "../src/screens/shared/appPrefs";
 
@@ -16,7 +18,7 @@ import { AppPrefsProvider } from "../src/screens/shared/appPrefs";
 const SHELLED: ReadonlySet<string> = new Set(["(tabs)", "alphas", "datasets", "alerts"]);
 
 function RootNavigation() {
-  const { state, pairing } = useConnection();
+  const { state, computers, unreadable } = useConnection();
   const { colors } = useTheme();
   const { t } = useI18n();
   const segments = useSegments();
@@ -27,17 +29,22 @@ function RootNavigation() {
   if (!checked && state !== "checking") {
     setChecked(true);
   }
+  // What is paired could not be read: that is said, and nobody is asked to pair again.
+  if (unreadable) {
+    return <PairingsUnreadable />;
+  }
   if (!checked && state === "checking") {
     return <ShellShape />;
   }
 
-  // Without a pairing Pair is the only screen there is, so nothing of the PC stays on the screen or behind it.
-  const paired = pairing !== null && state !== "unpaired" && state !== "unauthorized";
+  // Without a computer that can be used Pair is the only screen there is, so nothing of a PC stays on the screen or behind it.
+  const paired = computers.some((computer) => computer.link !== null || computer.unread);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       {SHELLED.has(segments[0] ?? "") ? null : <ConnectionBanner />}
       <Stack
+        screenLayout={ofOneComputer}
         screenOptions={{
           headerStyle: {
             backgroundColor: colors.surface,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { Platform } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import * as Linking from "expo-linking";
@@ -19,6 +19,7 @@ import {
 } from "../../features/pair/state";
 import { usePairStrings } from "../../features/pair/strings";
 import { useI18n } from "../../i18n";
+import { unpairedNotice } from "../app-shell/computers";
 import { PairView } from "./PairView";
 
 // S-30: Pair with a PC. Holds the state of features/pair/state.ts, sends the confirmed request once, and
@@ -43,12 +44,13 @@ export function Pair() {
   const params = useLocalSearchParams<{ link?: string }>();
   const { t } = useI18n();
   const s = usePairStrings();
-  const { pair, pairing, state: connection, unauthorizedNotice, clearNotice } = useConnection();
+  const { pair, computers } = useConnection();
 
   const [state, dispatch] = useReducer(pairReducer, undefined, () =>
     initialPair(Device.deviceName || Device.modelName || "Mobile Remote"),
   );
   const sending = useRef(false);
+  const [reasonGone, setReasonGone] = useState(false);
 
   // The link that started the app is read again each time this screen opens, also after a revoke, so a link never takes
   // the reason of the revoke away: Next does.
@@ -128,16 +130,13 @@ export function Pair() {
       : kind === "VALIDATION"
         ? (state.error?.message ?? null)
         : null;
-  const notice =
-    connection === "unauthorized" || unauthorizedNotice
-      ? unauthorizedNotice || t.pair.unpairedNotice
-      : null;
+  const notice = reasonGone ? null : unpairedNotice(computers);
 
   return (
     <PairView
       state={state}
       notice={notice}
-      replaces={pairing?.serverName ?? null}
+      replaces={null}
       lockSeconds={seconds}
       fingerprint={fingerprint}
       fingerprintConfirmed={state.fp_confirmed}
@@ -154,7 +153,7 @@ export function Pair() {
       onAck={(checked) => dispatch({ type: "ack", checked })}
       onFingerprintConfirmed={(checked) => dispatch({ type: "fp-confirm", checked })}
       onNext={() => {
-        clearNotice?.();
+        setReasonGone(true);
         dispatch({ type: "next" });
       }}
       onBack={() => dispatch({ type: "back" })}

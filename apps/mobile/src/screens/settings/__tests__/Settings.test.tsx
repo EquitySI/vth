@@ -113,7 +113,7 @@ describe("Settings (Spec 30 Section 6.10.10)", () => {
     unauthorizedNotice: null,
     transport: mockTransport,
     pair: jest.fn(),
-    unpair: mockUnpair,
+    forget: mockUnpair, computer: "d_1",
     retry: jest.fn(),
     clearNotice: jest.fn(),
     ...overrides,

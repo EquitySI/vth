@@ -1,5 +1,6 @@
 import { AppState } from "react-native";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react-native";
+import { pairedAs } from "../../../connection/__tests__/connected";
 import { useConnection } from "../../../connection/provider";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { setWidth } from "../../app-shell/__tests__/width";
@@ -31,7 +32,7 @@ const draw = async (pc: Pc, props: Partial<ChatsProps> = {}, id = `d_${(device +
     state: "connected",
     transport: pc.transport,
     server: null,
-    pairing: { deviceId: id, deviceName: "Pixel 8", serverName: "workstation", host: "192.168.1.20", port: 8765, pairedAt: ago(9000) },
+    ...pairedAs({ deviceId: id, deviceName: "Pixel 8", serverName: "workstation", host: "192.168.1.20", port: 8765, pairedAt: ago(9000) }),
   });
   const view = await renderIn(<Chats onOpen={jest.fn()} onNew={jest.fn()} {...props} />);
   await act(async () => undefined);

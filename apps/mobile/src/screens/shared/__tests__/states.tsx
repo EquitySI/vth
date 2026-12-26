@@ -52,13 +52,16 @@ export interface FrameProps {
   current?: string;
   prefs?: Partial<AppPrefs>;
   more?: boolean;
+  sheet?: AppShellViewProps["sheet"];
+  opening?: string;
+  onComputer?: (id: string) => void;
   dragged?: AppShellViewProps["dragged"];
   onOpen?: (address: string) => void;
   onRetry?: () => void;
   children?: ReactNode;
 }
 
-export function Frame({ address, connection = "connected", computers = fullState([WORKSTATION], NOW_ISO), current, prefs, more, dragged, onOpen = noop, onRetry = noop, children }: FrameProps) {
+export function Frame({ address, connection = "connected", computers = fullState([WORKSTATION], NOW_ISO), current, prefs, more, sheet = more ? "more" : undefined, opening, onComputer = noop, dragged, onOpen = noop, onRetry = noop, children }: FrameProps) {
   return (
     <SafeAreaInsetsContext.Provider value={{ ...EDGES, top: 0 }}>
       <NowProvider now={NOW}>
@@ -69,7 +72,10 @@ export function Frame({ address, connection = "connected", computers = fullState
             link={{ connection, onRetry }}
             computers={computers}
             current={current ?? computers.data?.[0]?.id ?? null}
-            more={more}
+            sheet={sheet}
+            opening={opening}
+            onComputer={onComputer}
+            onComputersRetry={onRetry}
             dragged={dragged}
           >
             {children}
