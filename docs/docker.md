@@ -113,22 +113,26 @@ To run the CLIs installed on the host (`claude`, `agy`, `codex`) inside the cont
 
 ```bash
 cp compose.harness.example.yaml compose.harness.yaml
-# set the five variables below in .env (next to compose.yaml) or in the shell, then:
+# delete the mounts of the CLIs you do not use from the copy, set the variables of the others
+# in .env (next to compose.yaml) or in the shell, then:
 VT_COMPOSE_FILES="compose.yaml compose.traefik.yaml compose.harness.yaml" make docker-up
 VT_COMPOSE_FILES="compose.yaml compose.harness.yaml" make docker-up        # without Traefik
 ```
 
 Use the same `VT_COMPOSE_FILES` for `make docker-down`. `make` does not read `.env`: put
 `VT_COMPOSE_FILES` in the shell. Every path comes from a variable, and an unset one stops
-`docker compose` with its name (`required variable VT_HARNESS_AGY_BIN is missing a value`).
+`docker compose` with its name (`required variable VT_HARNESS_AGY_BIN is missing a value`). A mount that is not
+in your copy needs no variable: with codex alone, keep the mounts of `/opt/codex` and `/usr/bin/bwrap`, delete
+the other four and set only `VT_HARNESS_CODEX_DIR`.
 
 | Variable | On the host | In the container | Mode |
 |---|---|---|---|
 | `VT_HARNESS_CLAUDE_BIN` | the `claude` program (one file) | `/usr/local/bin/claude` | read-only |
 | `VT_HARNESS_AGY_BIN` | the `agy` program (one file) | `/usr/local/bin/agy` | read-only |
-| `VT_HARNESS_CODEX_DIR` | the whole release folder of `codex` (the one that holds `bin/codex`) | `/opt/codex` | read-only |
+| `VT_HARNESS_CODEX_DIR` | the whole release folder of `codex` (the one that holds `bin/codex`) | `/opt/codex`, and its `codex-resources/bwrap` also at `/usr/bin/bwrap` | read-only |
 | `VT_HARNESS_CLAUDE_DIR` | the state folder of `claude` (its `~/.claude`) | `/tmp/.claude` | read-write |
 | `VT_HARNESS_GEMINI_DIR` | the state folder of `agy` (its `~/.gemini`) | `/tmp/.gemini` | read-write |
+| `VT_HARNESS_CODEX_STATE_DIR` | a new folder for the sign-in and settings of `codex`; its mount is a comment until you want it ([below](#sign-in-to-codex)) | `/tmp/.codex` | read-write |
 
 - **Programs are read-only**: nothing in the container can replace them. `claude` and `agy` are single files on
   `PATH`: point each variable at the real, self-contained executable (for `claude`, the file in
@@ -140,9 +144,31 @@ Use the same `VT_COMPOSE_FILES` for `make docker-down`. `make` does not read `.e
   `HOME` is `/tmp` in the container and it runs as `VT_UID:VT_GID`, so they land in `/tmp/.claude` and
   `/tmp/.gemini`, and the host folders must belong to that user.
 - **Logins.** A CLI keeps its login in its state folder or in the keyring of the host. The container has no
-  keyring, and `codex` keeps its state in `~/.codex`, which is not mounted, so a CLI may need a one-time login
-  inside the container: `docker exec -it vth claude`, then `/login`. A login kept in a mounted folder
-  survives a rebuild; one written elsewhere in `/tmp` does not.
+  keyring, so a CLI may need a one-time login inside the container: `docker exec -it vth claude`, then
+  `/login`; for codex see [below](#sign-in-to-codex). A login kept in a mounted folder survives a rebuild; one
+  written elsewhere in `/tmp` does not.
+
+### Sign in to Codex
+
+`codex` is not on the `PATH` of the container, so call it by its path:
+
+```bash
+docker exec -it vth /opt/codex/bin/codex login --device-auth   # prints an address and a code for your browser
+docker exec vth /opt/codex/bin/codex login status
+```
+
+Without `--device-auth` the browser has to reach a port inside the container, which is not published. With an API
+key use `login --with-api-key`, which reads the key from its standard input (`docker exec -i`, without `-t`):
+feed it from a variable such as `OPENAI_API_KEY`, never as text in the command. Codex warns that its home is
+under `/tmp`; that stops neither the sign-in nor the sandbox.
+
+**Keep the sign-in.** It is written to `/tmp/.codex`, with codex's `config.toml`. That folder is part of the
+container, so both are lost when the container is made again: `make docker-down`, or `make docker-up` after
+a new image or a changed compose file. To keep them, make a new folder that belongs to `VT_UID`
+(`mkdir -m 700 <folder>`), set `VT_HARNESS_CODEX_STATE_DIR` to it, uncomment the mount of `/tmp/.codex` in your
+copy, run `make docker-up` and sign in once more. The price: the sign-in then lies in a folder of the host, and
+everything in the container can read and change it. Do not name your own `~/.codex`: the container could then
+change the settings and the sign-in of the codex you use on the host.
 
 ### Codex in the container
 
@@ -156,11 +182,19 @@ tries fails**. vth does not choose for you; these are the two ways, and neither 
    security_opt: ["seccomp=unconfined", "apparmor=unconfined"]
    ```
 
-   Codex's sandbox then works, with the `bwrap` of the mounted release folder. The price: the two profiles are
-   gone for everything in the container (vth, its bots, its plugins and every other harness), not for codex alone.
+   Codex's sandbox then works: its commands read files, and write only where codex's `sandbox_mode` lets them.
+   Both entries are needed. On Ubuntu with `kernel.apparmor_restrict_unprivileged_userns = 1` (tried on 26.04)
+   it also needs codex's `bwrap` at `/usr/bin/bwrap`, the path that Ubuntu's AppArmor profile names: the
+   example mounts it there, so keep that mount. Without it the sandbox ends with
+   `bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted`. The price: the two profiles are gone for
+   everything in the container (vth, its bots, its plugins and every other harness), not for codex alone.
+
+   Try it without a model or a sign-in: `docker exec vth /opt/codex/bin/codex sandbox -- cat /etc/hostname`
+   prints the name of the container.
 2. **Turn codex's own sandbox off** with `sandbox_mode = "danger-full-access"` in codex's `config.toml`
-   (`/tmp/.codex/config.toml` in the container) and rely on the container. Then a command of codex can do what
-   vth can: read and change `/vth` and the mounted state folders, and use the network.
+   (`/tmp/.codex/config.toml` in the container) and rely on the container. The file is lost with the container
+   unless you [keep that folder](#sign-in-to-codex). Docker's profiles stay as they are. The price: a command of
+   codex can do what vth can: read and change `/vth` and the mounted state folders, and use the network.
 
 Codex can also leave a command out of what it reports, so a turn that shows no tool call may still have run
 one ([Spec 29](../specs/29_CHAT_HARNESSES.md) section 6.2).
