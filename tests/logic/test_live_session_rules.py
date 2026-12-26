@@ -289,6 +289,20 @@ def test_the_sign_in_ends_and_returns_within_one_pause_for_the_venue() -> None:
         assert [event.bar for event in world.book.events if event.what == "decide"] == [3]
 
 
+def test_a_good_read_starts_the_day_of_a_lost_venue_again() -> None:
+    """LIV-R9: the venue is away for 20 hours, back for one bar, and away for 20 hours more. No 24
+    hours went by without a good answer, so the session goes on."""
+    away = ((HOUR, 20 * HOUR + 1800), (21 * HOUR + 1800, 41 * HOUR + 1800))
+    with played(Story(away=away, orders=1, bars=43)) as world:
+        every_rule(world)
+        assert [event.bar for event in world.book.events if event.what == "decide"][-3:] == [
+            41,
+            42,
+            43,
+        ]
+        assert world.stop is not None and world.stop["code"] == "LIVE_SESSION_STOPPED"
+
+
 # -- a death at every step -------------------------------------------------------------------------
 
 BASES = {
