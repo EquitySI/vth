@@ -1,151 +1,100 @@
+import { useState } from "react";
 import type { ScreenState } from "../../design/contract/common";
-import type { ChatSession, ChatView as ChatData } from "../../design/contract/chat";
-import { Badge, Button, ChatLayout, EmptyState, Menu, Notice, Select, Skeleton, Text, useDevice } from "../../design/primitives";
-import { useNow } from "../shared/clock";
+import type { ChatSession } from "../../design/contract/chat";
+import { Avatar, Badge, Button, ChatLayout, Menu, Notice, SessionSwitch, Skeleton } from "../../design/primitives";
 import { ChatDialogs, type ChatDialogHandlers } from "./ChatDialogs";
-import { Footer, Messages, type ConversationHandlers, type ConversationProps } from "./Conversation";
-import { runningElsewhere, turnOf, type ChatUi } from "./chat";
-import { botName, isRunning } from "./format";
-import { sessionPicker } from "./pickers";
+import { Footer, Messages, isRunning, type ConversationProps } from "./Conversation";
+import type { ChatDialog } from "./chat";
+import type { OpenChat } from "./client";
+import { botName } from "./format";
 
-// S-24: Chat (Spec 16 section 18.24). One conversation in a centred column with the composer under it. On the PC the
-// chats are a dropdown in the header, grouped by bot, whose search looks through the messages. The phone and tablet
-// have them as a list (ChatSessions) with its add button, so their header only names the open chat.
+// One open chat (S-24, Spec 16 section 18.24): who answers with the chat's title under it, the conversation, and the message box.
+// The title opens the sheet that switches the chat.
 
-export interface ChatHandlers extends ConversationHandlers {
-  onRetry: () => void;
-  onSearch: (query: string) => void;
+export interface ChatViewHandlers {
+  onReload: () => void;
+  /** Opens the sheet with the other chats; left out until they are known. */
+  onSwitchChat?: (() => void) | undefined;
   onNew: () => void;
   onRename: () => void;
   onDelete: () => void;
+  onRenew: () => void;
+  onCopy: () => void;
   onOpenSchedule: (session: ChatSession) => void;
 }
 
-/** What is drawn open from the start: the session dropdown, the Attach menu, what a message sent. */
-export interface ChatOpen {
-  sessions?: boolean | undefined;
-  add?: boolean | undefined;
-  sent?: string | undefined;
-}
-
-export interface ChatViewProps {
-  state: ScreenState<ChatData>;
-  ui: ChatUi;
-  /** The chat in the address; null shows the newest. */
-  selected: string | null;
-  /** The page in the address, attached to the next message. */
-  context: string | null;
-  handlers: ChatHandlers;
-  dialog: ChatDialogHandlers;
-  open?: ChatOpen | undefined;
-  engines?: Readonly<Record<string, string>> | undefined;
-  /** A phone's way back to the list of chats. */
+export interface ChatViewProps extends Omit<ConversationProps, "data"> {
+  state: ScreenState<OpenChat>;
+  /** What the list knows of the chat before it is read. */
+  known: { title: string; agent: string } | null;
+  handlers: ChatViewHandlers;
+  dialog: ChatDialog | null;
+  dialogHandlers: ChatDialogHandlers;
+  /** The way back to the list of chats; left out where the list is beside it. */
   onBack?: (() => void) | undefined;
 }
 
-export function ChatView({ state, ui, selected, context, handlers, dialog, open, engines, onBack }: ChatViewProps) {
-  const { platform } = useDevice();
-  const now = useNow();
-  const data = state.data;
-  const dialogs = <ChatDialogs dialog={ui.dialog} bots={data?.bots ?? []} engines={engines} handlers={dialog} />;
+export function ChatView({ state, known, handlers, dialog, dialogHandlers, onBack, ...conversation }: ChatViewProps) {
+  const [switching, setSwitching] = useState(0);
+  const { data } = state;
+  const { live, entry } = conversation;
   const back = onBack ? { label: "Chats", onPress: onBack } : undefined;
+  const switcher = (title: string) => (handlers.onSwitchChat ? <SessionSwitch title={title} label="Switch chat" onPress={handlers.onSwitchChat} /> : undefined);
 
-  if (state.status === "loading") {
-    return (
-      <ChatLayout title="Chat" back={back}>
-        <Skeleton label="Loading the chats" rows={6} slow={state.slow} />
-      </ChatLayout>
-    );
-  }
   if (data === null) {
     return (
-      <ChatLayout title="Chat" back={back}>
-        <Notice tone="danger" title="The chats did not load" action={{ label: "Try again", onPress: handlers.onRetry }}>
-          {state.error?.message ?? "The PC did not answer."}
-        </Notice>
+      <ChatLayout title={known?.agent ?? "Chat"} back={back} subtitle={known ? switcher(known.title) : undefined}>
+        {state.status === "loading" ? (
+          <Skeleton label="Loading the messages" slow={state.slow} shape="chat" />
+        ) : (
+          <Notice tone="danger" title="The chat did not open" action={{ label: "Try again", onPress: handlers.onReload }}>
+            {state.error?.message ?? "The PC did not answer."}
+          </Notice>
+        )}
       </ChatLayout>
     );
   }
-  if (state.status === "empty") {
-    return (
+
+  const { session, bots } = data;
+  const name = botName(bots, session.bot_id);
+  const agent = bots.find((bot) => bot.id === session.bot_id);
+  const off = agent?.enabled === false;
+  const running = isRunning(live);
+  const badges =
+    session.schedule_id !== null || off ? (
       <>
-        <ChatLayout title="Chat" back={back}>
-          <EmptyState icon="message" title="No conversations yet" headingLevel={2} action={{ label: "New chat", onPress: handlers.onNew }}>
-            Ask anything. A chat can be with a bot or with the harness alone.
-          </EmptyState>
-        </ChatLayout>
-        {dialogs}
+        {session.schedule_id !== null ? (
+          <>
+            <Badge label="Scheduled" quiet />
+            {session.bot_id === null ? null : <Button size="sm" variant="link" label="Open schedule" context={session.schedule_id} onPress={() => handlers.onOpenSchedule(session)} />}
+          </>
+        ) : null}
+        {off ? <Badge label="Agent off" tone="muted" quiet /> : null}
       </>
-    );
-  }
-
-  const opening = selected !== null && data.active?.session.id !== selected;
-  const shownId = opening ? selected : (data.active?.session.id ?? null);
-  const shown = data.sessions.find((session) => session.id === shownId) ?? null;
-  const refreshFailed = state.stale && state.error !== null;
-  const found = sessionPicker(ui, data.sessions, data.bots, now);
-  const picker = (
-    <Select
-      bare
-      label="Chat"
-      value={shownId ?? ""}
-      options={found.options}
-      placeholder={shown?.title ?? "Pick a chat"}
-      onChange={handlers.onOpen}
-      search={{ query: ui.query, onQuery: handlers.onSearch, note: found.note, empty: found.empty }}
-      defaultOpen={open?.sessions}
-    />
-  );
-
-  const active = opening ? null : data.active;
-  const turn = active ? turnOf(data, ui.local) : null;
-  const running = turn !== null && isRunning(turn);
-  const conversation: ConversationProps | null =
-    active && turn
-      ? { ...handlers, data, active, ui, turn, elsewhere: runningElsewhere(data, ui.local), context, open }
-      : null;
-  const bot = data.bots.find((entry) => entry.id === shown?.bot_id);
-  const badges = shown ? (
-    <>
-      {shown.home ? <Badge label="Home" quiet /> : null}
-      {shown.schedule_id ? (
-        <>
-          <Badge label="Scheduled" quiet />
-          <Button size="sm" variant="link" label="Open schedule" context={shown.schedule_id} onPress={() => handlers.onOpenSchedule(shown)} />
-        </>
-      ) : null}
-      {bot && !bot.enabled ? <Badge label="Bot off" tone="muted" quiet /> : null}
-    </>
-  ) : null;
-  const hasBadges = shown !== null && (shown.home || shown.schedule_id !== null || bot?.enabled === false);
-  const app = platform === "app";
+    ) : undefined;
+  const picks: Record<string, () => void> = { renew: handlers.onRenew, rename: handlers.onRename, copy: handlers.onCopy, delete: handlers.onDelete };
   const actions = (
     <>
-      {app ? null : <Button size="sm" variant="secondary" icon="plus" label="New chat" popup="dialog" onPress={handlers.onNew} />}
+      <Button variant="ghost" icon="plus" label="New chat" iconOnly onPress={handlers.onNew} />
       <Menu
         label="Chat actions"
         icon="more"
         iconOnly
         look="ghost"
         align="end"
-        disabled={!active}
         groups={[
           {
             id: "chat",
-            items: [
-              { id: "rename", label: "Rename chat", icon: "edit" },
-              {
-                id: "delete",
-                label: "Delete chat",
-                icon: "trash",
-                danger: true,
-                disabled: active?.session.home === true || running,
-                detail: active?.session.home ? "Home is always kept. Renew it from the bot's settings." : undefined,
-              },
-            ],
+            items: session.home
+              ? [{ id: "renew", label: "Renew Home", icon: "refresh", disabled: running, detail: "Starts Home again. It is never renamed or deleted." }]
+              : [
+                  { id: "rename", label: "Rename chat", icon: "edit" },
+                  { id: "copy", label: "Copy address", icon: "copy" },
+                  { id: "delete", label: "Delete chat", icon: "trash", danger: true, disabled: running },
+                ],
           },
         ]}
-        onPick={(id) => (id === "rename" ? handlers.onRename() : handlers.onDelete())}
+        onPick={(id) => picks[id]?.()}
       />
     </>
   );
@@ -153,37 +102,24 @@ export function ChatView({ state, ui, selected, context, handlers, dialog, open,
     <>
       <ChatLayout
         back={back}
-        title={shown ? botName(data.bots, shown.bot_id) : "Chat"}
-        picker={app ? undefined : picker}
-        subtitle={app ? shown?.title : undefined}
-        badges={hasBadges ? badges : undefined}
+        lead={<Avatar name={name} size={40} art={agent?.avatar} status={running || entry?.state === "working" ? "replying" : off ? "off" : undefined} />}
+        title={name}
+        subtitle={switcher(session.title)}
+        badges={badges}
         actions={actions}
+        bare
         banner={
-          refreshFailed && !opening ? (
-            <Notice tone="warning" title="The chats could not be refreshed" action={{ label: "Try again", onPress: handlers.onRetry }}>
-              {state.error?.message}
+          state.stale && state.error ? (
+            <Notice tone="warning" title="The chat could not be refreshed" action={{ label: "Try again", onPress: handlers.onReload }}>
+              {state.error.message}
             </Notice>
           ) : undefined
         }
-        log={conversation !== null}
-        footer={conversation ? <Footer {...conversation} /> : undefined}
-        follow={active && turn ? `${active.session.id}:${active.messages.length}:${turn.state}:${turn.text.length}` : undefined}
+        footer={<Footer {...conversation} data={data} switching={switching} />}
       >
-        {conversation ? (
-          <Messages {...conversation} />
-        ) : opening && !refreshFailed ? (
-          <Skeleton label="Loading the messages" slow={state.slow} shape="chat" />
-        ) : opening ? (
-          <Notice tone="danger" title="The chat did not open" action={{ label: "Try again", onPress: handlers.onRetry }}>
-            {state.error?.message}
-          </Notice>
-        ) : (
-          <Text tone="muted" align="center">
-            {app ? "Pick a chat from the list, or start a new one." : "Pick a chat above, or start a new one."}
-          </Text>
-        )}
+        <Messages {...conversation} data={data} onSwitch={() => setSwitching(switching + 1)} />
       </ChatLayout>
-      {dialogs}
+      <ChatDialogs dialog={dialog} handlers={dialogHandlers} />
     </>
   );
 }

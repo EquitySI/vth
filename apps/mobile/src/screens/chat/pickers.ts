@@ -1,132 +1,77 @@
-import type { ChatBotChoice, ChatSearchHit, ChatSession, HarnessChoice } from "../../design/contract/chat";
-import type { Option } from "../../design/primitives";
+import type { ChatSession as SessionInfo } from "../../api/types";
+import type { ChatBotChoice } from "../../design/contract/chat";
 import { plural } from "../shared/format";
-import { SEARCH_MIN, searchWanted, type ChatUi } from "./chat";
-import { harnessText, shortAgo } from "./format";
+import { SEARCH_MIN, searchWanted, type ChatSearch } from "./chat";
 
-// The two dropdowns of Chat as data. The sessions: grouped by bot, the bot that spoke last first, plain chats last,
-// Home at the top of its bot; searching them searches the words of the messages. The harness and model: grouped by
-// harness, one that is not ready disabled with its reason.
+// The chats of the switch sheet as data: in groups by agent, the one that spoke last first, plain chats last and Home at the
+// top of its agent. The search looks through the titles and the messages.
 
-const PLAIN = "Chats";
-const DOT = " · ";
+const PLAIN = "Plain chats";
+const OLDER = "Older chats";
 
-/** The heading of a bot's chats; a bot that is off says so. */
-export function groupName(bots: readonly ChatBotChoice[], id: string | null): string {
-  if (id === null) {
-    return PLAIN;
-  }
-  const bot = bots.find((entry) => entry.id === id);
-  if (!bot) {
-    return id;
-  }
-  return bot.enabled ? bot.name : `${bot.name} (off)`;
+/** One row of the sheet. */
+export interface SwitchRow {
+  id: string;
+  title: string;
+  /** What is under the title: the line of the message that was found, else how many messages there are. */
+  second?: string | undefined;
+  /** null: the list of the newest chats does not have it. */
+  session: SessionInfo | null;
 }
 
-interface Dated {
-  bot_id: string | null;
-  updated_at: string;
-  home?: boolean;
+export interface SwitchGroup {
+  label: string;
+  rows: SwitchRow[];
 }
 
-/** Groups together, the newest group first and plain chats last; inside a group Home, then the newest. */
-export function inGroups<T extends Dated>(items: readonly T[]): T[] {
-  const newest = new Map<string | null, number>();
-  for (const item of items) {
-    newest.set(item.bot_id, Math.max(newest.get(item.bot_id) ?? 0, Date.parse(item.updated_at)));
-  }
-  const rank = (id: string | null) => (id === null ? Number.NEGATIVE_INFINITY : (newest.get(id) ?? 0));
-  return [...items].sort((a, b) => {
-    if (a.bot_id !== b.bot_id) {
-      return rank(b.bot_id) - rank(a.bot_id) || String(a.bot_id).localeCompare(String(b.bot_id));
-    }
-    return Number(b.home ?? false) - Number(a.home ?? false) || Date.parse(b.updated_at) - Date.parse(a.updated_at);
-  });
-}
-
-export function sessionOptions(sessions: readonly ChatSession[], bots: readonly ChatBotChoice[], now: Date): Option[] {
-  return inGroups(sessions).map((session) => ({
-    value: session.id,
-    label: session.title,
-    group: groupName(bots, session.bot_id),
-    hint: session.schedule_id ? `Scheduled${DOT}${shortAgo(session.updated_at, now)}` : shortAgo(session.updated_at, now),
-  }));
-}
-
-function hitOptions(hits: readonly ChatSearchHit[], bots: readonly ChatBotChoice[], now: Date): Option[] {
-  return inGroups(hits).map((hit) => ({
-    value: hit.session_id,
-    label: hit.title,
-    detail: hit.snippet || undefined,
-    group: groupName(bots, hit.bot_id),
-    hint: shortAgo(hit.updated_at, now),
-  }));
-}
-
-export interface SessionPicker {
-  options: Option[];
-  /** The line under the search box. */
+export interface ChatSwitch {
+  groups: SwitchGroup[];
+  /** The line under the search field. */
   note?: string | undefined;
-  /** What the list says when it has nothing to offer. */
+  /** In place of the rows. */
   empty?: string | undefined;
 }
 
-/** What the open session dropdown shows for the words in its search box. */
-export function sessionPicker(
-  ui: Pick<ChatUi, "query" | "search">,
-  sessions: readonly ChatSession[],
-  bots: readonly ChatBotChoice[],
-  now: Date,
-): SessionPicker {
-  if (!searchWanted(ui.query)) {
-    return {
-      options: sessionOptions(sessions, bots, now),
-      note: ui.query.trim() === "" ? undefined : `Type at least ${SEARCH_MIN} characters to search.`,
-    };
+/** The heading of an agent's chats; an agent that is off says so. */
+export function groupName(agents: readonly ChatBotChoice[], id: string | null): string {
+  if (id === null) {
+    return PLAIN;
   }
-  const { search } = ui;
-  if (search.status === "ready") {
-    return search.hits.length === 0
-      ? { options: [], empty: `No chat has "${search.query}" in its title or messages.` }
-      : { options: hitOptions(search.hits, bots, now), note: `${plural(search.hits.length, "chat")} with "${search.query}"` };
-  }
-  if (search.status === "error") {
-    return { options: [], empty: `The search did not finish. ${search.message} Change the words to search again.` };
-  }
-  return { options: [], empty: "Searching the chats…" };
+  const agent = agents.find((entry) => entry.id === id);
+  return agent && !agent.enabled ? `${agent.name} (off)` : (agent?.name ?? id);
 }
 
-export interface Engine {
-  harness: string;
-  model: string;
-}
-
-export const engineValue = (engine: Engine): string => `${engine.harness}:${engine.model || "default"}`;
-
-/** What a chat sends with: the harness and model picked for it, else the session's own. */
-export function engineOf(session: Pick<ChatSession, "id" | "harness" | "model">, engines: Record<string, string>): Engine {
-  const picked = engines[session.id];
-  if (!picked) {
-    return { harness: session.harness, model: session.model || "default" };
+function inGroups(rows: readonly SwitchRow[], agents: readonly ChatBotChoice[]): SwitchGroup[] {
+  const time = (row: SwitchRow) => (row.session ? Date.parse(row.session.updated_at) : 0);
+  const groups = new Map<string | null | undefined, SwitchRow[]>();
+  for (const row of [...rows].sort((a, b) => Number(b.session?.home ?? false) - Number(a.session?.home ?? false) || time(b) - time(a))) {
+    const key = row.session ? row.session.bot_id : undefined;
+    groups.set(key, [...(groups.get(key) ?? []), row]);
   }
-  const at = picked.indexOf(":");
-  return { harness: picked.slice(0, at), model: picked.slice(at + 1) };
+  const rank = (key: string | null | undefined) => (key === undefined ? -2 : key === null ? -1 : Math.max(...(groups.get(key) ?? []).map(time)));
+  return [...groups.keys()].sort((a, b) => rank(b) - rank(a)).map((key) => ({ label: key === undefined ? OLDER : groupName(agents, key), rows: groups.get(key) ?? [] }));
 }
 
-export function engineOptions(harnesses: readonly HarnessChoice[], current: Engine): Option[] {
-  const known = harnesses.some((harness) => harness.name === current.harness);
-  const all: HarnessChoice[] = known
-    ? [...harnesses]
-    : [...harnesses, { name: current.harness, display_name: current.harness, ready: true, reason: null, login_hint: null, models: [] }];
-  return all.flatMap((harness) => {
-    const models = harness.name === current.harness && !harness.models.includes(current.model) ? [...harness.models, current.model] : harness.models;
-    return models.map((model) => ({
-      value: engineValue({ harness: harness.name, model }),
-      label: harnessText({ harness: harness.name, model }),
-      hint: model === "default" ? "default model" : undefined,
-      group: harness.display_name,
-      disabled: !harness.ready,
-      detail: harness.ready ? undefined : (harness.reason ?? "Not ready"),
-    }));
+const rowOf = (session: SessionInfo): SwitchRow => ({ id: session.id, title: session.title, second: plural(session.message_count, "message"), session });
+
+/** What the sheet shows for the words in its search field. */
+export function chatSwitch({ query, found }: ChatSearch, sessions: readonly SessionInfo[], agents: readonly ChatBotChoice[]): ChatSwitch {
+  if (!searchWanted(query)) {
+    return { groups: inGroups(sessions.map(rowOf), agents), note: query.trim() === "" ? undefined : `Type at least ${SEARCH_MIN} characters to search.` };
+  }
+  const words = query.trim();
+  if (found?.query !== words) {
+    return { groups: [], empty: "Searching the chats…" };
+  }
+  if ("error" in found) {
+    return { groups: [], empty: `The search did not finish. ${found.error} Change the words to search again.` };
+  }
+  if (found.hits.length === 0) {
+    return { groups: [], empty: `No chat has "${words}" in its title or messages.` };
+  }
+  const rows = found.hits.map((hit): SwitchRow => {
+    const session = sessions.find((entry) => entry.id === hit.session_id) ?? null;
+    return { ...(session ? rowOf(session) : { id: hit.session_id, title: hit.title, session }), ...(hit.snippet === "" ? {} : { second: hit.snippet }) };
   });
+  return { groups: inGroups(rows, agents), note: `${plural(rows.length, "chat")} with "${words}"` };
 }

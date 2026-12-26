@@ -1172,12 +1172,25 @@ ios`).
 
 ### 6.2 Folder structure and ownership
 
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the routes become one a place, `/(tabs)/index` (the Feed),
-> `agents`, `chat`, `live`, `activity`, `schedules`, `usage` and `settings`, and every route is registered at
-> once by PH-03. New folders of `src/screens/`: `feed`, `chats`, `app-shell/places.ts` and the More sheet
-> (PH-03), the open chat (PH-04), `agents`, `schedules`, `activity` (PH-05), `app-settings` and
-> `computers` (PH-06). The folders of Home, runs, compare, alphas, datasets, paper and connectors go with
-> PH-05, and every old address leads to the place that replaced it. The tree below is what issue #49 made.
+> **Built in part** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)): PH-03 made the app of eight places. The table
+> below says where it is; the tree after it is what issue #49 made, kept for its history. PH-04 brings the open
+> chat, PH-05 `agents`, `schedules` and `activity`, PH-06 `app-settings` and `computers`. The folders of runs, compare,
+> alphas, datasets, paper and connectors go with PH-05.
+
+| Path in `apps/mobile/` | Holds |
+|---|---|
+| `app/(tabs)/index`, `agents/`, `chat/`, `live`, `activity`, `agents/schedules`, `usage`, `settings/` | one route for each place; `feed` and `/alerts` lead to the Feed and Activity, `computers/` to Settings until PH-06 |
+| `app/(tabs)/{research,runs,paper,connectors,bots}`, `app/{alphas,datasets}` | the pages of before: no place shows them, and a link or a row still opens them |
+| `src/screens/app-shell/` | `places.ts` (the one table of the places that the bar, the rail, More and the links read), the shell, `MoreSheet.tsx` |
+| `src/screens/feed/`, `src/screens/chats/` | the Feed with its start sheet; the chats of every agent |
+| `src/screens/chat/` | New chat with its model sheet, and the open chat |
+| `src/screens/shared/` | what several screens use: the list beside its detail, reading again on return, the person's choices |
+| `src/prefs/store.ts` | the person's choices, on the device only: the order of the places, the look, the cards of the Feed, what a new chat starts with |
+| `src/api/chats.ts` | the reads of the Feed, Chats and New chat |
+| `src/logic/logic.json` | the rules of the app that a wrong result would make unsafe, with their tests |
+| `e2e/` | `runner.ts` (the order of the steps) and one file of steps for each area |
+
+Every route is registered in `app/(tabs)/_layout.tsx`; a new address also gets its place in `places.ts`.
 
 Issue #49 creates **every** file below; a screen or card it does not implement is a placeholder that
 renders `<Placeholder title="..."/>`. Later issues replace only the files of their feature folder
@@ -1459,32 +1472,33 @@ normal start. The connection state (6.6) decides from there: a stored pairing op
 opens an empty Pair form with no error. Every other `vtpair://` address opens Pair with the address
 filled in, from a closed and from a running app, and an invalid one shows the error of 5.7.
 
-#### 6.10.2 Home (`/(tabs)/index`, issues #49, #52, #53)
+#### 6.10.2 Feed (`/(tabs)/index`)
 
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-03): the Feed takes the place of Home. Six cards of at most three rows: Waiting
-> for you and Active chats (`chat sessions list`, the field `work` of 6.10.9; both are left out when the PC
-> does not send it), Alerts (`alerts list`), Live accounts with Halt (`connectors accounts`), Agents
-> (`bots list`) and Computers. Each row opens what it names. A bar "Search or start new" floats over the
-> cards. No card shows runs, paper or an example figure.
+> Built (PH-03, [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the Feed took the place of Home (issues #49, #52, #53). Home, its cards for paper and the
+> latest runs and its bell are gone: no card of the Feed shows runs, paper or an example figure.
 
-| Card | Argv | Refresh |
+What the app opens on. Each card is a read of its own, so one that fails says so in its place and the others stay.
+
+| Card | Argv | Refresh while the Feed is open and in front |
 |---|---|---|
-| Connection (#49) | `GET /api/v1/remote/me` through the machine | state changes |
-| Paper summary (#53) | `["paper", "status"]` | on focus, then every 15 s |
-| Latest runs (#52) | `["runs", "list", "--page-size", "5"]` | on focus, then every 30 s |
-| Library (#49) | none | |
+| Waiting for you, Active chats | `["chat", "sessions", "list", "--limit", "100"]` | every 15 s |
+| Alerts | `["alerts", "list", "--unread", "--limit", "3"]` | when the counts of 14.9 change |
+| Live accounts, with Halt | `["connectors", "accounts"]` | every 30 s |
+| Agents | `["bots", "list"]` | every 30 s |
+| Computers | the paired computer and its connection (6.6) | state changes |
 
-Connection card: server name, `host:port`, badge, state, server version. Paper summary: alpha,
-`control_state`, equity, drawdown, last bar, the stale badge (6.10.7); on `PAPER_ERROR` "No paper
-session on the PC". Latest runs: id, alpha, kind, state, total return, Sharpe; tap opens Run detail;
-empty "No runs yet. Run a backtest on the PC."
+- A card has at most three rows, its count and See all. The order and which cards are shown are the person's choice, kept on
+  the device; the page that changes them comes with PH-06.
+- **An older PC** that sends no field `work` (6.10.9) leaves out Waiting for you and Active chats, and one that refuses
+  `alerts list` leaves out Alerts. Nothing is shown as empty that could not be read.
+- Every row opens what it names, and its accessible name holds its state and, for an account, Sandbox or Live.
+- **Halt** is the one of Live: the same question, one request and the same answers (13.2). It is the only thing the Feed changes.
+- **Search or start new** floats over the cards. It opens a sheet that finds chats and agents by name in what was already
+  read, and starts a new chat with the words as its draft. The words are never sent by themselves.
+- When nothing answered, one message stands in place of the cards. On a first day, with no chat, no alert, no account and no agent but
+  the chief, the Feed says what to do first.
 
-The Home header has the alerts bell of 14.9, which opens `/alerts` (`screens/overview/alertsModel.ts`,
-`screens/alerts/`).
-
-Acceptance:
-- [ ] Each card renders its loading, data, empty and error states with a mocked transport.
-- [ ] Leaving the tab or backgrounding the app stops both timers (fake timers and a mocked `AppState`).
+Tests: `src/screens/feed/__tests__/`, one render test for each of the 18 states, with a PC of today and with an older one.
 
 #### 6.10.3 Runs (`/(tabs)/runs`, issue #52)
 
@@ -1843,12 +1857,11 @@ Acceptance:
 
 #### 6.10.9 Chat (`/(tabs)/chat`, `/(tabs)/chat/[session]`, issue #54)
 
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Chats is a place of its own (PH-03). It lists the chats of every agent by what
-> they do, the field `work` of a session ([Spec 29](29_CHAT_HARNESSES.md) section 5.4, served since PH-01): a word of a fixed list, never a command line or a file path. New
-> chat takes an agent, a harness, a model and a reasoning level; the permission level is named, says "Not
-> available yet" and cannot be pressed. In the open chat (PH-04) what is written while a turn runs waits in
-> the composer and goes once, when the turn ends; the menu of a Home chat renews it
-> (`chat sessions renew --bot B --if-home ID`, [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+Chats is a place of its own ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)). It lists the chats of every agent by what they do, the field `work` of a session
+([Spec 29](29_CHAT_HARNESSES.md) section 5.4): a word of a fixed list, never a command line or a file path. New
+chat takes an agent, a harness, a model and a reasoning level; the permission level is named, says "Not
+available yet" and cannot be pressed. What the person sees in the open chat is in [Spec 16](16_WEB_UI.md) section 18.24; the code is
+in `src/screens/chat/`. The place is `/(tabs)/chat`; `?session=` opens a chat and `?new=1` a new one.
 
 | Use | Argv |
 |---|---|
@@ -1856,12 +1869,12 @@ Acceptance:
 | models | `["chat", "models", "--", h]`; refresh `["chat", "models", "--refresh", "--", h]` |
 | reasoning | `["chat", "reasoning", ("--model", m)?, "--", h]` |
 | sessions | `["chat", "sessions", "list", "--limit", "100"]` |
-| new session from the sheet (D-135) | `["chat", "sessions", "new", "--bot", b]`, or `["chat", "sessions", "new", "--harness", h]` with the first ready harness |
 | search | `["chat", "search", "--limit", "50", "--", q]` when `q.trim().length >= 2`, 300 ms debounce |
 | open | `["chat", "sessions", "show", "--", id]` |
 | rename | `["chat", "sessions", "rename", "--", id, title]` |
 | delete | `["chat", "sessions", "delete", "--", id]` after a confirm |
-| send, new session | stream `["chat", "send", "--ndjson", "--new", ("--harness", h)?, ("--model", m)?, ("--reasoning", r)?, "--", "new", text]` |
+| renew Home | `["chat", "sessions", "renew", "--bot", b, "--if-home", id]` after a confirm (D-150) |
+| send, new session | stream `["chat", "send", "--ndjson", "--new", ("--bot", b)?, ("--harness", h)?, ("--model", m)?, ("--reasoning", r)?, "--", "new", text]` |
 | send, existing | stream `["chat", "send", "--ndjson", ("--harness", h)?, ("--model", m)?, ("--reasoning", r)?, "--", id, text]` |
 | stop | `POST /api/v1/cli/{call_id}/cancel` (or abort before the call id is known) |
 
@@ -1872,17 +1885,40 @@ and `--new` are treated specially and `-` reads standard input. `--ndjson` is ac
 gateway stream carries `delta` events with or without it (Spec 29 §6, D-99). The phone keeps the
 forms above, `--ndjson` included.
 
-Pickers: the ported Chat ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)) has no harness, model or
-reasoning picker on the phone and the tablet (`screens/chat/Conversation.tsx`; the harness and model
-picker is the PC's). A session starts from the New chat sheet (the row above): a bot answers with its
-own harness and model, and a plain chat takes the first harness where `status === "ready" &&
-detected && enabled` (`features/chat/harness.ts`). The send forms keep `--harness`, `--model` and
-`--reasoning` optional, and the phone sends none of them (`screens/chat/send.ts`). When the chat's
-harness is not ready, the conversation shows "Set up on your PC" with its `login_hint` (Spec 29
-§4.1). The app never shows `path` or `extra_args`; the phone runs nothing and edits nothing (M-9).
-Text input: multiline,
-sent exactly as typed (no trim, no template); Send is disabled when the text is empty or only
+**Pickers.** The model sheet lists the harnesses with their state, and the models and levels of the one picked. A
+harness that is not ready can be read but not used. A message names `--harness`, `--model` and `--reasoning` only
+when the person picked them in this chat; otherwise the chat answers with its own. An agent that is off, or a harness that is
+not ready, says so above the composer and blocks Send. The app never shows `path` or `extra_args`; the phone runs
+nothing and edits nothing (M-9).
+
+**The text** is sent exactly as typed (no trim, no template). Send is disabled when it is empty, only
 whitespace or longer than 65 536 characters (a counter shows the length past 60 000).
+
+**One sender for each chat.** The app keeps one runner for each chat above the screens (`openChats.ts`). Every
+text goes through it: one from the open chat, a follow-up that waited, and the first message of a New chat with the ones after it.
+So two open screens of one chat never both send. The rules are QUEUE-R1 to QUEUE-R7 of
+`apps/mobile/src/logic/logic.json`:
+
+1. Before a text goes, the app reads whether a turn of the chat runs: `work.state` is `working` in `chat sessions list`, or in
+   `chat sessions show` for a chat that is not among the newest. While one runs, or while the PC does not answer, the text waits
+   and the app asks again 3 s later, only in the foreground.
+2. The texts go in the order of the list; one with "Send now" goes first.
+3. A text that reached the PC, or may have, is never sent again by the app. When its connection broke before the PC
+   confirmed it, it is shown as not confirmed, and only the person can send it again.
+4. Stop, or a turn that failed, pauses the list until the person presses Resume or Send now. A new text goes alone.
+5. A text that the PC refused is the first of the list again, with the reason in the chat.
+6. The list lives in memory. Leaving the chat or the app keeps it; closing the app, or another PC, empties it.
+
+An older vth sends no `work`. Then the app knows only its own turns and `replying` of `bots list`: a turn of a plain chat that another
+device started is not seen, and the PC decides about the text.
+
+**Renew Home** ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)) stands in the menu of a Home chat. It asks first, sends the command once and names the Home that is open, so
+a Home that was renewed elsewhere is refused with the PC's message. After a lost connection it says that the PC did not confirm it, and
+never sends it again by itself (RENEW-R1, RENEW-R2).
+
+**What is never drawn.** A tool call keeps its name, state and output; its `input` is dropped when the event is read. Every text of a
+row, a Copy button and a screen reader's name goes through one function (`cleaned` in `format.ts`) that puts "a command on the PC" and
+"a file on the PC" in place of command lines and file paths. It works by patterns, so it cannot promise to find each one.
 
 Real output (`vt.chat.harnesses.v1`, one item; status values are `ready`, `not_detected`,
 `disabled`, `planned`; `login_hint` and `last_turn` are Spec 29 §4.1, `null` until set):
@@ -1942,9 +1978,10 @@ export interface SearchHit { message_id: string; session_id: string; session_tit
 export interface SendResult { session: ChatSession; message: ChatMessage; conversation_id: string | null; usage: Record<string, unknown> | null }
 ```
 
-Rendering of a message (`markdown.tsx`, "markdown-light"): fenced code blocks in monospace with a
-Copy button; inline code in monospace; paragraphs; nothing else is interpreted (no HTML, no images,
-links are plain text and never opened).
+Rendering of an answer (`src/design/primitives/richparse.ts`): headings, paragraphs, lists, tables, quotes, bold and
+inline code, and fenced code with Copy. A link opens only when it is an address of the app; any other stays the words that were
+written. HTML stays text, and a picture or a chart is a note that says "Open it on the PC": nothing is fetched. A long answer, table or piece of
+code opens in steps, and the chat draws its newest 60 rows.
 
 Acceptance:
 - [ ] The reducer (6.11) passes table tests: deltas split anywhere, result, error, cancelled then
@@ -1953,12 +1990,13 @@ Acceptance:
   `--new`, `-`, `- item`, `  spaced  `, a 2 000-character text and a text with a newline.
 - [ ] Stop calls the cancel route with the call id of the first `start` event; before that it aborts.
 - [ ] After any final event the session and the session list reload.
-- [ ] A failed send shows the CLI's message verbatim (for example "Harness 'claude' exited with code 1:
+- [ ] A failed turn shows the CLI's message (for example "Harness 'claude' exited with code 1:
   model unavailable") and a Retry that resends the same text.
-- [ ] The harness picker lists only ready, detected and enabled harnesses; no control edits a
-  harness.
-- [ ] While a reply streams, the screen says "Keep the app open until the reply finishes" (a
-  disconnect no longer stops the turn on the PC: the reply is stored when it ends, 3.9).
+- [ ] Only a ready harness can be used; no control edits a harness.
+- [ ] Each follow-up goes once, in order, also after a dropped connection; two quick taps send one message; the
+  same chat open twice sends one text at a time.
+- [ ] Two quick taps on Renew Home renew once, with `--if-home`; a refusal shows the PC's message.
+- [ ] No row shows a command line or a file path of a tool call that has both.
 
 #### 6.10.10 Settings (`/(tabs)/settings`, issue #55)
 
@@ -1985,7 +2023,7 @@ Acceptance:
   token, the code and the chat text do not occur in it.
 - [ ] Theme persists across a restart (mocked AsyncStorage).
 
-### 6.11 Chat streaming events and the reducer (`src/features/chat/reducer.ts`)
+### 6.11 Chat streaming events and the reducer (`src/screens/chat/reducer.ts`)
 
 Real event sequence through the gateway for a new session (`--ndjson`):
 
@@ -2014,27 +2052,35 @@ A failure before the harness starts (harness not installed, disabled) arrives wi
 ```ts
 export type TurnPhase = "sending" | "streaming" | "done" | "failed" | "cancelled";
 export interface Turn { phase: TurnPhase; callId: string | null; sessionId: string | null; text: string;
-  message: ChatMessage | null; error: string | null }
-export function initialTurn(sessionId: string | null): Turn;      // phase "sending", text ""
-export function reduce(turn: Turn, event: CliEvent): Turn;        // pure
-export function failTransport(turn: Turn, error: RemoteError): Turn;
+  message: ChatMessage | null; error: string | null;
+  startedAt: number | null; endedAt: number | null;               // ms, for the time a turn took
+  lastSeq?: number; reconnecting?: boolean;                       // a detached call (11.4, 11.5)
+  items?: readonly StoredItem[] }                                 // the rows so far: thought, tool, agent, notice
+// `now` is the clock of the event; every function is pure.
+export function initialTurn(sessionId: string | null, now?: number): Turn;   // phase "sending", text ""
+export function reduce(turn: Turn, event: CliEvent, now?: number): Turn;
+export function stopTurn(turn: Turn, now?: number): Turn;                    // Stop: "cancelled", keeps the text
+export function reconnectTurn(turn: Turn): Turn;                             // the connection dropped, the call runs
+export function failTransport(turn: Turn, error?: RemoteError, now?: number): Turn;
 ```
 
 | Event | Rule (ignored when the phase is already `done`, `failed` or `cancelled`) |
 |---|---|
 | `start` with string `call_id` | `callId` = it |
 | `start` with object `session` | `sessionId = session.id`; phase `streaming` |
+| an event with a `seq` that was seen before | no change |
 | `delta` with string `text` | `text += text`; phase `streaming` |
-| `result` with `ok: true` | phase `done`; `message = data.message`; `sessionId = data.session.id` |
+| a row of the turn (Spec 29 section 5.4) | the row with its id is added or replaced, without its `input`; phase `streaming` |
+| `result` with `ok: true` | phase `done`; `message = data.message`; `sessionId = data.session.id`; `items = data.items` when it has any |
 | `cancelled` | phase `cancelled` |
 | `error` with `error.code === "CANCELLED"` | phase `cancelled` |
 | `error` (other) | phase `failed`; `error = error.message` |
 | anything else (`notice`, `progress`, unknown) | no change |
-| `failTransport` | phase `failed`; `error` = "Connection lost. The reply may still finish on the PC; pull to refresh." |
+| `failTransport` | phase `failed`; `error` = "Connection lost. The reply may still finish on the PC." |
 
 A cancelled or failed turn keeps the user message on the PC (the CLI stores it before the harness
-runs) and stores no assistant message; partial text is shown greyed with "(stopped)" until the
-session reloads.
+runs) and stores no assistant message; the rows and the text that came stay on the screen, with "Stopped by you" or
+the error under them.
 
 ### 6.12 Look and accessibility
 
@@ -2125,7 +2171,8 @@ The desktop allow-list file holds the four `remote` commands (12.5), so the expo
 4. `vth remote pair --json --home H` gives `code`, `link` and `app_link`.
 5. Run the Node runner (`apps/mobile/e2e/runner.ts`, using the app's own `src/api` modules) with them.
    It: pairs with the address from `link` and the typed code; reads `GET /pair`; calls `me`; runs `["runs", "list"]` and checks `total >= 1`;
-   streams a `chat send` (new session) and checks at least one `delta` and a `result`; streams a
+   reads the Feed (6.10.2; milestone `feed`); streams a `chat send` (new session) and checks at least one `delta` and a `result`;
+   makes a new chat with a chosen `--harness`, `--model` and `--reasoning`, as New chat does, and checks that one message made one chat with them; streams a
    slow `chat send`, cancels after the first delta and checks `cancelled` then `CANCELLED`; runs
    `["backtest", "--alpha", "x"]` and checks 403 `FORBIDDEN_COMMAND`; prints its device id.
 6. `vth remote revoke <id> --home H`; the runner calls `me` and checks 401 `UNAUTHORIZED`.
@@ -2771,22 +2818,26 @@ the app never follows a redirect (as today).
 
 ### 13.1 Layout
 
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-03; it replaces the destinations, the bell and the badge below): eight places,
-> Feed, Agents, Chats, Live, Activity, Schedules, Usage and Settings, with Feed always first and the others in
-> the person's own order, kept on the device. Below 700 points a bottom bar shows the first four and More;
-> from 700 points a side rail shows them all, and landscape shows list and detail side by side. No badge on
-> the bar. The computer the app is on stands under every title. There is no chat side panel: Chats is one tap away.
+> Built (PH-03, [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): it replaced the five destinations, the bell, the system menu and the chat side panel
+> of [D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md) and [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md).
 
-The app takes the design's app shell and narrow screens ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)),
-in the look of [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md), and keeps every route of today, so the
-links of 14.9 and of pairing still open. The width decides the layout ([Spec 16](16_WEB_UI.md) section
-15): below 700 points a tab bar with Menu, Home, Research, Live and Bots; from 700 points a side rail
-with Home, Research, Live and Bots at its top and the bell and the system menu at its bottom, and list
-and detail side by side; from 1 100 points the chat side panel of [Spec 39](39_BOT_DOCK.md) section 9.3
-on the right, on every view but Chat. Before the first screen, the launch screen and the shell's shape
-show while the connection is checked ([Spec 16](16_WEB_UI.md) section 17.6). This replaces the
-two-column rule of 6.12 for lists that have a detail. The colours follow the shared tokens of
-[Spec 16](16_WEB_UI.md) section 16.
+The app has eight places: Feed, Agents, Chats, Live, Activity, Schedules, Usage and Settings. Feed is always first; the person
+puts the others in order, and the order is kept on the device. The width decides the layout ([Spec 16](16_WEB_UI.md)
+section 15):
+
+- **Below 700 points** a bottom bar shows the first four places and More, a sheet that lists every place. A name opens its
+  place, and dragging or the buttons up and down change the order; Reset the order puts the first one back.
+- **From 700 points** a side rail shows all eight, with Arrange at its foot, which opens the same sheet.
+- **From 1 100 points**, a tablet in landscape, the list of chats and the open chat stand side by side.
+
+No badge stands on the bar or the rail. The computer the app is on, with its connection as a dot and a word, stands under every
+title and leads to the computers. Plugins and the pages that only the PC has are never a place, and an address the app does not
+have lands on the Feed.
+
+Whatever the device stored before, the order holds each of the eight places once, with Feed first: an unknown name is dropped and
+a missing place is added after the others. The content of every screen, the bar, More and every sheet keeps to the safe area on all four edges, and a
+message box with its Send stays above the keyboard. Before the first screen the shell's shape shows while the connection is checked
+([Spec 16](16_WEB_UI.md) section 17.6). The colours follow the shared tokens of [Spec 16](16_WEB_UI.md) section 16.
 
 ### 13.2 The live halt from the phone (a CCR on 4.1 and 4.2)
 
@@ -2822,20 +2873,23 @@ One new row in the allow-list of 4.1, added with the code by the card that build
 
 | Screen ([Spec 16](16_WEB_UI.md) section 13.3) | App route | Data |
 |---|---|---|
-| S-02 App shell | `/(tabs)` | Spec 16 section 18.2; 6.6 and 6.7 here |
-| S-03 Home | `/(tabs)/index` | Spec 16 section 18.3 (the app's Home: three figures, the live accounts, the latest runs, Go to) and the alerts bell of 14.9 |
+| S-02 App shell | `/(tabs)` | 13.1 and Spec 16 section 18.2; 6.6 and 6.7 here |
+| S-03 Feed | `/(tabs)/index` | 6.10.2 and Spec 16 section 18.3 |
 | S-04, S-05 Alphas | `/alphas`, `/alphas/[name]` | 6.10.6 |
 | S-08, S-09, S-10 Runs | `/(tabs)/runs`, `/(tabs)/runs/[id]`, `/(tabs)/runs/compare` | 6.10.3 to 6.10.5 |
 | S-12, S-13 Datasets | `/datasets`, `/datasets/[id]` | 6.10.7 |
 | S-17 Paper | `/(tabs)/paper` | 6.10.8 |
+| S-43 Live | `/(tabs)/live` | Spec 16 section 18.40, with the halt of 13.2 |
 | S-18, S-19 Connectors and account | `/(tabs)/connectors` | Spec 16 sections 18.18 and 18.19, with the halt of 13.2 |
-| S-21 to S-23 Bots and schedules | `/(tabs)/bots`, `/(tabs)/bots/[id]`, `/(tabs)/bots/[id]/schedules` | Spec 16 sections 18.21 to 18.23 |
-| S-24 Chat | `/(tabs)/chat`, `/(tabs)/chat/[session]` | 6.10.9 and 6.11, with the chat list and New chat of Spec 16 section 18.24 |
+| S-21 to S-23 Agents and schedules | `/(tabs)/agents`, `/(tabs)/agents/[id]`, `/(tabs)/bots/[id]/schedules` | Spec 16 sections 18.21 to 18.23 |
+| S-24 Chats, New chat, one chat | `/(tabs)/chat`, `/(tabs)/chat?new=1`, `/(tabs)/chat/[session]` | 6.10.9 and 6.11, and Spec 16 section 18.24 |
 | S-30 Pair | `/pair` | 12.8 |
 | S-31 Settings | `/(tabs)/settings` | 6.10.10 and Spec 16 section 18.28 |
-| S-37 Alerts | `/alerts` | 14.9 and 14.10, and Spec 16 section 18.34 |
+| S-37 Alerts | `/(tabs)/activity`; `/alerts` leads there | 14.9 and 14.10, and Spec 16 section 18.34 |
 
-**Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the places, their data and the package that builds each.
+**Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the places, their data and the package that builds each. PH-03 is
+built. Until PH-05 the other places show the screens of before: Agents the list of bots, Activity the alerts,
+Schedules a line that leads to the agents, Usage that it is not available yet.
 
 | Place | App route | Data | Package |
 |---|---|---|---|

@@ -14,16 +14,34 @@ owner confirms them.
 |---|---|
 | Pair by typing host, port and code; confirm step with encryption badge | available |
 | Pairing by link and typed code, `vtpair://` links | available; a link with `fp=` uses HTTPS |
-| Home: connection card, server info, library links | available |
-| Runs list/detail/compare, alphas, datasets | in progress (screens are placeholders) |
-| Paper trading: live status, positions, tables, pause/resume/stop with confirm | available |
-| Chat: session list, model/reasoning pickers, streaming reply, stop | screens in progress; the API client and NDJSON streaming are available and covered by the end-to-end check |
+| Eight places: a bottom bar with More on a phone, a side rail on a tablet, in the person's own order | available |
+| Feed: what waits, alerts, live accounts with Halt, agents, chats at work, the computer; Search or start new | available |
+| Chats of every agent by what they do; New chat with its agent, harness, model and reasoning level | available |
+| One chat: the thoughts, tool calls and answer of each turn, follow-ups that wait, the other chats with a search, harness and model, rename, delete, Renew Home | available |
+| Agents, Live with Halt, Activity (the alerts) | available with the screens of before; the new ones come with PH-05 |
+| Schedules, Usage | Schedules leads to the agents, Usage says it is not available yet, until PH-05 |
 | Settings: server, encryption, theme, diagnostics, unpair | available |
+| Runs, alphas, datasets, paper, accounts | no place shows them; a link still opens them until PH-05 |
 | TLS with a pinned certificate | server available; the app stores and confirms the fingerprint (see below) |
 
 The transport, argv builders, pairing functions, error mapping, connection store, connection state
 machine and diagnostics are the app's API layer. The end-to-end check runs that same layer under
-Node against a real server, so a screen that is still a placeholder does not hide a broken client.
+Node against a real server.
+
+## Where things are
+
+| Path | Holds |
+|---|---|
+| `app/` | the routes: thin files that render a screen; `app/(tabs)/_layout.tsx` registers each one |
+| `src/screens/app-shell/places.ts` | the eight places and their addresses: the one table the bar, the rail, More and the links read |
+| `src/screens/<screen>/` | a screen: its container, its view and its model |
+| `src/screens/shared/` | what several screens use |
+| `src/prefs/store.ts` | the person's choices, kept on the device only |
+| `src/design/` | the tokens, the primitives, the data contracts and the texts in both languages |
+| `src/logic/logic.json` | the rules a wrong result would make unsafe, each with its test |
+
+A new text goes into the catalog in English and Vietnamese (`src/design/i18n/vi/`). A new screen has one render test for
+each of its states, titled `<screen> <state>`.
 
 ## Requirements
 
@@ -167,7 +185,7 @@ The server enforces a `mobile` scope; the app never decides what is allowed.
 | Paper | `paper status`, `paper table`, `paper pause`, `paper resume`, `paper stop [--flatten]` |
 | Bots | `bots list`, `bots show`, `bots memory list`, `bots memory show`, `departments list`; `bots templates list`, `bots create`, `edit`, `enable`, `disable`, `delete`, `avatar`; `bots skills list`, `show`, `enable`, `disable`; `bots soul show`, `set`; `bots schedules preview`, `add`, `list`, `show`, `runs`, `pause`, `resume`, `run`, `status`; `chat sessions home`, `renew`; chat with a bot (`chat send --bot`, `chat sessions new --bot`, `chat sessions list --bot`) |
 | Chat | `chat harnesses list`, `chat models`, `chat reasoning`, sessions list/show/new/rename/delete, `chat search`, `chat send` |
-| Connectors | `connectors list`, `show`, `accounts`, `doctor`, `account`, `instruments [--search]`, `orders [--open]`, `fills [--since]` (the Connectors tab, shown only when the PC has an account) |
+| Connectors | `connectors list`, `show`, `accounts`, `doctor`, `account`, `instruments [--search]`, `orders [--open]`, `fills [--since]`; `halt --reason` (Live and the Feed) |
 | PC update | `update check --force`, `update install --force --ndjson` (Settings -> Update PC) |
 | Activity | `alerts list`, `alerts read`, `activity list`, `activity read` |
 | Usage | `usage summary` |
@@ -176,8 +194,8 @@ The server enforces a `mobile` scope; the app never decides what is allowed.
 The connector commands only read from the venue, but the PC calls the venue with the account's
 stored key: `account`, `orders`, `fills` and `doctor` authenticate with it and may rewrite the
 account file (for example to clear a session the venue refused), and `instruments` uses the
-account's stored fields (DNSE signs that request with the key). Orders, cancels, halts and every
-account or auth change are refused.
+account's stored fields (DNSE signs that request with the key). A halt stops new orders of one account until a person
+resumes it at the PC; orders, cancels, a resume and every account or auth change are refused.
 
 The PC update installs the newest published release on the PC. The phone's commands cannot ask for
 a pre-release: `--prerelease` is refused from the phone; choose a pre-release at the PC. The PC
@@ -205,6 +223,12 @@ it can run only the command paths written out for it (Spec 31 section 5.3 step 7
 
 A chat runs an agent CLI on the PC as your user, with a shell. The server's rules limit the
 commands the phone sends, not what that agent does on the PC (Spec 31 section 4.2).
+
+What you write while an answer runs waits above the message box and goes when that answer has ended, one message at a time and
+each once. Stop pauses the list. The list is kept in memory only: it is empty after the app was closed, and nothing is sent while the
+app is in the background. A message whose connection broke is never sent again by the app; it asks you.
+The chat says in words what a tool did, and replaces command lines and file paths that it finds in a text. It finds them by
+patterns, so it can miss one.
 
 There are no push notifications and no cloud relay: the app refreshes while it is open.
 
@@ -234,8 +258,9 @@ The script starts a real `vth serve --remote` on loopback with a temporary home,
 `claude` harness (stream-json, with a slow mode), creates a code with `vth remote pair --json`, and
 runs `apps/mobile/e2e/runner.ts` under Node with the app's own `src/api` modules. The runner pairs
 with the address from the link and the typed code, calls `me`, reads the pair page and parses its app
-link, lists runs, streams a chat reply, cancels a slow reply, checks
-the 403 for `backtest`, then waits while the script revokes the device and checks the 401. Finally
+link, lists runs, reads the Feed, streams a chat reply, makes a new chat with a chosen harness, model and level, finds a chat by the
+words of a message, reads the thought and the tool call of a turn that is held open, renews a Home chat, cancels a
+slow reply, checks the 403 for `backtest`, then waits while the script revokes the device and checks the 401. Finally
 the script stops the server, checks `server.json` is gone and checks the audit log holds neither the
 token nor the chat text.
 
@@ -247,6 +272,9 @@ above says.
 
 The link and TLS steps run by default. `scripts/mobile_e2e.py --no-link-check` and
 `--no-tls-check` skip them for a quicker run.
+
+`runner.ts` holds the order of the steps. The steps are in one file for each area: `pair.ts`, `research.ts`, `feed.ts`,
+`chat.ts`, `live.ts`, `alerts.ts`, `agents.ts` and `revoke.ts`; `client.ts` has what they share.
 
 `apps/mobile/e2e/register.mjs` is the small Node loader: it maps `expo/fetch` to the global fetch
 and runs `src/api` through Babel's TypeScript preset, so no app code is duplicated.
@@ -300,7 +328,7 @@ app/                  routes (expo-router): pair, tabs (Home, Runs, Paper, Chat,
 src/api/              transport, HTTP, NDJSON, errors, pairing, TLS pin, argv, types
 src/connection/       secure store, address badge, state machine, provider, health
 src/components/       buttons, cards, badges, states, dialogs, charts
-src/features/         pair, home, runs, alphas, data, paper, chat, settings
+src/features/         alerts, pair, paper, settings
 src/theme/            tokens and theme provider
 e2e/                  Node runner, API client and the Node loader for the E2E check
 ```

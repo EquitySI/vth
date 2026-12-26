@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { colors } from "../../../theme/tokens";
 import * as tokens from "../tokens";
-import { themes, type ColorTheme } from "../tokens";
+import { accents, themes, type ColorTheme, type ThemeName } from "../tokens";
 
 // Contrast is a property of the tokens, so it is tested here once instead of on every screen.
 
@@ -76,9 +76,33 @@ describe.each(Object.entries(themes))("the %s theme", (_name, theme) => {
   });
 });
 
+// The accents of the app: each one, in both themes, is read as text on every surface of the app, carries the text of a
+// filled button, and draws a focus ring that is seen.
+describe.each(Object.entries(accents))("the %s accent", (_name, accent) => {
+  const cases = (Object.keys(themes) as ThemeName[]).flatMap((name): [string, string, string, number][] => {
+    const t: ColorTheme = themes[name];
+    const { text, fill, tint } = accent[name];
+    const surfaces: [string, string][] = [
+      ["the page", t.app.page], ["a card", t.app.card], ["a fill", t.app.fill], ["the rail", t.bg.sidebar], ["a raised part", t.bg.raised],
+      ["a hovered part", t.bg.hover], ["a marked part", t.bg.highlight], ["its own tint", tint],
+      ["the success tint", t.status.successBg], ["the warning tint", t.status.warningBg], ["the danger tint", t.status.dangerBg],
+    ];
+    return [
+      ...surfaces.map(([surface, bg]): [string, string, string, number] => [`${name}: text on ${surface}`, text, bg, 4.5]),
+      [`${name}: the words of a filled button`, t.text.onAction, fill, 4.5],
+      [`${name}: words on the tint`, t.text.default, tint, 4.5],
+      [`${name}: the fill on the page`, fill, t.app.page, 3],
+      [`${name}: the fill on a card`, fill, t.app.card, 3],
+    ];
+  });
+  it.each(cases)("%s", (_label, foreground, background, minimum) => {
+    expect(contrast(foreground, background)).toBeGreaterThanOrEqual(minimum);
+  });
+});
+
 // The tokens are the design's, not a copy that may drift: this is the digest of the design's tokens (every exported
 // value, in the order of its keys). A token changes in the design first and here by the same step.
-const DESIGN_DIGEST = "9f11f1280b73f0df4a55406749d564ee3c675eca5e72827f4c7fc73cf10dba8e";
+const DESIGN_DIGEST = "d7a690185822881da4f0b67ec5dba89bba7277bd7f4c0c37443984648239784a";
 
 function sorted(value: unknown): unknown {
   if (Array.isArray(value)) {

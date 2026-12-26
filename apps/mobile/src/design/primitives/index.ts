@@ -1,23 +1,16 @@
 // The design system. Screens use these and nothing else: no HTML element, className or style.
 // Each one has props that a React Native version can take as they are.
-export { AppShell, ListDetail, type AppShellProps, type BadgeTone, type Destination, type ListDetailProps } from "./appshell";
-export {
-  BotAvatar,
-  ChatLayout,
-  Composer,
-  ContextChip,
-  CopyButton,
-  DaySeparator,
-  Disclosure,
-  DockFrame,
-  ReplyBar,
-  ReplyMessage,
-  UserMessage,
-  type ChatLayoutProps,
-  type ComposerProps,
-  type ContextChipProps,
-  type DockFrameProps,
-} from "./chat";
+export { AppShell, ListDetail, type AppShellProps, type Destination, type ListDetailProps } from "./appshell";
+export { BotAvatar, ChatLayout, CopyButton, DaySeparator, ReplyBar, type ChatLayoutProps } from "./chat";
+export { Composer, type ComposerMention, type ComposerProps } from "./composer";
+export { SessionSwitch, type SessionSwitchProps } from "./sessionswitch";
+export { Transcript, type TranscriptProps, type TranscriptRowData } from "./transcript";
+export { NoticeLine, OutputMessage, UserBubble, type OutputMessageProps, type UserBubbleProps } from "./message";
+export { ReasoningRow } from "./reasoningrow";
+export { ToolCall, ToolFold } from "./toolcall";
+export { AgentMessage, type AgentMessageProps } from "./agentmessage";
+export { ErrorRow, type ErrorRowProps } from "./errorrow";
+export { QueueList, type QueueListProps } from "./queuelist";
 export {
   Button,
   Checkbox,
@@ -56,6 +49,7 @@ export {
   type AdaptiveProps,
   type Device,
   type Platform,
+  type ShellHost,
   type WidthClass,
 } from "./device";
 export {
@@ -124,7 +118,6 @@ export { CodeView, type CodeMark, type CodeViewProps } from "./codeview";
 export { HeatGrid, type HeatGridProps } from "./heatgrid";
 export { FeedList, TimeAgo, type FeedItem, type FeedListProps, type TimeAgoProps } from "./feed";
 export { ActionBar, type ActionBarProps } from "./actionbar";
-export { AlertBell, badgeCount, bellName, type AlertBellProps, type AlertSeverityName } from "./alertbell";
 export { ToastStack, type ToastItem, type ToastStackProps } from "./toast";
 export { Menu, Select, type MenuGroup, type MenuItem, type MenuProps, type Option, type SelectProps, type SelectSearch } from "./menu";
 export { RichText, type RichTextProps } from "./richtext";
@@ -145,6 +138,12 @@ export {
   type SidebarProps,
   type SidebarSectionProps,
 } from "./sidebar";
+export { PaneHint } from "./panehint";
+export { Avatar, type AvatarProps } from "./avatar";
+export { HarnessBadge } from "./harnessbadge";
+export { ChatPage, ChatStart, ModelButton } from "./appchat";
+export { NeedsBell, RowMark, WorkMark } from "./workmark";
+export { ReorderList, type ReorderItem, type ReorderListProps } from "./reorderlist";
 export { Popover, PopoverList, PopoverNote, PopoverRow, type PopoverProps, type PopoverRowProps } from "./popover";
 export type { NavTarget } from "./navlink";
 export { DataGrid, type DataGridColumn, type DataGridProps } from "./datagrid";

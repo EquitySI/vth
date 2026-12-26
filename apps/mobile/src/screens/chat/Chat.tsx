@@ -1,302 +1,230 @@
-import { useEffect, useEffectEvent, useReducer, useRef } from "react";
-import type { ChatApi, ChatMessageRow, ChatSession } from "../../design/contract/chat";
-import { ListDetail, PaneProvider, useDevice } from "../../design/primitives";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import * as Clipboard from "expo-clipboard";
+import { OPEN_ON_PC, addressOf } from "../alerts/addresses";
+import { useActive } from "../shared/active";
+import { nowIso, useRefreshOnReturn } from "../shared/refresh";
 import { toErrorView, useResource } from "../shared/resource";
-import { ChatDialogs, type ChatDialogHandlers } from "./ChatDialogs";
-import { ChatSessions } from "./ChatSessions";
-import { ChatView, type ChatHandlers } from "./ChatView";
-import { chatAddress, contextOf } from "./context";
-import { engineOf } from "./pickers";
-import { useActive, useRefreshOnReturn } from "../runs/useResearch";
-import {
-  SEARCH_DELAY_MS,
-  chatReducer,
-  refusalText,
-  rememberedUi,
-  searchWanted,
-  sendProblem,
-  titleProblem,
-  withMessage,
-  withSession,
-  withTurn,
-  withoutSession,
-  type ChatMemory,
-} from "./chat";
+import { AppChatSwitch } from "./AppChatSwitch";
+import { ChatView } from "./ChatView";
+import { isUnconfirmed, refusalText, titleProblem, type ChatDialog } from "./chat";
+import type { ChatClient } from "./client";
+import { chatAddress } from "./context";
+import { authorName, botName } from "./format";
+import type { EngineChoice } from "./modelSheet";
+import { newChatAddress } from "./newChat";
+import type { Desk } from "./openChats";
+import type { ChatRow } from "./useChatEntry";
+import { useEngines } from "./useEngines";
 
-// The container of S-24: loads the chats and the open conversation, sends a message and streams the reply into it,
-// applies what another client does while the page is open, and runs search, New chat, Rename and Delete. The open
-// chat and the attached page are read from the address and written to it. It gets the API and the clock as props,
-// so it never imports a mock.
+// The container of one open chat: reads it, reads it again when a turn ended, and asks the questions (Rename, Delete, Renew
+// Home). What is written and sent belongs to the desk above the screens (openChats.ts): it goes on when the person looks
+// elsewhere, and is here again when the chat opens.
 
 export interface ChatProps {
-  api: ChatApi;
-  now: () => string;
+  client: ChatClient;
+  desk: Desk;
+  /** The list of chats, as the place reads it. */
+  row: ChatRow;
   /** Go to an address of this app. */
   navigate: (address: string) => void;
-  /** The chat in the address: the `session` of `/chat?session=…`. */
-  selected?: string | undefined;
-  /** The page in the address, as it came: `context`. */
-  context?: string | undefined;
-  /** Keeps the drafts and picked models while the person looks at another page. */
-  memory?: { read: () => ChatMemory | undefined; write: (memory: ChatMemory) => void } | undefined;
-  /** A turn of a bot streams in this window; the answer is called when it ends. */
-  onStream?: ((bot: string) => () => void) | undefined;
-  /** What each bot answers with, for the phone's New chat sheet. */
-  engines?: Readonly<Record<string, string>> | undefined;
+  /** The chat in the address. Another chat is another `Chat`: the caller gives it a key. */
+  selected: string;
+  /** The name of the computer. */
+  computer?: string | undefined;
+  /** The way back to the list; left out where the list is beside it. */
+  onBack?: (() => void) | undefined;
+  /** The list beside the chat is out of date: a title, a chat or a message changed. */
+  onChanged?: (() => void) | undefined;
 }
 
-/** What each bot answers with, read from the bots the view carries (`engine`, as text). */
-function enginesOf(bots: readonly { id: string }[]): Record<string, string> {
-  const found: Record<string, string> = {};
-  for (const bot of bots) {
-    const engine = (bot as { engine?: string | null }).engine;
-    if (engine) {
-      found[bot.id] = engine;
-    }
-  }
-  return found;
-}
+/** How long a line such as "Copied" stays. */
+const SAID_MS = 4_000;
 
-export function Chat({ api, now, navigate, selected, context: asked, memory, onStream, engines: given }: ChatProps) {
-  const { platform, widthClass } = useDevice();
-  const [ui, dispatch] = useReducer(chatReducer, undefined, () => rememberedUi(memory?.read()));
-  const open = selected ?? null;
-  const context = contextOf(asked);
-  const list = useResource((signal) => api.view(open, signal), { now, isEmpty: (view) => view.sessions.length === 0 });
-  const { patch, refresh } = list;
+/** The pages of the app that a reply may open. A run stays on the computer: what the reply says about it is read there. */
+const opensHere = (address: string): boolean => !/^\/(runs|alphas)\b/.test(address) && addressOf(address, "app") !== null;
+
+export function Chat({ client, desk, row, navigate, selected, computer, onBack, onChanged }: ChatProps) {
+  const { state, retry, refresh, patch } = useResource((signal) => client.open(selected, signal), { now: nowIso });
+  const [chat] = useState(() => desk.open(selected));
+  const live = useSyncExternalStore(chat.subscribe, chat.state);
+  const answering = useSyncExternalStore(desk.subscribe, desk.answering).find((id) => id !== selected);
+  const [dialog, setDialog] = useState<ChatDialog | null>(null);
+  const [sheet, setSheet] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
+  const confirming = useRef(false);
+  const active = useActive();
+  const { data } = state;
+  const { entry, sessions } = row;
+
   // Back on the screen or in the app: read again (never while it is in the background, Spec 30 section 6.8).
-  useRefreshOnReturn(useActive(), refresh);
-  const data = list.state.data;
-  const active = data?.active ?? null;
-  const engines = given ?? enginesOf(data?.bots ?? []);
-  /** The reply this screen is waiting for. */
-  const running = useRef<AbortController | null>(null);
-  const sent = useRef(0);
+  useRefreshOnReturn(active, refresh);
 
-  // Another chat opened: load it, keeping the list on screen.
-  const first = useRef(true);
+  const seen = data && !state.stale ? data : null;
   useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
+    if (seen) {
+      chat.seen(seen.session, seen.messages);
     }
-    refresh();
-  }, [open, refresh]);
+  }, [chat, seen]);
 
-  // What another client does: a message, a turn that streams in, a chat that changed.
-  const onEvent = useEffectEvent((event: Parameters<Parameters<ChatApi["subscribe"]>[0]>[0]) => {
-    if (event.type === "message") {
-      patch((view) => withMessage(view, event.session_id, event.message));
-    } else if (event.type === "turn") {
-      if (ui.local?.session !== event.session_id) {
-        patch((view) => withTurn(view, event.session_id, event.turn));
-      }
-    } else {
-      patch((view) => withSession(view, event.session));
+  const changed = () => {
+    row.refresh();
+    onChanged?.();
+  };
+  const readAgain = useEffectEvent((ended: boolean) => {
+    refresh();
+    if (ended) {
+      changed();
     }
   });
-  useEffect(() => api.subscribe(onEvent), [api]);
-
-  // The search runs 300 ms after the last key, for two characters or more.
+  const { ended, blocked } = live;
+  const endedBefore = useRef(ended);
   useEffect(() => {
-    const query = ui.query.trim();
-    if (!searchWanted(query)) {
+    if (ended !== endedBefore.current) {
+      endedBefore.current = ended;
+      readAgain(true);
+    }
+  }, [ended]);
+  // A text waited for a turn of another device: that turn's answer belongs above it.
+  const blockedBefore = useRef(blocked);
+  useEffect(() => {
+    if (blockedBefore.current === "busy" && blocked === null) {
+      readAgain(false);
+    }
+    blockedBefore.current = blocked;
+  }, [blocked]);
+  // The list says that something happened that this device did not ask for.
+  const news = entry && `${entry.state} ${entry.updated_at}`;
+  const newsBefore = useRef(news);
+  useEffect(() => {
+    const before = newsBefore.current;
+    newsBefore.current = news;
+    if (before !== null && news !== null && news !== before && chat.state().follow.current === null) {
+      readAgain(false);
+    }
+  }, [chat, news]);
+
+  useEffect(() => {
+    if (said === null) {
       return undefined;
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      api.search(query, controller.signal).then(
-        (hits) => dispatch({ type: "found", query, hits }),
-        (error: unknown) => {
-          if (!controller.signal.aborted) {
-            dispatch({ type: "searchFailed", query, message: toErrorView(error).message });
-          }
-        },
-      );
-    }, SEARCH_DELAY_MS);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [api, ui.query]);
+    const timer = setTimeout(() => setSaid(null), SAID_MS);
+    return () => clearTimeout(timer);
+  }, [said]);
 
-  useEffect(
-    () => memory?.write({ drafts: ui.drafts, engines: ui.engines, receipts: ui.receipts }),
-    [memory, ui.drafts, ui.engines, ui.receipts],
-  );
+  const engine: EngineChoice = live.engine ?? { harness: data?.session.harness ?? "", model: data?.session.model || null, level: data?.session.reasoning ?? null };
+  const engines = useEngines(client, data ? engine.harness : null);
 
-  // The client counts a turn's time from its start (Spec 16 section 18.24).
-  const streams = ui.local?.turn.state === "sending" || ui.local?.turn.state === "streaming";
-  useEffect(() => {
-    if (!streams) {
-      return undefined;
+  const link = (address: string) => {
+    const agent = /^\/chat\?bot=([^&#]+)$/.exec(address)?.[1];
+    if (agent !== undefined) {
+      const latest = (sessions ?? []).filter((session) => session.bot_id === decodeURIComponent(agent)).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))[0];
+      navigate(latest ? chatAddress(latest.id) : `/chat?agent=${agent}`);
+    } else if (opensHere(address)) {
+      navigate(address);
+    } else {
+      setSaid(OPEN_ON_PC);
     }
-    const timer = setInterval(() => dispatch({ type: "tick" }), 1_000);
-    return () => clearInterval(timer);
-  }, [streams]);
-
-  // Leaving the page stops the reply it is waiting for.
-  useEffect(() => () => running.current?.abort(), []);
-
-  const send = (sessionId: string, text: string) => {
-    // The ref, not the state: a second press can come before the screen is drawn again.
-    if (!active || running.current || sendProblem(text) !== null) {
-      return;
-    }
-    const controller = new AbortController();
-    running.current = controller;
-    sent.current += 1;
-    const engine = engineOf(active.session, ui.engines);
-    // Only the PC sends a page (Spec 16 section 12.2); until the server answers, the message shows its address.
-    const page = platform === "pc" ? context : null;
-    const message: ChatMessageRow = {
-      id: `m_local_${String(sent.current).padStart(3, "0")}`,
-      role: "user",
-      content: text,
-      created_at: now(),
-      harness: engine.harness,
-      model: engine.model,
-      context: page ? { url: page, kind: "page", summary: [], bytes: 0, truncated: false, redacted: 0, sent_to: engine.harness } : null,
-    };
-    dispatch({ type: "sending", session: sessionId, text });
-    patch((view) => withMessage(view, sessionId, message));
-    const options = { context_url: page, ...(ui.engines[sessionId] ? { harness: engine.harness, model: engine.model } : {}) };
-    const bot = active.session.bot_id;
-    const finished = bot ? onStream?.(bot) : undefined;
-    api.send(sessionId, text, (soFar) => dispatch({ type: "delta", text: soFar }), controller.signal, options).then(
-      (result) => {
-        running.current = null;
-        finished?.();
-        dispatch({ type: "done", reply: result.message.id, usage: result.usage });
-        patch((view) => withMessage(view, sessionId, result.message));
-        refresh();
-      },
-      (error: unknown) => {
-        running.current = null;
-        finished?.();
-        dispatch(controller.signal.aborted ? { type: "cancelled" } : { type: "failed", message: toErrorView(error).message });
-        refresh();
-      },
-    );
-  };
-
-  const openNew = () => {
-    const bot = active?.session.bot_id ?? "";
-    const enabled = data?.bots.find((entry) => entry.id === bot)?.enabled === true;
-    dispatch({ type: "openNew", bot: enabled ? bot : "" });
-    api.harnesses().then(
-      (harnesses) => dispatch({ type: "harnesses", harnesses }),
-      (error: unknown) => dispatch({ type: "dialogRefused", message: refusalText(toErrorView(error)) }),
-    );
-  };
-
-  const refused = (error: unknown) => dispatch({ type: "dialogRefused", message: refusalText(toErrorView(error)) });
-
-  // New chat: with a bot, or "" for a plain chat with the harness of the form.
-  const start = (bot: string, harness: string) => {
-    dispatch({ type: "dialogSending" });
-    api.newSession({ bot_id: bot === "" ? null : bot, harness: bot === "" ? harness : null }).then((session: ChatSession) => {
-      patch((view) => withSession(view, session));
-      dispatch({ type: "closeDialog" });
-      navigate(chatAddress(session.id, context));
-    }, refused);
   };
 
   const confirm = () => {
-    const form = ui.dialog;
-    if (!form) {
+    const form = dialog;
+    if (!form || confirming.current) {
       return;
     }
-    if (form.kind === "new") {
-      start(form.bot, form.harness);
-    } else if (form.kind === "rename") {
-      if (titleProblem(form.title) !== null) {
-        return;
+    if (form.kind === "rename" && titleProblem(form.title) !== null) {
+      return;
+    }
+    confirming.current = true;
+    setDialog({ ...form, sending: true, refusal: null });
+    const done = () => {
+      confirming.current = false;
+      setDialog(null);
+      changed();
+    };
+    const refused = (error: unknown) => {
+      confirming.current = false;
+      const view = toErrorView(error);
+      const unconfirmed = isUnconfirmed(view.code);
+      setDialog({ ...form, sending: false, refusal: refusalText(view), ...(form.kind === "renew" ? { unconfirmed } : {}) });
+      if (unconfirmed) {
+        changed(); // the list may know more
       }
-      dispatch({ type: "dialogSending" });
-      api.rename(form.id, form.title.trim()).then((session) => {
-        patch((view) => withSession(view, session));
-        dispatch({ type: "closeDialog" });
+    };
+    if (form.kind === "rename") {
+      client.rename(selected, form.title.trim()).then((session) => {
+        patch((view) => ({ ...view, session }));
+        done();
+      }, refused);
+    } else if (form.kind === "delete") {
+      client.remove(selected).then(() => {
+        done();
+        navigate("/chat");
       }, refused);
     } else {
-      dispatch({ type: "dialogSending" });
-      api.remove(form.id).then(() => {
-        patch((view) => withoutSession(view, form.id));
-        dispatch({ type: "closeDialog" });
-        if (open === form.id) {
-          navigate(chatAddress(null, context));
-        } else {
-          refresh();
-        }
+      client.renewHome(form.agent.id, form.home).then((home) => {
+        done();
+        navigate(chatAddress(home.id));
       }, refused);
+    }
+  };
+  const close = () => {
+    if (!confirming.current) {
+      setDialog(null);
     }
   };
 
-  const handlers: ChatHandlers = {
-    onRetry: list.retry,
-    onSearch: (value) => dispatch({ type: "query", value }),
-    onNew: openNew,
-    onOpen: (id) => navigate(chatAddress(id, context)),
-    onNavigate: navigate,
-    onContext: (address) => navigate(chatAddress(active?.session.id ?? open, address)),
-    onDraft: (value) => active && dispatch({ type: "draft", session: active.session.id, value }),
-    onEngine: (value) => active && dispatch({ type: "engine", session: active.session.id, value }),
-    onSend: () => active && send(active.session.id, ui.drafts[active.session.id] ?? ""),
-    onStop: () => running.current?.abort(),
-    onSendAgain: () => ui.local && send(ui.local.session, ui.local.text),
-    onRename: () => active && dispatch({ type: "openRename", id: active.session.id, title: active.session.title }),
-    onDelete: () => active && dispatch({ type: "openDelete", id: active.session.id, title: active.session.title, messages: active.session.message_count }),
-    onOpenSchedule: (session) => navigate(`/bots/${encodeURIComponent(session.bot_id ?? "")}/schedule/${encodeURIComponent(session.schedule_id ?? "")}`),
-  };
-  const dialog: ChatDialogHandlers = {
-    onBot: (bot) => dispatch({ type: "newBot", bot }),
-    onHarness: (harness) => dispatch({ type: "newHarness", harness }),
-    onTitle: (title) => dispatch({ type: "renameTitle", title }),
-    onConfirm: confirm,
-    onStart: (bot) => {
-      if (ui.dialog?.kind === "new") {
-        dispatch({ type: "newBot", bot });
-        start(bot, ui.dialog.harness);
-      }
-    },
-    onClose: () => dispatch({ type: "closeDialog" }),
-  };
-  const conversation = (
-    <ChatView
-      state={list.state}
-      ui={ui}
-      selected={open}
-      context={context}
-      engines={engines}
-      onBack={platform === "app" && widthClass === "phone" ? () => navigate("/chat") : undefined}
-      handlers={handlers}
-      dialog={dialog}
-    />
+  const session = data?.session;
+  const listed = sessions?.find((one) => one.id === selected);
+  const bots = data?.bots ?? [];
+  const agentId = session?.bot_id ?? null;
+  const other = answering === undefined ? undefined : sessions?.find((one) => one.id === answering);
+  const newChat = () => navigate(agentId === null ? newChatAddress() : `/chat?agent=${encodeURIComponent(agentId)}`);
+  return (
+    <>
+      <ChatView
+        state={state}
+        known={listed ? { title: listed.title, agent: listed.bot_id ? "Chat" : "Plain chat" } : null}
+        live={live}
+        chat={chat}
+        entry={entry}
+        engines={engines}
+        engine={engine}
+        computer={computer}
+        elsewhere={other ? { id: other.id, title: other.title } : null}
+        said={said}
+        onLink={link}
+        onOpen={(id) => navigate(chatAddress(id))}
+        onRetry={(again) => ("id" in again ? chat.retry(again.id) : chat.again(again.text))}
+        onBack={onBack}
+        handlers={{
+          onReload: retry,
+          onSwitchChat: sessions ? () => setSheet(true) : undefined,
+          onNew: newChat,
+          onRename: () => session && setDialog({ kind: "rename", title: session.title, current: session.title, sending: false, refusal: null }),
+          onDelete: () => session && setDialog({ kind: "delete", title: session.title, messages: session.message_count, sending: false, refusal: null }),
+          onRenew: () =>
+            session && agentId !== null && setDialog({ kind: "renew", home: session.id, agent: { id: agentId, name: botName(bots, agentId) }, unconfirmed: false, sending: false, refusal: null }),
+          onCopy: () => Clipboard.setStringAsync(chatAddress(selected)).then(
+            () => setSaid("Copied"),
+            () => setSaid("Could not copy"),
+          ),
+          onOpenSchedule: ({ bot_id, schedule_id }) => navigate(`/bots/${encodeURIComponent(bot_id ?? "")}/schedule/${encodeURIComponent(schedule_id ?? "")}`),
+        }}
+        dialog={dialog}
+        dialogHandlers={{ onTitle: (title) => setDialog((form) => (form?.kind === "rename" ? { ...form, title, refusal: null } : form)), onConfirm: confirm, onClose: close }}
+      />
+      {sheet && sessions ? (
+        <AppChatSwitch
+          client={client}
+          sessions={sessions}
+          agents={bots}
+          current={selected}
+          author={session ? authorName(bots, session) : "Chat"}
+          onOpen={(id) => navigate(chatAddress(id))}
+          onNew={newChat}
+          onClose={() => setSheet(false)}
+        />
+      ) : null}
+    </>
   );
-  if (platform !== "app") {
-    return conversation;
-  }
-  const sessions = (
-    <ChatSessions
-      state={list.state}
-      ui={ui}
-      current={widthClass === "phone" ? undefined : (open ?? active?.session.id)}
-      onRetry={handlers.onRetry}
-      onSearch={handlers.onSearch}
-      onNew={handlers.onNew}
-      onOpen={handlers.onOpen}
-    />
-  );
-  // A phone shows the list, then the chat that was picked; a tablet shows them side by side.
-  if (widthClass === "phone") {
-    return open !== null ? (
-      conversation
-    ) : (
-      <>
-        {sessions}
-        <ChatDialogs dialog={ui.dialog} bots={data?.bots ?? []} engines={engines} handlers={dialog} />
-      </>
-    );
-  }
-  return <ListDetail widthClass={widthClass} list={<PaneProvider focused={false}>{sessions}</PaneProvider>} detail={conversation} />;
 }

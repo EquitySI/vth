@@ -6,6 +6,7 @@ import { useLiveApi } from "../../trading-shared/useLiveApi";
 
 jest.mock("expo-router", () => ({ useLocalSearchParams: jest.fn(), useRouter: jest.fn(), Stack: { Screen: () => null } }));
 jest.mock("../../trading-shared/useLiveApi", () => ({ useLiveApi: jest.fn() }));
+jest.mock("../../app-shell/computers", () => ({ useNamedComputer: () => null }));
 jest.mock("../Connectors", () => {
   const { Text: T, TouchableOpacity: Touch } = jest.requireActual("react-native");
   return {

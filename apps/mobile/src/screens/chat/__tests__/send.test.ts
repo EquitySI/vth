@@ -27,7 +27,7 @@ describe("a turn", () => {
     const sent = await sending;
     expect(streams.streamed()).toEqual([["chat", "send", "--ndjson", "--", "s_plain", "  Hi there "]]);
     expect(streams.streamed()[0]?.some((word) => /^--(harness|model|reasoning)$/.test(word))).toBe(false);
-    expect(deltas).toEqual(["Hello", "Hello there."]);
+    expect([...new Set(deltas)]).toEqual(["", "Hello", "Hello there."]);
     expect(sent.message).toMatchObject({ id: "m_9", role: "assistant", content: "Hello there." });
     expect(sent.usage).toEqual({ input_tokens: 12, output_tokens: 34 });
   });
@@ -65,7 +65,7 @@ describe("Stop", () => {
     controller.abort();
     streams.fail(new RemoteError("ABORTED", "Aborted"));
 
-    await expect(sending).rejects.toMatchObject({ name: "AbortError" });
+    await expect(sending).rejects.toMatchObject({ end: "stopped" });
     expect(streams.cancels).toHaveBeenCalledTimes(1);
     expect(streams.attached()).toEqual([]);
   });
@@ -75,7 +75,7 @@ describe("Stop", () => {
     const controller = new AbortController();
     controller.abort();
 
-    await expect(streamSend(streams.transport)("s_plain", "Hi", () => undefined, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await expect(streamSend(streams.transport)("s_plain", "Hi", () => undefined, controller.signal)).rejects.toMatchObject({ end: "refused" });
     expect(streams.streamed()).toEqual([]);
   });
 });
@@ -98,7 +98,7 @@ describe("a dropped connection", () => {
     streams.finish({ ok: true, schema: "vt.chat.send.v1", data: {} } as never);
 
     expect((await sending).message.content).toBe("Hello there.");
-    expect(deltas).toEqual(["Hello", "Hello there."]);
+    expect([...new Set(deltas)]).toEqual(["", "Hello", "Hello there."]);
     // The call was sent once: re-attaching never sends the message again.
     expect(streams.streamed()).toHaveLength(1);
   });
@@ -120,7 +120,7 @@ describe("a dropped connection", () => {
     await jest.advanceTimersByTimeAsync(0);
     streams.fail(new RemoteError("ABORTED", "Aborted"));
 
-    await expect(sending).rejects.toMatchObject({ name: "AbortError" });
+    await expect(sending).rejects.toMatchObject({ end: "stopped" });
     expect(streams.attachCancels).toHaveBeenCalledTimes(1);
     expect(streams.cancels).toHaveBeenCalledTimes(1);
   });

@@ -11,7 +11,7 @@ import type {
 import { Badge, Button, Card, Divider, EmptyState, Grid, Heading, KeyValue, Notice, Screen, Skeleton, Stack, Stat, Table, Text, type DotTone } from "../../design/primitives";
 import { ModeBadge, STATUS_WORD, modeWords } from "../connectors/badges";
 import { limitLines } from "../connectors/format";
-import { errorText } from "../overview/HaltSheet";
+import { errorText } from "../shared/refresh";
 import { useNow } from "../shared/clock";
 import { formatAgo, formatClock, formatDateTime, plural } from "../shared/format";
 import { VersionLine } from "../switch-version/VersionLine";

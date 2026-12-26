@@ -8,19 +8,18 @@ import { useT, type Translate } from "../i18n";
 /** A component of a screen that draws one word says which one, as `words` on the component. */
 type Worded = { words?: (props: never) => string };
 
-/** The words of a node, or null when a part of it is not known here. `asItIs`: its bare strings are not translated. */
-function wordsOf(node: ReactNode, t: Translate, asItIs = false): string[] | null {
+/** The words of a node, or null when a part of it is not known here. */
+function wordsOf(node: ReactNode, t: Translate): string[] | null {
   const found: string[] = [];
   for (const part of Children.toArray(node)) {
     if (!isValidElement<{ label?: unknown; items?: unknown; separator?: string; children?: ReactNode }>(part)) {
-      found.push(asItIs ? String(part) : t(String(part)));
+      found.push(t(String(part)));
       continue;
     }
     const { label, items, separator, children } = part.props;
     const words = (part.type as Worded).words;
     const inner = words ? words(part.props as never) : ((items ?? label ?? children) as ReactNode);
-    // A bare string among `items` is drawn as it is: the translation does not reach it, so the name says the same.
-    const read = inner === undefined ? null : wordsOf(inner, t, !words && items !== undefined);
+    const read = inner === undefined ? null : wordsOf(inner, t);
     if (read === null) {
       return null;
     }

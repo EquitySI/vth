@@ -1,6 +1,7 @@
 import React from "react";
 import { useOpenAddress } from "../../src/screens/app-shell/AppShell";
-import { InTabs } from "../../src/screens/runs/RouteChrome";
+import { useNamedComputer } from "../../src/screens/app-shell/computers";
+import { InTabs } from "../../src/screens/shared/routeChrome";
 import { TradingLive } from "../../src/screens/trading-live/TradingLive";
 import { useLiveApi } from "../../src/screens/trading-shared/useLiveApi";
 
@@ -8,7 +9,7 @@ import { useLiveApi } from "../../src/screens/trading-shared/useLiveApi";
 export default function LiveRoute() {
   return (
     <InTabs>
-      <TradingLive api={useLiveApi()} navigate={useOpenAddress()} />
+      <TradingLive api={useLiveApi()} navigate={useOpenAddress()} computer={useNamedComputer()} />
     </InTabs>
   );
 }

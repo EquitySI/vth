@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import { Card, Notice, Skeleton, type SkeletonProps } from "../../design/primitives";
-import { errorText } from "../overview/HaltSheet";
+import { errorText } from "../shared/refresh";
 
 // One block of Account detail. Each block loads and fails on its own (Spec 16 section 18.19): while it
 // loads it shows its own skeleton, when it fails it shows its own error with Try again, and the other

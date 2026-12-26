@@ -1,11 +1,14 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { Modal, Pressable, ScrollView, Text as NativeText, TextInput, View } from "react-native";
+import { useT } from "../i18n";
 import { app, borderWidth, layout, radius, space, target } from "../tokens/tokens";
 import { Button, Checkbox } from "./controls";
 import { useInCard, InGroupCardContext } from "./grouped";
 import { Icon, type IconName } from "./icons";
+import { KeyboardRoom } from "./keyboard";
+import { useEdges } from "./safetop";
 import { RowLine } from "./spoken";
-import { InkContext, MONO, SCRIM, shadow, size as scale, useColors, weight as weights } from "./theme";
+import { InkContext, MONO, SCRIM, shadow, size as scale, useColors, useDensity, weight as weights } from "./theme";
 
 // The pieces of the phone and tablet look: a labelled section, a grouped list of rows, a status dot with its word,
 // the floating add button and search bar, and the sheet that is chosen from. A large page title is the Screen's own
@@ -61,7 +64,7 @@ export function Parts({ items, separator = " · " }: { items: readonly ReactNode
       {shown.map((item, at) => (
         <Fragment key={at}>
           {at > 0 ? separator : ""}
-          {item}
+          {typeof item === "string" ? <NativeText>{item}</NativeText> : item}
         </Fragment>
       ))}
     </NativeText>
@@ -101,6 +104,7 @@ export interface SectionProps {
 }
 
 export function Section({ label, count, link, note, children }: SectionProps) {
+  const t = useT();
   const colors = useColors();
   const head = { color: colors.text.muted, fontSize: app.section, fontWeight: weights.medium } as const;
   return (
@@ -114,12 +118,12 @@ export function Section({ label, count, link, note, children }: SectionProps) {
         {link ? (
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel={link.context ? `${t(link.label)} ${t(link.context)}` : undefined}
             onPress={link.onPress}
             style={{ alignItems: "center", flexDirection: "row", marginLeft: "auto", minHeight: target.touch, minWidth: target.touch, paddingHorizontal: space[3] }}
           >
             <NativeText style={{ ...head, color: colors.text.link, fontWeight: undefined }}>
               {link.label}
-              {link.context ? <NativeText style={{ height: 0, opacity: 0 }}>{` ${link.context}`}</NativeText> : null}
             </NativeText>
           </Pressable>
         ) : null}
@@ -143,6 +147,8 @@ export interface GroupRow {
   id: string;
   /** The leading column: a status dot or a monogram. */
   lead?: ReactNode | undefined;
+  /** The leading column holds a dot alone and is no wider than it. */
+  slim?: boolean | undefined;
   /** One line, cut with an ellipsis. */
   title: string;
   mono?: boolean | undefined;
@@ -156,6 +162,9 @@ export interface GroupRow {
   below?: ReactNode | undefined;
   /** At the end: how long ago. */
   time?: string | undefined;
+  /** A row that is read, not only opened: the time goes on the line of the title, and this at the end under it, in place of
+   * the chevron. A bell when it waits for the person, or null. */
+  mark?: ReactNode | undefined;
   /** At the end of a fact's row: its value. */
   value?: string | undefined;
   /** A control of its own at the end, outside the row's button. */
@@ -175,6 +184,7 @@ export interface GroupRow {
 
 export function GroupList({ label, rows }: { label: string; rows: readonly GroupRow[] }) {
   const colors = useColors();
+  const { rowMin, rowPad } = useDensity();
   const inCard = useInCard();
   const inset = inCard ? 0 : space[5];
   return (
@@ -185,7 +195,44 @@ export function GroupList({ label, rows }: { label: string; rows: readonly Group
     >
       {rows.map((row, at) => {
         const choice = row.checked !== undefined;
+        const marked = row.mark !== undefined;
         const lead = row.pick || row.lead;
+        // Where the text of a row starts: the hairline and what stands under the row line up with it.
+        const textAt = lead ? inset + (row.slim && !row.pick ? app.dot : app.lead) + space[4] : inset;
+        const time = row.time ? (
+          <NativeText numberOfLines={1} style={{ color: colors.text.muted, fontSize: scale.sm }}>
+            {row.time}
+          </NativeText>
+        ) : null;
+        const title = (
+          <NativeText
+            numberOfLines={1}
+            style={{
+              color: row.muted ? colors.text.muted : colors.text.default,
+              flex: marked ? 1 : undefined,
+              fontFamily: row.mono ? MONO : undefined,
+              fontSize: app.rowTitle,
+              fontWeight: weights.medium,
+              lineHeight: Math.round(app.rowTitle * 1.25),
+            }}
+          >
+            {row.title}
+          </NativeText>
+        );
+        const lines = (
+          <>
+            {row.second ? (
+              <RowLine numberOfLines={row.wrap ? 2 : 1} style={{ color: colors.text.muted, fontSize: scale.md }}>
+                {row.second}
+              </RowLine>
+            ) : null}
+            {row.meta ? (
+              <RowLine numberOfLines={row.wrap ? 2 : 1} style={{ color: colors.text.muted, fontSize: scale.sm }}>
+                {row.meta}
+              </RowLine>
+            ) : null}
+          </>
+        );
         const content = (
           <>
             {row.pick ? (
@@ -193,37 +240,30 @@ export function GroupList({ label, rows }: { label: string; rows: readonly Group
                 <Checkbox label={row.pick.label} hideLabel fillRow checked={row.pick.checked} disabled={row.pick.disabled} onChange={row.pick.onChange} />
               </View>
             ) : row.lead ? (
-              <View style={{ alignItems: "center", justifyContent: "center", width: app.lead }}>{row.lead}</View>
+              <View style={{ alignItems: "center", justifyContent: "center", width: row.slim ? app.dot : app.lead }}>{row.lead}</View>
             ) : null}
-            <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
-              <NativeText
-                numberOfLines={1}
-                style={{
-                  color: row.muted ? colors.text.muted : colors.text.default,
-                  fontFamily: row.mono ? MONO : undefined,
-                  fontSize: app.rowTitle,
-                  fontWeight: weights.medium,
-                  lineHeight: Math.round(app.rowTitle * 1.25),
-                }}
-              >
-                {row.title}
-              </NativeText>
-              {row.second ? (
-                <RowLine numberOfLines={row.wrap ? 2 : 1} style={{ color: colors.text.muted, fontSize: scale.md }}>
-                  {row.second}
-                </RowLine>
-              ) : null}
-              {row.meta ? (
-                <RowLine numberOfLines={row.wrap ? 2 : 1} style={{ color: colors.text.muted, fontSize: scale.sm }}>
-                  {row.meta}
-                </RowLine>
-              ) : null}
-            </View>
+            {marked ? (
+              <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
+                <View style={{ alignItems: "baseline", flexDirection: "row", gap: space[3], minWidth: 0 }}>
+                  {title}
+                  {time}
+                </View>
+                <View style={{ alignItems: "center", flexDirection: "row", gap: space[3], minWidth: 0 }}>
+                  <View style={{ flex: 1, gap: 2, minWidth: 0 }}>{lines}</View>
+                  {row.mark}
+                </View>
+              </View>
+            ) : (
+              <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
+                {title}
+                {lines}
+              </View>
+            )}
             {row.value ? <NativeText style={{ color: colors.text.muted, flexShrink: 1, fontSize: scale.md, maxWidth: "60%", textAlign: "right" }}>{row.value}</NativeText> : null}
-            {row.time ? <NativeText numberOfLines={1} style={{ color: colors.text.muted, fontSize: scale.sm }}>{row.time}</NativeText> : null}
+            {marked ? null : time}
             {choice ? (
               <View style={{ alignItems: "center", justifyContent: "center", width: space[6] }}>{row.checked ? <Icon name="check" size={20} /> : null}</View>
-            ) : row.onPress && !row.action ? (
+            ) : row.onPress && !row.action && !marked ? (
               <InkContext.Provider value={colors.text.muted}>
                 <Icon name="chevronRight" size={16} />
               </InkContext.Provider>
@@ -236,12 +276,12 @@ export function GroupList({ label, rows }: { label: string; rows: readonly Group
           flex: 1,
           flexDirection: "row",
           gap: space[4],
-          minHeight: target.touch + space[3],
+          minHeight: rowMin,
           minWidth: 0,
-          paddingBottom: space[3],
+          paddingBottom: rowPad,
           paddingLeft: inset,
           paddingRight: inCard ? 0 : space[4],
-          paddingTop: space[3],
+          paddingTop: rowPad,
         } as const;
         return (
           <View
@@ -249,7 +289,7 @@ export function GroupList({ label, rows }: { label: string; rows: readonly Group
             style={{ backgroundColor: row.current ? colors.app.fill : "transparent", minWidth: 0 }}
           >
             {at > 0 ? (
-              <View accessible={false} style={{ backgroundColor: colors.app.line, height: borderWidth.thin, left: lead ? inset + app.lead + space[4] : inset, position: "absolute", right: 0, top: 0 }} />
+              <View accessible={false} style={{ backgroundColor: colors.app.line, height: borderWidth.thin, left: textAt, position: "absolute", right: 0, top: 0 }} />
             ) : null}
             <View style={{ alignItems: "center", flexDirection: "row", minWidth: 0 }}>
               {row.onPress || row.disabled ? (
@@ -265,11 +305,12 @@ export function GroupList({ label, rows }: { label: string; rows: readonly Group
                   {content}
                 </Pressable>
               ) : (
-                <View style={frame}>{content}</View>
+                // Nothing to press: a screen reader still reads the row as one, its state with its name.
+                <View accessible={!row.pick} style={frame}>{content}</View>
               )}
               {row.action ? <View style={{ paddingRight: space[4] }}>{row.action}</View> : null}
             </View>
-            {row.below ? <View style={{ minWidth: 0, paddingBottom: space[3], paddingLeft: lead ? inset + app.lead + space[4] : inset, paddingRight: inCard ? 0 : space[5] }}>{row.below}</View> : null}
+            {row.below ? <View style={{ minWidth: 0, paddingBottom: space[3], paddingLeft: textAt, paddingRight: inCard ? 0 : space[5] }}>{row.below}</View> : null}
           </View>
         );
       })}
@@ -372,6 +413,8 @@ export function AddButton({ label, onPress }: { label: string; onPress: () => vo
 
 export interface FloatingBarProps {
   search?: { label: string; value: string; onChange: (value: string) => void } | undefined;
+  /** In place of the search: the same pill as a button that opens a sheet to search or start in. */
+  open?: { label: string; onPress: () => void } | undefined;
   /** Left of the search: only where the screen has filters. */
   filter?: { label: string; on?: boolean | undefined; onPress: () => void } | undefined;
   add?: { label: string; onPress: () => void } | undefined;
@@ -401,7 +444,7 @@ export function DockCard({ label, children }: { label: string; children: ReactNo
 }
 
 /** A search field of the grouped look: an icon and a text input that names itself. */
-function SearchInput({ search, soft }: { search: { label: string; value: string; onChange: (value: string) => void }; soft?: boolean }) {
+function SearchInput({ search, soft }: { search: { label: string; value: string; onChange: (value: string) => void; focus?: boolean | undefined }; soft?: boolean }) {
   const colors = useColors();
   return (
     <View
@@ -426,13 +469,13 @@ function SearchInput({ search, soft }: { search: { label: string; value: string;
       <TextInput
         accessibilityLabel={search.label}
         role="searchbox"
+        autoFocus={search.focus}
         inputMode="search"
         returnKeyType="search"
         autoCorrect={false}
         autoCapitalize="none"
         placeholder={search.label}
         placeholderTextColor={colors.text.muted}
-        translate="no"
         value={search.value}
         onChangeText={search.onChange}
         style={{ color: colors.text.default, flex: 1, fontSize: scale.md, minHeight: target.touch, minWidth: 0, padding: 0 }}
@@ -443,10 +486,10 @@ function SearchInput({ search, soft }: { search: { label: string; value: string;
 
 /** What floats above the tab bar: the filter button, the search pill and the add button. A Screen holds it as its
  * `dock`, so it stays in view while the list scrolls under it and the last row still scrolls clear. */
-export function FloatingBar({ search, filter, add }: FloatingBarProps) {
+export function FloatingBar({ search, open, filter, add }: FloatingBarProps) {
   const colors = useColors();
   return (
-    <View pointerEvents="box-none" style={{ alignItems: "center", flexDirection: "row", gap: space[3] }}>
+    <View pointerEvents="box-none" style={{ alignItems: "center", alignSelf: "center", flexDirection: "row", gap: space[3], maxWidth: layout.sheet, width: "100%" }}>
       {filter ? (
         <Pressable
           accessibilityRole="button"
@@ -471,7 +514,38 @@ export function FloatingBar({ search, filter, add }: FloatingBarProps) {
           </InkContext.Provider>
         </Pressable>
       ) : null}
-      {search ? <SearchInput search={search} /> : <View style={{ flex: 1 }} />}
+      {search ? (
+        <SearchInput search={search} />
+      ) : open ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityHint="Opens a dialog"
+          onPress={open.onPress}
+          style={{
+            alignItems: "center",
+            backgroundColor: colors.app.card,
+            borderColor: colors.app.line,
+            borderRadius: radius.pill,
+            borderWidth: borderWidth.thin,
+            flex: 1,
+            flexDirection: "row",
+            gap: space[3],
+            minHeight: app.search,
+            minWidth: 0,
+            paddingHorizontal: space[5],
+            ...shadow.popover,
+          }}
+        >
+          <InkContext.Provider value={colors.text.muted}>
+            <Icon name="search" size={18} />
+          </InkContext.Provider>
+          <NativeText numberOfLines={1} style={{ color: colors.text.muted, flexShrink: 1, fontSize: app.field }}>
+            {open.label}
+          </NativeText>
+        </Pressable>
+      ) : (
+        <View style={{ flex: 1 }} />
+      )}
       {add ? <AddButton {...add} /> : null}
     </View>
   );
@@ -485,8 +559,8 @@ export interface BottomSheetProps {
   back?: (() => void) | undefined;
   /** "Done", when there are steps; without it a round Close. */
   done?: (() => void) | undefined;
-  /** For a long list. */
-  search?: { label: string; value: string; onChange: (value: string) => void } | undefined;
+  /** For a long list. `focus`: the sheet was opened to type in, so the field has the focus. */
+  search?: { label: string; value: string; onChange: (value: string) => void; focus?: boolean | undefined } | undefined;
   /** Held under what scrolls: the main button. */
   footer?: ReactNode | undefined;
   /** False while what it asked for is on its way. */
@@ -511,13 +585,15 @@ function Round({ label, icon, onPress, disabled }: { label: string; icon: IconNa
 }
 
 /** A sheet from the bottom to choose from: a React Native Modal that slides up. It closes on its Close button, on a
- * press outside and on the back button. */
+ * press outside and on the back button. It is a window of its own, so it keeps clear of the device's edges itself, and
+ * what it holds stays above an open keyboard. */
 export function BottomSheet({ title, subtitle, onClose, back, done, search, footer, dismissible = true, children }: BottomSheetProps) {
   const colors = useColors();
+  const edges = useEdges();
   const close = dismissible ? onClose : undefined;
   return (
-    <Modal testID="bottom-sheet" transparent animationType="slide" onRequestClose={close} statusBarTranslucent>
-      <View style={{ backgroundColor: SCRIM, flex: 1, justifyContent: "flex-end", paddingTop: space[6] }}>
+    <Modal testID="bottom-sheet" transparent animationType="slide" onRequestClose={close} statusBarTranslucent supportedOrientations={["portrait", "portrait-upside-down", "landscape"]}>
+      <KeyboardRoom style={{ backgroundColor: SCRIM, flex: 1, justifyContent: "flex-end", paddingLeft: edges.left, paddingRight: edges.right, paddingTop: space[6] + edges.top }}>
         <Pressable accessible={false} testID="sheet-outside" onPress={close} style={{ flex: 1 }} />
         <View
           accessibilityViewIsModal
@@ -530,7 +606,7 @@ export function BottomSheet({ title, subtitle, onClose, back, done, search, foot
             gap: space[3],
             maxHeight: "100%",
             maxWidth: layout.sheet,
-            paddingBottom: space[5],
+            paddingBottom: space[5] + edges.bottom,
             paddingHorizontal: space[5],
             paddingTop: space[3],
             width: "100%",
@@ -562,7 +638,7 @@ export function BottomSheet({ title, subtitle, onClose, back, done, search, foot
           </ScrollView>
           {footer ? <View style={{ gap: space[3] }}>{footer}</View> : null}
         </View>
-      </View>
+      </KeyboardRoom>
     </Modal>
   );
 }
