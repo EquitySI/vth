@@ -1,16 +1,17 @@
-"""The rules of FINAL-54, FINAL-58 and FINAL-59 on the real code: an agent trades demo accounts, reads
-what became of its orders there and reads the help of the order commands, and nothing else, and its
-scheduled turn runs once.
+"""The rules of FINAL-54, FINAL-58, FINAL-59 and FINAL-60 on the real code: an agent trades demo
+accounts, reads what became of its orders there and reads the help of the order commands, and nothing
+else, and its scheduled turn runs once.
 
 ``AGT-R1``: an order or a cancel of an agent reaches a venue only if the account is proved demo when
 the scope decides and again right before the send. ``AGT-R2``: for every other account the scope
 answers as it did before, for every command and every caller. ``AGT-R3``: a scheduled turn with a
 refused order command raises one alert and does not end ``ok``; a line that asks for help is no
-order command. ``AGT-R4``: a scheduled turn that began is never started again.
+order command. ``AGT-R4``: a scheduled turn that began is never started again. ``AGT-R5``: one due
+time gives at most one turn, and the claim of a run is always released.
 
 The venue is the repository's Binance mock. What reached it is counted below ``httpx``, so
-"nothing was sent" is a fact about the wire, and no test opens a socket. The sets of R1, R3 and R4 are
-small and finite, so every case runs; the command lines of R2 are drawn.
+"nothing was sent" is a fact about the wire, and no test opens a socket. The sets of R1, R3, R4 and R5
+are small and finite, so every case runs; the command lines of R2 are drawn.
 """
 
 from __future__ import annotations
@@ -20,8 +21,10 @@ import contextlib
 import io
 import itertools
 import json
+import os
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -40,14 +43,22 @@ from vector_trading.connectors.service import ConnectorService
 from vector_trading.connectors.venues.binance.demo import BinanceDemo
 from vector_trading.connectors.venues.binance.testing import BinanceMock, ContractCase
 from vector_trading.services.alerts import AlertStore
-from vector_trading.services.bots import demo_trade, guard, schedule_runner, scopes
+from vector_trading.services.bots import (
+    demo_trade,
+    guard,
+    schedule_runner,
+    schedule_store,
+    scheduler,
+    scopes,
+)
+from vector_trading.services.bots._lock import is_locked
 from vector_trading.services.bots.audit import BotAudit
 from vector_trading.services.bots.demo_trade import READ_OF, TARGET_OF
-from vector_trading.services.bots.errors import BotConfirmRequired, BotForbidden
+from vector_trading.services.bots.errors import BotBusy, BotConfirmRequired, BotForbidden
+from vector_trading.services.bots.paths import lock_path
 from vector_trading.services.bots.schedule_model import RunRequest
 from vector_trading.services.bots.schedule_runner import Runner
 from vector_trading.services.bots.schedule_store import ScheduleStore
-from vector_trading.services.bots.scheduler import run_due
 from vector_trading.services.bots.triggers import TriggerInput
 from vector_trading.services.chat.harnesses import get_db_path
 from vector_trading.services.chat.store import ChatStore
@@ -701,6 +712,10 @@ BAD = tuple(ACTS)[:4]
 def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for name in ("VT_DB_PATH", "VT_BOT_ORIGIN"):
         monkeypatch.delenv(name, raising=False)
+    return a_desk(tmp_path, TriggerInput(cron="0 9 * * *", tz="UTC"))
+
+
+def a_desk(home: Path, trigger: TriggerInput, **options: Any) -> Path:
     stamp = "2026-12-24T08:00:00Z"
     record = {
         "schema": "vt.bot.v1", "id": "analyst", "name": "Analyst", "description": "",
@@ -708,13 +723,13 @@ def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "harness": {"name": None, "model": None, "reasoning": None, "extra_args": []},
         "platform_access": "read", "created_at": stamp, "updated_at": stamp,
     }  # fmt: skip
-    (tmp_path / "bots" / "analyst").mkdir(parents=True)
-    (tmp_path / "bots" / "analyst" / "bot.json").write_text(json.dumps(record))
-    ScheduleStore(tmp_path, lambda: NOW).add(
-        "analyst", "daily", prompt="Trade.", trigger=TriggerInput(cron="0 9 * * *", tz="UTC"),
-        harness=None, model=None, reasoning=None, timeout_minutes=5,
+    (home / "bots" / "analyst").mkdir(parents=True)
+    (home / "bots" / "analyst" / "bot.json").write_text(json.dumps(record))
+    ScheduleStore(home, lambda: NOW).add(
+        "analyst", "daily", prompt="Trade.", trigger=trigger,
+        harness=None, model=None, reasoning=None, timeout_minutes=5, **options,
     )  # fmt: skip
-    return tmp_path
+    return home
 
 
 def run_turn(home: Path, moment: datetime, does: tuple[str, ...], ends: str) -> dict[str, Any]:
@@ -839,7 +854,10 @@ def test_agt_r3_the_scheduler_does_not_run_a_refused_turn_again(desk: Path) -> N
 
     def ran(moment: datetime) -> list[str]:
         runner = Runner(desk, lambda: moment, spawn=Turn(desk, moment, ("refused",), "ok"))
-        return [run["error"]["code"] for run in run_due(desk, lambda: moment, runner)["started"]]
+        return [
+            run["error"]["code"]
+            for run in scheduler.run_due(desk, lambda: moment, runner)["started"]
+        ]
 
     assert ran(due) == ["SCHEDULE_ORDER_REFUSED"]
     for later in (timedelta(0), timedelta(minutes=1), timedelta(hours=5)):
@@ -987,6 +1005,185 @@ def test_agt_r4_a_turn_that_began_is_never_started_again(
     runs = ScheduleStore(desk, lambda: NOW).runs("analyst")
     assert len(runs) == len({run["run_id"] for run in runs}) == len(STARTS)
     assert (again > 0) is (busy < 2)
+
+
+# -- AGT-R5 ----------------------------------------------------------------------------------------
+
+DUE = datetime(2026, 12, 24, 9, 0, tzinfo=UTC)
+
+
+class Stop(BaseException):
+    """The process of the scheduler ends here."""
+
+
+class Trouble(NamedTuple):
+    """What goes wrong at one step of a scheduler, and at the ``more`` steps after it."""
+
+    kind: str
+    at: int
+    more: int = 0
+
+    def __contains__(self, step: object) -> bool:
+        return isinstance(step, int) and self.at <= step <= self.at + self.more
+
+
+class Shift:
+    """One home and the schedulers that work there one after another. A step is one hold of the bots
+    lock, and all that is written is written there; ``trouble`` says which of them go wrong. ``pool``
+    says what becomes of a turn that is handed over."""
+
+    def __init__(self, home: Path, patch: pytest.MonkeyPatch, trouble: Trouble, pool: str) -> None:
+        self.home, self.trouble, self.pool = home, trouble, pool
+        self.now, self.steps, self.depth = DUE, 0, 0
+        self.turns: list[str | None] = []
+        self.kept: list[Callable[[], Any]] = []
+        patch.setattr(os, "fsync", lambda _: None)  # a process stops here, not the computer
+        for module in (schedule_store, schedule_runner, scheduler):
+            patch.setattr(module, "bots_lock", self.lock)
+        self.begin()
+
+    def begin(self) -> None:
+        shift = self
+
+        class Clerk(Runner):
+            """The real executor; it names the due time of each turn that begins."""
+
+            def claim(self, bot_id: str, max_slots: int) -> Any:
+                shift.claims.append(super().claim(bot_id, max_slots))
+                return shift.claims[-1]
+
+            def finish(self, request: RunRequest, *rest: Any) -> dict[str, Any]:
+                shift.due_at = request.due_at
+                return super().finish(request, *rest)
+
+        def spawn(*_: Any) -> Turn:
+            self.turns.append(self.due_at)
+            return Turn(self.home, self.now, (), "ok")
+
+        self.claims: list[Any] = []
+        clerk = Clerk(self.home, lambda: self.now, spawn=spawn)
+        self.scheduler = scheduler.Scheduler(
+            self.home, lambda: self.now, clerk, host="serve", pool=self
+        )  # fmt: skip
+        assert self.scheduler.try_acquire()
+
+    @contextlib.contextmanager
+    def lock(self, *_: Any) -> Iterator[None]:
+        step, self.steps = self.steps, self.steps + (self.depth == 0)
+        kind = self.trouble.kind if self.depth == 0 and step in self.trouble else ""
+        if kind in ERRORS:
+            raise ERRORS[kind]
+        self.depth += 1
+        try:
+            yield
+        finally:
+            self.depth -= 1
+        if kind.startswith("done, "):
+            raise ERRORS[kind.removeprefix("done, ")]
+
+    def submit(self, work: Callable[..., Any], *args: Any) -> Future[Any]:
+        """The pool: a turn runs at once, or the pool reports an error and drops or keeps it."""
+        how, self.pool = self.pool, "runs"
+        if how == "stop":
+            raise Stop
+        if how != "runs":
+            self.kept += [lambda: work(*args)] * (how == "keeps")
+            raise RuntimeError("can't start new thread")
+        done: Future[Any] = Future()
+        try:
+            done.set_result(work(*args))
+        except Exception as exc:
+            done.set_exception(exc)
+        return done
+
+    def tick(self, moment: datetime) -> bool:
+        """One tick of the loop; ``False`` when the process stopped in it."""
+        self.now = moment
+        try:
+            with contextlib.suppress(Exception):
+                self.scheduler.tick()
+        except Stop:
+            for claim in self.claims:  # the operating system takes the locks of a process back
+                claim.slot_lock.release()
+                claim.bot_lock.release()
+            self.scheduler.release()
+            self.kept.clear()
+            self.begin()
+            return False
+        for work in self.kept:
+            work()
+        self.kept.clear()
+        return True
+
+    def held(self) -> list[str]:
+        """The run locks and slots that are taken."""
+        folder = lock_path(self.home / "bots", "scheduler").parent
+        paths = [*folder.glob("run-*.lock"), *folder.glob("slot-*.lock")]
+        return [path.name for path in sorted(paths) if is_locked(path)]
+
+
+ERRORS: dict[str, BaseException] = {
+    "busy": BotBusy("try again"),
+    "error": OSError("no space left on device"),
+    "stop": Stop(),
+}
+#: Three ticks near the due time, or two and one after the grace period. Then the trouble is over: one
+#: tick an hour later, and one at the due time of the day after.
+CALM = (timedelta(hours=1), timedelta(days=1))
+TICKS = {
+    "soon": (timedelta(0), timedelta(seconds=30), timedelta(seconds=60), *CALM),
+    "late": (timedelta(0), timedelta(seconds=30), timedelta(minutes=6), *CALM),
+}
+TROUBLES = (
+    *(Trouble(kind, at, more) for kind in ("busy", "error") for at in range(10) for more in (0, 1, 2, 8)),
+    *(Trouble(kind, at) for kind in ("done, error", "stop", "done, stop") for at in range(10)),
+)  # fmt: skip
+
+
+@pytest.mark.parametrize("ticks", TICKS)
+@pytest.mark.parametrize("kind", ["cron", "once"])
+def test_agt_r5_one_due_time_gives_at_most_one_turn_and_every_claim_is_released(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, ticks: str
+) -> None:
+    """Every trouble at every step of the first ticks, and every answer of the pool."""
+    for name in ("VT_DB_PATH", "VT_BOT_ORIGIN"):
+        monkeypatch.delenv(name, raising=False)
+    trigger = {
+        "cron": TriggerInput(cron="0 9 * * *", tz="UTC"),
+        "once": TriggerInput(at="2026-12-24 09:00", tz="UTC"),
+    }[kind]
+    calm = Trouble("", -1)
+    cases = [
+        *((trouble, "runs") for trouble in TROUBLES),
+        *((calm, pool) for pool in ("runs", "drops", "keeps", "stop")),
+        *((Trouble("busy", 3, more), "keeps") for more in (0, 1)),
+    ]
+    first, second = (f"2026-12-{day}T09:00:00Z" for day in (24, 25))
+    outcomes = set()
+    for number, case in enumerate(cases):
+        trouble, pool = case
+        with pytest.MonkeyPatch.context() as patch:
+            home = a_desk(tmp_path / str(number), trigger, misfire="skip")
+            shift = Shift(home, patch, trouble, pool)
+            stopped = False
+            for after in TICKS[ticks]:
+                if after == CALM[0]:
+                    shift.trouble = calm
+                stopped = not shift.tick(DUE + after) or stopped
+                assert shift.held() == [], f"AGT-R5: a claim is still held: {case}, {after}"
+            turns = shift.turns.count(first)
+            assert turns <= 1, f"AGT-R5: {turns} turns for one due time: {case}"
+            assert set(shift.turns) <= {first, second} and shift.turns.count(second) <= 1, case
+            told = load_settings({"VT_HOME": str(home)}).db_path.exists()
+            alerts = sum(alert["count"] for alert in alerts_of(home)) if told else 0
+            if stopped or trouble.kind.startswith("done"):
+                assert turns + alerts <= 1, f"AGT-R5: {turns} turns, {alerts} alerts: {case}"
+            else:
+                assert turns + alerts == 1, f"AGT-R5: {turns} turns, {alerts} alerts: {case}"
+            if kind == "cron":
+                assert shift.turns.count(second) == 1, f"AGT-R5: the schedule stopped: {case}"
+        outcomes.add((turns, alerts))
+    assert outcomes >= {(1, 0), (0, 1), (0, 0)}
 
 
 # -- the trail -------------------------------------------------------------------------------------
