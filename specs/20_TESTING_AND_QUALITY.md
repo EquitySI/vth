@@ -203,7 +203,7 @@ job that runs as a matrix behind such a filter has one more job that sums up its
 | `web.yml` `web` | Pull request that changes `web/` | `npm ci`, `npm run check` |
 | `web.yml` `web-e2e` | Pull request that changes `web/`, the package, a crate or `alphas/` | `make web-e2e`, split by spec file into parts that run at the same time |
 | `web.yml` `mobile-e2e` | Pull request that changes `apps/mobile/`, the package, a crate or `alphas/` | `make mobile-e2e` |
-| `docs.yml` | Pull request that changes `README.md` or `skills/` | `vth --help` and an import of the package |
+| `docs.yml` | Pull request that changes `docs/`, `README.md`, `skills/`, the package or a crate | `vth --help` and an import of the package |
 | `apps-tui.yml` `tui` | Pull request that changes `apps/tui/` | On Linux, macOS and Windows: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` |
 | `apps-desktop.yml` `desktop`, `allowlist` | Pull request that changes `apps/desktop/` or the package | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib`; the committed command allow-list matches the CLI |
 | `release.yml` | A pushed `v*` tag, or by hand (dry run by default) | Build the wheels, the desktop installers and the terminal UI binaries and attach them to a GitHub release |
