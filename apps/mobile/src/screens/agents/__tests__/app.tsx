@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { act, fireEvent, screen } from "@testing-library/react-native";
 import { useConnection } from "../../../connection/provider";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
+import { Activity } from "../../activity/Activity";
+import { filterOf } from "../../activity/activity";
 import { setWidth } from "../../app-shell/__tests__/width";
 import { FixedAppPrefs } from "../../shared/appPrefs";
 import { NowProvider } from "../../shared/clock";
@@ -13,7 +15,7 @@ import type { World } from "./world";
 /** The computer the app is on: all a page needs of it is the way to it. */
 type Computer = Pick<World, "transport">;
 
-// The real screens of the Agents, the Schedules and the Live place over a computer in memory, with an address that the screens change themselves, and a
+// The real screens of the Agents, the Schedules, the Live and the Activity place over a computer in memory, with an address that the screens change themselves, and a
 // second computer to turn to while something is open.
 
 const mockPlace = { go: (_address: string): void => undefined, link: null as unknown, redraw: (): void => undefined };
@@ -39,6 +41,9 @@ function Place({ start, gone }: { start: string; gone: string[] }) {
   const query = Object.fromEntries(url.searchParams);
   if (place === "agents" && id === "schedules") {
     return <SchedulesScreen address={query} />;
+  }
+  if (place === "activity") {
+    return <Activity address={{ filter: filterOf(query["filter"]), item: query["item"] ?? query["alert"] }} />;
   }
   if (place === "live") {
     return <LiveScreen account={query["account"]} />;

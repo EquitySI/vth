@@ -1,6 +1,6 @@
 import { RemoteError } from "../../../api/errors";
 import type { Envelope, RunOptions, Transport } from "../../../api/transport";
-import type { BotInfo, BotSkillInfo, BotTemplateInfo, ChatSession, HarnessInfo, RunInfo, ScheduleInfo } from "../../../api/types";
+import type { ActivityListResult, BotInfo, BotSkillInfo, BotTemplateInfo, ChatSession, HarnessInfo, RunInfo, ScheduleInfo } from "../../../api/types";
 import { DEPARTMENTS, HARNESSES, ago, ahead, botInfo, schedule, session } from "../../shared/__tests__/botsPc";
 
 // A computer with agents, in memory: it makes, changes and deletes them as the real one does, keeps every call, runs a
@@ -84,6 +84,8 @@ export interface World {
   scheduler: { enabled: boolean; running: boolean };
   /** The runs of every schedule, newest first. */
   runs: RunInfo[];
+  /** The alerts and what the agents did, newest first. */
+  activity: ActivityListResult["items"];
   /** The runs that were started from here and wait for their end. */
   streams: { argv: string[]; requestId: string | undefined; cancelled: boolean; end: (envelope?: Envelope) => void; fail: (error: unknown) => void }[];
   /** Asked for each change before it runs. */
@@ -117,6 +119,7 @@ export function world(over: Partial<Pick<World, "bots" | "templates" | "schedule
     harnesses: HARNESSES,
     scheduler: { enabled: true, running: true },
     runs: [],
+    activity: [],
     streams: [],
     breaks: () => null,
     down: false,
@@ -243,8 +246,24 @@ export function world(over: Partial<Pick<World, "bots" | "templates" | "schedule
         state.schedules = state.schedules.map((entry) => (entry.bot_id === id && entry.id === second ? { ...entry, enabled: on, status: on ? "active" : "paused", next_run_at: on ? ahead(600) : null } : entry));
         return { scope: "one", schedule: { ...state.schedules.find((entry) => entry.bot_id === id && entry.id === second), next_runs: [] }, scheduler_enabled: state.scheduler.enabled };
       }
-      case "activity list":
-        return { unread: 0, total: 0, items: [] };
+      case "activity list": {
+        const of = flag(argv, "--agent");
+        const items = state.activity.filter((item) => of === undefined || item.agent_id === of);
+        return { unread: state.activity.filter((item) => !item.read).length, total: items.length, items };
+      }
+      case "alerts list": {
+        const items = state.activity.flatMap((item) => (item.type === "alert" ? [{ ...item, subject: item.title, time: item.at, read_at: item.read ? item.at : null, ref: item.id }] : []));
+        return { unread: items.filter((item) => !item.read).length, total: items.length, worst: null, newest: items[0]?.id ?? null, next: null, items };
+      }
+      case "activity read":
+      case "alerts read": {
+        const ids = argv.slice(at + 1);
+        const seq = (item: string) => Number(item.slice(3));
+        const hit = (item: string) => ids.some((one) => one === item || (argv.includes("--through") && one.slice(0, 3) === item.slice(0, 3) && seq(item) < seq(one)));
+        const marked = state.activity.filter((item) => !item.read && hit(item.id)).length;
+        state.activity = state.activity.map((item) => (hit(item.id) ? { ...item, read: true } : item));
+        return { marked, unread: state.activity.filter((item) => !item.read).length };
+      }
       default:
         return refusal("NOT_FOUND", `no answer for ${command}`);
     }

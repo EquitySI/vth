@@ -6,7 +6,7 @@ import type { ScreenState } from "../../design/contract/common";
 import type { Computer } from "../../design/contract/computers";
 import type { LiveAccount } from "../../design/contract/overview";
 import { Button, Columns, Dot, FloatingBar, GroupCard, GroupList, Inline, NeedsBell, Notice, PaneHint, Parts, RowMark, Screen, Section, Skeleton, Stack, Text, WorkMark, useDevice, type GroupRow } from "../../design/primitives";
-import { SEVERITY_ICON, SEVERITY_TONE, SEVERITY_WORD } from "../alerts/format";
+import { SEVERITY_ICON, SEVERITY_TONE, SEVERITY_WORD } from "../activity/facts";
 import { COMPUTER_STATE, ROUTE_WORDS, workWords } from "../app-shell/computers";
 import { usePlaceName } from "../app-shell/places";
 import { shortAgo } from "../chat/format";
