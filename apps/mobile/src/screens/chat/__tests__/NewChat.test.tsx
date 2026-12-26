@@ -65,7 +65,7 @@ function Place({ start }: { start: ChatAddress }) {
   return <ChatScreen address={address} />;
 }
 
-async function open(address: ChatAddress = { new: "1" }, defaults: Partial<NewChatDefaults> = {}) {
+async function open(address: ChatAddress = { new: "1" }, defaults: Partial<NewChatDefaults> = {}, screens = 1) {
   (useConnection as jest.Mock).mockReturnValue({
     state: "connected",
     transport: streams.transport,
@@ -75,7 +75,9 @@ async function open(address: ChatAddress = { new: "1" }, defaults: Partial<NewCh
   const view = await renderIn(
     <NowProvider now={new Date()}>
       <FixedAppPrefs part={{ newChat: { agent: null, harness: null, model: null, ...defaults } }}>
-        <Place start={address} />
+        {Array.from({ length: screens }, (_, at) => (
+          <Place key={at} start={address} />
+        ))}
       </FixedAppPrefs>
     </NowProvider>,
   );
@@ -128,6 +130,19 @@ describe("sending the first message", () => {
     await act(async () => jest.advanceTimersByTimeAsync(60_000));
     expect(streams.streamed()).toHaveLength(1);
     expect(pc.sent().filter((argv) => argv[1] === "send" || argv[2] === "new")).toEqual([]);
+  });
+
+  it("NEWCHAT-R1 makes one chat when New chat is open twice and Send is pressed in both at once", async () => {
+    await open({ new: "1" }, {}, 2);
+    for (const field of await screen.findAllByLabelText("Message")) {
+      await fireEvent.changeText(field, "Hello");
+    }
+    const [first, second] = screen.getAllByRole("button", { name: "Send" });
+    await act(async () => {
+      first?.props.onClick?.();
+      second?.props.onClick?.();
+    });
+    expect(streams.streamed()).toHaveLength(1);
   });
 
   it("NEWCHAT-R1 makes no second chat when the first is not confirmed, until the person sends again", async () => {
