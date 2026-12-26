@@ -96,6 +96,8 @@ _MAX_RECV_WINDOW_MS = 60_000
 _MAX_PAGE = 1000
 _DEFAULT_SKEW_LIMIT_MS = 1000
 _ACCOUNT_QUERY = {"omitZeroBalances": "true"}
+#: "Unknown order sent." and "Order does not exist.". ``-2026`` is neither: that order was there.
+_NO_SUCH_ORDER = frozenset({"-2011", "-2013"})
 
 
 @dataclass(frozen=True)
@@ -328,6 +330,8 @@ class BinanceBase(VenueBase):
                 raise _DuplicateSent from None
             if code == -1021:
                 self._synced_at = None  # measure the offset again on the next signed call
+            if context is Context.QUERY and isinstance(error, UnknownOrderState):
+                error.details["venue_code"] = str(code)
             raise error
         if body is None:
             if context in (Context.SUBMIT, Context.CANCEL):
@@ -575,6 +579,55 @@ class BinanceBase(VenueBase):
         except UnknownOrderState:
             return None
         return found if isinstance(found, dict) else None
+
+    async def find_order(self, order: OrderRequest, sent_at: datetime) -> OrderState | None:
+        """The order under its client order id, in any state; ``None`` when Binance has none.
+
+        One ``GET /api/v3/order``. Only Binance's own "no such order" is ``None``; an answer that
+        cannot be read is an error, and an order of other content under the id is
+        ``ORDER_UNKNOWN``. ``sent_at`` is not needed: the id names the order.
+        """
+        self.require_authenticated()
+        venue_id = venue_client_order_id(order.client_order_id)
+        try:
+            found = await self._send(
+                "GET",
+                "/api/v3/order",
+                {"symbol": order.symbol, "origClientOrderId": venue_id},
+                signed=True,
+                context=Context.QUERY,
+            )
+        except UnknownOrderState as gone:
+            if gone.details.get("venue_code") in _NO_SUCH_ORDER:
+                return None
+            raise _unsettled(
+                order, "archived", "was at Binance once, and Binance no longer shows what it did"
+            ) from None
+        try:
+            state = parse_order_state(found, lambda _: order.client_order_id)
+            if (
+                type(found["orderId"]) is not int
+                or found["clientOrderId"] != venue_id
+                or not all(
+                    number is None or number.is_finite()
+                    for number in (
+                        state.qty,
+                        state.filled_qty,
+                        state.avg_fill_price,
+                        state.limit_price,
+                    )
+                )
+                or not 0 <= state.filled_qty <= state.qty
+            ):
+                raise ValueError("not the order that was asked for")
+            same = self._same_content(order, found)
+        except (ArithmeticError, LookupError, TypeError, ValueError, OSError):
+            raise VenueUnavailable(
+                "Binance's answer about the order cannot be read. Retry later."
+            ) from None
+        if not same:
+            raise _unsettled(order, "other_order", "names an order of other content at Binance")
+        return state
 
     async def submit(self, order: OrderRequest) -> OrderAck:
         """Send a ``MARKET`` or ``LIMIT`` order, idempotent on ``client_order_id`` (D9).
@@ -898,6 +951,15 @@ class BinanceBase(VenueBase):
             f"{self.environment.value} account uses {host or 'no host'}",
             fix,
         )
+
+
+def _unsettled(order: OrderRequest, reason: str, what: str) -> UnknownOrderState:
+    error = UnknownOrderState(
+        f"order '{order.client_order_id}' {what}. Check the order list at Binance.",
+        client_order_id=order.client_order_id,
+    )
+    error.details["reason"] = reason
+    return error
 
 
 class _DuplicateSent(Exception):

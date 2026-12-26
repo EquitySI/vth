@@ -99,7 +99,7 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Final, Protocol, TypeVar, runtime_checkable
+from typing import TYPE_CHECKING, Any, Final, Protocol, TypeVar, cast, runtime_checkable
 
 from vector_trading.connectors import (
     account_files,
@@ -147,6 +147,7 @@ from vector_trading.connectors.models import (
     FillsPage,
     Instrument,
     OrderRequest,
+    OrderState,
     OrderType,
     Quote,
 )
@@ -242,6 +243,21 @@ class RemembersOrders(Protocol):
 
     def remember_orders(self, orders: Mapping[str, tuple[str, OrderRequest]]) -> None:
         """Client id -> (the venue's order id, the order as it was sent)."""
+
+
+@runtime_checkable
+class FindsOrders(Protocol):
+    """A connector that can say what became of an order it was handed, by reading only."""
+
+    async def find_order(self, order: OrderRequest, sent_at: datetime) -> OrderState | None:
+        """The order in any state; ``None`` when the venue has no such order.
+
+        ``sent_at`` is the time of the send journal line. Every request is a ``GET``. An answer
+        that cannot be read is an error, never ``None``. When the venue's answer does not settle
+        it, ``UnknownOrderState`` says why in ``details.reason``: ``ambiguous`` (two or more
+        orders fit), ``other_order`` (the id carries another order), ``archived`` (the order was
+        there, its record is gone) or ``day_over`` (the venue lists its orders of today only).
+        """
 
 
 @dataclass(frozen=True)
@@ -1619,6 +1635,71 @@ class ConnectorService:
         connector, _ = await self._authenticated(ref)
         self._remember_orders(connector, ref)
         return [state.to_dict() for state in await self._venue(connector.open_orders())]
+
+    async def find_order(self, target: str, client_order_id: str) -> dict[str, Any] | None:
+        """What became of an order this home handed over: its state, or ``None`` when the venue
+        has no such order (Spec 33 section 14.9).
+
+        The order and its time come from the send journal. It only reads: it works on a halted
+        account, writes no audit row, and passes the checks of every other read. A connector
+        without the read (``FindsOrders``) is ``CONNECTOR_CONFIG``, field ``find_order``.
+        """
+        ref = AccountRef.parse(target)
+        cls = self._account_class(self._document(ref))
+        if not issubclass(cls, FindsOrders):
+            raise ConnectorConfigError(
+                f"connector '{ref.connector}' cannot look an order up. Check "
+                f"'vth connectors orders {ref.key}' and the venue's own order list.",
+                field="find_order",
+            )
+        order, sent_at = await self._handed_over(ref, client_order_id)
+        connector, _ = await self._authenticated(ref)
+        self._remember_orders(connector, ref)
+        state = await self._venue(cast("FindsOrders", connector).find_order(order, sent_at))
+        if state is None:
+            return None
+        if (
+            not isinstance(state, OrderState)
+            or state.client_order_id != client_order_id
+            or not state.venue_order_id
+        ):
+            raise ConnectorConfigError(
+                f"connector '{ref.connector}' answered find_order with something other than the "
+                f"order '{client_order_id}' and its venue id. Fix the connector.",
+                field="find_order",
+            )
+        return state.to_dict()
+
+    async def _handed_over(
+        self, ref: AccountRef, client_order_id: str
+    ) -> tuple[OrderRequest, datetime]:
+        """The order and the time of its send journal line, or ``ORDER_UNKNOWN``.
+
+        The account lock is held for this one read, as for every read of that file: a submit that
+        is still under way is waited for, and none is waiting while the venue is asked.
+        """
+        async with self._lock(ref.key), self._account_lock(ref) as busy:
+            if busy is not None:
+                raise busy
+            sent = self.send_journal(ref.key).read().get(client_order_id)
+        order: OrderRequest | None = None
+        if sent is not None and sent.request is not None:
+            with contextlib.suppress(ConnectorConfigError):
+                order = _order_request(sent.request)
+        if order is not None and not all(
+            number is None or number.is_finite() for number in (order.qty, order.limit_price)
+        ):
+            order = None  # nothing equals NaN: a venue's own order would seem to be another one
+        if sent is None or order is None or order.client_order_id != client_order_id:
+            error = UnknownOrderState(
+                f"the send journal of '{ref.key}' holds no order '{client_order_id}'"
+                f"{'' if sent is None else ' with its content'}, so the venue cannot be asked for "
+                "it. Reconcile with open_orders and fills_since.",
+                client_order_id=client_order_id,
+            )
+            error.details["reason"] = "not_in_journal" if sent is None else "no_content"
+            raise error
+        return order, datetime.fromisoformat(sent.at)
 
     async def fills(self, target: str, cursor: str | None = None) -> dict[str, Any]:
         """The next page of fills after ``cursor`` (the resume token, C3).

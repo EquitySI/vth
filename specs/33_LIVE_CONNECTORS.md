@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). Section 14 is planned, not built: what is missing for live trading and the order of work ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)); it changes no contract. Its section 14.6, the account trail, is built (CCR-33-7), and so is its section 14.8, the live session runner, for demo accounts only (CCR-33-10); of its section 14.9, the session that runs around the clock, the state is built (CCR-33-12); its section 14.10, agents that trade demo accounts, is built (CCR-33-11), and so is its section 14.11, who may order (CCR-33-13). Section 15 is planned, not built: Alpaca Markets, Interactive Brokers, Bitget, Gate.io and HTX, and Bybit's derivatives ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its venue table of the account center (15.5) is built. |
+| **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). Section 14 is planned, not built: what is missing for live trading and the order of work ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)); it changes no contract. Its section 14.6, the account trail, is built (CCR-33-7), and so is its section 14.8, the live session runner, for demo accounts only (CCR-33-10); of its section 14.9, the session that runs around the clock, the state (CCR-33-12) and the settling of an order without an answer (CCR-33-14) are built; its section 14.10, agents that trade demo accounts, is built (CCR-33-11), and so is its section 14.11, who may order (CCR-33-13). Section 15 is planned, not built: Alpaca Markets, Interactive Brokers, Bitget, Gate.io and HTX, and Bybit's derivatives ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its venue table of the account center (15.5) is built. |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/connectors/` (`models.py`, `errors.py`, `base.py`, `registry.py`, `fake.py`, `contract.py`), `vector_trading/connectors/venues/**` (the core sandbox halves), `tests/python/test_connector_contract.py`, `tests/python/test_venue_halves.py` |
 | **Amends** | [Spec 15](15_PAPER_TRADING.md) section 10 (the "custom broker" is this `Connector`), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (one Python carve-out) |
@@ -218,6 +218,34 @@ A venue that keeps no client id knows an order only by its own id. Before `cance
 read from the order audit: `client_order_id`, the venue's order id of the acknowledgement, and the
 order. That id and an unchanged symbol, side, quantity and price are the proof of D9; when a venue id
 was acknowledged twice, the last order owns it.
+
+**What became of one order (`find_order`, CCR-33-14).** `async find_order(order, sent_at)` is an optional
+read of a connector, the `FindsOrders` protocol of `service.py`: the `OrderState` in any state, or `None`
+when the venue has no such order. It sends `GET` only. A venue error stays an error, and so does an
+answer that cannot be read (a cut body, a number that is `NaN` or infinite, another order's id): neither
+is ever `None`. When the answer does not settle it, it is `ORDER_UNKNOWN` with `details.reason`:
+
+| `reason` | The venue's answer |
+|---|---|
+| `ambiguous` | two or more of its orders fit |
+| `other_order` | the id names an order of other content |
+| `archived` | the order was there, and its record is gone (Binance code -2026) |
+| `day_over` | its order book lists today only, and the order is of an earlier day |
+
+- Binance: one `GET /api/v3/order` with the client order id. Only the codes -2011 and -2013 are "no such
+  order".
+- DNSE: the whole order book of the day, by content (`LIV-R13`, section 14.9). An order that this home
+  knows by its venue id is left out. `createdDate` is compared with the time of the send, less what DNSE's
+  clock is behind this one; clocks that differ by more than 5 minutes are `CONNECTOR_CONFIG`, field
+  `clock`. A book with a page, a row or a count that does not fit is an error, because the order could be
+  in the part that is missing.
+
+`ConnectorService.find_order(target, client_order_id)` takes the order and its time from the send journal
+(5.6) and asks the connector. It works on a halted account, writes no audit row and passes the checks of
+every other read (14.7). It holds the account lock while it reads the journal, so a submit that is under
+way is waited for, and not while it asks the venue. An id that is not in the journal is `ORDER_UNKNOWN`,
+reason `not_in_journal`; one whose line lacks its order, reason `no_content`. A connector without the read
+is `CONNECTOR_CONFIG`, field `find_order`, and nothing is requested.
 
 ### 5.4 Fills cursor (C3)
 
@@ -574,7 +602,7 @@ and API report `error.code`, not the class name.
 | `ConstraintViolation` | `ORDER_CONSTRAINT` | 1 | 422 | `problems`: `[{"field","message"}]` |
 | `AccountHalted` | `CONNECTOR_HALTED` | 1 | 422 | `reason` (`halt`, `demo_only`, or `orders_refused` with `guard` = `order_right`, section 14.11) |
 | `VenueUnavailable` | `VENUE_UNAVAILABLE` | 5 | 503 | `retry_after` |
-| `UnknownOrderState` | `ORDER_UNKNOWN` | 5 | 422 | `client_order_id`, and `candidates` on a cancel the venue cannot attribute (D9); reconcile with `open_orders` / `fills_since` before using a new id (section 5.6) |
+| `UnknownOrderState` | `ORDER_UNKNOWN` | 5 | 422 | `client_order_id`, `candidates` on a cancel the venue cannot attribute (D9), and `reason` of a `find_order` (section 5.3); reconcile with `open_orders` / `fills_since` before using a new id (section 5.6) |
 | `CallerGone` | `CANCELLED` | 4 | 422 (no caller is left to read it) | `client_order_id`; nothing was sent and the id is free (section 5.6) |
 | `SessionRefused` (`services/live_session_base.py`) | `LIVE_SESSION_*`, the codes of section 14.8 | 1 | no route | `reason` and `guard` of a demo refusal, `account` |
 
@@ -835,6 +863,7 @@ output.
 | CCR-33-11 | Sections 14.6 and 14.10 ([D-145](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1176): agents trade demo accounts by themselves. A row of the order audit, a line of the events file and an item of `vt.connectors.log.v1` carry two optional keys, `schedule` and `run`, only when a bot caused them in a run of its schedule; a submit or a cancel of a bot has the check `agent_demo_account`. A person's calls, the guard, the caps, the send journal and the halt file do not change; no contract revision bump. | Spec 33 |
 | CCR-33-12 | Section 14.9 ([D-146](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1205): the state of a live session that runs around the clock, for demo accounts only. `vt.live.session.v1` gains the keys `wanted`, `wait` and `back` and the state `waiting`; new codes `LIVE_SESSION_CRASHING` and `LIVE_SESSION_UNSETTLED`; new files `<stem>.live.want.json` and `<stem>.live.jsonl`, and the lock `locks/<stem>.live.want.lock`. The runner, the guard, the caps, the send journal and the halt file do not change; no contract revision bump. | Spec 33 |
 | CCR-33-13 | Sections 6, 7, 9, 14.7 and the new 14.11 ([D-148](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1189): the core decides who may order. A fixed table names the connectors that may submit, cancel or be enabled and the package of each, proved by its install; any other connector reads. New reason `orders_refused` and check `order_right`; `okx-sandbox` and `bybit-sandbox` need `live_enabled`; the core creates every connector's HTTP client; `Capabilities.supports_orders` (default true, written only when false) and behaviour 31; a plugin that cannot load is listed with `error`. The caps, the valuation, the send journal and the signatures do not change; no contract revision bump. | Spec 33 |
+| CCR-33-14 | Sections 5.3, 6 and 14.9 ([D-146](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1206): an order without a known result is settled with the venue by reading. A connector gains the optional read `find_order` (the `FindsOrders` protocol), the service `ConnectorService.find_order`, and `ORDER_UNKNOWN` the detail `reason`; `services/live_settle.py` writes the `settled` lines of the session journal and is the first to give `LIVE_SESSION_UNSETTLED`. `submit`, `cancel`, the guard, the caps, the send journal and the audit do not change; no contract revision bump. | Spec 33 |
 
 ## 13. Checklist
 
@@ -1176,7 +1205,8 @@ refuses; one runner; stop on the unknown) are named in `services/live_session.py
 ### 14.9 A session that runs around the clock (demo accounts only, CCR-33-12)
 
 > The state is built (FINAL-5701, #1205): the files, the error table, the pauses and what `live status`
-> shows. Nothing uses the request, the journal, the table or the pauses yet: the runner of 14.8 behaves
+> shows. So is the settling of an order without an answer (FINAL-5702, #1206, CCR-33-14). Nothing uses
+> the request, the journal, the table, the pauses or the settling yet: the runner of 14.8 behaves
 > as before until the packages named in the rules below. Demo accounts only, as in 14.8; no limit is
 > loosened ([D-146](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
@@ -1228,6 +1258,36 @@ runner (`<connector>-<account>-<bar>-...`) that is in the send journal (5.6) is 
 audit holds the venue's acknowledgement, or a definite refusal (`ORDER_REJECTED`, `ORDER_CONSTRAINT`)
 of every send of it, or the session journal holds a `settled` line.
 
+**Settling them** (`services/live_settle.py`). `settle(service, key, ids, journal, clock)` asks the venue
+of a proved demo account what became of each id, by `find_order` (5.3) and by reading only:
+
+| The venue's answer | Journal line |
+|---|---|
+| the order, in any state | `at_venue` with the venue's id. One that can still trade is in `open`, with its status |
+| "no such order", twice (`LIV-R11`) | `not_at_venue` |
+| the order is of an earlier day at DNSE (UTC+7), whose book lists today only and whose orders are day orders | `day_over` |
+| an error, or no answer within 60 s | none. The error is in `errors`; wait and call again |
+| `ambiguous`, `other_order`, `archived`; an id that is not in the send journal; a connector without the read | none. `LIVE_SESSION_UNSETTLED`, `details.orders` with the reason of each id |
+
+- The first question is asked 90 s after the send journal line, for every order: before that an order can
+  still be on its way. A call waits for that itself, then once 10 s for all orders that got "no such
+  order", so it lasts about 100 s and the reads.
+- The first "no such order" is kept in the call only, not in a file. **An error between the two answers
+  drops the first**: the next call asks twice again. So does a process that ends in between.
+- The 10 s are really slept and are also checked on the clock, so a clock that jumps ahead does not
+  shorten them. A clock set back so far that a wait would last over a minute longer than planned is
+  `LIVE_SESSION_CLOCK` in `errors`.
+- An order of the venue is the answer for one id only. When two ids find the same one, now or in an
+  earlier `settled` line, the new ones are `ambiguous`.
+- What is known is written before `LIVE_SESSION_UNSETTLED` is raised. An id that has its line is not asked
+  for again, so a second call changes nothing.
+- The account's cash and positions are read after the last question and only when no order is in `errors`.
+  They are never worked out from what was settled. When that read fails its error is raised, the lines
+  stay, and the next call reads the account again.
+- What this cannot tell: whether an equal order at DNSE that another program sent after ours is ours, when
+  ours never arrived (it is taken for ours); and whether a venue shows an order later than 100 s after the
+  send. Binance refuses a request that is over 60 s old; for DNSE the wait is an assumption.
+
 **What each error means** (`services/live_errors.py`). The first row that names the code counts:
 
 | Code | Nothing of the bar handed over | An order handed over without an answer |
@@ -1258,8 +1318,8 @@ state is worked out from the files, the lock and whether a supervisor is alive:
 | free | `stopped` | any | `stopped` |
 | free | none | none, `running`, `stopped` | `none`, `stopped` with `needs_restart`, `stopped` |
 
-There is no supervisor yet, so no session shows the reason `RESTART`. Two more codes are reserved, and
-nothing gives them yet:
+There is no supervisor yet, so no session shows the reason `RESTART`. There are two more codes. Nothing
+gives the first one yet; settling gives the second:
 
 | Code | When |
 |---|---|
@@ -1270,8 +1330,9 @@ A session tells its caller of each change with one value: `Change(kind, account,
 reason)`, where `kind` is `waiting`, `back` or `stopped`.
 
 **The rules.** `LIV-R1` to `LIV-R5` (14.8) stay as they are. "Table" is a test over every case, "property"
-one over drawn cases, their number from `LOGIC_CASES`. The tests of the built rules are in
-`tests/python/test_live_state.py`.
+one over drawn cases, their number from `LOGIC_CASES`. The tests of `LIV-R7` to `LIV-R9` are in
+`tests/python/test_live_state.py`, those of `LIV-R11` to `LIV-R13` in `tests/logic/test_live_settle_rules.py`
+([Spec 43](43_LOGIC_PROOF.md) section 3.8).
 
 | ID | Rule | Allowed | Refused | Check | State |
 |---|---|---|---|---|---|
@@ -1280,9 +1341,9 @@ one over drawn cases, their number from `LOGIC_CASES`. The tests of the built ru
 | `LIV-R8` | Every error code gives one action: go on, wait, settle or end. A code that is not in the table ends the session. | `VENUE_UNAVAILABLE`, nothing handed over: wait. The same code with 1 order handed over: settle | `SOMETHING_NEW`: wait or go on | table and property: `test_liv_r8_an_unknown_code_ends` | built, FINAL-5701 (#1205) |
 | `LIV-R9` | Pauses between failed reads are 5, 10, 20, 40, 80, 160, 300, 300 ... s, or the venue's `retry_after` when it is longer, at most 900 s. 24 h after the first failed read the session ends. | 4th failure in a row: 40 s; `retry_after` 120: 120 s; a good read at 23 h 59 min: the count starts again | a pause of 0 s; `retry_after` 5,000: 5,000 s; still trying after 24 h | property: `test_liv_r9_the_pauses_and_the_end` | built, FINAL-5701 (#1205) |
 | `LIV-R10` | No bar is decided while an order of the runner has no known result. | 5 orders sent, 5 known: the next bar is decided | 4 known, 1 `ORDER_UNKNOWN`: the next bar is decided | property with crashes, TLA+: `test_liv_r10_nothing_new_before_every_answer` | planned, FINAL-5704 (#1208) |
-| `LIV-R11` | `not_at_venue` needs two answers "no such order", the first at least 90 s after the send journal line and the second at least 10 s after the first. An error is not an answer. | sent 10:00:00, "no such order" at 10:01:30 and 10:01:40: settled | answers at 10:00:20 and 10:00:30; or one answer and one timeout: settled | property: `test_liv_r11_absence_needs_two_late_answers` | planned, FINAL-5702 (#1206) |
-| `LIV-R12` | Settling sends GET requests only. | 1 unknown order: 2 GET, 0 other requests | 1 POST or DELETE | property: `test_liv_r12_settling_only_reads` | planned, FINAL-5702 (#1206) |
-| `LIV-R13` | A venue that keeps no client id is asked by content (symbol, side, quantity, price, not older than the send): 1 match is the order, 0 is "no such order", 2 or more is `unclear`. | BUY 100 at 25,000 sent; one unnamed order BUY 100 at 25,000 at the venue: found | two such orders: one of them is taken | table: `test_liv_r13_one_match_or_no_answer` | planned, FINAL-5702 (#1206) |
+| `LIV-R11` | `not_at_venue` needs two answers "no such order", the first at least 90 s after the send journal line and the second at least 10 s after the first. An error is not an answer. | sent 10:00:00, "no such order" at 10:01:30 and 10:01:40: settled | answers at 10:00:20 and 10:00:30; or one answer and one timeout: settled | property: `test_liv_r11_absence_needs_two_late_answers` | built, FINAL-5702 (#1206) |
+| `LIV-R12` | Settling sends GET requests only. | 1 unknown order: 2 GET, 0 other requests | 1 POST or DELETE | property: `test_liv_r12_settling_only_reads` | built, FINAL-5702 (#1206) |
+| `LIV-R13` | A venue that keeps no client id is asked by content (symbol, side, quantity, price, not older than the send): 1 match is the order, 0 is "no such order", 2 or more is `unclear`. | BUY 100 at 25,000 sent; one unnamed order BUY 100 at 25,000 at the venue: found | two such orders: one of them is taken | table: `test_liv_r13_one_match_or_no_answer` | built, FINAL-5702 (#1206) |
 | `LIV-R14` | A `client_order_id` is handed to the venue at most once, over every wait, crash and comeback. | crash after order 3 of 5, comeback: ids 1 to 3 once each, ids 4 and 5 never, the next bar gets new ids | id 3 or id 4 is sent by the comeback | property with crashes, TLA+: `test_liv_r14_an_id_goes_out_once` | planned, FINAL-5704 (#1208) |
 | `LIV-R15` | Only reads are repeated, and only before the bar is claimed. After a wait a bar is decided only when it is the newest and at most two intervals old. | bars of 1 h, bar 10:00, venue back at 10:25: decided once | venue back at 11:01 with bar 11:00 there: bar 10:00 decided; or a claimed bar decided again | property: `test_liv_r15_a_wait_never_decides_a_bar_late` | planned, FINAL-5704 (#1208) |
 | `LIV-R16` | One account has one runner, however it was started, and the runner outlives the process that started it. | the starter's process group is killed: the runner decides the next bar | two starts at once: 2 runners; or the runner dies with the starter | two processes: `test_liv_r16_the_runner_outlives_its_starter` | planned, FINAL-5703 (#1207) |

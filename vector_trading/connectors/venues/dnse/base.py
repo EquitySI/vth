@@ -31,7 +31,7 @@ import logging
 import re
 import uuid
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from email.utils import format_datetime, parsedate_to_datetime
 from functools import lru_cache
@@ -182,6 +182,14 @@ CHALLENGE_TTL = timedelta(minutes=2)
 FILLS_PAGE_SIZE = 50
 _ORDERS_PAGE_SIZE = 100
 _INSTRUMENTS_PAGE_SIZE = 100
+#: More orders of one day than this are not read: the answer is taken for a damaged one.
+_MAX_BOOK_PAGES = 100
+#: DNSE's day, whose orders its order book lists.
+_VENUE_ZONE = timezone(timedelta(hours=7))
+#: DNSE refuses a signature whose date is further off, so a larger difference is no measurement.
+_MAX_SKEW = timedelta(minutes=5)
+_ORDER_ID = re.compile(r"[0-9A-Za-z_-]{1,64}")
+_SYMBOL = re.compile(r"[A-Z0-9]{1,32}")
 
 
 #: The price ``/ppse`` is asked at when the sandbox has no reference price: the request needs one,
@@ -1063,7 +1071,9 @@ class DnseBase(VenueBase):
         )
         logger.info("dnse account %s: cancel sent for %s", self.config.account, client_order_id)
 
-    async def _order_book(self) -> list[dict[str, Any]]:
+    async def _order_book(self, *, whole: bool = False) -> list[dict[str, Any]]:
+        """Today's NORMAL STOCK orders. With ``whole`` a page that cannot be read, a missing one
+        and a changing list are errors, so that an order which is not listed is not there."""
         account_no = await self._account_no_or_fetch()
         rows: list[dict[str, Any]] = []
         page = 0
@@ -1078,12 +1088,106 @@ class DnseBase(VenueBase):
                     "pageSize": _ORDERS_PAGE_SIZE,
                 },
             )
+            if whole:
+                _require_whole(payload, page, len(rows))
             listed = payload.get("orders") if isinstance(payload, dict) else None
             rows.extend(row for row in listed or [] if isinstance(row, dict))
             pages = int(payload.get("totalPages", 1)) if isinstance(payload, dict) else 1
             page += 1
             if not listed or page >= pages:
                 return rows
+
+    async def find_order(self, order: OrderRequest, sent_at: datetime) -> OrderState | None:
+        """The order in today's order book, found by its content; ``None`` when it is not there.
+
+        DNSE keeps no client id. An order that this home knows by DNSE's id is another one, and
+        so is one of another symbol, side, quantity or price, or one that is older than the send.
+        One that is left is the order. Two or more are ``ORDER_UNKNOWN``, reason ``ambiguous``. The
+        book lists today only: for an order of an earlier day the reason is ``day_over``.
+        """
+        self._require_session()
+        self._require_sent_today(order, sent_at)
+        asked = self.now()
+        rows = await self._order_book(whole=True)
+        self._require_sent_today(order, sent_at)  # the book may have come after midnight
+        oldest = sent_at + self._behind(self.now() - asked)
+        found: list[OrderState] = []
+        seen: set[str] = set()
+        for row in rows:
+            state = self._readable_order(row)
+            if state.venue_order_id in seen:
+                raise VenueUnavailable("DNSE's order book changed while it was read. Retry later.")
+            seen.add(str(state.venue_order_id))
+            if state.client_order_id == order.client_order_id:
+                return state
+            if state.client_order_id != f"dnse-{state.venue_order_id}":
+                continue
+            # A market order has no price, so it never equals one that was sent (LIMIT only).
+            if (state.symbol, state.side, state.qty, state.limit_price) == (
+                order.symbol,
+                order.side,
+                order.qty,
+                order.limit_price,
+            ) and self._created(row) >= oldest:
+                found.append(state)
+        if len(found) > 1:
+            raise _unsettled(
+                order,
+                "ambiguous",
+                f"is one of {len(found)} equal orders at DNSE, and DNSE keeps no client id to tell "
+                "them apart",
+            )
+        return replace(found[0], client_order_id=order.client_order_id) if found else None
+
+    def _require_sent_today(self, order: OrderRequest, sent_at: datetime) -> None:
+        """``day_over`` for an order of an earlier day at DNSE, whose book lists today only."""
+        today = self.now().astimezone(_VENUE_ZONE).date()
+        sent = sent_at.astimezone(_VENUE_ZONE).date()
+        if sent < today:
+            raise _unsettled(
+                order, "day_over", "is a day order of an earlier day, which DNSE no longer lists"
+            )
+        if sent > today:
+            raise ConnectorConfigError(
+                f"order '{order.client_order_id}' was sent on a later day than this machine's "
+                "clock shows. Sync the clock.",
+                field="clock",
+            )
+
+    def _behind(self, took: timedelta) -> timedelta:
+        """How far DNSE's clock is behind this one, as zero or less. It stamps the orders, so an
+        order sent now looks older by that much. ``took``, the time of the read, may be in the
+        measurement; it is counted as part of the difference, so that the order is never missed."""
+        skew = self._last_skew or timedelta(0)
+        if abs(skew) > _MAX_SKEW:
+            raise ConnectorConfigError(
+                "this machine's clock and DNSE's differ by more than 5 minutes. Sync the clock.",
+                field="clock",
+            )
+        return min(timedelta(0), skew - max(timedelta(0), took))
+
+    def _readable_order(self, row: dict[str, Any]) -> OrderState:
+        """One order of the book under the name this home knows it by; an error for a damaged
+        one, which could be any order."""
+        raw = row.get("id")
+        try:
+            if type(raw) not in (int, str) or _ORDER_ID.fullmatch(str(raw)) is None:
+                raise ValueError("DNSE order id is not one.")
+            if _SYMBOL.fullmatch(str(row.get("symbol"))) is None:
+                raise ValueError("DNSE symbol is not one.")
+            state = wire.order_state(row, self._row_client_id(row), self._clean)
+            if not 0 <= state.filled_qty <= state.qty:
+                raise ValueError("DNSE filled quantity is not part of the order's.")
+        except (ArithmeticError, LookupError, TypeError, ValueError):
+            raise _unreadable_book() from None
+        return state
+
+    @staticmethod
+    def _created(row: dict[str, Any]) -> datetime:
+        try:
+            return wire.parse_time(row.get("createdDate"))
+        except (ValueError, OverflowError):
+            raise _unreadable_book() from None
 
     async def open_orders(self) -> list[OrderState]:
         """Today's NORMAL STOCK orders still open (UNKNOWN included), oldest first."""
@@ -1288,6 +1392,38 @@ class DnseBase(VenueBase):
             )
         )
         return checks
+
+
+def _unsettled(order: OrderRequest, reason: str, what: str) -> UnknownOrderState:
+    error = UnknownOrderState(
+        f"order '{order.client_order_id}' {what}. Check the order list at DNSE.",
+        client_order_id=order.client_order_id,
+    )
+    error.details["reason"] = reason
+    return error
+
+
+def _unreadable_book() -> VenueUnavailable:
+    return VenueUnavailable("DNSE's order book cannot be read. Retry later.")
+
+
+def _require_whole(payload: Any, page: int, before: int) -> None:
+    """Refuse a page of the order book after which an order could be missing.
+
+    ``before`` counts the orders of the earlier pages. DNSE says how many pages and orders there
+    are; without the number of pages a full page may have a next one.
+    """
+    listed = payload.get("orders") if isinstance(payload, dict) else None
+    if not isinstance(listed, list) or not all(isinstance(row, dict) for row in listed):
+        raise _unreadable_book()
+    pages = payload.get("totalPages", 1 if len(listed) < _ORDERS_PAGE_SIZE else None)
+    if type(pages) is not int or not 0 <= pages <= _MAX_BOOK_PAGES:
+        raise _unreadable_book()
+    if page + 1 < pages:
+        if not listed:
+            raise _unreadable_book()
+    elif payload.get("totalRecords", before + len(listed)) != before + len(listed):
+        raise _unreadable_book()
 
 
 def _is_stock(symbol: str) -> bool:
