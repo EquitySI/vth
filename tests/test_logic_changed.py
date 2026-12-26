@@ -293,6 +293,10 @@ def manifests() -> dict[str, dict[str, Any]]:
     return {name: json.loads((ROOT / name).read_text(encoding="utf-8")) for name in MANIFESTS}
 
 
+# The rules of the mobile app run with its own packages, from its own folder, and not by `make logic`.
+APART = {"apps/mobile/src/logic/logic.json"}
+
+
 def test_every_manifest_is_known_and_covers_files_that_exist() -> None:
     sys.path.insert(0, str(ROOT / "scripts"))
     try:
@@ -301,7 +305,9 @@ def test_every_manifest_is_known_and_covers_files_that_exist() -> None:
         sys.path.remove(str(ROOT / "scripts"))
     listed = git(ROOT, "ls-files", "-co", "--exclude-standard").splitlines()
     known = manifests()
-    assert sorted(known) == sorted(name for name in listed if Path(name).name == "logic.json")
+    found = {name for name in listed if Path(name).name == "logic.json"}
+    assert set(known) == found - APART
+    assert found >= APART
     for name, manifest in known.items():
         globs = globs_of(name, manifest["covered"])
         assert [g for g in globs if not any(matches(file, g) for file in listed)] == [], name
