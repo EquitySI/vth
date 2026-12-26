@@ -1,5 +1,6 @@
 """``chat`` commands: chat with coding agent CLI harnesses (Spec 29, Spec 28)."""
 
+import contextlib
 import dataclasses
 import os
 from pathlib import Path
@@ -914,14 +915,7 @@ def add(app: typer.Typer) -> None:
             else:
                 words = prompt_text.split()
                 title = " ".join(words[:6]) if words else "New chat"
-            sess = store.create_session(
-                harness=h_name,
-                model=selected_model,
-                title=title,
-                reasoning=selected_reasoning,
-                bot_id=bot,
-                schedule_id=schedule,
-            )
+            sess = None  # stored below, once nothing but the harness is left to start
         else:
             if existing is None:
                 raise ConfigError(f"Chat session '{session_id}' not found.")
@@ -983,10 +977,11 @@ def add(app: typer.Typer) -> None:
         home_env = harness_environment(h_name, h_cfg)
         if home_env:
             req_env = {**home_env, **(req_env or {})}
-        from vector_trading.services.chat.files import attachment_note, pictures_folder
-
-        pictures = str(pictures_folder(home, sess.id).resolve())
-        req_env = {**(req_env or {}), "VT_CHAT_PICTURES_DIR": pictures}
+        from vector_trading.services.chat.files import (
+            attachment_note,
+            pictures_folder,
+            remove_session_folder,
+        )
 
         # The block goes only into the harness prompt word and into context_json; the stored
         # message stays as typed (Spec 29 section 6.3).
@@ -997,12 +992,33 @@ def add(app: typer.Typer) -> None:
         if attached:
             sent_prompt = f"{sent_prompt}\n\n{attachment_note(attached)}"
         shown = {"attachments": [f.to_dict() for f in attached]} if attached else {}
-        asked = store.add_message(
-            sess.id,
-            role="user",
-            content=prompt_text,
-            context=page.to_record() if page is not None else None,
-        )
+
+        # Last, so a turn that ends before this leaves no empty session (Spec 32 section 8.7).
+        opened = sess is None
+        if sess is None:
+            sess = store.create_session(
+                harness=h_name,
+                model=selected_model,
+                title=title,
+                reasoning=selected_reasoning,
+                bot_id=bot,
+                schedule_id=schedule,
+            )
+        try:
+            pictures = str(pictures_folder(home, sess.id).resolve())
+            asked = store.add_message(
+                sess.id,
+                role="user",
+                content=prompt_text,
+                context=page.to_record() if page is not None else None,
+            )
+        except BaseException:
+            if opened:
+                with contextlib.suppress(Exception):
+                    store.delete_session(sess.id)
+                    remove_session_folder(home, sess.id)
+            raise
+        req_env = {**(req_env or {}), "VT_CHAT_PICTURES_DIR": pictures}
         if page is None:
             env.event("start", session=sess.to_dict(), **shown)
         else:
