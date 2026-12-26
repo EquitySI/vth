@@ -291,6 +291,9 @@ Desktop and web are one build with one feature set and one layout. A narrow brow
 PC feature set and changes only its layout (section 14.6). The tablet has the phone's feature set on
 a larger layout (section 15). "PC" below means desktop and web together.
 
+The welcome page and Settings, setup of the examples included, need a window of 1024 px or more: a
+narrower one opens Chat.
+
 ### 12.2 Feature table
 
 **Yes** is the full feature, **View** is reading only, **No** is absent. The tablet and phone columns

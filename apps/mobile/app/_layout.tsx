@@ -1,6 +1,6 @@
-import React from "react";
+import React, { useState } from "react";
 import { View } from "react-native";
-import { Stack, Redirect, useSegments } from "expo-router";
+import { Stack, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { ThemeProvider, useTheme } from "../src/theme/ThemeProvider";
 import { I18nProvider, useI18n } from "../src/i18n";
@@ -11,20 +11,23 @@ import { ShellShape } from "../src/screens/app-shell/ShellShape";
 import { AlertCountsProvider } from "../src/features/alerts/AlertCountsProvider";
 
 function RootNavigation() {
-  const { state } = useConnection();
+  const { state, pairing } = useConnection();
   const { colors } = useTheme();
   const { t } = useI18n();
   const segments = useSegments();
 
-  // The shape of the shell, not a spinner, while the connection is checked (Spec 16 section 17.6).
-  if (state === "checking") {
+  // The shape of the shell, not a spinner, until the first check answers (Spec 16 section 17.6). A later check leaves
+  // the navigator mounted: without it the open screen is lost, and a move to another route remounts the whole app.
+  const [checked, setChecked] = useState(false);
+  if (!checked && state !== "checking") {
+    setChecked(true);
+  }
+  if (!checked && state === "checking") {
     return <ShellShape />;
   }
 
-  const isPairRoute = segments[0] === "pair";
-  if (state === "unpaired" && !isPairRoute) {
-    return <Redirect href="/pair" />;
-  }
+  // Without a pairing Pair is the only screen there is, so nothing of the PC stays on the screen or behind it.
+  const paired = pairing !== null && state !== "unpaired" && state !== "unauthorized";
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -41,47 +44,49 @@ function RootNavigation() {
           },
         }}
       >
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Protected guard={paired}>
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen
+            name="alphas/index"
+            options={{
+              headerShown: true,
+              title: t.tabs.alphas,
+            }}
+          />
+          <Stack.Screen
+            name="alphas/[name]"
+            options={{
+              headerShown: true,
+              title: t.tabs.alphaDetail,
+            }}
+          />
+          <Stack.Screen
+            name="alerts"
+            options={{
+              headerShown: true,
+              title: t.alerts.title,
+            }}
+          />
+          <Stack.Screen
+            name="datasets/index"
+            options={{
+              headerShown: true,
+              title: t.tabs.datasets,
+            }}
+          />
+          <Stack.Screen
+            name="datasets/[id]"
+            options={{
+              headerShown: true,
+              title: t.tabs.datasetDetail,
+            }}
+          />
+        </Stack.Protected>
         <Stack.Screen
           name="pair"
           options={{
             headerShown: false,
             presentation: "modal",
-          }}
-        />
-        <Stack.Screen
-          name="alphas/index"
-          options={{
-            headerShown: true,
-            title: t.tabs.alphas,
-          }}
-        />
-        <Stack.Screen
-          name="alphas/[name]"
-          options={{
-            headerShown: true,
-            title: t.tabs.alphaDetail,
-          }}
-        />
-        <Stack.Screen
-          name="alerts"
-          options={{
-            headerShown: true,
-            title: t.alerts.title,
-          }}
-        />
-        <Stack.Screen
-          name="datasets/index"
-          options={{
-            headerShown: true,
-            title: t.tabs.datasets,
-          }}
-        />
-        <Stack.Screen
-          name="datasets/[id]"
-          options={{
-            headerShown: true,
-            title: t.tabs.datasetDetail,
           }}
         />
       </Stack>

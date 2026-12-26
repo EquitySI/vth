@@ -22,7 +22,7 @@ describe("appRouteOf: the link table of Spec 30 section 14.9", () => {
   it("maps /paper, a run and the home link", () => {
     expect(appRouteOf("/paper")).toEqual({ pathname: "/(tabs)/paper" });
     expect(appRouteOf("/runs/r_5a0b9c12")).toEqual({ pathname: "/(tabs)/runs/[id]", params: { id: "r_5a0b9c12" } });
-    expect(appRouteOf("/")).toEqual({ pathname: "/(tabs)/index" });
+    expect(appRouteOf("/")).toEqual({ pathname: "/(tabs)" });
   });
 
   it("returns null for any other link, so the row says Open this on the PC", () => {
