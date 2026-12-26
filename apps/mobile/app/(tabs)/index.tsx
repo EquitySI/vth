@@ -1,15 +1,9 @@
-import React from "react";
+import { useConnection } from "../../src/connection/provider";
 import { useOpenAddress } from "../../src/screens/app-shell/AppShell";
-import { Overview } from "../../src/screens/overview/Overview";
-import { HaltProvider, useHalt } from "../../src/screens/trading-shared/useHalt";
-import { useLiveApi } from "../../src/screens/trading-shared/useLiveApi";
+import { Feed } from "../../src/screens/feed/Feed";
 
-// Home: its live accounts get Halt back (NEXT-52). The sheet is the one Live and the account open.
-export default function HomeRoute() {
-  const halt = useHalt(useLiveApi());
-  return (
-    <HaltProvider value={halt}>
-      <Overview onOpen={useOpenAddress()} />
-    </HaltProvider>
-  );
+// The Feed: where the app starts. Another computer starts it afresh, so nothing of the one before is drawn.
+export default function FeedRoute() {
+  const { pairing } = useConnection();
+  return <Feed key={pairing?.deviceId} onOpen={useOpenAddress()} />;
 }

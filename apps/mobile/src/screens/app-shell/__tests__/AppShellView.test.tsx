@@ -1,235 +1,364 @@
-import { fireEvent, screen, within } from "@testing-library/react-native";
-import { Text } from "react-native";
-import { Screen } from "../../../design/primitives";
-import { renderIn, noop } from "../../../design/primitives/__tests__/harness";
-import type { ShellView } from "../../../design/contract/workspace";
-import { AppShellView, alertsBadge, appDestinations, appViews, badgeText, type AppShellViewProps, type ShellAlerts } from "../AppShellView";
+import { StyleSheet, type TextStyle, type ViewStyle } from "react-native";
+import { act, fireEvent, screen, within } from "@testing-library/react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { DEFAULT_PREFS, type AppPrefs, type PlaceId } from "../../../design/contract/appPrefs";
+import { FloatingBar, GroupList, Screen, Section, Skeleton } from "../../../design/primitives";
+import { tabLabelSize } from "../../../design/primitives/appshell";
+import { noop, renderIn } from "../../../design/primitives/__tests__/harness";
+import { accents, appTextScale, layout, space } from "../../../design/tokens/tokens";
+import { PrefsStore, prefsStore, useDevicePrefs } from "../../../prefs/store";
+import { AppPrefsProvider } from "../../shared/appPrefs";
+import { COMPUTERS, EDGES, Frame, LANDSCAPE, NOW_ISO, PHONE, TABLET, WORKSTATION, inEveryWay, type FrameProps } from "../../shared/__tests__/states";
+import { emptyState, fullState, loadingState } from "../../shared/state";
+import { AppShellView } from "../AppShellView";
+import { SchedulesPlace, UsagePlace } from "../PlainPlaces";
+import { APP_PLACES } from "../places";
 import { setWidth } from "./width";
 
-const CRITICAL: ShellAlerts = { unread: 5, worst: "critical" };
+const PAGE = "What is on the page";
 
-const SHELL: ShellView = {
-  server: { ok: true, version: "0.3.0" },
-  server_name: "workstation",
-  jobs: { running: 0, queued: 0 },
-  paper: { state: "none", session_id: null },
-  live: { live: 0, halted: 0, needs_auth: 1 },
-  accounts: [],
-  remote: { running: true, devices_active: 0, pending_codes: 0 },
-  alerts: { unread: 5, worst: "critical", newest: "al_5" },
-  update: null,
-  locale: "en",
-  theme: "auto",
-};
+const styleOf = (node: ReturnType<typeof screen.getByTestId>): ViewStyle & TextStyle => StyleSheet.flatten(node.props.style as ViewStyle & TextStyle) ?? {};
 
-async function draw(width: number, extra: Partial<AppShellViewProps> = {}) {
-  setWidth(width);
-  return renderIn(
-    <AppShellView
-      address="/"
-      onOpen={noop}
-      connection="connected"
-      serverName="workstation"
-      host="100.101.102.103:8765"
-      onRetry={noop}
-      hasAccount
-      needsAuth={1}
-      alerts={CRITICAL}
-      shell={SHELL}
-      theme="auto"
-      onTheme={noop}
-      {...extra}
-    >
-      <Screen title="Home" large host views>
-        <Text>Home body</Text>
-      </Screen>
-    </AppShellView>,
+/** A place with rows, as every place of the app draws itself. */
+function Page({ title = "Chats" }: { title?: string }) {
+  return (
+    <Screen title={title} large host dock={<FloatingBar search={{ label: "Search", value: "", onChange: noop }} />}>
+      <Section label={title}>
+        <GroupList label={title} rows={[{ id: "a", title: PAGE, onPress: noop }]} />
+      </Section>
+    </Screen>
   );
 }
 
-/** The text of the buttons of a bar, in order, as a person reads them (a count after the name is left out). */
-function namesIn(bar: Parameters<typeof within>[0]): string[] {
-  return within(bar)
+const draw = (width: number, props: Partial<FrameProps> = {}, locale: "en" | "vi" = "en") => {
+  setWidth(width);
+  return renderIn(
+    <Frame address="/chat" {...props}>
+      {props.children ?? <Page />}
+    </Frame>,
+    "light",
+    locale,
+  );
+};
+
+const nav = () => screen.getByLabelText(/^(Main navigation|Điều hướng chính)$/);
+const namesIn = (bar: Parameters<typeof within>[0]) =>
+  within(bar)
     .getAllByRole("button")
-    .map(
-      (button) =>
-        button.props.accessibilityLabel ??
-        within(button)
-          .queryAllByText(/./)
-          .map((node) => String(node.props.children))
-          .join(" ")
-          .replace(/ \d.*$/, "")
-          .trim(),
+    .map((button) =>
+      within(button)
+        .getAllByText(/./)
+        .map((node) => String(node.props.children))
+        .join(" "),
     );
-}
+const openPlaces = () =>
+  within(nav())
+    .getAllByRole("button")
+    .filter((button) => button.props.accessibilityState?.selected)
+    .map((button) => within(button).getByText(/./).props.children);
 
-afterEach(() => {
-  setWidth(390);
+const EIGHT = ["Feed", "Agents", "Chats", "Live", "Activity", "Schedules", "Usage", "Settings"];
+const EIGHT_VI = ["Bảng tin", "Agent", "Chat", "Live", "Hoạt động", "Lịch chạy", "Mức dùng", "Cài đặt"];
+
+/** What this device's person picked. */
+const prefer = (part: Partial<AppPrefs>) => act(async () => prefsStore.change(part));
+
+afterEach(async () => {
+  setWidth(PHONE);
+  await prefer(DEFAULT_PREFS);
 });
 
-describe("the destinations of the app", () => {
-  it("has Home, Research, Live and Bots, and Alerts is not one of them", () => {
-    expect(appDestinations(null).map((destination) => destination.id)).toEqual(["home", "research", "live", "bots"]);
+// One test for each state of the shell in the design that this package draws. The states of the Computers sheet come with
+// several computers.
+describe("app-shell", () => {
+  const frame = (props: Partial<FrameProps> = {}) => (
+    <Frame address="/chat" {...props}>
+      {props.children ?? <Page />}
+    </Frame>
+  );
+
+  it("app-shell ready", async () => {
+    await inEveryWay(frame({ address: "/" }), ({ width, locale }) => {
+      const names = locale === "vi" ? EIGHT_VI : EIGHT;
+      expect(namesIn(nav())).toEqual(width === PHONE ? [...names.slice(0, 4), locale === "vi" ? "Thêm" : "More"] : [...names, locale === "vi" ? "Sắp xếp" : "Arrange"]);
+      expect(openPlaces()).toEqual([names[0]]);
+      expect(screen.getByRole("button", { name: locale === "vi" ? "workstation, Đã kết nối" : "workstation, Connected" })).toBeTruthy();
+    }, { data: [PAGE] });
   });
 
-  it("badges Home with the unread count in the colour of the worst severity", () => {
-    expect(appDestinations(CRITICAL)[0]).toMatchObject({ badge: "5", badgeLabel: "unread alerts, worst critical", badgeTone: "danger" });
-    expect(alertsBadge({ unread: 2, worst: "warning" }, false).badgeTone).toBe("warning");
-    expect(alertsBadge({ unread: 2, worst: "info" }, false).badgeTone).toBe("info");
+  it("app-shell loading", async () => {
+    const page = (
+      <Screen title="Chats" large host>
+        <Skeleton label="Loading the Feed" shape="grouped" rows={5} />
+      </Screen>
+    );
+    await inEveryWay(frame({ computers: loadingState(), children: page }), ({ locale }) => {
+      expect(screen.getByRole("button", { name: locale === "vi" ? "Đang kết nối" : "Connecting" })).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
   });
 
-  it("draws a dimmed count in no colour, named last count, and no badge at 0 or without alerts", () => {
-    expect(alertsBadge(CRITICAL, true)).toMatchObject({ badgeTone: "muted", badgeLabel: "unread alerts, worst critical, last count" });
-    expect(alertsBadge({ unread: 0, worst: null }, false)).toEqual({});
-    expect(alertsBadge(null, false)).toEqual({});
+  it("app-shell empty", async () => {
+    await inEveryWay(frame({ computers: emptyState([], NOW_ISO) }), ({ locale }) => {
+      expect(screen.getByRole("button", { name: locale === "vi" ? "Chưa ghép nối" : "Not paired" })).toBeTruthy();
+    }, { data: [PAGE] });
   });
 
-  it("caps a count at 99+", () => {
-    expect(badgeText(99)).toBe("99");
-    expect(badgeText(100)).toBe("99+");
-    expect(alertsBadge({ unread: 124, worst: "warning" }, false).badge).toBe("99+");
+  it("app-shell error", async () => {
+    await inEveryWay(frame({ connection: "unreachable" }), ({ locale }) => {
+      expect(screen.getByText(locale === "vi" ? /workstation tại 100\.101\.102\.103:8765/ : "Cannot reach workstation at 100.101.102.103:8765")).toBeTruthy();
+      expect(screen.getByRole("button", { name: locale === "vi" ? "Thử lại" : "Retry" })).toBeTruthy();
+      expect(screen.getByText(PAGE)).toBeTruthy();
+    }, { data: [PAGE] });
   });
 
-  it("gives each destination the views the app has: no PC-only view, Accounts only with an account", () => {
-    expect(appViews("home", true)).toEqual([]);
-    expect(appViews("live", true).map((view) => [view.label, view.address])).toEqual([
-      ["Live", "/trading"],
-      ["Paper", "/paper"],
-      ["Accounts", "/connectors"],
-    ]);
-    expect(appViews("live", false).map((view) => view.label)).toEqual(["Live", "Paper"]);
-    expect(appViews("research", true).map((view) => view.label)).toEqual(["Alphas", "Runs", "Data"]);
-    expect(appViews("bots", true).map((view) => view.label)).toEqual(["Bots", "Chat"]);
-    expect(appViews("system", true)).toEqual([]);
+  it("app-shell slow", async () => {
+    await inEveryWay(frame({ connection: "reconnecting" }), ({ locale }) => {
+      expect(screen.getByText(locale === "vi" ? "Đang kết nối lại workstation..." : "Reconnecting to workstation...")).toBeTruthy();
+      expect(screen.getByText(PAGE)).toBeTruthy();
+    }, { data: [PAGE] });
+  });
+
+  it("app-shell large", async () => {
+    const name = "workstation-in-the-office-on-the-third-floor-east-wing";
+    await inEveryWay(frame({ computers: fullState([{ ...WORKSTATION, name }], NOW_ISO) }), () => {
+      expect(screen.getByText(name).props.numberOfLines).toBe(1);
+    }, { data: [PAGE, name] });
+  });
+
+  it("app-shell more-open", async () => {
+    await inEveryWay(frame({ address: "/", more: true }), ({ width, locale }) => {
+      const sheet = within(screen.getByTestId("bottom-sheet"));
+      const en = locale === "en";
+      expect(sheet.getByRole("header").props.children).toBe(width === PHONE ? (en ? "More" : "Thêm") : en ? "Arrange" : "Sắp xếp");
+      expect(sheet.getByText(width === PHONE ? (en ? "In the bar" : "Trên thanh") : en ? "Over the line" : "Trên vạch")).toBeTruthy();
+      expect(sheet.getByText(en ? "Always first" : "Luôn ở đầu")).toBeTruthy();
+      expect(sheet.getAllByRole("button", { name: en ? /^Move .* up$/ : /^Chuyển .* lên$/ })).toHaveLength(7);
+      expect(sheet.getByRole("button", { name: en ? "Reset the order" : "Đặt lại thứ tự" })).toBeTruthy();
+      expect(sheet.getByRole("button", { name: en ? "Done" : "Xong" })).toBeTruthy();
+    }, { data: [PAGE] });
+  });
+
+  it("app-shell more-reordered", async () => {
+    const tabs: PlaceId[] = ["feed", "chats", "usage", "live", "agents", "settings", "activity", "schedules"];
+    await inEveryWay(frame({ address: "/usage", more: true, prefs: { tabs } }), ({ width, locale }) => {
+      const names = tabs.map((id) => (locale === "vi" ? EIGHT_VI : EIGHT)[Object.keys(APP_PLACES).indexOf(id)]);
+      expect(namesIn(nav()).slice(0, width === PHONE ? 4 : 8)).toEqual(names.slice(0, width === PHONE ? 4 : 8));
+      expect(openPlaces()).toEqual([locale === "vi" ? "Mức dùng" : "Usage"]);
+    }, { data: [PAGE] });
+  });
+
+  it("app-shell more-dragging", async () => {
+    const tabs: PlaceId[] = ["feed", "agents", "activity", "chats", "live", "schedules", "usage", "settings"];
+    await inEveryWay(frame({ address: "/", more: true, prefs: { tabs }, dragged: "activity" }), () => {
+      const held = styleOf(screen.getByTestId("row-activity"));
+      const other = styleOf(screen.getByTestId("row-chats"));
+      expect(held.zIndex).toBe(1);
+      expect(held.elevation).toBeGreaterThan(0);
+      expect(other.zIndex).toBe(0);
+    }, { data: [PAGE] });
+  });
+
+  it("app-shell place-in-more", async () => {
+    await inEveryWay(frame({ address: "/activity" }), ({ width, locale }) => {
+      const [more, activity] = locale === "vi" ? ["Thêm", "Hoạt động"] : ["More", "Activity"];
+      expect(openPlaces()).toEqual([width === PHONE ? more : activity]);
+    }, { data: [PAGE] });
+  });
+
+  it("app-shell offline", async () => {
+    await inEveryWay(frame({ connection: "offline" }), ({ locale }) => {
+      expect(screen.getByText(locale === "vi" ? "Thiết bị không có mạng" : "No network on this device")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /^(Retry|Thử lại)$/ })).toBeNull();
+    }, { data: [PAGE] });
+  });
+
+  it.each(["compact", "roomy"] as const)("app-shell density-%s", async (density) => {
+    await prefer({ density });
+    await inEveryWay(frame(), async () => {
+      const row = await screen.findByRole("button", { name: PAGE });
+      expect(styleOf(row).minHeight).toBe(density === "compact" ? 44 : 64);
+    }, { data: [PAGE] });
+  });
+
+  it.each(["small", "largest"] as const)("app-shell text-%s", async (textSize) => {
+    await prefer({ textSize });
+    await inEveryWay(frame(), async () => {
+      const title = screen.getByText(PAGE);
+      expect(styleOf(title).fontSize).toBe(Math.round(16 * appTextScale[textSize]));
+      // The names in the bar grow no further than the bar has room for.
+      const label = within(nav()).getByText("Live");
+      expect(styleOf(label).fontSize).toBeLessThanOrEqual(13);
+    }, { data: [PAGE] });
+  });
+
+  it.each(["violet", "teal", "pink", "graphite"] as const)("app-shell accent-%s", async (accent) => {
+    await prefer({ accent });
+    const link = (
+      <Screen title="Chats" large host>
+        <Section label="Chats" link={{ label: "See all", onPress: noop }}>
+          {null}
+        </Section>
+      </Screen>
+    );
+    await inEveryWay(frame({ children: link }), ({ locale }) => {
+      expect(styleOf(screen.getByText(locale === "vi" ? "Xem tất cả" : "See all")).color).toBe(accents[accent].light.text);
+    });
+  });
+
+  it("app-shell web-only", async () => {
+    await inEveryWay(frame({ address: "/runs/r_1" }), () => {
+      // A page without a place of its own marks none.
+      expect(openPlaces()).toEqual([]);
+    }, { data: [PAGE] });
   });
 });
 
-describe("the tab bar under 700 points", () => {
-  it("shows Menu, Home, Research, Live and Bots, in that order", async () => {
-    await draw(390);
-    const bar = screen.getByLabelText("Main navigation");
-    expect(namesIn(bar)).toEqual(["Menu", "Home", "Research", "Live", "Bots"]);
+describe("the tab bar and the side rail", () => {
+  it.each([PHONE, 699])("has the first four places and More at %s pt", async (width) => {
+    await draw(width);
+    expect(namesIn(nav())).toEqual(["Feed", "Agents", "Chats", "Live", "More"]);
   });
 
-  it("names the Home tab with its count and the worst severity", async () => {
-    await draw(390);
-    expect(screen.getByRole("button", { name: /^Home.*5 unread alerts, worst critical/ })).toBeTruthy();
+  it.each([700, TABLET, LANDSCAPE])("has every place at %s pt, a line after the fourth, and Arrange at its foot", async (width) => {
+    await draw(width);
+    expect(namesIn(nav())).toEqual([...EIGHT, "Arrange"]);
+    expect(namesIn(screen.getByTestId("rail-more"))).toEqual(EIGHT.slice(4));
   });
 
-  it("marks the tab the open view belongs to", async () => {
-    await draw(390, { address: "/datasets/binance_spot_1m" });
-    expect(screen.getByRole("button", { name: "Research" }).props.accessibilityState).toMatchObject({ selected: true });
-    expect(screen.getByRole("button", { name: /^Home/ }).props.accessibilityState).toMatchObject({ selected: false });
-  });
-
-  it("marks no tab on a page of the system menu", async () => {
-    await draw(390, { address: "/settings" });
-    expect(screen.getByRole("button", { name: "Research" }).props.accessibilityState).toMatchObject({ selected: false });
-  });
-
-  it("opens a tab at the address given for it, else at its first view", async () => {
+  it("opens a place at its address", async () => {
     const onOpen = jest.fn();
-    await draw(390, { onOpen, tabs: { research: "/research", live: "/live" } });
-    await fireEvent.press(screen.getByRole("button", { name: "Research" }));
-    await fireEvent.press(screen.getByRole("button", { name: "Live" }));
-    await fireEvent.press(screen.getByRole("button", { name: "Bots" }));
-    expect(onOpen.mock.calls).toEqual([["/research"], ["/live"], ["/bots"]]);
+    await draw(TABLET, { onOpen });
+    for (const name of EIGHT) {
+      await fireEvent.press(within(nav()).getByRole("button", { name }));
+    }
+    expect(onOpen.mock.calls.flat()).toEqual(["/", "/agents", "/chat", "/live", "/activity", "/agents/schedules", "/usage", "/settings"]);
   });
 
-  it("has no bell in the bar: the Home screen draws it in its header", async () => {
-    await draw(390);
-    expect(screen.queryByRole("button", { name: /^Alerts/ })).toBeNull();
-  });
-
-  it("draws the connection banner of its state above the page, and Retry asks again", async () => {
-    const onRetry = jest.fn();
-    await draw(390, { connection: "unreachable", onRetry });
-    expect(screen.getByText("Cannot reach workstation at 100.101.102.103:8765")).toBeTruthy();
-    await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
-    expect(onRetry).toHaveBeenCalled();
-  });
-
-  it("leaves the banner to the caller when it says so", async () => {
-    await draw(390, { connection: "unreachable", banner: null });
-    expect(screen.queryByText(/Cannot reach/)).toBeNull();
-  });
-
-  it("says the PC's name and its state under the large title", async () => {
-    await draw(390);
-    expect(screen.getByText("workstation")).toBeTruthy();
-    expect(screen.getByText(/Connected/)).toBeTruthy();
-  });
-});
-
-describe("the side rail from 700 points", () => {
-  it("lists Home, Research, Live and Bots at its top, then the bell and Menu at its bottom", async () => {
+  it("leads from the line under the title to the paired computers", async () => {
     const onOpen = jest.fn();
-    await draw(768, { onOpen });
-    const rail = screen.getByLabelText("Main navigation");
-    expect(namesIn(rail)).toEqual(["Home", "Research", "Live", "Bots", "Alerts, 5 unread, worst critical", "Menu"]);
-    await fireEvent.press(within(rail).getByRole("button", { name: "Alerts, 5 unread, worst critical" }));
-    expect(onOpen).toHaveBeenCalledWith("/alerts");
+    await draw(PHONE, { onOpen });
+    await fireEvent.press(screen.getByRole("button", { name: "workstation, Connected" }));
+    expect(onOpen).toHaveBeenCalledWith("/computers");
   });
 
-  it("has no bell when the PC lacks alerts", async () => {
-    await draw(768, { alerts: null });
-    expect(screen.queryByRole("button", { name: /^Alerts/ })).toBeNull();
-  });
-
-  it("dims the bell with the last count while the link is down", async () => {
-    await draw(768, { alertsDimmed: true });
-    expect(screen.getByRole("button", { name: "Alerts, 5 unread, worst critical, last count" })).toBeTruthy();
-  });
-
-  it("draws the tab's views as a row at the top for a page the shell does not know draws them", async () => {
-    await draw(768, { address: "/runs", viewsUnder: false });
-    expect(screen.getAllByLabelText("Research views").length).toBeGreaterThan(0);
+  it.each(["en", "vi"] as const)("has names that fit five beside each other at 320 to 411 pt, at every text size (%s)", (locale) => {
+    const names = [...(locale === "vi" ? EIGHT_VI : EIGHT), locale === "vi" ? "Thêm" : "More"];
+    for (const textScale of Object.values(appTextScale)) {
+      for (const fontScale of [1, 1.3, 2, 3.1]) {
+        const { fontSize, maxFontSizeMultiplier } = tabLabelSize(textScale, fontScale);
+        const drawn = Math.round(fontSize * textScale) * Math.min(fontScale, maxFontSizeMultiplier);
+        expect(drawn).toBeLessThanOrEqual(13);
+        for (const width of [320, 360, 390, 411]) {
+          // A bold letter of the system font is 0.56 of its size wide on average; a name takes two lines before it is cut.
+          const longest = Math.max(...names.flatMap((name) => name.split(" ")).map((word) => word.length * 0.56 * drawn));
+          expect(longest).toBeLessThanOrEqual(Math.max(width / 5, 0) + 2);
+        }
+      }
+    }
   });
 });
 
-describe("the system menu", () => {
-  const openMenu = async (extra: Partial<AppShellViewProps> = {}) => {
-    const result = await draw(390, extra);
-    await fireEvent.press(screen.getByRole("button", { name: /Menu/ }));
-    return result;
+describe("More", () => {
+  const onOpen = jest.fn();
+  function OnThisDevice({ store }: { store: PrefsStore }) {
+    return (
+      <AppPrefsProvider value={useDevicePrefs(store)}>
+        <AppShellView address="/chat" onOpen={onOpen} link={{ connection: "connected", onRetry: noop }} computers={fullState([...COMPUTERS], NOW_ISO)} current={WORKSTATION.id}>
+          <Page />
+        </AppShellView>
+      </AppPrefsProvider>
+    );
+  }
+  /** The app as it starts: the store reads what the device kept. */
+  const start = async () => {
+    const store = new PrefsStore();
+    await renderIn(<OnThisDevice store={store} />);
+    await act(async () => store.load());
   };
+  const press = (name: string) => fireEvent.press(screen.getByRole("button", { name }));
 
-  it("opens a sheet with the PC and its version, Settings, Theme and, with an update, Update", async () => {
-    await openMenu({ shell: { ...SHELL, update: { current: "0.3.0", latest: "0.4.0", available: true } } });
-    expect(screen.getByText("workstation · vth 0.3.0")).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: "Settings" })).toBeTruthy();
-    for (const theme of ["Auto", "Light", "Dark"]) {
-      expect(screen.getByRole("menuitem", { name: theme })).toBeTruthy();
-    }
-    expect(screen.getByRole("menuitem", { name: "Update to 0.4.0" })).toBeTruthy();
+  beforeEach(async () => {
+    onOpen.mockClear();
+    await AsyncStorage.clear();
   });
 
-  it("has no Design review aid, and none of the PC's pages", async () => {
-    await openMenu();
-    expect(screen.queryByText("Design review aid")).toBeNull();
-    expect(screen.queryByText("Slow answers")).toBeNull();
-    for (const page of ["Devices", "Connections", "Plugins", "Tutorial", "Command palette"]) {
-      expect(screen.queryByRole("menuitem", { name: page })).toBeNull();
-    }
+  it("puts a place in order with its buttons, the bar follows at once, and a restart keeps it", async () => {
+    await start();
+    await press("More");
+    await press("Move Activity up");
+    expect(namesIn(nav())).toEqual(["Feed", "Agents", "Chats", "Activity", "More"]);
+    await press("Move Chats up");
+    await press("Done");
+    expect(screen.queryByTestId("bottom-sheet")).toBeNull();
+    expect(namesIn(nav())).toEqual(["Feed", "Chats", "Agents", "Activity", "More"]);
+
+    await screen.unmount();
+    await start();
+    expect(namesIn(nav())).toEqual(["Feed", "Chats", "Agents", "Activity", "More"]);
   });
 
-  it("opens Settings, and changes the theme", async () => {
+  it("keeps the Feed first: it has no buttons, and nothing goes above it", async () => {
+    await start();
+    await press("More");
+    expect(screen.queryByRole("button", { name: "Move Feed down" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Move Agents up" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move Settings down" })).toBeDisabled();
+  });
+
+  it("puts the order back with Reset", async () => {
+    await start();
+    await press("More");
+    await press("Move Live up");
+    await press("Reset the order");
+    expect(namesIn(nav())).toEqual(["Feed", "Agents", "Chats", "Live", "More"]);
+  });
+
+  it("opens a place and closes", async () => {
+    await start();
+    await press("More");
+    await fireEvent.press(within(screen.getByTestId("bottom-sheet")).getByRole("button", { name: "Usage" }));
+    expect(onOpen).toHaveBeenCalledWith("/usage");
+    expect(screen.queryByTestId("bottom-sheet")).toBeNull();
+  });
+});
+
+describe("the edges of the device", () => {
+  it("keeps the bar of a phone above the home indicator and the page inside its sides", async () => {
+    await draw(PHONE);
+    expect(styleOf(nav()).paddingBottom).toBe(EDGES.bottom);
+    expect(styleOf(screen.getByTestId("shell-page"))).toMatchObject({ paddingLeft: EDGES.left, paddingRight: EDGES.right });
+  });
+
+  it("keeps the rail and the page of a tablet inside every edge", async () => {
+    await draw(LANDSCAPE);
+    expect(styleOf(nav())).toMatchObject({ paddingBottom: space[3] + EDGES.bottom, width: layout.appRail + EDGES.left });
+    expect(styleOf(screen.getByTestId("shell-page"))).toMatchObject({ paddingBottom: EDGES.bottom, paddingRight: EDGES.right });
+  });
+});
+
+describe("the places without a screen of their own yet", () => {
+  it("Schedules leads to the agents", async () => {
     const onOpen = jest.fn();
-    const onTheme = jest.fn();
-    await openMenu({ onOpen, onTheme });
-    await fireEvent.press(screen.getByRole("menuitem", { name: "Dark" }));
-    expect(onTheme).toHaveBeenCalledWith("dark");
+    await inEveryWay(
+      <Frame address="/agents/schedules">
+        <SchedulesPlace onOpen={onOpen} />
+      </Frame>,
+      async ({ locale }) => {
+        await fireEvent.press(screen.getByRole("button", { name: locale === "vi" ? "Mở Agent" : "Open Agents" }));
+        expect(onOpen).toHaveBeenLastCalledWith("/agents");
+      },
+    );
   });
 
-  it("opens Settings from its item and from Update", async () => {
-    const onOpen = jest.fn();
-    await openMenu({ onOpen });
-    await fireEvent.press(screen.getByRole("menuitem", { name: "Settings" }));
-    expect(onOpen).toHaveBeenCalledWith("/settings");
-  });
-
-  it("opens again, open, when its key changes", async () => {
-    await draw(390, { menuKey: 1, menuOpen: true });
-    expect(screen.getByRole("menuitem", { name: "Settings" })).toBeTruthy();
+  it("Usage says it is not available yet", async () => {
+    await inEveryWay(
+      <Frame address="/usage">
+        <UsagePlace />
+      </Frame>,
+      ({ locale }) => {
+        expect(screen.getByRole("header", { name: locale === "vi" ? "Chưa có" : "Not available yet" })).toBeTruthy();
+      },
+    );
   });
 });

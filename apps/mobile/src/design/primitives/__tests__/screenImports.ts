@@ -2,7 +2,6 @@
 // run time by imports.test.tsx) and the types (checked by the compiler, since this file imports each one).
 import type {
   BadgeProps,
-  BadgeTone,
   BarStat,
   BlockRow,
   ChartPoint,
@@ -47,7 +46,6 @@ import type {
 export const VALUES: readonly string[] = [
   "ActionBar",
   "Adaptive",
-  "AlertBell",
   "AppPage",
   "AppShell",
   "Badge",
@@ -72,7 +70,6 @@ export const VALUES: readonly string[] = [
   "CodeView",
   "Columns",
   "Composer",
-  "ContextChip",
   "CopyCode",
   "DataGrid",
   "DaySeparator",
@@ -80,10 +77,8 @@ export const VALUES: readonly string[] = [
   "DeviceProvider",
   "Dialog",
   "DiffTable",
-  "Disclosure",
   "Divider",
   "DockCard",
-  "DockFrame",
   "Dot",
   "EmptyState",
   "FactList",
@@ -116,6 +111,7 @@ export const VALUES: readonly string[] = [
   "PaneProvider",
   "Panes",
   "Parts",
+  "PaneHint",
   "Popover",
   "PopoverList",
   "PopoverNote",
@@ -123,8 +119,8 @@ export const VALUES: readonly string[] = [
   "PriceChart",
   "ProgressBar",
   "ReplyBar",
-  "ReplyMessage",
   "RichText",
+  "ReorderList",
   "RowList",
   "RowSwitch",
   "RunLegend",
@@ -174,7 +170,6 @@ export const VALUES: readonly string[] = [
   "ToolbarSearch",
   "TopBar",
   "UpdatingMark",
-  "UserMessage",
   "WideButton",
   "WindowFrame",
   "Workspace",
@@ -188,7 +183,6 @@ export const VALUES: readonly string[] = [
 /** Every type name above, used once, so that an unused import is still an import the compiler resolves. */
 export type ImportedTypes = [
   BadgeProps,
-  BadgeTone,
   BarStat,
   BlockRow,
   ChartPoint,

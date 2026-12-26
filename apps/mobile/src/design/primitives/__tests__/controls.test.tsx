@@ -89,9 +89,6 @@ describe("a slot that takes a node", () => {
         <kit.Dialog title="Delete" actions={null} onClose={noop} note="This cannot be undone.">
           Delete this alpha?
         </kit.Dialog>
-        <kit.Disclosure summary="Sent with it" defaultOpen>
-          the page
-        </kit.Disclosure>
         <kit.RowList label="Rows" items={[{ id: "a", primary: "A", trailing: "2 h", below: "details", action: "act" }]} />
         <kit.SettingRow label="Name">a value</kit.SettingRow>
         <kit.Sheet label="Rules" summary="three rules">
@@ -99,7 +96,7 @@ describe("a slot that takes a node", () => {
         </kit.Sheet>
       </>,
     );
-    for (const words of ["Create one with New bot.", "Delete this alpha?", "This cannot be undone.", "the page", "2 h", "details", "act", "a value", "three rules", "read them"]) {
+    for (const words of ["Create one with New bot.", "Delete this alpha?", "This cannot be undone.", "2 h", "details", "act", "a value", "three rules", "read them"]) {
       expect([words, screen.queryAllByText(words, { includeHiddenElements: true }).length > 0]).toEqual([words, true]);
     }
   });

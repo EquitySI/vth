@@ -1,7 +1,7 @@
 import { ApiError } from "../../design/contract/common";
 import { botsPc, withStreams } from "../../screens/bots/__tests__/pc";
 import { failure } from "../../screens/runs/__tests__/pc";
-import { createBotsApi, createChatReads, engineOf, runScheduleNow } from "../bots";
+import { createBotsApi, engineOf, runScheduleNow } from "../bots";
 
 // The reads and the few writes of the Bots tab and Chat: each is a call of the phone's allow-list (Spec 30 section
 // 4.1), and each answer takes the shape of the design's contract.
@@ -89,7 +89,6 @@ describe("one bot", () => {
     await api.schedules("analyst");
     await api.schedule("analyst", "morning");
     await api.setEnabled("analyst", "morning", false);
-    await createChatReads(pc.transport).view("s_analyst");
 
     expect(pc.sent().filter((argv) => !ALLOWED.includes(wordsOf(argv)) && !ALLOWED.includes(argv.slice(0, 2).join(" ")))).toEqual([]);
   });
@@ -177,78 +176,11 @@ describe("schedules", () => {
   });
 });
 
-describe("chat", () => {
-  it("reads the list, the bots and the harnesses; it opens no chat the person did not ask for", async () => {
-    const pc = botsPc();
-
-    const view = await createChatReads(pc.transport).view(null);
-
-    expect(pc.sent().map(wordsOf).sort()).toEqual(["bots list", "chat harnesses list", "chat sessions list"]);
-    expect(view.active).toBeNull();
-    expect(view.sessions).toHaveLength(4);
-    expect(view.bots.map((bot) => [bot.id, (bot as { engine?: string | null }).engine])).toContainEqual(["scout", "claude · sonnet"]);
-    expect(view.harnesses.map((entry) => [entry.name, entry.ready])).toEqual([["codex", false], ["claude", true], ["gemini", true]]);
-    expect(view.harnesses[0]?.reason).toBe("Not detected on the PC");
-  });
-
-  it("opens the chat that was asked for with its messages", async () => {
-    const pc = botsPc();
-
-    const view = await createChatReads(pc.transport).view("s_scout_new");
-
-    expect(pc.sent()).toContainEqual(["chat", "sessions", "show", "--", "s_scout_new"]);
-    expect(view.active?.session.id).toBe("s_scout_new");
-    expect(view.active?.messages.map((entry) => [entry.id, entry.role])).toEqual([["m_1", "user"], ["m_2", "assistant"]]);
-    expect(view.harness_ready).toBe(true);
-    expect(view.page_contexts).toEqual([]);
-  });
-
-  it("searches the messages and gives each hit its chat's bot and time", async () => {
-    const pc = botsPc();
-    const reads = createChatReads(pc.transport);
-    await reads.view(null);
-
-    const hits = await reads.search("sharpe");
-
-    expect(pc.sent().at(-1)).toEqual(["chat", "search", "--limit", "50", "--", "sharpe"]);
-    expect(hits).toHaveLength(1);
-    expect(hits[0]).toMatchObject({ session_id: "s_analyst", title: "Sharpe check", bot_id: "analyst" });
-    expect(hits[0]?.snippet).toContain("sharpe ratio is 1.4");
-  });
-
-  it("starts a chat with a bot, or a plain chat with a harness: one call, no other flag", async () => {
-    const pc = botsPc();
-    const reads = createChatReads(pc.transport);
-
-    const withBot = await reads.newSession({ bot_id: "scout", harness: null });
-    const plain = await reads.newSession({ bot_id: null, harness: "claude" });
-
-    expect(pc.sent().filter((argv) => argv[2] === "new")).toEqual([
-      ["chat", "sessions", "new", "--bot", "scout"],
-      ["chat", "sessions", "new", "--harness", "claude"],
-    ]);
-    expect(withBot.bot_id).toBe("scout");
-    expect(plain.bot_id).toBeNull();
-  });
-
-  it("renames and deletes with the commands of today", async () => {
-    const pc = botsPc({ "chat sessions rename": { id: "s_plain", title: "Renamed", harness: "claude", model: "sonnet", updated_at: new Date().toISOString(), message_count: 2, bot_id: null }, "chat sessions delete": { id: "s_plain", deleted: true } });
-    const reads = createChatReads(pc.transport);
-
-    const renamed = await reads.rename("s_plain", "Renamed");
-    const removed = await reads.remove("s_plain");
-
-    expect(renamed.title).toBe("Renamed");
-    expect(removed).toEqual({ id: "s_plain", deleted: true });
-  });
-});
-
 describe("an id that would be read as a flag", () => {
   it("is refused before anything is sent", async () => {
     const pc = botsPc();
 
     await expect(createBotsApi(pc.transport).chatOf("--harness")).rejects.toMatchObject({ view: { code: "USAGE" } });
-    await expect(createChatReads(pc.transport).newSession({ bot_id: "-x", harness: null })).rejects.toMatchObject({ view: { code: "USAGE" } });
     expect(pc.run).not.toHaveBeenCalled();
   });
 });

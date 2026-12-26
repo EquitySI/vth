@@ -170,6 +170,11 @@ export const argv = {
     return ["chat", "sessions", "delete", "--", id];
   },
 
+  /** A new Home for an agent; `home` is the one it replaces, so a renewal that comes late changes nothing. */
+  chatSessionsRenew(bot: string, home: string): string[] {
+    return ["chat", "sessions", "renew", "--bot", bot, "--if-home", home];
+  },
+
   chatSendNew(
     text: string,
     options?: { harness?: string; model?: string; reasoning?: string; bot?: string }

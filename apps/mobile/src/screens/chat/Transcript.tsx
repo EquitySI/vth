@@ -1,94 +1,91 @@
-import type { ChatContext } from "../../design/contract/chat";
-import { ContextChip, DaySeparator, Disclosure, ReplyMessage, RichText, Stack, Text, UserMessage } from "../../design/primitives";
-import { formatCount, plural } from "../shared/format";
-import { NBSP, clockText, dayLabel, receiptText, sameDay, type TurnReceipt } from "./format";
+import type { ReactNode } from "react";
+import type { ChatBotChoice } from "../../design/contract/chat";
+import type { AgentRef, ToolItem } from "../../design/contract/chatStream";
+import { AgentMessage, Avatar, ErrorRow, NoticeLine, OutputMessage, ReasoningRow, RichText, ToolCall, ToolFold, Transcript, UserBubble } from "../../design/primitives";
+import { clockText, durationText } from "./format";
+import { announceOf, rowsOf, type ChatItem } from "./rows";
 
-// The messages of a conversation, for the Chat page and the Bot Dock: the person's in a bubble with the page that
-// went with it, the bot's as plain text with its time (and, for a turn this window streamed, how long it took and
-// what it used), and a separator where the day changes.
+// The rows of a chat (rows.ts) as they are drawn: what the person wrote, what the agent thought, did, asked and answered.
 
-export interface TranscriptMessage {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  created_at: string;
-  context: ChatContext | null;
-}
-
-export interface TranscriptProps {
-  messages: readonly TranscriptMessage[];
+export interface ChatTranscriptProps {
+  items: readonly ChatItem[];
   /** Who answers. */
   author: string;
+  agents: readonly ChatBotChoice[];
   now: Date;
-  /** Go to a page a chip or a reply names. */
-  onNavigate?: ((address: string) => void) | undefined;
-  /** The turns this window streamed, by the reply's id. */
-  receipts?: Readonly<Record<string, TurnReceipt>> | undefined;
-  /** The message whose sent context is drawn open. */
-  openSent?: string | undefined;
+  /** Open what a reply or a card names. */
+  onOpen: (address: string) => void;
+  onRetry: (again: NonNullable<ChatItem["again"]>) => void;
+  onSwitch: () => void;
+  /** An answer is being written here. */
+  busy: boolean;
+  tail?: ReactNode;
+  empty?: ReactNode;
 }
 
-/** "420 bytes to claude · nothing redacted": what left the computer with the message. */
-export function sentLine(context: ChatContext): string {
-  const redacted = context.redacted === 0 ? "nothing redacted" : `${plural(context.redacted, "value")} redacted`;
-  const cut = context.truncated ? " · cut short to fit" : "";
-  return `${formatCount(context.bytes)}${NBSP}bytes to ${context.sent_to ?? "the bot"} · ${redacted}${cut}`;
+type ItemProps = Pick<ChatTranscriptProps, "author" | "agents" | "onOpen" | "onRetry" | "onSwitch"> & { item: ChatItem };
+
+function Call({ item }: { item: ToolItem }) {
+  return <ToolCall kind={item.tool} title={item.title} status={item.status} duration={item.ms === null ? undefined : durationText(item.ms)} output={item.output} error={item.error} />;
 }
 
-function Sent({ context, onNavigate, open }: { context: ChatContext; onNavigate: TranscriptProps["onNavigate"]; open: boolean }) {
-  return (
-    <Stack direction="row" gap={3} align="start" justify="end" wrap>
-      {context.bytes > 0 ? (
-        <Disclosure summary="What was sent" defaultOpen={open}>
-          <Text size="sm" tone="muted">
-            {sentLine(context)}
-          </Text>
-          {context.summary.map((line) => (
-            <Text key={line} size="sm" tone="muted">
-              {line}
-            </Text>
-          ))}
-        </Disclosure>
-      ) : null}
-      <ContextChip address={context.url} prefix="Sent with this message:" onOpen={onNavigate} />
-    </Stack>
-  );
-}
-
-function Message({ message, props }: { message: TranscriptMessage; props: TranscriptProps }) {
-  const time = clockText(message.created_at);
-  if (message.role === "user") {
-    return (
-      <UserMessage
-        label={`You, ${time}`}
-        above={message.context ? <Sent context={message.context} onNavigate={props.onNavigate} open={props.openSent === message.id} /> : null}
-      >
-        {message.content}
-      </UserMessage>
-    );
+function Item({ item, author, agents, onOpen, onRetry, onSwitch }: ItemProps) {
+  const said = (who: string) => (item.at === "" ? who : `${who}, ${clockText(item.at)}`);
+  const face = ({ id, name }: AgentRef) => <Avatar size={24} name={name} art={agents.find((agent) => agent.id === id)?.avatar} />;
+  switch (item.kind) {
+    case "user":
+      return (
+        <UserBubble label={said("You")} queued={item.queued}>
+          {item.text}
+        </UserBubble>
+      );
+    case "assistant":
+      return (
+        <OutputMessage label={said(author)} streaming={item.streaming} copy={item.streaming ? undefined : item.text} meta={item.line}>
+          <RichText text={item.text} muted={item.muted} onOpen={onOpen} />
+        </OutputMessage>
+      );
+    case "reasoning":
+      return <ReasoningRow streaming={item.state === "streaming"} seconds={item.seconds} text={item.text} />;
+    case "tool":
+      return <Call item={item} />;
+    case "agent":
+      return (
+        <AgentMessage
+          from={item.from.name}
+          to={item.to.name}
+          fromAvatar={face(item.from)}
+          toAvatar={face(item.to)}
+          incoming={item.direction === "incoming"}
+          text={item.text}
+          status={item.state}
+          address={item.chat_url}
+          onOpen={onOpen}
+        />
+      );
+    case "notice":
+      return <NoticeLine>{item.text}</NoticeLine>;
+    case "error": {
+      const { again } = item;
+      return <ErrorRow reason={item.reason} onRetry={again ? () => onRetry(again) : undefined} onSwitch={item.switchable ? onSwitch : undefined} />;
+    }
   }
-  const receipt = props.receipts?.[message.id];
-  return (
-    <ReplyMessage label={`${props.author}, ${time}`} time={receipt ? `${time} · ${receiptText(receipt)}` : time} copy={message.content}>
-      <RichText text={message.content} onOpen={props.onNavigate} />
-    </ReplyMessage>
-  );
 }
 
-export function Transcript(props: TranscriptProps) {
-  const { messages, now } = props;
-  return (
-    <>
-      {messages.map((message, at) => {
-        const before = messages[at - 1];
-        const newDay = !before || !sameDay(before.created_at, message.created_at);
-        return (
-          <Stack key={message.id} gap={3}>
-            {newDay ? <DaySeparator label={dayLabel(message.created_at, now)} /> : null}
-            <Message message={message} props={props} />
-          </Stack>
-        );
-      })}
-    </>
-  );
+export function ChatTranscript({ items, author, agents, now, onOpen, onRetry, onSwitch, busy, tail, empty }: ChatTranscriptProps) {
+  const rows = rowsOf(items, now).map((row) => ({
+    id: row.id,
+    day: row.day,
+    node:
+      row.kind === "tools" ? (
+        <ToolFold count={row.calls.length} failed={row.failed} defaultOpen={row.running}>
+          {row.calls.map((call) => (
+            <Call key={call.id} item={call} />
+          ))}
+        </ToolFold>
+      ) : (
+        <Item item={row.item} author={author} agents={agents} onOpen={onOpen} onRetry={onRetry} onSwitch={onSwitch} />
+      ),
+  }));
+  return <Transcript label={`Messages with ${author}`} rows={rows} busy={busy} announce={announceOf(items, author)} tail={tail} empty={empty} />;
 }

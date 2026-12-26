@@ -430,16 +430,13 @@ menu or outside the shell, and keeps its address wherever it sits (13.2).
 - **Language**: English or Vietnamese, in the system menu and in Settings (row 34); quant terms stay
   in English. Only the client's words change: no command or schema does.
 - Profiles (S-16) is the screen of the market profiles, "for backtesting"; it is not a bot's profile.
-- The tablet and the phone have the narrow layout of [D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)
-  in the look of [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md) (section 15, 18.2): Home, Research, Live
-  and Bots, each with the views the app has of the section (12.2); Bots holds Bots, Chat and
-  Schedules. Optimize, Profiles, Strategies, Orders, Positions, Logs and the runs board stay PC only.
-  Live is always there: without an account it says "No account yet".
-- **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-03 to PH-06; it replaces the destinations of the point above): the app has
-  eight places, Feed, Agents, Chats, Live, Activity, Schedules, Usage and Settings. Feed is always first;
-  the person orders the others, and the order is kept on the device. There is no system menu: the
-  computer the app is on stands under every title and opens the list of the paired computers
-  ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Research and Paper are not in the app.
+- **The tablet and the phone** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), built in PH-03) have eight places, Feed, Agents, Chats, Live,
+  Activity, Schedules, Usage and Settings (section 15, 18.2). Feed is always first; the person orders the others, and
+  the order is kept on the device. There is no system menu: the computer the app is on stands under every title and
+  opens the computers; the list of several paired ones comes with PH-06
+  ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Live is always there: without an account it says "No account yet". Research and
+  Paper are no places of the app; until PH-05 a link still opens the screens it has of them. Optimize, Profiles, Strategies,
+  Orders, Positions, Logs and the runs board stay PC only.
 - The names of the design's data contract are settled in 13.4.
 
 > The six groups of the earlier plan (Home, Research, Data, Trading, Bots, System; D-106) were replaced
@@ -851,49 +848,38 @@ section 9.3 and its Ctrl+K chords win), a text field or the dock composer.
 
 ## 15. Layout rules (tablet and phone)
 
-The app takes the design's app shell and screens ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)) in the
-look of [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md). The width class decides the layout; the feature set
-is the same on both (12.1).
-
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-03): on a phone the bottom bar shows the first four places and More, a sheet with
-> the other places and their order; on a tablet the side rail shows all eight, and list and detail stand side
-> by side. No chat side panel, no system menu and no badge on the bar or the rail. Under every title stands
-> the computer the app is on. Content starts below the status bar and ends above the home indicator, also in
-> the bar, More and every sheet. The table and the points on the badge, the menu and what is left out say
-> what the app has until then.
+The app takes the accepted phone and tablet design ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), built in PH-03). The width class decides the
+layout; the feature set is the same on both (12.1).
 
 | Width class | Width | Navigation | Content |
 |---|---|---|---|
-| Phone | below 700 pt | a bottom tab bar: Menu, Home, Research, Live and Bots, the unread badge on Home | one column; a page opened from a list is a stacked screen with Back |
-| Tablet | 700 to 1 099 pt | a side rail: Home, Research, Live and Bots at its top, the bell and the system menu at its bottom | list and detail side by side (list 40 %); a list without detail shows two columns |
-| Tablet, wide | 1 100 pt and up | the side rail | list, detail, and the chat side panel on the right on every view but Chat, when it is open (Spec 39 section 9.3) |
+| Phone | below 700 pt | a bottom bar: the first four places and More, a sheet with every place and their order | one column; a page opened from a list is a stacked screen with Back |
+| Tablet | 700 to 1 099 pt | a side rail with all eight places and Arrange at its foot | one column: an open chat replaces the list; Activity shows list and detail side by side |
+| Tablet, wide (in landscape) | 1 100 pt and up | the same side rail | the chats and the open chat side by side; the Feed in two columns that read down and then across |
 
 - The current width decides, not the device: a phone turned to landscape 700 points wide or more
-  gets the side rail and list and detail, with the same features. Rotating keeps the selected item
-  and the scroll position.
+  gets the side rail, with the same features. Rotating keeps what is open.
 - Touch targets are at least 44 by 44 points; no action needs hover; pull to refresh on every list.
 - Paper stop, stop and flatten, and live halt ask for confirmation in a sheet that names the session or
   the account, and with several computers paired the computer too ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md); planned, PH-06).
-- Alerts open from a bell with the unread count: in the Home header on a phone, with the same badge
-  on the Home tab, and above the system menu at the bottom of the side rail on a tablet
-  ([Spec 30](30_MOBILE_REMOTE.md) section 14.9).
+- Alerts are in the place Activity and, the newest unread ones, in a card of the Feed ([Spec 30](30_MOBILE_REMOTE.md)
+  section 14.9). There is no bell, and no badge on the bar or the rail.
 - A screen the phone may not open (a PC-only feature) is not shown; a link to one shows "Open this on
   the PC".
-- **The system menu** ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the PC and its version,
-  Settings, Theme and Update when one is available; Menu opens it as a sheet on a phone, and the
-  rail's bottom holds it on a tablet. The five sections of the PC are not the app's: Research and
-  Live open into the views the app has, and the others say "Open this on the PC".
-- **The look** ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a screen opens with a large title and,
-  under it, the paired PC's name and its connection as a dot with a word. The views of a destination
-  are a row under the title; on a phone a page opened from a list shows Back instead of the row, and
-  a tablet keeps the row. Lists are grouped rounded lists and a detail is grouped cards; a state is a
-  dot with a word (16). A list that searches has a search bar floating above it, and its sort and
-  filters open in a bottom sheet. Menu, every picker and the confirmations of Halt, Stop and Stop and
-  flatten are bottom sheets, and Halt keeps its words, states and confirmation (18.19). An add button
-  floats where a screen adds something the phone may add (New chat, 18.24).
-- **Left out of the app**, as no phone command gives their data ([Spec 30](30_MOBILE_REMOTE.md)
-  section 4.1): Home's Jobs running figure (row 28), the runs board of Schedules (row 54), a market's
-  symbol list (row 55) and a search of runs by id (18.8).
+- **Edges and keyboard**: content starts below the status bar and ends above the home indicator, and keeps clear of both
+  sides, also in the bar, More and every sheet; a message box and its Send stay above the keyboard. Every label fits at
+  320 to 411 points, in English and Vietnamese, at the largest text size.
+- **The look**: a screen opens with a large title and, under it, the name of the computer the app is on and its connection as a
+  dot with a word, which leads to the computers. Lists are grouped rounded lists and a detail is grouped cards; a
+  state is a dot with a word (16). A list that searches has a search bar floating above it, and its filters open in a
+  bottom sheet. More, every picker and the question of Halt are bottom sheets, and Halt keeps its words, states and
+  confirmation (18.19). An add button floats where a screen adds something the phone may add (New chat, 18.24).
+  Every empty list says so in the same way: a mark, a title and a line in the middle of the screen.
+- **The person's own look**: a colour for links and marks, a text size and how close the rows are, kept on the device; a
+  row is never under 44 points. The page that sets them comes with PH-06.
+- **Left out of the app**, as no phone command gives their data ([Spec 30](30_MOBILE_REMOTE.md) section 4.1): the jobs
+  (row 28), the runs board of Schedules (row 54), a market's symbol list (row 55), a search of runs by id (18.8), and
+  voice and attached files in a message.
 - **Loading** follows 17.6 on the app as on the PC: the launch screen and the shell's shape before
   the first screen, a loading part shaped like the content, "Updating" on a second read and busy
   controls.
@@ -1274,58 +1260,45 @@ given, else Overview. A missing or unreadable `vt-sidebar` gives the defaults ab
 
 ### 18.2 App shell (S-02)
 
-Source: the connection machine of [Spec 30](30_MOBILE_REMOTE.md) section 6.6,
-`["connectors", "accounts"]` (Home's live accounts and Live), and
-`["alerts", "list", "--limit", "0"]` (when the app becomes active, then every 30 s; Spec 30
-section 14.9).
+Built in PH-03 ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Source: the connection machine of [Spec 30](30_MOBILE_REMOTE.md) section 6.6, the
+person's choices on the device, and `["alerts", "list", "--limit", "0"]` (when the app becomes active, then every
+30 s; Spec 30 section 14.9), which tells the Feed and Activity that there is something to read.
 
 ```ts
+type PlaceId = "feed" | "agents" | "chats" | "live" | "activity" | "schedules" | "usage" | "settings";
+
 interface AppShellView {
-  width_class: "phone" | "tablet" | "tablet_wide";
+  width_class: "phone" | "tablet" | "tabletWide";  // section 15
   connection: "checking" | "connected" | "reconnecting" | "unreachable" | "offline";
-  server_name: string;
-  destinations: ("menu" | "home" | "research" | "live" | "bots")[];  // menu: phone only
-  chat_panel_open: boolean;           // tablet_wide only
-  // null while the PC answers FORBIDDEN_COMMAND for alerts list (a PC without alerts)
-  alerts: { unread: number; worst: "info" | "warning" | "critical" | null } | null;
+  computer: string;         // the name of the computer the app is on
+  places: PlaceId[];        // all eight, each once, "feed" first; the first four are in the bar
 }
 ```
 
 ```json
-{"width_class": "tablet_wide", "connection": "connected", "server_name": "workstation",
- "destinations": ["home", "research", "live", "bots"],
- "chat_panel_open": true, "alerts": {"unread": 5, "worst": "critical"}}
+{"width_class": "phone", "connection": "connected", "computer": "workstation",
+ "places": ["feed", "agents", "chats", "live", "activity", "schedules", "usage", "settings"]}
 ```
 
 States: `unpaired` shows the Pair screen (S-30) instead of the shell; the banners are those of Spec 30
-section 6.6. `alerts` is null, and the bell hidden, while the PC answers `FORBIDDEN_COMMAND` for
-`alerts list` (a PC without alerts).
+section 6.6. Until the first check of the connection has answered, the shell draws its own shape, the bar or the rail,
+with `grouped` loading parts (17.6); a later `checking` keeps the open screen.
 
-`destinations` are those of section 15 ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Menu, Home,
-Research, Live and Bots on a phone; Home, Research, Live and Bots on a tablet's rail, whose
-bottom holds the bell and the system menu.
+Under each large title stand `computer` and `connection` as a dot with a word ("Checking", "Connected", "Reconnecting",
+"Unreachable", "Offline"). The line leads to the computers, which until PH-06 is the one paired computer in Settings
+([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
-The look is that of section 15 ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)): under each large title
-`server_name` and `connection` as a dot with a word ("Checking", "Connected", "Reconnecting",
-"Unreachable", "Offline"), and the views of the open destination in a row under the title. Until the
-first check of the connection has answered, the shell draws its own shape, the tab bar or the rail, with
-`grouped` loading parts (17.6); a later `checking` keeps the open screen. `chat_panel_open` is true from 1 100 pt on every view but Chat, until its close
-button hides it (Spec 39 section 9.3).
-
-**Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-03 and PH-06): `destinations` becomes the ordered list of the eight places,
-`"feed" | "agents" | "chats" | "live" | "activity" | "schedules" | "usage" | "settings"`, `"feed"` first and
-the others in the order kept on the device; `chat_panel_open` and the badge's `alerts` go; `server_name` and
-`connection` are those of the computer the app shows, one of the paired ones.
+**More and the order.** More on a phone, and Arrange at the foot of the rail, open the same sheet: every place in one list, with a line between
+those of the bar and those under More. A name opens its place. A place is dragged by its handle, or moved with its
+buttons up and down; Reset the order puts the first order back and Done closes. Feed has no buttons and nothing goes above it. The bar follows at once and the order is there after a restart. What was
+stored before never loses or doubles a place (Spec 30 section 13.1).
 
 ### 18.3 Overview and Home (S-03)
 
 PC source, a simple dashboard ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md)): `["connectors",
 "accounts"]`, `["paper", "status"]`, the shell's `jobs` (18.1), `["alerts", "list", "--limit", "0"]`,
 `["runs", "list", "--page-size", "5"]`, and, to tell an empty home, `["alphas", "library"]`,
-`["data", "list"]` and `["examples", "status"]`. App source ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md),
-[D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)): `["connectors", "accounts"]`, `["paper", "status"]`,
-`["runs", "list", "--page-size", "5"]` and the count of the shell's alerts read (18.2); no jobs, which
-the phone cannot read (row 28).
+`["data", "list"]` and `["examples", "status"]`. The app has the Feed instead, at the end of this section.
 
 ```ts
 interface OverviewView {              // the PC's Home
@@ -1367,24 +1340,27 @@ The PC's Home, top to bottom:
   Orders, Positions, Bots, Chat, Schedules, New alpha and Download data, and the action Generate
   examples (S-35).
 
-The app's Home, as grouped lists ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)): three figures,
-Live accounts, Paper and Unread alerts, two by two on a phone, each opening its view (Unread alerts
-opens `/alerts`); the live accounts, each with its status as a dot with a word and Halt beside its
-name; the five latest runs, each with the metrics line on two lines; and Go to, with only the views
-the app has. Loading (17.6): a `FigureBar` in each figure and `rows` in each card on the PC, and
-`grouped` parts on the app.
+Loading (17.6): a `FigureBar` in each figure and `rows` in each card.
 
-**Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-03): the app's Home becomes the Feed, six cards of at most three rows. **Waiting for
-you**: the chats whose `work.state` is `waiting` (18.24). **Alerts**: the newest unread ones (18.34).
-**Live accounts**, each with Halt (18.40). **Agents**: the last used ones. **Active chats**: `work.state`
-`working`. **Computers**: whether each answers. A card whose data the PC does not send is left out, and a
-row opens what it names. No runs, no paper and no example figure; "Example fund: On the PC" is one line. A bar
-"Search or start new" floats over the cards. Sources: `chat sessions list`, `alerts list`, `connectors
-accounts`, `bots list`.
+**The app's Feed** (built in PH-03, [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) took the place of the app's Home. Sources: `chat sessions list`,
+`alerts list`, `connectors accounts` and `bots list` ([Spec 30](30_MOBILE_REMOTE.md) section 6.10.2). Six cards of at most
+three rows, each with its count and See all:
+
+- **Waiting for you**: the chats whose `work.state` is `waiting` (18.24).
+- **Alerts**: the newest unread ones (18.34).
+- **Live accounts**: each with its status, Sandbox or Live, and Halt (18.40), those that trade first.
+- **Agents**: each with its mark and what it does or did last; those that work or wait come first, those that are off last.
+- **Active chats**: `work.state` `working`.
+- **Computers**: whether the paired computer answers.
+
+A card whose data the PC does not send is left out, and a row opens what it names. No runs, no paper and no example
+figure. A bar "Search or start new" floats over the cards: it finds chats and agents, and starts a chat with the words as
+its draft. States: `ready`, `loading`, `empty` (a first day), `error` (nothing answered), `slow`, `large`, `realtime`,
+`quiet`, `card-error`, `halt-confirm`, `halting`, `halt-failed`, `halted`, `cards-changed`, `cards-hidden`, `start`,
+`start-search`, `start-none`.
 
 Empty: on the PC, "Nothing here yet." with the primary action **Generate examples** (S-35, section
-18.32) and the line "or run `vth data sample`, then a backtest from Alpha Studio"; on the app,
-"Nothing here yet. On the PC, choose Generate examples." Each part has its own state; one failed source
+18.32) and the line "or run `vth data sample`, then a backtest from Alpha Studio". Each part has its own state; one failed source
 never empties the others. The empty state is shown when `counts.alphas`, `counts.runs` and
 `counts.datasets` are all 0 and `vth examples status` answers `generated: false`.
 
@@ -2595,22 +2571,34 @@ Empty: "No conversations yet. Ask anything." A harness that is not ready shows i
 PC (`server_name`; hidden while null) and the session's harness and model. On the PC every session
 has the harness and model pickers, a bot's included: `chat send --harness --model --reasoning`
 ([Spec 29](29_CHAT_HARNESSES.md) section 5.3; a bot's new session takes the bot's own when none is
-given, [Spec 31](31_BOT_MODE.md)); the phone shows none. **Attach** lists the newest rows of
+given, [Spec 31](31_BOT_MODE.md)); so has the open chat of the app. **Attach** lists the newest rows of
 `runs list` and `data list`, and the one picked goes with the message as its page context: its
 address, sent with `--context-url`, one a message, on the PC only (Spec 29 section 6.3). While a turn
 streams, the client counts its time from `start` and shows the result's `usage` at the end. What a turn does
 is on its session, `work`, for every client; one without it (an older vth) shows no state (13.4).
 
-**On the tablet and the phone** ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Chat, a view of Bots,
-lists the sessions grouped by bot (the bot's name from `bots list`; a session without a bot under
-"Chats"), newest first, with the search through the messages of [Spec 30](30_MOBILE_REMOTE.md)
-section 6.10.9; it replaces the session dropdown there, which the PC keeps. A phone opens a chat from
-the list; a tablet shows the list beside the open chat. The add button opens New chat, a sheet of the
-bots (with a search field from 8 bots) and a plain chat: one tap starts the session,
-`["chat", "sessions", "new", "--bot", B]`, or for a plain chat `["chat", "sessions", "new",
-"--harness", H]` with the first harness of `chat harnesses list` that is ready, and opens it. A bot
-answers with its own harness and model, shown as text; the app has no harness, model or reasoning
-picker. Loading: `grouped` for the list and `chat` for the messages (17.6).
+**On the tablet and the phone** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Chats is a place of its own. Its list shows the chats of every
+agent by what they do; a phone opens a chat from it, and from 1 100 points it stands beside the open chat.
+New chat takes the agent, the harness, the model and the reasoning level. The open chat has:
+
+- **A header** with the agent, and under it the title of the chat, which opens the sheet of the other chats:
+  grouped by agent, Home at the top of its agent, with a search through titles and messages. The menu
+  renames and deletes a chat; the Home chat has Renew Home there, which asks first.
+- **The rows of each turn** in their order: the question, a thought, a tool call, a message to another agent,
+  the answer. A tool call has a title in words ("Ran a command") and its state; its input is never drawn, and a command
+  line or a file path in any text is replaced by neutral words. An answer shows headings, lists, tables, code
+  with Copy and links to pages of the app; a picture or a chart says "Open it on the PC". 240 rows draw the newest
+  60, with "Show 60 earlier".
+- **One round button**: Send, Stop while this device waits for an answer, and Queue while the chat works on
+  the PC or other messages wait. A second tap within 800 ms does nothing.
+- **The follow-ups**: what is written while a turn runs waits above the composer. Each can be edited, removed or
+  sent now, and they go one by one, each once, when the turn before has ended. Stop or a turn that failed pauses the
+  list until the person presses Resume. The list is in memory: closing the app empties it, and nothing is sent again.
+- **The model button** with the chat's harness, model and level; a change goes with the next message. The
+  line under the composer names the PC.
+
+An agent that is off or a harness that is not ready says so above the composer and blocks Send. There is no Attach
+and no voice button: nothing on the PC serves them to the phone. Loading: `chat` for the messages (17.6).
 
 **A scheduled chat** ([D-129](24_DECISIONS_AND_OPEN_QUESTIONS.md)): every run of a schedule
 opens a new session, so a session whose `schedule_id` is set shows one line above its messages: "Run of

@@ -2,12 +2,14 @@ import { Children, createContext, useContext, useRef, useState, type ReactNode }
 import { Pressable, ScrollView, type HostInstance, type ScrollViewInstance, Text as NativeText, View } from "react-native";
 import { app, borderWidth, layout, radius, space, target } from "../tokens/tokens";
 import { Button } from "./controls";
-import { useDevice, useShellSlots } from "./device";
+import { useDevice, useShellSlots, type ShellHost } from "./device";
 import { Icon } from "./icons";
 import { InCardContext } from "./grouped";
+import { useT } from "../i18n";
+import { KeyboardRoom } from "./keyboard";
 import { Dot, type DotTone } from "./mobile";
 import { Heading } from "./text";
-import { size as scale, useColors, weight as weights } from "./theme";
+import { InkContext, size as scale, useColors, weight as weights } from "./theme";
 
 export type Space = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
@@ -37,17 +39,75 @@ export interface ScreenProps {
   large?: boolean | undefined;
   /** Under a large title: the state of what the page is about, before the subtitle. */
   status?: { tone: DotTone; label: string; announce?: boolean | undefined } | undefined;
-  /** Under a large title: the paired PC and whether it answers. */
+  /** Under a large title: the computer the app is on and whether it answers; pressed, it leads to the paired computers.
+   * Every place of the app has it. */
   host?: boolean | undefined;
-  /** Under a large title: the open tab's views (a tab's own pages, not a page opened from them). */
-  views?: boolean | undefined;
   /** What floats at the bottom of the screen: a FloatingBar. */
   dock?: ReactNode | undefined;
   children: ReactNode;
 }
 
+/** The computer the app is on, as a whole touch target whose text lines up with the title above it. */
+export function HostLine() {
+  const { host } = useShellSlots();
+  return host ? <HostText host={host} /> : null;
+}
+
+function HostText({ host }: { host: ShellHost }) {
+  const colors = useColors();
+  const t = useT();
+  const words = { color: colors.text.muted, fontSize: app.context } as const;
+  const line = (
+    <>
+      <Dot tone={host.tone} label={host.word} bare />
+      {host.name === null ? null : (
+        <NativeText translate="no" numberOfLines={1} style={{ ...words, flexShrink: 1 }}>
+          {host.name}
+        </NativeText>
+      )}
+      {/* Connected is the usual state: its dot is enough to see, and its word is still read out. */}
+      {host.tone === "success" ? null : <NativeText style={words}>{host.word}</NativeText>}
+      {host.onPress ? (
+        <InkContext.Provider value={colors.text.muted}>
+          <Icon name="chevronDown" size={16} />
+        </InkContext.Provider>
+      ) : null}
+    </>
+  );
+  const name = [host.name, t(host.word)].filter(Boolean).join(", ");
+  const row = { alignItems: "center", flexDirection: "row", gap: space[2] } as const;
+  const frame = { alignSelf: "flex-start", flexDirection: "row", maxWidth: "100%" } as const;
+  // The button is wider than its words by its padding, so the line around it holds the limit: on the button itself the limit
+  // would take the padding from the name.
+  return host.onPress ? (
+    <View style={frame}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={name}
+        onPress={host.onPress}
+        style={({ pressed }) => ({
+          ...row,
+          backgroundColor: pressed ? colors.app.fill : "transparent",
+          borderRadius: radius.lg,
+          flexShrink: 1,
+          marginHorizontal: -space[3],
+          marginVertical: -space[2],
+          minHeight: target.touch,
+          paddingHorizontal: space[3],
+        })}
+      >
+        {line}
+      </Pressable>
+    </View>
+  ) : (
+    <View accessible accessibilityLabel={name} style={{ ...row, ...frame }}>
+      {line}
+    </View>
+  );
+}
+
 /** One screen: its title, the way back, the content, scrolling under them; what floats stays at the bottom. */
-export function Screen({ title, subtitle, back, aside, large, status, host, views, dock, children }: ScreenProps) {
+export function Screen({ title, subtitle, back, aside, large, status, host, dock, children }: ScreenProps) {
   const { platform, classic } = useDevice();
   const colors = useColors();
   const slots = useShellSlots();
@@ -77,16 +137,7 @@ export function Screen({ title, subtitle, back, aside, large, status, host, view
             {title}
           </NativeText>
           {host && slots.host ? (
-            <Dot
-              tone={slots.host.tone}
-              label={
-                <>
-                  <NativeText translate="no">{slots.host.name}</NativeText>
-                  {" · "}
-                  <NativeText>{slots.host.word}</NativeText>
-                </>
-              }
-            />
+            <HostLine />
           ) : status ? (
             <Dot
               tone={status.tone}
@@ -108,7 +159,6 @@ export function Screen({ title, subtitle, back, aside, large, status, host, view
         </View>
         {aside ? <View style={{ alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{aside}</View> : null}
       </View>
-      {views ? slots.views : null}
     </View>
   ) : (
     <View style={{ alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: space[2], minHeight: target.control }}>
@@ -122,8 +172,10 @@ export function Screen({ title, subtitle, back, aside, large, status, host, view
       {aside ? <View style={{ alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{aside}</View> : null}
     </View>
   );
+  // What floats at the bottom holds a text field on a list, so the page gives up what an open keyboard covers.
+  const Page = big && dock ? KeyboardRoom : View;
   return (
-    <View accessibilityLabel={title} style={{ backgroundColor: colors.bg.canvas, flex: 1, minHeight: 0 }}>
+    <Page accessibilityLabel={title} style={{ backgroundColor: colors.bg.canvas, flex: 1, minHeight: 0 }}>
       <ScrollView
         ref={scroll}
         contentContainerStyle={{
@@ -147,7 +199,7 @@ export function Screen({ title, subtitle, back, aside, large, status, host, view
           {dock}
         </View>
       ) : null}
-    </View>
+    </Page>
   );
 }
 

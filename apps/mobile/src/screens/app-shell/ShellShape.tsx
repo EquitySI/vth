@@ -1,35 +1,22 @@
-import { Text as NativeText, View } from "react-native";
-import { AppShell, Icon, Screen, Skeleton } from "../../design/primitives";
-import { InkContext, useColors } from "../../design/primitives/theme";
-import { app, space, target } from "../../design/tokens/tokens";
-import { appDestinations } from "./AppShellView";
+import { AppShell, Screen, Skeleton } from "../../design/primitives";
+import { useAppPrefs } from "../shared/appPrefs";
+import { splitPlaces, usePlaceName, type AppPlaceDef } from "./places";
 
-// The shape of the app while the connection is checked (Spec 16 section 17.6, D-135): the tab bar on a phone, the side
-// rail on a tablet, and the grouped parts of Home's lists, in place of a spinner. Nothing in it can be pressed; the
-// words "Loading" are read out once.
+// The shape of the app while the connection is checked (Spec 16 section 17.6): the places in the person's order, in the bar
+// of a phone or the rail of a tablet, and the grouped rows of the Feed, in place of a spinner. Nothing in it can be
+// pressed; the words "Loading" are read out once.
 
 const noop = () => undefined;
 
-/** Menu's place in the bar and the rail: the button's look, with nothing behind it yet. */
-function MenuPlace() {
-  const colors = useColors();
-  return (
-    <View accessible={false} style={{ alignItems: "center", gap: 2, justifyContent: "center", minHeight: target.touch, minWidth: target.touch, paddingVertical: space[2] }}>
-      <InkContext.Provider value={colors.text.muted}>
-        <Icon name="menu" size={24} />
-      </InkContext.Provider>
-      <NativeText style={{ color: colors.text.muted, fontSize: app.tabLabel, fontWeight: "500" }}>
-        Menu
-      </NativeText>
-    </View>
-  );
-}
-
 export function ShellShape() {
+  const { prefs } = useAppPrefs();
+  const { bar, more } = splitPlaces(prefs.tabs);
+  const nameOf = usePlaceName();
+  const named = (places: AppPlaceDef[]) => places.map(({ id, icon }) => ({ id, icon, label: nameOf(id) }));
   return (
-    <AppShell destinations={appDestinations(null)} active="home" onNavigate={noop} menu={<MenuPlace />}>
-      <Screen title="Home" large>
-        <Skeleton label="Loading the app" shape="grouped" rows={4} />
+    <AppShell destinations={named(bar)} more={named(more)} active="feed" onNavigate={noop} onMore={noop} host={{ name: null, word: "Connecting", tone: "warning" }}>
+      <Screen title={nameOf("feed")} large host>
+        <Skeleton label="Loading the Feed" shape="grouped" rows={5} />
       </Screen>
     </AppShell>
   );

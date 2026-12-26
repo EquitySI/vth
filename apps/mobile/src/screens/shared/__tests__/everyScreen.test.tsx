@@ -1,0 +1,229 @@
+import type { ReactElement } from "react";
+import { Keyboard, Platform, StyleSheet, View, type KeyboardEvent, type TextStyle, type ViewStyle } from "react-native";
+import { act, cleanup, screen } from "@testing-library/react-native";
+import { SafeAreaInsetsContext } from "react-native-safe-area-context";
+import { iosName } from "../../../design/primitives/__tests__/iosName";
+import { noop, renderIn } from "../../../design/primitives/__tests__/harness";
+import { SafeTop } from "../../../design/primitives/safetop";
+import { appTextScale, space, target } from "../../../design/tokens/tokens";
+import { vi } from "../../../design/i18n/vi";
+import { SchedulesPlace, UsagePlace } from "../../app-shell/PlainPlaces";
+import { setWidth } from "../../app-shell/__tests__/width";
+import { ChatsView } from "../../chats/ChatsView";
+import { EMPTY_CHATS, READY_CHATS } from "../../chats/__tests__/entries";
+import { chatsReducer, initialChatsUi, type ChatsAction } from "../../chats/chats";
+import { NewChatView, type NewChatViewProps } from "../../chat/NewChatView";
+import { agentToStart, engineToStart } from "../../chat/newChat";
+import { NEW_CHAT, NO_DEFAULTS } from "../../chat/__tests__/newChatParts";
+import { FeedPicture } from "../../feed/__tests__/feedParts";
+import { fullState } from "../state";
+import { COMPUTERS, EDGES, Frame, LANDSCAPE, NOW_ISO, PHONE, type FrameProps } from "./states";
+
+// The rules that hold on every new screen and sheet of the app: clear of the four edges of the device, above the keyboard, rows
+// whose names hold their state and Sandbox or Live, one empty state, and words that fit a small phone in both languages.
+
+const chats = (did: ChatsAction[] = [], list = READY_CHATS) => (
+  <ChatsView state={fullState(list, NOW_ISO)} ui={did.reduce(chatsReducer, initialChatsUi)} computers={COMPUTERS} current={undefined} news={undefined} onUi={noop} onRetry={noop} onOpen={noop} onNew={noop} />
+);
+
+function newChat({ agents = NEW_CHAT.agents, ...over }: Partial<NewChatViewProps> & { agents?: typeof NEW_CHAT.agents } = {}) {
+  const who = agentToStart(agents, null, null);
+  return (
+    <NewChatView
+      state={fullState({ ...NEW_CHAT, agents }, NOW_ISO)}
+      agent={who}
+      engine={engineToStart(NEW_CHAT.harnesses, who, NO_DEFAULTS)}
+      draft=""
+      handlers={{ onRetry: noop, onBack: noop, onAgent: noop, onEngine: noop, onDraft: noop, onSend: noop, onAgents: noop }}
+      {...over}
+    />
+  );
+}
+
+const framed = (address: string, children: ReactElement, over: Partial<FrameProps> = {}) => (
+  <Frame address={address} {...over}>
+    {children}
+  </Frame>
+);
+
+const SCREENS: [string, () => ReactElement][] = [
+  ["the Feed", () => <FeedPicture />],
+  ["Chats", () => framed("/chat", chats())],
+  ["New chat", () => framed("/chat?new=1", newChat())],
+  ["Schedules", () => framed("/agents/schedules", <SchedulesPlace onOpen={noop} />)],
+  ["Usage", () => framed("/usage", <UsagePlace />)],
+];
+
+const SHEETS: [string, () => ReactElement][] = [
+  ["More", () => framed("/chat", chats(), { more: true })],
+  ["Search or start new", () => <FeedPicture start={{ query: "", typing: false }} />],
+  ["the filter of Chats", () => framed("/chat", chats([{ type: "sheet", open: true }]))],
+  ["Who answers", () => framed("/chat?new=1", newChat({ open: "agents" }))],
+  ["the model sheet", () => framed("/chat?new=1", newChat({ open: "main" }))],
+  ["the harnesses", () => framed("/chat?new=1", newChat({ open: "harness" }))],
+  ["the reasoning levels", () => framed("/chat?new=1", newChat({ open: "level" }))],
+];
+
+/** The app's root around it, on a device with an edge to keep clear of on each side. */
+const onDevice = (element: ReactElement) => (
+  <SafeAreaInsetsContext.Provider value={EDGES}>
+    <SafeTop color="white">{element}</SafeTop>
+  </SafeAreaInsetsContext.Provider>
+);
+
+type Node = ReturnType<typeof screen.getByTestId>;
+const styleOf = (node: Node): ViewStyle & TextStyle => StyleSheet.flatten(node.props.style as ViewStyle & TextStyle) ?? {};
+
+/** The space that a node and what is around it, up to `end`, keep free on one side. */
+function kept(node: Node, side: "Top" | "Right" | "Bottom" | "Left"): number {
+  let sum = 0;
+  for (let at: Node | null = node; at; at = at.parent as Node | null) {
+    const style = styleOf(at);
+    const [one, both] = side === "Top" || side === "Bottom" ? [style[`padding${side}`], style.paddingVertical] : [style[`padding${side}`], style.paddingHorizontal];
+    sum += Number(one ?? both ?? style.padding ?? 0);
+  }
+  return sum;
+}
+
+const SIDES = ["Top", "Right", "Bottom", "Left"] as const;
+const edge = { Top: EDGES.top, Right: EDGES.right, Bottom: EDGES.bottom, Left: EDGES.left };
+
+beforeEach(() => setWidth(PHONE));
+afterEach(async () => {
+  await cleanup();
+  jest.restoreAllMocks();
+});
+
+describe.each([PHONE, LANDSCAPE])("the edges of a device %i points wide", (width) => {
+  it.each(SHEETS)("are kept clear by %s", async (_name, element) => {
+    setWidth(width);
+    await renderIn(onDevice(element()));
+
+    const title = screen.getByTestId("bottom-sheet").children.length > 0 ? screen.getAllByRole("header").at(-1)! : null;
+    for (const side of SIDES) {
+      expect(kept(title!, side)).toBeGreaterThanOrEqual(edge[side]);
+    }
+  });
+
+  it.each(SCREENS)("are kept clear by %s", async (_name, element) => {
+    setWidth(width);
+    await renderIn(onDevice(element()));
+
+    const page = screen.getByTestId("shell-page");
+    const bar = screen.getByLabelText("Main navigation");
+    expect(kept(page, "Top")).toBeGreaterThanOrEqual(EDGES.top);
+    expect(kept(page, "Right")).toBeGreaterThanOrEqual(EDGES.right);
+    // On a phone the bar is under the page, on a tablet the rail is left of it.
+    const [under, beside] = width === PHONE ? [bar, page] : [page, bar];
+    expect(kept(under, "Bottom")).toBeGreaterThanOrEqual(EDGES.bottom);
+    expect(kept(beside, "Left") + (width === PHONE ? 0 : EDGES.left)).toBeGreaterThanOrEqual(EDGES.left);
+  });
+});
+
+describe("an open keyboard", () => {
+  const BOTTOM = 750;
+  const TOP = 500;
+  const platform = Platform.OS;
+  let listeners: [string, (event: KeyboardEvent) => void][] = [];
+
+  beforeEach(() => {
+    Platform.OS = "android";
+    listeners = [];
+    jest.spyOn(Keyboard, "addListener").mockImplementation((name, listener) => {
+      listeners.push([name, listener as never]);
+      return { remove: noop } as never;
+    });
+    jest.spyOn(View.prototype as never, "measureInWindow").mockImplementation(((done: (...of: number[]) => void) => done(0, 0, PHONE, BOTTOM)) as never);
+  });
+  afterEach(() => {
+    Platform.OS = platform;
+  });
+
+  it.each([
+    ["the message box and Send of New chat", SCREENS[2]![1], ["Message", "Send"]],
+    ["the search of Chats", SCREENS[1]![1], ["Search chats"]],
+    ["the search of Search or start new", () => <FeedPicture start={{ query: "re", typing: true }} />, ["Search or start new"]],
+  ] as const)("does not cover %s", async (_name, element, labels) => {
+    await renderIn(element());
+    await act(async () => {
+      listeners.filter(([name]) => name === "keyboardDidShow").forEach(([, listener]) => listener({ endCoordinates: { screenX: 0, screenY: TOP, width: PHONE, height: 300 } } as KeyboardEvent));
+    });
+
+    for (const label of labels) {
+      const node = screen.getAllByLabelText(label).at(-1)!;
+      expect(kept(node, "Bottom")).toBeGreaterThanOrEqual(BOTTOM - TOP);
+    }
+  });
+});
+
+describe.each(["en", "vi"] as const)("the name of a row (%s)", (locale) => {
+  const ROWS: [string, () => ReactElement, string, { en: string[]; vi: string[] }][] = [
+    ["a chat that waits", SCREENS[1]![1], "Morning check", { en: ["Asks for your approval"], vi: ["Đang xin bạn duyệt"] }],
+    ["a chat on the Feed", SCREENS[0]![1], "Morning check", { en: ["Asks for your approval"], vi: ["Đang xin bạn duyệt"] }],
+    ["an agent that is off", SHEETS[3]![1], "Risk watcher", { en: ["Off"], vi: ["Tắt"] }],
+    ["a harness that is signed out", SHEETS[5]![1], "Antigravity", { en: ["Sign in on the PC"], vi: ["Đăng nhập trên PC"] }],
+  ];
+
+  it.each(ROWS)("holds the state of %s", async (_name, element, title, words) => {
+    await renderIn(element(), "light", locale);
+    const names = screen.getAllByRole("button").map((row) => iosName(row as never)).filter((name) => name.includes(title));
+    expect(names.length).toBeGreaterThan(0);
+    for (const word of words[locale]) {
+      expect(names.join("\n")).toContain(word);
+    }
+  });
+});
+
+describe("a screen with nothing in it", () => {
+  it.each([
+    ["the Feed", () => <FeedPicture data={{ chats: fullState(EMPTY_CHATS, NOW_ISO) }} />, false],
+    ["Chats", () => framed("/chat", chats([], EMPTY_CHATS)), true],
+    ["a search of Chats", () => framed("/chat", chats([{ type: "query", value: "zzz" }])), true],
+    ["New chat without an agent", () => framed("/chat?new=1", newChat({ agents: [] })), true],
+    ["Schedules", SCREENS[3]![1], true],
+    ["Usage", SCREENS[4]![1], true],
+  ] as const)("says so in the one way the app has, in the middle: %s", async (_name, element, empty) => {
+    await renderIn(element());
+    const hints = screen.queryAllByTestId("pane-hint");
+    expect(hints).toHaveLength(empty ? 1 : 0);
+    for (const hint of hints) {
+      expect(styleOf(hint)).toMatchObject({ alignItems: "center", flexGrow: 1, justifyContent: "center" });
+    }
+  });
+});
+
+describe("the words of the app on a small phone", () => {
+  // At the largest size of the app. Text that the system enlarges on top of it may end a one-line state in an ellipsis: the
+  // mark of the row says the same.
+  /** A bold letter of the system font is about 0.56 of its size wide. */
+  const LETTER = 0.56;
+  /** The sides of a page or of a sheet. */
+  const MARGINS = 2 * space[5];
+  /** The badge in front of a line that may be cut, with its gap. */
+  const LEAD = target.touch + space[3];
+  const VIETNAMESE = new Set(Object.values(vi).flat());
+
+  const lines = (): { text: string; size: number; most: number }[] =>
+    screen.container.queryAll((node) => node.type === "Text").flatMap((node) => {
+      const text = node.children.filter((child): child is string => typeof child === "string").join("");
+      const { fontSize = 14 } = styleOf(node as never);
+      return text ? [{ text, size: fontSize * appTextScale.largest, most: Number(node.props.numberOfLines ?? 0) }] : [];
+    });
+
+  it.each([...SCREENS, ...SHEETS])("fit on %s, in Vietnamese at the largest size", async (_name, element) => {
+    for (const width of [320, 360, 390, 411]) {
+      setWidth(width);
+      await renderIn(element(), "light", "vi");
+      const own = lines().filter(({ text }) => VIETNAMESE.has(text));
+      expect(own.length).toBeGreaterThan(0);
+      const cut = own.filter(({ text, size, most }) => {
+        const letters = size * LETTER;
+        const longest = Math.max(...text.split(" ").map((word) => word.length)) * letters;
+        // A line that wraps needs room for its longest word; one that may be cut needs room for all of it.
+        return longest > width - MARGINS || (most > 0 && text.length * letters > most * (width - MARGINS - LEAD));
+      });
+      expect(cut).toEqual([]);
+      await cleanup();
+    }
+  });
+});

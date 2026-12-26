@@ -1,7 +1,7 @@
 import { Keyboard, Platform, Text, View, type KeyboardEvent } from "react-native";
 import { act, cleanup, screen } from "@testing-library/react-native";
 import { setWidth } from "../../../screens/app-shell/__tests__/width";
-import { ChatLayout, DockFrame } from "../chat";
+import { ChatLayout } from "../chat";
 import { renderIn } from "./harness";
 
 // The composer of a chat stays above the open keyboard, wherever on the screen the chat is drawn.
@@ -45,11 +45,6 @@ const chat = (
     <Text>hello</Text>
   </ChatLayout>
 );
-const dock = (
-  <DockFrame label="Chat" header={null} footer={<Text>composer</Text>}>
-    <Text>hello</Text>
-  </DockFrame>
-);
 
 const room = () => screen.getByTestId("keyboard-room").props.style.flat().reduce((found: number, style: { paddingBottom?: number } | undefined) => style?.paddingBottom ?? found, 0);
 
@@ -61,11 +56,8 @@ describe.each([
     Platform.OS = os;
   });
 
-  it.each([
-    ["the chat", chat],
-    ["the chat panel", dock],
-  ])("keeps the composer of %s above it, and gives the room back", async (_name, element) => {
-    await renderIn(element);
+  it("keeps the composer of the chat above it, and gives the room back", async () => {
+    await renderIn(chat);
     expect(room()).toBe(0);
 
     await emit(show, KEYBOARD_TOP);

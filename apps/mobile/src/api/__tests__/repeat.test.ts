@@ -73,6 +73,7 @@ const CHANGES: Record<string, string[]> = {
   chatSessionsNew: argv.chatSessionsNew({ bot: "b" }),
   chatSessionsRename: argv.chatSessionsRename("s", "title"),
   chatSessionsDelete: argv.chatSessionsDelete("s"),
+  chatSessionsRenew: argv.chatSessionsRenew("b", "s"),
   chatSendNew: argv.chatSendNew("text"),
   chatSendExisting: argv.chatSendExisting("s", "text"),
   chatSendBotNew: argv.chatSendBotNew("b", "text"),
