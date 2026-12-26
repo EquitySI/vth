@@ -17,7 +17,7 @@ owner confirms them.
 | Eight places: a bottom bar with More on a phone, a side rail on a tablet, in the person's own order | available |
 | Feed: what waits, alerts, live accounts with Halt, agents, chats at work, the computer; Search or start new | available |
 | Chats of every agent by what they do; New chat with its agent, harness, model and reasoning level | available |
-| One chat: streaming reply, stop, rename, delete | available; its new look comes with PH-04 |
+| One chat: the thoughts, tool calls and answer of each turn, follow-ups that wait, the other chats with a search, harness and model, rename, delete, Renew Home | available |
 | Agents, Live with Halt, Activity (the alerts) | available with the screens of before; the new ones come with PH-05 |
 | Schedules, Usage | Schedules leads to the agents, Usage says it is not available yet, until PH-05 |
 | Settings: server, encryption, theme, diagnostics, unpair | available |
@@ -224,6 +224,12 @@ it can run only the command paths written out for it (Spec 31 section 5.3 step 7
 A chat runs an agent CLI on the PC as your user, with a shell. The server's rules limit the
 commands the phone sends, not what that agent does on the PC (Spec 31 section 4.2).
 
+What you write while an answer runs waits above the message box and goes when that answer has ended, one message at a time and
+each once. Stop pauses the list. The list is kept in memory only: it is empty after the app was closed, and nothing is sent while the
+app is in the background. A message whose connection broke is never sent again by the app; it asks you.
+The chat says in words what a tool did, and replaces command lines and file paths that it finds in a text. It finds them by
+patterns, so it can miss one.
+
 There are no push notifications and no cloud relay: the app refreshes while it is open.
 
 ## Revoke and unpair
@@ -252,7 +258,8 @@ The script starts a real `vth serve --remote` on loopback with a temporary home,
 `claude` harness (stream-json, with a slow mode), creates a code with `vth remote pair --json`, and
 runs `apps/mobile/e2e/runner.ts` under Node with the app's own `src/api` modules. The runner pairs
 with the address from the link and the typed code, calls `me`, reads the pair page and parses its app
-link, lists runs, reads the Feed, streams a chat reply, makes a new chat with a chosen harness, model and level, cancels a
+link, lists runs, reads the Feed, streams a chat reply, makes a new chat with a chosen harness, model and level, finds a chat by the
+words of a message, reads the thought and the tool call of a turn that is held open, renews a Home chat, cancels a
 slow reply, checks the 403 for `backtest`, then waits while the script revokes the device and checks the 401. Finally
 the script stops the server, checks `server.json` is gone and checks the audit log holds neither the
 token nor the chat text.
@@ -321,7 +328,7 @@ app/                  routes (expo-router): pair, tabs (Home, Runs, Paper, Chat,
 src/api/              transport, HTTP, NDJSON, errors, pairing, TLS pin, argv, types
 src/connection/       secure store, address badge, state machine, provider, health
 src/components/       buttons, cards, badges, states, dialogs, charts
-src/features/         pair, home, runs, alphas, data, paper, chat, settings
+src/features/         alerts, pair, paper, settings
 src/theme/            tokens and theme provider
 e2e/                  Node runner, API client and the Node loader for the E2E check
 ```

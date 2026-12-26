@@ -2571,22 +2571,34 @@ Empty: "No conversations yet. Ask anything." A harness that is not ready shows i
 PC (`server_name`; hidden while null) and the session's harness and model. On the PC every session
 has the harness and model pickers, a bot's included: `chat send --harness --model --reasoning`
 ([Spec 29](29_CHAT_HARNESSES.md) section 5.3; a bot's new session takes the bot's own when none is
-given, [Spec 31](31_BOT_MODE.md)); the phone shows none. **Attach** lists the newest rows of
+given, [Spec 31](31_BOT_MODE.md)); so has the open chat of the app. **Attach** lists the newest rows of
 `runs list` and `data list`, and the one picked goes with the message as its page context: its
 address, sent with `--context-url`, one a message, on the PC only (Spec 29 section 6.3). While a turn
 streams, the client counts its time from `start` and shows the result's `usage` at the end. What a turn does
 is on its session, `work`, for every client; one without it (an older vth) shows no state (13.4).
 
-**On the tablet and the phone** ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Chat, a view of Bots,
-lists the sessions grouped by bot (the bot's name from `bots list`; a session without a bot under
-"Chats"), newest first, with the search through the messages of [Spec 30](30_MOBILE_REMOTE.md)
-section 6.10.9; it replaces the session dropdown there, which the PC keeps. A phone opens a chat from
-the list; a tablet shows the list beside the open chat. The add button opens New chat, a sheet of the
-bots (with a search field from 8 bots) and a plain chat: one tap starts the session,
-`["chat", "sessions", "new", "--bot", B]`, or for a plain chat `["chat", "sessions", "new",
-"--harness", H]` with the first harness of `chat harnesses list` that is ready, and opens it. A bot
-answers with its own harness and model, shown as text; the app has no harness, model or reasoning
-picker. Loading: `grouped` for the list and `chat` for the messages (17.6).
+**On the tablet and the phone** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Chats is a place of its own. Its list shows the chats of every
+agent by what they do; a phone opens a chat from it, and from 1 100 points it stands beside the open chat.
+New chat takes the agent, the harness, the model and the reasoning level. The open chat has:
+
+- **A header** with the agent, and under it the title of the chat, which opens the sheet of the other chats:
+  grouped by agent, Home at the top of its agent, with a search through titles and messages. The menu
+  renames and deletes a chat; the Home chat has Renew Home there, which asks first.
+- **The rows of each turn** in their order: the question, a thought, a tool call, a message to another agent,
+  the answer. A tool call has a title in words ("Ran a command") and its state; its input is never drawn, and a command
+  line or a file path in any text is replaced by neutral words. An answer shows headings, lists, tables, code
+  with Copy and links to pages of the app; a picture or a chart says "Open it on the PC". 240 rows draw the newest
+  60, with "Show 60 earlier".
+- **One round button**: Send, Stop while this device waits for an answer, and Queue while the chat works on
+  the PC or other messages wait. A second tap within 800 ms does nothing.
+- **The follow-ups**: what is written while a turn runs waits above the composer. Each can be edited, removed or
+  sent now, and they go one by one, each once, when the turn before has ended. Stop or a turn that failed pauses the
+  list until the person presses Resume. The list is in memory: closing the app empties it, and nothing is sent again.
+- **The model button** with the chat's harness, model and level; a change goes with the next message. The
+  line under the composer names the PC.
+
+An agent that is off or a harness that is not ready says so above the composer and blocks Send. There is no Attach
+and no voice button: nothing on the PC serves them to the phone. Loading: `chat` for the messages (17.6).
 
 **A scheduled chat** ([D-129](24_DECISIONS_AND_OPEN_QUESTIONS.md)): every run of a schedule
 opens a new session, so a session whose `schedule_id` is set shows one line above its messages: "Run of

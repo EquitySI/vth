@@ -1857,12 +1857,11 @@ Acceptance:
 
 #### 6.10.9 Chat (`/(tabs)/chat`, `/(tabs)/chat/[session]`, issue #54)
 
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Chats is a place of its own (PH-03). It lists the chats of every agent by what
-> they do, the field `work` of a session ([Spec 29](29_CHAT_HARNESSES.md) section 5.4, served since PH-01): a word of a fixed list, never a command line or a file path. New
-> chat takes an agent, a harness, a model and a reasoning level; the permission level is named, says "Not
-> available yet" and cannot be pressed. In the open chat (PH-04) what is written while a turn runs waits in
-> the composer and goes once, when the turn ends; the menu of a Home chat renews it
-> (`chat sessions renew --bot B --if-home ID`, [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+Chats is a place of its own ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)). It lists the chats of every agent by what they do, the field `work` of a session
+([Spec 29](29_CHAT_HARNESSES.md) section 5.4): a word of a fixed list, never a command line or a file path. New
+chat takes an agent, a harness, a model and a reasoning level; the permission level is named, says "Not
+available yet" and cannot be pressed. What the person sees in the open chat is in [Spec 16](16_WEB_UI.md) section 18.24; the code is
+in `src/screens/chat/`. The place is `/(tabs)/chat`; `?session=` opens a chat and `?new=1` a new one.
 
 | Use | Argv |
 |---|---|
@@ -1870,12 +1869,12 @@ Acceptance:
 | models | `["chat", "models", "--", h]`; refresh `["chat", "models", "--refresh", "--", h]` |
 | reasoning | `["chat", "reasoning", ("--model", m)?, "--", h]` |
 | sessions | `["chat", "sessions", "list", "--limit", "100"]` |
-| new session from the sheet (D-135) | `["chat", "sessions", "new", "--bot", b]`, or `["chat", "sessions", "new", "--harness", h]` with the first ready harness |
 | search | `["chat", "search", "--limit", "50", "--", q]` when `q.trim().length >= 2`, 300 ms debounce |
 | open | `["chat", "sessions", "show", "--", id]` |
 | rename | `["chat", "sessions", "rename", "--", id, title]` |
 | delete | `["chat", "sessions", "delete", "--", id]` after a confirm |
-| send, new session | stream `["chat", "send", "--ndjson", "--new", ("--harness", h)?, ("--model", m)?, ("--reasoning", r)?, "--", "new", text]` |
+| renew Home | `["chat", "sessions", "renew", "--bot", b, "--if-home", id]` after a confirm (D-150) |
+| send, new session | stream `["chat", "send", "--ndjson", "--new", ("--bot", b)?, ("--harness", h)?, ("--model", m)?, ("--reasoning", r)?, "--", "new", text]` |
 | send, existing | stream `["chat", "send", "--ndjson", ("--harness", h)?, ("--model", m)?, ("--reasoning", r)?, "--", id, text]` |
 | stop | `POST /api/v1/cli/{call_id}/cancel` (or abort before the call id is known) |
 
@@ -1886,17 +1885,40 @@ and `--new` are treated specially and `-` reads standard input. `--ndjson` is ac
 gateway stream carries `delta` events with or without it (Spec 29 §6, D-99). The phone keeps the
 forms above, `--ndjson` included.
 
-Pickers: the ported Chat ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)) has no harness, model or
-reasoning picker on the phone and the tablet (`screens/chat/Conversation.tsx`; the harness and model
-picker is the PC's). A session starts from the New chat sheet (the row above): a bot answers with its
-own harness and model, and a plain chat takes the first harness where `status === "ready" &&
-detected && enabled` (`features/chat/harness.ts`). The send forms keep `--harness`, `--model` and
-`--reasoning` optional, and the phone sends none of them (`screens/chat/send.ts`). When the chat's
-harness is not ready, the conversation shows "Set up on your PC" with its `login_hint` (Spec 29
-§4.1). The app never shows `path` or `extra_args`; the phone runs nothing and edits nothing (M-9).
-Text input: multiline,
-sent exactly as typed (no trim, no template); Send is disabled when the text is empty or only
+**Pickers.** The model sheet lists the harnesses with their state, and the models and levels of the one picked. A
+harness that is not ready can be read but not used. A message names `--harness`, `--model` and `--reasoning` only
+when the person picked them in this chat; otherwise the chat answers with its own. An agent that is off, or a harness that is
+not ready, says so above the composer and blocks Send. The app never shows `path` or `extra_args`; the phone runs
+nothing and edits nothing (M-9).
+
+**The text** is sent exactly as typed (no trim, no template). Send is disabled when it is empty, only
 whitespace or longer than 65 536 characters (a counter shows the length past 60 000).
+
+**One sender for each chat.** The app keeps one runner for each chat above the screens (`openChats.ts`). Every
+text goes through it: one from the open chat, a follow-up that waited, and the first message of a New chat with the ones after it.
+So two open screens of one chat never both send. The rules are QUEUE-R1 to QUEUE-R7 of
+`apps/mobile/src/logic/logic.json`:
+
+1. Before a text goes, the app reads whether a turn of the chat runs: `work.state` is `working` in `chat sessions list`, or in
+   `chat sessions show` for a chat that is not among the newest. While one runs, or while the PC does not answer, the text waits
+   and the app asks again 3 s later, only in the foreground.
+2. The texts go in the order of the list; one with "Send now" goes first.
+3. A text that reached the PC, or may have, is never sent again by the app. When its connection broke before the PC
+   confirmed it, it is shown as not confirmed, and only the person can send it again.
+4. Stop, or a turn that failed, pauses the list until the person presses Resume or Send now. A new text goes alone.
+5. A text that the PC refused is the first of the list again, with the reason in the chat.
+6. The list lives in memory. Leaving the chat or the app keeps it; closing the app, or another PC, empties it.
+
+An older vth sends no `work`. Then the app knows only its own turns and `replying` of `bots list`: a turn of a plain chat that another
+device started is not seen, and the PC decides about the text.
+
+**Renew Home** ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)) stands in the menu of a Home chat. It asks first, sends the command once and names the Home that is open, so
+a Home that was renewed elsewhere is refused with the PC's message. After a lost connection it says that the PC did not confirm it, and
+never sends it again by itself (RENEW-R1, RENEW-R2).
+
+**What is never drawn.** A tool call keeps its name, state and output; its `input` is dropped when the event is read. Every text of a
+row, a Copy button and a screen reader's name goes through one function (`cleaned` in `format.ts`) that puts "a command on the PC" and
+"a file on the PC" in place of command lines and file paths. It works by patterns, so it cannot promise to find each one.
 
 Real output (`vt.chat.harnesses.v1`, one item; status values are `ready`, `not_detected`,
 `disabled`, `planned`; `login_hint` and `last_turn` are Spec 29 §4.1, `null` until set):
@@ -1956,9 +1978,10 @@ export interface SearchHit { message_id: string; session_id: string; session_tit
 export interface SendResult { session: ChatSession; message: ChatMessage; conversation_id: string | null; usage: Record<string, unknown> | null }
 ```
 
-Rendering of a message (`markdown.tsx`, "markdown-light"): fenced code blocks in monospace with a
-Copy button; inline code in monospace; paragraphs; nothing else is interpreted (no HTML, no images,
-links are plain text and never opened).
+Rendering of an answer (`src/design/primitives/richparse.ts`): headings, paragraphs, lists, tables, quotes, bold and
+inline code, and fenced code with Copy. A link opens only when it is an address of the app; any other stays the words that were
+written. HTML stays text, and a picture or a chart is a note that says "Open it on the PC": nothing is fetched. A long answer, table or piece of
+code opens in steps, and the chat draws its newest 60 rows.
 
 Acceptance:
 - [ ] The reducer (6.11) passes table tests: deltas split anywhere, result, error, cancelled then
@@ -1967,12 +1990,13 @@ Acceptance:
   `--new`, `-`, `- item`, `  spaced  `, a 2 000-character text and a text with a newline.
 - [ ] Stop calls the cancel route with the call id of the first `start` event; before that it aborts.
 - [ ] After any final event the session and the session list reload.
-- [ ] A failed send shows the CLI's message verbatim (for example "Harness 'claude' exited with code 1:
+- [ ] A failed turn shows the CLI's message (for example "Harness 'claude' exited with code 1:
   model unavailable") and a Retry that resends the same text.
-- [ ] The harness picker lists only ready, detected and enabled harnesses; no control edits a
-  harness.
-- [ ] While a reply streams, the screen says "Keep the app open until the reply finishes" (a
-  disconnect no longer stops the turn on the PC: the reply is stored when it ends, 3.9).
+- [ ] Only a ready harness can be used; no control edits a harness.
+- [ ] Each follow-up goes once, in order, also after a dropped connection; two quick taps send one message; the
+  same chat open twice sends one text at a time.
+- [ ] Two quick taps on Renew Home renew once, with `--if-home`; a refusal shows the PC's message.
+- [ ] No row shows a command line or a file path of a tool call that has both.
 
 #### 6.10.10 Settings (`/(tabs)/settings`, issue #55)
 
@@ -1999,7 +2023,7 @@ Acceptance:
   token, the code and the chat text do not occur in it.
 - [ ] Theme persists across a restart (mocked AsyncStorage).
 
-### 6.11 Chat streaming events and the reducer (`src/features/chat/reducer.ts`)
+### 6.11 Chat streaming events and the reducer (`src/screens/chat/reducer.ts`)
 
 Real event sequence through the gateway for a new session (`--ndjson`):
 
@@ -2028,27 +2052,35 @@ A failure before the harness starts (harness not installed, disabled) arrives wi
 ```ts
 export type TurnPhase = "sending" | "streaming" | "done" | "failed" | "cancelled";
 export interface Turn { phase: TurnPhase; callId: string | null; sessionId: string | null; text: string;
-  message: ChatMessage | null; error: string | null }
-export function initialTurn(sessionId: string | null): Turn;      // phase "sending", text ""
-export function reduce(turn: Turn, event: CliEvent): Turn;        // pure
-export function failTransport(turn: Turn, error: RemoteError): Turn;
+  message: ChatMessage | null; error: string | null;
+  startedAt: number | null; endedAt: number | null;               // ms, for the time a turn took
+  lastSeq?: number; reconnecting?: boolean;                       // a detached call (11.4, 11.5)
+  items?: readonly StoredItem[] }                                 // the rows so far: thought, tool, agent, notice
+// `now` is the clock of the event; every function is pure.
+export function initialTurn(sessionId: string | null, now?: number): Turn;   // phase "sending", text ""
+export function reduce(turn: Turn, event: CliEvent, now?: number): Turn;
+export function stopTurn(turn: Turn, now?: number): Turn;                    // Stop: "cancelled", keeps the text
+export function reconnectTurn(turn: Turn): Turn;                             // the connection dropped, the call runs
+export function failTransport(turn: Turn, error?: RemoteError, now?: number): Turn;
 ```
 
 | Event | Rule (ignored when the phase is already `done`, `failed` or `cancelled`) |
 |---|---|
 | `start` with string `call_id` | `callId` = it |
 | `start` with object `session` | `sessionId = session.id`; phase `streaming` |
+| an event with a `seq` that was seen before | no change |
 | `delta` with string `text` | `text += text`; phase `streaming` |
-| `result` with `ok: true` | phase `done`; `message = data.message`; `sessionId = data.session.id` |
+| a row of the turn (Spec 29 section 5.4) | the row with its id is added or replaced, without its `input`; phase `streaming` |
+| `result` with `ok: true` | phase `done`; `message = data.message`; `sessionId = data.session.id`; `items = data.items` when it has any |
 | `cancelled` | phase `cancelled` |
 | `error` with `error.code === "CANCELLED"` | phase `cancelled` |
 | `error` (other) | phase `failed`; `error = error.message` |
 | anything else (`notice`, `progress`, unknown) | no change |
-| `failTransport` | phase `failed`; `error` = "Connection lost. The reply may still finish on the PC; pull to refresh." |
+| `failTransport` | phase `failed`; `error` = "Connection lost. The reply may still finish on the PC." |
 
 A cancelled or failed turn keeps the user message on the PC (the CLI stores it before the harness
-runs) and stores no assistant message; partial text is shown greyed with "(stopped)" until the
-session reloads.
+runs) and stores no assistant message; the rows and the text that came stay on the screen, with "Stopped by you" or
+the error under them.
 
 ### 6.12 Look and accessibility
 

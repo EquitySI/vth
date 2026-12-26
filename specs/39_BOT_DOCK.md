@@ -776,25 +776,13 @@ The Bot Dock layout is the base of the workspace on every device. What the works
 4. **Never opens itself.** The dock opens only on a click (a rail bot row, the "Open Bot Dock"
    button, the shortcut) or as `vt-dock` restores it.
 
-### 9.3 The dock on the tablet: the chat side panel
+### 9.3 No dock on the tablet and the phone
 
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-03 and PH-04): this panel goes. Chats is a place of the app, one tap away on every
-> width, with the list beside the open chat on a tablet; what follows holds until then.
-
-On a tablet 1 100 points wide or more ([Spec 16](16_WEB_UI.md) section 15), the app shows the bot chat
-as a side panel on the right, beside the list and detail:
-
-- It holds the bot, the session picker and the transcript and composer of the app's bot chat screen
-  (`/(tabs)/bots/[id]/chat`), and sends the same argv as that screen. It adds no command.
-- It has no page context and no Send page context switch: the phone's `chat send` takes no
-  `--context-url` ([Spec 30](30_MOBILE_REMOTE.md) section 4.1).
-- Its width is fixed at 380 points. It shows on every view but Chat (`/chat`), which has the list of
-  chats beside the open chat ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its close button hides it
-  until another view opens. The rail has no Chat destination since
-  [D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md): Chat is a view of Bots.
-- Below 1 100 points, and on the phone, there is no panel: chat is the Chat view of Bots, the list of
-  chats grouped by bot and the open chat ([Spec 16](16_WEB_UI.md) section 18.24), and the bot's chat
-  screen.
+The app has no dock and no chat panel ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Chats is one of its places, one tap away on every
+width. From 1 100 points the list of chats stands beside the open chat, below that the chat opens
+from the list ([Spec 16](16_WEB_UI.md) section 18.24, [Spec 30](30_MOBILE_REMOTE.md) section 6.10.9).
+A message from there has no page context: the phone's `chat send` takes no `--context-url`
+([Spec 30](30_MOBILE_REMOTE.md) section 4.1).
 
 ### 9.4 Data
 
