@@ -46,7 +46,8 @@ def story_of(rng: Drawn) -> Story:
         if "hangs" in what and rng.randint(0, 9):  # each costs 50 ms of real time
             what = "no answer"
         plan[(port, rng.randint(1, CALLS[port]))] = what
-    bars = rng.choice((2, 3))
+    # Most stories are short: each bar and each short step costs a millisecond, 100,000 times.
+    bars = rng.choice((2, 2, 2, 3))
 
     def times(count: int, lengths: tuple[int, ...]) -> tuple[tuple[int, int], ...]:
         found, since = [], START + 60
@@ -63,7 +64,7 @@ def story_of(rng: Drawn) -> Story:
         bars=bars,
         away=times(rng.choice((0, 0, 1, 2)), (300, 1500, 4000, 9000)),
         out=times(rng.choice((0, 0, 1, 2)), (3000, 5000, 9000)),
-        step=rng.choice((900, 1500)),
+        step=rng.choice((1500, 1500, 1500, 900)),
         down=rng.choice((5, 200, 2000, 8000)),
     )
 
@@ -181,10 +182,20 @@ def goes_on(world: World) -> None:
             assert all(done[order] == 1 for order in wanted), f"{bar} is left out\n{told(world)}"
 
 
+def shown(world: World, bar: int) -> list[str]:
+    """What the state file said of ``bar``, without repeats."""
+    said = [event.said[1] for event in world.book.events
+            if event.what == "state" and event.bar == bar]  # fmt: skip
+    return [state for n, state in enumerate(said) if n == 0 or state != said[n - 1]]
+
+
 def every_rule(world: World) -> None:
     for check in (r10, r14, r15, r19, goes_on):
         check(world)
 
+
+# Each rule is followed by its case with the numbers of the rule. The order matters: pytest-xdist gives
+# each worker two tests that stand beside each other, and two rules on one worker take twice as long.
 
 STORIES = drawn(story_of, size=48)
 SETTLE = {("submit", 2): "lost"}  # order 2 of the first bar has no answer
@@ -197,41 +208,6 @@ def test_liv_r10_nothing_new_before_every_answer(story: Story) -> None:
     with played(story) as world:
         r10(world)
         goes_on(world)
-
-
-@every(STORIES, Story(SETTLE), Story(KILLED, orders=5), Story({("reserve", 2): "dies after"}))
-def test_liv_r14_an_id_goes_out_once(story: Story) -> None:
-    with played(story) as world:
-        r14(world)
-        goes_on(world)
-
-
-@every(
-    STORIES,
-    Story(away=((HOUR, HOUR + 1500),)),
-    Story(away=((HOUR, 2 * HOUR + 60),)),
-    Story({("account", 2): "no answer"}),
-    Story({("sleep", 5): "dies after"}, down=HOUR),
-)
-def test_liv_r15_a_wait_never_decides_a_bar_late(story: Story) -> None:
-    with played(story) as world:
-        r15(world)
-        goes_on(world)
-
-
-@every(
-    STORIES,
-    Story(out=((2 * HOUR + 1800, 2 * HOUR + 2700),), step=60),
-    Story(out=((HOUR + 5, 3 * HOUR),)),
-    Story({("submit", 1): "signed out"}, out=((2 * HOUR, 3 * HOUR),)),
-)
-def test_liv_r19_no_sign_in_no_order(story: Story) -> None:
-    with played(story) as world:
-        r19(world)
-        goes_on(world)
-
-
-# -- the cases of the rules, with their numbers ----------------------------------------------------
 
 
 def test_five_orders_known_and_four_known() -> None:
@@ -249,11 +225,11 @@ def test_five_orders_known_and_four_known() -> None:
         assert shown(world, 1) == ["deciding", "unsettled", "failed"]
 
 
-def shown(world: World, bar: int) -> list[str]:
-    """What the state file said of ``bar``, without repeats."""
-    said = [event.said[1] for event in world.book.events
-            if event.what == "state" and event.bar == bar]  # fmt: skip
-    return [state for n, state in enumerate(said) if n == 0 or state != said[n - 1]]
+@every(STORIES, Story(SETTLE), Story(KILLED, orders=5), Story({("reserve", 2): "dies after"}))
+def test_liv_r14_an_id_goes_out_once(story: Story) -> None:
+    with played(story) as world:
+        r14(world)
+        goes_on(world)
 
 
 def test_a_crash_after_order_three_of_five() -> None:
@@ -265,6 +241,19 @@ def test_a_crash_after_order_three_of_five() -> None:
         assert (shown(world, 1), shown(world, 2)) == (["deciding", "failed"], ["deciding", "done"])
 
 
+@every(
+    STORIES,
+    Story(away=((HOUR, HOUR + 1500),)),
+    Story(away=((HOUR, 2 * HOUR + 60),)),
+    Story({("account", 2): "no answer"}),
+    Story({("sleep", 5): "dies after"}, down=HOUR),
+)
+def test_liv_r15_a_wait_never_decides_a_bar_late(story: Story) -> None:
+    with played(story) as world:
+        r15(world)
+        goes_on(world)
+
+
 def test_the_venue_is_back_in_time_and_too_late() -> None:
     """LIV-R15, bars of 1 h: back 25 minutes after the bar: decided once. Back when the next bar is
     there: only that one."""
@@ -272,6 +261,18 @@ def test_the_venue_is_back_in_time_and_too_late() -> None:
         assert [event.bar for event in world.book.events if event.what == "decide"] == [1, 2]
     with played(Story(away=((HOUR, 2 * HOUR + 60),), bars=2, step=60)) as world:
         assert [event.bar for event in world.book.events if event.what == "decide"] == [2]
+
+
+@every(
+    STORIES,
+    Story(out=((2 * HOUR + 1800, 2 * HOUR + 2700),), step=60),
+    Story(out=((HOUR + 5, 3 * HOUR),)),
+    Story({("submit", 1): "signed out"}, out=((2 * HOUR, 3 * HOUR),)),
+)
+def test_liv_r19_no_sign_in_no_order(story: Story) -> None:
+    with played(story) as world:
+        r19(world)
+        goes_on(world)
 
 
 def test_the_sign_in_ends_for_fifteen_minutes() -> None:
@@ -286,6 +287,9 @@ def test_the_sign_in_ends_for_fifteen_minutes() -> None:
                 if event.what == "state" and event.at > waits[0] and event.said[2] is None]  # fmt: skip
         assert since <= waits[0] <= since + 120 and until <= back[0] <= until + 120
         assert [event.bar for event in world.book.events if event.what == "decide"] == [1, 2, 3]
+
+
+# -- more cases with their numbers -------------------------------------------------------------------
 
 
 def test_the_sign_in_ends_and_returns_within_one_pause_for_the_venue() -> None:
