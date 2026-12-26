@@ -283,6 +283,17 @@ export interface ChatSession {
   message_count: number;
   bot_id: string | null;
   schedule_id: string | null;
+  home?: boolean;
+  /** Left out by an older vth; null before the chat's first turn. */
+  work?: ChatWork | null;
+}
+
+/** What a chat is doing (Spec 29 section 5.4): fixed words, never text of the chat. */
+export interface ChatWork {
+  state: "working" | "waiting" | "failed" | "done";
+  activity: "thinking" | "writing" | "reading" | "searching" | "editing" | "command" | "web" | "agent" | "tool" | null;
+  since: string | null;
+  needs: { kind: "confirm"; command: string; at: string } | null;
 }
 
 export interface ChatMessage {
@@ -343,6 +354,12 @@ export interface BotInfo {
   created_at: string;
   updated_at: string;
   stats: BotStats;
+  /** The three of `bots list` alone; an older vth leaves them out. */
+  replying?: boolean;
+  paused?: boolean;
+  last_spoke_at?: string | null;
+  /** Spec 31 section 7: the mark the owner chose. A `picture` names a file, never its content. */
+  avatar?: { style: number; tint: number | null; picture: { mime: string; bytes: number; sha256: string } | null };
 }
 
 export interface BotsList {

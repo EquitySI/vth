@@ -4,7 +4,7 @@ import { ModeBadge } from "../connectors/badges";
 import { errorText } from "../shared/refresh";
 import type { HaltModel } from "./haltModel";
 
-// The Halt sheet of the phone's Home: a bottom sheet on a phone, a centred dialog on a tablet (the Dialog
+// The Halt sheet of the Feed, Live and an account: a bottom sheet on a phone, a centred dialog on a tablet (the Dialog
 // primitive does both). Its words are Account detail's confirm, so the two agree: halting is allowed on
 // every platform (D-111), resuming stays on the PC.
 
@@ -25,16 +25,18 @@ export interface HaltSheetProps {
   model: HaltModel;
   /** The account the sheet is about, as the card lists it. */
   account: LiveAccount | null;
+  /** Where the account is, when more than one computer is paired. */
+  computer?: string | undefined;
   onCancel: () => void;
   onConfirm: () => void;
 }
 
-export function HaltSheet({ model, account, onCancel, onConfirm }: HaltSheetProps) {
+export function HaltSheet({ model, account, computer, onCancel, onConfirm }: HaltSheetProps) {
   const key = model.key ?? account?.key ?? "";
   const sending = model.phase === "sending";
   return (
     <Dialog
-      title={`Halt ${key}?`}
+      title={computer ? `Halt ${key} on ${computer}?` : `Halt ${key}?`}
       icon="halt"
       tone="danger"
       dismissible={!sending}

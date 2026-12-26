@@ -1,6 +1,6 @@
 import type { ErrorView } from "../../design/contract/common";
 
-// The Halt sheet of the phone's Home (round 3): ask, send, fail, done. One account at a time, and while
+// The Halt sheet of the Feed, Live and an account: ask, send, fail, done. One account at a time, and while
 // one is on its way the sheet cannot be dismissed. A pure reducer, like Account detail's.
 
 export type HaltPhase = "idle" | "asking" | "sending" | "failed";

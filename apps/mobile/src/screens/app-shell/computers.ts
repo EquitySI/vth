@@ -74,3 +74,10 @@ export function useComputers(): Computers {
     return { state: { ...fullState(rows, ""), fetched_at: null }, current: rows[0]?.id ?? null };
   }, [pairing, server, state]);
 }
+
+/** The name of the computer the app is on when there is more than one: a question about it says which. */
+export function useNamedComputer(): string | undefined {
+  const { state, current } = useComputers();
+  const rows = state.data ?? [];
+  return rows.length > 1 ? rows.find((row) => row.id === current)?.name : undefined;
+}

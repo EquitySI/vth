@@ -63,7 +63,7 @@ export function Parts({ items, separator = " · " }: { items: readonly ReactNode
       {shown.map((item, at) => (
         <Fragment key={at}>
           {at > 0 ? separator : ""}
-          {item}
+          {typeof item === "string" ? <NativeText>{item}</NativeText> : item}
         </Fragment>
       ))}
     </NativeText>
@@ -303,7 +303,8 @@ export function GroupList({ label, rows }: { label: string; rows: readonly Group
                   {content}
                 </Pressable>
               ) : (
-                <View style={frame}>{content}</View>
+                // Nothing to press: a screen reader still reads the row as one, its state with its name.
+                <View accessible={!row.pick} style={frame}>{content}</View>
               )}
               {row.action ? <View style={{ paddingRight: space[4] }}>{row.action}</View> : null}
             </View>

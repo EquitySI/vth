@@ -46,7 +46,6 @@ import type {
 export const VALUES: readonly string[] = [
   "ActionBar",
   "Adaptive",
-  "AlertBell",
   "AppPage",
   "AppShell",
   "Badge",

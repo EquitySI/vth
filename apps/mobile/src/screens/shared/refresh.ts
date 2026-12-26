@@ -26,6 +26,19 @@ export function useRefreshOnReturn(active: boolean, refresh: () => void): void {
   }, [active]);
 }
 
+/** Read again when the computer answers after it did not: a read that failed meanwhile stops the timed ones. */
+export function useRefreshOnLink(connected: boolean, refresh: () => void): void {
+  const was = useRef(connected);
+  useEffect(() => {
+    if (connected && !was.current) {
+      refresh();
+    }
+    was.current = connected;
+    // Only a change of the link reads again: a new `refresh` function on each render must not.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connected]);
+}
+
 /** The computer's message and its problems, each as a sentence, verbatim. */
 export function errorText(error: ErrorView): string {
   const sentence = (text: string) => (/[.!?:]$/.test(text) ? text : `${text}.`);

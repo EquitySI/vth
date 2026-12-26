@@ -2,10 +2,10 @@ import type { ReactElement } from "react";
 import { Text as Plain } from "react-native";
 import {
   ActionBar,
-  AlertBell,
   Adaptive,
   AppPage,
   AppShell,
+  Avatar,
   BareField,
   Badge,
   BarCopy,
@@ -46,6 +46,7 @@ import {
   FeedList,
   FilterChips,
   Grid,
+  HarnessBadge,
   Heading,
   HeatGrid,
   HintButton,
@@ -59,6 +60,7 @@ import {
   Menu,
   Meter,
   MetricStrip,
+  NeedsBell,
   Notice,
   Palette,
   PaneHint,
@@ -75,6 +77,7 @@ import {
   RichText,
   ReorderList,
   RowList,
+  RowMark,
   RowSwitch,
   RunLegend,
   RunStrip,
@@ -126,6 +129,7 @@ import {
   UpdatingMark,
   UserMessage,
   WindowFrame,
+  WorkMark,
   Workspace,
   AddButton,
   BottomSheet,
@@ -160,7 +164,6 @@ const data: Row[] = [
 /** One element for each control of the kit, with props as the design gives them. The test below draws each in the
  * light and the dark theme. */
 export const GALLERY: Record<string, () => ReactElement> = {
-  AlertBell: () => <AlertBell unread={3} worst="warning" onPress={noop} />,
   ActionBar: () => <ActionBar label="Actions"><Button label="Run" onPress={noop} /></ActionBar>,
   Adaptive: () => <Adaptive pc={body} app={body} />,
   AddButton: () => <AddButton label="New chat" onPress={noop} />,
@@ -170,6 +173,11 @@ export const GALLERY: Record<string, () => ReactElement> = {
       {body}
     </AppShell>
   ),
+  Avatar: () => <Avatar name="Researcher" art={{ style: 2, seed: "Researcher", tint: 1 }} status="replying" />,
+  HarnessBadge: () => <HarnessBadge harness="codex" />,
+  NeedsBell: () => <NeedsBell label="1 waits for you" />,
+  RowMark: () => <RowMark icon="message" tone="info" />,
+  WorkMark: () => <WorkMark state="working" label="Working" />,
   BareField: () => <BareField>{body}</BareField>,
   Badge: () => <Badge label="Running" tone="info" dot />,
   BarCopy: () => <BarCopy label="Copy address" value="/runs" />,

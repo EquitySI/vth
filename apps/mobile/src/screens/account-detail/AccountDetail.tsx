@@ -19,6 +19,8 @@ export interface AccountDetailProps {
   accountKey: string;
   /** Back to the list. */
   onBack?: (() => void) | undefined;
+  /** Where the account is, when more than one computer is paired: the Halt question names it. */
+  computer?: string | undefined;
 }
 
 type VenueBlocks = Pick<AccountBlocks, "snapshot" | "orders" | "fills" | "drift">;
@@ -71,7 +73,7 @@ function Reads({ api, accountKey, active, children }: ReadsProps) {
   );
 }
 
-export function AccountDetail({ api, accountKey, onBack }: AccountDetailProps) {
+export function AccountDetail({ api, accountKey, onBack, computer }: AccountDetailProps) {
   const active = useActive();
   const [round, setRound] = useState(0);
   const head = useResource((signal) => (api ? api.head(accountKey, signal) : unpaired()), { now: nowIso });
@@ -79,9 +81,12 @@ export function AccountDetail({ api, accountKey, onBack }: AccountDetailProps) {
   const { patch: patchHead } = head;
   const { refresh: refreshDoctor } = doctor;
 
-  const halt = useHalt(api, (_key, at) => {
-    patchHead((account) => haltedHead(account, at));
-    refreshDoctor();
+  const halt = useHalt(api, {
+    computer,
+    onHalted: (_key, at) => {
+      patchHead((account) => haltedHead(account, at));
+      refreshDoctor();
+    },
   });
 
   useRefreshOnReturn(active, () => {

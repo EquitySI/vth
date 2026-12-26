@@ -102,7 +102,8 @@ function flagValue(value: string, args: string[]): string {
   return value;
 }
 
-async function read<T>(transport: Transport, args: string[], signal: AbortSignal | undefined): Promise<T> {
+/** One command of the paired PC and its data; a failure is the `ApiError` a screen shows. */
+export async function read<T>(transport: Transport, args: string[], signal: AbortSignal | undefined): Promise<T> {
   try {
     const envelope = await transport.run(args, signal ? { signal } : undefined);
     return unwrap<T>(envelope as Envelope<T>);

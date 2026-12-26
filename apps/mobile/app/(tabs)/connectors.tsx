@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { BackHandler } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { AccountDetail } from "../../src/screens/account-detail/AccountDetail";
+import { useNamedComputer } from "../../src/screens/app-shell/computers";
 import { Connectors } from "../../src/screens/connectors/Connectors";
 import { InTabs } from "../../src/screens/shared/routeChrome";
 import { useLiveApi } from "../../src/screens/trading-shared/useLiveApi";
@@ -12,6 +13,7 @@ export default function ConnectorsRoute() {
   const params = useLocalSearchParams<{ account?: string | string[] }>();
   const router = useRouter();
   const api = useLiveApi();
+  const computer = useNamedComputer();
   const wanted = Array.isArray(params.account) ? params.account[0] : params.account;
 
   // A link opens the account of its key (Spec 30 section 14.9): the key is looked up in the PC's accounts, and one the PC
@@ -47,7 +49,7 @@ export default function ConnectorsRoute() {
 
   return (
     <InTabs>
-      {selected ? <AccountDetail api={api} accountKey={selected} onBack={() => setSelected(null)} /> : <Connectors api={api} onOpenAccount={setSelected} />}
+      {selected ? <AccountDetail api={api} accountKey={selected} computer={computer} onBack={() => setSelected(null)} /> : <Connectors api={api} onOpenAccount={setSelected} />}
     </InTabs>
   );
 }

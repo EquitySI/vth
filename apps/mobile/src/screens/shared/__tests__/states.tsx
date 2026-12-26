@@ -88,6 +88,11 @@ interface Json {
 
 const NAMED = ["accessibilityLabel", "accessibilityHint", "aria-label", "placeholder"] as const;
 
+type Element = ReturnType<typeof screen.getByText>;
+
+/** What an element shows, as one text: a line of several parts is one to a person. */
+export const textOf = (node: Element | string): string => (typeof node === "string" ? node : node.children.map((child) => textOf(child as Element | string)).join(" ")).replace(/\s+/g, " ").trim();
+
 /** Every text a person reads or hears in what is drawn. */
 export function wordsShown(): string[] {
   const found: string[] = [];

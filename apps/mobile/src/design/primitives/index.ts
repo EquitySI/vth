@@ -125,7 +125,6 @@ export { CodeView, type CodeMark, type CodeViewProps } from "./codeview";
 export { HeatGrid, type HeatGridProps } from "./heatgrid";
 export { FeedList, TimeAgo, type FeedItem, type FeedListProps, type TimeAgoProps } from "./feed";
 export { ActionBar, type ActionBarProps } from "./actionbar";
-export { AlertBell, badgeCount, bellName, type AlertBellProps, type AlertSeverityName } from "./alertbell";
 export { ToastStack, type ToastItem, type ToastStackProps } from "./toast";
 export { Menu, Select, type MenuGroup, type MenuItem, type MenuProps, type Option, type SelectProps, type SelectSearch } from "./menu";
 export { RichText, type RichTextProps } from "./richtext";
@@ -147,6 +146,9 @@ export {
   type SidebarSectionProps,
 } from "./sidebar";
 export { PaneHint } from "./panehint";
+export { Avatar, type AvatarProps } from "./avatar";
+export { HarnessBadge } from "./harnessbadge";
+export { NeedsBell, RowMark, WorkMark } from "./workmark";
 export { ReorderList, type ReorderItem, type ReorderListProps } from "./reorderlist";
 export { Popover, PopoverList, PopoverNote, PopoverRow, type PopoverProps, type PopoverRowProps } from "./popover";
 export type { NavTarget } from "./navlink";

@@ -27,6 +27,9 @@ export const appshell: Readonly<Record<string, string>> = {
   "What your agents use will be here.": "Mức dùng của các agent sẽ hiện ở đây.",
 
   // the computer
+  "Computers": "Máy tính",
+  "Loading the paired computers": "Đang tải danh sách máy tính",
+  "The computers did not load": "Không tải được danh sách máy tính",
   "Connecting": "Đang kết nối",
   "Not reachable": "Không tới được",
   "Unpaired there": "Đã bị hủy ghép nối",

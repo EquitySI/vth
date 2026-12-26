@@ -7,28 +7,24 @@ import { useNow } from "../shared/clock";
 import { EMPTY, formatAgo, formatClock, formatCount } from "../shared/format";
 import { VersionLine } from "../switch-version/VersionLine";
 import type { BookAccount } from "../trading-shared/useBook";
-import type { HaltControls } from "../trading-shared/useHalt";
+import { HaltedNotice, RESUME, type HaltControls } from "../trading-shared/useHalt";
 import { sideWord, sums, withCurrency } from "../trading-shared/words";
 
 // S-43, Live on the phone and the tablet: one card for each account, read only but for Halt. The figures of a card are
 // the account's own reads, so a card that is still reading or that failed says so without emptying the others
 // (Spec 16 section 18.40). No figure of "today" is here: the CLI has no source for it.
 
-export const RESUME = "Resume in the account, on the PC";
 export const SIGN_IN = "Sign in on the PC";
 export const ON_THE_PC = "Open this on the PC";
 
 export interface TradingLiveViewProps {
   state: ScreenState<BookAccount[]>;
   halt: HaltControls;
-  /** The account halted from here, until dismissed. */
-  halted: string | null;
   onRetry: () => void;
   /** Read one account again: the Retry of a card whose read failed. */
   onReread: (key: string) => void;
   onAccounts: () => void;
   onOpen: (key: string) => void;
-  onDismissHalted: () => void;
 }
 
 function lastOrder(account: BookAccount, now: Date): string {
@@ -114,7 +110,7 @@ function accountRow(account: BookAccount, now: Date, { halt, onOpen, onReread }:
 }
 
 export function TradingLiveView(props: TradingLiveViewProps) {
-  const { state, halt, halted } = props;
+  const { state, halt } = props;
   const now = useNow();
   const accounts = state.data;
   const at = state.fetched_at ? `Updated ${formatClock(state.fetched_at)} UTC` : undefined;
@@ -143,11 +139,7 @@ export function TradingLiveView(props: TradingLiveViewProps) {
             {errorText(state.error)}
           </Notice>
         ) : null}
-        {halted ? (
-          <Notice tone="warning" title={`${halted} is halted`} action={{ label: "Dismiss", onPress: props.onDismissHalted }}>
-            {`New orders on it are refused. Its open orders stay on the book. ${RESUME}.`}
-          </Notice>
-        ) : null}
+        <HaltedNotice halt={halt} />
         <Totals accounts={accounts} />
         <GroupList label="Accounts" rows={accounts.map((account) => accountRow(account, now, props))} />
         <GroupList label="Orders, Positions and Logs" rows={[{ id: "pc", title: "Orders, Positions and Logs", second: ON_THE_PC }]} />
