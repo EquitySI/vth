@@ -278,6 +278,17 @@ def test_the_sign_in_ends_for_fifteen_minutes() -> None:
         assert [event.bar for event in world.book.events if event.what == "decide"] == [1, 2, 3]
 
 
+def test_the_sign_in_ends_and_returns_within_one_pause_for_the_venue() -> None:
+    """LIV-R19: the session reads an absent venue every 300 s. The minute without a sign-in in which
+    bar 2 closes lies between two reads, and that bar is left out all the same."""
+    out = (2 * HOUR - 5, 2 * HOUR + 55)
+    with played(Story(away=((HOUR, 2 * HOUR + 50),), out=(out,), bars=3, step=1)) as world:
+        every_rule(world)
+        reads = [event.at for event in world.book.events if event.what == "read"]
+        assert not any(out[0] - 30 <= at <= out[1] for at in reads)
+        assert [event.bar for event in world.book.events if event.what == "decide"] == [3]
+
+
 # -- a death at every step -------------------------------------------------------------------------
 
 BASES = {
