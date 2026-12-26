@@ -1,0 +1,41 @@
+{
+  "covered": ["../../src/api/reads.ts", "../../src/api/http.ts", "../../src/api/pairing.ts", "../../src/api/argv.ts", "../../src/screens/overview/HaltSheet.tsx", "../../src/screens/overview/haltModel.ts", "../../src/screens/trading-shared/useHalt.tsx", "../../src/screens/chat/Chat.tsx", "../../src/screens/dock/ChatDock.tsx", "../../src/design/primitives/chat.tsx", "../../src/screens/pair/Pair.tsx", "../../src/connection/provider.tsx", "../../app/_layout.tsx"],
+  "prepare": [
+    {"command": {"run": ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], "dir": "../.."}, "inputs": ["../../package-lock.json"]}
+  ],
+  "compile": [{"run": ["npx", "tsc", "--noEmit"], "dir": "../.."}],
+  "tests": [
+    {"command": {"run": ["npx", "jest", "--verbose", "src/api/__tests__/repeat.test.ts", "src/screens/overview/__tests__/HaltSheet.test.tsx", "src/screens/trading-shared/__tests__/HomeHalt.test.tsx", "src/design/primitives/__tests__/composer.test.tsx", "src/screens/chat/__tests__/Chat.test.tsx", "src/screens/dock/__tests__/ChatDock.test.tsx", "src/screens/app-shell/__tests__/rootLayout.test.tsx"], "dir": "../.."}, "results": {"pass": "✓ {test}\\b", "fail": "✕ {test}\\b"}, "only": ["-t", "{test}"], "files": ["../../src/api/__tests__/repeat.test.ts", "../../src/screens/overview/__tests__/HaltSheet.test.tsx", "../../src/screens/trading-shared/__tests__/HomeHalt.test.tsx", "../../src/design/primitives/__tests__/composer.test.tsx", "../../src/screens/chat/__tests__/Chat.test.tsx", "../../src/screens/dock/__tests__/ChatDock.test.tsx", "../../src/screens/app-shell/__tests__/rootLayout.test.tsx"], "timeout": 600}
+  ],
+  "rules": [
+    {"id": "REPEAT-R1", "rule": "A request that changes something, or that the list of reads does not name, goes out exactly once, whatever fails.", "source": "FINAL-49 (issue 1148), point 1", "allowed": "`connectors halt`, connection lost: 1 request, then the failure is shown", "refused": "the same halt: 2 requests", "tests": ["REPEAT-R1"]},
+    {"id": "REPEAT-R2", "rule": "A request that only reads goes out once more when the connection dropped, never a third time, and not after any other failure.", "source": "FINAL-49 (issue 1148), point 1", "allowed": "`runs list`, connection lost once: 2 requests and an answer", "refused": "`runs list`, connection lost twice: 3 requests; or a timeout: 2 requests", "tests": ["REPEAT-R2"]},
+    {"id": "REPEAT-R3", "rule": "A request whose answer breaks off ends with the time limit.", "source": "FINAL-49 (issue 1148), point 1", "allowed": "a halt, no body for 15 s: fails with TIMEOUT after 1 request", "refused": "the same halt still says Halting... after 15 s", "tests": ["REPEAT-R3"]},
+    {"id": "REPEAT-R4", "rule": "No plain request runs on a kept connection: the PC may just have closed it, and Android's HTTP client would send the request again by itself.", "source": "FINAL-49 (issue 1148), point 1", "allowed": "iOS and Android: `connection: close` on each request", "refused": "iOS: a request without it", "tests": ["REPEAT-R4"]},
+    {"id": "HALT-R1", "rule": "One press sends one halt; the app sends no other until the person presses again.", "source": "FINAL-49 (issue 1148), point 1", "allowed": "1 press, no answer for 10 minutes: 1 halt; Try again: 2", "refused": "1 press, no answer for 10 minutes: 2 halts", "tests": ["HALT-R1"]},
+    {"id": "HALT-R2", "rule": "A failed halt is called not confirmed whenever it may have reached the PC, and the button is offered again after every failure.", "source": "FINAL-49 (issue 1148), point 1", "allowed": "NETWORK: `The halt of fake:main is not confirmed`", "refused": "NETWORK: `fake:main was not halted`", "tests": ["HALT-R2"]},
+    {"id": "SEND-R1", "rule": "Two quick taps on Send send one message and stop nothing.", "source": "FINAL-38 (issue 1129), point 3", "allowed": "taps 300 ms apart: 1 message, 0 stops", "refused": "taps 300 ms apart: 1 message, 1 stop", "tests": ["SEND-R1"]},
+    {"id": "SEND-R2", "rule": "Stop can be pressed for as long as a reply runs, from 1 s after Send, and the next message goes out after it ended.", "source": "FINAL-38 (issue 1129), point 3", "allowed": "1 s after Send: the button is Stop", "refused": "1 s after Send: the button still waits", "tests": ["SEND-R2"]},
+    {"id": "PAIR-R1", "rule": "A wrong code says so on the form, by link and by typing.", "source": "FINAL-39 (issue 1130), point 1", "allowed": "wrong code: the form with the message", "refused": "wrong code: the form without it", "tests": ["PAIR-R1"]},
+    {"id": "PAIR-R2", "rule": "After a revoke Pair says that the PC unpaired the phone, however it was paired and whichever request learns it.", "source": "FINAL-39 (issue 1130), point 2", "allowed": "revoked, the next poll answers 401: Pair with the message", "refused": "the same: Pair without it", "tests": ["PAIR-R2"]},
+    {"id": "NAV-R1", "rule": "A check of the connection after the first one keeps the open screen, and a pairing link opened meanwhile opens Pair.", "source": "FINAL-39 (issue 1130), scope added on _layout.tsx", "allowed": "Research open, the app comes back: Research", "refused": "the same: Home", "tests": ["NAV-R1"]},
+    {"id": "NAV-R2", "rule": "A phone without a pairing has no screen but Pair, and none behind it.", "source": "FINAL-39 (issue 1130), scope added on _layout.tsx", "allowed": "revoked on Alerts: Pair, and nothing to go back to", "refused": "revoked on Alerts: Pair over Alerts", "tests": ["NAV-R2"]}
+  ],
+  "faults": [
+    {"id": "REPEAT-F1", "file": "../../src/api/reads.ts", "find": "  \"connectors fills\",\n", "replace": "  \"connectors fills\",\n  \"connectors halt\",\n", "noticed_by": ["REPEAT-R1"]},
+    {"id": "REPEAT-F2", "file": "../../src/api/http.ts", "find": "(onlyReads(argv) ? sendRead(send, controller.signal) : send())", "replace": "sendRead(send, controller.signal)", "noticed_by": ["REPEAT-R1", "HALT-R1"]},
+    {"id": "REPEAT-F3", "file": "../../src/api/reads.ts", "find": "    return await send();\n  }\n}", "replace": "    return await sendRead(send, signal);\n  }\n}", "noticed_by": ["REPEAT-R2"]},
+    {"id": "REPEAT-F4", "file": "../../src/api/http.ts", "find": "Promise.race([response.json(), stopped])", "replace": "Promise.race([response.json()])", "noticed_by": ["REPEAT-R3", "HALT-R1"]},
+    {"id": "REPEAT-F5", "file": "../../src/api/http.ts", "find": ", connection: \"close\"", "replace": "", "noticed_by": ["REPEAT-R4"]},
+    {"id": "HALT-F1", "file": "../../src/screens/overview/HaltSheet.tsx", "find": "new Set([\"NETWORK\", ", "replace": "new Set([", "noticed_by": ["HALT-R2", "HALT-R1"]},
+    {"id": "SEND-F1", "file": "../../src/design/primitives/chat.tsx", "find": "Boolean(running && onStop) && !held", "replace": "Boolean(running && onStop)", "noticed_by": ["SEND-R1"]},
+    {"id": "SEND-F2", "file": "../../src/screens/chat/Chat.tsx", "find": "!active || running.current ||", "replace": "!active ||", "noticed_by": ["SEND-R1"]},
+    {"id": "SEND-F3", "file": "../../src/design/primitives/chat.tsx", "find": "const SEND_HOLD_MS = 800;", "replace": "const SEND_HOLD_MS = 5_000;", "noticed_by": ["SEND-R2"]},
+    {"id": "PAIR-F1", "file": "../../app/_layout.tsx", "find": "if (!checked && state === \"checking\")", "replace": "if (state === \"checking\")", "noticed_by": ["PAIR-R1", "NAV-R1"]},
+    {"id": "PAIR-F2", "file": "../../src/connection/provider.tsx", "find": "    setUnauthorizedNotice(\"This phone was unpaired on the PC. Pair it again.\");\n", "replace": "", "noticed_by": ["PAIR-R2"]},
+    {"id": "NAV-F1", "file": "../../app/_layout.tsx", "find": "pairing !== null && state !== \"unpaired\" && state !== \"unauthorized\"", "replace": "true", "noticed_by": ["NAV-R2"]}
+  ],
+  "assumptions": [
+    {"text": "iOS and Android name a dropped connection with the texts in `reads.ts`", "guard": {"none": "the texts come from the platforms; seen on the simulator and the emulator before the merge, and an unknown text only means that a read is not repeated"}}
+  ]
+}

@@ -21,6 +21,12 @@ export function errorText(error: ErrorView): string {
   return [error.message, ...error.problems.map((problem) => problem.message)].map(sentence).join(" ");
 }
 
+/** The failures that leave open whether the PC halted: the request may have reached it and only the answer was lost. */
+const OPEN_FAILURES: ReadonlySet<string> = new Set(["NETWORK", "TIMEOUT", "ABORTED", "SERVER", "BAD_RESPONSE", "HALT_NOT_CONFIRMED"]);
+
+/** What a failed halt is called. The app never sends it again by itself: the person decides. */
+export const haltFailedTitle = (key: string, code: string): string => (OPEN_FAILURES.has(code) ? `The halt of ${key} is not confirmed` : `${key} was not halted`);
+
 export interface HaltSheetProps {
   model: HaltModel;
   /** The account the sheet is about, as the card lists it. */
@@ -50,7 +56,7 @@ export function HaltSheet({ model, account, onCancel, onConfirm }: HaltSheetProp
         {model.phase === "failed" && model.error ? (
           <Notice
             tone="danger"
-            title={`${key} was not halted`}
+            title={haltFailedTitle(key, model.error.code)}
             action={{ label: "Try again", onPress: onConfirm }}
           >
             {`${errorText(model.error)} The PC did not confirm the halt, so it may still be trading. If it keeps failing, halt it at the PC.`}

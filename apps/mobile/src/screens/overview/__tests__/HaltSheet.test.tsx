@@ -4,6 +4,7 @@ import type { LiveAccount } from "../../../design/contract/overview";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { IDLE_HALT, type HaltModel } from "../haltModel";
 import { HaltSheet } from "../HaltSheet";
+import type { RemoteErrorKind } from "../../../api/errors";
 
 const ASKING: HaltModel = { phase: "asking", key: "fake:main", error: null };
 const SENDING: HaltModel = { phase: "sending", key: "fake:main", error: null };
@@ -58,6 +59,43 @@ describe("HaltSheet", () => {
     expect(screen.getByText(/may still be trading/)).toBeTruthy();
     await fireEvent.press(button(/^Try again$/));
     expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  // Every way a request can fail, and what the sheet may claim about the halt.
+  const CLAIMS: Record<RemoteErrorKind | "HALT_NOT_CONFIRMED" | "NOT_PAIRED" | "CONNECTOR_UNREACHABLE", "open" | "no"> = {
+    NETWORK: "open",
+    TIMEOUT: "open",
+    ABORTED: "open",
+    SERVER: "open",
+    BAD_RESPONSE: "open",
+    HALT_NOT_CONFIRMED: "open",
+    UNAUTHORIZED: "no",
+    FORBIDDEN_COMMAND: "no",
+    PAIR_CODE_INVALID: "no",
+    PAIR_RATE_LIMITED: "no",
+    TOO_MANY_CALLS: "no",
+    NOT_FOUND: "no",
+    CALL_NOT_FOUND: "no",
+    INVALID_REQUEST: "no",
+    CERTIFICATE: "no",
+    NOT_PAIRED: "no",
+    CONNECTOR_UNREACHABLE: "no",
+  };
+
+  it.each(Object.entries(CLAIMS))("HALT-R2 after %s says what is known, and offers the button again", async (code, claim) => {
+    const { onConfirm } = await renderSheet({ phase: "failed", key: "fake:main", error: { ...ERROR, code } });
+
+    expect(screen.getByText(claim === "open" ? "The halt of fake:main is not confirmed" : "fake:main was not halted")).toBeTruthy();
+    expect(screen.queryByText(claim === "open" ? "fake:main was not halted" : "The halt of fake:main is not confirmed")).toBeNull();
+    expect(button(/^Try again$/)).toBeTruthy();
+    expect(button(/^Halt fake:main$/)).toBeTruthy();
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("HALT-R2 says so in Vietnamese", async () => {
+    await renderIn(<HaltSheet model={{ phase: "failed", key: "fake:main", error: { ...ERROR, code: "NETWORK" } }} account={SANDBOX} onCancel={jest.fn()} onConfirm={jest.fn()} />, "light", "vi");
+
+    expect(screen.getByText("Chưa xác nhận được Halt của fake:main")).toBeTruthy();
   });
 
   it("offers Try again for a failure the PC marked as final too", async () => {

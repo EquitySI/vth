@@ -34,7 +34,7 @@ export function useHalt(api: Pick<LiveApi, "halt"> | null, onHalted?: (key: stri
     if (api === null) {
       // No PC is paired: nothing can be sent, and the sheet says so.
       dispatch({ type: "send" });
-      dispatch({ type: "failed", error: { code: "NETWORK", message: "Not paired with a PC.", problems: [], retryable: false, command: null } });
+      dispatch({ type: "failed", error: { code: "NOT_PAIRED", message: "Not paired with a PC.", problems: [], retryable: false, command: null } });
       return;
     }
     sending.current = true;

@@ -10,11 +10,13 @@ export function modeWords(environment: Environment): string {
 
 export function ModeBadge({ environment }: { environment: Environment }) {
   return environment === "LIVE" ? (
-    <Badge label="Live" tone="warning" icon="zap" />
+    <Badge label={ModeBadge.words({ environment })} tone="warning" icon="zap" />
   ) : (
-    <Badge label="Sandbox" tone="info" icon="flask" />
+    <Badge label={ModeBadge.words({ environment })} tone="info" icon="flask" />
   );
 }
+/** The word of the badge, for the name of a row that holds it. */
+ModeBadge.words = ({ environment }: { environment: Environment }): string => (environment === "LIVE" ? "Live" : "Sandbox");
 
 /** A venue's state, in words: Connected when an account of it is ready, live or halted. */
 export function StateBadge({ connected }: { connected: boolean }) {
