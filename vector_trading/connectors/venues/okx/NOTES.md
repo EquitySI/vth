@@ -161,6 +161,11 @@ requested, which the normalized ack cannot express.
 base32 of `SHA-256(client_order_id)`. The mapping is stateless, so a retry after a crash derives
 the same `clOrdId`.
 
+An id that `vth live run` makes holds dashes, so it always becomes another one. `remember_orders` gives the
+connector the ids of the orders this home handed over, and it works their `clOrdId`s out with the same
+function: a new process shows open orders and fills under the core's id. A `clOrdId` that this home does
+not know, and one that two of its orders share, stays as OKX gives it; an empty one shows as the `ordId`.
+
 Before the first write the connector asks `GET /api/v5/trade/order?instId=...&clOrdId=...` for the
 id. An existing order with the same content returns the ack with `duplicate: true`; different
 content is `ORDER_DUPLICATE` and nothing is sent. A duplicate `sCode` race (`51016`) is reconciled
