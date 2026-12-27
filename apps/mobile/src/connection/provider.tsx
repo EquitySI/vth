@@ -25,7 +25,7 @@ export interface ConnectionContextValue {
   /** The id of the computer the app is on, the same also when it is paired again; null when there is none. */
   computer: string | null;
   computers: readonly PairedComputer[];
-  /** The id of the one that is tried before the app turns to it. */
+  /** The id of the one that was just chosen, until it answered or the time for that is over. */
   opening: string | null;
   /** The secure store does not answer: what is paired is not known. */
   unreadable: boolean;

@@ -115,17 +115,20 @@ describe("Halt with two computers that hold the same account", () => {
     expect(halts(desk)).toHaveLength(1);
   });
 
-  it("HALT-R3 a switch that ends while the question is open takes the question away: nothing is sent to either", async () => {
+  it("HALT-R3 SWITCH-R3 a switch while the question is open takes the question away at once: nothing is sent to either", async () => {
     await start();
-    await screen.findByRole("button", { name: `Halt ${KEY}` });
+    await ask();
+    expect(screen.getByText(`Halt ${KEY} on desk?`)).toBeTruthy();
     let go = (): void => undefined;
     lab.hold = new Promise((resolve) => (go = resolve));
     await turnTo("desk", /lab/);
-    await ask();
-    expect(screen.getByText(`Halt ${KEY} on desk?`)).toBeTruthy();
-    await act(async () => go());
-    await waitFor(() => expect(screen.getByRole("button", { name: /^lab, / })).toBeTruthy());
+    expect(screen.getByRole("button", { name: "lab, Connecting" })).toBeTruthy();
     expect(screen.queryByText(/^Halt fake:main on/)).toBeNull();
+    // The account of the desk goes with it, and the one of the lab comes when the lab answers.
+    expect(screen.queryByRole("button", { name: `Halt ${KEY}` })).toBeNull();
+    await act(async () => go());
+    await ask();
+    expect(screen.getByText(`Halt ${KEY} on lab?`)).toBeTruthy();
     expect([halts(desk).length, halts(lab).length]).toEqual([0, 0]);
   });
 
@@ -221,11 +224,10 @@ describe("a halt that fails after its page is gone", () => {
     const wait = (ms: number) => act(async () => jest.advanceTimersByTimeAsync(ms));
     await start();
     await wait(100);
-    // The way to the lab is open already when Halt is pressed: the switch ends while the halt is on its way.
+    const answer = await haltThatWaits();
     let there = (): void => undefined;
     lab.hold = new Promise((resolve) => (there = resolve));
     await turnTo("desk", /lab/);
-    const answer = await haltThatWaits();
     lab.hold = null;
     await act(async () => there());
     await wait(100);

@@ -1405,11 +1405,14 @@ Until that one is paired again or another one is chosen, the banner says it, onc
 computers, and Settings what this device knows by itself. Nothing says that it did not load, and nothing offers to try again. The
 banner offers another computer only when one can be used, and it is not drawn over Pair when Pair says it.
 
-**A switch** tries the chosen computer for at most 5 s and then turns to it, also when it does not answer. The open place
-stays, the data and the streams of the computer before go, and a follow-up that waits for one computer is never sent to
-another. A halt on its way ends at the computer it was sent to; when it fails after the switch, or after that computer ended the
-pairing, the page that is open says so with the account and the computer until the person dismisses it, and nothing is sent
-again. A start opens the computer the app was on; one that ended its pairing gives way to another one.
+**A switch** turns to the chosen computer at once, before it answered: the name on a page and what stands on it belong to one
+computer at every moment. The open place stays at its address and loads under the new name; the data and the streams of the
+computer before go with the choice, an open question ends and sends nothing, and a follow-up that waits for one computer is
+never sent to another. The line under the title says "Connecting" until the chosen one answers, for at most 5 s; when it did
+not answer by then, the banner says so under its name. A halt on its way ends at the computer it was sent to; when it fails
+after the switch, or after that computer ended the pairing, the page that is open says so with the account and the computer
+until the person dismisses it, and nothing is sent again. A start opens the computer the app was on; one that ended its
+pairing gives way to another one.
 
 | Event | Transition |
 |---|---|

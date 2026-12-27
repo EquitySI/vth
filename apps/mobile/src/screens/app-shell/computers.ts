@@ -89,7 +89,7 @@ export interface Computers {
   state: ScreenState<Computer[]>;
   /** The id of the one the app is on; null when nothing is paired. */
   current: string | null;
-  /** The id of the one that is tried before the app turns to it. */
+  /** The id of the one that was just chosen, until it answered or the time for that is over. */
   opening: string | null;
 }
 

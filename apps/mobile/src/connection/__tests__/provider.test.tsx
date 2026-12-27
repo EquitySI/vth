@@ -332,8 +332,9 @@ describe("several computers", () => {
     lab.hold = new Promise((resolve) => (answer = resolve));
     let turned: Promise<void> = Promise.resolve();
     await act(async () => void (turned = connection.current.open("d_lab")));
-    // Until it answered the app stays where it is.
-    expect(connection.current).toMatchObject({ opening: "d_lab", computer: "d_desk", transport: before });
+    // It is on the other one at once, which has not answered yet.
+    expect(connection.current).toMatchObject({ opening: "d_lab", computer: "d_lab", state: "checking", pairing: { serverName: "lab" } });
+    expect(connection.current.transport).not.toBe(before);
     await act(async () => {
       answer();
       await turned;

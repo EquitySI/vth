@@ -307,16 +307,16 @@ describe.each(Object.entries(CHANGES))("%s", (_name, { address, given, ask, send
   it.each([
     ["answers late", false],
     ["says no late", true],
-  ])("PHA-R5 asked while the app turns to another computer: it goes to the first one, which %s, and nothing of that is drawn", async (_how, refuses) => {
+  ])("PHA-R5 on its way while the app turns to another computer: it goes to the first one, which %s, and nothing of that is drawn", async (_how, refuses) => {
     const view = await start(address);
-    lab.holds = (kind) => kind === "me";
-    await turnToLab();
     desk.holds = (kind) => kind === "change";
     desk.refuses = refuses;
     await ask();
-    expect(connection.now!.pairing?.serverName).toBe("desk");
     expect(changes(desk)).toEqual([expect.stringContaining(sends)]);
 
+    lab.holds = (kind) => kind === "me";
+    await turnToLab();
+    await settled();
     lab.letGo();
     await settled();
     expect(connection.now!.pairing?.serverName).toBe("lab");

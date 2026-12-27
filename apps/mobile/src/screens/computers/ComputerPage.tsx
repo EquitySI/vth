@@ -76,7 +76,7 @@ export function ComputerPage(props: ComputerPageProps) {
     >
       <Stack gap={5}>
         {trying ? null : <StateNotice computer={computer} current={current} onUse={onUse} onPair={onPair} />}
-        {computer.state === "revoked" ? null : current ? (
+        {computer.state === "revoked" ? null : current && !trying ? (
           <Text tone="muted">The app is on this computer: every place shows its data.</Text>
         ) : (
           <Button variant="primary" fill icon="check" label="Use this computer" busy={trying} onPress={onUse} />

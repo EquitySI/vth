@@ -29,7 +29,7 @@ export interface ComputersView {
   computers: readonly PairedComputer[];
   /** The id of the one the app is on; null when there is none. */
   current: string | null;
-  /** The id of the one that is tried before the app turns to it. */
+  /** The id of the one that was just chosen, until it answered or the time for that is over. */
   opening: string | null;
   /** The last failures of the computer the app is on: what goes wrong with another one is not said of it. */
   recentErrors: readonly DiagnosticError[];
@@ -207,24 +207,19 @@ export class Computers {
     return this.linkOf(id)?.check() ?? Promise.resolve();
   }
 
-  /** Tries a computer and turns the app to it, however it was found. A later call takes over. */
+  /** Turns the app to a computer at once, so nothing of the one before stands under its name, and asks it whether it is there. A
+   * later call takes over. */
   async open(id: string): Promise<void> {
     if (!this.kept.computers.some((computer) => computer.id === id)) {
       return;
     }
-    this.show({ opening: id });
+    this.show({ current: id, opening: id });
+    const kept = this.run(() => this.store.select(id)).catch(() => undefined);
     await this.linkOf(id)?.check(HEALTH_CHECK_TIMEOUT_MS);
-    if (this.view.opening !== id) {
-      return;
+    if (this.view.opening === id) {
+      this.show({ opening: null });
     }
-    this.show({ opening: null, ...(this.has(id) ? { current: id } : {}) });
-    if (this.has(id)) {
-      await this.run(() => this.store.select(id)).catch(() => undefined);
-    }
-  }
-
-  private has(id: string): boolean {
-    return this.kept.computers.some((computer) => computer.id === id);
+    await kept;
   }
 
   /** The paired computer that an address means, before anything is sent to it. */
@@ -277,7 +272,7 @@ export class Computers {
     this.take(kept);
     this.seen.drop(id);
     this.errors.delete(id);
-    this.show(this.view.current === id ? { current: kept.current } : {});
+    this.show({ ...(this.view.current === id ? { current: kept.current } : {}), ...(this.view.opening === id ? { opening: null } : {}) });
     if (pairing) {
       void tellUnpaired(pairing, { timeoutMs: HEALTH_CHECK_TIMEOUT_MS, fetchFn: this.options.fetchFn });
     }
