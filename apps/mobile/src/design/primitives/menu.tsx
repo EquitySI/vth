@@ -39,7 +39,7 @@ export function PopupSheet({ title, onClose, header, children }: { title: string
   return (
     <AppWindow testID="popup-sheet" motion="slide" onRequestClose={onClose}>
       <View style={{ backgroundColor: SCRIM, flex: 1, justifyContent: "flex-end", paddingTop: space[6] }}>
-        <Pressable accessible={false} testID="sheet-outside" onPress={onClose} style={{ flex: 1 }} />
+        <Pressable accessible={false} focusable={false} testID="sheet-outside" onPress={onClose} style={{ flex: 1 }} />
         <WindowPanel
           accessibilityViewIsModal
           accessibilityLabel={title}

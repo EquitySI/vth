@@ -590,7 +590,7 @@ function Round({ label, icon, onPress, disabled }: { label: string; icon: IconNa
 
 /** A sheet from the bottom to choose from: it slides up. It closes on its Close button, on a
  * press outside and on the back button. It is a window of its own, so it keeps clear of the device's edges itself, and
- * what it holds stays above an open keyboard. */
+ * what it holds stays above an open keyboard. The space outside takes no focus: Android would mark it with a darker band. */
 export function BottomSheet({ title, subtitle, onClose, back, done, search, footer, dismissible = true, step, children }: BottomSheetProps) {
   const colors = useColors();
   const edges = useEdges();
@@ -598,7 +598,7 @@ export function BottomSheet({ title, subtitle, onClose, back, done, search, foot
   return (
     <AppWindow testID="bottom-sheet" motion="slide" onRequestClose={close} turns>
       <KeyboardRoom style={{ backgroundColor: SCRIM, flex: 1, justifyContent: "flex-end", paddingLeft: edges.left, paddingRight: edges.right, paddingTop: space[6] + edges.top }}>
-        <Pressable accessible={false} testID="sheet-outside" onPress={close} style={{ flex: 1 }} />
+        <Pressable accessible={false} focusable={false} testID="sheet-outside" onPress={close} style={{ flex: 1 }} />
         <WindowPanel
           accessibilityViewIsModal
           accessibilityLabel={title}

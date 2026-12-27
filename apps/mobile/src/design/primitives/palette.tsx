@@ -64,7 +64,7 @@ export function Palette({ label, query, onQuery, placeholder, groups, selected, 
   return (
     <AppWindow testID="palette" motion="fade" onRequestClose={onClose}>
       <View style={{ backgroundColor: SCRIM, flex: 1, paddingTop: space[8] }}>
-        <Pressable accessible={false} testID="palette-outside" onPress={onClose} style={{ ...absolute }} />
+        <Pressable accessible={false} focusable={false} testID="palette-outside" onPress={onClose} style={{ ...absolute }} />
         <WindowPanel
           accessibilityViewIsModal
           accessibilityLabel={label}

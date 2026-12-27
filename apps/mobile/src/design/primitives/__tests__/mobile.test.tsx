@@ -1,9 +1,10 @@
-import { act, fireEvent, screen, within } from "@testing-library/react-native";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react-native";
 import { Pressable, Text } from "react-native";
 import { AppShell } from "../appshell";
 import { DeviceProvider } from "../device";
 import { Screen } from "../layout";
 import { AddButton, BottomSheet, ChoiceSheet, DockCard, Dot, FloatingBar, GroupList, Monogram, Parts, Section, WideButton } from "../mobile";
+import { PopupSheet } from "../menu";
 import { MODES, noop, renderIn, wrap } from "./harness";
 
 describe("the large title", () => {
@@ -172,6 +173,22 @@ describe("the sheet", () => {
     await fireEvent.press(screen.getByTestId("sheet-outside", { includeHiddenElements: true }));
     await act(async () => screen.getByTestId("bottom-sheet").props.onRequestClose());
     expect(onClose).toHaveBeenCalledTimes(3);
+  });
+
+  it("takes no focus outside itself, which Android would show as a darker band over the shade", async () => {
+    await renderIn(
+      <BottomSheet title="New chat" onClose={noop}>
+        <Text>rows</Text>
+      </BottomSheet>,
+    );
+    expect(screen.getByTestId("sheet-outside", { includeHiddenElements: true }).props.focusable).toBe(false);
+    await cleanup();
+    await renderIn(
+      <PopupSheet title="Pick one" onClose={noop}>
+        <Text>rows</Text>
+      </PopupSheet>,
+    );
+    expect(screen.getByTestId("sheet-outside", { includeHiddenElements: true }).props.focusable).toBe(false);
   });
 
   it("stays while what it asked for is on its way", async () => {
