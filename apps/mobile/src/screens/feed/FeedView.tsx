@@ -15,6 +15,7 @@ import { WORK_WORD, lineOf, whoOf } from "../chats/chats";
 import { ModeBadge, STATUS_WORD } from "../trading-shared/badges";
 import { useAppPrefs } from "../shared/appPrefs";
 import { useNow } from "../shared/clock";
+import { NOT_PAIRED } from "../shared/refresh";
 import { HaltedNotice, type HaltControls } from "../trading-shared/useHalt";
 import { ACCOUNT_STATUS } from "../trading-shared/words";
 import { StartSheet } from "./StartSheet";
@@ -154,6 +155,8 @@ export function FeedView({ data, current, halt, start, handlers }: FeedViewProps
   // On a first day the cards with nothing to say give way to what to do first.
   const cards = first ? shown.filter((id) => id === "agents" || id === "computers") : shown;
   const go = handlers.onGo;
+  // This device has no key for the computer: the banner says it, with the way to pair again, and only the computers are left.
+  const noKey = allFailed(data) && chats.error?.code === NOT_PAIRED;
 
   const card: Record<FeedCardId, () => ReactNode> = {
     waiting: () => (
@@ -254,6 +257,9 @@ export function FeedView({ data, current, halt, start, handlers }: FeedViewProps
   const [left, right] = splitCards(cards);
 
   const body = () => {
+    if (noKey) {
+      return cards.includes("computers") ? card.computers() : null;
+    }
     if (allFailed(data)) {
       return (
         <Stack gap={4}>
@@ -293,10 +299,12 @@ export function FeedView({ data, current, halt, start, handlers }: FeedViewProps
       host
       aside={<Button variant="secondary" icon="settings" iconOnly label="Settings" onPress={() => go("/settings")} />}
       dock={
-        <FloatingBar
-          open={{ label: "Search or start new", onPress: () => handlers.onStart({ query: "", typing: true }) }}
-          add={{ label: "Start new", onPress: () => handlers.onStart({ query: "", typing: false }) }}
-        />
+        noKey ? undefined : (
+          <FloatingBar
+            open={{ label: "Search or start new", onPress: () => handlers.onStart({ query: "", typing: true }) }}
+            add={{ label: "Start new", onPress: () => handlers.onStart({ query: "", typing: false }) }}
+          />
+        )
       }
     >
       {body()}

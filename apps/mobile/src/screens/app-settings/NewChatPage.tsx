@@ -3,6 +3,7 @@ import type { ScreenState } from "../../design/contract/common";
 import { HARNESS_STATE_WORD, type HarnessRow } from "../../design/contract/providers";
 import { Avatar, BottomSheet, EmptyState, GroupList, Notice, Parts, PreviewBox, RowIcon, Section, Skeleton, Text, type GroupRow } from "../../design/primitives";
 import { useAppPrefs } from "../shared/appPrefs";
+import { NOT_PAIRED } from "../shared/refresh";
 import { SettingsPage } from "./SettingsPage";
 import { newChatStart, withModels, type ListedModels, type NewChatChoices, type NewChatStart } from "./newChat";
 
@@ -24,6 +25,7 @@ export interface NewChatPageProps {
 
 const AGENT_LEFT = "The computer chooses";
 const MODEL_LEFT = "The agent's own";
+const CHOSEN = "The one you chose";
 
 export function NewChatPage(props: NewChatPageProps) {
   const { state, listed, onRetry, onBack } = props;
@@ -33,6 +35,8 @@ export function NewChatPage(props: NewChatPageProps) {
     <SettingsPage title="New chats" onBack={onBack} reset={{ label: "Reset new chats", off: agent === null && harness === null && model === null, onPress: () => reset("newChat") }}>
       {state.status === "loading" ? (
         <Skeleton label="Loading the agents and the models" shape="grouped" rows={2} slow={state.slow} />
+      ) : state.error?.code === NOT_PAIRED ? (
+        <Kept agent={agent !== null} model={harness !== null} />
       ) : !state.data ? (
         <Notice tone="danger" title="The agents and the models did not load" action={{ label: "Try again", onPress: onRetry }}>
           {state.error?.message}
@@ -41,6 +45,21 @@ export function NewChatPage(props: NewChatPageProps) {
         <Choices {...props} data={{ agents: state.data.agents, harnesses: withModels(state.data.harnesses, listed) }} />
       )}
     </SettingsPage>
+  );
+}
+
+/** Without a key for the computer nothing names what was chosen: whether something was, and Reset, still work. */
+function Kept({ agent, model }: { agent: boolean; model: boolean }) {
+  return (
+    <Section label="Starts with">
+      <GroupList
+        label="Starts with"
+        rows={[
+          { id: "agent", lead: <RowIcon name="bot" />, title: "Agent", second: agent ? CHOSEN : AGENT_LEFT },
+          { id: "model", lead: <RowIcon name="sparkles" />, title: "Model", second: model ? CHOSEN : MODEL_LEFT },
+        ]}
+      />
+    </Section>
   );
 }
 

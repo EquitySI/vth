@@ -4,8 +4,12 @@ import { ApiError, type ErrorView } from "../../design/contract/common";
 // Reading the paired computer for a screen: the clock of the data, reading again when the person comes back, and what a
 // failed read says.
 
+/** What a read or a change says when this device has no key for the computer: nothing was sent, and trying again cannot help.
+ * The banner says it, with the way to pair again, so a page says nothing more. */
+export const NOT_PAIRED = "NOT_PAIRED";
+
 export const unpaired = (): Promise<never> =>
-  Promise.reject(new ApiError({ code: "NETWORK", message: "Not paired with a PC.", problems: [], retryable: false, command: null }));
+  Promise.reject(new ApiError({ code: NOT_PAIRED, message: "Not paired with a PC.", problems: [], retryable: false, command: null }));
 
 export const nowIso = (): string => new Date().toISOString();
 

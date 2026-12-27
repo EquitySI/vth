@@ -7,6 +7,7 @@ import { COMPUTER_STATE, ROUTE_WORDS } from "../app-shell/computers";
 import { useAppPrefs } from "../shared/appPrefs";
 import { useNow } from "../shared/clock";
 import { formatAgo } from "../shared/format";
+import { NOT_PAIRED } from "../shared/refresh";
 import { SettingsPage } from "./SettingsPage";
 
 // When something does not work: whether the computer answers and how it is reached, the facts to send to who helps, and the
@@ -72,7 +73,7 @@ export function TroubleshootingPage({ state, computer, trying, copied, onTry, on
           <Skeleton label="Loading the diagnostics" shape="grouped" rows={2} slow={state.slow} />
         ) : (
           <Stack gap={3}>
-            {state.data ? null : (
+            {state.data || state.error?.code === NOT_PAIRED ? null : (
               // What this device knows by itself can be sent all the same: it is needed most when the computer does not answer.
               <Notice tone="danger" title="The diagnostics did not load" action={{ label: "Try again", onPress: onRetry }}>
                 The computer did not say its versions. The copy has those of its last answer.

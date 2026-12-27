@@ -3,6 +3,7 @@ import type { ThisDevice } from "../../design/contract/devices";
 import type { VersionInfo } from "../../design/contract/settings";
 import { GroupList, Notice, Section, Skeleton } from "../../design/primitives";
 import { formatDate } from "../shared/format";
+import { NOT_PAIRED } from "../shared/refresh";
 import { AppUpdateCard } from "./AppUpdateCard";
 import { SettingsPage } from "./SettingsPage";
 import { UpdateCard } from "./UpdateCard";
@@ -10,7 +11,7 @@ import type { AppUpdate } from "./useAppUpdate";
 import type { ComputerUpdate } from "./useComputerUpdate";
 
 // The version of this app with its update, and the vth of the computer with its own (Spec 16 section 18.28). What is about
-// this app is there at once, also when the computer does not answer.
+// this app is there at once, also when the computer does not answer; without a key for it there is nothing more to say here.
 
 export interface AboutPageProps {
   /** The versions of the computer. */
@@ -42,7 +43,7 @@ export function AboutPage({ state, appVersion, device, connected, app, update, o
         <UpdateCard version={state.data} connected={connected} {...update} />
       ) : state.status === "loading" ? (
         <Skeleton label="Loading the versions" shape="grouped" rows={2} slow={state.slow} />
-      ) : (
+      ) : state.error?.code === NOT_PAIRED ? null : (
         <Notice tone="danger" title="The versions did not load" action={{ label: "Try again", onPress: onRetry }}>
           {state.error?.message}
         </Notice>

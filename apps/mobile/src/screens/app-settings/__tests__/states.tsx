@@ -19,6 +19,8 @@ export const words = (locale: Locale, en: string, vi: string) => (locale === "vi
 
 export const full = <T,>(data: T): ScreenState<T> => fullState(data, NOW_ISO);
 export const FAILURE: ErrorView = new ApiError({ code: "NETWORK", message: "Cannot reach the PC.", problems: [], retryable: true, command: null }).view;
+/** What every read of a computer says that this device has no key for. */
+export const NO_KEY: ErrorView = new ApiError({ code: "NOT_PAIRED", message: "Not paired with a PC.", problems: [], retryable: false, command: null }).view;
 
 export interface Drawn {
   page?: SettingsPageId;

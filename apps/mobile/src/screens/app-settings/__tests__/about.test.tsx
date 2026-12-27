@@ -7,7 +7,7 @@ import { inEveryWay } from "../../shared/__tests__/states";
 import { AboutPage, type AboutPageProps } from "../AboutPage";
 import type { ComputerUpdate } from "../useComputerUpdate";
 import type { AppUpdate } from "../useAppUpdate";
-import { FAILURE, at, full, words, type Locale } from "./states";
+import { FAILURE, NO_KEY, at, full, words, type Locale } from "./states";
 
 // About in each of its states: this app with its update, and the vth of the computer with its own (Spec 16 section 18.28).
 
@@ -68,6 +68,17 @@ describe("app-about", () => {
       await fireEvent.press(button(locale, "Try again", "Thử lại"));
     }, { data });
     expect(onRetry).toHaveBeenCalledTimes(4);
+  });
+
+  it("app-about error of a computer this device has no key for: this app and its update, and nothing to try again", async () => {
+    const onCheck = jest.fn();
+    await inEveryWay(aboutAt({ state: errorState(NO_KEY), device: null, connected: false, app: { ...APP, onCheck } }), async ({ locale }) => {
+      shows(locale, "Version 0.1.0", "Phiên bản 0.1.0");
+      expect(screen.queryByText(words(locale, "The versions did not load", "Không tải được các phiên bản"))).toBeNull();
+      expect(screen.queryByRole("button", { name: words(locale, "Try again", "Thử lại") })).toBeNull();
+      await fireEvent.press(button(locale, "Check for a new app", "Kiểm tra ứng dụng mới"));
+    }, { data });
+    expect(onCheck).toHaveBeenCalledTimes(4);
   });
 
   it("app-about large", async () => {

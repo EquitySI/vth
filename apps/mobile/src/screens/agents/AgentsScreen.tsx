@@ -23,7 +23,7 @@ export interface AgentsAddress {
 }
 
 export function AgentsScreen({ address }: { address: AgentsAddress }) {
-  return <OnComputer>{(transport) => <AgentsPlace transport={transport} address={address} />}</OnComputer>;
+  return <OnComputer place="agents">{(transport) => <AgentsPlace transport={transport} address={address} />}</OnComputer>;
 }
 
 const INNER = new Set(["schedules", "skills", "memory", "soul"]);

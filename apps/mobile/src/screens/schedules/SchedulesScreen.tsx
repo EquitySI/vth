@@ -23,7 +23,7 @@ export interface SchedulesAddress {
 const LIST = APP_PLACES.schedules.address;
 
 export function SchedulesScreen({ address }: { address: SchedulesAddress }) {
-  return <OnComputer>{(transport) => <SchedulesPlace transport={transport} address={address} />}</OnComputer>;
+  return <OnComputer place="schedules">{(transport) => <SchedulesPlace transport={transport} address={address} />}</OnComputer>;
 }
 
 function SchedulesPlace({ transport, address }: { transport: Transport | null; address: SchedulesAddress }) {

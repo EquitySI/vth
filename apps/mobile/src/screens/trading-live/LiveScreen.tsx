@@ -18,7 +18,7 @@ import { TradingLive } from "./TradingLive";
 const LIST = APP_PLACES.live.address;
 
 export function LiveScreen({ account }: { account?: string | undefined }) {
-  return <OnComputer>{(transport) => <LivePlace transport={transport} account={account} />}</OnComputer>;
+  return <OnComputer place="live">{(transport) => <LivePlace transport={transport} account={account} />}</OnComputer>;
 }
 
 function LivePlace({ transport, account }: { transport: Transport | null; account: string | undefined }) {

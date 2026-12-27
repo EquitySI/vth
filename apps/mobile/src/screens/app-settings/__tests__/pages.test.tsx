@@ -12,7 +12,7 @@ import { ExampleFundPage, NotificationsPage, VoicePage } from "../SoonPages";
 import { TabsPage } from "../TabsPage";
 import { TroubleshootingPage, type TroubleshootingPageProps } from "../TroubleshootingPage";
 import { SETTINGS_PAGES, pageOfTab, settingsPageOf } from "../pages";
-import { FAILURE, at, full, words, type Locale } from "./states";
+import { FAILURE, NO_KEY, at, full, words, type Locale } from "./states";
 
 // Settings in each of its states: the list, and every page that needs nothing or only the versions of a computer.
 
@@ -144,6 +144,16 @@ describe("app-settings", () => {
       await fireEvent.press(button(locale, "Copy diagnostics", "Chép thông tin chẩn đoán"));
     });
     expect([onRetry.mock.calls.length, onCopy.mock.calls.length]).toEqual([4, 4]);
+  });
+
+  it("app-settings troubleshooting-error of a computer this device has no key for: the copy, and nothing to try again", async () => {
+    const onCopy = jest.fn();
+    await inEveryWay(troubleAt({ state: errorState(NO_KEY), computer: { ...OFFICE, state: "revoked", last_seen: ago(180) }, onCopy }), async ({ locale }) => {
+      expect(screen.queryByText(words(locale, "The diagnostics did not load", "Không tải được thông tin chẩn đoán"))).toBeNull();
+      expect(screen.queryByRole("button", { name: words(locale, "Try again", "Thử lại") })).toBeNull();
+      await fireEvent.press(button(locale, "Copy diagnostics", "Chép thông tin chẩn đoán"));
+    });
+    expect(onCopy).toHaveBeenCalledTimes(4);
   });
 
   it("app-settings troubleshooting-checking", async () => {

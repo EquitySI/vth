@@ -8,7 +8,7 @@ import { errorState, loadingState } from "../../shared/state";
 import { inEveryWay } from "../../shared/__tests__/states";
 import { NewChatPage, type NewChatPageProps } from "../NewChatPage";
 import { newChatStart, type NewChatChoices } from "../newChat";
-import { AGENTS, CHIEF, FAILURE, HARNESSES, RESEARCHER, SLEEPER, at, full, model, words, type Locale } from "./states";
+import { AGENTS, CHIEF, FAILURE, HARNESSES, NO_KEY, RESEARCHER, SLEEPER, at, full, model, words, type Locale } from "./states";
 
 // What a new chat starts with, in each state of its page, and that the page and the new chat decide the same.
 
@@ -59,6 +59,28 @@ describe("app-new-chat", () => {
       await fireEvent.press(screen.getByRole("button", { name: words(locale, "Try again", "Thử lại") }));
     });
     expect(onRetry).toHaveBeenCalledTimes(4);
+  });
+
+  it("app-new-chat error of a computer this device has no key for: what is kept, its reset, and nothing to try again", async () => {
+    const without = async (prefs: Partial<AppPrefs> | undefined, check: (locale: Locale) => void) => {
+      await inEveryWay(draw(errorState(NO_KEY), prefs), ({ locale }) => {
+        expect(screen.queryByText(words(locale, "The agents and the models did not load", "Không tải được các agent và mô hình"))).toBeNull();
+        expect(screen.queryByRole("button", { name: words(locale, "Try again", "Thử lại") })).toBeNull();
+        check(locale);
+      });
+      await cleanup();
+    };
+    const reset = (locale: Locale) => screen.getByRole("button", { name: words(locale, "Reset new chats", "Đặt lại chat mới") });
+    await without(undefined, (locale) => {
+      shows(locale, "The computer chooses", "Máy tính chọn");
+      shows(locale, "The agent's own", "Theo agent");
+      expect(reset(locale)).toBeDisabled();
+    });
+    await without(CHOSEN, (locale) => {
+      expect(screen.getAllByText(words(locale, "The one you chose", "Như bạn đã chọn"))).toHaveLength(2);
+      expect(screen.queryByText(/researcher|opus/)).toBeNull();
+      expect(reset(locale)).toBeEnabled();
+    });
   });
 
   it("app-new-chat large", async () => {

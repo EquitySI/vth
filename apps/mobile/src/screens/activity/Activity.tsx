@@ -33,7 +33,7 @@ interface Refusal {
 const refusalOf = (outcome: Exclude<Outcome<unknown>, { is: "done" }>): Refusal => ({ title: outcome.is === "open" ? "Not confirmed" : "It was not marked as read", text: outcome.text });
 
 export function Activity({ address }: { address: ActivityAddress }) {
-  return <OnComputer>{(transport) => <ActivityPlace transport={transport} {...address} />}</OnComputer>;
+  return <OnComputer place="activity">{(transport) => <ActivityPlace transport={transport} {...address} />}</OnComputer>;
 }
 
 function ActivityPlace({ transport, filter, item }: ActivityAddress & { transport: Transport | null }) {

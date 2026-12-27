@@ -22,6 +22,7 @@ export const appsettings: Readonly<Record<string, string>> = {
   "Your agent": "Agent bạn chọn",
   "Your model": "Mô hình bạn chọn",
   "The computer chooses": "Máy tính chọn",
+  "The one you chose": "Như bạn đã chọn",
   "While the app is open": "Khi ứng dụng đang mở",
   "Connection, diagnostics, reset": "Kết nối, chẩn đoán, đặt lại",
   "Versions and the update": "Phiên bản và cập nhật",
