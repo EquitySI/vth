@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import math
 import os
 import tempfile
-from collections.abc import Coroutine, Iterator
+import time
+from collections.abc import Callable, Coroutine, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
 from unittest import mock
@@ -42,6 +44,29 @@ def _home() -> Iterator[str]:
 
 def _run(body: Coroutine[Any, Any, None]) -> None:
     asyncio.run(body)
+
+
+#: Seconds that a failing case may be made smaller; a case takes milliseconds, a list of them more.
+SMALLER = 10.0
+
+
+def _soon(test: Callable[[Any], None]) -> Callable[[Any], None]:
+    """Once a case failed and ``SMALLER`` is over, only cases that failed are played again: the test
+    fails then with the smallest one found so far. Until a case fails, every one is played."""
+    failed: dict[str, float] = {}
+
+    @functools.wraps(test)
+    def run(case: Any) -> None:
+        over = failed and time.monotonic() - min(failed.values()) > SMALLER
+        if over and repr(case) not in failed:
+            return
+        try:
+            test(case)
+        except BaseException:
+            failed.setdefault(repr(case), time.monotonic())
+            raise
+
+    return run
 
 
 # ------------------------------------------------------------- EVT-R1: nothing booked, nothing lost
@@ -113,7 +138,10 @@ async def _r1(story: tuple[Step, ...], home: str) -> None:
         Step("order", "a", 3),
     ),
     (Step("fill", "b"), Step("drop"), Step("fill", "a"), Step("order", "a", 3)),
+    # Three fills wait for one read: more than one page of the venue.
+    (Step("fill", "c"), Step("fill", "a"), Step("fill", "b"), Step("order", "a", 3)),
 )
+@_soon
 def test_evt_r1_an_event_books_no_fill_and_the_read_books_each_once(
     story: tuple[Step, ...],
 ) -> None:
@@ -172,6 +200,7 @@ async def _r2(burst: Burst, home: str) -> None:
 
 
 @every(drawn(_burst), Burst((1, 102, 203, 304, 405), 0), Burst((1, 1502), 1000))
+@_soon
 def test_evt_r2_the_events_of_a_second_are_one_read_and_none_is_missed(burst: Burst) -> None:
     with _home() as home:
         _run(_r2(burst, home))
@@ -246,6 +275,7 @@ GOOD = Address("wss", "", HOSTS[0], "", HOSTS[:1], HOSTS[:1])
     GOOD._replace(host=HOSTS[3]),
     GOOD._replace(manifest=HOSTS[1:2]),
 )
+@_soon
 def test_evt_r3_a_socket_opens_only_to_a_host_the_class_and_its_manifest_name(
     case: Address,
 ) -> None:
@@ -330,6 +360,7 @@ async def _r4(links: tuple[Link, ...], home: str) -> None:
     (Link("down"), Link("down"), Link("live", 60), Link("down")),
     (Link("down"), Link("down"), Link("live", 59), Link("down")),
 )
+@_soon
 def test_evt_r4_a_lost_connection_waits_and_a_refused_sign_in_waits_for_the_person(
     links: tuple[Link, ...],
 ) -> None:
