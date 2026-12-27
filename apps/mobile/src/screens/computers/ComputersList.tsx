@@ -34,12 +34,13 @@ export function ComputersList({ state, current, opening, open, onOpen, onPair, o
   const now = useNow();
   const rows = (state.data ?? []).map((computer) => {
     const { word, tone } = COMPUTER_STATE[computer.id === opening ? "connecting" : computer.state];
+    const more = [computer.id === current ? "The app is on it" : null, awaySince(computer, now)].filter((part) => part !== null);
     return {
       id: computer.id,
       lead: <Dot tone={tone} label={word} bare />,
       title: computer.name,
       second: <Parts items={[word, workWords(computer), computer.route ? ROUTE_WORDS[computer.route] : null]} />,
-      meta: <Parts items={[computer.id === current ? "The app is on it" : null, awaySince(computer, now)]} />,
+      meta: more.length > 0 ? <Parts items={more} /> : undefined,
       wrap: true,
       current: computer.id === open,
       onPress: () => onOpen(computer.id),

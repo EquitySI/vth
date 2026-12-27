@@ -182,6 +182,10 @@ describe("app-shell", () => {
       expect(sheet.getByRole("button", { name: /workstation/ }).props.accessibilityState).toMatchObject({ checked: true });
       expect(sheet.getByRole("button", { name: words(locale, "Pair a computer", "Ghép nối máy tính") })).toBeTruthy();
       expect(sheet.getByRole("button", { name: words(locale, "Manage computers", "Quản lý máy tính") })).toBeTruthy();
+      // Both reach over the whole width of the sheet, as in every other one.
+      for (const name of [words(locale, "Pair a computer", "Ghép nối máy tính"), words(locale, "Manage computers", "Quản lý máy tính")]) {
+        expect(sheet.getByRole("button", { name })).toHaveStyle({ alignSelf: "stretch" });
+      }
       expect(sheet.queryByText(/Main|Relay/)).toBeNull();
     }, { data: [PAGE] });
   });

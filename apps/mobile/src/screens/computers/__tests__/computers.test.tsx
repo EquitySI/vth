@@ -71,6 +71,8 @@ describe("computers", () => {
       const list = within(screen.getByLabelText(words(locale, "Paired computers", "Máy tính đã ghép nối")));
       expect(textOf(list.getByRole("button", { name: /workstation/ }))).toMatch(words(locale, "The app is on it", "Ứng dụng đang dùng máy này"));
       expect(textOf(list.getByRole("button", { name: /office-server/ }))).toMatch(words(locale, "Last answered 3 h ago", "Trả lời lần cuối 3 giờ trước"));
+      // A computer that answers has nothing more to say: no empty line under it.
+      expect(list.getByRole("button", { name: /laptop/ }).queryAll((part) => part.type === "Text" && textOf(part) === "")).toEqual([]);
       expect(button(locale, "Pair a computer", "Ghép nối máy tính")).toBeTruthy();
       expect(screen.queryByText(/Main computer|Máy chính|Later|Sau này/)).toBeNull();
     });
