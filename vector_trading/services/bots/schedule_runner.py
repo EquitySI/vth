@@ -45,6 +45,7 @@ from vector_trading.services.bots.authority import origin_of
 from vector_trading.services.bots.command_runner import CommandRunner
 from vector_trading.services.bots.demo_trade import TARGET_OF
 from vector_trading.services.bots.errors import (
+    BotError,
     BotInvalid,
     BotNotFound,
     ScheduleInvalid,
@@ -441,7 +442,7 @@ class Runner:
                     str(record.get("started_at", "")), finished_at
                 )
                 # First the alert: a crash between the two repeats both, and a run raises one alert.
-                told = self._run_cut(final_record)
+                told = not self._still_due(record) and self._run_cut(final_record)
                 try:
                     repaired_info = run_info(self.store.append_run(final_record))
                 except ScheduleInvalid:
@@ -880,6 +881,17 @@ class Runner:
         except Exception as exc:
             _LOG.warning("run %s raised no alert: %s", run["run_id"], type(exc).__name__)
             return False
+
+    def _still_due(self, run: dict[str, Any]) -> bool:
+        """Whether ``run`` never got its turn: one is handed over only after its due time was moved
+        on (AGT-R5). The scheduler then starts that due time again or raises the alert for it."""
+        if run.get("trigger") != "schedule" or run.get("due_at") is None:
+            return False
+        try:
+            schedule = self.store.get(str(run["bot_id"]), str(run["schedule_id"]))
+        except (BotError, OSError):
+            return False
+        return bool(schedule["state"]["next_run_at"] == run["due_at"])
 
     def _run_cut(self, run: dict[str, Any]) -> bool:
         """The one alert of a run that a stopped process left behind; whether it could be raised."""

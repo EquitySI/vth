@@ -1151,6 +1151,25 @@ def test_a_run_cut_off_by_a_restart_is_told_once(
     assert events_of(home) == []
 
 
+def test_a_run_whose_due_time_was_not_moved_on_is_no_cut_run(home: Path) -> None:
+    """The process ended after the running line and before the due time was moved on. No turn began,
+    and the next tick starts one for the same due time: an alert would be false (AGT-R5)."""
+    add_schedule(home)
+    store = ScheduleStore(home, Clock())
+    due = store.get("analyst", "daily")["state"]["next_run_at"]
+    assert due is not None
+    store.append_run({**running_line("daily.20261122T050000Z"), "due_at": due})
+    assert Runner(home, Clock()).repair() == 1
+    assert alerts_of(home) == []
+    # The same line once the due time was moved on, and a run that a person started.
+    store.append_run({**running_line("daily.20261122T060000Z"), "due_at": DUE})
+    assert store.get("analyst", "daily")["state"]["next_run_at"] != DUE
+    by_hand = {**running_line("daily.20261122T070000Z"), "due_at": due, "trigger": "manual"}
+    store.append_run(by_hand)
+    assert Runner(home, Clock()).repair() == 2
+    assert [item["count"] for item in alerts_of(home)] == [2]
+
+
 def raises(call: Callable[[], Any]) -> bool:
     try:
         call()
