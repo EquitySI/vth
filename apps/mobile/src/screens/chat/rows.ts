@@ -1,6 +1,6 @@
 import type { ChatBotChoice, ChatMessageRow } from "../../design/contract/chat";
 import type { AgentItem, AgentRef, HarnessId, HarnessInfo, ToolItem, ToolKind, TranscriptItem } from "../../design/contract/chatStream";
-import { own } from "../../design/i18n";
+import { own } from "../../design/i18n/own";
 import type { FollowUp } from "./composerModel";
 import { CLEAN_WORDS, cleaned, clockText, dayLabel, failedReply, sameDay, type CleanWords } from "./format";
 import { placed, type LocalTurn } from "./localTurns";

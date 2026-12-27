@@ -1,6 +1,6 @@
 import type { Alert } from "../../design/contract/alerts";
 import { isPlainLine } from "../../design/contract/chatList";
-import { own } from "../../design/i18n";
+import { own } from "../../design/i18n/own";
 
 // What an alert says, in one place for the Feed and Activity: why in a list, where a row has two lines; what to do as well where
 // it is opened. The computer writes its lines for a person at the PC: some name a

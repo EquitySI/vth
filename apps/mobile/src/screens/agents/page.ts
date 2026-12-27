@@ -2,7 +2,7 @@ import type { ScheduleInfo } from "../../api/types";
 import type { AgentRow } from "../../design/contract/agents";
 import type { AgentViewId } from "../../design/contract/appPrefs";
 import type { BotSession } from "../../design/contract/bots";
-import { own } from "../../design/i18n";
+import { own } from "../../design/i18n/own";
 import type { DotTone } from "../../design/primitives";
 
 // An agent's page that is not drawing: where in it the person is, what it holds, and what a form takes.

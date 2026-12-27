@@ -1,5 +1,5 @@
 import type { ChatBotChoice, ChatSession, TurnUsage } from "../../design/contract/chat";
-import { own } from "../../design/i18n";
+import { own } from "../../design/i18n/own";
 import { formatAgo, formatCount, formatDay } from "../shared/format";
 
 // How a chat reads: who answers, what runs it, when a message was written, and what a turn took.

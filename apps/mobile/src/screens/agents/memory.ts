@@ -1,4 +1,4 @@
-import { own } from "../../design/i18n";
+import { own } from "../../design/i18n/own";
 import { formatCount } from "../shared/format";
 
 // How the memory and the soul of an agent read: sizes, how full it is, and the names of its notes.

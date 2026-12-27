@@ -1,5 +1,5 @@
 import { isPlainLine, type ChatEntry, type ChatList, type ChatWork } from "../../design/contract/chatList";
-import { own, unmarked } from "../../design/i18n";
+import { own, unmarked } from "../../design/i18n/own";
 import { sameDay } from "../chat/format";
 
 // The Chats list of the app that is not data (Spec 16 section 18.24): the search, the filters, how far the list is open; and how a

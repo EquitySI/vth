@@ -1,6 +1,6 @@
 import type { ChatSession as SessionInfo } from "../../api/types";
 import type { ChatBotChoice } from "../../design/contract/chat";
-import { own } from "../../design/i18n";
+import { own } from "../../design/i18n/own";
 import { plural } from "../shared/format";
 import { SEARCH_MIN, searchWanted, type ChatSearch } from "./chat";
 

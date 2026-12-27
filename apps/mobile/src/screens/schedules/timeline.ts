@@ -1,5 +1,5 @@
 import type { RunInfo, ScheduleDetail } from "../../api/types";
-import { own } from "../../design/i18n";
+import { own } from "../../design/i18n/own";
 import type { TimelineRow, TimelineTick } from "../../design/primitives";
 import { RUN_LABEL, utcText } from "./format";
 
