@@ -5,7 +5,7 @@
 | **Status** | Ready |
 | **Milestone** | Weight pipeline (mode, caps, gross) in M1. Stops, breakers and comparison in M2. |
 | **Owner lane** | RSK |
-| **Code** | Rust only: `crates/vt-core/src/risk/{config,state,stops,breakers}.rs`, `weights.rs` |
+| **Code** | Rust only: `crates/vt-core/src/risk/{config,state,stops,breakers,weights}.rs` |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md), [07 Profiles](07_MARKET_PROFILES.md) |
 | **Used by** | [10 Backtest](10_BACKTEST_ENGINE.md), [15 Paper trading](15_PAPER_TRADING.md) |
 
@@ -82,7 +82,7 @@ trailing_stop_pct: 0.04
 max_portfolio_dd_pct: 0.12
 ```
 
-## 3. The weight pipeline (`crates/vt-core/src/weights.rs`)
+## 3. The weight pipeline (`crates/vt-core/src/risk/weights.rs`)
 
 ### 3.1 Signature
 
@@ -105,7 +105,7 @@ Pure function. Same input, same output.
 |---|---|---|---|
 | 0 | Sanitize | `null`/`NaN` become `0.0`. Infinite values raise `AlphaOutputError`. | - |
 | 1 | Stopped symbols | A symbol blocked after a stop gets `0.0` (section 4.5). | `STOPPED` |
-| 2 | Halt | If a breaker is active, every weight is `0.0`. | `HALTED` |
+| 2 | Halt | If a breaker is active, state `HALTED` or `PAUSED` (section 5), every weight is `0.0`. | `HALTED` |
 | 3 | Position mode | `LONG_ONLY`: negative weights become `0`. `SHORT_ONLY`: positive weights become `0`. `LONG_SHORT` and `LONG_SHORT_BALANCED`: unchanged here. | `MODE_CLIP` |
 | 4 | Asset cap | `w = sign(w) * min(abs(w), max_asset_weight)` | `ASSET_CAP` |
 | 5 | Sector cap | For each sector whose sum of `abs(w)` exceeds the cap, multiply that sector's weights by `cap / sum`. | `SECTOR_CAP` |

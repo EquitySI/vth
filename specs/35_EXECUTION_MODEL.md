@@ -104,7 +104,11 @@ class ExecutionAlgo(Protocol):
   `Wait(until)` with `until <= snapshot.at` is `EXEC_PARAM`: a decision that cannot progress is refused,
   never spun on.
 - `Send` must name the next unsent slice with the planned quantity and price rule. A deviation is
-  `EXEC_PLUGIN` naming the algorithm, refused before any submit; for a built-in it is unreachable.
+  `EXEC_PLUGIN` naming the algorithm, refused before any submit. A built-in deviates only when the
+  venue changes the instrument's step during the window, because it works out the next slice from the
+  constraints of the new reading. From the first decision that differs nothing more is sent, and the run
+  ends in one of three ways: `EXEC_PLUGIN` when the slice differs and is above 0, a `run_stopped` row
+  when the new step is larger than the slice, and its normal end when the slice is unchanged.
 - `Finish` ends the sending phase. The runtime reconciles and decides the terminal state (section 6);
   `Finish` is not itself `DONE`.
 
