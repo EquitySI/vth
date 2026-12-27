@@ -110,6 +110,7 @@ export const system: Readonly<Record<string, string>> = {
   "You will see: The dataset shows in Datasets with the symbols it holds and its dates.": "Bạn sẽ thấy: dataset hiện trong Datasets cùng các mã và khoảng ngày.",
   "Your progress": "Tiến độ của bạn",
   "{n} of {n} steps done": "Xong {}/{} bước",
+  "{n} of {n} steps done.": "Xong {}/{} bước.",
   "{n} Check back later: orders, fills and the drift from the backtest appear there.": "{} Quay lại sau: lệnh, lệnh khớp và độ lệch so với backtest sẽ hiện ở đó.",
   "{n} Choose a broker, a market type and a bar size (1m or 1d). The symbols come from that market's list.": "{} Chọn broker, loại thị trường và khung bar (1m hoặc 1d). Danh sách mã lấy theo thị trường đó.",
   "{n} Give it a name and choose its data: bar size, markets and symbols.": "{} Đặt tên và chọn dữ liệu: khung bar, thị trường và mã.",

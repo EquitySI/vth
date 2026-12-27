@@ -1,6 +1,7 @@
 import { screen } from "@testing-library/react-native";
 import type { ActivityItem, ActivityList } from "../../../design/contract/activity";
 import { ApiError, type ScreenState } from "../../../design/contract/common";
+import { translate } from "../../../design/i18n";
 import { noop } from "../../../design/primitives/__tests__/harness";
 import { useBeside } from "../../shared/BesideList";
 import { Frame, NOW_ISO, ago, inEveryWay, textOf, type Way } from "../../shared/__tests__/states";
@@ -8,7 +9,7 @@ import { emptyState, errorState, fullState, loadingState } from "../../shared/st
 import { ActivityDetail } from "../ActivityDetail";
 import { ActivityView, type ActivityViewProps } from "../ActivityView";
 import { needsYou, withRead } from "../activity";
-import { EVENTS, HALTED, QUESTION, READY, RUN_FAILED, event, listOf } from "./pictures";
+import { ALERTS, EVENTS, HALTED, QUESTION, READY, RUN_FAILED, event, listOf } from "./pictures";
 
 // One test for each state of Activity in the design, on a phone and on a tablet on its side, in English and in Vietnamese.
 
@@ -167,3 +168,24 @@ test("every kind of an agent's event says in words what it is", () =>
   ways(full(listOf(Object.values(EVENTS))), {}, () => {
     expect(rows()).toHaveLength(6);
   }));
+
+it("every alert of the computer is told in Vietnamese, to its last sentence", () => {
+  const untold = Object.values(ALERTS).flatMap(({ title, message }) => [title, message]).filter((text) => translate(text, "vi") === text);
+  expect(untold).toEqual([]);
+  expect(translate("15 of 15 steps done.", "vi")).toBe("Xong 15/15 bước.");
+  const order = (reason: string) => translate(`'connectors order' of bot scout did not go through in schedule morning. ${reason}`, "vi");
+  expect(order("The error is LIVE_HALTED.")).toBe("Yêu cầu giao dịch của bot scout trong lịch morning không thực hiện được. Lỗi: LIVE_HALTED.");
+  for (const reason of [
+    "It ended in error.",
+    "The account is not proved to be a demo account, and an agent trades nothing else.",
+    "The account is halted, or demo-only mode refused it.",
+    "The account needs a sign-in.",
+    "The order breaks a limit of the account or a rule of the venue.",
+  ]) {
+    expect(order(reason)).toBe(`Yêu cầu giao dịch của bot scout trong lịch morning không thực hiện được. ${translate(reason, "vi")}`);
+    expect(translate(reason, "vi")).not.toBe(reason);
+  }
+  expect(translate("The turn of bot scout in schedule morning did not start, so it did nothing. Other vth processes kept the bots busy.", "vi")).toBe(
+    "Lượt chạy của bot scout trong lịch morning không bắt đầu được nên chưa làm gì. Các tiến trình vth khác đang dùng bot.",
+  );
+});
