@@ -22,10 +22,10 @@ waits for a lost venue or sign-in, and settles an order without an answer) is
 ``services.live_wait``, with LIV-R10, LIV-R14, LIV-R15 and LIV-R19 in
 ``tests/logic/test_live_session_rules.py``. After the claim of a bar nothing is repeated.
 
-The process that runs ``live start`` is the session. When it dies, or the PC restarts, the lock is
-free and the state still says ``running``: ``live status`` reports ``stopped`` with
-``needs_restart``. ``start(..., comeback=True)`` goes on with the standing request; nothing calls
-it by itself yet.
+When the process of a session dies, or the PC restarts, the lock is free and the standing request
+still says ``running``: ``live status`` reports ``waiting`` with the reason ``RESTART``, until
+``services.live_supervisor`` starts the process again with ``start(..., comeback=True)``. That one
+goes on with the standing request.
 """
 
 from __future__ import annotations

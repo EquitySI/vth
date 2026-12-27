@@ -261,6 +261,8 @@ def _session_text(data: dict[str, Any]) -> str:
     ]
     if stop:
         pairs += [("reason", stop["message"]), ("code", stop["code"])]
+    elif data["wait"]:
+        pairs.append(("reason", data["wait"]["message"]))
     if data["session"]:
         pairs += [
             ("session", data["session"]),
