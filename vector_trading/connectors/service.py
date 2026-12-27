@@ -233,7 +233,9 @@ class MayLackMarketData(Protocol):
     """A connector whose sandbox may serve no market data (DNSE)."""
 
     async def market_gap(self, symbol: str) -> MarketGap | None:
-        """The gap of ``symbol``; ``None`` when it has market data, and always on ``LIVE``."""
+        """The gap of ``symbol``; ``None`` when it has market data, and always on ``LIVE``.
+
+        The service asks a ``SANDBOX`` account only (Spec 33 section 5.8)."""
 
 
 @runtime_checkable
@@ -2233,7 +2235,8 @@ class ConnectorService:
             )
         gap = (
             await self._venue(connector.market_gap(request.symbol))
-            if isinstance(connector, MayLackMarketData)
+            if document.environment is Environment.SANDBOX
+            and isinstance(connector, MayLackMarketData)
             else None
         )
         if gap is not None and not gap.band_known:
