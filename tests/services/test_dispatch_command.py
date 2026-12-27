@@ -238,7 +238,8 @@ def test_a_command_that_fails_ends_its_run_and_its_job_so(
     assert ("bad" if exit_code else "slow") in fund.log(run["run_id"])
     (row,) = job_rows(fund.main_home)
     assert (row["state"], row["error"]["code"]) == ("failed", code)
-    (alert,) = alerts_of(fund)
+    assert len(alerts_of(fund)) == 1
+    alert = alerts_of(fund)[0]
     assert (alert["kind"], alert["ref"], alert["count"]) == ("run_failed", run["run_id"], 1)
     assert (alert["subject"], alert["details"]["code"]) == ("ops: a scheduled command failed", code)
 

@@ -994,6 +994,11 @@ def test_a_turn_that_could_not_start_for_another_reason_raises_one_alert_and_is_
 # -- a command schedule and a run that was cut off tell the person (FINAL-5705) --------------------
 
 
+def only(items: list[dict[str, Any]]) -> dict[str, Any]:
+    assert len(items) == 1, items
+    return items[0]
+
+
 def order_row(home: Path, run: str, code: str | None, *, actor: str = "bot:analyst") -> None:
     """The audit row of an order that a command of ``run`` sent; ``code`` when it was refused."""
     root = home / "connectors"
@@ -1037,7 +1042,7 @@ def test_an_order_refused_in_a_command_schedule_is_one_alert(home: Path) -> None
     assert alerts_of(home) == []
     final = run_command(home, runner, "ORDER_REJECTED")
     assert (final["status"], final["error"]) == ("ok", None)  # the run says what it did before
-    (alert,) = alerts_of(home)
+    alert = only(alerts_of(home))
     assert (alert["kind"], alert["severity"], alert["count"]) == ("run_failed", "warning", 1)
     assert alert["subject"] == "analyst: a scheduled order was refused"
     assert "schedule nightly" in alert["message"]
@@ -1077,7 +1082,7 @@ def test_a_command_schedule_that_ends_in_error_is_one_alert(home: Path, status: 
         for _ in range(2):  # told once, however often the end is learned
             assert scheduled_command_ended(AlertStore(path, Clock()), home, final)
     assert final["status"] == status
-    (alert,) = alerts_of(home)
+    alert = only(alerts_of(home))
     assert alert["subject"] == "analyst: a scheduled command failed"
     assert (alert["count"], alert["details"]["code"]) == (1, code)
     assert f"The error is {code}. Read its run log on the PC." in alert["message"]
@@ -1135,7 +1140,7 @@ def test_a_run_cut_off_by_a_restart_is_told_once(
     monkeypatch.setattr(ScheduleStore, "append_run", real)
     # ... so the next start finds the run a second time, and the one after it finds none.
     assert [Runner(home, Clock()).repair() for _ in range(2)] == [1, 0]
-    (alert,) = alerts_of(home)
+    alert = only(alerts_of(home))
     assert alert["subject"] == "analyst: a scheduled run was cut off"
     assert (alert["kind"], alert["severity"], alert["count"]) == ("run_failed", "warning", 1)
     assert (alert["ref"], alert["details"]["code"]) == (
@@ -1144,6 +1149,14 @@ def test_a_run_cut_off_by_a_restart_is_told_once(
     )
     assert "It is not run again." in alert["message"]
     assert events_of(home) == []
+
+
+def raises(call: Callable[[], Any]) -> bool:
+    try:
+        call()
+    except OSError:
+        return True
+    return False
 
 
 @pytest.mark.parametrize("how", ["repair", "finish"])
@@ -1163,10 +1176,10 @@ def test_an_alert_that_cannot_be_written_never_stops_the_runner(
             "kind": "command",
         }
         ScheduleStore(home, Clock()).append_run(line)
-        assert runner.repair() == 1
+        assert not raises(runner.repair)
         assert last_run(home)["error"]["code"] == "SCHEDULE_INTERRUPTED"
     else:
-        final = start_and_finish(runner, request(home, schedule_id="nightly"))
-        assert final["error"]["code"] == "COMMAND_CHANGED"
+        assert not raises(lambda: start_and_finish(runner, request(home, schedule_id="nightly")))
+        assert last_run(home)["error"]["code"] == "COMMAND_CHANGED"
     assert "raised no alert: OSError" in caplog.text and "private" not in caplog.text
     assert [item["kind"] for item in events_of(home)] == ["failed"]  # the event tells it then

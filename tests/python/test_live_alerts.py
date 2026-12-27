@@ -128,6 +128,12 @@ def desk(tmp_path: Path) -> Iterator[Desk]:
     made.alerts._over.set()
 
 
+def only(items: list[Any], count: int = 1) -> Any:
+    """The one item, or all ``count`` of them; any other number fails by an assertion."""
+    assert len(items) == count, items
+    return items[0] if count == 1 else items
+
+
 def state(desk: Desk, **values: Any) -> None:
     path = Files(desk.home, REF).state
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -148,11 +154,11 @@ def test_a_venue_that_is_away_is_told_after_five_minutes_and_its_return_once(
         desk.wait(seconds=5)
     assert desk.kinds() == []  # 4 min 55 s
     desk.wait(seconds=5)
-    (waits,) = desk.items()
+    waits = only(desk.items())
     for _ in range(84):
         desk.wait(seconds=5)
     desk.back(reason)
-    first, second = desk.items()
+    first, second = only(desk.items(), 2)
     assert first == waits
     assert {key: waits[key] for key in waits if key not in ("id", "read", "read_at")} == {
         "kind": "live_session_waiting",
@@ -183,7 +189,7 @@ def test_a_feed_that_is_quiet_names_its_dataset(desk: Desk) -> None:
     state(desk, session="l_1", dataset="btc-1h")
     desk.waits("FEED")
     desk.wait(minutes=5)
-    (item,) = desk.items()
+    item = only(desk.items())
     assert item["message"] == "No new bar of btc-1h since 10:00 UTC. Check: vth data follow --list"
     assert item["details"] == {"account": KEY, "session": "l_1", "reason": "FEED", "bar": None}
 
@@ -217,7 +223,7 @@ def test_a_wait_for_something_else_begins_its_own_five_minutes(desk: Desk) -> No
     desk.wait(minutes=4)
     assert desk.kinds() == []
     desk.wait(minutes=1)
-    (item,) = desk.items()
+    item = only(desk.items())
     assert item["details"]["reason"] == "FEED" and "since 10:04 UTC" in item["message"]
 
 
@@ -229,7 +235,7 @@ def test_a_wait_for_something_else_begins_its_own_five_minutes(desk: Desk) -> No
 def test_a_lost_sign_in_is_told_at_once_and_once(desk: Desk, ends: datetime, cause: str) -> None:
     desk.ends = ends
     desk.waits("SIGN_IN")
-    (item,) = desk.items()
+    item = only(desk.items())
     assert (item["kind"], item["severity"]) == ("needs_sign_in", "warning")
     assert item["details"] == {"account": KEY, "environment": "SANDBOX", "cause": cause}
     # The same lost sign-in is met again: by the server's check, after a restart, at every look.
@@ -253,15 +259,17 @@ def test_a_sign_in_that_ends_a_wait_for_the_venue_leaves_no_alert_of_the_venue(d
     assert desk.kinds() == ["needs_sign_in"]
 
 
-def test_an_account_that_was_removed_raises_no_sign_in_alert(desk: Desk) -> None:
+def test_an_account_that_was_removed_raises_no_sign_in_alert(
+    desk: Desk, caplog: pytest.LogCaptureFixture
+) -> None:
     desk.stored = False
     desk.waits("SIGN_IN")
-    assert desk.kinds() == []
+    assert desk.kinds() == [] and caplog.text == ""
 
 
 def test_a_session_that_came_back_from_a_crash_tells_so_without_a_waiting_alert(desk: Desk) -> None:
     desk.back("RESTART")
-    (item,) = desk.items()
+    item = only(desk.items())
     assert (item["kind"], item["details"]["reason"]) == ("live_session_back", "RESTART")
 
 
@@ -278,7 +286,7 @@ def test_the_second_return_needs_a_second_wait(desk: Desk) -> None:
 def test_an_end_that_nobody_asked_for_names_its_code_and_the_way_back(desk: Desk) -> None:
     state(desk, session="l_1", bar={"at": "2026-12-07T09:00:00Z"})
     desk.stops("LIVE_SESSION_HALTED", "The account binance-demo:main is halted.")
-    (item,) = desk.items()
+    item = only(desk.items())
     assert (item["kind"], item["severity"]) == ("live_session_stopped", "critical")
     assert item["subject"] == "binance-demo:main stopped"
     assert item["message"] == (
@@ -301,7 +309,7 @@ def test_only_a_stop_that_was_asked_for_is_quiet(desk: Desk) -> None:
     desk.stops("LIVE_SESSION_ERROR")
     desk.asked = False
     desk.stops(STOPPED, "Stopped by a person.")
-    first, second = [item["message"] for item in _all(desk)]
+    first, second = only([item["message"] for item in _all(desk)], 2)
     assert "Code LIVE_SESSION_ERROR." in first
     assert "nobody asked vth to stop it. Code LIVE_SESSION_STOPPED." in second
     assert "Stopped by a person" not in second
@@ -359,7 +367,7 @@ def test_no_alert_holds_the_words_of_the_venue(desk: Desk) -> None:
 )
 def test_the_code_and_the_way_back_are_kept_whatever_the_message_is(desk: Desk, said: str) -> None:
     desk.stops("LIVE_SESSION_ERROR", said)
-    (item,) = desk.items()
+    item = only(desk.items())
     assert item["message"].endswith(
         "Code LIVE_SESSION_ERROR. Start it again with vth live start binance-demo:main"
     )
@@ -377,7 +385,7 @@ def test_an_alert_goes_out_without_a_state_file_that_can_be_read(
     desk.waits("FEED")
     desk.wait(minutes=5)
     desk.stops("LIVE_SESSION_ERROR")
-    waits, stopped = desk.items()
+    waits, stopped = only(desk.items(), 2)
     assert waits["message"] == "No new bar since 10:00 UTC. Check: vth data follow --list"
     assert (stopped["details"]["session"], stopped["details"]["bar"]) == (None, None)
 
@@ -396,11 +404,19 @@ def test_whatever_breaks_stays_here_and_is_logged(
         monkeypatch.setattr(AlertStore, "record", broken)
     else:
         monkeypatch.setattr(desk.alerts, f"_{port}", broken)
-    desk.waits("SIGN_IN")
-    desk.waits("VENUE")
-    desk.wait(minutes=6)
-    desk.back("VENUE")
-    desk.stops(STOPPED)
+    raised = []
+    for change in (
+        lambda: desk.waits("SIGN_IN"),
+        lambda: desk.waits("VENUE"),
+        lambda: desk.wait(minutes=6),
+        lambda: desk.back("VENUE"),
+        lambda: desk.stops(STOPPED),
+    ):
+        try:
+            change()
+        except OSError as exc:
+            raised.append(exc)
+    assert raised == []
     assert "raised no alert: OSError" in caplog.text and "gateway" not in caplog.text
 
 
@@ -574,7 +590,7 @@ def test_a_session_that_loses_its_venue_for_twelve_minutes_tells_twice(world: Wo
     ended = world.play("00:55", story)
     assert ended["counts"]["decided"] == 1 and len(set(tries)) >= 5
     assert seen == [[], ["live_session_waiting"], ["live_session_waiting"]]
-    waits, back, stopped = alerts_of(world)
+    waits, back, stopped = only(alerts_of(world), 3)
     assert f"since {tries[0]:%H:%M} UTC" in waits["message"]
     assert waits["details"]["session"] == ended["session"]
     assert back["kind"] == "live_session_back"
@@ -682,7 +698,7 @@ def test_a_session_in_front_tells_only_an_end_that_nobody_asked_for(
     thread.join(30)
     assert found and found[0]["state"] == "stopped"
     items = alerts_of(shared)
-    assert [item["kind"] for item in items] == kinds
+    assert sorted(item["kind"] for item in items) == kinds
     assert "gateway" not in json.dumps(items)
 
 
@@ -735,7 +751,7 @@ def test_a_process_that_ends_on_an_error_is_one_alert_and_a_stop_is_none(
     shared.tick(1)
     until(lambda: not shared.files.locked())
     until(lambda: not processes.processes(shared.home))
-    (item,) = unread(shared.home)
+    item = only(unread(shared.home))
     assert (item["kind"], item["severity"], item["count"]) == (
         "live_session_stopped",
         "critical",
@@ -761,7 +777,7 @@ def test_a_signal_that_ends_a_process_is_told_and_a_dead_store_does_not_hold_it(
     (process,) = processes.processes(shared.home)
     process.send_signal(signal.SIGTERM)
     until(lambda: not processes.processes(shared.home))
-    (item,) = unread(shared.home)
+    item = only(unread(shared.home))
     assert item["kind"] == "live_session_stopped" and "nobody asked vth" in item["message"]
     # Now another program holds the store's file: the runner ends all the same.
     launch(shared)

@@ -488,9 +488,8 @@ def foreground(
         emit(name, payload)
 
     def asked() -> bool:
-        """The person who looks at the command ends it with ``Ctrl-C``."""
-        left = cancel.cancelled or (gone is not None and gone())
-        return left or _stop_wanted(request.want, request.files, request.rev)
+        """Also after ``Ctrl-C``: ``told`` cleared the request before the end is an alert."""
+        return _stop_wanted(request.want, request.files, request.rev)
 
     try:
         return live_session.start(
