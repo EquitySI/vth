@@ -2,13 +2,17 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Replaces D3 of [Spec 33](33_LIVE_CONNECTORS.md) and amends its sections 1, 6, 7, 9, 10 and 13. A change needs a CCR (section 11). Section 12 is built: sandbox connectors are their own connectors ([D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md), CCR-34-3). Its section 12.7, the sandbox connectors of the new venues ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)), is planned, not built. |
+| **Status** | Ready. Replaces D3 of [Spec 33](33_LIVE_CONNECTORS.md) and amends its sections 1, 6, 7, 9, 10 and 13. A change needs a CCR (section 11). Section 12 is built: sandbox connectors are their own connectors ([D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md), CCR-34-3). Its section 12.7, the sandbox connectors of the new venues ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)), is planned, not built. Section 13 is built: every venue connector is a plugin and core ships none ([D-153](24_DECISIONS_AND_OPEN_QUESTIONS.md), CCR-34-6). |
 | **Milestone** | M6 |
-| **Code** | `vector_trading/connectors/venues/` (`__init__.py`, `<venue>/{wire,base,sandbox,testing}.py`, `<venue>/fixtures/`), `docs/venue-template/`, `scripts/render_venue_template.py` |
+| **Code** | `vector_trading/connectors/venues/` (`__init__.py`, `fence.py`, `split.py`, `table.py`), `docs/venue-template/`, `scripts/render_venue_template.py` |
 | **Amends** | [Spec 33](33_LIVE_CONNECTORS.md) D3 (replaced by D13), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (the carve-out widens to sandbox halves) |
 | **Related** | [Spec 33](33_LIVE_CONNECTORS.md) sections 2 to 9, [Spec 20](20_TESTING_AND_QUALITY.md), [Spec 21](21_TEAM_WORKFLOW.md), [Spec 35](35_EXECUTION_MODEL.md) |
 
 ---
+
+> Core ships no connector of a venue ([D-153](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Where sections 1 to 12
+> still speak of a sandbox half, a base or a wire module in core, section 13 holds: that code is in the
+> plugin of the connector.
 
 ## 1. Goal and non-goals
 
@@ -39,7 +43,7 @@ behaviours 27 and 28.
 
 | ID | Decision |
 |---|---|
-| D13 | **Core ships the sandbox half of every venue that has one; an external package ships the live half; each venue is written once.** A venue is one core `<V>Base` whose `wire.py` owns signing, parsing, status mapping, the error table and the fills cursor. A half declares only what differs by environment. The mapping is written once in core; the half is written once per environment and owns any behaviour that differs (section 6). The registry keys a class by `(id, Environment)` (C15). Each half is a connector of its own: `<venue>-sandbox` in core, `<venue>` in the package ([D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 12). |
+| D13 | **Core ships the sandbox half of every venue that has one; an external package ships the live half; each venue is written once.** A venue is one core `<V>Base` whose `wire.py` owns signing, parsing, status mapping, the error table and the fills cursor. A half declares only what differs by environment. The mapping is written once in core; the half is written once per environment and owns any behaviour that differs (section 6). The registry keys a class by `(id, Environment)` (C15). Each half is a connector of its own: `<venue>-sandbox` in core, `<venue>` in the package ([D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 12). **Where the sandbox half ships is replaced by D-153 (section 13):** in a plugin, as the live half does. |
 
 D13 replaces D3 of Spec 33. D3's "no venue in core" is false from CNX-02b onward; its intent — one
 implementation per venue and a network-free `make check` — survives in the half rule. **C13 stays**:
@@ -86,8 +90,8 @@ gains:
 
 ```json
 "halves": [
-  {"environment": "SANDBOX", "side": "core",
-   "module": "vector_trading.connectors.venues.okx.sandbox", "version": "1.0.0"}
+  {"environment": "SANDBOX", "side": "external",
+   "module": "vth.community_equitysi.okx_sandbox", "version": "0.1.0"}
 ]
 ```
 
@@ -134,11 +138,11 @@ checklist asks for the venue's host table to be quoted from its documentation.
 | `register(cls)` | Validates the class, the id rule of section 12.2 included, then writes one key `(cls.id, env)` per entry of `cls.capabilities.environments`. The same class on a key it already owns is a no-op. A different class on any of those keys is `CONNECTOR_CONFIG` naming both modules, the key and the fix. |
 | `discover()` | Built-ins, then entry points of group `vector_trading.connectors` sorted by name, then `VT_CONNECTORS`; returns `dict[tuple[str, Environment], type[Connector]]`. Idempotent. A plugin that cannot load is left out and listed with its error ([Spec 33](33_LIVE_CONNECTORS.md) section 7). |
 | `resolve(id, environment)` | The class on that key; a missing key raises `ConnectorEnvironmentUnavailable` (C16) when the id is a venue's (`KNOWN_LIVE`) or is known in another environment, and `ConnectorNotFound` listing the known ids otherwise. The returned class is guaranteed to advertise `environment` in `capabilities.environments`. It never follows the alias. `resolve_in` is the same over a given class map. |
-| `resolve_account(id, environment)` | The class of a **stored account document**, and the only place the alias of section 12.4 applies: a venue id with `SANDBOX` gets the venue's core sandbox class under its old id. Anything else resolves as `resolve` does. |
+| `resolve_account(id, environment)` | The class of a **stored account document**, and the only place the alias of section 12.4 applies: a venue id with `SANDBOX` gets the class of the venue's sandbox connector under its old id, when the plugin of that connector is installed. Anything else resolves as `resolve` does. |
 | `default_environment(id)` | The environment a connector gives a new account: the one it serves (`SANDBOX` for a fake), `LIVE` for a venue id that is not installed, else `ConnectorNotFound`. |
 | `get(id, config)` | `resolve(config.connector_id, config.environment)`, then build the instance. The no-config form is introspection only and uses `default_environment`. |
 | `describe_all()` | One row per id, sorted, with `halves` and the fields of section 12.3. |
-| `fill_venue(id)` | The venue whose fill-claim rules an account follows (Spec 33 section 5.7): a core sandbox connector's venue, read from the fixed table `VENUE_OF` and never cut from the id; any other id unchanged, but `dnse-lightspeed-api-v2-sandbox`, a plugin on the DNSE sandbox, follows `dnse`. |
+| `fill_venue(id)` | The venue whose fill-claim rules an account follows (Spec 33 section 5.7): a sandbox connector's venue, read from the fixed table `VENUE_OF` and never cut from the id; any other id unchanged, but `dnse-lightspeed-api-v2-sandbox`, a plugin on the DNSE sandbox, follows `dnse`. |
 
 Callers that change with the key:
 
@@ -182,27 +186,26 @@ the document's environment, so the error, when it comes, names the missing half 
 
 ## 6. Shared code boundary
 
-Core layout:
+The layout in a plugin (section 13):
 
 ```
-vector_trading/connectors/venues/__init__.py   KNOWN_HALVES, SEALED, VenueBase
-vector_trading/connectors/venues/binance/wire.py
-vector_trading/connectors/venues/binance/base.py
-vector_trading/connectors/venues/binance/sandbox.py
-vector_trading/connectors/venues/binance/testing.py
-vector_trading/connectors/venues/binance/fixtures/
+src/vth/community_<owner>/<package>/connector.py
+src/vth/community_<owner>/<package>/_<venue>/wire.py
+src/vth/community_<owner>/<package>/_<venue>/base.py
+src/vth/community_<owner>/<package>/_<venue>/testing.py
 ```
 
 `wire.py` is pure (no `httpx`, no clock, no disk) and is the **only** definition of `sign`, every
 `parse_*`, `map_status`, `map_error` / `ERROR_TABLE`, the fills-cursor rule and the `HOSTS` / `MARKERS`
 data. `base.py` holds `<V>Base(VenueBase)`: `connect`, `auth`, `refresh`, `instruments`,
 `constraints`, `account`, `submit`, `cancel`, `open_orders`, `fills_since`, `doctor` and
-`request_headers`. It is never registered. `sandbox.py` holds `<V>Sandbox(<V>Base)`, which declares
-`id`, `version`, `capabilities` (with `environments=(SANDBOX,)`) and `base_urls[SANDBOX]`. The external
-package holds `<V>Live(<V>Base)` with `environments=(LIVE,)`.
+`request_headers`. It is never registered. `connector.py` holds the half: `<V>Sandbox(<V>Base)`, which
+declares `id`, `version`, `capabilities` (with `environments=(SANDBOX,)`) and `base_urls[SANDBOX]`, or
+`<V>Live(<V>Base)` with `environments=(LIVE,)`.
 
-The rule, in one sentence: **the mapping is written once in core; the half is written once per
-environment and owns any behaviour that differs.**
+The rule, in one sentence: **the mapping is written once per plugin; the half is written once per
+environment and owns any behaviour that differs.** The two plugins of a venue carry the same files in
+their `_<venue>/` folders.
 
 | Layer | Rule | Proof |
 |---|---|---|
@@ -221,7 +224,7 @@ venue genuinely differs, and that override is a tested review item.
 
 ## 7. The template
 
-`docs/venue-template/` is one source for both sides:
+`docs/venue-template/` is one source for the plugins of both environments:
 
 ```
 docs/venue-template/venue.toml      the one input: id, name, version, hosts, markers, base URLs,
@@ -231,15 +234,20 @@ docs/venue-template/base.py.tmpl
 docs/venue-template/half.py.tmpl
 docs/venue-template/testing.py.tmpl
 docs/venue-template/NOTES.md.tmpl
+docs/venue-template/test_contract.py.tmpl
+docs/venue-template/pyproject.toml.tmpl
 docs/venue-template/REQUIREMENTS.md
-scripts/render_venue_template.py    --mode sandbox|live|both --venue <id> --out DIR
+scripts/render_venue_template.py    --mode sandbox|live|both --venue <id> --owner <login> --out DIR
 ```
 
-| Mode | Ships in | Renders | Declares |
-|---|---|---|---|
-| `sandbox` | core | `wire.py`, `base.py`, `sandbox.py`, `testing.py`, a `ContractCase` | `environments=(SANDBOX,)`, both host tables (live may be empty only when the sandbox host is distinct), `sandbox_headers`, `base_urls[SANDBOX]`, capabilities, the wire path |
-| `live` | external | one self-contained `client.py` importing only the public `vector_trading.connectors` API | `environments=(LIVE,)`, `hosts[LIVE]`, `base_urls[LIVE]`, empty `sandbox_headers`; the SSI shape |
-| `both` | both | wire, base and sandbox half in core; live half in the external package | all of the above from one `venue.toml` |
+`DIR` is a checkout of the community repository or an empty folder. The script writes each plugin to its
+place there, `connector/<login>/<connector id>/`, and refuses a folder inside `vector_trading`.
+
+| Mode | Renders | Declares |
+|---|---|---|
+| `sandbox` | the plugin `<venue>-sandbox`: `wire.py`, `base.py`, `connector.py`, `testing.py`, a contract test, its `pyproject.toml` | `environments=(SANDBOX,)`, both host tables (live may be empty only when the sandbox host is distinct), `sandbox_headers`, `base_urls[SANDBOX]`, capabilities, the wire path |
+| `live` | the plugin `<venue>` | `environments=(LIVE,)`, `hosts[LIVE]`, `base_urls[LIVE]`, empty `sandbox_headers`; the SSI shape |
+| `both` | both plugins, with the same `_<venue>/` files | all of the above from one `venue.toml` |
 
 The renderer refuses `both` without a non-empty `hosts[LIVE]` and refuses `sandbox` with a shared host
 and no marker. The external package keeps a pointer to this directory; it keeps no copy of the template.
@@ -270,6 +278,8 @@ flow; the template has no example of a sealed-name override.
   rises, which happens only with a CCR.
 
 ## 9. Migration
+
+> The record of the first move, when the sandbox halves came into core. They left it again with section 13.
 
 Today's venues are Binance, OKX, DNSE and SSI. Per venue:
 
@@ -332,9 +342,8 @@ The suite asserts two more behaviours. Its other 26 are unchanged.
     `map_status`, `map_error` / `ERROR_TABLE` and the fills-cursor rule are each defined in exactly one
     module of the class's import graph; a second definition — in a subclass, a sibling module or a half
     — fails the probe. `contract.assert_single_source(cls)` runs the same check for an external
-    package's own suite, so the external live half cannot quietly define a parser. The AST scan covers
-    `vector_trading/connectors/venues/**`, every installed half module and every file of the folder an
-    external connector's own package lives in (CCR-34-5); a half that redefines a
+    package's own suite, so an external half cannot quietly define a parser. The AST scan covers
+    the import graph of the class and every file of the folder its own package lives in (CCR-34-5); a half that redefines a
     sealed name fails hard here, not at import. The flow is not checked: a half overriding `submit` is
     legal, runs all 28 behaviours, and is expected to pass them.
 28. **Environment fence.** Three probes, all with zero network. (a) `resolve(id, env)` returns only a
@@ -352,7 +361,7 @@ and that `quote()` returns `None`; the runtime's `EXEC_NO_QUOTE` is the refusal 
 
 | Test | Proves |
 |---|---|
-| `tests/python/test_venue_halves.py::test_one_copy_of_each_mapping` | Behaviour 27's AST scan over `venues/**` and installed halves. |
+| `tests/python/test_venue_halves.py::test_one_copy_of_each_mapping` | Behaviour 27's AST scan over the files of a plugin. |
 | `::test_half_overriding_a_sealed_name_fails` | A deliberately wrong half that redefines `sign` is red on 27. |
 | `::test_half_override_is_the_one_that_runs` | A fixture half overrides `submit` with an observable marker; the suite passes and the marker proves the override ran. |
 | `::test_halves_do_not_narrow_hosts` | C14: every half's `hosts` and `sandbox_headers` equal its base's. |
@@ -369,6 +378,7 @@ and that `quote()` returns `None`; the runtime's `EXEC_NO_QUOTE` is the refusal 
 | CCR-34-3 | [D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 12: a venue's sandbox connector is `<venue>-sandbox` and serves `SANDBOX` only; the venue id is the live connector. Registration enforces the id rule; `KNOWN_HALVES` becomes `KNOWN_LIVE`; connector rows gain `kind`, `venue`, `installed` and `install`; old accounts resolve through `LEGACY_SANDBOX`; a sandbox base refuses any other host before a socket opens; a `LIVE` account is refused over a sandbox's records. | Sections 2, 4, 5, 9 and 12; [Spec 33](33_LIVE_CONNECTORS.md) sections 1, 6, 13 |
 | CCR-34-4 | [D-143](24_DECISIONS_AND_OPEN_QUESTIONS.md): Binance has a second sandbox connector, `binance-demo`, for Demo Trading. The id rule of 12.2 gains this one fixed id; `VENUE_OF` maps it to `binance`; nothing else of the split changes. | Section 12.8; [Spec 33](33_LIVE_CONNECTORS.md) sections 4, 13, 14 and 15.1 |
 | CCR-34-5 | [D-148](24_DECISIONS_AND_OPEN_QUESTIONS.md) (#1189): the package that the order table names for a sandbox connector takes the place of the core's class; behaviour 27 also reads an external connector's own folder; `dnse-lightspeed-api-v2-sandbox` follows the fill rules of `dnse`. | Sections 4, 10 and 12.5; [Spec 33](33_LIVE_CONNECTORS.md) section 14.11 |
+| CCR-34-6 | [D-153](24_DECISIONS_AND_OPEN_QUESTIONS.md) (#1192), section 13: core ships no connector of a venue. The sandbox connectors are plugins; their ids, the order table, the demo hosts, the venue table and `LEGACY_SANDBOX` stay as they are; the template writes a plugin. The contract, the registry's rules and every stored file do not change; no contract revision bump. | Sections 2, 4, 6, 7, 10, 12 and 13; [Spec 33](33_LIVE_CONNECTORS.md) CCR-33-18 |
 
 Checklist:
 
@@ -378,7 +388,7 @@ Checklist:
   each row carries two `halves` entries (`SANDBOX` and `LIVE`), both `side: "core"`.
 - [ ] `vth connectors add binance:a --env live` with only core installed raises
   `CONNECTOR_ENVIRONMENT_UNAVAILABLE`, sends nothing and sets `details.install` to the distribution.
-- [ ] `grep -rn "def sign" vector_trading/connectors/venues/` finds one definition per venue.
+- [ ] `grep -rn "def sign" vector_trading/connectors/venues/` finds nothing.
 - [ ] A half that redefines `sign` fails behaviour 27; a half that overrides `submit` passes all 28 and
   its override is exercised by a test.
 - [ ] Every template requirement is mutation-tested; a deleted tag turns its named behaviour red.
@@ -402,13 +412,12 @@ Checklist:
 | What it reaches | the venue's test environment, test money only | the venue's real environment, real money |
 | Id | `<venue>-sandbox`: `binance-sandbox`, `okx-sandbox`, `bybit-sandbox`, `dnse-sandbox`; and `binance-demo` (12.8) | `<venue>`: `binance`, `okx`, `bybit`, `dnse`, `ssi` |
 | Environment | `SANDBOX` only | `LIVE` only |
-| Where the code lives | in vth, under `vector_trading/connectors/venues/<venue>/` | in the connector package (`vector-trading-connectors`), installed at the PC's terminal ([Spec 37](37_PLUGIN_PACKAGES.md)) |
-| Found and added from | `vth connectors list` and the app's Add account, always present | the same list once the package is installed; before that, listed as not installed with the install step |
+| Where the code lives | in a plugin of its own (section 13), installed at the PC's terminal ([Spec 37](37_PLUGIN_PACKAGES.md)) | in the connector package (`vector-trading-connectors`), installed the same way |
+| Found and added from | `vth connectors list` and the app's Add account once the plugin is installed; the venue table names its id before that | the same list once the package is installed; before that, listed as not installed with the install step |
 | The live guard of Spec 33 D8 | a `max_order_value` cap to send, as today for `SANDBOX` | `live_enabled`, the caps, `caps_currency`, the halt file, the audit, as today for `LIVE` |
 
-A venue is still written once (D13's intent): one core `<V>Base` with its `wire.py` (signing, parsing,
-status mapping, errors, the fills cursor). The sandbox connector is the core class over it; the live
-connector in the package subclasses the same base. A venue with no test environment (`ssi`) has only a
+A venue is still written once (D13's intent): one `<V>Base` with its `wire.py` (signing, parsing,
+status mapping, errors, the fills cursor), and each half is a class over it. A venue with no test environment (`ssi`) has only a
 live connector.
 
 The fakes (`fake`, `fake-otp`, `fake-shared`, `fake-no-echo`) stay test connectors that serve both
@@ -448,8 +457,8 @@ one entry):
    "install": "vector-trading-connectors", "capabilities": {"environments": ["LIVE"]}, "halves": []},
   {"id": "binance-sandbox", "kind": "sandbox", "venue": "binance", "installed": true, "name": "Binance Spot (sandbox)",
    "install": null, "capabilities": {"environments": ["SANDBOX"], "order_types": ["MARKET", "LIMIT"]},
-   "halves": [{"environment": "SANDBOX", "side": "core",
-               "module": "vector_trading.connectors.venues.binance.sandbox", "version": "1.0.0"}]}]}
+   "halves": [{"environment": "SANDBOX", "side": "external",
+               "module": "vth.community_equitysi.binance_demo.sandbox", "version": "0.1.0"}]}]}
 ```
 
 `venues.KNOWN_HALVES` becomes `venues.KNOWN_LIVE`, a data table from each live id to the distribution
@@ -494,9 +503,9 @@ needs a new name.
 3. **Keys stay with their connector.** A credential is stored under its account and connector only.
    There is no command or screen that copies keys between accounts or turns a sandbox account into a
    live one (12.2).
-4. **No live code in vth.** vth ships no class that serves `LIVE` for a real venue. The contract
-   suite asserts that every core venue connector serves `SANDBOX` only and that its id ends with
-   `-sandbox` or is `binance-demo`.
+4. **No venue code in vth.** vth ships no class that serves a real venue, in either environment
+   (section 13). Registration asserts that every sandbox connector serves `SANDBOX` only and that its id
+   ends with `-sandbox` or is `binance-demo`.
 5. **The live guard is unchanged.** Every `LIVE` account goes through the guard of Spec 33 D8;
    nothing about a sandbox connector weakens it. Which connector may order at all is decided first, by
    the table of [Spec 33](33_LIVE_CONNECTORS.md) section 14.11.
@@ -550,7 +559,7 @@ refused by the other (`-2015`), so each has its own connector:
 | Keys made at | `https://testnet.binance.vision` | `https://demo.binance.com/en/my/settings/api-management` |
 | Prices | its own order book | similar to the live exchange's |
 
-- **Same flow, own host table.** `binance-demo` is core's `BinanceDemo` over `BinanceBase` and `wire.py`:
+- **Same flow, own host table.** Both are in the plugin `equitysi/binance-demo`, over one base and one `wire.py`:
   the orders, statuses, errors and fills cursor are the ones of the testnet connector. Its `hosts` are
   `wire.DEMO_HOSTS`, so the testnet is a foreign host for it, and its host is foreign for
   `binance-sandbox`.
@@ -566,3 +575,57 @@ refused by the other (`-2015`), so each has its own connector:
 - **A `-2015` answer** of either connector says that the two kinds of key differ and where each is made,
   with no key in the text.
 - The venue table of Spec 33 section 15.5 keeps one sandbox id per venue, `binance-sandbox`.
+
+## 13. Every venue connector is a plugin (built, issue #1192)
+
+> Built ([D-153](24_DECISIONS_AND_OPEN_QUESTIONS.md), CCR-34-6). It replaces "core ships the sandbox half"
+> of D13. The ids, the split of section 12 and the contract stay.
+
+### 13.1 What core keeps
+
+`vector_trading/connectors/venues/` holds four files and no code of a venue:
+
+| File | Holds |
+|---|---|
+| `__init__.py` | `KNOWN_LIVE`, `LIVE_NAMES`, `SEALED`, `VenueBase` and the venue table's names |
+| `fence.py` | the host fence of a sandbox connector (12.5) |
+| `split.py` | the id rule, `LEGACY_SANDBOX`, `VENUE_OF`, the messages of a missing connector |
+| `table.py` | `VENUES` ([Spec 33](33_LIVE_CONNECTORS.md) section 15.5) |
+
+Core registers the fakes only. These facts about a venue stay in core, as data, because they decide over an
+order or over a file that exists: the order table `ORDER_ROWS` and the demo hosts of `demo_guard.py`
+(Spec 33 sections 14.7 and 14.11), and the rules by id of the fill journal, of the check of fills against
+an account, and of the names of environment variables (`fill_journal.py`, `drift_fills.py`,
+`env_aliases.py`).
+
+### 13.2 Which plugin serves which id
+
+The package of the id's row in `ORDER_ROWS`, proved by its install, or nobody. A class with such an id in a
+module of core, or in another package, is not served. `binance-sandbox` and `binance-demo` are both in
+`equitysi/binance-demo`; `okx-sandbox`, `bybit-sandbox` and `dnse-sandbox` are each in the plugin of that name.
+
+### 13.3 An account whose plugin is not installed
+
+- It is listed as not available with the name of its plugin (Spec 33 section 9, `unavailable`).
+- An order, a cancel, a sign-in and every read end with `CONNECTOR_ENVIRONMENT_UNAVAILABLE` and
+  `details.install`, and send nothing. The message is the one of [Spec 37](37_PLUGIN_PACKAGES.md)
+  section 16: `Run: vth plugins install equitysi/<name>`.
+- Nothing of the account changes. Neither an upgrade of vth, nor a list, nor the install writes into the
+  account's files, so its caps, its halt, its send journal, its audit and its fill journal hold as before.
+  Once the plugin is installed the account works, with no new sign-in while its stored session is valid.
+- vth installs no plugin by itself. `vth plugins install --missing` offers the ones a home uses.
+
+### 13.4 An older live package
+
+`vector-trading-connectors` before 0.2.0 builds on modules that core does not have any more. It is not
+loaded; it is listed with an error that names its installed version, "vector-trading-connectors 0.1.1
+needs 0.2.0 or later with this vth. Run: vth plugins update equitysi/connectors", and every other plugin
+loads.
+
+### 13.5 Tests
+
+The rules `REM-R1` to `REM-R7` are in [Spec 43](43_LOGIC_PROOF.md) section 3.16.
+`tests/python/test_core_without_venues.py` opens a home that the last version with venue code wrote
+(`tests/golden/home_before_plugins/`), without the plugins and with them. The wire tests of a venue are in
+its plugin; core tests the service, the journals and the surfaces with a made-up venue
+(`tests/python/venue_double.py`).

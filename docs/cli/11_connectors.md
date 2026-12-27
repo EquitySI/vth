@@ -7,8 +7,8 @@ are in [07_json_schemas.md](07_json_schemas.md) sections 4.33-4.44.
 A **connector** is the adapter to one venue. An **account** is the addressable unit, written
 `<connector>:<account>` (`fake:main`), with an environment `SANDBOX` (the venue's test host) or `LIVE`.
 Core ships three in-memory connectors, `fake` (one credentials step), `fake-otp` (credentials, then a
-one-time code) and `fake-shared` (a sandbox that shares the production host); real venues are installed
-packages. A venue may run its demo trading on the production host behind a marker header (OKX sends
+one-time code) and `fake-shared` (a sandbox that shares the production host); every real venue, its
+sandbox too, is an installed plugin ([1.1](#11-the-plugin-of-a-connector)). A venue may run its demo trading on the production host behind a marker header (OKX sends
 `x-simulated-trading: 1`), and the connector owns that marker: the CLI never sets it. Every command
 calls the connector service; the CLI holds no guard of its own.
 
@@ -39,6 +39,35 @@ also streams with `--ndjson`.
 
 The commands are also reachable through the gateway and the desktop app, which run the same `--json`
 form. Remote (phone) mode cannot send stdin, so it cannot complete a secret step.
+
+### 1.1 The plugin of a connector
+
+| Connectors | Plugin |
+|---|---|
+| `binance-demo`, `binance-sandbox` | `equitysi/binance-demo` |
+| `okx-sandbox` | `equitysi/okx-sandbox` |
+| `bybit-sandbox` | `equitysi/bybit-sandbox` |
+| `dnse-sandbox` | `equitysi/dnse-sandbox` |
+| `binance`, `okx`, `bybit`, `dnse`, `ssi` (real money) | `equitysi/connectors`, 0.2.0 or later |
+
+Without its plugin a connector does nothing: every command on it, a sign-in, a read, an order or a cancel,
+sends nothing and ends with the install step:
+
+```text
+The connector 'dnse-sandbox' is in the plugin 'equitysi/dnse-sandbox'. Run: vth plugins install equitysi/dnse-sandbox
+```
+
+`vth connectors accounts` still lists its accounts, with `Available  no` and the plugin's name. The
+credentials, caps, halt and journals of an account stay in your home; once the plugin is installed the
+account goes on with them. `vth plugins install --missing` installs every plugin that your accounts,
+schedules and settings need ([14_plugins.md](14_plugins.md)).
+
+An older `equitysi/connectors` (0.1.x) does not load. `vth connectors list` names it, and every other
+plugin loads:
+
+```text
+vector-trading-connectors 0.1.1 needs 0.2.0 or later with this vth. Run: vth plugins update equitysi/connectors
+```
 
 ## 2. Inputs and secrets
 
@@ -87,7 +116,7 @@ vth connectors auth dnse-sandbox:demo        # type the OTP method and the code 
   system fails to sign in (`CONNECTOR_AUTH_FAILED`, Binance's `-2015`).
 - Every other connector is refused (`CONNECTOR_CONFIG`, `details.field: "fields_env_file"`) before the
   file is opened: those generic names may hold a live key.
-- The id must resolve to core's own sandbox class at its sandbox host (`demo-api.binance.com`,
+- The id must be served by the plugin of its row ([1.1](#11-the-plugin-of-a-connector)) at its sandbox host (`demo-api.binance.com`,
   `testnet.binance.vision`, `sb-openapi.dnse.com.vn`), the same proof demo-only mode uses ([demo_only.md](../demo_only.md));
   otherwise the option is refused with `details.reason: "sandbox_endpoint"` and nothing is read.
 - The file is named only on a command a person types on their own terminal, as `--fields-file PATH`:
@@ -366,24 +395,23 @@ back by hand ([Spec 33](../../specs/33_LIVE_CONNECTORS.md) section 5.6).
 
 A connector may publish a **touch** of a symbol: bid, ask, the size at each and the reading time
 (`Quote`, [Spec 35](../../specs/35_EXECUTION_MODEL.md) C20). `Capabilities.supports_quote` says
-whether the **half serving the account's environment** does; `ConnectorService.quote` returns
-`None` for a connector whose half has the flag false without asking it. The execution source reads
+whether the **connector that serves the account** does; `ConnectorService.quote` returns
+`None` for a connector that has the flag false without asking it. The execution source reads
 the touch through that service call and refuses best-bid-ask with `EXEC_NO_QUOTE` when there is none.
 
-| Connector | Touch endpoint (core `SANDBOX` half) | `supports_quote` |
+| Connector | Touch endpoint | `supports_quote` |
 |---|---|---|
 | `fake` | in-memory, five ticks either side of the mark | true on both environments (one class) |
 | `binance` | `GET /api/v3/ticker/bookTicker` (public; no venue timestamp, stamped at the caller's reading) | `true` on `SANDBOX` and on `LIVE` |
 | `okx` | `GET /api/v5/market/ticker` (public; `ts` is the quote's `at`) | `true` on `SANDBOX` and on `LIVE` |
 | `dnse` | `GET /price/{symbol}/quotes/latest` (signed market data; G1 depth, prices in thousands of VND scaled to VND, GMT+7 `time` is `at`) | `true` on `SANDBOX` and on `LIVE` |
-| `bybit` | `GET /v5/market/tickers?category=spot` (public; the response `time` is the quote's `at`) | `true` on `SANDBOX`; the `LIVE` half is not shipped yet |
+| `bybit` | `GET /v5/market/tickers?category=spot` (public; the response `time` is the quote's `at`) | `true` on `SANDBOX`; its live connector is not shipped yet |
 
-The touch comes from the half, not the venue: the endpoint in the table is the core `SANDBOX` half
-shipped here. The `LIVE` halves live in the external `vector-trading-connectors` distribution
-(`EquitySI/vth-connector-contrib-oss`). Its binance, okx and dnse `LIVE` halves declare
-`supports_quote` and read the touch their core half reads. Its LIVE-only `ssi` connector does not
-declare it, so a best-bid-ask run against an `ssi` account refuses with `EXEC_NO_QUOTE` and submits
-nothing. The core half's touch does not cross the environment fence: each half answers for its own
+The touch comes from the connector that serves the account, not from the venue: the endpoint in the
+table is the one its plugin reads. The live connectors of binance, okx and dnse declare
+`supports_quote` and read the same endpoint at the venue's live host. The live-only `ssi` connector
+does not declare it, so a best-bid-ask run against an `ssi` account refuses with `EXEC_NO_QUOTE` and
+submits nothing. A touch does not cross the environment fence: each connector answers for its own
 environment.
 
 A quote read is a read: it writes no order and no audit row, and it is allowed while the account is

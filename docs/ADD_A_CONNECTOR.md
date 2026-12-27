@@ -3,31 +3,39 @@
 Sources: [Spec 34](../specs/34_SANDBOX_LIVE_SPLIT.md) sections 3, 6, 7, 9 and 12; [Spec 33](../specs/33_LIVE_CONNECTORS.md)
 for the contract, errors and guard; [Spec 19](../specs/19_CODING_RULES.md) for layering.
 
-A venue is written **once** and is two connectors, one per environment. Core ships its sandbox
-connector, `<id>-sandbox`, in `vector_trading/connectors/venues/<id>/`; the live connector, `<id>`,
-ships in a separate distribution that imports the core base and is never a second copy of the
-mapping. A venue without a sandbox API has only the live connector, a whole connector with
-`environments=(LIVE,)`. Here `<id>` is the venue id.
+A venue connector is a **plugin**: a package in the community repository, one folder per connector
+(`connector/<your login>/<connector id>/`). The core ships no connector for a real venue, only the
+in-memory fakes. A venue has up to two connectors, one per environment: `<id>-sandbox` for its test
+system and `<id>` for real money. Here `<id>` is the venue id. A venue without a sandbox API has only
+the live connector.
 
 A venue connector serves exactly one environment, and its id ends with `-sandbox` exactly when that
 environment is `SANDBOX`. Registration refuses any other combination with `CONNECTOR_CONFIG` naming
 the module (the in-memory fakes alone serve both).
 
 ```
-venues/<id>/wire.py      sealed: hosts, markers, sign, parsers, statuses, errors, fills cursor
-venues/<id>/base.py      <V>Base(VenueBase): the flow both halves inherit (never registered)
-venues/<id>/sandbox.py   <V>Sandbox(<V>Base): id "<id>-sandbox", version, capabilities,
-                         base_urls[SANDBOX]
-venues/<id>/testing.py   the mock transport and the ContractCase
+connector/<you>/<connector id>/
+  pyproject.toml               the entry point and the [tool.vth] table
+  docs/venue.toml              what the skeleton was rendered from
+  src/vth/community_<you>/<package>/
+    connector.py               the connector class: id, version, capabilities, base_urls
+    _<venue>/wire.py           sealed: hosts, markers, sign, parsers, statuses, errors, fills cursor
+    _<venue>/base.py           <V>Base(VenueBase): the flow
+    _<venue>/testing.py        the mock transport and the ContractCase
+    _<venue>/NOTES.md          where each fact of the venue is documented
+  tests/test_contract.py       the contract suite over the mock
 ```
+
+A plugin of each environment carries its own copy of the `_<venue>/` folder, and the two copies are
+the same files. Within one plugin the mapping is written once.
 
 ## 1. Pick the shape
 
-| The venue has | Render | Ships where |
+| The venue has | Render | Gives |
 |---|---|---|
-| a sandbox API on a distinct host, or a shared host with a marker header | `--mode sandbox` | core |
-| both a sandbox and a live API | `--mode both` | core half in core, live half in the external distribution |
-| a live API only (no sandbox) | `--mode live` | the external distribution; one self-contained `client.py`, `environments=(LIVE,)` |
+| a sandbox API on a distinct host, or a shared host with a marker header | `--mode sandbox` | the plugin `<id>-sandbox` |
+| both a sandbox and a live API | `--mode both` | the plugins `<id>-sandbox` and `<id>` |
+| a live API only (no sandbox) | `--mode live` | the plugin `<id>`, `environments=(LIVE,)` |
 
 The mode is a render flag, not a second input: one `venue.toml` describes what both halves share.
 A shared host with no marker is the OKX failure and a blocking review finding; quote the host
@@ -36,25 +44,20 @@ table from the venue's documentation.
 ## 2. Render the skeleton
 
 ```sh
-python scripts/render_venue_template.py --mode sandbox|live|both --venue <id> --out /tmp/<id>
+python scripts/render_venue_template.py --mode sandbox|live|both --venue <id> --owner <you> --out DIR
 ```
 
-Then copy the files to their destination:
-
-| Mode | Rendered | Destination |
-|---|---|---|
-| `sandbox` | `<id>/{__init__,wire,base,sandbox,testing}.py`, `NOTES.md` | `vector_trading/connectors/venues/<id>/` |
-| `both` | `core/<id>/…` | as `sandbox` |
-| | `external/<id>_live/{client,testing}.py` | the external distribution's `<id>/{live,testing}.py` |
-| `live` | `<id>/{client,testing}.py` | the external distribution's `<id>/{live,testing}.py` |
+`DIR` is a checkout of the community repository, or an empty folder. The script writes the plugin
+folders into it at their place, `connector/<you>/<connector id>/`, and refuses a folder of
+`vector_trading`: a venue's code is a plugin, never a part of the core.
 
 Every rendered file carries the requirement tags of [venue-template/REQUIREMENTS.md](venue-template/REQUIREMENTS.md);
-keep them. `python scripts/render_venue_template.py --mode both --venue <id> --out DIR` is
-deterministic, so the rendered tree can be reviewed as a diff.
+keep them. The script is deterministic, so the rendered tree can be reviewed as a diff. How a plugin is
+checked, built and proposed is in [Extending: a broker](extending/broker.md).
 
 ## 3. Fill it in
 
-1. `venue.toml`: `id`, `name`, `version`, `description`, `environments`, `hosts` for **both**
+1. `docs/venue.toml`: `id`, `name`, `version`, `description`, `environments`, `hosts` for **both**
    environments, `base_urls`, `markers`, `capabilities` and the wire path. The renderer refuses
    `both` with an empty `hosts.LIVE` and `sandbox` with a shared host and no marker; it cannot
    see a false empty `hosts.LIVE`, so the review quotes the documentation.
@@ -64,14 +67,14 @@ deterministic, so the rendered tree can be reviewed as a diff.
 3. `base.py`: request paths, bodies and query names, the response envelope and the doctor calls.
 4. `testing.py`: response rows and error rows from the venue's documentation, plus the probe rows
    the contract suite needs (an unknown status word, an unknown order, an attribution fill).
-5. The half: only `id` (`<id>-sandbox` for `SANDBOX`, `<id>` for `LIVE`), `name`, `version`,
+5. `connector.py`, the half: only `id` (`<id>-sandbox` for `SANDBOX`, `<id>` for `LIVE`), `name`, `version`,
    `description`, `fields`, `auth_steps`, `capabilities` (one environment) and `base_urls` for
    its environment.
 
 ## 4. What is sealed and what a half may override
 
-Spec 34 section 6, in one sentence: **the mapping is written once in core; the half is written
-once per environment and owns any behaviour that differs.**
+Spec 34 section 6, in one sentence: **the mapping is written once per plugin, in `wire.py`; the
+half is written once per environment and owns any behaviour that differs.**
 
 | Layer | Rule |
 |---|---|
@@ -82,7 +85,7 @@ once per environment and owns any behaviour that differs.**
 | Event stream (optional) | With `supports_stream` a connector has the four methods of `StreamsEvents` and names its WebSocket hosts in `stream_hosts`. They return words and open nothing; the core opens the socket and an event only starts a read ([Spec 33](../specs/33_LIVE_CONNECTORS.md) section 14.12).
 | Constructor | The `Connector` constructor refuses a `config.environment` outside `capabilities.environments` with `CONNECTOR_ENVIRONMENT_UNAVAILABLE` and `details.served`; the registry keys a class by `(id, environment)` (C15).
 | Contract revision | A half written for the split declares `contract_revision = CONTRACT_REVISION` (2). The registry refuses a class above core's revision ("built for a newer core") and below `MIN_CONTRACT_REVISION` ("too old").
-| No network in CI | `make check` is network-free: the contract case runs the half over `httpx.MockTransport`, never a socket.
+| No network in CI | The plugin's own tests are network-free: the contract case runs the half over `httpx.MockTransport`, never a socket.
 
 A sandbox half declares both host tables; an empty `hosts.LIVE` is legal only when the sandbox
 host is distinct. A LIVE-only class declares `environments=(LIVE,)`, a non-empty `hosts.LIVE`,
@@ -90,17 +93,19 @@ host is distinct. A LIVE-only class declares `environments=(LIVE,)`, a non-empty
 
 ## 5. Register and prove it
 
-- A core sandbox connector is registered by the built-in discovery of
-  `vector_trading/connectors/registry.py`; an external connector registers on its class, and its
-  distribution lists an entry point in group `vector_trading.connectors` (or tests use
-  `VT_CONNECTORS=module:Class`).
-- When a venue's live connector ships, add its id to `KNOWN_LIVE` and `LIVE_NAMES` in
-  `vector_trading/connectors/venues/__init__.py`, so it is listed with its install step before the
-  package is installed. `registry.LEGACY_SANDBOX` gains nothing: it only serves accounts made
-  before the sandbox connectors.
+- The core finds the connector through the entry point of the package, group
+  `vector_trading.connectors` (or tests use `VT_CONNECTORS=module:Class`).
+- **A new connector reads, and places no order.** The core decides who may order: the table
+  `ORDER_ROWS` in `vector_trading/connectors/demo_guard.py` names each connector id that may submit or
+  cancel and the one package that may serve it ([Spec 33](../specs/33_LIVE_CONNECTORS.md) section
+  14.11). A row is added by a change of the core, reviewed on its own.
+- An id of the core's venue table (`vector_trading/connectors/venues/`) is listed with its install step
+  before its package is installed. `registry.LEGACY_SANDBOX` gains nothing: it only serves accounts
+  made before the sandbox connectors.
 - Two classes on one `(id, environment)` key fail `discover()` naming both modules; the fix is to
   upgrade the package, never to pick a winner.
-- Run the generated `testing.py` in the half's own suite, then `make check`. The suite includes
+- Run `pytest` in the plugin's folder: `tests/test_contract.py` runs the core's contract suite over
+  `testing.py`. The suite includes
   behaviours 22 (hosts and markers), 27 (one copy of the mapping), 28 (the environment fence) and, for a
   connector with a stream, 32 (its words).
 - `vth connectors show <id>-sandbox` prints the kind, venue and module that serves it.
@@ -125,4 +130,4 @@ host is distinct. A LIVE-only class declares `environments=(LIVE,)`, a non-empty
       `UNKNOWN` and a cancel sends nothing.
 - [ ] The half overrides a flow method only with a test that turns red when the override's body is
       mutated.
-- [ ] The generated `testing.py` (or the venue's equivalent) is green, and `make check` passes.
+- [ ] The generated `tests/test_contract.py` is green, and so is `make check` of the plugin.
