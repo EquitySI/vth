@@ -124,6 +124,29 @@ every connector must show: idempotent submit, normalized statuses, errors, a mas
 output. Point the contract's fixtures at a mock transport of your venue (`httpx.MockTransport`): no
 test opens a connection.
 
+Your class defines only the members that `CONTRACT_HOOKS` in `vector_trading/connectors/contract.py`
+lists; fixtures and tests under names of your own are free:
+
+- the fixtures `config`, `connector` and `transport`;
+- `make_connector(config)`, which returns a second connector on a mock venue of its own. Without it,
+  the behaviour about the base URL builds your class with no HTTP client;
+- `credentials`, `bad_credentials` and `answers`, the inputs of the sign-in steps. Every value of
+  `credentials` contains `ConnectorContract.secret_marker`;
+- `foreign_cursor`, `unknown_symbol` and `echo_marker`, values of your venue;
+- `sample_order` and `_fill_orders`, a valid order and orders that fill.
+
+Any other member of `ConnectorContract` is a check of the core: a package that defines it again is
+refused. A connector that serves `LIVE` alone needs no `SANDBOX` address and no override. This command
+runs the behaviours and 1,000 submits against the connector you ship
+([Spec 43](../../specs/43_LOGIC_PROOF.md) section 5.6), in the environment that has the core and what
+your package imports:
+
+```text
+python -m vector_trading.extensions.logic --type connector --entry <folder>
+```
+
+It exits 0 when both rules hold, 1 when one is broken and 2 when one is not proved.
+
 `README.md` is the entry's listing and its page in the app. Its front matter, between two `---`
 lines, has `kind`, `title`, `summary` (140 characters at most), `tags`, `license`, `support_url` and
 `changelog`, one note for each version; it may also have a `cover` and up to six `screenshots`
