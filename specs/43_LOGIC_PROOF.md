@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704), the money rules of the simulator (PROOF-00d), the limits of a live account (PROOF-00b) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c) |
 | **Code** | `logic.json`, `crates/vt-core/logic.json`, `crates/vt-core/tests/logic_*.rs`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [33 Live connectors](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -20,9 +20,9 @@ look for the case nobody thought of.
 | Lean 4 proof | a model of the code keeps the rule for **every** input | `proofs/lean/Exec/`, `Caps/` |
 | Shared cases | the model and the real code give the same answer to 200,000 fresh cases, so the proof is about this code | `tests/logic/exec_cases.py`, `exec_adapter.py`, `caps_cases.py`, `proofs/lean/Main.lean` |
 | Saved answers | 500 cases of each kind with the answers of the proved model, compared with the code in every `pytest` run, without Lean | `tests/logic/saved/exec.jsonl`, `caps.jsonl` |
-| TLA+ model | a model of the run keeps the rule in **every** order of its steps, crashes, refusals and reruns, in a small and a larger world | `proofs/tla/Exec.tla`, `ExecRules.tla`; `LiveSession.tla` |
-| Recorded runs | the model accepts what the real code did, 49 runs of the execution runtime and 37 of the live session, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla`; `tests/logic/live_world.py`, `proofs/tla/LiveSessionRun.tla` |
-| Saved runs | these runs, compared with the code in every `pytest` run, without a TLA+ checker | `tests/logic/saved/exec_run/`, `live_session/` |
+| TLA+ model | a model of the run keeps the rule in **every** order of its steps, crashes, refusals and reruns, in a small and a larger world | `proofs/tla/Exec.tla`, `ExecRules.tla`; `LiveSession.tla`; `Send.tla` |
+| Recorded runs | the model accepts what the real code did, 49 runs of the execution runtime, 37 of the live session and 40 of the send of an order, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla`; `tests/logic/live_world.py`, `proofs/tla/LiveSessionRun.tla`; `tests/logic/send_record.py`, `proofs/tla/SendRun.tla` |
+| Saved runs | these runs, compared with the code in every `pytest` run, without a TLA+ checker | `tests/logic/saved/exec_run/`, `live_session/`, `send/` |
 | Property test in Rust | the same for the money rules of the core, over the numbers of one file | `crates/vt-core/tests/logic_*.rs`, `vector_trading/extensions/logic/ranges.json` |
 | Planted faults | a deliberate mistake in the code is noticed, at least one per rule that holds | `faults` in both manifests |
 
@@ -348,6 +348,53 @@ Not covered:
 - A clock that steps back over midnight within one submit, so that the count and the journal line fall on two days.
 - What an order costs in the end: a fill beyond the touch, and fees.
 
+### 3.13 The send of an order
+
+| ID | Rule |
+|---|---|
+| `SEND-R1` | An id the send journal holds is never handed to the connector again. The same order gets the first ack with `duplicate: true`; with no ack it is `ORDER_UNKNOWN`. A torn journal, or a missing one while the audit shows a send, sends nothing |
+| `SEND-R2` | A submit whose last halt read, right before the send, finds the halt file sends nothing (`CONNECTOR_HALTED`). Because `halt` does not wait for the lock, at most the one submit already past that read reaches the venue after `halt` returns |
+| `SEND-R3` | `submit` holds the per-account file lock across processes for the whole call; a lock wait over 30 s sends nothing |
+
+The code is `_hold`, `_account_lock`, `_recheck_at_send` and `_reserve` of `service.py`, `send_journal.py` and the
+file lock (`document_lock.py`, `services/bots/_lock.py`). What becomes of an id that answers `ORDER_UNKNOWN` is
+LIV-R11 to LIV-R13 (section 3.8); that a session hands an id over once is LIV-R14 (section 3.11).
+
+What the rules mean here:
+
+- The 30 s of SEND-R3 are the `lock_wait` of the service. They count from the start of the wait and cover the queue of
+  the process and the file lock together. They hold for a submit; a cancel keeps its place, because an order that is
+  left open is the riskier side.
+- A new id leaves only when its journal line, the file and the name of the file are on disk: `fsync` of the file and
+  then of its folder, before every send.
+
+**The world.** `tests/logic/send_world.py` runs the real `submit` in two processes on one home, with the real journal,
+audit, halt file and lock. A process stops before each step that others can see: the lock, each look at the halt file,
+each read of the journal, its line, both syncs, the venue, the audit row and the end of the lock. A story lets one of
+them take a step, kills it, also in the middle of the line, cuts the power, fails a sync, halts or resumes the
+account, deletes the journal or lets time pass. The rules are judged by what is on disk and what the venue got, never
+by the answer alone, and after the trouble each process must get a new order through: a service that refuses
+everything breaks no "never".
+
+- In the drawn stories a process is a thread and its death is raised. In the recorded runs it is a real process that
+  SIGKILL ends. A test compares the two, step by step.
+- Two real processes submit one id over the core's fake venue with its book on disk, and one of them is killed before
+  each step and started again: the venue gets one request at most.
+
+**The model.** `proofs/tla/Send.tla` has one action for each of these steps. The small world has 2 ids, 2 processes, 2
+bad things and 1 halt, the larger one 3 bad things and 2 halts. A bad thing is a death, a power cut, a sync that
+fails, an error of the venue or a deleted journal. The caps are not part of it; they only refuse. `FolderAlways` is a
+second protection of SEND-R1 beside `JournalFirst`: a planted fault turns it off in the code.
+
+Not covered:
+
+- A death between the send and its audit row, and after it a journal that somebody deletes: the audit does not show
+  the send then, so nothing tells a missing journal from a new account. Spec 33 section 5.6 forbids to delete it.
+- A line of the audit that is damaged. The code refuses new ids then; the model has no such line.
+- A disk that loses what it reported as synced, and a folder on Windows, which is not synced.
+- A real venue. That one submit call of a connector is one venue write at most (A-CON-1) is an assumption with a guard
+  on the core's fake.
+
 ## 4. The gate
 
 The gate is the script `logic_gate.py`. It is not part of this repository, so that a change cannot
@@ -464,6 +511,8 @@ them.
 - [x] The model accepts every recorded run of the real runtime and refuses each damaged copy; the
       processes die after the plan row, after each send and after each other journal row.
 - [x] An order just inside each limit is sent once; one just outside sends nothing and names the limit.
+- [x] Two processes that submit one id, one of them killed at any step and started again, give the venue one
+      write at most.
 - [x] The same batch of bars sent twice is written once; an open bar and a bar before its symbol's
       first one are never written.
 - [x] Each bad fixture exits 1 with its own rule; the good one exits 0.

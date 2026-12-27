@@ -4,19 +4,22 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import selectors
 import stat
-from collections.abc import Awaitable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from decimal import Decimal
 from typing import Any, ClassVar, NamedTuple, TypeVar
 
 import pytest
+from hypothesis import Phase, given, settings
 
 from logic.caps_cases import RUN, SYMBOL, TARGET, Desk, Venue
-from logic.every import Drawn, drawn, every
+from logic.every import AT_ONCE, CASES, Drawn, drawn, every
 from logic.exec_cases import Case
+from logic.send_world import ANSWERS, World, steps
 from vector_trading.connectors import account_files
 from vector_trading.connectors.errors import ConnectorError
 from vector_trading.services.bots._lock import FileLock
@@ -35,6 +38,143 @@ def _no_disk_wait() -> Iterator[None]:
 def order(name: str, **more: Any) -> dict[str, Any]:
     values = {"client_order_id": name, "symbol": SYMBOL, "side": "BUY", "type": "LIMIT"}
     return values | {"qty": "1", "limit_price": "10"} | more
+
+
+# -- the drawn stories: two processes, one step at a time --------------------------------------------
+
+STEPS_OF_A_STORY = 160  # about ``AT_ONCE`` orders
+#: How often each thing happens. The last ones are bad, and most steps are none of them.
+ALWAYS = {"go": 40, "through": 10, "wait": 1, "long wait": 1}
+BAD = {"kill": 2, "cut": 2, "fails": 1, "power": 1, "lost": 1, "half": 1, "delete": 1}
+KINDS = {
+    "SEND-R1": ALWAYS | BAD | {"halt": 1},
+    "SEND-R2": ALWAYS | {"halt": 6, "kill": 1},
+    "SEND-R3": ALWAYS | {"go": 60, "through": 4, "wait": 3, "long wait": 2, "kill": 1, "cut": 1},
+}
+Step = tuple[str, int, int]
+
+
+def story_of(rule: str) -> Callable[[Drawn], list[Step]]:
+    kinds = [kind for kind, times in KINDS[rule].items() for _ in range(times)]
+
+    def story(rng: Drawn) -> list[Step]:
+        return [
+            (rng.choice(kinds), rng.randint(1, 2), rng.randint(0, 15))
+            for _ in range(STEPS_OF_A_STORY)
+        ]
+
+    return story
+
+
+def play(world: World, steps: list[Step]) -> None:
+    """Play the steps, then let the trouble end: each process sends a new order after it. The story
+    ends at the first thing that breaks a rule."""
+    newest = 1
+    for kind, process, which in steps:
+        if world.wrong:
+            return
+        one, answer = world.of(process), ANSWER_OF.get(which, "acked")
+        if kind in ("wait", "long wait"):
+            world.wait(10.0 if kind == "wait" else 31.0)
+        elif kind == "halt":
+            if world.halted:
+                world.resume()
+            else:
+                world.halt()
+        elif kind in ("power", "lost", "half"):
+            world.power(lost=kind != "power", half=kind == "half")
+        elif kind == "delete" and world.away is not None:
+            world.restore()
+        elif kind == "delete":
+            world.finish(process, answer)
+            world.finish(3 - process, answer)
+            if world.can_delete:
+                world.delete()
+        elif world.torn and world.idle and which < 8:
+            world.repair()
+        elif one.at is None:  # half of the ids are new, the others are the last ones again
+            newest += which >= 8
+            world.ask(process, max(1, newest - which % 4), other=which == 1)
+        elif kind == "kill":
+            world.kill(process)
+        elif kind == "cut" and world.finish(process, answer, before="line"):
+            world.kill(process, cut=True)
+        elif kind == "fails" and world.finish(process, answer, before=DISK[which % 2]):
+            world.go(process, fails=True)
+        elif kind == "through":
+            world.finish(process, answer)
+        elif world.of(process).at is not None:
+            world.go(process, answer=answer)
+    if world.halted:
+        world.resume()
+    for process in (*world.workers, *world.workers):
+        world.finish(process)  # twice: the first one may wait for the lock of the other
+    for process in world.workers:
+        if world.wrong:
+            return
+        if world.away is not None:
+            world.restore()
+        if world.torn:
+            world.repair()
+        world.ask(process, newest + process)
+        world.finish(process)
+        assert world.wrong or world.events[-1]["said"] == "acked", (
+            "a new order is not sent, and nothing is wrong"
+        )
+
+
+DISK = ("sync", "folder")
+ANSWER_OF = dict(enumerate(ANSWERS, 1))
+WORLD: list[World] = []
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _world() -> Iterator[None]:
+    world = World()
+    WORLD.append(world)
+    yield
+    WORLD.remove(world)
+    world.close()
+
+
+def stories(rule: str) -> Callable[[Callable[[list[Step]], None]], Callable]:
+    """``every`` for stories: one is about ``AT_ONCE`` orders, so it is one example and no list. It is
+    not made smaller, which takes minutes: it ends at what breaks a rule, and names every event."""
+
+    def decorate(test: Callable[[list[Step]], None]) -> Callable:
+        examples = math.ceil(CASES / AT_ONCE)
+        run = given(drawn(story_of(rule), 400))(test)
+        return settings(
+            max_examples=examples, deadline=None, database=None, phases=(Phase.generate,)
+        )(run)
+
+    return decorate
+
+
+def judge(story: list[Step]) -> None:
+    world = WORLD[0]
+    with steps():
+        world.reset()
+        try:
+            play(world, story)
+        finally:
+            world.power(lost=False, half=False)
+    assert not world.wrong, f"{world.wrong[0]} in {world.events}"
+
+
+@stories("SEND-R1")
+def test_send_r1_no_id_of_the_journal_is_sent_again(story: list[Step]) -> None:
+    judge(story)
+
+
+@stories("SEND-R2")
+def test_send_r2_after_a_halt_only_the_order_on_its_way_is_sent(story: list[Step]) -> None:
+    judge(story)
+
+
+@stories("SEND-R3")
+def test_send_r3_one_process_at_a_time_has_the_account(story: list[Step]) -> None:
+    judge(story)
 
 
 # -- SEND-R1 -----------------------------------------------------------------------------------------
