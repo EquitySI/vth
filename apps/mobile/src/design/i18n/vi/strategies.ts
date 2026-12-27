@@ -327,4 +327,5 @@ export const strategies: Readonly<Record<string, string>> = {
   "For new orders": "Cho lệnh mới",
   "order {n} USDT, {n} orders and {n} USDT a day": "mỗi lệnh {} USDT, mỗi ngày {} lệnh và {} USDT",
   "Order {n} USDT, Day {n} USDT, {n} orders": "Lệnh {} USDT, Ngày {} USDT, {} lệnh",
+  "Order {n} USDT, Day {n} USDT, {n} order": "Lệnh {} USDT, Ngày {} USDT, {} lệnh",
 };

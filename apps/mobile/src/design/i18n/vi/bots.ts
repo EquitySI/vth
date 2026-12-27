@@ -193,9 +193,12 @@ export const bots: Readonly<Record<string, string>> = {
   "Not ready": "Chưa sẵn sàng",
   "{} · under 1 s": "{} · chưa tới 1 s",
   "{} · {n} tokens in, {n} out": "{} · {} token vào, {} ra",
+  "{} · {n} token in, {n} out": "{} · {} token vào, {} ra",
   "{} · {n} tokens in, {n} out · {}": "{} · {} token vào, {} ra · {}",
+  "{} · {n} token in, {n} out · {}": "{} · {} token vào, {} ra · {}",
   // ... with a part that the harness did not report
   "{} · {n} tokens in": "{} · {} token vào",
+  "{} · {n} token in": "{} · {} token vào",
   "{} · {n} out": "{} · {} ra",
   "{} · ${n}": "{} · ${}",
   "under 1 s": "chưa tới 1 s",

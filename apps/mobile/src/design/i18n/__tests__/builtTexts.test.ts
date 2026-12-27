@@ -30,10 +30,10 @@ const NO_SENTENCE: readonly [file: string, text: RegExp, why: string][] = [
   ["src/screens/app-shell/ConnectionNotice.tsx", /^Cannot reach (the computer at )?Xyz$/, "the name and the address come together"],
   ["src/screens/chat/Chat.tsx", /^(done|waiting|working|failed) Xyz$/, "a name in the code"],
   ["src/screens/chat/Conversation.tsx", /^Ask Plain chat$/, "a chat without an agent has the name of its harness"],
-  ["src/screens/chat/format.ts", /^\d\s(tokens\sin|out)$/, "a part of the receipt, below"],
+  ["src/screens/chat/format.ts", /^\d\s(tokens?\sin|out)$/, "a part of the receipt, below"],
   ["src/screens/shared/flips.ts", /^switch /, "a name in the code"],
   ["src/screens/trading-shared/useHalt.tsx", /^Xyz on Xyz$/, "a part of \"The halt of {} on {} is not confirmed\""],
-  ["src/screens/trading-shared/words.ts", /^(\d orders|Order .*|Day Xyz)$/, "a part of the limits, below"],
+  ["src/screens/trading-shared/words.ts", /^(\d orders?|Order .*|Day Xyz)$/, "a part of the limits, below"],
 ];
 
 /** Words that are the same in Vietnamese. */
@@ -91,6 +91,9 @@ describe("a text built from parts", () => {
       ),
     );
     expect(lines.filter((line) => leftOf(line).length > 0).map(said)).toEqual([]);
+    const ofDay = (count: number) => limitLines({ caps_currency: "USDT", max_order_value: "500", max_notional_per_day: "5000", max_orders_per_day: count }).join(", ");
+    expect([0, 1, 2].map(ofDay)).toEqual(["0 orders", "1 order", "2 orders"].map((orders) => `Order 500 USDT, Day 5,000 USDT, ${orders}`));
+    expect([0, 1, 2].map((count) => translate(ofDay(count), "vi"))).toEqual([0, 1, 2].map((count) => `Lệnh 500 USDT, Ngày 5,000 USDT, ${count} lệnh`));
   });
 
   it("has the halt that the computer did not carry out, alone and before each of the sentences that follow it", () => {
@@ -111,6 +114,9 @@ describe("a text built from parts", () => {
       ),
     );
     expect(lines.filter((line) => leftOf(line).length > 0).map(said)).toEqual([]);
+    const took = (count: number) => receiptText({ seconds: 12, usage: { input_tokens: count, output_tokens: 86 } as never }).replace(/\u00a0/g, " ");
+    expect([0, 1, 2].map(took)).toEqual(["0 tokens in", "1 token in", "2 tokens in"].map((tokens) => `12 s · ${tokens}, 86 out`));
+    expect([0, 1, 2].map((count) => translate(took(count), "vi"))).toEqual([0, 1, 2].map((count) => `12 s · ${count} token vào, 86 ra`));
   });
 
   it("has these texts of one form too, which no state of a page draws", () => {

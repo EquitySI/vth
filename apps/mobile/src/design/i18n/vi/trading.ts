@@ -167,18 +167,25 @@ export const trading: Readonly<Record<string, string>> = {
   // limits
   "No limits set": "Chưa đặt hạn mức",
   "Order {n} {}, Day {n} {}, {n} orders": "Mỗi lệnh {} {}, mỗi ngày {} {}, {} lệnh",
+  "Order {n} {}, Day {n} {}, {n} order": "Mỗi lệnh {} {}, mỗi ngày {} {}, {} lệnh",
   "Order {n} {}, Day {n} {}": "Mỗi lệnh {} {}, mỗi ngày {} {}",
   "Order {n} {}, Day {n} orders": "Mỗi lệnh {} {}, mỗi ngày {} lệnh",
+  "Order {n} {}, Day {n} order": "Mỗi lệnh {} {}, mỗi ngày {} lệnh",
   "Order {n} {}, No daily limit": "Mỗi lệnh {} {}, không có hạn mức ngày",
   "No order limit, Day {n} {}, {n} orders": "Không có hạn mức mỗi lệnh, mỗi ngày {} {}, {} lệnh",
+  "No order limit, Day {n} {}, {n} order": "Không có hạn mức mỗi lệnh, mỗi ngày {} {}, {} lệnh",
   "No order limit, Day {n} {}": "Không có hạn mức mỗi lệnh, mỗi ngày {} {}",
   "No order limit, Day {n} orders": "Không có hạn mức mỗi lệnh, mỗi ngày {} lệnh",
+  "No order limit, Day {n} order": "Không có hạn mức mỗi lệnh, mỗi ngày {} lệnh",
   // ... of an account whose limits name no currency
   "Order {n}, Day {n}, {n} orders": "Mỗi lệnh {}, mỗi ngày {}, {} lệnh",
+  "Order {n}, Day {n}, {n} order": "Mỗi lệnh {}, mỗi ngày {}, {} lệnh",
   "Order {n}, Day {n}": "Mỗi lệnh {}, mỗi ngày {}",
   "Order {n}, Day {n} orders": "Mỗi lệnh {}, mỗi ngày {} lệnh",
+  "Order {n}, Day {n} order": "Mỗi lệnh {}, mỗi ngày {} lệnh",
   "Order {n}, No daily limit": "Mỗi lệnh {}, không có hạn mức ngày",
   "No order limit, Day {n}, {n} orders": "Không có hạn mức mỗi lệnh, mỗi ngày {}, {} lệnh",
+  "No order limit, Day {n}, {n} order": "Không có hạn mức mỗi lệnh, mỗi ngày {}, {} lệnh",
   "No order limit, Day {n}": "Không có hạn mức mỗi lệnh, mỗi ngày {}",
 
   // account detail

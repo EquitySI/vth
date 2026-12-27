@@ -1,6 +1,6 @@
 import type { Decimal } from "../../design/contract/common";
 import type { AccountRow } from "../../design/contract/connectors";
-import { EMPTY, formatCount, formatDecimalString } from "../shared/format";
+import { EMPTY, formatDecimalString, plural } from "../shared/format";
 
 // The words and the sums of the live trading views. Money is a decimal string and stays one: it is shown as given,
 // and added exactly (never as a float, never across two currencies).
@@ -16,7 +16,7 @@ export function limitLines(account: Pick<AccountRow, "caps_currency" | "max_orde
   }
   const day = [
     account.max_notional_per_day === null ? null : withCurrency(account.max_notional_per_day, currency),
-    account.max_orders_per_day === null ? null : `${formatCount(account.max_orders_per_day)} orders`,
+    account.max_orders_per_day === null ? null : plural(account.max_orders_per_day, "order"),
   ].filter((part): part is string => part !== null);
   return [
     account.max_order_value === null ? "No order limit" : `Order ${withCurrency(account.max_order_value, currency)}`,

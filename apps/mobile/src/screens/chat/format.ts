@@ -91,7 +91,7 @@ export function elapsedText(seconds: number): string {
 /** "12 s · 1,204 tokens in, 86 out · $0.0049": a part the harness did not report is left out. */
 export function receiptText({ seconds, usage }: TurnReceipt): string {
   const tokens = [
-    usage?.input_tokens === undefined ? null : `${formatCount(usage.input_tokens)}${NBSP}tokens in`,
+    usage?.input_tokens === undefined ? null : `${formatCount(usage.input_tokens)}${NBSP}${usage.input_tokens === 1 ? "token" : "tokens"} in`,
     usage?.output_tokens === undefined ? null : `${formatCount(usage.output_tokens)}${NBSP}out`,
   ].filter((part) => part !== null);
   const parts = [
