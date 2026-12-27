@@ -313,7 +313,7 @@ def needs(settings: Settings) -> Home:
 def summary(settings: Settings) -> tuple[bool, str]:
     """Whether this home has every plugin it uses, and the line ``vth doctor`` shows: each missing
     plugin with one place that uses it, and the command that installs them."""
-    from vector_trading.services.plugin_starter import _listed
+    from vector_trading.services.plugin_starter import listed
 
     home = needs(settings)
     if not home.needs and not home.unread:
@@ -324,10 +324,10 @@ def summary(settings: Settings) -> tuple[bool, str]:
         places = [
             place for need in home.needs if need.plugin == row.plugin for place in need.places
         ]
-        listed = _listed(row.plugin)
-        command = command or listed
+        known = listed(row.plugin)
+        command = command or known
         more = f" and {len(places) - 1} more" if len(places) > 1 else ""
-        later = "" if listed else ", not in the catalog yet"
+        later = "" if known else ", not in the catalog yet"
         said.append(f"missing {row.plugin} ({places[0]}{more}{later})")
     said += [f"no plugin serves the {WORDS[n.kind]} '{n.id}' ({n.places[0]})" for n in home.unknown]
     said += home.unread

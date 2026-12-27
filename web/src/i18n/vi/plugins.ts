@@ -10,6 +10,16 @@ export const plugins: Readonly<Record<string, string>> = {
   "Refreshed: {} are installed": "Đã làm mới: {} đã được cài",
   "It was installed outside this page and has its own tab in the left bar.": "Plugin được cài ngoài trang này và có tab riêng ở thanh bên trái.",
   "They were installed outside this page and have their own tabs in the left bar.": "Các plugin được cài ngoài trang này và có tab riêng ở thanh bên trái.",
+  // The starter groups (Spec 37 section 14).
+  "Starter plugins": "Plugin khởi đầu",
+  "Crypto": "Tiền mã hóa",
+  "Global markets": "Thị trường toàn cầu",
+  "Order execution": "Khớp lệnh",
+  "Nothing to install in this group": "Nhóm này không còn gì để cài",
+  "Its other plugins are not in the catalog yet.": "Các plugin còn lại của nhóm chưa có trong catalog.",
+  "All its plugins are here.": "Mọi plugin của nhóm đã có ở đây.",
+  "Install this group in a terminal on this PC": "Cài nhóm này trong terminal trên máy tính này",
+  "The starter groups did not load": "Không tải được các nhóm khởi đầu",
   // The tab of one JS plugin (/plugins/<owner>/<name>).
   "Its manifest or files are not valid.": "Manifest hoặc các tệp của plugin không hợp lệ.",
   "Its entry is neither a page (.html) nor a script (.js).": "Tệp vào của plugin không phải trang (.html) cũng không phải script (.js).",

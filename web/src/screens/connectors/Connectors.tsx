@@ -3,6 +3,7 @@ import type { ConnectorsApi } from "../../design/contract/connectors";
 import type { PluginInstallApi } from "../shared/PluginInstalls";
 import { useResource } from "../shared/resource";
 import type { ConnectorVenuesApi } from "./venues/api";
+import { firstMissing } from "./venues/venues";
 import { AddConnectionFlow } from "./venues/AddConnectionFlow";
 import { ConnectorsView } from "./ConnectorsView";
 import { connectorsReducer, initialConnectorsUi, type StatusChange } from "./screen";
@@ -120,7 +121,7 @@ function AccountsAdd({
       onAdding={(venue) => navigate(accountsAddAddress(venue), { replace: true })}
       onMade={onMade}
       onOpenAccount={(key) => navigate(accountAddress(key))}
-      onInstall={(venue) => navigate(venue && installs ? `/live/connectors?install=${encodeURIComponent(venue.id)}` : venue?.plugin ? "/plugins/marketplace" : "/plugins")}
+      onInstall={(venue) => navigate(venue && installs ? `/live/connectors?install=${encodeURIComponent(firstMissing(venue)?.plugin ?? venue.id)}` : venue?.plugin ? "/plugins/marketplace" : "/plugins")}
       onInstalled={venues.refresh}
       installs={installs}
     />

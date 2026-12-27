@@ -1,4 +1,4 @@
-import type { ConnectorVenue, VenueKind, VenueReadiness, VenueSource } from "./api";
+import type { ConnectorVenue, MissingPlugin, VenueKind, VenueReadiness, VenueSource } from "./api";
 
 // What the venues list holds besides its data: the search, the filters and the sort. Pure, so the list is tested without
 // a screen.
@@ -28,6 +28,12 @@ export const STATUS_WORD: Record<VenueReadiness, string> = {
 };
 
 export const SOURCE_WORD: Record<VenueSource, string> = { official: "Official", community: "Community" };
+
+/** The first plugin of the venue that can be installed now; null when there is none. */
+export const firstMissing = (venue: ConnectorVenue): MissingPlugin | null => venue.missing.find((item) => item.listed) ?? null;
+
+/** A plugin of the venue is missing and the catalog lists none of them yet: there is no install to offer. */
+export const notInCatalog = (venue: ConnectorVenue): boolean => venue.missing.length > 0 && firstMissing(venue) === null;
 
 const STATUS_ORDER: Record<VenueReadiness, number> = { ready: 0, needs_setup: 1, not_installed: 2 };
 const KIND_ORDER: Record<VenueKind, number> = { stock: 0, crypto_spot: 1, test: 2 };

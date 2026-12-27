@@ -454,7 +454,7 @@ def test_a_run_with_a_missing_algorithm_sends_nothing(
     double = order_double("double", Environment.SANDBOX, host="demo.example.com", network=network)
     _missing_connector(monkeypatch)
     monkeypatch.setitem(registry._REGISTRY, "double", double)
-    monkeypatch.setattr(plugin_starter, "_listed", lambda plugin: True)
+    monkeypatch.setattr(plugin_starter, "listed", lambda plugin: True)
     from vector_trading.services.execution.algos import BUILTIN_ALGOS
 
     monkeypatch.delitem(BUILTIN_ALGOS, "twap")

@@ -213,9 +213,9 @@ def add(app: typer.Typer) -> None:
     @cmd(plugins_app, "list", "vt.plugins.list.v1", group="plugins")
     def plugins_list(env: Env) -> Result:
         """List the plugin packages: installed, version, source and whether they load."""
-        from vector_trading.services import plugin_manager
+        from vector_trading.services import plugin_manager, plugin_starter
 
-        data = plugin_manager.list_plugins()
+        data = {**plugin_manager.list_plugins(), "starter": plugin_starter.group_rows()}
         return Result("vt.plugins.list.v1", data, lambda: _list_text(data))
 
     @cmd(

@@ -32,8 +32,10 @@ __all__ = [
     "Reviewed",
     "Row",
     "connector_error",
+    "group_rows",
     "in_group",
     "install",
+    "listed",
     "refused",
     "review",
     "rows",
@@ -105,10 +107,18 @@ def in_group(group: str | None = None) -> tuple[Row, ...]:
     return tuple(row for name in wanted for row in rows() if row.group == name)
 
 
+def group_rows() -> list[dict[str, Any]]:
+    """The plugins of the starter groups for ``vt.plugins.list.v1``: which group has which."""
+    return [
+        {"plugin": row.plugin, "kind": row.kind, "group": row.group, "line": row.line}
+        for row in in_group()
+    ]
+
+
 # ---- the message ------------------------------------------------------------------------------
 
 
-def _listed(plugin: str) -> bool:
+def listed(plugin: str) -> bool:
     """Whether the catalog copy on this machine lists ``plugin``; ``True`` while there is none."""
     from vector_trading.extensions import names
     from vector_trading.services.plugin_sources import lookup
@@ -124,7 +134,7 @@ def sentence(kind: str, item_id: str) -> str | None:
     if row is None:
         return None
     head = f"The {WORDS[kind]} '{item_id}' is in the plugin '{row.plugin}'"
-    if not _listed(row.plugin):
+    if not listed(row.plugin):
         return f"{head}, which is not in the catalog yet."
     return f"{head}. Run: vth plugins install {row.plugin}"
 
