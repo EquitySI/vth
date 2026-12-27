@@ -1,10 +1,14 @@
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react-native";
-import { Pressable, Text } from "react-native";
+import type { ReactNode } from "react";
+import { Dimensions, Pressable, StyleSheet, Text, type TextStyle, type ViewStyle } from "react-native";
+import { TextScaleContext } from "../../../theme/ThemeProvider";
 import { AppShell } from "../appshell";
 import { DeviceProvider } from "../device";
+import { Badge } from "../feedback";
 import { Screen } from "../layout";
-import { AddButton, BottomSheet, ChoiceSheet, DockCard, Dot, FloatingBar, GroupList, Monogram, Parts, Section, WideButton } from "../mobile";
+import { AddButton, BottomSheet, ChoiceSheet, DockCard, Dot, FloatingBar, GroupList, Inline, Monogram, Parts, Section, WideButton } from "../mobile";
 import { PopupSheet } from "../menu";
+import { setWidth } from "../../../screens/app-shell/__tests__/width";
 import { MODES, noop, renderIn, wrap } from "./harness";
 
 describe("the large title", () => {
@@ -249,5 +253,59 @@ describe.each(MODES)("the controls of the new look in the %s theme", (mode) => {
     for (const name of ["Section", "Row", "Open", "Kind", "Sheet", "Info"]) {
       expect(screen.getAllByText(name, { includeHiddenElements: true }).length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("a line of a row that begins with a dot", () => {
+  const LONG = "Finished · Demo researcher · x2 · 22 min ago";
+  const flat = (node: { props: { style?: unknown } }) => (StyleSheet.flatten(node.props.style as ViewStyle) ?? {}) as ViewStyle;
+  /** The phone's own text size, over the size picked in the app. */
+  const phoneText = (fontScale: number) => {
+    const window = { width: 390, height: 844, scale: 2, fontScale };
+    Dimensions.set({ window, screen: window });
+  };
+  beforeEach(() => phoneText(1));
+  afterEach(() => setWidth(390));
+  const row = (id: string, meta: ReactNode) => <GroupList label="Activity" rows={[{ id, title: "Run", meta, onPress: noop }]} />;
+
+  it.each([
+    ["alone", <Dot key="d" tone="success" label={LONG} />],
+    ["beside a badge", <Inline key="i"><Dot tone="success" label={LONG} /><Badge label="New" /></Inline>],
+  ])("lets its words take a second line and cuts them at their own end, %s", async (_where, meta) => {
+    await renderIn(row("a", meta));
+    const words = screen.getByText(LONG);
+    expect(words.props.numberOfLines).toBe(2);
+    for (let over = words.parent; over; over = over.parent) {
+      expect(over.type).not.toBe("Text");
+    }
+  });
+
+  it.each([
+    [1, 1, 2],
+    [1.3, 1, 2],
+    [1, 1.3, 2],
+    [1.3, 1.3, undefined],
+    [1.3, 2, undefined],
+  ])("does not cut the time at its end: text %s in the app and %s in the phone, limit %s", async (size, phone, limit) => {
+    phoneText(phone);
+    await renderIn(<TextScaleContext.Provider value={size}>{row("a", <Dot tone="success" label={LONG} />)}</TextScaleContext.Provider>);
+    expect(screen.getByText(LONG).props.numberOfLines).toBe(limit);
+  });
+
+  it.each([["normal", 1, 1], ["largest", 1.3, 1], ["largest, on a phone with large text", 1.3, 1.5]])("has the dot in the middle of the first line at the %s text", async (_size, size, phone) => {
+    phoneText(phone);
+    await renderIn(<TextScaleContext.Provider value={size}>{row("a", <Dot tone="success" label={LONG} />)}</TextScaleContext.Provider>);
+    const words = screen.getByText(LONG);
+    const line = words.parent!;
+    const [slot] = line.children as (typeof words)[];
+    const { fontSize, lineHeight } = StyleSheet.flatten(words.props.style as TextStyle) ?? {};
+    expect(flat(line).alignItems).toBe("flex-start");
+    expect(flat(slot!)).toMatchObject({ justifyContent: "center", height: lineHeight! * phone });
+    expect(lineHeight).toBeGreaterThan(fontSize! * 1.2);
+  });
+
+  it("does not limit the words of a dot outside of a row", async () => {
+    await renderIn(<Dot tone="success" label={LONG} />);
+    expect(screen.getByText(LONG).props.numberOfLines).toBeUndefined();
   });
 });

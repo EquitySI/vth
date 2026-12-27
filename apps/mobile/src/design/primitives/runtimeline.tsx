@@ -1,11 +1,10 @@
-import { useContext, useState } from "react";
-import { Pressable, Text as NativeText, View, useWindowDimensions, type TextStyle } from "react-native";
-import { TextScaleContext } from "../../theme/ThemeProvider";
+import { useState } from "react";
+import { Pressable, Text as NativeText, View, type TextStyle } from "react-native";
 import { useT } from "../i18n";
 import { borderWidth, radius, space, target } from "../tokens/tokens";
 import type { ColorTheme } from "../tokens/tokens";
 import { axisWords, type AxisWord } from "./axiswords";
-import { size as scale, useColors, weight as weights } from "./theme";
+import { size as scale, useColors, useDrawn, weight as weights } from "./theme";
 
 export type RunMarkState = "running" | "ok" | "failed" | "timeout" | "skipped" | "upcoming";
 
@@ -88,8 +87,7 @@ function AxisLine({ ticks, now }: Pick<RunTimelineProps, "ticks" | "now">) {
   const colors = useColors();
   const t = useT();
   const [width, setWidth] = useState(0);
-  const { fontScale } = useWindowDimensions();
-  const fontSize = Math.round(scale.xs * useContext(TextScaleContext)) * fontScale;
+  const fontSize = useDrawn(scale.xs);
   const axis = axisWords({ ticks, now, nowWord: t("now"), width, fontSize });
   const draw = (word: AxisWord, style: TextStyle) => (
     <NativeText key={`${word.top} ${word.left}`} numberOfLines={1} style={[{ fontSize: scale.xs, left: word.left, position: "absolute", textAlign: "center", top: word.top, width: word.width }, style]}>

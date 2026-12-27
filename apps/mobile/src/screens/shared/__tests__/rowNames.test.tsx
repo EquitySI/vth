@@ -80,7 +80,7 @@ const textOf = (node: Element | string): string => (typeof node === "string" ? n
 
 /** The lines of a row that have a name of their own: that name, and the text they show. */
 function namedLines(node: Element): { name: string; shows: string }[] {
-  const own = node.type === "Text" && node.props.accessibilityLabel ? [{ name: String(node.props.accessibilityLabel), shows: textOf(node) }] : [];
+  const own = node.props.accessibilityLabel && !node.props.accessible ? [{ name: String(node.props.accessibilityLabel), shows: textOf(node) }] : [];
   return [...own, ...node.children.flatMap((child) => (typeof child === "string" ? [] : namedLines(child as Element)))];
 }
 

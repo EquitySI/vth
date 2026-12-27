@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useContext, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text as NativeText, TextInput, View } from "react-native";
 import { useT } from "../i18n";
 import { app, borderWidth, layout, radius, space, target } from "../tokens/tokens";
@@ -7,8 +7,8 @@ import { useInCard, InGroupCardContext } from "./grouped";
 import { Icon, type IconName } from "./icons";
 import { KeyboardRoom } from "./keyboard";
 import { useEdges } from "./safetop";
-import { RowLine } from "./spoken";
-import { InkContext, MONO, SCRIM, shadow, size as scale, useColors, useDensity, weight as weights } from "./theme";
+import { InRowContext, RowLine } from "./spoken";
+import { InkContext, MONO, SCRIM, shadow, size as scale, useColors, useDensity, useDrawn, weight as weights } from "./theme";
 import { AppWindow, ChangePressable, ChangesWait, WindowPanel } from "./window";
 
 // The pieces of the phone and tablet look: a labelled section, a grouped list of rows, a status dot with its word,
@@ -23,9 +23,13 @@ function Hidden({ children }: { children: ReactNode }) {
 }
 
 /** A state as a dot and its word. A muted state is a ring, so the shape differs too. `bare` draws the dot alone: only
- * in a row whose text beside it already says the word. */
+ * in a row whose text beside it already says the word. The dot stands at the first line of the words. */
 export function Dot({ tone, label, bare = false }: { tone: DotTone; label: ReactNode; bare?: boolean | undefined }) {
   const colors = useColors();
+  const lineHeight = Math.round(app.context * 1.35);
+  const firstLine = useDrawn(lineHeight);
+  // Two lines in a row; at a text so large that two would cut the time at the end, as many as the words need.
+  const lines = useContext(InRowContext) && firstLine <= lineHeight * 1.35 ? 2 : undefined;
   const fill = {
     success: colors.status.successFill,
     warning: colors.status.warningFill,
@@ -33,29 +37,39 @@ export function Dot({ tone, label, bare = false }: { tone: DotTone; label: React
     info: colors.status.infoFill,
     muted: "transparent",
   }[tone];
-  return (
-    <View style={{ alignItems: "center", flexDirection: "row", gap: space[2] }}>
-      <View
-        accessible={false}
-        style={{
-          backgroundColor: fill,
-          borderColor: tone === "muted" ? colors.text.faint : fill,
-          borderRadius: radius.pill,
-          borderWidth: tone === "muted" ? borderWidth.focus : 0,
-          height: app.dot,
-          width: app.dot,
-        }}
-      />
-      {bare ? (
+  const mark = (
+    <View
+      accessible={false}
+      style={{
+        backgroundColor: fill,
+        borderColor: tone === "muted" ? colors.text.faint : fill,
+        borderRadius: radius.pill,
+        borderWidth: tone === "muted" ? borderWidth.focus : 0,
+        height: app.dot,
+        width: app.dot,
+      }}
+    />
+  );
+  if (bare) {
+    return (
+      <View style={{ alignItems: "center", flexDirection: "row" }}>
+        {mark}
         <Hidden>
           <NativeText>{label}</NativeText>
         </Hidden>
-      ) : (
-        <NativeText style={{ color: colors.text.muted, flexShrink: 1, fontSize: app.context }}>{label}</NativeText>
-      )}
+      </View>
+    );
+  }
+  return (
+    <View style={{ alignItems: "flex-start", flexDirection: "row", gap: space[2] }}>
+      <View style={{ height: firstLine, justifyContent: "center" }}>{mark}</View>
+      <NativeText numberOfLines={lines} style={{ color: colors.text.muted, flexShrink: 1, fontSize: app.context, lineHeight }}>
+        {label}
+      </NativeText>
     </View>
   );
 }
+Dot.boxed = true;
 
 /** A row's muted line of several things, a dot between them; each is translated on its own. */
 export function Parts({ items, separator = " · " }: { items: readonly ReactNode[]; separator?: string }) {
@@ -76,6 +90,7 @@ export function Parts({ items, separator = " · " }: { items: readonly ReactNode
 export function Inline({ children }: { children: ReactNode }) {
   return <View style={{ alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: space[1], columnGap: space[3] }}>{children}</View>;
 }
+Inline.boxed = true;
 
 /** Our own mark of a bot: the first letter of its name. */
 export function Monogram({ name }: { name: string }) {

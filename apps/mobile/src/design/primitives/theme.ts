@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
-import { AccessibilityInfo, Platform, type TextStyle } from "react-native";
-import { useTheme } from "../../theme/ThemeProvider";
+import { AccessibilityInfo, Platform, useWindowDimensions, type TextStyle } from "react-native";
+import { TextScaleContext, useTheme } from "../../theme/ThemeProvider";
 import type { AccentId } from "../contract/appPrefs";
 import { accents, appDensity, appFontSize, elevation, fontWeight, themes, type ColorTheme, type ThemeName } from "../tokens/tokens";
 import type { Tone } from "./text";
@@ -59,6 +59,12 @@ export const SCRIM = elevation.scrim;
 
 /** The app's type is one step larger than the workspace's. */
 export const size = appFontSize;
+
+/** A size of text, or the height of its line, as the phone draws it: in the person's text size of the app and of the phone. */
+export function useDrawn(points: number): number {
+  const { fontScale } = useWindowDimensions();
+  return Math.round(points * useContext(TextScaleContext)) * fontScale;
+}
 
 export const weight: Record<"regular" | "medium" | "bold", TextStyle["fontWeight"]> = {
   regular: String(fontWeight.regular) as TextStyle["fontWeight"],
