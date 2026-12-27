@@ -7,10 +7,12 @@ import RootLayout from "../../../../app/_layout";
 import TabsLayout from "../../../../app/(tabs)/_layout";
 import ChatRoute from "../../../../app/(tabs)/chat/index";
 import FeedRoute from "../../../../app/(tabs)/index";
+import LiveRoute from "../../../../app/(tabs)/live";
 import PairRoute from "../../../../app/pair";
 import { networkOf as mockNetworkOf, newPc, pairingWith, secureItems, type FakePc } from "../../../connection/__tests__/pcs";
 import { LIST_KEY, entryKey } from "../../../connection/store";
 import { account, haltChange } from "../../trading-shared/__tests__/pc";
+import { setWidth } from "./width";
 
 // Two paired computers that hold an account with the same key, over the real router, shell, Feed, connection and store: a halt
 // reaches the one its question names, and a revoke ends the use of one of them only.
@@ -36,6 +38,7 @@ async function start(initialUrl = "/") {
     "(tabs)/_layout": TabsLayout,
     "(tabs)/index": FeedRoute,
     "(tabs)/chat/index": ChatRoute,
+    "(tabs)/live": LiveRoute,
     "(tabs)/activity": page("activity of a computer"),
   };
   return await renderRouter(map, { initialUrl });
@@ -56,6 +59,7 @@ const turnTo = async (from: string, to: RegExp) => {
 };
 
 beforeEach(() => {
+  setWidth(390);
   desk = newPc("desk", "desk-token");
   lab = newPc("lab", "lab-token");
   for (const pc of [desk, lab]) {
@@ -151,6 +155,49 @@ describe("Halt with two computers that hold the same account", () => {
     expect(await screen.findByText(`The halt of ${KEY} is not confirmed`)).toBeTruthy();
     expect(screen.getByText(`Halt ${KEY} on desk?`)).toBeTruthy();
     expect([halts(desk).length, halts(lab).length]).toEqual([1, 0]);
+    desk.down = false;
+    await press("Try again");
+    await waitFor(() => expect(halts(desk)).toHaveLength(2));
+    expect(halts(lab)).toHaveLength(0);
+  });
+});
+
+describe.each([
+  ["on its side", 1_280, 800],
+  ["held upright", 800, 1_280],
+])("Halt on a tablet that is turned, %s first", (_name, from, to) => {
+  const turn = async (width: number) => act(async () => setWidth(width));
+
+  it("HALT-R3 the question stays, and one press reaches the computer it names once", async () => {
+    setWidth(from);
+    await start("/live");
+    await ask();
+    for (const width of [to, from, to]) {
+      await turn(width);
+      expect(screen.getAllByText(`Halt ${KEY} on desk?`)).toHaveLength(1);
+    }
+    expect([halts(desk).length, halts(lab).length]).toEqual([0, 0]);
+    await confirm();
+    expect(await screen.findByText(`${KEY} is halted`)).toBeTruthy();
+    expect([halts(desk).length, halts(lab).length]).toEqual([1, 0]);
+  });
+
+  it("HALT-R2 HALT-R4 a halt that is on its way fails: it is told once, as not confirmed, and nothing is sent again", async () => {
+    setWidth(from);
+    await start("/live");
+    await ask();
+    let go = (): void => undefined;
+    desk.hold = new Promise((resolve) => (go = resolve));
+    await confirm();
+    await waitFor(() => expect(halts(desk)).toHaveLength(1));
+    await turn(to);
+    desk.down = true;
+    await act(async () => go());
+    expect(await screen.findByText(`The halt of ${KEY} is not confirmed`)).toBeTruthy();
+    await turn(from);
+    expect(screen.getAllByText(/^The halt of/, { includeHiddenElements: true })).toHaveLength(1);
+    expect([halts(desk).length, halts(lab).length]).toEqual([1, 0]);
+    // The button is there again, for the person.
     desk.down = false;
     await press("Try again");
     await waitFor(() => expect(halts(desk)).toHaveLength(2));

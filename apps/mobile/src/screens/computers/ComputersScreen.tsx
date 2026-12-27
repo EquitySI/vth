@@ -89,8 +89,10 @@ export function ComputersScreen({ id, pairing = false, link, navigate }: Compute
   const { open, reload } = useConnection();
   const { state, current, opening } = useComputers();
   const beside = useBeside();
-  const wanted = id ?? (beside ? current : null);
-  const computer = state.data?.find((row) => row.id === wanted);
+  const rowOf = (wanted: string | null) => state.data?.find((row) => row.id === wanted);
+  const computer = id === undefined ? undefined : rowOf(id);
+  const first = rowOf(current);
+  const page = (row: Computer) => <OneComputer key={row.id} computer={row} current={row.id === current} trying={row.id === opening} navigate={navigate} />;
 
   return (
     <>
@@ -100,7 +102,7 @@ export function ComputersScreen({ id, pairing = false, link, navigate }: Compute
             state={state}
             current={current}
             opening={opening}
-            open={computer?.id ?? null}
+            open={(id === undefined && beside ? first : computer)?.id ?? null}
             onOpen={(next) => navigate(computerAddress(next))}
             onPair={() => navigate(PAIR_ADDRESS)}
             onRetry={() => void reload()}
@@ -108,12 +110,9 @@ export function ComputersScreen({ id, pairing = false, link, navigate }: Compute
           />
         }
         detail={
-          computer ? (
-            <OneComputer key={computer.id} computer={computer} current={computer.id === current} trying={computer.id === opening} navigate={navigate} />
-          ) : id !== undefined ? (
-            <ComputerGone onBack={() => navigate(COMPUTERS_ADDRESS)} />
-          ) : undefined
+          computer ? page(computer) : id !== undefined ? <ComputerGone onBack={() => navigate(COMPUTERS_ADDRESS)} /> : undefined
         }
+        first={first ? page(first) : undefined}
         hint={{ icon: "laptop", title: "Computers", text: "The computer you choose opens here." }}
       />
       {pairing ? (

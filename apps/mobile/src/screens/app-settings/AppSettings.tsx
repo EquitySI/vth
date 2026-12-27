@@ -51,7 +51,6 @@ function OnComputer({ page, navigate, app }: AppSettingsProps & { app: AppUpdate
   const { state: computers, current } = useComputers();
   const update = useComputerUpdate(transport);
   const beside = useBeside();
-  const open = page ?? (beside ? FIRST_SETTINGS_PAGE : null);
   const computer = computers.data?.find((row) => row.id === current) ?? null;
   const onBack = () => navigate(SETTINGS_ROOT);
   const pages: Readonly<Record<SettingsPageId, () => ReactNode>> = {
@@ -72,14 +71,15 @@ function OnComputer({ page, navigate, app }: AppSettingsProps & { app: AppUpdate
     <BesideList
       list={
         <SettingsList
-          open={open}
+          open={page ?? (beside ? FIRST_SETTINGS_PAGE : null)}
           computer={computer}
           computers={computers.data?.length ?? null}
           onOpen={(id) => navigate(settingsPageAddress(id))}
           onComputers={() => navigate(COMPUTERS_ADDRESS)}
         />
       }
-      detail={open ? pages[open]() : undefined}
+      detail={page ? pages[page]() : undefined}
+      first={pages[FIRST_SETTINGS_PAGE]()}
       hint={{ icon: "settings", title: "Settings", text: "Choose a setting to open it here." }}
     />
   );

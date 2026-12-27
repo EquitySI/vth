@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Text } from "react-native";
-import { cleanup, fireEvent, renderRouter, screen, waitFor, within } from "expo-router/testing-library";
+import { act, cleanup, fireEvent, renderRouter, screen, waitFor, within } from "expo-router/testing-library";
 import * as Linking from "expo-linking";
 import RootLayout from "../../../../app/_layout";
 import TabsLayout from "../../../../app/(tabs)/_layout";
@@ -9,6 +9,7 @@ import ComputerRoute from "../../../../app/(tabs)/computers/[id]";
 import ComputersListRoute from "../../../../app/(tabs)/computers/index";
 import PairRoute from "../../../../app/pair";
 import { LIST_KEY, entryKey, type Pairing } from "../../../connection/store";
+import { setWidth } from "../../app-shell/__tests__/width";
 import { textOf } from "../../shared/__tests__/states";
 import { networkOf as mockNetworkOf, newPc, pairingWith, secureItems, type FakePc } from "../../../connection/__tests__/pcs";
 
@@ -63,6 +64,7 @@ const sheet = () => within(screen.getByTestId("bottom-sheet"));
 const pressIn = async (name: string | RegExp) => fireEvent.press(sheet().getByRole("button", { name }));
 
 beforeEach(() => {
+  setWidth(390);
   desk = newPc("desk", "desk-token");
   lab = newPc("lab", "lab-token");
   extra = newPc("extra");
@@ -142,6 +144,20 @@ it("calls a computer something else on this device only", async () => {
   expect(await screen.findByRole("header", { name: "Test bench" })).toBeTruthy();
   expect(JSON.parse(items[LIST_KEY]!).computers[1].name).toBe("Test bench");
   expect(lab.calls.every((call) => /^(me|chat sessions list) /.test(call))).toBe(true);
+});
+
+it.each(["/computers", "/computers/d_desk"])("keeps the name that is being typed when the tablet is turned, on %s", async (address) => {
+  setWidth(1280);
+  await start(address);
+  await press(/^Rename/);
+  await fireEvent.changeText(sheet().getByLabelText("Name on this device"), "Test bench");
+  for (const width of [800, 1280, 800]) {
+    await act(async () => setWidth(width));
+    const field = within(screen.getByTestId("bottom-sheet", { includeHiddenElements: true })).getByLabelText("Name on this device", { includeHiddenElements: true });
+    expect(field.props.value).toBe("Test bench");
+  }
+  // Upright the address says which of the two is in front.
+  expect(screen.queryByRole("button", { name: "Pair a computer" }) !== null).toBe(address === "/computers");
 });
 
 it("forgets a computer after the question, and the last one leads to Pair", async () => {

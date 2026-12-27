@@ -11,6 +11,7 @@ import { LIST_KEY, entryKey } from "../../../connection/store";
 import { DEFAULT_TABS } from "../../../design/contract/appPrefs";
 import { LOCALE_STORAGE_KEY } from "../../../i18n";
 import { PREFS_STORAGE_KEY } from "../../../prefs/store";
+import { setWidth } from "../../app-shell/__tests__/width";
 import { textOf } from "../../shared/__tests__/states";
 
 // Settings over the real router, shell and preferences: what is chosen is at work at once and is still there after a restart.
@@ -48,6 +49,7 @@ async function keeps(wanted: Record<string, unknown>) {
 const bar = () => within(screen.getByLabelText(/^(Main navigation|Điều hướng chính)$/)).getAllByRole("button").map(textOf);
 
 beforeEach(async () => {
+  setWidth(390);
   await AsyncStorage.clear();
   Object.assign(mockPcs, { "10.0.0.1:8765": newPc("desk", "desk-token") });
   jest.spyOn(Linking, "getInitialURL").mockResolvedValue(null);
@@ -103,6 +105,27 @@ it("opens the page a tab of the web names, and leaves it for the list", async ()
   expect(view.getPathname()).toBe("/settings");
   await press(/^Troubleshooting/);
   await waitFor(() => expect(view.getPathname()).toBe("/settings/troubleshooting"));
+});
+
+it("keeps the page, its question and what is beside it when the tablet is turned", async () => {
+  setWidth(1280);
+  await start("/settings/troubleshooting");
+  await press("Reset everything");
+  const question = () => screen.getAllByTestId("dialog", { includeHiddenElements: true });
+  for (const width of [800, 1280]) {
+    await act(async () => setWidth(width));
+    expect(question()).toHaveLength(1);
+  }
+  await cleanup();
+
+  // Beside the list stands the first page; upright the list alone is the page of this address.
+  await start("/settings");
+  expect(await screen.findByRole("radio", { name: "Dark" })).toBeTruthy();
+  await act(async () => setWidth(800));
+  expect(screen.queryByRole("radio", { name: "Dark" })).toBeNull();
+  expect(screen.getByRole("button", { name: /^Troubleshooting/ })).toBeTruthy();
+  await act(async () => setWidth(1280));
+  expect(screen.getByRole("radio", { name: "Dark" })).toBeTruthy();
 });
 
 it("resets everything on this device after its question, and keeps the pairing and the language", async () => {

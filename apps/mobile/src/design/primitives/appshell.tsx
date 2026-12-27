@@ -1,5 +1,5 @@
-import { useContext, type ReactNode } from "react";
-import { PixelRatio, Pressable, ScrollView, Text as NativeText, View } from "react-native";
+import { useContext, useState, type ReactNode } from "react";
+import { PixelRatio, Pressable, ScrollView, Text as NativeText, View, type ViewProps } from "react-native";
 import { TextScaleContext } from "../../theme/ThemeProvider";
 import { app, appTabLabelMax, borderWidth, layout, radius, space, target } from "../tokens/tokens";
 import { DeviceProvider, ShellSlotsProvider, useViewportWidth, widthClassOf, type ShellHost, type WidthClass } from "./device";
@@ -179,6 +179,8 @@ export interface ListDetailProps {
   list: ReactNode;
   /** The selected item's detail. On a phone the detail replaces the list; on a tablet it sits beside it. */
   detail?: ReactNode | undefined;
+  /** What stands beside the list before anything is selected, such as the first page; a phone shows the list alone. */
+  first?: ReactNode | undefined;
   /** A line that stands in for the detail when nothing is selected (tablet only). */
   placeholder?: ReactNode | undefined;
   /** The name of the detail beside the list, for a screen reader. */
@@ -191,20 +193,58 @@ export function listWidth(room: number): number {
   return Math.max(Math.min(layout.appList, room / 2), room * 0.4);
 }
 
-export function ListDetail({ list, detail, placeholder, detailLabel, widthClass }: ListDetailProps) {
+/** Behind the pane in front: not seen, not read out and not pressed. It keeps its size, unlike with `display: "none"`, because
+ * a sheet that was opened from it takes its own size from there. */
+const BEHIND = {
+  accessibilityElementsHidden: true,
+  importantForAccessibility: "no-hide-descendants",
+  pointerEvents: "none",
+  style: { bottom: 0, left: 0, opacity: 0, position: "absolute", right: 0, top: 0 },
+} as const satisfies ViewProps;
+
+const IN_FRONT = { style: { flex: 1, minWidth: 0 } } as const satisfies ViewProps;
+
+/** Turning the device changes the width and nothing else: both panes stand at the same place of the same tree in every width, so
+ * what is typed, a sheet that is open and a request on its way stay. What stood side by side and has no room beside the one in
+ * front stays behind it until something is opened or closed. */
+export function ListDetail({ list, detail, first, placeholder, detailLabel, widthClass }: ListDetailProps) {
   const colors = useColors();
   const room = useViewportWidth() - layout.appRail;
-  if (widthClass === "phone") {
-    return <>{detail ?? list}</>;
+  const beside = widthClass !== "phone";
+  const front = detail ? "detail" : "list";
+  const [was, setWas] = useState({ front, both: beside });
+  const both = beside || (was.both && was.front === front);
+  if (was.front !== front || was.both !== both) {
+    setWas({ front, both });
   }
+  const second = detail ?? first;
+  // A pane is always a view of its own: one that the system may leave out would take what is in it off the screen for a moment.
   return (
     <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
-      <View testID="list-pane" style={{ borderRightColor: colors.border.default, borderRightWidth: borderWidth.thin, minWidth: 0, width: listWidth(room) }}>
-        {list}
-      </View>
-      <View testID="detail-pane" accessibilityLabel={detail ? detailLabel : undefined} style={{ flex: 1, minWidth: 0 }}>
-        {detail ?? placeholder}
-      </View>
+      {front === "list" || both ? (
+        <View
+          key="list"
+          collapsable={false}
+          {...(beside
+            ? { testID: "list-pane", style: { borderRightColor: colors.border.default, borderRightWidth: borderWidth.thin, minWidth: 0, width: listWidth(room) } }
+            : front === "list"
+              ? IN_FRONT
+              : BEHIND)}
+        >
+          {list}
+        </View>
+      ) : null}
+      {beside || front === "detail" || (both && second) ? (
+        <View
+          key="detail"
+          collapsable={false}
+          testID={beside ? "detail-pane" : undefined}
+          accessibilityLabel={beside && second ? detailLabel : undefined}
+          {...(beside || front === "detail" ? IN_FRONT : BEHIND)}
+        >
+          {second ?? placeholder}
+        </View>
+      ) : null}
     </View>
   );
 }

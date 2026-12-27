@@ -74,6 +74,12 @@ export const switchTo = async (world: Computer, name: string) => {
   await settle();
 };
 
+/** The person turns the device: the window has another width from now on. */
+export async function turn(width: number) {
+  await act(async () => setWidth(width));
+  await settle();
+}
+
 export interface Opened {
   /** Where the screens went, in order. */
   gone: string[];

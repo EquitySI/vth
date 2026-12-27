@@ -329,6 +329,49 @@ describe("what is read, and when", () => {
   });
 });
 
+describe("the tablet is turned", () => {
+  const turn = async (width: number) => {
+    await act(async () => setWidth(width));
+    await settle();
+  };
+
+  it.each([
+    ["on its side", 1_280, 800],
+    ["held upright", 800, 1_280],
+  ])("the open chat, its box and a reply that is being written stay, %s first", async (_name, from, to) => {
+    setWidth(from);
+    await openPlace(on);
+    await write("And the fees?");
+    await on.tell(TURN_START, delta("Three basis points", 2));
+    await wait(1_000);
+    expect(screen.getByText(/Three basis points/)).toBeTruthy();
+    await fireEvent.changeText(box(), "And the slippage?");
+    const field = box();
+    for (const width of [to, from]) {
+      await turn(width);
+      // As a truth value: a failure would print the whole element.
+      expect(box() === field).toBe(true);
+      expect(field.props.value).toBe("And the slippage?");
+      expect(screen.getByText(/Three basis points/)).toBeTruthy();
+    }
+    expect(on.texts()).toEqual(["And the fees?"]);
+    expect(on.changes()).toEqual([]);
+  });
+
+  it("the filter of the list and the message of a new chat stay", async () => {
+    setWidth(1_280);
+    await openPlace(on, { new: "1" });
+    await fireEvent.changeText(box(), "Hello");
+    const field = box();
+    await fireEvent.press(button("Filter chats"));
+    for (const width of [800, 1_280]) {
+      await turn(width);
+      expect(screen.getAllByTestId("bottom-sheet", { includeHiddenElements: true })).toHaveLength(1);
+      expect(box() === field).toBe(true);
+    }
+  });
+});
+
 describe("a turn of another device", () => {
   it("shows its answer above the text that waited for it, while that text is being answered", async () => {
     on.says("s_1", { work: work("working", "writing") });

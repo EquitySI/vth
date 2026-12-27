@@ -2823,6 +2823,8 @@ section 15):
   place, and dragging or the buttons up and down change the order; Reset the order puts the first one back.
 - **From 700 points** a side rail shows all eight, with Arrange at its foot, which opens the same sheet.
 - **From 1 100 points**, a tablet in landscape, a list and what is open in it stand side by side; for Agents from 700 points.
+- **Turning the device** keeps the list, what is open in it and every open sheet, with what was typed. A question of Halt stays
+  open and sends nothing; a halt on its way is not sent again, and its failure is told in the same sheet.
 
 No badge stands on the bar or the rail. The computer the app is on, with its connection as a dot and a word, stands under every
 title and leads to the computers. Plugins and the pages that only the PC has are never a place, and an address the app does not
