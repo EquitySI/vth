@@ -1,6 +1,6 @@
 import { Children, createContext, createElement, isValidElement, type ReactNode } from "react";
 import { Platform, Text, View, type TextProps } from "react-native";
-import { unmarked, useT, type Translate } from "../i18n";
+import { own, unmarked, useT, type Translate } from "../i18n";
 
 // iOS reads a view inside a line of text, such as a status dot or a badge, as one placeholder character, so the line
 // loses its status. Android reads that character and then the words of the view, as two parts of the name of the row. These are
@@ -46,10 +46,18 @@ export function RowLine({ children: line, ...rest }: Omit<TextProps, "accessibil
   if (!name && !boxed) {
     return <Text {...rest}>{line}</Text>;
   }
-  // Not as JSX: the JSX of this app would translate the finished name once more, as a whole.
+  // A view with the name is not made as JSX: the JSX of this app would translate the finished name once more, as a whole.
   const named = name ? { accessibilityLabel: unmarked(name) } : {};
   if (boxed) {
     return createElement(View, { ...named, collapsable: false }, <InRowContext.Provider value>{line}</InRowContext.Provider>);
   }
-  return Platform.OS === "ios" ? createElement(Text, { ...rest, ...named }, line) : createElement(View, { ...named, collapsable: false }, <Text {...rest}>{line}</Text>);
+  if (Platform.OS === "ios" && name) {
+    // As JSX, so the text has the person's text size: `own` keeps the finished name from being translated once more.
+    return (
+      <Text {...rest} accessibilityLabel={own(name)}>
+        {line}
+      </Text>
+    );
+  }
+  return createElement(View, { ...named, collapsable: false }, <Text {...rest}>{line}</Text>);
 }
