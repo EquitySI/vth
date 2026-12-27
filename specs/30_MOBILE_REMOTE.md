@@ -1475,7 +1475,7 @@ and stops on blur and in the background.
 | ratio | `sharpe_ratio`, `sortino_ratio`, `calmar_ratio`, `profit_factor`, `avg_win_loss_ratio`, `rank_correlation`, `best_train`, `best_test` | 2 decimals |
 | count | `trades`, `round_trips`, `bars`, `combinations` | integer with thousands separators |
 | money | `equity`, `cash`, `market_value`, `fees_paid`, `value`, `fee`, `pnl` | 2 decimals with thousands separators |
-| time | any ISO string | local time of the phone, `yyyy-MM-dd HH:mm`; the API sends both `2026-11-22T04:59:14Z` and `2026-11-22T04:59:09.381886+00:00`, the parser accepts both |
+| time | any ISO string | local time of the phone with its zone, `yyyy-MM-dd HH:mm UTC+7`; the API sends both `2026-11-22T04:59:14Z` and `2026-11-22T04:59:09.381886+00:00`, the parser accepts both |
 | `null` | any | `-` |
 
 ### 6.10 Screens

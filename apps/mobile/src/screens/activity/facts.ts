@@ -14,7 +14,8 @@ export const SEVERITY_ICON: Record<Severity, IconName> = { info: "info", warning
 
 export const SEVERITY_TONE: Record<Severity, Tone> = { info: "info", warning: "warning", critical: "danger" };
 
-/** The local time of the device, `yyyy-MM-dd HH:mm` (Spec 30 section 6.9). `timeZone` is for tests. */
+/** The local time of the device with its zone, `yyyy-MM-dd HH:mm UTC+7` (Spec 30 section 6.9): Live says its times in UTC.
+ * `timeZone` is for tests. */
 export function localTime(iso: string, timeZone?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {
@@ -30,7 +31,21 @@ export function localTime(iso: string, timeZone?: string): string {
     hourCycle: "h23",
   });
   const part = (type: Intl.DateTimeFormatPartTypes) => format.formatToParts(date).find((entry) => entry.type === type)?.value ?? "";
-  return `${part("year")}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")}`;
+  const day = `${part("year")}-${part("month")}-${part("day")}`;
+  const time = `${part("hour")}:${part("minute")}`;
+  return `${day} ${time} ${zoneOf(Date.parse(`${day}T${time}:00Z`) - Math.floor(date.getTime() / MINUTE_MS) * MINUTE_MS)}`;
+}
+
+const MINUTE_MS = 60_000;
+
+/** How far a clock is ahead of UTC: "UTC", "UTC+7", "UTC-3:30". */
+function zoneOf(aheadMs: number): string {
+  const minutes = Math.abs(aheadMs) / MINUTE_MS;
+  if (minutes === 0) {
+    return "UTC";
+  }
+  const rest = minutes % 60;
+  return `UTC${aheadMs > 0 ? "+" : "-"}${Math.floor(minutes / 60)}${rest === 0 ? "" : `:${String(rest).padStart(2, "0")}`}`;
 }
 
 const LABEL: Record<string, string> = {
