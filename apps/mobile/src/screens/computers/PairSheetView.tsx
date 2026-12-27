@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, type ComponentProps, type ReactNode } from "react";
 import { useT } from "../../design/i18n";
 import { BottomSheet, Button, Dot, GroupList, Notice, Spinner, Stack, Text, TextField } from "../../design/primitives";
 import { formatHostPort } from "../../features/pair/link";
@@ -10,6 +10,12 @@ import { BADGE_TONE, Confirmations, PairFailure } from "../pair/parts";
 // "Pair a computer" as a sheet (/computers?pair=1): type the address and the code the computer shows; check the address; wait;
 // done. The steps and the rules are those of the Pair page (features/pair/state.ts). Nothing is sent before the check. There
 // is no camera and no picture code (Spec 30 section 12.1), so the sheet opens at the form.
+//
+// One sheet for all steps: a step says what stands in it. A sheet is a window of its own, and iOS leaves one that is taken away
+// while it still slides in over the page, unseen, where it takes every tap. The computer can answer sooner than that.
+
+/** What a step puts into the sheet. */
+type Step = Omit<ComponentProps<typeof BottomSheet>, "onClose">;
 
 export interface PairSheetViewProps extends PairState {
   /** The name of the paired computer at this address: the new pairing takes its place. */
@@ -23,25 +29,26 @@ export interface PairSheetViewProps extends PairState {
 }
 
 export function PairSheetView(props: PairSheetViewProps) {
-  const { state } = props;
-  if (state.step === "pairing") {
-    return <Waiting {...props} />;
-  }
-  switch (layoutOf(state)) {
-    case "paired":
-      return <Paired {...props} />;
-    case "check":
-      return <Check {...props} />;
-    case "form":
-      return <Form {...props} />;
-  }
+  const t = useT();
+  const { state, onClose } = props;
+  const step = state.step === "pairing" ? "waiting" : layoutOf(state);
+  const { children, ...sheet } = STEPS[step](props, t);
+  return (
+    <BottomSheet {...sheet} onClose={onClose}>
+      <Fragment key={step}>{children}</Fragment>
+    </BottomSheet>
+  );
 }
 
-function Form({ state, onChange, onClose }: PairSheetViewProps) {
-  const t = useT();
+const STEPS = { form, check, waiting, paired };
+type Translate = ReturnType<typeof useT>;
+
+function form({ state, onChange }: PairSheetViewProps, t: Translate): Step {
   const expired = state.error?.kind === "CODE" && state.error.answer === "expired";
-  return (
-    <BottomSheet title="Pair a computer" onClose={onClose} footer={<Button variant="primary" fill label="Next" disabled={!canNext(state)} onPress={() => onChange({ type: "next" })} />}>
+  return {
+    title: "Pair a computer",
+    footer: <Button variant="primary" fill label="Next" disabled={!canNext(state)} onPress={() => onChange({ type: "next" })} />,
+    children: (
       <Stack gap={4}>
         {expired ? (
           <Notice tone="warning" title="The code has expired">
@@ -63,21 +70,23 @@ function Form({ state, onChange, onClose }: PairSheetViewProps) {
         />
         <TextField label={t("Code")} value={state.code} onChange={(text) => onChange({ type: "code", text })} hint="8 letters and numbers, like ABCD-EFGH." error={codeText(state.error)} autoComplete="one-time-code" maxLength={9} large mono />
       </Stack>
-    </BottomSheet>
-  );
+    ),
+  };
 }
 
-function Check(props: PairSheetViewProps) {
-  const t = useT();
-  const { state, badge, known, canPair, lockSeconds, onChange, onPair, onClose } = props;
+function check(props: PairSheetViewProps, t: Translate): Step {
+  const { state, badge, known, canPair, lockSeconds, onChange, onPair } = props;
   const { target } = state;
   if (!target || !badge) {
-    return null;
+    return form(props, t);
   }
   const below: ReactNode = badge.subtitle ? <Text tone="muted">{badge.subtitle}</Text> : undefined;
   const tone = BADGE_TONE[badge.color];
-  return (
-    <BottomSheet title="Check the address" onClose={onClose} back={() => onChange({ type: "back" })} footer={<Button variant="primary" fill icon="link" label="Pair" disabled={!canPair} onPress={onPair} />}>
+  return {
+    title: "Check the address",
+    back: () => onChange({ type: "back" }),
+    footer: <Button variant="primary" fill icon="link" label="Pair" disabled={!canPair} onPress={onPair} />,
+    children: (
       <Stack gap={4}>
         <PairFailure state={state} lockSeconds={lockSeconds} />
         {state.error || lockSeconds > 0 ? null : <Text tone="muted">Is this the address the computer shows? Nothing has been sent yet.</Text>}
@@ -99,14 +108,16 @@ function Check(props: PairSheetViewProps) {
           autoComplete="name"
         />
       </Stack>
-    </BottomSheet>
-  );
+    ),
+  };
 }
 
-function Waiting({ state, onCancel, onClose }: PairSheetViewProps) {
+function waiting({ state, onCancel }: PairSheetViewProps): Step {
   const { target } = state;
-  return (
-    <BottomSheet title="Pairing" onClose={onClose} footer={<Button variant="secondary" fill label="Cancel" onPress={onCancel} />}>
+  return {
+    title: "Pairing",
+    footer: <Button variant="secondary" fill label="Cancel" onPress={onCancel} />,
+    children: (
       <Stack gap={4} align="center">
         <Spinner label="Pairing" />
         <Text weight="medium" align="center">
@@ -116,25 +127,23 @@ function Waiting({ state, onCancel, onClose }: PairSheetViewProps) {
           {state.slow ? "Still working... The computer has not answered yet. The code was sent once." : "The code was sent. The computer answers in a few seconds."}
         </Text>
       </Stack>
-    </BottomSheet>
-  );
+    ),
+  };
 }
 
-function Paired({ state, onUse, onClose }: PairSheetViewProps) {
-  return (
-    <BottomSheet
-      title="Paired"
-      onClose={onClose}
-      footer={
-        <Stack gap={3}>
-          <Button variant="primary" fill icon="check" label="Use it now" onPress={onUse} />
-          <Button variant="secondary" fill label="Done" onPress={onClose} />
-        </Stack>
-      }
-    >
+function paired({ state, onUse, onClose }: PairSheetViewProps): Step {
+  return {
+    title: "Paired",
+    footer: (
+      <Stack gap={3}>
+        <Button variant="primary" fill icon="check" label="Use it now" onPress={onUse} />
+        <Button variant="secondary" fill label="Done" onPress={onClose} />
+      </Stack>
+    ),
+    children: (
       <Notice tone="success" title={`Paired with ${state.paired?.name ?? "the computer"}`}>
         {`It lists this device as ${state.device_name.trim()}. You can revoke it in Devices there at any time.`}
       </Notice>
-    </BottomSheet>
-  );
+    ),
+  };
 }

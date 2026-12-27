@@ -361,3 +361,22 @@ describe("the pair sheet", () => {
     }, { widths: [LANDSCAPE] });
   });
 });
+
+// On iOS a sheet is a window of its own. One that is taken away while it still slides in stays over the page, unseen, and no tap
+// reaches the app any more. A computer answers within 100 ms, so the steps must not each open a window.
+it("the pair sheet is one window from the form to the end", async () => {
+  const draw = (actions: PairAction[]) => <PairSheetView {...pairingIn(...actions)} known={null} onChange={noop} onPair={noop} onCancel={noop} onUse={noop} onClose={noop} />;
+  const view = await renderIn(draw(typed()));
+  const sheet = screen.getByTestId("bottom-sheet");
+  const steps: [PairAction[], string][] = [
+    [checked(), "Check the address"],
+    [sent, "Pairing"],
+    [[...sent, { type: "paired", id: "d_lab", name: "lab" }], "Paired"],
+    [failed({ kind: "CODE", answer: "expired", triesLeft: 3 }), "Pair a computer"],
+  ];
+  for (const [actions, title] of steps) {
+    await view.rerender(wrap(draw(actions)));
+    expect(screen.getByRole("header", { name: title })).toBeTruthy();
+    expect(screen.getByTestId("bottom-sheet")).toBe(sheet);
+  }
+});
