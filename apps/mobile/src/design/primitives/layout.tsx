@@ -172,8 +172,10 @@ export function Screen({ title, subtitle, back, aside, large, status, host, dock
       {aside ? <View style={{ alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{aside}</View> : null}
     </View>
   );
-  // What floats at the bottom holds a text field on a list, so the page gives up what an open keyboard covers.
-  const Page = big && dock ? KeyboardRoom : View;
+  // What floats at the bottom holds a text field on a list, so the page gives up what an open keyboard covers. It is the same
+  // element with and without a dock: another one would build the page again when a dock comes up while somebody types, and
+  // the field would lose its focus.
+  const Page = big ? KeyboardRoom : View;
   return (
     <Page accessibilityLabel={title} style={{ backgroundColor: colors.bg.canvas, flex: 1, minHeight: 0 }}>
       <ScrollView

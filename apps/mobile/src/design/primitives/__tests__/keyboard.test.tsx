@@ -1,8 +1,9 @@
-import { Keyboard, Platform, Text, View, type KeyboardEvent } from "react-native";
+import { Keyboard, Platform, Text, TextInput, View, type KeyboardEvent } from "react-native";
 import { act, cleanup, screen } from "@testing-library/react-native";
 import { setWidth } from "../../../screens/app-shell/__tests__/width";
 import { ChatLayout } from "../chat";
-import { renderIn } from "./harness";
+import { Screen } from "../layout";
+import { renderIn, wrap } from "./harness";
 
 // The composer of a chat stays above the open keyboard, wherever on the screen the chat is drawn.
 
@@ -103,4 +104,21 @@ it("makes room on an Android phone whose width is no whole number", async () => 
   await emit("keyboardDidShow", KEYBOARD_TOP, Math.fround(1080 / 2.625));
 
   expect(room()).toBe(CHAT.y + CHAT.height - KEYBOARD_TOP);
+});
+
+it("a page keeps its field, and the room, when what floats at its bottom comes and goes", async () => {
+  const page = (dock: boolean) => (
+    <Screen title="Soul" large dock={dock ? <Text>Save</Text> : undefined}>
+      <TextInput accessibilityLabel="Words" />
+    </Screen>
+  );
+  const { rerender } = await renderIn(page(false));
+  const field = screen.getByLabelText("Words");
+  await emit(Platform.OS === "ios" ? "keyboardWillChangeFrame" : "keyboardDidShow", KEYBOARD_TOP);
+  for (const dock of [true, false]) {
+    await rerender(wrap(page(dock)));
+    // As a truth value: a failure would print the whole element.
+    expect(screen.getByLabelText("Words") === field).toBe(true);
+    expect(room()).toBe(CHAT.y + CHAT.height - KEYBOARD_TOP);
+  }
 });

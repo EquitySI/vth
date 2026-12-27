@@ -104,7 +104,7 @@ export interface AgentPageViewProps {
   handlers: AgentHandlers;
   skills: AgentSkillsViewProps & { onQuery: (query: string) => void };
   memory: AgentMemoryViewProps;
-  soul: AgentSoulViewProps & { onSave: () => unknown };
+  soul: AgentSoulViewProps & { onSave: () => unknown; /** Drops what was typed; the page shows what it read. */ onDiscard: () => void };
 }
 
 const INNER_TITLE = { schedules: "Schedules", skills: "Skills", memory: "Memory", soul: "Soul" } as const;
@@ -306,7 +306,7 @@ export function AgentPageView(props: AgentPageViewProps) {
       edited && !soul.ui.changed ? (
         <DockCard label="Unsaved changes">
           <Stack direction="row" gap={3} align="center" justify="end">
-            <Button variant="ghost" label="Discard" disabled={soul.ui.saving} onPress={soul.onReload} />
+            <Button variant="ghost" label="Discard" disabled={soul.ui.saving} onPress={soul.onDiscard} />
             <Button variant="primary" label="Save" busy={soul.ui.saving} disabled={isTooLong(soul.ui)} onPress={soul.onSave} />
           </Stack>
         </DockCard>

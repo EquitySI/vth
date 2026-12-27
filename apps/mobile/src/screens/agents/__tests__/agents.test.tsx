@@ -372,6 +372,49 @@ describe("the soul", () => {
     expect(pc.souls.get("scout")).toBe("Written at the desk.");
   });
 
+  it("keeps the field, with its focus, while the bar comes, and after Discard and Save", async () => {
+    await open(pc, "/agents/scout?tab=soul");
+    const field = screen.getByLabelText(FIELD);
+    const read = field.props.value;
+    const isKept = () => {
+      // As a truth value: a failure would print the whole element.
+      expect(screen.getByLabelText(FIELD) === field).toBe(true);
+      expect(field.props.editable).toBe(true);
+    };
+    await type(FIELD, "Short");
+    expect(button("Save")).toBeTruthy();
+    isKept();
+    await type(FIELD, "Short words.");
+    await press("Discard");
+    expect(noButton("Save")).toBeNull();
+    isKept();
+    expect(field.props.value).toBe(read);
+
+    await type(FIELD, "Short words.");
+    pc.held.match = (argv) => argv.join(" ").startsWith("bots soul set");
+    await press("Save");
+    isKept();
+    pc.held.release();
+    await settle();
+    expect(screen.getByText("Saved")).toBeTruthy();
+    isKept();
+  });
+
+  it("keeps the words that were typed while a save was on its way", async () => {
+    await edit("Short");
+    pc.held.match = (argv) => argv.join(" ").startsWith("bots soul set");
+    await press("Save");
+    await type(FIELD, "Short words.");
+    pc.held.match = null;
+    pc.held.release();
+    await settle();
+    expect(pc.souls.get("scout")).toBe("Short");
+    expect(screen.getByLabelText(FIELD).props.value).toBe("Short words.");
+    await press("Save");
+    expect(pc.souls.get("scout")).toBe("Short words.");
+    expect(pc.changes()).toHaveLength(2);
+  });
+
   it("a soul over 16,384 bytes cannot be saved", async () => {
     await edit("ă".repeat(8_193));
     expect(screen.getByText(/It is over its limit by/)).toBeTruthy();

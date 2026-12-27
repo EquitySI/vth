@@ -90,7 +90,6 @@ export function AgentSoulView({ state, ui, locked, onRetry, onDraft, onReload, o
           value={text}
           onChange={onDraft}
           rows={14}
-          disabled={ui.saving}
           counter={limitText(bytes, SOUL_LIMIT)}
           error={bytes > SOUL_LIMIT ? `It is over its limit by ${bytesText(bytes - SOUL_LIMIT)}.` : undefined}
         />

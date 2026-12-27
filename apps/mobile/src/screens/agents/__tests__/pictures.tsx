@@ -127,7 +127,7 @@ function PageOf({ skills, memory, soul, ...over }: PageDraw) {
       handlers={HANDLERS}
       skills={{ state: full(SKILLS), query: "", flips: {}, open: null, text: loadingState(), onQuery: noop, onRetry: noop, onOpen: noop, onRetryText: noop, onSwitch: noop, ...skills }}
       memory={{ state: full(MEMORY), file: null, text: loadingState(), onRetry: noop, onFile: noop, onRetryFile: noop, ...memory }}
-      soul={{ state: full(SOUL), ui: initialSoulUi, locked: false, onRetry: noop, onDraft: noop, onReload: noop, onOverwrite: noop, onSave: noop, ...soul }}
+      soul={{ state: full(SOUL), ui: initialSoulUi, locked: false, onRetry: noop, onDraft: noop, onReload: noop, onOverwrite: noop, onSave: noop, onDiscard: noop, ...soul }}
       {...over}
     />
   );

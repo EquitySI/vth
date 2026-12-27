@@ -196,6 +196,7 @@ export function AgentPage({ client, id, tab, created, beside, navigate, onBack, 
       page.refresh();
     }
   };
+  /** The field stays open while it saves, so what is typed meanwhile is an edit of the soul that was saved. */
   const write = async (send: (text: string) => Promise<SoulSaved | null>) => {
     const text = soulUi.draft;
     if (text === null) {
@@ -208,7 +209,7 @@ export function AgentPage({ client, id, tab, created, beside, navigate, onBack, 
     }
     if (end.is === "saved") {
       soul.patch(() => end.soul);
-      setSoulUi({ ...initialSoulUi, saved: true });
+      setSoulUi((now) => (now.draft === text ? { ...initialSoulUi, saved: true } : { ...initialSoulUi, draft: now.draft }));
       return;
     }
     setSoulUi((now) => ({ ...now, saving: false, changed: end.is === "changed", problem: end.is === "failed" ? end.text : null }));
@@ -279,6 +280,7 @@ export function AgentPage({ client, id, tab, created, beside, navigate, onBack, 
         locked: agent !== undefined && isLocked(agent),
         onRetry: soul.retry,
         onDraft: (draft) => setSoulUi((now) => ({ ...now, draft, saved: false, problem: null })),
+        onDiscard: () => setSoulUi(initialSoulUi),
         onReload: () => {
           setSoulUi(initialSoulUi);
           soul.retry();
