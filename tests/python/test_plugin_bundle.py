@@ -399,7 +399,7 @@ def test_the_desktop_program_gets_the_bundle_as_plain_files(
         name = Path(source).relative_to(out)
         places[name.as_posix()] = place
         assert place == name.parent.as_posix()
-    assert places.keys() == _files(out).keys()
+    assert places.keys() == _files(out).keys() - {plugin_bundle.RECORD}
     hidden = {words[n + 1] for n, word in enumerate(words) if word == "--hidden-import"}
     assert hidden and all(name in ALGO for name in hidden), "what the package imports"
     assert not any(name.startswith("vector_trading_exec") for name in hidden)
@@ -409,3 +409,33 @@ def test_an_empty_bundle_leaves_the_desktop_program_as_it_is(tmp_path: Path) -> 
     script = runpy.run_path(str(ROOT / "apps" / "desktop" / "scripts" / "build_sidecar.py"))
     plugin_bundle.build([], tmp_path / "out")
     assert script["bundle_arguments"](tmp_path / "out") == []
+
+
+def test_the_built_record_replaces_the_empty_one_of_the_core(tmp_path: Path) -> None:
+    script = runpy.run_path(str(ROOT / "apps" / "desktop" / "scripts" / "build_sidecar.py"))
+    record = tmp_path / plugin_bundle.RECORD
+    core = ("/site/vector_trading/bundled_plugins.json", "vector_trading")
+    spec = f"datas = [{core!r}, ('/site/a.json', 'data')]\n\na = Analysis(datas)\n"
+    seen: list[list[tuple[str, str]]] = []
+    exec(script["with_record"](spec, record), {"Analysis": seen.append})  # noqa: S102
+    assert seen == [[("/site/a.json", "data"), (str(record), "vector_trading")]]
+    with pytest.raises(SystemExit):
+        script["with_record"]("no analysis here", record)
+
+
+@pytest.mark.parametrize("included", [True, False])
+def test_the_build_of_the_program_ends_with_a_look_at_its_plugins(
+    tmp_path: Path, included: bool
+) -> None:
+    script = runpy.run_path(str(ROOT / "apps" / "desktop" / "scripts" / "build_sidecar.py"))
+    item = {"name": PROFILE, "version": "1.0.1", "included": included}
+    program = tmp_path / "vth"
+    answer = json.dumps({"data": {"items": [item]}})
+    program.write_text(f"#!/bin/sh\necho '{answer}'\n", encoding="utf-8")
+    program.chmod(0o755)
+    lines = [{"package": PROFILE, "version": "1.0.1"}]
+    if included:
+        script["check_program"](program, lines)
+    else:
+        with pytest.raises(SystemExit, match=PROFILE):
+            script["check_program"](program, lines)

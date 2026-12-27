@@ -16,13 +16,15 @@ their hashes as every other install does.
 from __future__ import annotations
 
 import ast
+import importlib.util
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+import tempfile
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[3]
 BINARIES = ROOT / "apps" / "desktop" / "src-tauri" / "binaries"
@@ -40,6 +42,16 @@ def host_triple() -> str:
     if not found:
         raise SystemExit("cannot read the host triple from `rustc -vV`")
     return found.group(1).strip()
+
+
+def installed() -> Path:
+    """The folder of the installed `vector_trading`. PyInstaller searches first beside the script it
+    freezes and in the folder it runs in: from a checkout it finds the sources there, which have
+    no extension module when the installed package is a wheel."""
+    found = importlib.util.find_spec("vector_trading")
+    if found is None or found.origin is None:
+        raise SystemExit("vector_trading is not installed in this environment")
+    return Path(found.origin).parent
 
 
 def install_pyinstaller() -> None:
@@ -62,12 +74,19 @@ def imports_of(files: list[Path]) -> set[str]:
     return found
 
 
+def bundled(folder: Path) -> list[dict[str, str]]:
+    """The bundle record in `folder`."""
+    record: list[dict[str, str]] = json.loads((folder / RECORD).read_text(encoding="utf-8"))
+    return record
+
+
 def bundle_arguments(folder: Path) -> list[str]:
-    """What PyInstaller needs for the plugins in `folder`: each file as data at its place, and the
-    modules they import, which its search does not see. Nothing for an empty bundle."""
-    if not json.loads((folder / RECORD).read_text(encoding="utf-8")):
+    """What PyInstaller needs for the plugins in `folder`: each file but the record as data at its
+    place, and the modules they import, which its search does not see. Nothing for an empty
+    bundle."""
+    if not bundled(folder):
         return []
-    files = sorted(path for path in folder.rglob("*") if path.is_file())
+    files = sorted(p for p in folder.rglob("*") if p.is_file() and p != folder / RECORD)
     code = [path for path in files if path.suffix == ".py"]
     own = {path.relative_to(folder).with_suffix("").as_posix().replace("/", ".") for path in code}
     own |= {name.removesuffix(".__init__") for name in own}
@@ -77,6 +96,33 @@ def bundle_arguments(folder: Path) -> list[str]:
     for name in sorted(imports_of(code) - own):
         out += ["--hidden-import", name]
     return out
+
+
+def with_record(spec: str, record: Path) -> str:
+    """The text of a PyInstaller spec with `record` in place of the empty record of the core, which
+    `--collect-all` brings and which would win over a second file of that name."""
+    before, start, after = spec.partition("\na = Analysis(")
+    if not start:
+        raise SystemExit("cannot read the spec that PyInstaller wrote")
+    line = (
+        f"datas = [pair for pair in datas if not pair[0].endswith({record.name!r})]"
+        f" + [({str(record)!r}, {str(PurePosixPath(RECORD).parent)!r})]"
+    )
+    return f"{before}\n{line}\n{start}{after}"
+
+
+def check_program(program: Path, lines: list[dict[str, str]]) -> None:
+    """Stop the build when the program does not list every plugin of the bundle as included."""
+    with tempfile.TemporaryDirectory(prefix="vth-sidecar-") as home:
+        done = subprocess.run(  # noqa: S603
+            [str(program), "plugins", "list", "--home", home, "--json"],
+            check=True, capture_output=True, text=True,
+        )  # fmt: skip
+    items = json.loads(done.stdout)["data"]["items"]
+    found = {(item["name"], item["version"]) for item in items if item["included"]}
+    lost = [line["package"] for line in lines if (line["package"], line["version"]) not in found]
+    if lost:
+        raise SystemExit(f"the program does not hold: {', '.join(lost)}")
 
 
 def main() -> None:
@@ -97,18 +143,32 @@ def main() -> None:
         hook = plugins / "start.py"
         hook.write_text(START, encoding="utf-8")
         extra += ["--runtime-hook", str(hook)]
+    work.mkdir(parents=True, exist_ok=True)
+    # Neither step runs in the checkout: see `installed`.
     subprocess.run(  # noqa: S603
         [
-            sys.executable, "-m", "PyInstaller", "--onefile", "--name", "vth",
-            "--collect-all", "vector_trading", "--collect-all", "polars", *extra,
-            "--distpath", str(dist), "--workpath", str(work), "--specpath", str(work),
-            str(ROOT / "vector_trading" / "cli" / "main.py"),
+            sys.executable, "-m", "PyInstaller.utils.cliutils.makespec", "--onefile",
+            "--name", "vth", "--collect-all", "vector_trading", "--collect-all", "polars", *extra,
+            "--specpath", str(work), str(installed() / "cli" / "main.py"),
         ],
         check=True,
-        cwd=ROOT,
+        cwd=work,
+    )  # fmt: skip
+    spec = work / "vth.spec"
+    if extra:
+        text = with_record(spec.read_text(encoding="utf-8"), plugins / RECORD)
+        spec.write_text(text, encoding="utf-8")
+    subprocess.run(  # noqa: S603
+        [
+            sys.executable, "-m", "PyInstaller", str(spec),
+            "--distpath", str(dist), "--workpath", str(work),
+        ],
+        check=True,
+        cwd=work,
     )  # fmt: skip
     target = BINARIES / f"vth-{triple}{suffix}"
     shutil.move(str(dist / f"vth{suffix}"), target)
+    check_program(target, bundled(plugins))
     shutil.rmtree(dist, ignore_errors=True)
     shutil.rmtree(work, ignore_errors=True)
     shutil.rmtree(plugins, ignore_errors=True)
