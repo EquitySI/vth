@@ -158,6 +158,7 @@ function CardStatus({ item }: { item: CatalogItem }) {
   return (
     <Stack direction="row" gap={1} align="center" wrap>
       <Text size="sm">{`Installed ${item.current ?? ""}`}</Text>
+      {item.included ? <Badge label="Included" tone="muted" quiet /> : null}
       {status === "update" ? <Badge label="Update available" tone="info" icon="arrowUp" /> : null}
       {status === "pinned" ? <Badge label={`Pinned (at ${item.current ?? ""})`} tone="default" icon="pin" /> : null}
       {status === "yanked" ? <Badge label="Withdrawn" tone="warning" icon="alert" /> : null}

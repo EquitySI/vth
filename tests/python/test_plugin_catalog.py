@@ -1652,7 +1652,7 @@ def test_an_installed_copy_is_a_list_item_of_every_field(no_catalog: Path) -> No
         "installed": True, "version": "1.0.0",
         "source": {"kind": "catalog", "id": "github", "url": "https://github.com/o/c"},
         "status": "ok", "error": None, "provides": ["vn30-1d"],
-        "latest": None, "update_available": False, "pinned": False, "yanked": False,
+        "latest": None, "update_available": False, "pinned": False, "yanked": False, "included": False,
         "owner": "kimnt93", "slug": "vn30-1d", "display": "kimnt93/vn30-1d", "tier": "community",
         "display_name": "kimnt93/vn30-1d",
     }  # fmt: skip

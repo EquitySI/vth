@@ -92,6 +92,8 @@ export interface CatalogItem {
   icon?: string | undefined;
   /** A package that changed on disk after the server started: it loads after a restart. */
   restart_pending?: boolean | undefined;
+  /** It came with the desktop app (`included` of `vth plugins list`, from the app's bundle record): the page adds it. */
+  included?: boolean | undefined;
   /** How an installed package came here (CCR-41-15); null for any other entry. */
   installed_from?: { kind: "git"; url: string; commit: string | null; folder: string | null } | { kind: "folder"; path: string; editable: boolean } | { kind: "other"; url: string } | null | undefined;
 }
@@ -144,10 +146,10 @@ export interface EntryPicture {
 
 /** What is known of the README of a version: `ready`, `missing` (the release has none) or `offline` (the host does not
  *  answer and this PC has no copy). `version` is that of the text, `cut` says there was more of it, and `pictures` are the
- *  files it may show. */
+ *  files it may show. `from` is `installed` for the copy kept when the version was installed. */
 export interface EntryReadme {
   state: "ready" | "missing" | "offline";
-  from: "release" | "branch" | null;
+  from: "release" | "branch" | "installed" | null;
   version: string | null;
   commit: string | null;
   cut: boolean;

@@ -12,6 +12,7 @@ export const plugins: Readonly<Record<string, string>> = {
   "They were installed outside this page and have their own tabs in the left bar.": "Các plugin được cài ngoài trang này và có tab riêng ở thanh bên trái.",
   // The starter groups (Spec 37 section 14).
   "Starter plugins": "Plugin khởi đầu",
+  "Included": "Có sẵn",
   "Crypto": "Tiền mã hóa",
   "Global markets": "Thị trường toàn cầu",
   "Order execution": "Khớp lệnh",

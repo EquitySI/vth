@@ -726,7 +726,7 @@ def test_list_shows_the_catalog_then_every_distribution_that_registers_a_group(
         "source": {"kind": "git", "url": "https://git.example.test/o/community",
                    "commit": "c" * 40, "folder": FOLDER},
         "status": "ok", "error": None, "provides": ["fixture-feed"],
-        "latest": None, "update_available": False, "pinned": False, "yanked": False,
+        "latest": None, "update_available": False, "pinned": False, "yanked": False, "included": False,
         "owner": "", "slug": NAME, "display": NAME, "tier": "community", "display_name": NAME,
     }  # fmt: skip
     assert item["kind"] in contracts.PLUGINS_LIST_ITEM_KINDS

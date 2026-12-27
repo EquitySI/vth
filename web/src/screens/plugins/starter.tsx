@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { run } from "../../api/cli";
 import type { CatalogItem } from "../../api/plugins";
 import { Menu, Notice } from "../../design/primitives";
@@ -24,8 +24,30 @@ export const STARTER_GROUPS: readonly { id: string; label: string }[] = [
 
 export const readStarters = async (): Promise<StarterRow[]> => (await run<{ starter?: StarterRow[] }>(["plugins", "list", "--json"])).starter ?? [];
 
+/** The plugins that came with the desktop app, by the name `vth plugins list` gives them. */
+export const readIncluded = async (): Promise<string[]> =>
+  ((await run<{ items: { name: string; included?: boolean }[] }>(["plugins", "list", "--json"])).items ?? []).filter((item) => item.included).map((item) => item.name);
+
+/** The names of `readIncluded` in the desktop app, and none elsewhere. A list that does not load marks nothing. */
+export function useIncluded(inApp: boolean, read: () => Promise<string[]>): string[] {
+  const [names, setNames] = useState<string[]>([]);
+  const load = useEffectEvent(() => read());
+  useEffect(() => {
+    if (inApp) {
+      load().then(setNames, () => undefined);
+    }
+  }, [inApp]);
+  return names;
+}
+
+/** The catalog items with a mark on those that came with the app. */
+export function markIncluded(items: readonly CatalogItem[], names: readonly string[]): CatalogItem[] {
+  const known = new Set(names.map(spelled));
+  return items.map((item) => (known.has(spelled(item.id)) ? { ...item, included: true } : item));
+}
+
 /** One spelling for the two an id has: `owner/name`, and `owner.name` for a package. */
-const spelled = (id: string): string => id.replace("/", ".");
+const spelled = (id: string): string => id.replace("/", ".").toLowerCase();
 
 /** The plugins of a group: the catalog items to install, and how many the catalog does not list yet. */
 export function groupPlan(rows: readonly StarterRow[], items: readonly CatalogItem[], group: string): { items: CatalogItem[]; unlisted: number } {

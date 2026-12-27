@@ -52,7 +52,10 @@ export function PluginList(props: PluginListProps) {
             Not installed
           </Text>
         ) : (
-          <Text variant="number">{item.current}</Text>
+          <Stack direction="row" gap={2} align="center" wrap>
+            <Text variant="number">{item.current}</Text>
+            {item.included ? <Badge label="Included" tone="muted" quiet /> : null}
+          </Stack>
         ),
     },
     {

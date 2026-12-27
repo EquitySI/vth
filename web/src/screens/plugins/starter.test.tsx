@@ -1,9 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import type { PluginsApi } from "../../api/plugins";
 import { translate } from "../../i18n/translate";
-import { readPluginsAddress } from "./address";
+import { MARKETPLACE_PATH, readPluginsAddress } from "./address";
 import { Plugins } from "./Plugins";
 import { groupPlan, STARTER_GROUPS, type StarterRow } from "./starter";
 import { fakeApi, item, listing, offers } from "./testing";
@@ -22,7 +22,7 @@ const ROWS: StarterRow[] = [
   { plugin: "equitysi/here", group: "global" },
 ];
 
-function Harness({ api }: { api: PluginsApi }) {
+function Harness({ api, included }: { api: PluginsApi; included?: () => Promise<string[]> }) {
   const location = useLocation();
   const navigate = useNavigate();
   return (
@@ -32,6 +32,7 @@ function Harness({ api }: { api: PluginsApi }) {
         now={() => new Date().toISOString()}
         copy={vi.fn()}
         starters={async () => ROWS}
+        included={included}
         address={readPluginsAddress(new URLSearchParams(location.search), location.pathname)}
         navigate={(address, options) => void navigate(address, options)}
       />
@@ -40,10 +41,10 @@ function Harness({ api }: { api: PluginsApi }) {
   );
 }
 
-function view(api: PluginsApi) {
+function view(api: PluginsApi, included?: () => Promise<string[]>, at = "/plugins") {
   render(
-    <MemoryRouter initialEntries={["/plugins"]}>
-      <Harness api={api} />
+    <MemoryRouter initialEntries={[at]}>
+      <Harness api={api} {...(included ? { included } : {})} />
     </MemoryRouter>,
   );
 }
@@ -101,8 +102,29 @@ describe("a starter group", () => {
   });
 
   it("has Vietnamese words", () => {
-    for (const text of ["Starter plugins", "All its plugins are here.", ...STARTER_GROUPS.map((group) => group.label)]) {
+    for (const text of ["Included", "Starter plugins", "All its plugins are here.", ...STARTER_GROUPS.map((group) => group.label)]) {
       expect(translate(text, "vi")).not.toBe(text);
     }
+  });
+});
+
+describe("a plugin that came with the desktop app", () => {
+  const frozen = offers({ install_mode: "frozen_sidecar" });
+  const demo = item({ id: "equitysi.dnse-sandbox", name: "equitysi.dnse-sandbox", title: "Demo", kind: "connector", installed: true, current: "1.0.0" });
+
+  it("is marked as included, and only that one", async () => {
+    view(fakeApi({ catalog: listing([demo, HERE]), offers: frozen }), async () => ["equitysi.dnse-sandbox"], MARKETPLACE_PATH);
+    expect(await screen.findAllByText("Included")).toHaveLength(1);
+  });
+
+  it("is looked for in the desktop app only, and a list that does not load marks nothing", async () => {
+    const read = vi.fn(async () => ["equitysi.dnse-sandbox"]);
+    view(fakeApi({ catalog: listing([demo]) }), read);
+    await screen.findByRole("button", { name: "Starter plugins" });
+    expect(read).not.toHaveBeenCalled();
+    cleanup();
+    view(fakeApi({ catalog: listing([demo]), offers: frozen }), () => Promise.reject(new Error("no answer")), MARKETPLACE_PATH);
+    await screen.findAllByText("Demo");
+    expect(screen.queryByText("Included")).toBeNull();
   });
 });
