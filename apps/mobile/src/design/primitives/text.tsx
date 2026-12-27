@@ -63,10 +63,12 @@ export function Heading({
   children,
   level = 2,
   size,
+  align,
 }: {
   children: ReactNode;
   level?: 2 | 3 | undefined;
   size?: TextSize | undefined;
+  align?: "start" | "end" | "center" | undefined;
 }) {
   const colors = useColors();
   return (
@@ -77,6 +79,7 @@ export function Heading({
         fontSize: scale[size ?? "md"],
         fontWeight: level === 2 ? weights.bold : weights.medium,
         lineHeight: Math.round(scale[size ?? "md"] * lineHeight.tight * 1.15),
+        ...(align ? { textAlign: ALIGN[align] } : {}),
       }}
     >
       {children}

@@ -38,6 +38,7 @@ import { rolesOf } from "../../agents/team";
 import { ComputerPage } from "../../computers/ComputerPage";
 import { BRIEF, Detail, FILLED, addingPicture, page as pageOf, listOf as schedulesOf, schedulePicture, schedulesPicture } from "../../schedules/__tests__/pictures";
 import { MAIN, accountPicture, haltOf, livePicture } from "../../trading-live/__tests__/pictures";
+import { BesideList } from "../BesideList";
 import { fullState } from "../state";
 import { COMPUTERS, EDGES, Frame, LANDSCAPE, LAPTOP, NOW_ISO, PHONE, type FrameProps } from "./states";
 
@@ -242,6 +243,37 @@ describe.each([PHONE, LANDSCAPE])("the edges of a device %i points wide", (width
     const [under, beside] = width === PHONE ? [bar, page] : [page, bar];
     expect(kept(under, "Bottom")).toBeGreaterThanOrEqual(EDGES.bottom);
     expect(kept(beside, "Left") + (width === PHONE ? 0 : EDGES.left)).toBeGreaterThanOrEqual(EDGES.left);
+  });
+});
+
+// A text that is as wide as its words can be measured a hair too narrow, and then its last word falls on a line that is not
+// drawn: "No schedule is". So a text of the empty half is as wide as the half lets it be, and stands in its middle.
+describe.each(["en", "vi"] as const)("the empty half beside a list (%s)", (locale) => {
+  const EMPTY = SCREENS.filter(([name]) => ["Schedules", "Agents", "Live", "Activity"].includes(name));
+  it.each([
+    ...EMPTY,
+    ...(
+      [
+        ["Choose a chat", "It opens here, beside the list."],
+        ["Settings", "Choose a setting to open it here."],
+        ["Computers", "The computer you choose opens here."],
+      ] as const
+    ).map(([title, text]): (typeof SCREENS)[number] => [title, () => framed("/chat", <BesideList list={<View />} hint={{ icon: "message", title, text }} />)]),
+  ])("draws its title and its text whole: %s", async (_name, element) => {
+    setWidth(LANDSCAPE);
+    await renderIn(element(), "light", locale);
+    const hint = within(screen.getByTestId("detail-pane")).getByTestId("pane-hint");
+    const texts = [within(hint).getByRole("header"), ...hint.queryAll((node) => node.type === "Text" && node.props.accessibilityRole !== "header")];
+    expect(texts).toHaveLength(2);
+    for (const text of texts) {
+      expect(styleOf(text).textAlign).toBe("center");
+      expect(text.props.numberOfLines).toBeUndefined();
+      for (let node = text; node !== hint; node = node.parent as Node) {
+        const own = styleOf(node);
+        const wide = own.width === "100%" || (own.alignSelf ?? styleOf(node.parent as Node).alignItems ?? "stretch") === "stretch";
+        expect([wide, own.width ?? "100%"]).toEqual([true, "100%"]);
+      }
+    }
   });
 });
 

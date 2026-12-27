@@ -127,7 +127,7 @@ export function TradingLiveView(props: TradingLiveViewProps) {
   } else if (accounts.length === 0) {
     body = (
       <PaneHint icon="plug" title="No account yet">
-        <Text tone="muted">Connect a broker or an exchange on the PC. It shows here with its Halt.</Text>
+        <Text tone="muted" align="center">Connect a broker or an exchange on the PC. It shows here with its Halt.</Text>
       </PaneHint>
     );
   } else {

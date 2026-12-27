@@ -137,19 +137,22 @@ export interface EmptyStateProps {
   headingLevel?: 2 | 3 | undefined;
 }
 
-/** Nothing to show yet: what will appear here and how it gets here. Never a blank page. */
+/** Nothing to show yet: what will appear here and how it gets here. Never a blank page. Its texts are as wide as there is room
+ * and stand in the middle by their alignment: a box as wide as its words can lose the last one to a line that is not drawn. */
 export function EmptyState({ title, children, icon = "info", action, secondaryAction, headingLevel = 2 }: EmptyStateProps) {
   const colors = useColors();
   return (
-    <View style={{ alignItems: "center", alignSelf: "center", gap: space[1], maxWidth: 460, padding: space[4] }}>
-      <View style={{ alignItems: "center", backgroundColor: colors.bg.highlight, borderRadius: radius.pill, height: space[7], justifyContent: "center", marginBottom: space[1], width: space[7] }}>
+    <View style={{ alignSelf: "center", gap: space[1], maxWidth: 460, padding: space[4], width: "100%" }}>
+      <View style={{ alignItems: "center", alignSelf: "center", backgroundColor: colors.bg.highlight, borderRadius: radius.pill, height: space[7], justifyContent: "center", marginBottom: space[1], width: space[7] }}>
         <InkContext.Provider value={colors.status.info}>
           <Icon name={icon} size={18} />
         </InkContext.Provider>
       </View>
-      <Heading level={headingLevel}>{title}</Heading>
+      <Heading level={headingLevel} align="center">
+        {title}
+      </Heading>
       {children ? (
-        <View style={{ alignItems: "center", gap: space[1] }}>
+        <View style={{ gap: space[1] }}>
           <AsText align="center">{children}</AsText>
         </View>
       ) : null}

@@ -195,7 +195,7 @@ function Drift({ drift }: { drift: DriftReport | null }) {
 function SignInOnPc({ account }: { account: AccountHead }) {
   return (
     <EmptyState icon="lock" title={SIGN_IN_ON_PC}>
-      <Text tone="muted">
+      <Text tone="muted" align="center">
         {`${account.key} has no session, so its balances, open orders and fills cannot be read. Sign in at the PC; the keys are typed there and never pass through this app.`}
       </Text>
     </EmptyState>
