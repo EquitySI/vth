@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { useT } from "../../design/i18n";
 import { AppPage, Badge, Button, Card, EmptyState, KeyValue, Notice, Screen, Spinner, Stack, Text, TextField, WindowFrame } from "../../design/primitives";
-import { KeyboardRoom } from "../../design/primitives/keyboard";
 import { layout } from "../../design/tokens/tokens";
 import { formatHostPort } from "../../features/pair/link";
 import { canNext, layoutOf, nameProblem, type PairAction } from "../../features/pair/state";
@@ -33,26 +32,24 @@ export function PairView(props: PairViewProps) {
   const shape = layoutOf(state);
   return (
     <AppPage>
-      {/* An iPhone's keyboard lies over the page. What it covers is given up, so the last field and the button scroll above it. */}
-      <KeyboardRoom style={{ flex: 1, minHeight: 0 }}>
-        <WindowFrame width={layout.sheet}>
-          <Screen
-            title="Pair with a PC"
-            large
-            subtitle={shape === "paired" ? undefined : "Pairing links this phone to a PC you run Vector Trading on."}
-            back={onBack && state.step !== "pairing" ? { label: "Back", onPress: onBack } : undefined}
-          >
-            {shape === "paired" ? (
-              <Paired {...props} />
-            ) : (
-              <Stack gap={4}>
-                {reason ? <Notice tone="danger" title={reason} /> : null}
-                {shape === "check" ? <Check {...props} /> : <Form {...props} first={!reason && !onBack} />}
-              </Stack>
-            )}
-          </Screen>
-        </WindowFrame>
-      </KeyboardRoom>
+      {/* The page gives up what an open keyboard covers, so the last field and the button scroll above it. */}
+      <WindowFrame width={layout.sheet}>
+        <Screen
+          title="Pair with a PC"
+          large
+          subtitle={shape === "paired" ? undefined : "Pairing links this phone to a PC you run Vector Trading on."}
+          back={onBack && state.step !== "pairing" ? { label: "Back", onPress: onBack } : undefined}
+        >
+          {shape === "paired" ? (
+            <Paired {...props} />
+          ) : (
+            <Stack gap={4}>
+              {reason ? <Notice tone="danger" title={reason} /> : null}
+              {shape === "check" ? <Check {...props} /> : <Form {...props} first={!reason && !onBack} />}
+            </Stack>
+          )}
+        </Screen>
+      </WindowFrame>
     </AppPage>
   );
 }
