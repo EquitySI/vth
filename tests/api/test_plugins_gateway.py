@@ -65,7 +65,10 @@ def test_plugins_list_answers_through_the_gateway(
     assert envelope["ok"] is True, envelope
     assert envelope["schema"] == "vt.plugins.list.v1"
     data = envelope["data"]
-    assert set(data) == {"install_mode", "changes", "cli", "items"}
+    assert set(data) == {"install_mode", "changes", "cli", "items", "starter"}
+    assert {row["group"] for row in data["starter"]} == {
+        "crypto", "vietnam", "global", "execution",
+    }  # fmt: skip
     assert [item["name"] for item in data["items"]] == [
         "vector-trading-connectors",
         "vector-trading-exec",
