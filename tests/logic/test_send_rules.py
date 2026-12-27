@@ -1,5 +1,10 @@
 """One order is sent at most once, and nothing after a halt (Spec 43 section 3.13), on the real
-``ConnectorService.submit``: ``SEND-R1`` to ``SEND-R3``."""
+``ConnectorService.submit``: ``SEND-R1`` to ``SEND-R3``.
+
+Four tests take nearly all the time of the gate's 100,000 cases: the drawn stories of each rule and the
+drawn waits of ``SEND-R3``. An xdist worker holds the test it runs and the next one, so two of them in a
+row run one after the other while the other workers stand idle: keep short tests between them.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +18,7 @@ from contextlib import contextmanager
 from decimal import Decimal
 from typing import Any, ClassVar, NamedTuple, TypeVar
 
+import httpx
 import pytest
 from hypothesis import Phase, given, settings
 
@@ -22,6 +28,7 @@ from logic.exec_cases import Case
 from logic.send_world import ANSWERS, World, steps
 from vector_trading.connectors import account_files
 from vector_trading.connectors.errors import ConnectorError
+from vector_trading.connectors.service import ConnectorService
 from vector_trading.services.bots._lock import FileLock
 
 T = TypeVar("T")
@@ -128,9 +135,28 @@ ANSWER_OF = dict(enumerate(ANSWERS, 1))
 WORLD: list[World] = []
 
 
+class NoNetwork(httpx.AsyncBaseTransport):
+    """The transport of a venue in memory: nothing asks it for anything."""
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"a request left: {request.method} {request.url}")
+
+
+class Stories(World):
+    """The world of the drawn stories. A process that comes back opens its venue anew, and the core then
+    makes a network client, which reads every root certificate: 3 ms, and two fifths of a story of
+    ``SEND-R1``. The venue is in memory and sends no request, so the client gets a transport that
+    refuses each one."""
+
+    def service(self, monotonic: Callable[[], float]) -> ConnectorService:
+        service = super().service(monotonic)
+        service._transport = NoNetwork()
+        return service
+
+
 @pytest.fixture(scope="module", autouse=True)
 def _world() -> Iterator[None]:
-    world = World()
+    world = Stories()
     WORLD.append(world)
     yield
     WORLD.remove(world)
@@ -167,37 +193,7 @@ def test_send_r1_no_id_of_the_journal_is_sent_again(story: list[Step]) -> None:
     judge(story)
 
 
-@stories("SEND-R2")
-def test_send_r2_after_a_halt_only_the_order_on_its_way_is_sent(story: list[Step]) -> None:
-    judge(story)
-
-
-@stories("SEND-R3")
-def test_send_r3_one_process_at_a_time_has_the_account(story: list[Step]) -> None:
-    judge(story)
-
-
-# -- SEND-R1 -----------------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("mark", ["\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\x1c", "\r", "\n"])
-def test_send_r1_a_note_with_a_line_break_of_any_kind_gets_the_first_answer_again(
-    mark: str,
-) -> None:
-    """The audit is one row a line, and only a newline ends a line."""
-    desk = Desk()
-    try:
-        desk.caps(max_order_value=Decimal(100))
-        noted = order("n-1", note=f"a{mark}b")
-        first = RUN(desk.service.submit(TARGET, noted, dry_run=False))["ack"]
-        again = RUN(desk.service.submit(TARGET, noted, dry_run=False))["ack"]
-        assert again == first | {"duplicate": True}
-        assert desk.writes() == 1
-        assert [row["request"]["note"] for row in desk.service.audit(TARGET).read()] == [
-            f"a{mark}b"
-        ] * 2
-    finally:
-        desk.close()
+# -- the disk and the notes ---------------------------------------------------------------------------
 
 
 class Killed(BaseException):
@@ -243,6 +239,36 @@ def test_send_r1_the_name_of_the_journal_is_on_disk_before_each_send() -> None:
         assert desk.writes() == 1
     finally:
         desk.close()
+
+
+@stories("SEND-R2")
+def test_send_r2_after_a_halt_only_the_order_on_its_way_is_sent(story: list[Step]) -> None:
+    judge(story)
+
+
+@pytest.mark.parametrize("mark", ["\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\x1c", "\r", "\n"])
+def test_send_r1_a_note_with_a_line_break_of_any_kind_gets_the_first_answer_again(
+    mark: str,
+) -> None:
+    """The audit is one row a line, and only a newline ends a line."""
+    desk = Desk()
+    try:
+        desk.caps(max_order_value=Decimal(100))
+        noted = order("n-1", note=f"a{mark}b")
+        first = RUN(desk.service.submit(TARGET, noted, dry_run=False))["ack"]
+        again = RUN(desk.service.submit(TARGET, noted, dry_run=False))["ack"]
+        assert again == first | {"duplicate": True}
+        assert desk.writes() == 1
+        assert [row["request"]["note"] for row in desk.service.audit(TARGET).read()] == [
+            f"a{mark}b"
+        ] * 2
+    finally:
+        desk.close()
+
+
+@stories("SEND-R3")
+def test_send_r3_one_process_at_a_time_has_the_account(story: list[Step]) -> None:
+    judge(story)
 
 
 # -- SEND-R3: the wait -------------------------------------------------------------------------------
@@ -367,6 +393,35 @@ QUEUED = {"ahead": 0, "slow": 90 * LIMIT, "held": 0, "watched": False}
 SHARED = {"ahead": 250, "slow": 0, "held": 2 * LIMIT, "watched": True}
 
 
+WAITS: list[Queue] = []
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _waits() -> Iterator[None]:
+    with queue(LIMIT / 1000) as line:
+        WAITS.append(line)
+        yield
+        WAITS.remove(line)
+
+
+@pytest.mark.parametrize("watched", [False, True])
+@pytest.mark.parametrize(("ahead", "word"), [(29.9, "sent"), (30.1, "CONNECTOR_RATE_LIMITED")])
+def test_send_r3_an_order_waits_30_seconds_behind_another_one(
+    ahead: float, word: str, watched: bool
+) -> None:
+    with queue() as line:
+        line.venue.slow = {"a": ahead}  # type: ignore[attr-defined]
+
+        async def story() -> tuple[Said, Said]:
+            first = asyncio.ensure_future(line.submit("a"))
+            await asyncio.sleep(0)
+            return await line.submit("b", watched), await first
+
+        behind, first = line.run(story())
+        assert (first.word, behind.word) == ("sent", word)
+        assert line.desk.writes() == 1 + (word == "sent")
+
+
 @every(drawn(wait_case), QUEUED, SHARED)
 def test_send_r3_one_wait_covers_the_queue_of_the_process_and_the_lock(case: Case) -> None:
     line = WAITS[0]
@@ -411,35 +466,6 @@ def test_send_r3_one_wait_covers_the_queue_of_the_process_and_the_lock(case: Cas
         assert line.run(line.submit(second)).word == "sent", f"{text}: the id is not free"
     sent = 1 + (ahead is not None and ahead.word == "sent")
     assert line.desk.writes() - before == sent, text
-
-
-WAITS: list[Queue] = []
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _waits() -> Iterator[None]:
-    with queue(LIMIT / 1000) as line:
-        WAITS.append(line)
-        yield
-        WAITS.remove(line)
-
-
-@pytest.mark.parametrize("watched", [False, True])
-@pytest.mark.parametrize(("ahead", "word"), [(29.9, "sent"), (30.1, "CONNECTOR_RATE_LIMITED")])
-def test_send_r3_an_order_waits_30_seconds_behind_another_one(
-    ahead: float, word: str, watched: bool
-) -> None:
-    with queue() as line:
-        line.venue.slow = {"a": ahead}  # type: ignore[attr-defined]
-
-        async def story() -> tuple[Said, Said]:
-            first = asyncio.ensure_future(line.submit("a"))
-            await asyncio.sleep(0)
-            return await line.submit("b", watched), await first
-
-        behind, first = line.run(story())
-        assert (first.word, behind.word) == ("sent", word)
-        assert line.desk.writes() == 1 + (word == "sent")
 
 
 def test_send_r3_a_cancel_waits_behind_a_slow_order_as_long_as_it_takes() -> None:
