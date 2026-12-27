@@ -870,7 +870,8 @@ layout; the feature set is the same on both (12.1).
   dot with a word, which leads to the computers. Lists are grouped rounded lists and a detail is grouped cards; a
   state is a dot with a word (16). A list that searches has a search bar floating above it, and its filters open in a
   bottom sheet. More, every picker and the question of Halt are bottom sheets, and Halt keeps its words, states and
-  confirmation (18.19). An add button floats where a screen adds something the phone may add (New chat, 18.24).
+  confirmation (18.19). The buttons at the foot of a sheet, and of a question on a phone, are as wide as the foot, one under
+  the other; on a tablet a question stands in the middle with its buttons in a row. An add button floats where a screen adds something the phone may add (New chat, 18.24).
   Every empty list says so in the same way: a mark, a title and a line in the middle of the screen.
 - **The person's own look**: a colour for links and marks, a text size and how close the rows are, kept on the device; a
   row is never under 44 points. Settings, Appearance sets them (18.28).
@@ -1282,7 +1283,7 @@ section 6.6. Until the first check of the connection has answered, the shell dra
 with `grouped` loading parts (17.6); a later `checking` keeps the open screen.
 
 Under each large title stand `computer` and `connection` as a dot with a word ("Checking", "Connected", "Reconnecting",
-"Unreachable", "Offline"). The line leads to the paired computers ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+"Not reachable", "Offline"), the words of the lists of computers. The line leads to the paired computers ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 **More and the order.** More on a phone, and Arrange at the foot of the rail, open the same sheet: every place in one list, with a line between
 those of the bar and those under More. A name opens its place. A place is dragged by its handle, or moved with its

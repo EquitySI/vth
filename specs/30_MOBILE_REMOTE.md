@@ -1287,8 +1287,8 @@ export function unwrap<T>(envelope: Envelope<T>): T;   // data, or throws Comman
 
 Mapping of an HTTP response that is not 200: `kind` from the body's `error.kind` when it is one of
 the names above; 422 is `INVALID_REQUEST`; any other status or an unreadable body is `SERVER`
-(with `status`). `fetch` rejecting is `NETWORK`; the timer firing is `TIMEOUT`; the caller's signal is
-`ABORTED`; a 200 whose body is not the expected JSON or NDJSON is `BAD_RESPONSE`.
+(with `status`). `fetch` rejecting is `NETWORK`; the timer firing is `TIMEOUT`, with the
+message "The PC did not answer in time."; the caller's signal is `ABORTED`; a 200 whose body is not the expected JSON or NDJSON is `BAD_RESPONSE`.
 
 `pairing.ts` (functions that take the host and port explicitly, used before a pairing exists):
 
@@ -1401,6 +1401,8 @@ export interface Line {
 `revoked_at`, or with the present time when the PC gives none, and offers to pair it again. A late 401 for a token that was
 replaced since ends nothing. The app opens Pair by itself, with "This device was unpaired on the computer. Pair it again.",
 only when no computer it can use is left; with another one left the open page stays, without the data of the computer that ended.
+Until that one is paired again or another one is chosen, the banner says it, once: a place shows its title, the Feed its card of the
+computers, and Settings what this device knows by itself. Nothing says that it did not load, and nothing offers to try again.
 
 **A switch** tries the chosen computer for at most 5 s and then turns to it, also when it does not answer. The open place
 stays, the data and the streams of the computer before go, and a follow-up that waits for one computer is never sent to
@@ -3248,7 +3250,9 @@ has a card with the newest unread alerts (6.10.2). What a person sees is in [Spe
 - **The list.** `["activity", "list", "--limit", "200"]` when the place opens, when the person comes back to it, and
   every 30 s while it is in front, under the polling rules of 6.8; 200 is the most the command gives, and the list
   says so when the PC holds more. When an agent's question is among them, `["chat", "sessions", "list"]` says which
-  chats still wait for an answer: such a question stays under "Needs you" also after it was read. A vth without
+  chats still wait for an answer: such a question stays under "Needs you" also after it was read. When an event has an
+  agent, one `["bots", "list"]` for each read of the list gives the names: the row and the open item name the agent. An
+  agent that is gone, or names that did not load, leave only the name out. A vth without
   `activity` answers 403, and the app then lists the alerts alone (`alerts list --limit 200`) and says so.
 - **The count.** The app sends `["alerts", "list", "--limit", "0"]` when it comes to the front, every 30 s while it is
   there and after a mark (`apps/mobile/src/features/alerts/AlertCountsProvider.tsx`). A new `newest` makes the Feed and
