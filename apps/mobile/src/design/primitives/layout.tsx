@@ -252,15 +252,18 @@ export interface GridProps {
   /** The narrowest a column gets, in points; columns are added as the width allows. */
   min: number;
   gap?: Space | undefined;
+  /** Of figures: a column is also never narrower than what it says. A long amount takes more of the line, or a line of its own,
+   * and a clear space stays beside it. */
+  fit?: boolean | undefined;
   children: ReactNode;
 }
 
 /** Equal columns as wide as the container allows: cards of a dashboard. */
-export function Grid({ min, gap = 3, children }: GridProps) {
+export function Grid({ min, gap = 3, fit = false, children }: GridProps) {
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[gap], minWidth: 0 }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[gap], minWidth: 0, ...(fit ? { columnGap: Math.max(space[gap], space[4]) } : {}) }}>
       {Children.toArray(children).map((child, index) => (
-        <View key={index} style={{ flexBasis: min, flexGrow: 1, flexShrink: 1, maxWidth: "100%", minWidth: 0 }}>
+        <View key={index} style={{ flexGrow: 1, flexShrink: 1, maxWidth: "100%", ...(fit ? { flexBasis: "auto", minWidth: min } : { flexBasis: min, minWidth: 0 }) }}>
           {child}
         </View>
       ))}

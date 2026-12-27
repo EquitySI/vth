@@ -72,7 +72,7 @@ function Balances({ snapshot }: { snapshot: AccountSnapshot }) {
   const { currency } = snapshot;
   const held = sumDecimals(snapshot.positions.map((position) => position.market_value));
   return (
-    <Grid min={170} gap={3}>
+    <Grid min={170} gap={3} fit>
       <Stat label="Cash" value={amount(snapshot.cash, currency)} />
       <Stat
         label="Equity"

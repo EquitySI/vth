@@ -75,7 +75,7 @@ function Figures({ account, now, onReread }: { account: BookAccount; now: Date; 
     );
   }
   return (
-    <Grid min={100} gap={2}>
+    <Grid min={100} gap={2} fit>
       <Figure label="Equity">{account.read === "reading" && account.equity === null ? "Reading..." : withCurrency(account.equity, account.currency)}</Figure>
       <Figure label="Orders">{formatCount(account.open_orders)}</Figure>
       <Figure label="Positions">{formatCount(account.positions)}</Figure>

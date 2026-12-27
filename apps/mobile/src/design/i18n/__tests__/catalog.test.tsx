@@ -83,7 +83,7 @@ describe("the catalog lookup in the JSX factory", () => {
         <Text>{3} of {7}</Text>
       </I18nProvider>,
     );
-    expect(screen.getByText("3/7")).toBeTruthy();
+    expect(screen.getByText("3 / 7")).toBeTruthy();
   });
 
   it("fills a template of useT with the values the catalog has, and keeps the ones it lacks", async () => {

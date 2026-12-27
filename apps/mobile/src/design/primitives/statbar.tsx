@@ -3,7 +3,7 @@ import { useT } from "../i18n";
 import { app, space } from "../tokens/tokens";
 import { useDevice } from "./device";
 import { FigureBar } from "./loading";
-import { TABULAR, size as scale, useColors, weight as weights } from "./theme";
+import { TABULAR, figureSize, size as scale, useColors, weight as weights } from "./theme";
 
 export interface BarStat {
   label: string;
@@ -33,14 +33,15 @@ export function StatBar({ label, items, tiles }: { label: string; items: readonl
             {item.loading ? (
               <FigureBar />
             ) : (
-              <NativeText style={{ color: item.tone === "danger" ? colors.status.danger : colors.text.default, fontSize: app.rowTitle + 4, fontWeight: weights.bold, ...TABULAR }}>{item.value}</NativeText>
+              <NativeText style={{ color: item.tone === "danger" ? colors.status.danger : colors.text.default, fontSize: figureSize(item.value, app.rowTitle + 4), fontWeight: weights.bold, ...TABULAR }}>{item.value}</NativeText>
             )}
             {item.note ? <NativeText style={{ color: colors.text.muted, fontSize: scale.sm }}>{item.note}</NativeText> : null}
           </>
         );
         const frame = { backgroundColor: colors.app.card, borderRadius: app.cardRadius, gap: 2, padding: space[4] } as const;
         return (
-          <View key={item.label} style={{ flexBasis: `${100 / columns - 3}%`, flexGrow: 1, minWidth: 0 }}>
+          // As wide as its column, and as its words when they need more: a long amount takes a line of its own.
+          <View key={item.label} style={{ flexBasis: "auto", flexGrow: 1, flexShrink: 1, maxWidth: "100%", minWidth: `${100 / columns - 3}%` }}>
             {item.onPress ? (
               <Pressable
                 accessibilityRole="button"

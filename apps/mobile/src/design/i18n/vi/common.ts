@@ -159,7 +159,7 @@ export const common: Readonly<Record<string, string>> = {
   "Table: {}": "Bảng: {}",
 
   // counts and times
-  "{n} of {n}": "{}/{}",
+  "{n} of {n}": "{} / {}",
   "{d} to {d}": "{} đến {}",
   "{n} more": "thêm {}",
   "just now": "vừa xong",

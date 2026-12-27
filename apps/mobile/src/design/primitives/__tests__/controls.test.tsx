@@ -75,7 +75,7 @@ describe("the catalog in a control", () => {
       "light",
       "vi",
     );
-    expect(screen.getByText("3/7")).toBeTruthy();
+    expect(screen.getByText("3 / 7")).toBeTruthy();
     expect(screen.getByLabelText("Câu lệnh")).toBeTruthy();
     expect(screen.getByText("Cancel")).toBeTruthy();
   });

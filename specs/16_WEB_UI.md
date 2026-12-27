@@ -863,9 +863,9 @@ layout; the feature set is the same on both (12.1).
 - A screen the phone may not open (a PC-only feature) is not shown; a link to one shows "Open this on
   the PC".
 - **Edges and keyboard**: content starts below the status bar and ends above the home indicator, and keeps clear of both
-  sides, also in the bar, More, every sheet and every question; a message box, its Send and the fields of a question stay above
-  the keyboard. Every label fits at
-  320 to 411 points, in English and Vietnamese, at the largest text size.
+  sides, also in the bar, More, every sheet and every question; a message box, its Send and the fields of a question
+  stay above the keyboard. Every label fits at 320 to 411 points, in English and Vietnamese, at the largest text size.
+  An amount is never cut: a long one takes a line of its own, and clear space stays between it and the figure beside it.
 - **The look**: a screen opens with a large title and, under it, the name of the computer the app is on and its connection as a
   dot with a word, which leads to the computers. Lists are grouped rounded lists and a detail is grouped cards; a
   state is a dot with a word (16). A list that searches has a search bar floating above it, and its filters open in a

@@ -71,6 +71,12 @@ export const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 /** Tabular figures for numbers that line up in a column. */
 export const TABULAR: TextStyle = { fontVariant: ["tabular-nums"] };
 
+/** The size of a large figure: one with a long number is smaller, so the number stays on one line of a small phone at the largest
+ * text. A number is not broken inside, and never cut. */
+export function figureSize(value: string, usual: number): number {
+  return value.split(" ").some((word) => word.length > 12) ? Math.min(usual, size.xl) : usual;
+}
+
 /** The color of a tone of text. */
 export function toneColor(colors: ColorTheme, tone: Tone | undefined): string {
   switch (tone) {

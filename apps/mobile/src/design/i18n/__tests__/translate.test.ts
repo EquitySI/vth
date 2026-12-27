@@ -15,7 +15,7 @@ describe("translate", () => {
   it("fills a pattern's holes, translating the ones the catalog has", () => {
     expect(translate("Remove Settings", "vi")).toBe("Gỡ Cài đặt");
     expect(translate("Remove mom_20", "vi")).toBe("Gỡ mom_20");
-    expect(translate("3 of 7", "vi")).toBe("3/7");
+    expect(translate("3 of 7", "vi")).toBe("3 / 7");
   });
 
   it("lets {n} take only numbers and a hole never take prose", () => {
