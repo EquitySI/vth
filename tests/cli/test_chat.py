@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -772,13 +773,19 @@ def test_harness_models_carry_their_context_window(pbt: Callable[..., Out], home
 # -- what a chat is doing (Spec 29 section 5.4) ----------------------------------------------------
 
 
-def _work(pbt: Callable[..., Out], session: str) -> dict[str, Any]:
-    """The chat's ``work``, the same in the list and in the open chat."""
+def _read_work(pbt: Callable[..., Out], session: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The chat's ``work`` in the list, and then in the open chat."""
     rows = pbt("chat", "sessions", "list", "--json").json()["data"]["items"]
     listed = next(row["work"] for row in rows if row["id"] == session)
     shown = pbt("chat", "sessions", "show", session, "--json").json()["data"]["session"]["work"]
+    return dict(listed), dict(shown)
+
+
+def _work(pbt: Callable[..., Out], session: str) -> dict[str, Any]:
+    """The ``work`` of a chat that no turn writes to: the same in the list and in the open chat."""
+    listed, shown = _read_work(pbt, session)
     assert listed == shown
-    return dict(listed)
+    return listed
 
 
 @posix_only
@@ -814,14 +821,33 @@ def test_a_chat_reads_as_working_while_its_harness_runs(
             session = event.get("session", {}).get("id", session)
             if event["event"] == "delta":
                 break
-        during = _work(pbt, session)
+        listed, shown = _read_work(pbt, session)
         (fake.parent / "go").touch()
         proc.stdout.read()
         proc.wait(timeout=30)
 
-    assert during["state"] == "working"
-    assert during["activity"] in ("thinking", "writing")
+    # The turn may write its next activity between the two reads: each is right at its own moment.
+    activities = {listed.pop("activity"), shown.pop("activity")}
+    assert activities <= {"thinking", "writing"}
+    assert listed == shown
+    assert listed["state"] == "working"
     assert _work(pbt, session)["state"] == "done"
+
+
+@posix_only
+def test_a_working_chat_shows_one_activity_in_the_list_and_when_opened(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    """Stored as a running turn keeps it, by a process that is alive and writes nothing more."""
+    seed_harness(home, "claude", _fake_cli(home, "claude"))
+    sent = pbt("chat", "send", "--harness", "claude", "--new", "--json", "new", PROMPT)
+    session = sent.json()["data"]["session"]["id"]
+    since = "2026-12-26T00:00:00Z"
+    running = {"state": "working", "activity": "editing", "since": since, "needs": None}
+    stored = {**running, "beat": since, "pid": os.getpid(), "turn": "t-1"}
+    ChatStore(get_db_path(home)).change_work(session, lambda _work: stored)
+
+    assert _work(pbt, session) == running
 
 
 @posix_only
