@@ -284,9 +284,9 @@ def add(app: typer.Typer) -> None:
                 dry_run=dry_run, notice=env.notice, progress=env.progress,
             )  # fmt: skip
             return _change(data)
-        from vector_trading.services import plugin_address
+        from vector_trading.services import plugin_install
 
-        data = plugin_address.install(
+        data = plugin_install.install_from(
             name, url=url, path=path, version=version, commit=commit, folder=folder,
             allow_yanked=allow_yanked, dry_run=dry_run, settings=env.settings, notice=env.notice,
             progress=env.progress,
@@ -454,13 +454,14 @@ def add(app: typer.Typer) -> None:
         if url is None and path is None:
             if folder is not None or commit is not None:
                 raise ConfigError("--folder and --commit work only with --url")
+            from vector_trading.services.plugin_readme_store import reading
             from vector_trading.services.plugin_sources.install import js_install_from_catalog
 
-            return _js_result(
-                js_install_from_catalog(
+            with reading(not dry_run):
+                data = js_install_from_catalog(
                     name, version, dry_run=dry_run, notice=env.notice, progress=env.progress
                 )
-            )
+            return _js_result(data)
         if version is not None:
             raise ConfigError("--version works with an install by id: leave out --url and --path")
         from vector_trading.services import plugin_js_versions
@@ -499,16 +500,13 @@ def add(app: typer.Typer) -> None:
         if (name is None) == (not all_plugins):
             raise ConfigError("give a plugin name, or --all")
         _typed_on_terminal("js-update", name or "--all")
-        from vector_trading.services import plugin_js_update
+        from vector_trading.services import plugin_js_update, plugin_readme_store
 
-        data = plugin_js_update.js_update(
-            name,
-            to=to,
-            accept_changes=accept_changes,
-            notice=env.notice,
-            progress=env.progress,
-            emit=lambda doc: env.event("change", document=doc),
-        )
+        with plugin_readme_store.reading():
+            data = plugin_js_update.js_update(
+                name, to=to, accept_changes=accept_changes, notice=env.notice,
+                progress=env.progress, emit=lambda doc: env.event("change", document=doc),
+            )  # fmt: skip
         return _js_result(data)
 
     @cmd(

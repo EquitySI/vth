@@ -591,6 +591,39 @@ plugins-js/<name>/current.json             {"version", "pinned": bool, "installe
   bulk migration.
 * **Re-installing the version that is current** with the same commit is `unchanged`.
 
+#### 8.2.1 The README that is kept with a plugin (CCR-41-27)
+
+An install or an update of a plugin of any of the five kinds, from the catalog, an address or a
+local folder, keeps the `README.md` of that release and the pictures it names, so its page needs no
+network. The code is `services/plugin_readme_store.py`.
+
+```text
+~/.vector-trading/plugins/readme/<kind>/<owner>/<name>/<version>/README.md
+                                                                 assets/<file>     the pictures of section 15.6
+                                                                 kept.json         {"commit": "<40 hex>"} or {"token": "<40 hex>"}
+```
+
+* **Where the files come from.** The clone that the install makes anyway, at the commit of the
+  release (`plugin_sources._clone`), by the object the commit names, or the local folder, where no
+  link is followed. No other request is made. The limits are those of the reader (section 15.6) and
+  of a picture of a README (section 17.2). A dry run and a review read and keep nothing.
+* **`token`** stands in place of a commit for a local folder: the first 40 hex digits of the SHA-256
+  over the names and the SHA-256 of the kept files, so other files have another address.
+* **It never makes a change fail.** The copy is written to a temporary folder and moved into place
+  after the change. A README or a picture that breaks a rule is left out, with one notice.
+* **It is no part of the plugin.** It is outside the version folder of a page, whose content id
+  stays the same. A package whose name says no owner has the owner folder `-`.
+* **Its life.** A page has a copy for each installed version, and `js-prune` removes that of a
+  version it deletes. The other kinds hold one version, and so one copy. Removing the plugin removes
+  all its copies. A plugin installed before this section has none, and its page reads the release.
+* **The answer.** For an installed version with a copy, `vt.plugins.entry.v1` (section 15.6) comes
+  from the copy, with `readme.from` = `installed`, and asks no host. Without a `version` that is the
+  latest one the local copy of the catalog lists, or, when no local copy lists the plugin, the
+  version in use. `commit` and `readme.commit` are null for a local folder. A plugin that no local
+  catalog lists is answered with `source` = `installed` and no cover. When the version asked for
+  cannot be read and another installed version has a copy, that copy is given, with its own version
+  in `readme.version`.
+
 ### 8.3 Serving and the sandbox
 
 * `GET /plugins-static/<name>/<version>/<path>` serves the installed files read-only, with no token
@@ -1306,6 +1339,7 @@ pointer when its owner next edits it.
 | CCR-41-24 | Section 15.6 (FINAL-5118): **the front matter of a `README.md` has a maximum size and a maximum nesting**, 32 000 characters and 5 levels, for the entry checker and for the reader of the catalog alike, checked before the document is composed. The checker refuses a README outside them; the reader shows its body without a change log. A README inside them reads as before; no field changes | 2026-12-26 |
 | CCR-41-25 | Section 17.5 (FINAL-5501, [D-148](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the checker rule `CON-OWN-CLIENT`, the 54th: a connector opens no connection, thread or process of its own. A connector whose published version opens one fails the check until its next release | 2026-12-26 |
 | CCR-41-26 | Sections 4, 5, 5.1, 17.3 and 17.5 (FINAL-5511): **the official plugins of what core still ships.** `origins` in `[tool.vth]` of a `dataset`; a recipe names any installed source, with the hosts `Source.download_hosts` gives; `HC-NET` counts a direct WebSocket import; an official profile entry with its own file is no built-in entry; a note for a package without a login that does not ship its manifest. Additive: a package without the new fields installs and runs as before, and revision 1 stays | 2026-12-27 |
+| CCR-41-27 | Section 17.2 and the new 8.2.1 (FINAL-5115): **the README of an installed plugin is kept with it and shown offline.** `readme.from` of `vt.plugins.entry.v1` gains `installed`; the asset route gains the source `installed`. The git session of an install also reads the `README.md` and at most 12 pictures of the same commit; no new host. Additive: a plugin installed before has no copy and reads its release as before | 2026-12-28 |
 | CCR-27-3 | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 3 and the new 3.1 and 3.2 (FINAL-5511): the official plugin of `binance`, `dnse`, `yahoo` or `tradingview` takes its source id over; `Source.download_hosts`, `StreamError` and `open_socket`; `needs_login` in `vt.sources.list.v1` | 2026-12-27 |
 | CCR-07-1 | [Spec 07](07_MARKET_PROFILES.md) (FINAL-5511): an official catalog profile may take the id of a built-in when its name says it; a file vth did not install is never written over | 2026-12-27 |
 | CCR-37-22 | [Spec 37](37_PLUGIN_PACKAGES.md) sections 3, 6, 10 and 12 and the new 4.1 (FINAL-5103): **install, update and roll back a plugin of any of the five kinds from an address or a local folder.** A release is a tag `v<version>` and `yanked/v<version>` takes it back; the manifest decides the kind, the name and the version; the address or the folder in it says the owner, and `equitysi` only at EquitySI; the source is recorded for every kind and read again by `update`; a moved tag is refused. The reads of the tags and of the plugin's own files at the typed host are the new outbound data, in the owner's words. Terminal only, as before | 2026-12-25 |
@@ -2128,6 +2162,10 @@ re-reads the manifest at the pinned commit, so the catalog is advisory.
   most 400 000 bytes, and are refused with `422` when the magic bytes do not match the extension,
   when the image is animated, or when its header says more than 4,096 pixels a side or 9,000,000
   pixels. The media types and the four headers are the same.
+* **Serving a kept picture** (CCR-41-27): with the source `installed` and the commit or the token of
+  `kept.json` (section 8.2.1) as revision, the same route serves a picture of the copy of a README,
+  when that README names the file. It checks the bytes as above, sends the same headers and asks no
+  host. Everything else is `404`.
 
 ### 17.3 Profile and dataset files
 

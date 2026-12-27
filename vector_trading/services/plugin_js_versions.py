@@ -36,6 +36,7 @@ from typing import Any
 
 from vector_trading.errors import ConfigError
 from vector_trading.extensions.manifest import JsPluginManifest
+from vector_trading.services import plugin_readme_store
 from vector_trading.services.plugin_js_store import (
     _DIRECTORY,
     _EPOCH,
@@ -334,6 +335,11 @@ def place(staged: StagedVersion, *, action: str, notice: Notice) -> dict[str, An
             shutil.rmtree(stale, ignore_errors=True)
     _write_current(base, version, pinned, stamp)
     notice(f"{_shown(name)}: {version} is now the current version")
+    owner, slug = host.split_id(name)
+    plugin_readme_store.keep(
+        "page", owner, slug, version, commit=staged.commit, source=staged.source, only=False,
+        notice=notice,
+    )  # fmt: skip
     return _doc(action, name, before, after, "changed", manifest, diff=diff)
 
 
@@ -359,10 +365,11 @@ def js_install(
     ``.reviews/<owner>.<name>.json``."""
     from vector_trading.services import plugin_address
 
-    return plugin_address.js_install(
-        name, url=url, commit=commit, path=path, folder=folder, dry_run=dry_run, notice=notice,
-        progress=progress, check_url=_check_url,
-    )  # fmt: skip
+    with plugin_readme_store.reading(not dry_run):
+        return plugin_address.js_install(
+            name, url=url, commit=commit, path=path, folder=folder, dry_run=dry_run, notice=notice,
+            progress=progress, check_url=_check_url,
+        )  # fmt: skip
 
 
 def _dry_run(
@@ -479,9 +486,11 @@ def js_prune(name: str, *, notice: Notice, progress: Progress) -> dict[str, Any]
             if row["version"] != current["version"]
         ]  # fmt: skip
         gone = others[1:]
+        owner_and_name: tuple[str, str] = host.split_id(name)
         touched = bool(gone)
         for version in gone:
             _remove(base / version)
+            plugin_readme_store.forget("page", *owner_and_name, version)
         for child in list(base.iterdir()):
             if _DIRECTORY.fullmatch(child.name) and _is_dir(child):
                 gone.append(child.name)
@@ -511,6 +520,7 @@ def js_remove(name: str, *, notice: Notice, progress: Progress) -> dict[str, Any
         before, manifest, shown = _state(name), _manifest_of(name), _shown(name)
         progress("install", 50.0, "removing")
         _remove(base)
+        plugin_readme_store.forget("page", *_host().split_id(name))
         if base.parent != _root():
             with contextlib.suppress(OSError):
                 base.parent.rmdir()

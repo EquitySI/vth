@@ -5,7 +5,8 @@ The file is **untrusted text**: anybody can write one, and the checker of the co
 is another program. So nothing here trusts its form, nothing draws it, and no function returns HTML:
 ``split`` gives the front matter and the body as text, ``changelog`` reads the one key it needs from
 the parsed YAML nodes without building any value of the document, and ``pictures`` finds the files
-of ``assets/`` that the body names. ``release_of`` says where the files of a version are.
+of ``assets/`` that the body names. ``check_picture`` reads the header of one, and ``release_of``
+says where the files of a version are.
 
 The module is pure: text in, no disk, no network. ``files.py`` reads the bytes.
 """
@@ -14,11 +15,17 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Any, Final
 
 from vector_trading.errors import ConfigError
 from vector_trading.extensions.catalog import version_key
-from vector_trading.extensions.images import PICTURES_MAX
+from vector_trading.extensions.images import (
+    PICTURE_PIXELS_MAX,
+    PICTURE_SIDE_MAX,
+    PICTURES_MAX,
+    image_header,
+)
 from vector_trading.extensions.readme import FRONT_CHARS, FRONT_LEVELS, front_excess
 from vector_trading.extensions.release import VERSION
 from vector_trading.lazy import yaml
@@ -34,9 +41,12 @@ __all__ = [
     "README",
     "Release",
     "Text",
+    "asset_url",
     "changelog",
+    "check_picture",
     "pictures",
     "release_of",
+    "sniff",
     "split",
 ]
 
@@ -62,6 +72,13 @@ _TARGET = re.compile(rf"\](?:\(|:)\s*<?(?:\./)?(?P<file>assets/{_FILE})(?=[\s>)]
 PICTURE_PATH = re.compile(
     rf"(?P<entry>[a-z]+/[a-z0-9-]+/[A-Za-z0-9][A-Za-z0-9._-]*)/(?P<file>assets/{_FILE})"
 )
+#: The media type each extension of an image must have.
+EXTENSIONS: Final = {
+    ".webp": "image/webp",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+}
 _TEXT_TAG = "tag:yaml.org,2002:str"
 
 
@@ -122,6 +139,40 @@ def pictures(body: str) -> tuple[str, ...]:
     among them, which shows nothing."""
     found = dict.fromkeys(match["file"] for match in _TARGET.finditer(body))
     return tuple(found)[:PICTURES_MAX]
+
+
+def asset_url(source_id: str, revision: str, path: str) -> str:
+    return f"/api/v1/plugins/assets/{source_id}/{revision}/{path}"
+
+
+def sniff(data: bytes) -> str | None:
+    """The media type of ``data`` by its first bytes: ``image/webp``, ``image/png`` or
+    ``image/jpeg``; ``None`` for anything else (an SVG, a page, a script)."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def check_picture(path: str, data: bytes) -> str:
+    """The media type of the picture ``path`` that a README names; ``ConfigError`` when ``data`` is
+    not an image of its extension, is animated, or has too many pixels."""
+    media = sniff(data)
+    if media is None or media != EXTENSIONS.get(PurePosixPath(path).suffix):
+        raise ConfigError(f"{path} is not a WebP, PNG or JPEG image of its extension")
+    try:
+        _, width, height = image_header(data)
+    except ConfigError as exc:
+        raise ConfigError(f"{path}: {exc}") from None
+    if max(width, height) > PICTURE_SIDE_MAX or width * height > PICTURE_PIXELS_MAX:
+        raise ConfigError(
+            f"{path}: {width}x{height} is over the limit of {PICTURE_SIDE_MAX} pixels a side and "
+            f"{PICTURE_PIXELS_MAX} pixels"
+        )
+    return media
 
 
 def changelog(front: str) -> str | None:

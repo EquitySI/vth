@@ -33,7 +33,7 @@ from typing import Any
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import names
 from vector_trading.extensions.catalog import CatalogEntry, CatalogVersion
-from vector_trading.services import plugin_packages
+from vector_trading.services import plugin_packages, plugin_readme_store
 from vector_trading.services import plugin_sources as rules
 from vector_trading.services.plugin_sources import lookup
 from vector_trading.services.plugin_sources.base import Listing, PluginSource, SourceCatalog
@@ -44,6 +44,7 @@ __all__ = [
     "Item",
     "find_item",
     "install",
+    "install_from",
     "migrate",
     "pin",
     "read_payload",
@@ -200,10 +201,22 @@ def install(
     item = find_item(text, sources, command="install", notice=notice)
     chosen = choose(item, version, allow_yanked)
     notice(f"{item.display_name}: {item.entry.label.lower()} ({item.entry.tier})")
-    doc = _install_item(
-        item, chosen, settings=settings, dry_run=dry_run, notice=notice, progress=progress
-    )
+    with plugin_readme_store.reading(not dry_run):
+        doc = _install_item(
+            item, chosen, settings=settings, dry_run=dry_run, notice=notice, progress=progress
+        )
+        plugin_readme_store.keep_change(doc, notice)
     return {**doc, "display_name": item.display_name}
+
+
+def install_from(typed: str | None, *, dry_run: bool, notice: Notice, **how: Any) -> dict[str, Any]:
+    """``plugin_address.install``: the plugin at an address or in a local folder, of any kind, whose
+    README is kept with it as ``install`` keeps it."""
+    from vector_trading.services import plugin_address
+
+    with plugin_readme_store.reading(not dry_run):
+        doc = plugin_address.install(typed, dry_run=dry_run, notice=notice, **how)
+        return plugin_readme_store.keep_change(doc, notice)
 
 
 def _install_item(
@@ -325,10 +338,12 @@ def update(
     renamed = lookup.renamed(plugin_packages.identity(key).id if kind == "python" else key)
     if renamed is not None:
         raise ConfigError(renamed)
-    doc = _update(
-        kind, key, version, settings=settings, commit=commit, allow_yanked=allow_yanked,
-        notice=notice, progress=progress, sources=sources,
-    )  # fmt: skip
+    with plugin_readme_store.reading():
+        doc = _update(
+            kind, key, version, settings=settings, commit=commit, allow_yanked=allow_yanked,
+            notice=notice, progress=progress, sources=sources,
+        )  # fmt: skip
+        plugin_readme_store.keep_change(doc, notice)
     return doc if kind == "js" else {**doc, "display_name": shown_installed(kind, key)}
 
 
@@ -431,12 +446,15 @@ def remove(text: str, *, settings: Settings, notice: Notice, progress: Progress)
     from vector_trading.services import plugin_manager as pm
 
     shown = shown_installed(kind, key)
+    known = names.exact(key, lookup.installed())
     if kind == "python":
         doc = pm.remove(key, notice=notice, progress=progress)
     elif kind == "profile":
         doc = plugin_profiles.remove_profile(key, settings=settings, notice=notice)
     else:
         doc = plugin_datasets.remove_dataset(key, settings=settings, notice=notice)
+    if known is not None:
+        plugin_readme_store.forget(known.kind, known.owner, known.name)
     return {**doc, "display_name": shown}
 
 

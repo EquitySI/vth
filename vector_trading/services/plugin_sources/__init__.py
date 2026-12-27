@@ -454,6 +454,9 @@ def _clone(
             raise _submodules(source)
         if folder is not None and (tree.above is not None or not tree.root):
             raise ConfigError(f"{source} has no folder {folder}")
+        from vector_trading.services import plugin_readme_store
+
+        plugin_readme_store.look(look, url, commit, folder, done.stdout or "")
         yield look, tree, blob
 
 

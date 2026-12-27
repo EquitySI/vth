@@ -18,7 +18,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from vector_trading.errors import ConfigError
-from vector_trading.services import plugin_install, plugin_packages
+from vector_trading.services import plugin_install, plugin_packages, plugin_readme_store
 from vector_trading.services import plugin_sources as rules
 from vector_trading.services.plugin_change_rules import (
     PYTHON_KINDS,
@@ -263,10 +263,12 @@ def work(
     chosen = next(v for v in item.entry.versions if v.version == plan.to_version)
     if chosen.commit is not None and chosen.commit != plan.commit:
         raise ConfigError(f"{plan.plugin_id} {plan.to_version} is not at the reviewed commit")
-    return _run(
-        item, chosen, settings, plan.action, dry_run=False, progress=progress, notice=notice,
-        cancel=cancel,
-    )  # fmt: skip
+    with plugin_readme_store.reading():
+        document = _run(
+            item, chosen, settings, plan.action, dry_run=False, progress=progress, notice=notice,
+            cancel=cancel,
+        )  # fmt: skip
+        return plugin_readme_store.keep_change(document, notice)
 
 
 def pin(request: dict[str, Any], settings: Settings) -> dict[str, Any]:
