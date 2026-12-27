@@ -18,11 +18,10 @@ from contextlib import contextmanager
 from decimal import Decimal
 from typing import Any, ClassVar, NamedTuple, TypeVar
 
-import httpx
 import pytest
 from hypothesis import Phase, given, settings
 
-from logic.caps_cases import RUN, SYMBOL, TARGET, Desk, Venue
+from logic.caps_cases import RUN, SYMBOL, TARGET, Desk, NoNetwork, Venue
 from logic.every import AT_ONCE, CASES, Drawn, drawn, every
 from logic.exec_cases import Case
 from logic.send_world import ANSWERS, World, steps
@@ -135,18 +134,9 @@ ANSWER_OF = dict(enumerate(ANSWERS, 1))
 WORLD: list[World] = []
 
 
-class NoNetwork(httpx.AsyncBaseTransport):
-    """The transport of a venue in memory: nothing asks it for anything."""
-
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        raise AssertionError(f"a request left: {request.method} {request.url}")
-
-
 class Stories(World):
-    """The world of the drawn stories. A process that comes back opens its venue anew, and the core then
-    makes a network client, which reads every root certificate: 3 ms, and two fifths of a story of
-    ``SEND-R1``. The venue is in memory and sends no request, so the client gets a transport that
-    refuses each one."""
+    """The world of the drawn stories. A process that comes back opens its venue anew, and without
+    ``NoNetwork`` the certificates take two fifths of a story of ``SEND-R1``."""
 
     def service(self, monotonic: Callable[[], float]) -> ConnectorService:
         service = super().service(monotonic)

@@ -464,8 +464,14 @@ reference, which needs Java.
    worker, and the gate would call the rule broken. The time limits of the gate stay as they are.
 8. The gate runs up to six suites at once, and a suite ends with its slowest worker. A pytest-xdist worker
    holds the test it runs and the next one, and no other worker takes that one over. So the suites of
-   `ORD` and `SEND`, where a few tests take nearly all the time, have `--maxschedchunk=1`, which hands out
-   one test at a time, and their files keep short tests between two long ones.
+   `ORD`, `SEND` and `LIV-R10` to `LIV-R19`, where a few tests take nearly all the time, have
+   `--maxschedchunk=1`, which hands out one test at a time, and their files keep short tests between two
+   long ones.
+9. A test that is too long for one worker runs in parts (`@every(..., parts=2)`), as those of LIV-R10,
+   LIV-R14, LIV-R15 and LIV-R19 do. Each part draws from a seed of its own, and together they are all the
+   cases of the rule. A part that fails prints the command that repeats it, with its `LOGIC_SEED`. A part that
+   holds passes only when every other part is in the run too; else it is skipped, and the gate says that the
+   rule is not proved.
 
 A pull request that changes a proved file holds the `## Logic proof` section that `make logic-full`
 prints, unchanged.
