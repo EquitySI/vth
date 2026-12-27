@@ -229,7 +229,7 @@ ORDER = {
     "side": "BUY",
     "type": "LIMIT",
     "qty": "0.001",
-    "limit_price": "50000",
+    "limit_price": "60000",
     "tif": "GTC",
 }
 

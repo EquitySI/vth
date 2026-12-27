@@ -15,6 +15,7 @@ from typing import Any
 
 import polars as pl
 import pytest
+from python.venue_double import CLASSES, serve
 from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
@@ -507,6 +508,11 @@ def files(home: Path) -> set[str]:
     return {str(path.relative_to(home)) for path in home.rglob("*") if path.is_file()}
 
 
+def with_plugins(patch: pytest.MonkeyPatch) -> None:
+    """The plugins of the two venue accounts of the example are installed."""
+    serve(patch, CLASSES["binance-demo"], CLASSES["dnse-sandbox"])
+
+
 @pytest.fixture(scope="module")
 def fund(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Path, list[dict[str, Any]]]]:
     """A home whose example fund was set up by real child processes, without credentials."""
@@ -514,6 +520,7 @@ def fund(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Path, list[
         for name in [*os.environ]:
             if name.startswith("VT_CONNECTORS") or name == "VT_DEMO_ONLY":
                 patch.delenv(name)
+        with_plugins(patch)
         home = tmp_path_factory.mktemp("fund") / "home"
         yield home, events(home, "examples", "setup")
 
@@ -635,6 +642,7 @@ def test_an_undo_leaves_the_agents_and_the_schedule_a_person_changed(
 def test_the_list_shows_the_credentials_masked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    with_plugins(monkeypatch)
     dummy = "dummy-value-for-a-test"
     monkeypatch.setenv("VT_CONNECTORS_BINANCE_DEMO_API_KEY", dummy)
     monkeypatch.delenv("VT_CONNECTORS_BINANCE_DEMO_API_SECRET", raising=False)
@@ -669,6 +677,7 @@ def test_the_binance_account_of_a_setup_is_the_demo_trading_one(
     guide = (home / "EXAMPLES.md").read_text(encoding="utf-8")
     assert "vth connectors add binance-demo --account demo" in guide
 
+    with_plugins(monkeypatch)
     monkeypatch.setenv("VT_DEMO_ONLY", "1")
     added = tmp_path / "home"
     row = data(added, "examples", "list")["accounts"][1]
@@ -690,6 +699,7 @@ def test_the_text_of_a_setup_names_what_failed_and_what_waits(
     for name in [*os.environ]:
         if name.startswith("VT_CONNECTORS"):
             monkeypatch.delenv(name)
+    with_plugins(monkeypatch)
     calls = fake_children(monkeypatch, lambda args: envelope("DATA_ERROR", "no disk space"))
     code, text = vth(tmp_path, "examples", "setup")
     assert code == 0
