@@ -69,6 +69,8 @@ export function counterShown(text: string): boolean {
 interface Asked {
   sending: boolean;
   refusal: string | null;
+  /** The answer never came: it may have been done. */
+  unconfirmed: boolean;
 }
 
 export interface RenameForm extends Asked {
@@ -89,8 +91,6 @@ export interface RenewForm extends Asked {
   /** The Home that was open when the person was asked, and its agent: another one is never renewed. */
   home: string;
   agent: { id: string; name: string };
-  /** The computer may have renewed it: only its answer was lost. */
-  unconfirmed: boolean;
 }
 
 export type ChatDialog = RenameForm | DeleteForm | RenewForm;

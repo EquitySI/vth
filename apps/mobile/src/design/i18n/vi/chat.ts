@@ -111,6 +111,10 @@ export const chat: Readonly<Record<string, string>> = {
   "A Home session is never deleted or renamed, only renewed.": "Chat chính không bao giờ bị xóa hay đổi tên, chỉ được làm mới.",
   "Home was not renewed": "Chưa làm mới được Chat chính",
   "The computer did not confirm the new Home": "Máy tính chưa xác nhận Chat chính mới",
+  "The new title is not confirmed": "Chưa xác nhận được tên mới",
+  "The computer may have it. Look in Chats before you try again.": "Máy tính có thể đã đổi. Hãy xem trong Chat trước khi thử lại.",
+  "The delete is not confirmed": "Chưa xác nhận được việc xóa",
+  "The chat may be gone. Look in Chats before you try again.": "Chat có thể đã bị xóa. Hãy xem trong Chat trước khi thử lại.",
   "It may have started. Look in Chats before you try again.": "Có thể đã bắt đầu. Hãy xem trong Chat trước khi thử lại.",
   "Update vth on the computer to do this from here.": "Hãy cập nhật vth trên máy tính để làm việc này từ đây.",
 };

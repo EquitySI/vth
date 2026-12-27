@@ -1,6 +1,6 @@
 import { fetch as expoFetch } from "expo/fetch";
 import type { CliEvent, Envelope, RunOptions, StreamHandle, Transport } from "./transport";
-import { RemoteError } from "./errors";
+import { RemoteError, TIMEOUT_MESSAGE } from "./errors";
 import { parseNdjsonStream } from "./ndjson";
 import { isDroppedConnection, onlyReads, sendRead } from "./reads";
 import { createPinnedFetch, getPinnedHttpNative, normalizeFingerprint } from "./tls";
@@ -268,7 +268,7 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
         if (err instanceof RemoteError) {
           remoteErr = err;
         } else if (timedOut) {
-          remoteErr = new RemoteError("TIMEOUT", `Request timed out after ${timeoutMs}ms`);
+          remoteErr = new RemoteError("TIMEOUT", TIMEOUT_MESSAGE);
         } else if (externalSignal?.aborted || err.name === "AbortError") {
           remoteErr = new RemoteError("ABORTED", "Request aborted");
         } else {
@@ -402,10 +402,7 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
           if (err instanceof RemoteError) {
             remoteErr = err;
           } else if (timedOut) {
-            remoteErr = new RemoteError(
-              "TIMEOUT",
-              `Stream timed out waiting for initial event (${initialTimeoutMs}ms)`
-            );
+            remoteErr = new RemoteError("TIMEOUT", TIMEOUT_MESSAGE);
           } else if (isCancelled || externalSignal?.aborted || err.name === "AbortError") {
             remoteErr = new RemoteError("ABORTED", "Stream aborted");
           } else {

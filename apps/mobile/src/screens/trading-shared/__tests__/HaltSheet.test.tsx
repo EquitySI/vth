@@ -4,7 +4,7 @@ import type { LiveAccount } from "../../../design/contract/overview";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { IDLE_HALT, type HaltModel } from "../haltModel";
 import { HaltSheet } from "../HaltSheet";
-import type { RemoteErrorKind } from "../../../api/errors";
+import { TIMEOUT_MESSAGE, type RemoteErrorKind } from "../../../api/errors";
 
 const ASKING: HaltModel = { phase: "asking", key: "fake:main", error: null };
 const SENDING: HaltModel = { phase: "sending", key: "fake:main", error: null };
@@ -59,6 +59,16 @@ describe("HaltSheet", () => {
     expect(screen.getByText(/may still be trading/)).toBeTruthy();
     await fireEvent.press(button(/^Try again$/));
     expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["en", "The halt of fake:main is not confirmed", "The PC did not answer in time. The PC did not confirm the halt, so it may still be trading. If it keeps failing, halt it at the PC."],
+    ["vi", "Chưa xác nhận được Halt của fake:main", "PC không trả lời kịp. PC chưa xác nhận Halt nên tài khoản có thể vẫn đang giao dịch. Nếu vẫn không được, hãy Halt tại PC."],
+  ] as const)("says in words that the PC took too long, and that the halt is not confirmed (%s)", async (locale, title, text) => {
+    const error: ErrorView = { code: "TIMEOUT", message: TIMEOUT_MESSAGE, problems: [], retryable: true, command: null };
+    await renderIn(<HaltSheet model={{ phase: "failed", key: "fake:main", error }} account={SANDBOX} onCancel={jest.fn()} onConfirm={jest.fn()} />, "light", locale);
+    expect(screen.getByText(title)).toBeTruthy();
+    expect(screen.getByText(text)).toBeTruthy();
   });
 
   // Every way a request can fail, and what the sheet may claim about the halt.

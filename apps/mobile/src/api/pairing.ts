@@ -1,4 +1,4 @@
-import { RemoteError, UNPAIRED_MESSAGE } from "./errors";
+import { RemoteError, TIMEOUT_MESSAGE, UNPAIRED_MESSAGE } from "./errors";
 import { detailsOf, formatBaseUrl, networkError, readJson, selectFetch } from "./http";
 import { sendRead } from "./reads";
 import { normalizeFingerprint } from "./tls";
@@ -170,7 +170,7 @@ export async function me(
       throw err;
     }
     if (timedOut) {
-      throw new RemoteError("TIMEOUT", "Request to me timed out");
+      throw new RemoteError("TIMEOUT", TIMEOUT_MESSAGE);
     }
     throw networkError(err, "Failed to reach server");
   } finally {

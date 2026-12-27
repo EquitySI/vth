@@ -4,7 +4,7 @@
  * lower-case hex characters; the app keeps that pin in the secure pairing store.
  */
 
-import { CERTIFICATE_MESSAGE, RemoteError } from "./errors";
+import { CERTIFICATE_MESSAGE, RemoteError, TIMEOUT_MESSAGE } from "./errors";
 
 export const FINGERPRINT_HEX_LENGTH = 64;
 
@@ -121,7 +121,7 @@ function mapNativeError(error: unknown): unknown {
     return abortError();
   }
   if (code === "ERR_TIMEOUT") {
-    return new RemoteError("TIMEOUT", "The PC did not answer in time");
+    return new RemoteError("TIMEOUT", TIMEOUT_MESSAGE);
   }
   return error;
 }

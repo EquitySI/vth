@@ -135,6 +135,7 @@ export const trading: Readonly<Record<string, string>> = {
   // accounts: cards and loading
   "The accounts did not load": "Không tải được danh sách tài khoản",
   "The accounts could not be refreshed": "Không làm mới được danh sách tài khoản",
+  "The PC did not answer in time.": "PC không trả lời kịp.",
   "The PC did not answer.": "PC không trả lời.",
   "Details": "Chi tiết",
   "Show {n} account": "Xem {} tài khoản",

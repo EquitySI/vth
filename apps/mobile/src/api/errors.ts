@@ -24,6 +24,9 @@ export const CERTIFICATE_MESSAGE =
 /** A request with the token of a pairing that the PC ended, or that was forgotten on this device. */
 export const UNPAIRED_MESSAGE = "This device was unpaired on the computer. Pair it again.";
 
+/** A request, or the first word of an answer, took too long. A page that changes something says that it is not confirmed. */
+export const TIMEOUT_MESSAGE = "The PC did not answer in time.";
+
 export class RemoteError extends Error {
   constructor(
     public kind: RemoteErrorKind,
