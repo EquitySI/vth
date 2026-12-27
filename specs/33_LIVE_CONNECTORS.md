@@ -1133,9 +1133,10 @@ too, and `demo_only=False` cannot turn off what `VT_DEMO_ONLY` turned on.
 > ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 `vth live start <key> --max-order-value N [--alpha NAME --dataset ID] [--max-orders-per-bar N]
-[--poll S] [--foreground]` runs the one-shot run of section 10.1 on every bar that closes after the start,
+[--poll S] [--foreground] [--orders-checked]` runs the one-shot run of section 10.1 on every bar that closes after the start,
 in its own process, until it is stopped. `vth live status <key>` and `vth live stop <key>` read and end it. Code:
-`services/live_session.py` (the runner), `services/live_session_base.py` and `services/live_process.py` (its
+`services/live_session.py` (the runner), `services/live_wait.py` (what it does between two bars),
+`services/live_session_base.py` and `services/live_process.py` (its
 process). The dataset is kept current by `vth data follow`; the runner opens no connection of its own.
 
 - **Demo accounts only.** `require_demo_account(document)` is the one check: it proves the stored
@@ -1168,9 +1169,11 @@ process). The dataset is kept current by `vth data follow`; the runner opens no 
 - **Stopping.** `live stop` clears the request and writes `<stem>.live.stop`, which the runner looks for at every poll and with
   the two checks before each send, then waits up to 10 s. An order that is already on its way is finished and recorded; no
   other follows. The halt file, a cancel and a caller that left end the session the same way.
-- **Errors.** A bar goes on to the next only after `ORDER_CONSTRAINT`, `ORDER_REJECTED`, or
-  `VENUE_UNAVAILABLE` and `CONNECTOR_RATE_LIMITED` with nothing handed to the venue; three such bars in a row end
-  the session. Any other error, an answer that cannot be read and a bar that takes over 300 s end it. No order is
+- **Errors.** The table of 14.9 says what each error means: the session goes on, waits, settles or ends. A bar
+  that failed is over: the orders it did not send are dropped, and nothing of it is repeated. Three bars in a
+  row with `ORDER_CONSTRAINT`, `ORDER_REJECTED` or more than 300 s (`LIVE_SESSION_TIMEOUT`) end the session with
+  `LIVE_SESSION_FAILING`. A read that fails, in a decision or before one, does not count towards them: the
+  session waits, and ends with the same code when no read was good for 24 hours. No order is
   sent again. `stop.message` speaks of an order only when one of the bar was handed to the venue (the send
   journal says so). Otherwise it says that no order was sent and why the bar failed: the code, and the text of a
   check that vth made itself, without the account. The text of a venue is not copied.
@@ -1180,8 +1183,10 @@ process). The dataset is kept current by `vth data follow`; the runner opens no 
 - **Restart.** When vth or the PC restarts, the session is over and does not come back by itself:
   `live status` says `stopped` with `needs_restart: true` and code `LIVE_SESSION_INTERRUPTED`, and names
   the bar it was deciding, if any.
-- **Sign-in.** When the sign-in of an account that needs a person ends (DNSE's 8-hour trading token), the
-  session ends with `LIVE_SESSION_SIGN_IN` before the next send.
+- **Sign-in.** A start needs a live sign-in, else it is refused with `LIVE_SESSION_SIGN_IN`. When the sign-in of
+  an account that needs a person ends later (DNSE's 8-hour trading token), nothing is sent and the session
+  waits, without a limit of time and without a request to the venue. It reads the account file at every poll
+  and goes on after `vth connectors auth`. A bar that closed meanwhile is skipped.
 - **Who.** The user and every bot, with no confirmation, because no live account can be reached; a paired phone is refused. `live run`
   has the scope of 14.10. The trail and the audit rows carry the actor `live` (14.6).
 
@@ -1209,13 +1214,13 @@ stop that was asked for and 1 after any other end, and with `--ndjson` it then w
 | `LIVE_SESSION_RUNNING` | the account has a session |
 | `LIVE_SESSION_NO_EVIDENCE` | the paper evidence is missing or too short, or could not be read |
 | `LIVE_SESSION_STATE` | the account is not configured, or it or the state file cannot be read |
-| `LIVE_SESSION_SIGN_IN` | the sign-in ended |
+| `LIVE_SESSION_SIGN_IN` | a start without a live sign-in |
 | `LIVE_SESSION_HALTED` | the account is halted |
 | `LIVE_SESSION_STOPPED` | a stop was asked for |
 | `LIVE_SESSION_INTERRUPTED` | the process ended without stopping the session |
-| `LIVE_SESSION_TIMEOUT` | a bar took too long, or the process of a start did not run the session in time |
+| `LIVE_SESSION_TIMEOUT` | the process of a start did not run the session in time; as `cause` and `bar.reason`: a bar took too long |
 | `LIVE_SESSION_CLOCK` | the clock went back, or a bar is later than it or too old at the send |
-| `LIVE_SESSION_FAILING` | three bars in a row failed |
+| `LIVE_SESSION_FAILING` | three bars in a row failed, or the venue gave no good answer for 24 hours |
 | `LIVE_SESSION_ERROR` | an error the runner cannot classify |
 
 The rules `LIV-R1` to `LIV-R5` (one bar at most once; nothing after a stop; nothing when the check
@@ -1224,13 +1229,13 @@ refuses; one runner; stop on the unknown) are named in `services/live_session.py
 
 ### 14.9 A session that runs around the clock (demo accounts only, CCR-33-12)
 
-> The state is built (FINAL-5701, #1205): the files, the error table, the pauses and what `live status`
-> shows. So is the settling of an order without an answer (FINAL-5702, #1206, CCR-33-14). Nothing uses
-> the request, the journal, the table, the pauses or the settling yet: the runner of 14.8 behaves
-> as before until the packages named in the rules below. Demo accounts only, as in 14.8; no limit is
-> loosened ([D-146](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+> Built: the files, the error table, the pauses and what `live status` shows (FINAL-5701, #1205), the
+> settling of an order without an answer (FINAL-5702, #1206, CCR-33-14), the process of its own and its
+> standing request (FINAL-5703, #1207), the waiting and the comeback of the runner (FINAL-5704, #1208).
+> Nothing starts a session again by itself yet; the rules below name the packages that are missing. Demo
+> accounts only, as in 14.8; no limit is loosened ([D-146](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
-Once built, a session that a person started once keeps trading through the end of a chat, a crash, a
+Once all of it is built, a session that a person started once keeps trading through the end of a chat, a crash, a
 restart and a network fault. It never sends an order twice, and it tells the person when it waits,
 returns or stops.
 
@@ -1314,15 +1319,51 @@ of a proved demo account what became of each id, by `find_order` (5.3) and by re
 |---|---|---|
 | `VENUE_UNAVAILABLE`, `CONNECTOR_RATE_LIMITED` | wait, `VENUE` | settle |
 | `CONNECTOR_AUTH_REQUIRED`, `CONNECTOR_AUTH_FAILED`, `CONNECTOR_CHALLENGE_EXPIRED` | wait, `SIGN_IN` | wait, `SIGN_IN`, then settle |
-| `ORDER_UNKNOWN`, `LIVE_SESSION_TIMEOUT` (a bar over its time) | settle | settle |
+| `ORDER_UNKNOWN`, `LIVE_SESSION_TIMEOUT` (a bar over its time) | settle; three bars over their time in a row end the session | the same |
 | `ORDER_CONSTRAINT`, `ORDER_REJECTED` | go on; three such bars in a row end the session, as in 14.8 | the same |
 | `CONNECTOR_HALTED`, `ORDER_DUPLICATE`, `CONNECTOR_CONFIG`, every other `LIVE_SESSION_*`, every other code or exception | end | end |
+
+**Between two bars** (`services/live_wait.py`). The runner makes its reads before it claims a bar, and
+only these are repeated (`LIV-R15`):
+
+1. **The sign-in**, from the account file. Without a live one it waits, reason `SIGN_IN`: nothing is asked of
+   the venue. A sign-in that the venue refused counts as ended until a newer one is stored.
+2. **The orders without a known result.** While there is one, the reason is `SETTLING` and `settle` asks for it.
+   That is so at every start, after every order without an answer and after every bar that was cut off. The
+   rest of that bar's orders is dropped.
+3. **The account**, one signed read. When it fails the reason is `VENUE`, and it is read again after the pauses
+   of `LIV-R9`. An amount that is no number is no good read.
+
+Then the bar is claimed and decided once, when it is still the newest and at most two intervals old; the
+next decision starts from the account's real positions. Else it is skipped. After the claim nothing is
+repeated: a read that fails inside the decision makes the bar `failed`, and the runner waits.
+
+- **No feed.** When no bar came for three intervals and `vth data follow --list` does not show the feed of
+  the dataset at work, the reason is `FEED`. A list that cannot be read counts as no feed. A night or a
+  weekend with a running feed stays `running`.
+- **24 hours.** A good read starts the count again. The count is kept in the process, so a comeback starts
+  it again too.
+- **An answer that is not clear** ends the session with `LIVE_SESSION_UNSETTLED`. A person looks at the venue and
+  starts it with `--orders-checked`, which writes a `settled` line, `by_person`, for each open id, under the
+  runner lock. Only a person at a terminal has this option: a script, a bot and a child process are refused
+  with `BOT_FORBIDDEN`. No terminal can be proved on Windows, so the option is refused there.
+- **Halt** ends the session and clears the request, also while it waits. After `connectors resume` a person or
+  a bot starts it again.
+- While it waits, the stop file, the halt file, the clock and the demo check are looked at every 5 s or
+  oftener.
+
+**A comeback.** `live_session.start(..., comeback=True)` goes on with the standing request. It takes the
+runner lock, removes an old stop file, and only then reads the request; it leaves when that does not say
+`running`. It runs the stored plan and options, not those of its caller, and checks the demo account, the caps,
+the halt file and the paper evidence again. The bar on disk and every bar that exists stay history. The
+session keeps its id, its start and its counts, and `back.count` rises. A sign-in may be missing: it then
+waits for it. No command uses the comeback yet.
 
 **What `live status` shows.** `vt.live.session.v1` has three more keys and one more state:
 
 | Key | Value |
 |---|---|
-| `wanted` | true while the standing request says `running`; false without a request, so false for every session of 14.8 today |
+| `wanted` | true while the standing request says `running`; false without a request |
 | `wait` | null unless the state is `waiting`, then `{reason, since, next_try, message}`; `reason` is `VENUE`, `SIGN_IN`, `SETTLING`, `FEED` or `RESTART` |
 | `back` | `{count, last_at}`: how often the session came back by itself, and when it last did |
 
@@ -1339,37 +1380,40 @@ state is worked out from the files, the lock and whether a supervisor is alive:
 | free | none | none, `running`, `stopped` | `none`, `stopped` with `needs_restart`, `stopped` |
 
 There is no supervisor yet, so no session shows the reason `RESTART`. There are two more codes. Nothing
-gives the first one yet; settling gives the second:
+gives the first one yet:
 
 | Code | When |
 |---|---|
 | `LIVE_SESSION_CRASHING` | the session crashed 5 times in 60 minutes and does not come back |
-| `LIVE_SESSION_UNSETTLED` | an order without an answer could not be settled |
+| `LIVE_SESSION_UNSETTLED` | the venue's answer about an order without an answer is not clear; `--orders-checked` |
 
 A session tells its caller of each change with one value: `Change(kind, account, at, message, code,
-reason)`, where `kind` is `waiting`, `back` or `stopped`.
+reason)`, where `kind` is `waiting`, `back` or `stopped`. `start(..., on_change=...)` hands them over in order,
+from a thread of its own: a callback that fails or hangs does not touch the session. A longer wait for the
+same reason is one change.
 
 **The rules.** `LIV-R1` to `LIV-R5` (14.8) stay as they are. "Table" is a test over every case, "property"
 one over drawn cases, their number from `LOGIC_CASES`. The tests of `LIV-R7` to `LIV-R9` are in
-`tests/python/test_live_state.py`, those of `LIV-R11` to `LIV-R13` in `tests/logic/test_live_settle_rules.py`
-([Spec 43](43_LOGIC_PROOF.md) section 3.8).
+`tests/python/test_live_state.py`, those of `LIV-R6` and `LIV-R16` in `tests/cli/test_live_process.py`, those of
+`LIV-R11` to `LIV-R13` in `tests/logic/test_live_settle_rules.py`, and those of `LIV-R10`, `LIV-R14`, `LIV-R15` and
+`LIV-R19` in `tests/logic/test_live_session_rules.py` ([Spec 43](43_LOGIC_PROOF.md) sections 3.8 and 3.11).
 
 | ID | Rule | Allowed | Refused | Check | State |
 |---|---|---|---|---|---|
-| `LIV-R6` | A signal, a crash or a reboot never changes the standing request. Only `live start`, `live stop` and a final end do. | running, SIGTERM at 10:00: `wanted` stays `running`, 0 orders after the signal | SIGTERM writes `wanted: stopped`; or a final end `LIVE_SESSION_HALTED` leaves `running` | `test_liv_r6_only_a_person_or_a_final_end_clears_the_request` | planned, FINAL-5703 (#1207) |
+| `LIV-R6` | A signal, a crash or a reboot never changes the standing request. Only `live start`, `live stop` and a final end do. | running, SIGTERM at 10:00: `wanted` stays `running`, 0 orders after the signal | SIGTERM writes `wanted: stopped`; or a final end `LIVE_SESSION_HALTED` leaves `running` | `test_liv_r6_only_a_person_or_a_final_end_clears_the_request` | built, FINAL-5703 (#1207) |
 | `LIV-R7` | Every combination of request, runner state, lock and supervisor gives exactly one shown state. | request `running`, lock free, supervisor alive: `waiting`, reason `RESTART` | the same files shown as `running`; or a combination without an answer | table: `test_liv_r7_every_combination_has_one_state` | built, FINAL-5701 (#1205) |
 | `LIV-R8` | Every error code gives one action: go on, wait, settle or end. A code that is not in the table ends the session. | `VENUE_UNAVAILABLE`, nothing handed over: wait. The same code with 1 order handed over: settle | `SOMETHING_NEW`: wait or go on | table and property: `test_liv_r8_an_unknown_code_ends` | built, FINAL-5701 (#1205) |
 | `LIV-R9` | Pauses between failed reads are 5, 10, 20, 40, 80, 160, 300, 300 ... s, or the venue's `retry_after` when it is longer, at most 900 s. 24 h after the first failed read the session ends. | 4th failure in a row: 40 s; `retry_after` 120: 120 s; a good read at 23 h 59 min: the count starts again | a pause of 0 s; `retry_after` 5,000: 5,000 s; still trying after 24 h | property: `test_liv_r9_the_pauses_and_the_end` | built, FINAL-5701 (#1205) |
-| `LIV-R10` | No bar is decided while an order of the runner has no known result. | 5 orders sent, 5 known: the next bar is decided | 4 known, 1 `ORDER_UNKNOWN`: the next bar is decided | property with crashes, TLA+: `test_liv_r10_nothing_new_before_every_answer` | planned, FINAL-5704 (#1208) |
+| `LIV-R10` | No bar is decided while an order of the runner has no known result. | 5 orders sent, 5 known: the next bar is decided | 4 known, 1 `ORDER_UNKNOWN`: the next bar is decided | property with crashes, TLA+: `test_liv_r10_nothing_new_before_every_answer` | built, FINAL-5704 (#1208) |
 | `LIV-R11` | `not_at_venue` needs two answers "no such order", the first at least 90 s after the send journal line and the second at least 10 s after the first. An error is not an answer. | sent 10:00:00, "no such order" at 10:01:30 and 10:01:40: settled | answers at 10:00:20 and 10:00:30; or one answer and one timeout: settled | property: `test_liv_r11_absence_needs_two_late_answers` | built, FINAL-5702 (#1206) |
 | `LIV-R12` | Settling sends GET requests only. | 1 unknown order: 2 GET, 0 other requests | 1 POST or DELETE | property: `test_liv_r12_settling_only_reads` | built, FINAL-5702 (#1206) |
 | `LIV-R13` | A venue that keeps no client id is asked by content (symbol, side, quantity, price, not older than the send): 1 match is the order, 0 is "no such order", 2 or more is `unclear`. | BUY 100 at 25,000 sent; one unnamed order BUY 100 at 25,000 at the venue: found | two such orders: one of them is taken | table: `test_liv_r13_one_match_or_no_answer` | built, FINAL-5702 (#1206) |
-| `LIV-R14` | A `client_order_id` is handed to the venue at most once, over every wait, crash and comeback. | crash after order 3 of 5, comeback: ids 1 to 3 once each, ids 4 and 5 never, the next bar gets new ids | id 3 or id 4 is sent by the comeback | property with crashes, TLA+: `test_liv_r14_an_id_goes_out_once` | planned, FINAL-5704 (#1208) |
-| `LIV-R15` | Only reads are repeated, and only before the bar is claimed. After a wait a bar is decided only when it is the newest and at most two intervals old. | bars of 1 h, bar 10:00, venue back at 10:25: decided once | venue back at 11:01 with bar 11:00 there: bar 10:00 decided; or a claimed bar decided again | property: `test_liv_r15_a_wait_never_decides_a_bar_late` | planned, FINAL-5704 (#1208) |
-| `LIV-R16` | One account has one runner, however it was started, and the runner outlives the process that started it. | the starter's process group is killed: the runner decides the next bar | two starts at once: 2 runners; or the runner dies with the starter | two processes: `test_liv_r16_the_runner_outlives_its_starter` | planned, FINAL-5703 (#1207) |
+| `LIV-R14` | A `client_order_id` is handed to the venue at most once, over every wait, crash and comeback. | crash after order 3 of 5, comeback: ids 1 to 3 once each, ids 4 and 5 never, the next bar gets new ids | id 3 or id 4 is sent by the comeback | property with crashes, TLA+: `test_liv_r14_an_id_goes_out_once` | built, FINAL-5704 (#1208) |
+| `LIV-R15` | Only reads are repeated, and only before the bar is claimed. After a wait a bar is decided only when it is the newest and at most two intervals old. | bars of 1 h, bar 10:00, venue back at 10:25: decided once | venue back at 11:01 with bar 11:00 there: bar 10:00 decided; or a claimed bar decided again | property: `test_liv_r15_a_wait_never_decides_a_bar_late` | built, FINAL-5704 (#1208) |
+| `LIV-R16` | One account has one runner, however it was started, and the runner outlives the process that started it. | the starter's process group is killed: the runner decides the next bar | two starts at once: 2 runners; or the runner dies with the starter | two processes: `test_liv_r16_the_runner_outlives_its_starter` | built, FINAL-5703 (#1207) |
 | `LIV-R17` | A session comes back only while its request says `running` and it crashed fewer than 5 times in 60 minutes. | 4 crashes in 60 min: it comes back | the 5th crash in 60 min: it comes back; or a request `stopped`: it comes back | property: `test_liv_r17_when_a_session_comes_back` | planned, FINAL-5706 (#1210) |
 | `LIV-R18` | After `live stop` has answered, no runner of that request sends anything, also when a comeback was under way. | stop at 10:00:00.000, comeback begins at 10:00:00.001: 0 orders | the comeback takes the lock and decides a bar | property with crashes: `test_liv_r18_stop_wins_over_a_comeback` | planned, FINAL-5706 (#1210) |
-| `LIV-R19` | Without a live sign-in nothing is sent. The session waits, and goes on after the person signed in. | token ends 16:30, code entered 16:45: waiting 15 min, 0 orders, then the next bar is decided | an order at 16:31; or the session is over at 16:30 | property: `test_liv_r19_no_sign_in_no_order` | planned, FINAL-5704 (#1208) |
+| `LIV-R19` | Without a live sign-in nothing is sent. The session waits, and goes on after the person signed in. | token ends 16:30, code entered 16:45: waiting 15 min, 0 orders, then the next bar is decided | an order at 16:31; or the session is over at 16:30 | property: `test_liv_r19_no_sign_in_no_order` | built, FINAL-5704 (#1208) |
 | `LIV-R20` | Each change to waiting, back or stopped tells the person once. | venue away 10:00 to 10:12: one waiting alert at 10:05, one back alert | 12 minutes with 8 failed reads: 8 alerts; or a stop without an alert | property: `test_liv_r20_one_alert_for_each_change` | planned, FINAL-5705 (#1209) |
 | `LIV-R21` | On a venue without MARKET orders the session sends LIMIT at the bar's close, a BUY rounded up to the tick and a SELL down. The value at that price is within every cap. | close 25,040, tick 100, qty 100, cap 2,510,000: BUY LIMIT 25,100, value 2,510,000: sent | the same with cap 2,509,999: sent; or BUY at 25,000 | property: `test_liv_r21_the_price_and_the_cap` | planned, FINAL-5708 (#1212) |
 | `LIV-R22` | A new bar is decided only when every earlier order of the runner is final. An open one is cancelled once, and the bar is skipped when it is still open. | open BUY 100, cancel, `CANCELED`: position 0 is read, the bar is decided | cancel sent, order still `NEW`: the bar is decided | property: `test_liv_r22_no_order_rests_under_a_new_decision` | planned, FINAL-5708 (#1212) |

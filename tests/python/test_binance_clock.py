@@ -30,7 +30,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from tests.cli.test_live_session import World, _clean, world  # noqa: F401  (fixtures)
+from tests.cli.test_live_session import HOUR, World, _clean, world  # noqa: F401  (fixtures)
 from vector_trading.connectors.errors import ConnectorError
 from vector_trading.connectors.models import (
     ConnectorConfig,
@@ -556,22 +556,34 @@ def test_a_session_decides_the_next_bar_after_one_slow_time_request(
     assert shown["state"] == "running", shown["stop"]
     assert shown["counts"] == {"decided": 3, "skipped": 0, "failed": 0, "orders": 3, "errors": 0}
     assert world.epochs() == [int(bar.timestamp()) for bar in (first, second, third)]
-    assert seen == [3]  # two for the second bar, one for the third
+    # The account is read before each bar over a connection of its own, and each connection measures
+    # the clock: two for the read before the second bar, then one for each of the other three.
+    assert seen == [5]
     assert world.stop()["stop"]["code"] == "LIVE_SESSION_STOPPED"
 
 
-def test_a_session_goes_on_after_a_bar_whose_clock_could_not_be_measured(
+def test_a_session_waits_for_a_clock_that_could_not_be_measured_and_decides_the_bar_once(
     world: World,  # noqa: F811
 ) -> None:
+    """The read before the bar fails, so the bar is not claimed yet. It is decided after the wait,
+    as the newest bar and at most two intervals old, and no order leaves while the session waits."""
+    sent: list[tuple[Any, datetime, timedelta]] = []
+
+    def on_request(request: httpx.Request) -> None:
+        if request.method == "POST":
+            newest = world.bars[-1]
+            sent.append((world.status()["wait"], newest, world.clock() - newest))
+
+    world.on_request = on_request
     world.start()
     delay_time(world, (6.0, 0.0), (6.0, 0.0), (6.0, 0.0))
-    failed = bar_of(world)
-    assert world.status()["bar"]["reason"] == "VENUE_UNAVAILABLE"
-    assert world.sends() == []
-    good = bar_of(world)
+    first, second = bar_of(world), bar_of(world)
     shown = world.status()
-    assert (shown["state"], shown["counts"]["failed"]) == ("running", 1)
-    assert world.epochs() == [int(good.timestamp())] and failed < good
+    assert (shown["state"], shown["counts"]["failed"]) == ("running", 0)
+    assert world.told()[:2] == [("waiting", "VENUE"), ("back", "VENUE")]
+    assert world.epochs() == [int(first.timestamp()), int(second.timestamp())]
+    assert [(wait, bar) for wait, bar, _ in sent] == [(None, first), (None, second)]
+    assert all(age <= 2 * HOUR for _, _, age in sent)
     world.stop()
 
 

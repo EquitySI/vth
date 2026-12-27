@@ -38,7 +38,7 @@ from tests.cli.test_live_session import (  # noqa: F401 - _clean is a fixture of
 from vector_trading import _core
 from vector_trading.connectors.service import AccountRef
 from vector_trading.errors import CancelledError, ConfigError
-from vector_trading.services import follows, live_process, live_session, live_session_base
+from vector_trading.services import follows, live, live_process, live_session, live_session_base
 from vector_trading.services.live_want import Want
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -193,9 +193,14 @@ def test_liv_r6_only_a_person_or_a_final_end_clears_the_request(events: list[str
         def on_request(request: httpx.Request) -> None:
             if now["dies"]:
                 raise Died
-            if now["breaks"] and request.method == "POST":
-                raise RuntimeError  # an order without an answer: the session does not go on
 
+        async def run_live(*args: Any, **kwargs: Any) -> Any:
+            if now["breaks"]:
+                raise RuntimeError  # nobody knows this error: the session does not go on
+            return await real_run(*args, **kwargs)
+
+        real_run = live.run_live
+        patch.setattr(live, "run_live", run_live)
         # A process dies here, never the PC: what was written is there without a sync, and a busy
         # disk does not decide how long the test takes.
         patch.setattr(os, "fsync", lambda number: None)
@@ -278,6 +283,32 @@ def test_liv_r6_only_a_person_or_a_final_end_clears_the_request(events: list[str
             begin()
         world.cancel.cancel()
         until(lambda: bool(over))
+
+
+def test_a_send_that_raises_is_settled_and_the_session_goes_on() -> None:
+    """The POST ends with an error nobody knows, so the order may be at the venue: it is asked for
+    by reading, sent once, and the request goes on saying ``running``."""
+    with a_world() as world:
+        Want(world.home, REF, clock=world.clock).ask_running(
+            world.options(),
+            live_session_base.make_plan(world.settings, KEY, world.options(), world.clock()),
+            "user",
+        )
+        real = world.handler
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            answer = real(request)
+            if request.method == "POST" and len(world.sends()) == 1:
+                raise RuntimeError
+            return answer
+
+        world.handler = handler  # type: ignore[method-assign]
+        ended = world.play("02:30")
+        assert len(world.sends()) == len(set(world.sends())) == len(world.hours()) == 3
+        assert (ended["counts"]["failed"], ended["counts"]["decided"]) == (1, 2)
+        assert ("waiting", "SETTLING") in world.told() and ("back", "SETTLING") in world.told()
+        assert (world.files.read() or {})["stop"]["code"] == "LIVE_SESSION_STOPPED"
+        assert want_of(world)["wanted"] == "running"
 
 
 @pytest.mark.parametrize("newer", [False, True], ids=["a stop", "a newer request"])

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the money rules of the simulator (PROOF-00d) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704), the money rules of the simulator (PROOF-00d) |
 | **Code** | `logic.json`, `crates/vt-core/logic.json`, `crates/vt-core/tests/logic_*.rs`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -20,9 +20,9 @@ look for the case nobody thought of.
 | Lean 4 proof | a model of the code keeps the rule for **every** input | `proofs/lean/Exec/` |
 | Shared cases | the model and the real code give the same answer to 200,000 fresh cases, so the proof is about this code | `tests/logic/exec_cases.py`, `exec_adapter.py`, `proofs/lean/Main.lean` |
 | Saved answers | 500 of these cases with the answers of the proved model, compared with the code in every `pytest` run, without Lean | `tests/logic/saved/exec.jsonl` |
-| TLA+ model | a model of the run keeps the rule in **every** order of its steps, crashes, refusals and reruns, in a small and a larger world | `proofs/tla/Exec.tla`, `ExecRules.tla` |
-| Recorded runs | the model accepts what the real runtime did in 49 runs, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla` |
-| Saved runs | these runs, compared with the code in every `pytest` run, without a TLA+ checker | `tests/logic/saved/exec_run/` |
+| TLA+ model | a model of the run keeps the rule in **every** order of its steps, crashes, refusals and reruns, in a small and a larger world | `proofs/tla/Exec.tla`, `ExecRules.tla`; `LiveSession.tla` |
+| Recorded runs | the model accepts what the real code did, 49 runs of the execution runtime and 37 of the live session, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla`; `tests/logic/live_world.py`, `proofs/tla/LiveSessionRun.tla` |
+| Saved runs | these runs, compared with the code in every `pytest` run, without a TLA+ checker | `tests/logic/saved/exec_run/`, `live_session/` |
 | Property test in Rust | the same for the money rules of the core, over the numbers of one file | `crates/vt-core/tests/logic_*.rs`, `vector_trading/extensions/logic/ranges.json` |
 | Planted faults | a deliberate mistake in the code is noticed, at least one per rule that holds | `faults` in both manifests |
 
@@ -274,6 +274,43 @@ What the rules mean here:
 
 Not covered: a missing price, or one that is NaN or 0; the pause after a daily loss, which also sets every
 weight to 0; fills at another price than that of the decision; infinite weights and weights above a million.
+
+### 3.11 A live session that waits
+
+| ID | Rule |
+|---|---|
+| `LIV-R6` | A signal, a crash or a reboot never changes the standing request. Only `live start`, `live stop` and a final end do. |
+| `LIV-R10` | No bar is decided while an order of the runner has no known result. |
+| `LIV-R14` | A `client_order_id` is handed to the venue at most once, over every wait, crash and comeback. |
+| `LIV-R15` | Only reads are repeated, and only before the bar is claimed. After a wait a bar is decided only when it is the newest and at most two intervals old. |
+| `LIV-R16` | One account has one runner, however it was started, and the runner outlives the process that started it. |
+| `LIV-R19` | Without a live sign-in nothing is sent. The session waits, and goes on after the person signed in. |
+
+The code is that of [Spec 33](33_LIVE_CONNECTORS.md) sections 14.8 and 14.9. The tests of LIV-R6 and LIV-R16 are in
+`tests/cli/test_live_process.py`, the others in `tests/logic/test_live_session_rules.py`.
+
+**The world.** `tests/logic/live_world.py` runs the real runner with its real state file, session journal, standing
+request and lock. The connector service, the decision, the dataset, the clock and the feed list are ports. A story
+says at which call of a port the process dies, before or after it or in the middle of a journal line; which request
+gets no answer, is refused, hangs, or is lost; when the venue is away and when the sign-in ends and returns; and how
+late the PC wakes from a sleep. A process that died comes back with `comeback=True`. The rules are judged by what
+the venue saw and what was on disk, never by what the session says of itself, and after the trouble each later bar
+must be decided with every order known: a session that does nothing breaks no "never". Besides the drawn stories,
+five of them die at every single step, once and twice.
+
+**The model.** `proofs/tla/LiveSession.tla` holds LIV-R10 and LIV-R14: one action is one write of a file or one
+request, so the process can die between any two. The small world has 2 bars of 2 orders and 2 bad things, the larger
+one 3 of each. The sign-in, the feed and the age of a bar are not part of it.
+
+- `ClaimFirst` and `LookSent` protect LIV-R14 together: with one of them off the other still holds, so the gate turns
+  off both.
+- The service of the stories is scripted, and would hand an id to the venue as often as it is told. A test compares
+  its answers with those of the real one, and another shows that the real decision drops the rest of its bar.
+- LIV-R6 runs real sessions in threads, with real time: a case takes about 0.4 s, so the gate draws 500 cases for it
+  and not 100,000. LIV-R16 is one story with real processes.
+
+Not covered: a real venue; a wait of hours in real time; a power cut, after which a disk can lack what was synced; a
+PC that sleeps in the middle of a request; and a change of the account file between the last look and the send.
 
 ## 4. The gate
 
