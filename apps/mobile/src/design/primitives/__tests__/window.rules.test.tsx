@@ -3,7 +3,7 @@ import { act, fireEvent, screen } from "@testing-library/react-native";
 import { setWidth } from "../../../screens/app-shell/__tests__/width";
 import { HaltSheet } from "../../../screens/trading-shared/HaltSheet";
 import { BottomSheet, Button, Dialog, GroupList, OneWindow, Text, TextField } from "..";
-import { SECOND_TAP_MS, SHOWN_AT_LATEST_MS, SYSTEM_MOTION_MS } from "../moments";
+import { SHOWN_AT_LATEST_MS, SYSTEM_MOTION_MS } from "../moments";
 import { duration } from "../../tokens/tokens";
 import { fingerOn, onTheClock, touch } from "./clock";
 import { noop, renderIn, wrap } from "./harness";
@@ -15,6 +15,9 @@ jest.unmock("../moments");
 
 const KEY = "fake:main";
 type Os = "ios" | "android";
+
+/** The time of a double tap as the rule says it: not read from the code, so a shorter one there is noticed. */
+const DOUBLE_TAP_MS = 500;
 
 /** Android moves a window for 200 ms, and the app sees nothing of it. */
 const ANDROID_MOVES = 200;
@@ -62,7 +65,7 @@ describe.each<[Os, number]>([["ios", 390], ["ios", 1024], ["android", 390], ["an
         const tap = await finger(`Halt ${KEY}`);
         await pass(held);
         await tap.up();
-        if (onConfirm.mock.calls.length !== (down >= Math.max(moves, SECOND_TAP_MS) ? 1 : 0)) {
+        if (onConfirm.mock.calls.length !== (down >= Math.max(moves, DOUBLE_TAP_MS) ? 1 : 0)) {
           wrong.push(`${down} ms, held ${held} ms: ${onConfirm.mock.calls.length}`);
         }
         await view.unmount();
@@ -103,7 +106,7 @@ describe.each<[Os, number]>([["ios", 390], ["ios", 1024], ["android", 390], ["an
     await all();
     expect(did).not.toHaveBeenCalled();
     expect(reaches()).toBe("box-only");
-    await pass(SECOND_TAP_MS);
+    await pass(DOUBLE_TAP_MS);
     await all();
     expect(did.mock.calls.flat()).toEqual(["made", "picked", "closed"]);
     expect(reaches()).toBe("auto");
@@ -130,7 +133,7 @@ describe("where nothing slides", () => {
       await (await finger(`Halt ${KEY}`)).up();
     }
     expect(onConfirm).not.toHaveBeenCalled();
-    await pass(SECOND_TAP_MS);
+    await pass(DOUBLE_TAP_MS);
     await (await finger(`Halt ${KEY}`)).up();
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
@@ -142,7 +145,7 @@ describe("where nothing slides", () => {
     const button = screen.getByRole("button", { name: `Halt ${KEY}` });
     await fireEvent(button, "responderGrant", touch);
     await fireEvent(button, "responderTerminate", touch);
-    await pass(SECOND_TAP_MS);
+    await pass(DOUBLE_TAP_MS);
     await fireEvent.press(button);
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
@@ -150,7 +153,7 @@ describe("where nothing slides", () => {
   it("HALT-R5 the press of a screen reader, which has no beginning, halts after that moment", async () => {
     const onConfirm = jest.fn();
     await renderIn(halt(onConfirm));
-    await pass(SECOND_TAP_MS - 1);
+    await pass(DOUBLE_TAP_MS - 1);
     await fireEvent.press(screen.getByRole("button", { name: `Halt ${KEY}` }));
     expect(onConfirm).not.toHaveBeenCalled();
     await pass(1);
@@ -178,13 +181,13 @@ it("HALT-R5 a question that takes the place of a sheet, and each step of a sheet
   await view.rerender(wrap(<OneWindow>{step("second")}</OneWindow>));
   await pass(200);
   await tap("Create");
-  await pass(SECOND_TAP_MS);
+  await pass(DOUBLE_TAP_MS);
   await tap("Create");
   await view.rerender(wrap(<OneWindow>{question}</OneWindow>));
   await pass(200);
   await tap("Add it");
   expect(did.mock.calls.flat()).toEqual(["first", "second"]);
-  await pass(SECOND_TAP_MS);
+  await pass(DOUBLE_TAP_MS);
   await tap("Add it");
   expect(did.mock.calls.flat()).toEqual(["first", "second", "added"]);
 });
@@ -198,7 +201,6 @@ it("HALT-R5 an Android window that never says it is shown takes taps in the end"
   expect(onConfirm).toHaveBeenCalledTimes(1);
 });
 
-it("the moments are long enough for a double tap and for Android's motion", () => {
-  expect(SECOND_TAP_MS).toBeGreaterThanOrEqual(500);
+it("HALT-R5 the wait is longer than Android's motion", () => {
   expect(SYSTEM_MOTION_MS).toBeGreaterThan(ANDROID_MOVES);
 });
