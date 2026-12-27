@@ -71,6 +71,7 @@ const LABEL: Record<string, string> = {
   skipped: "Steps skipped",
   bot: "Agent",
   schedule: "Schedule",
+  bar: "Newest bar",
 };
 
 /** The words of a fact whose value is a word of the computer's own. */
@@ -78,6 +79,15 @@ const WORDS: Record<string, Record<string, string>> = {
   environment: { LIVE: "Live", SANDBOX: "Sandbox" },
   cause: { required: "A sign-in step is pending", failed: "The stored credentials were refused", expired: "The stored session expired" },
   run_kind: { backtest: "Backtest", optimization: "Optimization", compare: "Compare", schedule: "Schedule" },
+};
+
+/** Why a live session waited. An order without a result is settled by asking the venue, so both are one wait for it. */
+const WAITED: Record<string, string> = {
+  VENUE: "The venue does not answer",
+  SETTLING: "The venue does not answer",
+  FEED: "No new bar",
+  SIGN_IN: "The account needed a sign-in",
+  RESTART: "It came back after a crash or a restart",
 };
 
 const STOPPED: Record<string, string> = {
@@ -105,7 +115,11 @@ function valueOf(alert: ActivityAlert, key: string, value: unknown): string | nu
   if (typeof value !== "string") {
     return null;
   }
-  const word = key === "reason" && alert.kind === "paper_stopped" ? STOPPED[value] : WORDS[key]?.[value];
+  if (key === "bar") {
+    return localTime(value);
+  }
+  const ofKind = { paper_stopped: STOPPED, live_session_waiting: WAITED, live_session_back: WAITED }[alert.kind as string];
+  const word = key === "reason" && ofKind ? ofKind[value] : WORDS[key]?.[value];
   return word ?? (isPlainLine(value) ? value : null);
 }
 

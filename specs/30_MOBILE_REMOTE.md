@@ -3327,6 +3327,11 @@ has a card with the newest unread alerts (6.10.2). What a person sees is in [Spe
 | an agent's event with a chat | the chat: "Answer in the chat" for a question, else "Open the chat" |
 | an agent's event with a schedule and no chat | the schedule |
 
+The app shows the line of an alert as the PC wrote it, in the person's language. A line that names a command or the code of an
+error is said in the app's own words, built from `kind` and `details` (`apps/mobile/src/features/alerts/words.ts`): the end of
+a live session, its wait for a bar, and what a scheduled run left. The Feed and Activity use the same words. The app holds a
+list of the kinds; a test compares it with the enum of `vt.alerts.list.v1.json`, so a new kind there needs its words here.
+
 **Old addresses.** Each address of the app before still opens, for a saved link or a chat may hold one: `/alerts` leads to
 Activity, `/bots` and what is under it to Agents and Schedules, `/connectors` and `/paper` to Live, and `/research`,
 `/runs`, `/alphas` and `/datasets` with what is under them to the Feed. The table is `appAddressOf` in

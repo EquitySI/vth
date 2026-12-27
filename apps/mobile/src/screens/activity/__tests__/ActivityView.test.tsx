@@ -169,10 +169,7 @@ test("every kind of an agent's event says in words what it is", () =>
     expect(rows()).toHaveLength(6);
   }));
 
-it("every alert of the computer is told in Vietnamese, to its last sentence", () => {
-  const untold = Object.values(ALERTS).flatMap(({ title, message }) => [title, message]).filter((text) => translate(text, "vi") === text);
-  expect(untold).toEqual([]);
-  expect(translate("15 of 15 steps done.", "vi")).toBe("Xong 15/15 bước.");
+it("the line of a scheduled run that failed for a refused order is Vietnamese with its reason", () => {
   const order = (reason: string) => translate(`'connectors order' of bot scout did not go through in schedule morning. ${reason}`, "vi");
   expect(order("The error is LIVE_HALTED.")).toBe("Yêu cầu giao dịch của bot scout trong lịch morning không thực hiện được. Lỗi: LIVE_HALTED.");
   for (const reason of [
@@ -185,7 +182,22 @@ it("every alert of the computer is told in Vietnamese, to its last sentence", ()
     expect(order(reason)).toBe(`Yêu cầu giao dịch của bot scout trong lịch morning không thực hiện được. ${translate(reason, "vi")}`);
     expect(translate(reason, "vi")).not.toBe(reason);
   }
-  expect(translate("The turn of bot scout in schedule morning did not start, so it did nothing. Other vth processes kept the bots busy.", "vi")).toBe(
-    "Lượt chạy của bot scout trong lịch morning không bắt đầu được nên chưa làm gì. Các tiến trình vth khác đang dùng bot.",
-  );
+});
+
+test("a live session that waits, is back or stopped: only the stop needs the person, and each says its facts", async () => {
+  const [waiting, back, stopped] = ["live_session_waiting", "live_session_back", "live_session_stopped"].map((kind) => ALERTS[kind]!);
+  expect([waiting, back, stopped].map((item) => needsYou(item!))).toEqual([false, false, true]);
+  await ways(full(listOf([waiting!, back!, stopped!])), {}, ({ t }) => {
+    expect(screen.getByText(t("3 unread, 1 needs you", "3 chưa đọc, 1 cần bạn"))).toBeTruthy();
+    expect(rows().join("\n")).toContain(t("binance-demo:main trades again", "binance-demo:main giao dịch trở lại"));
+  });
+  await opened(waiting!, ({ t }) => {
+    expect(screen.getByText(t("The venue does not answer", "Sàn không trả lời"))).toBeTruthy();
+    expect(screen.getByText(t("Newest bar", "Bar mới nhất"))).toBeTruthy();
+    expect(screen.queryByText("2026-12-06T09:00:00Z")).toBeNull();
+  });
+  await opened(stopped!, ({ t }) => {
+    expect(screen.getAllByText(t("The account is halted. Resume it on the PC, then start the session again there.", "Tài khoản đang Halt. Mở lại tài khoản trên PC rồi khởi động lại phiên ở đó.")).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/LIVE_SESSION|vth/)).toBeNull();
+  });
 });

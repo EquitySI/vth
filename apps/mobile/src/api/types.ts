@@ -659,14 +659,7 @@ export interface ConnectorFillsPage {
 
 // Alerts (Spec 30 sections 14.3 and 14.7): what happened on the PC, as the PC recorded it. The PC
 // writes the severity, the subject, the message and the link; the app only shows them.
-export type AlertKind =
-  | "live_halted"
-  | "paper_stopped"
-  | "paper_paused"
-  | "needs_sign_in"
-  | "run_finished"
-  | "run_failed"
-  | "examples_done";
+export type AlertKind = import("../design/contract/alerts").AlertKind;
 
 /** `critical` means trading stopped or a session died and a person must act. */
 export type Severity = "info" | "warning" | "critical";

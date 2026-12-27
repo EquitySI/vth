@@ -1,7 +1,7 @@
 import type { ActivityItem, ActivityList, AgentEvent, AgentEventKind } from "../../design/contract/activity";
-import { isPlainLine } from "../../design/contract/chatList";
 import type { DotTone } from "../../design/primitives";
 import { appRouteOf } from "../../features/alerts/links";
+import { alertText } from "../../features/alerts/words";
 import { APP_PLACES, accountAddress, scheduleAddress } from "../app-shell/places";
 import { chatAddress } from "../chat/context";
 import { SEVERITY_WORD } from "./facts";
@@ -56,12 +56,6 @@ function eventText({ kind, session, skill }: AgentEvent): string {
   }
 }
 
-/** What an agent's scheduled turn left as an alert: the computer's own line names the command and the error's code. */
-const SCHEDULED: [RegExp, string][] = [
-  [/a scheduled order was refused$/, "An order of this run did not go through. The schedule has its runs."],
-  [/a scheduled turn did not start$/, "The turn did nothing this time. The schedule has its runs."],
-];
-
 export interface ActivityWords {
   title: string;
   /** null: the computer's line is no plain one. */
@@ -74,11 +68,10 @@ export function wordsOf(item: ActivityItem): ActivityWords {
   if (item.type === "agent") {
     return { title: item.title, text: eventText(item), tone: EVENT_TONE[item.kind], word: EVENT_WORD[item.kind] };
   }
-  const { title, message, severity } = item;
-  const scheduled = SCHEDULED.find(([pattern]) => pattern.test(title))?.[1];
+  const { title, severity } = item;
   return {
     title,
-    text: scheduled ?? (isPlainLine(message) ? message : null),
+    text: alertText(item),
     tone: severity === "critical" ? "danger" : severity,
     word: SEVERITY_WORD[severity],
   };

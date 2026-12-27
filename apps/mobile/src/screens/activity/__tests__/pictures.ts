@@ -53,6 +53,29 @@ export const ALERTS: Record<string, ActivityAlert> = {
     severity: "warning",
     details: { run_kind: "schedule", bot: "scout", schedule: "morning", code: "BOT_BUSY" },
   }),
+  live_session_waiting: alert("al_1033", "live_session_waiting", "binance-demo:main waits", "The venue has not answered since 10:00 UTC. Nothing is sent. The session goes on by itself when it answers, and ends after 24 hours.", "/connectors?account=binance-demo:main", {
+    severity: "warning",
+    details: { account: "binance-demo:main", session: "l_5b1f0c2e", reason: "VENUE", bar: "2026-12-06T09:00:00Z" },
+  }),
+  live_session_back: alert("al_1034", "live_session_back", "binance-demo:main trades again", "The session came back at 10:12 UTC. Bars that closed meanwhile were not traded.", "/connectors?account=binance-demo:main", {
+    details: { account: "binance-demo:main", session: "l_5b1f0c2e", reason: "VENUE", bar: "2026-12-06T09:00:00Z" },
+  }),
+  live_session_stopped: alert("al_1035", "live_session_stopped", "binance-demo:main stopped", "The account is halted. Code LIVE_SESSION_HALTED. Start it again with vth live start binance-demo:main", "/connectors?account=binance-demo:main", {
+    severity: "critical",
+    details: { account: "binance-demo:main", session: "l_5b1f0c2e", code: "LIVE_SESSION_HALTED", bar: null },
+  }),
+  scheduled_command: alert("al_1038", "run_failed", "scout: a scheduled command failed", "The command of bot scout in schedule morning ended in error. The error is SCHEDULE_TIMEOUT. Read its run log on the PC.", "/bots/schedules", {
+    severity: "warning",
+    details: { run_kind: "schedule", bot: "scout", schedule: "morning", code: "SCHEDULE_TIMEOUT", run: "7c1e" },
+  }),
+  scheduled_run_cut: alert("al_1037", "run_failed", "scout: a scheduled run did not finish", "vth serve or the PC stopped before the run of bot scout in schedule morning ended. The run was cut off, or it had not begun yet. vth does not run it again: look at what it did before you run it yourself.", "/bots/schedules", {
+    severity: "warning",
+    details: { run_kind: "schedule", bot: "scout", schedule: "morning", code: "SCHEDULE_INTERRUPTED", run: "7c1f" },
+  }),
+  scheduled_code: alert("al_1036", "needs_sign_in", "okx needs your code", "The scheduled sign-in of okx:main waits for your one-time code. Open the account on the PC and enter it; orders are refused until then.", "/connectors?account=okx:main", {
+    severity: "warning",
+    details: { account: "okx:main", environment: "SANDBOX", cause: "required", run: "7c20" },
+  }),
   examples_done: alert("al_1039", "examples_done", "Examples ready", "18 of 18 steps done.", "/", { read: true, at: ago(60 * 24 * 5), details: { done: 18, failed: 0, skipped: 0 } }),
 };
 

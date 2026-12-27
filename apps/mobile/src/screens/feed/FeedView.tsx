@@ -1,11 +1,12 @@
 import { Fragment, type ReactNode } from "react";
 import type { Alert } from "../../design/contract/alerts";
 import type { FeedCardId } from "../../design/contract/appPrefs";
-import { isPlainLine, type ChatEntry, type ChatList, type ChatWork } from "../../design/contract/chatList";
+import { type ChatEntry, type ChatList, type ChatWork } from "../../design/contract/chatList";
 import type { ScreenState } from "../../design/contract/common";
 import type { Computer } from "../../design/contract/computers";
 import type { LiveAccount } from "../../design/contract/overview";
 import { own } from "../../design/i18n";
+import { alertText } from "../../features/alerts/words";
 import { Button, Columns, Dot, FloatingBar, GroupCard, GroupList, Inline, NeedsBell, Notice, PaneHint, Parts, RowMark, Screen, Section, Skeleton, Stack, Text, WorkMark, useDevice, type GroupRow } from "../../design/primitives";
 import { SEVERITY_ICON, SEVERITY_TONE, SEVERITY_WORD } from "../activity/facts";
 import { COMPUTER_STATE, ROUTE_WORDS, workWords } from "../app-shell/computers";
@@ -105,7 +106,7 @@ function alertRow(alert: Alert, now: Date, onOpen: (alert: Alert) => void): Grou
     id: alert.id,
     lead: <RowMark icon={SEVERITY_ICON[alert.severity]} tone={tone === "danger" || tone === "warning" ? tone : "info"} label={SEVERITY_WORD[alert.severity]} />,
     title: alert.subject,
-    second: isPlainLine(alert.message) ? alert.message : SEVERITY_WORD[alert.severity],
+    second: alertText({ ...alert, title: alert.subject }) ?? SEVERITY_WORD[alert.severity],
     time: shortAgo(alert.time, now),
     mark: null,
     onPress: () => onOpen(alert),
