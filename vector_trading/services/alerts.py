@@ -33,6 +33,9 @@ log = logging.getLogger("vector_trading.alerts")
 KINDS = frozenset(
     {
         "live_halted",
+        "live_session_waiting",
+        "live_session_back",
+        "live_session_stopped",
         "paper_stopped",
         "paper_paused",
         "needs_sign_in",

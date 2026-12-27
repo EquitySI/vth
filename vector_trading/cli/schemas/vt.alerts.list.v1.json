@@ -124,6 +124,9 @@
         "kind": {
           "enum": [
             "live_halted",
+            "live_session_waiting",
+            "live_session_back",
+            "live_session_stopped",
             "paper_stopped",
             "paper_paused",
             "needs_sign_in",

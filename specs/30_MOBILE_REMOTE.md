@@ -2909,7 +2909,8 @@ addresses lead to "Open this on the PC".
 
 > Built on the PC ([D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the table (14.6), `AlertStore`, the
 > commands (14.7), the phone's two rows (14.8) and the producers of `run_finished`, `run_failed`,
-> `paper_stopped`, `paper_paused`, `examples_done`, `live_halted` and `needs_sign_in`. Built: the
+> `paper_stopped`, `paper_paused`, `examples_done`, `live_halted`, `needs_sign_in` and the three
+> kinds of a live session (FINAL-5705). Built: the
 > screens (14.9, 14.10), `apps/mobile/src/screens/alerts/`. It amends M-8 (section 2) for one thing only: the
 > PC records alerts, and the app reads them while it is open. Push notifications, a cloud relay and
 > background fetch stay out (14.13). [Spec 16](16_WEB_UI.md) section 18.34 holds the screens of every
@@ -2918,7 +2919,8 @@ addresses lead to "Open this on the PC".
 ### 14.1 Goal
 
 A person away from the PC learns, the next time they open the app, what happened that may need
-them: a live account was halted, a paper session stopped or paused itself, an account needs a
+them: a live account was halted, a live session waits, is back or stopped, a paper session stopped or
+paused itself, an account needs a
 sign-in, a run finished or failed, or the examples are ready. The PC records each event once, as an
 alert, where the event happens. Every client reads the same list: the phone and the tablet through
 the gateway with their device token, the PC in its top bar, on Overview and on its Alerts page.
@@ -2929,6 +2931,9 @@ The PC sends nothing on its own; a client asks.
 | Kind | Raised when | Severity | `ref` | `link` |
 |---|---|---|---|---|
 | `live_halted` | an account's halt file is written (`connectors halt`, at the PC or from the phone, 13.2); halting an account that is already halted raises nothing | `critical` for a `LIVE` account, `warning` for a `SANDBOX` one | the account key | `/connectors?account=<key>` |
+| `live_session_waiting` | a live session has waited 5 minutes for its venue (reasons `VENUE` and `SETTLING`, which are one wait) or for the feed of its dataset (`FEED`) ([Spec 33](33_LIVE_CONNECTORS.md) section 14.9). A wait for a sign-in raises `needs_sign_in` in its place, at once | `warning` | the account key | `/connectors?account=<key>` |
+| `live_session_back` | a live session goes on after a wait that raised an alert, or came back by itself after a crash or a restart (`RESTART`). A shorter wait raises nothing, neither at its begin nor at its end | `info` | the account key | `/connectors?account=<key>` |
+| `live_session_stopped` | a live session ends and no person or bot asked for it: an error, a halt, 24 hours without the venue, or a signal that ended its process. `vth live stop`, a newer start and `Ctrl-C` on `--foreground` raise nothing | `critical` | the account key | `/connectors?account=<key>` |
 | `paper_stopped` | a paper session ends: its controls or the STOP file stopped it (`stopped`), its feed ran out of bars, as a replay does at its end (`data_end`), its command was cancelled (`cancelled`), or an error ended it (`error`) | `info` for `stopped` and `data_end`, `warning` for `cancelled`, `critical` for `error` | the session id | `/paper` |
 | `paper_paused` | the engine pauses a session after `MAX_ALPHA_ERRORS` (3) alpha errors in a row | `warning` | the session id | `/paper` |
 | `needs_sign_in` | an account needs a person to sign in again: a call needed it and a sign-in step is pending (`required`), its stored credentials were refused (`failed`), or its stored session expired (`expired`) | `warning` | the account key | `/connectors?account=<key>` |
@@ -2971,17 +2976,21 @@ with `[path]` and a secret-shaped value with `[redacted]` before it stores it.
 | Kind | `details` |
 |---|---|
 | `live_halted` | `account`, `environment` (`SANDBOX` or `LIVE`), `reason` (the halt's `--reason`, at most 120 characters) |
+| `live_session_waiting`, `live_session_back` | `account`, `session` (the session's id), `reason` (`VENUE`, `SETTLING` or `FEED`; for `live_session_back` also `SIGN_IN` or `RESTART`), `bar` (the time of the newest bar the session worked on, or null) |
+| `live_session_stopped` | `account`, `session`, `code` (the code of the end, [Spec 33](33_LIVE_CONNECTORS.md) sections 14.8 and 14.9), `bar` |
 | `paper_stopped` | `session`, `alpha`, `reason` (`stopped`, `data_end`, `cancelled` or `error`), `by` (the control row's `updated_by`, such as `cli` or `STOP file`; null unless `stopped`), `error` (text or null), `equity`, `bars` |
 | `paper_paused` | `session`, `alpha`, `errors` (3), `last_error` |
 | `needs_sign_in` | `account`, `environment`, `cause` (`required`, `failed` or `expired`), and `run` (a short digest of the run id) when a scheduled sign-in raised it |
 | `run_finished`, `run_failed` | of the newest run: `run_kind` (`backtest`, `optimization` or `compare`), `alpha`, `dataset`, `duration_ms`, `total_return` and `sharpe_ratio` (null when the run has none), `error` (text or null) |
 | `run_failed` of an agent's scheduled turn with a refused order | `run_kind` (`schedule`), `bot`, `schedule`, `code` (the error code of the refusal, or null), `run` (a short digest of the run id) |
 | `run_failed` of a scheduled turn that did not start | `run_kind` (`schedule`), `bot`, `schedule`, `code` (the error code that kept the turn from starting, such as `BOT_BUSY`), `run` (a short digest of the run id) |
+| `run_failed` of a command schedule, or of a scheduled run that was cut off | the same five; `code` is that of the refused order, else that of the run (`SCHEDULE_FAILED`, `SCHEDULE_TIMEOUT`, `SCHEDULE_INTERRUPTED`) |
 | `examples_done` | `done`, `failed`, `skipped` (the step counts of Spec 18 section 8.3) |
 
 ```ts
 export type AlertKind = "live_halted" | "paper_stopped" | "paper_paused" | "needs_sign_in"
-  | "run_finished" | "run_failed" | "examples_done";
+  | "run_finished" | "run_failed" | "examples_done"
+  | "live_session_waiting" | "live_session_back" | "live_session_stopped";
 export type Severity = "info" | "warning" | "critical";
 export interface Alert {
   id: string; kind: AlertKind; severity: Severity; subject: string; message: string;
@@ -3004,6 +3013,40 @@ The gaps in the ids are alerts that were replaced (14.5).
  "ref": "binance:main", "link": "/connectors?account=binance:main",
  "details": {"account": "binance:main", "environment": "LIVE", "reason": "halted from work phone"}}
 ```
+
+A live session that waits for its venue, is back, and ends:
+
+```json
+{"id": "al_1048", "kind": "live_session_waiting", "severity": "warning",
+ "subject": "binance-demo:main waits",
+ "message": "The venue has not answered since 10:00 UTC. Nothing is sent. The session goes on by itself when it answers, and ends after 24 hours.",
+ "time": "2026-12-06T10:05:03Z", "read": false, "read_at": null, "count": 1,
+ "ref": "binance-demo:main", "link": "/connectors?account=binance-demo:main",
+ "details": {"account": "binance-demo:main", "session": "l_5b1f0c2e", "reason": "VENUE",
+             "bar": "2026-12-06T09:00:00Z"}}
+```
+
+```json
+{"id": "al_1049", "kind": "live_session_back", "severity": "info",
+ "subject": "binance-demo:main trades again",
+ "message": "The session came back at 10:12 UTC. Bars that closed meanwhile were not traded.",
+ "time": "2026-12-06T10:12:08Z", "read": false, "read_at": null, "count": 1,
+ "ref": "binance-demo:main", "link": "/connectors?account=binance-demo:main",
+ "details": {"account": "binance-demo:main", "session": "l_5b1f0c2e", "reason": "VENUE",
+             "bar": "2026-12-06T09:00:00Z"}}
+```
+
+```json
+{"id": "al_1050", "kind": "live_session_stopped", "severity": "critical",
+ "subject": "binance-demo:main stopped",
+ "message": "The account is halted. Code LIVE_SESSION_HALTED. Start it again with vth live start binance-demo:main",
+ "time": "2026-12-06T11:30:41Z", "read": false, "read_at": null, "count": 1,
+ "ref": "binance-demo:main", "link": "/connectors?account=binance-demo:main",
+ "details": {"account": "binance-demo:main", "session": "l_5b1f0c2e",
+             "code": "LIVE_SESSION_HALTED", "bar": "2026-12-06T11:00:00Z"}}
+```
+
+The text of a wait for the feed is "No new bar of btc-1h since 10:00 UTC. Check: vth data follow --list".
 
 `paper_stopped` by its controls, and one that an error ended:
 
@@ -3103,16 +3146,20 @@ when its alert does not.
 | `needs_sign_in` | `ensure_authenticated` (`vector_trading/connectors/auth.py`) | through the same callable, when it raises `AuthRequired` (`required`), or when the stored credentials raise `AuthFailed` (`failed`) |
 | `needs_sign_in` | `vth connectors auth` run by a schedule (`scheduled_sign_in`, `vector_trading/services/alert_check.py`) | when it ends waiting for a one-time code (`required`), with the subject "<venue> needs your code" ([Spec 33](33_LIVE_CONNECTORS.md) section 5.1) |
 | `needs_sign_in` | the server's alert check, a thread the server starts like the bot scheduler (`vector_trading/server/app.py`) | every 60 s while `vth serve` runs: an account that signed in before (`authenticated_at` set), whose stored session has expired (`has_live_session` is false) and whose connector cannot sign in again without a person (not a credentials-only plan) is `expired`. The check reads the local account files and calls no venue |
+| `needs_sign_in` | a live session (`vector_trading/services/live_alerts.py`) | when it begins to wait for a sign-in: `expired`, or `required` when the venue refused a sign-in that has not run out. The rule "once per lost session" below keeps it to one alert, whoever finds the sign-in lost first |
+| `live_session_waiting`, `live_session_back`, `live_session_stopped` | the runner of a live session (`LiveAlerts`, `vector_trading/services/live_alerts.py`), for `vth live start` with and without `--foreground` | on each `Change` of the session ([Spec 33](33_LIVE_CONNECTORS.md) section 14.9), from a thread of its own, so a store that hangs never holds the session. A thread looks every 5 s whether a wait has lasted 5 minutes. A runner that is killed with no chance to write raises nothing |
 | `paper_stopped`, `paper_paused` | `run_paper` (`vector_trading/services/paper.py`) | when it returns (`stopped` when the session was stopped, else `data_end`), on `CancelledError` (`cancelled`), on any other exception (`error`, and the exception goes on), and where the engine sets `paused` |
 | `run_finished`, `run_failed` | `Store.finish_run` (`vector_trading/services/store.py`) | after the run's end is committed; its state decides the kind |
 | `run_failed` | an agent's scheduled turn (`scheduled_order_refused`, `vector_trading/services/alert_check.py`) | when the turn ends and an order command in it was refused or failed: one alert per run, whose object is `<bot>/<schedule>`, whose `ref` is the run id and whose `link` is `/bots/schedules`; it names no account ([Spec 33](33_LIVE_CONNECTORS.md) section 14.10) |
 | `run_failed` | a scheduled turn that did not start (`scheduled_turn_lost`, `vector_trading/services/alert_check.py`) | when the run ends `failed` although it is certain that its turn did not begin, or when the scheduler gives up a due time it could not start: one alert per run, with the subject "<bot>: a scheduled turn did not start" and the object, `ref` and `link` of the row above. A due time that starts at a later tick raises none ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 8.4 and 8.7) |
+| `run_failed` | a run of a command schedule (`scheduled_command_ended`, `vector_trading/services/alert_check.py`), here or on a worker | when the run ends and an order command in it was refused or failed, also when the command itself ended well, or when the run ends `failed` or `timeout`: one alert per run, with the subject "<bot>: a scheduled order was refused" or "<bot>: a scheduled command failed", and the object, `ref` and `link` of the row above. A cancelled or skipped run raises none, and neither does a sign-in that waits for a code: its `needs_sign_in` tells it |
+| `run_failed` | a scheduled run that was cut off (`scheduled_run_cut`, `vector_trading/services/alert_check.py`) | when `vth serve` starts again and finds a run, of a turn or of a command, whose process is gone: one alert per run, with the subject "<bot>: a scheduled run was cut off". The run is not started again |
 | `examples_done` | `vth examples generate` | once, at its end; an answer with `already: true` raises nothing |
 
 Rules:
 
-- **One unread alert per kind and object.** The object is the account for `live_halted` and
-  `needs_sign_in`, the session for the paper kinds, the alpha for the run kinds, and `examples` for
+- **One unread alert per kind and object.** The object is the account for `live_halted`,
+  `needs_sign_in` and the kinds of a live session, `<bot>/<schedule>` for a schedule, the session for the paper kinds, the alpha for the run kinds, and `examples` for
   `examples_done`. An event that finds an unread alert of the same kind and object replaces it in
   one transaction: the old row is deleted and a new one is inserted with a new id, `count` one
   higher, and the new event's texts, `ref`, `link`, `details` and `time`, so the list stays in id
@@ -3121,6 +3168,9 @@ Rules:
   `needs_sign_in` alert, read or not, newer than its last sign-in (`authenticated_at`), or any
   `needs_sign_in` alert when `authenticated_at` is empty. A scheduled sign-in has its own rule instead:
   one alert per scheduled run, however often that run tries, and the next run raises its own.
+- **A live session tells each change once** (`LIV-R20`, [Spec 43](43_LOGIC_PROOF.md) section 3.11): one
+  alert for a wait however many reads fail in it, one for the return, one for the end. The texts are
+  fixed sentences and the session's own message; no word of a venue is copied.
 - **Clocks.** `time` comes from the clock the producer was given; the server's check uses the
   server's.
 
@@ -3346,6 +3396,8 @@ The empty answer:
   alerts; the order and the `--before` pages; `--limit 0`; one alert and `--through`;
   `ALERT_NOT_FOUND`; a failed alert write leaves the halt, the stop and the run end done; two
   processes writing at once; a run made by `examples generate` raises no run alert.
+- `tests/python/test_live_alerts.py`: the kinds of a live session, `LIV-R20`, a store that cannot be
+  written or hangs, and a runner process that ends on an error.
 - `tests/cli/test_alerts_cmd.py`: the text and the JSON of 14.7 against a temporary home.
 - `tests/python/test_remote_scopes.py`: the two rows; `alerts read` with no positional, with two, or
   with `--before` is refused; no bot scope holds an `alerts` command.
@@ -3386,8 +3438,8 @@ event is written where it happens and once:
 
 - **One row, not two.** A schedule's run is a `chat send --schedule`: `chat send` and the guard write
   nothing for it, and the schedule runner writes one row when the run ends. That row is `confirm` when
-  the run left a command that waits for the person. A run that an alert tells already (14.2,
-  `run_failed` of an agent's scheduled turn) has no event beside it, and neither has a run that was
+  the run left a command that waits for the person. A run that an alert tells already (14.5,
+  `run_failed` of a scheduled turn, a command schedule or a run that was cut off) has no event beside it, and neither has a run that was
   skipped or cancelled. A turn that another agent started writes none. A chat turn that waits for a
   confirmation is not told as finished.
 - **One unread row for each kind and object.** The object is the schedule, else the chat, else the
