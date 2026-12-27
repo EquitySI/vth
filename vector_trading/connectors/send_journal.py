@@ -197,7 +197,8 @@ class SendJournal:
     def reserve(
         self, client_order_id: str, at: datetime, order_value: Decimal | None, request: Any
     ) -> None:
-        """Append one line and ``fsync`` it; ``ConnectorConfigError`` when that fails.
+        """Append one line and ``fsync`` the file and its folder; ``ConnectorConfigError`` when
+        that fails.
 
         The caller has just read the file cleanly under the same lock, so the file ends in a
         newline; the last byte is checked again so an append never joins a partial line. Only
@@ -216,7 +217,6 @@ class SendJournal:
         line = (json.dumps(entry, separators=(",", ":"), ensure_ascii=False) + "\n").encode()
         try:
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            created = not self.path.exists()
             flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | _BINARY
             descriptor = os.open(self.path, flags, 0o600)
         except OSError as exc:
@@ -237,8 +237,8 @@ class SendJournal:
         if os.name == "posix":
             with contextlib.suppress(OSError):
                 self.path.chmod(0o600)
-            if created:
-                _fsync_directory(self.path.parent)
+            # Also when the file was there: the process that made it may have died before this.
+            _fsync_directory(self.path.parent)
 
     def _require_journal(self) -> None:
         """Raise ``SendJournalMissing`` for a missing or empty journal the audit shows sends of."""

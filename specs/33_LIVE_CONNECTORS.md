@@ -308,8 +308,8 @@ says when it cannot. `resume` keeps the refusal.
 
 `ConnectorService.submit` holds the account lock (D8) for the whole call. After every guard check
 and the check right before the send, it reads `<home>/connectors/<stem>.sends.jsonl`
-(0600) and, when the id is not in it, appends one line and `fsync`s the file (and the folder when
-the file is new) before `connector.submit` runs. A line is
+(0600) and, when the id is not in it, appends one line and `fsync`s the file, then the folder
+(on POSIX), before `connector.submit` runs. A line is
 `{"v": 1, "client_order_id", "at", "order_value", "request"}`: `v` is the integer 1, `at` the
 service clock in UTC written `YYYY-MM-DDTHH:MM:SS.mmmZ` (for example `2026-11-24T09:00:00.000Z`),
 whose date is the cap day, `order_value` the trusted value of D8 (a decimal string, never negative),
