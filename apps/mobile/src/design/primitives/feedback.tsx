@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import { Modal, ScrollView, Text as NativeText, View } from "react-native";
 import { app, borderWidth, layout, radius, space, target } from "../tokens/tokens";
-import { Button, type ButtonProps } from "./controls";
-import { useDevice } from "./device";
+import { Button, FootContext, type ButtonProps } from "./controls";
+import { useViewportWidth, widthClassOf } from "./device";
 import { Icon, type IconName } from "./icons";
 import { KeyboardRoom } from "./keyboard";
 import { useEdges } from "./safetop";
@@ -186,9 +186,9 @@ export interface DialogProps {
  * holds stays above an open keyboard. */
 export function Dialog({ title, children, actions, onClose, tone = "default", icon, size = "default", dismissible = true, note }: DialogProps) {
   const colors = useColors();
-  const { widthClass } = useDevice();
   const edges = useEdges();
-  const sheet = widthClass === "phone";
+  // By the window and not by the pane that asks: a question is over all of it.
+  const sheet = widthClassOf(useViewportWidth()) === "phone";
   const around = sheet ? 0 : space[4];
   return (
     <Modal testID="dialog" transparent animationType={sheet ? "slide" : "fade"} onRequestClose={dismissible ? onClose : undefined} statusBarTranslucent supportedOrientations={["portrait", "portrait-upside-down", "landscape"]}>
@@ -244,7 +244,9 @@ export function Dialog({ title, children, actions, onClose, tone = "default", ic
                 <AsText tone="muted">{note}</AsText>
               </View>
             ) : null}
-            <View style={{ flexDirection: sheet ? "column-reverse" : "row", flexWrap: "wrap", gap: space[2], justifyContent: "flex-end" }}>{actions}</View>
+            <View style={{ flexDirection: sheet ? "column-reverse" : "row", flexWrap: sheet ? "nowrap" : "wrap", gap: space[2], justifyContent: "flex-end" }}>
+              <FootContext.Provider value={sheet}>{actions}</FootContext.Provider>
+            </View>
           </View>
         </View>
       </KeyboardRoom>

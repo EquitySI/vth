@@ -7,7 +7,7 @@ import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { iosName } from "../../../design/primitives/__tests__/iosName";
 import { noop, renderIn } from "../../../design/primitives/__tests__/harness";
 import { SafeTop } from "../../../design/primitives/safetop";
-import { appTextScale, space, target } from "../../../design/tokens/tokens";
+import { app, appTextScale, radius, space, target } from "../../../design/tokens/tokens";
 import { vi } from "../../../design/i18n/vi";
 import { AboutPage } from "../../app-settings/AboutPage";
 import { TroubleshootingPage } from "../../app-settings/TroubleshootingPage";
@@ -117,7 +117,7 @@ const SHEETS: [string, () => ReactElement][] = [
 ];
 
 const chatAsks = (dialog: ChatDialog) => framed("/chat", <ChatDialogs dialog={dialog} handlers={{ onTitle: noop, onConfirm: noop, onClose: noop }} />);
-const RENAME: ChatDialog = { kind: "rename", title: "Ideas for Monday", current: "Ideas", sending: false, refusal: null };
+const RENAME: ChatDialog = { kind: "rename", title: "Ideas for Monday", current: "Ideas", unconfirmed: false, sending: false, refusal: null };
 
 const ROLES = rolesOf(TEMPLATES, []);
 const TEAM_ASKS = (
@@ -162,7 +162,7 @@ const QUESTIONS: [string, () => ReactElement, string][] = [
   ["the question of a schedule that runs often", () => addingPicture({ ...FILLED, asking: true }), ""],
   ["the question before Hire", () => listPicture({ team: TEAM_ASKS }), ""],
   ["Rename of a chat", () => chatAsks(RENAME), ""],
-  ["the question before Delete of a chat", () => chatAsks({ kind: "delete", title: "Ideas", messages: 12, sending: false, refusal: null }), ""],
+  ["the question before Delete of a chat", () => chatAsks({ kind: "delete", title: "Ideas", messages: 12, unconfirmed: false, sending: false, refusal: null }), ""],
   ["the question before Renew of Home", () => chatAsks({ kind: "renew", home: "s_home", agent: { id: "scout", name: "Scout" }, unconfirmed: false, sending: false, refusal: null }), ""],
   ["the question before Forget of a computer", () => framed(`/computers/${LAPTOP.id}`, FORGET), ""],
   ["the question before Reset", () => settingsAt({ page: "troubleshooting", detail: RESET }), "Reset everything"],
@@ -242,6 +242,50 @@ describe.each([PHONE, LANDSCAPE])("the edges of a device %i points wide", (width
     const [under, beside] = width === PHONE ? [bar, page] : [page, bar];
     expect(kept(under, "Bottom")).toBeGreaterThanOrEqual(EDGES.bottom);
     expect(kept(beside, "Left") + (width === PHONE ? 0 : EDGES.left)).toBeGreaterThanOrEqual(EDGES.left);
+  });
+});
+
+/** Whole width, as high and as round as the design has a button at the foot of a sheet. */
+const FOOT = { alignSelf: "stretch", borderRadius: radius.xl, minHeight: app.search };
+
+describe("the buttons at the foot", () => {
+  it.each(QUESTIONS)("reach over the whole width of %s on a phone, one under the other", async (_name, element, press) => {
+    const question = await asked(element(), press);
+    const buttons = question.getAllByRole("button").slice(1);
+    const own = buttons.filter((button) => FOOT.minHeight === styleOf(button).minHeight);
+    expect(own.length).toBeGreaterThan(0);
+    // The last ones are the answers; what is in the question itself keeps its shape.
+    expect(buttons.slice(-own.length)).toEqual(own);
+    for (const button of own) {
+      expect(styleOf(button)).toMatchObject(FOOT);
+    }
+    // Lines that wrap are as wide as their widest button, and not as the question.
+    expect(styleOf(own[0]!.parent as Node)).toMatchObject({ flexDirection: "column-reverse", flexWrap: "nowrap" });
+  });
+
+  it.each(QUESTIONS)("stand in a row at the end of %s on a tablet", async (_name, element, press) => {
+    setWidth(LANDSCAPE);
+    const question = await asked(element(), press);
+    const last = question.getAllByRole("button").at(-1)!;
+    expect(styleOf(last)).toMatchObject({ alignSelf: "flex-start", minHeight: target.touch });
+    expect(styleOf(last.parent as Node)).toMatchObject({ flexDirection: "row", justifyContent: "flex-end" });
+  });
+
+  it.each([
+    ["More", SHEETS[0]![1], ["Reset the order"]],
+    ["New schedule", () => addingPicture(), ["Create"]],
+    ["the form of New agent", () => newAgent(blankAgent), ["Create"]],
+    ["Edit agent", () => settings(EDITING), ["Save"]],
+    ["Computers", () => framed("/chat", chats(), { sheet: "computers" }), ["Pair a computer", "Manage computers"]],
+  ] as [string, () => ReactElement, string[]][])("reach over the whole width of the sheet %s, at every width", async (_name, element, labels) => {
+    for (const width of [PHONE, LANDSCAPE]) {
+      setWidth(width);
+      await renderIn(element());
+      for (const label of labels) {
+        expect(styleOf(within(screen.getByTestId("bottom-sheet")).getByRole("button", { name: label }))).toMatchObject(FOOT);
+      }
+      await cleanup();
+    }
   });
 });
 

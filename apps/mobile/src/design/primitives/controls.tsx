@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Animated, Easing, Pressable, Text as NativeText, TextInput, View, type LayoutChangeEvent } from "react-native";
 import { useT } from "../i18n";
-import { borderWidth, radius, space, target } from "../tokens/tokens";
+import { app, borderWidth, radius, space, target } from "../tokens/tokens";
 import { Icon, type IconName } from "./icons";
 import { usePending } from "./pending";
 import { InkContext, MONO, size as scale, useColors, useReduceMotion, weight as weights } from "./theme";
 import { SpinnerRing } from "./spinner";
+
+/** At the foot of a sheet, and of a question on a phone, a button is as wide as the foot, higher and rounder. */
+export const FootContext = createContext(false);
 
 export interface ButtonProps {
   label: string;
@@ -47,6 +50,7 @@ export function Button({
 }: ButtonProps) {
   const colors = useColors();
   const t = useT();
+  const foot = useContext(FootContext);
   // The width the button has, and the one it had when it was pressed: what it keeps while the action runs.
   const width = useRef(0);
   const [pressedAs, setPressedAs] = useState<{ label: string; width: number } | null>(null);
@@ -102,15 +106,15 @@ export function Button({
       onLayout={measure}
       style={({ pressed: down }) => ({
         alignItems: "center",
-        alignSelf: fill ? "stretch" : "flex-start",
+        alignSelf: fill || foot ? "stretch" : "flex-start",
         backgroundColor: fillColor(down && !working),
         borderColor,
-        borderRadius: radius.md,
+        borderRadius: foot ? radius.xl : radius.md,
         borderWidth: borderWidth.thin,
         flexDirection: "row",
         gap: space[2],
         justifyContent: variant === "link" ? "flex-start" : "center",
-        minHeight: target.touch,
+        minHeight: foot ? app.search : target.touch,
         minWidth: iconOnly ? target.touch : held && held.width > 0 ? held.width : undefined,
         opacity: off && !filled ? 0.65 : 1,
         paddingHorizontal: iconOnly ? 0 : size === "sm" ? space[3] : space[4],

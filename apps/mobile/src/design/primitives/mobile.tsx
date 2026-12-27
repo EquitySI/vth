@@ -2,7 +2,7 @@ import { Fragment, useState, type ReactNode } from "react";
 import { Modal, Pressable, ScrollView, Text as NativeText, TextInput, View } from "react-native";
 import { useT } from "../i18n";
 import { app, borderWidth, layout, radius, space, target } from "../tokens/tokens";
-import { Button, Checkbox } from "./controls";
+import { Button, Checkbox, FootContext } from "./controls";
 import { useInCard, InGroupCardContext } from "./grouped";
 import { Icon, type IconName } from "./icons";
 import { KeyboardRoom } from "./keyboard";
@@ -636,7 +636,11 @@ export function BottomSheet({ title, subtitle, onClose, back, done, search, foot
           <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: space[4] }} keyboardShouldPersistTaps="handled">
             {children}
           </ScrollView>
-          {footer ? <View style={{ gap: space[3] }}>{footer}</View> : null}
+          {footer ? (
+            <View style={{ gap: space[3] }}>
+              <FootContext.Provider value>{footer}</FootContext.Provider>
+            </View>
+          ) : null}
         </View>
       </KeyboardRoom>
     </Modal>
