@@ -11,19 +11,30 @@ import subprocess
 import sys
 import tempfile
 import threading
+import tomllib
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
 from typing import Any
 
-__all__ = ["ANSWER_LIMIT", "START_LIMIT", "Ended", "Process", "Silent", "Source"]
+__all__ = [
+    "ANSWER_LIMIT",
+    "CORE_ROOT",
+    "START_LIMIT",
+    "Ended",
+    "Process",
+    "Silent",
+    "Source",
+    "sources",
+]
 
 #: Seconds an answer may take, and the import of the package.
 ANSWER_LIMIT = 10.0
 START_LIMIT = 60.0
 
-_CORE_ROOT = Path(__file__).resolve().parents[3]
+#: The folder that holds the core's package.
+CORE_ROOT = Path(__file__).resolve().parents[3]
 
 Document = dict[str, Any]
 
@@ -50,20 +61,43 @@ class Source:
         return source if source.is_dir() else self.folder
 
 
-class Process:
-    """The package in a fresh process with its own hash seed, an empty home and no settings."""
+def sources(entry: Path, group: str) -> list[Source]:
+    """The entry points in ``group`` of a package folder, or of every version folder in it."""
+    folders = [entry, *sorted(item for item in entry.glob("*") if item.is_dir())]
+    if (entry / "pyproject.toml").is_file():
+        folders = [entry]
+    found: list[Source] = []
+    for folder in folders:
+        file = folder / "pyproject.toml"
+        if not file.is_file():
+            continue
+        project = tomllib.loads(file.read_text("utf-8")).get("project", {})
+        points = project.get("entry-points", {}).get(group, {})
+        if not points:
+            raise ValueError(f"{file} declares no entry point in {group}")
+        found.extend(Source(folder, name, str(value)) for name, value in sorted(points.items()))
+    if not found:
+        raise ValueError(f"{entry} has no pyproject.toml, nor has a folder in it")
+    return found
 
-    def __init__(self, source: Source, hash_seed: int) -> None:
+
+class Process:
+    """The package in a fresh process with its own hash seed, an empty home and no settings.
+    ``child`` is the module of this folder that runs there, ``more`` its arguments after the entry
+    point."""
+
+    def __init__(self, source: Source, hash_seed: int, child: str = "child", *more: str) -> None:
         self._home = tempfile.TemporaryDirectory(prefix="vth-logic-")
         home = self._home.name
         self._process = subprocess.Popen(  # noqa: S603 - our own interpreter and module
             [
                 sys.executable,
                 "-m",
-                "vector_trading.extensions.logic.child",
+                f"vector_trading.extensions.logic.{child}",
                 str(source.code.resolve()),
                 source.name,
                 source.value,
+                *more,
             ],
             cwd=home,
             env={
@@ -71,7 +105,7 @@ class Process:
                 "TMPDIR": home,
                 "PATH": os.defpath,
                 "LC_ALL": "C.UTF-8",
-                "PYTHONPATH": str(_CORE_ROOT),
+                "PYTHONPATH": str(CORE_ROOT),
                 "PYTHONHASHSEED": str(hash_seed),
                 "PYTHONDONTWRITEBYTECODE": "1",
             },

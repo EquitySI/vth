@@ -1,4 +1,3 @@
-# ruff: noqa: S101  # a pytest module shipped inside the package: its checks are asserts
 """A stateful Bybit v5 spot stand-in over ``httpx.MockTransport``, and the contract case.
 
 ``BybitMock`` answers from ``fixtures/`` (documented response shapes) and keeps just enough state
@@ -18,7 +17,7 @@ import asyncio
 import hmac
 import json
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -28,6 +27,7 @@ from urllib.parse import parse_qsl
 import httpx
 import pytest
 
+from vector_trading.connectors.base import Connector
 from vector_trading.connectors.contract import ConnectorContract, ContractTransport
 from vector_trading.connectors.models import (
     ConnectorConfig,
@@ -561,20 +561,8 @@ class ContractCase(ConnectorContract):
     def transport(self, mock: BybitMock) -> ContractTransport:
         return cast("ContractTransport", mock)
 
-    def test_22d_base_url_is_normalized(  # type: ignore[override]
-        self, connector: BybitSandbox, config: ConnectorConfig, mock: BybitMock
-    ) -> None:
-        """C9 with the mock transport; the base probe builds a connector that would go live."""
-        canonical = connector.resolve_base_url(config.environment)
-        assert canonical == "https://api-demo.bybit.com"
-        for suffix in ("/", "//"):
-            dirty = replace(config, base_url=f"{canonical}{suffix}")
-            probe = BybitMock()
-            http = httpx.AsyncClient(transport=httpx.MockTransport(probe.handler))
-            variant = self.connector_class(dirty, http=http, clock=probe.client_clock)
-            try:
-                assert variant.resolve_base_url(config.environment) == canonical
-                asyncio.run(self._exercise_every_request(variant))
-                assert all("//v5" not in item.path for item in probe.requests)
-            finally:
-                asyncio.run(http.aclose())
+    def make_connector(self, config: ConnectorConfig) -> Connector:
+        # A request on another host or a path with ``//`` has no route in this mock.
+        mock = BybitMock(environment=config.environment)
+        http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
+        return cast("Connector", self.connector_class(config, http=http, clock=mock.client_clock))

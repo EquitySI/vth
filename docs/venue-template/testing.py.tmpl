@@ -12,11 +12,12 @@ that the contract suite's behaviours 15, 18 and 25 need.
 
 from __future__ import annotations
 
+# IF:core
 import asyncio
+# ENDIF
 import hmac
 import importlib
 import json
-from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, cast
@@ -322,23 +323,10 @@ class ContractCase(ConnectorContract):
     def transport(self, mock: Mock) -> ContractTransport:
         return cast(ContractTransport, mock)
 
-    def test_22d_base_url_is_normalized(  # type: ignore[override]
-        self, connector: Connector, config: ConnectorConfig
-    ) -> None:
-        """C9 with the mock: the dirty base URL never reaches the venue as ``//``."""
-        cls = type(connector)
-        canonical = connector.resolve_base_url(config.environment)
-        assert canonical and not canonical.endswith("/")
-        for suffix in ("/", "//"):
-            dirty = replace(config, base_url=f"{canonical}{suffix}")
-            probe = Mock()
-            http = httpx.AsyncClient(transport=httpx.MockTransport(probe.handler))
-            variant = cls(dirty, http=http, clock=probe.client_clock)
-            try:
-                assert variant.resolve_base_url(config.environment) == canonical
-                asyncio.run(self._exercise_every_request(variant))
-            finally:
-                asyncio.run(http.aclose())
+    def make_connector(self, config: ConnectorConfig) -> Connector:
+        mock = Mock()
+        http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
+        return _half()(config, http=http, clock=mock.client_clock)
 
 
 # IF:core
