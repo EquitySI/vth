@@ -179,7 +179,7 @@ describe("a halt that fails after its page is gone", () => {
     expect([halts(desk).length, halts(lab).length]).toEqual([1, 0]);
 
     // It stays on every page until the person has read it.
-    await act(async () => router.push("/alerts"));
+    await act(async () => router.push("/activity"));
     await wait(100);
     expect(screen.getByText(`The halt of ${KEY} on desk is not confirmed`)).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Dismiss" }));

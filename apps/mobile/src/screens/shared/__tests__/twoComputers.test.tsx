@@ -323,6 +323,11 @@ describe.each(Object.entries(CHANGES))("%s", (_name, { address, given, ask, send
     const [page, path] = [drawn(), view.getPathname()];
     desk.letGo();
     await wait(1_000);
+    if (refuses && sends === "connectors halt") {
+      // HALT-R4: the one thing that is said of it, and it stays until the person has read it.
+      expect(screen.getByText(`${KEY} on desk was not halted`)).toBeTruthy();
+      await press("Dismiss");
+    }
     expect(drawn()).toEqual(page);
     expect(view.getPathname()).toBe(path);
     expect(changes(desk)).toHaveLength(1);
