@@ -1,6 +1,6 @@
 import { Fragment, type ReactElement, type ReactNode } from "react";
 import { useIsFocused } from "expo-router";
-import { InFrontContext } from "../../design/primitives";
+import { InFrontContext } from "../../design/primitives/window";
 import { useConnection } from "../../connection/provider";
 import { ComputerOfPage, LostHalts } from "../trading-shared/useHalt";
 import { useComputers } from "./computers";

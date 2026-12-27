@@ -170,4 +170,4 @@ export { RunLegend, RunStrip, RunTimeline, type RunMarkState, type RunTimelinePr
 export { ChoiceSheet, DockCard, type ChoiceField, AddButton, BottomSheet, Dot, FloatingBar, GroupCard, GroupList, Inline, Monogram, Parts, Section, WideButton, type BottomSheetProps, type DotTone, type FloatingBarProps, type GroupRow, type SectionProps } from "./mobile";
 // The language: a menu offers LANGUAGES and calls setLang; what the primitives show is translated for it.
 export { LANGUAGES, useLang, useT, type Lang } from "../i18n";
-export { InFrontContext, OneWindow } from "./window";
+export { OneWindow } from "./window";
