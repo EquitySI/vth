@@ -764,6 +764,7 @@ def test_a_killed_session_leaves_an_order_that_the_list_shows(
         assert done.exit_code == 0, done.output
         return json.loads(done.stdout)["data"]  # type: ignore[no-any-return]
 
+    assert third in line("connectors", "orders", sessions.KEY).stdout
     found = listed()
     assert len(found["history"]) == 2 and set(asked) == {"GET"}
     assert [(row["client_order_id"], row["state"]) for row in found["unknown"]] == [
