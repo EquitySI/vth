@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704), the money rules of the simulator (PROOF-00d) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g) |
 | **Code** | `logic.json`, `crates/vt-core/logic.json`, `crates/vt-core/tests/logic_*.rs`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
-| **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
+| **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [33 Live connectors](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
 ---
 
@@ -17,12 +17,12 @@ look for the case nobody thought of.
 | Check | What it shows | Where |
 |---|---|---|
 | Property test | the real code keeps the rule on many drawn cases: 1,000 in `pytest`, 100,000 in the gate | `tests/logic/test_*_rules.py` |
-| Lean 4 proof | a model of the code keeps the rule for **every** input | `proofs/lean/Exec/` |
-| Shared cases | the model and the real code give the same answer to 200,000 fresh cases, so the proof is about this code | `tests/logic/exec_cases.py`, `exec_adapter.py`, `proofs/lean/Main.lean` |
-| Saved answers | 500 of these cases with the answers of the proved model, compared with the code in every `pytest` run, without Lean | `tests/logic/saved/exec.jsonl` |
-| TLA+ model | a model of the run keeps the rule in **every** order of its steps, crashes, refusals and reruns, in a small and a larger world | `proofs/tla/Exec.tla`, `ExecRules.tla`; `LiveSession.tla` |
-| Recorded runs | the model accepts what the real code did, 49 runs of the execution runtime and 37 of the live session, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla`; `tests/logic/live_world.py`, `proofs/tla/LiveSessionRun.tla` |
-| Saved runs | these runs, compared with the code in every `pytest` run, without a TLA+ checker | `tests/logic/saved/exec_run/`, `live_session/` |
+| Lean 4 proof | a model of the code keeps the rule for **every** input | `proofs/lean/Exec/`, `Caps/` |
+| Shared cases | the model and the real code give the same answer to 200,000 fresh cases, so the proof is about this code | `tests/logic/exec_cases.py`, `exec_adapter.py`, `caps_cases.py`, `proofs/lean/Main.lean` |
+| Saved answers | 500 cases of each kind with the answers of the proved model, compared with the code in every `pytest` run, without Lean | `tests/logic/saved/exec.jsonl`, `caps.jsonl` |
+| TLA+ model | a model of the run keeps the rule in **every** order of its steps, crashes, refusals and reruns, in a small and a larger world | `proofs/tla/Exec.tla`, `ExecRules.tla`; `LiveSession.tla`; `Send.tla` |
+| Recorded runs | the model accepts what the real code did, 49 runs of the execution runtime, 37 of the live session and 40 of the send of an order, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla`; `tests/logic/live_world.py`, `proofs/tla/LiveSessionRun.tla`; `tests/logic/send_record.py`, `proofs/tla/SendRun.tla` |
+| Saved runs | these runs, compared with the code in every `pytest` run, without a TLA+ checker | `tests/logic/saved/exec_run/`, `live_session/`, `send/` |
 | Property test in Rust | the same for the money rules of the core, over the numbers of one file | `crates/vt-core/tests/logic_*.rs`, `vector_trading/extensions/logic/ranges.json` |
 | Planted faults | a deliberate mistake in the code is noticed, at least one per rule that holds | `faults` in both manifests |
 
@@ -34,13 +34,14 @@ has property tests and planted faults but no Lean proof.
 ## 2. What the proofs cover
 
 - The model counts a quantity and a price in whole units of the smallest decimal place of the case, a
-  notional in units of both, and a time in whole seconds.
+  notional in units of both, and a time in whole seconds; for the limits of section 3.12 in milliseconds.
 - The code calculates with `Decimal`, whose context keeps 28 digits. A result of the proof holds for the
   code while a quantity and a price have at most 12 decimal places and a quantity times a price has at
-  most 28 digits. The shared cases stay in that range. Outside it nothing is claimed.
-- A Lean statement names the input and the answer in its own words (`Exec/Spec.lean`), never through a
-  helper of the model (`Exec/Model.lean`): a mistake there would change the promise together with the
-  model.
+  most 28 digits. The shared cases stay in that range. Outside it nothing is claimed. The limits of section
+  3.12 are worked out with 60 digits, and a result that would have to be rounded there is refused.
+- A Lean statement names the input and the answer in its own words (`Exec/Spec.lean`, `Caps/Spec.lean`),
+  never through a helper of the model (`Exec/Model.lean`, `Caps/Model.lean`): a mistake there would
+  change the promise together with the model.
 - Not covered by the Lean proofs: whether a venue fills an order, the journal and the run after the
   plan row (section 3.2), and constraints that change between the plan and a decision.
 
@@ -255,9 +256,10 @@ the specs and no Lean proof.
 **The numbers.** `vector_trading/extensions/logic/ranges.json` holds the ranges that REC-R1 to ACC-R2 are
 proved over: each number of a profile from the smallest value that a profile may have to the largest one
 of a built-in profile, with at most 12 decimal places, and the cash buffer, the price in ticks and the
-lots of an order. The generators read the file. `logic_ranges.rs` fails when they draw anything else, when
-a built-in profile lies outside, or when a range ends elsewhere than at the largest built-in value. Outside
-these ranges nothing is claimed.
+lots of an order. `max_leverage` is the one exception: it ends at 20, a margin of 5 %, because a package
+may have more than the 5 of the built-in profiles. The generators read the file. `logic_ranges.rs` fails
+when they draw anything else, when a built-in profile lies outside, or when another range ends elsewhere
+than at the largest built-in value. Outside these ranges nothing is claimed.
 
 What the rules mean here:
 
@@ -318,6 +320,82 @@ one 3 of each. The sign-in, the feed and the age of a bar are not part of it.
 Not covered: a real venue; a wait of hours in real time; a power cut, after which a disk can lack what was synced; a
 PC that sleeps in the middle of a request; and a change of the account file between the last look and the send.
 
+### 3.12 The limits of a live account
+
+| ID | Rule |
+|---|---|
+| `CAP-R1` | A new id is sent only when the sends counted today + 1 ≤ `max_orders_per_day`. Every send of the UTC day counts (killed, timed out, unknown or refused); a repeat counts 0 more |
+| `CAP-R2` | Value sent today + this order's trusted value ≤ `max_notional_per_day`, exact at precision 60 (a rounding result is refused `inexact`). An earlier send with no value blocks the cap |
+| `CAP-R3` | Order value = qty × trusted price ≤ `max_order_value`. Trusted price: BUY LIMIT = limit; SELL LIMIT = max(limit, bid); BUY MARKET = max(ask, ref); SELL MARKET = max(bid, ref). The reference never lowers it. One exception, on `SANDBOX` only: where the venue has no market data there is no touch, a LIMIT order of either side is valued at its `limit_price`, and a MARKET order is refused with reason `no_market_data` |
+| `CAP-R4` | An order is sent only when the instrument's quote currency equals `caps_currency` exactly. It is read again right before the send |
+| `VAL-R1` | Every order but a BUY LIMIT needs a touch: the same symbol, finite positive bid < ask, at most 5 s from the service clock either way. Otherwise it is `CONNECTOR_CONFIG` `valuation` and nothing is sent. One exception, on `SANDBOX` only: where the venue has no market data there is no touch, a LIMIT order of either side is valued at its `limit_price`, and a MARKET order is refused with reason `no_market_data` |
+
+They are the promises of [Spec 33](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, in `_submit_locked`
+and `_check_caps` of `vector_trading/connectors/service.py` and in `valuation.py`. Each shared case is one real submit
+over the core's fake venue: the order, the touch, the clock, the caps, the environment and the lines of the send
+journal. A limit, a day's end and an age of five seconds are drawn at the limit and one unit beside it.
+
+What the rules mean here:
+
+- "Today" of CAP-R1 and CAP-R2 is the UTC day of the clock reading taken for that count.
+- The five seconds of VAL-R1 are measured with the clock reading taken for this touch, after the venue answered.
+- The exception of CAP-R3 and VAL-R1 is for a `SANDBOX` account only. The service does not ask a `LIVE` account
+  whether its venue has market data, so a connector that says so there changes nothing. A test of its own shows both.
+
+Not covered:
+
+- A call of `quote` that itself takes long: a touch without a time of its own can be older than the age that is
+  measured.
+- A clock that steps back over midnight within one submit, so that the count and the journal line fall on two days.
+- What an order costs in the end: a fill beyond the touch, and fees.
+
+### 3.13 The send of an order
+
+| ID | Rule |
+|---|---|
+| `SEND-R1` | An id the send journal holds is never handed to the connector again. The same order gets the first ack with `duplicate: true`; with no ack it is `ORDER_UNKNOWN`. A torn journal, or a missing one while the audit shows a send, sends nothing |
+| `SEND-R2` | A submit whose last halt read, right before the send, finds the halt file sends nothing (`CONNECTOR_HALTED`). Because `halt` does not wait for the lock, at most the one submit already past that read reaches the venue after `halt` returns |
+| `SEND-R3` | `submit` holds the per-account file lock across processes for the whole call; a lock wait over 30 s sends nothing |
+
+The code is `_hold`, `_account_lock`, `_recheck_at_send` and `_reserve` of `service.py`, `send_journal.py` and the
+file lock (`document_lock.py`, `services/bots/_lock.py`). What becomes of an id that answers `ORDER_UNKNOWN` is
+LIV-R11 to LIV-R13 (section 3.8); that a session hands an id over once is LIV-R14 (section 3.11).
+
+What the rules mean here:
+
+- The 30 s of SEND-R3 are the `lock_wait` of the service. They count from the start of the wait and cover the queue of
+  the process and the file lock together. They hold for a submit; a cancel keeps its place, because an order that is
+  left open is the riskier side.
+- A new id leaves only when its journal line, the file and the name of the file are on disk: `fsync` of the file and
+  then of its folder, before every send.
+
+**The world.** `tests/logic/send_world.py` runs the real `submit` in two processes on one home, with the real journal,
+audit, halt file and lock. A process stops before each step that others can see: the lock, each look at the halt file,
+each read of the journal, its line, both syncs, the venue, the audit row and the end of the lock. A story lets one of
+them take a step, kills it, also in the middle of the line, cuts the power, fails a sync, halts or resumes the
+account, deletes the journal or lets time pass. The rules are judged by what is on disk and what the venue got, never
+by the answer alone, and after the trouble each process must get a new order through: a service that refuses
+everything breaks no "never".
+
+- In the drawn stories a process is a thread and its death is raised. In the recorded runs it is a real process that
+  SIGKILL ends. A test compares the two, step by step.
+- Two real processes submit one id over the core's fake venue with its book on disk, and one of them is killed before
+  each step and started again: the venue gets one request at most.
+
+**The model.** `proofs/tla/Send.tla` has one action for each of these steps. The small world has 2 ids, 2 processes, 2
+bad things and 1 halt, the larger one 3 bad things and 2 halts. A bad thing is a death, a power cut, a sync that
+fails, an error of the venue or a deleted journal. The caps are not part of it; they only refuse. `FolderAlways` is a
+second protection of SEND-R1 beside `JournalFirst`: a planted fault turns it off in the code.
+
+Not covered:
+
+- A death between the send and its audit row, and after it a journal that somebody deletes: the audit does not show
+  the send then, so nothing tells a missing journal from a new account. Spec 33 section 5.6 forbids to delete it.
+- A line of the audit that is damaged. The code refuses new ids then; the model has no such line.
+- A disk that loses what it reported as synced, and a folder on Windows, which is not synced.
+- A real venue. That one submit call of a connector is one venue write at most (A-CON-1) is an assumption with a guard
+  on the core's fake.
+
 ## 4. The gate
 
 The gate is the script `logic_gate.py`. It is not part of this repository, so that a change cannot
@@ -362,14 +440,15 @@ reference, which needs Java.
 A pull request that changes a proved file holds the `## Logic proof` section that `make logic-full`
 prints, unchanged.
 
-## 5. The check of an execution package
+## 5. The check of a package
 
 ```bash
-python -m vector_trading.extensions.logic --type execution --entry <folder>
+python -m vector_trading.extensions.logic --type <kind> --entry <folder>
 ```
 
-`<folder>` is a package folder with a `pyproject.toml`, or a folder of version folders; then every
-version is checked.
+`<kind>` is `execution` (sections 5.1 to 5.5), `connector` (5.6) or `profile` (5.7). `<folder>` is a package folder with a
+`pyproject.toml`, or a folder of version folders; then every version is checked. The exit codes of section
+5.4 are those of every kind.
 
 ### 5.1 The rules
 
@@ -422,6 +501,58 @@ rule, `not-pure` breaks PKG-EXE-R1, `off-step` and `short-plan` break PKG-EXE-R2
 `send-other-slice` break PKG-EXE-R3. They ship in the wheel, so an installed core can run its check on
 them.
 
+### 5.6 A connector package
+
+| ID | Rule |
+|---|---|
+| `PKG-CON-R1` | The core runs every behaviour of `ConnectorContract` against the package's connector and its own transport. Nothing is overridden or skipped in the package's code; a skip raised by core code for a reason the core names counts as not applicable |
+| `PKG-CON-R2` | Whatever the transport injects, one `submit` call makes at most 1 venue write, and a repeated id makes 0 (the guard of A-CON-1) |
+
+- The package brings a subclass of `ConnectorContract` ([Spec 33](33_LIVE_CONNECTORS.md) section 9), in `src`
+  or in its tests, for each connector class of its entry point. The check finds them by itself. A connector
+  that none of them builds is not proved; a subclass that a test makes of it does not count.
+- The core's own behaviours run, whatever the package defines. A package may define the hooks that
+  `CONTRACT_HOOKS` in `contract.py` lists, and other names of its own, such as a fixture for its mock venue.
+  A definition of any other member of the contract breaks PKG-CON-R1, in a class that is mixed in too; so do
+  a `skip` or `xfail` mark, a skip raised outside the core, a `conftest.py` and a pytest plugin.
+- The package's code runs in one child process, as in section 5.3. A connection is refused there, and asking
+  for one breaks PKG-CON-R1: all traffic of a behaviour goes through the transport of the suite.
+- For PKG-CON-R2 the check submits 1,000 orders per suite (`--cases`), 20 on each fresh connector, and reads
+  `transport.writes` before and after each call. The first 20 send an id under each failure that the transport
+  can inject, `rate_limited`, `unavailable`, `rejected` and `halted`, and repeat it; the others are drawn from
+  the seed, and about half of them repeat an id.
+- "A repeated id makes 0" is about an id that was acknowledged, or that reached the venue and whose outcome is
+  unknown. After a clear refusal (`ORDER_REJECTED`, `ACCOUNT_HALTED`), or when the first call never reached
+  the venue, the id is free, and its repeat makes at most 1.
+- A transport that counts no write at all shows nothing, so PKG-CON-R2 is then not proved. A connector that
+  takes no orders keeps it. A behaviour or a submit may take 60 s.
+
+`fixtures/connector/` holds `good`, `override` and `skip`, which break PKG-CON-R1, and `double-write`, which
+sends an order again when no answer comes and breaks PKG-CON-R2.
+
+Not covered: a real venue, whether the package's mock answers as the venue does, and a mock that miscounts its
+writes.
+
+### 5.7 A profile package
+
+| ID | Rule |
+|---|---|
+| `PKG-PRO-R1` | Every number of a profile (lot, tick, `min_notional`, fees, leverage) lies in `ranges.json`, the ranges REC-R1 to ACC-R2 are proved over |
+
+- A profile has no code, so nothing runs, and `--static` changes nothing. The core's loader reads the file: the
+  `src/profile.yaml` of a release, the `profile.yaml` of a version folder, or a profile alone. A folder with
+  neither, named like a built-in profile, only lists it, and the core's file is judged. A profile the loader
+  refuses is not proved.
+- `lot_size`, `min_qty`, `min_notional`, `tick_size`, the two fees and `max_leverage` are compared as exact
+  decimals with the range and the 12 decimal places of section 3.10. A finding names the field, its value and
+  the allowed range. The summary counts the numbers compared.
+- A number that only the book engine uses breaks nothing: `contract_multiplier`, `fee_per_contract`,
+  `initial_margin_pct`, `maintenance_margin_pct`, `sell_tax_bps` and `settlement_days`. Each one that is set
+  gets a line `not claimed: ...: no rule covers it yet`.
+- A number that no list knows, such as a new field of [Spec 07](07_MARKET_PROFILES.md), is not proved.
+
+`fixtures/profile/` holds `good` and `thirteen-places`, whose lot of 0.0000000000001 breaks the rule.
+
 ## 6. Acceptance checklist
 
 - [x] `make logic` with no proved file changed prints the not-run line and passes without a gate.
@@ -433,8 +564,13 @@ them.
 - [x] The full set exits 0, notices every planted fault and shows no broken rule.
 - [x] The model accepts every recorded run of the real runtime and refuses each damaged copy; the
       processes die after the plan row, after each send and after each other journal row.
+- [x] An order just inside each limit is sent once; one just outside sends nothing and names the limit.
+- [x] Two processes that submit one id, one of them killed at any step and started again, give the venue one
+      write at most.
 - [x] The same batch of bars sent twice is written once; an open bar and a bar before its symbol's
       first one are never written.
 - [x] Each bad fixture exits 1 with its own rule; the good one exits 0.
 - [x] A wheel installed in an empty environment runs the check on its own `off-step` fixture, exits 1
       and prints PKG-EXE-R2.
+- [x] A connector made from the venue template passes the check of a connector package.
+- [x] Every built-in profile passes the check of a profile package.

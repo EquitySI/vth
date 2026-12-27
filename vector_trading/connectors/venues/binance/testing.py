@@ -1,4 +1,3 @@
-# ruff: noqa: S101  # a pytest module shipped inside the package: its checks are asserts
 """A stateful Binance spot stand-in over ``httpx.MockTransport`` and its contract case.
 
 ``BinanceMock`` answers from ``fixtures/`` (response shapes of the pinned docs, placeholder values)
@@ -11,12 +10,11 @@ socket. It implements the ``ContractTransport`` surface (``writes``, ``hosts``, 
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import hmac
 import json
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -26,6 +24,7 @@ from urllib.parse import parse_qsl
 import httpx
 import pytest
 
+from vector_trading.connectors.base import Connector
 from vector_trading.connectors.contract import (
     ConnectorContract,
     ContractTransport,
@@ -433,23 +432,7 @@ class ContractCase(ConnectorContract):
     def transport(self, mock: BinanceMock) -> ContractTransport:
         return cast(ContractTransport, mock)  # structurally a ContractTransport
 
-    def test_22d_base_url_is_normalized(  # type: ignore[override]
-        self, connector: BinanceSandbox, config: ConnectorConfig, mock: BinanceMock
-    ) -> None:
-        """C9 with the mock transport; the base probe builds a connector that would go live."""
-        canonical = connector.resolve_base_url(config.environment)
-        if canonical is None:
-            pytest.skip("the connector resolves no base URL")
-        assert not canonical.endswith("/")
-        for suffix in ("/", "//"):
-            dirty = replace(config, base_url=f"{canonical}{suffix}")
-            probe = BinanceMock()
-            http = httpx.AsyncClient(
-                base_url=canonical, transport=httpx.MockTransport(probe.handler)
-            )
-            variant = self.connector_class(dirty, http=http, clock=probe.client_clock)
-            try:
-                assert variant.resolve_base_url(config.environment) == canonical
-                asyncio.run(self._exercise_every_request(variant))
-            finally:
-                asyncio.run(http.aclose())
+    def make_connector(self, config: ConnectorConfig) -> Connector:
+        mock = BinanceMock()
+        http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
+        return cast(Connector, self.connector_class(config, http=http, clock=mock.client_clock))

@@ -11,7 +11,6 @@ by mistake, not what it does on purpose.
 from __future__ import annotations
 
 import random
-import tomllib
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -377,26 +376,6 @@ def _same(answer: Document) -> str:
 # ---------------------------------------------------------------------- the entry
 
 
-def _sources(entry: Path) -> list[Source]:
-    """The entry points of a package folder, or of every version folder in it."""
-    folders = [entry, *sorted(item for item in entry.glob("*") if item.is_dir())]
-    if (entry / "pyproject.toml").is_file():
-        folders = [entry]
-    found: list[Source] = []
-    for folder in folders:
-        file = folder / "pyproject.toml"
-        if not file.is_file():
-            continue
-        project = tomllib.loads(file.read_text("utf-8")).get("project", {})
-        points = project.get("entry-points", {}).get(plugins.ENTRY_POINT_GROUP, {})
-        if not points:
-            raise ValueError(f"{file} declares no entry point in {plugins.ENTRY_POINT_GROUP}")
-        found.extend(Source(folder, name, str(value)) for name, value in sorted(points.items()))
-    if not found:
-        raise ValueError(f"{entry} has no pyproject.toml, nor has a folder in it")
-    return found
-
-
 def _judge(source: Source, count: int, seed: int) -> list[Finding]:
     """The findings of one entry point: every algorithm in one process, then in a second one."""
     rng = random.Random(f"{seed} {source.name}")  # noqa: S311 - a repeatable test, no secret
@@ -463,7 +442,7 @@ def check(entry: Path, *, count: int, seed: int, static: bool = False) -> Report
     if static:
         return unproved("--static runs no code of the package")
     try:
-        sources = _sources(entry)
+        sources = process.sources(entry, plugins.ENTRY_POINT_GROUP)
     except (OSError, ValueError, AttributeError) as error:
         return unproved(str(error))
     for source in sources:

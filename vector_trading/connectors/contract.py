@@ -73,7 +73,27 @@ from vector_trading.connectors.venues import SEALED, SEALED_PREFIXES, install_fo
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 
-__all__ = ["ConnectorContract", "ContractTransport", "assert_single_source"]
+__all__ = ["CONTRACT_HOOKS", "ConnectorContract", "ContractTransport", "assert_single_source"]
+
+#: The members of ``ConnectorContract`` that a connector's own suite may define: its fixtures and
+#: the data of its venue. Spec 33 section 9 has the same list. An override of any other member
+#: replaces a check, so the check of a package refuses it (Spec 43, PKG-CON-R1).
+CONTRACT_HOOKS = frozenset(
+    {
+        "config",
+        "connector",
+        "transport",
+        "make_connector",
+        "credentials",
+        "bad_credentials",
+        "answers",
+        "foreign_cursor",
+        "unknown_symbol",
+        "echo_marker",
+        "sample_order",
+        "_fill_orders",
+    }
+)
 
 P = ParamSpec("P")
 T = TypeVar("T")
@@ -490,6 +510,18 @@ class ConnectorContract:
         raise NotImplementedError
 
     # ------------------------------------------------------------------ hooks to override
+
+    #: The class of the ``connector`` fixture's connector, for ``make_connector``.
+    _connector_type: type[Connector]
+
+    def make_connector(self, config: ConnectorConfig) -> Connector:
+        """A second connector of the same class, unconnected, built from ``config`` (behaviour 22d).
+
+        The default gives the class nothing but ``config``. A connector that needs an HTTP client
+        or a clock overrides it and gives the new one a mock venue of its own, as its ``connector``
+        fixture does: the behaviour then runs offline without being replaced.
+        """
+        return self._connector_type(config)
 
     def credentials(self) -> dict[str, str]:
         """Valid inputs of the first step; every value contains ``secret_marker``."""
@@ -1203,7 +1235,8 @@ class ConnectorContract:
 
         Every connector builds its request paths as the resolved base plus ``/...``. A config
         ending in ``/`` therefore sent ``//api/v3/time`` — and a signature over that path failed
-        with the venue's authentication error. The probe builds the connector from that config,
+        with the venue's authentication error. The probe builds the connector from that config
+        (``make_connector``),
         exercises every request and requires the value the connector receives to be the clean
         base, so no venue has to remember a normalization rule of its own.
         """
@@ -1215,9 +1248,10 @@ class ConnectorContract:
             f"the base URL of connector '{type(connector).id}' for {environment.value} ends in "
             "'/'; core must normalize it so the connector joins one slash, never '//' (C9)"
         )
+        self._connector_type = type(connector)
         for suffix in ("/", "//"):
             dirty = replace(config, base_url=f"{canonical}{suffix}")
-            variant = type(connector)(dirty)
+            variant = self.make_connector(dirty)
             resolved = variant.resolve_base_url(environment)
             assert resolved == canonical, (
                 f"base_url '{dirty.base_url}' reaches the connector as '{resolved}'; core must "

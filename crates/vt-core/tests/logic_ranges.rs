@@ -236,7 +236,11 @@ fn built_in() -> Vec<(String, BTreeMap<String, f64>)> {
     found
 }
 
+/// The one range that ends beyond the built-in profiles: a package may have a leverage up to this.
+const MAX_LEVERAGE: f64 = 20.0;
+
 /// The largest value of a built-in profile is the end of a range, and every other one lies inside.
+/// The one exception is `max_leverage`, which ends at [`MAX_LEVERAGE`].
 #[test]
 fn ranges_hold_every_built_in_profile() {
     let ranges = ranges();
@@ -259,7 +263,11 @@ fn ranges_hold_every_built_in_profile() {
         }
     }
     for (name, range) in &ranges.profile {
-        assert_eq!(range.max, largest[name.as_str()], "the end of {name}");
+        let end = match name.as_str() {
+            "max_leverage" => MAX_LEVERAGE,
+            other => largest[other],
+        };
+        assert_eq!(range.max, end, "the end of {name}");
     }
 }
 

@@ -18,7 +18,7 @@ import hmac
 import json
 import re
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime, parsedate_to_datetime
 from pathlib import Path
@@ -673,25 +673,13 @@ class ContractCase(ConnectorContract):  # type: ignore[misc, unused-ignore]
             assert ack.venue_order_id is not None
             self._contract_mock.fill(ack.venue_order_id)
 
-    def test_22d_base_url_is_normalized(  # type: ignore[override]
-        self, connector: DnseSandbox, config: ConnectorConfig, mock: DnseMock, clock: MockClock
-    ) -> None:
-        """C9 with the mock transport; the base probe builds a connector that would go live."""
-        canonical = connector.resolve_base_url(config.environment)
-        if canonical is None:
-            pytest.skip("the connector resolves no base URL")
-        assert not canonical.endswith("/")
-        for suffix in ("/", "//"):
-            dirty = replace(config, base_url=f"{canonical}{suffix}")
-            probe_clock = MockClock()
-            probe = DnseMock(probe_clock)
-            http = httpx.AsyncClient(
-                base_url=canonical, transport=httpx.MockTransport(probe.handler)
-            )
-            variant = self.connector_class(dirty, http=http, clock=probe_clock)
-            probe.attach(variant)
-            try:
-                assert variant.resolve_base_url(config.environment) == canonical
-                asyncio.run(self._exercise_every_request(variant))
-            finally:
-                asyncio.run(http.aclose())
+    def make_connector(self, config: ConnectorConfig) -> Connector:
+        clock = MockClock()
+        mock = DnseMock(clock)
+        http = httpx.AsyncClient(
+            base_url=self.connector_class.base_urls[config.environment],
+            transport=httpx.MockTransport(mock.handler),
+        )
+        connector = self.connector_class(config, http=http, clock=clock)
+        mock.attach(connector)
+        return cast("Connector", connector)

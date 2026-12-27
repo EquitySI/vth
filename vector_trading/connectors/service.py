@@ -32,10 +32,11 @@ more than its value (depth, movement), a SELL can fill above it, and fees are no
 
 Every ``submit`` and ``cancel`` appends one row to ``<home>/connectors/<stem>.orders.jsonl`` (0600;
 ``account_files.account_stem``). One lock per account serializes ``submit`` and ``cancel``: a file
-lock under ``<home>/connectors/locks/`` across processes, and an ``asyncio.Lock`` inside one. A call
-that waits ``lock_wait`` seconds for the lock is refused as ``CONNECTOR_RATE_LIMITED`` with nothing
-sent. Each change of the account document (``enable_live``, ``disable``, the stamp of ``halt``, each
-save of ``auth``) holds the file lock too (``document_lock``). A call cancelled or interrupted
+lock under ``<home>/connectors/locks/`` across processes, and an ``asyncio.Lock`` inside one. A
+submit that waits ``lock_wait`` seconds for both together, and a cancel that waits so long for the
+file lock, is refused as ``CONNECTOR_RATE_LIMITED`` with nothing sent. Each change of the account
+document (``enable_live``, ``disable``, the stamp of ``halt``, each save of ``auth``) holds the file
+lock too (``document_lock``). A call cancelled or interrupted
 mid-way still writes its row, as ``ORDER_UNKNOWN`` with ``sent`` as it was. A submit whose caller
 has left (``abandoned``, ``connectors.caller``) is refused as ``CANCELLED`` up to its last read
 right before the send journal line; a cancel never asks.
@@ -233,7 +234,9 @@ class MayLackMarketData(Protocol):
     """A connector whose sandbox may serve no market data (DNSE)."""
 
     async def market_gap(self, symbol: str) -> MarketGap | None:
-        """The gap of ``symbol``; ``None`` when it has market data, and always on ``LIVE``."""
+        """The gap of ``symbol``; ``None`` when it has market data, and always on ``LIVE``.
+
+        The service asks a ``SANDBOX`` account only (Spec 33 section 5.8)."""
 
 
 @runtime_checkable
@@ -372,7 +375,8 @@ class OrderAudit:
         if not self.path.is_file():
             return []
         rows: list[dict[str, Any]] = []
-        for raw in self.path.read_text(encoding="utf-8", errors="replace").splitlines():
+        # A row ends at a newline only: splitlines also cuts at U+2028 and others inside a note.
+        for raw in self.path.read_text(encoding="utf-8", errors="replace").split("\n"):
             with contextlib.suppress(json.JSONDecodeError):
                 row = json.loads(raw)
                 if isinstance(row, dict):
@@ -424,6 +428,14 @@ def _foreign_records(key: str) -> ConnectorConfigError:
         "audit records or a fill journal under that name from a sandbox account, or records "
         "whose environment cannot be told. Pick another account name. No file was changed.",
         field="account",
+    )
+
+
+def _busy(who: str, key: str) -> RateLimited:
+    """The refusal of a call that waited ``lock_wait`` for another ``who`` of the account."""
+    return RateLimited(
+        f"another {who} is sending or cancelling on account '{key}'. Retry in a second.",
+        retry_after=1,
     )
 
 
@@ -875,23 +887,34 @@ class ConnectorService:
     async def _hold(
         self, ref: AccountRef, gone: Gone | None, order_id: str
     ) -> AsyncIterator[ConnectorError | None]:
-        """Hold the account lock: the in-process ``asyncio.Lock``, then the file lock.
+        """Hold the account lock for a submit: the in-process ``asyncio.Lock``, then the file lock.
 
-        Without ``gone`` this is ``async with`` on both. With it, the wait in either lock ends
-        when ``gone()`` turns true, holding nothing, and yields the ``CANCELLED`` refusal; so does
-        a caller found gone once both are held.
+        ``lock_wait`` counts from here and covers both waits together. When it runs out, the wait
+        in either lock ends holding nothing and yields the ``RateLimited`` refusal. When ``gone()``
+        turns true it ends the same way with the ``CANCELLED`` refusal; so does a caller found gone
+        once both are held. A cancel does not come here: its wait in the process has no limit.
         """
         lock = self._lock(ref.key)
-        if gone is None:
-            async with lock, self._account_lock(ref) as busy:
-                yield busy
-            return
-        if not await queue(lock, gone):
-            yield caller_left(ref.key, order_id)
+        deadline = self._monotonic() + self._lock_wait
+        held = True
+        if gone is None:  # it takes its place at once, before a cancel that is called after it
+            try:
+                async with asyncio.timeout(self._lock_wait):
+                    await lock.acquire()
+            except TimeoutError:
+                held = False
+        else:
+            left = gone
+            held = await queue(
+                lock, lambda: left() or (lock.locked() and self._monotonic() >= deadline)
+            )
+        if not held:
+            alone = gone is not None and gone()
+            yield caller_left(ref.key, order_id) if alone else _busy("call", ref.key)
             return
         try:
-            async with self._account_lock(ref, gone, order_id) as busy:
-                if busy is None and gone():
+            async with self._account_lock(ref, gone, order_id, deadline) as busy:
+                if busy is None and gone is not None and gone():
                     busy = caller_left(ref.key, order_id)
                 yield busy
         finally:
@@ -899,30 +922,35 @@ class ConnectorService:
 
     @contextlib.asynccontextmanager
     async def _account_lock(
-        self, ref: AccountRef, gone: Gone | None = None, order_id: str = ""
+        self,
+        ref: AccountRef,
+        gone: Gone | None = None,
+        order_id: str = "",
+        deadline: float | None = None,
     ) -> AsyncIterator[ConnectorError | None]:
         """Hold the account's file lock, shared with every process on this home.
 
-        It polls every 50 ms for up to ``lock_wait`` seconds on the injected monotonic clock and
+        It polls every 50 ms on the injected monotonic clock, for up to ``lock_wait`` seconds or,
+        for a submit, until its ``deadline``; a lock it gets after that it gives back. It
         yields ``None`` while it holds the lock. When the wait runs out, or ``gone()`` turns true,
         it holds nothing and yields the refusal (``RateLimited`` or ``CANCELLED``), which the
         caller audits and raises before any venue call.
         The operating system frees the lock of a process that dies holding it.
         """
         lock = FileLock(account_files.lock_file(self.root, ref.connector, ref.account))
-        deadline = self._monotonic() + self._lock_wait
+        until = self._monotonic() + self._lock_wait if deadline is None else deadline
         while not lock.try_acquire():
             if gone is not None and gone():
                 yield caller_left(ref.key, order_id)
                 return
-            if self._monotonic() >= deadline:
-                yield RateLimited(
-                    f"another process is sending or cancelling on account '{ref.key}'. "
-                    "Retry in a second.",
-                    retry_after=1,
-                )
+            if self._monotonic() >= until:
+                yield _busy("process", ref.key)
                 return
             await asyncio.sleep(_LOCK_POLL_SECONDS)
+        if deadline is not None and self._monotonic() > deadline:
+            lock.release()
+            yield _busy("process", ref.key)
+            return
         try:
             with self._documents.marked(ref.connector, ref.account):
                 yield None
@@ -2233,7 +2261,8 @@ class ConnectorService:
             )
         gap = (
             await self._venue(connector.market_gap(request.symbol))
-            if isinstance(connector, MayLackMarketData)
+            if document.environment is Environment.SANDBOX
+            and isinstance(connector, MayLackMarketData)
             else None
         )
         if gap is not None and not gap.band_known:

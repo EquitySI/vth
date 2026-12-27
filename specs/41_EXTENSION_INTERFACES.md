@@ -148,8 +148,9 @@ def append_bars(dataset_id: str, updates: Iterable[StreamBar], *,
   1. an update whose `bar.end` is after `now` (default: the time of the call) is dropped, because
      its close would still change;
   2. an update that `clean` rejects (a non-positive price) is dropped;
-  3. an update ending **before the dataset's first bar** is dropped, so a stream cannot extend a
-     dataset backwards; an update ending at the first bar is kept;
+  3. an update ending **before the first bar of its symbol** is dropped, so a stream cannot extend a
+     symbol backwards; an update ending at the first bar is kept. A symbol that the dataset does not
+     have yet starts no earlier than the first bar of the dataset;
   4. the rest is an **upsert on `(symbol, datetime)`: the new bar wins**; two updates of one bar in
      one call give the later one; a row identical to the stored one is not a write (the count is 0);
   5. it writes under the dataset's lock, so there is one writer at a time
@@ -2260,7 +2261,8 @@ heuristics: they miss an encoded secret and the history scan reads only `git log
 The core reads a plugin's code for `CON-PLUGIN` and runs none of it; the community repository's
 mock host (PLG-34, `jsdom`, offline) loads each version and reports what the run does (an uncaught
 error, no valid status within 2 s, a host method its permissions do not open) under the same rule
-id. The Python-only rule is in section 17.7 (CCR-41-16). Not built yet: replaying a stream through `append_bars`.
+id. The Python-only rule is in section 17.7 (CCR-41-16). The replay of a stream through `append_bars`
+(`CON-STREAM`) is in `extensions/check_stream.py`.
 
 ### 17.6 The stage check (CCR-41-9)
 
