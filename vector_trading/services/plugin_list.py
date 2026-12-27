@@ -9,6 +9,10 @@ copy of the catalog only, so ``list`` sends nothing, and its identity (``owner``
 follows its recorded source (``names.is_official``); a row that is not installed has the tier of its
 owner. The seams (``_distribution``, ``_install_mode``, ``_check``) are looked up on
 ``plugin_manager`` at call time, where the tests replace them.
+
+``included`` says that a plugin came with the program: the bundle record names it at the installed
+version and commit (``plugin_bundle``, Spec 37 section 16.6). A frozen build lists those packages
+too, from their metadata in the program.
 """
 
 from __future__ import annotations
@@ -22,7 +26,7 @@ from vector_trading.errors import ConfigError
 from vector_trading.extensions import ids, names
 from vector_trading.extensions.catalog import CatalogEntry, version_key
 from vector_trading.extensions.contracts import TIERS
-from vector_trading.services import plugin_packages
+from vector_trading.services import plugin_bundle, plugin_packages
 from vector_trading.services.plugin_address import source_of
 from vector_trading.services.plugin_check import (
     GROUP_KIND,
@@ -82,6 +86,8 @@ def _item(
             item["error"] = f"{spec.name} is installed here, but a new Python process finds none"
     raw = _raw_name(spec, dist)
     item.update(plugin_packages.version_fields(raw, version, source))
+    commit = source.get("commit") if source is not None else None
+    item["included"] = plugin_bundle.included(raw, version, commit)
     item.update(_identity(raw, source) if dist is not None else _identity(raw))
     if (parts := namespaced_id(raw)) is not None:  # its id and import path (CCR-37-14)
         item.update({"name": raw, "package": ids.import_path(*parts)})
@@ -95,8 +101,36 @@ def _frozen_item(spec: Any) -> dict[str, Any]:
         "installed": False, "version": None, "source": None, "status": "not_installed",
         "error": None, "provides": [],
         "latest": None, "update_available": False, "pinned": False, "yanked": False,
-        **_identity(spec.name),
+        "included": False, **_identity(spec.name),
     }  # fmt: skip
+
+
+def _frozen_included() -> list[dict[str, Any]]:
+    """The packages of the bundle record that this frozen build holds, each once per group. What
+    they provide are the names of their entry points: no check child runs."""
+    pm = _pm()
+    items = []
+    for line in plugin_bundle.packages():
+        dist = pm._distribution(line.package)
+        if dist is None or not plugin_bundle.included(
+            line.package, dist.version, plugin_bundle.commit_of(dist)
+        ):
+            continue
+        source = _source(dist)
+        for name, _dist, group, entries in _others([dist], []):
+            spec = pm.PluginSpec(name, GROUP_KIND[group], group, _entry_package(entries[0].value))
+            raw = _raw_name(spec, dist)
+            parts = namespaced_id(raw)
+            items.append(
+                {
+                    **_frozen_item(spec), **_identity(raw, source), "installed": True,
+                    "version": dist.version, "source": source, "status": "ok", "included": True,
+                    "provides": sorted(entry.name for entry in entries),
+                    **plugin_packages.version_fields(raw, dist.version, source),
+                    **({} if parts is None else {"name": raw, "package": ids.import_path(*parts)}),
+                }
+            )  # fmt: skip
+    return items
 
 
 def _identity(name: str, source: Any = lookup.FROM_CATALOG) -> dict[str, str]:
@@ -169,6 +203,7 @@ def _copy_item(kind: str, record: dict[str, Any]) -> dict[str, Any] | None:
             listed and latest is not None and not pinned and _newer(latest, version)
         ),
         "pinned": pinned, "yanked": listed and yanked,
+        "included": plugin_bundle.included(item_id, version, record.get("commit")),
         "owner": owner, "slug": name, "display": ids.display_id(owner, name),
         "tier": TIERS[0 if mark else 1], "display_name": names.display_name(owner, name, mark),
     }  # fmt: skip
@@ -196,7 +231,9 @@ def list_plugins() -> dict[str, Any]:
     mode = pm._install_mode()
     changes = pm._changes(mode, os.name)
     if mode == "frozen_sidecar":
-        items = [_frozen_item(spec) for spec in pm.CATALOG] + _copies()
+        items = _frozen_included()
+        held = {item["group"] and item["name"] for item in items}
+        items = [_frozen_item(s) for s in pm.CATALOG if s.name not in held] + items + _copies()
         return {"install_mode": mode, "changes": changes, "cli": pm._cli(), "items": items}
     others = _others(pm._distributions(), [spec.name for spec in pm.CATALOG])
     installed = any(pm._distribution(spec.name) is not None for spec in pm.CATALOG)

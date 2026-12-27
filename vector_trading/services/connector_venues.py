@@ -7,7 +7,10 @@ its live connector is absent or the venue is only planned, ``needs_setup`` while
 account, else ``ready``), the fields and auth steps of its connectors, the package to install
 and how many accounts use it. A venue whose package is not installed lists no fields. ``plugin``
 is the catalog id of that package and ``restart_pending`` says it changed after this process
-started (CCR-41-14). No value of an account appears, and nothing here reads the network.
+started (CCR-41-14). ``missing`` names the plugin of each connector of the venue that is not
+installed, with the one sentence of Spec 37 section 16.2, and ``reads_only`` the environments whose
+installed connector has no right to order (``demo_guard.require_order_right``). No value of an
+account appears, and nothing here reads the network.
 
 The owner of a connector is the owner of the distribution its module comes from. Core is
 ``equitysi`` and ``official``; an installed package is ``official`` when its files came from
@@ -23,6 +26,8 @@ from collections.abc import Iterable, Mapping
 from importlib import metadata
 from typing import Any
 
+from vector_trading.connectors import registry
+from vector_trading.connectors.models import Environment
 from vector_trading.connectors.venues import KNOWN_LIVE, VENUES, Venue
 from vector_trading.extensions import ids
 from vector_trading.extensions.ids import tier_of
@@ -147,12 +152,63 @@ def plugin_fields(
     return {"plugin": ids.identity(name).id, "restart_pending": restart_pending(name)}
 
 
+def _sentence(connector_id: str) -> str:
+    from vector_trading.services import plugin_starter
+
+    known = plugin_starter.sentence("connector", connector_id)
+    return known or f"The connector '{connector_id}' is not installed."
+
+
+def _missing(venue: Venue, rows: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The plugins of the venue's connectors that are not installed, as the client shows them:
+    ``listed`` is false for one the catalog does not list yet, which has no install to offer."""
+    from vector_trading.services import plugin_starter
+
+    halves = [(venue.sandbox, "SANDBOX")]
+    if venue.state == "built":
+        halves.insert(0, (venue.live, "LIVE"))
+    out = []
+    for connector_id, environment in halves:
+        if connector_id is None or (rows.get(connector_id) or {}).get("installed"):
+            continue
+        row = plugin_starter.serving("connector", connector_id)
+        if row is not None:
+            out.append(
+                {
+                    "connector": connector_id, "environment": environment, "plugin": row.plugin,
+                    "listed": plugin_starter.listed(row.plugin), "message": _sentence(connector_id),
+                }
+            )  # fmt: skip
+    return out
+
+
+def _reads_only(venue: Venue, classes: Mapping[tuple[str, Environment], type]) -> list[str]:
+    """The environments whose installed connector may not order, asked of the one check of an
+    order."""
+    from vector_trading.connectors import demo_guard
+    from vector_trading.connectors.errors import AccountHalted
+
+    out = []
+    for connector_id, environment in (
+        (venue.live, Environment.LIVE),
+        (venue.sandbox, Environment.SANDBOX),
+    ):
+        cls = classes.get((connector_id or "", environment))
+        if connector_id is None or cls is None:
+            continue
+        try:
+            url = demo_guard.class_base_url(cls, environment)
+            demo_guard.require_order_right(connector_id, environment, cls, url)
+        except AccountHalted:
+            out.append(environment.value)
+    return out
+
+
 def _readiness(venue: Venue, live: Mapping[str, Any] | None, accounts: int) -> tuple[str, str]:
     if venue.state != "built" or live is None:
         return "not_installed", "Not built yet."
     if not live.get("installed"):
-        package = KNOWN_LIVE.get(venue.live)
-        return "not_installed", f"Install '{package}' at the PC's terminal."
+        return "not_installed", _sentence(venue.live)
     if accounts == 0:
         return "needs_setup", "No account yet: add one."
     return "ready", ""
@@ -165,6 +221,7 @@ def venue_list(
     ``connectors accounts``. A planned venue is the maintainer's."""
     rows = {str(row["id"]): row for row in connectors}
     packages = _packages_of(rows.values())
+    classes = registry.discover()
     used: dict[str, int] = {}
     for account in accounts:
         connector = str(account.get("key") or "").split(":", 1)[0]
@@ -195,6 +252,8 @@ def venue_list(
                 "sandbox_auth_steps": list(sandbox["auth_steps"]) if sandbox else [],
                 **tier,
                 **plugin_fields(venue, live, packages),
+                "missing": _missing(venue, rows),
+                "reads_only": _reads_only(venue, classes),
             }
         )
     return out

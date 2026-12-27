@@ -7,10 +7,13 @@ bytes are checked against what the catalog states (size and SHA-256). A picture 
 not animated, and within the limits of ``extensions/images.py``. Both go by the magic bytes of a
 WebP, PNG or JPEG, and bytes of another type are never given, so an image cannot carry script.
 
+A picture of an installed plugin comes from the README that was kept with it (source
+``installed``, ``plugin_readme_store``), at the revision of that copy.
+
 ``read_entry`` gives the description and the change log as text with their length caps: of a
 ``README.md`` (``readme.py``) at the commit of the version, or of the two text files of a version 1
-entry. Nothing here reads a file that neither the catalog nor that README names, or a path outside
-the item's folder.
+entry; of an installed version it answers from the kept copy and asks no host. Nothing here reads a
+file that neither the catalog nor that README names, or a path outside the item's folder.
 """
 
 from __future__ import annotations
@@ -23,10 +26,11 @@ from typing import Any
 
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.extensions import names
-from vector_trading.extensions.images import PICTURE_PIXELS_MAX, PICTURE_SIDE_MAX, image_header
+from vector_trading.services import plugin_readme_store as store
 from vector_trading.services.plugin_sources import readme, registry
 from vector_trading.services.plugin_sources.base import (
     Asset,
+    CatalogUnavailable,
     FileMissing,
     Listing,
     PluginSource,
@@ -35,6 +39,8 @@ from vector_trading.services.plugin_sources.base import (
 )
 from vector_trading.services.plugin_sources.lookup import Found, find_item
 from vector_trading.services.plugin_sources.raw_http import IMAGE_BYTES, README_BYTES, TEXT_BYTES
+from vector_trading.services.plugin_sources.readme import asset_url as asset_url
+from vector_trading.services.plugin_sources.readme import sniff as sniff
 
 __all__ = [
     "CHANGELOG_CHARS",
@@ -51,32 +57,10 @@ CHANGELOG_CHARS = readme.CHANGELOG_CHARS
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _ASSET_PATH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-_EXTENSIONS = {
-    ".webp": "image/webp",
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-}
 
 
 class NotListed(LookupError):
     """The path, the revision, the version or the source is not one the cached catalog lists."""
-
-
-def sniff(data: bytes) -> str | None:
-    """The media type of ``data`` by its first bytes: ``image/webp``, ``image/png`` or
-    ``image/jpeg``; ``None`` for anything else (an SVG, a page, a script)."""
-    if data[:8] == b"\x89PNG\r\n\x1a\n":
-        return "image/png"
-    if data[:3] == b"\xff\xd8\xff":
-        return "image/jpeg"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "image/webp"
-    return None
-
-
-def asset_url(source_id: str, revision: str, path: str) -> str:
-    return f"/api/v1/plugins/assets/{source_id}/{revision}/{path}"
 
 
 def _source(source_id: str, sources: Sequence[PluginSource] | None) -> PluginSource:
@@ -90,7 +74,8 @@ def read_asset(
     source_id: str, revision: str, path: str, *, sources: Sequence[PluginSource] | None = None
 ) -> tuple[bytes, str]:
     """``(bytes, media type)`` of an image the catalog lists at ``revision``, or, when ``revision``
-    is a commit, of a picture the README of that release names (``_readme_picture``).
+    is a commit, of a picture the README of that release names (``_readme_picture``), or, from the
+    source ``installed``, of a picture that was kept with an installed plugin.
 
     ``NotListed`` when the source, the revision (it must be that of the cached catalog) or the path
     (it must be listed, and has no ``..`` or empty part) is not one; ``ConfigError`` when the bytes
@@ -100,6 +85,11 @@ def read_asset(
     parts = path.split("/")
     if ".." in parts or "" in parts or not _ASSET_PATH.fullmatch(path):
         raise NotListed(path[:80])
+    if source_id == store.SOURCE:
+        kept = store.picture(revision, path)
+        if kept is None:
+            raise NotListed(path[:80])
+        return kept, readme.check_picture(path, kept)
     if _COMMIT.fullmatch(revision):
         return _readme_picture(source_id, revision, path, sources)
     source = _source(source_id, sources)
@@ -115,7 +105,7 @@ def read_asset(
             f"{path} is listed by the catalog but the repository has no such file"
         ) from None
     media = sniff(data)
-    expected = _EXTENSIONS.get(PurePosixPath(path).suffix.lower())
+    expected = readme.EXTENSIONS.get(PurePosixPath(path).suffix.lower())
     if len(data) != listed.bytes:
         raise ConfigError(
             f"{path} has {len(data)} bytes, not the {listed.bytes} the catalog states"
@@ -164,19 +154,7 @@ def _readme_picture(
         raise ConfigError(
             f"{path} is named by the README but the release has no such file"
         ) from None
-    media = sniff(data)
-    if media is None or media != _EXTENSIONS[PurePosixPath(path).suffix]:
-        raise ConfigError(f"{path} is not a WebP, PNG or JPEG image of its extension")
-    try:
-        _, width, height = image_header(data)
-    except ConfigError as exc:
-        raise ConfigError(f"{path}: {exc}") from None
-    if max(width, height) > PICTURE_SIDE_MAX or width * height > PICTURE_PIXELS_MAX:
-        raise ConfigError(
-            f"{path}: {width}x{height} is over the limit of {PICTURE_SIDE_MAX} pixels a side and "
-            f"{PICTURE_PIXELS_MAX} pixels"
-        )
-    return data, media
+    return data, readme.check_picture(path, data)
 
 
 def _text(source: PluginSource, path: str, chars: int) -> str | None:
@@ -257,6 +235,85 @@ def _texts(source: PluginSource, listing: Listing) -> dict[str, Any]:
     }
 
 
+def _cached(plugin_id: str, sources: Sequence[PluginSource] | None) -> Found | None:
+    """The item ``plugin_id`` in the local copy of a catalog, without any request."""
+    for source in registry.sources() if sources is None else sources:
+        cached = getattr(source, "cached", None)
+        catalog = cached() if callable(cached) else None
+        if isinstance(catalog, SourceCatalog):
+            listing = catalog.holds(plugin_id)
+            if listing is not None:
+                return Found(source, catalog, listing)
+    return None
+
+
+def _document(
+    found: Found, version: str, commit: str | None, about: dict[str, Any]
+) -> dict[str, Any]:
+    listing, catalog, source = found.listing, found.catalog, found.source
+    cover = listing.cover
+    return {
+        "schema": "vt.plugins.entry.v1",
+        "id": listing.id,
+        "source": source.id,
+        "revision": catalog.revision,
+        "kind": listing.entry.kind,
+        "title": listing.entry.title,
+        "display_name": names.line_of(listing.entry).display_name,
+        "offline": catalog.offline,
+        "as_of": catalog.as_of,
+        "version": version,
+        "commit": commit,
+        **about,
+        "cover": (
+            None
+            if cover is None
+            else {"url": asset_url(source.id, catalog.revision, cover.path), "alt": cover.alt}
+        ),
+        "screenshots": [
+            {"url": asset_url(source.id, catalog.revision, asset.path), "alt": asset.alt}
+            for asset in listing.screenshots
+        ],
+    }
+
+
+def _installed_document(kept: store.Kept, about: dict[str, Any]) -> dict[str, Any]:
+    """The answer for an installed plugin that no catalog on this machine lists."""
+    plugin = kept.plugin
+    kind = {"page": "js", "dataset": "source" if plugin.package else "dataset"}
+    return {
+        "schema": "vt.plugins.entry.v1", "id": plugin.id, "source": store.SOURCE,
+        "revision": kept.revision, "kind": kind.get(plugin.kind, plugin.kind),
+        "title": store.title(kept), "display_name": plugin.display_name, "offline": False,
+        "as_of": "as installed", "version": kept.version, "commit": kept.commit, **about,
+        "cover": None, "screenshots": [],
+    }  # fmt: skip
+
+
+def _kept_entry(
+    copies: Sequence[store.Kept], version: str | None, sources: Sequence[PluginSource] | None
+) -> dict[str, Any] | None:
+    """The answer from the copy of ``version`` (without one: the latest the local copy of the
+    catalog lists, else the version in use), when that version is installed and has a copy."""
+    found = _cached(copies[0].plugin.id, sources)
+    wanted = None if version == "latest" else version
+    if wanted is None and found is not None:
+        wanted = found.listing.entry.latest
+    for kept in copies:
+        if kept.version == wanted or (wanted is None and kept.current):
+            about = store.about(kept)
+            if about is None:
+                return None
+            if found is None:
+                return _installed_document(kept, about)
+            return _document(found, kept.version, kept.commit, about)
+    return None
+
+
+def _any_copy(copies: Sequence[store.Kept]) -> tuple[store.Kept, dict[str, Any]] | None:
+    return next(((k, a) for k in copies if (a := store.about(k)) is not None), None)
+
+
 def read_entry(
     plugin_id: str,
     *,
@@ -267,39 +324,39 @@ def read_entry(
 ) -> dict[str, Any]:
     """``vt.plugins.entry.v1``: the description and the changelog (``null`` when the item has none),
     the images of an item with the URL of each, and of ``version`` (the latest without one) its
-    ``commit`` and what is known of its ``readme``. ``NotListed`` when the catalog holds no such
-    item or version, ``ConfigError`` when a text breaks a rule. ``plugin_id`` is a full id or an
-    exact package name; with ``command`` it is what a person typed on a terminal."""
+    ``commit`` and what is known of its ``readme``. An installed version answers from the copy that
+    was kept with it, without a request; when another version cannot be read, the copy of an
+    installed one is given with its own ``readme.version``. ``NotListed`` when the catalog holds no
+    such item or version, ``ConfigError`` when a text breaks a rule. ``plugin_id`` is a full id or
+    an exact package name; with ``command`` it is what a person typed on a terminal."""
+    copies = store.find(plugin_id, command)
+    if copies and (known := _kept_entry(copies, version, sources)) is not None:
+        return known
+    try:
+        document = _read_release(plugin_id, version, sources, command, notice)
+    except (CatalogUnavailable, NotListed, ConfigError):
+        other = _any_copy(copies)
+        if other is None or _cached(other[0].plugin.id, sources) is not None:
+            raise
+        return _installed_document(*other)
+    if (document["readme"] or {}).get("state") == "offline" and (other := _any_copy(copies)):
+        return {**document, **other[1]}
+    return document
+
+
+def _read_release(
+    plugin_id: str,
+    version: str | None,
+    sources: Sequence[PluginSource] | None,
+    command: str | None,
+    notice: Callable[[str], None] | None,
+) -> dict[str, Any]:
+    """``read_entry`` from the catalog and the release of ``version``."""
     found = _find(plugin_id, sources, command, notice)
     listing, catalog, source = found.listing, found.catalog, found.source
-    entry = listing.entry
     try:
         release = readme.release_of(listing, version)
     except ConfigError:
         raise NotListed(f"{listing.id} {version}"[:80]) from None
     about = _about(source, catalog, listing, release) if listing.readme else _texts(source, listing)
-    shown = [
-        {"url": asset_url(source.id, catalog.revision, asset.path), "alt": asset.alt}
-        for asset in listing.screenshots
-    ]
-    cover = listing.cover
-    return {
-        "schema": "vt.plugins.entry.v1",
-        "id": listing.id,
-        "source": source.id,
-        "revision": catalog.revision,
-        "kind": entry.kind,
-        "title": entry.title,
-        "display_name": names.line_of(entry).display_name,
-        "offline": catalog.offline,
-        "as_of": catalog.as_of,
-        "version": release.version,
-        "commit": release.commit,
-        **about,
-        "cover": (
-            None
-            if cover is None
-            else {"url": asset_url(source.id, catalog.revision, cover.path), "alt": cover.alt}
-        ),
-        "screenshots": shown,
-    }
+    return _document(found, release.version, release.commit, about)

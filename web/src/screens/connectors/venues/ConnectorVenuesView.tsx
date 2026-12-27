@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { ScreenState } from "../../../design/contract/common";
 import {
+  Badge,
   Button,
   CellButton,
   CellLine,
@@ -25,7 +26,7 @@ import { formatCount, plural } from "../../shared/format";
 import type { ConnectorVenue, VenueKind, VenueReadiness, VenueSource } from "./api";
 import { canAdd } from "./addConnection";
 import { ConnectorsSwitch, type ConnectorsPart } from "./ConnectorsSwitch";
-import { KIND_WORD, SOURCE_WORD, STATUS_WORD, sortedBy, visibleVenues, type VenueSortKey, type VenuesUi } from "./venues";
+import { firstMissing, KIND_WORD, notInCatalog, SOURCE_WORD, STATUS_WORD, sortedBy, visibleVenues, type VenueSortKey, type VenuesUi } from "./venues";
 
 // Connectors, the part that lists the venues: who offers each connector (official, or a community one from an installed
 // plugin), what it trades, how many connections are on it, whether it is ready, and the action that adds a connection or
@@ -40,7 +41,7 @@ export interface ConnectorVenuesViewProps {
   /** Add a connection on a venue, or on none (the header's button). */
   onAdd: (venue: string | null) => void;
   /** Install the package of a venue: the plugin manager opens. */
-  onInstall: (venue: ConnectorVenue | null) => void;
+  onInstall: (venue: ConnectorVenue | null, plugin?: string | null) => void;
   /** The Add connection dialog, when the address asks for it. */
   dialog?: ReactNode | undefined;
   /** The connector plugins to install in place, under the table (UX11-19). */
@@ -59,8 +60,14 @@ const COLUMNS = [
 const STATUS_TONE: Record<VenueReadiness, StatusTone> = { ready: "success", not_installed: "warning", needs_setup: "warning" };
 const STATUS_ICON: Record<VenueReadiness, IconName> = { ready: "check", not_installed: "download", needs_setup: "settings" };
 
+/** What a press on a venue does, in words. */
+const openWords = (venue: ConnectorVenue): string =>
+  canAdd(venue) ? `Add a connection to ${venue.name}` : notInCatalog(venue) ? "Open the plugin manager" : `Install the package of ${venue.name}`;
+
+const opener = (props: ConnectorVenuesViewProps) => (venue: ConnectorVenue) => (canAdd(venue) ? props.onAdd(venue.id) : props.onInstall(notInCatalog(venue) ? null : venue));
+
 function columnsOf(props: ConnectorVenuesViewProps): DataColumn<ConnectorVenue>[] {
-  const openOf = (venue: ConnectorVenue) => (canAdd(venue) ? props.onAdd(venue.id) : props.onInstall(venue));
+  const openOf = opener(props);
   return [
     {
       id: "name",
@@ -71,7 +78,7 @@ function columnsOf(props: ConnectorVenuesViewProps): DataColumn<ConnectorVenue>[
       sortable: true,
       title: (venue) => `${venue.name}, ${venue.region}`,
       render: (venue, cell) => (
-        <CellLink tab={cell.tab} label={canAdd(venue) ? `Add a connection to ${venue.name}` : `Install the package of ${venue.name}`} onPress={() => openOf(venue)}>
+        <CellLink tab={cell.tab} label={openWords(venue)} onPress={() => openOf(venue)}>
           {venue.name}
         </CellLink>
       ),
@@ -98,14 +105,17 @@ function columnsOf(props: ConnectorVenuesViewProps): DataColumn<ConnectorVenue>[
       width: 200,
       sortable: true,
       render: (venue, cell) => (
-        <StatusChip
-          label={STATUS_WORD[venue.readiness]}
-          tone={STATUS_TONE[venue.readiness]}
-          icon={STATUS_ICON[venue.readiness]}
-          reason={venue.detail ?? undefined}
-          reasonTitle={venue.readiness === "not_installed" ? "What is missing" : "What to do"}
-          tab={cell.tab}
-        />
+        <CellLine>
+          <StatusChip
+            label={STATUS_WORD[venue.readiness]}
+            tone={STATUS_TONE[venue.readiness]}
+            icon={STATUS_ICON[venue.readiness]}
+            reason={venue.detail ?? undefined}
+            reasonTitle={venue.readiness === "not_installed" ? "What is missing" : "What to do"}
+            tab={cell.tab}
+          />
+          {venue.readsOnly.length > 0 ? <Badge label="Read only" tone="muted" icon="lock" /> : null}
+        </CellLine>
       ),
     },
     {
@@ -113,15 +123,24 @@ function columnsOf(props: ConnectorVenuesViewProps): DataColumn<ConnectorVenue>[
       label: "Action",
       priority: 1,
       minWidth: 220,
-      render: (venue, cell) =>
-        canAdd(venue) ? (
-          <CellButton label="Add connection" context={venue.name} icon="plus" tab={cell.tab} onPress={() => props.onAdd(venue.id)} />
-        ) : (
+      render: (venue, cell) => {
+        const missing = firstMissing(venue);
+        const install = <CellButton label="Install" context={venue.name} icon="download" tab={cell.tab} onPress={() => props.onInstall(venue, missing?.plugin)} />;
+        if (canAdd(venue)) {
+          return (
+            <CellLine>
+              <CellButton label="Add connection" context={venue.name} icon="plus" tab={cell.tab} onPress={() => props.onAdd(venue.id)} />
+              {missing ? install : null}
+            </CellLine>
+          );
+        }
+        return (
           <CellLine>
-            <CellText tone="muted">Install the package first</CellText>
-            <CellButton label="Install" context={venue.name} icon="download" tab={cell.tab} onPress={() => props.onInstall(venue)} />
+            <CellText tone="muted">{notInCatalog(venue) ? "Not in the catalog yet" : "Install the package first"}</CellText>
+            {notInCatalog(venue) ? null : install}
           </CellLine>
-        ),
+        );
+      },
     },
   ];
 }
@@ -211,8 +230,8 @@ export function ConnectorVenuesView(props: ConnectorVenuesViewProps) {
           choice={choice}
           sort={{ key: ui.sort.key, asc: ui.sort.asc, onSort: (key) => onUi(sortedBy(ui, key as VenueSortKey)) }}
           empty={all.length === 0 ? noConnectors : none}
-          onOpen={(venue) => (canAdd(venue) ? props.onAdd(venue.id) : props.onInstall(venue))}
-          openLabel={(venue) => (canAdd(venue) ? `Add a connection to ${venue.name}` : `Install the package of ${venue.name}`)}
+          onOpen={opener(props)}
+          openLabel={openWords}
           copyId={(venue) => venue.id}
           footer={{ total: shown.length, noun: "venues" }}
         />

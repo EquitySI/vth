@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from vector_trading import _core
 from vector_trading.errors import ConfigError, ProfileValidationError, unknown_id
@@ -28,6 +28,7 @@ KINDS = ("spot", "stock", "future")
 PROFILE_SUFFIXES = (".yaml", ".yml")
 #: The largest profile file that is read; a profile is a few hundred bytes.
 MAX_PROFILE_BYTES = 1 << 20
+_E = TypeVar("_E", bound=Exception)
 
 
 @dataclass(frozen=True)
@@ -119,6 +120,13 @@ def profile_files(settings: Settings | None) -> dict[str, ProfileFile]:
     return dict(sorted(files.items()))
 
 
+def _missing(error: _E, profile_id: str) -> _E:
+    """The refusal of a profile no file has; it names the plugin that serves the id, if one does."""
+    from vector_trading.services.plugin_starter import refused
+
+    return refused(error, "profile", profile_id)
+
+
 def is_path(reference: str) -> bool:
     """True when ``reference`` names a file rather than a profile id."""
     return reference.endswith(PROFILE_SUFFIXES) or "/" in reference or "\\" in reference
@@ -151,9 +159,12 @@ def _merged(
             f"market_id: must differ from the extended profile '{parent_id}'."
         )
     if parent_id not in files:
-        raise ProfileValidationError(
-            f"extends: profile '{parent_id}' was not found. "
-            f"Available: {', '.join(files) or 'none'}."
+        raise _missing(
+            ProfileValidationError(
+                f"extends: profile '{parent_id}' was not found. "
+                f"Available: {', '.join(files) or 'none'}."
+            ),
+            parent_id,
         )
     parent_path = files[parent_id].path.resolve()
     if parent_id in chain or parent_path in seen:
@@ -267,8 +278,11 @@ def find_profile(settings: Settings, reference: str, *, any_path: bool = False) 
     files = profile_files(settings)
     if reference not in files:
         raise unknown_id(
-            ConfigError(
-                f"profile '{reference}' was not found. Available: {', '.join(files) or 'none'}."
+            _missing(
+                ConfigError(
+                    f"profile '{reference}' was not found. Available: {', '.join(files) or 'none'}."
+                ),
+                reference,
             )
         )
     return files[reference]

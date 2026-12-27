@@ -128,7 +128,7 @@ and the source goes on as before; nothing else of the package is lost. The rule 
 class an entry point gives, once per process.
 
 A source whose plugin is not installed is refused with the command:
-`The data source 'okx' is in the plugin equitysi/okx. Run: vth plugins install equitysi/okx
+`The data source 'okx' is in the plugin 'equitysi/okx'. Run: vth plugins install equitysi/okx
 (datasets already downloaded from it stay readable)`.
 
 **Which source needs a login.** `needs_login` of each item of `vt.sources.list.v1` says whether a

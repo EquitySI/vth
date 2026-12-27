@@ -310,6 +310,7 @@ def test_core_s_connectors_read_no_package(monkeypatch: pytest.MonkeyPatch) -> N
     def refuse() -> None:
         raise AssertionError("a package was read")
 
+    monkeypatch.setattr(registry, "_entry_points", list)  # the registry reads only entry points
     monkeypatch.setattr(connector_venues.metadata, "distributions", refuse)
     monkeypatch.setattr(connector_venues.metadata, "packages_distributions", refuse)
     rows = [_connector("fake"), _connector("okx", installed=False)]
@@ -419,6 +420,7 @@ def test_a_venue_row_names_the_package_of_its_live_connector(
     from vector_trading.services import connector_venues, plugin_review_facts
     from vector_trading.services.connector_venues import venue_list
 
+    monkeypatch.setattr(registry, "_entry_points", list)
     changed = {"vector-trading-connectors"}
     monkeypatch.setattr(plugin_review_facts, "restart_pending", lambda name: name in changed)
     monkeypatch.setattr(
@@ -444,3 +446,39 @@ def test_a_venue_row_names_the_package_of_its_live_connector(
     assert found["bybit"]["plugin"] == "equitysi.connectors", "the package to install"
     assert found["dnse"]["plugin"] is None, "a connector of core is no plugin"
     assert (found["alpaca"]["plugin"], found["alpaca"]["restart_pending"]) == (None, False)
+
+
+def test_a_venue_row_names_the_missing_plugins_and_what_reads_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from vector_trading.connectors import demo_guard
+    from vector_trading.services import plugin_starter
+    from vector_trading.services.connector_venues import venue_list
+
+    monkeypatch.setattr(plugin_starter, "listed", lambda plugin: plugin == "equitysi/connectors")
+    rows = [row for row in registry.describe_all() if row["id"] != "dnse-sandbox"]
+    found = {row["venue"]: row for row in venue_list(rows, [])}
+    assert found["dnse"]["missing"] == [
+        {
+            "connector": "dnse", "environment": "LIVE", "plugin": "equitysi/connectors",
+            "listed": True,
+            "message": "The connector 'dnse' is in the plugin 'equitysi/connectors'. "
+            "Run: vth plugins install equitysi/connectors",
+        },
+        {
+            "connector": "dnse-sandbox", "environment": "SANDBOX",
+            "plugin": "equitysi/dnse-sandbox", "listed": False,
+            "message": "The connector 'dnse-sandbox' is in the plugin 'equitysi/dnse-sandbox', "
+            "which is not in the catalog yet.",
+        },
+    ]  # fmt: skip
+    assert [item["connector"] for item in found["binance"]["missing"]] == ["binance"]
+    assert found["dnse"]["detail"] == found["dnse"]["missing"][0]["message"]
+    assert found["ibkr"]["missing"] == []
+    # core's own sandbox connectors may order; one the check refuses is read only
+    assert all(row["reads_only"] == [] for row in found.values())
+    monkeypatch.setattr(
+        demo_guard, "ORDER_ROWS", {k: v for k, v in demo_guard.ORDER_ROWS.items() if k != "okx-sandbox"}
+    )  # fmt: skip
+    found = {row["venue"]: row for row in venue_list(rows, [])}
+    assert (found["okx"]["reads_only"], found["binance"]["reads_only"]) == (["SANDBOX"], [])

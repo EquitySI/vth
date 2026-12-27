@@ -58,9 +58,12 @@ def get_algo(name: str) -> ExecutionAlgo:
     algo = installed.get(name)
     if algo is None:
         known = sorted({*BUILTIN_ALGOS, *installed})
-        raise ExecutionParam(
+        from vector_trading.services.plugin_starter import refused
+
+        unknown = ExecutionParam(
             f"algorithm '{name}' is not built in or installed. Known algorithms: "
             f"{', '.join(known)}.",
             details={"field": "algo", "value": name},
         )
+        raise refused(unknown, "execution", name)  # names the plugin that serves it, if any does
     return algo

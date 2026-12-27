@@ -16,7 +16,7 @@ from test_sources import binance_handler
 from vector_trading.host import registry
 from vector_trading.server.app import create_app
 from vector_trading.services.settings import load_settings
-from vector_trading.services.sources import Http
+from vector_trading.services.sources import Http, describe_sources
 
 
 @pytest.fixture
@@ -51,6 +51,12 @@ def test_sources_list_dnse_first_with_tradable_flags(api: TestClient) -> None:
     assert {"hose", "hnx", "upcom", "futures", "index"} == set(markets)
     assert markets["index"]["tradable"] is False and markets["hose"]["domestic"] is True
     assert {s["id"] for s in sources} >= {"dnse", "binance", "yahoo", "tradingview", "synthetic"}
+
+
+def test_a_source_says_whether_a_download_may_need_a_login(api: TestClient) -> None:
+    said = {source["id"]: source["needs_login"] for source in api.get("/api/v1/sources").json()}
+    assert said == {row["id"]: row["needs_login"] for row in describe_sources()}
+    assert said["synthetic"] is False
 
 
 def test_symbol_search_and_groups(api: TestClient) -> None:

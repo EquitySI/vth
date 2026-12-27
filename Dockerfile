@@ -19,9 +19,18 @@ COPY crates ./crates
 COPY vector_trading ./vector_trading
 RUN maturin build --release -o /dist
 
+# The plugins of scripts/bundled_plugins.json, each at its commit (Spec 37 section 16.6). A commit that the
+# plugin catalog does not list stops the build; an empty list reads nothing from the network.
+FROM build AS plugins
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+RUN pip install /dist/*.whl
+COPY scripts/bundle_plugins.py scripts/bundled_plugins.json ./scripts/
+RUN python scripts/bundle_plugins.py /bundle
+
 FROM python:3.12-slim
 COPY --from=build /dist/*.whl /tmp/
 RUN pip install /tmp/*.whl && rm /tmp/*.whl
+COPY --from=plugins /bundle/ /usr/local/lib/python3.12/site-packages/
 WORKDIR /app
 # The home of the install is a mounted folder (the host's ~/.vth). The sample alphas are only a seed.
 COPY alphas ./seed-alphas

@@ -551,14 +551,14 @@ The switch of those evaluations, from `vth alphas auto-eval [on|off]`: `{enabled
 The plugin packages from `vth plugins list` ([Spec 37](../../specs/37_PLUGIN_PACKAGES.md) §3,
 [14_plugins.md](14_plugins.md)).
 
-`{install_mode: enum(frozen_sidecar,editable_git,pip_wheel), changes: enum(terminal,by_hand,none), cli: str, items: list[PluginItem]}`.
+`{install_mode: enum(frozen_sidecar,editable_git,pip_wheel), changes: enum(terminal,by_hand,none), cli: str, items: list[PluginItem], starter: list[{plugin: str, kind: str, group: str, line: str}]}`. `starter` names the plugins of the starter groups ([Spec 37](../../specs/37_PLUGIN_PACKAGES.md) §16.1).
 
 - `PluginItem = {name: str, kind: enum(connector,execution,dataset,profile), group: str, package: str, installed: bool, version: str?, source: PluginSource?, status: enum(ok,broken,not_installed), error: str?, provides: list[str]}`, the two catalog rows first, then every other installed distribution that registers one of the three groups, sorted by `name` ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §9.1). `group` is `vector_trading.connectors`, `vector_trading.execution` or `vector_trading.sources`.
 - `kind` is one of the five plugin kinds ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §1.1): `connector` (formerly `connectors`), `execution`, `dataset` (a data source package; formerly `source`) and `profile`. `name`, `group`, `package` and `provides` keep their values.
 - `PluginSource` is `{kind: "git", url: str, commit: str?, folder: str?}`, `{kind: "folder", path: str, editable: bool}` or `{kind: "other", url: str}`; `null` when not installed or installed from a package index. No URL holds a user or password.
 - `error` is `"<ExceptionClass>: <message>"`, at most 500 characters, set when `status` is `broken`.
 - `provides` is sorted: `"<id>:<ENVIRONMENT>"` keys for connectors, algorithm names for execution, source ids for a source.
-- Each item also has `owner: str` (`""` for a package whose name has no owner), `slug: str`, `display: str`, `tier: enum(official,community)` and `display_name: str`, how a person reads the plugin: the name alone when it is official, else `<owner>/<name>` ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §8.6.1). `tier` of an installed plugin follows its `source`.
+- Each item also has `owner: str` (`""` for a package whose name has no owner), `slug: str`, `display: str`, `tier: enum(official,community)` and `display_name: str`, how a person reads the plugin: the name alone when it is official, else `<owner>/<name>` ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §8.6.1). `tier` of an installed plugin follows its `source`. `included: bool` says that it came with the desktop app or the Docker image, at this version and commit.
 - `cli` is the absolute path of the `vth` next to this Python, else `"vth"`.
 
 ### 4.50 `vt.plugins.change.v1` **[spec]**

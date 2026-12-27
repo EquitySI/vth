@@ -260,7 +260,7 @@ def test_add_takes_the_connectors_environment_without_env(pbt: Pbt) -> None:
     [
         ("binance-sandbox", "live", "for a live account use 'binance'"),
         ("binance", "sandbox", "for a test account use 'binance-sandbox'"),
-        ("binance", "live", "vector-trading-connectors"),
+        ("binance", "live", "vth plugins install equitysi/connectors"),
     ],
 )
 def test_add_refuses_an_env_that_disagrees(

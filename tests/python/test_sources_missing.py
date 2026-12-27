@@ -97,7 +97,7 @@ def test_a_moved_source_that_is_not_installed_says_the_install_command(
         get_source(source_id)
     message = str(caught.value)
     assert message.startswith(
-        f"The data source '{source_id}' is in the plugin {PLUGINS[source_id]}. "
+        f"The data source '{source_id}' is in the plugin '{PLUGINS[source_id]}'. "
         f"Run: {COMMANDS[source_id]} "
     )
     assert "stay readable" in message and "<" not in message
@@ -177,7 +177,7 @@ def test_a_download_from_a_moved_source_says_the_install_command(
         "end": "2024-02-01",
         "dataset_id": "x",
     }
-    with pytest.raises(ConfigError, match="plugin equitysi/bybit"):
+    with pytest.raises(ConfigError, match="plugin 'equitysi/bybit'"):
         downloads.run_download(settings, body)
     assert not (settings.data_dir / "x.parquet").exists()
 

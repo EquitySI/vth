@@ -244,4 +244,6 @@ to `audit.jsonl.1` at 5 MiB.
 The same requests as `vth plugins install` of the same item; pairing sends nothing. An HTTPS GET of
 the catalog from `raw.githubusercontent.com` (at most one a minute) and git over HTTPS to
 `github.com` for the files of the version and, when the catalog names no commit, the head commit; a
-dataset's download job to the hosts its recipe lists, which the review shows. Nothing else.
+dataset's download job to the hosts its recipe lists, which the review shows. The git session of an
+install or an update also reads the `README.md` of the plugin and at most 12 pictures it names, from
+the same commit; they are kept, so the page of an installed version asks no host. Nothing else.

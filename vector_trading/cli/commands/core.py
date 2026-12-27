@@ -81,7 +81,12 @@ def add(app: typer.Typer) -> None:
             add_check("store", "ok", str(settings.db_path))
         except Exception as exc:
             add_check("store", "fail", f"{settings.db_path}: {exc}")
-        ok = all(c["status"] == "ok" for c in checks)
+        from vector_trading.services import plugin_needs
+
+        # A home without one of its plugins still works for the rest: a warning, not a failure.
+        complete, detail = plugin_needs.summary(settings)
+        add_check("plugins", "ok" if complete else "warn", detail)
+        ok = all(c["status"] != "fail" for c in checks)
         text = render.table(
             checks, [("check", "Check", "l"), ("status", "Status", "l"), ("detail", "Detail", "l")]
         )

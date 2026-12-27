@@ -135,7 +135,8 @@ DEMO_ENDPOINTS: Final[Mapping[str, str]] = MappingProxyType(
 
 #: The only WebSocket hosts demo-only mode allows: connector id -> host. Fixed in code. A host here
 #: takes no ``https`` request and a host of ``DEMO_ENDPOINTS`` takes no WebSocket. No connector
-#: opens a WebSocket yet; one that does must pass its URL to ``require_demo_stream_url`` first.
+#: opens a WebSocket itself: the core opens the stream of a connector that offers one
+#: (``connectors/stream.py``), after ``require_demo_stream_url`` passed its URL.
 DEMO_STREAM_ENDPOINTS: Final[Mapping[str, str]] = MappingProxyType(
     {
         "dnse-lightspeed-api-v2-sandbox": "ws-sb-openapi.dnse.com.vn",

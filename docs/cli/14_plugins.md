@@ -89,9 +89,12 @@ address; `vth plugins update <name>` asks, and says it.
 `list` sends nothing itself. When a package is installed, it starts one new Python process that
 loads the installed packages, so their code runs. It never imports plugin code in its own process.
 
+Status is `included` for a plugin that came with the desktop app or the Docker image (`included` is
+true in the JSON). `starter` in the JSON names the plugins of the starter groups (section 12).
+
 `changes` says how plugins are changed on this machine: `terminal` (Linux and macOS), `by_hand`
-(Windows, section 6) or `none` (the desktop app's bundled build, which cannot load plugin
-packages). `cli` is the `vth` of this Python environment; start a copied command with it.
+(Windows, section 6) or `none` (the desktop app's bundled build, which has the packages it came
+with and installs no other). `cli` is the `vth` of this Python environment; start a copied command with it.
 
 ## 2. Install
 
@@ -453,3 +456,42 @@ To go back to an older vth, move the files back (`plugins/profile/*.json` to `pl
 `plugins/dataset/*.json` to `plugins/datasets/`) and pin again: an older vth reads a v2
 `pins.json` as no pins. The catalog cannot be rolled back in place, because vth refuses a catalog
 whose revision is lower than the one it has.
+
+## 12. The plugins you need
+
+Connectors, data sources, market profiles and algorithms are plugins. When something needs one that is
+not installed, the message names it and the command:
+
+```text
+The connector 'dnse-sandbox' is in the plugin 'equitysi/dnse-sandbox'. Run: vth plugins install equitysi/dnse-sandbox
+```
+
+Two commands install more than one plugin:
+
+```text
+vth plugins install --missing [--dry-run] [--yes]                                        # what this home uses and does not have
+vth plugins install --starter [crypto|vietnam|global|execution] [--dry-run] [--yes]      # a starter group, or all four
+```
+
+* `--missing` reads this home only: the connectors of your accounts, the data sources of your datasets,
+  follows and scheduled downloads, the market profiles of your alphas, strategies and own profiles, and the
+  algorithms and profiles your schedules name. It installs the plugins of these and no others. An id that
+  no plugin of the list serves is printed with the place that uses it.
+* Both show every plugin with its version, the hosts it reaches, what it sends and the credentials it asks
+  for, then ask once. `--dry-run` only shows the list. `--yes` skips the question. After a no, nothing is
+  installed.
+* The plugins install one after the other. When one fails the others still install, and the command ends
+  with exit code 1. The end says whether a restart is needed.
+* A plugin that is not in the catalog yet is shown as such and skipped.
+* They run where `install` runs: on your own terminal (section 4).
+
+`vth doctor` names the plugins this home misses. An upgrade of vth installs none by itself: your accounts,
+credentials, limits, bots and schedules stay, and `vth plugins install --missing` brings back what they need.
+`vth examples setup` offers the plugins of its accounts in the same way.
+
+On the web, a connector whose plugin is missing has an Install button on the Connectors page, and the
+Plugins page has the button Starter plugins. Each plugin opens its review, and nothing is installed before
+you confirm it.
+
+The Docker image and the desktop app can include plugins, each at a fixed commit
+([Run the site in Docker](../docker.md#plugins-in-the-image)). `vth plugins list` shows them as `included`.

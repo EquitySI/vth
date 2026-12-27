@@ -49,8 +49,15 @@ const venue = (id: string, name: string, group: string, readiness: string, extra
   sandbox_fields: KEY_FIELDS, sandbox_auth_steps: [], owner: null, tier: "official", ...extra,
 });
 const VENUES = [
-  venue("dnse", "DNSE", "stock_brokers", "not_installed"),
-  venue("binance", "Binance", "crypto_exchanges", "needs_setup"),
+  venue("dnse", "DNSE", "stock_brokers", "not_installed", {
+    detail: "The connector 'dnse' is in the plugin 'equitysi/connectors'. Run: vth plugins install equitysi/connectors",
+    missing: [{ connector: "dnse", environment: "LIVE", plugin: "equitysi/connectors", listed: true, message: "The connector 'dnse' is in the plugin 'equitysi/connectors'. Run: vth plugins install equitysi/connectors" }],
+  }),
+  venue("binance", "Binance", "crypto_exchanges", "needs_setup", { missing: [], reads_only: ["LIVE"] }),
+  venue("okx", "OKX", "crypto_exchanges", "not_installed", {
+    sandbox: "okx-sandbox", sandbox_fields: [], detail: "The connector 'okx' is in the plugin 'equitysi/okx-sandbox', which is not in the catalog yet.",
+    missing: [{ connector: "okx-sandbox", environment: "SANDBOX", plugin: "equitysi/okx-sandbox", listed: false, message: "" }],
+  }),
   venue("acme", "Acme Exchange", "crypto_exchanges", "not_installed", { tier: "community", owner: "acme-labs", sandbox: null, sandbox_fields: [] }),
 ];
 const CONNECTORS = [descriptor("fake", "Fake connector", []), descriptor("fake-otp", "Fake connector with a one-time code", STEPS)];
@@ -266,7 +273,7 @@ describe("the form", () => {
   it("names a new connection main, then main-2, and refuses a name in use", () => {
     expect(defaultName("fake", ["fake:main"])).toBe("main-2");
     expect(defaultName("fake-otp", ["fake:main"])).toBe("main");
-    const fake = { id: "fake", name: "Fake connector", kind: "test" as const, source: "official" as const, plugin: null, region: "", readiness: "ready" as const, detail: null, package: null, accounts: 1, test_mode: "Test", modes: { live: null, test: { connector: "fake", fields: KEY_FIELDS as never, asks: false } } };
+    const fake = { id: "fake", name: "Fake connector", kind: "test" as const, source: "official" as const, plugin: null, region: "", readiness: "ready" as const, detail: null, package: null, accounts: 1, test_mode: "Test", modes: { live: null, test: { connector: "fake", fields: KEY_FIELDS as never, asks: false } }, missing: [], readsOnly: [] };
     const add = { ...startAdd("fake", "main"), values: { api_key: "k", api_secret: "s" } };
     expect(validateAdd(add, fake, ["fake:main"]).map((problem) => problem.field)).toEqual(["name"]);
     expect(validateAdd({ ...add, name: "desk", values: {} }, fake, ["fake:main"]).map((problem) => problem.field)).toEqual(["api_key", "api_secret"]);
@@ -283,7 +290,7 @@ describe("the form", () => {
     const rows = [
       { id: "fake", name: "Fake connector", kind: "test" as const },
       { id: "binance", name: "Binance", kind: "crypto_spot" as const },
-    ].map((row) => ({ source: "official" as const, plugin: null, region: "", readiness: "ready" as const, detail: null, package: null, accounts: 0, test_mode: null, modes: { live: null, test: null }, ...row }));
+    ].map((row) => ({ source: "official" as const, plugin: null, region: "", readiness: "ready" as const, detail: null, package: null, accounts: 0, test_mode: null, modes: { live: null, test: null }, missing: [], readsOnly: [], ...row }));
     expect(visibleVenues(rows, initialVenuesUi).map((row) => row.id)).toEqual(["binance", "fake"]);
   });
 });
@@ -302,6 +309,21 @@ describe("the venues", () => {
     expect(within(table).getByRole("button", { name: "Add connection DNSE" })).toBeInTheDocument();
     expect(within(table).getByRole("button", { name: "Install Acme Exchange" })).toBeInTheDocument();
     expect(within(table).getByRole("button", { name: "Add connection Binance" })).toBeInTheDocument();
+  });
+
+  it("offers the plugin that is missing, says when the catalog does not list it, and marks what only reads", async () => {
+    const at = () => screen.getByTestId("address").textContent;
+    open("/live/connectors");
+    const table = await screen.findByRole("table", { name: "Venues" });
+    const row = (name: string) => within(within(table).getByText(name).closest("tr") as HTMLElement);
+    expect(row("Binance").getByText("Read only")).toBeInTheDocument();
+    expect(row("DNSE").queryByText("Read only")).toBeNull();
+    expect(row("Binance").queryByRole("button", { name: /^Install/ })).toBeNull();
+    expect(row("OKX").getByText("Not in the catalog yet")).toBeInTheDocument();
+    expect(row("OKX").queryByRole("button", { name: /^Install/ })).toBeNull();
+    // The address starts the review of that plugin in the install section below (plugin-installs.test.tsx).
+    fireEvent.click(row("DNSE").getByRole("button", { name: "Install DNSE" }));
+    expect(at()).toContain("install=equitysi.connectors");
   });
 
   it("draws the add form from the venue's fields, and tests with `connectors test`", async () => {
@@ -388,7 +410,7 @@ function held(text: string): boolean {
   return seen.size > 0;
 }
 /** The PC's data is shown as it is: venue and connector names, keys, the venue's own words. */
-const DATA = /^(fake|fake-otp|draft|main)[:-]|^(DNSE|Binance|Acme Exchange|acme-labs|Fake connector.*|global|API key|API secret|One-time code|Enter the code the venue sent\.|Its live package is not installed\.|No account yet\.|vth-connector-(dnse|acme)|\/.*|\d+|0+)$/;
+const DATA = /^(fake|fake-otp|draft|main)[:-]|^(DNSE|Binance|OKX|Acme Exchange|acme-labs|Fake connector.*|global|API key|API secret|One-time code|Enter the code the venue sent\.|Its live package is not installed\.|No account yet\.|vth-connector-(dnse|acme)|\/.*|\d+|0+)$/;
 /** A status chip's button reads "<status>. Why", each half translated on its own. */
 const chip = (text: string) => text.endsWith(". Why") && held(text.slice(0, -5));
 const missing = (texts: readonly string[]) => texts.filter((text) => !exempt(text) && !DATA.test(text) && !chip(text) && !held(text)).sort();

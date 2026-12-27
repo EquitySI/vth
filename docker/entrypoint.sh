@@ -12,6 +12,9 @@ if [ -d "$seed" ] && [ -z "$(ls -A "$home/alphas" 2>/dev/null)" ]; then
     cp -R "$seed"/. "$home/alphas"/
 fi
 
+# The market profiles that come with the image: into a home that was never used, never over a file of it.
+python -m vector_trading.services.plugin_bundle || echo "plugins: the bundled profiles were not copied" >&2
+
 # The example (docs/docker.md): `vth examples generate`, run once when the container starts the server.
 # VT_EXAMPLES=0 turns it off, and a failed step is logged to $home/examples.log: it never stops the server.
 if [ "${1:-}" = "vth" ] && [ "${2:-}" = "serve" ]; then

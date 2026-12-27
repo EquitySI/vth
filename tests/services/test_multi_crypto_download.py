@@ -689,7 +689,7 @@ def test_every_source_of_a_composite_dataset_must_be_known(
 ) -> None:
     downloads.run_download(settings, two_venues(), http=venue.http())
     monkeypatch.delitem(SOURCES, "binance")
-    with pytest.raises(ConfigError, match="'binance' is in the plugin equitysi/"):
+    with pytest.raises(ConfigError, match="'binance' is in the plugin 'equitysi/"):
         downloads.quotes(settings, "venues", venue.http())
 
 

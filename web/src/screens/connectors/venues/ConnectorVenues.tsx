@@ -5,7 +5,7 @@ import type { ConnectorVenue, ConnectorVenuesApi } from "./api";
 import { AddConnectionFlow } from "./AddConnectionFlow";
 import type { ConnectorsPart } from "./ConnectorsSwitch";
 import { ConnectorVenuesView } from "./ConnectorVenuesView";
-import { initialVenuesUi, type VenuesUi } from "./venues";
+import { firstMissing, initialVenuesUi, type VenuesUi } from "./venues";
 
 // The container of /live/connectors (the venues): loads them and runs the Add connection flow. The address holds the venue
 // that is being added (`?add=<venue>`; `?add=` with none chosen yet). It gets the API and the clock as props.
@@ -22,23 +22,23 @@ export interface ConnectorVenuesProps {
   /** The connector plugins of the catalog, installed in place (UX11-19): under the table, and in the dialog while its
    * venue is not installed. */
   installs?: PluginInstallApi | undefined;
-  /** The venue the address asks to install (`?install=<venue>`): its connector's install starts once. */
+  /** The plugin, or the venue, the address asks to install (`?install=<id>`): its connector's install starts once. */
   installing?: string | null | undefined;
 }
 
 export const addAddress = (venue: string | null): string => (venue === null ? "/live/connectors" : `/live/connectors?add=${encodeURIComponent(venue)}`);
 
-/** `/live/connectors?install=<venue>`: install the connector of a venue in place. */
-export const installAddress = (venue: string): string => `/live/connectors?install=${encodeURIComponent(venue)}`;
+/** `/live/connectors?install=<plugin or venue>`: install a connector in place. */
+export const installAddress = (wanted: string): string => `/live/connectors?install=${encodeURIComponent(wanted)}`;
 
 export function ConnectorVenues({ api, now, adding, onPart, navigate, installs, installing = null }: ConnectorVenuesProps) {
   const venues = useResource((signal) => api.venues(signal), { now, isEmpty: (rows) => rows.length === 0 });
   const [ui, setUi] = useState<VenuesUi>(initialVenuesUi);
   const rows = useMemo(() => venues.state.data ?? [], [venues.state.data]);
 
-  const install = (target: ConnectorVenue | null) => {
+  const install = (target: ConnectorVenue | null, plugin: string | null = null) => {
     if (installs && target) {
-      navigate(installAddress(target.id));
+      navigate(installAddress(plugin ?? firstMissing(target)?.plugin ?? target.id));
       return;
     }
     navigate(target?.plugin ? "/plugins/marketplace" : "/plugins");

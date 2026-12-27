@@ -20,7 +20,12 @@ from typing import Annotated, Any
 import typer
 
 from vector_trading.cli import render, runner
-from vector_trading.cli.commands import plugins_catalog, plugins_desktop, plugins_source
+from vector_trading.cli.commands import (
+    plugins_catalog,
+    plugins_desktop,
+    plugins_set,
+    plugins_source,
+)
 from vector_trading.cli.commands.plugins_text import (
     _js_change_text,
     _js_list_text,
@@ -51,7 +56,8 @@ NameOpt = Annotated[
     str | None,
     typer.Argument(
         help="The item: its full id owner/name, or a name that one item alone has. It may be left "
-        "out with --url https://github.com/... and with a --path that holds a package."
+        "out with --url https://github.com/... and with a --path that holds a package. With "
+        "--starter: the group (crypto, vietnam, global or execution)."
     ),
 ]
 Version = Annotated[
@@ -132,6 +138,15 @@ Yes = Annotated[
     bool,
     typer.Option("--yes", help="Remove without a prompt, also when accounts use the plugin."),
 ]
+Starter = Annotated[
+    bool, typer.Option("--starter", help="Install a starter group, or all four without a name.")
+]
+Missing = Annotated[
+    bool, typer.Option("--missing", help="Install the plugins this home uses and does not have.")
+]
+YesAll = Annotated[
+    bool, typer.Option("--yes", help="With --starter or --missing: install without the question.")
+]
 Accept = Annotated[
     bool,
     typer.Option(
@@ -151,47 +166,6 @@ def _typed_on_terminal(action: str, *forms: str) -> None:
         "cannot change plugins. On Windows, install with pip as docs/cli/14_plugins.md shows, "
         "then run: vth plugins list"
     )
-
-
-def _confirm_accounts(env: Env, name: str, yes: bool) -> None:
-    """Name the connector accounts that removing ``name`` makes unavailable, then ask.
-
-    A name that ships no connector, or that no account uses, is not asked about. A connector
-    package that does not load cannot say which accounts it serves: that is said, and the removal
-    goes on, because it is the way out.
-    """
-    from importlib import metadata
-
-    from vector_trading.cli.commands import connectors
-    from vector_trading.connectors.errors import ConnectorError
-    from vector_trading.connectors.registry import ENTRY_POINT_GROUP
-    from vector_trading.extensions.ids import pip_key
-    from vector_trading.services.plugin_packages import dist_name
-
-    wanted = pip_key(dist_name(name))
-    installed = {e.dist.name for e in metadata.entry_points(group=ENTRY_POINT_GROUP) if e.dist}
-    plugin = next((found for found in sorted(installed) if pip_key(found) == wanted), None)
-    if plugin is None:
-        return
-    try:
-        accounts = connectors._service(env).accounts_of_plugin(plugin)
-    except ConnectorError as error:
-        env.notice(f"vth cannot tell which accounts use {plugin} ({error.code}): {error}")
-        return
-    if not accounts:
-        return
-    env.notice(
-        f"removing {plugin} makes {len(accounts)} account(s) unavailable: {', '.join(accounts)}. "
-        "Their stored credentials stay until 'vth connectors remove <account>'."
-    )
-    if yes:
-        return
-    if not connectors._can_prompt(env):
-        raise ConfigError(f"pass --yes to remove {plugin} without a prompt")
-    if not typer.confirm(f"Remove {plugin}, used by {', '.join(accounts)}?", err=True):
-        from vector_trading.errors import CancelledError
-
-        raise CancelledError("nothing was removed.")
 
 
 def _change(data: dict[str, Any]) -> Result:
@@ -239,9 +213,9 @@ def add(app: typer.Typer) -> None:
     @cmd(plugins_app, "list", "vt.plugins.list.v1", group="plugins")
     def plugins_list(env: Env) -> Result:
         """List the plugin packages: installed, version, source and whether they load."""
-        from vector_trading.services import plugin_manager
+        from vector_trading.services import plugin_manager, plugin_starter
 
-        data = plugin_manager.list_plugins()
+        data = {**plugin_manager.list_plugins(), "starter": plugin_starter.group_rows()}
         return Result("vt.plugins.list.v1", data, lambda: _list_text(data))
 
     @cmd(
@@ -262,9 +236,19 @@ def add(app: typer.Typer) -> None:
         dry_run: DryRun = False,
         version: Version = None,
         allow_yanked: AllowYanked = False,
+        starter: Starter = False,
+        missing: Missing = False,
+        yes: YesAll = False,
     ) -> Result:
         """Install a plugin of any kind (terminal only): by id from the catalog, from an https git
-        URL (its highest release, --version or --commit) or from a local folder."""
+        URL (its highest release, --version or --commit) or from a local folder; or a set of them
+        with --starter or --missing, which shows every plugin and asks once."""
+        if starter or missing:
+            _typed_on_terminal("install", "--starter" if starter else "--missing")
+            others = {"--url": url, "--path": path, "--commit": commit, "--folder": folder,
+                      "--version": version, "--allow-yanked": allow_yanked}  # fmt: skip
+            plugins_set.alone(starter, missing, others if starter else {"the name": name, **others})
+            return plugins_set.run(env, name, missing=missing, dry_run=dry_run, yes=yes)
         if name is not None:
             _typed_on_terminal("install", name)
         elif url is not None:
@@ -273,7 +257,9 @@ def add(app: typer.Typer) -> None:
             _typed_on_terminal("install", path, f"--path={path}")
         else:
             _typed_on_terminal("install", "install")
-            raise ConfigError("give the name of a plugin, or --url or --path")
+            raise ConfigError("give the name of a plugin, --url, --path, --starter or --missing")
+        if yes:
+            raise ConfigError("--yes works with --starter or --missing: one plugin asks nothing")
         if url is None and path is None:
             from vector_trading.services import plugin_install
 
@@ -284,9 +270,9 @@ def add(app: typer.Typer) -> None:
                 dry_run=dry_run, notice=env.notice, progress=env.progress,
             )  # fmt: skip
             return _change(data)
-        from vector_trading.services import plugin_address
+        from vector_trading.services import plugin_install
 
-        data = plugin_address.install(
+        data = plugin_install.install_from(
             name, url=url, path=path, version=version, commit=commit, folder=folder,
             allow_yanked=allow_yanked, dry_run=dry_run, settings=env.settings, notice=env.notice,
             progress=env.progress,
@@ -372,7 +358,7 @@ def add(app: typer.Typer) -> None:
         from vector_trading.services import plugin_install
 
         name = plugin_install.typed_name(name, "remove", env.notice)
-        _confirm_accounts(env, name, yes)
+        plugins_set.confirm_accounts(env, name, yes)
         return _change(
             plugin_install.remove(
                 name, settings=env.settings, notice=env.notice, progress=env.progress
@@ -454,13 +440,14 @@ def add(app: typer.Typer) -> None:
         if url is None and path is None:
             if folder is not None or commit is not None:
                 raise ConfigError("--folder and --commit work only with --url")
+            from vector_trading.services.plugin_readme_store import reading
             from vector_trading.services.plugin_sources.install import js_install_from_catalog
 
-            return _js_result(
-                js_install_from_catalog(
+            with reading(not dry_run):
+                data = js_install_from_catalog(
                     name, version, dry_run=dry_run, notice=env.notice, progress=env.progress
                 )
-            )
+            return _js_result(data)
         if version is not None:
             raise ConfigError("--version works with an install by id: leave out --url and --path")
         from vector_trading.services import plugin_js_versions
@@ -499,16 +486,13 @@ def add(app: typer.Typer) -> None:
         if (name is None) == (not all_plugins):
             raise ConfigError("give a plugin name, or --all")
         _typed_on_terminal("js-update", name or "--all")
-        from vector_trading.services import plugin_js_update
+        from vector_trading.services import plugin_js_update, plugin_readme_store
 
-        data = plugin_js_update.js_update(
-            name,
-            to=to,
-            accept_changes=accept_changes,
-            notice=env.notice,
-            progress=env.progress,
-            emit=lambda doc: env.event("change", document=doc),
-        )
+        with plugin_readme_store.reading():
+            data = plugin_js_update.js_update(
+                name, to=to, accept_changes=accept_changes, notice=env.notice,
+                progress=env.progress, emit=lambda doc: env.event("change", document=doc),
+            )  # fmt: skip
         return _js_result(data)
 
     @cmd(

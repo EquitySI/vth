@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from vector_trading.errors import CancelledError, VectorTradingError
-from vector_trading.services import examples
+from vector_trading.services import examples, examples_end
 from vector_trading.services import examples_manifest as manifests
 from vector_trading.services import examples_state as states
 from vector_trading.services.job_registry import JobRegistry
@@ -84,6 +84,8 @@ class Fund:
         self.items = {(item["kind"], item["id"]): item for item in self.state["items"]}
         #: The items this job made or removed.
         self.changed: set[tuple[str, str]] = set()
+        #: The accounts whose plugin is not installed, each with the sentence that says so.
+        self.left_out: dict[str, str] = {}
 
     # -- the record and the events
 
@@ -165,13 +167,14 @@ class Fund:
         failed = [item for item in items if item["state"] == "failed"]
         if failed:
             return end("failed", error=failed[0]["error"])
+        out = [f"{i['id']}: {self.left_out[i['id']]}" for i in items if i["id"] in self.left_out]
         secrets = [item["id"] for item in items if item["state"] == "needs_secret"]
         if secrets:
             word = "account needs" if len(items) == 1 else "accounts need"
-            return end(
-                "needs_secret",
-                f"{len(secrets)} of {len(items)} {word} a secret: {', '.join(secrets)}",
-            )
+            needs = f"{len(secrets)} of {len(items)} {word} a secret: {', '.join(secrets)}"
+            return end("needs_secret", "; ".join([needs, *out]))
+        if out:  # an account was left out: the step is not done, whatever else it made
+            return end("skipped", "; ".join(out))
         blocked = any(item["reason"] == DEPENDENT for item in items)
         if blocked:
             return end("skipped", DEPENDENT)
@@ -307,6 +310,10 @@ class Fund:
             # The in-memory venue accepts any text: these are placeholders, not credentials.
             text = json.dumps({"api_key": "example", "api_secret": "example"})
             extra = ("--fields-file", "-")
+        elif (missing := manifests.missing_plugin(venue)) is not None:
+            self.left_out[row["key"]] = missing
+            item.update(state="skipped", reason=missing)
+            return
         elif not all(field["set"] for field in manifests.account_fields(venue, self.env)):
             item.update(state="needs_secret", reason=NO_CREDENTIALS)
             return
@@ -509,28 +516,6 @@ def _run(
                 own.finish(job_id, envelope)
 
 
-def _failed(fund: Fund) -> bool:
-    return any(step["state"] == "failed" for step in fund.state["steps"])
-
-
-def _alert(fund: Fund) -> None:
-    """The one ``examples_done`` alert of a setup that made something or failed at something."""
-    steps = fund.state["steps"]
-    failed = [step for step in steps if step["state"] == "failed"]
-    skipped = [step for step in steps if step["reason"] == DEPENDENT]
-    if fund.changed or failed:
-        examples._record_alert(
-            fund.settings,
-            fund.clock,
-            {
-                "done": len(steps) - len(failed) - len(skipped),
-                "failed": len(failed),
-                "skipped": len(skipped),
-                "steps": steps,
-            },
-        )
-
-
 def setup(
     settings: Settings,
     store: Any,
@@ -554,8 +539,8 @@ def setup(
 
         fund.run(step_of)
         fund.note_agents()
-        _alert(fund)
-        return "partial" if _failed(fund) else "set_up"
+        examples_end.alert(fund)
+        return "partial" if examples_end.failed(fund.state) or fund.left_out else "set_up"
 
     return _run(
         "setup", settings, store, work,
@@ -584,7 +569,7 @@ def undo(
             return kept[::-1], fund.remove
 
         fund.run(step_of)
-        return "partial" if _failed(fund) else "undone"
+        return "partial" if examples_end.failed(fund.state) else "undone"
 
     return _run(
         "undo", settings, store, work,

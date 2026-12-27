@@ -16,6 +16,10 @@ export const trading: Readonly<Record<string, string>> = {
     "{} chưa có phiên đăng nhập nên chưa đọc được số dư, lệnh đang mở và các lần khớp. Hãy đăng nhập tại PC theo các bước của chính venue.",
   // the account center
   "Connector {}": "Connector: {}",
+  "Read only": "Chỉ đọc",
+  "Not in the catalog yet": "Chưa có trong catalog",
+  "The connector {} is in the plugin {}. Run: {}": "Connector {} nằm trong plugin {}. Chạy: {}",
+  "The connector {} is in the plugin {}, which is not in the catalog yet.": "Connector {} nằm trong plugin {}, plugin này chưa có trong catalog.",
   "Live connector {}: Not installed. Install the connector package at the PC's terminal.": "Connector live {}: chưa cài. Cài gói connector tại terminal của PC.",
   "Test connectors": "Connector thử nghiệm",
   "No network, no money": "Không mạng, không tiền",

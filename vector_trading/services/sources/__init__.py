@@ -261,20 +261,18 @@ def install_command(source_id: str) -> str | None:
 
 def source_class(source_id: str) -> type[Source]:
     """The class of a source. A source whose plugin is not installed is refused with the command
-    that installs it (the datasets already downloaded from it stay readable); any other unknown id
-    with the list of sources."""
+    that installs it (``plugin_starter.sentence``; the datasets already downloaded from it stay
+    readable) and the plugin in ``details.plugin``; any other unknown id with the list of sources."""
     try:
         return SOURCES[source_id]
     except KeyError:
-        command = install_command(source_id)
-        if command is not None:
-            raise ConfigError(
-                f"The data source '{source_id}' is in the plugin {MOVED[source_id]}. "
-                f"Run: {command} (datasets already downloaded from it stay readable)"
-            ) from None
-        raise ConfigError(
-            f"unknown data source '{source_id}'. Sources: {', '.join(SOURCES)}."
-        ) from None
+        from vector_trading.services import plugin_starter
+
+        unknown = ConfigError(f"unknown data source '{source_id}'. Sources: {', '.join(SOURCES)}.")
+        error = plugin_starter.refused(unknown, "dataset", source_id)
+        if source_id in MOVED:
+            error.args = (f"{error} (datasets already downloaded from it stay readable)",)
+        raise error from None
 
 
 def get_source(source_id: str, http: Http | None = None) -> Source:

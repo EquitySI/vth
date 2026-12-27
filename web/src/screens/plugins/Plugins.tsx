@@ -16,6 +16,7 @@ import { changeLine, familyOf, isClickable, itemsOfTab, offerOf, type Offer } fr
 import { latestOf, needsRestart, newVersions, NEWS_POLL_MS } from "./news";
 import { type PairingAction } from "./pairing";
 import { type PluginListProps } from "./PluginList";
+import { markIncluded, readIncluded, readStarters, useIncluded, StarterMenu, StarterNotice, useStarter, type StarterRow } from "./starter";
 
 // S-27: Plugins (PLG-15; Spec 41 sections 15 and 16; the PLG-05, PLG-29 and UX-07e designs). Two pages over one
 // catalog: `/plugins` lists the JS plugins only, each with its own tab in the left bar, with the Create a plugin
@@ -41,6 +42,10 @@ export interface PluginsProps {
   others?: ((listed: ReadonlySet<string>) => ReactNode) | undefined;
   /** The list's extras (PLG-30): a cover per row and a press on the title. */
   list?: Pick<PluginListProps, "cover" | "onDetail"> | undefined;
+  /** Which plugin is in which starter group; `vth plugins list` unless a test gives it. */
+  starters?: (() => Promise<StarterRow[]>) | undefined;
+  /** What came with the desktop app; `vth plugins list` unless a test gives it. Read in the desktop app only. */
+  included?: (() => Promise<string[]>) | undefined;
   /** Drawn in place of the page: the detail of one item (PLG-30). */
   detail?: ((context: PluginsContext) => ReactNode) | undefined;
 }
@@ -79,7 +84,8 @@ export function Plugins(props: PluginsProps) {
   // The JS plugins of this PC as the host reads them: one that does not load says so in its row.
   const hosted = useResource<JsPluginItem[]>(() => api.installedJs(), { now: props.now });
   const broken = new Map((hosted.state.data ?? []).filter((one) => one.status === "broken").map((one) => [one.id, one.error]));
-  const items = catalog.state.data?.entries ?? [];
+  const fromApp = useIncluded(offersData?.install_mode === "frozen_sidecar", props.included ?? readIncluded);
+  const items = markIncluded(catalog.state.data?.entries ?? [], fromApp);
   const offerFor = (item: CatalogItem): Offer => offerOf(offersData, familyOf(item.kind));
   const itemOf = (id: string) => items.find((item) => item.id === id) ?? null;
 
@@ -294,6 +300,12 @@ export function Plugins(props: PluginsProps) {
   const here = (rest: Partial<PluginsAddress> = {}) => pluginsAddress({ ...address, ...rest });
   const onChange = (action: ChangeAction, item: CatalogItem, version: string | null) =>
     navigate(here({ change: { action, id: item.id, version: action === "remove" ? null : version } }));
+  const starter = useStarter({
+    items,
+    read: props.starters ?? readStarters,
+    clickable: (item) => isClickable(offerFor(item)),
+    open: (item) => onChange("install", item, item.latest),
+  });
   const onPin = (item: CatalogItem, pinned: boolean) => {
     dispatch({ type: "pinning", id: item.id });
     dispatch({ type: "problem", error: null });
@@ -347,7 +359,8 @@ export function Plugins(props: PluginsProps) {
             offers.refresh();
           }
           dispatch({ type: "close" });
-          navigate(here({ change: null }), { replace: true });
+          const following = starter.next(phase?.step === "job" && phase.job.state === "succeeded");
+          navigate(here({ change: following ? { action: "install", id: following.id, version: following.latest } : null }), { replace: true });
         }}
         onTick={(need, on) => dispatch({ type: "flow", action: { type: "tick", need, on } })}
         onApply={apply}
@@ -403,6 +416,7 @@ export function Plugins(props: PluginsProps) {
     <Stack direction="row" gap={2} align="center" wrap>
       <Button variant="secondary" icon="puzzle" label="Marketplace" onPress={() => navigate(marketAddress())} />
       <Button variant="secondary" icon="plus" label="New plugin" pressed={address.create} onPress={() => navigate(here({ create: !address.create }), { replace: true })} />
+      {catalog.state.data && offersData?.local ? <StarterMenu starter={starter} /> : null}
       {loadedAny ? (
         <>
           <Button variant="secondary" icon="refresh" label="Refresh" busy={reading && !ui.checking} onPress={refresh} />
@@ -422,6 +436,7 @@ export function Plugins(props: PluginsProps) {
         aside={aside}
       >
         <Stack gap={4}>
+          {market ? null : <StarterNotice starter={starter} />}
           {!market && address.create ? (
             <CreatePlugin copied={ui.copied} onCopy={onCopy} onClose={() => navigate(here({ create: false }), { replace: true })} />
           ) : null}
@@ -434,7 +449,7 @@ export function Plugins(props: PluginsProps) {
           ) : (
             <Loaded
               {...props}
-              listing={catalog.state.data}
+              listing={{ ...catalog.state.data, entries: items }}
               ui={ui}
               context={context}
               staleError={catalog.state.stale ? catalog.state.error : null}

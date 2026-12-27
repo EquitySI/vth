@@ -572,6 +572,11 @@ export interface DatasetsSchemas {
         markets: components["schemas"]["MarketModel"][];
         /** Name */
         name: string;
+        /**
+         * Needs Login
+         * @description whether a download may need a login; false only for a source that says it needs none
+         */
+        needs_login: boolean;
         /** Notes */
         notes: string[];
     };

@@ -583,7 +583,7 @@ def test_a_package_that_brings_its_own_build_is_refused(machine: Machine) -> Non
         (("--url", "ssh://git@github.com/kimnt93/demo"), "https"),
         (("--url", "file:///x/y"), "https"),
         (("demo", "--url", PAGE.url), "is called demo, not demo"),
-        ((), "give the name of a plugin, or --url or --path"),
+        ((), "give the name of a plugin, --url, --path, --starter or --missing"),
     ],
 )
 def test_a_command_that_makes_no_sense_is_refused(

@@ -237,6 +237,7 @@ PLUGINS_LIST_ITEM_FIELDS: Final = (
     "update_available",
     "pinned",
     "yanked",
+    "included",
     "owner",
     "slug",
     "display",

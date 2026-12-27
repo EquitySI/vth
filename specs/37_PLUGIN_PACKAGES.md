@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Built. Amended by CCR-37-1 to CCR-37-15 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. CCR-37-16 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, PLG-36): the prebuilt-wheel install of a native package (sections 6 and 12), withdrawn by CCR-37-17. CCR-37-17 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-02): the five plugin kinds in `list`, `pins.json` v2, the record folders and `vth plugins migrate` (section 3.1); every package is built from its source. CCR-37-18 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5101): a commit is on a branch or a tag of its repository, and the files of an install are read at the release commit the catalog names (sections 3.1, 4, 6, 10 and 12). CCR-37-23 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5102): `display_name`, and the tier by the recorded source (section 3). CCR-37-22 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5103): a plugin of any of the five kinds is installed, updated and rolled back from an address, whose releases are its tags, or from a local folder (sections 3, 4.1, 6, 10 and 12). The amended text is marked; it is built (PLG-02, PLG-03, PLG-13 to PLG-15, PLG-28 and FINAL-02, [Spec 41](41_EXTENSION_INTERFACES.md) section 14). |
+| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Built. Amended by CCR-37-1 to CCR-37-15 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. CCR-37-16 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, PLG-36): the prebuilt-wheel install of a native package (sections 6 and 12), withdrawn by CCR-37-17. CCR-37-17 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-02): the five plugin kinds in `list`, `pins.json` v2, the record folders and `vth plugins migrate` (section 3.1); every package is built from its source. CCR-37-18 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5101): a commit is on a branch or a tag of its repository, and the files of an install are read at the release commit the catalog names (sections 3.1, 4, 6, 10 and 12). CCR-37-23 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5102): `display_name`, and the tier by the recorded source (section 3). CCR-37-22 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5103): a plugin of any of the five kinds is installed, updated and rolled back from an address, whose releases are its tags, or from a local folder (sections 3, 4.1, 6, 10 and 12). CCR-37-24 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5505): the starter list, the plugins a home misses and the plugins that come with a program (section 16). The amended text is marked; it is built (PLG-02, PLG-03, PLG-13 to PLG-15, PLG-28 and FINAL-02, [Spec 41](41_EXTENSION_INTERFACES.md) section 14). |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/services/plugin_manager.py`, `vector_trading/services/plugin_sources/` (the source rules, the releases of an address and the inspect), `vector_trading/services/plugin_address.py` (section 4.1), `vector_trading/services/plugin_check.py` (`direct_url.json` and the check child), `vector_trading/cli/commands/plugins.py`, `docs/cli/14_plugins.md`, `web/src/pages/Plugins.tsx`, `web/src/screens/plugins/`, `web/src/api/plugins.ts` |
 | **Amends** | [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2, [Spec 30](30_MOBILE_REMOTE.md) section 4.2, [Spec 31](31_BOT_MODE.md) section 5.3 |
@@ -194,6 +194,12 @@ query or fragment; a `file:` folder shows its path):
 catalog distribution is installed, so neither `vth serve` nor the CLI ever imports plugin code or
 clears its own registry. In `frozen_sidecar` it starts no child, because that `sys.executable`
 cannot run `-m`: every item is `not_installed` and `changes` is `"none"`.
+
+> Changed by CCR-37-24 (FINAL-5505). Each item gains `included` (bool): the bundle record names the
+> plugin at the installed version and commit, so it came with the program (section 16.6). A
+> `frozen_sidecar` lists those packages as installed, `ok` and `included`; every other package there is
+> `not_installed` as before. The text shows `included` in the Status column. The top level gains
+> `starter`: one `{plugin, kind, group, line}` for each plugin of a starter group (section 16.1).
 
 > Changed by CCR-37-15 (built by PLG-28). `list` also shows the installed profiles and
 > datasets of the catalog (`kind` `profile` and `dataset`, `owner`, `tier`); a profile read from the
@@ -454,6 +460,12 @@ macOS). `list` runs everywhere.
   stay `by_hand`.
 * **No user sources.** `vth plugins source list` is read-only. There is no `source add` and no
   `source remove`, no user sources file and no entry-point group for sources.
+
+* **A set of plugins (CCR-37-24).** `install --starter [group]` and `install --missing` have the rights
+  of `install`: a person's own terminal, and nothing else. They add no scope for a bot, the Father, the
+  phone or a paired computer. `vth examples setup` may install the plugins of its accounts, only when a
+  person typed it on their own terminal; from any other caller it asks nothing and installs nothing,
+  with `--yes` too (section 16.5).
 
 ## 6. The steps of a change
 
@@ -1119,3 +1131,120 @@ vth plugins source list                                                         
 * **Result.** `vt.plugins.js.change.v1` and `vt.plugins.js.list.v1` of
   [Spec 41](41_EXTENSION_INTERFACES.md) section 9.3 and 9.4, and the documents of its sections 9.5
   to 9.7. A JS change needs no restart. Exit code 2 is `js-update` that needs `--accept-changes`.
+
+## 16. The starter plugins, the ones a home misses, and the ones a program includes (CCR-37-24)
+
+Connectors, data sources, market profiles and algorithms are plugins. A person who misses one is told
+its name and the one command that installs it. **Nothing is installed without a person's yes**: not at
+the start of a program, not in the background, not on an upgrade, not by a bot or a schedule.
+
+### 16.1 The list
+
+`vector_trading/services/plugin_starter.json` (`vt.plugins.starter.v1`) is the one list of the core.
+Each row of `items` has:
+
+| Field | Meaning |
+|---|---|
+| `plugin` | the catalog id, `<owner>/<name>` |
+| `kind` | `connector`, `dataset`, `profile` or `execution` |
+| `provides` | the ids it serves; no two rows of a kind serve the same id |
+| `group` | `crypto`, `vietnam`, `global`, `execution`, or null for a plugin of no group |
+| `line` | one sentence for a person |
+
+The list names **no host and no address**: those are read from the plugin's own manifest and shown
+before the yes. The connector rows name the packages of the ordering table of
+[Spec 33](33_LIVE_CONNECTORS.md) section 14.11, and the dataset rows those of the sources that left the
+core ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 3); a test compares both. A plugin the
+catalog does not list yet is shown as "not in the catalog yet" and skipped; it is not an error.
+
+### 16.2 The one message
+
+Where an id is refused because nothing here serves it, and a row of the list does, the text is one
+sentence, on the command line, in the API and for a bot:
+
+```text
+The connector 'dnse-sandbox' is in the plugin 'equitysi/dnse-sandbox'. Run: vth plugins install equitysi/dnse-sandbox
+```
+
+The word is `connector`, `data source`, `market profile` or `algorithm`. The error keeps its code and its
+exit code and gains `details.plugin`. A plugin the catalog copy on this machine does not list ends the
+sentence with "which is not in the catalog yet." and names no command. An id no row serves keeps the
+message it had. A missing plugin is refused, never replaced by another connector, source, profile or
+algorithm. A bot or a schedule that needs one fails with this message and sends nothing.
+
+### 16.3 What a home misses
+
+`plugin_needs.needs` reads one home and nothing else:
+
+| Read | Gives |
+|---|---|
+| the accounts | their connectors, each with its environment; never a credential |
+| the datasets, the follow list, the download commands of the schedules | their data sources |
+| the alphas, the strategies, `extends` of a person's own profiles | their market profiles |
+| the commands of the schedules | their algorithms, profiles, connectors and sources |
+
+An id counts as missing only when nothing here serves it. It is printed with the places that use it. An
+id no row of the list serves is printed too, under `unknown`, and a place that could not be read under
+`unread`.
+
+### 16.4 `vth plugins install --starter [group]` and `--missing`
+
+`--starter` takes one group, or all four; `--missing` takes what section 16.3 finds. Both show every
+plugin with its version, its hosts, what it sends and the credentials it asks for, ask **once**, then
+install one after the other through the install of one plugin (section 6), at the version and the catalog
+line that were shown. `--yes` skips the question, `--dry-run` shows the list and installs nothing. An
+installed plugin is left as it is. Each plugin has its own result: one failure stops no other, and the
+command then exits with 1. After a no, nothing is installed and nothing more is sent.
+
+`vt.plugins.install.set.v1` is `{set, group, dry_run, items, unknown, unread, restart_required}` with
+`set` `starter` or `missing`. An item is `{plugin, kind, group, line, provides, used_by, status, version,
+commit, hosts, sends, credentials, error, restart_required}`. `status` is `ready` (a dry run), `changed`,
+`unchanged`, `installed` (it was there), `built_in`, `not_in_catalog` or `failed`.
+
+### 16.5 Where it is offered
+
+* `vth examples setup` names the plugins its accounts need and this machine lacks, asks and installs
+  them. After a no, after a failure and for a caller that is no person's terminal it goes on: the step of
+  that account is `skipped` with the reason, and a setup with such a step is not complete.
+* `vth doctor` has the check `plugins`: the missing plugins, each with one place that uses it, and
+  `vth plugins install --missing`. It is a warning, so the exit code does not change.
+* The Connectors page has an Install button on a connector whose plugin is missing (`missing` of
+  `vt.connectors.venues.v1`) and shows "Read only" for one without the right to order (`reads_only`). The
+  Plugins page has one button for a starter group, whose plugins open one after the other. Both use the
+  review of [Spec 41](41_EXTENSION_INTERFACES.md) section 16: one yes for each plugin.
+
+An existing home keeps its accounts, credentials, caps, bots and schedules. An upgrade installs nothing.
+
+### 16.6 The plugins that come with a program
+
+The Docker image and the desktop app include plugins at fixed commits.
+
+* **The rows.** `scripts/bundled_plugins.json` is a list of `{id, version, commit}`: Python packages and
+  market profiles. The list may be empty; then no catalog is read.
+* **The build.** `scripts/bundle_plugins.py OUT` runs on the build machine. Every row is looked up before
+  the first is installed: a commit the catalog does not list for that version stops the build, and `OUT` is
+  not written. A package is installed through section 6, with all its checks, and its files are copied; a
+  profile is read at its commit and checked by the core's loader. The build contacts the hosts of section
+  12 and no other. The running program sends nothing for a bundled plugin.
+* **The bundle record** `vector_trading/bundled_plugins.json` is the list of
+  [Spec 33](33_LIVE_CONNECTORS.md) section 14.11: `package`, `version`, `commit` and `files` (`name`,
+  `sha256`). A package is named by its distribution name and lists every file its `RECORD` hashes; a
+  profile is named by its id and lists its one file under `vector_trading/bundled_profiles/`. The core as
+  a wheel ships an empty record.
+* **The desktop program is one signed file.** There is no single file on the disk to compare before it
+  runs, so the record, which is part of the same signed file, is the proof of where a bundled package came
+  from. The build puts the files of a bundled package into the program as plain files, not into its archive
+  of byte code: when the program unpacks itself they are compared with their hashes, by the same checks as
+  every other install. A bundled connector orders only by the rules of Spec 33 section 14.11.
+* **A market profile is a file of the home.** At the first start (`docker/entrypoint.sh`, and the start of
+  the desktop program) a bundled profile is copied into the home the run names. A home that has its
+  database was used before and gets nothing. An id that a profile of the home has is left as it is.
+* **`included`** in `vth plugins list` comes from the bundle record, not from the starter list. Installing
+  another Python package in the desktop app stays refused (section 10).
+
+### 16.7 Outbound data
+
+Nothing new. `--starter`, `--missing` and `vth examples setup` read the catalog, and the manifest and the
+files of each plugin at its release, as section 12 says for the install of one plugin. Nothing about the
+home, its accounts or what it misses is sent. The message of section 16.2, `vth doctor` and
+`vth plugins list` read the catalog copy on this machine only.

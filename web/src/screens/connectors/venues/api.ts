@@ -1,4 +1,4 @@
-import { accountStatus, commandCall, fieldsBody, type AccountView, type AuthStep, type ChangeResult, type Descriptor, type FieldSpec } from "../../../api/connectors";
+import { accountStatus, commandCall, fieldsBody, type AccountView, type AuthStep, type ChangeResult, type Descriptor, type Environment, type FieldSpec } from "../../../api/connectors";
 import { ApiError } from "../../../design/contract/common";
 import { connectApi, type ConnectOutcome } from "../connect";
 import { challengeOf, type Challenge, type CodeEntry } from "../otp";
@@ -15,6 +15,18 @@ export type VenueKind = "stock" | "crypto_spot" | "test";
 export type VenueSource = "official" | "community";
 export type VenueReadiness = "ready" | "needs_setup" | "not_installed";
 export type ConnectionMode = "live" | "test";
+
+/** The plugin of a connector of the venue that is not installed (`services/plugin_starter.py`). */
+export interface MissingPlugin {
+  mode: ConnectionMode;
+  connector: string;
+  /** Its id in the catalog, as the install section lists it. */
+  plugin: string;
+  /** False while the catalog does not list it yet: there is no install to offer. */
+  listed: boolean;
+  /** "The connector 'x' is in the plugin 'y'. Run: ..." */
+  message: string;
+}
 
 /** One environment of a venue a connection can be made on: its connector and the fields its form declares. */
 export interface VenueMode {
@@ -41,6 +53,10 @@ export interface ConnectorVenue {
   /** The label of its test environment; null when the venue has none. */
   test_mode: string | null;
   modes: Record<ConnectionMode, VenueMode | null>;
+  /** The connectors of the venue whose plugin is not installed. */
+  missing: MissingPlugin[];
+  /** The modes whose connector has no right to order: it reads the account only. */
+  readsOnly: ConnectionMode[];
 }
 
 /** A row of `connectors venues` (`services/connector_venues.py`). */
@@ -61,7 +77,14 @@ interface VenueWire {
   sandbox_auth_steps: AuthStep[];
   owner: string | null;
   tier: VenueSource;
+  /** An older server leaves these two out. */
+  missing?: { connector: string; environment: Environment; plugin: string; listed: boolean; message: string }[];
+  reads_only?: Environment[];
 }
+
+const modeOfEnvironment = (environment: Environment): ConnectionMode => (environment === "LIVE" ? "live" : "test");
+/** A package has the id `owner.name` in the catalog. */
+const catalogId = (plugin: string): string => plugin.replace("/", ".");
 
 const asks = (steps: readonly AuthStep[]): boolean => steps.some((step) => step.kind === "challenge");
 const modeOf = (connector: string, fields: FieldSpec[], steps: AuthStep[]): VenueMode => ({ connector, fields, asks: asks(steps) });
@@ -82,6 +105,8 @@ export function venueOf(row: VenueWire): ConnectorVenue {
     accounts: row.accounts,
     test_mode: test ? "Sandbox" : null,
     modes: { live, test },
+    missing: (row.missing ?? []).map(({ connector, environment, plugin, listed, message }) => ({ mode: modeOfEnvironment(environment), connector, plugin: catalogId(plugin), listed, message })),
+    readsOnly: (row.reads_only ?? []).map(modeOfEnvironment),
   };
 }
 
@@ -100,6 +125,8 @@ export function testVenueOf(descriptor: Descriptor, accounts: number): Connector
     accounts,
     test_mode: "Test",
     modes: { live: null, test: modeOf(descriptor.id, descriptor.fields, descriptor.auth_steps) },
+    missing: [],
+    readsOnly: [],
   };
 }
 

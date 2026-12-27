@@ -1,6 +1,7 @@
 """The plain text of the ``plugins`` commands (``render`` tables and records), apart from the
 commands themselves (``plugins.py``)."""
 
+from collections.abc import Sequence
 from typing import Any
 
 from vector_trading.cli import render
@@ -12,6 +13,8 @@ __all__ = [
     "_migrate_text",
     "_outdated_text",
     "_reviews_text",
+    "_set_items_text",
+    "_set_text",
     "_source_text",
     "_state_text",
     "_versions_text",
@@ -48,12 +51,18 @@ def _id_text(item: dict[str, Any]) -> str:
     return f"{item['owner']}.{item['slug']}" if item["owner"] else str(item["name"])
 
 
+def _included(item: dict[str, Any]) -> bool:
+    """Whether it came with this program and loads."""
+    return bool(item.get("included")) and item["status"] == "ok"
+
+
 def _list_text(data: dict[str, Any]) -> str:
     rows = [
         {
             **item,
             "id": _id_text(item),
             "source": _source_text(item["source"]),
+            "status": "included" if _included(item) else item["status"],
             "latest": _latest_text(item),
             "pin": "pinned" if item.get("pinned") else "",
         }
@@ -270,3 +279,72 @@ def _migrate_text(data: dict[str, Any]) -> str:
         ]
     )
     return render.join(table, record)
+
+
+#: How the items of a set of plugins read (``vth plugins install --starter`` and ``--missing``).
+_SET_STATUS = {
+    "ready": "not installed",
+    "installed": "installed already",
+    "built_in": "built in",
+    "not_in_catalog": "not in the catalog yet",
+    "changed": "installed",
+    "unchanged": "installed already",
+    "failed": "failed",
+}
+
+
+def _set_items_text(items: Sequence[dict[str, Any]]) -> str:
+    """The plugins of a set: a table, then for each that can be installed its hosts, what it sends
+    and its credentials, as its manifest says them."""
+    rows = [
+        {**item, "state": _SET_STATUS[item["status"]], "used": ", ".join(item["used_by"])}
+        for item in items
+    ]
+    columns = [
+        ("plugin", "Plugin", "l"),
+        ("kind", "Kind", "l"),
+        ("version", "Version", "l"),
+        ("state", "State", "l"),
+    ]
+    if any(item["used_by"] for item in items):
+        columns.append(("used", "Used by", "l"))
+    about = [
+        render.join(
+            f"{item['plugin']} {item['version']}",
+            render.record(
+                [
+                    ("hosts", ", ".join(item["hosts"]) or "none"),
+                    ("sends", item["sends"] or "nothing"),
+                    ("credentials", ", ".join(item["credentials"]) or None),
+                ]
+            ),
+        ).replace("\n\n", "\n")
+        for item in items
+        if item["status"] == "ready"
+    ]
+    errors = [f"{item['plugin']}: {item['error']}" for item in items if item["error"]]
+    return render.join(render.table(rows, columns), *about, "\n".join(errors))
+
+
+def _set_text(data: dict[str, Any]) -> str:
+    from vector_trading.services.plugin_manager import RESTART
+    from vector_trading.services.plugin_starter import WORDS
+
+    missing = data["set"] == "missing"
+    items = data["items"]
+    unknown = [
+        f"no plugin of the list serves the {WORDS[row['kind']]} '{row['id']}' "
+        f"({', '.join(row['used_by'])})"
+        for row in data["unknown"]
+    ]
+    if missing and not items:
+        table = "" if unknown or data["unread"] else "This home misses no plugin."
+    else:
+        table = _set_items_text(items)
+    if data["dry_run"]:
+        end = "Dry run: nothing was installed." if items else ""
+    elif data["restart_required"]:
+        end = RESTART
+    else:
+        end = "No restart is needed." if items else ""
+    return render.join(table, "\n".join([*unknown, *data["unread"]]), end)
