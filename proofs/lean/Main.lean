@@ -1,6 +1,8 @@
+import Caps.Model
 import Exec.Model
 import Lean.Data.Json
-/-! Answers shared cases with the model, in the form of `tests/logic/exec_adapter.py`: one JSON object per line. -/
+/-! Answers shared cases with the models, in the form of `tests/logic/exec_adapter.py` and `caps_cases.py`: one JSON
+object per line. -/
 open Lean Exec
 
 abbrev Read := Except String
@@ -87,6 +89,43 @@ def sliceJson (s : Slice) : Json :=
   let rule := if s.rule = .limit then "limit" else "market"
   .arr #[toJson s.index, toJson s.due, toJson s.qty, .str rule, match s.price with | none => .null | some p => toJson p]
 
+def readTouch (j : Json) : Read (Option Caps.Touch) := do
+  if j.isNull then return none
+  match (← j.getArr?).toList with
+  | [named, bid, ask, time] => return some ⟨← named.getBool?, ← bid.getInt?, ← ask.getInt?, ← time.getInt?⟩
+  | _ => throw "a touch has four values"
+
+def readSend (j : Json) : Read Caps.Send := do
+  match (← j.getArr?).toList with
+  | [time, value] => return ⟨← time.getInt?, ← maybe value⟩
+  | _ => throw "a send has two values"
+
+def readCaps (j : Json) : Read Caps.Case := do
+  let side ← match ← readSide j with
+    | .buy => pure Caps.Side.buy
+    | .sell => pure Caps.Side.sell
+  let type ← match ← text j "type" with
+    | "MARKET" => pure Caps.OrderType.market
+    | "LIMIT" => pure Caps.OrderType.limit
+    | other => throw s!"no order type {other}"
+  let opt (name : String) : Read (Option Int) := do maybe (← j.getObjVal? name)
+  return ⟨side, type, ← int j "qty", ← opt "limit", ← opt "reference", ← readTouch (← j.getObjVal? "touch"),
+    ← int j "now", ← int j "max_order", ← opt "max_count", ← opt "max_day", ← (← list j "sends").mapM readSend,
+    ← (← j.getObjVal? "again").getBool?, ← (← j.getObjVal? "live").getBool?, ← (← j.getObjVal? "gap").getBool?⟩
+
+def capsText : Caps.Why → String
+  | .missing => "touch missing"
+  | .symbol => "touch symbol"
+  | .inverted => "touch inverted"
+  | .stale => "touch stale"
+  | .noMarketData => "touch no_market_data"
+  | .inexact => "inexact"
+  | .constraints => "constraints"
+  | .orderValue => "max_order_value"
+  | .ordersPerDay => "max_orders_per_day"
+  | .noValue => "no value"
+  | .notionalPerDay => "max_notional_per_day"
+
 def answer (j : Json) : Read Json := do
   match ← text j "kind" with
   | "child" => return match checkChild (← readDesk j) (← readChild (← j.getObjVal? "child")) with
@@ -116,6 +155,10 @@ def answer (j : Json) : Read Json := do
   | "judge-decision" =>
     let kept := judgeDecision ⟨← readDesk j, ← int j "at", ← readDecided j⟩
     return said (if kept then "decision rule kept" else "decision rule broken")
+  | "caps" => return match Caps.submit (← readCaps j) with
+    | .sent value => said "sent" [("value", toJson value)]
+    | .held => said "held"
+    | .refused why => said (capsText why)
   | other => throw s!"no kind {other}"
 
 partial def answerAll (input output : IO.FS.Stream) : IO Unit := do

@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704), the money rules of the simulator (PROOF-00d) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704), the money rules of the simulator (PROOF-00d), the limits of a live account (PROOF-00b) |
 | **Code** | `logic.json`, `crates/vt-core/logic.json`, `crates/vt-core/tests/logic_*.rs`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
-| **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
+| **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [33 Live connectors](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
 ---
 
@@ -17,9 +17,9 @@ look for the case nobody thought of.
 | Check | What it shows | Where |
 |---|---|---|
 | Property test | the real code keeps the rule on many drawn cases: 1,000 in `pytest`, 100,000 in the gate | `tests/logic/test_*_rules.py` |
-| Lean 4 proof | a model of the code keeps the rule for **every** input | `proofs/lean/Exec/` |
-| Shared cases | the model and the real code give the same answer to 200,000 fresh cases, so the proof is about this code | `tests/logic/exec_cases.py`, `exec_adapter.py`, `proofs/lean/Main.lean` |
-| Saved answers | 500 of these cases with the answers of the proved model, compared with the code in every `pytest` run, without Lean | `tests/logic/saved/exec.jsonl` |
+| Lean 4 proof | a model of the code keeps the rule for **every** input | `proofs/lean/Exec/`, `Caps/` |
+| Shared cases | the model and the real code give the same answer to 200,000 fresh cases, so the proof is about this code | `tests/logic/exec_cases.py`, `exec_adapter.py`, `caps_cases.py`, `proofs/lean/Main.lean` |
+| Saved answers | 500 cases of each kind with the answers of the proved model, compared with the code in every `pytest` run, without Lean | `tests/logic/saved/exec.jsonl`, `caps.jsonl` |
 | TLA+ model | a model of the run keeps the rule in **every** order of its steps, crashes, refusals and reruns, in a small and a larger world | `proofs/tla/Exec.tla`, `ExecRules.tla`; `LiveSession.tla` |
 | Recorded runs | the model accepts what the real code did, 49 runs of the execution runtime and 37 of the live session, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla`; `tests/logic/live_world.py`, `proofs/tla/LiveSessionRun.tla` |
 | Saved runs | these runs, compared with the code in every `pytest` run, without a TLA+ checker | `tests/logic/saved/exec_run/`, `live_session/` |
@@ -34,13 +34,14 @@ has property tests and planted faults but no Lean proof.
 ## 2. What the proofs cover
 
 - The model counts a quantity and a price in whole units of the smallest decimal place of the case, a
-  notional in units of both, and a time in whole seconds.
+  notional in units of both, and a time in whole seconds; for the limits of section 3.12 in milliseconds.
 - The code calculates with `Decimal`, whose context keeps 28 digits. A result of the proof holds for the
   code while a quantity and a price have at most 12 decimal places and a quantity times a price has at
-  most 28 digits. The shared cases stay in that range. Outside it nothing is claimed.
-- A Lean statement names the input and the answer in its own words (`Exec/Spec.lean`), never through a
-  helper of the model (`Exec/Model.lean`): a mistake there would change the promise together with the
-  model.
+  most 28 digits. The shared cases stay in that range. Outside it nothing is claimed. The limits of section
+  3.12 are worked out with 60 digits, and a result that would have to be rounded there is refused.
+- A Lean statement names the input and the answer in its own words (`Exec/Spec.lean`, `Caps/Spec.lean`),
+  never through a helper of the model (`Exec/Model.lean`, `Caps/Model.lean`): a mistake there would
+  change the promise together with the model.
 - Not covered by the Lean proofs: whether a venue fills an order, the journal and the run after the
   plan row (section 3.2), and constraints that change between the plan and a decision.
 
@@ -318,6 +319,35 @@ one 3 of each. The sign-in, the feed and the age of a bar are not part of it.
 Not covered: a real venue; a wait of hours in real time; a power cut, after which a disk can lack what was synced; a
 PC that sleeps in the middle of a request; and a change of the account file between the last look and the send.
 
+### 3.12 The limits of a live account
+
+| ID | Rule |
+|---|---|
+| `CAP-R1` | A new id is sent only when the sends counted today + 1 ≤ `max_orders_per_day`. Every send of the UTC day counts (killed, timed out, unknown or refused); a repeat counts 0 more |
+| `CAP-R2` | Value sent today + this order's trusted value ≤ `max_notional_per_day`, exact at precision 60 (a rounding result is refused `inexact`). An earlier send with no value blocks the cap |
+| `CAP-R3` | Order value = qty × trusted price ≤ `max_order_value`. Trusted price: BUY LIMIT = limit; SELL LIMIT = max(limit, bid); BUY MARKET = max(ask, ref); SELL MARKET = max(bid, ref). The reference never lowers it. One exception, on `SANDBOX` only: where the venue has no market data there is no touch, a LIMIT order of either side is valued at its `limit_price`, and a MARKET order is refused with reason `no_market_data` |
+| `CAP-R4` | An order is sent only when the instrument's quote currency equals `caps_currency` exactly. It is read again right before the send |
+| `VAL-R1` | Every order but a BUY LIMIT needs a touch: the same symbol, finite positive bid < ask, at most 5 s from the service clock either way. Otherwise it is `CONNECTOR_CONFIG` `valuation` and nothing is sent. One exception, on `SANDBOX` only: where the venue has no market data there is no touch, a LIMIT order of either side is valued at its `limit_price`, and a MARKET order is refused with reason `no_market_data` |
+
+They are the promises of [Spec 33](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, in `_submit_locked`
+and `_check_caps` of `vector_trading/connectors/service.py` and in `valuation.py`. Each shared case is one real submit
+over the core's fake venue: the order, the touch, the clock, the caps, the environment and the lines of the send
+journal. A limit, a day's end and an age of five seconds are drawn at the limit and one unit beside it.
+
+What the rules mean here:
+
+- "Today" of CAP-R1 and CAP-R2 is the UTC day of the clock reading taken for that count.
+- The five seconds of VAL-R1 are measured with the clock reading taken for this touch, after the venue answered.
+- The exception of CAP-R3 and VAL-R1 is for a `SANDBOX` account only. The service does not ask a `LIVE` account
+  whether its venue has market data, so a connector that says so there changes nothing. A test of its own shows both.
+
+Not covered:
+
+- A call of `quote` that itself takes long: a touch without a time of its own can be older than the age that is
+  measured.
+- A clock that steps back over midnight within one submit, so that the count and the journal line fall on two days.
+- What an order costs in the end: a fill beyond the touch, and fees.
+
 ## 4. The gate
 
 The gate is the script `logic_gate.py`. It is not part of this repository, so that a change cannot
@@ -433,6 +463,7 @@ them.
 - [x] The full set exits 0, notices every planted fault and shows no broken rule.
 - [x] The model accepts every recorded run of the real runtime and refuses each damaged copy; the
       processes die after the plan row, after each send and after each other journal row.
+- [x] An order just inside each limit is sent once; one just outside sends nothing and names the limit.
 - [x] The same batch of bars sent twice is written once; an open bar and a bar before its symbol's
       first one are never written.
 - [x] Each bad fixture exits 1 with its own rule; the good one exits 0.
