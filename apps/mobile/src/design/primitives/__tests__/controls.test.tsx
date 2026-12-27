@@ -70,13 +70,13 @@ describe("the catalog in a control", () => {
         <kit.Text>
           {3} of {7}
         </kit.Text>
-        <kit.Code label="Sign-in command">Cancel</kit.Code>
+        <kit.Code label="Command">Cancel</kit.Code>
       </>,
       "light",
       "vi",
     );
     expect(screen.getByText("3/7")).toBeTruthy();
-    expect(screen.getByLabelText("Lệnh đăng nhập")).toBeTruthy();
+    expect(screen.getByLabelText("Câu lệnh")).toBeTruthy();
     expect(screen.getByText("Cancel")).toBeTruthy();
   });
 });
