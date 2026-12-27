@@ -279,7 +279,7 @@ describe("the rows of the Feed", () => {
     const onGo = jest.fn();
     const { title: subject, id, kind, message, link, details, severity } = told;
     await draw({ data: { alerts: full(alertsOf([alert(id, subject, 1, { kind, message, link, severity, details: details as Alert["details"] })])) }, handlers: { onGo } });
-    expect(rowsOf("Alerts").getByText(wordsOf(told).text!)).toBeTruthy();
+    expect(rowsOf("Alerts").getByText(wordsOf(told).line!)).toBeTruthy();
     await fireEvent.press(rowsOf("Alerts").getAllByRole("button")[0]!);
     expect(onGo).toHaveBeenCalledWith(`/activity?alert=${id}`);
   });

@@ -4,13 +4,16 @@ import { ALERT_KINDS } from "../../../design/contract/alerts";
 import { isPlainLine } from "../../../design/contract/chatList";
 import { translate, unmarked } from "../../../design/i18n";
 import { ALERTS } from "../../../screens/activity/__tests__/pictures";
-import { alertText } from "../words";
+import { alertLine, alertText } from "../words";
 
 const SCHEMA = join(__dirname, "../../../../../../vector_trading/cli/schemas/vt.alerts.list.v1.json");
 const ERRORS = join(__dirname, "../../../../../../vector_trading/services/live_session_base.py");
 
-const stopped = (code: string, said = "it ended.") =>
-  alertText({ kind: "live_session_stopped", title: "a:main stopped", message: `${said} Code ${code}. Start it again with vth live start a:main`, details: { account: "a:main", session: "l_1", code, bar: null } })!;
+const ended = (code: string, said = "it ended.") =>
+  ({ kind: "live_session_stopped", title: "a:main stopped", message: `${said} Code ${code}. Start it again with vth live start a:main`, details: { account: "a:main", session: "l_1", code, bar: null } }) as const;
+const stopped = (...of: Parameters<typeof ended>) => alertText(ended(...of))!;
+/** Two lines of a row on the smallest phone at the largest size of the app hold this many letters. */
+const ROW = 46;
 const waiting = (message: string) => alertText({ kind: "live_session_waiting", title: "a:main waits", message, details: { reason: "FEED" } })!;
 
 describe("the kinds of alerts", () => {
@@ -38,6 +41,15 @@ describe("why a live session ended", () => {
     expect(text).not.toContain(code);
     expect(text).toMatch(/PC|demo/);
     expect(translate(text, "vi")).not.toBe(text);
+  });
+
+  it.each([...codes, "SOMETHING_NEW"])("%s has a line of a list that no phone cuts, and the opened alert says more", (code) => {
+    for (const said of ["it ended.", "the venue gave no good answer for 24 hours."]) {
+      const line = alertLine(ended(code, said))!;
+      expect(translate(line, "vi")).not.toBe(line);
+      expect(translate(line, "vi").length).toBeLessThanOrEqual(ROW);
+      expect(stopped(code, said).length).toBeGreaterThan(line.length);
+    }
   });
 
   it("tells three failed bars from a venue that gave no answer for a day", () => {

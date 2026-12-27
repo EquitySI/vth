@@ -52,7 +52,7 @@ function rowOf(item: ActivityItem, now: Date, props: ActivityViewProps): GroupRo
     lead: item.read ? <Dot tone="muted" label="Read" bare /> : <Dot tone="info" label="Unread" bare />,
     slim: true,
     title: words.title,
-    second: words.text ?? undefined,
+    second: words.line ?? undefined,
     wrap: true,
     meta: (
       <Inline>

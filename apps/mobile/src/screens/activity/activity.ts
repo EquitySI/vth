@@ -1,7 +1,7 @@
 import type { ActivityItem, ActivityList, AgentEvent, AgentEventKind } from "../../design/contract/activity";
 import type { DotTone } from "../../design/primitives";
 import { appRouteOf } from "../../features/alerts/links";
-import { alertText } from "../../features/alerts/words";
+import { alertLine, alertText } from "../../features/alerts/words";
 import { APP_PLACES, accountAddress, scheduleAddress } from "../app-shell/places";
 import { chatAddress } from "../chat/context";
 import { SEVERITY_WORD } from "./facts";
@@ -58,7 +58,8 @@ function eventText({ kind, session, skill }: AgentEvent): string {
 
 export interface ActivityWords {
   title: string;
-  /** null: the computer's line is no plain one. */
+  /** In the list, and where it is open. null: the computer's line is no plain one. */
+  line: string | null;
   text: string | null;
   tone: DotTone;
   word: string;
@@ -66,11 +67,12 @@ export interface ActivityWords {
 
 export function wordsOf(item: ActivityItem): ActivityWords {
   if (item.type === "agent") {
-    return { title: item.title, text: eventText(item), tone: EVENT_TONE[item.kind], word: EVENT_WORD[item.kind] };
+    return { title: item.title, line: eventText(item), text: eventText(item), tone: EVENT_TONE[item.kind], word: EVENT_WORD[item.kind] };
   }
   const { title, severity } = item;
   return {
     title,
+    line: alertLine(item),
     text: alertText(item),
     tone: severity === "critical" ? "danger" : severity,
     word: SEVERITY_WORD[severity],
