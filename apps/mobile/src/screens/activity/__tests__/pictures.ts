@@ -61,6 +61,7 @@ export const event = (id: string, kind: AgentEvent["kind"], title: string, over:
   id,
   kind,
   agent_id: "scout",
+  agent: "Scout",
   session: "s_scout",
   schedule: null,
   skill: null,
@@ -72,13 +73,13 @@ export const event = (id: string, kind: AgentEvent["kind"], title: string, over:
   ...over,
 });
 
-export const QUESTION = event("ev_31", "confirm", "Researcher needs your confirmation", { session: "s_ask", asks: true });
+export const QUESTION = event("ev_31", "confirm", "Researcher needs your confirmation", { agent: "Researcher", session: "s_ask", asks: true });
 
 /** Every kind of an agent's event, of a chat and of a schedule. */
 export const EVENTS: Record<string, AgentEvent> = {
   confirm: QUESTION,
   share: event("ev_30", "share", "Scout asks to share a skill", { skill: { name: "weekly-fee-check", action: "add" }, at: ago(70) }),
-  failed: event("ev_29", "failed", "Backtester failed", { agent_id: "backtester", session: "s_back", at: ago(90) }),
+  failed: event("ev_29", "failed", "Backtester failed", { agent_id: "backtester", agent: "Backtester", session: "s_back", at: ago(90) }),
   failed_run: event("ev_28", "failed", "Scout: a scheduled run failed", { session: null, schedule: "morning", at: ago(100) }),
   finished: event("ev_27", "finished", "Scout finished", { read: true, at: ago(60 * 27) }),
   finished_run: event("ev_26", "finished", "Scout: a scheduled run finished", { session: null, schedule: "morning", read: true, at: ago(60 * 26) }),

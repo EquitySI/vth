@@ -5,6 +5,7 @@ import type { ActivityListResult } from "../../../api/types";
 import { session } from "../../shared/__tests__/botsPc";
 import { button, noButton, open, press, pressTwice, settle, switchTo, wait } from "../../agents/__tests__/app";
 import { world, type World } from "../../agents/__tests__/world";
+import { textOf } from "../../shared/__tests__/states";
 import { ACTIVITY_MS } from "../activity";
 import { ALERTS, EVENTS } from "./pictures";
 
@@ -15,7 +16,7 @@ type Told = ActivityListResult["items"][number];
 
 const toldAlert = (name: string, over: Partial<Told> = {}): Told => ({ ...ALERTS[name]!, agent_id: null, session: null, ...over }) as Told;
 function toldEvent(name: string, over: Partial<Told> = {}): Told {
-  const { schedule, skill, asks: _asks, ...item } = EVENTS[name]!;
+  const { schedule, skill, asks: _asks, agent: _agent, ...item } = EVENTS[name]!;
   return { ...item, details: { ...(schedule ? { schedule } : {}), ...(skill ? { skill: skill.name, action: skill.action } : {}) }, ...over } as Told;
 }
 const newestFirst = (items: Told[]) => [...items].sort((a, b) => b.at.localeCompare(a.at));
@@ -267,3 +268,45 @@ async function choose(name: string) {
   await fireEvent.press(screen.getByRole("radio", { name }));
   await settle();
 }
+
+describe("the agent of an event", () => {
+  const listsOfAgents = () => pc.sent.filter(({ argv }) => argv.join(" ") === "bots list").length;
+  const rowOf = (title: string) => textOf(button(new RegExp(`^(Read|Unread) ${title}`)));
+
+  it("is named in its row and on its page, from one read of the agents for one read of the list", async () => {
+    pc.bots = pc.bots.map((bot) => (bot.id === "scout" ? { ...bot, name: "Fee scout" } : bot));
+    await open(pc, "/activity");
+    expect(rowOf("Scout asks to share a skill")).toContain("Fee scout");
+    expect(rowOf("binance:main halted")).not.toContain("Fee scout");
+    expect(listsOfAgents()).toBe(1);
+    await press(/^Unread Scout asks to share a skill/);
+    expect(screen.getByText("Agent")).toBeTruthy();
+    expect(screen.getAllByText("Fee scout").length).toBeGreaterThan(0);
+  });
+
+  it("is left out when the agent is gone, and nothing else is", async () => {
+    await open(pc, "/activity?item=ev_29", LANDSCAPE);
+    expect(rowOf("Backtester failed")).toContain("Failed");
+    expect(screen.queryByText("Agent")).toBeNull();
+    expect(screen.queryByText("backtester")).toBeNull();
+    expect(screen.getByText("Time")).toBeTruthy();
+  });
+
+  it.each([
+    ["is refused", () => ({ ok: false, schema: "vt.error.v1", error: { code: "BOT_ERROR", message: "The agents cannot be read.", details: {} } })],
+    ["is not known to the computer", OLDER],
+  ])("is left out when the read of the agents %s, and the list is there", async (_name, answer) => {
+    pc.answers.set("bots list", answer);
+    await open(pc, "/activity?item=ev_30", LANDSCAPE);
+    expect(rowOf("Scout asks to share a skill")).toContain("Asks you");
+    expect(screen.queryByText("Agent")).toBeNull();
+    expect(screen.queryByText("Could not refresh. This is the last list.")).toBeNull();
+    expect(screen.queryByText("The activity did not load")).toBeNull();
+  });
+
+  it("is not asked for when no event has one", async () => {
+    pc.activity = pc.activity.filter((item) => item.type === "alert");
+    await open(pc, "/activity");
+    expect(listsOfAgents()).toBe(0);
+  });
+});

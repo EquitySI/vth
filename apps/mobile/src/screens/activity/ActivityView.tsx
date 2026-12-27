@@ -6,7 +6,7 @@ import { usePlaceName } from "../app-shell/places";
 import { BesideList } from "../shared/BesideList";
 import { useNow } from "../shared/clock";
 import { formatAgo } from "../shared/format";
-import { ACTIVITY_PAGE, FILTERS, countLine, groupsOf, shownItems, wordsOf, type ActivityFilter } from "./activity";
+import { ACTIVITY_PAGE, FILTERS, countLine, groupsOf, shownItems, whoOf, wordsOf, type ActivityFilter } from "./activity";
 
 // Activity on the phone and the tablet: the computer's alerts and what the agents did or ask, in one list. What waits for the
 // person is first. A tap opens one, over the list or beside it on a tablet on its side, and marks it read.
@@ -56,7 +56,7 @@ function rowOf(item: ActivityItem, now: Date, props: ActivityViewProps): GroupRo
     wrap: true,
     meta: (
       <Inline>
-        <Dot tone={words.tone} label={<Parts items={[words.word, item.count > 1 ? `x${item.count}` : null, formatAgo(item.at, now)]} />} />
+        <Dot tone={words.tone} label={<Parts items={[words.word, whoOf(item), item.count > 1 ? `x${item.count}` : null, formatAgo(item.at, now)]} />} />
         {props.fresh.has(item.id) ? <Badge label="New" tone="info" quiet /> : null}
       </Inline>
     ),

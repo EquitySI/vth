@@ -1,7 +1,7 @@
 import { argv } from "../../api/argv";
 import { SESSIONS, change, read } from "../../api/bots";
 import type { Transport } from "../../api/transport";
-import type { ActivityListResult, AgentEventInfo, AlertsList, ChatSession } from "../../api/types";
+import type { ActivityListResult, AgentEventInfo, AlertsList, BotsList, ChatSession } from "../../api/types";
 import type { ActivityAlert, ActivityItem, ActivityList, AgentEvent } from "../../design/contract/activity";
 import { ApiError } from "../../design/contract/common";
 import { unpaired } from "../shared/refresh";
@@ -23,13 +23,14 @@ const notKnown = (error: unknown): boolean => error instanceof ApiError && error
 
 const word = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
-function eventOf({ id, kind, agent_id, session, title, details, at, read: seen, count }: AgentEventInfo, waiting: ReadonlySet<string>): AgentEvent {
+function eventOf({ id, kind, agent_id, session, title, details, at, read: seen, count }: AgentEventInfo, waiting: ReadonlySet<string>, names: ReadonlyMap<string, string>): AgentEvent {
   const skill = word(details["skill"]);
   return {
     type: "agent",
     id,
     kind,
     agent_id,
+    agent: (agent_id === null ? null : names.get(agent_id)) ?? null,
     session,
     schedule: word(details["schedule"]),
     skill: skill === null ? null : { name: skill, action: details["action"] === "delete" ? "delete" : "add" },
@@ -50,6 +51,11 @@ export function createActivityClient(transport: Transport | null): ActivityClien
   async function waitingChats(signal: AbortSignal | undefined): Promise<ReadonlySet<string>> {
     const { items = [] } = await read<{ items?: ChatSession[] }>(transport!, argv.chatSessionsList(SESSIONS), signal);
     return new Set(items.filter((chat) => chat.work?.state === "waiting").map((chat) => chat.id));
+  }
+
+  async function namesOfAgents(signal: AbortSignal | undefined): Promise<ReadonlyMap<string, string>> {
+    const { items = [] } = await read<Partial<BotsList>>(transport!, argv.botsList(), signal);
+    return new Map(items.map(({ id, name }) => [id, name]));
   }
 
   async function alertsOnly(signal: AbortSignal | undefined): Promise<ActivityList> {
@@ -83,8 +89,13 @@ export function createActivityClient(transport: Transport | null): ActivityClien
         throw error;
       }
       const asked = answer.items.some((item) => item.type === "agent" && item.kind === "confirm");
-      const waiting = asked ? await waitingChats(signal).catch(() => new Set<string>()) : new Set<string>();
-      const items = answer.items.map((item): ActivityItem => (item.type === "alert" ? item : eventOf(item, waiting)));
+      const named = answer.items.some((item) => item.type === "agent" && item.agent_id !== null);
+      // Neither is worth the list: without them a row has no name, and a question that was read has no mark.
+      const [waiting, names] = await Promise.all([
+        asked ? waitingChats(signal).catch(() => new Set<string>()) : new Set<string>(),
+        named ? namesOfAgents(signal).catch(() => new Map<string, string>()) : new Map<string, string>(),
+      ]);
+      const items = answer.items.map((item): ActivityItem => (item.type === "alert" ? item : eventOf(item, waiting, names)));
       return { unread: answer.unread, total: answer.total, items, alertsOnly: false };
     },
     read: (id, tap) => mark([id], false, tap),

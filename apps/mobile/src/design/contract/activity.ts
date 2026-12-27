@@ -22,6 +22,8 @@ export interface AgentEvent extends Happened {
   type: "agent";
   kind: AgentEventKind;
   agent_id: string | null;
+  /** Its name now; null when the agent is gone or the names did not load. */
+  agent: string | null;
   /** The chat it is in, where a question is answered. */
   session: string | null;
   schedule: string | null;

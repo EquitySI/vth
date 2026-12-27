@@ -84,6 +84,9 @@ export function wordsOf(item: ActivityItem): ActivityWords {
   };
 }
 
+/** The agent it is about, by name, or null. An alert says in its title what it is about. */
+export const whoOf = (item: ActivityItem): string | null => (item.type === "agent" ? item.agent : null);
+
 /** What waited when it was opened keeps its place while it is open: opening it is what made it read. */
 const waits = (item: ActivityItem, open: string | null): boolean => needsYou(item) || (item.id === open && needsYou({ ...item, read: false }));
 

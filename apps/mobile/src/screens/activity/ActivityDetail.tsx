@@ -4,7 +4,7 @@ import { OPEN_ON_PC } from "../../features/alerts/links";
 import { usePlaceName } from "../app-shell/places";
 import { useNow } from "../shared/clock";
 import { formatAgo } from "../shared/format";
-import { needsYou, opensOf, wordsOf } from "./activity";
+import { needsYou, opensOf, whoOf, wordsOf } from "./activity";
 import { factsOf, localTime } from "./facts";
 
 // One thing that happened, in full: what it is, when, its facts, and the one place it leads to: the chat an answer is given in,
@@ -24,6 +24,7 @@ export function ActivityDetail({ item, refusal, onBack, onOpen }: ActivityDetail
   const placeName = usePlaceName();
   const words = wordsOf(item);
   const opens = opensOf(item);
+  const who = whoOf(item);
   return (
     <Screen title={words.title} large back={onBack ? { label: placeName("activity"), onPress: onBack } : undefined} status={{ tone: words.tone, label: words.word }} subtitle={formatAgo(item.at, now)}>
       <Stack gap={4}>
@@ -48,7 +49,12 @@ export function ActivityDetail({ item, refusal, onBack, onOpen }: ActivityDetail
         <Card title="Details" headingLevel={2}>
           <KeyValue
             columns={1}
-            items={[{ label: "Time", value: localTime(item.at) }, ...(item.count > 1 ? [{ label: "Events", value: String(item.count) }] : []), ...(item.type === "alert" ? factsOf(item) : [])]}
+            items={[
+              { label: "Time", value: localTime(item.at) },
+              ...(who === null ? [] : [{ label: "Agent", value: who }]),
+              ...(item.count > 1 ? [{ label: "Events", value: String(item.count) }] : []),
+              ...(item.type === "alert" ? factsOf(item) : []),
+            ]}
           />
         </Card>
       </Stack>
