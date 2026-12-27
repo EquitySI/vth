@@ -2,7 +2,7 @@ import { Platform } from "react-native";
 import { cleanup, screen } from "@testing-library/react-native";
 import type { ReactElement } from "react";
 import { createLiveApi } from "../../../api/live";
-import { iosName } from "../../../design/primitives/__tests__/iosName";
+import { androidName, iosName } from "../../../design/primitives/__tests__/iosName";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { setWidth } from "../../app-shell/__tests__/width";
 import { Activity } from "../../activity/Activity";
@@ -18,7 +18,7 @@ import { livePc } from "../../trading-shared/__tests__/pc";
 import { NowProvider } from "../clock";
 
 // The screen reader's name of a row on iOS holds its status and its mark, in the words the row shows. iOS reads a view
-// inside a text, as a dot or a badge is, as one placeholder character. Android reads their words, and keeps its names.
+// inside a text, as a dot or a badge is, as one placeholder character, and Android reads that character and then their words.
 
 jest.mock("expo-router", () => {
   const { useEffect } = jest.requireActual("react");
@@ -110,10 +110,17 @@ describe.each(["en", "vi"] as const)("the name of a row on iOS (%s)", (locale) =
   });
 });
 
-it.each(ROWS)("gives the lines of a %s no name of their own on Android", async (_kind, screenOf, title) => {
-  Platform.OS = "android";
+describe.each(["en", "vi"] as const)("the name of a row on Android (%s)", (locale) => {
+  it.each(ROWS)("holds the status and the mark of a %s once, and no sign for a picture", async (_kind, screenOf, title, words) => {
+    Platform.OS = "android";
+    const name = androidName(await rowOf(screenOf, title, locale));
 
-  expect(await nameOf(screenOf, title, "en")).toContain("\uFFFC");
+    expect(name).toContain(title);
+    expect(name).not.toContain("\uFFFC");
+    for (const word of words[locale]) {
+      expect(name.split(word)).toHaveLength(2);
+    }
+  });
 });
 
 it.each([["en", "1 waits for you"], ["vi", "1 đang chờ bạn"]] as const)("the name of an agent's row holds that it waits for the person (%s)", async (locale, words) => {

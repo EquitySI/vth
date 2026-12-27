@@ -4,7 +4,7 @@ import type { ReactElement } from "react";
 import { Keyboard, Platform, StyleSheet, View, type KeyboardEvent, type TextStyle, type ViewStyle } from "react-native";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react-native";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
-import { iosName } from "../../../design/primitives/__tests__/iosName";
+import { androidName, iosName } from "../../../design/primitives/__tests__/iosName";
 import { noop, renderIn } from "../../../design/primitives/__tests__/harness";
 import { SafeTop } from "../../../design/primitives/safetop";
 import { app, appTextScale, radius, space, target, themes } from "../../../design/tokens/tokens";
@@ -435,6 +435,20 @@ describe.each(["en", "vi"] as const)("the name of a row (%s)", (locale) => {
     for (const word of words[locale]) {
       expect(names.join("\n")).toContain(word);
     }
+  });
+});
+
+describe.each(["ios", "android"] as const)("a picture is no part of the name of a button on %s", (os) => {
+  const platform = Platform.OS;
+  afterEach(() => {
+    Platform.OS = platform;
+  });
+
+  it.each([...SCREENS, ...SHEETS])("%s", async (_name, element) => {
+    Platform.OS = os;
+    await renderIn(element());
+    const names = screen.queryAllByRole("button").filter((button) => !button.props.accessibilityLabel).map((button) => (os === "ios" ? iosName(button) : androidName(button)));
+    expect(names.filter((name) => name.includes("\uFFFC"))).toEqual([]);
   });
 });
 

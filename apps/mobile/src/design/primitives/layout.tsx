@@ -78,9 +78,10 @@ function HostText({ host }: { host: ShellHost }) {
   const row = { alignItems: "center", flexDirection: "row", gap: space[2] } as const;
   const frame = { alignSelf: "flex-start", flexDirection: "row", maxWidth: "100%" } as const;
   // The button is wider than its words by its padding, so the line around it holds the limit: on the button itself the limit
-  // would take the padding from the name.
+  // would take the padding from the name. That line stays a view of its own: the button reaches up over the title, and of two that
+  // overlap Android reads the one more to the left first, which would be the button and not the title.
   return host.onPress ? (
-    <View style={frame}>
+    <View collapsable={false} style={frame}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={name}

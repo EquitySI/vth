@@ -463,3 +463,16 @@ describe("the place without a screen of its own yet", () => {
     );
   });
 });
+
+// Android sorts what stands in one view by its place, and of two that overlap reads the one more to the left first. The button of
+// the computer reaches up over the title, so the line around it has to be a view of its own: that one stands under the title.
+it("the title is read before the computer: the button that overlaps it stands in a view of its own", async () => {
+  await draw(PHONE);
+  const line = screen.getByRole("button", { name: "workstation, Connected" });
+  const around = line.parent!;
+  expect(styleOf(line).marginVertical).toBeLessThan(0);
+  expect(around.props.collapsable).toBe(false);
+  expect([styleOf(around).marginTop, styleOf(around).marginVertical, styleOf(around).margin]).toEqual([undefined, undefined, undefined]);
+  const all = screen.getAllByText(/^(Chats|workstation)$/).map(textOf);
+  expect(all.slice(0, 2)).toEqual(["Chats", "workstation"]);
+});
