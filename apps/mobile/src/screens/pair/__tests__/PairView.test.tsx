@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, screen } from "@testing-library/react-native";
+import { Keyboard, Platform, View, type KeyboardEvent } from "react-native";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react-native";
 import { noop, renderIn } from "../../../design/primitives/__tests__/harness";
 import type { PairAction } from "../../../features/pair/state";
 import { inEveryWay } from "../../shared/__tests__/states";
@@ -150,5 +151,40 @@ describe("the check of an encrypted link (Spec 30 sections 6.7 and 12.8)", () =>
     await inEveryWay(draw(failed({ kind: "CERTIFICATE" })), ({ locale }) => {
       expect(screen.getByText(words(locale, "This is not the computer of the link", "Đây không phải máy tính của link"))).toBeTruthy();
     }, { data: DATA });
+  });
+});
+
+// The page is as high as the phone, so an iPhone's keyboard lies over its lower part: Next was under it. The page gives up what
+// the keyboard covers, and its button can be scrolled above it.
+describe("the keyboard over the page Pair", () => {
+  const platform = Platform.OS;
+  afterEach(() => {
+    Platform.OS = platform;
+    jest.restoreAllMocks();
+  });
+
+  it.each([
+    ["ios", "keyboardWillChangeFrame", "keyboardWillHide"],
+    ["android", "keyboardDidShow", "keyboardDidHide"],
+  ] as const)("covers neither a field nor Next on %s", async (os, show, hide) => {
+    Platform.OS = os;
+    const listeners = new Map<string, (event: KeyboardEvent) => void>();
+    jest.spyOn(Keyboard, "addListener").mockImplementation((name, listener) => {
+      listeners.set(name, listener as (event: KeyboardEvent) => void);
+      return { remove: () => undefined } as never;
+    });
+    jest.spyOn(View.prototype as never, "measureInWindow").mockImplementation(((done: (x: number, y: number, width: number, height: number) => void) => done(0, 0, 402, 874)) as never);
+    const emit = (name: string, screenY: number) =>
+      act(async () => listeners.get(name)?.({ endCoordinates: { screenX: 0, screenY, width: 5000, height: 874 - screenY } } as KeyboardEvent));
+    await renderIn(draw(typed()));
+
+    await emit(show, 545);
+    const page = screen.getByTestId("keyboard-room");
+    expect(page).toHaveStyle({ paddingBottom: 874 - 545 });
+    expect(within(page).getByRole("button", { name: "Next" })).toBeEnabled();
+    expect(within(page).getByLabelText("Name of this phone")).toBeTruthy();
+
+    await emit(hide, 874);
+    expect(page).toHaveStyle({ paddingBottom: 0 });
   });
 });
