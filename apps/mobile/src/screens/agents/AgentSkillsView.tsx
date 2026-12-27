@@ -1,5 +1,6 @@
 import type { BotSkillInfo, BotSkillText } from "../../api/types";
 import type { ScreenState } from "../../design/contract/common";
+import { own } from "../../design/i18n";
 import { Badge, BottomSheet, GroupCard, GroupList, Notice, PaneHint, Parts, RichText, RowSwitch, Skeleton, Stack, Text } from "../../design/primitives";
 import { formatAgo, plural } from "../shared/format";
 import { useNow } from "../shared/clock";
@@ -41,7 +42,7 @@ function Reader({ name, text, onClose, onRetry }: { name: string; text: ScreenSt
   const now = useNow();
   const data = text.data?.name === name ? text.data : null;
   return (
-    <BottomSheet title={name} subtitle={data?.updated_at ? formatAgo(data.updated_at, now) : undefined} onClose={onClose}>
+    <BottomSheet title={own(name)} subtitle={data?.updated_at ? formatAgo(data.updated_at, now) : undefined} onClose={onClose}>
       {data ? (
         <GroupCard>
           <RichText text={bodyOf(data.text)} />
@@ -94,15 +95,15 @@ export function AgentSkillsView({ state, query, flips, open, text, onRetry, onOp
             const why = skill.overridden ? OVERRIDDEN_WORD[skill.overridden] : skill.blocked_reason;
             return {
               id: skillKey(skill),
-              title: skill.name,
-              second: skill.description,
+              title: own(skill.name),
+              second: own(skill.description),
               meta: <Parts items={[SOURCE_WORD[skill.source], why]} />,
               wrap: true,
               muted: why !== null,
               mark: skill.new ? <Badge label="New" tone="info" /> : undefined,
               openLabel: "Read the skill",
               onPress: skill.overridden === null ? () => onOpen(skill.name) : undefined,
-              action: skill.overridden === null ? <RowSwitch label={skill.name} checked={isOn(skill)} disabled={skill.blocked_reason !== null} onChange={(on) => onSwitch(skill, on)} /> : undefined,
+              action: skill.overridden === null ? <RowSwitch label={own(skill.name)} checked={isOn(skill)} disabled={skill.blocked_reason !== null} onChange={(on) => onSwitch(skill, on)} /> : undefined,
             };
           })}
         />

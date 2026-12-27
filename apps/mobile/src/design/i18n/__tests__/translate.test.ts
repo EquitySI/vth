@@ -1,4 +1,5 @@
-import { translate } from "../translate";
+import { own, unmarked } from "../own";
+import { traceTranslations, translate } from "../translate";
 import { areas } from "../vi";
 
 describe("translate", () => {
@@ -34,5 +35,32 @@ describe("translate", () => {
       }
     }
     expect(clashes).toEqual([]);
+  });
+});
+
+describe("a text of somebody else (own)", () => {
+  it("is never looked up, alone or in a sentence of the app", () => {
+    expect(translate("Members", "vi")).not.toBe("Members");
+    expect(unmarked(translate(own("Members"), "vi"))).toBe("Members");
+    expect(unmarked(translate(own("Runs backtests for the team."), "vi"))).toBe("Runs backtests for the team.");
+    expect(unmarked(translate(`Delete ${own("Members")}?`, "vi"))).toBe("Xóa Members?");
+  });
+
+  it("may read like prose: the sentence around it is still found", () => {
+    expect(unmarked(translate(`Delete ${own("The desk")}?`, "vi"))).toBe("Xóa The desk?");
+  });
+
+  it("is traced as it reads", () => {
+    const said = new Set<string>();
+    traceTranslations(said);
+    translate(own("Members"), "vi");
+    translate(`Delete ${own("Members")}?`, "vi");
+    traceTranslations(null);
+    expect([...said]).toEqual(expect.arrayContaining(["Members", "Xóa Members?"]));
+  });
+
+  it("stays the same when it is marked twice, and an empty one stays empty", () => {
+    expect(own(own("Members"))).toBe(own("Members"));
+    expect(own("")).toBe("");
   });
 });

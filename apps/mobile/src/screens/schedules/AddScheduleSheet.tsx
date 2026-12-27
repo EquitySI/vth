@@ -1,3 +1,4 @@
+import { own } from "../../design/i18n";
 import { BottomSheet, Button, Checkbox, Dialog, GroupList, Notice, OneWindow, Segmented, Select, Skeleton, Stack, Switch, Text, TextArea, TextField, useT } from "../../design/primitives";
 import { formatCount } from "../shared/format";
 import { DAYS, NAME_LIMIT, TASK_LIMIT, nextStep, oftenText, previewOf, problemsOf, whenOf, type Day, type Repeat, type ScheduleForm, type WhenKind } from "./addSchedule";
@@ -136,7 +137,7 @@ function FormOrQuestion({ form, agents, onField, onSave, onClose }: AddScheduleS
           label="Agent"
           value={form.agent}
           onChange={(agent) => onField({ agent })}
-          options={[{ value: "", label: "Pick an agent" }, ...agents.map((agent) => ({ value: agent.id, label: agent.name }))]}
+          options={[{ value: "", label: "Pick an agent" }, ...agents.map((agent) => ({ value: agent.id, label: own(agent.name) }))]}
           error={shown.agent}
           disabled={form.sending}
         />

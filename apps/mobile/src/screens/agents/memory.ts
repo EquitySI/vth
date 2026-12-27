@@ -1,3 +1,4 @@
+import { own } from "../../design/i18n";
 import { formatCount } from "../shared/format";
 
 // How the memory and the soul of an agent read: sizes, how full it is, and the names of its notes.
@@ -48,8 +49,8 @@ const INDEX = "MEMORY.md";
 
 export const isIndex = (file: string): boolean => file === INDEX;
 
-/** A note by its own name, without the ending of its file. */
-export const noteName = (file: string): string => (isIndex(file) ? "Index" : file.replace(/\.md$/, ""));
+/** A note as drawn: by its own name, without the ending of its file. */
+export const noteName = (file: string): string => (isIndex(file) ? "Index" : own(file.replace(/\.md$/, "")));
 
 /** The text of a file without the block of settings at its top. */
 export const bodyOf = (text: string): string => text.replace(/^---\n[\s\S]*?\n---\n+/, "");

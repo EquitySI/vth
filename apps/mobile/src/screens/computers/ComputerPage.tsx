@@ -1,5 +1,5 @@
 import type { Computer } from "../../design/contract/computers";
-import { useT } from "../../design/i18n";
+import { own, useT } from "../../design/i18n";
 import { BottomSheet, Button, Dialog, EmptyState, GroupList, Notice, RowIcon, Screen, Section, Stack, Text, TextField, type GroupRow } from "../../design/primitives";
 import { COMPUTER_STATE, ROUTE_WORDS, workWords } from "../app-shell/computers";
 import { useBeside } from "../shared/BesideList";
@@ -68,7 +68,7 @@ export function ComputerPage(props: ComputerPageProps) {
   const fact = (id: string, title: string, value: string): GroupRow => ({ id, title, value });
   return (
     <Screen
-      title={computer.name}
+      title={own(computer.name)}
       large
       status={{ tone, label: word, announce: true }}
       subtitle={workWords(computer) ?? undefined}
@@ -131,7 +131,7 @@ function RenameSheet({ computer, ask, onName, onSave, onClose }: ComputerPagePro
 function ForgetDialog({ computer, current, last, ask, onForgetYes, onClose }: ComputerPageProps & { ask: Extract<ComputerAsk, { what: "forget" }> }) {
   return (
     <Dialog
-      title={`Forget ${computer.name}?`}
+      title={`Forget ${own(computer.name)}?`}
       tone="danger"
       icon="trash"
       dismissible={!ask.busy}
@@ -139,7 +139,7 @@ function ForgetDialog({ computer, current, last, ask, onForgetYes, onClose }: Co
       actions={
         <>
           <Button variant="secondary" label="Cancel" disabled={ask.busy} onPress={onClose} />
-          <Button variant="danger" label="Forget" context={computer.name} busy={ask.busy} onPress={onForgetYes} />
+          <Button variant="danger" label="Forget" context={own(computer.name)} busy={ask.busy} onPress={onForgetYes} />
         </>
       }
     >

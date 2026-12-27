@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useConnection } from "../../connection/provider";
+import { own } from "../../design/i18n";
 import { useComputers } from "../app-shell/computers";
 import { useActive } from "../shared/active";
 import { useFlips } from "../shared/flips";
@@ -76,7 +77,7 @@ export function AppSchedules({ client, current, adding, changes = 0, onOpen, onA
       },
     );
     if (outcome !== null && outcome.is !== "done") {
-      put({ failure: failureOf(outcome, `${item.name} was not changed`) });
+      put({ failure: failureOf(outcome, `${own(item.name)} was not changed`) });
     }
   };
   const resumeAll = async () => {

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Pressable, ScrollView, Text as NativeText, View } from "react-native";
 import type { AvatarArt } from "../contract/agents";
-import { useT } from "../i18n";
+import { unmarked, useT } from "../i18n";
 import { app, layout, radius, space, target } from "../tokens/tokens";
 import { Avatar } from "./avatar";
 import { Icon } from "./icons";
@@ -126,7 +126,7 @@ export function ChatStart({ name, art, greeting, onAgent, agentLabel, suggestion
   const t = useT();
   return (
     <View testID="chat-start" style={{ alignItems: "center", alignSelf: "center", flexGrow: 1, gap: space[3], justifyContent: "center", maxWidth: layout.sheet, paddingVertical: space[5], width: "100%" }}>
-      <Avatar name={name} size={72} art={art} />
+      <Avatar name={unmarked(name)} size={72} art={art} />
       <NativeText accessibilityRole="header" style={{ color: colors.text.default, fontSize: app.title, fontWeight: weight.bold, lineHeight: Math.round(app.title * 1.2), marginTop: space[3], textAlign: "center" }}>
         {greeting}
       </NativeText>

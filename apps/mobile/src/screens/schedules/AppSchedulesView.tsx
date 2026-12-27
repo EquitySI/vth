@@ -1,4 +1,5 @@
 import type { ScreenState } from "../../design/contract/common";
+import { own } from "../../design/i18n";
 import { Button, ChoiceSheet, Dialog, Dot, FloatingBar, GroupList, Inline, Notice, PaneHint, Parts, RowSwitch, Screen, Section, Skeleton, Stack, Text, type GroupRow } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import type { Flips } from "../shared/flips";
@@ -54,7 +55,7 @@ function rowOf(item: ScheduleRow, now: Date, { current, flips, onOpen, onToggle 
   const last = lastWord(item);
   return {
     id: key,
-    title: item.name,
+    title: own(item.name),
     second: <Parts items={[item.trigger_text, isCommand(item) ? "Command" : null]} />,
     meta: (
       <Inline>
@@ -66,7 +67,7 @@ function rowOf(item: ScheduleRow, now: Date, { current, flips, onOpen, onToggle 
     onPress: () => onOpen(item),
     openLabel: "Open the schedule",
     muted: !isOn(item),
-    ...(canSwitch(item) ? { action: <RowSwitch label={`${item.name} is on`} checked={flips[key] ?? isOn(item)} onChange={(on) => onToggle(item, on)} /> } : {}),
+    ...(canSwitch(item) ? { action: <RowSwitch label={`${own(item.name)} is on`} checked={flips[key] ?? isOn(item)} onChange={(on) => onToggle(item, on)} /> } : {}),
   };
 }
 
@@ -100,8 +101,8 @@ function Rows({ data, props }: { data: SchedulesData; props: AppSchedulesViewPro
   return (
     <Stack gap={4}>
       {byAgent(shown).map((group) => (
-        <Section key={group.id} label={group.name} count={group.items.length}>
-          <GroupList label={`Schedules of ${group.name}`} rows={group.items.map((item) => rowOf(item, now, props))} />
+        <Section key={group.id} label={own(group.name)} count={group.items.length}>
+          <GroupList label={`Schedules of ${own(group.name)}`} rows={group.items.map((item) => rowOf(item, now, props))} />
         </Section>
       ))}
       {found.length > shown.length ? (
@@ -140,7 +141,7 @@ function Content({ props }: { props: AppSchedulesViewProps }) {
           {ui.failure.text}
         </Notice>
       ) : null}
-      {change ? <Notice tone="info" title={change.status === "running" ? `${change.name} started a run` : `${change.name} finished: ${RUN_LABEL[change.status]}`} /> : null}
+      {change ? <Notice tone="info" title={change.status === "running" ? `${own(change.name)} started a run` : `${own(change.name)} finished: ${RUN_LABEL[change.status]}`} /> : null}
       {data.items.length === 0 ? (
         <PaneHint icon="calendar" title="No schedules yet" action={{ label: "New schedule", onPress: onAdd }}>
           Give an agent a task and a time, and it runs without you.
@@ -189,7 +190,7 @@ export function AppSchedulesView(props: AppSchedulesViewProps) {
               id: "agent",
               label: "Agent",
               value: filters.agent,
-              options: [{ value: "all", label: "All agents" }, ...byAgent(data.items).map((group) => ({ value: group.id, label: group.name }))],
+              options: [{ value: "all", label: "All agents" }, ...byAgent(data.items).map((group) => ({ value: group.id, label: own(group.name) }))],
               onChange: (agent) => onUi({ filters: { ...filters, agent }, pages: 0 }),
             },
             { id: "show", label: "Show", value: filters.show, options: [...SHOWS], onChange: (show) => onUi({ filters: { ...filters, show: show as ScheduleShow }, pages: 0 }) },

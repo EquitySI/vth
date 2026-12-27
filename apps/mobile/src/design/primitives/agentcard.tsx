@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Pressable, Text as NativeText, View } from "react-native";
 import type { AvatarArt } from "../contract/agents";
-import { useT } from "../i18n";
+import { own, useT } from "../i18n";
 import { app, borderWidth, radius, space, target } from "../tokens/tokens";
 import { Avatar } from "./avatar";
 import { HarnessBadge } from "./harnessbadge";
@@ -57,7 +57,7 @@ export function RoleCard({ name, job, department, head, art, harness, model, ski
   const colors = useColors();
   const pick = closed === null && picked !== undefined;
   const more = skills.length - MOST_SKILLS;
-  const place = head ? `${t(department)} · ${t("Head")}` : department;
+  const place = head ? `${own(department)} · ${t("Head")}` : own(department);
   const chip = (text: string) => (
     <View key={text} style={{ backgroundColor: colors.bg.highlight, borderRadius: radius.sm, paddingHorizontal: space[2], paddingVertical: 1 }}>
       <NativeText translate="no" style={{ color: colors.text.default, fontSize: scale.xs }}>
@@ -70,7 +70,7 @@ export function RoleCard({ name, job, department, head, art, harness, model, ski
       <View style={{ alignItems: "center", flexDirection: "row", gap: space[3] }}>
         <Avatar name={name} art={art} />
         <View style={{ flex: 1, minWidth: 0 }}>
-          <NativeText style={{ color: colors.text.default, fontSize: app.rowTitle, fontWeight: weights.bold }}>{name}</NativeText>
+          <NativeText style={{ color: colors.text.default, fontSize: app.rowTitle, fontWeight: weights.bold }}>{own(name)}</NativeText>
           <NativeText style={{ color: colors.text.muted, fontSize: scale.sm }}>{place}</NativeText>
         </View>
         {pick ? (
@@ -90,7 +90,7 @@ export function RoleCard({ name, job, department, head, art, harness, model, ski
           </View>
         ) : null}
       </View>
-      <NativeText style={{ color: colors.text.muted, fontSize: scale.md }}>{job}</NativeText>
+      <NativeText style={{ color: colors.text.muted, fontSize: scale.md }}>{own(job)}</NativeText>
       {closed === null ? (
         <>
           <View style={{ alignItems: "center", flexDirection: "row", gap: space[2] }}>
@@ -123,7 +123,7 @@ export function RoleCard({ name, job, department, head, art, harness, model, ski
     padding: space[5],
   } as const;
   return pick ? (
-    <Pressable accessibilityRole="checkbox" accessibilityLabel={[t(name), t(place), t(job)].join(", ")} accessibilityState={{ checked: picked }} onPress={onPick} style={look}>
+    <Pressable accessibilityRole="checkbox" accessibilityLabel={[own(name), place, own(job)].join(", ")} accessibilityState={{ checked: picked }} onPress={onPick} style={look}>
       {body}
     </Pressable>
   ) : (

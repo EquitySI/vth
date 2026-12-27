@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ChatEntry } from "../../design/contract/chatList";
+import { own } from "../../design/i18n";
 import { Avatar, Button, Composer, Notice, ReplyBar, Stack, Text, useT } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import { AppModel } from "./AppComposerTools";
@@ -9,7 +10,7 @@ import { WorkLine } from "./WorkLine";
 import { SEND_LIMIT, counterShown, sendProblem } from "./chat";
 import type { OpenChat } from "./client";
 import { insertMention, mentionOptions, mentionQuery } from "./composerModel";
-import { authorName, limitText, receiptText } from "./format";
+import { authorName, limitText, receiptText, titleText } from "./format";
 import { harnessIn, type EngineChoice } from "./modelSheet";
 import { goingOut, type LiveChat, type LiveState } from "./openChats";
 import { SUGGESTIONS, followOf, transcriptOf, type ChatItem } from "./rows";
@@ -108,7 +109,7 @@ export function Messages({ data, live, chat, entry, onLink, onRetry, onSwitch }:
       }
       empty={
         <Stack gap={4} align="center">
-          <Text tone="muted" align="center">{`Ask ${author}`}</Text>
+          <Text tone="muted" align="center">{`Ask ${own(author)}`}</Text>
           <Stack direction="row" gap={2} justify="center" wrap>
             {SUGGESTIONS.map((text) => (
               <Button key={text} size="sm" variant="secondary" label={text} onPress={() => chat.draft(t(text))} />
@@ -124,7 +125,7 @@ export function Messages({ data, live, chat, entry, onLink, onRetry, onSwitch }:
 function blockOf({ data, engines, engine }: Pick<ConversationProps, "data" | "engines" | "engine">): { off: boolean; title: string; text: string; short: string } | null {
   const agent = data.bots.find((entry) => entry.id === data.session.bot_id);
   if (agent && !agent.enabled) {
-    return { off: true, title: `${agent.name} is off`, text: "An agent that is off cannot be chatted with. Turn it on in its settings; its earlier messages stay here.", short: `${agent.name} is off` };
+    return { off: true, title: `${own(agent.name)} is off`, text: "An agent that is off cannot be chatted with. Turn it on in its settings; its earlier messages stay here.", short: `${own(agent.name)} is off` };
   }
   const harness = harnessIn(engines.harnesses ?? [], engine.harness);
   if (!harness || harness.state === "ready") {
@@ -152,7 +153,7 @@ export function Footer(props: ConversationProps & { /** Counts the presses on "S
           {said}
         </Text>
       ) : null}
-      {elsewhere ? <ReplyBar action={<Button size="sm" variant="ghost" label="Open it" onPress={() => props.onOpen(elsewhere.id)} />}>{`A reply is being written in "${elsewhere.title}".`}</ReplyBar> : null}
+      {elsewhere ? <ReplyBar action={<Button size="sm" variant="ghost" label="Open it" onPress={() => props.onOpen(elsewhere.id)} />}>{`A reply is being written in "${titleText(elsewhere.title)}".`}</ReplyBar> : null}
       {waiting ? <WorkLine entry={entry} /> : working ? <WorkLine entry={{ id: "", title: "", agent: null, computer: { id: "", name: "" }, state: "working", line: null, updated_at: "" }} /> : null}
       {blocked === "silent" ? (
         <Text size="sm" tone="muted" announce>
@@ -171,11 +172,11 @@ export function Footer(props: ConversationProps & { /** Counts the presses on "S
         onStop={chat.stop}
         running={running}
         waits={working || (follow.hold === null && follow.queue.length > 0)}
-        placeholder={block?.short ?? `Ask ${author}`}
+        placeholder={block?.short ?? `Ask ${own(author)}`}
         disabled={block !== null}
         sendDisabled={long}
         queue={<QueueFollowUps state={live} chat={chat} />}
-        mentions={letters === null ? undefined : mentionOptions(letters, data.bots).map((agent) => ({ id: agent.id, name: agent.name, lead: <Avatar size={24} name={agent.name} art={agent.avatar} /> }))}
+        mentions={letters === null ? undefined : mentionOptions(letters, data.bots).map((agent) => ({ id: agent.id, name: own(agent.name), lead: <Avatar size={24} name={agent.name} art={agent.avatar} /> }))}
         onMention={(id) => chat.draft(insertMention(draft, id))}
         note={
           counterShown(draft) ? (

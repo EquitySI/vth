@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { BotTemplateInfo } from "../../api/types";
 import type { ScreenState } from "../../design/contract/common";
+import { own } from "../../design/i18n";
 import { Avatar, BottomSheet, Button, GroupList, Notice, Section, Skeleton, Stack, Text, TextArea, TextField, useT } from "../../design/primitives";
 import { useModelSheet } from "../chat/ModelSheet";
 import { engineToStart } from "../chat/newChat";
@@ -41,7 +42,7 @@ function Roles({ roles, onRole, onRetryRoles }: Pick<NewAgentSheetProps, "roles"
         <Section label="Start from a role" count={open.length}>
           <GroupList
             label="Start from a role"
-            rows={open.map((role) => ({ id: role.id, lead: <Avatar name={role.name} art={artOf(role)} />, title: role.name, second: role.description, meta: role.department, wrap: true, onPress: () => onRole(role) }))}
+            rows={open.map((role) => ({ id: role.id, lead: <Avatar name={role.name} art={artOf(role)} />, title: own(role.name), second: own(role.description), meta: own(role.department), wrap: true, onPress: () => onRole(role) }))}
           />
         </Section>
       ) : null}
@@ -73,7 +74,7 @@ export function NewAgentSheet(props: NewAgentSheetProps) {
     <BottomSheet
       step="form"
       title="New agent"
-      subtitle={ui.role ? `From the role ${ui.role.name}` : undefined}
+      subtitle={ui.role ? `From the role ${own(ui.role.name)}` : undefined}
       onClose={onClose}
       back={ui.creating ? undefined : () => onUi({ step: "role", failure: null, tried: false })}
       dismissible={!ui.creating}

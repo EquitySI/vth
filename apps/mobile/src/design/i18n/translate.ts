@@ -1,10 +1,11 @@
 import type { Lang } from "./lang";
+import { isOwn, unmarked } from "./own";
 import { vi } from "./vi";
 
 // The English text is the key. An entry whose key has holes is a pattern: `{}` takes any text, `{n}` only a
 // number and `{d}` only a date, so "{n} of {n}" never splits a name such as "Chief of staff". In the Vietnamese, `{}` takes the holes
 // in order and `{1}`, `{2}` take them by position. A hole is translated when it is in the catalog and kept as it
-// is when it is data. A hole never takes prose (it starts with "the ", or holds two sentences). What is not in the
+// is when it is data; what the computer sent is marked as such and never looked up (`own`). A hole never takes prose (it starts with "the ", or holds two sentences). What is not in the
 // catalog stays English.
 
 interface Pattern {
@@ -78,7 +79,7 @@ function lookUp(core: string): string | null {
     }
     const found = pattern.match.exec(core);
     // A hole that reads like prose is not a name or an id: "Open {}" must not take "Open the chart. It ...".
-    if (found && !found.slice(1).some((hole) => PROSE.test(hole))) {
+    if (found && !found.slice(1).some((hole) => !isOwn(hole) && PROSE.test(hole))) {
       return fill(pattern.to, found.slice(1).map((hole) => translate(hole, "vi")));
     }
   }
@@ -93,6 +94,10 @@ export function translate(text: string, lang: Lang): string {
   if (core === "") {
     return text;
   }
+  if (isOwn(core)) {
+    trace?.add(unmarked(core));
+    return text;
+  }
   let out = known.get(core);
   if (out === undefined) {
     // "11&nbsp;h ago" is the same words as "11 h ago".
@@ -103,6 +108,6 @@ export function translate(text: string, lang: Lang): string {
     return text;
   }
   // Traced even when it reads the same ("Server"): the catalog has it.
-  trace?.add(out.replace(/\u00a0/g, " "));
+  trace?.add(unmarked(out.replace(/\u00a0/g, " ")));
   return `${before}${out}${after}`;
 }

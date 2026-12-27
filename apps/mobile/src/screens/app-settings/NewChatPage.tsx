@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import { HARNESS_STATE_WORD, type HarnessRow } from "../../design/contract/providers";
+import { own } from "../../design/i18n";
 import { Avatar, BottomSheet, EmptyState, GroupList, Notice, Parts, PreviewBox, RowIcon, Section, Skeleton, Text, type GroupRow } from "../../design/primitives";
 import { useAppPrefs } from "../shared/appPrefs";
 import { NOT_PAIRED } from "../shared/refresh";
@@ -81,9 +82,9 @@ function Choices({ data, listed, sheet, onSheet, onModels }: NewChatPageProps & 
             {
               id: "next",
               lead: start.agent ? <Avatar name={start.agent.name} art={start.agent.avatar} /> : <RowIcon name="message" />,
-              title: start.agent?.name ?? "A chat with no agent",
+              title: start.agent ? own(start.agent.name) : "A chat with no agent",
               second: engine,
-              meta: start.agent?.description || null,
+              meta: start.agent?.description ? own(start.agent.description) : null,
               wrap: true,
             },
           ]}
@@ -94,7 +95,7 @@ function Choices({ data, listed, sheet, onSheet, onModels }: NewChatPageProps & 
         <GroupList
           label="Starts with"
           rows={[
-            { id: "agent", lead: <RowIcon name="bot" />, title: "Agent", second: start.agentProblem || prefs.newChat.agent === null ? AGENT_LEFT : start.agent?.name, onPress: () => onSheet("agent") },
+            { id: "agent", lead: <RowIcon name="bot" />, title: "Agent", second: start.agentProblem || prefs.newChat.agent === null ? AGENT_LEFT : start.agent && own(start.agent.name), onPress: () => onSheet("agent") },
             { id: "model", lead: <RowIcon name="sparkles" />, title: "Model", second: engine, onPress: () => onSheet("model") },
           ]}
         />
@@ -108,7 +109,7 @@ function Choices({ data, listed, sheet, onSheet, onModels }: NewChatPageProps & 
 }
 
 function Problems({ start }: { start: NewChatStart }) {
-  const instead = start.agent?.name ?? "a chat with no agent";
+  const instead = start.agent ? own(start.agent.name) : "a chat with no agent";
   return (
     <>
       {start.agentProblem ? (
@@ -147,8 +148,8 @@ function AgentSheet({ data, onClose }: { data: NewChatChoices; onClose: () => vo
           ...found.map((agent) => ({
             id: agent.id,
             lead: <Avatar name={agent.name} art={agent.avatar} />,
-            title: agent.name,
-            second: agent.enabled ? agent.description : "Off: turn it on in Agents first",
+            title: own(agent.name),
+            second: agent.enabled ? own(agent.description) : "Off: turn it on in Agents first",
             checked: agent.id === prefs.newChat.agent,
             muted: !agent.enabled,
             wrap: true,
@@ -177,7 +178,7 @@ function ModelSheet({ data, listed, onModels, onClose }: { data: NewChatChoices;
       return item.models.map((entry) => ({
         id: entry.id,
         title: entry.name,
-        second: entry.note ?? undefined,
+        second: entry.note === null ? undefined : own(entry.note),
         wrap: true,
         checked: item.id === harness && entry.id === model,
         onPress: () => pick({ harness: item.id, model: entry.id }),

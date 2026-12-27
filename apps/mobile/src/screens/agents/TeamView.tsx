@@ -1,6 +1,7 @@
 import type { BotTemplateInfo } from "../../api/types";
 import type { AvatarArt } from "../../design/contract/agents";
 import type { ScreenState } from "../../design/contract/common";
+import { own } from "../../design/i18n";
 import { Avatar, Button, Dialog, Dot, GroupList, Grid, Notice, PaneHint, ProgressBar, RoleCard, Section, Skeleton, Stack, Text } from "../../design/primitives";
 import { plural } from "../shared/format";
 import { hiredCount, type Hire } from "./team";
@@ -103,8 +104,8 @@ function HireSheet({ hire, roles, handlers }: { hire: NonNullable<TeamUi["hire"]
             return {
               id: entry.template,
               lead: <Avatar name={entry.name} art={role ? artOf(role) : null} />,
-              title: entry.name,
-              second: phase === "ask" ? role?.description : <Dot tone={tone} label={word} />,
+              title: own(entry.name),
+              second: phase === "ask" ? role && own(role.description) : <Dot tone={tone} label={word} />,
               meta: entry.text ?? undefined,
               wrap: true,
             };

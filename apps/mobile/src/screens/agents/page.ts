@@ -2,6 +2,7 @@ import type { ScheduleInfo } from "../../api/types";
 import type { AgentRow } from "../../design/contract/agents";
 import type { AgentViewId } from "../../design/contract/appPrefs";
 import type { BotSession } from "../../design/contract/bots";
+import { own } from "../../design/i18n";
 import type { DotTone } from "../../design/primitives";
 
 // An agent's page that is not drawing: where in it the person is, what it holds, and what a form takes.
@@ -62,7 +63,7 @@ export const STATUS_TONE: Record<AgentRow["status"], DotTone> = { idle: "success
 
 /** "Research · Works for Chief of staff". */
 export function subtitleOf({ agent, department, lead }: Pick<AgentPageData, "agent" | "department" | "lead">): string {
-  return [department, isChief(agent) ? "Leads the team" : lead ? `Works for ${lead}` : null].filter((part) => part !== null).join(" · ");
+  return [department && own(department), isChief(agent) ? "Leads the team" : lead ? `Works for ${own(lead)}` : null].filter((part) => part !== null).join(" · ");
 }
 
 /** What the question before Delete says goes with it. */

@@ -1,5 +1,6 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { Computer } from "../../design/contract/computers";
+import { own } from "../../design/i18n";
 import { BottomSheet, Button, Dot, EmptyState, GroupCard, GroupList, Parts, Skeleton, Stack } from "../../design/primitives";
 import { COMPUTER_STATE, ROUTE_WORDS, workWords } from "./computers";
 
@@ -26,7 +27,7 @@ export function ComputersSheet({ state, current, opening, onOpen, onRetry, onPai
     return {
       id: computer.id,
       lead: <Dot tone={tone} label={word} bare />,
-      title: computer.name,
+      title: own(computer.name),
       second: <Parts items={[word, trying ? null : workWords(computer), computer.route ? ROUTE_WORDS[computer.route] : null]} />,
       checked: computer.id === current,
       disabled: opening !== null,

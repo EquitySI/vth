@@ -1,6 +1,6 @@
 import { Children, createElement, isValidElement, type ReactNode } from "react";
 import { Platform, Text, type TextProps } from "react-native";
-import { useT, type Translate } from "../i18n";
+import { unmarked, useT, type Translate } from "../i18n";
 
 // iOS reads a view inside a line of text, such as a status dot or a badge, as one placeholder character, so the line
 // loses its status. These are the words of such a line for the screen reader, in the order and the language it shows.
@@ -35,5 +35,5 @@ export function RowLine({ children: line, ...rest }: Omit<TextProps, "accessibil
   const t = useT();
   const name = Platform.OS === "ios" && typeof line !== "string" ? wordsOf(line, t)?.join(", ") : undefined;
   // Not as JSX: the JSX of this app would translate the finished name once more, as a whole.
-  return name ? createElement(Text, { ...rest, accessibilityLabel: name }, line) : <Text {...rest}>{line}</Text>;
+  return name ? createElement(Text, { ...rest, accessibilityLabel: unmarked(name) }, line) : <Text {...rest}>{line}</Text>;
 }

@@ -1,5 +1,6 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { Computer } from "../../design/contract/computers";
+import { own } from "../../design/i18n";
 import { Button, Dot, EmptyState, GroupCard, GroupList, Notice, Parts, Screen, Skeleton, Stack } from "../../design/primitives";
 import { COMPUTER_STATE, ROUTE_WORDS, workWords } from "../app-shell/computers";
 import { useNow } from "../shared/clock";
@@ -38,7 +39,7 @@ export function ComputersList({ state, current, opening, open, onOpen, onPair, o
     return {
       id: computer.id,
       lead: <Dot tone={tone} label={word} bare />,
-      title: computer.name,
+      title: own(computer.name),
       second: <Parts items={[word, workWords(computer), computer.route ? ROUTE_WORDS[computer.route] : null]} />,
       meta: more.length > 0 ? <Parts items={more} /> : undefined,
       wrap: true,

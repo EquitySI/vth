@@ -1,5 +1,5 @@
 import type { ComponentProps, ReactNode } from "react";
-import { useT } from "../../design/i18n";
+import { own, useT } from "../../design/i18n";
 import { BottomSheet, Button, Dot, GroupList, Notice, Spinner, Stack, Text, TextField } from "../../design/primitives";
 import { formatHostPort } from "../../features/pair/link";
 import { canNext, layoutOf, nameProblem, type PairAction } from "../../features/pair/state";
@@ -88,11 +88,11 @@ function check(props: PairSheetViewProps, t: Translate): Step {
         <GroupList
           label="The computer"
           rows={[
-            { id: "address", title: formatHostPort(target.host, target.port), mono: true, second: target.name ?? undefined, wrap: true },
+            { id: "address", title: formatHostPort(target.host, target.port), mono: true, second: target.name ? own(target.name) : undefined, wrap: true },
             { id: "network", title: badge.badge, lead: <Dot tone={tone === "default" ? "muted" : tone} label="" bare />, below },
           ]}
         />
-        {known ? <Text tone="muted">{`It is paired already, as ${known}. The new pairing takes its place.`}</Text> : null}
+        {known ? <Text tone="muted">{`It is paired already, as ${own(known)}. The new pairing takes its place.`}</Text> : null}
         <Confirmations {...props} onAck={(checked) => onChange({ type: "ack", checked })} onFingerprint={(checked) => onChange({ type: "fp-confirm", checked })} />
         <TextField
           label={t("Name of this device")}
@@ -116,7 +116,7 @@ function waiting({ state, onCancel }: PairSheetViewProps): Step {
       <Stack gap={4} align="center">
         <Spinner label="Pairing" />
         <Text weight="medium" align="center">
-          {`Waiting for ${target ? (target.name ?? formatHostPort(target.host, target.port)) : "the computer"}`}
+          {`Waiting for ${target ? own(target.name ?? formatHostPort(target.host, target.port)) : "the computer"}`}
         </Text>
         <Text tone="muted" align="center" announce>
           {state.slow ? "Still working... The computer has not answered yet. The code was sent once." : "The code was sent. The computer answers in a few seconds."}
@@ -136,8 +136,8 @@ function paired({ state, onUse, onClose }: PairSheetViewProps): Step {
       </Stack>
     ),
     children: (
-      <Notice tone="success" title={`Paired with ${state.paired?.name ?? "the computer"}`}>
-        {`It lists this device as ${state.device_name.trim()}. You can revoke it in Devices there at any time.`}
+      <Notice tone="success" title={`Paired with ${state.paired ? own(state.paired.name) : "the computer"}`}>
+        {`It lists this device as ${own(state.device_name.trim())}. You can revoke it in Devices there at any time.`}
       </Notice>
     ),
   };

@@ -1,4 +1,5 @@
 import { isPlainLine, type ChatEntry, type ChatList, type ChatWork } from "../../design/contract/chatList";
+import { own, unmarked } from "../../design/i18n";
 import { sameDay } from "../chat/format";
 
 // The Chats list of the app that is not data (Spec 16 section 18.24): the search, the filters, how far the list is open; and how a
@@ -23,8 +24,8 @@ export function lineOf(chat: ChatEntry): string | null {
   return chat.state === null ? null : WORK_WORD[chat.state];
 }
 
-/** Who answers: the agent, or a plain chat. */
-export const whoOf = (chat: ChatEntry): string => chat.agent?.name ?? "Plain chat";
+/** Who answers, as drawn: the agent, or a plain chat. */
+export const whoOf = (chat: ChatEntry): string => (chat.agent ? own(chat.agent.name) : "Plain chat");
 
 /** Every computer the list knows of: the ones with a chat, and the ones that did not answer. */
 export function computersIn(list: ChatList): { id: string; name: string }[] {
@@ -81,7 +82,7 @@ export const isFiltered = (ui: ChatsUi): boolean => ui.computer !== null || ui.s
 /** Whether a chat has the words: its title, its line, who answers and where. */
 export function matchesChat(chat: ChatEntry, query: string): boolean {
   const needle = query.trim().toLowerCase();
-  return needle === "" || [chat.title, lineOf(chat) ?? "", whoOf(chat), chat.computer.name].some((text) => text.toLowerCase().includes(needle));
+  return needle === "" || [chat.title, lineOf(chat) ?? "", unmarked(whoOf(chat)), chat.computer.name].some((text) => text.toLowerCase().includes(needle));
 }
 
 export type ChatGroupId = "active" | "today" | "earlier";

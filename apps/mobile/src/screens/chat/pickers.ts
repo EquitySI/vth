@@ -1,5 +1,6 @@
 import type { ChatSession as SessionInfo } from "../../api/types";
 import type { ChatBotChoice } from "../../design/contract/chat";
+import { own } from "../../design/i18n";
 import { plural } from "../shared/format";
 import { SEARCH_MIN, searchWanted, type ChatSearch } from "./chat";
 
@@ -32,13 +33,13 @@ export interface ChatSwitch {
   empty?: string | undefined;
 }
 
-/** The heading of an agent's chats; an agent that is off says so. */
+/** The heading of an agent's chats, as drawn; an agent that is off says so. */
 export function groupName(agents: readonly ChatBotChoice[], id: string | null): string {
   if (id === null) {
     return PLAIN;
   }
   const agent = agents.find((entry) => entry.id === id);
-  return agent && !agent.enabled ? `${agent.name} (off)` : (agent?.name ?? id);
+  return agent && !agent.enabled ? `${own(agent.name)} (off)` : own(agent?.name ?? id);
 }
 
 function inGroups(rows: readonly SwitchRow[], agents: readonly ChatBotChoice[]): SwitchGroup[] {
@@ -71,7 +72,7 @@ export function chatSwitch({ query, found }: ChatSearch, sessions: readonly Sess
   }
   const rows = found.hits.map((hit): SwitchRow => {
     const session = sessions.find((entry) => entry.id === hit.session_id) ?? null;
-    return { ...(session ? rowOf(session) : { id: hit.session_id, title: hit.title, session }), ...(hit.snippet === "" ? {} : { second: hit.snippet }) };
+    return { ...(session ? rowOf(session) : { id: hit.session_id, title: hit.title, session }), ...(hit.snippet === "" ? {} : { second: own(hit.snippet) }) };
   });
   return { groups: inGroups(rows, agents), note: `${plural(rows.length, "chat")} with "${words}"` };
 }

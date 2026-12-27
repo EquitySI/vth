@@ -1,7 +1,8 @@
-import { useT } from "../../design/i18n";
+import { own, useT } from "../../design/i18n";
 import { Button, Dialog, Notice, Stack, Text, TextField } from "../../design/primitives";
 import { plural } from "../shared/format";
 import { TITLE_LIMIT, titleProblem, type ChatDialog, type DeleteForm, type RenameForm, type RenewForm } from "./chat";
+import { titleText } from "./format";
 
 // The questions of an open chat: Rename, Delete and, for Home, Renew. A refusal of the command shows in the dialog, word for
 // word.
@@ -62,7 +63,7 @@ function Delete({ form, handlers }: { form: DeleteForm; handlers: ChatDialogHand
     >
       <Stack gap={3}>
         <Outcome form={form} refused="The chat was not deleted" open="The delete is not confirmed" look="The chat may be gone. Look in Chats before you try again." />
-        <Text weight="medium">{form.title}</Text>
+        <Text weight="medium">{titleText(form.title)}</Text>
         <Text>{form.messages === 0 ? "This removes the chat from the computer. It cannot be undone." : `This removes the chat and its ${plural(form.messages, "message")} from the computer. It cannot be undone.`}</Text>
       </Stack>
     </Dialog>
@@ -70,7 +71,7 @@ function Delete({ form, handlers }: { form: DeleteForm; handlers: ChatDialogHand
 }
 
 function Renew({ form, handlers }: { form: RenewForm; handlers: ChatDialogHandlers }) {
-  const { name } = form.agent;
+  const name = own(form.agent.name);
   return (
     <Dialog
       title={`Renew the Home session of ${name}?`}

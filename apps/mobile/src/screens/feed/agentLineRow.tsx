@@ -1,3 +1,4 @@
+import { own } from "../../design/i18n";
 import { Avatar, NeedsBell, type GroupRow } from "../../design/primitives";
 import { shortAgo } from "../chat/format";
 import type { AgentLine } from "./agents";
@@ -8,7 +9,7 @@ export function agentLineRow({ agent, working, waiting, stopped, line, at }: Age
   return {
     id: agent.id,
     lead: <Avatar name={agent.name} art={agent.avatar} status={stopped ? "off" : working > 0 ? "replying" : undefined} />,
-    title: agent.name,
+    title: own(agent.name),
     second: line,
     time: at ? shortAgo(at, now) : undefined,
     mark: waiting > 0 ? <NeedsBell label={waiting === 1 ? "1 waits for you" : `${waiting} wait for you`} /> : null,

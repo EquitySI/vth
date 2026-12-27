@@ -1,5 +1,6 @@
 import type { ScheduleInfo } from "../../api/types";
 import type { ScreenState } from "../../design/contract/common";
+import { own } from "../../design/i18n";
 import {
   Avatar,
   BottomSheet,
@@ -30,6 +31,7 @@ import {
 import { ChatDialogs } from "../chat/ChatDialogs";
 import { ModelSheet, type ModelStep } from "../chat/ModelSheet";
 import type { RenewForm } from "../chat/chat";
+import { titleText } from "../chat/format";
 import type { EngineChoice } from "../chat/modelSheet";
 import { engineToStart } from "../chat/newChat";
 import type { Engines } from "../chat/useEngines";
@@ -140,7 +142,7 @@ function Chats({ page, onOpenChat }: { page: AgentPageData; onOpenChat: AgentHan
             label="Chats"
             rows={page.chats.map((chat) => ({
               id: chat.id,
-              title: chat.title,
+              title: titleText(chat.title),
               second: plural(chat.message_count, "message"),
               mark: chat.working ? <WorkMark state="working" label="Working" /> : undefined,
               meta: chat.home && chat.title !== "Home" ? "Home" : chat.schedule_id ? "Scheduled" : undefined,
@@ -170,7 +172,7 @@ function Schedules({ page, running, handlers }: { page: AgentPageData; running: 
     return (
       <Stack gap={4}>
         <GroupCard>
-          <Text tone="muted">{`${agent.name} runs nothing on its own yet.`}</Text>
+          <Text tone="muted">{`${own(agent.name)} runs nothing on its own yet.`}</Text>
         </GroupCard>
         {add}
       </Stack>
@@ -186,16 +188,16 @@ function Schedules({ page, running, handlers }: { page: AgentPageData; running: 
             return {
               id: item.id,
               lead: <Dot tone={item.enabled ? "success" : "muted"} label={item.enabled ? "On" : "Paused"} bare />,
-              title: item.name,
+              title: own(item.name),
               second: item.trigger_text,
               meta: <Parts items={[item.kind === "command" ? "Command" : null, whenOf(item, now)]} />,
               wrap: true,
               openLabel: "Open the schedule",
               onPress: () => handlers.onOpenSchedule(item.id),
               action: runs ? (
-                <Spinner label={`${item.name} is running`} />
+                <Spinner label={`${own(item.name)} is running`} />
               ) : item.kind === "command" ? undefined : (
-                <Button variant="secondary" size="sm" label="Run now" context={item.name} disabled={!agent.enabled} onPress={() => handlers.onRunNow(item.id)} />
+                <Button variant="secondary" size="sm" label="Run now" context={own(item.name)} disabled={!agent.enabled} onPress={() => handlers.onRunNow(item.id)} />
               ),
             };
           })}
@@ -213,7 +215,7 @@ function EditSheet({ form, name, onUi, onSave }: { form: EditForm; name: string;
   return (
     <BottomSheet
       title="Edit agent"
-      subtitle={name}
+      subtitle={own(name)}
       onClose={() => onUi({ edit: null })}
       dismissible={!form.saving}
       footer={<Button variant="primary" fill label="Save" busy={form.saving} disabled={problems.name !== null || problems.description !== null} onPress={onSave} />}
@@ -234,7 +236,7 @@ function EditSheet({ form, name, onUi, onSave }: { form: EditForm; name: string;
 function DeleteDialog({ page, computer, sending, failure, onClose, onDelete }: { page: AgentPageData; computer: string; sending: boolean; failure: string | null; onClose: () => void; onDelete: () => unknown }) {
   return (
     <Dialog
-      title={`Delete ${page.agent.name}?`}
+      title={`Delete ${own(page.agent.name)}?`}
       icon="trash"
       tone="danger"
       onClose={onClose}
@@ -252,7 +254,7 @@ function DeleteDialog({ page, computer, sending, failure, onClose, onDelete }: {
             {failure}
           </Notice>
         ) : null}
-        <Text>{deleteText(page.agent.name, computer, page.schedules.length)}</Text>
+        <Text>{deleteText(own(page.agent.name), computer, page.schedules.length)}</Text>
       </Stack>
     </Dialog>
   );
@@ -314,7 +316,7 @@ export function AgentPageView(props: AgentPageViewProps) {
         <FloatingBar search={{ label: "Search skills", value: skills.query, onChange: skills.onQuery }} />
       ) : undefined;
     return (
-      <Screen title={INNER_TITLE[inner]} subtitle={agent.name} back={back} large dock={dock}>
+      <Screen title={INNER_TITLE[inner]} subtitle={own(agent.name)} back={back} large dock={dock}>
         <Stack gap={4}>
           {notices}
           {inner === "schedules" ? (
@@ -334,7 +336,7 @@ export function AgentPageView(props: AgentPageViewProps) {
   return (
     <>
       <Screen
-        title={agent.name}
+        title={own(agent.name)}
         subtitle={subtitleOf(page)}
         back={back}
         large
@@ -354,7 +356,7 @@ export function AgentPageView(props: AgentPageViewProps) {
       >
         <Stack gap={4}>
           {created ? (
-            <Notice tone="success" title={`${agent.name} is ready`}>
+            <Notice tone="success" title={`${own(agent.name)} is ready`}>
               Say hello in a new chat, or give it a schedule.
             </Notice>
           ) : null}
@@ -369,9 +371,9 @@ export function AgentPageView(props: AgentPageViewProps) {
             action={<Button variant="ghost" icon="edit" iconOnly label="Edit agent" onPress={() => handlers.onUi({ edit: { name: agent.name, description: agent.description, saving: false, failure: null } })} />}
           />
           {on ? (
-            <WideButton label="New chat" context={agent.name} icon="plus" onPress={handlers.onNewChat} />
+            <WideButton label="New chat" context={own(agent.name)} icon="plus" onPress={handlers.onNewChat} />
           ) : (
-            <Notice tone="warning" title={`${agent.name} is off`} action={{ label: "Turn on", onPress: () => void handlers.onActive(true), variant: "secondary" }}>
+            <Notice tone="warning" title={`${own(agent.name)} is off`} action={{ label: "Turn on", onPress: () => void handlers.onActive(true), variant: "secondary" }}>
               An agent that is off cannot be chatted with, and its schedules do not run.
             </Notice>
           )}

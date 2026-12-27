@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useConnection } from "../../connection/provider";
+import { own } from "../../design/i18n";
 import { useComputers } from "../app-shell/computers";
 import { agentAddress, scheduleAddress } from "../app-shell/places";
 import type { EngineChoice } from "../chat/modelSheet";
@@ -43,7 +44,8 @@ export function AgentPage({ client, id, tab, created, beside, navigate, onBack, 
   const { prefs } = useAppPrefs();
   const inFront = useActive();
   const place = placeOf(tab, prefs.agentView);
-  const computer = computers.data?.find((row) => row.id === current)?.name ?? "the computer";
+  const at = computers.data?.find((row) => row.id === current);
+  const computer = at ? own(at.name) : "the computer";
 
   const page = useResource((signal) => client.page(id, signal), { now: nowIso, ...(inFront ? { refreshMs: AGENTS_MS } : {}) });
   const [ui, setUi] = useState<AgentUi>(initialAgentUi);

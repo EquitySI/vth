@@ -13,7 +13,7 @@ describe("agent-page", () => {
   it("agent-page ready", async () => {
     await pageWays({}, ({ t, width }) => {
       expect(screen.getByText("Finds ideas for new alphas.")).toBeTruthy();
-      expect(screen.getByText(t("Research · Works for Chief of staff", "Nghiên cứu · Làm việc cho Chief of staff"))).toBeTruthy();
+      expect(screen.getByText(t("Research · Works for Chief of staff", "Research · Làm việc cho Chief of staff"))).toBeTruthy();
       expect(button(new RegExp(`^${t("New chat", "Chat mới")}`))).toBeTruthy();
       expect(rowsIn(t("Needs you", "Cần bạn"))).toEqual([expect.stringContaining("Archive 14 finished jobs")]);
       expect(rowsIn(t("Chats", "Chat"))).toHaveLength(3);

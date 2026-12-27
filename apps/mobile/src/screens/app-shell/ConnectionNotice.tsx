@@ -2,6 +2,7 @@ import { CERTIFICATE_MESSAGE } from "../../api/errors";
 import type { ConnectionState } from "../../connection/machine";
 import { useConnection } from "../../connection/provider";
 import type { Computer } from "../../design/contract/computers";
+import { own } from "../../design/i18n";
 import { Notice } from "../../design/primitives";
 import { useComputers } from "./computers";
 
@@ -48,7 +49,7 @@ export function useLink(): Link {
 }
 
 export function ConnectionNotice({ link, computer }: { link: Link; computer: Pick<Computer, "name" | "address"> | undefined }) {
-  const name = computer?.name ?? "the computer";
+  const name = computer ? own(computer.name) : "the computer";
   if (link.ended) {
     return (
       <Notice banner tone="warning" icon="phone" title={`${name} does not accept this device any more`} action={link.onPair ? { label: "Pair it again", onPress: link.onPair } : undefined}>

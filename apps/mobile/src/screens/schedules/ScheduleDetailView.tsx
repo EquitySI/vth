@@ -1,5 +1,6 @@
 import type { RunInfo, ScheduleInfo } from "../../api/types";
 import type { ScreenState } from "../../design/contract/common";
+import { own } from "../../design/i18n";
 import {
   Button,
   Dialog,
@@ -123,7 +124,7 @@ function History({ page, props }: { page: SchedulePage; props: ScheduleDetailVie
 function settingsOf(detail: SchedulePage["detail"]): GroupRow[] {
   const command = isCommand(detail);
   return [
-    { id: "agent", title: "Agent", value: detail.bot_name },
+    { id: "agent", title: "Agent", value: own(detail.bot_name) },
     { id: "kind", title: "What runs", value: command ? "Command" : "Agent task" },
     { id: "when", title: "When", value: detail.trigger_text },
     { id: "next", title: "Next run", value: nextText(detail) },
@@ -161,8 +162,8 @@ export function ScheduleDetailView(props: ScheduleDetailViewProps) {
   return (
     <>
       <Screen
-        title={detail.name}
-        subtitle={`${detail.bot_name} · ${detail.trigger_text}`}
+        title={own(detail.name)}
+        subtitle={`${own(detail.bot_name)} · ${detail.trigger_text}`}
         large
         back={back}
         status={{ tone: statusTone(detail), label: STATUS_LABEL[detail.status] }}
@@ -174,7 +175,7 @@ export function ScheduleDetailView(props: ScheduleDetailViewProps) {
             </Notice>
           ) : null}
           {detail.status === "bot-disabled" ? (
-            <Notice tone="warning" title={`${detail.bot_name} is off`}>
+            <Notice tone="warning" title={`${own(detail.bot_name)} is off`}>
               Its schedules do not fire until the agent is turned on.
             </Notice>
           ) : null}
@@ -190,9 +191,9 @@ export function ScheduleDetailView(props: ScheduleDetailViewProps) {
           ) : null}
           {command ? null : (
             <>
-              <WideButton icon="zap" label="Run now" context={detail.name} disabled={ui.running || detail.status === "bot-disabled"} onPress={() => props.onUi({ asking: true })} />
+              <WideButton icon="zap" label="Run now" context={own(detail.name)} disabled={ui.running || detail.status === "bot-disabled"} onPress={() => props.onUi({ asking: true })} />
               {canSwitch(detail) ? (
-                <GroupList label="On" rows={[{ id: "on", title: "On", action: <RowSwitch label={`${detail.name} is on`} checked={ui.switching ?? isOn(detail)} onChange={props.onToggle} /> }]} />
+                <GroupList label="On" rows={[{ id: "on", title: "On", action: <RowSwitch label={`${own(detail.name)} is on`} checked={ui.switching ?? isOn(detail)} onChange={props.onToggle} /> }]} />
               ) : null}
             </>
           )}
@@ -209,7 +210,7 @@ export function ScheduleDetailView(props: ScheduleDetailViewProps) {
           ) : null}
           <Section label={command ? "Command" : "Task"}>
             <GroupCard>
-              <Text>{command ? (detail.command ?? "") : (detail.prompt ?? "")}</Text>
+              <Text>{own((command ? detail.command : detail.prompt) ?? "")}</Text>
             </GroupCard>
           </Section>
           <Text size="sm" tone="muted">{command ? "This one runs a command: turn it on or off, run it and change it on the PC." : "Change or delete it on the PC."}</Text>
@@ -217,7 +218,7 @@ export function ScheduleDetailView(props: ScheduleDetailViewProps) {
       </Screen>
       {ui.asking ? (
         <Dialog
-          title={`Run ${detail.name} now?`}
+          title={`Run ${own(detail.name)} now?`}
           icon="zap"
           onClose={cancel}
           actions={
@@ -227,7 +228,7 @@ export function ScheduleDetailView(props: ScheduleDetailViewProps) {
             </>
           }
         >
-          <Text>{`It opens a new chat with ${detail.bot_name} and runs the task now, as well as at its times.`}</Text>
+          <Text>{`It opens a new chat with ${own(detail.bot_name)} and runs the task now, as well as at its times.`}</Text>
         </Dialog>
       ) : null}
     </>

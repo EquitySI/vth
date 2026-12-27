@@ -1,5 +1,6 @@
 import { useState, type ComponentProps } from "react";
 import { HARNESS_STATE_WORD, type HarnessRow } from "../../design/contract/providers";
+import { own } from "../../design/i18n";
 import { BottomSheet, GroupList, HarnessBadge, Section, Skeleton, type GroupRow } from "../../design/primitives";
 import { harnessIn, levelIn, levelLine, levelName, modelIn, type EngineChoice } from "./modelSheet";
 
@@ -125,7 +126,7 @@ export function useModelSheet({ harnesses, value, loading = false, onEngine, onC
               rows={harness.models.map((entry) => ({
                 id: entry.id,
                 title: entry.name,
-                second: entry.note ?? undefined,
+                second: entry.note === null ? undefined : own(entry.note),
                 wrap: true,
                 checked: entry.id === model?.id,
                 onPress: () => onEngine({ ...value, model: entry.id, level: levelIn(entry, value.level) }),

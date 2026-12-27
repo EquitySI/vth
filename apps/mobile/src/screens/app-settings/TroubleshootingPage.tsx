@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import type { Computer } from "../../design/contract/computers";
 import type { VersionInfo } from "../../design/contract/settings";
+import { own } from "../../design/i18n";
 import { Button, Dialog, Dot, GroupList, Notice, Parts, RowIcon, Section, Skeleton, Stack, Text } from "../../design/primitives";
 import { COMPUTER_STATE, ROUTE_WORDS } from "../app-shell/computers";
 import { useAppPrefs } from "../shared/appPrefs";
@@ -47,7 +48,7 @@ export function TroubleshootingPage({ state, computer, trying, copied, onTry, on
                 ? {
                     id: computer.id,
                     lead: <Dot tone={found.tone} label={found.word} bare />,
-                    title: computer.name,
+                    title: own(computer.name),
                     second: <Parts items={[found.word, computer.route ? ROUTE_WORDS[computer.route] : null]} />,
                     meta: computer.last_seen ? `Last answered ${formatAgo(computer.last_seen, now)}` : null,
                     onPress: onComputers,

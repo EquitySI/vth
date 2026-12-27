@@ -1,4 +1,5 @@
 import type { ChatBotChoice, ChatSession, TurnUsage } from "../../design/contract/chat";
+import { own } from "../../design/i18n";
 import { formatAgo, formatCount, formatDay } from "../shared/format";
 
 // How a chat reads: who answers, what runs it, when a message was written, and what a turn took.
@@ -11,6 +12,12 @@ const DAY_MS = 86_400_000;
 export function agoText(iso: string, now: Date): string {
   return formatAgo(iso, now).replaceAll(" ", NBSP);
 }
+
+/** The titles that the computer gives by itself: words of the app. */
+const GIVEN = ["Home", "New chat"];
+
+/** The title of a chat as drawn: what a person or an agent wrote is no text of the app's catalog. */
+export const titleText = (title: string): string => (GIVEN.includes(title) ? title : own(title));
 
 /** Who answers a chat: the bot's name, or "Plain chat" for a chat without a bot. */
 export function botName(bots: readonly ChatBotChoice[], id: string | null): string {

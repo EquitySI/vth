@@ -1,6 +1,7 @@
 import type { AppPrefs, TextSizeId } from "../../design/contract/appPrefs";
 import { BAR_PLACES } from "../../design/contract/appPrefs";
 import type { Computer } from "../../design/contract/computers";
+import { own } from "../../design/i18n";
 import { GroupList, Parts, RowIcon, Screen, Section, Stack, type GroupRow } from "../../design/primitives";
 import { COMPUTER_STATE } from "../app-shell/computers";
 import { usePlaceName } from "../app-shell/places";
@@ -54,7 +55,7 @@ export function SettingsList({ open, computer, computers, onOpen, onComputers }:
               id: "computers",
               lead: <RowIcon name="laptop" />,
               title: "Computers",
-              second: computer ? <Parts items={[computer.name, COMPUTER_STATE[computer.state].word]} /> : computers === 0 ? "No computer is paired" : null,
+              second: computer ? <Parts items={[own(computer.name), COMPUTER_STATE[computer.state].word]} /> : computers === 0 ? "No computer is paired" : null,
               meta: computers !== null && computers > 1 ? `${computers} paired` : null,
               onPress: onComputers,
             },

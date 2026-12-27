@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import type { ChatSession as SessionInfo } from "../../api/types";
 import type { ChatBotChoice } from "../../design/contract/chat";
+import { own } from "../../design/i18n";
 import { BottomSheet, Button, GroupList, Section, Text } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import { toErrorView } from "../shared/resource";
 import { NO_SEARCH, searchWanted, type ChatSearch } from "./chat";
 import type { ChatClient } from "./client";
-import { shortAgo } from "./format";
+import { shortAgo, titleText } from "./format";
 import { chatSwitch } from "./pickers";
 
 // The sheet that switches the chat, opened from the header: the chats by agent, a search through the titles and the messages,
@@ -59,7 +60,7 @@ export function AppChatSwitch({ client, sessions, agents, current, author, onOpe
   return (
     <BottomSheet
       title="Chats"
-      subtitle={author}
+      subtitle={own(author)}
       onClose={onClose}
       search={{ label: "Search chats", value: search.query, onChange: (query) => setSearch((before) => ({ ...before, query })) }}
       footer={<Button variant="primary" fill icon="plus" label="New chat" onPress={onNew} />}
@@ -80,7 +81,7 @@ export function AppChatSwitch({ client, sessions, agents, current, author, onOpe
             label={group.label}
             rows={group.rows.map(({ id, title, second, session }) => ({
               id,
-              title,
+              title: titleText(title),
               second,
               meta: session?.home && title !== "Home" ? "Home" : session?.schedule_id ? "Scheduled" : undefined,
               time: session ? shortAgo(session.updated_at, now) : undefined,

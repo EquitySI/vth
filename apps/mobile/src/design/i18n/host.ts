@@ -1,8 +1,9 @@
 import { createContext, createElement, useContext, type ElementType, type ReactNode } from "react";
-import { StyleSheet, Text, TextInput, type TextStyle } from "react-native";
+import { Animated, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextStyle } from "react-native";
 import { useI18n } from "../../i18n";
 import { TextScaleContext } from "../../theme/ThemeProvider";
 import { appFieldMin } from "../tokens/tokens";
+import { unmarked } from "./own";
 import { translate } from "./translate";
 import type { Lang } from "./lang";
 
@@ -80,6 +81,36 @@ export function translated(props: Props, lang: Lang): Props {
   return out;
 }
 
+/** React Native's own elements that the app draws with: what they are given reaches the screen or the screen reader. An element
+ * of the app hands its texts on, so the marks of `own` stay in them until then. */
+const isLast = (tag: ElementType): boolean => [Text, TextInput, View, Pressable, ScrollView, Animated.View].some((last) => last === tag);
+
+function bareChildren(children: unknown): unknown {
+  if (typeof children === "string") {
+    return unmarked(children);
+  }
+  if (!Array.isArray(children)) {
+    return children;
+  }
+  const out = (children as unknown[]).map(bareChildren);
+  return out.some((child, at) => child !== children[at]) ? out : children;
+}
+
+/** The props without the marks of `own`. */
+function bare(props: Props): Props {
+  const out: Props = { ...props };
+  for (const name of NAMES) {
+    const value = out[name];
+    if (typeof value === "string") {
+      out[name] = unmarked(value);
+    }
+  }
+  if (out.children !== undefined) {
+    out.children = bareChildren(out.children);
+  }
+  return out;
+}
+
 /** A style in the person's text size. The text of a field that is typed in stays at `appFieldMin` or more: below it iOS
  * zooms in. */
 export function inTextSize(style: TextStyle, scale: number, field: boolean): TextStyle {
@@ -105,7 +136,8 @@ export function Host({ tag, props, many }: HostProps) {
   const leave = props.translate === "no";
   // `translate="no"` is for this factory: the element underneath never sees it.
   const rest: Props = leave ? Object.fromEntries(Object.entries(props).filter(([name]) => name !== "translate")) : props;
-  const said = locale === "en" || off || leave ? rest : translated(rest, locale);
+  const words = locale === "en" || off || leave ? rest : translated(rest, locale);
+  const said = isLast(tag) ? bare(words) : words;
   const sized = scale !== 1 && (tag === Text || tag === TextInput) && Boolean(said.style);
   const shown = !sized ? said : { ...said, style: inTextSize(StyleSheet.flatten(said.style as TextStyle) ?? {}, scale, tag === TextInput) };
   const element =

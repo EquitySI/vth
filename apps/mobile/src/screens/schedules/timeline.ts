@@ -1,4 +1,5 @@
 import type { RunInfo, ScheduleDetail } from "../../api/types";
+import { own } from "../../design/i18n";
 import type { TimelineRow, TimelineTick } from "../../design/primitives";
 import { RUN_LABEL, utcText } from "./format";
 
@@ -40,5 +41,5 @@ export function timelineOf(detail: Pick<ScheduleDetail, "id" | "name" | "next_ru
   const ahead = (detail.status === "active" ? detail.next_runs : [])
     .filter((due) => Date.parse(due) <= to)
     .map((due) => ({ id: due, at: place(Date.parse(due)), state: "upcoming" as const, label: `Upcoming, ${utcText(due)}` }));
-  return { row: { id: detail.id, name: detail.name, marks: [...past, ...ahead] }, ticks, now: place(now.getTime()) };
+  return { row: { id: detail.id, name: own(detail.name), marks: [...past, ...ahead] }, ticks, now: place(now.getTime()) };
 }

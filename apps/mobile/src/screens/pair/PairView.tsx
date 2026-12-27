@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useT } from "../../design/i18n";
+import { own, useT } from "../../design/i18n";
 import { AppPage, Badge, Button, Card, EmptyState, KeyValue, Notice, Screen, Spinner, Stack, Text, TextField, WindowFrame } from "../../design/primitives";
 import { layout } from "../../design/tokens/tokens";
 import { formatHostPort } from "../../features/pair/link";
@@ -169,8 +169,8 @@ function Check(props: PairViewProps) {
 
 function Paired({ state, onHome }: PairViewProps) {
   return (
-    <EmptyState icon="check" title={`Paired with ${state.paired?.name ?? "the computer"}`} action={{ label: "Open the Feed", onPress: onHome }}>
-      {`This phone is listed on the PC as ${state.device_name.trim()}. You can revoke it from Devices on the PC at any time.`}
+    <EmptyState icon="check" title={`Paired with ${state.paired ? own(state.paired.name) : "the computer"}`} action={{ label: "Open the Feed", onPress: onHome }}>
+      {`This phone is listed on the PC as ${own(state.device_name.trim())}. You can revoke it from Devices on the PC at any time.`}
     </EmptyState>
   );
 }

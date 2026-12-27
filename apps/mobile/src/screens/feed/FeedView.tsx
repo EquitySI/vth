@@ -5,11 +5,12 @@ import { isPlainLine, type ChatEntry, type ChatList, type ChatWork } from "../..
 import type { ScreenState } from "../../design/contract/common";
 import type { Computer } from "../../design/contract/computers";
 import type { LiveAccount } from "../../design/contract/overview";
+import { own } from "../../design/i18n";
 import { Button, Columns, Dot, FloatingBar, GroupCard, GroupList, Inline, NeedsBell, Notice, PaneHint, Parts, RowMark, Screen, Section, Skeleton, Stack, Text, WorkMark, useDevice, type GroupRow } from "../../design/primitives";
 import { SEVERITY_ICON, SEVERITY_TONE, SEVERITY_WORD } from "../activity/facts";
 import { COMPUTER_STATE, ROUTE_WORDS, workWords } from "../app-shell/computers";
 import { usePlaceName } from "../app-shell/places";
-import { shortAgo } from "../chat/format";
+import { shortAgo, titleText } from "../chat/format";
 import { chatRow } from "../chats/chatRow";
 import { WORK_WORD, lineOf, whoOf } from "../chats/chats";
 import { ModeBadge, STATUS_WORD } from "../trading-shared/badges";
@@ -91,7 +92,7 @@ function needRow(chat: ChatEntry, now: Date, onOpen: (chat: ChatEntry) => void):
     id: chat.id,
     lead: <WorkMark state="waiting" label={WORK_WORD.waiting} />,
     title: lineOf(chat) ?? WORK_WORD.waiting,
-    second: <Parts items={[chat.title, whoOf(chat)]} />,
+    second: <Parts items={[titleText(chat.title), whoOf(chat)]} />,
     time: shortAgo(chat.updated_at, now),
     mark: <NeedsBell />,
     onPress: () => onOpen(chat),
@@ -134,7 +135,7 @@ function computerRow(computer: Computer, current: string | null, onOpen: (comput
     // The line under the name has the word.
     lead: <Dot tone={tone} label="" bare />,
     slim: true,
-    title: computer.name,
+    title: own(computer.name),
     second: <Parts items={[word, workWords(computer), computer.route ? ROUTE_WORDS[computer.route] : null]} />,
     checked: computer.id === current,
     openLabel: computer.state === "revoked" ? "Pair it again" : undefined,
