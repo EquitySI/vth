@@ -27,8 +27,9 @@ import httpx
 import polars as pl
 import pytest
 
+from logic import every as splitting
 from logic import live_world
-from logic.every import Drawn, drawn, every
+from logic.every import AT_ONCE, Drawn, drawn, every, parts_of
 from logic.live_world import HOUR, MOMENTS, START, Event, Story, World, played
 from logic.saved import ADVICE
 from tests.cli import test_live_session as real
@@ -199,6 +200,7 @@ def every_rule(world: World) -> None:
 
 # Each rule is followed by its case with the numbers of the rule. The order matters: pytest-xdist gives
 # each worker two tests that stand beside each other, and two rules on one worker take twice as long.
+# A rule runs in two parts with its fixed cases between them, so the eight parts take eight workers.
 
 STORIES = drawn(story_of, size=48)
 SETTLE = {("submit", 2): "lost"}  # order 2 of the first bar has no answer
@@ -230,7 +232,13 @@ def soon(test: Callable[[Story], None]) -> Callable[[Story], None]:
     return run
 
 
-@every(STORIES, Story(SETTLE), Story(KILLED, orders=5), Story({("submit", 1): "no answer"}))
+@every(
+    STORIES,
+    Story(SETTLE),
+    Story(KILLED, orders=5),
+    Story({("submit", 1): "no answer"}),
+    parts=2,
+)
 @soon
 def test_liv_r10_nothing_new_before_every_answer(story: Story) -> None:
     with played(story) as world:
@@ -253,7 +261,13 @@ def test_five_orders_known_and_four_known() -> None:
         assert shown(world, 1) == ["deciding", "unsettled", "failed"]
 
 
-@every(STORIES, Story(SETTLE), Story(KILLED, orders=5), Story({("reserve", 2): "dies after"}))
+@every(
+    STORIES,
+    Story(SETTLE),
+    Story(KILLED, orders=5),
+    Story({("reserve", 2): "dies after"}),
+    parts=2,
+)
 @soon
 def test_liv_r14_an_id_goes_out_once(story: Story) -> None:
     with played(story) as world:
@@ -276,6 +290,7 @@ def test_a_crash_after_order_three_of_five() -> None:
     Story(away=((HOUR, 2 * HOUR + 60),)),
     Story({("account", 2): "no answer"}),
     Story({("sleep", 5): "dies after"}, down=HOUR),
+    parts=2,
 )
 @soon
 def test_liv_r15_a_wait_never_decides_a_bar_late(story: Story) -> None:
@@ -299,6 +314,7 @@ def test_the_venue_is_back_in_time_and_too_late() -> None:
     Story(out=((HOUR + 5, 3 * HOUR),)),
     Story(out=((2 * HOUR - 300, 2 * HOUR + 900),), bars=3, step=300),  # bar 2 closes meanwhile
     Story({("submit", 1): "signed out"}, out=((2 * HOUR, 3 * HOUR),)),
+    parts=2,
 )
 @soon
 def test_liv_r19_no_sign_in_no_order(story: Story) -> None:
@@ -606,3 +622,50 @@ def test_the_recorded_runs_die_after_every_step(recorded: dict[str, Lines]) -> N
         if after == {"event": "crash"}
     }
     assert steps <= died, steps - died
+
+
+# -- a rule in parts ----------------------------------------------------------------------------------
+
+
+def test_the_parts_of_a_rule_draw_other_cases(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Together they are the cases of the whole test, also when both start from the same seed: only the
+    simplest example, which Hypothesis always tries first, is in both, and one part has one more."""
+    monkeypatch.setattr(splitting, "CASES", 2000)
+    monkeypatch.setattr(splitting, "SEED", "1")
+    numbers, told = drawn(lambda rng: rng.randint(0, 2**380), size=48), []
+
+    def test_probe(number: int) -> None:
+        told.append(number)
+
+    found = {}
+    for name, run in parts_of(test_probe, numbers, (-1,), 2).items():
+        run()
+        found[name], told = told, []
+    assert list(found) == ["part-1-of-2", "fixed-cases-1", "part-2-of-2"]
+    first, fixed, second = found.values()
+    assert fixed == [-1]
+    assert (len(first), len(second)) == (1 + 1000, 1 + 1000 + AT_ONCE)
+    assert set(first) & set(second) == {-1, 0}
+
+
+@pytest.mark.parametrize("left_out", [None, "part-1-of-2", "part-2-of-2", "fixed-cases-1"])
+def test_a_rule_without_one_of_its_parts_does_not_pass(left_out: str | None) -> None:
+    """A run of its own, as the gate starts it: a part that holds is skipped then, and for the gate a
+    test that was skipped shows nothing."""
+    rule = "tests/logic/test_live_session_rules.py::test_liv_r19_no_sign_in_no_order"
+    command = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", "-rA", rule]
+    command += [] if left_out is None else [f"--deselect={rule}[{left_out}]"]
+    kept = {name: value for name, value in os.environ.items() if "PYTEST_XDIST" not in name}
+    done = subprocess.run(
+        command,
+        env={**kept, "LOGIC_CASES": "50"},
+        cwd=Path(__file__).parents[2],
+        capture_output=True,
+        text=True,
+        timeout=100,
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout
+    said = Counter(word for word in done.stdout.split() if word in ("PASSED", "SKIPPED"))
+    assert said["PASSED"] == (3 if left_out is None else 0), done.stdout
+    assert ("nothing is shown" in done.stdout) is (left_out is not None), done.stdout
