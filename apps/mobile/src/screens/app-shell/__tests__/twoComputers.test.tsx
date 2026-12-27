@@ -140,6 +140,84 @@ describe("Halt with two computers that hold the same account", () => {
   });
 });
 
+describe("a halt that fails after its page is gone", () => {
+  /** Presses Halt on the desk, whose answer waits; the answer is what the function that comes back lets through. */
+  const haltThatWaits = async () => {
+    await ask();
+    let go = (): void => undefined;
+    desk.hold = new Promise((resolve) => (go = resolve));
+    await confirm();
+    await waitFor(() => expect(halts(desk)).toHaveLength(1));
+    return async () => act(async () => go());
+  };
+
+  it("HALT-R4 is told on the page of the other computer, with the account and its computer, and nothing is sent again", async () => {
+    jest.useFakeTimers();
+    const wait = (ms: number) => act(async () => jest.advanceTimersByTimeAsync(ms));
+    await start();
+    await wait(100);
+    // The way to the lab is open already when Halt is pressed: the switch ends while the halt is on its way.
+    let there = (): void => undefined;
+    lab.hold = new Promise((resolve) => (there = resolve));
+    await turnTo("desk", /lab/);
+    const answer = await haltThatWaits();
+    lab.hold = null;
+    await act(async () => there());
+    await wait(100);
+    expect(screen.getByRole("button", { name: /^lab, / })).toBeTruthy();
+    expect(screen.queryByText(/^The halt of/)).toBeNull();
+
+    desk.down = true;
+    await answer();
+    await wait(100);
+    expect(screen.getByText(`The halt of ${KEY} on desk is not confirmed`)).toBeTruthy();
+    expect(screen.getByText(/It may still be trading/)).toBeTruthy();
+    // It offers no second halt: the page is the one of another computer.
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    desk.down = false;
+    await wait(600_000);
+    expect([halts(desk).length, halts(lab).length]).toEqual([1, 0]);
+
+    // It stays on every page until the person has read it.
+    await act(async () => router.push("/alerts"));
+    await wait(100);
+    expect(screen.getByText(`The halt of ${KEY} on desk is not confirmed`)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Dismiss" }));
+    await act(async () => router.back());
+    await wait(100);
+    expect(screen.queryByText(/^The halt of/, { includeHiddenElements: true })).toBeNull();
+    expect([halts(desk).length, halts(lab).length]).toEqual([1, 0]);
+  });
+
+  it("HALT-R4 a failure that the person closed is not told a second time after a switch", async () => {
+    await start();
+    await ask();
+    desk.down = true;
+    await confirm();
+    await screen.findByText(`The halt of ${KEY} is not confirmed`);
+    await press("Cancel");
+    await turnTo("desk", /lab/);
+    await waitFor(() => expect(screen.getByRole("button", { name: /^lab, / })).toBeTruthy());
+    expect(screen.queryByText(/^The halt of/)).toBeNull();
+  });
+
+  it("HALT-R4 is told on Pair when the only computer ended the pairing meanwhile", async () => {
+    lab.tokens.clear();
+    lab.revokedAt = "2026-12-07T09:00:00Z";
+    const view = await start();
+    await screen.findByRole("button", { name: `Halt ${KEY}` });
+    const answer = await haltThatWaits();
+    desk.tokens.clear();
+    desk.revokedAt = "2026-12-07T09:00:00Z";
+    await answer();
+    await waitFor(() => expect(view.getPathname()).toBe("/pair"));
+    expect(await screen.findByText(`${KEY} on desk was not halted`)).toBeTruthy();
+    expect([halts(desk).length, halts(lab).length]).toEqual([1, 0]);
+    await press("Dismiss");
+    expect(screen.queryByText(`${KEY} on desk was not halted`)).toBeNull();
+  });
+});
+
 it("SWITCH-R2 a text that waits in a chat of one computer never goes to the other, whose page shows nothing of the first", async () => {
   jest.useFakeTimers();
   const wait = (ms: number) => act(async () => jest.advanceTimersByTimeAsync(ms));

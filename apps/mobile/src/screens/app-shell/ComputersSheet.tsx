@@ -58,8 +58,8 @@ export function ComputersSheet({ state, current, opening, onOpen, onRetry, onPai
       onClose={onClose}
       footer={
         <Stack gap={3}>
-          <Button variant="primary" icon="plus" label="Pair a computer" onPress={onPair} />
-          {rows.length > 0 ? <Button variant="secondary" label="Manage computers" onPress={onAll} /> : null}
+          <Button variant="primary" fill icon="plus" label="Pair a computer" onPress={onPair} />
+          {rows.length > 0 ? <Button variant="secondary" fill label="Manage computers" onPress={onAll} /> : null}
         </Stack>
       }
     >

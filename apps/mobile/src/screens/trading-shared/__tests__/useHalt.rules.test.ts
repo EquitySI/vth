@@ -1,8 +1,10 @@
-import { act, renderHook } from "@testing-library/react-native";
+import { createElement, type ReactNode } from "react";
+import { act, fireEvent, render, renderHook } from "@testing-library/react-native";
 import { RemoteError } from "../../../api/errors";
-import { useHalt, type HaltOptions } from "../useHalt";
+import { ThemeProvider } from "../../../theme/ThemeProvider";
+import { ComputerOfPage, LostHalts, useHalt, type HaltOptions } from "../useHalt";
 
-// HALT-R3 and HALT-R1 of src/logic/logic.json over every history of a few steps: two computers that hold an account with the
+// HALT-R1, HALT-R3 and HALT-R4 of src/logic/logic.json over every history of a few steps: two computers that hold an account with the
 // same key, and a page that is on either of them, or on none, at any moment.
 
 type Computer = "desk" | "lab";
@@ -122,3 +124,76 @@ it.each<[string, Step[], number]>([
 ])("HALT-R3 %s", async (_name, steps, sent) => {
   expect(await run(steps)).toBe(sent);
 });
+
+const BEFORE_IT_GOES = ["ask", "confirm", "cancel", "to lab", "is lost", "answers"] as const;
+
+/** A page that asked on the desk goes away after `steps`; a halt that is still on its way ends as `end` says. Answers whether
+ * the person has to be told by then, and what the page that is open says. */
+async function goesAway(steps: readonly (typeof BEFORE_IT_GOES)[number][], end: "answers" | "is lost") {
+  const calls: { to: Computer; settle: (how: "answers" | "is lost") => void }[] = [];
+  const apiOf = (to: Computer) => ({
+    halt: () =>
+      new Promise<never>((resolve, reject) =>
+        calls.push({ to, settle: (how) => (how === "answers" ? resolve({ updated_at: null } as never) : reject(new RemoteError("NETWORK", "lost"))) }),
+      ),
+  });
+  const apis = { desk: apiOf("desk"), lab: apiOf("lab") };
+  let at: Computer = "desk";
+  const wrapper = ({ children }: { children: ReactNode }) => createElement(ComputerOfPage, { value: at }, children);
+  const { result, rerender, unmount } = await renderHook(({ api }: { api: (typeof apis)[Computer] }) => useHalt(api), { initialProps: { api: apis.desk }, wrapper });
+
+  /** The computer of the question, and what became of it: a failure stays with the person until they close it. */
+  let asked: Computer = "desk";
+  let phase: "asking" | "sending" | "failed" | "closed" = "asking";
+  await act(async () => result.current.ask(KEY));
+  for (const step of steps) {
+    if (step === "ask") {
+      await act(async () => result.current.ask(KEY));
+      if (phase !== "sending") {
+        [asked, phase] = [at, "asking"];
+      }
+    } else if (step === "confirm") {
+      await act(async () => result.current.confirm());
+      phase = phase === "closed" ? "closed" : "sending";
+    } else if (step === "cancel") {
+      await act(async () => result.current.cancel());
+      phase = phase === "sending" ? "sending" : "closed";
+    } else if (step === "to lab") {
+      at = "lab";
+      await rerender({ api: apis.lab });
+    } else if (phase === "sending") {
+      await act(async () => calls.at(-1)!.settle(step));
+      phase = step === "answers" ? "closed" : "failed";
+    }
+  }
+  const sent = calls.length;
+  await unmount();
+  const page = await render(createElement(ThemeProvider, null, createElement(LostHalts)));
+  await act(async () => calls.at(-1)?.settle(end));
+  const told = page.queryAllByText(/ on (desk|lab) /).map((line) => String(line.props.children));
+  const wanted = phase === "failed" || (phase === "sending" && end === "is lost") ? [`The halt of ${KEY} on ${asked} is not confirmed`] : [];
+  // What was said is closed by the person, and nothing went out for it.
+  for (const button of page.queryAllByRole("button", { name: "Dismiss" })) {
+    await fireEvent.press(button);
+  }
+  expect(page.queryByText(/not confirmed/)).toBeNull();
+  expect(calls).toHaveLength(sent);
+  await page.unmount();
+  return { told, wanted };
+}
+
+it("HALT-R4 tells of a halt that fails after its page is gone, or that nobody closed before, and of no other", async () => {
+  let failures = 0;
+  for (const a of BEFORE_IT_GOES) {
+    for (const b of BEFORE_IT_GOES) {
+      for (const c of BEFORE_IT_GOES) {
+        for (const end of ["answers", "is lost"] as const) {
+          const { told, wanted } = await goesAway([a, b, c], end);
+          expect([a, b, c, end, told]).toEqual([a, b, c, end, wanted]);
+          failures += wanted.length;
+        }
+      }
+    }
+  }
+  expect(failures).toBeGreaterThan(50);
+}, 120_000);
