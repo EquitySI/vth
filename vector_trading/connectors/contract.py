@@ -1578,35 +1578,29 @@ class ConnectorContract:
         """
         from vector_trading.connectors.service import ConnectorService
 
+        def half(suffix: str, connector_id: str, environment: Environment) -> type[Connector]:
+            """A class of ``cls`` that serves only ``environment``. Where ``cls`` has no address
+            for it, it gets one that no resolver knows: a constructor may refuse to run without
+            one, and what is probed here is the service. No request is sent to it."""
+            served: dict[str, Any] = {
+                "id": connector_id,
+                "capabilities": replace(cls.capabilities, environments=(environment,)),
+            }
+            if not cls.base_urls.get(environment):
+                host = f"{environment.value.lower()}.fence.invalid"
+                served["base_urls"] = {**cls.base_urls, environment: f"https://{host}"}
+                hosts = (*cls.hosts.get(environment, ()), host)
+                served["hosts"] = {**cls.hosts, environment: hosts}
+            return type(f"{cls.__name__}{suffix}", (cls,), served)
+
         # A SANDBOX-only id ends with ``-sandbox`` and a LIVE one does not (Spec 34, 12.2), so
         # the two classes of the second probe have an id each.
         one_id = f"{cls.id}-fence-one-sandbox"
         both_id = f"{cls.id}-fence-both"
         both_sandbox_id = f"{cls.id}-fence-both-sandbox"
-        sandbox_only = type(
-            f"{cls.__name__}SandboxOnlyFence",
-            (cls,),
-            {
-                "id": one_id,
-                "capabilities": replace(cls.capabilities, environments=(Environment.SANDBOX,)),
-            },
-        )
-        sandbox_half = type(
-            f"{cls.__name__}SandboxHalfFence",
-            (cls,),
-            {
-                "id": both_sandbox_id,
-                "capabilities": replace(cls.capabilities, environments=(Environment.SANDBOX,)),
-            },
-        )
-        live_half = type(
-            f"{cls.__name__}LiveHalfFence",
-            (cls,),
-            {
-                "id": both_id,
-                "capabilities": replace(cls.capabilities, environments=(Environment.LIVE,)),
-            },
-        )
+        sandbox_only = half("SandboxOnlyFence", one_id, Environment.SANDBOX)
+        sandbox_half = half("SandboxHalfFence", both_sandbox_id, Environment.SANDBOX)
+        live_half = half("LiveHalfFence", both_id, Environment.LIVE)
         service = ConnectorService(tmp_path)
         registry.register(sandbox_only)
         try:

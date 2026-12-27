@@ -511,12 +511,11 @@ async function measure(browser: Browser, one: Case): Promise<Record<Leg, Seen>> 
   const entries = logEntries(browser, log);
   const out = {} as Record<Leg, Seen>;
   for (const got of counted) {
-    const marks = [`.${one.name}.${got.which}.leak.plg48.test`, `127.0.0.1:${got.heard.ports.tcp}`, `127.0.0.1:${got.heard.ports.udp}`];
     const seen: Seen = {
       udp: got.udp,
       tcp: got.tcp.length,
       requests: got.tcp.filter((line) => line !== "(connection)").length + (hits.get(`${run}/${one.name}/${got.which}`) ?? 0),
-      names: countMarks(entries, marks),
+      names: countMarks(entries, `.${one.name}.${got.which}.leak.plg48.test`, got.heard.ports),
       storage: one.extra === "storage" ? got.state.broadcast + (/seen=([^ |]*)/.exec(got.state.notes.join(" "))?.[1] ?? "none").split("+").filter((s) => s !== "none" && s !== "").length : 0,
       state: got.state,
       note: got.state.notes.filter((note) => note !== "crashed").join(" / ") || (got.state.notes.join(" / ") || "(no report)"),
@@ -972,12 +971,11 @@ async function measureView(browser: Browser, one: ViewCase): Promise<Record<Leg,
   const entries = logEntries(browser, log);
   const out = {} as Record<Leg, ViewSeen>;
   for (const got of counted) {
-    const marks = [`.${leakHost(one.name, got.which)}`, `127.0.0.1:${got.heard.ports.tcp}`, `127.0.0.1:${got.heard.ports.udp}`];
     const seen: ViewSeen = {
       udp: got.udp,
       tcp: got.tcp.length,
       requests: got.tcp.filter((line) => line !== "(connection)").length,
-      names: countMarks(entries, marks),
+      names: countMarks(entries, `.${leakHost(one.name, got.which)}`, got.heard.ports),
       read: got.read,
       note: got.note,
     };
