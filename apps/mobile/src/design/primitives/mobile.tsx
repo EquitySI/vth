@@ -9,7 +9,7 @@ import { KeyboardRoom } from "./keyboard";
 import { useEdges } from "./safetop";
 import { RowLine } from "./spoken";
 import { InkContext, MONO, SCRIM, shadow, size as scale, useColors, useDensity, weight as weights } from "./theme";
-import { AppWindow, ChangesWait, WindowPanel } from "./window";
+import { AppWindow, ChangePressable, ChangesWait, WindowPanel } from "./window";
 
 // The pieces of the phone and tablet look: a labelled section, a grouped list of rows, a status dot with its word,
 // the floating add button and search bar, and the sheet that is chosen from. A large page title is the Screen's own
@@ -294,7 +294,8 @@ export function GroupList({ label, rows }: { label: string; rows: readonly Group
             ) : null}
             <View style={{ alignItems: "center", flexDirection: "row", minWidth: 0 }}>
               {row.onPress || row.disabled ? (
-                <Pressable
+                <ChangePressable
+                  changes={choice}
                   accessibilityRole="button"
                   accessibilityState={{ disabled: row.disabled ?? false, selected: row.current ?? false, checked: choice ? row.checked : undefined }}
                   aria-pressed={choice ? row.checked : undefined}
@@ -304,7 +305,7 @@ export function GroupList({ label, rows }: { label: string; rows: readonly Group
                   style={({ pressed }) => ({ ...frame, backgroundColor: pressed ? colors.app.fill : "transparent" })}
                 >
                   {content}
-                </Pressable>
+                </ChangePressable>
               ) : (
                 // Nothing to press: a screen reader still reads the row as one, its state with its name.
                 <View accessible={!row.pick} style={frame}>{content}</View>
@@ -638,7 +639,7 @@ export function BottomSheet({ title, subtitle, onClose, back, done, search, foot
           </View>
           {search ? <SearchInput key={`search ${step}`} search={search} soft /> : null}
           <ScrollView key={`content ${step}`} style={{ flexShrink: 1 }} contentContainerStyle={{ gap: space[4] }} keyboardShouldPersistTaps="handled">
-            {children}
+            <ChangesWait step={step}>{children}</ChangesWait>
           </ScrollView>
           {footer ? (
             <View style={{ gap: space[3] }}>

@@ -159,7 +159,7 @@
     {"id": "HALT-F5", "file": "../../src/screens/trading-shared/useHalt.tsx", "find": "      if (unread.current) {\n        lose(unread.current);\n        unread.current = null;\n      }\n", "replace": "", "noticed_by": ["HALT-R4"]},
     {"id": "HALT-F6", "file": "../../src/design/primitives/window.tsx", "find": "useContext(StandsContext) ? \"auto\" : \"box-only\"", "replace": "useContext(StandsContext) ? \"auto\" : \"auto\"", "noticed_by": ["HALT-R5"]},
     {"id": "HALT-F7", "file": "../../src/design/primitives/moments.ts", "find": "SECOND_TAP_MS = 500;", "replace": "SECOND_TAP_MS = 330;", "noticed_by": ["HALT-R5"]},
-    {"id": "HALT-F8", "file": "../../src/design/primitives/controls.tsx", "find": "(began.current ?? takes())", "replace": "takes()", "noticed_by": ["HALT-R5"]},
+    {"id": "HALT-F8", "file": "../../src/design/primitives/window.tsx", "find": "(began.current ?? takes())", "replace": "takes()", "noticed_by": ["HALT-R5"]},
     {"id": "MOVE-F1", "file": "../../src/connection/store.ts", "find": "await this.write(entryKey(slot), JSON.stringify(pairing));", "replace": "await this.write(entryKey(slot), JSON.stringify({ ...pairing, pairedAt: \"\" }));", "noticed_by": ["MOVE-R1"]},
     {"id": "MOVE-F2", "file": "../../src/connection/store.ts", "find": "    if (!this.saved) {\n      await this.save(this.list);\n    }\n    const old", "replace": "    await this.save(this.list);\n    const old", "noticed_by": ["MOVE-R2"]},
     {"id": "MOVE-F3", "file": "../../src/connection/store.ts", "find": "      await this.save({ ...list, adding: [...list.adding, slot] });", "replace": "      await this.save({ ...list, adding: [...list.adding, slot] });\n      await this.vault.remove(STORAGE_KEY);", "noticed_by": ["MOVE-R3"]},

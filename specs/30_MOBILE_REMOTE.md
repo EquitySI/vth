@@ -2853,6 +2853,8 @@ One new row in the allow-list of 4.1, added with the code by the card that build
   the PC still works while halted; an execution run stops at the halt and lists its resting orders
   without cancelling them ([Spec 35](35_EXECUTION_MODEL.md)).
 - The app asks first ("Halt `binance:main`? New orders stop until someone resumes it on the PC.")
+- No tap that began before the question stood still, or within 500 ms after it opened (the time of a double tap), halts. The same
+  holds for whatever a question or a sheet of the app changes: a button, a choice that counts at once, the order of the places.
   and sends `--reason "halted from <device name>"`. It sends the halt once: when no answer comes the app says
   that the halt is not confirmed and offers it again.
 - With more than one computer paired the question names the computer too, and the halt goes only to the

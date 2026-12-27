@@ -6,7 +6,7 @@ import { Icon, type IconName } from "./icons";
 import { usePending } from "./pending";
 import { InkContext, MONO, size as scale, useColors, useReduceMotion, weight as weights } from "./theme";
 import { SpinnerRing } from "./spinner";
-import { ChangeContext } from "./window";
+import { ChangePressable } from "./window";
 
 /** At the foot of a sheet, and of a question on a phone, a button is as wide as the foot, higher and rounder. */
 export const FootContext = createContext(false);
@@ -30,6 +30,8 @@ export interface ButtonProps {
   /** A menu or a dialog opens from it. */
   popup?: "menu" | "dialog" | undefined;
   fill?: boolean | undefined;
+  /** It changes something, though it is neither primary nor danger, which always count as changing: see `ChangesWait`. */
+  changes?: boolean | undefined;
   /** What the action is about, for a screen reader when the label alone would repeat down a list:
    * the name read out is "<label> <context>". The visible text stays the label. */
   context?: string | undefined;
@@ -47,6 +49,7 @@ export function Button({
   pressed,
   popup,
   fill = false,
+  changes = false,
   context,
 }: ButtonProps) {
   const colors = useColors();
@@ -62,15 +65,8 @@ export function Button({
   const words = longer ? held.label : label;
   const bare = !icon && !iconOnly;
   const filled = variant === "primary" || variant === "danger";
-  const takes = useContext(ChangeContext);
-  // Whether the button took a tap when the one that is on it began. A screen reader presses without a beginning.
-  const began = useRef<boolean | null>(null);
-  // The end of a tap comes before its press: a finger that slid off leaves nothing behind for the next press.
-  const forget = () => queueMicrotask(() => (began.current = null));
   const press = () => {
-    const counts = !filled || takes === null || (began.current ?? takes());
-    began.current = null;
-    if (working || disabled || !counts) {
+    if (working || disabled) {
       return;
     }
     setPressedAs({ label, width: width.current });
@@ -104,14 +100,13 @@ export function Button({
   const borderColor = quiet ? "transparent" : pressed ? colors.border.focus : filled ? (off ? colors.border.default : fillColor(false)) : colors.border.default;
   const name = context ? `${t(label)} ${t(context)}` : iconOnly || longer ? t(label) : undefined;
   return (
-    <Pressable
+    <ChangePressable
+      changes={filled || changes}
       accessibilityRole="button"
       accessibilityLabel={name}
       accessibilityState={{ disabled: off, busy: working, selected: pressed }}
       accessibilityHint={popup ? (popup === "menu" ? "Opens a menu" : "Opens a dialog") : undefined}
       disabled={off}
-      onPressIn={takes ? () => void (began.current = takes()) : undefined}
-      onPressOut={takes ? forget : undefined}
       onPress={press}
       onLayout={measure}
       style={({ pressed: down }) => ({
@@ -150,7 +145,7 @@ export function Button({
           </NativeText>
         )}
       </InkContext.Provider>
-    </Pressable>
+    </ChangePressable>
   );
 }
 

@@ -97,7 +97,9 @@ export function AgentPage({ client, id, tab, created, beside, navigate, onBack, 
     );
   };
   const answerWith = async (next: EngineChoice) => {
-    if (engine !== null) {
+    const same = agent && agent.harness.name === next.harness && agent.harness.model === next.model && agent.reasoning === next.level;
+    // The second tap of a double tap is on the choice that the first one made.
+    if (engine !== null || same) {
       return;
     }
     setEngine(next);

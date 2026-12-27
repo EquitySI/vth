@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Animated, Easing, Modal, Platform, View, type ViewProps } from "react-native";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { Animated, Easing, Modal, Platform, Pressable, View, type ViewProps } from "react-native";
 import { duration } from "../tokens/tokens";
 import { SECOND_TAP_MS, SHOWN_AT_LATEST_MS, SYSTEM_MOTION_MS, after } from "./moments";
 import { useReduceMotion, useScreenReader } from "./theme";
@@ -44,7 +44,7 @@ const EntryContext = createContext<{ motion: "slide" | "fade"; at: Animated.Valu
 const StandsContext = createContext(true);
 
 /** Whether the button of a change takes a tap that begins now; null where nothing waits. */
-export const ChangeContext = createContext<(() => boolean) | null>(null);
+const ChangeContext = createContext<(() => boolean) | null>(null);
 
 /** A view that is not there at all takes no tap. */
 const FAINT = 0.1;
@@ -126,8 +126,8 @@ export function WindowPanel({ style, ...props }: Omit<ViewProps, "pointerEvents"
   return <Animated.View {...props} pointerEvents={pointerEvents} style={[style, moved]} />;
 }
 
-/** Around the buttons under a question or a sheet: one that changes something waits until the panel stands still and the time
- * of a double tap is over, counted anew for each `step`. */
+/** Around what a question or a sheet offers: what changes something there (`ChangePressable`) waits until the panel stands still
+ * and the time of a double tap is over, counted anew for each `step`. */
 export function ChangesWait({ step, children }: { step?: string | undefined; children: ReactNode }) {
   const stands = useContext(StandsContext);
   const still = useRef(false);
@@ -143,6 +143,24 @@ export function ChangesWait({ step, children }: { step?: string | undefined; chi
   }, [step]);
   const takes = useCallback(() => still.current && past.current, []);
   return <ChangeContext.Provider value={takes}>{children}</ChangeContext.Provider>;
+}
+
+/** What a person presses. Where it `changes` something, a tap counts only when it began after the wait of `ChangesWait`. */
+export function ChangePressable({ changes, onPress, ...props }: Omit<ComponentProps<typeof Pressable>, "onPress" | "onPressIn" | "onPressOut"> & { changes: boolean; onPress?: (() => void) | undefined }) {
+  const wait = useContext(ChangeContext);
+  const takes = changes ? wait : null;
+  // Whether it took a tap when the one that is on it began. A screen reader presses without a beginning.
+  const began = useRef<boolean | null>(null);
+  // The end of a tap comes before its press: a finger that slid off leaves nothing behind for the next press.
+  const forget = () => queueMicrotask(() => (began.current = null));
+  const press = () => {
+    const counts = takes === null || (began.current ?? takes());
+    began.current = null;
+    if (counts) {
+      onPress?.();
+    }
+  };
+  return <Pressable {...props} onPressIn={takes ? () => void (began.current = takes()) : undefined} onPressOut={takes ? forget : undefined} onPress={onPress && press} />;
 }
 
 /** Without a window of its own. A picker inside it opens one again. */

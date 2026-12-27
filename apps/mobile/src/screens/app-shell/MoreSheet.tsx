@@ -25,7 +25,7 @@ export function MoreSheet({ order, current, phone, onOrder, onReset, onOpen, onC
       title={phone ? "More" : "Arrange"}
       onClose={onClose}
       done={onClose}
-      footer={<Button variant="secondary" icon="refresh" label="Reset the order" onPress={onReset} />}
+      footer={<Button variant="secondary" icon="refresh" label="Reset the order" changes onPress={onReset} />}
     >
       <ReorderList
         label="Places"

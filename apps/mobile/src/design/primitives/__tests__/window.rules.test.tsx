@@ -1,10 +1,11 @@
-import { AccessibilityInfo, Animated, Platform } from "react-native";
+import { AccessibilityInfo, Platform } from "react-native";
 import { act, fireEvent, screen } from "@testing-library/react-native";
 import { setWidth } from "../../../screens/app-shell/__tests__/width";
 import { HaltSheet } from "../../../screens/trading-shared/HaltSheet";
 import { BottomSheet, Button, Dialog, GroupList, OneWindow, Text, TextField } from "..";
 import { SECOND_TAP_MS, SHOWN_AT_LATEST_MS, SYSTEM_MOTION_MS } from "../moments";
 import { duration } from "../../tokens/tokens";
+import { fingerOn, onTheClock, touch } from "./clock";
 import { noop, renderIn, wrap } from "./harness";
 
 // HALT-R5 of src/logic/logic.json: no changing action from a tap that began before the question stood still, nor from the
@@ -18,31 +19,8 @@ type Os = "ios" | "android";
 /** Android moves a window for 200 ms, and the app sees nothing of it. */
 const ANDROID_MOVES = 200;
 
-/** The panel of iOS moves on the clock of the test. */
-function onTheClock() {
-  jest.spyOn(Animated, "timing").mockImplementation((value, config) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    return {
-      start: (done?: (end: { finished: boolean }) => void) => {
-        timer = setTimeout(() => {
-          (value as Animated.Value).setValue(config.toValue as number);
-          done?.({ finished: true });
-        }, config.duration);
-      },
-      stop: () => clearTimeout(timer),
-      reset: noop,
-    } as unknown as Animated.CompositeAnimation;
-  });
-}
 const pass = (ms: number) => act(async () => jest.advanceTimersByTime(ms));
-const touch = { nativeEvent: { touches: [], pageX: 1, pageY: 1, locationX: 1, locationY: 1, timestamp: 0 }, persist: noop, currentTarget: { measure: noop } };
-
-/** A finger comes down on it now; what it did is told when the finger goes up. */
-async function finger(name: string) {
-  const button = screen.getByRole("button", { name });
-  await fireEvent(button, "responderGrant", touch);
-  return { up: () => fireEvent(button, "responderRelease", touch) };
-}
+const finger = (name: string) => fingerOn(screen.getByRole("button", { name }));
 /** Android says that the window is there. */
 const shown = async (window = "dialog") => {
   if (Platform.OS === "android") {
