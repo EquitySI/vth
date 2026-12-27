@@ -1,0 +1,19 @@
+# A profile whose lot has 13 decimal places; the money rules are proved up to 12.
+schema: vth.profile.v2
+version: "0.1.0"
+profile:
+  market_id: equitysi_fixture_thirteen_places
+  kind: spot
+  description: A fixture of the logic check
+  currency: USD
+  timezone: UTC
+  trading_sessions: ["00:00-24:00"]
+  weekmask: "1111111"
+  trading_days_per_year: 365
+  allow_short: false
+  max_leverage: 1.0
+  lot_size: 0.0000000000001
+  min_notional: 5.0
+  tick_size: 0.01
+  taker_fee_bps: 10.0
+  maker_fee_bps: 10.0

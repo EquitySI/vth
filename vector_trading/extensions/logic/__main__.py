@@ -10,7 +10,7 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from vector_trading.extensions.logic import connector, execution
+from vector_trading.extensions.logic import connector, execution, profile
 from vector_trading.extensions.logic.report import Report
 
 __all__ = ["main"]
@@ -19,6 +19,7 @@ __all__ = ["main"]
 KINDS: dict[str, Callable[..., Report]] = {
     "connector": connector.check,
     "execution": execution.check,
+    "profile": profile.check,
 }
 CASES = 1_000
 

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the check of a connector package (PROOF-00f) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g) |
 | **Code** | `logic.json`, `crates/vt-core/logic.json`, `crates/vt-core/tests/logic_*.rs`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [33 Live connectors](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -256,9 +256,10 @@ the specs and no Lean proof.
 **The numbers.** `vector_trading/extensions/logic/ranges.json` holds the ranges that REC-R1 to ACC-R2 are
 proved over: each number of a profile from the smallest value that a profile may have to the largest one
 of a built-in profile, with at most 12 decimal places, and the cash buffer, the price in ticks and the
-lots of an order. The generators read the file. `logic_ranges.rs` fails when they draw anything else, when
-a built-in profile lies outside, or when a range ends elsewhere than at the largest built-in value. Outside
-these ranges nothing is claimed.
+lots of an order. `max_leverage` is the one exception: it ends at 20, a margin of 5 %, because a package
+may have more than the 5 of the built-in profiles. The generators read the file. `logic_ranges.rs` fails
+when they draw anything else, when a built-in profile lies outside, or when another range ends elsewhere
+than at the largest built-in value. Outside these ranges nothing is claimed.
 
 What the rules mean here:
 
@@ -445,7 +446,7 @@ prints, unchanged.
 python -m vector_trading.extensions.logic --type <kind> --entry <folder>
 ```
 
-`<kind>` is `execution` (sections 5.1 to 5.5) or `connector` (5.6). `<folder>` is a package folder with a
+`<kind>` is `execution` (sections 5.1 to 5.5), `connector` (5.6) or `profile` (5.7). `<folder>` is a package folder with a
 `pyproject.toml`, or a folder of version folders; then every version is checked. The exit codes of section
 5.4 are those of every kind.
 
@@ -532,6 +533,26 @@ sends an order again when no answer comes and breaks PKG-CON-R2.
 Not covered: a real venue, whether the package's mock answers as the venue does, and a mock that miscounts its
 writes.
 
+### 5.7 A profile package
+
+| ID | Rule |
+|---|---|
+| `PKG-PRO-R1` | Every number of a profile (lot, tick, `min_notional`, fees, leverage) lies in `ranges.json`, the ranges REC-R1 to ACC-R2 are proved over |
+
+- A profile has no code, so nothing runs, and `--static` changes nothing. The core's loader reads the file: the
+  `src/profile.yaml` of a release, the `profile.yaml` of a version folder, or a profile alone. A folder with
+  neither, named like a built-in profile, only lists it, and the core's file is judged. A profile the loader
+  refuses is not proved.
+- `lot_size`, `min_qty`, `min_notional`, `tick_size`, the two fees and `max_leverage` are compared as exact
+  decimals with the range and the 12 decimal places of section 3.10. A finding names the field, its value and
+  the allowed range. The summary counts the numbers compared.
+- A number that only the book engine uses breaks nothing: `contract_multiplier`, `fee_per_contract`,
+  `initial_margin_pct`, `maintenance_margin_pct`, `sell_tax_bps` and `settlement_days`. Each one that is set
+  gets a line `not claimed: ...: no rule covers it yet`.
+- A number that no list knows, such as a new field of [Spec 07](07_MARKET_PROFILES.md), is not proved.
+
+`fixtures/profile/` holds `good` and `thirteen-places`, whose lot of 0.0000000000001 breaks the rule.
+
 ## 6. Acceptance checklist
 
 - [x] `make logic` with no proved file changed prints the not-run line and passes without a gate.
@@ -552,3 +573,4 @@ writes.
 - [x] A wheel installed in an empty environment runs the check on its own `off-step` fixture, exits 1
       and prints PKG-EXE-R2.
 - [x] A connector made from the venue template passes the check of a connector package.
+- [x] Every built-in profile passes the check of a profile package.
