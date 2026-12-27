@@ -55,7 +55,7 @@ from vector_trading.connectors.errors import (
 )
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import Environment, OrderRequest, OrderType, Side
-from vector_trading.connectors.service import ConnectorService
+from vector_trading.connectors.service import ConnectorService, _busy
 from vector_trading.connectors.venues.binance import wire as binance_wire
 from vector_trading.connectors.venues.binance.testing import BinanceMock, Recorded
 from vector_trading.connectors.venues.binance.testing import ContractCase as BinanceCase
@@ -1312,6 +1312,8 @@ def test_a_wait_for_a_clock_that_could_not_be_measured_says_so(world: World) -> 
         (dnse_error(400, dnse_wire.Context.SUBMIT), "DNSE rejected the order"),
         (VenueUnavailable("the venue call failed (KeyError). Retry later."),
          "the venue call failed (KeyError)"),
+        (_busy("call", "binance-demo:main"), "another call is sending or cancelling"),
+        (_busy("process", "binance-demo:main"), "another process is sending or cancelling"),
         (VenueUnavailable("DNSE's holdings of account 'x' cannot be read: '0001' is no number."),
          None),
         (VenueUnavailable("the venue says: account 0001 is closed"), None),

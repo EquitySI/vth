@@ -99,7 +99,7 @@ _OWN_REASON: Final = re.compile(
     r"|DNSE (?:timed out|could not be reached|is unavailable|rate limit reached|rejected the order)"
     r"|DNSE returned no (?:stock balance|buying power)"
     r"|the venue call failed \(\w+\)"
-    r"|another process is sending or cancelling",
+    r"|another (?:process|call) is sending or cancelling",
     re.ASCII,
 )
 
