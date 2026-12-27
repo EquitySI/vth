@@ -1,4 +1,4 @@
-"""The {{half_class}} stand-in and its contract case.
+"""The {{name}} stand-in and the contract case of its connectors.
 
 ``Mock`` is a stateful venue behind ``httpx.MockTransport``: it verifies the API key, the HMAC
 signature and the timestamp window, applies nothing locally (core does that), fills ``MARKET``
@@ -12,31 +12,17 @@ that the contract suite's behaviours 15, 18 and 25 need.
 
 from __future__ import annotations
 
-# IF:core
-import asyncio
-# ENDIF
 import hmac
 import importlib
 import json
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import httpx
 import pytest
 
-from vector_trading.connectors import (
-    CONTRACT_REVISION,
-    Connector,
-    ConnectorConfig,
-# IF:core
-    ConnectorConfigError,
-# ENDIF
-    Environment,
-    OrderStatus,
-    register,
-    resolve,
-)
+from vector_trading.connectors import Connector, ConnectorConfig, Environment, OrderStatus
 from vector_trading.connectors.contract import ConnectorContract, ContractTransport
 
 __all__ = ["API_KEY", "API_SECRET", "ContractCase", "Mock"]
@@ -93,23 +79,13 @@ def _reply(status: int, body: Any, headers: dict[str, str] | None = None) -> htt
     return httpx.Response(status, json=body, headers=headers or {})
 
 
-def _half() -> type[Connector]:
-    """Import the half at run time so a broken render fails every behaviour by name.
-
-    A half that cannot import must still be reported against behaviour 27 (the mapping lives in
-    one module) rather than as a collection error that names no behaviour.
-    """
-    module = importlib.import_module(f"{__package__}.{{half_module}}")
-    return cast(type[Connector], module.{{half_class}})
-
-
 def _mapping() -> Any:
-    """The module that owns ``sign`` and the cursor: ``wire`` in core, the client when one module.
+    """The module that owns ``sign`` and the cursor.
 
     Imported here, not at module import: a template whose sealed line is deleted must fail the
     behaviour that names the rule, not the whole file at collection.
     """
-    return importlib.import_module("{{mapping_target}}")
+    return importlib.import_module(f"{__package__}.wire")
 
 
 class Mock:
@@ -288,7 +264,19 @@ class Mock:
 
 
 class ContractCase(ConnectorContract):
-    """The generated half over ``Mock``; the contract suite's 28 behaviours."""
+    """One connector over ``Mock``: the behaviours of the contract suite.
+
+    A subclass names the module and the class in ``half``. They are imported when a test runs, so a
+    connector that cannot import still fails the behaviour that names the reason, and not the
+    whole file at collection.
+    """
+
+    half: ClassVar[tuple[str, str]]
+    environment: ClassVar[Environment]
+
+    def connector_class(self) -> type[Connector]:
+        module, name = self.half
+        return cast(type[Connector], getattr(importlib.import_module(module), name))
 
     def credentials(self) -> dict[str, str]:
         return {"api_key": API_KEY, "api_secret": API_SECRET}
@@ -306,18 +294,17 @@ class ContractCase(ConnectorContract):
     @pytest.fixture
     def config(self) -> ConnectorConfig:
         return ConnectorConfig(
-            connector_id=_half().id,
+            connector_id=self.connector_class().id,
             account="main",
-            environment=Environment.{{config_environment}},
+            environment=self.environment,
             fields=self.credentials(),
             options={"fills_page_size": _PAGE},
         )
 
     @pytest.fixture
     def connector(self, config: ConnectorConfig, mock: Mock) -> Connector:
-        cls = _half()
         http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
-        return cls(config, http=http, clock=mock.client_clock)
+        return self.connector_class()(config, http=http, clock=mock.client_clock)
 
     @pytest.fixture
     def transport(self, mock: Mock) -> ContractTransport:
@@ -326,37 +313,4 @@ class ContractCase(ConnectorContract):
     def make_connector(self, config: ConnectorConfig) -> Connector:
         mock = Mock()
         http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
-        return _half()(config, http=http, clock=mock.client_clock)
-
-
-# IF:core
-    def test_a_request_outside_the_sandbox_hosts_is_never_sent(
-        self, connector: Connector, mock: Mock
-    ) -> None:
-        """Spec 34, section 12.5, rule 2: refused before the transport sees anything."""
-        elsewhere = "https://elsewhere.invalid"
-        connector.resolve_base_url = lambda environment: elsewhere  # type: ignore[method-assign]
-
-        async def sign_in() -> None:
-            await connector.connect()
-            await connector.auth(self.credentials())
-
-        with pytest.raises(ConnectorConfigError):
-            asyncio.run(sign_in())
-        assert not mock.hosts
-
-
-# ENDIF
-class Test{{class}}{{test_suffix}}(ContractCase):
-    """The whole contract suite over the generated {{environment}} half."""
-
-
-def test_registry_gate_contract_revision() -> None:
-    """The registry gate: this half declares the revision it was written against (C18)."""
-    cls = _half()
-    assert cls.contract_revision == CONTRACT_REVISION, (
-        "the template is written against the current contract revision; without the declaration "
-        "the registry reads revision 1 and cannot refuse an old or newer package (Spec 34, C18)"
-    )
-    register(cls)
-    assert resolve(cls.id, Environment.{{config_environment}}) is cls
+        return self.connector_class()(config, http=http, clock=mock.client_clock)

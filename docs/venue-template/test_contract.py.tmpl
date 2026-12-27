@@ -1,0 +1,74 @@
+"""``check_connector``, then the contract suite of Spec 33 section 9, on ``{{connector_id}}``."""
+
+from __future__ import annotations
+
+# IF:sandbox
+import asyncio
+# ENDIF
+import importlib
+from typing import Any
+
+# IF:sandbox
+import pytest
+# ENDIF
+from vector_trading.connectors import (
+    CONTRACT_REVISION,
+# IF:sandbox
+    Connector,
+    ConnectorConfigError,
+# ENDIF
+    Environment,
+    register,
+    resolve,
+)
+from vector_trading.extensions.testing import check_connector
+
+from {{module}}._{{package}}.testing import ContractCase
+# IF:sandbox
+from {{module}}._{{package}}.testing import Mock
+# ENDIF
+
+HALF = ("{{module}}.connector", "{{half_class}}")
+
+
+def connector_class() -> Any:
+    return getattr(importlib.import_module(HALF[0]), HALF[1])
+
+
+def test_the_connector_meets_the_contract() -> None:
+    check_connector(connector_class())
+
+
+class TestContract(ContractCase):
+    """The whole contract suite over the {{environment}} connector."""
+
+    half = HALF
+    environment = Environment.{{environment}}
+
+# IF:sandbox
+    def test_a_request_outside_the_sandbox_hosts_is_never_sent(
+        self, connector: Connector, mock: Mock
+    ) -> None:
+        """Spec 34, section 12.5, rule 2: refused before the transport sees anything."""
+        elsewhere = "https://elsewhere.invalid"
+        connector.resolve_base_url = lambda environment: elsewhere  # type: ignore[method-assign]
+
+        async def sign_in() -> None:
+            await connector.connect()
+            await connector.auth(self.credentials())
+
+        with pytest.raises(ConnectorConfigError):
+            asyncio.run(sign_in())
+        assert not mock.hosts
+
+# ENDIF
+
+def test_registry_gate_contract_revision() -> None:
+    """The registry gate: the connector declares the revision it was written against (C18)."""
+    cls = connector_class()
+    assert cls.contract_revision == CONTRACT_REVISION, (
+        "the template is written against the current contract revision; without the declaration "
+        "the registry reads revision 1 and cannot refuse an old or newer package (Spec 34, C18)"
+    )
+    register(cls)
+    assert resolve(cls.id, Environment.{{environment}}) is cls

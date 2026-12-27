@@ -13,18 +13,24 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+
+from vector_trading.extensions import check
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = ROOT / "docs" / "venue-template"
 RENDERER = ROOT / "scripts" / "render_venue_template.py"
 MODES = ("sandbox", "live", "both")
 VENUE = "example"
-PACKAGE = VENUE
-LIVE_PACKAGE = f"{VENUE}_live"
+OWNER = "someone"
+#: mode -> the plugins it renders: the connector's id, its Python module and its class.
+SANDBOX = ("example-sandbox", "vth.community_someone.example_sandbox", "ExampleSandbox")
+LIVE = ("example", "vth.community_someone.example", "ExampleLive")
+PLUGINS = {"sandbox": (SANDBOX,), "live": (LIVE,), "both": (SANDBOX, LIVE)}
 TAG = re.compile(r"#\s*REQ:([a-z0-9-]+)")
 
 #: tag -> (the mode whose half carries it, the behaviour node that must name the failure).
@@ -40,12 +46,27 @@ MATRIX: dict[str, tuple[str, str]] = {
 }
 
 
+#: The page of a plugin that is not a placeholder.
+README = """---
+kind: connector
+title: "Example"
+summary: "Example Exchange, spot, with an API key."
+tags: [vth-community, broker]
+license: MIT
+support_url: https://github.com/someone/plugins/issues
+changelog:
+  "0.1.0": "The first version."
+---
+
+Example connects vth to Example Exchange.
+"""
+
+
 @dataclass(frozen=True)
 class Run:
     """One pytest subprocess: its exit code, the red node names, and the tail of its output."""
 
-    mode: str
-    package: str
+    plugin: str
     returncode: int
     red: frozenset[str]
     output: str
@@ -60,6 +81,8 @@ def _render(mode: str, out: Path, template_dir: Path = TEMPLATE) -> None:
             mode,
             "--venue",
             VENUE,
+            "--owner",
+            OWNER,
             "--out",
             str(out),
             "--template-dir",
@@ -87,25 +110,6 @@ def _clean_env() -> dict[str, str]:
     return env
 
 
-_BOOTSTRAP = """\
-import importlib
-import sys
-
-core, external, target = sys.argv[1:4]
-sys.path.insert(0, core)
-sys.path.insert(0, external)
-package = importlib.import_module("{package}")
-sys.modules["vector_trading.connectors.venues.{package}"] = package
-import pytest
-
-raise SystemExit(
-    pytest.main(
-        [target, "-q", "--tb=no", "-rfE", "-p", "no:cacheprovider", "-o", "addopts="]
-    )
-)
-"""
-
-
 def _red_nodes(output: str) -> frozenset[str]:
     """The behaviour names pytest reported as failed or errored, from its short summary."""
     nodes: set[str] = set()
@@ -119,104 +123,123 @@ def _red_nodes(output: str) -> frozenset[str]:
     return frozenset(nodes)
 
 
-def _run_contract(
-    mode: str,
-    package: str,
-    target: Path,
-    *,
-    root: Path,
-    core: Path | None = None,
-    tmp_path: Path,
-) -> Run:
-    """Run one generated ``testing.py`` in a subprocess and report its red behaviours."""
-    env = _clean_env()
-    if core is None:
-        env["PYTHONPATH"] = str(root)
-        command = [
-            sys.executable,
-            "-m",
-            "pytest",
-            str(target),
-            "-q",
-            "--tb=no",
-            "-rfE",
-            "-p",
-            "no:cacheprovider",
-            "-o",
-            "addopts=",
-        ]
-        cwd = root
-    else:
-        # The external live half imports the core base by its published path; the rendered core
-        # package is aliased there, exactly as an installed core would be.
-        script = tmp_path / f"_bootstrap_{mode}.py"
-        script.write_text(_BOOTSTRAP.format(package=PACKAGE), encoding="utf-8")
-        command = [sys.executable, str(script), str(core), str(root), str(target)]
-        cwd = root
-    result = subprocess.run(command, capture_output=True, text=True, env=env, cwd=cwd, timeout=900)
+def _folder(out: Path, plugin: tuple[str, str, str]) -> Path:
+    return out / "connector" / OWNER / plugin[0]
+
+
+def _contract_run(out: Path, plugin: tuple[str, str, str]) -> Run:
+    """Run the tests of one plugin folder in a subprocess, as its own ``pytest`` does."""
+    folder = _folder(out, plugin)
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "--tb=line", "-rfE", "-p", "no:cacheprovider"],
+        capture_output=True,
+        text=True,
+        env=_clean_env(),
+        cwd=folder,
+        timeout=900,
+    )
     return Run(
-        mode=mode,
-        package=package,
+        plugin=plugin[0],
         returncode=result.returncode,
         red=_red_nodes(result.stdout + result.stderr),
         output=(result.stdout + result.stderr)[-6000:],
     )
 
 
-def _contract_runs(out: Path, mode: str, tmp_path: Path) -> list[Run]:
-    """Every generated contract case of one rendered mode."""
-    if mode == "sandbox":
-        return [
-            _run_contract(
-                mode,
-                PACKAGE,
-                out / PACKAGE / "testing.py",
-                root=out,
-                tmp_path=tmp_path,
-            )
-        ]
-    if mode == "live":
-        return [
-            _run_contract(
-                mode,
-                PACKAGE,
-                out / PACKAGE / "testing.py",
-                root=out,
-                tmp_path=tmp_path,
-            )
-        ]
-    return [
-        _run_contract(
-            "both-core",
-            PACKAGE,
-            out / "core" / PACKAGE / "testing.py",
-            root=out / "core",
-            tmp_path=tmp_path,
-        ),
-        _run_contract(
-            "both-live",
-            LIVE_PACKAGE,
-            out / "external" / LIVE_PACKAGE / "testing.py",
-            root=out / "external",
-            core=out / "core",
-            tmp_path=tmp_path,
-        ),
-    ]
-
-
 # ---------------------------------------------------------------------- clean renders
 
 
-@pytest.mark.parametrize("mode", MODES)
-def test_clean_render_imports_and_passes_the_contract(mode: str, tmp_path: Path) -> None:
-    """Each mode renders, imports, and its half passes the generated contract case."""
-    out = tmp_path / mode
-    _render(mode, out)
-    for run in _contract_runs(out, mode, tmp_path):
-        assert run.returncode == 0, (
-            f"the clean {run.mode} render is not green; red behaviours: {sorted(run.red)}\n"
-            f"{run.output}"
-        )
+@pytest.fixture(scope="module")
+def rendered(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    out = tmp_path_factory.mktemp("rendered")
+    _render("both", out)
+    return out
+
+
+@pytest.mark.parametrize("plugin", PLUGINS["both"], ids=lambda plugin: plugin[0])
+def test_clean_render_imports_and_passes_the_contract(
+    plugin: tuple[str, str, str], rendered: Path
+) -> None:
+    """Each plugin folder stands alone: its own tests run in it and are green."""
+    run = _contract_run(rendered, plugin)
+    assert run.returncode == 0, (
+        f"the clean {run.plugin} render is not green; red behaviours: {sorted(run.red)}\n"
+        f"{run.output}"
+    )
+
+
+@pytest.mark.parametrize("plugin", PLUGINS["both"], ids=lambda plugin: plugin[0])
+def test_the_layout_is_the_one_of_a_plugin(plugin: tuple[str, str, str], rendered: Path) -> None:
+    folder = _folder(rendered, plugin)
+    package = "src/" + plugin[1].replace(".", "/")
+    assert sorted(_tree(folder)) == sorted(
+        [
+            "docs/venue.toml",
+            "pyproject.toml",
+            f"{package}/__init__.py",
+            f"{package}/_example/NOTES.md",
+            f"{package}/_example/__init__.py",
+            f"{package}/_example/base.py",
+            f"{package}/_example/testing.py",
+            f"{package}/_example/wire.py",
+            f"{package}/connector.py",
+            "tests/test_contract.py",
+        ]
+    )
+    project = tomllib.loads((folder / "pyproject.toml").read_text("utf-8"))
+    assert project["project"]["name"] == f"{OWNER}.{plugin[0]}"
+    assert project["project"]["entry-points"] == {
+        "vector_trading.connectors": {plugin[0]: f"{plugin[1]}.connector:{plugin[2]}"}
+    }
+    assert project["tool"]["vth"]["hosts"] == ["api.example.invalid"]
+
+
+@pytest.mark.parametrize("plugin", PLUGINS["both"], ids=lambda plugin: plugin[0])
+def test_the_checker_of_the_plugins_takes_the_folder(
+    plugin: tuple[str, str, str],
+    rendered: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """With a README, which is the person's to write, the folder passes the checker of an entry."""
+    folder = tmp_path / "connector" / OWNER / plugin[0]
+    shutil.copytree(_folder(rendered, plugin), folder)
+    (folder / "README.md").write_text(README, encoding="utf-8")
+    code = check.main(["--type", "connector", "--entry", str(folder), "--static"])
+    assert code == 0, capsys.readouterr().out
+
+
+def test_the_two_plugins_of_a_venue_share_the_same_code(rendered: Path) -> None:
+    shared = [
+        _tree(_folder(rendered, plugin) / "src" / plugin[1].replace(".", "/") / "_example")
+        for plugin in PLUGINS["both"]
+    ]
+    assert shared[0] == shared[1] and len(shared[0]) == 5
+
+
+@pytest.mark.parametrize("mode", ["sandbox", "live"])
+def test_one_mode_writes_the_folder_that_both_writes(
+    mode: str, rendered: Path, tmp_path: Path
+) -> None:
+    _render(mode, tmp_path)
+    (plugin,) = PLUGINS[mode]
+    assert _tree(tmp_path / "connector") == {
+        name: text
+        for name, text in _tree(rendered / "connector").items()
+        if name.startswith(f"{OWNER}/{plugin[0]}/")
+    }
+
+
+@pytest.mark.parametrize("place", ["", "connectors", "connectors/venues", "connectors/venues/new"])
+def test_nothing_is_written_into_the_core(place: str) -> None:
+    core = ROOT / "vector_trading"
+    before = sorted(path for path in core.rglob("*.py"))
+    words = ["--mode", "sandbox", "--venue", VENUE, "--out", str(core / place)]
+    result = subprocess.run([sys.executable, str(RENDERER), *words], capture_output=True, text=True)
+    assert result.returncode == 2
+    assert "a venue's code is a plugin, never a part of vector_trading" in result.stderr
+    assert sorted(path for path in core.rglob("*.py")) == before
+    assert not (core / place / "connector").exists()
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -269,65 +292,26 @@ def _with_toml_value(template_dir: Path, key: str, raw_value: str) -> None:
     manifest.write_text(updated, encoding="utf-8")
 
 
-def _rendered_halves(out: Path, mode: str) -> list[tuple[Path, str, str, Path | None]]:
-    """Return ``(file_path, module_name, class_name, core_root)`` for each half in ``mode``."""
-    if mode == "sandbox":
-        return [(out / PACKAGE / "sandbox.py", f"{PACKAGE}.sandbox", "ExampleSandbox", None)]
-    if mode == "live":
-        return [(out / PACKAGE / "client.py", f"{PACKAGE}.client", "ExampleLive", None)]
-    return [
-        (
-            out / "core" / PACKAGE / "sandbox.py",
-            f"{PACKAGE}.sandbox",
-            "ExampleSandbox",
-            None,
-        ),
-        (
-            out / "external" / LIVE_PACKAGE / "client.py",
-            f"{LIVE_PACKAGE}.client",
-            "ExampleLive",
-            out / "core",
-        ),
-    ]
-
-
-@pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("supports_quote", [False, True])
-def test_supports_quote_renders_in_all_modes(
-    mode: str, supports_quote: bool, tmp_path: Path
-) -> None:
-    """Every mode emits ``Capabilities.supports_quote`` from ``venue.toml``."""
+def test_supports_quote_renders_in_both_plugins(supports_quote: bool, tmp_path: Path) -> None:
+    """Every plugin declares ``Capabilities.supports_quote`` from ``venue.toml``."""
     template = tmp_path / "template"
     shutil.copytree(TEMPLATE, template)
     _with_toml_value(template, "supports_quote", "true" if supports_quote else "false")
-    out = tmp_path / mode
-    _render(mode, out, template_dir=template)
-
-    expected_literal = f"supports_quote={supports_quote},"
-    for path, module_name, cls_name, core_root in _rendered_halves(out, mode):
-        assert expected_literal in path.read_text(encoding="utf-8")
-        root = out / "core" if mode == "both" and core_root is None else out
-        if mode == "both" and core_root is not None:
-            root = out / "external"
-        env = _clean_env()
+    out = tmp_path / "out"
+    _render("both", out, template_dir=template)
+    for plugin in PLUGINS["both"]:
         snippet = (
-            "import importlib, sys; "
-            + (
-                f"sys.path.insert(0, {str(core_root)!r}); "
-                f"sys.modules['vector_trading.connectors.venues.{PACKAGE}'] = "
-                f"importlib.import_module({PACKAGE!r}); "
-                if core_root is not None
-                else ""
-            )
-            + f"sys.path.insert(0, {str(root)!r}); "
-            + f"cls = getattr(importlib.import_module({module_name!r}), {cls_name!r}); "
-            + f"assert cls.capabilities.supports_quote is {supports_quote!r}"
+            "import importlib, sys; sys.path.insert(0, 'src'); "
+            f"cls = getattr(importlib.import_module('{plugin[1]}.connector'), {plugin[2]!r}); "
+            f"assert cls.capabilities.supports_quote is {supports_quote!r}"
         )
         probe = subprocess.run(
             [sys.executable, "-c", snippet],
             capture_output=True,
             text=True,
-            env=env,
+            env=_clean_env(),
+            cwd=_folder(out, plugin),
         )
         assert probe.returncode == 0, f"{probe.stdout}\n{probe.stderr}"
 
@@ -441,7 +425,7 @@ def test_deleting_a_tagged_line_turns_its_behaviour_red(tag: str, tmp_path: Path
     for rendered_mode in MODES:
         _render(rendered_mode, tmp_path / rendered_mode, template_dir=mutated)
 
-    run = _contract_runs(tmp_path / mode, mode, tmp_path)[0]
+    run = _contract_run(tmp_path / mode, PLUGINS[mode][0])
     assert run.returncode != 0, (
         f"deleting REQ:{tag} stayed green in mode {mode}: untested requirement — no test names "
         "the rule the line teaches"

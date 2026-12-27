@@ -282,18 +282,12 @@ def test_static_reads_the_text_and_proves_nothing(capsys: pytest.CaptureFixture[
 def test_a_connector_made_from_the_template_passes(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    out = tmp_path / "package"
+    out = tmp_path / "plugins"
     renderer = ROOT / "scripts/render_venue_template.py"
     words = ["--mode", "live", "--venue", "example", "--out", str(out)]
     words += ["--template-dir", str(ROOT / "docs/venue-template")]
     subprocess.run([sys.executable, str(renderer), *words], check=True, capture_output=True)
-    client = next(out.rglob("client.py"))
-    value = ".".join(client.relative_to(out).with_suffix("").parts) + ":ExampleLive"
-    (out / "pyproject.toml").write_text(
-        f'[project.entry-points."vector_trading.connectors"]\nexample = "{value}"\n',
-        encoding="utf-8",
-    )
-    code, said = ask(capsys, out)
+    code, said = ask(capsys, out / "connector/your-login/example")
     assert code == 0, said
 
 
