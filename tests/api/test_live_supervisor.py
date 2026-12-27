@@ -253,6 +253,32 @@ def test_a_new_server_brings_a_session_back_whose_server_died_with_it(desk: Any)
     ends(desk)
 
 
+@pytest.mark.parametrize("repeats", [False, True], ids=["as it is", "with a planted repeat"])
+@pytest.mark.parametrize("moment", [UNANSWERED, ANSWERED])
+def test_a_runner_killed_right_after_a_send_sends_that_id_once(
+    desk: Any, moment: str, repeats: bool
+) -> None:
+    """The order arrived at the venue and the process is gone, before or after it heard the answer.
+    The next one settles it by reading. A comeback that sends it again is counted: so the count of
+    1 says something."""
+    desk.serve()
+    first = started(desk)
+    (desk.home / moment).touch()
+    if repeats:
+        (desk.home / REPEATS).touch()
+    desk.tick(1)
+    until(lambda: not first.is_running() or first.status() == "zombie")
+    assert not (desk.home / moment).exists()
+    (order,) = desk.arrivals()
+    back(desk, first.pid)
+    (desk.home / REPEATS).unlink(missing_ok=True)
+    decides(desk)
+    counts = desk.arrivals()
+    assert counts.pop(order) == (2 if repeats else 1)
+    assert list(counts.values()) == [1]
+    ends(desk)
+
+
 def test_a_new_server_starts_nothing_after_a_stop(desk: Any) -> None:
     server = desk.serve()
     started(desk)
