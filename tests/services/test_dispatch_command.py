@@ -26,6 +26,7 @@ import pytest
 from tests.services.two_homes import TwoHomes, job_rows, ok
 from vector_trading.cli import runner as cli_runner
 from vector_trading.errors import ConfigError
+from vector_trading.services.agent_events import AgentEvents
 from vector_trading.services.alerts import AlertStore
 from vector_trading.services.bots.errors import BotError, ScheduleInvalid
 from vector_trading.services.bots.paths import bots_root, run_log_file, schedule_file
@@ -178,6 +179,12 @@ def alerts_of(fund: Fund) -> list[dict[str, Any]]:
     return items
 
 
+def events_of(fund: Fund) -> list[dict[str, Any]]:
+    """The activity rows that the runs of the main left; an alert is none of them."""
+    items = AgentEvents(fund.main_home, fund.main_settings.db_path, _now).list()["items"]
+    return [item for item in items if item["type"] == "agent"]
+
+
 # -- a run on the worker ---------------------------------------------------------------------------
 
 
@@ -242,6 +249,27 @@ def test_a_command_that_fails_ends_its_run_and_its_job_so(
     alert = alerts_of(fund)[0]
     assert (alert["kind"], alert["ref"], alert["count"]) == ("run_failed", run["run_id"], 1)
     assert (alert["subject"], alert["details"]["code"]) == ("ops: a scheduled command failed", code)
+
+
+@pytest.mark.parametrize(
+    ("source", "options", "status", "alerts", "events"),
+    [
+        ("raise SystemExit(3)\n", (), "failed", ["run_failed"], []),
+        ("import time\ntime.sleep(60)\n", ("--timeout-seconds", "1"),
+         "timeout", ["run_failed"], []),
+        (HELLO, (), "ok", [], ["finished"]),
+    ],
+)  # fmt: skip
+def test_a_run_on_the_worker_is_told_in_one_place(
+    fund: Fund, source: str, options: tuple[str, ...], status: str,
+    alerts: list[str], events: list[str],
+) -> None:  # fmt: skip
+    """One row, not two (Spec 30 section 14.14): an alert for a bad end, an activity row for ``ok``."""
+    fund.command("work", source, *options)
+    fund.schedule("work")
+    assert fund.run("work")["status"] == status
+    assert [(item["kind"], item["count"]) for item in alerts_of(fund)] == [(k, 1) for k in alerts]
+    assert [item["kind"] for item in events_of(fund)] == events
 
 
 def test_a_program_the_worker_does_not_have_fails_there(
