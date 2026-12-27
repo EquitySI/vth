@@ -1,4 +1,6 @@
 import { Fragment, type ReactElement, type ReactNode } from "react";
+import { useIsFocused } from "expo-router";
+import { InFrontContext } from "../../design/primitives";
 import { useConnection } from "../../connection/provider";
 import { ComputerOfPage, LostHalts } from "../trading-shared/useHalt";
 import { useComputers } from "./computers";
@@ -19,6 +21,11 @@ function PerComputer({ children }: { children: ReactNode }) {
   );
 }
 
+/** A page under another one stays mounted, and shows no window of its own. */
+function Page({ children }: { children: ReactNode }) {
+  return <InFrontContext.Provider value={useIsFocused()}>{children}</InFrontContext.Provider>;
+}
+
 /** The `screenLayout` of a navigator. */
 export function ofOneComputer({ route, children }: { route: { name: string }; children: ReactElement }): ReactElement {
   if (route.name === "(tabs)") {
@@ -26,9 +33,9 @@ export function ofOneComputer({ route, children }: { route: { name: string }; ch
     return children;
   }
   return (
-    <>
+    <Page>
       <LostHalts />
       {OF_THE_DEVICE.test(route.name) ? children : <PerComputer>{children}</PerComputer>}
-    </>
+    </Page>
   );
 }

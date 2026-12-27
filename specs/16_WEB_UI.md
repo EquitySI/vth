@@ -880,6 +880,8 @@ layout; the feature set is the same on both (12.1).
   is still moving can lie under a finger that means another one. The shade and the back button close it from the start. The
   button that changes something waits half a second more than the opening of the question, also where nothing slides, so
   that the second tap of a double tap neither halts nor deletes (HALT-R5 in `apps/mobile/src/logic/logic.json`).
+  A page stays mounted under the one that opens over it, so only the page in front shows a sheet or a question of its own.
+  A question of Halt ends when another page comes over it; a halt on its way goes on, and its failure is told on the page in front.
 - **The person's own look**: a colour for links and marks, a text size and how close the rows are, kept on the device; a
   row is never under 44 points. Settings, Appearance sets them (18.28).
 - **Left out of the app**, as no phone command gives their data ([Spec 30](30_MOBILE_REMOTE.md) section 4.1): the jobs

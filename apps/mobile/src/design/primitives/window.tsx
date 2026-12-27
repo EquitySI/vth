@@ -18,6 +18,12 @@ import { useReduceMotion, useScreenReader } from "./theme";
 // double tap after it came: it can lie under the finger that opened the question (HALT-R5 of `src/logic/logic.json`). The
 // shade and the back button close a window as soon as it is open.
 
+// A page stays mounted under the one that opens over it, and a window is over the whole app. So only the page in front shows its
+// windows: `InFrontContext`, which the navigator's layout of a page gives. What a page has open is its own to end.
+
+/** The page is the one in front. True for what stands over every page: the shell and its sheets. */
+export const InFrontContext = createContext(true);
+
 export interface AppWindowProps {
   testID?: string | undefined;
   motion: "slide" | "fade";
@@ -50,7 +56,11 @@ export function AppWindow(props: AppWindowProps) {
   return held ? <Held {...props} backRef={held} /> : <Own {...props} />;
 }
 
-function Own({ testID, motion, onRequestClose, turns = false, children }: AppWindowProps) {
+function Own(props: AppWindowProps) {
+  return useContext(InFrontContext) ? <Native {...props} /> : null;
+}
+
+function Native({ testID, motion, onRequestClose, turns = false, children }: AppWindowProps) {
   const ours = Platform.OS === "ios";
   const still = useStill();
   const [at] = useState(() => new Animated.Value(still ? 1 : 0));

@@ -46,6 +46,12 @@ export interface AppShellViewProps {
 export function AppShellView({ address, onOpen, link, computers, current, opening = null, onComputer, onComputersRetry, sheet: openSheet, dragged, children }: AppShellViewProps) {
   const { prefs, change, reset } = useAppPrefs();
   const [sheet, setSheet] = useState<AppSheet | null>(openSheet ?? null);
+  // A sheet of the shell stands over the page it was opened on, and ends when another page comes.
+  const [over, setOver] = useState(address);
+  if (over !== address) {
+    setOver(address);
+    setSheet(null);
+  }
   const phone = widthClassOf(useViewportWidth()) === "phone";
   const place = appPlaceOf(address);
   const { bar, more } = splitPlaces(prefs.tabs);

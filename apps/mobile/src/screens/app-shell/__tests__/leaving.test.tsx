@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { router } from "expo-router";
+import { act, cleanup, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { networkOf as mockNetworkOf, newPc, type FakePc } from "../../../connection/__tests__/pcs";
 import { world, type World } from "../../agents/__tests__/world";
 import { openApp, pairedWith, pcOf, settle, windowsOpen } from "./wholeApp";
@@ -86,6 +87,28 @@ describe.each(SIZES)("on %s", (_size, width) => {
       expect(new Set(sent(way.sends)).size).toBe(sent(way.sends).length);
     }
   });
+});
+
+// Another page can come over one with an open sheet without a tap in it: an alert, a link, an answer of the computer.
+it.each(WAYS)("a page that is no longer in front shows no window: %s", async (_name, way) => {
+  way.first?.();
+  await openApp(way.from, 390);
+  await way.open();
+  expect(windowsOpen()).toHaveLength(1);
+  await act(async () => router.push("/activity"));
+  await settle();
+  expect(path()).toBe("/activity");
+  expect(windowsOpen()).toEqual([]);
+});
+
+it("New agent starts anew after one was made", async () => {
+  await openApp("/agents", 390);
+  for (const step of [/^New agent/, /^Quant researcher/, "Create", "Agents", /^New agent/, /^Blank agent/]) {
+    await press(step);
+  }
+  expect(windowsOpen()).toEqual(["bottom-sheet"]);
+  expect(screen.getAllByRole("button", { name: "Create" }).at(-1)!.props.accessibilityState).toMatchObject({ busy: false });
+  expect(screen.getByLabelText("Name").props.value).toBe("");
 });
 
 it("Back from the agent that was made leads to the list, without New agent over it", async () => {

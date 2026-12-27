@@ -3,7 +3,7 @@ import type { LiveApi } from "../../api/live";
 import type { ErrorView } from "../../design/contract/common";
 import type { LiveAccount } from "../../design/contract/overview";
 import { IDLE_HALT, haltReducer, isHaltOpen, type HaltModel } from "./haltModel";
-import { Notice } from "../../design/primitives";
+import { InFrontContext, Notice } from "../../design/primitives";
 import { HaltSheet, haltFailedTitle } from "./HaltSheet";
 import { errorText } from "../shared/refresh";
 import { toErrorView } from "../shared/resource";
@@ -12,7 +12,8 @@ import { toErrorView } from "../shared/resource";
 // sends `connectors halt` once for each confirmation. A press while the call is on its way sends nothing, and a halt
 // that fails leaves the account as it was and shows the CLI's message. A halt goes to the computer its question was opened on,
 // also when the app is on another one by then: two computers can hold an account with the same key. When the page is gone
-// before a halt fails, because the app turned to another computer or the pairing ended, the page that is open says it.
+// before a halt fails, because the app turned to another computer or the pairing ended, or another page is over it, the page
+// that is open says it.
 
 export interface HaltControls {
   model: HaltModel;
@@ -37,7 +38,7 @@ export interface HaltOptions {
 /** The name of the computer a page belongs to, also when only one is paired; `PerComputer` gives it to its pages. */
 export const ComputerOfPage = createContext("the computer");
 
-/** A halt that failed, with the page that sent it gone before the person closed the sheet that says so. */
+/** A halt that failed, with the page that sent it gone or under another one before the person closed the sheet that says so. */
 interface LostHalt {
   key: string;
   computer: string;
@@ -68,19 +69,23 @@ export function useHalt(api: Pick<LiveApi, "halt"> | null, { onHalted, computer 
   const name = useContext(ComputerOfPage);
   /** The computer the open question is about. */
   const asked = useRef({ api, name });
-  /** The page is not there any more: nobody sees its sheet. */
+  const inFront = useContext(InFrontContext);
+  /** The page is not there any more, or under another one: nobody sees its sheet. */
   const gone = useRef(false);
   /** The failure the open sheet says. */
   const unread = useRef<LostHalt | null>(null);
   useEffect(() => {
-    gone.current = false;
+    gone.current = !inFront;
     return () => {
       gone.current = true;
       if (unread.current) {
         lose(unread.current);
+        unread.current = null;
       }
+      // A question that is still open ends with it: nothing is sent, and it does not wait for the way back.
+      dispatch({ type: "cancel" });
     };
-  }, []);
+  }, [inFront]);
   /** Who is told of a halt when its answer comes: the page as it is then. */
   const page = useRef({ api, onHalted });
   useEffect(() => {
@@ -118,6 +123,7 @@ export function useHalt(api: Pick<LiveApi, "halt"> | null, { onHalted, computer 
         dispatch({ type: "failed", error: failure.error });
         if (gone.current) {
           lose(failure);
+          dispatch({ type: "cancel" });
         } else {
           unread.current = failure;
         }

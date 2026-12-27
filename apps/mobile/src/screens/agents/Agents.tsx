@@ -149,6 +149,8 @@ function NewAgentPlace({ client, start, taken, onReadAgain, onCreated, onClose }
     if (outcome.is === "done") {
       onReadAgain();
       if (stillOpen()) {
+        // The list stays mounted under the page of the new agent: its sheet ends here.
+        onClose();
         onCreated(outcome.value.id);
       }
       return;

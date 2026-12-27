@@ -254,6 +254,40 @@ describe("a halt that fails after its page is gone", () => {
     expect([halts(desk).length, halts(lab).length]).toEqual([1, 0]);
   });
 
+  it("HALT-R4 is told on the page that came over the one that sent it, once, and nothing is sent again", async () => {
+    await start();
+    const answer = await haltThatWaits();
+    await act(async () => router.push("/activity"));
+    expect(screen.queryByTestId("dialog", { includeHiddenElements: true })).toBeNull();
+    desk.down = true;
+    await answer();
+    await waitFor(() => expect(screen.getByText(`The halt of ${KEY} on desk is not confirmed`)).toBeTruthy());
+    desk.down = false;
+    await fireEvent.press(screen.getByRole("button", { name: "Dismiss" }));
+    await act(async () => router.back());
+    expect(screen.queryByText(/^The halt of/, { includeHiddenElements: true })).toBeNull();
+    expect(screen.queryByTestId("dialog", { includeHiddenElements: true })).toBeNull();
+    expect([halts(desk).length, halts(lab).length]).toEqual([1, 0]);
+  });
+
+  it("HALT-R4 a failure that its sheet says goes to the page that comes over it; an open question ends, and sends nothing", async () => {
+    await start();
+    await ask();
+    await act(async () => router.push("/activity"));
+    await act(async () => router.back());
+    expect(screen.queryByTestId("dialog", { includeHiddenElements: true })).toBeNull();
+    expect(halts(desk)).toHaveLength(0);
+    await ask();
+    desk.down = true;
+    await confirm();
+    await screen.findByText(`The halt of ${KEY} is not confirmed`);
+    await act(async () => router.push("/activity"));
+    await waitFor(() => expect(screen.getByText(`The halt of ${KEY} on desk is not confirmed`)).toBeTruthy());
+    desk.down = false;
+    expect(halts(desk)).toHaveLength(1);
+    await fireEvent.press(screen.getByRole("button", { name: "Dismiss" }));
+  });
+
   it("HALT-R4 a failure that the person closed is not told a second time after a switch", async () => {
     await start();
     await ask();
