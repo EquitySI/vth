@@ -205,10 +205,45 @@ describe("the jobs", () => {
 });
 
 describe("Run on", () => {
-  it("a download from a source with a login stays on the main", () => {
-    expect(needsLogin({ kind: "data_download", datasets: [], source: "yahoo" })).toBe(false);
-    expect(needsLogin({ kind: "data_download", datasets: [], source: "yahoo,ssi" })).toBe(true);
-    expect(needsLogin({ kind: "backtest", datasets: [], source: null })).toBe(false);
+  /** A home whose `sources list` answers `items`; `null` fails the call. */
+  const listing = (items: readonly { id: string; needs_login?: boolean }[] | null) => {
+    const sent: string[] = [];
+    setTransport({
+      run: async (argv) => {
+        sent.push(argv.join(" "));
+        if (items === null) {
+          throw new TypeError("Failed to fetch");
+        }
+        return { ok: true, schema: "vt.sources.list.v1", data: { items } } as never;
+      },
+      stream: () => ({ cancel() {}, done: new Promise(() => undefined) }),
+    });
+    return sent;
+  };
+  const download = (source: string | null) => ({ kind: "data_download" as const, datasets: [], source });
+
+  it("a download stays on the main unless the main lists every source as free of a login", async () => {
+    const sent = listing([
+      { id: "yahoo", needs_login: false },
+      { id: "okx", needs_login: false },
+      { id: "vietnam", needs_login: true },
+      { id: "older" },
+    ]);
+    expect(await needsLogin(download("yahoo"))).toBe(false);
+    expect(await needsLogin(download("yahoo,okx"))).toBe(false);
+    expect(await needsLogin(download("yahoo,vietnam"))).toBe(true);
+    expect(await needsLogin(download("older"))).toBe(true);
+    expect(await needsLogin(download("unknown"))).toBe(true);
+    expect(new Set(sent)).toEqual(new Set(["sources list"]));
+  });
+
+  it("asks for the sources only for a download that names one, and an unread list needs a login", async () => {
+    const sent = listing([]);
+    expect(await needsLogin({ kind: "backtest", datasets: [], source: null })).toBe(false);
+    expect(await needsLogin(download(null))).toBe(true);
+    expect(sent).toEqual([]);
+    listing(null);
+    expect(await needsLogin(download("yahoo"))).toBe(true);
   });
 
   it("asks each worker whether it is ready; one that does not take the kind is incompatible with its reason", async () => {

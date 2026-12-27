@@ -88,11 +88,13 @@ if TYPE_CHECKING:
         Market,
         Source,
         StreamBar,
+        StreamError,
     )
+    from vector_trading.services.sources.ws import open_socket
 
 _SOURCE_NAMES: Final = (
     "DATASET_SCHEMA", "SOURCE_CONTRACT_REVISION", "SOURCE_MIN_CONTRACT_REVISION", "Bar", "Chunk",
-    "DownloadRequest", "Http", "Market", "Source", "StreamBar",
+    "DownloadRequest", "Http", "Market", "Source", "StreamBar", "StreamError",
 )  # fmt: skip
 _EXECUTION_NAMES: Final = (
     "Decision", "Finish", "ParentOrder", "ParentState", "Refuse", "Send", "Slice", "Snapshot",
@@ -107,6 +109,7 @@ _LAZY: Final[dict[str, tuple[str, str]]] = {
     "Connector": ("connectors.base", "Connector"),
     "Constraints": ("connectors.models", "Constraints"),
     **{name: ("services.sources.base", name) for name in _SOURCE_NAMES},
+    "open_socket": ("services.sources.ws", "open_socket"),
     "EXECUTION_CONTRACT_REVISION": ("services.execution.algos.base", "EXEC_CONTRACT_REVISION"),
     "EXEC_CONTRACT_REVISION": ("services.execution.algos.base", "EXEC_CONTRACT_REVISION"),
     "ExecutionAlgo": ("services.execution.algos.base", "ExecutionAlgo"),
@@ -140,7 +143,6 @@ __all__ = [
     "CONNECTOR_MIN_CONTRACT_REVISION",
     "COPY_KINDS",
     "COVER_MAX_BYTES",
-    "DATASET_HOSTS",
     "DATASET_RECIPE_SCHEMA",
     "DATASET_RECIPE_SCHEMA_V2",
     "DATASET_SCHEMA",
@@ -205,9 +207,11 @@ __all__ = [
     "SourceEntry",
     "Staged",
     "StreamBar",
+    "StreamError",
     "Wait",
     "append_bars",
     "no_duplicate_keys",
+    "open_socket",
     "parse_dataset",
     "parse_source_list",
     "plugin_kind",
@@ -460,15 +464,6 @@ MIN_SHOTS: Final = 2
 MAX_SHOTS: Final = 6
 IMAGE_EXTENSIONS: Final = {".webp": "webp", ".png": "png", ".jpg": "jpg"}
 
-#: What the core knows of each source a recipe may name: the one host a download reaches (Binance
-#: perpetual futures reach their own). A recipe's ``hosts`` must equal what its requests need.
-DATASET_HOSTS: Final = {
-    "dnse": "https://api.dnse.com.vn",
-    "binance": "https://data-api.binance.vision",
-    "yahoo": "https://query1.finance.yahoo.com",
-}
-
-_BINANCE_PERP: Final = "https://fapi.binance.com"
 _SYMBOL = re.compile(r"[A-Za-z0-9^=._-]{1,24}")
 _WORD = re.compile(r"[A-Za-z0-9_-]{1,24}")
 _MAX_REQUESTS = 4
@@ -503,10 +498,11 @@ class DatasetRequest:
     start: str
 
     @property
-    def host(self) -> str:
-        if self.source == "binance" and self.market.startswith("perp"):
-            return _BINANCE_PERP
-        return DATASET_HOSTS[self.source]
+    def hosts(self) -> tuple[str, ...]:
+        """The addresses this download contacts, as the class of its source says."""
+        from vector_trading.services.sources import download_hosts
+
+        return tuple(f"https://{host}" for host in download_hosts(self.source, self.market))
 
 
 @dataclass(frozen=True)
@@ -520,6 +516,16 @@ class Dataset:
     version: str | None = None
 
 
+def _known_source(where: str, source: Any) -> None:
+    """Refuse a source that is not installed: by the plugin that has it, when one does."""
+    from vector_trading.services.sources import MOVED, SOURCES, source_class
+
+    if source in tuple(MOVED):
+        source_class(source)
+    elif source not in tuple(SOURCES):
+        raise _recipe_fail(f"{where}: source must be one of {', '.join(SOURCES)}.")
+
+
 def _request(raw: Any, n: int) -> DatasetRequest:
     where = f"requests[{n}]"
     keys = {"source", "market", "interval", "start", "symbols", "group"}
@@ -527,8 +533,7 @@ def _request(raw: Any, n: int) -> DatasetRequest:
         raise _recipe_fail(f"{where} needs source, market, interval, start and symbols or group.")
     if set(raw) - keys or ("symbols" in raw) == ("group" in raw):
         raise _recipe_fail(f"{where} has unknown keys, or not exactly one of symbols and group.")
-    if raw["source"] not in DATASET_HOSTS:
-        raise _recipe_fail(f"{where}: source must be one of {', '.join(DATASET_HOSTS)}.")
+    _known_source(where, raw["source"])
     market, interval, start = raw["market"], raw["interval"], raw["start"]
     if not isinstance(market, str) or not _WORD.fullmatch(market):
         raise _recipe_fail(f"{where}: market is not a market name.")
@@ -558,8 +563,8 @@ def parse_dataset(text: str, *, src: bool = False) -> Dataset:
     ``src/dataset.json`` of a release: ``vth.dataset.v2``, which adds the ``version`` it is.
     Without it, the file of a version folder: ``vth.dataset.v1``, which states no version.
 
-    At most 4 requests and 200 symbols in all; every ``source`` is one the core has (``dnse``,
-    ``binance``, ``yahoo``) and ``hosts`` must equal exactly the hosts those requests reach (a
+    At most 4 requests and 200 symbols in all; every ``source`` is one that is installed, and
+    ``hosts`` must equal exactly the hosts those requests reach (``Source.download_hosts``; a
     recipe cannot name another URL); ``sends`` is one plain sentence."""
     try:
         document = json.loads(text)
@@ -585,7 +590,7 @@ def parse_dataset(text: str, *, src: bool = False) -> Dataset:
     if sum(len(r.symbols) for r in requests) > _MAX_SYMBOLS:
         raise _recipe_fail(f"a recipe names at most {_MAX_SYMBOLS} symbols.")
     hosts = document["hosts"]
-    expected = sorted({r.host for r in requests})
+    expected = sorted({host for r in requests for host in r.hosts})
     if not isinstance(hosts, list) or sorted(hosts) != expected or len(set(hosts)) != len(hosts):
         raise _recipe_fail(f"hosts must be exactly the hosts of the requests: {expected}.")
     return Dataset(requests, tuple(hosts), _sends(document["sends"]), version)

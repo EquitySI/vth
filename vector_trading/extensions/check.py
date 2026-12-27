@@ -70,12 +70,11 @@ from vector_trading.extensions.check_repo import git as _git
 from vector_trading.extensions.check_syntax import step_manifest, step_syntax, yanked_folders
 from vector_trading.extensions.check_worker import worker_contract, worker_hardcode
 from vector_trading.extensions.contracts import (
-    DATASET_HOSTS,
     FILE_MAX_BYTES,
     FORMER_KINDS,
     plugin_kind,
 )
-from vector_trading.extensions.manifest import JsPluginManifest, PackageManifest
+from vector_trading.extensions.manifest import JsPluginManifest, PackageManifest, ships_manifest
 from vector_trading.extensions.release import MANIFEST_OF, stated_version
 from vector_trading.extensions.rules import (
     CATALOG_KIND_OF,
@@ -100,14 +99,8 @@ __all__ = ["BUILT_IN_VERSION", "FIXTURES", "Report", "main", "materialize", "run
 #: The one version of a built-in profile entry (Spec 41 section 17.3): it has no file to state it.
 BUILT_IN_VERSION: Final = "1.0.0"
 
-_CORE_HOSTS: Final = frozenset(
-    {
-        *(url.removeprefix("https://") for url in DATASET_HOSTS.values()),
-        "api.binance.com",
-        "fapi.binance.com",
-        "scanner.tradingview.com",
-    }
-)
+#: The host behind the public mirror that the core's ``binance`` source reads.
+_MIRRORED_HOSTS: Final = frozenset({"api.binance.com"})
 
 
 # ------------------------------------------------------------------------------------- reading
@@ -221,10 +214,13 @@ def _versions(subject: Subject) -> None:
 def _built_in(subject: Subject) -> str | None:
     """The ``market_id`` a profile entry stands for when it is a built-in: an official entry
     (``profile/equitysi/<name>``) whose name, ``-`` read as ``_``, is a profile the core ships.
-    Its catalog line has the locator ``built_in`` and it holds no ``profile.yaml``."""
+    Its catalog line has the locator ``built_in`` and it holds no ``profile.yaml``; an entry with a
+    ``src/profile.yaml`` of its own is an ordinary one, which takes over the id."""
     from vector_trading.services.profiles import BUILTIN_DIR
 
     if subject.type != "profile" or not subject.official or subject.slug is None:
+        return None
+    if MANIFEST_OF["profile"] in subject.files.data:
         return None
     market = subject.slug.replace("-", "_")
     if not entries.BUILT_IN_ID.fullmatch(market) or not (BUILTIN_DIR / f"{market}.yaml").is_file():
@@ -322,11 +318,7 @@ def _loose_entry(subject: Subject) -> tuple[tuple[str, ...] | None, str | None]:
 
 def _context(subject: Subject) -> scan.Context:
     from vector_trading.services.execution.algos import BUILTIN_ALGOS
-    from vector_trading.services.sources.binance import BinanceSource
-    from vector_trading.services.sources.dnse import DnseSource
-    from vector_trading.services.sources.synthetic import SyntheticSource
-    from vector_trading.services.sources.tradingview import TradingViewSource
-    from vector_trading.services.sources.yahoo import YahooSource
+    from vector_trading.services.sources import CORE_SOURCES, MOVED
 
     hosts: set[str] = set()
     credentials: set[str] = set()
@@ -338,14 +330,32 @@ def _context(subject: Subject) -> scan.Context:
         for origin in subject.plugin.connect:
             host = origin.split("://", 1)[1]
             hosts.update({host, host.partition(":")[0]})
-    cores = (BinanceSource, DnseSource, SyntheticSource, TradingViewSource, YahooSource)
+    # the package that takes over a core source is no copy of it
+    plugin = f"{subject.owner}/{subject.slug}"
+    cores = {id_: cls for id_, cls in CORE_SOURCES.items() if MOVED.get(id_) != plugin}
     return scan.Context(
         type=subject.type,
         hosts=frozenset(hosts),
         credentials=frozenset(credentials),
-        core_sources=frozenset(str(c.id) for c in cores),
-        core_hosts=_CORE_HOSTS,
+        origins=frozenset(subject.package.origins if subject.package is not None else ()),
+        core_sources=frozenset(cores),
+        core_hosts=frozenset(host for cls in cores.values() for host in cls.hosts or ())
+        | (_MIRRORED_HOSTS if "binance" in cores else frozenset()),
         core_algos=frozenset(BUILTIN_ALGOS),
+    )
+
+
+def _worker_note(subject: Subject) -> tuple[str, ...]:
+    """The note for a dataset package without credentials that does not ship its manifest: a worker
+    downloads from an installed source only when it can read there that it needs none."""
+    if subject.type != "data" or subject.package is None or subject.package.credentials:
+        return ()
+    if ships_manifest(subject.files.text("pyproject.toml") or ""):
+        return ()
+    return (
+        "the package has credentials = [] but does not ship its pyproject.toml, so downloads "
+        "from it stay on the main and no worker takes them; add license-files = "
+        '["LICENSE", "pyproject.toml"] to [project].',
     )
 
 
@@ -433,6 +443,8 @@ class Report:
     all_yanked: bool = False
     #: Why the entry was not compared with a release; ``None`` when it was, or was not asked to be.
     not_compared: str | None = None
+    #: What the author may want to know; a note breaks no rule.
+    notes: tuple[str, ...] = ()
 
     @property
     def failed(self) -> tuple[Finding, ...]:
@@ -459,6 +471,7 @@ class Report:
             lines.append("the version of the entry is yanked: only the secret scan read it.")
         if self.not_compared is not None:
             lines.append(f"not compared with a release: {self.not_compared}.")
+        lines += [f"note: {note}" for note in self.notes]
         lines.append(f"{len(self.failed)} failed, {len(self.warnings)} warnings.")
         return "\n".join(lines) + "\n"
 
@@ -515,7 +528,8 @@ def run(
             findings.extend(found)
     order = {item.id: n for n, item in enumerate(RULES)}
     findings.sort(key=lambda f: (STEPS.index(rule(f.rule).step), order[f.rule], f))
-    return Report(tuple(findings), skipped, bool(skipped), not_compared)
+    notes = () if skipped or "manifest" not in wanted else _worker_note(subject)
+    return Report(tuple(findings), skipped, bool(skipped), not_compared, notes)
 
 
 def _parser() -> argparse.ArgumentParser:

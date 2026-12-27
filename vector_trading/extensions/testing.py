@@ -287,6 +287,15 @@ def check_source(
         raise ExtensionCheckError(
             "source", cls.id, [f"constructing it with an Http failed: {type(exc).__name__}: {exc}"]
         ) from exc
+    try:
+        reached = {str(host) for m in source.markets for host in source.download_hosts(m.id)}
+    except Exception as exc:
+        raise ExtensionCheckError(
+            "source", cls.id, [f"download_hosts failed: {type(exc).__name__}: {exc}"]
+        ) from exc
+    outside = sorted(reached - set(cls.hosts or ()))
+    if outside:
+        problems.append(f"download_hosts names {', '.join(outside)}, which is not in hosts.")
     market = source.markets[0]
     if request is None:
         end = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)

@@ -19,6 +19,7 @@ from vector_trading.connectors.errors import ConnectorConfigError, ConstraintVio
 
 __all__ = [
     "SECRET_MASK",
+    "AccountChanged",
     "AccountSnapshot",
     "AuthKind",
     "AuthStep",
@@ -37,10 +38,17 @@ __all__ = [
     "OrderState",
     "OrderStatus",
     "OrderType",
+    "OrdersChanged",
     "Position",
     "Quote",
+    "QuoteChanged",
+    "RulesChanged",
     "Side",
+    "StreamAnswer",
+    "StreamEvent",
+    "StreamFault",
     "TimeInForce",
+    "TradingRules",
 ]
 
 #: The only value ever written for a secret config field.
@@ -827,6 +835,90 @@ class FillsPage:
             "fills": [fill.to_dict() for fill in self.fills],
             "cursor": self.cursor,
         }
+
+
+@dataclass(frozen=True)
+class OrdersChanged:
+    """Something about the account's orders changed: read the open orders and the fills."""
+
+
+@dataclass(frozen=True)
+class AccountChanged:
+    """Something about the cash or the positions changed: read the account."""
+
+
+@dataclass(frozen=True)
+class QuoteChanged:
+    """A touch to show; it never values an order."""
+
+    quote: Quote
+
+
+@dataclass(frozen=True)
+class TradingRules:
+    """What the exchange allows for one symbol now: its price band, and whether it is halted."""
+
+    symbol: str
+    floor: Decimal | None = None
+    ceiling: Decimal | None = None
+    halted: bool = False
+
+    def __post_init__(self) -> None:
+        _text("symbol", self.symbol)
+        for name in ("floor", "ceiling"):
+            if getattr(self, name) is not None:
+                object.__setattr__(self, name, _decimal(name, getattr(self, name)))
+        if not isinstance(self.halted, bool):
+            raise TypeError("halted must be a bool.")
+
+    def to_dict(self) -> dict[str, Any]:
+        """The rules document with money as strings."""
+        return {
+            "symbol": self.symbol,
+            "floor": _money(self.floor),
+            "ceiling": _money(self.ceiling),
+            "halted": self.halted,
+        }
+
+
+@dataclass(frozen=True)
+class RulesChanged:
+    """The trading rules of a symbol, to show; they never check an order."""
+
+    rules: TradingRules
+
+
+#: What a message of a stream may say happened (``connectors.stream``). None of them has a field
+#: for a fill or a filled quantity: an event starts a read, or is shown.
+StreamEvent = OrdersChanged | AccountChanged | QuoteChanged | RulesChanged
+
+
+class StreamFault(StrEnum):
+    """What a message says went wrong. The venue's own words stay in the connector."""
+
+    #: The venue refuses the sign-in: the stream stops until the person signs in again.
+    SIGN_IN_REFUSED = "sign_in_refused"
+    #: Any other error of the venue: counted like a message that cannot be read.
+    VENUE_ERROR = "venue_error"
+
+
+@dataclass(frozen=True)
+class StreamAnswer:
+    """What one message means. An empty answer is a message that needs nothing."""
+
+    signed_in: bool = False
+    reply: tuple[str, ...] = ()
+    events: tuple[StreamEvent, ...] = ()
+    fault: StreamFault | None = None
+
+    def __post_init__(self) -> None:
+        reply, events = tuple(self.reply), tuple(self.events)
+        if any(not isinstance(text, str) for text in reply):
+            raise TypeError("reply must contain strings.")
+        if any(not isinstance(event, StreamEvent) for event in events):
+            raise TypeError("events must contain the four events of the stream.")
+        object.__setattr__(self, "reply", reply)
+        object.__setattr__(self, "events", events)
 
 
 @dataclass(frozen=True)

@@ -4,9 +4,10 @@ A dataset item is a recipe (``dataset.json``: ``vth.dataset.v2`` in the ``src/``
 which states its version, ``vth.dataset.v1`` in a version folder), not a file: the install reads it
 with git, checks it and runs the **existing download job** (``downloads.run_download``, the one
 behind ``vth data download`` and the Datasets page) into the dataset named like the item. No new
-host: every request's host must be the one the core knows for its source (``contracts.
-DATASET_HOSTS``, and Binance perpetual futures' own), a recipe that names any other host is refused
-before anything runs, at most 4 requests and 200 symbols, one interval, and no live feed starts.
+host: the ``hosts`` of a recipe must equal the ones its sources name for these downloads
+(``Source.download_hosts``), a recipe that names any other host, or a source that is not installed,
+is refused before anything runs, at most 4 requests and 200 symbols, one interval, and no live feed
+starts.
 The record of the install is kept in ``~/.vector-trading/plugins/dataset/<dataset id>.json``
 (``records_dir``; a record in the former ``plugins/datasets/`` folder is still read until ``vth
 plugins migrate`` moves it); a dataset of that id that vth did not install from this item is never
@@ -26,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 from vector_trading.errors import ConfigError
 from vector_trading.extensions.catalog import CatalogVersion
-from vector_trading.extensions.contracts import DATASET_HOSTS, Dataset, parse_dataset
+from vector_trading.extensions.contracts import Dataset, parse_dataset
 from vector_trading.extensions.release import in_src, other_version
 from vector_trading.services import data as data_service
 from vector_trading.services import downloads, sources
@@ -36,7 +37,6 @@ if TYPE_CHECKING:
     from vector_trading.services.plugin_install import Item
 
 __all__ = [
-    "ALLOWED_HOSTS",
     "RECIPE_BYTES",
     "former_records_dir",
     "install_dataset",
@@ -51,13 +51,6 @@ __all__ = [
 RECIPE_BYTES = 20_000
 RECORD_SCHEMA = "vt.plugins.dataset.v1"
 _MAX_SYMBOLS = 200
-#: The hosts a recipe may reach, by source: the core's table (Binance perpetual futures reach
-#: their own host); no other host is ever reached by a recipe.
-ALLOWED_HOSTS: dict[str, frozenset[str]] = {
-    "dnse": frozenset({DATASET_HOSTS["dnse"]}),
-    "binance": frozenset({DATASET_HOSTS["binance"], "https://fapi.binance.com"}),
-    "yahoo": frozenset({DATASET_HOSTS["yahoo"]}),
-}
 
 Notice = Callable[[str], None]
 Progress = Callable[..., None]
@@ -126,24 +119,8 @@ def record_of(item_id: str) -> dict[str, Any] | None:
 def check_recipe(text: str, *, src: bool = False) -> Dataset:
     """The recipe of a ``dataset.json`` text after every rule; ``ConfigError`` names the first
     one it breaks. ``src`` says it is the file of a release's ``src/``, which states its version. A
-    host that is not the core's for its source is refused here."""
-    try:
-        document = json.loads(text)
-    except ValueError:
-        document = None
-    if isinstance(document, dict):
-        hosts = document.get("hosts")
-        known = set().union(*ALLOWED_HOSTS.values())
-        unknown = [h for h in hosts if h not in known] if isinstance(hosts, list) else []
-        if unknown:
-            raise ConfigError(
-                f"dataset.json names a host the core does not reach for a download: "
-                f"{str(unknown[0])[:80]}; a recipe reaches only {', '.join(sorted(known))}"
-            )
+    host that its sources do not name for its requests is refused here."""
     recipe = parse_dataset(text, src=src)
-    for request in recipe.requests:
-        if request.host not in ALLOWED_HOSTS.get(request.source, frozenset()):
-            raise ConfigError(f"dataset.json: {request.source} does not reach {request.host}")
     if len({request.interval for request in recipe.requests}) != 1:
         raise ConfigError(
             "dataset.json: a recipe makes one dataset, so its requests share one interval"

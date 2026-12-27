@@ -27,6 +27,7 @@ from typing import Any, Final
 
 from vector_trading.extensions.contracts import COMPILED_SUFFIXES
 from vector_trading.extensions.rules import Finding
+from vector_trading.extensions.scan_net import dotted, net_findings
 
 __all__ = [
     "FIXTURE_MARK",
@@ -118,24 +119,18 @@ _JS_SAFE_CALLS = frozenset({"cancelAnimationFrame", "cancelIdleCallback"})
 
 _PROC_MODULES = frozenset({"subprocess", "socket"})
 _PROC_CALLS = frozenset({"os.system", "os.popen", "eval", "exec", "pickle.loads", "pickle.load"})
-_NET_MODULES = frozenset({"requests", "urllib.request", "httpx", "aiohttp", "urllib3"})
-_TYPING_MODULES = frozenset({"typing", "typing_extensions"})
-#: Names that can set a global or an attribute whose name the code computes.
-_NAME_SETTERS = frozenset(
-    {"globals", "vars", "locals", "setattr", "delattr", "exec", "eval", "compile", "__import__",
-     "__builtins__", "builtins"}
-)  # fmt: skip
-_DUNDER_SETTERS = frozenset({"__dict__", "__setattr__", "__delattr__"})
 
 
 @dataclass(frozen=True)
 class Context:
     """What a scan of one entry needs to know: its type, the hosts its manifest names
-    (``host`` or ``host:port``; a plugin's ``connect`` origins as hosts), the credential fields of
-    ``[tool.vth]``, the core sources' ids and hosts and the core algorithms' names."""
+    (``host`` or ``host:port``; a plugin's ``connect`` origins as hosts), the ``origins`` it sends
+    in a header and never contacts, the credential fields of ``[tool.vth]``, the core sources' ids
+    and hosts and the core algorithms' names."""
 
     type: str
     hosts: frozenset[str] = frozenset()
+    origins: frozenset[str] = frozenset()
     credentials: frozenset[str] = frozenset()
     core_sources: frozenset[str] = frozenset()
     core_hosts: frozenset[str] = frozenset()
@@ -262,101 +257,11 @@ def _strings(tree: ast.AST) -> list[tuple[int, str]]:
     ]
 
 
-def _dotted(node: ast.AST) -> str:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        return f"{_dotted(node.value)}.{node.attr}"
-    return ""
-
-
-def _bound_names(tree: ast.AST) -> Iterator[tuple[str, bool]]:
-    """Every name the file binds, with whether the binding is ``from typing import
-    TYPE_CHECKING`` or ``import typing`` (``typing_extensions`` too), with no ``as``."""
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
-            yield node.id, False
-        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-            yield node.name, False
-        elif isinstance(node, ast.Global | ast.Nonlocal):
-            yield from ((name, False) for name in node.names)
-        elif isinstance(node, ast.arg):
-            yield node.arg, False
-        elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar) and node.name:
-            yield node.name, False
-        elif isinstance(node, ast.MatchMapping) and node.rest:
-            yield node.rest, False
-        elif isinstance(node, ast.ImportFrom):
-            typing = node.module in _TYPING_MODULES and not node.level
-            for alias in node.names:
-                plain = typing and alias.name == "TYPE_CHECKING" and alias.asname is None
-                yield alias.asname or alias.name, plain
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                plain = alias.name in _TYPING_MODULES and alias.asname is None
-                yield alias.asname or alias.name.partition(".")[0], plain
-
-
-def _can_set_names(tree: ast.AST) -> bool:
-    """Whether the file can set a global or an attribute by a name it computes: it refers to
-    ``globals``, ``vars``, ``locals``, ``setattr``, ``delattr``, ``exec``, ``eval``, ``compile``,
-    ``__import__`` or the builtins, reads or writes ``__dict__``, ``__setattr__`` or
-    ``__delattr__``, or names ``TYPE_CHECKING`` in a string, a dict key or a keyword argument, or
-    sets an attribute ``TYPE_CHECKING``."""
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and node.id in _NAME_SETTERS:
-            return True
-        if isinstance(node, ast.Attribute):
-            if node.attr in _NAME_SETTERS or node.attr in _DUNDER_SETTERS:
-                return True
-            if node.attr == "TYPE_CHECKING" and not isinstance(node.ctx, ast.Load):
-                return True
-        if isinstance(node, ast.Constant) and node.value == "TYPE_CHECKING":
-            return True
-        if isinstance(node, ast.keyword) and node.arg == "TYPE_CHECKING":
-            return True
-        if isinstance(node, ast.Import | ast.ImportFrom):
-            modules = (
-                [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module]
-            )
-            if "builtins" in modules:
-                return True
-    return False
-
-
-def _type_checking_imports(tree: ast.AST) -> set[int]:
-    """The ids of the import nodes only a type checker runs: in the body (never the ``else``) of
-    ``if TYPE_CHECKING:`` (imported by ``from typing import TYPE_CHECKING``) or ``if
-    typing.TYPE_CHECKING:`` (``import typing``). Nothing is skipped when the file binds the name
-    or the module any other way, or when it can set a name it computes (``_can_set_names``): then
-    the condition could be true when the code runs. A heuristic, like every ``HC-*`` rule: it
-    catches the honest stub import, not a determined author."""
-    if _can_set_names(tree):
-        return set()
-    plain: dict[str, bool] = {}
-    for name, allowed in _bound_names(tree):
-        plain[name] = plain.get(name, True) and allowed
-    tests = {"TYPE_CHECKING"} if plain.get("TYPE_CHECKING") else set()
-    tests.update(f"{m}.TYPE_CHECKING" for m in _TYPING_MODULES if plain.get(m))
-    found: set[int] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.If) and _dotted(node.test) in tests:
-            for branch in node.body:
-                found.update(
-                    id(inner)
-                    for inner in ast.walk(branch)
-                    if isinstance(inner, ast.Import | ast.ImportFrom)
-                )
-    return found
-
-
 def _python_rules(path: str, tree: ast.AST, ctx: Context) -> list[Finding]:
-    """``HC-PROC``, ``HC-NET``, ``HC-PANDAS`` and the built-in nudges, from the syntax tree of a
-    file of the package (``src/``); tests may use what they like. ``HC-NET`` skips an import that
-    only a type checker runs (``_type_checking_imports``)."""
-    out: list[Finding] = []
+    """``HC-PROC``, ``HC-NET`` (``scan_net``), ``HC-PANDAS`` and the built-in nudges, from the
+    syntax tree of a file of the package (``src/``); tests may use what they like."""
     in_src = path.startswith("src/")
-    typing_only = _type_checking_imports(tree) if in_src and ctx.type == "data" else set()
+    out = net_findings(path, tree) if in_src and ctx.type == "data" else []
     for node in ast.walk(tree):
         line = getattr(node, "lineno", 0)
         modules: list[str] = []
@@ -370,19 +275,13 @@ def _python_rules(path: str, tree: ast.AST, ctx: Context) -> list[Finding]:
                 continue
             if ctx.type in ("execution", "data") and top in _PROC_MODULES:
                 out.append(Finding(path, line, "HC-PROC", f"imports {module}."))
-            net = module in _NET_MODULES or top in _NET_MODULES - {"urllib"}
-            if ctx.type == "data" and net and id(node) not in typing_only:
-                out.append(
-                    Finding(path, line, "HC-NET",
-                            f"imports {module}; read the network through self.http.")
-                )  # fmt: skip
             if ctx.type == "data" and top == "pandas":
                 out.append(
                     Finding(path, line, "HC-PANDAS",
                             "imports pandas; a source returns a polars DataFrame.")
                 )  # fmt: skip
         if in_src and isinstance(node, ast.Call) and ctx.type in ("execution", "data"):
-            name = _dotted(node.func)
+            name = dotted(node.func)
             if name in _PROC_CALLS:
                 out.append(Finding(path, node.lineno, "HC-PROC", f"calls {name}."))
         if in_src and isinstance(node, ast.ClassDef):
@@ -495,6 +394,15 @@ def hardcode_findings(path: str, text: str, ctx: Context) -> list[Finding]:
     return _dedupe(out)
 
 
+def _contacted(text: str, ctx: Context) -> Iterator[re.Match[str]]:
+    """The URLs of ``text`` but those that are one of the package's ``origins`` and nothing more: an
+    origin with a path, a query or another port is an address the code could contact."""
+    for match in _URL.finditer(text):
+        alone = text[match.end() : match.end() + 1] not in tuple("/?#:")
+        if not (alone and match.group(0) in ctx.origins):
+            yield match
+
+
 def _url_findings(path: str, text: str, lines: list[str], ctx: Context) -> list[Finding]:
     out: list[Finding] = []
     candidates: list[tuple[int, str, str | None, str]] = []
@@ -504,13 +412,13 @@ def _url_findings(path: str, text: str, lines: list[str], ctx: Context) -> list[
         except SyntaxError:
             constants = []
         for number, value in constants:
-            for match in _URL.finditer(value):
+            for match in _contacted(value, ctx):
                 candidates.append((number, match.group(1).lower(), match.group(2), match.group(0)))
             if _HOST_LITERAL.fullmatch(value):
                 candidates.append((number, value, None, value))
     else:
         for number, line in enumerate(lines, 1):
-            for match in _URL.finditer(line):
+            for match in _contacted(line, ctx):
                 candidates.append((number, match.group(1).lower(), match.group(2), match.group(0)))
     for number, host, port, shown in candidates:
         if _machine(host) or (_BARE_PORT.search(shown) and "." not in host):

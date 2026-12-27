@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). Section 14 is planned, not built: what is missing for live trading and the order of work ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)); it changes no contract. Its section 14.6, the account trail, is built (CCR-33-7), and so is its section 14.8, the live session runner, for demo accounts only (CCR-33-10); of its section 14.9, the session that runs around the clock, the state (CCR-33-12) and the settling of an order without an answer (CCR-33-14) are built; its section 14.10, agents that trade demo accounts, is built (CCR-33-11), and so is its section 14.11, who may order (CCR-33-13). Section 15 is planned, not built: Alpaca Markets, Interactive Brokers, Bitget, Gate.io and HTX, and Bybit's derivatives ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its venue table of the account center (15.5) is built. |
+| **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). Section 14 is planned, not built: what is missing for live trading and the order of work ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)); it changes no contract. Its section 14.6, the account trail, is built (CCR-33-7), and so is its section 14.8, the live session runner, for demo accounts only (CCR-33-10); of its section 14.9, the session that runs around the clock, the state (CCR-33-12) and the settling of an order without an answer (CCR-33-14) are built; its section 14.10, agents that trade demo accounts, is built (CCR-33-11), and so are its section 14.11, who may order (CCR-33-13), and its section 14.12, the event stream of an account (CCR-33-17). Section 15 is planned, not built: Alpaca Markets, Interactive Brokers, Bitget, Gate.io and HTX, and Bybit's derivatives ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its venue table of the account center (15.5) is built. |
 | **Milestone** | M6 |
-| **Code** | `vector_trading/connectors/` (`models.py`, `errors.py`, `base.py`, `registry.py`, `fake.py`, `contract.py`), `vector_trading/connectors/venues/**` (the core sandbox halves), `tests/python/test_connector_contract.py`, `tests/python/test_venue_halves.py` |
+| **Code** | `vector_trading/connectors/` (`models.py`, `errors.py`, `base.py`, `registry.py`, `fake.py`, `contract.py`, `stream.py`), `vector_trading/connectors/venues/**` (the core sandbox halves), `tests/python/test_connector_contract.py`, `tests/python/test_venue_halves.py` |
 | **Amends** | [Spec 15](15_PAPER_TRADING.md) section 10 (the "custom broker" is this `Connector`), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (one Python carve-out) |
 | **Related** | [03 Data model](03_DATA_MODEL_AND_CONTRACTS.md) sections 9 and 10, [13 CLI](13_CLI.md), [15 Paper trading](15_PAPER_TRADING.md) sections 4.3 and 7, [20 Testing](20_TESTING_AND_QUALITY.md), [34 Sandbox and live halves](34_SANDBOX_LIVE_SPLIT.md) (D13 replaces D3), [35 Execution model](35_EXECUTION_MODEL.md) (D14 amends D12) |
 
@@ -21,8 +21,9 @@ venue, `<venue>`, ships in a separate package discovered through an entry point.
 serves one environment: an account takes it and is never promoted.
 
 Non-goals: no live connector in core; no autonomous in-engine trading loop (a later card, D12); no order type
-beyond `MARKET` and `LIMIT`; no venue streams or webhooks (polling with `fills_since` reconciles); no
-order routing across venues; no order entry or credential entry on mobile.
+beyond `MARKET` and `LIMIT`; no webhooks; no order routing across venues; no order entry or credential
+entry on mobile. A venue stream only starts a read: `open_orders` and `fills_since` stay the one way to
+reconcile (section 14.12).
 
 ## 2. Decisions (frozen; a change needs a CCR)
 
@@ -86,6 +87,9 @@ Fill(fill_id, client_order_id, symbol, side, qty, price, fee, fee_currency, at)
 FillsPage(fills, cursor)
 Check(name, ok, detail, fix)
 ConnectorConfig(connector_id, account, environment, fields, options, base_url)
+TradingRules(symbol, floor?, ceiling?, halted=False)      # the price band of a symbol, to show
+StreamEvent = OrdersChanged | AccountChanged | QuoteChanged(quote) | RulesChanged(rules)
+StreamAnswer(signed_in=False, reply=(), events=(), fault=None)  # section 14.12
 ```
 
 Rules:
@@ -110,6 +114,7 @@ class Connector(ABC):
     capabilities: Capabilities
     hosts: Mapping[Environment, tuple[str, ...]] = {}  # hosts per environment (C9, C13)
     sandbox_headers: Mapping[str, str] = {}            # markers of a shared sandbox host (C13)
+    stream_hosts: Mapping[Environment, tuple[str, ...]] = {}  # WebSocket hosts (section 14.12)
     def __init__(config, http=None, clock=None)
 
     connected / authenticated               # read-only properties
@@ -716,10 +721,13 @@ the free-text order note (`reject_reason`) and every fill id echo one fixed mark
 the marker before anything is stored, logged or raised, and the contract suite's behaviour 26 proves it
 (section 9).
 
+Every fake has the words of an event stream too (section 14.12), at `stream.sandbox.fake.invalid` and
+`stream.production.fake.invalid`. Nothing answers there: a test gives the core a socket of its own.
+
 ## 9. The contract suite (`contract.py`)
 
 `ConnectorContract` is a pytest base class. A connector's test module subclasses it, provides the
-`config`, `connector` and `transport` fixtures and the credential hooks. It asserts 31 behaviours:
+`config`, `connector` and `transport` fixtures and the credential hooks. It asserts 32 behaviours:
 
 1. Descriptor completeness (id pattern, names, tuples, first step `credentials`, capabilities).
 2. A `select` field has options; a `pattern` compiles; every field has a label and kind.
@@ -798,6 +806,11 @@ bybit override it with their per-symbol read (cached on binance, okx and bybit; 
 Behaviour 31 (CCR-33-13) runs for a connector whose `supports_orders` is false: `submit` and `cancel`
 raise `CONNECTOR_HALTED` with reason `orders_refused` and send nothing. The behaviours that need an
 order (11 to 18, 25 and 26) are skipped for it, and the others leave their order part out.
+
+Behaviour 32 (CCR-33-17) runs for a connector whose `supports_stream` is true: it has the four methods of
+section 14.12, its `stream_url` is one the core accepts, `stream_hello` differs from one call to the next,
+every message is a string, a text of no venue signs nobody in and is no event, and none of the four sends a
+request.
 
 ## 10. CLI and API surfaces (built)
 
@@ -903,6 +916,7 @@ output.
 | CCR-33-14 | Sections 5.3, 6 and 14.9 ([D-146](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1206): an order without a known result is settled with the venue by reading. A connector gains the optional read `find_order` (the `FindsOrders` protocol), the service `ConnectorService.find_order`, and `ORDER_UNKNOWN` the detail `reason`; `services/live_settle.py` writes the `settled` lines of the session journal and is the first to give `LIVE_SESSION_UNSETTLED`. `submit`, `cancel`, the guard, the caps, the send journal and the audit do not change; no contract revision bump. | Spec 33 |
 | CCR-33-15 | Sections 5.3 and 5.7 (#1268): an order keeps the core's id when its venue got a shorter one. A connector may set `names_by_client_id = True`; `remember_orders` then gives it every order this home handed over, also one without an answer, whose venue id is empty. Binance and OKX do. The ids that are sent, `submit`, `cancel`, the send journal, the caps and the stored fills do not change; no new request and no contract revision bump. | Spec 33 |
 | CCR-33-16 | Section 5.7 (#1216): `vt.connectors.orders.v1` gains the keys `unknown`, the orders with a line in the send journal and no row of their send in the order audit, and `notes`. The other keys, `submit`, `cancel`, the audit, the caps, the duplicate check and both journals do not change; no new request and no contract revision bump. | Spec 33 |
+| CCR-33-17 | Sections 1, 3, 4, 8, 9, 14.7 and the new 14.12 ([D-152](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1190): the event stream of an account. `supports_stream` gets its meaning: the four methods of `StreamsEvents`; `Connector.stream_hosts`; `StreamAnswer`, four events and `TradingRules`; `ConnectorService.watch`; contract behaviour 32. An event starts a read that exists today and books nothing. `submit`, `cancel`, `enable`, the caps, the send journal and both other journals do not change; a connector without a stream works as before and no contract revision bump. | Spec 33 |
 
 ## 13. Checklist
 
@@ -1114,7 +1128,8 @@ too, and `demo_only=False` cannot turn off what `VT_DEMO_ONLY` turned on.
   `dnse-sandbox` and `dnse-lightspeed-api-v2-sandbox` at `sb-openapi.dnse.com.vn`. `api.binance.com` and
   its other names are not on it. The constant `DEMO_STREAM_ENDPOINTS` holds the only WebSocket host:
   the two DNSE connectors at `ws-sb-openapi.dnse.com.vn`. `require_demo_stream_url` checks it by rule (4) below with `wss` for
-  `https`; neither host stands in for the other. No connector opens a WebSocket yet.
+  `https`; neither host stands in for the other. The core asks it before every connection of a stream
+  (section 14.12).
   No environment variable, account field, option or base URL adds to either; the environment only
   turns the mode on.
 - **The proof** (`require_demo_endpoint(connector_id, environment, cls, base_url)`): (1) the
@@ -1579,6 +1594,79 @@ declares, `GET` only for an account without the right, and follows no redirect.
 
 The rules `ORD-R1` to `ORD-R11` are in `logic.json`, with tests in
 `tests/logic/test_order_right_rules.py`.
+
+### 14.12 The event stream of an account (built, CCR-33-17, D-152)
+
+> Built (FINAL-5502, issue #1190). A connector may say that something changed; the core then reads it
+> now and not at the next poll. Without a stream, or when it is lost, everything works through polling as
+> before.
+
+**Who does what.** The connector owns the words: the first messages and the meaning of an answer. The
+core (`vector_trading/connectors/stream.py`) owns the connection: it checks the host, opens the socket,
+answers a ping, holds the limits, connects again and closes.
+
+A connector whose `capabilities.supports_stream` is true has the four methods of the protocol
+`StreamsEvents`. None does I/O. A connector whose flag is false is never asked for them, and
+`contract_revision` stays 2.
+
+| Method | Answer |
+|---|---|
+| `stream_url()` | the `wss` address |
+| `stream_hello(now)` | the first messages, the sign-in: made anew for each connection, with a nonce that is used once |
+| `stream_subscribe(symbols)` | the messages that ask for the events, sent once the sign-in was accepted |
+| `stream_read(message)` | a `StreamAnswer`: `signed_in`, `reply` (texts to send, such as a pong), `events`, or a `fault` (`SIGN_IN_REFUSED`, `VENUE_ERROR`). An exception says that the message cannot be read |
+
+**Four events** (`models.py`). None has a field for a fill or a filled quantity.
+
+| Event | What the core does |
+|---|---|
+| `OrdersChanged` | one read of `open_orders`, then of `fills` to the end: the service calls and the fill journal (section 5.7) that a poll uses |
+| `AccountChanged` | one read of `account_snapshot` |
+| `QuoteChanged(quote)`, `RulesChanged(rules)` | handed to the caller to show. They value and check no order: the service still reads its own touch before a send (D8) |
+
+An event books, changes and removes no fill, order, position or profit. A read starts one second after
+the first event it covers, so the events of one second are one read; an event during a read is one more
+read after it.
+
+**The call.** `ConnectorService.watch(target, on_change, *symbols)` runs until the service is closed or
+the caller cancels it. `on_change` gets a `WatchUpdate`: the state (`connecting`, `live`, `waiting` with
+`retry_in`, `signed_out`) and what was read or is to be shown. An error of `on_change` is logged by its
+class and stops nothing. There is no command and no route for it yet. `watch` signs in through the normal
+steps (section 5.1), never asks for a one-time code, and never holds the account lock.
+
+**The address** is checked before every connection:
+
+- an id of `DEMO_STREAM_ENDPOINTS`, and every id in demo-only mode, by `require_demo_stream_url`
+  (section 14.7): the fixed host of the table and no other;
+- every other id: `wss`, port 443, no user name, on a host that its class names in `stream_hosts` for the
+  environment **and** that the manifest of its package names in `hosts` (Spec 41 section 5.1). The manifest is
+  the `pyproject.toml` that the package ships beside its metadata, with the SHA-256 of its `RECORD`; a
+  package that ships none has no stream, and is polled. A class that no package gave has only its own table.
+
+No redirect is followed and no proxy of the environment is used. A refused address ends `watch` with
+`CONNECTOR_CONFIG`, field `stream_url` (`CONNECTOR_HALTED` for a demo id), and no socket was opened.
+
+**The limits.**
+
+| What | Limit |
+|---|---|
+| Connections | one for each account and process; a second `watch` is `CONNECTOR_CONFIG`, field `account` |
+| A message | 1,000,000 bytes; a larger one ends the connection |
+| Silence | after 5 minutes without a message the connection is closed and opened again; a sign-in without an answer has 30 seconds |
+| Pause before the next connection | 1, 2, 4, 8 ... 60 seconds; 1 again after a connection was signed in for 60 seconds |
+| Age of a connection | 7 hours 50 minutes, then a new one at once |
+
+After each sign-in the core reads the orders, the fills and the account once, because an event may have
+been missed.
+
+**Errors.** A refused sign-in stops the stream with the state `signed_out`. Nothing is tried until the
+person signs in again (`vth connectors auth`, with the credentials); polling is not touched. A read that
+the venue slows down or does not answer is made again, after a pause. A message that cannot be read is
+counted (`WatchUpdate.skipped`) and skipped. No text of a message, and no key, signature, nonce or account
+number, is in a log or an error.
+
+The rules `EVT-R1` to `EVT-R4` are in `logic.json`, with tests in `tests/logic/test_stream_rules.py`. What a
+venue does with two connections of one account from two processes is not covered: each process has its own.
 
 ## 15. More brokers and exchanges (planned, issue #583)
 

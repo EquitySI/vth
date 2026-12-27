@@ -46,6 +46,10 @@ class YahooSource(Source):
     min_delay = 0.4
     hosts = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
 
+    def download_hosts(self, market_id: str) -> tuple[str, ...]:
+        """Only the chart host; the other one answers the symbol search."""
+        return self.hosts[:1]
+
     def symbols(self, market, group=None, query=None, limit=200):  # type: ignore[no-untyped-def]
         if not query:
             return []

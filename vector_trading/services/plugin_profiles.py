@@ -11,8 +11,10 @@ behind ``vth profiles validate``) must accept the setup object. The install writ
 ``<profiles_dir>/<market_id>.yaml`` and nothing else, with a first comment line that names where it
 came from, and keeps its record in ``~/.vector-trading/plugins/profile/<market_id>.json``
 (``records_dir``; a record in the former ``plugins/profiles/`` folder is still read until ``vth
-plugins migrate`` moves it). It refuses a built-in's ``market_id`` and a user file of that id that
-vth did not install from this item. Nothing is written when a check fails.
+plugins migrate`` moves it). Only an official item takes a built-in's ``market_id``, and only the
+one its name says (``equitysi/vn-stock-hose`` takes ``vn_stock_hose``); its file then wins over the
+core's. A file that vth did not install from this item is never written over. Nothing is written
+when a check fails.
 
 ``remove`` deletes only the file vth installed, and only while it is what vth wrote.
 """
@@ -125,25 +127,34 @@ def _builtin_ids() -> set[str]:
     return {pid for pid, f in profiles.profile_files(None).items() if f.builtin}
 
 
-def validate(text: str, settings: Settings) -> tuple[str, str]:
-    """``(market_id, setup)`` of the ``profile.yaml`` of a version folder, after every check:
-    ``setup`` is the YAML of the setup object the profiles folder gets. ``ConfigError`` with the
-    problems when one fails."""
-    return _validate(parse_profile_file(text), settings)
+def _may_replace(market_id: str, item_id: str, source: dict[str, Any]) -> bool:
+    """Whether ``item_id`` from ``source`` may take the id of the built-in ``market_id``: it is
+    official (``names.is_official``) and the id is its name with ``-`` read as ``_``."""
+    from vector_trading.services import plugin_address
+    from vector_trading.services.plugin_sources import lookup
+
+    owner, _, name = item_id.partition("/")
+    where = plugin_address.source_of({"source": source})
+    return name.replace("-", "_") == market_id and lookup.official(owner, where)
 
 
-def _validate(found: ProfileFile, settings: Settings) -> tuple[str, str]:
+def _validate(
+    found: ProfileFile, item_id: str, source: dict[str, Any], settings: Settings
+) -> tuple[str, str]:
+    """``(market_id, setup)`` after every check: ``setup`` is the YAML of the setup object the
+    profiles folder gets. ``ConfigError`` with the problems when one fails."""
     checked = profiles.validate_yaml(found.setup, settings)
     if not checked["valid"]:
         raise ConfigError("the profile does not load: " + "; ".join(checked["problems"])[:500])
     if checked.get("kind") != found.kind:
         raise ConfigError(f"the profile loads as kind {checked.get('kind')}, not {found.kind}")
-    if found.market_id in _builtin_ids():
+    market_id = found.market_id
+    if market_id in _builtin_ids() and not _may_replace(market_id, item_id, source):
         raise ConfigError(
-            f"{found.market_id} is the id of a built-in profile; a catalog profile cannot "
-            "replace it"
+            f"{market_id} is the id of a built-in profile; only the official profile "
+            f"equitysi/{market_id.replace('_', '-')} can replace it"
         )
-    return found.market_id, found.setup
+    return market_id, found.setup
 
 
 def _doc(
@@ -208,7 +219,7 @@ def place_profile(
     found = parse_profile_file(text, src=src)
     if src and found.version != version:
         raise other_version(item_id, version, str(commit), found.version)
-    market_id, setup = _validate(found, settings)
+    market_id, setup = _validate(found, item_id, source, settings)
     target = settings.profiles_dir / f"{market_id}.yaml"
     mine = record_of(item_id)
     held = profiles.profile_files(settings).get(market_id)
@@ -216,6 +227,11 @@ def place_profile(
         raise ConfigError(
             f"the profiles folder already holds {market_id} ({held.path.name}), which vth did not "
             f"install from {item_id}; nothing was written"
+        )
+    if os.path.lexists(target) and (mine is None or mine.get("file") != target.name):
+        raise ConfigError(
+            f"the profiles folder already holds a file {target.name}, which vth did not install "
+            f"from {item_id}; nothing was written"
         )
     if (
         mine is not None

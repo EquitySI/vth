@@ -21,26 +21,24 @@ is sent only when ``connector.instrument(symbol).quote`` equals it exactly: a mi
 (field ``caps_currency``). Nothing is converted: USDT, USDC and USD are three currencies. The
 stored currency is read again right before the send.
 
-Valuation (D8). The service values every order itself (``valuation``): a BUY LIMIT at its limit,
-a SELL LIMIT at ``max(limit, bid)`` and a MARKET order at the ask (BUY) or the bid (SELL), read
-from the venue after the account lock is held. The caller's ``reference_price`` is a floor: it
-can raise a MARKET order's value, never lower it. That one price feeds the MARKET
-``min_notional`` check, ``max_order_value``, the daily caps and the check right before the send.
-An order that needs a touch and has none that is usable is refused as ``CONNECTOR_CONFIG`` with
-``details.field = "valuation"`` and a ``details.reason``; a dry run shows check ``valuation``
-false. A BUY MARKET can still cost more than its value (depth, movement), a SELL can fill above
-it, and fees are not in it.
+Valuation (D8). The service values every order itself (``valuation``): a BUY LIMIT at its limit, a
+SELL LIMIT at ``max(limit, bid)`` and a MARKET order at the ask (BUY) or the bid (SELL), read from
+the venue after the account lock is held. The caller's ``reference_price`` is a floor: it can raise
+a MARKET order's value, never lower it. That one price feeds the MARKET ``min_notional`` check,
+``max_order_value``, the daily caps and the check right before the send. An order that needs a touch
+and has none that is usable is refused as ``CONNECTOR_CONFIG`` with ``details.field = "valuation"``
+and a ``details.reason``; a dry run shows check ``valuation`` false. A BUY MARKET can still cost
+more than its value (depth, movement), a SELL can fill above it, and fees are not in it.
 
-Every ``submit`` and ``cancel`` appends one row to ``<home>/connectors/<stem>.orders.jsonl``
-(0600; ``account_files.account_stem``). One lock per account serializes ``submit`` and
-``cancel``: a file lock under ``<home>/connectors/locks/`` across processes, and an
-``asyncio.Lock`` inside one. A call that waits ``lock_wait`` seconds for the lock is refused as
-``CONNECTOR_RATE_LIMITED`` with nothing sent. Each change of the account document
-(``enable_live``, ``disable``, the stamp of ``halt``, each save of ``auth``) holds the file lock
-too (``document_lock``). A call cancelled or interrupted mid-way still
-writes its row, as ``ORDER_UNKNOWN`` with ``sent`` as it was.
-A submit whose caller has left (``abandoned``, ``connectors.caller``) is refused as
-``CANCELLED`` up to its last read right before the send journal line; a cancel never asks.
+Every ``submit`` and ``cancel`` appends one row to ``<home>/connectors/<stem>.orders.jsonl`` (0600;
+``account_files.account_stem``). One lock per account serializes ``submit`` and ``cancel``: a file
+lock under ``<home>/connectors/locks/`` across processes, and an ``asyncio.Lock`` inside one. A call
+that waits ``lock_wait`` seconds for the lock is refused as ``CONNECTOR_RATE_LIMITED`` with nothing
+sent. Each change of the account document (``enable_live``, ``disable``, the stamp of ``halt``, each
+save of ``auth``) holds the file lock too (``document_lock``). A call cancelled or interrupted
+mid-way still writes its row, as ``ORDER_UNKNOWN`` with ``sent`` as it was. A submit whose caller
+has left (``abandoned``, ``connectors.caller``) is refused as ``CANCELLED`` up to its last read
+right before the send journal line; a cancel never asks.
 
 One send per id (D9, ``send_journal``). Right before ``connector.submit``, under the lock, the
 service writes the id to ``<home>/connectors/<stem>.sends.jsonl`` and syncs it to disk. An id
@@ -106,6 +104,7 @@ from vector_trading.connectors import (
     demo_guard,
     install_proof,
     registry,
+    stream,
     trail,
     valuation,
 )
@@ -557,21 +556,18 @@ class ConnectorService:
     ``VT_CONNECTORS_<ID>_<FIELD>``); they win over stored values and are never written. Use the
     service as an async context manager, or call ``aclose()``, to close the connectors it opened.
     ``lock_wait`` is how many seconds a ``submit``, a ``cancel`` or a document change waits for the
-    account lock.
-    ``abandoned`` is the default ``gone`` predicate of every ``submit`` (``connectors.caller``).
-    ``actor`` is who the calls of this service are for (``user``, ``export``, ``bot:<id>`` or
-    ``device:<id>``, Spec 33 section 14.6): it is written in every audit row and in every account
-    event (``trail``). Building the service first gives every account's files their own names
-    (``account_files.migrate``) and refuses when that cannot be done; ``move_files=False`` builds
-    it without the move, which only ``vth connectors halt`` does after the move refused.
-    ``demo_only`` turns demo-only mode on (``demo_guard``); ``VT_DEMO_ONLY`` turns it on too, and
-    ``demo_only=False`` cannot turn it off. ``demo_transport`` is the transport under the demo
-    guard's HTTP client (the test seam; by default a real one); it is used only in that mode.
-    ``on_alert`` is given when the service is built, like its clock, and the connector package
-    imports nothing outside itself: ``halt`` calls it after the halt file is written and
-    ``ensure_authenticated`` when an account needs a sign-in (Spec 30 section 14.5).
-    An error inside it is logged and goes no further: a halt happens even when its alert is not
-    written.
+    account lock. ``abandoned`` is the default ``gone`` predicate of every ``submit``
+    (``connectors.caller``). ``actor`` is who the calls of this service are for (``user``,
+    ``export``, ``bot:<id>`` or ``device:<id>``, Spec 33 section 14.6): it is written in every audit
+    row and in every account event (``trail``). Building the service first gives every account's
+    files their own names (``account_files.migrate``) and refuses when that cannot be done;
+    ``move_files=False`` builds it without the move, which only ``vth connectors halt`` does after
+    the move refused. ``demo_only`` turns demo-only mode on (``demo_guard``); ``VT_DEMO_ONLY`` turns
+    it on too, and ``demo_only=False`` cannot turn it off. ``demo_transport`` is the transport under
+    the demo guard's HTTP client (the test seam), used only in that mode. ``on_alert`` is given when
+    the service is built, like its clock, and the connector package imports nothing outside itself:
+    ``halt`` calls it after the halt file is written and ``ensure_authenticated`` when an account
+    needs a sign-in (Spec 30 section 14.5). An error inside it is logged and never stops a halt.
     """
 
     def __init__(
@@ -644,7 +640,8 @@ class ConnectorService:
         await self.aclose()
 
     async def aclose(self) -> None:
-        """Close every connector this service opened; errors on close are logged, not raised."""
+        """Close every watch and connector it opened; errors on close are logged, not raised."""
+        await stream.close_all(self)
         opened, self._open = self._open, {}
         for key in sorted(opened):
             try:
@@ -1799,14 +1796,17 @@ class ConnectorService:
         except Exception as exc:
             logger.warning(_NOT_STORED, ref.key, type(exc).__name__)
 
+    async def watch(self, target: str, on_change: stream.OnChange, *symbols: str) -> None:
+        """Hold the venue's event stream until closed; an event only starts a read (``stream``)."""
+        await stream.watch(self, AccountRef.parse(target), on_change, symbols)
+
     async def quote(self, target: str, symbol: str, *, at: datetime | None = None) -> Quote | None:
         """The venue's touch (Spec 35 C21): authenticated, read-only, **no audit row**.
 
         It is allowed while the account is halted: the halt file stops submits, not reads. A
-        connector whose ``supports_quote`` is false is never asked; the answer is ``None`` and
-        the executor refuses with ``EXEC_NO_QUOTE``. A venue error keeps its own code, and a
-        connector that answers with something other than ``Quote`` is a config error, not a
-        quote.
+        connector whose ``supports_quote`` is false is never asked; the answer is ``None`` and the
+        executor refuses with ``EXEC_NO_QUOTE``. A venue error keeps its own code, and a connector
+        that answers with something other than ``Quote`` is a config error.
 
         ``at`` is the snapshot reading the caller is building. It is passed to the connector:
         a fresh touch is stamped at that reading, while a cached or venue-timestamped touch

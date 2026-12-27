@@ -4,8 +4,9 @@ The allow-list names each compute command on its own (:data:`DISPATCHABLE`); any
 the main only. A command travels as an argv rebuilt from its parsed options, less the options that
 name a file or text on the main, another home, a saved strategy of the main's store or the import
 check turned off. A value that reads a file or standard input (``@FILE``, ``-``) never travels.
-A download travels only from a core source that needs no login (decision 1 of the plan: a source
-with a login stays on the main); a broker market's dataset stays on the main with its symbol list.
+A download travels only from a source that needs no login (``sources.needs_login``: the core's own,
+and an installed one whose manifest says ``credentials = []``); a broker market's dataset stays on
+the main with its symbol list.
 ``alphas setup NAME --run`` (UX11-27) travels as one job with its whole matrix: the alpha name is
 its one positional argument, and a setup that is only read (no ``--run``) never travels.
 
@@ -14,12 +15,14 @@ an argv: its spec and its checks are in ``services/dispatch/command_spec``. A wo
 when its owner started it with ``--accept-commands``.
 
 The job spec holds the argv, the alpha source files the command loads, the datasets it reads (id
-and fingerprint) and the plugin versions its alphas import. It never holds a credential.
+and fingerprint) and the versions of the plugins its alphas import or its download reads from. It
+never holds a credential.
 """
 
 from __future__ import annotations
 
 import ast
+import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -65,8 +68,6 @@ REFUSED_OPTIONS: Mapping[str, frozenset[str]] = {
 NEVER_OPTIONS = frozenset({"--json", "--ndjson", "--quiet", "--home", "--on"})
 #: Options whose value is JSON or a file name: only inline JSON travels.
 JSON_OPTIONS = frozenset({"--config", "--risk", "--sectors", "--legs"})
-#: Core download sources that need no login (read in their modules: public endpoints only).
-NO_LOGIN_SOURCES = frozenset({"binance", "dnse", "synthetic", "tradingview", "yahoo"})
 
 ALPHA_FILE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\.py$")
 ALPHA_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
@@ -202,14 +203,29 @@ def _one(found: Mapping[str, list[str] | bool], name: str) -> str | None:
     return value[0] if isinstance(value, list) and value else None
 
 
+def _download_sources(found: Mapping[str, list[str] | bool]) -> list[str]:
+    """The sources a download names, in ``--source`` and in its legs."""
+    source, legs = _one(found, "--source"), _one(found, "--legs")
+    named = [] if source is None else [source]
+    if legs is None:
+        return named
+    try:
+        parsed = json.loads(legs)
+    except ValueError:
+        raise ConfigError("--legs is not JSON") from None
+    if not isinstance(parsed, list):
+        raise ConfigError("--legs is a JSON list of legs")
+    return named + [str(leg.get("source")) for leg in parsed if isinstance(leg, dict)]
+
+
 def check_argv(kind: str, argv: list[str]) -> dict[str, list[str] | bool]:
-    """``parse_argv`` plus the rules of a download: a core source with no login, no market list."""
+    """``parse_argv`` plus the rules of a download: a source with no login, no market list."""
     found = parse_argv(kind, argv)
     if kind == "alphas setup" and found.get("--run") is not True:
         raise ConfigError("alphas setup runs on a worker only with --run; a setup read stays here")
     if kind != "data download":
         return found
-    from vector_trading.services import markets
+    from vector_trading.services import markets, sources
 
     dataset_id = _one(found, "--id") or ""
     if markets.of_dataset(dataset_id):
@@ -217,26 +233,12 @@ def check_argv(kind: str, argv: list[str]) -> dict[str, list[str] | bool]:
             f"'{dataset_id}' is a broker market's dataset: its symbol list lives on the main, "
             "so it downloads on the main"
         )
-    sources: list[str] = []
-    source = _one(found, "--source")
-    if source is not None:
-        sources.append(source)
-    legs = _one(found, "--legs")
-    if legs is not None:
-        import json
-
-        try:
-            parsed = json.loads(legs)
-        except ValueError:
-            raise ConfigError("--legs is not JSON") from None
-        if not isinstance(parsed, list):
-            raise ConfigError("--legs is a JSON list of legs")
-        sources += [str(leg.get("source")) for leg in parsed if isinstance(leg, dict)]
-    for name in sources:
-        if name not in NO_LOGIN_SOURCES:
+    for name in _download_sources(found):
+        if sources.needs_login(name):
+            free = ", ".join(sorted(s for s in sources.SOURCES if not sources.needs_login(s)))
             raise ConfigError(
-                f"source '{name}' may need a login; a download from it runs on the main "
-                f"(a worker downloads from {', '.join(sorted(NO_LOGIN_SOURCES))})"
+                f"source '{name}' is not installed here or may need a login; a download from it "
+                f"runs on the main (a worker downloads from {free})"
             )
     return found
 
@@ -321,6 +323,18 @@ def plugin_versions(sources: list[str]) -> list[dict[str, str]]:
     return [needed[k] for k in sorted(needed)]
 
 
+def _source_plugins(names: list[str]) -> list[dict[str, str]]:
+    """The packages of the download sources that the core has no source of its own for: a worker
+    without one of them cannot run the download."""
+    from vector_trading.services import sources
+
+    packages = {sources.package_of(name) for name in names if name not in sources.CORE_SOURCES}
+    return [
+        {"name": package, "version": metadata.version(package)}
+        for package in sorted(p for p in packages if p is not None)
+    ]
+
+
 def job_spec(settings: Any, kind: str, argv: list[str]) -> dict[str, Any]:
     """The spec the main sends: argv, alpha files, datasets with fingerprints, plugins."""
     from vector_trading.services import data_fingerprint
@@ -328,6 +342,7 @@ def job_spec(settings: Any, kind: str, argv: list[str]) -> dict[str, Any]:
     found = check_argv(kind, argv)
     files: dict[str, str] = {}
     wanted: list[str] = []
+    needed: list[dict[str, str]] = []
     if kind in ("backtest", "optimize", "alphas setup"):
         dataset = _one(found, "--dataset")
         if dataset is None:
@@ -341,6 +356,7 @@ def job_spec(settings: Any, kind: str, argv: list[str]) -> dict[str, Any]:
             raise ConfigError("name the alpha with --alpha or --combine to run on a worker")
         files = alpha_files(settings, names)
     else:
+        needed = _source_plugins(_download_sources(found))
         dataset_id = _one(found, "--id") or ""
         merge = _one(found, "--mode") == "merge"
         if merge and data_fingerprint.dataset_file(settings, dataset_id) is not None:
@@ -356,7 +372,7 @@ def job_spec(settings: Any, kind: str, argv: list[str]) -> dict[str, Any]:
         "argv": argv,
         "files": files,
         "datasets": datasets,
-        "plugins": plugin_versions(list(files.values())),
+        "plugins": plugin_versions(list(files.values())) + needed,
     }
 
 
@@ -394,7 +410,6 @@ __all__ = [
     "ARGUMENTS",
     "COMMAND_KIND",
     "DISPATCHABLE",
-    "NO_LOGIN_SOURCES",
     "REFUSED_OPTIONS",
     "build_argv",
     "check_argv",
