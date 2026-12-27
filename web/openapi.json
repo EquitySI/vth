@@ -4054,6 +4054,11 @@
             "title": "Name",
             "type": "string"
           },
+          "needs_login": {
+            "description": "whether a download may need a login; false only for a source that says it needs none",
+            "title": "Needs Login",
+            "type": "boolean"
+          },
           "notes": {
             "items": {
               "type": "string"
@@ -4067,6 +4072,7 @@
           "name",
           "description",
           "notes",
+          "needs_login",
           "markets"
         ],
         "title": "SourceModel",

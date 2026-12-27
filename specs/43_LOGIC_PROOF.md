@@ -396,6 +396,32 @@ Not covered:
 - A real venue. That one submit call of a connector is one venue write at most (A-CON-1) is an assumption with a guard
   on the core's fake.
 
+### 3.14 Who serves a source, and the id of a built-in
+
+| ID | Rule |
+|---|---|
+| `SRC-R1` | While core has a class for a source id, an installed package serves the id only when it is the package of the id's row in `MOVED` and its install is proved; an id that core has no class for is served by the package of its row however it was installed, and an id of core without a row (`synthetic`) by core alone. A package that is refused is listed by its name and core goes on |
+| `SRC-R2` | A source's socket is opened only over `wss`, with no user name in the address, to a host that the class names in `hosts`; every other address is refused and nothing is dialled |
+| `SRC-R3` | An installed source counts as one without a login only when the manifest it ships, with the SHA-256 its `RECORD` states, parses as a dataset with `credentials = []`; a source that is not installed, ships no manifest or ships one that cannot be read counts as one that needs a login |
+| `PRF-R1` | A catalog profile takes the id of a built-in only when it is official and the id is its name with `-` read as `_`, and no install writes over a file of the profiles folder that vth did not install from that item |
+
+The code is `_claim_problem`, `_read_group` and `needs_login` of `services/sources/__init__.py`, `services/sources/ws.py` and
+`services/plugin_profiles.py`. `MOVED` is the table of the sources that are plugins now
+([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 3.1). The rules are tested in
+`tests/logic/test_source_rules.py`.
+
+### 3.15 The stream of an account
+
+| ID | Rule |
+|---|---|
+| `EVT-R1` | An event of an account's stream books no fill and changes no order, whatever running total it names: the fill journal holds each fill of the venue at most once, in the venue's order, and holds every fill the venue had when the last order event came or the last new connection was made |
+| `EVT-R2` | A read starts one second after the first order event that no read has seen, or one second after the end of the read during which it came, and it covers every event until its start: the events of one second are one read, an event during a read is one more, and none is left without a read after it |
+| `EVT-R3` | A stream's socket opens only to a `wss` address on port 443, with no user name in it, on a host that the connector's class names in `stream_hosts` for the environment and that the manifest of its package, when a package ships it, names in `hosts`; every other address ends the watch and nothing is dialled |
+| `EVT-R4` | After a lost connection the next one is tried after 1, 2, 4 ... and at most 60 seconds, and after 1 second again once a connection was signed in for 60 seconds; after a refused sign-in none is tried until the person has signed in |
+
+The code is `connectors/stream.py` and the reads it asks for ([Spec 33](33_LIVE_CONNECTORS.md) section 14.12). The
+rules are tested in `tests/logic/test_stream_rules.py`.
+
 ## 4. The gate
 
 The gate is the script `logic_gate.py`. It is not part of this repository, so that a change cannot

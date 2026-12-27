@@ -348,6 +348,10 @@ class SourceModel(Out):
     name: str
     description: str
     notes: list[str]
+    needs_login: bool = Field(
+        description="whether a download may need a login; false only for a source that says it "
+        "needs none"
+    )
     markets: list[MarketModel]
 
 
