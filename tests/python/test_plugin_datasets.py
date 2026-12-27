@@ -228,7 +228,7 @@ def test_a_recipe_of_a_source_that_is_not_installed_names_its_plugin(
 ) -> None:
     monkeypatch.delitem(sources.SOURCES, "okx", raising=False)
     shelf.release("dataset", DATASET, "1.0.0", {"dataset.json": _okx_recipe()})
-    with pytest.raises(ConfigError, match=r"is in the plugin equitysi/okx\. Run: vth plugins"):
+    with pytest.raises(ConfigError, match=r"is in the plugin 'equitysi/okx', which is not in the"):
         _install(shelf)
     assert vendor.requests == [] and not _parquet(shelf).exists()
 

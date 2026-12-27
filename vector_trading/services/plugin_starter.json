@@ -1,0 +1,28 @@
+{
+  "schema": "vt.plugins.starter.v1",
+  "items": [
+    {"plugin": "equitysi/binance-demo", "kind": "connector", "provides": ["binance-demo", "binance-sandbox"], "group": "crypto", "line": "Test accounts on the Binance demo and the Binance Spot testnet."},
+    {"plugin": "equitysi/okx-sandbox", "kind": "connector", "provides": ["okx-sandbox"], "group": "crypto", "line": "Test accounts on OKX demo trading."},
+    {"plugin": "equitysi/bybit-sandbox", "kind": "connector", "provides": ["bybit-sandbox"], "group": "crypto", "line": "Test accounts on the Bybit testnet."},
+    {"plugin": "equitysi/binance-market-data", "kind": "dataset", "provides": ["binance"], "group": "crypto", "line": "Public bars of Binance spot and perpetual markets."},
+    {"plugin": "equitysi/binance-perp", "kind": "profile", "provides": ["binance_perp"], "group": "crypto", "line": "The fees and rules of Binance USDT perpetuals."},
+    {"plugin": "equitysi/dnse-sandbox", "kind": "connector", "provides": ["dnse-sandbox"], "group": "vietnam", "line": "Test accounts on the DNSE sandbox."},
+    {"plugin": "equitysi/dnse-market-data", "kind": "dataset", "provides": ["dnse"], "group": "vietnam", "line": "Bars of Vietnamese stocks, futures and indices from DNSE."},
+    {"plugin": "equitysi/vn-futures-vn30", "kind": "profile", "provides": ["vn_futures_vn30"], "group": "vietnam", "line": "The fees and rules of VN30 index futures."},
+    {"plugin": "equitysi/vn-stock-hose", "kind": "profile", "provides": ["vn_stock_hose"], "group": "vietnam", "line": "The fees and rules of stocks on HOSE."},
+    {"plugin": "equitysi/vn-stock-hnx", "kind": "profile", "provides": ["vn_stock_hnx"], "group": "vietnam", "line": "The fees and rules of stocks on HNX."},
+    {"plugin": "equitysi/vn-stock-upcom", "kind": "profile", "provides": ["vn_stock_upcom"], "group": "vietnam", "line": "The fees and rules of stocks on UPCoM."},
+    {"plugin": "equitysi/yahoo-market-data", "kind": "dataset", "provides": ["yahoo"], "group": "global", "line": "Bars of world stocks, ETFs, indices and currencies from Yahoo Finance."},
+    {"plugin": "equitysi/tradingview-market-data", "kind": "dataset", "provides": ["tradingview"], "group": "global", "line": "Bars of world markets from TradingView."},
+    {"plugin": "equitysi/twap", "kind": "execution", "provides": ["twap"], "group": "execution", "line": "Splits an order evenly over a time window."},
+    {"plugin": "equitysi/vwap", "kind": "execution", "provides": ["vwap"], "group": "execution", "line": "Splits an order by the usual volume of each part of the day."},
+    {"plugin": "equitysi/best-bid-ask", "kind": "execution", "provides": ["best-bid-ask"], "group": "execution", "line": "Keeps a limit order at the best price of its side."},
+    {"plugin": "equitysi/connectors", "kind": "connector", "provides": ["binance", "okx", "bybit", "dnse", "ssi"], "group": null, "line": "Live accounts, real money, on Binance, OKX, Bybit, DNSE and SSI."},
+    {"plugin": "kimnt93/dnse-lightspeed-api-v2", "kind": "connector", "provides": ["dnse-lightspeed-api-v2-sandbox"], "group": null, "line": "Test accounts on the DNSE sandbox through the Lightspeed API."},
+    {"plugin": "equitysi/okx", "kind": "dataset", "provides": ["okx"], "group": null, "line": "Public bars of OKX spot and perpetual markets."},
+    {"plugin": "equitysi/bybit", "kind": "dataset", "provides": ["bybit"], "group": null, "line": "Public bars of Bybit spot and perpetual markets."},
+    {"plugin": "equitysi/hyperliquid", "kind": "dataset", "provides": ["hyperliquid"], "group": null, "line": "Public bars of Hyperliquid spot and perpetual markets."},
+    {"plugin": "equitysi/dex", "kind": "dataset", "provides": ["dex"], "group": null, "line": "Bars of the pools of decentralized exchanges."},
+    {"plugin": "equitysi/vietnam-ssi", "kind": "dataset", "provides": ["vietnam"], "group": null, "line": "Bars of Vietnamese stocks, ETFs, futures and indices from SSI."}
+  ]
+}

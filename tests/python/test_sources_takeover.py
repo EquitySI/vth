@@ -217,7 +217,7 @@ def test_the_message_for_an_id_that_left_the_core_names_its_plugin(
         sources.get_source("yahoo")
     plugin = "equitysi/yahoo-market-data"
     assert str(caught.value).startswith(
-        f"The data source 'yahoo' is in the plugin {plugin}. Run: vth plugins install {plugin}"
+        f"The data source 'yahoo' is in the plugin '{plugin}'. Run: vth plugins install {plugin}"
     )
 
 

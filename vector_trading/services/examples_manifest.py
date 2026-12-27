@@ -214,6 +214,17 @@ def sandbox_class(venue: str) -> type[Connector]:
     return cls
 
 
+def missing_plugin(venue: str) -> str | None:
+    """The sentence of a connector whose plugin is not installed; ``None`` for one that is here or
+    that no plugin of the list serves."""
+    from vector_trading.connectors import registry
+    from vector_trading.services import plugin_starter
+
+    if venue == FAKE or registry.served_by(venue, registry.discover()):
+        return None
+    return plugin_starter.sentence("connector", venue)
+
+
 def account_fields(venue: str, env: Mapping[str, str]) -> list[dict[str, Any]]:
     """The credentials a sandbox venue reads from ``env``: whether each is set, never its value."""
     from vector_trading.connectors.credentials import env_field_overrides
@@ -293,6 +304,7 @@ __all__ = [
     "items",
     "listing",
     "load",
+    "missing_plugin",
     "problems",
     "sandbox_class",
     "waiting_steps",

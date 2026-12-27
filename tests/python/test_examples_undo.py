@@ -445,6 +445,39 @@ def test_no_command_of_a_setup_or_an_undo_can_trade(
             assert "--paused" in args
 
 
+def test_an_account_without_its_plugin_is_left_out_and_the_step_says_why(
+    home: Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.connectors import registry as connectors
+
+    home.change("connectors", "remove", "fake:demo", "--yes")
+    kept = tuple(cls for cls in connectors._builtins() if cls.id != "binance-demo")
+    monkeypatch.setattr(connectors, "_builtins", lambda: kept)
+    monkeypatch.setattr(connectors, "_entry_points", list)
+    monkeypatch.setattr(connectors, "_REGISTRY", {})
+    said = (
+        "The connector 'binance-demo' is in the plugin 'equitysi/binance-demo'. "
+        "Run: vth plugins install equitysi/binance-demo"
+    )
+    told: list[dict[str, Any]] = []
+    monkeypatch.setattr(examples, "_record_alert", lambda _s, _c, result: told.append(result))
+    result = home.job("setup")
+    left = item(result, "account", "binance-demo:demo")
+    assert (left["state"], left["reason"], left["owned"]) == ("skipped", said, False)
+    assert item(result, "account", "fake:demo")["state"] == "done"
+    [step] = [step for step in result["steps"] if step["index"] == manifests.ACCOUNT_STEP]
+    assert step["state"] == "needs_secret" and f"binance-demo:demo: {said}" in step["reason"]
+    assert result["phase"] == "partial" and told[0]["skipped"] == 1 and told[0]["failed"] == 0
+    assert "binance-demo:demo" not in result["created"]["accounts"]
+    # no account of the step waits for a secret: it is skipped, though the fake one was made
+    monkeypatch.setattr(connectors, "_builtins", lambda: tuple(
+        cls for cls in kept if cls.id != "dnse-sandbox"))  # fmt: skip
+    monkeypatch.setattr(connectors, "_REGISTRY", {})
+    home.change("connectors", "remove", "fake:demo", "--yes")
+    [step] = [s for s in home.job("setup")["steps"] if s["index"] == manifests.ACCOUNT_STEP]
+    assert step["state"] == "skipped" and "equitysi/dnse-sandbox" in step["reason"]
+
+
 def test_demo_only_mode_adds_no_fake_account(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
     home.job("undo")
     monkeypatch.setenv("VT_DEMO_ONLY", "1")

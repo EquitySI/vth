@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 
 from vector_trading import errors as vt_errors
 from vector_trading.connectors.errors import ConnectorError
+from vector_trading.services.plugin_starter import connector_error
 from vector_trading.services.remote.errors import (
     CommandForbidden,
     PairCodeInvalid,
@@ -141,7 +142,9 @@ def install(app: FastAPI) -> None:
     async def _vt(_: Request, exc: Exception) -> JSONResponse:
         request_id = "q_" + uuid.uuid4().hex[:10]
         if isinstance(exc, ConnectorError):
-            # kind is the stable code and details stay JSON-native (Spec 33 section 6).
+            # kind is the stable code and details stay JSON-native (Spec 33 section 6). A connector
+            # whose plugin is not installed is named with its plugin (Spec 37 section 14.2).
+            exc = connector_error(exc)
             code_status = _connector_status(exc)
             headers: dict[str, str] = {}
             wait = _retry_after(exc.details)
