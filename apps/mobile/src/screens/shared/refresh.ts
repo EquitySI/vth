@@ -13,35 +13,25 @@ export const unpaired = (): Promise<never> =>
 
 export const nowIso = (): string => new Date().toISOString();
 
-/** Read again when the person comes back to the screen or the app (never the first time: that is the open itself). */
-export function useRefreshOnReturn(active: boolean, refresh: () => void): void {
-  const was = useRef(false);
-  const opened = useRef(false);
+/** Read again when `on` turns true. A page that is built with it true reads by itself, so nothing is asked twice. */
+function useRefreshWhen(on: boolean, refresh: () => void): void {
+  const was = useRef(on);
   useEffect(() => {
-    if (active && !was.current && opened.current) {
+    if (on && !was.current) {
       refresh();
     }
-    if (active) {
-      opened.current = true;
-    }
-    was.current = active;
-    // Only a change of `active` reads again: a new `refresh` function on each render must not.
+    was.current = on;
+    // Only a change of `on` reads again: a new `refresh` function on each render must not.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active]);
+  }, [on]);
 }
 
+/** Read again when the person comes to the screen or back to the app (`useActive`), also the first time when the page was built
+ * while nobody looked: by a switch of the computer under another page, or in the background. */
+export const useRefreshOnReturn = (active: boolean, refresh: () => void): void => useRefreshWhen(active, refresh);
+
 /** Read again when the computer answers after it did not: a read that failed meanwhile stops the timed ones. */
-export function useRefreshOnLink(connected: boolean, refresh: () => void): void {
-  const was = useRef(connected);
-  useEffect(() => {
-    if (connected && !was.current) {
-      refresh();
-    }
-    was.current = connected;
-    // Only a change of the link reads again: a new `refresh` function on each render must not.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connected]);
-}
+export const useRefreshOnLink = (connected: boolean, refresh: () => void): void => useRefreshWhen(connected, refresh);
 
 /** The computer's message and its problems, each as a sentence, verbatim. */
 export function errorText(error: ErrorView): string {
