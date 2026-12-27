@@ -171,7 +171,15 @@ export const trading: Readonly<Record<string, string>> = {
   "Order {n} {}, Day {n} orders": "Mỗi lệnh {} {}, mỗi ngày {} lệnh",
   "Order {n} {}, No daily limit": "Mỗi lệnh {} {}, không có hạn mức ngày",
   "No order limit, Day {n} {}, {n} orders": "Không có hạn mức mỗi lệnh, mỗi ngày {} {}, {} lệnh",
+  "No order limit, Day {n} {}": "Không có hạn mức mỗi lệnh, mỗi ngày {} {}",
   "No order limit, Day {n} orders": "Không có hạn mức mỗi lệnh, mỗi ngày {} lệnh",
+  // ... of an account whose limits name no currency
+  "Order {n}, Day {n}, {n} orders": "Mỗi lệnh {}, mỗi ngày {}, {} lệnh",
+  "Order {n}, Day {n}": "Mỗi lệnh {}, mỗi ngày {}",
+  "Order {n}, Day {n} orders": "Mỗi lệnh {}, mỗi ngày {} lệnh",
+  "Order {n}, No daily limit": "Mỗi lệnh {}, không có hạn mức ngày",
+  "No order limit, Day {n}, {n} orders": "Không có hạn mức mỗi lệnh, mỗi ngày {}, {} lệnh",
+  "No order limit, Day {n}": "Không có hạn mức mỗi lệnh, mỗi ngày {}",
 
   // account detail
   "Mode": "Chế độ",
@@ -185,6 +193,7 @@ export const trading: Readonly<Record<string, string>> = {
   "Buying power": "Sức mua",
   "For new orders": "Cho lệnh mới",
   "{n} in {n} position": "{} trong {} vị thế",
+  "{n} in {n} positions": "{} trong {} vị thế",
   "Positions": "Vị thế",
   "Positions ({n})": "Vị thế ({})",
   "{n} position": "{} vị thế",
@@ -275,6 +284,7 @@ export const trading: Readonly<Record<string, string>> = {
   "{} was not halted": "Chưa Halt được {}",
   "{} cannot be halted: it is already halted": "không Halt được {}: nó đã bị Halt rồi",
   "New orders on this account are refused until someone resumes it on the PC.": "Lệnh mới của tài khoản này bị từ chối cho đến khi có người cho tiếp tục trên PC.",
+  "New orders on it are refused until someone resumes it on the PC.": "Lệnh mới của tài khoản đó bị từ chối cho đến khi có người cho tiếp tục trên PC.",
   "Its version {} is stopped with it.": "Phiên bản {} của nó cũng dừng theo.",
   "Orders that were already open stay on the book. Cancelling them at the PC still works.": "Các lệnh đã mở từ trước vẫn nằm trên sổ lệnh. Vẫn hủy được chúng tại PC.",
   "To resume it, open Accounts at the PC, choose {} and press Resume.": "Để cho tiếp tục, mở Tài khoản tại PC, chọn {} và bấm Tiếp tục.",

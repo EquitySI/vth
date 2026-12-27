@@ -1,4 +1,5 @@
 import { screen } from "@testing-library/react-native";
+import { own } from "../../../design/i18n/own";
 import { runInfo } from "../../shared/__tests__/botsPc";
 import { NOW_ISO, PHONE, ago } from "../../shared/__tests__/states";
 import { emptyState, errorState, loadingState } from "../../shared/state";
@@ -93,7 +94,7 @@ describe("app-schedules", () => {
   });
 
   it("app-schedules switch-failed", async () => {
-    await ways({ ui: { failure: { title: "Morning brief was not changed", text: failure.message, open: false } } }, ({ t }) => {
+    await ways({ ui: { failure: { title: `${own("Morning brief")} was not changed`, text: failure.message, open: false } } }, ({ t }) => {
       expect(screen.getByText(t("Morning brief was not changed", "Chưa đổi được Morning brief"))).toBeTruthy();
       expect(toggle("Morning brief").props.accessibilityState.checked).toBe(true);
     });

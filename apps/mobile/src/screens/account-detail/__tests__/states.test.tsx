@@ -1,7 +1,7 @@
 import { screen } from "@testing-library/react-native";
 import { FILLS_PAGE } from "../screen";
 import { PHONE, textOf } from "../../shared/__tests__/states";
-import { HALTED, MAIN, NEEDS, accountWays, button, errorState, failedAll, failure, fill, full, haltOf, loaded, noButton, nothingYet, waiting } from "../../trading-live/__tests__/pictures";
+import { HALTED, MAIN, NEEDS, SNAPSHOT, accountWays, button, errorState, failedAll, failure, fill, full, haltOf, loaded, noButton, nothingYet, waiting } from "../../trading-live/__tests__/pictures";
 
 // One test for each state of an account in the design: over Live on a phone, beside it on a tablet on its side, in English
 // and in Vietnamese.
@@ -53,6 +53,16 @@ describe("account-detail", () => {
     await accountWays({ blocks: { ...loaded(), fills: full(fills) } }, ({ t }) => {
       expect(button(t("Show 25 more", "Xem thêm 25"))).toBeTruthy();
     });
+  });
+
+  it("counts the positions under Equity", async () => {
+    const [one] = SNAPSHOT.positions;
+    for (const [count, held] of [[1, "116.82"], [2, "233.64"]] as const) {
+      const positions = Array.from({ length: count }, (_, at) => ({ ...one!, symbol: `S${at}`, market_value: "116.82" }));
+      await accountWays({ blocks: { ...loaded(), snapshot: full({ ...SNAPSHOT, positions }) } }, ({ t }) => {
+        expect(screen.getByText(t(`${held} in ${count} position${count === 1 ? "" : "s"}`, `${held} trong ${count} vị thế`))).toBeTruthy();
+      });
+    }
   });
 
   it("account-detail realtime", async () => {

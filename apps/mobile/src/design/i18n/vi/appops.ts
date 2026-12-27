@@ -8,7 +8,20 @@ const AHEAD = [
   ["in {n} days", "sau {} ngày"],
 ] as const;
 
+/** "12.0 KiB of 24.4 KiB (49 %)": how full a memory is. One byte has its own word in English. */
+const SIZES = [
+  ["byte", "byte"],
+  ["bytes", "byte"],
+  ["KiB", "KiB"],
+  ["MiB", "MiB"],
+] as const;
+const full = SIZES.flatMap(([held, viHeld]) => SIZES.map(([most, viMost]): [string, string] => [`{n} ${held} of {n} ${most} ({n} %)`, `{} ${viHeld} trên {} ${viMost} ({} %)`]));
+
+/** A halt that the computer took and did not carry out: two sentences, so no pattern takes them. */
+const NOT_HALTED = ["The PC did not report {} as halted. Check the account on the PC.", "PC không báo là {} đã Halt. Hãy kiểm tra tài khoản trên PC."] as const;
+
 export const appops: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(full),
   ...Object.fromEntries(AHEAD.map(([english, vietnamese]) => [`Next ${english}`, `Lần tới ${vietnamese}`])),
 
   // what a change says
@@ -218,6 +231,11 @@ export const appops: Readonly<Record<string, string>> = {
   "{} has no session, so its balances, open orders and fills cannot be read. Sign in at the PC; the keys are typed there and never pass through this app.":
     "{} chưa có phiên đăng nhập nên không đọc được số dư, lệnh đang mở và khớp lệnh. Đăng nhập tại PC; key được gõ ở đó và không bao giờ đi qua ứng dụng này.",
   "{} The PC did not confirm the halt, so it may still be trading. If it keeps failing, halt it at the PC.": "{} PC chưa xác nhận Halt nên tài khoản có thể vẫn đang giao dịch. Nếu vẫn không được, hãy Halt tại PC.",
+  "{} It may still be trading. The app sends no second halt: check the account on {}.": "{} Tài khoản có thể vẫn đang giao dịch. Ứng dụng không gửi Halt lần nữa: hãy kiểm tra tài khoản trên {}.",
+  [NOT_HALTED[0]]: NOT_HALTED[1],
+  [`${NOT_HALTED[0]} The PC did not confirm the halt, so it may still be trading. If it keeps failing, halt it at the PC.`]: `${NOT_HALTED[1]} PC chưa xác nhận Halt nên tài khoản có thể vẫn đang giao dịch. Nếu vẫn không được, hãy Halt tại PC.`,
+  [`${NOT_HALTED[0]} It may still be trading. The app sends no second halt: check the account on {}.`]: `${NOT_HALTED[1]} Tài khoản có thể vẫn đang giao dịch. Ứng dụng không gửi Halt lần nữa: hãy kiểm tra tài khoản trên {}.`,
+  "Reading...": "Đang đọc...",
   "No account is open": "Chưa mở tài khoản nào",
   "Tap one to see its orders, its positions and its health here.": "Chạm vào một tài khoản để xem lệnh, vị thế và tình trạng của nó ở đây.",
   "Connect a broker or an exchange on the PC. It shows here with its Halt.": "Kết nối một công ty chứng khoán hoặc sàn trên PC. Tài khoản sẽ hiện ở đây cùng nút Halt.",

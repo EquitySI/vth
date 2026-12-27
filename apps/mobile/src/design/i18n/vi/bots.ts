@@ -194,6 +194,11 @@ export const bots: Readonly<Record<string, string>> = {
   "{} · under 1 s": "{} · chưa tới 1 s",
   "{} · {n} tokens in, {n} out": "{} · {} token vào, {} ra",
   "{} · {n} tokens in, {n} out · {}": "{} · {} token vào, {} ra · {}",
+  // ... with a part that the harness did not report
+  "{} · {n} tokens in": "{} · {} token vào",
+  "{} · {n} out": "{} · {} ra",
+  "{} · ${n}": "{} · ${}",
+  "under 1 s": "chưa tới 1 s",
   "{n} bytes to {} · nothing redacted": "{} byte gửi tới {} · không che gì",
   "{n} bytes to {} · {n} value redacted": "{} byte gửi tới {} · che {} giá trị",
   "{n} bytes to {} · {n} values redacted": "{} byte gửi tới {} · che {} giá trị",

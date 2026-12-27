@@ -18,6 +18,7 @@ export const appshell: Readonly<Record<string, string>> = {
   "{}: {} of {}": "{}: {} trên {}",
   "Loading the Feed": "Đang tải Bảng tin",
   "Opens a dialog": "Mở một hộp thoại",
+  "Opens a menu": "Mở một menu",
 
   // the place whose own screen is still to come
   "Not available yet": "Chưa có",
