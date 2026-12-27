@@ -11,11 +11,14 @@ order. Below them the process dies before and after every file write and every r
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import os
 import subprocess
 import sys
+import time
 from collections import Counter
+from collections.abc import Callable
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -203,7 +206,32 @@ KILLED = {("submit", 3): "dies after"}
 TWO = ("BTCUSDT", "ETHUSDT")
 
 
+#: How long a story that failed is made smaller, in seconds. Hypothesis takes five minutes for it, and
+#: a rule that is broken then looks like a session that never ends.
+SMALLER = 10.0
+
+
+def soon(test: Callable[[Story], None]) -> Callable[[Story], None]:
+    """Once a story failed and ``SMALLER`` is over, only stories that failed are played again: the
+    test fails then with the smallest one found so far. Until a story fails, every one is played."""
+    failed: dict[str, float] = {}
+
+    @functools.wraps(test)
+    def run(story: Story) -> None:
+        over = failed and time.monotonic() - min(failed.values()) > SMALLER
+        if over and repr(story) not in failed:
+            return
+        try:
+            test(story)
+        except BaseException:
+            failed.setdefault(repr(story), time.monotonic())
+            raise
+
+    return run
+
+
 @every(STORIES, Story(SETTLE), Story(KILLED, orders=5), Story({("submit", 1): "no answer"}))
+@soon
 def test_liv_r10_nothing_new_before_every_answer(story: Story) -> None:
     with played(story) as world:
         r10(world)
@@ -226,6 +254,7 @@ def test_five_orders_known_and_four_known() -> None:
 
 
 @every(STORIES, Story(SETTLE), Story(KILLED, orders=5), Story({("reserve", 2): "dies after"}))
+@soon
 def test_liv_r14_an_id_goes_out_once(story: Story) -> None:
     with played(story) as world:
         r14(world)
@@ -248,6 +277,7 @@ def test_a_crash_after_order_three_of_five() -> None:
     Story({("account", 2): "no answer"}),
     Story({("sleep", 5): "dies after"}, down=HOUR),
 )
+@soon
 def test_liv_r15_a_wait_never_decides_a_bar_late(story: Story) -> None:
     with played(story) as world:
         r15(world)
@@ -270,6 +300,7 @@ def test_the_venue_is_back_in_time_and_too_late() -> None:
     Story(out=((2 * HOUR - 300, 2 * HOUR + 900),), bars=3, step=300),  # bar 2 closes meanwhile
     Story({("submit", 1): "signed out"}, out=((2 * HOUR, 3 * HOUR),)),
 )
+@soon
 def test_liv_r19_no_sign_in_no_order(story: Story) -> None:
     with played(story) as world:
         r19(world)
@@ -324,6 +355,49 @@ def test_a_day_without_a_good_read_ends_the_session() -> None:
         assert world.stop is not None and world.stop["code"] == "LIVE_SESSION_FAILING"
         first, last = (world.book.events[n].at for n in (0, -1))
         assert 24 * HOUR <= last - first <= 26 * HOUR and orders(world, "submit") == []
+
+
+def test_an_order_that_got_settled_starts_the_day_of_a_lost_venue_again() -> None:
+    """LIV-R9: the process died after its order. The venue is away for 20 hours, says what became of
+    the order and shows the account once, and is away for 20 hours more."""
+    first, until = (HOUR + 150, 20 * HOUR + 1800), 41 * HOUR + 1800
+    story = Story({("submit", 1): "dies after"}, away=(first,), orders=1, bars=43, step=60)
+    with played(story) as world:
+        (answer,) = [event.at for event in world.book.events if event.what == "settled"]
+        assert answer > first[1]
+    with played(story._replace(away=(first, (int(answer) + 2, until)))) as world:
+        every_rule(world)
+        assert orders(world, "settled") == [(1, 1)]
+        assert world.stop is not None and world.stop["code"] == "LIVE_SESSION_STOPPED"
+
+
+def test_a_sign_in_starts_the_day_of_a_lost_venue_again() -> None:
+    """LIV-R9: nothing was asked while the sign-in was missing, so the day begins after it."""
+    out = ((20 * HOUR, 21 * HOUR),)
+    with played(Story(away=((HOUR, 60 * HOUR),), out=out, orders=1, bars=50)) as world:
+        assert world.stop is not None and world.stop["code"] == "LIVE_SESSION_FAILING"
+        assert 45 * HOUR <= world.book.events[-1].at <= 47 * HOUR
+
+
+def test_a_wait_for_the_venue_is_no_time_without_a_feed() -> None:
+    """The venue is away for four bars and nothing shows a feed at work. The bars came all the time,
+    so the session does not wait for a feed when the venue is back."""
+    with played(Story(away=((HOUR, 5 * HOUR),), orders=1, bars=7, feed=False)) as world:
+        every_rule(world)
+        waits = [event.said[2] for event in world.book.events if event.what == "state"]
+        assert "VENUE" in waits and "FEED" not in waits, told(world)
+
+
+def test_a_session_that_goes_round_without_time_fails_by_an_assertion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The bound of the world: here a pause takes no time, so nobody ever signs in again."""
+    monkeypatch.setattr(World, "sleep", lambda self, seconds: None)
+    with (
+        pytest.raises(AssertionError, match="no time passes"),
+        played(Story(out=((START + 60, 2 * HOUR),))),
+    ):
+        pass
 
 
 def test_the_pauses_between_two_reads_get_longer() -> None:
