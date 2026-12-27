@@ -219,7 +219,11 @@ export function Chat({ client, desk, row, navigate, selected, computer, onBack, 
           current={selected}
           author={session ? authorName(bots, session) : "Chat"}
           onOpen={(id) => navigate(chatAddress(id))}
-          onNew={newChat}
+          onNew={() => {
+            // A chat of a link (`/chat/<id>`) stays mounted under the new one.
+            setSheet(false);
+            newChat();
+          }}
           onClose={() => setSheet(false)}
         />
       ) : null}

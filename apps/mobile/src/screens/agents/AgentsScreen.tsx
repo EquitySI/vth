@@ -62,7 +62,11 @@ function AgentsPlace({ transport, address }: { transport: Transport | null; addr
           changes={changes}
           onOpen={(agent) => navigate(agentAddress(agent, prefs.agentView))}
           onNew={() => navigate("/agents?new=1")}
-          onCreated={(agent) => navigate(`${agentAddress(agent, prefs.agentView)}&created=1`)}
+          onCreated={(agent) => {
+            // The list stays mounted under the page of the new agent, at the address it has: New agent leaves that first.
+            navigate("/agents");
+            navigate(`${agentAddress(agent, prefs.agentView)}&created=1`);
+          }}
           onClose={() => navigate("/agents")}
         />
       }

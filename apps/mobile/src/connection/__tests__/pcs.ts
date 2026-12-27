@@ -20,6 +20,8 @@ export interface FakePc {
   chats: unknown[];
   /** Answers of commands, by their first words; anything else is an empty answer. */
   data: Record<string, unknown>;
+  /** Answers every command itself, as a whole computer in memory does (`world`); null: `chats` and `data` do. */
+  run: ((argv: string[], options: { requestId?: string; stdin?: string }) => Promise<unknown>) | null;
   /** `<path> <token>` of each request, in order; a command is `<its words> <token>`. */
   calls: string[];
   /** The whole argv of each command. */
@@ -36,6 +38,7 @@ export const newPc = (name: string, ...tokens: string[]): FakePc => ({
   hold: null,
   chats: [],
   data: {},
+  run: null,
   calls: [],
   sent: [],
 });
@@ -49,7 +52,7 @@ export function networkOf(pcs: Record<string, FakePc>): typeof fetch {
     const [, address = "", path = ""] = /^https?:\/\/([^/]+)(.*)$/.exec(url) ?? [];
     const pc = pcs[address];
     const token = (init.headers?.["authorization"] ?? "").replace("Bearer ", "");
-    const body = JSON.parse(init.body ?? "{}") as { argv?: string[]; code?: string };
+    const body = JSON.parse(init.body ?? "{}") as { argv?: string[]; code?: string; stdin?: string; request_id?: string };
     const words = body.argv?.slice(0, body.argv.findIndex((word) => word.startsWith("-")) >>> 0).join(" ");
     pc?.calls.push(`${words ?? path.replace("/api/v1/remote/", "")} ${token}`.trim());
     if (body.argv) {
@@ -80,6 +83,9 @@ export function networkOf(pcs: Record<string, FakePc>): typeof fetch {
     if (path === "/api/v1/remote/unpair") {
       pc.tokens.delete(token);
       return respond(200, {});
+    }
+    if (pc.run && body.argv) {
+      return respond(200, await pc.run(body.argv, { requestId: body.request_id, stdin: body.stdin }));
     }
     return respond(200, { ok: true, schema: "", data: words === "chat sessions list" ? { items: pc.chats } : (pc.data[words ?? ""] ?? {}) });
   }) as unknown as typeof fetch;

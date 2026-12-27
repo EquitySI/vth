@@ -154,6 +154,8 @@ export function AgentPage({ client, id, tab, created, beside, navigate, onBack, 
     if (outcome.is === "done") {
       onChanged();
       if (stillOpen()) {
+        // The page stays mounted under the list: its question closes first.
+        put({ remove: null });
         navigate("/agents");
       }
       return;

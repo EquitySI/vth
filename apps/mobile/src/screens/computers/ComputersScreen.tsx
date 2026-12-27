@@ -120,7 +120,9 @@ export function ComputersScreen({ id, pairing = false, link, navigate }: Compute
           link={link}
           onUse={(next) => {
             void open(next);
-            navigate(computerAddress(next), { replace: true });
+            // The list stays mounted under the page of the computer, at the address it has: the sheet leaves that first.
+            navigate(COMPUTERS_ADDRESS, { replace: true });
+            navigate(computerAddress(next));
           }}
           onClose={() => navigate(COMPUTERS_ADDRESS, { replace: true })}
         />
