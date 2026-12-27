@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import os
 import selectors
+import stat
 from collections.abc import Awaitable, Iterator
 from contextlib import contextmanager
 from decimal import Decimal
@@ -55,6 +56,51 @@ def test_send_r1_a_note_with_a_line_break_of_any_kind_gets_the_first_answer_agai
         assert [row["request"]["note"] for row in desk.service.audit(TARGET).read()] == [
             f"a{mark}b"
         ] * 2
+    finally:
+        desk.close()
+
+
+class Killed(BaseException):
+    """The process is gone in the middle of its ``fsync``."""
+
+
+def synced(patch: pytest.MonkeyPatch, broken: BaseException | None = None) -> list[str]:
+    """What reached the disk, as ``file`` and ``folder``; ``broken`` meets the sync of a folder."""
+    seen: list[str] = []
+
+    def sync(descriptor: int) -> None:
+        folder = stat.S_ISDIR(os.fstat(descriptor).st_mode)
+        if folder and broken is not None:
+            raise broken
+        seen.append("folder" if folder else "file")
+
+    patch.setattr(os, "fsync", sync)
+    return seen
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a folder is synced on POSIX only")
+def test_send_r1_the_name_of_the_journal_is_on_disk_before_each_send() -> None:
+    """The process that made the journal may have died before it synced the folder: without that
+    a power cut can take the whole file, and the order after it is sent again."""
+    desk = Desk()
+    try:
+        desk.caps(max_order_value=Decimal(100))
+        with pytest.MonkeyPatch.context() as patch:
+            synced(patch, Killed())
+            with pytest.raises(Killed):
+                RUN(desk.service.submit(TARGET, order("f-1"), dry_run=False))
+        assert desk.writes() == 0
+        with pytest.MonkeyPatch.context() as patch:
+            seen = synced(patch)
+            RUN(desk.service.submit(TARGET, order("f-2"), dry_run=False))
+        assert (seen, desk.writes()) == (["file", "folder"], 1)
+        with pytest.MonkeyPatch.context() as patch:
+            synced(patch, OSError("the disk is full"))
+            with pytest.raises(ConnectorError) as refused:
+                RUN(desk.service.submit(TARGET, order("f-3"), dry_run=False))
+        assert refused.value.code == "CONNECTOR_CONFIG"
+        assert refused.value.details["field"] == "send_journal"
+        assert desk.writes() == 1
     finally:
         desk.close()
 
