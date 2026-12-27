@@ -63,6 +63,7 @@ __all__ = [
     "reservations",
     "same_order",
     "stored_ack",
+    "without_result",
 ]
 
 JOURNAL_VERSION: Final = 1
@@ -367,6 +368,16 @@ def _order(document: Mapping[str, Any]) -> OrderRequest:
         if values.get(name) is not None:
             values[name] = Decimal(str(values[name]))
     return OrderRequest(**values)
+
+
+def without_result(
+    journal: Mapping[str, Reservation], audit_rows: Iterable[Mapping[str, Any]]
+) -> list[Reservation]:
+    """The journal's lines whose send has no row in the audit, oldest first: vth handed the order
+    over and ended before it wrote what came of it. A dry run, a refusal or a cancel of the same id
+    is no row of the send. It only reads."""
+    known = {str(row.get("client_order_id") or "") for row in audit_rows if _sent(row)}
+    return [line for order_id, line in journal.items() if order_id not in known]
 
 
 def stored_ack(audit_rows: Iterable[Mapping[str, Any]], client_order_id: str) -> dict[str, Any]:

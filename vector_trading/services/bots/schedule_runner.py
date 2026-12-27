@@ -10,7 +10,9 @@ The child is the user's own ``vth``: the bot scope applies to the turn because t
 harness with ``VT_BOT_ID`` and ``VT_BOT_ORIGIN=schedule``. The runner itself never loads an agent
 harness and never writes the prompt into an argv, a log line or a run record. A turn in which an
 order command was refused or failed does not end ``ok``: the run fails with
-``SCHEDULE_ORDER_REFUSED`` and raises one alert (FINAL-54). A turn that certainly did not begin,
+``SCHEDULE_ORDER_REFUSED`` and raises one alert (FINAL-54). So does a run of a command schedule that
+ended in error or had an order refused, and a run that was cut off when its process stopped
+(FINAL-5705). A turn that certainly did not begin,
 because the bots lock was busy, is started again, at most twice; one that began never is
 (FINAL-59). A turn that did not start at all raises one alert; while its due time stays, the
 scheduler tries it again and none is raised (FINAL-60).
@@ -43,6 +45,7 @@ from vector_trading.services.bots.authority import origin_of
 from vector_trading.services.bots.command_runner import CommandRunner
 from vector_trading.services.bots.demo_trade import TARGET_OF
 from vector_trading.services.bots.errors import (
+    BotError,
     BotInvalid,
     BotNotFound,
     ScheduleInvalid,
@@ -438,6 +441,8 @@ class Runner:
                 final_record["duration_ms"] = _duration_ms(
                     str(record.get("started_at", "")), finished_at
                 )
+                # First the alert: a crash between the two repeats both, and a run raises one alert.
+                told = not self._still_due(record) and self._run_cut(final_record)
                 try:
                     repaired_info = run_info(self.store.append_run(final_record))
                 except ScheduleInvalid:
@@ -451,7 +456,8 @@ class Runner:
                     due_at=record.get("due_at"),
                 )
                 self._write_audit(request, repaired_info, "SCHEDULE_INTERRUPTED")
-                self._tell(request, repaired_info)
+                if not told:
+                    self._tell(request, repaired_info)
                 repaired += 1
         return repaired
 
@@ -515,7 +521,8 @@ class Runner:
         ):
             run, refused = self._on_worker(request, schedule, started)
             if run is not None:
-                self._tell(request, run)
+                if run["status"] == "ok":  # ``end_run`` raised the alert of any other end
+                    self._tell(request, run)
                 return run
             status, reason, error = refused.status, refused.reason, refused.error
         elif (
@@ -559,6 +566,8 @@ class Runner:
         final_record["exit_code"] = exit_code
         final_record["log"] = log
         final_record["duration_ms"] = _duration_ms(str(started.get("started_at", "")), finished_at)
+        if final_record["kind"] == "command" and not alerted:
+            alerted = self._command_ended(final_record)
         final = run_info(self.store.append_run(final_record))
 
         if schedule is not None:
@@ -862,6 +871,39 @@ class Runner:
         from vector_trading.services.settings import load_settings
 
         return AlertStore(load_settings(self._environment()).db_path, self._clock)
+
+    def _command_ended(self, run: dict[str, Any]) -> bool:
+        """Whether an alert tells the person how this run of a command schedule ended."""
+        try:
+            from vector_trading.services.alert_check import scheduled_command_ended
+
+            return scheduled_command_ended(self._alerts(), self.home, run)
+        except Exception as exc:
+            _LOG.warning("run %s raised no alert: %s", run["run_id"], type(exc).__name__)
+            return False
+
+    def _still_due(self, run: dict[str, Any]) -> bool:
+        """Whether ``run`` never got its turn: one is handed over only after its due time was moved
+        on (AGT-R5). The scheduler then starts that due time again or raises the alert for it."""
+        if run.get("trigger") != "schedule" or run.get("due_at") is None:
+            return False
+        try:
+            schedule = self.store.get(str(run["bot_id"]), str(run["schedule_id"]))
+        except (BotError, OSError):
+            return False
+        return bool(schedule["state"]["next_run_at"] == run["due_at"])
+
+    def _run_cut(self, run: dict[str, Any]) -> bool:
+        """The one alert of a run that a stopped process left behind; whether it could be raised."""
+        try:
+            from vector_trading.services.alert_check import scheduled_run_cut
+
+            ids = (str(run["bot_id"]), str(run["schedule_id"]))
+            scheduled_run_cut(self._alerts(), *ids, run["error"]["code"], str(run["run_id"]))
+        except Exception as exc:
+            _LOG.warning("the cut run %s raised no alert: %s", run["run_id"], type(exc).__name__)
+            return False
+        return True
 
     def report_lost(self, request: RunRequest, run_id: str, code: str) -> None:
         """The one alert of a run that failed, or a due time given up, because no turn started."""

@@ -285,9 +285,15 @@ weight to 0; fills at another price than that of the decision; infinite weights 
 | `LIV-R15` | Only reads are repeated, and only before the bar is claimed. After a wait a bar is decided only when it is the newest and at most two intervals old. |
 | `LIV-R16` | One account has one runner, however it was started, and the runner outlives the process that started it. |
 | `LIV-R19` | Without a live sign-in nothing is sent. The session waits, and goes on after the person signed in. |
+| `LIV-R20` | Each change to waiting, back or stopped tells the person once. |
 
 The code is that of [Spec 33](33_LIVE_CONNECTORS.md) sections 14.8 and 14.9. The tests of LIV-R6 and LIV-R16 are in
-`tests/cli/test_live_process.py`, the others in `tests/logic/test_live_session_rules.py`.
+`tests/cli/test_live_process.py`, that of LIV-R20 in `tests/python/test_live_alerts.py`, the others in
+`tests/logic/test_live_session_rules.py`.
+
+LIV-R20 draws the story of one session: waits of every reason and length, returns, restarts and an end, asked for or
+not, with a look at the clock at any moment between them. The real alert store then holds exactly the alerts that the
+table of [Spec 30](30_MOBILE_REMOTE.md) section 14.2 allows for that story, in its order.
 
 **The world.** `tests/logic/live_world.py` runs the real runner with its real state file, session journal, standing
 request and lock. The connector service, the decision, the dataset, the clock and the feed list are ports. A story

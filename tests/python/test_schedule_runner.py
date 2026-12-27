@@ -20,6 +20,8 @@ from typing import Any, Literal
 import pytest
 
 from vector_trading import _core
+from vector_trading.services.agent_events import AgentEvents
+from vector_trading.services.alert_check import scheduled_command_ended, scheduled_sign_in
 from vector_trading.services.alerts import AlertStore
 from vector_trading.services.bots import schedule_runner
 from vector_trading.services.bots._lock import FileLock
@@ -982,4 +984,254 @@ def test_a_turn_that_could_not_start_for_another_reason_raises_one_alert_and_is_
     _command_schedule(home, home / "marker").write_text("print('changed')\n")
     command = start_and_finish(Runner(home, Clock()), request(home, schedule_id="nightly"))
     assert command["status"] == "failed"
-    assert len(alerts_of(home)) == 1, "a command schedule has no turn"
+    subjects = [item["subject"] for item in alerts_of(home)]
+    assert subjects == [
+        "analyst: a scheduled command failed",
+        "analyst: a scheduled turn did not start",
+    ]
+
+
+# -- a command schedule and a run that was cut off tell the person (FINAL-5705) --------------------
+
+
+def only(items: list[dict[str, Any]]) -> dict[str, Any]:
+    assert len(items) == 1, items
+    return items[0]
+
+
+def order_row(home: Path, run: str, code: str | None, *, actor: str = "bot:analyst") -> None:
+    """The audit row of an order that a command of ``run`` sent; ``code`` when it was refused."""
+    root = home / "connectors"
+    root.mkdir(exist_ok=True)
+    row = {
+        "at": "2026-11-22T05:00:00.000Z",
+        "sent": True,
+        "actor": actor,
+        "schedule": "nightly",
+        "run": run,
+        "action": "submit",
+        "account": "fake:main",
+        "dry_run": False,
+        "client_order_id": "c-1",
+        "error": code and {"code": code, "message": "the venue said: order 991122 of 10.1.2.3"},
+    }
+    with (root / "fake-main.orders.jsonl").open("a", encoding="utf-8") as file:
+        file.write(json.dumps(row) + "\n")
+
+
+def events_of(home: Path) -> list[dict[str, Any]]:
+    path = load_settings({"VT_HOME": str(home)}).db_path
+    items = AgentEvents(home, path, Clock()).list()["items"]
+    return [item for item in items if item["type"] == "agent"]
+
+
+def run_command(home: Path, runner: Runner, code: str | None, **row: Any) -> dict[str, Any]:
+    """One run of the command schedule; the order it sent ended with ``code``."""
+    ask = request(home, schedule_id="nightly")
+    claim = runner.claim(ask.bot_id, 2)
+    started = runner.start(ask, claim)
+    order_row(home, started["run_id"], code, **row)
+    return runner.finish(ask, claim, started)
+
+
+def test_an_order_refused_in_a_command_schedule_is_one_alert(home: Path) -> None:
+    """The command itself ends well, so only the audit knows of it."""
+    _command_schedule(home, home / "marker")
+    runner = Runner(home, Clock())
+    assert run_command(home, runner, None)["status"] == "ok"
+    assert alerts_of(home) == []
+    final = run_command(home, runner, "ORDER_REJECTED")
+    assert (final["status"], final["error"]) == ("ok", None)  # the run says what it did before
+    alert = only(alerts_of(home))
+    assert (alert["kind"], alert["severity"], alert["count"]) == ("run_failed", "warning", 1)
+    assert alert["subject"] == "analyst: a scheduled order was refused"
+    assert "schedule nightly" in alert["message"]
+    assert (alert["ref"], alert["link"]) == (final["run_id"], "/bots/schedules")
+    assert {key: alert["details"][key] for key in ("run_kind", "bot", "schedule", "code")} == {
+        "run_kind": "schedule",
+        "bot": "analyst",
+        "schedule": "nightly",
+        "code": "ORDER_REJECTED",
+    }
+    for word in ("991122", "10.1.2.3", "fake:main"):  # no word of the venue and no account
+        assert word not in json.dumps(alert)
+    # Another bot's order in a run of the same name is not this run's.
+    run_command(home, runner, "ORDER_REJECTED", actor="bot:other")
+    assert alerts_of(home) == [alert]
+    assert run_command(home, runner, "INSUFFICIENT_FUNDS")["status"] == "ok"
+    assert [item["count"] for item in alerts_of(home)] == [2]  # the next run is news
+
+
+@pytest.mark.parametrize("status", ["failed", "timeout"])
+def test_a_command_schedule_that_ends_in_error_is_one_alert(home: Path, status: str) -> None:
+    script = _command_schedule(home, home / "marker")
+    if status == "failed":
+        script.write_text("print('changed')\n")
+        final = start_and_finish(Runner(home, Clock()), request(home, schedule_id="nightly"))
+        code = "COMMAND_CHANGED"
+    else:
+        code = "SCHEDULE_TIMEOUT"
+        final = {
+            "bot_id": "analyst",
+            "schedule_id": "nightly",
+            "run_id": "nightly.20261122T050000Z",
+            "status": status,
+            "error": {"code": code, "message": "/srv/private took 60 s"},
+        }
+        path = load_settings({"VT_HOME": str(home)}).db_path
+        for _ in range(2):  # told once, however often the end is learned
+            assert scheduled_command_ended(AlertStore(path, Clock()), home, final)
+    assert final["status"] == status
+    alert = only(alerts_of(home))
+    assert alert["subject"] == "analyst: a scheduled command failed"
+    assert (alert["count"], alert["details"]["code"]) == (1, code)
+    assert f"The error is {code}. Read its run log on the PC." in alert["message"]
+    assert "private" not in alert["message"]
+    assert events_of(home) == []  # one row, not two
+
+
+def test_a_cancelled_command_and_one_that_waits_for_a_code_raise_nothing_more(home: Path) -> None:
+    store = AlertStore(load_settings({"VT_HOME": str(home)}).db_path, Clock())
+    run = {
+        "bot_id": "analyst",
+        "schedule_id": "nightly",
+        "run_id": "nightly.20261122T050000Z",
+        "status": "failed",
+    }
+    order_row(home, "nightly.20261122T050000Z", "ORDER_REJECTED")
+    cancelled = {**run, "error": {"code": "CANCELLED", "message": "x"}}
+    assert scheduled_command_ended(store, home, cancelled) is False
+    assert alerts_of(home) == []
+    skipped = {**run, "run_id": "nightly.20261123T050000Z", "status": "skipped", "error": None}
+    assert scheduled_command_ended(store, home, skipped) is False
+    scheduled_sign_in(store, "dnse:main", "SANDBOX", "DNSE", "nightly.20261124T050000Z")
+    waits = {
+        **run,
+        "run_id": "nightly.20261124T050000Z",
+        "error": {"code": "SCHEDULE_FAILED", "message": "x"},
+    }
+    assert scheduled_command_ended(store, home, waits) is True  # it was told
+    assert [item["kind"] for item in alerts_of(home)] == ["needs_sign_in"]
+    another = {**waits, "run_id": "nightly.20261125T050000Z"}
+    assert scheduled_command_ended(store, home, another) is True
+    assert [item["kind"] for item in alerts_of(home)] == ["run_failed", "needs_sign_in"]
+
+
+@pytest.mark.parametrize("kind", ["agent", "command"])
+def test_a_run_cut_off_by_a_restart_is_told_once(
+    home: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    schedule = "daily" if kind == "agent" else "nightly"
+    if kind == "agent":
+        add_schedule(home)
+    else:
+        _command_schedule(home, home / "marker")
+    line = {**running_line(f"{schedule}.20261122T050000Z"), "schedule_id": schedule, "kind": kind}
+    ScheduleStore(home, Clock()).append_run(line)
+    real = ScheduleStore.append_run
+
+    def dies(self: Any, record: Any) -> Any:
+        raise KeyboardInterrupt
+
+    # The server is stopped again between the alert and the line that ends the run ...
+    monkeypatch.setattr(ScheduleStore, "append_run", dies)
+    with pytest.raises(KeyboardInterrupt):
+        Runner(home, Clock()).repair()
+    monkeypatch.setattr(ScheduleStore, "append_run", real)
+    # ... so the next start finds the run a second time, and the one after it finds none.
+    assert [Runner(home, Clock()).repair() for _ in range(2)] == [1, 0]
+    alert = only(alerts_of(home))
+    assert alert["subject"] == "analyst: a scheduled run did not finish"
+    assert (alert["kind"], alert["severity"], alert["count"]) == ("run_failed", "warning", 1)
+    assert (alert["ref"], alert["details"]["code"]) == (
+        f"{schedule}.20261122T050000Z",
+        "SCHEDULE_INTERRUPTED",
+    )
+    assert events_of(home) == []
+
+
+@pytest.mark.parametrize("began", [True, False])
+def test_the_words_of_a_run_without_an_end_are_true_whether_it_began_or_not(
+    home: Path, began: bool
+) -> None:
+    """vth stopped in the middle of a turn, or after its running line and before the turn began."""
+    add_schedule(home)
+    turns: list[str] = []
+
+    def spawn(*_: Any) -> Any:
+        turns.append("began")
+        raise KeyboardInterrupt
+
+    runner = Runner(home, Clock(), spawn=spawn)
+    claim = runner.claim("analyst", 1)
+    assert claim is not None
+    asked = request(home)
+    started = runner.start(asked, claim)
+    if began:
+        with pytest.raises(KeyboardInterrupt):
+            runner.finish(asked, claim, started)
+    else:
+        claim.slot_lock.release()
+        claim.bot_lock.release()
+    assert turns == ["began"] * began
+    assert Runner(home, Clock()).repair() == 1
+    alert = only(alerts_of(home))
+    assert alert["subject"] == "analyst: a scheduled run did not finish"
+    assert alert["message"] == (
+        "vth serve or the PC stopped before the run of bot analyst in schedule daily ended. "
+        "The run was cut off, or it had not begun yet. vth does not run it again: look at what it "
+        "did before you run it yourself."
+    )
+
+
+def test_a_run_whose_due_time_was_not_moved_on_is_no_cut_run(home: Path) -> None:
+    """The process ended after the running line and before the due time was moved on. No turn began,
+    and the next tick starts one for the same due time: an alert would be false (AGT-R5)."""
+    add_schedule(home)
+    store = ScheduleStore(home, Clock())
+    due = store.get("analyst", "daily")["state"]["next_run_at"]
+    assert due is not None
+    store.append_run({**running_line("daily.20261122T050000Z"), "due_at": due})
+    assert Runner(home, Clock()).repair() == 1
+    assert alerts_of(home) == []
+    # The same line once the due time was moved on, and a run that a person started.
+    store.append_run({**running_line("daily.20261122T060000Z"), "due_at": DUE})
+    assert store.get("analyst", "daily")["state"]["next_run_at"] != DUE
+    by_hand = {**running_line("daily.20261122T070000Z"), "due_at": due, "trigger": "manual"}
+    store.append_run(by_hand)
+    assert Runner(home, Clock()).repair() == 2
+    assert [item["count"] for item in alerts_of(home)] == [2]
+
+
+def raises(call: Callable[[], Any]) -> bool:
+    try:
+        call()
+    except OSError:
+        return True
+    return False
+
+
+@pytest.mark.parametrize("how", ["repair", "finish"])
+def test_an_alert_that_cannot_be_written_never_stops_the_runner(
+    home: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, how: str
+) -> None:
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("no space for /srv/private")
+
+    _command_schedule(home, home / "marker").write_text("print('changed')\n")
+    runner = Runner(home, Clock())
+    monkeypatch.setattr(Runner, "_alerts", broken)
+    if how == "repair":
+        line = {
+            **running_line("nightly.20261122T050000Z"),
+            "schedule_id": "nightly",
+            "kind": "command",
+        }
+        ScheduleStore(home, Clock()).append_run(line)
+        assert not raises(runner.repair)
+        assert last_run(home)["error"]["code"] == "SCHEDULE_INTERRUPTED"
+    else:
+        assert not raises(lambda: start_and_finish(runner, request(home, schedule_id="nightly")))
+        assert last_run(home)["error"]["code"] == "COMMAND_CHANGED"
+    assert "raised no alert: OSError" in caplog.text and "private" not in caplog.text
+    assert [item["kind"] for item in events_of(home)] == ["failed"]  # the event tells it then

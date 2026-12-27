@@ -90,6 +90,9 @@ MOMENTS: dict[str, tuple[str, ...]] = {
     "sleep": DEATHS,
 }
 READS = ("account", "find")
+#: How often a session may ask whether it should stop before time moves: far more than any story needs.
+#: A session that goes round without a pause is stopped then, and :meth:`World.play` fails.
+SPINS = 20_000
 
 
 class Died(BaseException):
@@ -107,6 +110,7 @@ class Story(NamedTuple):
     out: tuple[tuple[int, int], ...] = ()
     step: int = 600  # the shortest sleep: a busy PC wakes late
     down: int = 120  # how long a dead process stays away
+    feed: bool = True  # whether ``vth data follow --list`` shows the feed at work
 
 
 class Event(NamedTuple):
@@ -164,6 +168,8 @@ class World:
         self.book = Book()
         self.dead = False
         self.stop: dict[str, Any] | None = None
+        self._asked = (0.0, 0)  # how often the session asked for a stop at that time
+        self.spins = False
 
     # -- time --
 
@@ -179,7 +185,10 @@ class World:
 
     @property
     def cancelled(self) -> bool:
-        return self.book.now >= self.end
+        at, count = self._asked
+        self._asked = (self.book.now, count + 1 if at == self.book.now else 1)
+        self.spins = self.spins or self._asked[1] >= SPINS
+        return self.spins or self.book.now >= self.end
 
     def newest(self, now: float | None = None) -> int:
         """The newest bar of the dataset at that time."""
@@ -319,6 +328,7 @@ class World:
                         self.stop = self.attempt()["stop"]
                     except Died:
                         self.dead = False
+                assert not self.spins, f"the session goes round, no time passes: {self.story}"
                 if self.stop is not None:
                     self.stop = (Files(self.home, REF).read() or EMPTY)["stop"]
                     return self
@@ -496,7 +506,8 @@ def ports_of(world: World) -> Iterator[None]:
     def panel(settings: Any, dataset: str) -> Any:
         return SimpleNamespace(interval="60m", end=moment(world.newest() * HOUR))
 
-    rows = {"running": True, "items": [{"dataset": "feed", "state": "running"}]}
+    state = "running" if world.story.feed else "stopped"
+    rows = {"running": True, "items": [{"dataset": "feed", "state": state}]}
     patches: list[tuple[Any, str, Any]] = [
         (live_session_base, "write_synced", write_synced),
         (Journal, "append", write_line),

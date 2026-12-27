@@ -88,6 +88,8 @@ rule = settings(
     suppress_health_check=[HealthCheck.too_slow, HealthCheck.data_too_large],
 )
 
+#: How often a session may ask for a stop before the time of :meth:`World.play` moves.
+SPINS = 20_000
 KEY = "binance-demo:main"
 HOUR = timedelta(hours=1)
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
@@ -139,6 +141,17 @@ class World:
         self.events: list[tuple[str, dict[str, Any]]] = []
         self.thread: threading.Thread | None = None
         self.outcome: Any = None
+        self._asked = (self.ahead, 0)  # how often the session of ``play`` asked at that time
+        self.spins = False
+
+    def left(self) -> bool:
+        """Whether the caller is gone. In :meth:`play` time moves by a sleep only, so a session that
+        goes round without one would never end: it is stopped here, and :meth:`play` fails."""
+        if self.story is not None:
+            at, count = self._asked
+            self._asked = (self.ahead, count + 1 if at == self.ahead else 1)
+            self.spins = self.spins or self._asked[1] >= SPINS
+        return self.gone or self.spins
 
     def clock(self) -> datetime:
         return self.now + self.ahead
@@ -253,7 +266,7 @@ class World:
             self.service,
             cancel=self.cancel,
             emit=lambda name, payload: self.events.append((name, payload)),
-            gone=lambda: self.gone,
+            gone=self.left,
             clock=self.clock,
             monotonic=self.monotonic,
             sleep=self.sleep,
@@ -341,9 +354,11 @@ class World:
         self.story = {at(moment): act for moment, act in story}
         self.story[at(end)] = self.cancel.cancel
         try:
-            return self.run(**{"poll": 60.0, **changes})
+            ended = self.run(**{"poll": 60.0, **changes})
         finally:
             self.story = None
+        assert not self.spins, "the session goes round and no time passes"
+        return ended
 
     def told(self) -> list[tuple[str, str | None]]:
         """The kinds and reasons (or codes) of the changes that the session told."""
@@ -1692,6 +1707,16 @@ def test_a_venue_that_stays_away_for_a_day_ends_the_session(world: World) -> Non
     # The first bar comes at 00:02, and the first read of its account fails then.
     assert at("24:02") <= live_session._parse(ended["stopped_at"]) <= at("24:30")
     assert world.sends() == [] and world.told()[-1] == ("stopped", "LIVE_SESSION_FAILING")
+
+
+def test_a_session_that_goes_round_without_time_fails_by_an_assertion(world: World) -> None:
+    """The bound of :meth:`World.play`: here a pause takes no time, so the end never comes."""
+    world.on_request = down(world)
+    world._pass = lambda seconds: None  # type: ignore[method-assign]
+    world.now = at("00:02")
+    world.bars.append(at("00:00"))
+    with pytest.raises(AssertionError, match="no time passes"):
+        world.play("00:55")
 
 
 @pytest.mark.parametrize(

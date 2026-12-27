@@ -583,6 +583,24 @@ is sent anywhere, and nothing reads it to decide an order.
   link in place of the journal is followed. The lock is `msvcrt` (section 5.6). Not run on
   Windows; a test runs the journal with `os.pread` and `os.fchmod` removed.
 
+**Orders without a result (CCR-33-16).** The send journal (section 5.6) gets an order's line before the
+venue does, and the order audit its row after the venue answered. A process that ends between the two
+leaves a line without a row. `vth connectors orders` lists each such order under `unknown`, oldest first:
+the time of its line, the id, symbol, side, type, quantity, limit price and value the journal holds, and
+its `state`:
+
+- `result unknown`, with a note that names the open orders, `vth connectors fills` and `vth live status`;
+- the `result` of its `settled` line (`at_venue`, `not_at_venue`, `day_over` or `by_person`) when the
+  session journal has one (section 5.6), with `settled_at` and the venue's order id.
+
+Only a row of the send itself counts as its row: a dry run, a refusal or a cancel of the same id does not
+hide the order. An order that another process is sending at that moment is listed too, until its answer is
+written. The journal is read before the audit, so an order that ends between the two reads is not listed.
+It is a read of three local files: no audit row, no file, no lock, and no request besides that for the open
+orders. `history`, its order, the counts and the caps stay as they were. When the send journal is missing or
+damaged, the list is that of the audit alone and `notes` says that the journal could not be read; an account
+that never sent an order has no journal. With `--open`, `unknown` and `notes` are empty.
+
 ### 5.8 A sandbox without market data (CCR-33-9)
 
 A venue's sandbox may serve no market data. A connector says so for a symbol with
@@ -884,6 +902,7 @@ output.
 | CCR-33-13 | Sections 6, 7, 9, 14.7 and the new 14.11 ([D-148](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1189): the core decides who may order. A fixed table names the connectors that may submit, cancel or be enabled and the package of each, proved by its install; any other connector reads. New reason `orders_refused` and check `order_right`; `okx-sandbox` and `bybit-sandbox` need `live_enabled`; the core creates every connector's HTTP client; `Capabilities.supports_orders` (default true, written only when false) and behaviour 31; a plugin that cannot load is listed with `error`. The caps, the valuation, the send journal and the signatures do not change; no contract revision bump. | Spec 33 |
 | CCR-33-14 | Sections 5.3, 6 and 14.9 ([D-146](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1206): an order without a known result is settled with the venue by reading. A connector gains the optional read `find_order` (the `FindsOrders` protocol), the service `ConnectorService.find_order`, and `ORDER_UNKNOWN` the detail `reason`; `services/live_settle.py` writes the `settled` lines of the session journal and is the first to give `LIVE_SESSION_UNSETTLED`. `submit`, `cancel`, the guard, the caps, the send journal and the audit do not change; no contract revision bump. | Spec 33 |
 | CCR-33-15 | Sections 5.3 and 5.7 (#1268): an order keeps the core's id when its venue got a shorter one. A connector may set `names_by_client_id = True`; `remember_orders` then gives it every order this home handed over, also one without an answer, whose venue id is empty. Binance and OKX do. The ids that are sent, `submit`, `cancel`, the send journal, the caps and the stored fills do not change; no new request and no contract revision bump. | Spec 33 |
+| CCR-33-16 | Section 5.7 (#1216): `vt.connectors.orders.v1` gains the keys `unknown`, the orders with a line in the send journal and no row of their send in the order audit, and `notes`. The other keys, `submit`, `cancel`, the audit, the caps, the duplicate check and both journals do not change; no new request and no contract revision bump. | Spec 33 |
 
 ## 13. Checklist
 
@@ -1390,13 +1409,15 @@ gives the first one yet:
 A session tells its caller of each change with one value: `Change(kind, account, at, message, code,
 reason)`, where `kind` is `waiting`, `back` or `stopped`. `start(..., on_change=...)` hands them over in order,
 from a thread of its own: a callback that fails or hangs does not touch the session. A longer wait for the
-same reason is one change.
+same reason is one change. The runner hands each change to `services/live_alerts.py`, which tells the person
+once ([Spec 30](30_MOBILE_REMOTE.md) section 14).
 
 **The rules.** `LIV-R1` to `LIV-R5` (14.8) stay as they are. "Table" is a test over every case, "property"
 one over drawn cases, their number from `LOGIC_CASES`. The tests of `LIV-R7` to `LIV-R9` are in
 `tests/python/test_live_state.py`, those of `LIV-R6` and `LIV-R16` in `tests/cli/test_live_process.py`, those of
 `LIV-R11` to `LIV-R13` in `tests/logic/test_live_settle_rules.py`, and those of `LIV-R10`, `LIV-R14`, `LIV-R15` and
-`LIV-R19` in `tests/logic/test_live_session_rules.py` ([Spec 43](43_LOGIC_PROOF.md) sections 3.8 and 3.11).
+`LIV-R19` in `tests/logic/test_live_session_rules.py`, and that of `LIV-R20` in
+`tests/python/test_live_alerts.py` ([Spec 43](43_LOGIC_PROOF.md) sections 3.8 and 3.11).
 
 | ID | Rule | Allowed | Refused | Check | State |
 |---|---|---|---|---|---|
@@ -1414,7 +1435,7 @@ one over drawn cases, their number from `LOGIC_CASES`. The tests of `LIV-R7` to 
 | `LIV-R17` | A session comes back only while its request says `running` and it crashed fewer than 5 times in 60 minutes. | 4 crashes in 60 min: it comes back | the 5th crash in 60 min: it comes back; or a request `stopped`: it comes back | property: `test_liv_r17_when_a_session_comes_back` | planned, FINAL-5706 (#1210) |
 | `LIV-R18` | After `live stop` has answered, no runner of that request sends anything, also when a comeback was under way. | stop at 10:00:00.000, comeback begins at 10:00:00.001: 0 orders | the comeback takes the lock and decides a bar | property with crashes: `test_liv_r18_stop_wins_over_a_comeback` | planned, FINAL-5706 (#1210) |
 | `LIV-R19` | Without a live sign-in nothing is sent. The session waits, and goes on after the person signed in. | token ends 16:30, code entered 16:45: waiting 15 min, 0 orders, then the next bar is decided | an order at 16:31; or the session is over at 16:30 | property: `test_liv_r19_no_sign_in_no_order` | built, FINAL-5704 (#1208) |
-| `LIV-R20` | Each change to waiting, back or stopped tells the person once. | venue away 10:00 to 10:12: one waiting alert at 10:05, one back alert | 12 minutes with 8 failed reads: 8 alerts; or a stop without an alert | property: `test_liv_r20_one_alert_for_each_change` | planned, FINAL-5705 (#1209) |
+| `LIV-R20` | Each change to waiting, back or stopped tells the person once. | venue away 10:00 to 10:12: one waiting alert at 10:05, one back alert | 12 minutes with 8 failed reads: 8 alerts; or a stop without an alert | property: `test_liv_r20_one_alert_for_each_change` | built, FINAL-5705 (#1209) |
 | `LIV-R21` | On a venue without MARKET orders the session sends LIMIT at the bar's close, a BUY rounded up to the tick and a SELL down. The value at that price is within every cap. | close 25,040, tick 100, qty 100, cap 2,510,000: BUY LIMIT 25,100, value 2,510,000: sent | the same with cap 2,509,999: sent; or BUY at 25,000 | property: `test_liv_r21_the_price_and_the_cap` | planned, FINAL-5708 (#1212) |
 | `LIV-R22` | A new bar is decided only when every earlier order of the runner is final. An open one is cancelled once, and the bar is skipped when it is still open. | open BUY 100, cancel, `CANCELED`: position 0 is read, the bar is decided | cancel sent, order still `NEW`: the bar is decided | property: `test_liv_r22_no_order_rests_under_a_new_decision` | planned, FINAL-5708 (#1212) |
 | `LIV-R23` | Only a live session on a proved demo account uses this price. `live run` keeps its orders. | session on `dnse-sandbox`: LIMIT | `live run` on any account sends a LIMIT; or a live account does | table: `test_liv_r23_live_run_is_unchanged` | planned, FINAL-5708 (#1212) |

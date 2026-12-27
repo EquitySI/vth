@@ -473,9 +473,16 @@ order without a `limit_price` has no trusted price either, but `constraints` ref
 
 ### 4.42 `vt.connectors.orders.v1`
 
-`{key: str, open_orders: list[OrderState], history: list[AuditRow]}`. `open_orders` is what the venue
+`{key: str, open_orders: list[OrderState], history: list[AuditRow], unknown: list[UnknownOrder], notes: list[str]}`. `open_orders` is what the venue
 reports as open (`PENDING`, `NEW`, `PARTIALLY_FILLED`, `UNKNOWN`); `history` is the account's order
 audit, oldest first, and is empty with `--open`.
+
+`unknown` holds the orders that vth handed to the venue without writing an answer, oldest first, and is
+empty with `--open`. `UnknownOrder` is `{at: dt, client_order_id: str, state: str, symbol: str?, side: str?, type: str?, qty: str?, limit_price: str?, order_value: str?, venue_order_id: str?, settled_at: dt?}`.
+`state` is `result unknown`, or what a live session settled later: `at_venue`, `not_at_venue`,
+`day_over` or `by_person`; `settled_at` and `venue_order_id` come from there and are null before.
+`notes` are plain sentences: how to find out the result, and that the send journal could not be read when
+it is missing or damaged.
 
 ### 4.43 `vt.connectors.fills.v1`
 
