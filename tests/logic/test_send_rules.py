@@ -3,14 +3,24 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
-from collections.abc import Iterator
+import selectors
+from collections.abc import Awaitable, Iterator
+from contextlib import contextmanager
 from decimal import Decimal
-from typing import Any
+from typing import Any, ClassVar, NamedTuple, TypeVar
 
 import pytest
 
-from logic.caps_cases import RUN, SYMBOL, TARGET, Desk
+from logic.caps_cases import RUN, SYMBOL, TARGET, Desk, Venue
+from logic.every import Drawn, drawn, every
+from logic.exec_cases import Case
+from vector_trading.connectors import account_files
+from vector_trading.connectors.errors import ConnectorError
+from vector_trading.services.bots._lock import FileLock
+
+T = TypeVar("T")
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -47,3 +57,217 @@ def test_send_r1_a_note_with_a_line_break_of_any_kind_gets_the_first_answer_agai
         ] * 2
     finally:
         desk.close()
+
+
+# -- SEND-R3: the wait -------------------------------------------------------------------------------
+
+
+class QuickSelector(selectors.DefaultSelector):
+    """Time moves only when the event loop would wait: 45 seconds take no time."""
+
+    now = 0.0
+
+    def select(self, timeout: float | None = None) -> Any:
+        assert timeout is not None, "the story waits for ever"
+        self.now += timeout
+        return super().select(0)
+
+
+class QuickLoop(asyncio.SelectorEventLoop):
+    def __init__(self) -> None:
+        self.clock = QuickSelector()
+        super().__init__(self.clock)
+
+    def time(self) -> float:
+        return self.clock.now
+
+
+class SlowVenue(Venue):
+    """Takes its time over the order ahead and notes when each order reached it."""
+
+    slow: ClassVar[dict[str, float]] = {}
+    reached: ClassVar[dict[str, float]] = {}
+
+    async def submit(self, order: Any) -> Any:
+        type(self).reached[order.client_order_id] = asyncio.get_running_loop().time()
+        await asyncio.sleep(type(self).slow.get(order.client_order_id, 0))
+        return await super().submit(order)
+
+
+class Said(NamedTuple):
+    """What became of a call: its answer, and when it began and ended."""
+
+    word: str
+    began: float
+    ended: float
+    details: dict[str, Any]
+
+
+class Queue:
+    """One service on a quick clock, an order ahead, and another process that holds the lock."""
+
+    def __init__(self, limit: float) -> None:
+        self.desk = Desk(SlowVenue)
+        self.desk.caps(max_order_value=Decimal(100))
+        self.loop = QuickLoop()
+        self.service = self.desk.service
+        self.service._monotonic, self.service._lock_wait = self.loop.time, limit
+        self.venue = self.desk.venue
+        self.venue.slow, self.venue.reached = {}, {}  # type: ignore[attr-defined]
+        self.other = FileLock(account_files.lock_file(self.service.root, "fake", "main"))
+
+    async def call(self, work: Awaitable[Any]) -> Said:
+        began, details = self.loop.time(), {}
+        try:
+            done = await work
+            word = "sent" if "ack" in done else "cancelled"
+        except ConnectorError as error:
+            word, details = error.code, error.details
+        return Said(word, began, self.loop.time(), details)
+
+    async def submit(self, name: str, watched: bool = False) -> Said:
+        """``watched`` as from a client over HTTP: the service asks whether it has left."""
+        gone = (lambda: False) if watched else None
+        call = self.service.submit(TARGET, order(name), dry_run=False, abandoned=gone)
+        return await self.call(call)
+
+    async def cancel(self, name: str) -> Said:
+        return await self.call(self.service.cancel(TARGET, name))
+
+    async def hold(self, seconds: float) -> None:
+        """Another process has the account for so long, from now on."""
+        if seconds:
+            assert self.other.try_acquire()
+            await asyncio.sleep(seconds)
+            self.other.release()
+
+    def run(self, story: Awaitable[T]) -> T:
+        try:
+            return self.loop.run_until_complete(story)
+        finally:
+            self.other.release()
+
+    def close(self) -> None:
+        self.desk.close()
+        self.loop.close()
+
+
+@contextmanager
+def queue(limit: float = 30.0) -> Iterator[Queue]:
+    made = Queue(limit)
+    try:
+        yield made
+    finally:
+        made.close()
+
+
+LIMIT, POLL = 500, 50  # milliseconds; a poll of the lock is as in the code
+
+
+def wait_case(rng: Drawn) -> Case:
+    """An order ahead that starts first and is slow, and another process that has the lock."""
+    near = (0, 0, LIMIT - POLL, LIMIT - 1, LIMIT, LIMIT + 1, LIMIT + POLL, 4 * LIMIT)
+    return {
+        "ahead": rng.choice((None, 0, 1, 120, LIMIT - 120, LIMIT)),
+        "slow": rng.choice((*near, rng.randint(0, 2 * LIMIT))),
+        "held": rng.choice((*near, rng.randint(0, 2 * LIMIT))),
+        "watched": rng.choice((False, True)),
+    }
+
+
+#: One order waits 45 s in the queue of its process: before the fix it was sent after them.
+QUEUED = {"ahead": 0, "slow": 90 * LIMIT, "held": 0, "watched": False}
+#: Half of the limit in the queue and the other half at the lock, and a little more.
+SHARED = {"ahead": 250, "slow": 0, "held": 2 * LIMIT, "watched": True}
+
+
+@every(drawn(wait_case), QUEUED, SHARED)
+def test_send_r3_one_wait_covers_the_queue_of_the_process_and_the_lock(case: Case) -> None:
+    line = WAITS[0]
+    line.desk.number += 1
+    first, second = f"ahead-{line.desk.number}", f"behind-{line.desk.number}"
+    line.venue.slow = {first: case["slow"] / 1000}  # type: ignore[attr-defined]
+    line.venue.reached.clear()  # type: ignore[attr-defined]
+    for path in (line.service.send_journal(TARGET).path, line.service.audit(TARGET).path):
+        path.unlink(missing_ok=True)
+    before = line.desk.writes()
+
+    async def story() -> tuple[Said | None, Said]:
+        other, ahead = asyncio.ensure_future(line.hold(case["held"] / 1000)), None
+        await asyncio.sleep(0)
+        if case["ahead"] is not None:
+            ahead = asyncio.ensure_future(line.submit(first))
+            await asyncio.sleep(case["ahead"] / 1000)
+        behind = await line.submit(second, case["watched"])
+        await other
+        return (None if ahead is None else await ahead), behind
+
+    held_until = line.loop.time() + case["held"] / 1000
+    ahead, behind = line.run(story())
+    text = f"SEND-R3 {case}: {behind}, ahead {ahead}"
+    free = max(held_until, 0.0 if ahead is None else ahead.ended)  # both locks from then on
+    waited, tick = behind.ended - behind.began, 2.1 * POLL / 1000
+    if behind.word == "sent":
+        start = line.venue.reached[second]  # type: ignore[attr-defined]
+        assert start - behind.began <= LIMIT / 1000 + 1e-6, f"{text}: sent after the limit"
+    else:
+        assert behind.word == "CONNECTOR_RATE_LIMITED", text
+        assert behind.details["retry_after"] == 1, text
+        assert second not in line.venue.reached, text  # type: ignore[attr-defined]
+        assert LIMIT / 1000 - 1e-6 <= waited <= LIMIT / 1000 + tick, f"{text}: refused in time"
+        assert free >= behind.began + LIMIT / 1000 - tick, f"{text}: the account was free"
+        rows = [
+            row for row in line.service.audit(TARGET).read() if row["client_order_id"] == second
+        ]
+        assert [(row["sent"], row["error"]["code"]) for row in rows] == [
+            (False, "CONNECTOR_RATE_LIMITED")
+        ], text
+        assert line.run(line.submit(second)).word == "sent", f"{text}: the id is not free"
+    sent = 1 + (ahead is not None and ahead.word == "sent")
+    assert line.desk.writes() - before == sent, text
+
+
+WAITS: list[Queue] = []
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _waits() -> Iterator[None]:
+    with queue(LIMIT / 1000) as line:
+        WAITS.append(line)
+        yield
+        WAITS.remove(line)
+
+
+@pytest.mark.parametrize("watched", [False, True])
+@pytest.mark.parametrize(("ahead", "word"), [(29.9, "sent"), (30.1, "CONNECTOR_RATE_LIMITED")])
+def test_send_r3_an_order_waits_30_seconds_behind_another_one(
+    ahead: float, word: str, watched: bool
+) -> None:
+    with queue() as line:
+        line.venue.slow = {"a": ahead}  # type: ignore[attr-defined]
+
+        async def story() -> tuple[Said, Said]:
+            first = asyncio.ensure_future(line.submit("a"))
+            await asyncio.sleep(0)
+            return await line.submit("b", watched), await first
+
+        behind, first = line.run(story())
+        assert (first.word, behind.word) == ("sent", word)
+        assert line.desk.writes() == 1 + (word == "sent")
+
+
+def test_send_r3_a_cancel_waits_behind_a_slow_order_as_long_as_it_takes() -> None:
+    """An order that stays open is the riskier side, so a cancel keeps its place in the queue."""
+    with queue() as line:
+        assert line.run(line.submit("open")).word == "sent"
+        line.venue.slow = {"slow": 45.0}  # type: ignore[attr-defined]
+
+        async def story() -> Said:
+            slow = asyncio.ensure_future(line.submit("slow"))
+            await asyncio.sleep(0)
+            done = await line.cancel("open")
+            assert (await slow).word == "sent"
+            return done
+
+        done = line.run(story())
+        assert (done.word, round(done.ended - done.began)) == ("cancelled", 45)
