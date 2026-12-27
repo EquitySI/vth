@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
-from order_double import InstalledPackage, sync
+from order_double import InstalledPackage, order_double, sync
 from stream_double import CREDS, KEY, T0, Desk, settle
 from websockets.asyncio import server as ws_server
 
@@ -43,7 +43,6 @@ from vector_trading.connectors.models import (
     StreamFault,
 )
 from vector_trading.connectors.service import ConnectorService
-from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
 
 SANDBOX = Environment.SANDBOX
 FAKE_URL = f"wss://{SANDBOX_STREAM_HOST}/v1/events"
@@ -239,10 +238,9 @@ async def test_the_address_is_checked_before_every_connection(tmp_path: Path) ->
 
 
 def test_a_demo_id_reaches_the_fixed_demo_host_alone() -> None:
-    class Named(DnseSandbox):
-        stream_hosts: ClassVar[Any] = {SANDBOX: ("stream.example.com",)}
-
-    for cls in (DnseSandbox, Named):
+    plain = order_double("dnse-sandbox", SANDBOX, stream_hosts={})
+    named = order_double("dnse-sandbox", SANDBOX, stream_hosts={SANDBOX: ("stream.example.com",)})
+    for cls in (plain, named):
         stream.require_stream_url(
             "dnse-sandbox", SANDBOX, cls, "wss://ws-sb-openapi.dnse.com.vn/v1/stream"
         )

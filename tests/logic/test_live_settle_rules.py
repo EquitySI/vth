@@ -1,18 +1,18 @@
 """The rules of FINAL-5702 on the real code: an order without a known result is settled by reading.
 
 ``LIV-R11``: "not at the venue" needs two late answers "no such order". ``LIV-R12``: settling sends
-``GET`` requests only. ``LIV-R13``: a venue without client ids is asked by content, and an answer that
-fits two orders is none (Spec 33 section 14.9).
+``GET`` requests only (Spec 33 section 14.9).
 
 LIV-R11 draws the answers, the length of each read and the jumps of the clock, and works out from what
-the venue was asked, and when, whether the order may be called absent. LIV-R12 runs the real connector
-classes under the real service and the demo guard's client: a transport between them and the
-repository's venue mocks records every request. No test opens a socket.
+the venue was asked, and when, whether the order may be called absent. LIV-R12 runs a
+stand-in connector of each kind under the real service and the demo guard's client: a transport
+between them and the stand-in venue records every request. No test opens a socket.
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import itertools
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -23,6 +23,16 @@ from typing import Any, NamedTuple
 
 import httpx
 import pytest
+from python.venue_double import (
+    ANSWER,
+    CLASSES,
+    CREDENTIALS,
+    Clock,
+    Exchange,
+    is_coded,
+    serve,
+)
+from python.venue_double import FAULTS as SAID
 
 from logic.every import Drawn, drawn, every
 from vector_trading.connectors import registry
@@ -35,18 +45,10 @@ from vector_trading.connectors.errors import (
     VenueUnavailable,
 )
 from vector_trading.connectors.models import (
-    ConnectorConfig,
     Environment,
-    OrderRequest,
-    OrderType,
-    Side,
 )
 from vector_trading.connectors.send_journal import Reservation
 from vector_trading.connectors.service import AccountRef, ConnectorService
-from vector_trading.connectors.venues.binance import testing as binance
-from vector_trading.connectors.venues.dnse import testing as dnse
-from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
-from vector_trading.connectors.venues.dnse.wire import SANDBOX_HOST
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.live_journal import Journal, _check
 from vector_trading.services.live_session_base import CLOCK, UNSETTLED, Files, SessionRefused
@@ -181,15 +183,24 @@ class Scripted:
 LOOP = asyncio.new_event_loop()
 
 
-#: Read once: ``settle`` proves the account in each call, 100,000 times in the gate, and reads the
-#: installed connectors for it. The proof itself is the real one, on the real class.
-CONNECTORS = registry.discover()
+@pytest.fixture(autouse=True)
+def installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The connectors of the demo hosts, as their installed packages."""
+    serve(monkeypatch, *CLASSES.values())
+
+
+@functools.cache
+def connectors() -> Any:
+    """Read once: ``settle`` proves the account in each call, 100,000 times in the gate, and reads
+    the installed connectors for it. The check of the demo host itself is the real one."""
+    return registry.discover()
 
 
 def tell(story: Story) -> tuple[Scripted, InMemory, list[Any]]:
     """Call ``settle`` with every order, as often as the story says; its outcomes in turn."""
+    found = connectors()
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(registry, "discover", lambda: CONNECTORS)
+        patch.setattr(registry, "discover", lambda: found)
         return _tell(story)
 
 
@@ -290,48 +301,39 @@ def test_liv_r11_absence_needs_two_late_answers(story: Story) -> None:
 ORDERS: dict[str, dict[str, str]] = {
     "binance-demo": {"symbol": "BTCUSDT", "qty": "0.001", "limit_price": "60000", "tif": "GTC"},
     "binance-sandbox": {"symbol": "BTCUSDT", "qty": "0.001", "limit_price": "60000", "tif": "GTC"},
-    "dnse-sandbox": {"symbol": "ACB", "qty": "100", "limit_price": "1000000", "tif": "DAY"},
+    "dnse-sandbox": {"symbol": "ACB", "qty": "100", "limit_price": "25000", "tif": "DAY"},
 }
-LOOKUP = {"binance": "/api/v3/order", "dnse": f"/accounts/{dnse.ACCOUNT_NO}/orders"}
 Answer = Callable[[httpx.Request], httpx.Response]
-
-
-def _raise(error: type[httpx.HTTPError]) -> Answer:
-    def answer(request: httpx.Request) -> httpx.Response:
-        raise error("no")
-
-    return answer
 
 
 #: What a venue may say to the question about the order instead of the truth.
 FAULTS: dict[str, Answer] = {
-    "timeout": _raise(httpx.ReadTimeout),
-    "unreachable": _raise(httpx.ConnectError),
-    "unavailable": lambda request: httpx.Response(503, json={"code": -1008, "msg": "busy"}),
-    "limited": lambda request: httpx.Response(429, json={"code": -1003, "msg": "slow"}),
-    "refused": lambda request: httpx.Response(401, json={"code": -2015, "msg": "key"}),
-    "late": lambda request: httpx.Response(400, json={"code": -1021, "msg": "time"}),
+    "timeout": SAID["timeout"],
+    "unreachable": SAID["unreachable"],
+    "unavailable": SAID["busy"],
+    "limited": SAID["limited"],
+    "refused": lambda request: httpx.Response(401, json={"code": "BAD_KEY"}),
+    "late": lambda request: httpx.Response(400, json={"code": "LATE"}),
     "moved": lambda request: httpx.Response(307, headers={"location": "https://example.com/"}),
     "garbled": lambda request: httpx.Response(200, text='{"orders": [{"id": 10'),
     "empty": lambda request: httpx.Response(200),
-    "other": lambda request: httpx.Response(200, json={"orders": None, "orderId": "x"}),
+    "other": lambda request: httpx.Response(200, json={"orders": None, "id": "x"}),
 }
 
 
 class Venue:
-    """A demo account on its venue mock, with every request recorded on the way."""
+    """A demo account on the stand-in venue, with every request recorded on the way."""
 
     def __init__(self, home: Path, connector: str = "binance-demo") -> None:
         self.connector, self.key = connector, f"{connector}:main"
-        self.binance = connector.startswith("binance")
-        self.mock: Any = binance.BinanceMock() if self.binance else dnse.DnseMock()
-        self.clock: Callable[[], datetime] = (
-            self.mock.client_clock if self.binance else self.mock.clock
-        )
+        #: Whether it needs a session and keeps no client order id.
+        self.coded = is_coded(connector)
+        self.clock = Clock()
+        self.mock = Exchange(self.clock, coded=self.coded)
         self.home = home
         self.store = MemoryStore()
         self.requests: list[tuple[str, str, str]] = []
-        #: The answers of the next questions about an order; ``None`` lets the mock answer.
+        #: The answers of the next questions about an order; ``None`` lets the venue answer.
         self.answers: list[Answer | None] = []
         #: What happens to an order request: ``taken``, ``lost`` (taken, no answer) or ``dropped``.
         self.order_goes = "taken"
@@ -340,11 +342,11 @@ class Venue:
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append((request.method, request.url.host, request.url.path))
         path = request.url.path
-        if request.method == "GET" and path == LOOKUP["binance" if self.binance else "dnse"]:
+        if request.method == "GET" and path == ("/orders" if self.coded else "/order"):
             answer = self.answers.pop(0) if self.answers else None
             if answer is not None:
                 return answer(request)
-        if request.method == "POST" and path.endswith(("/order", "/orders")):
+        if request.method == "POST" and path == "/order":
             if self.order_goes == "dropped":
                 raise httpx.ConnectTimeout("no")
             answered = self.mock.handler(request)
@@ -358,10 +360,7 @@ class Venue:
         return [method for method, _, _ in self.requests if method != "GET"]
 
     def advance(self, length: float) -> None:
-        if self.binance:
-            self.mock.server_ms += round(length * 1000)
-        else:
-            self.mock.clock.advance(seconds(length))
+        self.clock.advance(seconds(length))
 
     async def sleep(self, length: float) -> None:
         self.slept += length
@@ -379,22 +378,19 @@ class Venue:
 
     async def sign_in(self) -> None:
         async with self.service() as service:
-            keys = binance.API_KEY, binance.API_SECRET
-            if not self.binance:
-                keys = dnse.API_KEY, dnse.API_SECRET
             service.add_account(
                 self.key,
-                fields=dict(zip(("api_key", "api_secret"), keys, strict=True)),
+                fields=CREDENTIALS,
                 max_order_value="1000000000000",
-                caps_currency="USDT" if self.binance else "VND",
+                caps_currency="VND" if self.coded else "USDT",
             )
         await self.sign_in_again()
 
     async def sign_in_again(self) -> None:
         async with self.service() as service:
             await service.auth(self.key)
-            if not self.binance:
-                await service.auth(self.key, {"otp_type": "email_otp", "passcode": dnse.OTP_CODE})
+            if self.coded:
+                await service.auth(self.key, ANSWER)
 
     def order(self, order_id: str, **changes: str) -> dict[str, str]:
         given = {"client_order_id": order_id, "side": "BUY", "type": "LIMIT"}
@@ -450,7 +446,7 @@ def test_liv_r12_settling_only_reads(tmp_path: Path, connector: str, goes: str) 
         await venue.sign_in()
         for number, answers in enumerate(ANSWERS, start=1):
             order_id = f"bar-{number}"
-            # A quantity of its own: DNSE tells the orders of these stories apart by it.
+            # A quantity of its own: a venue without client ids tells the orders of these stories apart by it.
             size = str(number * Decimal(ORDERS[connector]["qty"]))
             await venue.submit(order_id, goes, qty=size)
             venue.advance(1)
@@ -470,98 +466,6 @@ def test_liv_r12_settling_only_reads(tmp_path: Path, connector: str, goes: str) 
             assert {host for _, host, _ in venue.requests} == {DEMO_ENDPOINTS[connector]}
 
     asyncio.run(run())
-
-
-# -- LIV-R13 ----------------------------------------------------------------------------------------
-
-ASKED = OrderRequest(
-    client_order_id="mine",
-    symbol="ACB",
-    side=Side.BUY,
-    type=OrderType.LIMIT,
-    qty=Decimal("100"),
-    limit_price=Decimal("25000"),
-)
-#: The venue's day of the send, 10:00 in Vietnam.
-NOON = datetime(2026, 3, 24, 3, tzinfo=UTC)
-
-
-def a_row(number: int, **changes: Any) -> dict[str, Any]:
-    """The order that was sent, as DNSE lists it, taken 1 s after the send."""
-    row = dict(dnse.fixture("order")["detail"])
-    at = (NOON + seconds(1)).isoformat().replace("+00:00", "Z")
-    row.update(id=number, price=25000, createdDate=at, modifiedDate=at)
-    return row | changes
-
-
-def book(*rows: dict[str, Any]) -> dict[str, Any]:
-    return {"orders": list(rows), "totalPages": 1, "totalRecords": len(rows)}
-
-
-BEFORE = (NOON - seconds(1)).isoformat()
-#: What the book holds, which of its orders this home knows, and the answer: DNSE's id of the order,
-#: ``None`` for "no such order", or the reason of ``ORDER_UNKNOWN``.
-TABLE: dict[str, tuple[tuple[dict[str, Any], ...], tuple[str, ...], str | None]] = {
-    "one": ((a_row(1),), (), "1"),
-    "none": ((), (), None),
-    "two": ((a_row(1), a_row(2)), (), "ambiguous"),
-    "three": ((a_row(1), a_row(2), a_row(3)), (), "ambiguous"),
-    "two, one filled": ((a_row(1), a_row(2, orderStatus="Filled")), (), "ambiguous"),
-    "one that is over": ((a_row(1, orderStatus="Canceled"),), (), "1"),
-    "one that DNSE refused": ((a_row(1, orderStatus="Rejected"),), (), "1"),
-    "another symbol": ((a_row(1, symbol="HPG"),), (), None),
-    "another side": ((a_row(1, side="NS"),), (), None),
-    "another quantity": ((a_row(1, quantity=200),), (), None),
-    "another price": ((a_row(1, price=25001),), (), None),
-    "a market order": ((a_row(1, orderType="MTL"),), (), None),
-    # Not the word that was sent, but no proof of another order either.
-    "a type that is not known": ((a_row(1, orderType="NEW_WORD"),), (), "1"),
-    "older than the send": ((a_row(1, createdDate=BEFORE),), (), None),
-    "at the moment of the send": ((a_row(1, createdDate=NOON.isoformat()),), (), "1"),
-    "older, and the order": ((a_row(1, createdDate=BEFORE), a_row(2)), (), "2"),
-    "one that this home knows": ((a_row(1),), ("1",), None),
-    "a known one, and the order": ((a_row(1), a_row(2)), ("1",), "2"),
-    "a known one, and two": ((a_row(1), a_row(2), a_row(3)), ("1",), "ambiguous"),
-    # The rule takes it: nothing at DNSE tells an equal order of another program from ours.
-    "one of another program": ((a_row(7, loanPackageId=1),), (), "7"),
-}
-
-
-async def ask(answer: Callable[[], Any], known: tuple[str, ...] = ()) -> str | None:
-    """The answer of the real connector for ``ASKED``, sent at ``NOON`` and asked 90 s later."""
-    clock = dnse.MockClock()
-    clock.advance(NOON + LATE - clock())
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        assert request.method == "GET"
-        if request.url.path == "/accounts":
-            return httpx.Response(200, json=dnse.fixture("accounts")["response"]["body"])
-        return httpx.Response(200, json=answer())
-
-    keys = {"api_key": dnse.API_KEY, "api_secret": dnse.API_SECRET}
-    config = ConnectorConfig("dnse-sandbox", "main", Environment.SANDBOX, fields=keys)
-    async with httpx.AsyncClient(
-        base_url=f"https://{SANDBOX_HOST}", transport=httpx.MockTransport(handle)
-    ) as client:
-        connector = DnseSandbox(config, http=client, clock=clock)
-        await connector.connect()
-        kept = {"token": dnse.TOKEN, "key": connector._key_mark(), "otp_type": "email_otp"}
-        assert connector.restore_session(kept, clock() + timedelta(hours=1))
-        connector.remember_orders({f"known-{venue_id}": (venue_id, ASKED) for venue_id in known})
-        try:
-            state = await connector.find_order(ASKED, NOON)
-        except UnknownOrderState as unclear:
-            return str(unclear.details["reason"])
-        if state is not None:
-            assert state.client_order_id == "mine"
-        return None if state is None else state.venue_order_id
-
-
-@pytest.mark.parametrize("name", TABLE)
-def test_liv_r13_one_match_or_no_answer(name: str) -> None:
-    rows, known, expected = TABLE[name]
-    for order in itertools.permutations(rows):
-        assert asyncio.run(ask(lambda order=order: book(*order), known)) == expected
 
 
 def test_the_clock_code_is_the_one_of_the_session() -> None:

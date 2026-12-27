@@ -19,6 +19,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
+from venue_double import ANSWER, CLASSES, CREDENTIALS, Exchange, serve
 
 from vector_trading.cli.main import app as cli_app
 from vector_trading.connectors import install_proof, registry
@@ -37,18 +38,14 @@ from vector_trading.connectors.errors import AccountHalted, ConnectorConfigError
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import ConnectorConfig, Environment
 from vector_trading.connectors.service import ConnectorService
-from vector_trading.connectors.venues.binance.demo import BinanceDemo
-from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
-from vector_trading.connectors.venues.binance.testing import BinanceMock
-from vector_trading.connectors.venues.binance.testing import ContractCase as BinanceCase
-from vector_trading.connectors.venues.bybit.sandbox import BybitSandbox
-from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
-from vector_trading.connectors.venues.dnse.testing import ContractCase as DnseCase
-from vector_trading.connectors.venues.dnse.testing import DnseMock
-from vector_trading.connectors.venues.okx.sandbox import OkxSandbox
 from vector_trading.services.settings import demo_only_from, load_settings
 
 T0 = datetime(2026, 11, 24, 9, 0, tzinfo=UTC)
+#: The classes that the packages of the order table serve in these tests (``venue_double.serve``).
+BinanceDemo, BinanceSandbox, DnseSandbox, OkxSandbox, BybitSandbox = (
+    CLASSES[name]
+    for name in ("binance-demo", "binance-sandbox", "dnse-sandbox", "okx-sandbox", "bybit-sandbox")
+)
 CREDS = {"api_key": "public-key-1234", "api_secret": "secret-placeholder-0000"}
 LIMIT_BUY = {
     "client_order_id": "demo-1",
@@ -108,8 +105,8 @@ class LiveDnse(LiveBinance):
     base_urls: ClassVar[dict[Environment, str]] = {Environment.LIVE: "https://openapi.dnse.com.vn"}
 
 
-class LookAlike(BinanceSandbox):
-    """A class with a demo id from another module (the ``VT_CONNECTORS`` hook)."""
+class LookAlike(BinanceSandbox):  # type: ignore[misc, valid-type]
+    """A class with a demo id that no package ships (the ``VT_CONNECTORS`` hook)."""
 
     built: ClassVar[list[str]] = []
 
@@ -119,11 +116,11 @@ class LookAlike(BinanceSandbox):
 
 
 class Spoofed(LookAlike):
-    """The look-alike that also claims core's module and name."""
+    """The look-alike that also claims the module and the name of the package's class."""
 
 
 Spoofed.__module__ = BinanceSandbox.__module__
-Spoofed.__qualname__ = "BinanceSandbox"
+Spoofed.__qualname__ = BinanceSandbox.__qualname__
 
 
 class Recording(httpx.AsyncBaseTransport):
@@ -157,6 +154,7 @@ def _clean(monkeypatch: pytest.MonkeyPatch) -> None:
     LiveBinance.built.clear()
     LiveBinance.requests.clear()
     LookAlike.built.clear()
+    serve(monkeypatch, *CLASSES.values())
 
 
 def live_document(connector: str, account: str = "main", **changes: Any) -> AccountDocument:
@@ -194,9 +192,9 @@ def live_service(home: Path, *, demo: bool, store: MemoryStore | None = None) ->
 
 
 def binance_service(
-    home: Path, mock: BinanceMock, recording: list[str] | None = None, **kwargs: Any
+    home: Path, mock: Exchange, recording: list[str] | None = None, **kwargs: Any
 ) -> ConnectorService:
-    """The registry's own ``binance-sandbox`` behind the demo guard, over the Binance mock."""
+    """The registry's own ``binance-sandbox`` behind the demo guard, over the venue double."""
 
     def answer(request: httpx.Request) -> httpx.Response:
         if recording is not None:
@@ -206,7 +204,7 @@ def binance_service(
     return ConnectorService(
         home,
         store=kwargs.pop("store", MemoryStore()),
-        clock=mock.client_clock,
+        clock=mock.clock,
         monotonic=lambda: 0.0,
         demo_only=True,
         demo_transport=httpx.MockTransport(answer),
@@ -217,7 +215,7 @@ def binance_service(
 async def add_binance(service: ConnectorService) -> None:
     service.add_account(
         "binance-sandbox:demo",
-        fields=BinanceCase().credentials(),
+        fields=CREDENTIALS,
         max_order_value="1000",
         caps_currency="USDT",
     )
@@ -242,7 +240,7 @@ def assert_demo_refusal(error: BaseException) -> None:
 
 @sync
 async def test_dg01_binance_sandbox_sends_only_to_the_testnet(tmp_path: Path) -> None:
-    mock = BinanceMock()
+    mock = Exchange()
     urls: list[str] = []
     service = binance_service(tmp_path, mock, urls)
     await add_binance(service)
@@ -261,13 +259,13 @@ async def test_dg01_binance_sandbox_sends_only_to_the_testnet(tmp_path: Path) ->
     assert all(item["ok"] for item in sent["risk"]["checks"][:2])
     assert isinstance(transport, DemoTransport)
     assert urls and all(url.startswith(f"{BINANCE}/") for url in urls)
-    assert set(mock.hosts) == {"testnet.binance.vision"}
+    assert mock.hosts == {"testnet.binance.vision"}
     assert [item.method for item in mock.requests].count("POST") == 1
 
 
 @sync
 async def test_dg02_dnse_sandbox_sends_only_to_its_sandbox_host(tmp_path: Path) -> None:
-    mock = DnseMock()
+    mock = Exchange(coded=True)
     urls: list[str] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
@@ -284,14 +282,14 @@ async def test_dg02_dnse_sandbox_sends_only_to_its_sandbox_host(tmp_path: Path) 
     )
     service.add_account(
         "dnse-sandbox:demo",
-        fields=DnseCase().credentials(),
+        fields=CREDENTIALS,
         max_order_value="200000000",
         caps_currency="VND",
     )
     try:
         step = await service.auth("dnse-sandbox:demo")
         assert step["step"]["id"] == "otp"
-        await service.auth("dnse-sandbox:demo", DnseCase().answers()["otp"])
+        await service.auth("dnse-sandbox:demo", ANSWER)
         snapshot = await service.account_snapshot("dnse-sandbox:demo")
         sent = await service.submit("dnse-sandbox:demo", DNSE_BUY, dry_run=False)
         await service.cancel("dnse-sandbox:demo", DNSE_BUY["client_order_id"])
@@ -301,9 +299,8 @@ async def test_dg02_dnse_sandbox_sends_only_to_its_sandbox_host(tmp_path: Path) 
     assert "cash" in snapshot
     assert sent["ack"]["client_order_id"] == DNSE_BUY["client_order_id"]
     assert urls and all(url.startswith(f"{DNSE}/") for url in urls)
-    assert set(mock.hosts) == {"sb-openapi.dnse.com.vn"}
-    writes = [item.method for item in mock.requests if "/orders" in item.path]
-    assert (writes.count("POST"), writes.count("DELETE")) == (1, 1)
+    assert mock.hosts == {"sb-openapi.dnse.com.vn"}
+    assert [item.method for item in mock.writes] == ["POST", "DELETE"]
 
 
 @sync
@@ -311,11 +308,11 @@ async def test_a_stored_account_that_names_the_old_dnse_host_uses_the_new_one(
     tmp_path: Path,
 ) -> None:
     """No account document ever kept a base URL; one that carries it anyway is not steered by it."""
-    mock = DnseMock()
+    mock = Exchange(coded=True)
     stored = live_document(
         "dnse-sandbox",
         environment=Environment.SANDBOX,
-        fields=DnseCase().credentials(),
+        fields=CREDENTIALS,
         live_enabled=False,
     ).to_storage()
     assert "base_url" not in stored
@@ -335,7 +332,7 @@ async def test_a_stored_account_that_names_the_old_dnse_host_uses_the_new_one(
     finally:
         await service.aclose()
     assert step["step"]["id"] == "otp"
-    assert network.urls == [f"{DNSE}/accounts"]
+    assert network.urls == [f"{DNSE}/account"]
 
 
 @pytest.mark.parametrize("url", [DNSE_OLD, "https://openapi.dnse.com.vn"])
@@ -630,11 +627,11 @@ def test_the_two_binance_demo_connectors_do_not_stand_in_for_each_other() -> Non
             require_demo_endpoint(connector_id, Environment.SANDBOX, cls, url)
         assert_demo_refusal(caught.value)
 
-    class Copy(BinanceDemo):
-        """Core's class under another name, claiming core's module."""
+    class Copy(BinanceDemo):  # type: ignore[misc, valid-type]
+        """The package's class under another name, claiming its module."""
 
     Copy.__module__ = BinanceDemo.__module__
-    Copy.__qualname__ = "BinanceDemo"
+    Copy.__qualname__ = BinanceDemo.__qualname__
     with pytest.raises(AccountHalted):
         require_demo_endpoint("binance-demo", Environment.SANDBOX, Copy, BINANCE_DEMO)
     with pytest.raises(AccountHalted):
@@ -751,10 +748,10 @@ def test_dg13_a_look_alike_class_is_refused(
 async def test_dg13_a_class_registered_through_vt_connectors_is_refused(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
 ) -> None:
-    """With core's own half out of the way, the ``VT_CONNECTORS`` class owns the demo id."""
-    others = tuple(cls for cls in registry._builtins() if cls is not BinanceSandbox)
+    """Without the row's package the ``VT_CONNECTORS`` class owns the demo id."""
+    others = [cls for cls in CLASSES.values() if cls is not BinanceSandbox]
     monkeypatch.setattr(registry, "_REGISTRY", {})
-    monkeypatch.setattr(registry, "_builtins", lambda: others)
+    serve(monkeypatch, *others)
     monkeypatch.setenv("VT_CONNECTORS", f"{__name__}:{name}")
     assert registry.discover()[("binance-sandbox", Environment.SANDBOX)].__name__ == name
 
@@ -784,14 +781,14 @@ async def test_dg13_a_class_registered_through_vt_connectors_is_refused(
 async def test_dg14_an_account_flipped_to_live_is_refused_right_before_the_send(
     tmp_path: Path,
 ) -> None:
-    mock = BinanceMock()
+    mock = Exchange()
     store = MemoryStore()
     flipped: list[str] = []
     urls: list[str] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
         urls.append(f"{request.method} {request.url.path}")
-        if request.url.path == "/api/v3/exchangeInfo" and not flipped:
+        if request.url.path == "/instruments" and not flipped:
             document = store.load("binance-sandbox", "demo")
             assert document is not None
             store.save(replace(document, environment=Environment.LIVE))
@@ -801,7 +798,7 @@ async def test_dg14_an_account_flipped_to_live_is_refused_right_before_the_send(
     service = ConnectorService(
         tmp_path,
         store=store,
-        clock=mock.client_clock,
+        clock=mock.clock,
         monotonic=lambda: 0.0,
         demo_only=True,
         demo_transport=httpx.MockTransport(answer),
@@ -828,7 +825,7 @@ async def test_a_base_url_changed_on_the_open_connector_is_refused_before_the_se
     tmp_path: Path,
 ) -> None:
     """Attribute reassignment after construction: the recheck and the transport both refuse."""
-    mock = BinanceMock()
+    mock = Exchange()
     service = binance_service(tmp_path, mock)
     await add_binance(service)
     await service.submit("binance-sandbox:demo", LIMIT_BUY)
@@ -840,14 +837,14 @@ async def test_a_base_url_changed_on_the_open_connector_is_refused_before_the_se
     with pytest.raises(AccountHalted):
         await service.open_orders("binance-sandbox:demo")
     await service.aclose()
-    assert set(mock.hosts) == {"testnet.binance.vision"}
+    assert mock.hosts == {"testnet.binance.vision"}
     assert [item.method for item in mock.requests if item.method != "GET"] == []
 
 
 @sync
 async def test_a_connector_whose_own_client_is_swapped_still_cannot_leave(tmp_path: Path) -> None:
     """The transport is the last line: a request built against another host never leaves."""
-    mock = BinanceMock()
+    mock = Exchange()
     service = binance_service(tmp_path, mock)
     await add_binance(service)
     await service.submit("binance-sandbox:demo", LIMIT_BUY)
@@ -855,7 +852,7 @@ async def test_a_connector_whose_own_client_is_swapped_still_cannot_leave(tmp_pa
     with pytest.raises(AccountHalted):
         await connector._http.get("https://api.binance.com/api/v3/time")
     await service.aclose()
-    assert set(mock.hosts) == {"testnet.binance.vision"}
+    assert mock.hosts == {"testnet.binance.vision"}
 
 
 # ---------------------------------------------------------------------- DG-15 .. DG-17

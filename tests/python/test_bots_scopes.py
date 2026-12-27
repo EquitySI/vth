@@ -8,12 +8,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from venue_double import CLASSES, serve
 
 from vector_trading.cli import runner
 from vector_trading.cli.main import root_command
 from vector_trading.connectors.credentials import AccountDocument, FileStore
 from vector_trading.connectors.models import Environment
-from vector_trading.connectors.venues.binance.demo import BinanceDemo
 from vector_trading.services.bots.departments import Departments
 from vector_trading.services.bots.errors import BotConfirmRequired, BotForbidden
 from vector_trading.services.bots.model import Bot, HarnessSettings
@@ -2123,6 +2123,7 @@ def _trade(path: str, account: str) -> list[str]:
 @pytest.fixture
 def accounts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A home with a demo account, a live one, and one of a connector nobody knows."""
+    serve(monkeypatch, CLASSES["binance-demo"])
     at = datetime(2026, 12, 24, tzinfo=UTC)
     store = FileStore(tmp_path / "connectors", env={})
     for connector, environment in (
@@ -2174,7 +2175,7 @@ def test_every_agent_trades_a_demo_account_and_no_other(
     with pytest.raises(BotForbidden):
         check_bot(_trade(path, DEMO), blind)
     changed = {Environment.SANDBOX: "https://api.binance.com"}
-    monkeypatch.setattr(BinanceDemo, "base_urls", changed)
+    monkeypatch.setattr(CLASSES["binance-demo"], "base_urls", changed)
     assert _decisions(_trade(path, DEMO), "local") == today
 
 

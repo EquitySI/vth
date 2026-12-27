@@ -18,8 +18,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, ClassVar
 
-import httpx
 import pytest
+from venue_double import CLASSES, CREDENTIALS, Exchange, on_mock, serve
 
 from vector_trading.connectors import service as service_module
 from vector_trading.connectors.auth import AccountAlert
@@ -57,18 +57,6 @@ from vector_trading.connectors.models import (
     Side,
 )
 from vector_trading.connectors.service import ConnectorService
-from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
-from vector_trading.connectors.venues.binance.testing import BinanceMock
-from vector_trading.connectors.venues.binance.testing import (
-    ContractCase as BinanceContractCase,
-)
-from vector_trading.connectors.venues.binance.wire import (
-    venue_client_order_id as binance_client_order_id,
-)
-from vector_trading.connectors.venues.bybit.sandbox import BybitSandbox
-from vector_trading.connectors.venues.okx.wire import (
-    venue_client_order_id as okx_client_order_id,
-)
 from vector_trading.services.bots._lock import FileLock
 
 MARKER = "S3CR3T-MARKER-c0de"
@@ -1496,7 +1484,10 @@ async def test_a_cancel_needs_no_caps_currency(svc: ConnectorService, store: Mem
 # ---------------------------------------------------------------------- one id, one environment
 
 
-def test_add_takes_the_connectors_environment_and_env_must_equal_it(tmp_path: Path) -> None:
+def test_add_takes_the_connectors_environment_and_env_must_equal_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    serve(monkeypatch, CLASSES["binance-sandbox"])
     service = ConnectorService(tmp_path, store=MemoryStore())
     assert service.add_account("binance-sandbox:main")["environment"] == "SANDBOX"
     assert service.add_account("fake:main")["environment"] == "SANDBOX"
@@ -1539,7 +1530,7 @@ def _old_binance_account(home: Path, store: MemoryStore | FileStore, at: datetim
             created_at=at,
             updated_at=at,
             authenticated_at=at,
-            fields=BinanceContractCase().credentials(),
+            fields=CREDENTIALS,
             max_order_value=Decimal("1000"),
             caps_currency="USDT",
         )
@@ -1578,32 +1569,16 @@ def _old_binance_account(home: Path, store: MemoryStore | FileStore, at: datetim
     (root / "binance-main.orders.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
 
 
-def _mocked_binance(mock: BinanceMock, submitted: list[str]) -> type[Connector]:
-    """The core sandbox class over the recorded venue; ``submitted`` gets every venue send."""
-
-    class Mocked(BinanceSandbox):
-        def __init__(self, config: ConnectorConfig, **kwargs: Any) -> None:
-            kwargs["http"] = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
-            super().__init__(config, **kwargs)
-
-        async def submit(self, order: OrderRequest) -> OrderAck:
-            submitted.append(order.client_order_id)
-            return await super().submit(order)
-
-    return Mocked
-
-
 @sync
 async def test_an_account_made_before_the_split_never_sends_an_id_twice(tmp_path: Path) -> None:
     """The replay across the split: the same files, ``duplicate: true`` and no order call."""
-    mock = BinanceMock()
-    submitted: list[str] = []
-    _old_binance_account(tmp_path, FileStore(tmp_path / "connectors"), mock.client_clock())
+    mock = Exchange(Clock())
+    _old_binance_account(tmp_path, FileStore(tmp_path / "connectors"), T0)
     before = _files(tmp_path / "connectors")
     service = ConnectorService(
         tmp_path,
-        clock=mock.client_clock,
-        connectors={"binance-sandbox": _mocked_binance(mock, submitted)},
+        clock=mock.clock,
+        connectors={"binance-sandbox": on_mock("binance-sandbox", mock.handler)},
         order_proof=lambda connector_id, cls: None,
     )
     try:
@@ -1613,7 +1588,6 @@ async def test_an_account_made_before_the_split_never_sends_an_id_twice(tmp_path
 
     assert result["ack"]["duplicate"] is True
     assert result["ack"]["venue_order_id"] == "9001"
-    assert submitted == []
     assert [item for item in mock.requests if item.method != "GET"] == []
     assert set(mock.hosts) == {"testnet.binance.vision"}
     after = _files(tmp_path / "connectors")
@@ -1625,24 +1599,26 @@ async def test_an_account_made_before_the_split_never_sends_an_id_twice(tmp_path
 
 @sync
 async def test_the_halt_file_of_an_old_account_still_halts_it(tmp_path: Path) -> None:
-    mock = BinanceMock()
-    submitted: list[str] = []
+    mock = Exchange(Clock())
     store = MemoryStore()
-    _old_binance_account(tmp_path, store, mock.client_clock())
+    _old_binance_account(tmp_path, store, T0)
     service = ConnectorService(
         tmp_path,
         store=store,
-        clock=mock.client_clock,
-        connectors={"binance-sandbox": _mocked_binance(mock, submitted)},
+        clock=mock.clock,
+        connectors={"binance-sandbox": on_mock("binance-sandbox", mock.handler)},
         order_proof=lambda connector_id, cls: None,
     )
     (tmp_path / "connectors" / "binance-main.halt").touch()
     with pytest.raises(AccountHalted):
         await service.submit("binance:main", SPLIT_ORDER, dry_run=False)
-    assert submitted == [] and mock.requests == []
+    assert mock.requests == []
 
 
-def test_the_alias_serves_the_old_document_and_no_new_one(tmp_path: Path) -> None:
+def test_the_alias_serves_the_old_document_and_no_new_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    serve(monkeypatch, CLASSES["binance-sandbox"])
     store = MemoryStore()
     _old_binance_account(tmp_path, store, T0)
     service = ConnectorService(tmp_path, store=store)
@@ -1685,7 +1661,7 @@ async def test_live_is_refused_over_an_old_sandbox_accounts_records(
         tmp_path,
         store,
         clock,
-        classes={"binance-sandbox": BinanceSandbox, "binance": BinanceLiveFake},
+        classes={"binance-sandbox": CLASSES["binance-sandbox"], "binance": BinanceLiveFake},
     )
     await service.remove_account("binance:main")
     _refused_live(service, "binance:main", tmp_path / "connectors")
@@ -1796,7 +1772,7 @@ async def test_live_is_refused_over_an_old_sandbox_accounts_fill_journal(
         tmp_path,
         store,
         clock,
-        classes={"bybit-sandbox": BybitSandbox, "bybit": BybitLiveFake},
+        classes={"bybit-sandbox": CLASSES["bybit-sandbox"], "bybit": BybitLiveFake},
     )
     journal = service.fill_journal("bybit:main")
     fill = Fill(
@@ -1857,13 +1833,13 @@ def _renaming_fills(venue_name: Callable[[str, str], str]) -> type[Connector]:
     ("order_id", "venue_name"),
     [
         pytest.param(
-            "okx-main-1796774400-BTC-USDT-1",
-            lambda core_id, _: okx_client_order_id(core_id),
+            "okx-main-1796774400-BTC-USDT-1-of-6",
+            lambda core_id, _: CLASSES["okx-sandbox"].sent_as(core_id),
             id="okx",
         ),
         pytest.param(
             "binance-mainaccount-1796774400-BTCUSDT-1",
-            lambda core_id, _: binance_client_order_id(core_id),
+            lambda core_id, _: CLASSES["binance-demo"].sent_as(core_id),
             id="binance-over-36",
         ),
         pytest.param(

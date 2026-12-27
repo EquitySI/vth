@@ -24,6 +24,7 @@ from typing import Any, ClassVar
 
 import httpx
 import pytest
+from venue_double import ANSWER, CREDENTIALS, START, Exchange, venue_class
 
 from vector_trading.connectors.audit_scan import scan_audit
 from vector_trading.connectors.credentials import MemoryStore
@@ -31,18 +32,9 @@ from vector_trading.connectors.errors import ConnectorError
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import ConnectorConfig
 from vector_trading.connectors.service import ConnectorService
-from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
-from vector_trading.connectors.venues.dnse.testing import (
-    API_KEY,
-    API_SECRET,
-    OTP_CODE,
-    DnseMock,
-    MockClock,
-)
-from vector_trading.connectors.venues.dnse.wire import SANDBOX_HOST
 from vector_trading.services.bots._lock import FileLock
 
-T0 = MockClock()()
+T0 = START
 TARGET = "dnse-sandbox:main"
 ORDER = {
     "client_order_id": "c1",
@@ -56,16 +48,8 @@ ORDER = {
 LIMITS = {"max_order_value": "100000000", "max_orders_per_day": 5, "caps_currency": "VND"}
 
 
-class _Following(MockClock):
-    def __init__(self, source: Callable[[], datetime]) -> None:
-        self._source = source
-
-    def __call__(self) -> datetime:
-        return self._source()
-
-
-class LoggedDnse(DnseSandbox):
-    """``DnseSandbox`` over its own ``DnseMock``; each order request is a ``venue.log`` line."""
+class LoggedVenue(venue_class("dnse-sandbox")):  # type: ignore[misc]
+    """The venue double over its own ``Exchange``; each order request is a ``venue.log`` line."""
 
     book: ClassVar[Path]
 
@@ -75,24 +59,22 @@ class LoggedDnse(DnseSandbox):
         http: httpx.AsyncClient | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
-        mock = DnseMock(_Following(clock or MockClock()))
+        mock = Exchange(clock, coded=True)
+        mock.any_session = True
 
         def handler(request: httpx.Request) -> httpx.Response:
-            parts = [part for part in request.url.path.split("/") if part]
-            if request.method == "POST" and parts[-1:] == ["orders"]:
+            if request.method == "POST" and request.url.path == "/order":
                 with (self.book / "venue.log").open("a", encoding="utf-8") as handle:
                     handle.write(request.content.decode("utf-8") + "\n")
             return mock.handler(request)
 
-        client = httpx.AsyncClient(
-            base_url=f"https://{SANDBOX_HOST}", transport=httpx.MockTransport(handler)
-        )
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         super().__init__(config, http=client, clock=clock)
 
 
 def service(home: Path, book: Path) -> ConnectorService:
     book.mkdir(parents=True, exist_ok=True)
-    venue = type("BookedDnse", (LoggedDnse,), {"book": book})
+    venue = type("Booked", (LoggedVenue,), {"book": book})
     return ConnectorService(
         home,
         clock=lambda: T0,
@@ -111,9 +93,9 @@ def received(book: Path) -> list[dict[str, Any]]:
 
 async def sign_in(svc: ConnectorService) -> None:
     first = await svc.auth(TARGET)
-    if first["authenticated"]:  # the stored token of an earlier sign-in is still live
+    if first["authenticated"]:  # the stored session of an earlier sign-in is still live
         return
-    done = await svc.auth(TARGET, {"otp_type": "email_otp", "passcode": OTP_CODE})
+    done = await svc.auth(TARGET, ANSWER)
     assert done["authenticated"], done
 
 
@@ -123,7 +105,7 @@ async def older_home(home: Path, book: Path) -> Path:
         svc.add_account(
             TARGET,
             environment="sandbox",
-            fields={"api_key": API_KEY, "api_secret": API_SECRET},
+            fields=CREDENTIALS,
             **LIMITS,
         )
         await sign_in(svc)
@@ -142,7 +124,7 @@ async def submit(home: Path, book: Path, order: dict[str, str]) -> str:
     return "duplicate" if result["ack"]["duplicate"] else "sent"
 
 
-def test_a_cut_sent_line_on_dnse_refuses_its_repeat(tmp_path: Path) -> None:
+def test_a_cut_sent_line_refuses_its_repeat(tmp_path: Path) -> None:
     home, book = tmp_path / "home", tmp_path / "venue"
     audit = asyncio.run(older_home(home, book))
     line = audit.read_bytes()
@@ -152,7 +134,7 @@ def test_a_cut_sent_line_on_dnse_refuses_its_repeat(tmp_path: Path) -> None:
     assert len(received(book)) == 1
 
 
-def test_an_intact_sent_line_on_dnse_is_still_not_sent_twice(tmp_path: Path) -> None:
+def test_an_intact_sent_line_is_still_not_sent_twice(tmp_path: Path) -> None:
     home, book = tmp_path / "home", tmp_path / "venue"
     asyncio.run(older_home(home, book))
     assert asyncio.run(submit(home, book, ORDER)) == "duplicate"

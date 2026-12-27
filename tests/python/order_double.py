@@ -26,8 +26,9 @@ from typing import Any, ClassVar
 import httpx
 import pytest
 
-from vector_trading.connectors import install_proof
+from vector_trading.connectors import install_proof, registry
 from vector_trading.connectors.credentials import AccountDocument
+from vector_trading.connectors.demo_guard import DEMO_ENDPOINTS, ORDER_ROWS
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import (
     AccountSnapshot,
@@ -200,17 +201,80 @@ COMMIT = "1234567890abcdef1234567890abcdef12345678"
 REPOSITORY = "https://github.com/EquitySI/vth-community"
 _COUNT = itertools.count()
 
+#: What a package ships when a test names no base: the fake venue in one environment, on one host,
+#: with one HTTP request for every call on the client the core gives it, and none without one.
+SHIPPED = """
+from dataclasses import replace
+
+from vector_trading.connectors.errors import ConnectorConfigError
+from vector_trading.connectors.fake import FakeConnector
+from vector_trading.connectors.models import Environment
+
+
+class Shipped(FakeConnector):
+    name = "{connector_id} package"
+    hosts = {{Environment.{environment}: ("{host}",)}}
+    base_urls = {{Environment.{environment}: "https://{host}"}}
+    capabilities = replace(
+        FakeConnector.capabilities, environments=(Environment.{environment},)
+    )
+
+    async def _send(self, method, path):
+        if self._http is None:
+            raise ConnectorConfigError("the connector needs the HTTP client of the core")
+        url = self.resolve_base_url(self.environment)
+        return await self._http.request(method, f"{{url}}{{path}}")
+
+    async def connect(self):
+        await super().connect()
+        await self._send("GET", "/time")
+
+    async def account(self):
+        await self._send("GET", "/account")
+        return await super().account()
+
+    async def open_orders(self):
+        await self._send("GET", "/orders")
+        return await super().open_orders()
+
+    async def fills_since(self, cursor):
+        await self._send("GET", "/fills")
+        return await super().fills_since(cursor)
+
+    async def submit(self, order):
+        await self._send("POST", "/orders")
+        return await super().submit(order)
+
+    async def cancel(self, client_order_id):
+        await self._send("DELETE", f"/orders/{{client_order_id}}")
+        await super().cancel(client_order_id)
+"""
+
+
+def _shipped(connector_id: str) -> tuple[str, str]:
+    """The code of the class a package ships for an id, and the name of that class: the one
+    environment and the demo host of its row in the order table."""
+    row = ORDER_ROWS.get(connector_id)
+    environment = (row.environment if row is not None else None) or Environment.SANDBOX
+    kind = "live" if environment is Environment.LIVE else "test"
+    host = DEMO_ENDPOINTS.get(connector_id, f"{kind}.example.com")
+    code = SHIPPED.format(connector_id=connector_id, environment=environment.name, host=host)
+    return code, "Shipped"
+
 
 class InstalledPackage:
     """A connector package as pip leaves it in ``site``: 12 hashed files, ``RECORD`` and
-    ``direct_url.json``. Each has a module name of its own, so no two tests share a class."""
+    ``direct_url.json``. Each has a module name of its own, so no two tests share a class.
+
+    ``base`` (``module:Class``) is the class its connector is built on; without one it is
+    ``SHIPPED``, which sends."""
 
     def __init__(
         self,
         site: Path,
         name: str = "equitysi.dnse-sandbox",
         connector_id: str = "dnse-sandbox",
-        base: str = "vector_trading.connectors.venues.dnse.sandbox:DnseSandbox",
+        base: str = "",
         body: str = "",
     ) -> None:
         self.site, self.name = site, name
@@ -221,10 +285,10 @@ class InstalledPackage:
         self.folder.mkdir(parents=True)
         self.info.mkdir()
         module, _, parent = base.partition(":")
-        code = (
-            f"{body}\nfrom {module} import {parent}\n\n\nclass Packaged({parent}):\n"
-            f"    id = {connector_id!r}\n"
-        )
+        source = f"from {module} import {parent}\n"
+        if not base:
+            source, parent = _shipped(connector_id)
+        code = f"{body}\n{source}\n\nclass Packaged({parent}):\n    id = {connector_id!r}\n"
         (self.folder / "__init__.py").write_text(code, encoding="utf-8")
         for number in range(8):
             (self.folder / f"part_{number}.py").write_text(f"N = {number}\n", encoding="utf-8")
@@ -280,3 +344,25 @@ class InstalledPackage:
 def listed(package: str) -> dict[str, str | None]:
     """A catalog copy that lists ``COMMIT`` for every package."""
     return {COMMIT: None}
+
+
+def install_official(
+    monkeypatch: pytest.MonkeyPatch, folder: Path, *connector_ids: str
+) -> dict[str, InstalledPackage]:
+    """Install the package of the order table's row for each id, from a commit that the catalog
+    lists, and serve nothing else beside the fakes. One id for each package."""
+    found: dict[str, InstalledPackage] = {}
+    for connector_id in connector_ids:
+        name = ORDER_ROWS[connector_id].package
+        assert name is not None, f"{connector_id} is a fake"
+        package = InstalledPackage(folder / f"site-{connector_id}", name, connector_id)
+        monkeypatch.syspath_prepend(str(package.site))
+        found[connector_id] = package
+    entries = [package.entry() for package in found.values()]
+    monkeypatch.setattr(registry, "_entry_points", lambda: entries)
+    problem = install_proof.problem
+    monkeypatch.setattr(
+        install_proof, "problem", lambda cls, package, known=listed: problem(cls, package, known)
+    )
+    registry.clear()
+    return found

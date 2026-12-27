@@ -18,10 +18,10 @@ opens.
 
 The allowlist is two constants: ``DEMO_ENDPOINTS`` (``https``, every request) and
 ``DEMO_STREAM_ENDPOINTS`` (``wss``, a WebSocket). No environment variable, account field, option
-or base URL can add to them: the environment only turns the mode on. Each id is served by the
-class core ships (``_CORE_CLASSES``) or by the class its row's package ships, proved by its install
-(``install_proof``), so any other class registered under a demo id is refused, whatever its
-``__module__`` says.
+or base URL can add to them: the environment only turns the mode on. Each id is served by the class
+its row's package ships, proved by its install (``install_proof``), or by nobody: core ships the
+fakes only (``_CORE_CLASSES``), so any other class registered under a demo id is refused, whatever
+its ``__module__`` says.
 """
 
 from __future__ import annotations
@@ -144,17 +144,12 @@ DEMO_STREAM_ENDPOINTS: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
-#: The class the core ships for an id: its module and name. Compared by identity.
+#: The class the core ships for an id, a fake: its module and name. Compared by identity.
 _CORE_CLASSES: Final[Mapping[str, tuple[str, str]]] = MappingProxyType(
     {
-        "binance-demo": ("vector_trading.connectors.venues.binance.demo", "BinanceDemo"),
-        "binance-sandbox": ("vector_trading.connectors.venues.binance.sandbox", "BinanceSandbox"),
-        "bybit-sandbox": ("vector_trading.connectors.venues.bybit.sandbox", "BybitSandbox"),
-        "dnse-sandbox": ("vector_trading.connectors.venues.dnse.sandbox", "DnseSandbox"),
         "fake": ("vector_trading.connectors.fake", "FakeConnector"),
         "fake-otp": ("vector_trading.connectors.fake", "FakeOtpConnector"),
         "fake-shared": ("vector_trading.connectors.fake", "FakeSharedHostConnector"),
-        "okx-sandbox": ("vector_trading.connectors.venues.okx.sandbox", "OkxSandbox"),
     }
 )
 
@@ -252,7 +247,7 @@ def _is_core_class(connector_id: str, cls: object) -> bool:
 def proof_problem(connector_id: str, cls: type) -> str | None:
     """Why ``cls`` is not proved to be the class that may serve ``connector_id``, or ``None``.
 
-    The core's own class is proved by identity; any other by the install of the row's package.
+    A fake is proved by identity; any other class by the install of the row's package.
     """
     row = ORDER_ROWS.get(connector_id)
     if row is None:
@@ -301,7 +296,7 @@ def require_demo_endpoint(
 
     1. ``environment`` is ``SANDBOX`` and ``connector_id`` is in ``DEMO_ENDPOINTS``;
     2. the class declares only ``SANDBOX``;
-    3. the class is core's own or the one the row's package ships, proved by its install;
+    3. the class is the one the row's package ships, proved by its install;
     4. ``base_url`` is ``https``, has no user information, port 443 or none, and its host, lower
        case, is the allowlisted host (a trailing dot is another host).
 
@@ -424,7 +419,7 @@ def require_order_right(
     """The right of an account to submit, cancel or be enabled, or ``AccountHalted``.
 
     1. The id has a row in ``ORDER_ROWS`` and the class does not set ``supports_orders`` false.
-    2. The class is the core's own for the id, or the one of the row's package, proved by its
+    2. The class is the core's own for a fake, or the one of the row's package, proved by its
        install (``proof``; a test may pass its own, nothing else does).
     3. "demo": ``require_demo_endpoint`` holds too, in demo-only mode and outside it, and raises
        its own refusal. "after enable": the class serves the row's one environment, and

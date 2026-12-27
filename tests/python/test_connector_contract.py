@@ -7,16 +7,14 @@ import importlib
 import json
 import os
 import sys
-from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
-from urllib.parse import parse_qsl
 
-import httpx
 import pytest
+from venue_double import ANSWER, CREDENTIALS, CodedVenue, Exchange, on_mock
 
 from vector_trading.connectors import registry
 from vector_trading.connectors.base import Connector, normalize_base_url
@@ -33,8 +31,6 @@ from vector_trading.connectors.errors import (
     ConnectorError,
     ConnectorNotFound,
     ConstraintViolation,
-    UnknownOrderState,
-    VenueUnavailable,
 )
 from vector_trading.connectors.fake import (
     ECHO_SECRET_MARKER,
@@ -56,34 +52,6 @@ from vector_trading.connectors.models import (
     Side,
 )
 from vector_trading.connectors.service import ConnectorService
-from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
-from vector_trading.connectors.venues.binance.testing import (
-    BinanceMock,
-)
-from vector_trading.connectors.venues.binance.testing import (
-    ContractCase as BinanceCase,
-)
-from vector_trading.connectors.venues.bybit.sandbox import BybitSandbox
-from vector_trading.connectors.venues.bybit.testing import BybitMock
-from vector_trading.connectors.venues.bybit.testing import ContractCase as BybitCase
-from vector_trading.connectors.venues.dnse import wire as dnse_wire
-from vector_trading.connectors.venues.dnse.base import DnseBase
-from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
-from vector_trading.connectors.venues.dnse.testing import (
-    OTP_CODE as DNSE_CODE,
-)
-from vector_trading.connectors.venues.dnse.testing import (
-    ContractCase as DnseCase,
-)
-from vector_trading.connectors.venues.dnse.testing import (
-    DnseMock,
-    MockClock,
-)
-from vector_trading.connectors.venues.dnse.wire import PRODUCTION_HOST as DNSE_PRODUCTION_HOST
-from vector_trading.connectors.venues.dnse.wire import SANDBOX_HOST as DNSE_SANDBOX_HOST
-from vector_trading.connectors.venues.okx.sandbox import OkxSandbox
-from vector_trading.connectors.venues.okx.testing import ContractCase as OkxCase
-from vector_trading.connectors.venues.okx.testing import OkxMock
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -133,73 +101,6 @@ class TestFakeOtpContract(_FakeContract):
 
     def answers(self) -> dict[str, dict[str, str]]:
         return {"otp": {"otp": "123456"}}
-
-
-class _DnseDesk:
-    """A signed-in ``dnse-sandbox`` with one order, over ``DnseMock``; ``refusal`` answers a DELETE."""
-
-    def __init__(self, refusal: httpx.Response | None = None) -> None:
-        self.mock = DnseMock()
-        self.refusal = refusal
-        self.deletes = 0
-
-    def send(self, request: httpx.Request) -> httpx.Response:
-        if request.method == "DELETE":
-            self.deletes += 1
-            if self.refusal is not None:
-                return self.refusal
-        return self.mock.handler(request)
-
-    def cancel(self, *, filled_first: bool) -> UnknownOrderState:
-        case = DnseCase()
-        config = ConnectorConfig(
-            connector_id="dnse-sandbox",
-            account="main",
-            environment=Environment.SANDBOX,
-            fields=case.credentials(),
-        )
-
-        async def run() -> UnknownOrderState:
-            async with httpx.AsyncClient(
-                base_url="https://sb-openapi.dnse.com.vn", transport=httpx.MockTransport(self.send)
-            ) as http:
-                connector = DnseSandbox(config, http=http, clock=self.mock.clock)
-                await case._login(connector)
-                order = case.sample_order(await case._first(connector), "c1")
-                ack = await connector.submit(order)
-                if filled_first:
-                    assert ack.venue_order_id is not None
-                    self.mock.fill(ack.venue_order_id)
-                with pytest.raises(UnknownOrderState) as caught:
-                    await connector.cancel("c1")
-                return caught.value
-
-        return asyncio.run(run())
-
-
-def test_a_dnse_cancel_after_the_fill_says_the_order_is_filled() -> None:
-    """The sandbox fills an order by itself, so the read before the cancel can find it filled."""
-    desk = _DnseDesk()
-    error = desk.cancel(filled_first=True)
-    assert "is FILLED at DNSE, not cancelable" in str(error)
-    assert desk.deletes == 0
-
-
-def test_a_dnse_cancel_that_loses_to_the_fill_keeps_dnse_s_own_answer() -> None:
-    body = {"status": "error", "code": "OA-TEST", "message": "the order is already filled"}
-    desk = _DnseDesk(httpx.Response(400, json=body))
-    error = desk.cancel(filled_first=False)
-    assert "DNSE refused the cancel" in str(error) and "OA-TEST" in str(error)
-    assert error.details["venue_message"] == "the order is already filled"
-    assert desk.deletes == 1
-
-
-def test_a_dnse_cancel_refusal_that_echoes_a_secret_drops_it() -> None:
-    secret = DnseCase().credentials()["api_secret"]
-    body = {"status": "error", "code": secret, "message": f"bad {secret}"}
-    error = _DnseDesk(httpx.Response(400, json=body)).cancel(filled_first=False)
-    assert secret not in f"{error} {error.details}"
-    assert "venue_message" not in error.details
 
 
 class TestFakeSharedHostContract(_FakeContract):
@@ -457,21 +358,16 @@ class _Entry:
 class TestRegistry:
     """Behaviour 24 and the registry rules of Spec 33 section 8."""
 
-    def test_describe_all_lists_the_fakes_and_core_halves(self) -> None:
+    def test_describe_all_lists_the_fakes_and_the_live_ids(self) -> None:
         documents = registry.describe_all()
         assert [item["id"] for item in documents] == [
             "binance",
-            "binance-demo",
-            "binance-sandbox",
             "bybit",
-            "bybit-sandbox",
             "dnse",
-            "dnse-sandbox",
             "fake",
             "fake-otp",
             "fake-shared",
             "okx",
-            "okx-sandbox",
             "ssi",
         ]
         for document in documents:
@@ -529,14 +425,9 @@ class TestRegistry:
         with pytest.raises(ConnectorNotFound) as caught:
             registry.get("nope")
         assert caught.value.details["known"] == [
-            "binance-demo",
-            "binance-sandbox",
-            "bybit-sandbox",
-            "dnse-sandbox",
             "fake",
             "fake-otp",
             "fake-shared",
-            "okx-sandbox",
         ]
         assert registry.get("fake", _config()).id == "fake"
 
@@ -691,312 +582,9 @@ class TestModels:
         assert errors.OrderRejected("x").exit_code == 1
 
 
-# ---------------------------------------------------------------------- Spec 35 C22: the core venues' touch
+# --------------------------------------------------- a sandbox without market data (Spec 33, 5.8)
 
-
-class _Venue:
-    """One core half, its mock, the HTTP client the mock answers, and its contract case."""
-
-    def __init__(
-        self,
-        case: ConnectorContract,
-        connector: Connector,
-        transport: ContractTransport,
-        http: httpx.AsyncClient,
-    ) -> None:
-        self.case = case
-        self.connector = connector
-        self.transport = transport
-        self.http = http
-
-    def close(self) -> None:
-        asyncio.run(self.http.aclose())
-
-
-Handler = Callable[[httpx.Request], httpx.Response]
-Wrap = Callable[[Handler], Handler]
-
-
-def _as_is(handler: Handler) -> Handler:
-    return handler
-
-
-def _binance_venue(wrap: Wrap = _as_is) -> _Venue:
-    case = BinanceCase()
-    mock = BinanceMock()
-    http = httpx.AsyncClient(transport=httpx.MockTransport(wrap(mock.handler)))
-    config = ConnectorConfig(
-        connector_id="binance-sandbox",
-        account="main",
-        environment=Environment.SANDBOX,
-        fields=case.credentials(),
-    )
-    connector = BinanceSandbox(config, http=http, clock=mock.client_clock)
-    asyncio.run(connector.connect())
-    return _Venue(case, connector, mock, http)
-
-
-def _okx_venue(wrap: Wrap = _as_is) -> _Venue:
-    case = OkxCase()
-    mock = OkxMock()
-    http = httpx.AsyncClient(transport=httpx.MockTransport(wrap(mock.handler)))
-    config = ConnectorConfig(
-        connector_id="okx-sandbox",
-        account="main",
-        environment=Environment.SANDBOX,
-        fields=case.credentials(),
-    )
-    connector = OkxSandbox(config, http=http, clock=mock.client_clock)
-    asyncio.run(connector.connect())
-    return _Venue(case, connector, mock, http)
-
-
-def _dnse_venue(wrap: Wrap = _as_is) -> _Venue:
-    case = DnseCase()
-    clock = MockClock()
-    mock = DnseMock(clock)
-    http = httpx.AsyncClient(
-        base_url=f"https://{DNSE_SANDBOX_HOST}", transport=httpx.MockTransport(wrap(mock.handler))
-    )
-    config = ConnectorConfig(
-        connector_id="dnse-sandbox",
-        account="main",
-        environment=Environment.SANDBOX,
-        fields=case.credentials(),
-    )
-    connector = DnseSandbox(config, http=http, clock=clock)
-    asyncio.run(connector.connect())
-    return _Venue(case, connector, mock, http)
-
-
-def _bybit_venue(wrap: Wrap = _as_is) -> _Venue:
-    case = BybitCase()
-    mock = BybitMock()
-    http = httpx.AsyncClient(transport=httpx.MockTransport(wrap(mock.handler)))
-    config = ConnectorConfig(
-        connector_id="bybit-sandbox",
-        account="main",
-        environment=Environment.SANDBOX,
-        fields=case.credentials(),
-    )
-    connector = BybitSandbox(config, http=http, clock=mock.client_clock)
-    asyncio.run(connector.connect())
-    return _Venue(case, connector, mock, http)
-
-
-@pytest.mark.parametrize(
-    "build",
-    [_binance_venue, _okx_venue, _dnse_venue, _bybit_venue],
-    ids=["binance", "okx", "dnse", "bybit"],
-)
-def test_behaviour_29_runs_for_every_core_venue(build: Any) -> None:
-    """C22: every core venue declares a touch and behaviour 29 proves it, or declares none."""
-    venue = build()
-    try:
-        assert type(venue.connector).capabilities.supports_quote is True
-        venue.case.test_29_quote_matches_the_flag(venue.connector, venue.transport)
-    finally:
-        venue.close()
-
-
-@pytest.mark.parametrize(
-    "build",
-    [_binance_venue, _okx_venue, _dnse_venue, _bybit_venue],
-    ids=["binance", "okx", "dnse", "bybit"],
-)
-def test_behaviour_30_runs_for_every_core_venue(build: Any) -> None:
-    """Spec 33 D8: every core venue's ``instrument`` agrees with its list and refuses unknowns."""
-    venue = build()
-    try:
-        venue.case.test_30_instrument_agrees_with_instruments(venue.connector, venue.transport)
-    finally:
-        venue.close()
-
-
-@pytest.mark.parametrize(
-    ("build", "expected"),
-    [
-        (_binance_venue, []),
-        (_okx_venue, []),
-        (_dnse_venue, [("GET", "/market/instruments")]),
-        (_bybit_venue, []),
-    ],
-    ids=["binance", "okx", "dnse", "bybit"],
-)
-def test_the_instrument_read_after_the_constraints_costs_what_the_issue_names(
-    build: Any, expected: list[tuple[str, str]]
-) -> None:
-    """The submit path reads ``constraints`` then ``instrument``: the cached venues send nothing
-    more, DNSE sends one signed per-symbol read to its own host and nothing else."""
-    venue = build()
-    try:
-
-        async def run() -> list[Any]:
-            await venue.case._login(venue.connector)
-            symbol = (await venue.connector.instruments())[0].symbol
-            await venue.connector.constraints(symbol)
-            before = len(venue.transport.requests)
-            hosts_before = len(venue.transport.hosts)
-            one = await venue.connector.instrument(symbol)
-            assert one.symbol == symbol
-            assert set(venue.transport.hosts[hosts_before:]) <= {
-                venue.transport.hosts[hosts_before - 1]
-            }
-            added: list[Any] = venue.transport.requests[before:]
-            if added:
-                (request,) = added
-                assert dict(parse_qsl(request.query))["symbol"] == symbol
-                assert request.signature
-            return added
-
-        added = asyncio.run(run())
-        assert [(item.method, item.path) for item in added] == expected
-    finally:
-        venue.close()
-
-
-def test_binance_book_ticker_stamps_the_callers_reading() -> None:
-    """``bookTicker`` has no venue time: a passing ``at`` is the touch's instant (C20)."""
-    venue = _binance_venue()
-    reading = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
-    try:
-        quote = asyncio.run(venue.connector.quote("BTCUSDT", at=reading))
-        assert quote is not None, "the bookTicker fixture has a book"
-        assert quote.at == reading
-        assert (quote.bid, quote.ask) == (Decimal("59999.99"), Decimal("60000.01"))
-        assert (quote.bid_size, quote.ask_size) == (Decimal("2.5"), Decimal("1.75"))
-    finally:
-        venue.close()
-
-
-def test_okx_ticker_keeps_the_venue_timestamp() -> None:
-    """``ts`` is the venue's stamp and wins over the caller's reading, so staleness is visible."""
-    venue = _okx_venue()
-    reading = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
-    try:
-        quote = asyncio.run(venue.connector.quote("BTC-USDT", at=reading))
-        assert quote is not None, "the ticker fixture has a book"
-        assert quote.at == datetime(2025, 12, 31, 23, 59, 59, 500000, tzinfo=UTC)
-        assert quote.at != reading
-        assert (quote.bid, quote.ask) == (Decimal("49999.9"), Decimal("50000.1"))
-    finally:
-        venue.close()
-
-
-def test_dnse_quotes_best_levels_scale_to_vnd_and_convert_gmt7() -> None:
-    """DNSE depth is thousands of VND on a GMT+7 clock: both are normalized, not guessed."""
-    venue = _dnse_venue()
-    reading = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
-    try:
-        quote = asyncio.run(venue.connector.quote("ACB", at=reading))
-        assert quote is not None, "the quotes/latest fixture has a book"
-        assert (quote.bid, quote.ask) == (Decimal("24550"), Decimal("24600"))
-        assert (quote.bid_size, quote.ask_size) == (Decimal("60590"), Decimal("10450"))
-        assert quote.at == datetime(2026, 3, 24, 3, 0, tzinfo=UTC)
-    finally:
-        venue.close()
-
-
-def test_dnse_quote_takes_the_best_level_not_the_first() -> None:
-    """Depth order is not trusted: the touch is the highest bid and lowest offer, with its size."""
-    payload = {
-        "quotes": [
-            {
-                "symbol": "ACB",
-                "boardId": "G1",
-                "bid": [
-                    {"price": 24.45, "quantity": 1},
-                    {"price": 24.55, "quantity": 2},
-                ],
-                "offer": [
-                    {"price": 24.7, "quantity": 3},
-                    {"price": 24.6, "quantity": 4},
-                ],
-                "time": "2026-03-24 10:00:00.000",
-            }
-        ]
-    }
-    quote = dnse_wire.parse_quote(
-        "ACB", dnse_wire.loads(json.dumps(payload)), at=datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
-    )
-    assert quote is not None
-    assert (quote.bid, quote.ask) == (Decimal("24550"), Decimal("24600"))
-    assert (quote.bid_size, quote.ask_size) == (Decimal("2"), Decimal("4"))
-
-
-# ---------------------------------------------------------------------- Spec 33 section 5.6: reconcile
-
-
-def _order_request_fails(path: str, failure: type[httpx.TransportError]) -> Wrap:
-    """Raise ``failure`` on the venue's order request; every other request reaches the mock."""
-
-    def wrap(handler: Handler) -> Handler:
-        def send(request: httpx.Request) -> httpx.Response:
-            if request.method == "POST" and request.url.path == path:
-                raise failure("the order request got no answer", request=request)
-            return handler(request)
-
-        return send
-
-    return wrap
-
-
-@pytest.mark.parametrize("failure", [httpx.ReadTimeout, httpx.ReadError])
-@pytest.mark.parametrize(
-    ("build", "path"),
-    [
-        (_binance_venue, "/api/v3/order"),
-        (_okx_venue, "/api/v5/trade/order"),
-        (_dnse_venue, "/accounts/0000000001/orders"),
-        (_bybit_venue, "/v5/order/create"),
-    ],
-    ids=["binance", "okx", "dnse", "bybit"],
-)
-def test_a_submit_with_an_unknown_outcome_points_to_reconcile_for_every_core_venue(
-    build: Any, path: str, failure: type[httpx.TransportError]
-) -> None:
-    """An order request with no answer may have reached the venue: the person reconciles there
-    with ``open_orders`` and ``fills_since`` before sending the intent under a new id."""
-    venue = build(_order_request_fails(path, failure))
-    try:
-
-        async def run() -> ConnectorError:
-            await venue.case._login(venue.connector)
-            instrument = await venue.case._first(venue.connector)
-            order = venue.case.sample_order(instrument, "unknown-outcome-1")
-            with pytest.raises(ConnectorError) as caught:
-                await venue.connector.submit(order)
-            return caught.value
-
-        error = asyncio.run(run())
-    finally:
-        venue.close()
-    text = str(error)
-    assert "reconcile" in text.lower()
-    assert "open_orders" in text
-    assert "fills_since" in text
-    assert "retry" not in text.lower()
-
-
-def test_the_bybit_sandbox_key_help_names_sandbox_keys() -> None:
-    """The key a ``bybit-sandbox`` account takes: a Demo Trading key, for test money, sent only
-    to the demo host; the live connector takes its own mainnet key."""
-    key_help = {field.name: field.help for field in BybitSandbox.fields}["api_key"]
-    assert key_help.startswith("A Bybit Demo Trading API key")
-    assert "SANDBOX account" in key_help
-    assert "test money" in key_help
-    assert "only to https://api-demo.bybit.com" in key_help
-    assert "not a live key" in key_help
-    assert "not a testnet key" in key_help
-    (step,) = BybitSandbox.auth_steps
-    assert "Demo Trading key for SANDBOX" in step.description
-    assert "https://api-demo.bybit.com" in step.description
-    assert "test money" in BybitSandbox.description
-
-
-# ------------------------------------------------- the DNSE sandbox as the live test saw it
-
-NO_BAND = "price band not checked: the sandbox has no market data"
+NO_DATA = "the sandbox has no market data"
 BUY = {
     "client_order_id": "c1",
     "symbol": "HPG",
@@ -1005,345 +593,86 @@ BUY = {
     "qty": "100",
     "limit_price": "24500",
 }
-#: An order inside the band the document's mock publishes for HPG.
-LIVE_BUY = {**BUY, "limit_price": "1000000"}
-CAP, LIVE_CAP = "10000000", "200000000"
 
 
-class _DnseLive(DnseBase):
-    """A LIVE half for these tests: production's host, answered by the mock transport."""
-
-    id: ClassVar[str] = "dnse"
-    name: ClassVar[str] = "DNSE OpenAPI"
-    version: ClassVar[str] = DnseSandbox.version
-    description: ClassVar[str] = DnseSandbox.description
-    fields = DnseSandbox.fields
-    auth_steps = DnseSandbox.auth_steps
-    capabilities = replace(DnseSandbox.capabilities, environments=(Environment.LIVE,))
-    base_urls: ClassVar[dict[Environment, str]] = {
-        Environment.LIVE: f"https://{DNSE_PRODUCTION_HOST}"
-    }
+class _Gap:
+    reason = NO_DATA
+    band_known = False
 
 
-class _SeenDesk:
-    """An account over ``DnseMock(as_seen=True)``; ``answers`` replaces the answer of a path."""
+class _Desk:
+    """A signed-in account of a venue whose sandbox serves no price band and no touch."""
 
-    def __init__(self, home: Path, *, live: bool = False, as_seen: bool = True) -> None:
-        self.mock = DnseMock(as_seen=as_seen)
-        self.answers: dict[str, Any] = {}
-        self.key = "dnse:main" if live else "dnse-sandbox:main"
-        half: type[DnseBase] = _DnseLive if live else DnseSandbox
-        desk = self
+    def __init__(self, home: Path) -> None:
+        self.exchange = Exchange(coded=True)
 
-        class OnMock(half):  # type: ignore[misc, valid-type]
-            def __init__(self, config: Any, http: Any = None, clock: Any = None) -> None:
-                client = httpx.AsyncClient(
-                    base_url=half.base_urls[config.environment],
-                    transport=httpx.MockTransport(desk.send),
-                )
-                super().__init__(config, http=client, clock=clock)
+        async def market_gap(connector: Connector, symbol: str) -> _Gap:
+            return _Gap()
 
+        orders = (OrderType.LIMIT, OrderType.MARKET)
+        shape = replace(CodedVenue.capabilities, order_types=orders)
+        venue = on_mock(
+            "dnse-sandbox", self.exchange.handler, market_gap=market_gap, capabilities=shape
+        )
         self.svc = ConnectorService(
             home,
-            clock=self.mock.clock,
-            connectors={half.id: OnMock},
+            clock=self.exchange.clock,
+            connectors={venue.id: venue},
             order_proof=lambda connector_id, cls: None,
         )
-        self.svc.add_account(self.key, fields=DnseCase().credentials())
-        self.svc.enable_live(
-            self.key, max_order_value=LIVE_CAP if live else CAP, caps_currency="VND"
-        )
+        self.key = "dnse-sandbox:main"
+        self.svc.add_account(self.key, fields=CREDENTIALS)
+        self.svc.enable_live(self.key, max_order_value="10000000", caps_currency="VND")
 
-    def send(self, request: httpx.Request) -> httpx.Response:
-        answer = self.mock.handler(request)
-        for part, wanted in self.answers.items():
-            if part in request.url.path:
-                if isinstance(wanted, Exception):
-                    raise wanted
-                return wanted(answer) if callable(wanted) else wanted
-        return answer
-
-    async def sign_in(self) -> None:
-        if (await self.svc.auth(self.key))["authenticated"]:
-            return
-        done = await self.svc.auth(self.key, {"otp_type": "email_otp", "passcode": DNSE_CODE})
-        assert done["authenticated"]
-
-    def run(self, work: Callable[[ConnectorService], Any]) -> Any:
-        async def main() -> Any:
+    def submit(self, order: dict[str, Any], *, dry_run: bool = True) -> dict[str, Any]:
+        async def main() -> dict[str, Any]:
             async with self.svc:
-                await self.sign_in()
-                return await work(self.svc)
+                if not (await self.svc.auth(self.key))["authenticated"]:
+                    assert (await self.svc.auth(self.key, ANSWER))["authenticated"]
+                return await self.svc.submit(self.key, order, dry_run=dry_run)
 
         return asyncio.run(main())
 
-    def refusal(self, work: Callable[[ConnectorService], Any]) -> ConnectorError:
-        with pytest.raises(ConnectorError) as caught:
-            self.run(work)
-        return caught.value
-
-    def orders_sent(self) -> int:
-        return sum(row.method == "POST" and "/orders" in row.path for row in self.mock.requests)
+    def touches(self) -> list[str]:
+        return [seen.path for seen in self.exchange.requests if seen.path.startswith("/quote")]
 
 
 def _checks(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {row["name"]: row for row in result["risk"]["checks"]}
 
 
-def _not_found(body: Any = None) -> httpx.Response:
-    return httpx.Response(404, json=body or {"status": 404, "code": "OA-404", "message": "none"})
-
-
 @pytest.mark.parametrize("side", ["BUY", "SELL"])
-def test_a_dnse_sandbox_limit_order_goes_on_without_market_data(tmp_path: Path, side: str) -> None:
-    desk = _SeenDesk(tmp_path)
+def test_a_limit_order_goes_on_without_market_data(tmp_path: Path, side: str) -> None:
+    desk = _Desk(tmp_path)
     order = {**BUY, "side": side}
-    dry = desk.run(lambda svc: svc.submit(desk.key, order))
+    band = {"name": "price_band", "ok": True, "detail": f"price band not checked: {NO_DATA}"}
+    dry = desk.submit(order)
     assert dry["would_submit"] is True, dry
-    assert _checks(dry)["price_band"] == {"name": "price_band", "ok": True, "detail": NO_BAND}
+    assert _checks(dry)["price_band"] == band
     assert (dry["risk"]["order_value"], dry["risk"]["price_source"]) == ("2450000", "limit")
-    assert not any("quotes" in row.path for row in desk.mock.requests)
-    sent = desk.run(lambda svc: svc.submit(desk.key, order, dry_run=False))
+    sent = desk.submit(order, dry_run=False)
     assert sent["ack"]["venue_order_id"] == "1001"
-    assert _checks(sent)["price_band"]["detail"] == NO_BAND
+    assert _checks(sent)["price_band"] == band
+    assert desk.touches() == []
 
 
-def test_the_dnse_sandbox_cap_uses_the_orders_own_price(tmp_path: Path) -> None:
-    desk = _SeenDesk(tmp_path)
-    error = desk.refusal(lambda svc: svc.submit(desk.key, {**BUY, "qty": "500"}, dry_run=False))
-    assert error.details["guard"] == "order_value"
-    assert "worth 12250000" in str(error)
-    assert desk.orders_sent() == 0
+def test_the_cap_uses_the_orders_own_price_without_market_data(tmp_path: Path) -> None:
+    desk = _Desk(tmp_path)
+    with pytest.raises(ConnectorError) as caught:
+        desk.submit({**BUY, "qty": "500"}, dry_run=False)
+    assert caught.value.details["guard"] == "order_value"
+    assert "worth 12250000" in str(caught.value)
+    assert desk.exchange.writes == []
 
 
-def test_the_dnse_sandbox_refuses_a_market_order_with_the_reason(tmp_path: Path) -> None:
-    desk = _SeenDesk(tmp_path)
+def test_a_market_order_without_market_data_is_refused_with_the_reason(tmp_path: Path) -> None:
+    desk = _Desk(tmp_path)
     order = {**BUY, "type": "MARKET", "limit_price": None, "reference_price": "24500"}
-    error = desk.refusal(lambda svc: svc.submit(desk.key, order, dry_run=False))
-    assert error.details["reason"] == "no_market_data"
-    assert "the sandbox has no market data" in str(error)
-    dry = desk.run(lambda svc: svc.submit(desk.key, order))
+    with pytest.raises(ConnectorError) as caught:
+        desk.submit(order, dry_run=False)
+    assert caught.value.details["reason"] == "no_market_data"
+    assert NO_DATA in str(caught.value)
+    dry = desk.submit(order)
     assert dry["would_submit"] is False
-    assert _checks(dry)["valuation"]["detail"] == (
-        "no trusted price: the sandbox has no market data"
-    )
-    assert desk.orders_sent() == 0
-
-
-def test_the_dnse_sandbox_takes_tick_and_lot_from_the_shipped_profile(tmp_path: Path) -> None:
-    desk = _SeenDesk(tmp_path)
-    for change, field in (({"qty": "150"}, "qty"), ({"limit_price": "24550"}, "limit_price")):
-        order = {**BUY, **change}
-        error = desk.refusal(lambda svc, order=order: svc.submit(desk.key, order, dry_run=False))
-        assert [item["field"] for item in error.details["problems"]] == [field]
-    error = desk.refusal(lambda svc: svc.submit(desk.key, {**BUY, "symbol": "BTCUSDT"}))
-    assert "not a HOSE, HNX or UPCoM stock" in str(error)
-    listing = desk.refusal(lambda svc: svc.instruments(desk.key))
-    assert "the sandbox has no market data" in str(listing)
-    assert desk.orders_sent() == 0
-
-
-def test_a_dnse_404_that_looks_like_data_is_still_no_data(tmp_path: Path) -> None:
-    """The status decides: a body with a tempting band or instrument is never read."""
-    desk = _SeenDesk(tmp_path)
-    row = {"symbol": "HPG", "boardId": "G1", "floorPrice": 1, "ceilingPrice": 2, "basicPrice": 1}
-    desk.answers["secdef"] = _not_found([row])
-    desk.answers["/market/instruments"] = _not_found(
-        {"data": [{"symbol": "ZZZ", "marketId": "STO", "securityGroupId": "ST"}], "total": 1}
-    )
-    dry = desk.run(lambda svc: svc.submit(desk.key, BUY))
-    assert dry["would_submit"] is True
-    assert _checks(dry)["price_band"]["detail"] == NO_BAND
-
-
-@pytest.mark.parametrize("missing", ["/market/instruments", "secdef"])
-def test_live_still_refuses_the_order_on_a_dnse_404(tmp_path: Path, missing: str) -> None:
-    desk = _SeenDesk(tmp_path, live=True, as_seen=False)
-    dry = desk.run(lambda svc: svc.submit(desk.key, LIVE_BUY))
-    assert dry["would_submit"] is True and "price_band" not in _checks(dry)
-    desk.answers[missing] = _not_found()
-    error = desk.refusal(lambda svc: svc.submit(desk.key, LIVE_BUY, dry_run=False))
-    assert type(error) is ConnectorConfigError
-    assert "HTTP 404" in str(error)
-    assert desk.orders_sent() == 0
-
-
-@pytest.mark.parametrize("path", ["/market/instruments", "secdef"])
-@pytest.mark.parametrize(
-    ("answer", "code"),
-    [
-        (httpx.Response(503, json={"code": "OA-009"}), "VENUE_UNAVAILABLE"),
-        (httpx.Response(404, json={"code": "OA-009"}), "VENUE_UNAVAILABLE"),
-        (httpx.Response(400, json={"code": "OA-001"}), "CONNECTOR_CONFIG"),
-        (httpx.ReadTimeout("slow"), "VENUE_UNAVAILABLE"),
-    ],
-    ids=["503", "404-system-error", "400", "timeout"],
-)
-def test_another_dnse_failure_of_the_two_reads_still_refuses(
-    tmp_path: Path, path: str, answer: Any, code: str
-) -> None:
-    desk = _SeenDesk(tmp_path)
-    desk.answers[path] = answer
-    error = desk.refusal(lambda svc: svc.submit(desk.key, BUY, dry_run=False))
-    assert error.code == code
-    assert desk.orders_sent() == 0
-
-
-@pytest.mark.parametrize("path", ["loan-packages", "balances", "/accounts/0000000001/orders"])
-def test_a_dnse_404_of_any_other_read_is_still_an_error(tmp_path: Path, path: str) -> None:
-    desk = _SeenDesk(tmp_path)
-    desk.answers[path] = _not_found()
-    reads = {
-        "loan-packages": lambda svc: svc.submit(desk.key, BUY, dry_run=False),
-        "balances": lambda svc: svc.account_snapshot(desk.key),
-        "/accounts/0000000001/orders": lambda svc: svc.open_orders(desk.key),
-    }
-    assert desk.refusal(reads[path]).code == "CONNECTOR_CONFIG"
-    assert desk.orders_sent() == 0
-
-
-def test_a_dnse_sandbox_touch_that_is_missing_is_still_an_error(tmp_path: Path) -> None:
-    """``quotes/latest`` is not one of the two reads, so its 404 means nothing new."""
-    desk = _SeenDesk(tmp_path)
-    assert desk.refusal(lambda svc: svc.quote(desk.key, "HPG")).code == "CONNECTOR_CONFIG"
-
-
-# -- holdings
-
-
-def _deal(**changes: Any) -> dict[str, Any]:
-    row = {"symbol": "HPG", "marketType": "STOCK", "status": "OPEN", "side": "NB"}
-    return {**row, "openQuantity": 100, "costPrice": 24500, "marketPrice": 24600, **changes}
-
-
-@pytest.mark.parametrize("live", [False, True])
-@pytest.mark.parametrize("name", ["deals", "positions"])
-def test_dnse_holdings_are_read_under_both_names(tmp_path: Path, name: str, live: bool) -> None:
-    desk = _SeenDesk(tmp_path, live=live, as_seen=not live)
-    desk.answers["/positions"] = httpx.Response(200, json={name: [_deal()]})
-    (held,) = desk.run(lambda svc: svc.account_snapshot(desk.key))["positions"]
-    assert (held["symbol"], held["qty"], held["avg_price"]) == ("HPG", "100", "24500")
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        {"total": 1},
-        [],
-        {"deals": None},
-        {"deals": {"0": {}}},
-        {"deals": ["HPG"]},
-        {"deals": [_deal()], "positions": [_deal()]},
-        *({"deals": [_deal(openQuantity=bad)]} for bad in (None, "many", "NaN", "Infinity", -1)),
-        *({"deals": [_deal(costPrice=bad)]} for bad in (None, "cheap", "NaN", "-Infinity", True)),
-        {"deals": [{k: v for k, v in _deal().items() if k != "openQuantity"}]},
-        {"deals": [{k: v for k, v in _deal().items() if k != "costPrice"}]},
-        {"deals": [_deal(symbol=None)]},
-    ],
-)
-def test_a_dnse_holdings_answer_that_cannot_be_read_is_an_error(tmp_path: Path, body: Any) -> None:
-    desk = _SeenDesk(tmp_path)
-    desk.answers["/positions"] = httpx.Response(200, json=body)
-    error = desk.refusal(lambda svc: svc.account_snapshot(desk.key))
-    assert type(error) is VenueUnavailable
-    assert "holdings" in str(error)
-
-
-def test_a_dnse_holdings_answer_with_json_nan_is_an_error(tmp_path: Path) -> None:
-    desk = _SeenDesk(tmp_path)
-    body = json.dumps({"deals": [_deal(openQuantity=float("nan"))]})
-    desk.answers["/positions"] = httpx.Response(200, text=body)
-    assert "openQuantity" in str(desk.refusal(lambda svc: svc.account_snapshot(desk.key)))
-
-
-def test_an_empty_dnse_holdings_list_is_no_holding(tmp_path: Path) -> None:
-    desk = _SeenDesk(tmp_path)
-    snapshot = desk.run(lambda svc: svc.account_snapshot(desk.key))
-    assert snapshot["positions"] == []
-    assert snapshot["buying_power"] == "305167154"
-
-
-# -- fills
-
-
-def _filled(desk: _SeenDesk, **detail: Any) -> Any:
-    """Send ``BUY``, fill it at the venue with ``detail`` changed, and read the fills."""
-
-    async def work(svc: ConnectorService) -> Any:
-        order = LIVE_BUY if desk.key == "dnse:main" else BUY
-        ack = (await svc.submit(desk.key, order, dry_run=False))["ack"]
-        desk.mock.clock.advance(timedelta(seconds=5))
-        desk.mock.fill(ack["venue_order_id"])
-        desk.mock._orders[ack["venue_order_id"]].update(detail)
-        return await svc.fills(desk.key)
-
-    return desk.run(work)
-
-
-def test_a_dnse_sandbox_fill_comes_from_the_order(tmp_path: Path) -> None:
-    desk = _SeenDesk(tmp_path)
-    page = _filled(desk, averagePrice=24400, feeRate=0)
-    (fill,) = page["fills"]
-    assert {key: fill[key] for key in ("fill_id", "client_order_id", "qty", "price", "source")} == {
-        "fill_id": "1001-100",
-        "client_order_id": "c1",
-        "qty": "100",
-        "price": "24400",
-        "source": "order",
-    }
-    stored, unreadable = desk.svc.fill_journal(desk.key).read()
-    assert ([row["price"] for row in stored], unreadable) == (["24400"], 0)
-
-    again = desk.run(lambda svc: svc.fills(desk.key, page["cursor"]))
-    assert again == {"fills": [], "cursor": page["cursor"]}
-
-
-@pytest.mark.parametrize("price", [0, None])
-def test_a_dnse_sandbox_fill_without_a_price_says_it_is_unknown(tmp_path: Path, price: Any) -> None:
-    desk = _SeenDesk(tmp_path)
-    (fill,) = _filled(desk, averagePrice=price)["fills"]
-    assert (fill["qty"], fill["price"], fill["fee"]) == ("100", None, None)
-    assert desk.svc.fill_journal(desk.key).read() == ([], 0)
-
-
-@pytest.mark.parametrize(
-    "detail",
-    [
-        {"fillQuantity": 200},
-        {"averagePrice": "NaN"},
-        {"averagePrice": -1},
-        {"averagePrice": "a lot"},
-        {"modifiedDate": "yesterday"},
-    ],
-)
-def test_a_dnse_order_detail_that_cannot_be_right_is_an_error(
-    tmp_path: Path, detail: dict[str, Any]
-) -> None:
-    desk = _SeenDesk(tmp_path)
-    with pytest.raises(VenueUnavailable, match="cannot be read from its detail"):
-        _filled(desk, **detail)
-    assert desk.svc.fill_journal(desk.key).read() == ([], 0)
-
-
-def test_a_partly_filled_dnse_order_is_one_fill_once_it_is_final(tmp_path: Path) -> None:
-    """The detail holds totals: listing 50 and then 100 would count the first 50 twice."""
-    desk = _SeenDesk(tmp_path)
-    open_page = _filled(desk, orderStatus="PartiallyFilled", fillQuantity=50)
-    assert open_page == {"fills": [], "cursor": None}
-    desk.mock._orders["1001"].update(orderStatus="Canceled")
-    (fill,) = desk.run(lambda svc: svc.fills(desk.key))["fills"]
-    assert (fill["fill_id"], fill["qty"]) == ("1001-50", "50")
-
-
-def test_a_dnse_executions_404_on_live_is_still_an_error(tmp_path: Path) -> None:
-    desk = _SeenDesk(tmp_path, live=True, as_seen=False)
-    desk.answers["/executions/"] = _not_found()
-    with pytest.raises(ConnectorConfigError, match="HTTP 404"):
-        _filled(desk)
-
-
-def test_a_dnse_executions_failure_on_the_sandbox_is_not_a_fill(tmp_path: Path) -> None:
-    desk = _SeenDesk(tmp_path)
-    desk.answers["/executions/"] = httpx.Response(503, json={"code": "OA-009"})
-    with pytest.raises(VenueUnavailable):
-        _filled(desk)
+    assert _checks(dry)["valuation"]["detail"] == f"no trusted price: {NO_DATA}"
+    assert desk.exchange.writes == []

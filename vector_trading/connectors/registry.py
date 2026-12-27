@@ -2,8 +2,8 @@
 
 The registry is the only place that names a connector id. A connector is keyed by
 ``(id, Environment)`` (Spec 34, C15). A venue connector serves exactly one environment and its id
-says which (section 12.2): ``<venue>-sandbox`` serves ``SANDBOX`` and ships in core, ``<venue>``
-serves ``LIVE`` and ships in the connector package. Only the fakes serve both. The registry
+says which (section 12.2): ``<venue>-sandbox`` serves ``SANDBOX`` and ``<venue>`` serves ``LIVE``.
+Each one is a plugin; core ships the fakes only, and only they serve both. The registry
 validates a plugin class once, reports a broken plugin as ``ConnectorConfigError`` with the
 package name, and keeps the list and descriptor documents deterministic (Spec 33, section 7).
 ``discovery`` loads the installed plugins, each alone.
@@ -24,7 +24,7 @@ import re
 import threading
 from typing import Any
 
-from vector_trading.connectors import discovery
+from vector_trading.connectors import discovery, install_proof
 from vector_trading.connectors.base import CONTRACT_REVISION, MIN_CONTRACT_REVISION, Connector
 from vector_trading.connectors.errors import (
     ConnectorConfigError,
@@ -40,7 +40,7 @@ from vector_trading.connectors.models import (
     Environment,
     FieldSpec,
 )
-from vector_trading.connectors.venues import KNOWN_LIVE, split
+from vector_trading.connectors.venues import KNOWN_LIVE, install_for, split
 from vector_trading.connectors.venues.split import LEGACY_SANDBOX, SANDBOX_SUFFIX
 
 __all__ = [
@@ -70,6 +70,8 @@ ENTRY_POINT_GROUP = "vector_trading.connectors"
 ENV_VAR = "VT_CONNECTORS"
 
 _ID = re.compile(r"^[a-z0-9-]+$")
+#: The versions of the live connector package that import venue code core no longer has.
+_OLD_LIVE = re.compile(r"0\.[01](?!\d)")
 _REGISTRY: dict[tuple[str, Environment], type[Connector]] = {}
 #: The classes in ``_REGISTRY`` that an installed plugin gave.
 _FROM_PLUGINS: set[type[Connector]] = set()
@@ -250,33 +252,33 @@ def register_all(obj: Any) -> list[type[Connector]]:
 
 
 def _builtins() -> tuple[type[Connector], ...]:
-    """The classes core ships: the fakes and its sandbox connectors.
-
-    Importing them here is deliberate: ``discover()`` is the one place that decides what the
-    process serves, and a core half missing from it would leave the id looking uninstalled.
-    """
+    """The classes core ships: the fakes. Every venue connector is a plugin."""
     from vector_trading.connectors import fake
-    from vector_trading.connectors.venues.binance.demo import BinanceDemo
-    from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
-    from vector_trading.connectors.venues.bybit.sandbox import BybitSandbox
-    from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
-    from vector_trading.connectors.venues.okx.sandbox import OkxSandbox
 
-    return (
-        fake.FakeConnector,
-        fake.FakeOtpConnector,
-        fake.FakeSharedHostConnector,
-        BinanceSandbox,
-        BinanceDemo,
-        OkxSandbox,
-        DnseSandbox,
-        BybitSandbox,
-    )
+    return (fake.FakeConnector, fake.FakeOtpConnector, fake.FakeSharedHostConnector)
 
 
 def _entry_points() -> list[metadata.EntryPoint]:
     """The installed entry points of the connector group, in name order."""
     return sorted(metadata.entry_points(group=ENTRY_POINT_GROUP), key=lambda item: item.name)
+
+
+def _too_old(entry: metadata.EntryPoint) -> discovery.Broken | None:
+    """The live connector package before 0.2.0, which needs the venue code core had: it is named
+    with its update and never imported, so none of its connectors is served."""
+    dist = getattr(entry, "dist", None)
+    name = getattr(dist, "name", None)
+    if not isinstance(name, str) or install_proof.package_name(name) not in KNOWN_LIVE.values():
+        return None
+    version = str(getattr(dist, "version", ""))
+    if _OLD_LIVE.match(version) is None:
+        return None
+    return discovery.Broken(
+        name,
+        entry.name,
+        f"{name} {version} needs 0.2.0 or later with this vth. "
+        "Run: vth plugins update equitysi/connectors",
+    )
 
 
 def _load_env_connectors() -> None:
@@ -318,33 +320,26 @@ def _load_env_connectors() -> None:
 def discover() -> dict[tuple[str, Environment], type[Connector]]:
     """Return every registered class keyed by ``(connector id, environment)``.
 
-    The installed plugins (``discovery``), the core's own classes, then ``VT_CONNECTORS``. A
-    plugin that cannot be loaded, or that claims an id it may not serve, is left out and kept in
-    ``broken()``; every other connector loads. The plugin of an id's row in the order table takes
-    the place of the core's class. Two classes on one key are otherwise a
-    ``ConnectorConfigError``, and so is a bad ``VT_CONNECTORS`` entry. The call is idempotent.
+    The installed plugins (``discovery``), the fakes, then ``VT_CONNECTORS``. A plugin that cannot
+    be loaded, or that claims an id it may not serve, is left out and kept in ``broken()``; every
+    other connector loads. Two classes on one key are a ``ConnectorConfigError``, and so is a bad
+    ``VT_CONNECTORS`` entry. The call is idempotent.
     """
     with _LOCK:
-        builtins = _builtins()
-        plugins, broken = discovery.load(_entry_points(), classes_of, _REGISTRY)
-        _place(builtins, plugins, broken)
-        _BROKEN[:] = broken
+        found = [(entry, _too_old(entry)) for entry in _entry_points()]
+        current = [entry for entry, old in found if old is None]
+        plugins, broken = discovery.load(current, classes_of, _REGISTRY)
+        _place(plugins, broken)
+        _BROKEN[:] = [old for _, old in found if old is not None] + broken
         _load_env_connectors()
         return dict(_REGISTRY)
 
 
-def _place(
-    builtins: tuple[type[Connector], ...],
-    plugins: list[discovery.Plugin],
-    broken: list[discovery.Broken],
-) -> None:
-    """Register the plugins and, for every id no plugin serves, the core's class."""
+def _place(plugins: list[discovery.Plugin], broken: list[discovery.Broken]) -> None:
+    """Register the plugins, without those that are gone, and the fakes."""
     served = {cls for plugin in plugins for cls in plugin.classes}
-    claimed = {cls.id for cls in served}
-    core = set(builtins)
     for key, cls in list(_REGISTRY.items()):
-        gone = cls in _FROM_PLUGINS and cls not in served
-        if gone or (cls in core and cls.id in claimed):
+        if cls in _FROM_PLUGINS and cls not in served:
             del _REGISTRY[key]
     for plugin in plugins:
         placed: list[type[Connector]] = []
@@ -359,10 +354,8 @@ def _place(
             broken.append(discovery.Broken(plugin.package, plugin.entry, str(exc)))
             continue
         _FROM_PLUGINS.update(plugin.classes)
-    taken = {connector_id for connector_id, _ in _REGISTRY}
-    for cls in builtins:
-        if cls.id not in claimed or cls.id not in taken:
-            register(cls)
+    for cls in _builtins():
+        register(cls)
 
 
 def broken() -> list[discovery.Broken]:
@@ -404,18 +397,21 @@ def _refusal(
 ) -> ConnectorError:
     """The error for a key with no class: the named environment error, else not found.
 
-    A venue's live id is known even when its package is not installed, so it is never reported
-    as an unknown connector.
+    A venue's live id, and an id whose package the order table names, is known even when that
+    package is not installed, so it is never reported as an unknown connector.
     """
     served = [item.value for item in served_by(connector_id, available)]
     installed = bool(served)
     if not installed:
-        if connector_id not in KNOWN_LIVE:
+        shipped = [item for item in _ENVIRONMENT_RANK if install_for(connector_id, item)]
+        if not shipped:
             return ConnectorNotFound(connector_id, _known_ids(available))
-        if environment is Environment.SANDBOX:
-            served = [Environment.LIVE.value]
+        served = [item.value for item in shipped if item is not environment]
     error = ConnectorEnvironmentUnavailable(connector_id, environment.value, served=served)
     advice = split.advice(connector_id, environment, installed)
+    plugin = error.details["install"]
+    if advice is None and plugin is not None and not installed:
+        advice = f"connector '{connector_id}' is not installed. Install the plugin '{plugin}'."
     if advice is not None:
         error.args = (advice,)
     return error
@@ -457,16 +453,15 @@ def resolve_account(
     """The class of a **stored account document**; the one place the alias applies.
 
     A document written before the split (a venue id with ``SANDBOX``) resolves to the venue's
-    core sandbox connector under its old id (``LEGACY_SANDBOX``). Everything else resolves as
-    ``resolve`` does.
+    sandbox connector under its old id (``LEGACY_SANDBOX``), and without its plugin to the error
+    that names it. Everything else resolves as ``resolve`` does.
     """
     if available is None:
         available = discover()
     key = (connector_id, environment)
     if key not in available and is_legacy_account(connector_id, environment):
-        sandbox = available.get((LEGACY_SANDBOX[connector_id], environment))
-        if sandbox is not None:
-            return split.legacy_class(sandbox, connector_id)
+        sandbox = resolve_in(available, LEGACY_SANDBOX[connector_id], environment)
+        return split.legacy_class(sandbox, connector_id)
     return resolve_in(available, connector_id, environment)
 
 
@@ -476,21 +471,22 @@ def default_environment(
 ) -> Environment:
     """The environment a connector id gives its accounts (Spec 34, section 12.2).
 
-    A venue connector has one. A fake serves both and gives ``SANDBOX``. A live id whose
-    package is not installed gives ``LIVE``. An unknown id is ``ConnectorNotFound``.
+    A venue connector has one. A fake serves both and gives ``SANDBOX``. An id of a package that
+    is not installed gives the one of that package. An unknown id is ``ConnectorNotFound``.
     """
     if available is None:
         available = discover()
     served = served_by(connector_id, available)
     if served:
         return served[0]
-    if connector_id in KNOWN_LIVE:
-        return Environment.LIVE
+    for environment in _ENVIRONMENT_RANK:
+        if install_for(connector_id, environment) is not None:
+            return environment
     raise ConnectorNotFound(connector_id, _known_ids(available))
 
 
 def fill_venue(connector_id: str) -> str:
-    """The id whose fill-claim rules an account follows: a core sandbox connector's venue,
+    """The id whose fill-claim rules an account follows: a sandbox connector's venue,
     else ``connector_id`` unchanged. Read from ``split.VENUE_OF``, never cut from the id."""
     if connector_id == "dnse-lightspeed-api-v2-sandbox":  # a plugin on the dnse demo host
         return "dnse"

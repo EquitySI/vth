@@ -820,5 +820,5 @@ def test_ord_r11_the_list_shows_the_others_and_the_error(monkeypatch: pytest.Mon
         rows = {row["id"]: row for row in registry.describe_all()}
     finally:
         registry.clear()
-    assert {"one", "three", "fake", "binance-demo"} <= set(rows)
+    assert {"one", "three", "fake"} <= set(rows)
     assert rows["b:two"]["error"] == "ImportError: no module" and "two" not in rows
