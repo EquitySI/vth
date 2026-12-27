@@ -60,6 +60,12 @@ adjusted = false                     # true: prices adjusted for splits and divi
 modes = ["offline", "realtime"]      # history, and new bars while a dataset is followed
 ```
 
+In the `[project]` table of the same file, name the files the package installs with its metadata:
+
+```toml
+license-files = ["LICENSE", "pyproject.toml"]
+```
+
 `adjusted` says whether the prices are adjusted for splits and dividends (`true`) or as traded
 (`false`). Only a source declares it; `vth plugins install` accepts a source without it, but the
 community checker refuses one (`MAN-ADJUSTED`), so every source you publish declares it.
@@ -68,6 +74,17 @@ community checker refuses one (`MAN-ADJUSTED`), so every source you publish decl
 `realtime` when a person may follow a dataset of yours, so that `vth serve` keeps it current; leave
 it out when your vendor has no fresh bars. Write the same modes on the source class (step 4), and
 say in `sends` that a followed dataset is asked for again and again.
+
+`origins` is an optional list: the addresses your source sends as an `Origin` header and never
+contacts, each written as `https://` and a host name, with no path. The install shows them as such,
+so the reader does not take them for hosts.
+
+**Keep the `license-files` line.** An installed package keeps its metadata but not its `[tool.vth]`
+table; the line puts `pyproject.toml` beside the metadata, so vth can still read that your source has
+`credentials = []`. Without it, vth counts your source as one that may need a login: everything works
+on the main computer, but a download from your source never runs on a
+[worker](../distributed_mode.md). The checker prints a note when a source without a login does not ship
+the file.
 
 `hosts` is a declaration the reader reviews, not a wall: vth does not compare it with what the code
 does, and a package is arbitrary code that can open a socket itself. The build is setuptools alone
@@ -104,6 +121,27 @@ Read the network only through `self.http`: it retries, spaces your requests by `
 (seconds between two requests of your source, also when a download shares one client among
 several sources), reaches only your `hosts` and checks cancel. Return what the vendor sent; vth
 sorts the bars, drops the ones still forming and writes the dataset. A source never writes a file.
+
+When your `hosts` hold more than a download needs (a stream host, or one host per market), say what a
+market's download contacts, so that a dataset recipe can name exactly those:
+
+```python
+    def download_hosts(self, market_id: str) -> tuple[str, ...]:
+        return ("api.acme.com",)
+```
+
+A pushed source opens its WebSocket with `open_socket`, never with the `websockets` library itself
+(the checker reports the import, `HC-NET`). It opens `wss` addresses only, and only on your `hosts`:
+
+```python
+from vector_trading.extensions.contracts import StreamError, open_socket
+
+link = open_socket(self, "wss://stream.acme.com/v1", origin=ORIGIN)
+```
+
+`ORIGIN` is one of your `origins`; leave the option out when the vendor asks for none. Raise
+`StreamError` when the stream breaks: vth connects again, and ends the feed after five failures
+in a row.
 
 ## 5. Write the tests and the README
 

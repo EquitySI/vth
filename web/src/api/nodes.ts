@@ -425,17 +425,30 @@ function withReport(worker: Worker, report: ReadyReport | null, kind: string): W
 
 const COMMAND_OF: Readonly<Record<string, string>> = { backtest: "backtest", optimize: "optimize", data_download: "data download", alpha_check: "check" };
 
-/** The core download sources a worker may download from (`NO_LOGIN_SOURCES` of the dispatch rules): any other source
- * may need a login, so its download stays on the main. */
-const NO_LOGIN_SOURCES: ReadonlySet<string> = new Set(["binance", "dnse", "synthetic", "tradingview", "yahoo"]);
+/** A source of `vth sources list` (vt.sources.list.v1), as far as placement reads it. */
+interface SourceLogin {
+  id: string;
+  needs_login?: boolean;
+}
 
-/** A download whose sources (comma separated in `ask.source`) are not all login-free stays on the main. */
-export function needsLogin(ask: JobAsk): boolean {
+/** The sources this home says a worker may download from without a login; none when it does not say. */
+async function loginFree(): Promise<ReadonlySet<string>> {
+  const { items } = await run<{ items: SourceLogin[] }>(["sources", "list"]);
+  return new Set(items.filter((one) => one.needs_login === false).map((one) => one.id));
+}
+
+/** A download whose sources (comma separated in `ask.source`) are not all login-free stays on the main. A source this
+ * home does not list, and a list that cannot be read, count as needing one. */
+export async function needsLogin(ask: JobAsk): Promise<boolean> {
   if (ask.kind !== "data_download") {
     return false;
   }
   const sources = (ask.source ?? "").split(",").filter((one) => one !== "");
-  return sources.length === 0 || sources.some((one) => !NO_LOGIN_SOURCES.has(one));
+  if (sources.length === 0) {
+    return true;
+  }
+  const free = await loginFree().catch((): ReadonlySet<string> => new Set());
+  return sources.some((one) => !free.has(one));
 }
 
 /** "Run on" for a form: the workers, each asked now whether it is ready. A dataset a worker lacks is sent by the main
@@ -443,7 +456,7 @@ export function needsLogin(ask: JobAsk): boolean {
 export async function placementOptions(ask: JobAsk): Promise<PlacementOptions> {
   const viewed = await viewer();
   const name = await mainName();
-  const needs = { kind: ask.kind, datasets: [], plugins: [], needs_login: needsLogin(ask) };
+  const needs = { kind: ask.kind, datasets: [], plugins: [], needs_login: await needsLogin(ask) };
   if (viewed.from === "remote") {
     return { main_name: name, needs, workers: [], fits: [], viewed_from: viewed };
   }

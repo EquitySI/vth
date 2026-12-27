@@ -22,7 +22,7 @@ from vector_trading.cli import runner
 from vector_trading.cli.main import app
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import contracts
-from vector_trading.services import plugin_install, plugin_profiles
+from vector_trading.services import plugin_install, plugin_profiles, profiles
 from vector_trading.services.plugin_sources import registry
 from vector_trading.services.plugin_sources.raw_source import RawSource
 from vector_trading.services.settings import Settings, load_settings
@@ -141,7 +141,7 @@ def test_a_dry_run_writes_nothing(shelf: Shelf) -> None:
     [
         ("extends: binance_spot\nmarket_id: mine\n", "extends is not allowed"),
         ("market_id: mine\nkind: stock\nsettlement_days: 2\n", "kind spot"),
-        (f"market_id: binance_spot\n{BODY}", "the id of a built-in profile"),
+        (f"market_id: binance_spot\n{BODY}", "only the official profile equitysi/binance-spot"),
         (f"market_id: mine\n{BODY}".replace("5.0", "lots"), "does not load"),
         (f"market_id: mine\n{BODY}not_a_field: 1\n", "does not load"),
         ("market_id: [broken\n", "not valid YAML"),
@@ -172,6 +172,82 @@ def test_a_user_file_of_the_same_market_id_is_never_written_over(shelf: Shelf) -
         _install(shelf)
     assert (shelf.settings.profiles_dir / "my_spot.yaml").read_text() == mine
     assert plugin_profiles.record_of(ITEM) is None
+
+
+HOSE = "vn_stock_hose"
+HOSE_ITEM = "equitysi/vn-stock-hose"
+
+
+def _hose() -> str:
+    """The core's own HOSE profile as a catalog version holds it."""
+    setup = (profiles.BUILTIN_DIR / f"{HOSE}.yaml").read_text()
+    text = "".join(f"  {line}\n" if line else "\n" for line in setup.splitlines())
+    return (
+        f"schema: vth.profile.v1\nprofile:\n{text}description: The HOSE profile.\n"
+        'changelog:\n  "1.0.0": First release.\nassets: []\n'
+    )
+
+
+def _hash(shelf: Shelf) -> str:
+    rows = {row["id"]: row for row in profiles.list_profiles(shelf.settings)}
+    return str(rows[HOSE]["profile_hash"])
+
+
+def test_the_official_profile_takes_the_id_of_the_built_in_its_name_says(shelf: Shelf) -> None:
+    before = _hash(shelf)
+    shelf.release("profile", "vn-stock-hose", "1.0.0", {"profile.yaml": _hose()})
+    assert _install(shelf, HOSE_ITEM)["status"] == "changed"
+    assert _files(shelf) == [f"{HOSE}.yaml"]
+    won = profiles.profile_files(shelf.settings)[HOSE]
+    assert won.path == shelf.settings.profiles_dir / f"{HOSE}.yaml" and won.overrides
+    # the same content, so a saved run still matches its profile
+    assert _hash(shelf) == before
+    assert before.startswith("b36cbcfa051f01df")
+    assert _install(shelf, HOSE_ITEM)["status"] == "unchanged"
+    plugin_install.remove(HOSE_ITEM, settings=shelf.settings, notice=_say, progress=_progress)
+    assert profiles.profile_files(shelf.settings)[HOSE].builtin
+
+
+@pytest.mark.parametrize(
+    ("owner", "name"),
+    [("kimnt93", "vn-stock-hose"), ("equitysi", "vn-stock-hnx"), ("equitysi", "hose")],
+)
+def test_any_other_profile_with_the_id_of_a_built_in_is_refused(
+    shelf: Shelf, owner: str, name: str
+) -> None:
+    shelf.release("profile", name, "1.0.0", {"profile.yaml": _hose()}, owner=owner)
+    with pytest.raises(ConfigError, match="only the official profile equitysi/vn-stock-hose"):
+        _install(shelf, f"{owner}/{name}")
+    assert _files(shelf) == []
+
+
+@pytest.mark.parametrize(
+    "source", [{"kind": "folder"}, {"kind": "git", "url": "https://github.com/equitysi-x/p"}]
+)
+def test_the_official_name_from_another_place_takes_no_built_in_id(
+    shelf: Shelf, source: dict[str, Any]
+) -> None:
+    with pytest.raises(ConfigError, match="the id of a built-in profile"):
+        plugin_profiles.place_profile(
+            HOSE_ITEM, "1.0.0", None, _hose(), src=False, source=source,
+            settings=shelf.settings, dry_run=False, notice=_say,
+        )  # fmt: skip
+    assert _files(shelf) == []
+
+
+@pytest.mark.parametrize("market_id", [HOSE, "my_own_market"], ids=["same-id", "other-id"])
+def test_a_persons_own_file_of_a_built_in_id_is_never_written_over(
+    shelf: Shelf, market_id: str
+) -> None:
+    """Also when the file only has the name of the id and holds another market."""
+    own = f"# mine\nmarket_id: {market_id}\n{BODY}"
+    target = shelf.settings.profiles_dir / f"{HOSE}.yaml"
+    target.write_text(own)
+    shelf.release("profile", "vn-stock-hose", "1.0.0", {"profile.yaml": _hose()})
+    with pytest.raises(ConfigError, match="which vth did not install from equitysi/vn-stock-hose"):
+        _install(shelf, HOSE_ITEM)
+    assert target.read_text() == own
+    assert plugin_profiles.record_of(HOSE_ITEM) is None
 
 
 def test_a_built_in_profile_of_the_catalog_has_nothing_to_install(shelf: Shelf) -> None:
@@ -264,8 +340,6 @@ def test_the_commands_install_validate_list_and_remove_a_profile(shelf: Shelf, t
 
 
 def test_a_profile_from_a_community_owner_is_community(shelf: Shelf) -> None:
-    from vector_trading.services import profiles
-
     (shelf.settings.profiles_dir / "my_spot.yaml").write_text(SPOT)
     (shelf.settings.profiles_dir / "own_spot.yaml").write_text(SPOT.replace("my_spot", "own_spot"))
     folder = plugin_profiles.records_dir()
@@ -376,8 +450,6 @@ def test_a_version_2_future_profile_installs_its_setup_object_only(shelf: Shelf)
     written = (shelf.settings.profiles_dir / "vn30_futures.yaml").read_text()
     assert written.startswith(f"# installed from {FUTURE_ITEM} 1.0.0 {commit}\n")
     assert "changelog" not in written and "assets/" not in written and "schema" not in written
-    from vector_trading.services import profiles
-
     loaded = profiles.validate_yaml(written, shelf.settings)
     assert (loaded["valid"], loaded["kind"]) == (True, "future"), loaded["problems"]
     assert loaded["profile"]["initial_margin_pct"] == 0.0588

@@ -69,6 +69,11 @@ class BinanceSource(Source):
     )
     min_delay = 0.12
     hosts = ("data-api.binance.vision", "fapi.binance.com")
+
+    def download_hosts(self, market_id: str) -> tuple[str, ...]:
+        """Perpetual futures have a host of their own; every other market is on the spot host."""
+        return self.hosts[1:] if market_id.startswith("perp") else self.hosts[:1]
+
     _info: dict[str, tuple[float, list[dict[str, Any]]]] = {}  # per market, shared by instances
 
     def groups(self, market: Market) -> list[Group]:

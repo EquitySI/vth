@@ -40,6 +40,7 @@ __all__ = [
     "load_plugin_schema",
     "parse_js_manifest",
     "parse_package_manifest",
+    "ships_manifest",
 ]
 
 #: The host API versions an ``iframe`` plugin may name in ``host_api`` (Spec 41 section 8.1).
@@ -78,10 +79,11 @@ _ORIGIN = re.compile(
     r"(?:wss|https)://(?P<host>[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
     r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)(?::(?P<port>[0-9]{1,5}))?"
 )
+_HTTPS_ORIGIN = re.compile(r"https://[a-z0-9.:-]+")
 _PATH = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
 
 _TOOL_KEYS = frozenset(
-    {"kind", "contract_revision", "hosts", "sends", "credentials", "adjusted", "modes"}
+    {"kind", "contract_revision", "hosts", "origins", "sends", "credentials", "adjusted", "modes"}
 )
 #: Keys of the compiled-code packages this core no longer installs: refused by name.
 _NATIVE_KEYS = ("native", "languages")
@@ -135,8 +137,9 @@ class PackageManifest:
 
     ``kind`` is ``connector``, ``dataset`` or ``execution`` (a package that still writes the
     former ``source`` reads as ``dataset``); ``group`` is its entry-point group. ``hosts`` is a
-    declaration the person reviews, not a wall (Spec 41 section 5.2). ``adjusted`` and ``modes``
-    are ``None`` when a dataset does not declare them; ``to_dict`` writes each only when
+    declaration the person reviews, not a wall (Spec 41 section 5.2). ``origins`` are the addresses
+    a dataset sends in an ``Origin`` header and never contacts. ``adjusted`` and ``modes`` are
+    ``None`` when a dataset does not declare them; ``to_dict`` writes these three only when
     declared."""
 
     kind: PluginKind
@@ -146,6 +149,7 @@ class PackageManifest:
     credentials: tuple[str, ...]
     adjusted: bool | None = None
     modes: tuple[str, ...] | None = None
+    origins: tuple[str, ...] = ()
 
     @property
     def group(self) -> str:
@@ -164,6 +168,8 @@ class PackageManifest:
             out["adjusted"] = self.adjusted
         if self.modes is not None:
             out["modes"] = list(self.modes)
+        if self.origins:
+            out["origins"] = list(self.origins)
         return out
 
 
@@ -177,6 +183,18 @@ def _modes(where: str, table: dict[str, Any], kind: PluginKind) -> tuple[str, ..
     found = _strings(where, table["modes"], "modes", _MODE)
     if "offline" not in found:
         raise _reject(where, "modes must hold offline: every dataset package loads its history.")
+    return found
+
+
+def _origins(where: str, table: dict[str, Any], kind: PluginKind) -> tuple[str, ...]:
+    """``origins`` of a dataset package: ``https`` addresses with no path."""
+    if "origins" not in table:
+        return ()
+    if kind != "dataset":
+        raise _reject(where, "origins is a field of a dataset package only.")
+    found = _strings(where, table["origins"], "origins", _HTTPS_ORIGIN)
+    for origin in found:
+        _origin(where, origin, "origins")
     return found
 
 
@@ -201,7 +219,8 @@ def parse_package_manifest(pyproject: str) -> PackageManifest:
     that kind; ``hosts`` are lower-case host names (``dataset`` and ``connector`` name at least
     one, ``execution`` none); ``sends`` is one line saying what data leaves (required for
     ``dataset`` and ``connector``); ``credentials`` are upper-case field names (``execution`` has
-    none); ``modes`` (a ``dataset`` only, optional) holds ``offline`` and may hold ``realtime``."""
+    none); ``modes`` (a ``dataset`` only, optional) holds ``offline`` and may hold ``realtime``;
+    ``origins`` (a ``dataset`` only, optional) are ``https`` addresses without a path."""
     where = "pyproject.toml [tool.vth]"
     try:
         document = tomllib.loads(pyproject)
@@ -254,7 +273,19 @@ def parse_package_manifest(pyproject: str) -> PackageManifest:
             raise _reject(where, "sends is required: one sentence saying what data leaves.")
         sends = _text(where, table["sends"], "sends", limit=_MAX_SENDS)
     modes = _modes(where, table, kind)
-    return PackageManifest(kind, revision, hosts, sends, credentials, adjusted, modes)
+    origins = _origins(where, table, kind)
+    return PackageManifest(kind, revision, hosts, sends, credentials, adjusted, modes, origins)
+
+
+def ships_manifest(pyproject: str) -> bool:
+    """Whether the package of a ``pyproject.toml`` that parses installs that file with its metadata:
+    ``license-files`` of ``[project]`` or of ``[tool.setuptools]`` names it. Without it an installed
+    package has no ``[tool.vth]`` table to read (Spec 41 section 5.1)."""
+    document = tomllib.loads(pyproject)
+    tool = document.get("tool", {})
+    tables = (document.get("project"), tool.get("setuptools") if isinstance(tool, dict) else None)
+    lists = [table.get("license-files") for table in tables if isinstance(table, dict)]
+    return any(isinstance(names, list) and "pyproject.toml" in names for names in lists)
 
 
 @dataclass(frozen=True)
@@ -297,17 +328,17 @@ class JsPluginManifest:
         return out
 
 
-def _origin(where: str, value: Any) -> str:
+def _origin(where: str, value: Any, key: str = "connect") -> str:
     match = _ORIGIN.fullmatch(value) if isinstance(value, str) else None
     if match is None:
         raise _reject(
             where,
-            f"connect holds {value!r}; use an exact origin such as wss://host or https://host "
+            f"{key} holds {value!r}; use an exact origin such as wss://host or https://host "
             "(no wildcard, no path, no http: or ws:).",
         )
     port = match.group("port")
     if port is not None and not 0 < int(port) < 65536:
-        raise _reject(where, f"connect holds {value!r} with a port outside 1 to 65535.")
+        raise _reject(where, f"{key} holds {value!r} with a port outside 1 to 65535.")
     return cast(str, value)
 
 

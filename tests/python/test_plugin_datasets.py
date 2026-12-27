@@ -24,9 +24,11 @@ from vector_trading.cli import runner
 from vector_trading.cli.main import app
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import contracts
-from vector_trading.services import plugin_datasets, plugin_install
+from vector_trading.services import plugin_datasets, plugin_install, sources
 from vector_trading.services.sources import Http
+from vector_trading.services.sources.base import Bar
 from vector_trading.services.sources.binance import BinanceSource
+from vector_trading.services.sources.synthetic import SyntheticSource
 
 ITEM = "equitysi/majors-1d"
 DATASET = "majors-1d"
@@ -129,10 +131,10 @@ def test_a_recipe_runs_the_download_job_and_makes_the_dataset(
 @pytest.mark.parametrize(
     ("change", "problem"),
     [
-        ({"hosts": ["https://evil.example"]}, "names a host the core does not reach"),
+        ({"hosts": ["https://other.example"]}, "hosts must be exactly the hosts"),
         ({"hosts": [HOST, "https://fapi.binance.com"]}, "hosts must be exactly the hosts"),
         ({"requests": [{"source": "other", "market": "x", "interval": "1d",
-                        "start": "2026-01-01", "symbols": ["A"]}]}, "source must be one of"),
+                        "start": "2026-01-01", "symbols": ["A"]}]}, "source must be one of dnse, binance"),
         ({"requests": [{"source": "binance", "market": "spot-usdt", "interval": "1d",
                         "start": "2026-01-01", "symbols": ["A"]}] * 5}, "requests must be a list"),
         ({"requests": [{"source": "binance", "market": "spot-usdt", "interval": i,
@@ -154,13 +156,81 @@ def test_a_recipe_that_breaks_a_rule_is_refused_before_any_request(
     assert plugin_datasets.record_of(ITEM) is None
 
 
-def test_the_host_table_is_the_core_table() -> None:
-    assert {s: min(h) for s, h in plugin_datasets.ALLOWED_HOSTS.items()} == {
-        "dnse": "https://api.dnse.com.vn",
-        "binance": "https://data-api.binance.vision",
-        "yahoo": "https://query1.finance.yahoo.com",
-    }
-    assert plugin_datasets.ALLOWED_HOSTS["binance"] == {HOST, "https://fapi.binance.com"}
+OKX_HOST = "https://www.okx.example"
+
+
+class OkxDouble(SyntheticSource):
+    """The source of an installed ``okx`` package: one bar a day, over ``self.http``."""
+
+    id = "okx"
+    hosts = ("www.okx.example", "ws.okx.example")
+
+    def download_hosts(self, market_id: str) -> tuple[str, ...]:
+        return self.hosts[:1]
+
+    def fetch(self, chunk: Any, request: Any) -> list[Bar]:
+        rows = self.http.get_json(f"{OKX_HOST}/bars", {"symbol": chunk.symbol})
+        return [Bar(BEGAN + n * DAY, *numbers) for n, numbers in enumerate(rows)]
+
+
+def _okx_recipe(**change: Any) -> str:
+    request = {
+        "source": "okx", "market": "random-walk", "interval": "1d",
+        "start": BEGAN.strftime("%Y-%m-%d"), "symbols": ["AAA"],
+    }  # fmt: skip
+    return _recipe(**{"requests": [request], "hosts": [OKX_HOST], **change})
+
+
+@pytest.fixture
+def okx(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The ``okx`` package is installed; the addresses its vendor was asked for."""
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(f"{request.url.scheme}://{request.url.host}")
+        return httpx.Response(200, json=[[10.0, 11.0, 9.0, 10.0, 5.0]] * 3)
+
+    def http(cancel: Any, log: Any) -> Http:
+        return Http(httpx.MockTransport(answer), cancel=cancel, log=log, sleep=lambda _s: None)
+
+    len(sources.SOURCES)
+    monkeypatch.setitem(sources.SOURCES, "okx", OkxDouble)
+    monkeypatch.setattr(plugin_datasets, "_http", http)
+    return asked
+
+
+def test_a_recipe_of_an_installed_source_runs(shelf: Shelf, okx: list[str]) -> None:  # noqa: F811
+    shelf.release("dataset", DATASET, "1.0.0", {"dataset.json": _okx_recipe()})
+    assert _install(shelf)["status"] == "changed"
+    frame = pl.read_parquet(_parquet(shelf))
+    assert frame["symbol"].unique().to_list() == ["AAA"] and frame.height == 3
+    assert set(okx) == {OKX_HOST}
+
+
+@pytest.mark.parametrize(
+    "hosts", [[], ["https://ws.okx.example"], [OKX_HOST, "https://ws.okx.example"], [HOST]]
+)
+def test_a_recipe_of_an_installed_source_names_exactly_its_download_hosts(
+    shelf: Shelf,  # noqa: F811
+    okx: list[str],
+    hosts: list[str],
+) -> None:
+    shelf.release("dataset", DATASET, "1.0.0", {"dataset.json": _okx_recipe(hosts=hosts)})
+    with pytest.raises(ConfigError, match="hosts must be exactly the hosts of the requests"):
+        _install(shelf)
+    assert okx == [] and not _parquet(shelf).exists()
+
+
+def test_a_recipe_of_a_source_that_is_not_installed_names_its_plugin(
+    shelf: Shelf,  # noqa: F811
+    vendor: Vendor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delitem(sources.SOURCES, "okx", raising=False)
+    shelf.release("dataset", DATASET, "1.0.0", {"dataset.json": _okx_recipe()})
+    with pytest.raises(ConfigError, match=r"is in the plugin equitysi/okx\. Run: vth plugins"):
+        _install(shelf)
+    assert vendor.requests == [] and not _parquet(shelf).exists()
 
 
 def test_a_dry_run_sends_nothing_to_the_vendor(shelf: Shelf, vendor: Vendor) -> None:  # noqa: F811

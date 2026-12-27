@@ -167,6 +167,11 @@ class DnseSource(Source):
     streams = True
     min_delay = 0.1
     hosts = ("api.dnse.com.vn", "datafeed-krx.dnse.com.vn")
+
+    def download_hosts(self, market_id: str) -> tuple[str, ...]:
+        """Only the chart host; the other one is the live feed."""
+        return self.hosts[:1]
+
     markets = (
         Market(
             "hose",
@@ -349,7 +354,7 @@ class DnseSource(Source):
             else [f"quotes/krx/mdds/v2/ohlc/{kind}/{resolution}/{s}" for s in sorted(wanted)]
         )
         factor = _factor(market)
-        client = MqttClient(FEED, origin=ORIGIN)
+        client = MqttClient(FEED, source=self, origin=ORIGIN)
         client.connect()
         try:
             client.subscribe(topics)

@@ -222,7 +222,9 @@ and is a CCR.
 
 * `discover_sources()` (built by COM-02, in `services/sources/__init__.py`) reads the group once per
   process. A broken package is reported with its name and never crashes the list; a source whose id
-  is already served (a built-in or another package) is refused, naming both.
+  is already served (a built-in or another package) is refused, naming both. The official plugin of a
+  source core still has takes its id over ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section
+  3.1, CCR-41-26).
 * Core imports a source package only to read the group; the check child of
   [Spec 37](37_PLUGIN_PACKAGES.md) section 8 does it in a new process for an install.
 
@@ -239,6 +241,7 @@ sends = "The symbol list, to api.example.com."
 credentials = ["API_KEY"]            # the fields it asks for
 adjusted = false                     # dataset only: are the prices adjusted? (CCR-41-8)
 modes = ["offline", "realtime"]      # dataset only: history, and new bars pushed or polled (CCR-41-17)
+origins = ["https://www.example.com"] # dataset only: sent as an Origin header, never contacted (CCR-41-26)
 ```
 
 ### 5.1 Fields and rules
@@ -252,6 +255,7 @@ modes = ["offline", "realtime"]      # dataset only: history, and new bars pushe
 | `credentials` | list of strings | upper-case field names (`[A-Z][A-Z0-9_]*`), no repeat. `execution`: none |
 | `adjusted` (CCR-41-8) | boolean | optional; `true` when the prices are adjusted for splits and dividends, `false` when they are as traded. Only a `source` may declare it. The parser accepts a source without it, so installed packages keep working; the checker of section 6 requires it of every community source (`MAN-ADJUSTED`) |
 | `modes` (CCR-41-17) | list of strings | optional, a `dataset` only: `offline` (required in the list: every dataset package loads history) and `realtime` when its source is pushed or polled. The same modes as the source class. `to_dict()` writes it only when declared |
+| `origins` (CCR-41-26) | list of strings | optional, a `dataset` only: the addresses the source sends as an `Origin` header and never contacts, `https://` with a host name and an optional port, no path, no repeat, at most 32. The install shows them as such, and `HC-URL` accepts them. `to_dict()` writes it only when declared |
 | `native`, `languages` | refused | CCR-41-16: a package is Python only. Either key is refused with "compiled code is not installed; a package is Python only", and the checker adds `PY-ONLY` |
 
 Any other key in `[tool.vth]` is refused, naming it. `manifest.parse_package_manifest(text)`
@@ -259,6 +263,13 @@ reads a `pyproject.toml` text and returns a `PackageManifest` (`to_dict()` gives
 `vth plugins install`); every refusal is a `ConfigError` that names the field. `to_dict()` writes
 `adjusted` only when it is declared, so the JSON of a package that does not declare it is
 unchanged, and gives `kind` as one of the five (`dataset` for a former `source`).
+
+> Added by CCR-41-26 (FINAL-5511). `pip` keeps no `[tool.vth]` table of an installed package, so a
+> dataset package with `credentials = []` ships its `pyproject.toml` with its metadata: the setuptools
+> line `license-files = ["LICENSE", "pyproject.toml"]` in `[project]` (or, the former place, in
+> `[tool.setuptools]`). Without it the installed source counts as one that may need a login, and its
+> downloads stay on the main ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 3.1). The checker
+> prints a `note:` for such a package; a note is no finding and fails nothing.
 
 > Withdrawn by CCR-41-16 (FINAL-02): there is no native package, no prebuilt wheel and no wheel
 > install; the text below is the record of CCR-41-10.
@@ -1293,6 +1304,9 @@ pointer when its owner next edits it.
 | CCR-41-22 | Section 8.2 (FINAL-5103): **a page from an address is a release too.** Its releases are the tags of the address, its code is in `src/`, its folder may have any name or be the root, and it is updated and rolled back from there. No change of the manifest, the store layout or a JSON field | 2026-12-25 |
 | CCR-41-24 | Section 15.6 (FINAL-5118): **the front matter of a `README.md` has a maximum size and a maximum nesting**, 32 000 characters and 5 levels, for the entry checker and for the reader of the catalog alike, checked before the document is composed. The checker refuses a README outside them; the reader shows its body without a change log. A README inside them reads as before; no field changes | 2026-12-26 |
 | CCR-41-25 | Section 17.5 (FINAL-5501, [D-148](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the checker rule `CON-OWN-CLIENT`, the 54th: a connector opens no connection, thread or process of its own. A connector whose published version opens one fails the check until its next release | 2026-12-26 |
+| CCR-41-26 | Sections 4, 5, 5.1, 17.3 and 17.5 (FINAL-5511): **the official plugins of what core still ships.** `origins` in `[tool.vth]` of a `dataset`; a recipe names any installed source, with the hosts `Source.download_hosts` gives; `HC-NET` counts a direct WebSocket import; an official profile entry with its own file is no built-in entry; a note for a package without a login that does not ship its manifest. Additive: a package without the new fields installs and runs as before, and revision 1 stays | 2026-12-27 |
+| CCR-27-3 | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 3 and the new 3.1 and 3.2 (FINAL-5511): the official plugin of `binance`, `dnse`, `yahoo` or `tradingview` takes its source id over; `Source.download_hosts`, `StreamError` and `open_socket`; `needs_login` in `vt.sources.list.v1` | 2026-12-27 |
+| CCR-07-1 | [Spec 07](07_MARKET_PROFILES.md) (FINAL-5511): an official catalog profile may take the id of a built-in when its name says it; a file vth did not install is never written over | 2026-12-27 |
 | CCR-37-22 | [Spec 37](37_PLUGIN_PACKAGES.md) sections 3, 6, 10 and 12 and the new 4.1 (FINAL-5103): **install, update and roll back a plugin of any of the five kinds from an address or a local folder.** A release is a tag `v<version>` and `yanked/v<version>` takes it back; the manifest decides the kind, the name and the version; the address or the folder in it says the owner, and `equitysi` only at EquitySI; the source is recorded for every kind and read again by `update`; a moved tag is refused. The reads of the tags and of the plugin's own files at the typed host are the new outbound data, in the owner's words. Terminal only, as before | 2026-12-25 |
 | CCR-37-23 | [Spec 37](37_PLUGIN_PACKAGES.md) section 3 (FINAL-5102): `display_name` of an item of `vt.plugins.list.v1`; `tier` by the recorded source; a package whose name has no owner has the owner `""` | 2026-12-25 |
 | CCR-37-18 | [Spec 37](37_PLUGIN_PACKAGES.md) sections 3.1, 4, 6, 10 and 12 (FINAL-5101): a commit must be on a branch or a tag of its repository, also when the host serves it (`git for-each-ref --contains`); the files of an install are read at the release commit the catalog names; `--folder` takes an entry folder without a version; the refusal of a release that states another version | 2026-12-24 |
@@ -2143,12 +2157,13 @@ re-reads the manifest at the pinned commit, so the catalog is advisory.
   `profile.yaml`**, so a copy cannot drift from the core.
 * **`dataset.json`** (`vth.dataset.v1`) is a recipe the core runs as its existing download job:
   `{"schema", "requests": [{"source", "market", "interval", "symbols" or "group", "start"}],
-  "hosts": [...], "sends": "..."}`. At most 4 requests and 200 symbols in all; `source` is one the
-  core has (`dnse`, `binance`, `yahoo`); `interval` is an interval of the core; `start` is a date;
-  `hosts` is **exactly** the hosts those requests reach (`contracts.DATASET_HOSTS`:
-  `https://api.dnse.com.vn`, `https://data-api.binance.vision` and, for a Binance perpetual market,
-  `https://fapi.binance.com`, `https://query1.finance.yahoo.com`), so a recipe cannot name another
-  URL. A live feed is never started by a recipe (`contracts.parse_dataset`).
+  "hosts": [...], "sends": "..."}`. At most 4 requests and 200 symbols in all; `source` is one that is
+  installed, core's own or a plugin's (CCR-41-26); `interval` is an interval of the core; `start` is a
+  date; `hosts` is **exactly** the hosts those requests reach, each as `https://<host>`: what
+  `Source.download_hosts(market)` of each request's source gives, such as `https://api.dnse.com.vn`
+  for `dnse` and `https://fapi.binance.com` for a Binance perpetual market. So a recipe cannot name
+  another URL. A recipe with a source that is not installed is refused with the command that installs
+  its plugin. A live feed is never started by a recipe (`contracts.parse_dataset`).
 
 > Changed by CCR-41-18 (FINAL-5101). The two schemas above are those of a **version folder**, whose
 > name is the version. In the `src/` of a release the file states its version:
@@ -2197,7 +2212,7 @@ side of these rules (section 15.2) without reading a file.
 | manifest | `MAN-PARSE` (section 5.1, or the manifest of a copy kind), `MAN-KIND`, `MAN-ADJUSTED` (a source without `adjusted`), `MAN-NAME` (the id, the import path and its folders, section 5.3), `MAN-ENTRYPOINT`, **`PY-ONLY`** (CCR-41-16, section 17.7: compiled code) |
 | syntax | `SYN-PYTHON`, `SYN-JSON`, `SYN-YAML`, `SYN-JS` (`node --check`, which parses and runs nothing), `SYN-HTML` (the content security policy of section 8.3), `SYN-LINT` (the AST lint of an algorithm), `JS-API` (a `vth` namespace the permissions of the manifest do not name), `JS-NET` (a network call without a `connect` origin) |
 | contract | `CON-SOURCE`, `CON-FRAME` (section 2.1), `CON-STREAM` (a source's recorded stream, replayed through `append_bars` into a temporary dataset, is refused, writes no row or breaks the DataFrame contract; section 2.2), **`CON-POLL`** (CCR-41-17: a package that declares the mode `realtime` and is polled gives no `poll_seconds` from 15 to 300 for an interval of its markets, or its manifest and its class name different modes; section 2.2), `CON-ALGO`, `CON-CONNECTOR`, `CON-PROFILE`, `CON-DATASET`, **`CON-PLUGIN`** (CCR-41-9: a plugin version never calls `vth.ui.setStatus` in its code, outside `tests/`, or calls it with a string or a literal `state` other than `running` and `disconnected`, section 8.4), **`HC-VIEW`** (CCR-41-12: a worker plugin renders a tree `vth.view.v1` refuses, section 8.8) |
-| hard-code | `HC-PATH`, `HC-HOST`, `HC-IP`, `HC-URL` (a host not in the manifest), `HC-ENV` (a secret-like variable not in `credentials`), `HC-USER`, `HC-PROC`, `HC-NET` (an HTTP client in a source: use `self.http`; in a worker plugin `importScripts`, `import(`, `new Worker`, `SharedWorker`, `sendBeacon`, or a network call with an empty `connect`), `HC-PANDAS`, `HC-ORDER` (an order call in a plugin), **`HC-WORKER-DOM`** (a worker plugin names `document`, `window`, `localStorage`, `location.` or `innerHTML`), **`HC-WORKER-BUNDLE`** (a worker plugin's entry is over 1 MB or has an `import` or `export` statement, or its `src/` holds another script, page or style file), **`HC-WORKER-BROKER`** (a worker plugin of an owner other than `equitysi` holds `broker.read`, section 8.7), **`HC-IFRAME-READ`** (an iframe plugin of an owner other than `equitysi` lists `system.read`, `usage.read` or `broker.read`, sections 8.6 and 8.7), **`CON-OWN-CLIENT`** (CCR-41-25: a connector package opens an HTTP client, a socket, a thread or a process of its own, uses `requests`, `urllib.request`, `subprocess` or `ctypes`, imports a private name of the core, or imports a test file); warnings `W-BUILTIN-SOURCE` and `W-BUILTIN-ALGO` (prefer the built-in) |
+| hard-code | `HC-PATH`, `HC-HOST`, `HC-IP`, `HC-URL` (a host not in the manifest; an address of `origins` passes), `HC-ENV` (a secret-like variable not in `credentials`), `HC-USER`, `HC-PROC`, `HC-NET` (an HTTP client in a source: use `self.http`; a direct import of `websockets` or `websocket` in a source: use `open_socket`, CCR-41-26; in a worker plugin `importScripts`, `import(`, `new Worker`, `SharedWorker`, `sendBeacon`, or a network call with an empty `connect`), `HC-PANDAS`, `HC-ORDER` (an order call in a plugin), **`HC-WORKER-DOM`** (a worker plugin names `document`, `window`, `localStorage`, `location.` or `innerHTML`), **`HC-WORKER-BUNDLE`** (a worker plugin's entry is over 1 MB or has an `import` or `export` statement, or its `src/` holds another script, page or style file), **`HC-WORKER-BROKER`** (a worker plugin of an owner other than `equitysi` holds `broker.read`, section 8.7), **`HC-IFRAME-READ`** (an iframe plugin of an owner other than `equitysi` lists `system.read`, `usage.read` or `broker.read`, sections 8.6 and 8.7), **`CON-OWN-CLIENT`** (CCR-41-25: a connector package opens an HTTP client, a socket, a thread or a process of its own, uses `requests`, `urllib.request`, `subprocess` or `ctypes`, imports a private name of the core, or imports a test file); warnings `W-BUILTIN-SOURCE` and `W-BUILTIN-ALGO` (prefer the built-in) |
 | secret | `SEC-FILE`, `SEC-PATTERN`, `SEC-URL`, `SEC-ASSIGN`, `SEC-ENTROPY`, `SEC-HISTORY` (every line added in `--base..HEAD`) |
 
 How four rules read their input (PLG-41):
@@ -2206,7 +2221,9 @@ How four rules read their input (PLG-41):
   profile the core ships) is checked with its one version `1.0.0` and no `src/`: the entry step
   refuses a `profile.yaml` in it (`ENT-FILE`), the manifest step has nothing to parse, and
   `CON-PROFILE` loads the core's own profile of that `market_id`. Only the official owner has
-  built-ins: any other profile entry with no `src/profile.yaml` fails `MAN-PARSE`.
+  built-ins: any other profile entry with no `src/profile.yaml` fails `MAN-PARSE`. An official entry
+  that has a `src/profile.yaml` of its own is not a built-in entry (CCR-41-26): it is checked as every
+  other profile, and its install takes the built-in's id ([Spec 07](07_MARKET_PROFILES.md)).
 * **`CON-CONNECTOR` and `CON-ALGO`** read an entry point as the core's loaders do: a class (an
   algorithm instance too), a zero-argument callable that returns one or a list, tuple or set of
   them, or, for a connector, such a collection itself. Each item is checked; an entry point that

@@ -296,17 +296,14 @@ def _offline() -> Http:
 
 
 def _run_dataset(subject: Subject) -> list[Finding]:
-    from vector_trading.services.sources.binance import BinanceSource
-    from vector_trading.services.sources.dnse import DnseSource
-    from vector_trading.services.sources.yahoo import YahooSource
+    from vector_trading.services.sources import get_source
 
-    classes: dict[str, Any] = {"binance": BinanceSource, "dnse": DnseSource, "yahoo": YahooSource}
     out: list[Finding] = []
     path = MANIFEST_OF["recipe"]
     recipe = parse_dataset(subject.files.text(path) or "", src=True)
     for n, item in enumerate(recipe.requests):
         where = f"requests[{n}]"
-        source = classes[item.source](_offline())
+        source = get_source(item.source, _offline())
         if item.group is not None:
             if item.market not in [m.id for m in source.markets]:
                 out.append(

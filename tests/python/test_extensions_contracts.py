@@ -435,6 +435,34 @@ def test_the_modes_of_a_dataset_manifest_are_read_and_written_only_when_declared
     assert undeclared.modes is None and "modes" not in undeclared.to_dict()
 
 
+def test_the_origins_of_a_dataset_manifest_are_read_and_written_only_when_declared() -> None:
+    parsed = parse_package_manifest(GOOD + 'origins = ["https://board.example.com"]\n')
+    assert parsed.origins == ("https://board.example.com",)
+    assert parsed.to_dict()["origins"] == ["https://board.example.com"]
+    assert parsed.hosts == ("api.example.com", "data.example.com:8443")  # not a host it contacts
+    undeclared = parse_package_manifest(GOOD)
+    assert undeclared.origins == () and "origins" not in undeclared.to_dict()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        '["board.example.com"]',
+        '["http://board.example.com"]',
+        '["wss://board.example.com"]',
+        '["https://board.example.com/path"]',
+        '["https://board.example.com:99999"]',
+        '["https://*.example.com"]',
+        '["https://board..example.com"]',
+        '["https://a.example.com", "https://a.example.com"]',
+        '"https://board.example.com"',
+    ],
+)
+def test_an_origin_is_an_https_address_without_a_path(value: str) -> None:
+    with pytest.raises(ConfigError, match="origins"):
+        parse_package_manifest(GOOD + f"origins = {value}\n")
+
+
 def test_an_execution_manifest_has_no_hosts_and_says_nothing_leaves() -> None:
     parsed = parse_package_manifest('[tool.vth]\nkind = "execution"\ncontract_revision = 1\n')
     assert (parsed.hosts, parsed.credentials, parsed.sends) == ((), (), "Nothing.")
@@ -492,6 +520,8 @@ def test_an_execution_manifest_with_a_host_or_a_credential_is_refused() -> None:
         parse_package_manifest(base + 'credentials = ["KEY"]\n')
     with pytest.raises(ConfigError, match="modes is a field of a dataset"):
         parse_package_manifest(base + 'modes = ["offline"]\n')
+    with pytest.raises(ConfigError, match="origins is a field of a dataset"):
+        parse_package_manifest(base + 'origins = ["https://a.example.com"]\n')
 
 
 def test_a_connector_manifest_follows_the_connector_range() -> None:
