@@ -583,6 +583,24 @@ is sent anywhere, and nothing reads it to decide an order.
   link in place of the journal is followed. The lock is `msvcrt` (section 5.6). Not run on
   Windows; a test runs the journal with `os.pread` and `os.fchmod` removed.
 
+**Orders without a result (CCR-33-16).** The send journal (section 5.6) gets an order's line before the
+venue does, and the order audit its row after the venue answered. A process that ends between the two
+leaves a line without a row. `vth connectors orders` lists each such order under `unknown`, oldest first:
+the time of its line, the id, symbol, side, type, quantity, limit price and value the journal holds, and
+its `state`:
+
+- `result unknown`, with a note that names the open orders, `vth connectors fills` and `vth live status`;
+- the `result` of its `settled` line (`at_venue`, `not_at_venue`, `day_over` or `by_person`) when the
+  session journal has one (section 5.6), with `settled_at` and the venue's order id.
+
+Only a row of the send itself counts as its row: a dry run, a refusal or a cancel of the same id does not
+hide the order. An order that another process is sending at that moment is listed too, until its answer is
+written. The journal is read before the audit, so an order that ends between the two reads is not listed.
+It is a read of three local files: no audit row, no file, no lock, and no request besides that for the open
+orders. `history`, its order, the counts and the caps stay as they were. When the send journal is missing or
+damaged, the list is that of the audit alone and `notes` says that the journal could not be read; an account
+that never sent an order has no journal. With `--open`, `unknown` and `notes` are empty.
+
 ### 5.8 A sandbox without market data (CCR-33-9)
 
 A venue's sandbox may serve no market data. A connector says so for a symbol with
@@ -884,6 +902,7 @@ output.
 | CCR-33-13 | Sections 6, 7, 9, 14.7 and the new 14.11 ([D-148](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1189): the core decides who may order. A fixed table names the connectors that may submit, cancel or be enabled and the package of each, proved by its install; any other connector reads. New reason `orders_refused` and check `order_right`; `okx-sandbox` and `bybit-sandbox` need `live_enabled`; the core creates every connector's HTTP client; `Capabilities.supports_orders` (default true, written only when false) and behaviour 31; a plugin that cannot load is listed with `error`. The caps, the valuation, the send journal and the signatures do not change; no contract revision bump. | Spec 33 |
 | CCR-33-14 | Sections 5.3, 6 and 14.9 ([D-146](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1206): an order without a known result is settled with the venue by reading. A connector gains the optional read `find_order` (the `FindsOrders` protocol), the service `ConnectorService.find_order`, and `ORDER_UNKNOWN` the detail `reason`; `services/live_settle.py` writes the `settled` lines of the session journal and is the first to give `LIVE_SESSION_UNSETTLED`. `submit`, `cancel`, the guard, the caps, the send journal and the audit do not change; no contract revision bump. | Spec 33 |
 | CCR-33-15 | Sections 5.3 and 5.7 (#1268): an order keeps the core's id when its venue got a shorter one. A connector may set `names_by_client_id = True`; `remember_orders` then gives it every order this home handed over, also one without an answer, whose venue id is empty. Binance and OKX do. The ids that are sent, `submit`, `cancel`, the send journal, the caps and the stored fills do not change; no new request and no contract revision bump. | Spec 33 |
+| CCR-33-16 | Section 5.7 (#1216): `vt.connectors.orders.v1` gains the keys `unknown`, the orders with a line in the send journal and no row of their send in the order audit, and `notes`. The other keys, `submit`, `cancel`, the audit, the caps, the duplicate check and both journals do not change; no new request and no contract revision bump. | Spec 33 |
 
 ## 13. Checklist
 

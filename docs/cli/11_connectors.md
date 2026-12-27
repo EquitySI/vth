@@ -34,7 +34,7 @@ also streams with `--ndjson`.
 | `instruments <id>[:<account>] [--search TEXT]` | Instruments and constraints; a static source needs no account | `vt.connectors.instruments.v1` |
 | `submit <id>:<account> --order FILE\|- [--live] [--reference-price P]` | Check the live guard; send only with `--live` | `vt.connectors.order.v1` |
 | `cancel <id>:<account> --client-order-id ID` | Cancel one open order (allowed while halted) | `vt.connectors.change.v1` |
-| `orders <id>:<account> [--open]` | Open orders at the venue and the account's order audit | `vt.connectors.orders.v1` |
+| `orders <id>:<account> [--open]` | Open orders at the venue, the account's order audit, and each order whose result vth never learned: "result unknown", or what a live session settled later | `vt.connectors.orders.v1` |
 | `fills <id>:<account> [--since CURSOR]` | The next page of fills; pass the returned `cursor` to `--since` | `vt.connectors.fills.v1` |
 
 The commands are also reachable through the gateway and the desktop app, which run the same `--json`

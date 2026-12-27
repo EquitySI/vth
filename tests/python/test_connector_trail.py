@@ -8,7 +8,12 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import multiprocessing
+import os
+import pickle
+import signal
 import stat
+import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable
@@ -17,13 +22,19 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
+from tests.cli import test_live_session as sessions
+from vector_trading.cli.main import app
 from vector_trading.connectors import trail
-from vector_trading.connectors.credentials import MemoryStore
+from vector_trading.connectors.credentials import FileStore, MemoryStore
 from vector_trading.connectors.errors import ConnectorConfigError
 from vector_trading.connectors.fake import FakeConnector, FakeOtpConnector
-from vector_trading.connectors.service import ConnectorService, OrderAudit
+from vector_trading.connectors.service import AccountRef, ConnectorService, OrderAudit
+from vector_trading.services import live
 from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.live_journal import Journal
+from vector_trading.services.live_session_base import Files
 
 MARKER = "S3CR3T-MARKER-c0de"
 T0 = datetime(2026, 12, 9, 9, 0, tzinfo=UTC)
@@ -496,3 +507,269 @@ def test_reading_a_log_creates_nothing(tmp_path: Path) -> None:
     data = trail.read_log(tmp_path / "connectors", "fake", "main", 100)
     assert data == {"key": KEY, "items": [], "total": 0}
     assert not (tmp_path / "connectors").exists()
+
+
+# -- the orders whose result vth never learned (section 5.7, CCR-33-16) ----------------------------
+
+REQUEST = {
+    "symbol": "BTCUSDT",
+    "side": "BUY",
+    "type": "LIMIT",
+    "qty": "0.01",
+    "limit_price": "60000",
+}
+UNKNOWN_KEYS = {"at", "client_order_id", "state", "symbol", "side", "type", "qty", "limit_price",
+                "order_value", "venue_order_id", "settled_at"}  # fmt: skip
+ORDERS = ("connectors", "orders", KEY)
+
+
+@pytest.fixture
+def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A home with a signed-in account whose order ``c1`` went through."""
+    for name in list(os.environ):
+        if name.startswith("VT_"):
+            monkeypatch.delenv(name)
+
+    async def sent() -> None:
+        svc = build(tmp_path, Clock(), store=FileStore(tmp_path / "connectors", env={}))
+        svc.add_account(KEY, environment="sandbox", fields=CREDS, caps_currency="USDT")
+        await svc.auth(KEY)
+        svc.enable_live(KEY, max_order_value="5000", caps_currency="USDT")
+        order = {**BUY, "type": "LIMIT", "limit_price": "60000"}
+        await svc.submit(KEY, order, dry_run=False)
+
+    asyncio.run(sent())
+    return tmp_path
+
+
+def handed_over(home: Path, order_id: str, minute: int, **line: Any) -> None:
+    """The line of the send journal that a process wrote just before it was killed."""
+    at = (T0 + timedelta(minutes=minute)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    row = {"v": 1, "client_order_id": order_id, "at": at, "order_value": "600", "request": REQUEST}
+    with (home / "connectors" / "fake-main.sends.jsonl").open("a") as file:
+        file.write(json.dumps({**row, **line}) + "\n")
+
+
+def settled(home: Path, *results: tuple[str, str]) -> None:
+    """The session journal with a ``settled`` line for each pair of an id and its result."""
+    ref = AccountRef.parse(KEY)
+    lock = FileLock(Files(home, ref).lock)
+    assert lock.try_acquire()
+    try:
+        for order_id, result in results:
+            Journal(home, ref, lock).append(
+                {
+                    "at": "2026-12-09T09:30:00Z",
+                    "session": "l_1",
+                    "event": "settled",
+                    "client_order_id": order_id,
+                    "result": result,
+                    "venue_order_id": "v-7" if result == "at_venue" else None,
+                }
+            )
+    finally:
+        lock.release()
+
+
+def vth(home: Path, *args: str) -> str:
+    done = CliRunner().invoke(app, [*args, "--home", str(home)])
+    assert done.exit_code == 0, done.output
+    return done.stdout
+
+
+def orders_json(home: Path, *args: str) -> dict[str, Any]:
+    answer: dict[str, Any] = json.loads(vth(home, *ORDERS, *args, "--json"))
+    assert answer["schema"] == "vt.connectors.orders.v1"
+    return answer["data"]  # type: ignore[no-any-return]
+
+
+def files_of(home: Path) -> dict[str, bytes]:
+    return {
+        str(path.relative_to(home)): path.read_bytes()
+        for path in sorted((home / "connectors").rglob("*"))
+        if path.is_file() and ".lock" not in path.name
+    }
+
+
+def test_an_order_without_a_row_is_listed_as_result_unknown(desk: Path) -> None:
+    before = orders_json(desk)
+    assert (before["unknown"], before["notes"], len(before["history"])) == ([], [], 1)
+    handed_over(desk, "c2", 3)
+    kept = files_of(desk)
+    after = orders_json(desk)
+    assert after["unknown"] == [
+        {
+            "at": "2026-12-09T09:03:00.000Z",
+            "client_order_id": "c2",
+            "state": "result unknown",
+            **REQUEST,
+            "order_value": "600",
+            "venue_order_id": None,
+            "settled_at": None,
+        }
+    ]
+    (note,) = after["notes"]
+    for words in ("open orders", f"vth connectors fills {KEY}", f"vth live status {KEY}"):
+        assert words in note
+    # The rest is as it was, and the read wrote nothing.
+    assert {key: after[key] for key in ("key", "open_orders", "history")} == {
+        key: before[key] for key in ("key", "open_orders", "history")
+    }
+    assert set(after) == {"key", "open_orders", "history", "unknown", "notes"}
+    assert files_of(desk) == kept
+    text = vth(desk, *ORDERS)
+    assert "Result unknown" in text and "c2" in text and note in " ".join(text.split())
+
+
+def test_the_orders_are_listed_oldest_first_with_what_the_journal_knows(desk: Path) -> None:
+    handed_over(desk, "c2", 3)
+    handed_over(desk, "c3", 4, request=None, order_value=None)  # written by hand in a recovery
+    found = orders_json(desk)["unknown"]
+    assert [row["client_order_id"] for row in found] == ["c2", "c3"]
+    assert all(set(row) == UNKNOWN_KEYS for row in found)
+    assert {found[1][key] for key in (*REQUEST, "order_value")} == {None}
+    assert "c3" in vth(desk, *ORDERS)
+
+
+@pytest.mark.parametrize("result", ["at_venue", "not_at_venue", "day_over", "by_person"])
+def test_a_settled_line_gives_its_result_in_place_of_result_unknown(
+    desk: Path, result: str
+) -> None:
+    handed_over(desk, "c2", 3)
+    settled(desk, ("other", "at_venue"), ("c2", result))
+    found = orders_json(desk)
+    (row,) = found["unknown"]
+    assert (row["state"], row["settled_at"]) == (result, "2026-12-09T09:30:00Z")
+    assert row["venue_order_id"] == ("v-7" if result == "at_venue" else None)
+    assert found["notes"] == []  # nothing is left to find out
+    handed_over(desk, "c3", 5)
+    found = orders_json(desk)
+    assert [item["state"] for item in found["unknown"]] == [result, "result unknown"]
+    assert len(found["notes"]) == 1
+
+
+def test_only_a_row_of_the_send_itself_counts_as_its_row(desk: Path) -> None:
+    """A dry run, a refusal and a cancel of the same id say nothing about what the venue did."""
+    handed_over(desk, "c2", 3)
+    audit = OrderAudit(trail.orders_path(desk / "connectors", "fake", "main"))
+    for action, dry_run, sent in (
+        ("submit", True, False),
+        ("submit", False, False),
+        ("cancel", False, True),
+        ("submit", False, True),
+    ):
+        found = orders_json(desk)["unknown"]
+        assert [row["client_order_id"] for row in found] == ["c2"], (action, dry_run, sent)
+        audit.write(
+            at=T0 + timedelta(minutes=9),
+            action=action,  # type: ignore[arg-type]
+            account=KEY,
+            environment=_sandbox(),
+            dry_run=dry_run,
+            client_order_id="c2",
+            request=None,
+            risk={},
+            sent=sent,
+            result=None,
+            error=ConnectorConfigError("no", field="x"),
+            latency_ms=0,
+        )
+    assert orders_json(desk)["unknown"] == []  # its send has a row now, with an error
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [b"{", b'{"v": 9}\n', b"\xff\xfe\n", b"[" * 200_000 + b"\n", None],
+    ids=["a cut line", "another version", "no text", "deep", "no journal"],
+)
+def test_a_journal_that_cannot_be_read_gives_the_list_of_the_audit_and_says_so(
+    desk: Path, damage: bytes | None
+) -> None:
+    before = orders_json(desk)
+    path = desk / "connectors" / "fake-main.sends.jsonl"
+    if damage is None:
+        path.unlink()
+    else:
+        with path.open("ab") as file:
+            file.write(damage)
+    after = orders_json(desk)
+    assert after["unknown"] == [] and after["history"] == before["history"]
+    (note,) = after["notes"]
+    assert note.startswith("The send journal could not be read") and str(desk) not in note
+    assert "The send journal could not be read" in vth(desk, *ORDERS)
+    assert path.exists() is (damage is not None)  # the read made none
+
+
+def test_a_damaged_session_journal_leaves_the_result_unknown_and_says_so(desk: Path) -> None:
+    handed_over(desk, "c2", 3)
+    settled(desk, ("c2", "at_venue"))
+    with Journal(desk, AccountRef.parse(KEY)).path.open("ab") as file:
+        file.write(b"{}\n")
+    found = orders_json(desk)
+    assert [row["state"] for row in found["unknown"]] == ["result unknown"]
+    assert found["notes"][0].startswith("What a live session settled could not be read.")
+    assert len(found["notes"]) == 2
+
+
+def test_open_lists_the_open_orders_only(desk: Path) -> None:
+    handed_over(desk, "c2", 3)
+    found = orders_json(desk, "--open")
+    assert (found["history"], found["unknown"], found["notes"]) == ([], [], [])
+    assert "nknown" not in vth(desk, *ORDERS, "--open")
+
+
+def test_the_list_asks_the_venue_for_the_open_orders_only(
+    desk: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handed_over(desk, "c2", 3)
+    asked: list[str] = []
+    for name in ("submit", "cancel", "fills_since", "account", "find_order", "open_orders"):
+        real = getattr(FakeConnector, name, None)
+
+        async def call(self: Any, *args: Any, _name: str = name, _real: Any = real) -> Any:
+            asked.append(_name)
+            return await _real(self, *args)
+
+        if real is not None:
+            monkeypatch.setattr(FakeConnector, name, call)
+    orders_json(desk)
+    assert asked == ["open_orders"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGKILL")
+def test_a_killed_session_leaves_an_order_that_the_list_shows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The process of a session dies while the venue holds its third order: two have a row in the
+    audit. ``vth connectors orders`` then names the third, and a comeback settles it."""
+    monkeypatch.delenv("VT_HOME", raising=False)
+    world = sessions.World(tmp_path / "home")
+    sessions.want(world)
+    child = multiprocessing.get_context("spawn").Process(
+        target=sessions._dies_at_the_third, args=(str(world.home),)
+    )
+    child.start()
+    child.join(60)
+    assert child.exitcode == -signal.SIGKILL
+    kept = pickle.loads((world.home / "venue").read_bytes())  # noqa: S301 - this test wrote it
+    world.mock._orders, world.mock.requests, world.bars, world.now = kept
+    world.on_request = lambda request: asked.append(request.method)
+    asked: list[str] = []
+    line = sessions.the_command_line(world, monkeypatch)
+    third = live.client_order_id(AccountRef.parse(sessions.KEY), sessions.at("00:00"), "HPG", 3)
+
+    def listed() -> dict[str, Any]:
+        done = line("connectors", "orders", sessions.KEY, "--json")
+        assert done.exit_code == 0, done.output
+        return json.loads(done.stdout)["data"]  # type: ignore[no-any-return]
+
+    found = listed()
+    assert len(found["history"]) == 2 and set(asked) == {"GET"}
+    assert [(row["client_order_id"], row["state"]) for row in found["unknown"]] == [
+        (third, "result unknown")
+    ]
+    assert "result unknown" in line("connectors", "orders", sessions.KEY).stdout
+    world.play("00:55", comeback=True)
+    (row,) = listed()["unknown"]
+    assert (row["client_order_id"], row["state"]) == (third, "at_venue")
+    assert row["venue_order_id"] and row["settled_at"]
