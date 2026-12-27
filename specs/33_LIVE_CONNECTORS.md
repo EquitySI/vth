@@ -727,7 +727,20 @@ Every fake has the words of an event stream too (section 14.12), at `stream.sand
 ## 9. The contract suite (`contract.py`)
 
 `ConnectorContract` is a pytest base class. A connector's test module subclasses it, provides the
-`config`, `connector` and `transport` fixtures and the credential hooks. It asserts 32 behaviours:
+`config`, `connector` and `transport` fixtures and the hooks for its venue. `CONTRACT_HOOKS` in
+`contract.py` lists every member that a suite may define:
+
+| Member | What it gives |
+|---|---|
+| `config`, `connector`, `transport` | the three fixtures |
+| `make_connector` | a second connector for behaviour 22, with a mock venue of its own |
+| `credentials`, `bad_credentials`, `answers` | the inputs of the auth steps |
+| `foreign_cursor`, `unknown_symbol`, `echo_marker` | values of the venue that a behaviour probes with |
+| `sample_order`, `_fill_orders` | a valid order, and orders that fill |
+
+An override of any other member would replace a check: the check of a connector package refuses it
+([Spec 43](43_LOGIC_PROOF.md) section 5.6, `PKG-CON-R1`). A suite may add fixtures and tests under names of its
+own. It asserts 32 behaviours:
 
 1. Descriptor completeness (id pattern, names, tuples, first step `credentials`, capabilities).
 2. A `select` field has options; a `pattern` compiles; every field has a label and kind.

@@ -10,13 +10,16 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from vector_trading.extensions.logic import execution
+from vector_trading.extensions.logic import connector, execution
 from vector_trading.extensions.logic.report import Report
 
 __all__ = ["main"]
 
 #: The kinds of package that have rules.
-KINDS: dict[str, Callable[..., Report]] = {"execution": execution.check}
+KINDS: dict[str, Callable[..., Report]] = {
+    "connector": connector.check,
+    "execution": execution.check,
+}
 CASES = 1_000
 
 
@@ -32,7 +35,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--type", required=True, choices=sorted(KINDS), help="the kind of package")
     parser.add_argument("--entry", required=True, type=Path, help="the package's folder")
     parser.add_argument("--static", action="store_true", help="run no code: nothing is proved")
-    parser.add_argument("--cases", type=_positive, help=f"parents to ask about (default {CASES})")
+    parser.add_argument(
+        "--cases", type=_positive, help=f"parents, or submits, to ask about (default {CASES})"
+    )
     parser.add_argument("--seed", type=int, help="repeat an earlier run (default: a fresh one)")
     values = parser.parse_args(argv)
     count = values.cases or max(CASES, int(os.environ.get("LOGIC_CASES", CASES)))

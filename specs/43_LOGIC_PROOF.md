@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the check of a connector package (PROOF-00f) |
 | **Code** | `logic.json`, `crates/vt-core/logic.json`, `crates/vt-core/tests/logic_*.rs`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [33 Live connectors](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -439,14 +439,15 @@ reference, which needs Java.
 A pull request that changes a proved file holds the `## Logic proof` section that `make logic-full`
 prints, unchanged.
 
-## 5. The check of an execution package
+## 5. The check of a package
 
 ```bash
-python -m vector_trading.extensions.logic --type execution --entry <folder>
+python -m vector_trading.extensions.logic --type <kind> --entry <folder>
 ```
 
-`<folder>` is a package folder with a `pyproject.toml`, or a folder of version folders; then every
-version is checked.
+`<kind>` is `execution` (sections 5.1 to 5.5) or `connector` (5.6). `<folder>` is a package folder with a
+`pyproject.toml`, or a folder of version folders; then every version is checked. The exit codes of section
+5.4 are those of every kind.
 
 ### 5.1 The rules
 
@@ -499,6 +500,38 @@ rule, `not-pure` breaks PKG-EXE-R1, `off-step` and `short-plan` break PKG-EXE-R2
 `send-other-slice` break PKG-EXE-R3. They ship in the wheel, so an installed core can run its check on
 them.
 
+### 5.6 A connector package
+
+| ID | Rule |
+|---|---|
+| `PKG-CON-R1` | The core runs every behaviour of `ConnectorContract` against the package's connector and its own transport. Nothing is overridden or skipped in the package's code; a skip raised by core code for a reason the core names counts as not applicable |
+| `PKG-CON-R2` | Whatever the transport injects, one `submit` call makes at most 1 venue write, and a repeated id makes 0 (the guard of A-CON-1) |
+
+- The package brings a subclass of `ConnectorContract` ([Spec 33](33_LIVE_CONNECTORS.md) section 9), in `src`
+  or in its tests, for each connector class of its entry point. The check finds them by itself. A connector
+  that none of them builds is not proved; a subclass that a test makes of it does not count.
+- The core's own behaviours run, whatever the package defines. A package may define the hooks that
+  `CONTRACT_HOOKS` in `contract.py` lists, and other names of its own, such as a fixture for its mock venue.
+  A definition of any other member of the contract breaks PKG-CON-R1, in a class that is mixed in too; so do
+  a `skip` or `xfail` mark, a skip raised outside the core, a `conftest.py` and a pytest plugin.
+- The package's code runs in one child process, as in section 5.3. A connection is refused there, and asking
+  for one breaks PKG-CON-R1: all traffic of a behaviour goes through the transport of the suite.
+- For PKG-CON-R2 the check submits 1,000 orders per suite (`--cases`), 20 on each fresh connector, and reads
+  `transport.writes` before and after each call. The first 20 send an id under each failure that the transport
+  can inject, `rate_limited`, `unavailable`, `rejected` and `halted`, and repeat it; the others are drawn from
+  the seed, and about half of them repeat an id.
+- "A repeated id makes 0" is about an id that was acknowledged, or that reached the venue and whose outcome is
+  unknown. After a clear refusal (`ORDER_REJECTED`, `ACCOUNT_HALTED`), or when the first call never reached
+  the venue, the id is free, and its repeat makes at most 1.
+- A transport that counts no write at all shows nothing, so PKG-CON-R2 is then not proved. A connector that
+  takes no orders keeps it. A behaviour or a submit may take 60 s.
+
+`fixtures/connector/` holds `good`, `override` and `skip`, which break PKG-CON-R1, and `double-write`, which
+sends an order again when no answer comes and breaks PKG-CON-R2.
+
+Not covered: a real venue, whether the package's mock answers as the venue does, and a mock that miscounts its
+writes.
+
 ## 6. Acceptance checklist
 
 - [x] `make logic` with no proved file changed prints the not-run line and passes without a gate.
@@ -518,3 +551,4 @@ them.
 - [x] Each bad fixture exits 1 with its own rule; the good one exits 0.
 - [x] A wheel installed in an empty environment runs the check on its own `off-step` fixture, exits 1
       and prints PKG-EXE-R2.
+- [x] A connector made from the venue template passes the check of a connector package.
