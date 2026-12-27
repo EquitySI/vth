@@ -374,7 +374,8 @@ class OrderAudit:
         if not self.path.is_file():
             return []
         rows: list[dict[str, Any]] = []
-        for raw in self.path.read_text(encoding="utf-8", errors="replace").splitlines():
+        # A row ends at a newline only: splitlines also cuts at U+2028 and others inside a note.
+        for raw in self.path.read_text(encoding="utf-8", errors="replace").split("\n"):
             with contextlib.suppress(json.JSONDecodeError):
                 row = json.loads(raw)
                 if isinstance(row, dict):
