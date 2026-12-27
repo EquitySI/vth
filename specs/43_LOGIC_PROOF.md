@@ -462,6 +462,10 @@ reference, which needs Java.
 7. Each pytest suite of a manifest has the option `-o faulthandler_timeout=0`. Every other pytest run
    prints all stacks when a test takes over 120 s; with Python 3.11 to 3.13 that print can crash the
    worker, and the gate would call the rule broken. The time limits of the gate stay as they are.
+8. The gate runs up to six suites at once, and a suite ends with its slowest worker. A pytest-xdist worker
+   holds the test it runs and the next one, and no other worker takes that one over. So the suites of
+   `ORD` and `SEND`, where a few tests take nearly all the time, have `--maxschedchunk=1`, which hands out
+   one test at a time, and their files keep short tests between two long ones.
 
 A pull request that changes a proved file holds the `## Logic proof` section that `make logic-full`
 prints, unchanged.
@@ -553,8 +557,9 @@ them.
 - A transport that counts no write at all shows nothing, so PKG-CON-R2 is then not proved. A connector that
   takes no orders keeps it. A behaviour or a submit may take 60 s.
 
-`fixtures/connector/` holds `good`, `override` and `skip`, which break PKG-CON-R1, and `double-write`, which
-sends an order again when no answer comes and breaks PKG-CON-R2.
+`fixtures/connector/` holds `good` and `live-only`, a connector of a venue with no test environment, which
+keep both rules; `override` and `skip`, which break PKG-CON-R1; and `double-write`, which sends an order
+again when no answer comes and breaks PKG-CON-R2.
 
 Not covered: a real venue, whether the package's mock answers as the venue does, and a mock that miscounts its
 writes.

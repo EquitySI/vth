@@ -5,11 +5,18 @@ that sends one HTTP request per operation; what would leave is counted below ``h
 opens a socket. ``ORD-R6`` judges packages in the layout ``pip`` leaves on disk. ``ORD-R7`` and
 ``ORD-R8`` ask the transport the core gives every connector. ``ORD-R11`` loads drawn sets of plugins.
 Each expected answer is worked out here from the drawn case, never by the code that is tested.
+
+Three tests take nearly all the time of the gate's 100,000 cases: the drawn one of ``ORD-R1``, of
+``ORD-R5`` and of ``ORD-R6``. An xdist worker holds the test it runs and the next one, so two of them
+in a row run one after the other while the other workers stand idle: keep short tests between them.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
+import json
 import os
 import shutil
 import tempfile
@@ -34,6 +41,7 @@ from python.order_double import (
     stored_account,
 )
 
+from logic.caps_cases import MEMORY
 from logic.every import Drawn, drawn, every
 from vector_trading.connectors import demo_guard, discovery, install_proof, registry
 from vector_trading.connectors.credentials import MemoryStore
@@ -88,7 +96,7 @@ def _no_disk_wait() -> Iterator[None]:
 
 @contextmanager
 def folder() -> Iterator[Path]:
-    path = Path(tempfile.mkdtemp(prefix="ord-"))
+    path = Path(tempfile.mkdtemp(prefix="ord-", dir=MEMORY))
     try:
         yield path
     finally:
@@ -359,7 +367,7 @@ class _Accounts:
     def _new(self, case: Valued) -> tuple[ConnectorService, type[OrderDouble], Path, int]:
         environment = AFTER_ENABLE[case.connector_id]
         cls = double(case.connector_id, environment)
-        home = Path(tempfile.mkdtemp(prefix="ord-r5-"))
+        home = Path(tempfile.mkdtemp(prefix="ord-r5-", dir=MEMORY))
         store = MemoryStore()
         store.save(stored_account(case.connector_id, environment))
         service = service_on(home, store, cls)
@@ -429,26 +437,41 @@ def shipped(draw: Drawn) -> Shipped:
 
 
 class _Installs:
-    """One package on disk for every case: it is put back as it was after each of them."""
+    """One package for every case: it is put back as it was after each of them. A case ships two of its
+    files anew, so only their lines of ``RECORD`` are worked out again."""
 
     def __init__(self) -> None:
-        self.root = Path(tempfile.mkdtemp(prefix="ord-r6-"))
+        self.root = Path(tempfile.mkdtemp(prefix="ord-r6-", dir=MEMORY))
         self.package = InstalledPackage(self.root / "site")
         self.patch = pytest.MonkeyPatch()
         self.cls = self.package.load(self.patch)
-        self.files = [path.name for path in self.package.files]
+        self.files = self.package.files
         self.metadata = (self.package.info / "METADATA").read_text(encoding="utf-8")
+        whole = (self.package.info / "RECORD").read_text(encoding="utf-8")
+        self.record = {line.partition(",")[0]: line for line in whole.splitlines()}
+        self._ship("METADATA", self.metadata)
+        assert "\n".join(self.record.values()) + "\n" == whole, "RECORD is not as pip writes it"
+
+    def _ship(self, name: str, text: str) -> None:
+        """Write a file of the package's ``.dist-info`` and its line of ``RECORD``."""
+        content, path = text.encode(), self.package.info / name
+        path.write_bytes(content)
+        digest = base64.urlsafe_b64encode(hashlib.sha256(content).digest()).rstrip(b"=").decode()
+        name = f"{self.package.info.name}/{name}"
+        self.record[name] = f"{name},sha256={digest},{len(content)}"
 
     def problem(self, case: Shipped) -> str | None:
         package = self.package
         source = {"url": case.url, "vcs_info": {"vcs": "git", "commit_id": case.commit}}
         text = self.metadata.replace("equitysi.dnse-sandbox", case.owner)
-        (package.info / "METADATA").write_text(text, encoding="utf-8")
-        package.source(source)
+        self._ship("METADATA", text)
+        self._ship("direct_url.json", json.dumps(source))
+        record = "\n".join(self.record.values()) + "\n"
+        (package.info / "RECORD").write_text(record, encoding="utf-8")
         # The origin is what discovery notes when it loads this install.
         digest = install_proof._record_digest(next(iter(self._dists())))
         install_proof._ORIGINS[self.cls] = install_proof.Origin(case.owner, digest or "")
-        path = package.files[case.file]
+        path = self.files[case.file]
         before = path.read_bytes()
         extra = package.folder / f"extra_{case.at}.py"
         if case.change == "edit":
@@ -484,20 +507,6 @@ def _installs() -> Iterator[None]:
 INSTALLS: list[_Installs] = []
 
 
-@pytest.mark.usefixtures("_installs")
-@every(
-    drawn(shipped),
-    Shipped(REPOSITORY, COMMIT, "equitysi.dnse-sandbox", "none", 0, 0),
-    Shipped("file:///work/plugin", COMMIT, "equitysi.dnse-sandbox", "none", 0, 0),
-    Shipped(REPOSITORY, OTHER_COMMIT, "equitysi.dnse-sandbox", "none", 0, 0),
-    Shipped(REPOSITORY, COMMIT, "equitysi.dnse-sandbox", "edit", 5, 1),
-)
-def test_ord_r6_only_the_whole_official_package_is_proved(case: Shipped) -> None:
-    whole = Shipped(REPOSITORY, COMMIT, "equitysi.dnse-sandbox", "none", case.file, case.at)
-    problem = INSTALLS[0].problem(case)
-    assert (problem is None) is (case == whole), (case, problem)
-
-
 @pytest.mark.parametrize("call", CALLS)
 @pytest.mark.parametrize("change", ["none", "commit", "folder", "file"])
 def test_ord_r6_a_package_that_is_not_proved_sends_nothing(change: str, call: str) -> None:
@@ -525,6 +534,20 @@ def test_ord_r6_a_package_that_is_not_proved_sends_nothing(change: str, call: st
     assert done.live_enabled is (whole and call == "enable")
     if not whole:
         assert done.requests == []
+
+
+@pytest.mark.usefixtures("_installs")
+@every(
+    drawn(shipped),
+    Shipped(REPOSITORY, COMMIT, "equitysi.dnse-sandbox", "none", 0, 0),
+    Shipped("file:///work/plugin", COMMIT, "equitysi.dnse-sandbox", "none", 0, 0),
+    Shipped(REPOSITORY, OTHER_COMMIT, "equitysi.dnse-sandbox", "none", 0, 0),
+    Shipped(REPOSITORY, COMMIT, "equitysi.dnse-sandbox", "edit", 5, 1),
+)
+def test_ord_r6_only_the_whole_official_package_is_proved(case: Shipped) -> None:
+    whole = Shipped(REPOSITORY, COMMIT, "equitysi.dnse-sandbox", "none", case.file, case.at)
+    problem = INSTALLS[0].problem(case)
+    assert (problem is None) is (case == whole), (case, problem)
 
 
 # -------------------------------------------------------------------------------- ORD-R7 and ORD-R8
