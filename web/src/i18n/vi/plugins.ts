@@ -10,7 +10,7 @@ export const plugins: Readonly<Record<string, string>> = {
   "Refreshed: {} are installed": "Đã làm mới: {} đã được cài",
   "It was installed outside this page and has its own tab in the left bar.": "Plugin được cài ngoài trang này và có tab riêng ở thanh bên trái.",
   "They were installed outside this page and have their own tabs in the left bar.": "Các plugin được cài ngoài trang này và có tab riêng ở thanh bên trái.",
-  // The starter groups (Spec 37 section 14).
+  // The starter groups (Spec 37 section 16).
   "Starter plugins": "Plugin khởi đầu",
   "Included": "Có sẵn",
   "Crypto": "Tiền mã hóa",

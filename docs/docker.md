@@ -70,6 +70,25 @@ docker exec vth vth examples generate --force # run it again (the same inputs re
 VT_EXAMPLES=0 docker compose up -d            # no example at all (add it to compose.override.yaml to keep it off)
 ```
 
+## Plugins in the image
+
+`scripts/bundled_plugins.json` names the plugins the image includes, one row for each: its `id`, its
+`version` and the `commit` the plugin catalog lists for that version. The list may be empty.
+
+```json
+[{"id": "<owner>/<name>", "version": "1.0.0", "commit": "<40 hex digits>"}]
+```
+
+`docker build` installs each package at its commit, with the checks of `vth plugins install`. A commit the
+catalog does not list stops the build. The build reads the catalog and the repository of the plugins; the
+running container sends nothing for them. `vth plugins list` shows them as `included`.
+
+A market profile is copied into `~/.vth/profiles` at the first start of a new home. A home that was used
+before, and a profile you made yourself, stay as they are.
+
+A plugin you install inside a running container is gone with the container: add a row and build the image
+again to keep it.
+
 ## Harness homes
 
 The harnesses (`claude`, `codex`, `agy`, ...) run on the computer that runs `vth`. When a harness is installed

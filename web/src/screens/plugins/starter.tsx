@@ -4,7 +4,7 @@ import type { CatalogItem } from "../../api/plugins";
 import { Menu, Notice } from "../../design/primitives";
 import { isBuiltIn } from "./model";
 
-// The starter groups of the Plugins page (Spec 37 section 14): one button picks a group, and the review of today opens
+// The starter groups of the Plugins page (Spec 37 section 16): one button picks a group, and the review of today opens
 // for each of its plugins that is not installed, one after the other. Each review is its own yes; closing one before
 // its change ran ends the round. Which plugin is in which group is the list of the core (`plugins list`).
 

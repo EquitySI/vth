@@ -1,4 +1,4 @@
-"""Which plugin serves an id, and the starter groups (Spec 37 section 14).
+"""Which plugin serves an id, and the starter groups (Spec 37 section 16).
 
 ``plugin_starter.json`` is the one list of the core: for each plugin its catalog id, its kind, the
 ids it serves, its starter group or none, and one sentence. It names no host and no address: a

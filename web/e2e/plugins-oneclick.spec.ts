@@ -235,6 +235,17 @@ for (const [device, width, height, touch] of [
   });
 }
 
+// The catalog of this server lists none of the starter plugins, so the page says so and opens no review.
+test("the starter groups are one button, and a plugin the catalog does not list is not an error", async ({ browser }) => {
+  const { page, seen } = await plugins(browser);
+  await page.getByRole("button", { name: "Starter plugins" }).click();
+  await page.getByRole("menuitem", { name: "Order execution" }).click();
+  await expect(page.getByText("Its other plugins are not in the catalog yet.")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(seen.applies()).toBe(0);
+  await page.close();
+});
+
 test("a PC with a mouse at 1024 px keeps the install control", async ({ browser }) => {
   const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
   await page.goto(`${base}/plugins`);

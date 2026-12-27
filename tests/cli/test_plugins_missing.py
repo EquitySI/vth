@@ -1,5 +1,5 @@
 """``vth plugins install --starter [group]`` and ``--missing``, and what a command says when the
-plugin it needs is not installed (Spec 37 section 14).
+plugin it needs is not installed (Spec 37 section 16).
 
 The catalog is a real ``file://`` repository in a throwaway home and pip is a fake
 (``test_plugin_versions_python``); the list of the core is replaced by one of a small

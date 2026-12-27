@@ -8,7 +8,7 @@ account, else ``ready``), the fields and auth steps of its connectors, the packa
 and how many accounts use it. A venue whose package is not installed lists no fields. ``plugin``
 is the catalog id of that package and ``restart_pending`` says it changed after this process
 started (CCR-41-14). ``missing`` names the plugin of each connector of the venue that is not
-installed, with the one sentence of Spec 37 section 14.2, and ``reads_only`` the environments whose
+installed, with the one sentence of Spec 37 section 16.2, and ``reads_only`` the environments whose
 installed connector has no right to order (``demo_guard.require_order_right``). No value of an
 account appears, and nothing here reads the network.
 

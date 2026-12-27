@@ -143,7 +143,7 @@ def install(app: FastAPI) -> None:
         request_id = "q_" + uuid.uuid4().hex[:10]
         if isinstance(exc, ConnectorError):
             # kind is the stable code and details stay JSON-native (Spec 33 section 6). A connector
-            # whose plugin is not installed is named with its plugin (Spec 37 section 14.2).
+            # whose plugin is not installed is named with its plugin (Spec 37 section 16.2).
             exc = connector_error(exc)
             code_status = _connector_status(exc)
             headers: dict[str, str] = {}

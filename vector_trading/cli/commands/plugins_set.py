@@ -1,5 +1,5 @@
 """``vth plugins install --starter [group]`` and ``--missing``, the plugins ``vth examples setup``
-offers (Spec 37 section 14), and the question of ``vth plugins remove``.
+offers (Spec 37 section 16), and the question of ``vth plugins remove``.
 
 A set is shown with the version, the hosts and what each plugin sends; one question is asked, then
 the plugins are installed one after the other through the install of one plugin. A caller has

@@ -104,6 +104,19 @@ test("accounts: add one, open it, dry run an order, go back from the confirmatio
   expect(shown.data.accounts.find((a: { key: string }) => a.key === KEY).halted).toBe(true);
 });
 
+test("connectors: a venue whose plugin is not installed has an Install button, and nothing is installed without the review", async ({ page }) => {
+  const applied: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/plugins/changes/apply")) applied.push(request.url());
+  });
+  await page.goto("/live/connectors");
+  const okx = page.getByRole("table", { name: "Venues" }).getByRole("row").filter({ has: page.getByText("OKX", { exact: true }) });
+  await expect(okx.getByRole("button", { name: "Install OKX" })).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/venue-install.png` });
+  await okx.getByRole("button", { name: "Install OKX" }).click();
+  expect(applied).toEqual([]);
+});
+
 test("accounts: the server refuses a live submit without a cap", async ({ request }) => {
   const key = "fake:e2e-guard";
   await cli(request, ["connectors", "remove", key, "--yes", "--json"]);

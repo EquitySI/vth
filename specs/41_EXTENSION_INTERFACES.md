@@ -1074,7 +1074,8 @@ gives one item per group.
 
 Each item has the fields `name`, `kind`, `group`, `package`, `installed`, `version`, `source`,
 `status`, `error` and `provides`, with the meaning of Spec 37 section 3, `display_name`, how a person
-reads the name (section 8.6.1, CCR-41-23), and:
+reads the name (section 8.6.1, CCR-41-23), `included`, whether it came with the program (Spec 37
+section 16.6, CCR-37-24), and:
 
 | Field | For a distribution that is not a catalog row |
 |---|---|
@@ -1343,6 +1344,7 @@ pointer when its owner next edits it.
 | CCR-27-3 | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 3 and the new 3.1 and 3.2 (FINAL-5511): the official plugin of `binance`, `dnse`, `yahoo` or `tradingview` takes its source id over; `Source.download_hosts`, `StreamError` and `open_socket`; `needs_login` in `vt.sources.list.v1` | 2026-12-27 |
 | CCR-07-1 | [Spec 07](07_MARKET_PROFILES.md) (FINAL-5511): an official catalog profile may take the id of a built-in when its name says it; a file vth did not install is never written over | 2026-12-27 |
 | CCR-37-22 | [Spec 37](37_PLUGIN_PACKAGES.md) sections 3, 6, 10 and 12 and the new 4.1 (FINAL-5103): **install, update and roll back a plugin of any of the five kinds from an address or a local folder.** A release is a tag `v<version>` and `yanked/v<version>` takes it back; the manifest decides the kind, the name and the version; the address or the folder in it says the owner, and `equitysi` only at EquitySI; the source is recorded for every kind and read again by `update`; a moved tag is refused. The reads of the tags and of the plugin's own files at the typed host are the new outbound data, in the owner's words. Terminal only, as before | 2026-12-25 |
+| CCR-37-24 | [Spec 37](37_PLUGIN_PACKAGES.md) sections 3 and 5 and the new 16 (FINAL-5505): **the starter plugins, the ones a home misses and the ones a program includes.** `vth plugins install --starter [group]` and `--missing` (`vt.plugins.install.set.v1`); one message with `details.plugin` for an id whose plugin is not installed; `included` of an item and `starter` of `vt.plugins.list.v1`; plugins at fixed commits in the Docker image and the desktop app. The fields are additive; no new outbound path and no new right | 2026-12-28 |
 | CCR-37-23 | [Spec 37](37_PLUGIN_PACKAGES.md) section 3 (FINAL-5102): `display_name` of an item of `vt.plugins.list.v1`; `tier` by the recorded source; a package whose name has no owner has the owner `""` | 2026-12-25 |
 | CCR-37-18 | [Spec 37](37_PLUGIN_PACKAGES.md) sections 3.1, 4, 6, 10 and 12 (FINAL-5101): a commit must be on a branch or a tag of its repository, also when the host serves it (`git for-each-ref --contains`); the files of an install are read at the release commit the catalog names; `--folder` takes an entry folder without a version; the refusal of a release that states another version | 2026-12-24 |
 | CCR-27-2 | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) sections 3, 4.1 and the new 4.2 (FINAL-06): `modes` and `poll_seconds` of a source, the follow list, its supervisor in `vth serve`, `vth data follow`, `vth data unfollow` and `vt.data.follow.v1`; a pushed feed loads the bars it missed before every connection | 2026-12-22 |

@@ -1,4 +1,4 @@
-"""What this home names and nothing here serves (Spec 37 section 14.3).
+"""What this home names and nothing here serves (Spec 37 section 16.3).
 
 ``needs`` reads the accounts, the datasets, the follow list, the alphas, the strategies, the
 person's own profiles and the schedules of one home, and gives the ids that no installed code

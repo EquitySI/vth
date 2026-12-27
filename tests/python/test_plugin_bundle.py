@@ -21,7 +21,9 @@ from test_plugin_datasets import vendor  # noqa: F401
 from test_plugin_manager import ALGO, git_home  # noqa: F401
 from test_plugin_release_install import SHAPES, Community, _vth, community  # noqa: F401
 from test_plugin_versions_python import EXEC, Pip, world  # noqa: F401
+from typer.testing import CliRunner
 
+from vector_trading.cli.main import app
 from vector_trading.connectors import install_proof
 from vector_trading.errors import ConfigError
 from vector_trading.services import plugin_bundle, plugin_profiles
@@ -337,6 +339,9 @@ def test_the_desktop_app_lists_its_plugins_as_included_and_installs_no_other(
     assert (package["version"], package["provides"]) == ("1.0.1", ["pkgfix-halves"])
     assert (profile["included"], profile["version"]) == (True, "1.0.1")
     assert listed["changes"] == "none"
+    text = CliRunner().invoke(app, ["plugins", "list"]).stdout
+    rows = [line for line in text.splitlines() if "equitysi.exec" in line or PROFILE in line]
+    assert len(rows) == 2 and all("  included" in line for line in rows), text
     others = [i for i in listed["items"] if i["name"] not in (EXEC, PROFILE)]
     assert others and not any(item["included"] or item["installed"] for item in others)
     code, _doc, said = _vth("install", "equitysi/exec", "--version", "1.0.0")

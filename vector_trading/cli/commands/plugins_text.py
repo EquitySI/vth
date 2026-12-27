@@ -51,12 +51,18 @@ def _id_text(item: dict[str, Any]) -> str:
     return f"{item['owner']}.{item['slug']}" if item["owner"] else str(item["name"])
 
 
+def _included(item: dict[str, Any]) -> bool:
+    """Whether it came with this program and loads."""
+    return bool(item.get("included")) and item["status"] == "ok"
+
+
 def _list_text(data: dict[str, Any]) -> str:
     rows = [
         {
             **item,
             "id": _id_text(item),
             "source": _source_text(item["source"]),
+            "status": "included" if _included(item) else item["status"],
             "latest": _latest_text(item),
             "pin": "pinned" if item.get("pinned") else "",
         }

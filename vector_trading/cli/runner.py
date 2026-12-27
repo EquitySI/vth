@@ -457,7 +457,7 @@ def error_info(exc: BaseException) -> tuple[dict[str, Any], int]:
     """The ``error`` object of an exception and the exit code it maps to.
 
     ``details`` keeps JSON-native values (numbers, lists, objects) as they are (Spec 33 C5). A
-    connector whose plugin is not installed is named with its plugin (Spec 37 section 14.2).
+    connector whose plugin is not installed is named with its plugin (Spec 37 section 16.2).
     """
     if str(getattr(exc, "code", "")).startswith("CONNECTOR_"):
         from vector_trading.services.plugin_starter import connector_error
