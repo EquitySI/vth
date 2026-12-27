@@ -31,6 +31,7 @@ from vector_trading.extensions.logic.report import BROKEN, HOLDS, NOT_PROVED
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(vector_trading.__file__).parent / "extensions/logic/fixtures/connector"
+GOOD = ("good", "live-only")
 BAD = {"override": "PKG-CON-R1", "skip": "PKG-CON-R1", "double-write": "PKG-CON-R2"}
 BEHAVIOURS = [name for name in vars(ConnectorContract) if name.startswith("test_")]
 SEED = 20261227
@@ -108,8 +109,9 @@ def broken(rule: str) -> dict[str, str]:
 # ---------------------------------------------------------------------- the rules
 
 
-def test_a_package_that_keeps_every_rule_passes() -> None:
-    assert verdicts(FIXTURES / "good") == dict.fromkeys(RULES, HOLDS)
+@pytest.mark.parametrize("name", GOOD)
+def test_a_package_that_keeps_every_rule_passes(name: str) -> None:
+    assert verdicts(FIXTURES / name) == dict.fromkeys(RULES, HOLDS)
 
 
 @pytest.mark.parametrize("name", ["override", "skip"])
@@ -235,12 +237,13 @@ def test_the_submits_hold_every_failure_and_repeats() -> None:
 
 
 def test_every_fixture_is_listed_here() -> None:
-    assert {item.name for item in FIXTURES.iterdir()} == {"good", *BAD}
+    assert {item.name for item in FIXTURES.iterdir()} == {*GOOD, *BAD}
 
 
-def test_the_command_passes_the_good_package() -> None:
+@pytest.mark.parametrize("name", GOOD)
+def test_the_command_passes_a_good_package(name: str) -> None:
     """The real command in its own process, with the default 1,000 cases and a fresh seed."""
-    entry = str((FIXTURES / "good").relative_to(ROOT))
+    entry = str((FIXTURES / name).relative_to(ROOT))
     command = [sys.executable, "-m", "vector_trading.extensions.logic", "--type", "connector"]
     done = subprocess.run(
         [*command, "--entry", entry], cwd=ROOT, capture_output=True, text=True, check=False
@@ -292,6 +295,63 @@ def test_a_connector_made_from_the_template_passes(
     )
     code, said = ask(capsys, out)
     assert code == 0, said
+
+
+# ---------------------------------------------------------------------- the environment fence
+
+
+@pytest.mark.parametrize(
+    ("served", "other", "hosts"),
+    [
+        ("LIVE", "SANDBOX", ("LIVE",)),
+        ("LIVE", "SANDBOX", ("LIVE", "SANDBOX")),
+        ("SANDBOX", "LIVE", ("LIVE", "SANDBOX")),
+    ],
+    ids=["live-only", "live-with-both-hosts", "sandbox-with-both-hosts"],
+)
+def test_the_fence_gives_an_address_only_where_the_connector_has_none(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    served: str,
+    other: str,
+    hosts: tuple[str, ...],
+) -> None:
+    """The connector has one address, of the environment it serves, and refuses to be built without
+    one; its host table may name both environments. It writes the address of each instance."""
+    seen = tmp_path / "seen"
+    table = ", ".join(f'Environment.{name}: ("{name.lower()}.example",)' for name in hosts)
+    name = "odd-sandbox" if served == "SANDBOX" else "odd"
+    body = f"""
+    import dataclasses
+    id = "{name}"
+    capabilities = dataclasses.replace(
+        FakeConnector.capabilities, environments=(Environment.{served},)
+    )
+    base_urls = {{Environment.{served}: "https://{served.lower()}.example"}}
+    hosts = {{{table}}}
+
+    def __init__(self, config, http=None, clock=None, **more):
+        super().__init__(config, http, clock, root=None)
+        address = self.resolve_base_url(config.environment)
+        assert address, "no address"
+        with open({str(seen)!r}, "a") as file:
+            print(self.id, config.environment.value, address, file=file)
+    """
+    entry = tmp_path / "package"
+    entry.mkdir()
+    module = odd(entry, connector=body) / "odd_connector.py"
+    config = f'ConnectorConfig("{name}", "main", Environment.{served}'
+    text = module.read_text("utf-8")
+    module.write_text(text.replace('ConnectorConfig("odd", "main", Environment.SANDBOX', config))
+
+    code, out = ask(capsys, entry)
+
+    assert code == 0, out
+    built = [line.split() for line in seen.read_text("utf-8").splitlines()]
+    assert {(where, address) for item, where, address in built if "-fence-" in item} == {
+        (served, f"https://{served.lower()}.example"),
+        (other, f"https://{other.lower()}.fence.invalid"),
+    }
 
 
 # ---------------------------------------------------------------------- odd packages
