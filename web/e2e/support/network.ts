@@ -110,19 +110,47 @@ export async function firefoxContext(resolverLog?: string): Promise<BrowserConte
   return browser.newContext({ viewport: { width: 1200, height: 800 } });
 }
 
+/** The entries of Chromium's network log that are about UDP: a socket, or WebTransport, which runs on nothing else. */
+const UDP_SOURCES = ["UDP_SOCKET", "UDP_CLIENT_SOCKET", "WEB_TRANSPORT_CLIENT"];
+
+export interface LogEntry {
+  text: string;
+  /** Whether the browser used UDP here. A resolver log has no such line. */
+  udp: boolean;
+}
+
+interface NetLog {
+  constants: { logSourceType: Record<string, number> };
+  events: { params?: Record<string, unknown>; source: { type: number } }[];
+}
+
 /** What the browser recorded, one entry per thing, lowercased, read when the browser has closed: a network log event's
  *  parameters in Chromium (a socket's own local port left out: only what the browser was asked to reach counts), or a
  *  line of the resolver log in Firefox. */
-export function logEntries(browser: Browser, log: string): string[] {
+export function logEntries(browser: Browser, log: string): LogEntry[] {
   if (browser === "chromium") {
-    return (JSON.parse(readFileSync(log, "utf8")) as { events: { params?: Record<string, unknown> }[] }).events.map((event) => {
+    const { constants, events } = JSON.parse(readFileSync(log, "utf8")) as NetLog;
+    const kinds = UDP_SOURCES.map((name) => {
+      const kind = constants.logSourceType[name];
+      if (kind === undefined) throw new Error(`Chromium's network log has no source type ${name}: a UDP port would not be counted`);
+      return kind;
+    });
+    return events.map((event) => {
       const { local_address: _local, ...params } = event.params ?? {};
-      return JSON.stringify(params).toLowerCase();
+      return { text: JSON.stringify(params).toLowerCase(), udp: kinds.includes(event.source.type) };
     });
   }
-  return readdirSync(dirname(log)).flatMap((file) => readFileSync(join(dirname(log), file), "utf8").toLowerCase().split("\n"));
+  return readdirSync(dirname(log)).flatMap((file) =>
+    readFileSync(join(dirname(log), file), "utf8")
+      .toLowerCase()
+      .split("\n")
+      .map((text) => ({ text, udp: false })),
+  );
 }
 
-/** How many entries name one of `marks` (a host, or `127.0.0.1:<port>` of a listener). */
-export const countMarks = (entries: readonly string[], marks: readonly string[]): number =>
-  entries.filter((entry) => marks.some((mark) => entry.includes(mark))).length;
+/** How many entries name `host` or a listener's port. UDP and TCP ports are numbered apart, so the UDP listener may have
+ *  the number of a TCP server of the test: its port counts only where the browser used UDP. */
+export const countMarks = (entries: readonly LogEntry[], host: string, ports: Listeners["ports"]): number =>
+  entries.filter(
+    ({ text, udp }) => text.includes(host) || text.includes(`127.0.0.1:${ports.tcp}`) || (udp && text.includes(`127.0.0.1:${ports.udp}`)),
+  ).length;

@@ -461,8 +461,9 @@ interface Named {
  *  name), and the browser's own record says how often that name, or the listener port it maps to, reached its network
  *  stack: Chromium's network log (a resolver request, a socket or a preconnect naming it) or Firefox's resolver log.
  *  The record is read when the browser has closed, so the probe's own report plays no part. A socket's own local port
- *  is left out: only what the browser was asked to reach counts. */
-async function named(browser: Browser, name: string, open: (log: string) => Promise<BrowserContext>): Promise<Named> {
+ *  is left out: only what the browser was asked to reach counts. With `udpPort`, the count takes that for the number of
+ *  the UDP listener's port. */
+async function named(browser: Browser, name: string, open: (log: string) => Promise<BrowserContext>, udpPort?: number): Promise<Named> {
   const log = join(mkdtempSync(join(work, `${browser}-names-`)), "names.log");
   const context = await open(log);
   const kept: Listeners[] = [];
@@ -481,8 +482,7 @@ async function named(browser: Browser, name: string, open: (log: string) => Prom
   const entries = logEntries(browser, log);
   const result: Named = { control: 0, plugin: 0, note: "" };
   for (const one of seen) {
-    const marks = [one.host, `127.0.0.1:${one.ports.tcp}`, `127.0.0.1:${one.ports.udp}`];
-    const count = countMarks(entries, marks);
+    const count = countMarks(entries, one.host, { ...one.ports, udp: udpPort ?? one.ports.udp });
     result[one.mode] = count;
     if (one.mode === "plugin") result.note = one.note;
     rows.push(`${browser.padEnd(9)} ${name.padEnd(26)} ${one.mode.padEnd(8)} names=${String(count).padEnd(3)} udp=${one.udp} tcp=${one.tcp} ${one.host}`);
@@ -536,6 +536,12 @@ test.describe("chromium names", () => {
       expect(got.plugin, `${name} in the plugin's frame: ${got.note}`).toBe(0);
     });
   }
+
+  test("a UDP port with the number of the control page's server: loads of that page are not the plugin's", async () => {
+    const port = Number(new URL(controlBase).port);
+    const got = await named("chromium", "import-http", (log) => chromiumContext(log), port);
+    expect(got.plugin, `import-http in the plugin's frame: ${got.note}`).toBe(0);
+  });
 });
 
 test.describe("firefox", () => {
