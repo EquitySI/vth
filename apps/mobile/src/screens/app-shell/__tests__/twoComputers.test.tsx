@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { AppState, Text, type AppStateStatus } from "react-native";
+import { Animated, AppState, Text, type AppStateStatus } from "react-native";
 import { act, cleanup, fireEvent, renderRouter, screen, waitFor, within } from "expo-router/testing-library";
 import { router } from "expo-router";
 import * as Linking from "expo-linking";
@@ -122,6 +122,24 @@ describe("Halt with two computers that hold the same account", () => {
     await act(async () => go());
     await waitFor(() => expect(screen.getByRole("button", { name: /^lab, / })).toBeTruthy());
     expect(screen.queryByText(/^Halt fake:main on/)).toBeNull();
+    expect([halts(desk).length, halts(lab).length]).toEqual([0, 0]);
+  });
+
+  it("HALT-R3 an ended pairing takes the question away while it still slides in, and leaves no window over the app", async () => {
+    await start();
+    await screen.findByRole("button", { name: `Halt ${KEY}` });
+    // The motion never gets further than its first frame.
+    const stop = jest.fn();
+    jest.spyOn(Animated, "timing").mockReturnValue({ start: () => undefined, stop, reset: () => undefined } as unknown as Animated.CompositeAnimation);
+    await ask();
+    expect(screen.getByText(`Halt ${KEY} on desk?`)).toBeTruthy();
+    expect(JSON.stringify(screen.toJSON())).toContain('"type":"Modal"');
+    desk.tokens.clear();
+    desk.revokedAt = "2026-12-07T09:00:00Z";
+    await comeBack();
+    expect(await screen.findByText("desk does not accept this device any more")).toBeTruthy();
+    expect(JSON.stringify(screen.toJSON())).not.toContain('"type":"Modal"');
+    expect(stop).toHaveBeenCalled();
     expect([halts(desk).length, halts(lab).length]).toEqual([0, 0]);
   });
 

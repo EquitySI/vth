@@ -9,7 +9,7 @@ import { useEdges } from "./safetop";
 import { Heading, Text, type Tone } from "./text";
 import { InkContext, SCRIM, shadow, size as scale, useColors, weight as weights } from "./theme";
 import { AsText } from "./words";
-import { AppWindow } from "./window";
+import { AppWindow, WindowPanel } from "./window";
 
 export interface BadgeProps {
   label: string;
@@ -204,7 +204,7 @@ export function Dialog({ title, children, actions, onClose, tone = "default", ic
             paddingTop: around + edges.top,
           }}
         >
-          <View
+          <WindowPanel
             accessibilityViewIsModal
             accessibilityLabel={title}
             style={{
@@ -248,7 +248,7 @@ export function Dialog({ title, children, actions, onClose, tone = "default", ic
             <View style={{ flexDirection: sheet ? "column-reverse" : "row", flexWrap: sheet ? "nowrap" : "wrap", gap: space[2], justifyContent: "flex-end" }}>
               <FootContext.Provider value={sheet}>{actions}</FootContext.Provider>
             </View>
-          </View>
+          </WindowPanel>
         </View>
       </KeyboardRoom>
     </AppWindow>

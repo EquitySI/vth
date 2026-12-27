@@ -873,6 +873,9 @@ layout; the feature set is the same on both (12.1).
   confirmation (18.19). The buttons at the foot of a sheet, and of a question on a phone, are as wide as the foot, one under
   the other; on a tablet a question stands in the middle with its buttons in a row. An add button floats where a screen adds something the phone may add (New chat, 18.24).
   Every empty list says so in the same way: a mark, a title and a line in the middle of the screen.
+  The native window of a sheet, a question or a popup is drawn in one file, `window.tsx`. On iOS it opens and closes at once and
+  the app slides the sheet in it: a window that the system still slides in when its page goes stays over the app, unseen, and
+  takes every tap. With reduced motion or a screen reader nothing slides. Android keeps the motion of the system.
 - **The person's own look**: a colour for links and marks, a text size and how close the rows are, kept on the device; a
   row is never under 44 points. Settings, Appearance sets them (18.28).
 - **Left out of the app**, as no phone command gives their data ([Spec 30](30_MOBILE_REMOTE.md) section 4.1): the jobs

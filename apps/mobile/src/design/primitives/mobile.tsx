@@ -9,7 +9,7 @@ import { KeyboardRoom } from "./keyboard";
 import { useEdges } from "./safetop";
 import { RowLine } from "./spoken";
 import { InkContext, MONO, SCRIM, shadow, size as scale, useColors, useDensity, weight as weights } from "./theme";
-import { AppWindow } from "./window";
+import { AppWindow, WindowPanel } from "./window";
 
 // The pieces of the phone and tablet look: a labelled section, a grouped list of rows, a status dot with its word,
 // the floating add button and search bar, and the sheet that is chosen from. A large page title is the Screen's own
@@ -599,7 +599,7 @@ export function BottomSheet({ title, subtitle, onClose, back, done, search, foot
     <AppWindow testID="bottom-sheet" motion="slide" onRequestClose={close} turns>
       <KeyboardRoom style={{ backgroundColor: SCRIM, flex: 1, justifyContent: "flex-end", paddingLeft: edges.left, paddingRight: edges.right, paddingTop: space[6] + edges.top }}>
         <Pressable accessible={false} testID="sheet-outside" onPress={close} style={{ flex: 1 }} />
-        <View
+        <WindowPanel
           accessibilityViewIsModal
           accessibilityLabel={title}
           style={{
@@ -645,7 +645,7 @@ export function BottomSheet({ title, subtitle, onClose, back, done, search, foot
               <FootContext.Provider value>{footer}</FootContext.Provider>
             </View>
           ) : null}
-        </View>
+        </WindowPanel>
       </KeyboardRoom>
     </AppWindow>
   );

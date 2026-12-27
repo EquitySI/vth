@@ -10,3 +10,9 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 jest.mock('@react-native-community/netinfo', () =>
   require('@react-native-community/netinfo/jest/netinfo-mock.js')
 );
+
+// Nothing moves by itself in a test: an animation is at its end as soon as it starts. Without this the slide of a sheet goes on
+// after the test looked at it, on the real clock.
+const { PlatformConstants } = require('react-native/Libraries/BatchedBridge/NativeModules').default;
+const constants = PlatformConstants.getConstants();
+PlatformConstants.getConstants = () => ({ ...constants, isDisableAnimations: true });

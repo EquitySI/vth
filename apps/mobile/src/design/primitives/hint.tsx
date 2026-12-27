@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from "react";
-import { Pressable, Text as NativeText, View } from "react-native";
+import { Pressable, Text as NativeText } from "react-native";
 import { borderWidth, radius, space, target } from "../tokens/tokens";
 import { SCRIM, shadow, size as scale, useColors } from "./theme";
-import { AppWindow } from "./window";
+import { AppWindow, WindowPanel } from "./window";
 
 // A word or a figure that can be asked what it means: a long press over it, or a press, shows the explanation, and
 // a press elsewhere or the back button puts it away. A screen reader hears the explanation as the description of the
@@ -42,7 +42,7 @@ export function HintButton({ lines, children, label, onPress }: HintButtonProps)
       {open ? (
         <AppWindow motion="fade" onRequestClose={() => setOpen(false)}>
           <Pressable accessible={false} onPress={() => setOpen(false)} style={{ alignItems: "center", backgroundColor: SCRIM, flex: 1, justifyContent: "center", padding: space[5] }}>
-            <View
+            <WindowPanel
               accessibilityRole="alert"
               style={{ backgroundColor: colors.bg.raised, borderColor: colors.border.default, borderRadius: radius.lg, borderWidth: borderWidth.thin, gap: space[1], maxWidth: 360, padding: space[4], ...shadow.popover }}
             >
@@ -51,7 +51,7 @@ export function HintButton({ lines, children, label, onPress }: HintButtonProps)
                   {line}
                 </NativeText>
               ))}
-            </View>
+            </WindowPanel>
           </Pressable>
         </AppWindow>
       ) : null}

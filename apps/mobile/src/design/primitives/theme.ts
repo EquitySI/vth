@@ -99,26 +99,37 @@ export function useInk(): string {
   return useContext(InkContext) ?? colors.text.default;
 }
 
-/** Whether the system asks for less motion: the moving light of a loading part and the spinners stop. */
-export function useReduceMotion(): boolean {
-  const [reduce, setReduce] = useState(false);
-  useEffect(() => {
-    let live = true;
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((on) => {
+/** A switch of the system's accessibility settings. What it said last is kept, so what is drawn next starts with that. */
+function systemSwitch(event: "reduceMotionChanged" | "screenReaderChanged", read: () => Promise<boolean>): () => boolean {
+  let last = false;
+  return function useSwitch() {
+    const [on, setOn] = useState(last);
+    useEffect(() => {
+      let live = true;
+      const take = (next: boolean) => {
+        last = next;
         if (live) {
-          setReduce(on);
+          setOn(next);
         }
-      })
-      .catch(() => undefined);
-    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduce);
-    return () => {
-      live = false;
-      subscription.remove();
-    };
-  }, []);
-  return reduce;
+      };
+      read()
+        .then(take)
+        .catch(() => undefined);
+      const subscription = AccessibilityInfo.addEventListener(event, take);
+      return () => {
+        live = false;
+        subscription.remove();
+      };
+    }, []);
+    return on;
+  };
 }
+
+/** Whether the system asks for less motion: the moving light of a loading part and the spinners stop, and no sheet slides. */
+export const useReduceMotion = systemSwitch("reduceMotionChanged", () => AccessibilityInfo.isReduceMotionEnabled());
+
+/** Whether a screen reader reads the app. */
+export const useScreenReader = systemSwitch("screenReaderChanged", () => AccessibilityInfo.isScreenReaderEnabled());
 
 /** A color of the tokens with some of its own opacity: the moving light over a placeholder. */
 export function withAlpha(hex: string, alpha: number): string {

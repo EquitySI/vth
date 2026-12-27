@@ -167,7 +167,6 @@ describe("the sheet", () => {
         <Text>rows</Text>
       </BottomSheet>,
     );
-    expect(screen.getByTestId("bottom-sheet").props.animationType).toBe("slide");
     expect(screen.getByLabelText("New chat")).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Close" }));
     await fireEvent.press(screen.getByTestId("sheet-outside", { includeHiddenElements: true }));

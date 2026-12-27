@@ -289,6 +289,21 @@ describe("the buttons at the foot", () => {
   });
 });
 
+// What a window that the system slides in can leave behind on iOS stands in window.tsx.
+describe("no window of the app is moved by the system on iOS", () => {
+  const motions = () => [...JSON.stringify(screen.toJSON()).matchAll(/"animationType":"(\w+)"/g)].map((found) => found[1]);
+
+  it.each(SHEETS)("%s", async (_name, element) => {
+    await renderIn(element());
+    expect(motions()).toEqual(["none"]);
+  });
+
+  it.each(QUESTIONS)("%s", async (_name, element, press) => {
+    await asked(element(), press);
+    expect(motions()).toEqual(["none"]);
+  });
+});
+
 describe("an open keyboard", () => {
   const BOTTOM = 750;
   const TOP = 500;

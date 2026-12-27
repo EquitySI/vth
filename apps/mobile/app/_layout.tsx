@@ -6,6 +6,7 @@ import { ThemeProvider, useTheme } from "../src/theme/ThemeProvider";
 import { I18nProvider } from "../src/i18n";
 import { ConnectionProvider, useConnection } from "../src/connection/provider";
 import { SafeTop } from "../src/design/primitives/safetop";
+import { useStill } from "../src/design/primitives/window";
 import { ConnectionBanner } from "../src/screens/app-shell/ConnectionNotice";
 import { ShellShape } from "../src/screens/app-shell/ShellShape";
 import { AlertCountsProvider } from "../src/features/alerts/AlertCountsProvider";
@@ -56,6 +57,8 @@ function RootNavigation() {
 
 function BelowStatusBar() {
   const { isDark, colors } = useTheme();
+  // Asked at the start: the first sheet that opens then knows whether it may slide.
+  useStill();
   return (
     <SafeTop color={colors.background}>
       <StatusBar style={isDark ? "light" : "dark"} />
