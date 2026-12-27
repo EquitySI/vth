@@ -16,3 +16,11 @@ jest.mock('@react-native-community/netinfo', () =>
 const { PlatformConstants } = require('react-native/Libraries/BatchedBridge/NativeModules').default;
 const constants = PlatformConstants.getConstants();
 PlatformConstants.getConstants = () => ({ ...constants, isDisableAnimations: true });
+// And nobody waits: what stands in a window takes a tap at once. The rules of that wait unmock it (window.rules.test.tsx).
+jest.mock('./src/design/primitives/moments', () => ({
+  ...jest.requireActual('./src/design/primitives/moments'),
+  after: (_ms, done) => {
+    done();
+    return () => undefined;
+  },
+}));

@@ -9,7 +9,7 @@ import { useEdges } from "./safetop";
 import { Heading, Text, type Tone } from "./text";
 import { InkContext, SCRIM, shadow, size as scale, useColors, weight as weights } from "./theme";
 import { AsText } from "./words";
-import { AppWindow, WindowPanel } from "./window";
+import { AppWindow, ChangesWait, WindowPanel } from "./window";
 
 export interface BadgeProps {
   label: string;
@@ -249,7 +249,9 @@ export function Dialog({ title, children, actions, onClose, tone = "default", ic
               </View>
             ) : null}
             <View style={{ flexDirection: sheet ? "column-reverse" : "row", flexWrap: sheet ? "nowrap" : "wrap", gap: space[2], justifyContent: "flex-end" }}>
-              <FootContext.Provider value={sheet}>{actions}</FootContext.Provider>
+              <FootContext.Provider value={sheet}>
+                <ChangesWait>{actions}</ChangesWait>
+              </FootContext.Provider>
             </View>
           </WindowPanel>
         </View>

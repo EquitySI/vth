@@ -7,7 +7,7 @@ import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { iosName } from "../../../design/primitives/__tests__/iosName";
 import { noop, renderIn } from "../../../design/primitives/__tests__/harness";
 import { SafeTop } from "../../../design/primitives/safetop";
-import { app, appTextScale, radius, space, target } from "../../../design/tokens/tokens";
+import { app, appTextScale, radius, space, target, themes } from "../../../design/tokens/tokens";
 import { vi } from "../../../design/i18n/vi";
 import { AboutPage } from "../../app-settings/AboutPage";
 import { TroubleshootingPage } from "../../app-settings/TroubleshootingPage";
@@ -345,6 +345,20 @@ describe("no window of the app is moved by the system on iOS", () => {
   it.each(QUESTIONS)("%s", async (_name, element, press) => {
     await asked(element(), press);
     expect(motions()).toEqual(["none"]);
+  });
+});
+
+// Which button waits for the panel and for the time of a double tap goes by its look (HALT-R5): only one that changes nothing is
+// without a filled one.
+describe("every button of a question that changes something waits", () => {
+  const HARMLESS = ["Cancel", "Close", "No"];
+
+  it.each(QUESTIONS)("%s", async (_name, element, press) => {
+    const foot = await asked(element(), press);
+    const nameOf = (button: Node) => (button.props.accessibilityLabel as string | undefined) ?? iosName(button);
+    const { primary, danger } = themes.light.action;
+    const early = foot.getAllByRole("button").filter((button) => !new Set<unknown>([primary, danger]).has(styleOf(button).backgroundColor));
+    expect(early.map(nameOf).filter((name) => !HARMLESS.includes(name))).toEqual([]);
   });
 });
 

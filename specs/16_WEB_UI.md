@@ -876,6 +876,10 @@ layout; the feature set is the same on both (12.1).
   The native window of a sheet, a question or a popup is drawn in one file, `window.tsx`. On iOS it opens and closes at once and
   the app slides the sheet in it: a window that the system still slides in when its page goes stays over the app, unseen, and
   takes every tap. With reduced motion or a screen reader nothing slides. Android keeps the motion of the system.
+  What stands in such a window takes no tap until the window stands still at its place, on iOS and on Android: a button that
+  is still moving can lie under a finger that means another one. The shade and the back button close it from the start. The
+  button that changes something waits half a second more than the opening of the question, also where nothing slides, so
+  that the second tap of a double tap neither halts nor deletes (HALT-R5 in `apps/mobile/src/logic/logic.json`).
 - **The person's own look**: a colour for links and marks, a text size and how close the rows are, kept on the device; a
   row is never under 44 points. Settings, Appearance sets them (18.28).
 - **Left out of the app**, as no phone command gives their data ([Spec 30](30_MOBILE_REMOTE.md) section 4.1): the jobs

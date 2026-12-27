@@ -6,6 +6,7 @@ import { Icon, type IconName } from "./icons";
 import { usePending } from "./pending";
 import { InkContext, MONO, size as scale, useColors, useReduceMotion, weight as weights } from "./theme";
 import { SpinnerRing } from "./spinner";
+import { ChangeContext } from "./window";
 
 /** At the foot of a sheet, and of a question on a phone, a button is as wide as the foot, higher and rounder. */
 export const FootContext = createContext(false);
@@ -60,8 +61,16 @@ export function Button({
   const longer = held !== null && t(label).length > t(held.label).length;
   const words = longer ? held.label : label;
   const bare = !icon && !iconOnly;
+  const filled = variant === "primary" || variant === "danger";
+  const takes = useContext(ChangeContext);
+  // Whether the button took a tap when the one that is on it began. A screen reader presses without a beginning.
+  const began = useRef<boolean | null>(null);
+  // The end of a tap comes before its press: a finger that slid off leaves nothing behind for the next press.
+  const forget = () => queueMicrotask(() => (began.current = null));
   const press = () => {
-    if (working || disabled) {
+    const counts = !filled || takes === null || (began.current ?? takes());
+    began.current = null;
+    if (working || disabled || !counts) {
       return;
     }
     setPressedAs({ label, width: width.current });
@@ -74,7 +83,6 @@ export function Button({
   };
   const off = disabled && !working;
   const quiet = variant === "ghost" || variant === "link";
-  const filled = variant === "primary" || variant === "danger";
   const fillColor = (active: boolean): string => {
     if (off && filled) {
       return colors.bg.hover;
@@ -102,6 +110,8 @@ export function Button({
       accessibilityState={{ disabled: off, busy: working, selected: pressed }}
       accessibilityHint={popup ? (popup === "menu" ? "Opens a menu" : "Opens a dialog") : undefined}
       disabled={off}
+      onPressIn={takes ? () => void (began.current = takes()) : undefined}
+      onPressOut={takes ? forget : undefined}
       onPress={press}
       onLayout={measure}
       style={({ pressed: down }) => ({

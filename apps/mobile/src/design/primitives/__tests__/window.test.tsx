@@ -95,7 +95,7 @@ describe("the motion of a window on iOS", () => {
     expect(timing.mock.calls.map(([, config]) => config.useNativeDriver)).toEqual([false]);
   });
 
-  it("does not hold a button back: a tap counts from the first frame", async () => {
+  it("holds every button back while it moves", async () => {
     heldAtTheStart();
     for (const width of [390, 1024]) {
       setWidth(width);
@@ -103,7 +103,7 @@ describe("the motion of a window on iOS", () => {
       const view = await renderIn(question(onPress));
       expect(panelStyle("Halt main?").opacity ?? 1).toBeGreaterThan(0.01);
       await fireEvent.press(screen.getByRole("button", { name: "Halt" }));
-      expect(onPress).toHaveBeenCalledTimes(1);
+      expect(onPress).not.toHaveBeenCalled();
       await view.unmount();
     }
   });
