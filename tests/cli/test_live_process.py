@@ -596,7 +596,7 @@ def test_a_session_in_front_ends_as_before_and_clears_its_request(
     thread.start()
     world.until(lambda: bool(world.events) or bool(found))
     assert (world.status()["state"], world.status()["wanted"]) == ("running", True)
-    assert want_of(world)["foreground"] is True
+    assert want_of(world).get("foreground") is True
     world.tick(1)
     world.until(lambda: world.events[-1][1]["bar"] is not None and world.orders() == 1)
     world.until(lambda: world.events[-1][1]["bar"]["state"] == "done")

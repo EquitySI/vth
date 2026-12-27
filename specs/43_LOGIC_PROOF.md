@@ -337,7 +337,9 @@ checks the time.
 - `LOGIC_CASES` is 20,000 for these two, not 100,000: a case is a whole history on real files.
 - Real processes that are killed, and a real server, are in `tests/api/test_live_supervisor.py`, outside the gate.
 
-Not covered: a runner that holds its lock and hangs, which nobody kills; a real venue; a wait of hours in real time; a power cut, after which a disk can lack what was synced; a
+Not covered: a runner that holds its lock and hangs, which nobody kills; a server killed between a start and its
+note while that process and the next one both take longer than a pause to come up, where one death is not
+counted; a real venue; a wait of hours in real time; a power cut, after which a disk can lack what was synced; a
 PC that sleeps in the middle of a request; and a change of the account file between the last look and the send.
 
 ### 3.12 The limits of a live account

@@ -235,7 +235,7 @@ def test_a_session_in_front_does_not_wait_for_a_comeback(home: Path, supervised:
     config = load_settings({"VT_HOME": str(home)})
     want = want_of(home)
     made = want.ask_running(OPTIONS, PLAN, "user", foreground=True)
-    assert made["foreground"] is True and want.read() == made
+    assert made.get("foreground") is True and want.read() == made
     assert "foreground" not in want.ask_running(
         OPTIONS, PLAN, "user"
     )  # a later one is not in front

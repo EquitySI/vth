@@ -25,12 +25,15 @@ from logic.every import Drawn, drawn, every
 from logic.live_world import DEATHS, KEY, PLAN, REF, Story, moment
 from logic.saved import ADVICE
 from vector_trading.connectors import account_files
+from vector_trading.services import data_cache, live_want
 from vector_trading.services.bots._lock import FileLock, is_locked
 from vector_trading.services.live_session_base import EMPTY
-from vector_trading.services.live_supervisor import COME_UP, CRASHES, PAUSES, TICK, LiveSupervisor
+from vector_trading.services.live_supervisor import LiveSupervisor
 
 Step = tuple[Any, ...]
 MINUTES = 60.0
+#: The numbers of Spec 33 section 14.9, in seconds. They are written here and not read from the code.
+TICK, PAUSES, CRASHES, COME_UP = 5.0, (15.0, 30.0, 60.0, 120.0), 5, 60.0
 
 # -- LIV-R17: when a session comes back ------------------------------------------------------------
 
@@ -77,6 +80,8 @@ class History:
         self.damaged: dict[str, bytes | None] = {}
         #: The requests that a process or this test ended, and those with a damaged count.
         self.closed: set[int] = set()
+        #: Those that their own runner ended for good.
+        self.final: set[int] = set()
         self.seen = 0
         self.holder = FileLock(home.start_lock)
 
@@ -143,6 +148,7 @@ class History:
         self.home.files.write({**state, "stop": stop})
         self.home.gone(one, died=False)
         self.closed.add(one.rev)
+        self.final.add(one.rev)
 
     def damage(self, name: str) -> None:
         path = self.path(name)
@@ -208,6 +214,8 @@ class History:
             assert one.request is not None
             assert "foreground" not in one.request, "LIV-R17: a session in front came back"
             assert not one.held, "LIV-R17: a session came back beside its runner"
+            rev = one.request["rev"]
+            assert rev not in self.final, "LIV-R17: a session came back after its final end"
             recent = [at for at in one.crashes if one.at - at <= 60 * MINUTES]
             assert len(recent) < CRASHES, (
                 f"LIV-R17: expected fewer than {CRASHES} crashes in 60 min, got {len(recent)}: "
@@ -290,6 +298,9 @@ def test_liv_r17_when_a_session_comes_back(steps: tuple[Step, ...]) -> None:
 CALLS = 90
 
 
+STOPS = ("stop seen", "stop", "stop begins")
+
+
 def tale_of(rng: Drawn) -> Tale:
     ports = {"state": 12, "line": 5, "reserve": 4, "audit": 4, "account": 5, "find": 2, "submit": 4}
     plan = {}
@@ -300,7 +311,8 @@ def tale_of(rng: Drawn) -> Tale:
         plan[("submit", rng.randint(1, 4))] = "no answer"
     story = Story(plan, orders=rng.randint(1, 3), bars=2, step=rng.choice((900, 1500)))
     dies = tuple(rng.randint(1, 40) for _ in range(rng.randint(0, 2)))
-    return Tale(story, call=rng.randint(1, CALLS), server_dies=dies)
+    cut = rng.choice(("", "", "", "stop", "stop seen", "stop begins", "before", "after"))
+    return Tale(story, call=rng.randint(1, CALLS), server_dies=dies, cut=cut)
 
 
 def stop_wins(world: Comeback) -> None:
@@ -333,6 +345,8 @@ def stop_wins(world: Comeback) -> None:
 
 @every(
     drawn(tale_of),
+    # the server has read the request, starts the process, or that one is about to take the lock
+    *(Tale(Story({("submit", 1): "dies after"}, bars=2), cut=cut) for cut in STOPS),
     *(Tale(Story({("submit", 1): "dies after"}, bars=2), call=n) for n in range(1, CALLS, 6)),
     parts=4,
 )
@@ -406,7 +420,10 @@ def test_a_broken_session_is_left_and_the_others_come_back(
             path.mkdir()  # a lock that nobody can take
         for _ in range(8):
             home.now += TICK
-            home.tick()
+            try:
+                home.tick()
+            except Exception as exc:
+                raise AssertionError(f"one session holds up the others: {exc}") from exc
     assert OTHER in started
     if name == "note":  # nobody knows whether a start was made: it counts as one, once
         assert KEY in started
@@ -435,26 +452,283 @@ def test_a_request_of_no_account_is_left_alone(caplog: pytest.LogCaptureFixture)
         assert home.spawned == [] and len(caplog.records) == 5
 
 
-def test_a_clock_that_was_set_back_or_ahead_makes_no_pause_longer() -> None:
-    for jump in (-7200.0, 7200.0):
-        with a_home() as home:
-            history = History(home)
-            ahead = 0.0
-            server = LiveSupervisor(
+def test_the_four_pauses_and_the_fifth_crash() -> None:
+    """15, 30, 60 and 120 s after a crash the session is started, to the second; then never."""
+    with a_home() as home:
+        home.server = home.serve()
+        History(home).start()
+        waited = []
+        for _ in range(CRASHES):
+            runner = home.runner()
+            assert runner is not None
+            home.gone(runner, died=True)
+            died, before = home.now, len(home.spawned)
+            for _ in range(130):
+                home.tick()
+                if len(home.spawned) > before:
+                    waited.append(home.now - died)
+                    break
+                home.passes(1.0)
+            home.passes(3.0)
+        assert waited == [15.0, 30.0, 60.0, 120.0]
+        for _ in range(80):
+            home.passes(60.0)
+            home.tick()
+        assert len(home.spawned) == 4 and home.told == ["1 LIVE_SESSION_CRASHING"]
+
+
+def test_a_process_that_hangs_as_it_starts_is_ended_after_a_minute() -> None:
+    with a_home() as home:
+        home.server = home.serve()
+        history = History(home)
+        history.start()
+        history.dies((None, None))
+        for _ in range(16):
+            home.tick()
+            home.passes(1.0)
+        (hangs,) = home.alive()
+        while not hangs.over and home.now - hangs.began < 200:
+            home.tick()
+            home.passes(1.0)
+        assert COME_UP <= home.now - hangs.began <= COME_UP + TICK
+
+
+# -- each guard of the supervisor, one exact story each --------------------------------------------
+
+
+def scene(home: Home, *lives: Any) -> History:
+    """A server, and a session whose runner is dead. The processes that follow live ``lives``."""
+    home.server = home.serve()
+    history = History(home)
+    history.start()
+    history.dies(lives[0] if lives else (2.0, None))
+    home.script.extend(lives[1:])
+    return history
+
+
+def ticks(home: Home, seconds: int) -> None:
+    for _ in range(seconds):
+        home.passes(1.0)
+        home.tick()
+
+
+def crashes(home: Home) -> int:
+    request = home.request()
+    assert request is not None
+    return len(request["crashes"])
+
+
+def test_only_the_server_that_holds_the_home_acts() -> None:
+    with a_home() as home:
+        first = home.serve()
+        first.tick()
+        scene(home)  # its server is the second one
+        ticks(home, 40)
+        assert (crashes(home), home.spawned) == (0, [])
+        first.stop()
+        ticks(home, 20)
+        assert (crashes(home), len(home.spawned)) == (1, 1)
+
+
+def test_nothing_is_counted_or_started_while_somebody_starts_the_session() -> None:
+    with a_home() as home:
+        history = scene(home)
+        assert history.holder.try_acquire()
+        ticks(home, 40)
+        assert (crashes(home), home.spawned) == (0, [])
+        history.holder.release()
+        ticks(home, 20)
+        assert (crashes(home), len(home.spawned)) == (1, 1)
+
+
+def test_nobody_else_starts_the_session_while_its_process_comes_up() -> None:
+    with a_home() as home:
+        scene(home, (20.0, None))
+        ticks(home, 25)
+        assert len(home.spawned) == 1 and home.runner() is None
+        assert is_locked(home.start_lock)
+        ticks(home, 20)
+        assert home.runner() is not None and not is_locked(home.start_lock)
+
+
+@pytest.mark.parametrize("new_server", [False, True])
+def test_a_slow_process_is_no_crash_and_is_started_once(new_server: bool) -> None:
+    with a_home() as home:
+        scene(home, (50.0, None))
+        ticks(home, 20)
+        if new_server:
+            comeback_world.killed(home.server)
+            home.server = home.serve()
+        ticks(home, 60)
+        assert (crashes(home), len(home.spawned)) == (1, 1) and home.runner() is not None
+
+
+def test_a_process_with_the_number_of_a_dead_one_is_not_waited_for() -> None:
+    """The system gives the number of a dead process to another one: that is not the session."""
+    with a_home() as home:
+        scene(home, (None, 1.0))
+        ticks(home, 16)
+        assert len(home.spawned) == 1
+        data_cache.process_start = lambda pid: "began later"  # type: ignore[assignment]
+        ticks(home, 40)
+        assert (crashes(home), len(home.spawned)) == (2, 2) and len(home.alive()) == 1
+
+
+def test_a_process_whose_start_the_system_does_not_tell_is_never_killed() -> None:
+    with a_home() as home:
+        data_cache.process_start = lambda pid: ""  # type: ignore[assignment]
+        scene(home, (None, None), (None, None))
+        ticks(home, 80)
+        assert not home.processes[1].over and crashes(home) == 2
+
+
+@pytest.mark.parametrize("lives", [(None, 0.0), (20.0, 40.0)])
+def test_a_start_that_no_file_names_still_counts(lives: Any) -> None:
+    """A server is killed right after it started a process, before it noted the number. That one
+    dies at once; or it runs later, when the next server took it for dead, and dies then."""
+    with a_home() as home:
+        scene(home, lives)
+        ticks(home, 14)
+        assert crashes(home) == 1 and not home.spawned
+        while not home.spawned:  # the third step of a start: note, note, process, here
+            home.dies_in = 4
+            home.passes(1.0)
+            home.tick()
+        assert home.server is None
+        home.server = home.serve()
+        ticks(home, 5)
+        assert crashes(home) == 2
+        if lives[1]:
+            ticks(home, 20)
+            assert home.runner() is home.processes[1] and crashes(home) == 2
+            ticks(home, 20)
+            assert crashes(home) == 3
+
+
+def test_a_note_that_cannot_be_read_counts_as_a_start_once() -> None:
+    with a_home() as home:
+        history = scene(home)
+        ticks(home, 20)
+        assert home.runner() is not None
+        history.path("note").write_bytes(b"{")
+        history.dies((2.0, None))
+        ticks(home, 20)
+        assert (crashes(home), len(home.spawned)) == (2, 1)
+        ticks(home, 20)
+        assert (crashes(home), len(home.spawned)) == (2, 2)
+
+
+def test_a_server_killed_after_the_alert_does_not_tell_the_end_again() -> None:
+    with a_home() as home:
+        home.server = home.serve()
+        history = History(home)
+        history.start(foreground=True)
+        history.dies((2.0, None))
+        home.dies_in = 2  # the alert is written, the request does not say so yet
+        home.tick()
+        request = home.request()
+        assert home.server is None and request is not None and request["wanted"] == "running"
+        home.server = home.serve()
+        ticks(home, 10)
+        request = home.request()
+        assert request is not None and request["wanted"] == "stopped"
+        assert home.told == ["1 LIVE_SESSION_INTERRUPTED"] and home.spawned == []
+
+
+@pytest.mark.parametrize("earlier", [0, 1, 4])
+@pytest.mark.parametrize("before", [True, False])
+def test_a_stop_as_the_crash_is_counted_starts_nothing(before: bool, earlier: int) -> None:
+    """Also at the fifth crash: who stopped the session is not told that it crashed too often."""
+    with a_home() as home:
+        history = scene(home)
+        for pause in PAUSES[:earlier]:
+            ticks(home, int(pause) + 5)
+            history.dies((2.0, None))
+        assert len(home.spawned) == earlier
+        crashed = live_want.Want.crashed
+
+        def stopped_too(self: live_want.Want, rev: int, now: Any) -> bool:
+            if before:
+                history.stop()
+            counted = crashed(self, rev, now)
+            if not before:
+                history.stop()
+            return counted
+
+        with comeback_world.patched((live_want.Want, "crashed", stopped_too)):
+            ticks(home, 130)
+        assert len(home.spawned) == earlier and home.told == []
+
+
+def test_a_stop_that_could_not_write_the_request_holds() -> None:
+    """``live stop`` leaves its stop file. A process that comes up would remove it as an old one."""
+    with a_home() as home:
+        history = scene(home)
+        history.take(("stop file",))
+        ticks(home, 40)
+        request = home.request()
+        assert request is not None and home.spawned == [] and home.told == []
+        assert (request["wanted"], request["ended"]["code"]) == ("stopped", "LIVE_SESSION_STOPPED")
+
+
+@pytest.mark.parametrize(
+    ("code", "age", "back"),
+    [
+        ("LIVE_SESSION_HALTED", 0, False),  # it ended for good, only its state says so
+        ("LIVE_SESSION_STOPPED", 0, True),  # a signal ended its process, and nobody asked for that
+        ("LIVE_SESSION_HALTED", 60, True),  # the end of the session before this one
+    ],
+)
+def test_the_end_in_the_state_counts_when_it_is_the_end_of_this_session(
+    code: str, age: float, back: bool
+) -> None:
+    with a_home() as home:
+        history = scene(home)
+        at = moment(home.now - age).strftime("%Y-%m-%dT%H:%M:%SZ")
+        state = {**EMPTY, "v": 1, "session": "l_1", "state": "stopped", "started_at": at}
+        home.files.write({**state, "stop": {"code": code, "message": "over", "cause": None}})
+        ticks(home, 20)
+        request = home.request()
+        assert request is not None and len(home.spawned) == back
+        assert (request["ended"] or {}).get("code") == (None if back else code)
+        assert home.told == [] and history.rev() == 1  # its own runner told the person
+
+
+@pytest.mark.parametrize("new_server", [False, True])
+@pytest.mark.parametrize("jump", [-7200.0, 7200.0])
+def test_a_clock_that_was_set_back_or_ahead_makes_no_pause_longer(
+    jump: float, new_server: bool
+) -> None:
+    """The clock moves right after the crash was counted. A server that goes on waits its pause; a
+    new one knows only the time of the crash, and waits no longer than the pause."""
+    with a_home() as home:
+        ahead = 0.0
+
+        def serve() -> LiveSupervisor:
+            return LiveSupervisor(
                 home.settings,
-                clock=lambda now=home: moment(now.now + ahead),  # noqa: B023 - it is meant to move
-                monotonic=lambda now=home: now.now,
+                clock=lambda: moment(home.now + ahead),
+                monotonic=lambda: home.now,
             )
-            history.start()
-            home.gone(home.alive()[0], died=True)
-            server.tick()
-            ahead = jump
-            for _ in range(4):
-                home.now += TICK
-                server.tick()
+
+        server = serve()
+        History(home).start()
+        home.gone(home.alive()[0], died=True)
+        server.tick()
+        assert not home.spawned
+        ahead = jump
+        if new_server:
             server.stop()
-            assert len(home.spawned) == 1, f"the clock moved by {jump:g} s"
-            assert home.spawned[0].at - home.deaths[1][0] >= PAUSES[0]
+            server = serve()
+            server.tick()
+        for _ in range(4):
+            home.now += TICK
+            server.tick()
+        server.stop()
+        assert len(home.spawned) == 1, f"the clock moved by {jump:g} s"
+        waited = home.spawned[0].at - home.deaths[1][0]
+        assert waited <= PAUSES[0]
+        assert new_server or waited == PAUSES[0]
 
 
 def test_the_supervisor_looks_again_when_a_pause_is_over() -> None:

@@ -326,7 +326,8 @@ class Tale(NamedTuple):
     at the tick after it. ``cut``: once it is killed right ``before`` or ``after`` it starts a
     process, so that the note on disk names none.
     ``stop``: somebody asks for a stop at that moment; ``stop seen``: when the server has just read
-    the request."""
+    the request; ``stop begins``: when the process has read the request and is about to take the
+    runner lock."""
 
     story: Story
     call: int = 0
@@ -407,7 +408,9 @@ class Comeback(live_world.World):
             self.note("server down")
 
     def come_back(self, settings: Any, key: str) -> int:
-        cut, self.cut = self.cut, ""
+        cut = self.cut
+        if cut in ("before", "after", "stop"):
+            self.cut = ""
         if cut == "before":
             raise Died
         if cut == "stop":
@@ -493,6 +496,9 @@ class Comeback(live_world.World):
             return over(server, ref, request)
 
         def begin(*args: Any, **kwargs: Any) -> Any:
+            if self.cut == "stop begins" and kwargs["comeback"]:
+                self.cut = ""
+                self.ask_stop()
             return start(*args, **kwargs, monotonic=self.monotonic, sleep=self.sleep)
 
         def take_lock(lock: FileLock, key: str) -> None:
