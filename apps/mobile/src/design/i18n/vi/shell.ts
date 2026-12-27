@@ -74,7 +74,6 @@ export const shell: Readonly<Record<string, string>> = {
   "runs": "lượt chạy",
   "Checking": "Đang kiểm tra",
   "Reconnecting": "Đang kết nối lại",
-  "Unreachable": "Không kết nối được",
   "Reconnecting to {}...": "Đang kết nối lại {}...",
   "Cannot reach {} at {}": "Không kết nối được {} tại {}",
   "Loading Home": "Đang tải Trang chủ",

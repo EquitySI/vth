@@ -14,12 +14,12 @@ import { APP_PLACES, appPlaceOf, splitPlaces, usePlaceName, type AppPlaceDef } f
 // side rail on a tablet; the computer the app is on under every place's title; the connection banner; and More, where the
 // places are put in order. The line under a title opens the computers. The order is this device's preference (`useAppPrefs`).
 
-/** The word and dot of the line under a large title. */
+/** The word and dot of the line under a large title: a computer that does not answer is called as in the lists. */
 const HOST_STATE = {
   checking: { word: "Connecting", tone: "warning" },
   connected: { word: "Connected", tone: "success" },
   reconnecting: { word: "Reconnecting", tone: "warning" },
-  unreachable: { word: "Unreachable", tone: "danger" },
+  unreachable: COMPUTER_STATE.unreachable,
   offline: { word: "Offline", tone: "danger" },
 } as const;
 

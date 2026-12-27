@@ -260,6 +260,15 @@ describe("app-shell", () => {
     }, { data: [PAGE] });
   });
 
+  it("says of a computer that does not answer the same words under the title and in the list", async () => {
+    const rows = all.data!.map((row) => (row.id === "c_office" ? { ...row, state: "unreachable" as const } : row));
+    await inEveryWay(frame({ address: "/", computers: fullState(rows, NOW_ISO), current: "c_office", connection: "unreachable", sheet: "computers" }), ({ locale }) => {
+      const word = words(locale, "Not reachable", "Không tới được");
+      expect(screen.getByRole("button", { name: `office-server, ${word}` })).toBeTruthy();
+      expect(textOf(computersIn().getByRole("button", { name: /office-server/ }))).toContain(word);
+    }, { data: [PAGE] });
+  });
+
   it("turns to the computer that is pressed, and closes the list", async () => {
     const onComputer = jest.fn();
     await renderIn(frame({ address: "/", computers: all, onComputer }));
