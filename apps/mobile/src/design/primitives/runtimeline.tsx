@@ -1,6 +1,10 @@
-import { Pressable, Text as NativeText, View } from "react-native";
+import { useContext, useState } from "react";
+import { Pressable, Text as NativeText, View, useWindowDimensions, type TextStyle } from "react-native";
+import { TextScaleContext } from "../../theme/ThemeProvider";
+import { useT } from "../i18n";
 import { borderWidth, radius, space, target } from "../tokens/tokens";
 import type { ColorTheme } from "../tokens/tokens";
+import { axisWords, type AxisWord } from "./axiswords";
 import { size as scale, useColors, weight as weights } from "./theme";
 
 export type RunMarkState = "running" | "ok" | "failed" | "timeout" | "skipped" | "upcoming";
@@ -79,20 +83,44 @@ function Swatch({ state }: { state: RunMarkState }) {
   );
 }
 
+/** The words over the chart. They come once its width is measured; their room is there from the start. */
+function AxisLine({ ticks, now }: Pick<RunTimelineProps, "ticks" | "now">) {
+  const colors = useColors();
+  const t = useT();
+  const [width, setWidth] = useState(0);
+  const { fontScale } = useWindowDimensions();
+  const fontSize = Math.round(scale.xs * useContext(TextScaleContext)) * fontScale;
+  const axis = axisWords({ ticks, now, nowWord: t("now"), width, fontSize });
+  const draw = (word: AxisWord, style: TextStyle) => (
+    <NativeText key={`${word.top} ${word.left}`} numberOfLines={1} style={[{ fontSize: scale.xs, left: word.left, position: "absolute", textAlign: "center", top: word.top, width: word.width }, style]}>
+      {word.label}
+    </NativeText>
+  );
+  return (
+    <View
+      accessible={false}
+      importantForAccessibility="no-hide-descendants"
+      testID="run-axis"
+      onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+      style={{ height: axis.height, marginTop: space[1] }}
+    >
+      {width > 0 ? (
+        <>
+          {axis.ticks.map((word) => draw(word, { color: colors.text.muted }))}
+          {draw(axis.now, { color: colors.status.info, fontWeight: weights.bold })}
+        </>
+      ) : null}
+    </View>
+  );
+}
+
 /** The runs of schedules on a time axis: on the phone and the tablet the marks are drawn, not pressed; the row's name
  * opens the schedule, and the word under it says what its marks add up to. */
 export function RunTimeline({ label, rows, ticks, now }: RunTimelineProps) {
   const colors = useColors();
   return (
     <View accessibilityLabel={label} style={{ gap: space[2], minWidth: 0 }}>
-      <View accessible={false} importantForAccessibility="no-hide-descendants" style={{ height: 16, marginTop: space[1] }}>
-        {ticks.map((tick) => (
-          <NativeText key={tick.at} style={{ color: colors.text.muted, fontSize: scale.xs, left: percent(tick.at), position: "absolute" }}>
-            {tick.label}
-          </NativeText>
-        ))}
-        <NativeText style={{ color: colors.status.info, fontSize: scale.xs, fontWeight: weights.bold, left: percent(now), position: "absolute" }}>now</NativeText>
-      </View>
+      <AxisLine ticks={ticks} now={now} />
       {rows.map((row) => (
         <View key={row.id} style={{ gap: space[1] }}>
           {row.onOpen ? (
