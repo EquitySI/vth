@@ -271,6 +271,18 @@ describe("the buttons at the foot", () => {
     expect(styleOf(last.parent as Node)).toMatchObject({ flexDirection: "row", justifyContent: "flex-end" });
   });
 
+  it.each([PHONE, LANDSCAPE])("offer the same Cancel, with its edge, before Halt, Delete and Forget (%i points)", async (width) => {
+    setWidth(width);
+    const looks: unknown[] = [];
+    for (const name of ["the question before Halt", "the question before Delete", "the question before Forget of a computer"]) {
+      const [, element, press] = QUESTIONS.find((one) => one[0] === name)!;
+      looks.push(styleOf((await asked(element(), press)).getByRole("button", { name: "Cancel" })));
+      await cleanup();
+    }
+    expect((looks[0] as ViewStyle).borderColor).not.toBe("transparent");
+    expect(looks).toEqual([looks[0], looks[0], looks[0]]);
+  });
+
   it.each([
     ["More", SHEETS[0]![1], ["Reset the order"]],
     ["New schedule", () => addingPicture(), ["Create"]],

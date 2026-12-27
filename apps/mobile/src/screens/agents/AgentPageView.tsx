@@ -241,7 +241,7 @@ function DeleteDialog({ page, computer, sending, failure, onClose, onDelete }: {
       dismissible={!sending}
       actions={
         <>
-          <Button variant="ghost" label="Cancel" disabled={sending} onPress={onClose} />
+          <Button variant="secondary" label="Cancel" disabled={sending} onPress={onClose} />
           <Button variant="danger" icon="trash" label="Delete" busy={sending} onPress={onDelete} />
         </>
       }
