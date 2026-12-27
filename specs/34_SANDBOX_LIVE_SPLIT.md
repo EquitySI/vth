@@ -211,7 +211,7 @@ their `_<venue>/` folders.
 |---|---|---|
 | Sealed | `sign`, every `parse_*`, `map_status`, `map_error` / `ERROR_TABLE` and the fills-cursor rule may not be redefined by a half. | AST: each name is defined in exactly one module of the venue's import graph (behaviour 27). A half that redefines `sign` fails the suite hard; the guarantee is that check, not a subclass hook. |
 | Inheritable and overridable | The flow — `connect`, `auth`, `refresh`, `instruments`, `constraints`, `account`, `submit`, `cancel`, `open_orders`, `fills_since`, `doctor`, `request_headers` — is inherited by default and may be overridden by a half that differs. | The overridden class runs the full contract suite. A half that overrides `submit` must carry a test that exercises the override; a mutation in the override turns that test red. An override byte-identical to the base is a review flag, not a rule. |
-| Hosts and markers | C14: a half does not narrow `hosts` or `sandbox_headers`. | `test_halves_do_not_narrow_hosts` compares each half with its base. |
+| Hosts and markers | C14: a half does not narrow `hosts` or `sandbox_headers`. | Behaviour 22 in the plugin's suite, and the template's mutation test (section 7). |
 
 `request_headers` is overridable, but C13 still applies: an override that drops a declared marker fails
 behaviour 22, and a `LIVE` override that adds one fails 22c. The constructor's marker check is not a
@@ -361,14 +361,12 @@ and that `quote()` returns `None`; the runtime's `EXEC_NO_QUOTE` is the refusal 
 
 | Test | Proves |
 |---|---|
-| `tests/python/test_venue_halves.py::test_one_copy_of_each_mapping` | Behaviour 27's AST scan over the files of a plugin. |
+| `tests/python/test_venue_halves.py::test_two_definitions_in_one_file_fail` | Behaviour 27's AST scan. A plugin's own suite runs it over the files of the plugin. |
 | `::test_half_overriding_a_sealed_name_fails` | A deliberately wrong half that redefines `sign` is red on 27. |
-| `::test_half_override_is_the_one_that_runs` | A fixture half overrides `submit` with an observable marker; the suite passes and the marker proves the override ran. |
-| `::test_halves_do_not_narrow_hosts` | C14: every half's `hosts` and `sandbox_headers` equal its base's. |
 | `::test_known_halves_is_data` | With nothing installed (the distribution is not importable in the test environment), the missing half's `details.install` still names it, and no external module was imported. |
-| `tests/python/test_venue_template.py` | Section 7's mutation matrix and the clean-render case. |
+| `tests/python/test_venue_template.py` | Section 7's mutation matrix, the host tables of C14 among them, and the clean-render case. |
 | `tests/python/test_connector_registry.py` | The key, the overlap error, `resolve`, the `halves` field, the revision gates. |
-| `tests/python/test_connector_contract.py` | Behaviours 27 and 28 for every registered connector. |
+| `tests/python/test_connector_contract.py` | Behaviours 27 and 28 for the fakes; `::test_a_class_that_overrides_submit_is_the_one_that_runs`: a class that overrides `submit` passes, and the override is what ran. |
 
 | CCR | Change | Where |
 |---|---|---|

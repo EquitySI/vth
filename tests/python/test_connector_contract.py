@@ -676,3 +676,19 @@ def test_a_market_order_without_market_data_is_refused_with_the_reason(tmp_path:
     assert dry["would_submit"] is False
     assert _checks(dry)["valuation"]["detail"] == f"no trusted price: {NO_DATA}"
     assert desk.exchange.writes == []
+
+
+def test_a_class_that_overrides_submit_is_the_one_that_runs() -> None:
+    """Spec 34 section 6: the flow may be overridden, and the suite then runs the override."""
+    seen: list[str] = []
+
+    class Observed(FakeConnector):
+        async def submit(self, order: OrderRequest) -> OrderAck:
+            seen.append(order.client_order_id)
+            return await super().submit(order)
+
+    case = TestFakeContract()
+    config = ConnectorConfig("fake", "main", Environment.SANDBOX, fields=case.credentials())
+    case.test_14_first_submit_echoes_the_id(Observed(config, root=None))
+    assert seen == ["echo-1"]
+    assert_single_source(Observed)
