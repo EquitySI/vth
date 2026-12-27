@@ -1141,6 +1141,14 @@ TROUBLES = (
 )  # fmt: skip
 
 
+#: The alert of a run that had no end when vth stopped (``scheduled_run_cut``).
+NOT_FINISHED = ("run_failed", "SCHEDULE_INTERRUPTED", "analyst: a scheduled run did not finish")
+
+
+def what_it_is(alert: dict[str, Any]) -> tuple[str, str, str]:
+    return alert["kind"], alert["details"]["code"], alert["subject"]
+
+
 @pytest.mark.parametrize("ticks", TICKS)
 @pytest.mark.parametrize("kind", ["cron", "once"])
 def test_agt_r5_one_due_time_gives_at_most_one_turn_and_every_claim_is_released(
@@ -1177,14 +1185,19 @@ def test_agt_r5_one_due_time_gives_at_most_one_turn_and_every_claim_is_released(
             assert set(shift.turns) <= {first, second} and shift.turns.count(second) <= 1, case
             told = load_settings({"VT_HOME": str(home)}).db_path.exists()
             alerts = sum(alert["count"] for alert in alerts_of(home)) if told else 0
-            if stopped or trouble.kind.startswith("done"):
+            if stopped:
+                # Only the alert of a run without an end stands beside a turn: that turn was cut off.
+                assert alerts <= 1, f"AGT-R5: {alerts} alerts: {case}"
+                cut = alerts and what_it_is(alerts_of(home)[0]) == NOT_FINISHED
+                assert turns + alerts <= 1 or cut, f"AGT-R5: {turns} turns, {alerts} alerts: {case}"
+            elif trouble.kind.startswith("done"):
                 assert turns + alerts <= 1, f"AGT-R5: {turns} turns, {alerts} alerts: {case}"
             else:
                 assert turns + alerts == 1, f"AGT-R5: {turns} turns, {alerts} alerts: {case}"
             if kind == "cron":
                 assert shift.turns.count(second) == 1, f"AGT-R5: the schedule stopped: {case}"
         outcomes.add((turns, alerts))
-    assert outcomes >= {(1, 0), (0, 1), (0, 0)}
+    assert outcomes == {(1, 0), (0, 1), (1, 1)}
 
 
 # -- the trail -------------------------------------------------------------------------------------

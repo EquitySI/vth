@@ -1141,14 +1141,47 @@ def test_a_run_cut_off_by_a_restart_is_told_once(
     # ... so the next start finds the run a second time, and the one after it finds none.
     assert [Runner(home, Clock()).repair() for _ in range(2)] == [1, 0]
     alert = only(alerts_of(home))
-    assert alert["subject"] == "analyst: a scheduled run was cut off"
+    assert alert["subject"] == "analyst: a scheduled run did not finish"
     assert (alert["kind"], alert["severity"], alert["count"]) == ("run_failed", "warning", 1)
     assert (alert["ref"], alert["details"]["code"]) == (
         f"{schedule}.20261122T050000Z",
         "SCHEDULE_INTERRUPTED",
     )
-    assert "It is not run again." in alert["message"]
     assert events_of(home) == []
+
+
+@pytest.mark.parametrize("began", [True, False])
+def test_the_words_of_a_run_without_an_end_are_true_whether_it_began_or_not(
+    home: Path, began: bool
+) -> None:
+    """vth stopped in the middle of a turn, or after its running line and before the turn began."""
+    add_schedule(home)
+    turns: list[str] = []
+
+    def spawn(*_: Any) -> Any:
+        turns.append("began")
+        raise KeyboardInterrupt
+
+    runner = Runner(home, Clock(), spawn=spawn)
+    claim = runner.claim("analyst", 1)
+    assert claim is not None
+    asked = request(home)
+    started = runner.start(asked, claim)
+    if began:
+        with pytest.raises(KeyboardInterrupt):
+            runner.finish(asked, claim, started)
+    else:
+        claim.slot_lock.release()
+        claim.bot_lock.release()
+    assert turns == ["began"] * began
+    assert Runner(home, Clock()).repair() == 1
+    alert = only(alerts_of(home))
+    assert alert["subject"] == "analyst: a scheduled run did not finish"
+    assert alert["message"] == (
+        "vth serve or the PC stopped before the run of bot analyst in schedule daily ended. "
+        "The run was cut off, or it had not begun yet. vth does not run it again: look at what it "
+        "did before you run it yourself."
+    )
 
 
 def test_a_run_whose_due_time_was_not_moved_on_is_no_cut_run(home: Path) -> None:

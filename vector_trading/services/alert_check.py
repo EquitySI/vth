@@ -246,12 +246,16 @@ def scheduled_command_ended(alerts: AlertStore, home: Path, run: Mapping[str, An
 
 
 def scheduled_run_cut(alerts: AlertStore, bot: str, schedule: str, code: str, run: str) -> None:
-    """The one alert of the run ``run`` that was going on when ``vth serve`` or the PC stopped."""
+    """The one alert of the run ``run`` that had no end yet when ``vth serve`` or the PC stopped.
+
+    Its line does not say whether its turn or command had begun, so the words are true either way.
+    """
     message = (
-        f"The run of bot {bot} in schedule {schedule} was cut off when vth serve or the PC "
-        "stopped. It is not run again. Look at what it did before."
+        f"vth serve or the PC stopped before the run of bot {bot} in schedule {schedule} ended. "
+        "The run was cut off, or it had not begun yet. vth does not run it again: look at what it "
+        "did before you run it yourself."
     )
-    _schedule_failed(alerts, bot, schedule, code, run, "a scheduled run was cut off", message)
+    _schedule_failed(alerts, bot, schedule, code, run, "a scheduled run did not finish", message)
 
 
 def connector_alerts(alerts: AlertStore) -> OnAlert:
