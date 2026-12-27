@@ -1,13 +1,15 @@
 import { AppState } from "react-native";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react-native";
 import FeedRoute from "../../../../app/(tabs)/index";
+import { pairedAs } from "../../../connection/__tests__/connected";
 import { useConnection } from "../../../connection/provider";
 import { renderIn, wrap } from "../../../design/primitives/__tests__/harness";
+import { FixedAppPrefs } from "../../shared/appPrefs";
 import { useAlertCounts } from "../../../features/alerts/AlertCountsProvider";
 import { useOpenAddress } from "../../app-shell/AppShell";
 import { setWidth } from "../../app-shell/__tests__/width";
-import { ago, botInfo, session } from "../../bots/__tests__/pc";
-import { failure, type Answer, type Pc } from "../../runs/__tests__/pc";
+import { ago, botInfo, session } from "../../shared/__tests__/botsPc";
+import { failure, type Answer, type Pc } from "../../shared/__tests__/pc";
 import { textOf } from "../../shared/__tests__/states";
 import { livePc, wordsOf } from "../../trading-shared/__tests__/pc";
 import { CHATS_MS } from "../../chats/chats";
@@ -43,7 +45,7 @@ const connect = (pc: Pc, state = "connected") =>
     state,
     transport: pc.transport,
     server: null,
-    pairing: { deviceId: "d_1", deviceName: "Pixel 8", serverName: "workstation", host: "100.101.102.103", port: 8765, pairedAt: ago(9000) },
+    ...pairedAs({ deviceId: "d_1", deviceName: "Pixel 8", serverName: "workstation", host: "100.101.102.103", port: 8765, pairedAt: ago(9000) }),
   });
 const counts = (unread: number, newest: string | null) => (useAlertCounts as jest.Mock).mockReturnValue({ counts: { unread, worst: null, newest }, state: "ready", refresh: jest.fn() });
 
@@ -87,6 +89,18 @@ describe("the Feed", () => {
     expect(textOf(rowsOf("Agents")[0]!)).toMatch(/Scout.*1 working.*/);
     expect(rowsOf("Agents")).toHaveLength(2);
     expect(textOf(rowsOf("Computers")[0]!)).toMatch(/workstation.*Connected.*VPN/);
+  });
+
+  it.each(["chats", "settings"] as const)("opens an agent at its %s when the person chose that", async (agentView) => {
+    connect(pcOf());
+    await renderIn(
+      <FixedAppPrefs part={{ agentView }}>
+        <FeedRoute />
+      </FixedAppPrefs>,
+    );
+    await act(async () => undefined);
+    await fireEvent.press(rowsOf("Agents")[0]!);
+    expect(open).toHaveBeenLastCalledWith(`/agents/scout?tab=${agentView}`);
   });
 
   it("asks for three unread alerts, and again only when the counts of the app say something else", async () => {

@@ -2,8 +2,12 @@
 import { argv } from "../src/api/argv";
 import { unwrap } from "../src/api/errors";
 import type { CliEvent, Envelope } from "../src/api/transport";
-import type { BotsList, ChatSession, SchedulesList, SendResult } from "../src/api/types";
-import { check, expectRefused, milestone, type Phone } from "./client";
+import type { BotsList, ChatSession, SendResult } from "../src/api/types";
+import { requestId } from "../src/api/requestId";
+import { ApiError } from "../src/design/contract/common";
+import { createAgentsClient } from "../src/screens/agents/client";
+import { createSchedulesClient } from "../src/screens/schedules/client";
+import { check, expectRefused, milestone, type Phone, type TwoComputers } from "./client";
 
 export async function agentSteps({ transport, chatText }: Phone, e2eBot: string): Promise<void> {
   const botsEnvelope = (await transport.run(argv.botsList())) as Envelope<BotsList>;
@@ -58,105 +62,96 @@ export async function agentSteps({ transport, chatText }: Phone, e2eBot: string)
     session_id: botSendResult.session?.id,
   });
 
-  // Setting up an agent (Spec 30 section 4.1, D-150): made, renamed and put in the trash.
-  interface AgentInfo {
-    id: string;
-    name: string;
-  }
-  const made = unwrap(
-    (await transport.run(["bots", "create", "--name", "Phone helper"])) as Envelope<AgentInfo>
+  // Setting up an agent (Spec 30 section 4.1, D-150), with the calls of the app's own pages: made, renamed, given a
+  // schedule and put in the trash.
+  const agents = createAgentsClient(transport);
+  const schedules = createSchedulesClient(transport);
+  const made = await agents.create(
+    { name: "Phone helper", description: "Helps the phone.", template: null, harness: null, model: null, level: null },
+    requestId()
   );
   milestone("bots: create ok", { id: made.id });
-  const renamed = unwrap(
-    (await transport.run([
-      "bots",
-      "edit",
-      "--name",
-      "Phone scout",
-      "--",
-      made.id,
-    ])) as Envelope<AgentInfo>
-  );
+  const renamed = await agents.edit(made.id, { name: "Phone scout" }, requestId());
   check(renamed.id === made.id && renamed.name === "Phone scout", "bots edit kept the old name");
   milestone("bots: edit ok", { id: renamed.id });
+  const off = await agents.turn(made.id, false, requestId());
+  const on = await agents.turn(made.id, true, requestId());
+  check(!off.enabled && on.enabled, "the agent was not turned off and on");
+  const hourly = { name: "Phone scan", task: "- Look at the market.\n", when: { every: "1h" }, paused: true };
+  await schedules.add({ ...hourly, agent: made.id }, requestId());
+  const page = await agents.page(made.id);
+  check(page.agent.name === "Phone scout" && page.schedules.length === 1, "the agent's page does not show its schedule");
+  milestone("bots: page ok", { id: made.id, schedules: page.schedules.length });
   const purge = await expectRefused(transport, ["bots", "delete", "--purge", "--", made.id]);
   check(purge.status === 403 && purge.details.reason === "option", "--purge was not refused");
   milestone("bots: purge refused (403)", { status: purge.status, kind: purge.kind });
-  const deleted = unwrap(
-    (await transport.run(["bots", "delete", "--", made.id])) as Envelope<{
-      purged: boolean;
-      trash: string | null;
-    }>
-  );
-  check(!deleted.purged && deleted.trash !== null, "bots delete did not use the trash");
-  const botsLeft = unwrap((await transport.run(argv.botsList())) as Envelope<BotsList>);
-  check(!botsLeft.items.some((bot) => bot.id === made.id), "the deleted agent is still listed");
+  await agents.remove(made.id, requestId());
+  const left = await agents.roster();
+  check(!left.some((bot) => bot.id === made.id), "the deleted agent is still listed");
   milestone("bots: delete ok", { id: made.id });
   const enable = await expectRefused(transport, ["connectors", "enable", "--", "fake:main"]);
   milestone("connectors: enable refused (403)", { status: enable.status, kind: enable.kind });
 
-  const schedulesEnvelope = (await transport.run(
-    argv.schedulesList(e2eBot)
-  )) as Envelope<SchedulesList>;
-  const schedulesData = unwrap(schedulesEnvelope);
-  check(
-    Array.isArray(schedulesData.items),
-    "bots schedules list returned an unexpected shape"
-  );
-  milestone("schedules: list ok", { bot: e2eBot, total: schedulesData.total });
+  const before = await schedules.list();
+  const ownOf = (list: typeof before) => list.items.filter((item) => item.bot_id === e2eBot);
+  check(!before.items.some((item) => item.bot_id === made.id), "a schedule of the deleted agent is still listed");
+  milestone("schedules: list ok", { bot: e2eBot, total: ownOf(before).length });
 
+  // The soul is saved over the version that was read, and over no other one.
   const soul = "- An agent of the phone run.\n";
-  const written = unwrap(
-    (await transport.run(["bots", "soul", "set", "--", e2eBot, "-"], { stdin: soul })) as Envelope<{
-      sha256: string;
-    }>
+  const first = await agents.soul(e2eBot);
+  await agents.saveSoul(e2eBot, soul, first.sha256, requestId());
+  const read = await agents.soul(e2eBot);
+  check(read.text === soul, "the soul is not the one that was sent");
+  const conflict = await agents.saveSoul(e2eBot, "- Another one.\n", first.sha256, requestId()).then(
+    () => null,
+    (error: unknown) => (error instanceof ApiError ? error.view.code : String(error))
   );
-  const read = unwrap(
-    (await transport.run(["bots", "soul", "show", "--", e2eBot])) as Envelope<{
-      text: string;
-      sha256: string;
-    }>
-  );
-  check(read.text === soul && read.sha256 === written.sha256, "the soul is not the one that was sent");
+  check(conflict === "BOT_CONFLICT", `a soul over an older version was answered with ${conflict}`);
+  check((await agents.soul(e2eBot)).text === soul, "a refused soul was written");
   milestone("soul: set ok", { bot: e2eBot });
 
-  const every = ["--every", "1h"];
-  const preview = unwrap(
-    (await transport.run(["bots", "schedules", "preview", ...every, "--count", "3"])) as Envelope<{
-      next_runs: unknown[];
-    }>
-  );
-  check(preview.next_runs.length === 3, "bots schedules preview did not give 3 times");
+  const preview = await schedules.preview(hourly.when);
+  check(preview.next_runs.length === 5, "bots schedules preview did not give 5 times");
   milestone("schedules: preview ok", { runs: preview.next_runs.length });
 
-  const add = ["bots", "schedules", "add", "--name", "Phone scan", "--paused", ...every];
-  const task = { stdin: "- Look at the market.\n" };
-  const added = unwrap(
-    (await transport.run([...add, "--", e2eBot, "-"], {
-      ...task,
-      requestId: "e2e-schedule-add",
-    })) as Envelope<{ id: string }>
-  );
-  const schedulesAfter = unwrap(
-    (await transport.run(argv.schedulesList(e2eBot))) as Envelope<SchedulesList>
-  );
-  check(schedulesAfter.total === schedulesData.total + 1, "the added schedule is not in the list");
+  const added = await schedules.add({ ...hourly, agent: e2eBot }, "e2e-schedule-add");
+  const after = await schedules.list();
+  check(ownOf(after).length === ownOf(before).length + 1, "the added schedule is not in the list");
   milestone("schedules: add ok", { bot: e2eBot, id: added.id });
 
   const command = await expectRefused(
     transport,
-    [...add, "--command", "login", "--", e2eBot, "-"],
-    task
+    ["bots", "schedules", "add", "--name", "Phone scan", "--paused", "--every", "1h", "--command", "login", "--", e2eBot, "-"],
+    { stdin: hourly.task }
   );
   check(command.details.reason === "option", "--command was refused differently");
   milestone("schedules: command refused (403)", { status: command.status, kind: command.kind });
-  const removal = await expectRefused(transport, [
-    "bots",
-    "schedules",
-    "delete",
-    "--",
-    e2eBot,
-    added.id,
-  ]);
+  const removal = await expectRefused(transport, ["bots", "schedules", "delete", "--", e2eBot, added.id]);
   milestone("schedules: delete refused (403)", { status: removal.status, kind: removal.kind });
+}
+
+// Two computers have an agent with the same id. Its page was opened on the first one and the app is on the second one by the
+// time of the press: Delete reaches the first one alone (D-151).
+export async function agentOfTwoSteps({ computers, first, second }: TwoComputers): Promise<void> {
+  const agentsOf = (id: string) => {
+    const link = computers.linkOf(id);
+    check(link !== null, "a computer has no pairing");
+    return createAgentsClient(link.transport);
+  };
+  const [here, there] = [agentsOf(first), agentsOf(second)];
+  const twin = { name: "Phone twin", description: "On both computers.", template: null, harness: null, model: null, level: null };
+  const made = await here.create(twin, requestId());
+  check((await there.create(twin, requestId())).id === made.id, "the two computers gave the agent another id");
+
+  await computers.open(first);
+  const opened = agentsOf(first);
+  await computers.open(second);
+  check(computers.snapshot().current === second, "the app did not turn to the second computer");
+  await opened.remove(made.id, requestId());
+  const isOn = async (agents: typeof here) => (await agents.roster()).some((bot) => bot.id === made.id);
+  const left = { first: await isOn(here), second: await isOn(there) };
+  check(!left.first, "the agent of the first computer is still there");
+  check(left.second, "Delete on the first computer reached the agent of the second one");
+  milestone("agent_of_two", { id: made.id, ...left });
 }

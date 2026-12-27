@@ -1,48 +1,62 @@
 import { Platform } from "react-native";
 import { cleanup, screen } from "@testing-library/react-native";
 import type { ReactElement } from "react";
-import { createBotsApi } from "../../../api/bots";
 import { createLiveApi } from "../../../api/live";
-import { createResearchApi } from "../../../api/research";
-import { iosName } from "../../../design/primitives/__tests__/iosName";
+import { androidName, iosName } from "../../../design/primitives/__tests__/iosName";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { setWidth } from "../../app-shell/__tests__/width";
-import { Bots } from "../../bots/Bots";
-import { botsPc } from "../../bots/__tests__/pc";
-import { Datasets } from "../../datasets/Datasets";
-import { Runs } from "../../runs/Runs";
-import { fullPc } from "../../runs/__tests__/pc";
-import { Schedules } from "../../schedules/Schedules";
+import { Activity } from "../../activity/Activity";
+import { HALTED } from "../../activity/__tests__/pictures";
+import { Agents } from "../../agents/Agents";
+import { createAgentsClient } from "../../agents/client";
+import { world } from "../../agents/__tests__/world";
+import { ago, botsPc, session } from "./botsPc";
+import { AppSchedules } from "../../schedules/AppSchedules";
+import { createSchedulesClient } from "../../schedules/client";
 import { TradingLive } from "../../trading-live/TradingLive";
 import { livePc } from "../../trading-shared/__tests__/pc";
 import { NowProvider } from "../clock";
 
 // The screen reader's name of a row on iOS holds its status and its mark, in the words the row shows. iOS reads a view
-// inside a text, as a dot or a badge is, as one placeholder character. Android reads their words, and keeps its names.
+// inside a text, as a dot or a badge is, as one placeholder character, and Android reads that character and then their words.
 
 jest.mock("expo-router", () => {
   const { useEffect } = jest.requireActual("react");
   return { useFocusEffect: (callback: () => void | (() => void)) => useEffect(callback, [callback]), useRouter: jest.fn() };
 });
 
+const mockComputer: { transport: unknown } = { transport: null };
+jest.mock("../../../connection/provider", () => ({ useConnection: () => ({ state: "connected", ...mockComputer, server: null, ...jest.requireActual("../../../connection/__tests__/connected").pairedAs(null) }) }));
+
 const go = jest.fn();
-const research = () => createResearchApi(fullPc().transport);
+/** A computer whose Scout asks for something in a chat. */
+const agentsPc = () => world({ chats: [session("s_ask", { bot_id: "scout", title: "Fees", work: { state: "waiting", activity: null, since: null, needs: { kind: "confirm", command: "data download", at: ago(5) } } })] });
+function activityPc() {
+  const pc = world();
+  pc.activity = [{ ...HALTED, title: "okx:main", agent_id: null, session: null }];
+  return pc;
+}
 const live = () => createLiveApi(livePc().transport, "Phone");
-const bots = () => createBotsApi(botsPc().transport);
 
 /** Each kind of row: its screen, the title of one row, and the words of its status and mark in English and Vietnamese. */
 const ROWS: [string, () => ReactElement, string, { en: string[]; vi: string[] }][] = [
-  ["run", () => <Runs api={research()} onNavigate={go} />, "r_1", { en: ["Succeeded"], vi: ["Thành công"] }],
-  ["dataset", () => <Datasets api={research()} onNavigate={go} open={null} />, "binance_spot_1d", { en: ["Valid"], vi: ["Hợp lệ"] }],
-  ["live account", () => <TradingLive api={live()} navigate={go} />, "binance:main", { en: ["Trading enabled", "Live"], vi: ["Đã bật giao dịch", "Live"] }],
-  ["sandbox account", () => <TradingLive api={live()} navigate={go} />, "fake:main", { en: ["Ready", "Sandbox"], vi: ["Sẵn sàng", "Sandbox"] }],
-  ["bot", () => <Bots api={bots()} navigate={go} />, "Scout", { en: ["Idle"], vi: ["Đang rảnh"] }],
-  ["schedule", () => <Schedules api={bots()} botId="analyst" navigate={go} onBack={go} />, "Schedule morning", { en: ["Active"], vi: ["Đang dùng"] }],
+  ["live account", () => <TradingLive api={live()} onOpen={go} />, "binance:main", { en: ["Trading enabled", "Live"], vi: ["Đã bật giao dịch", "Live"] }],
+  ["sandbox account", () => <TradingLive api={live()} onOpen={go} />, "fake:main", { en: ["Ready", "Sandbox"], vi: ["Sẵn sàng", "Sandbox"] }],
+  ["thing that happened", () => <Activity address={{ filter: "all" }} />, "okx:main", { en: ["Unread", "Critical"], vi: ["Chưa đọc", "Nghiêm trọng"] }],
+  [
+    "schedule",
+    () => <AppSchedules client={createSchedulesClient(botsPc().transport)} adding={null} onOpen={go} onAdd={go} onClose={go} onSwitched={go} />,
+    "Schedule morning",
+    { en: ["Next in 10 h"], vi: ["Lần tới sau 10 giờ"] },
+  ],
 ];
 
 const platform = Platform.OS;
 
-beforeEach(() => setWidth(390));
+beforeEach(() => {
+  setWidth(390);
+  mockComputer.transport = activityPc().transport;
+});
 
 afterEach(async () => {
   await cleanup();
@@ -66,7 +80,7 @@ const textOf = (node: Element | string): string => (typeof node === "string" ? n
 
 /** The lines of a row that have a name of their own: that name, and the text they show. */
 function namedLines(node: Element): { name: string; shows: string }[] {
-  const own = node.type === "Text" && node.props.accessibilityLabel ? [{ name: String(node.props.accessibilityLabel), shows: textOf(node) }] : [];
+  const own = node.props.accessibilityLabel && !node.props.accessible ? [{ name: String(node.props.accessibilityLabel), shows: textOf(node) }] : [];
   return [...own, ...node.children.flatMap((child) => (typeof child === "string" ? [] : namedLines(child as Element)))];
 }
 
@@ -96,8 +110,21 @@ describe.each(["en", "vi"] as const)("the name of a row on iOS (%s)", (locale) =
   });
 });
 
-it.each(ROWS)("gives the lines of a %s no name of their own on Android", async (_kind, screenOf, title) => {
-  Platform.OS = "android";
+describe.each(["en", "vi"] as const)("the name of a row on Android (%s)", (locale) => {
+  it.each(ROWS)("holds the status and the mark of a %s once, and no sign for a picture", async (_kind, screenOf, title, words) => {
+    Platform.OS = "android";
+    const name = androidName(await rowOf(screenOf, title, locale));
 
-  expect(await nameOf(screenOf, title, "en")).toContain("\uFFFC");
+    expect(name).toContain(title);
+    expect(name).not.toContain("\uFFFC");
+    for (const word of words[locale]) {
+      expect(name.split(word)).toHaveLength(2);
+    }
+  });
+});
+
+it.each([["en", "1 waits for you"], ["vi", "1 đang chờ bạn"]] as const)("the name of an agent's row holds that it waits for the person (%s)", async (locale, words) => {
+  Platform.OS = "ios";
+  const agents = () => <Agents client={createAgentsClient(agentsPc().transport)} creating={false} onOpen={go} onNew={go} onCreated={go} onClose={go} />;
+  expect((await nameOf(agents, "Scout", locale)).split(", ")).toEqual(expect.arrayContaining(["Scout", "Fees", words]));
 });

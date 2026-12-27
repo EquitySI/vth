@@ -5,14 +5,21 @@ import type { IsoTime } from "./common";
 // (`vt.alerts.list.v1`, `vt.alerts.read.v1`). There is no push in version 1 (D-118): the app asks while
 // it is open. Where the design needs something the schema lacks it is marked GAP: and listed in the PR.
 
-export type AlertKind =
-  | "live_halted"
-  | "paper_stopped"
-  | "paper_paused"
-  | "needs_sign_in"
-  | "run_finished"
-  | "run_failed"
-  | "examples_done";
+/** Every kind of the schema; a test holds this list against it. */
+export const ALERT_KINDS = [
+  "live_halted",
+  "live_session_waiting",
+  "live_session_back",
+  "live_session_stopped",
+  "paper_stopped",
+  "paper_paused",
+  "needs_sign_in",
+  "run_finished",
+  "run_failed",
+  "examples_done",
+] as const;
+
+export type AlertKind = (typeof ALERT_KINDS)[number];
 
 /** `critical` means trading stopped or a session died and a person must act. Shown as a word with an icon. */
 export type Severity = "info" | "warning" | "critical";

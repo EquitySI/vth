@@ -1,7 +1,7 @@
 // What the follow-ups learn from a turn: did the PC take the text? And the list and the stream together.
 import { RemoteError } from "../../../api/errors";
 import type { CliEvent, Envelope } from "../../../api/transport";
-import { botsPc, withStreams } from "../../bots/__tests__/pc";
+import { botsPc, withStreams } from "../../shared/__tests__/botsPc";
 import { followUpRunner, type TurnEnd } from "../composerModel";
 import { sendTurn, type SentTurn } from "../send";
 import { RESULT, TURN } from "./recordedTurn";

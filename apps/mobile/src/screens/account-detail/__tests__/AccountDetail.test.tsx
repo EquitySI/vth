@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react-native";
 import { createLiveApi } from "../../../api/live";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
-import { failure, type Pc } from "../../runs/__tests__/pc";
+import { failure, type Pc } from "../../shared/__tests__/pc";
 import { SENT_WORDS, doctor, fill, livePc, wordsOf } from "../../trading-shared/__tests__/pc";
 import { AccountDetail } from "../AccountDetail";
 
@@ -88,7 +88,7 @@ describe("the account", () => {
   it("goes back to the list", async () => {
     const onBack = jest.fn();
     await open("binance:main", livePc(), onBack);
-    await fireEvent.press(screen.getByRole("button", { name: /Accounts/ }));
+    await fireEvent.press(screen.getByRole("button", { name: "Live" }));
     expect(onBack).toHaveBeenCalled();
   });
 });

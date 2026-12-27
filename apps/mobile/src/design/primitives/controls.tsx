@@ -1,11 +1,15 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Animated, Easing, Pressable, Text as NativeText, TextInput, View, type LayoutChangeEvent } from "react-native";
 import { useT } from "../i18n";
-import { borderWidth, radius, space, target } from "../tokens/tokens";
+import { app, borderWidth, radius, space, target } from "../tokens/tokens";
 import { Icon, type IconName } from "./icons";
 import { usePending } from "./pending";
 import { InkContext, MONO, size as scale, useColors, useReduceMotion, weight as weights } from "./theme";
 import { SpinnerRing } from "./spinner";
+import { ChangePressable } from "./window";
+
+/** At the foot of a sheet, and of a question on a phone, a button is as wide as the foot, higher and rounder. */
+export const FootContext = createContext(false);
 
 export interface ButtonProps {
   label: string;
@@ -26,6 +30,8 @@ export interface ButtonProps {
   /** A menu or a dialog opens from it. */
   popup?: "menu" | "dialog" | undefined;
   fill?: boolean | undefined;
+  /** It changes something, though it is neither primary nor danger, which always count as changing: see `ChangesWait`. */
+  changes?: boolean | undefined;
   /** What the action is about, for a screen reader when the label alone would repeat down a list:
    * the name read out is "<label> <context>". The visible text stays the label. */
   context?: string | undefined;
@@ -43,10 +49,12 @@ export function Button({
   pressed,
   popup,
   fill = false,
+  changes = false,
   context,
 }: ButtonProps) {
   const colors = useColors();
   const t = useT();
+  const foot = useContext(FootContext);
   // The width the button has, and the one it had when it was pressed: what it keeps while the action runs.
   const width = useRef(0);
   const [pressedAs, setPressedAs] = useState<{ label: string; width: number } | null>(null);
@@ -56,6 +64,7 @@ export function Button({
   const longer = held !== null && t(label).length > t(held.label).length;
   const words = longer ? held.label : label;
   const bare = !icon && !iconOnly;
+  const filled = variant === "primary" || variant === "danger";
   const press = () => {
     if (working || disabled) {
       return;
@@ -70,7 +79,6 @@ export function Button({
   };
   const off = disabled && !working;
   const quiet = variant === "ghost" || variant === "link";
-  const filled = variant === "primary" || variant === "danger";
   const fillColor = (active: boolean): string => {
     if (off && filled) {
       return colors.bg.hover;
@@ -92,7 +100,8 @@ export function Button({
   const borderColor = quiet ? "transparent" : pressed ? colors.border.focus : filled ? (off ? colors.border.default : fillColor(false)) : colors.border.default;
   const name = context ? `${t(label)} ${t(context)}` : iconOnly || longer ? t(label) : undefined;
   return (
-    <Pressable
+    <ChangePressable
+      changes={filled || changes}
       accessibilityRole="button"
       accessibilityLabel={name}
       accessibilityState={{ disabled: off, busy: working, selected: pressed }}
@@ -102,15 +111,15 @@ export function Button({
       onLayout={measure}
       style={({ pressed: down }) => ({
         alignItems: "center",
-        alignSelf: fill ? "stretch" : "flex-start",
+        alignSelf: fill || foot ? "stretch" : "flex-start",
         backgroundColor: fillColor(down && !working),
         borderColor,
-        borderRadius: radius.md,
+        borderRadius: foot ? radius.xl : radius.md,
         borderWidth: borderWidth.thin,
         flexDirection: "row",
         gap: space[2],
         justifyContent: variant === "link" ? "flex-start" : "center",
-        minHeight: target.touch,
+        minHeight: foot ? app.search : target.touch,
         minWidth: iconOnly ? target.touch : held && held.width > 0 ? held.width : undefined,
         opacity: off && !filled ? 0.65 : 1,
         paddingHorizontal: iconOnly ? 0 : size === "sm" ? space[3] : space[4],
@@ -136,7 +145,7 @@ export function Button({
           </NativeText>
         )}
       </InkContext.Provider>
-    </Pressable>
+    </ChangePressable>
   );
 }
 

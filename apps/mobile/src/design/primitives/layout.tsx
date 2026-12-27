@@ -9,7 +9,7 @@ import { useT } from "../i18n";
 import { KeyboardRoom } from "./keyboard";
 import { Dot, type DotTone } from "./mobile";
 import { Heading } from "./text";
-import { InkContext, size as scale, useColors, weight as weights } from "./theme";
+import { InkContext, size as scale, useColors, useHugeText, weight as weights } from "./theme";
 
 export type Space = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
@@ -56,17 +56,24 @@ export function HostLine() {
 function HostText({ host }: { host: ShellHost }) {
   const colors = useColors();
   const t = useT();
+  const huge = useHugeText();
   const words = { color: colors.text.muted, fontSize: app.context } as const;
-  const line = (
+  const about = (
     <>
-      <Dot tone={host.tone} label={host.word} bare />
       {host.name === null ? null : (
-        <NativeText translate="no" numberOfLines={1} style={{ ...words, flexShrink: 1 }}>
+        <NativeText translate="no" numberOfLines={huge ? 2 : 1} style={{ ...words, flexShrink: 1 }}>
           {host.name}
         </NativeText>
       )}
       {/* Connected is the usual state: its dot is enough to see, and its word is still read out. */}
       {host.tone === "success" ? null : <NativeText style={words}>{host.word}</NativeText>}
+    </>
+  );
+  const line = (
+    <>
+      <Dot tone={host.tone} label={host.word} bare />
+      {/* At a huge text the state is under the name: beside it, it would leave the name one letter. */}
+      {huge && host.tone !== "success" ? <View style={{ flexShrink: 1, minWidth: 0 }}>{about}</View> : about}
       {host.onPress ? (
         <InkContext.Provider value={colors.text.muted}>
           <Icon name="chevronDown" size={16} />
@@ -78,9 +85,10 @@ function HostText({ host }: { host: ShellHost }) {
   const row = { alignItems: "center", flexDirection: "row", gap: space[2] } as const;
   const frame = { alignSelf: "flex-start", flexDirection: "row", maxWidth: "100%" } as const;
   // The button is wider than its words by its padding, so the line around it holds the limit: on the button itself the limit
-  // would take the padding from the name.
+  // would take the padding from the name. That line stays a view of its own: the button reaches up over the title, and of two that
+  // overlap Android reads the one more to the left first, which would be the button and not the title.
   return host.onPress ? (
-    <View style={frame}>
+    <View collapsable={false} style={frame}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={name}
@@ -119,6 +127,7 @@ export function Screen({ title, subtitle, back, aside, large, status, host, dock
     }
   };
   const big = platform === "app" && !classic && Boolean(large);
+  const huge = useHugeText();
   const header = big ? (
     <View style={{ gap: space[3], minWidth: 0 }}>
       {back ? (
@@ -131,7 +140,8 @@ export function Screen({ title, subtitle, back, aside, large, status, host, dock
           <Icon name="chevronLeft" size={22} />
         </Pressable>
       ) : null}
-      <View style={{ alignItems: "flex-start", flexDirection: "row", gap: space[4], justifyContent: "space-between" }}>
+      {/* At a huge text nothing fits beside the title: it goes under it. Only the style changes, so nothing is built again. */}
+      <View style={{ alignItems: huge ? "stretch" : "flex-start", flexDirection: huge ? "column" : "row", gap: space[4], justifyContent: "space-between" }}>
         <View style={{ flexShrink: 1, gap: space[1], minWidth: 0 }}>
           <NativeText accessibilityRole="header" style={{ color: colors.text.default, fontSize: app.title, fontWeight: weights.bold, lineHeight: Math.round(app.title * 1.2) }}>
             {title}
@@ -172,8 +182,10 @@ export function Screen({ title, subtitle, back, aside, large, status, host, dock
       {aside ? <View style={{ alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{aside}</View> : null}
     </View>
   );
-  // What floats at the bottom holds a text field on a list, so the page gives up what an open keyboard covers.
-  const Page = big && dock ? KeyboardRoom : View;
+  // What floats at the bottom holds a text field on a list, so the page gives up what an open keyboard covers. It is the same
+  // element with and without a dock: another one would build the page again when a dock comes up while somebody types, and
+  // the field would lose its focus.
+  const Page = big ? KeyboardRoom : View;
   return (
     <Page accessibilityLabel={title} style={{ backgroundColor: colors.bg.canvas, flex: 1, minHeight: 0 }}>
       <ScrollView
@@ -240,6 +252,16 @@ export function Stack(props: StackProps) {
   );
 }
 
+/** A bar of choices that is wider than the page at a huge text: it moves sideways there. One that fits does not move and
+ * stands as it does alone. */
+export function SideScroll({ children }: { children: ReactNode }) {
+  return (
+    <ScrollView horizontal alwaysBounceHorizontal={false} showsHorizontalScrollIndicator={false} style={{ alignSelf: "stretch", flexGrow: 0, flexShrink: 0 }}>
+      {children}
+    </ScrollView>
+  );
+}
+
 /** Takes the room that is left, so what follows it sits at the end of a row. */
 export function Spacer() {
   return <View accessible={false} style={{ flex: 1 }} />;
@@ -249,15 +271,18 @@ export interface GridProps {
   /** The narrowest a column gets, in points; columns are added as the width allows. */
   min: number;
   gap?: Space | undefined;
+  /** Of figures: a column is also never narrower than what it says. A long amount takes more of the line, or a line of its own,
+   * and a clear space stays beside it. */
+  fit?: boolean | undefined;
   children: ReactNode;
 }
 
 /** Equal columns as wide as the container allows: cards of a dashboard. */
-export function Grid({ min, gap = 3, children }: GridProps) {
+export function Grid({ min, gap = 3, fit = false, children }: GridProps) {
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[gap], minWidth: 0 }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[gap], minWidth: 0, ...(fit ? { columnGap: Math.max(space[gap], space[4]) } : {}) }}>
       {Children.toArray(children).map((child, index) => (
-        <View key={index} style={{ flexBasis: min, flexGrow: 1, flexShrink: 1, maxWidth: "100%", minWidth: 0 }}>
+        <View key={index} style={{ flexGrow: 1, flexShrink: 1, maxWidth: "100%", ...(fit ? { flexBasis: "auto", minWidth: min } : { flexBasis: min, minWidth: 0 }) }}>
           {child}
         </View>
       ))}

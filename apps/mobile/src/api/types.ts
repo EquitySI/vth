@@ -60,14 +60,6 @@ export interface StepsPage {
   steps: Step[];
 }
 
-export interface RunCompare {
-  equity: {
-    datetime: string[];
-    [key: string]: (number | null)[] | string[];
-  };
-  metrics: Record<string, Record<string, number | null>>;
-}
-
 // Alphas Types (Spec 30 Section 6.10.6)
 export interface AlphaParam {
   name: string;
@@ -101,22 +93,6 @@ export interface LibraryRow {
   datasets: string[];
 }
 
-export interface AlphaShow {
-  name: string;
-  description: string;
-  file: string;
-  source_hash: string | null;
-  data: Record<string, unknown> | null;
-  params: AlphaParam[];
-  path: string;
-  etag: string | null;
-}
-
-export interface AlphaSource {
-  name: string;
-  source: string;
-}
-
 // Datasets Types (Spec 30 Section 6.10.7)
 export interface Dataset {
   id: string;
@@ -137,98 +113,10 @@ export interface Dataset {
   live: boolean;
 }
 
-export interface DatasetShow extends Dataset {
-  columns: { name: string; dtype: string }[];
-  recipe: Record<string, unknown> | null;
-}
-
 export interface Preview {
   columns: string[];
   rows: (string | number | null)[][];
   total: number;
-}
-
-export interface ColumnStats {
-  name: string;
-  dtype: string;
-  nulls: number;
-  unique?: number;
-  mean?: number | null;
-  std?: number | null;
-  min?: number | string | null;
-  p25?: number | null;
-  median?: number | null;
-  p75?: number | null;
-  max?: number | string | null;
-}
-
-export interface SymbolStats {
-  symbol: string;
-  rows: number;
-  start: string;
-  end: string;
-  first_close: number | null;
-  last_close: number | null;
-  min_close: number | null;
-  max_close: number | null;
-  mean_volume: number | null;
-  avg_value_traded: number | null;
-  zero_volume_bars: number;
-  volatility_per_bar: number | null;
-  max_drawdown: number | null;
-  gaps: number;
-  largest_gap_seconds: number;
-  total_return: number | null;
-}
-
-export interface DataStats {
-  dataset: string;
-  rows: number;
-  columns: ColumnStats[];
-  per_symbol: SymbolStats[];
-}
-
-// Paper Trading Types (Spec 30 Section 6.10.8)
-export type ControlState = "running" | "paused" | "stopped";
-
-export interface PaperSession {
-  id: string;
-  started_at: string;
-  alpha: string;
-  params: string;
-  profile: string;
-  feed: string;
-  interval: string;
-  config: string;
-  risk: string;
-  max_order_value: number | null;
-  max_orders_per_bar: number;
-}
-
-export interface PaperPosition {
-  symbol: string;
-  qty: number;
-  avg_price: number;
-  market_value: number;
-}
-
-export interface PaperStatus {
-  session: PaperSession | null;
-  control_state: ControlState;
-  flatten_on_stop: boolean;
-  stop_file: boolean;
-  last_bar: string | null;
-  equity: number | null;
-  cash: number | null;
-  drawdown: number | null;
-  positions: PaperPosition[];
-  counts: { bars: number; fills: number; decisions: number };
-  events: { at: string; code: string; details: Record<string, unknown> }[];
-}
-
-export interface PaperTable {
-  name: "equity" | "fills" | "decisions" | "events";
-  columns: Columns;
 }
 
 // Chat Types (Spec 30 Section 6.10.9)
@@ -266,14 +154,6 @@ export interface ModelsResult {
   harness: string;
   items: ModelInfo[];
   source: "live" | "static";
-  note: string | null;
-}
-
-export interface ReasoningResult {
-  harness: string;
-  model: string | null;
-  items: string[];
-  source: string;
   note: string | null;
 }
 
@@ -366,6 +246,67 @@ export interface BotInfo {
   last_spoke_at?: string | null;
   /** Spec 31 section 7: the mark the owner chose. A `picture` names a file, never its content. */
   avatar?: { style: number; tint: number | null; picture: { mime: string; bytes: number; sha256: string } | null };
+  /** The template it was made from; an older vth leaves it out. */
+  template?: string | null;
+}
+
+/** One role of `bots templates list` (Spec 39 section 6.4). */
+export interface BotTemplateInfo {
+  id: string;
+  version: number;
+  name: string;
+  description: string;
+  skills: string[];
+  role: string;
+  department: string;
+  harness: string;
+  model: string | null;
+  head: boolean;
+  reach: string[];
+  avatar: { style: number; tint: number | null };
+  available: boolean;
+  /** Why it cannot be hired yet. */
+  reason: string | null;
+}
+
+export interface BotSkillInfo {
+  name: string;
+  description: string;
+  bytes: number;
+  source: "own" | "shared" | "builtin";
+  valid: boolean;
+  enabled: boolean;
+  /** Why it cannot be on, or null. */
+  blocked_reason: string | null;
+  new: boolean;
+  /** For a hidden one: the kind of the skill that is used in its place. */
+  overridden: "own" | "shared" | "builtin" | null;
+}
+
+/** `bots skills list`: the skills the agent has, and the ones another of the same name stands in for. */
+export interface BotSkillsList {
+  bot_id: string;
+  items: BotSkillInfo[];
+  hidden: BotSkillInfo[];
+}
+
+export interface BotSkillText {
+  name: string;
+  description: string;
+  text: string;
+  bytes: number;
+  sha256: string;
+  updated_at: string | null;
+}
+
+/** `bots soul show` and `set` (Spec 39 section 5.1). */
+export interface BotSoul {
+  bot: string;
+  file: string;
+  text: string;
+  bytes: number;
+  sha256: string;
+  default: boolean;
 }
 
 export interface BotsList {
@@ -593,8 +534,6 @@ export interface SchedulerStatus {
 export type ConnectorEnvironment = "SANDBOX" | "LIVE";
 export type ConnectorSide = "BUY" | "SELL";
 export type ConnectorOrderType = "MARKET" | "LIMIT";
-export type ConnectorFieldKind = "text" | "password" | "secret" | "otp" | "select";
-export type ConnectorAuthKind = "credentials" | "challenge" | "complete";
 export type ConnectorOrderStatus =
   | "PENDING"
   | "NEW"
@@ -604,51 +543,6 @@ export type ConnectorOrderStatus =
   | "REJECTED"
   | "EXPIRED"
   | "UNKNOWN";
-
-export interface ConnectorFieldSpec {
-  name: string;
-  label: string;
-  kind: ConnectorFieldKind;
-  required: boolean;
-  secret: boolean;
-  pattern: string | null;
-  help: string;
-  placeholder: string;
-  default: string | null;
-  options: string[];
-}
-
-export interface ConnectorAuthStep {
-  id: string;
-  kind: ConnectorAuthKind;
-  title: string;
-  description: string;
-  fields: ConnectorFieldSpec[];
-  expires_at: string | null;
-  hint: string | null;
-}
-
-export interface ConnectorCapabilities {
-  markets: string[];
-  order_types: ConnectorOrderType[];
-  tifs: ("DAY" | "IOC" | "FOK" | "GTC")[];
-  environments: ConnectorEnvironment[];
-  supports_cancel: boolean;
-  supports_partial_fill: boolean;
-  supports_stream: boolean;
-  instrument_source: string;
-  notes: string;
-}
-
-export interface ConnectorDescriptor {
-  id: string;
-  name: string;
-  version: string;
-  description: string;
-  fields: ConnectorFieldSpec[];
-  auth_steps: ConnectorAuthStep[];
-  capabilities: ConnectorCapabilities;
-}
 
 export interface ConnectorAccountField {
   name: string;
@@ -713,25 +607,6 @@ export interface ConnectorSnapshot {
   at: string;
 }
 
-export interface ConnectorInstrument {
-  symbol: string;
-  base: string;
-  quote: string;
-  kind: string;
-  market: string;
-  tick_size: string;
-  step_size: string;
-  min_qty: string;
-  max_qty: string;
-  min_notional: string;
-}
-
-export interface ConnectorInstruments {
-  connector: string;
-  account: string | null;
-  instruments: ConnectorInstrument[];
-}
-
 export interface ConnectorOrderState {
   client_order_id: string;
   venue_order_id: string | null;
@@ -782,112 +657,9 @@ export interface ConnectorFillsPage {
   cursor: string | null;
 }
 
-export interface ConnectorCheck {
-  name: string;
-  ok: boolean;
-  detail: string;
-  fix: string;
-}
-
-export interface ConnectorDoctor {
-  key: string;
-  ok: boolean;
-  checks: ConnectorCheck[];
-}
-
-/** `vt.live.drift.v1`: every `null` metric is unknown, never zero. */
-export interface LiveDriftSlippage {
-  measured: number;
-  mean_bps: number | null;
-  weighted_bps: number | null;
-  worst_bps: number | null;
-}
-
-export interface LiveDrift {
-  account: string;
-  since: string | null;
-  threshold_bps: number;
-  audit_found: boolean;
-  paper_found: boolean;
-  alert: { state: "ok" | "alert" | "unknown"; threshold_bps: number; symbols: string[] };
-  summary: {
-    orders: number;
-    sent: number;
-    arrival_slippage_bps: LiveDriftSlippage;
-    latency: { median_ms: number | null; p95_ms: number | null; max_ms: number | null };
-  };
-  outcomes: {
-    submits: number;
-    dry_run: number;
-    sent: number;
-    not_sent: number;
-    duplicate: number;
-    statuses: Record<string, number>;
-    errors: Record<string, number>;
-  };
-  /**
-   * Without a fill journal (or from an older server) only the first six keys are present. A
-   * `null` metric is unknown with its reason in `reasons`, even while `state` is "read" or "stale".
-   */
-  fills: {
-    state: "unknown" | "stale" | "read";
-    reason: string | null;
-    implementation_shortfall_bps: number | null;
-    /** 0..1; a real 0 is a value. */
-    fill_rate: number | null;
-    /** bps. */
-    fee_delta: number | null;
-    tracking_error_bps: number | null;
-    reasons?: {
-      implementation_shortfall_bps: string | null;
-      fill_rate: string | null;
-      fee_delta: string | null;
-      tracking_error_bps: string | null;
-    };
-    read_through?: string | null;
-    since?: string | null;
-    cursor?: string | null;
-    stored?: number;
-    unreadable_lines?: number;
-    unmatched?: number;
-    orders_read?: number;
-    orders_not_read?: number;
-    profile?: string | null;
-    /** A command for the person to run; the card only shows it. */
-    next?: string | null;
-  };
-  /** `shortfall_bps` and `fill_rate` are null without a fill journal and absent from an older server. */
-  symbols: (LiveDriftSlippage & {
-    symbol: string;
-    orders: number;
-    sent: number;
-    latency_median_ms: number | null;
-    alert: boolean | null;
-    shortfall_bps?: number | null;
-    fill_rate?: number | null;
-  })[];
-  orders: {
-    at: string;
-    client_order_id: string;
-    symbol: string;
-    side: string;
-    arrival_slippage_bps: number | null;
-    unknown_reason: string | null;
-  }[];
-  notes: string[];
-  at: string;
-}
-
 // Alerts (Spec 30 sections 14.3 and 14.7): what happened on the PC, as the PC recorded it. The PC
 // writes the severity, the subject, the message and the link; the app only shows them.
-export type AlertKind =
-  | "live_halted"
-  | "paper_stopped"
-  | "paper_paused"
-  | "needs_sign_in"
-  | "run_finished"
-  | "run_failed"
-  | "examples_done";
+export type AlertKind = import("../design/contract/alerts").AlertKind;
 
 /** `critical` means trading stopped or a session died and a person must act. */
 export type Severity = "info" | "warning" | "critical";
@@ -947,4 +719,51 @@ export interface AlertsQuery {
   limit: number;
   /** `--before`: the alerts older than this id. */
   before?: string | null;
+}
+
+/** What an agent did or asks for (Spec 30 section 14.10); the sentence is the computer's own. */
+export interface AgentEventInfo {
+  type: "agent";
+  /** `ev_31`. */
+  id: string;
+  kind: "confirm" | "share" | "failed" | "finished";
+  agent_id: string | null;
+  session: string | null;
+  title: string;
+  details: Record<string, unknown>;
+  at: string;
+  read: boolean;
+  count: number;
+}
+
+/** An alert in `activity list`: its subject is the title, and its fields beside. */
+export interface ActivityAlertInfo {
+  type: "alert";
+  /** `al_1047`. */
+  id: string;
+  kind: AlertKind;
+  title: string;
+  severity: Severity;
+  message: string;
+  link: string;
+  details: Record<string, unknown>;
+  at: string;
+  read: boolean;
+  count: number;
+  agent_id: string | null;
+  session: string | null;
+}
+
+export interface ActivityListResult {
+  unread: number;
+  total: number;
+  items: (AgentEventInfo | ActivityAlertInfo)[];
+}
+
+/** `bots schedules preview`. */
+export interface SchedulePreviewInfo {
+  trigger: ScheduleTrigger;
+  trigger_text: string;
+  fires_per_day: number;
+  next_runs: string[];
 }

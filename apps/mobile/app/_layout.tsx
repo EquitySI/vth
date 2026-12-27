@@ -3,22 +3,21 @@ import { View } from "react-native";
 import { Stack, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { ThemeProvider, useTheme } from "../src/theme/ThemeProvider";
-import { I18nProvider, useI18n } from "../src/i18n";
+import { I18nProvider } from "../src/i18n";
 import { ConnectionProvider, useConnection } from "../src/connection/provider";
 import { SafeTop } from "../src/design/primitives/safetop";
+import { useStill } from "../src/design/primitives/window";
 import { ConnectionBanner } from "../src/screens/app-shell/ConnectionNotice";
 import { ShellShape } from "../src/screens/app-shell/ShellShape";
 import { AlertCountsProvider } from "../src/features/alerts/AlertCountsProvider";
+import { PairingsUnreadable } from "../src/screens/app-shell/PairingsUnreadable";
+import { ofOneComputer } from "../src/screens/app-shell/PerComputer";
 import { useDevicePrefs } from "../src/prefs/store";
 import { AppPrefsProvider } from "../src/screens/shared/appPrefs";
 
-/** The routes with the app's shell around them, which draws the banner of the connection itself. */
-const SHELLED: ReadonlySet<string> = new Set(["(tabs)", "alphas", "datasets", "alerts"]);
-
 function RootNavigation() {
-  const { state, pairing } = useConnection();
+  const { state, computers, unreadable } = useConnection();
   const { colors } = useTheme();
-  const { t } = useI18n();
   const segments = useSegments();
 
   // The shape of the shell, not a spinner, until the first check answers (Spec 16 section 17.6). A later check leaves
@@ -27,72 +26,30 @@ function RootNavigation() {
   if (!checked && state !== "checking") {
     setChecked(true);
   }
+  // What is paired could not be read: that is said, and nobody is asked to pair again.
+  if (unreadable) {
+    return <PairingsUnreadable />;
+  }
   if (!checked && state === "checking") {
     return <ShellShape />;
   }
 
-  // Without a pairing Pair is the only screen there is, so nothing of the PC stays on the screen or behind it.
-  const paired = pairing !== null && state !== "unpaired" && state !== "unauthorized";
+  // Without a computer that can be used Pair is the only screen there is, so nothing of a PC stays on the screen or behind it.
+  const paired = computers.some((computer) => computer.link !== null || computer.unread);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      {SHELLED.has(segments[0] ?? "") ? null : <ConnectionBanner />}
+      {/* The shell around the places draws the banner of the connection itself. */}
+      {segments[0] === "(tabs)" ? null : <ConnectionBanner />}
       <Stack
-        screenOptions={{
-          headerStyle: {
-            backgroundColor: colors.surface,
-          },
-          headerTintColor: colors.text,
-          contentStyle: {
-            backgroundColor: colors.background,
-          },
-        }}
+        screenLayout={ofOneComputer}
+        screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}
       >
         <Stack.Protected guard={paired}>
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen
-            name="alphas/index"
-            options={{
-              headerShown: true,
-              title: t.tabs.alphas,
-            }}
-          />
-          <Stack.Screen
-            name="alphas/[name]"
-            options={{
-              headerShown: true,
-              title: t.tabs.alphaDetail,
-            }}
-          />
-          <Stack.Screen
-            name="alerts"
-            options={{
-              headerShown: true,
-              title: t.alerts.title,
-            }}
-          />
-          <Stack.Screen
-            name="datasets/index"
-            options={{
-              headerShown: true,
-              title: t.tabs.datasets,
-            }}
-          />
-          <Stack.Screen
-            name="datasets/[id]"
-            options={{
-              headerShown: true,
-              title: t.tabs.datasetDetail,
-            }}
-          />
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="+not-found" />
         </Stack.Protected>
-        <Stack.Screen
-          name="pair"
-          options={{
-            headerShown: false,
-            presentation: "modal",
-          }}
-        />
+        <Stack.Screen name="pair" options={{ presentation: "modal" }} />
       </Stack>
     </View>
   );
@@ -100,6 +57,8 @@ function RootNavigation() {
 
 function BelowStatusBar() {
   const { isDark, colors } = useTheme();
+  // Asked at the start: the first sheet that opens then knows whether it may slide.
+  useStill();
   return (
     <SafeTop color={colors.background}>
       <StatusBar style={isDark ? "light" : "dark"} />

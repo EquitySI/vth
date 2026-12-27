@@ -1,5 +1,6 @@
 import type { ChatBotChoice, ChatMessageRow } from "../../design/contract/chat";
 import type { AgentItem, AgentRef, HarnessId, HarnessInfo, ToolItem, ToolKind, TranscriptItem } from "../../design/contract/chatStream";
+import { own } from "../../design/i18n/own";
 import type { FollowUp } from "./composerModel";
 import { CLEAN_WORDS, cleaned, clockText, dayLabel, failedReply, sameDay, type CleanWords } from "./format";
 import { placed, type LocalTurn } from "./localTurns";
@@ -267,9 +268,9 @@ export function announceOf(items: readonly ChatItem[], author: string): string {
   const last = items[items.length - 1];
   switch (last?.kind) {
     case "assistant":
-      return last.streaming || last.muted ? "" : `${author} replied`;
+      return last.streaming || last.muted ? "" : `${own(author)} replied`;
     case "agent":
-      return last.direction === "incoming" ? `${last.from.name} replied to ${author}` : "";
+      return last.direction === "incoming" ? `${own(last.from.name)} replied to ${own(author)}` : "";
     case "error":
       return "The reply failed";
     default:

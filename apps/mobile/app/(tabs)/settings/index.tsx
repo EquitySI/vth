@@ -1,5 +1,3 @@
-import { Settings } from "../../../src/screens/settings/Settings";
+import { SettingsRoute } from "../../../src/screens/app-settings/SettingsRoute";
 
-export default function SettingsRoute() {
-  return <Settings />;
-}
+export default SettingsRoute;

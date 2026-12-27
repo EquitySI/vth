@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { AgentRow } from "../../design/contract/agents";
 import type { ScreenState } from "../../design/contract/common";
+import { own } from "../../design/i18n";
 import { Avatar, BottomSheet, ChatPage, ChatStart, Composer, GroupList, Notice, PaneHint, Skeleton, Text } from "../../design/primitives";
 import { AppModel } from "./AppComposerTools";
 import type { ModelStep } from "./ModelSheet";
@@ -64,8 +65,8 @@ function AgentSheet({ agents, agent, onAgent, onClose }: { agents: readonly Agen
           rows={shown.map((entry) => ({
             id: entry.id,
             lead: <Avatar name={entry.name} art={entry.avatar} />,
-            title: entry.name,
-            second: !entry.enabled ? "Off" : entry.kind === "father" ? "Leads the team" : entry.description,
+            title: own(entry.name),
+            second: !entry.enabled ? "Off" : entry.kind === "father" ? "Leads the team" : own(entry.description),
             muted: !entry.enabled,
             disabled: !entry.enabled,
             checked: entry.id === agent?.id,
@@ -127,7 +128,7 @@ export function NewChatView({ state, agent, engine, models, draft, starting = fa
         value={draft}
         onChange={handlers.onDraft}
         onSend={handlers.onSend}
-        placeholder={starting ? "Starting the chat" : ready ? `Ask ${agent?.name ?? name}` : harness?.state === "sign-in" ? "Sign in to send" : "Set up on your PC"}
+        placeholder={starting ? "Starting the chat" : ready ? `Ask ${own(agent?.name ?? name)}` : harness?.state === "sign-in" ? "Sign in to send" : "Set up on your PC"}
         disabled={starting || !ready}
         sendDisabled={long}
         note={
@@ -154,7 +155,7 @@ export function NewChatView({ state, agent, engine, models, draft, starting = fa
           </PaneHint>
         ) : (
           <ChatStart
-            name={agent?.name ?? PLAIN}
+            name={agent ? own(agent.name) : PLAIN}
             art={agent?.avatar}
             greeting="How can I help?"
             agentLabel="Change who answers"

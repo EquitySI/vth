@@ -3,6 +3,7 @@ import { chatListOf, createChatsApi } from "../../api/chats";
 import { useConnection } from "../../connection/provider";
 import type { ChatEntry, ChatList } from "../../design/contract/chatList";
 import { useComputers } from "../app-shell/computers";
+import { titleText } from "../chat/format";
 import { useActive } from "../shared/active";
 import { nowIso, unpaired, useRefreshOnLink, useRefreshOnReturn } from "../shared/refresh";
 import { useResource } from "../shared/resource";
@@ -45,7 +46,7 @@ export function Chats({ current, show, changes = 0, onOpen, onNew }: ChatsProps)
     const [first] = newlyWaiting(before.current, list);
     before.current = list;
     if (first) {
-      setNews(`${first.title} waits for you.`);
+      setNews(`${titleText(first.title)} waits for you.`);
     }
     return list;
   };

@@ -1,4 +1,4 @@
-import { CERTIFICATE_MESSAGE, CommandError, RemoteError, unwrap } from "../errors";
+import { CERTIFICATE_MESSAGE, CommandError, RemoteError, errorViewOf, unwrap } from "../errors";
 
 describe("errors (Spec 30 Section 6.3)", () => {
   it("keeps the CERTIFICATE text of Spec 30 section 5.9.4", () => {
@@ -21,5 +21,22 @@ describe("errors (Spec 30 Section 6.3)", () => {
     expect(() =>
       unwrap({ ok: false, schema: "s", error: { code: "X", message: "bad", details: { problems: ["p"] } } })
     ).toThrow(CommandError);
+  });
+});
+
+describe("a failure as a screen shows it", () => {
+  it("names the command by its path and never by its arguments", () => {
+    expect(errorViewOf(new Error("x"), ["runs", "list", "--page-size", "5"]).command).toBe("runs list");
+    expect(errorViewOf(new Error("x"), []).command).toBeNull();
+  });
+
+  it("keeps the CLI's message and problems, and offers a retry only where one can help", () => {
+    expect(errorViewOf(new CommandError("STORE_ERROR", "The store is locked", ["wait and retry"]), ["bots", "list"])).toMatchObject({
+      code: "STORE_ERROR",
+      message: "The store is locked",
+      problems: [{ field: "", message: "wait and retry" }],
+      retryable: false,
+    });
+    expect(errorViewOf(new RemoteError("TIMEOUT", "request timed out"), ["bots", "list"])).toMatchObject({ code: "TIMEOUT", retryable: true });
   });
 });

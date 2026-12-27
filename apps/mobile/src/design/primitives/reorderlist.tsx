@@ -5,6 +5,7 @@ import { useT } from "../i18n";
 import { Icon, type IconName } from "./icons";
 import { RowSwitch } from "./rowswitch";
 import { InkContext, shadow, size as scale, useColors, useDensity, weight as weights } from "./theme";
+import { ChangePressable } from "./window";
 
 // A list a person puts in order, on a phone or a tablet: every row has a handle to drag and two buttons to move it by one,
 // so the order can be changed without dragging (WCAG 2.5.7). The caller keeps the order; the row that moves stays under the
@@ -149,7 +150,8 @@ export function ReorderList({ label, items, onOrder, onOpen, onShown, split, dra
   const move = (item: ReorderItem, way: Way, at: number) => {
     const off = way === "up" ? at <= first : at === items.length - 1;
     return (
-      <Pressable
+      <ChangePressable
+        changes
         ref={(node) => {
           buttons.current.set(`${item.id} ${way}`, node);
         }}
@@ -169,7 +171,7 @@ export function ReorderList({ label, items, onOrder, onOpen, onShown, split, dra
         })}
       >
         <Icon name={way === "up" ? "chevronUp" : "chevronDown"} size={20} />
-      </Pressable>
+      </ChangePressable>
     );
   };
 

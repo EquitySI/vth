@@ -15,14 +15,19 @@ owner confirms them.
 | Pair by typing host, port and code; confirm step with encryption badge | available |
 | Pairing by link and typed code, `vtpair://` links | available; a link with `fp=` uses HTTPS |
 | Eight places: a bottom bar with More on a phone, a side rail on a tablet, in the person's own order | available |
-| Feed: what waits, alerts, live accounts with Halt, agents, chats at work, the computer; Search or start new | available |
+| Feed: what waits, alerts, live accounts with Halt, agents, chats at work, the computers; Search or start new | available |
 | Chats of every agent by what they do; New chat with its agent, harness, model and reasoning level | available |
 | One chat: the thoughts, tool calls and answer of each turn, follow-ups that wait, the other chats with a search, harness and model, rename, delete, Renew Home | available |
-| Agents, Live with Halt, Activity (the alerts) | available with the screens of before; the new ones come with PH-05 |
-| Schedules, Usage | Schedules leads to the agents, Usage says it is not available yet, until PH-05 |
-| Settings: server, encryption, theme, diagnostics, unpair | available |
-| Runs, alphas, datasets, paper, accounts | no place shows them; a link still opens them until PH-05 |
-| TLS with a pinned certificate | server available; the app stores and confirms the fingerprint (see below) |
+| Agents: the list, New agent, Build your team; an agent's chats, settings, schedules, skills, memory and soul; Delete to the trash of the PC | available; the chief of staff's and a department head's soul and schedules are set at the PC |
+| Schedules of every agent: on and off, Run now, Resume all, one schedule with its runs, New schedule | available; one is changed or deleted at the PC |
+| Live: every account with Halt, and one account with its orders, positions, fills and health | available, read only but for Halt |
+| Activity: the alerts and the events of the agents in one list, Mark all read | available |
+| Usage | says it is not available yet |
+| Several computers: one pairing for each, a switch from the line under a title, Pair a computer, Rename, Forget | available |
+| Settings: look, order of the tabs, Feed cards, agent view, new chats, troubleshooting, About with the updates | available |
+| Settings: Voice, Notifications, Example fund | named, "Not available yet" |
+| Runs, alphas, datasets, paper | on the PC; a link says "Open this on the PC", and an old address leads to a place of the app |
+| TLS with a pinned certificate | available in a build with the module `vt-pinned-http`; not in Expo Go (see below) |
 
 The transport, argv builders, pairing functions, error mapping, connection store, connection state
 machine and diagnostics are the app's API layer. The end-to-end check runs that same layer under
@@ -115,11 +120,13 @@ each with its reason; the test fails when an exception is no longer needed.
 3. On the phone, open the link and tap **Open the app**, or open the app and type the address
    (`100.64.0.10:8765` is enough). Then type the code, check the address and the encryption badge,
    and tap **Pair**. Nothing is sent before that. A link never carries the code.
-   The app stores `{host, port, token, device id, server name}` in `expo-secure-store`; the token
+   The app keeps the pairing in `expo-secure-store`, one entry for each computer; the token
    is never written to AsyncStorage and never logged.
 
-The pairing endpoint accepts each code once and answers one error for a wrong, used or expired
-code. A phone that is not used for 90 days is revoked. Five failures per client address in a minute, or thirty server-wide, lock pairing for a
+4. For another computer, tap the line under a title, then **Pair a computer**. The first one stays
+   paired. The app shows one computer at a time, and every change goes to that one only.
+
+The pairing endpoint accepts each code once and says whether a code is wrong, used or expired. A phone that is not used for 90 days is revoked. Five failures per client address in a minute, or thirty server-wide, lock pairing for a
 minute; the app shows the countdown.
 
 ## Network and encryption
@@ -161,16 +168,13 @@ The app keeps the fingerprint from the link in the secure pairing store and show
 confirm step; the user compares it with the value printed by the PC before pairing. A link with
 `fp=` always uses HTTPS, and a target without a valid fingerprint is refused.
 
-**What is verified and what is not.** The transport layer of this Expo app (`expo/fetch`, and React
-Native networking in general) does not expose the peer certificate to JavaScript, so the app cannot
-recompute the DER SHA-256 while connecting. Managed Expo has no API for certificate pinning. The
-implemented fallback is trust-on-first-use: the fingerprint is displayed for manual confirmation
-and stored, and the platform trust store verifies the certificate on every later request. For
-cryptographic enforcement, the generated certificate must be installed as a trusted certificate on
-the phone (then only that certificate is accepted for the server), or the app must be built as a
-development client with a maintained native pinning module. The native pinning path is not
-implemented or verified in this repository because it needs a native iOS/Android build; the local
-checks are TypeScript, lint, Jest, both `expo export` bundles and the Python suite.
+**What is verified and what is not.** A build with the native module `modules/vt-pinned-http` compares
+the SHA-256 of the certificate the server presents with the saved fingerprint in the TLS handshake of
+every request, before a code or a token is sent. Each paired computer has its own fingerprint. Another
+certificate ends the request with "The PC presented a different certificate...", and nothing retries by
+itself. Only such a build shows "Encrypted, pinned". `expo/fetch` cannot read the certificate, so a build
+without the module (Expo Go) shows "Encrypted, not pinned" and refuses the request. Spec 30
+section 5.9.4 says where the module was run.
 
 ## What the phone can do
 
@@ -186,7 +190,7 @@ The server enforces a `mobile` scope; the app never decides what is allowed.
 | Bots | `bots list`, `bots show`, `bots memory list`, `bots memory show`, `departments list`; `bots templates list`, `bots create`, `edit`, `enable`, `disable`, `delete`, `avatar`; `bots skills list`, `show`, `enable`, `disable`; `bots soul show`, `set`; `bots schedules preview`, `add`, `list`, `show`, `runs`, `pause`, `resume`, `run`, `status`; `chat sessions home`, `renew`; chat with a bot (`chat send --bot`, `chat sessions new --bot`, `chat sessions list --bot`) |
 | Chat | `chat harnesses list`, `chat models`, `chat reasoning`, sessions list/show/new/rename/delete, `chat search`, `chat send` |
 | Connectors | `connectors list`, `show`, `accounts`, `doctor`, `account`, `instruments [--search]`, `orders [--open]`, `fills [--since]`; `halt --reason` (Live and the Feed) |
-| PC update | `update check --force`, `update install --force --ndjson` (Settings -> Update PC) |
+| PC update | `update check --force`, `update install --force --ndjson` (Settings -> About) |
 | Activity | `alerts list`, `alerts read`, `activity list`, `activity read` |
 | Usage | `usage summary` |
 | Meta | `version` |
@@ -241,10 +245,10 @@ vth remote revoke --all
 ```
 
 A revoked token fails on the next request (there is no server cache) and a running stream of that
-device is cancelled within two seconds. **Settings -> Unpair this phone** calls the unpair route and
-clears the local pairing even if the server cannot be reached. Pairing another PC replaces the
-stored pairing after calling `unpair` on the old one, until PH-06 lets the app keep a pairing for each of several
-computers (D-151).
+device is cancelled within two seconds. The app then marks only that computer, with the date, and offers
+to pair it again; the other computers keep working. **Computers -> Forget this computer** deletes the
+pairing on the phone and then calls the unpair route; a computer that does not answer then still lists
+the phone until you revoke it there.
 
 ## End-to-end check
 
@@ -264,11 +268,20 @@ slow reply, checks the 403 for `backtest`, then waits while the script revokes t
 the script stops the server, checks `server.json` is gone and checks the audit log holds neither the
 token nor the chat text.
 
-The script then starts a second server with `--tls`. `apps/mobile/e2e/tls.ts` reads the fingerprint
+A second server with a home of its own runs beside the first one, as a second PC with an account of the same
+key. The runner pairs with it through the app's own list of computers (`src/connection`), after that list moved
+the pairing of the first PC from the one old entry. The halt of the first PC's account must not reach the
+second one, also while the app is on the second one; neither must the Delete of an agent that both have. After the first PC revoked the phone, the app has the date
+the PC gives, and the second PC still answers and halts its own account.
+
+The script then starts a server with `--tls`. `apps/mobile/e2e/tls.ts` reads the fingerprint
 from the app link, verifies that the served certificate has that SHA-256, refuses a wrong pin
 and drives the app's pairing, `me` and `runs list` code over HTTPS. This is the Node runner pinning
-the peer certificate, not a phone check: managed Expo cannot pin a certificate, as the TLS section
-above says.
+the peer certificate, not a check of the native module.
+
+The agent steps use the calls of the app's own pages (`src/screens/agents/client.ts`, `src/screens/schedules/client.ts`): an
+agent is made, renamed, turned off and on, given a schedule and put in the trash, and a soul saved over an older
+version is refused.
 
 The link and TLS steps run by default. `scripts/mobile_e2e.py --no-link-check` and
 `--no-tls-check` skip them for a quicker run.
@@ -319,16 +332,20 @@ under Node are checked locally.
 - Diagnostics contain the app version, platform, connection state, server name and address class,
   device id, server version and the last ten error kinds/codes/commands; never a token, a code,
   argv values or chat text.
-- A 401 clears the pairing and returns to the Pair screen with "This phone was unpaired on the PC."
+- A 401 ends the pairing of the computer that answered it and deletes its token. The app returns to the
+  Pair screen, with "This device was unpaired on the computer. Pair it again.", only when no other
+  computer can be used.
 
 ## Layout
 
 ```text
-app/                  routes (expo-router): pair, tabs (Home, Runs, Paper, Chat, Settings)
+app/                  routes (expo-router): pair, and in (tabs) the eight places, settings and computers
 src/api/              transport, HTTP, NDJSON, errors, pairing, TLS pin, argv, types
-src/connection/       secure store, address badge, state machine, provider, health
-src/components/       buttons, cards, badges, states, dialogs, charts
-src/features/         alerts, pair, paper, settings
+src/connection/       secure store, list of computers, one link for each, address badge, state machine
+src/design/           primitives, contracts and the catalog of texts in English and Vietnamese
+src/features/         rules without a screen: alerts, pair, settings and others
+src/screens/          the screens, one folder for each
+src/logic/            the proved rules (logic.json)
 src/theme/            tokens and theme provider
 e2e/                  Node runner, API client and the Node loader for the E2E check
 ```

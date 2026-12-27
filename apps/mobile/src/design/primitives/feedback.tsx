@@ -1,12 +1,15 @@
 import type { ReactNode } from "react";
-import { Modal, ScrollView, Text as NativeText, View } from "react-native";
+import { ScrollView, Text as NativeText, View } from "react-native";
 import { app, borderWidth, layout, radius, space, target } from "../tokens/tokens";
-import { Button, type ButtonProps } from "./controls";
-import { useDevice } from "./device";
+import { Button, FootContext, type ButtonProps } from "./controls";
+import { useViewportWidth, widthClassOf } from "./device";
 import { Icon, type IconName } from "./icons";
+import { KeyboardRoom } from "./keyboard";
+import { useEdges } from "./safetop";
 import { Heading, Text, type Tone } from "./text";
 import { InkContext, SCRIM, shadow, size as scale, useColors, weight as weights } from "./theme";
 import { AsText } from "./words";
+import { AppWindow, ChangesWait, WindowPanel } from "./window";
 
 export interface BadgeProps {
   label: string;
@@ -134,19 +137,22 @@ export interface EmptyStateProps {
   headingLevel?: 2 | 3 | undefined;
 }
 
-/** Nothing to show yet: what will appear here and how it gets here. Never a blank page. */
+/** Nothing to show yet: what will appear here and how it gets here. Never a blank page. Its texts are as wide as there is room
+ * and stand in the middle by their alignment: a box as wide as its words can lose the last one to a line that is not drawn. */
 export function EmptyState({ title, children, icon = "info", action, secondaryAction, headingLevel = 2 }: EmptyStateProps) {
   const colors = useColors();
   return (
-    <View style={{ alignItems: "center", alignSelf: "center", gap: space[1], maxWidth: 460, padding: space[4] }}>
-      <View style={{ alignItems: "center", backgroundColor: colors.bg.highlight, borderRadius: radius.pill, height: space[7], justifyContent: "center", marginBottom: space[1], width: space[7] }}>
+    <View style={{ alignSelf: "center", gap: space[1], maxWidth: 460, padding: space[4], width: "100%" }}>
+      <View style={{ alignItems: "center", alignSelf: "center", backgroundColor: colors.bg.highlight, borderRadius: radius.pill, height: space[7], justifyContent: "center", marginBottom: space[1], width: space[7] }}>
         <InkContext.Provider value={colors.status.info}>
           <Icon name={icon} size={18} />
         </InkContext.Provider>
       </View>
-      <Heading level={headingLevel}>{title}</Heading>
+      <Heading level={headingLevel} align="center">
+        {title}
+      </Heading>
       {children ? (
-        <View style={{ alignItems: "center", gap: space[1] }}>
+        <View style={{ gap: space[1] }}>
           <AsText align="center">{children}</AsText>
         </View>
       ) : null}
@@ -180,58 +186,76 @@ export interface DialogProps {
 }
 
 /** A modal question: a sheet from the bottom on a phone, a card in the middle on a tablet. It closes on its Close
- * button and on the back button. */
+ * button and on the back button. It is a window of its own, so it keeps clear of the device's edges itself, and what it
+ * holds stays above an open keyboard. */
 export function Dialog({ title, children, actions, onClose, tone = "default", icon, size = "default", dismissible = true, note }: DialogProps) {
   const colors = useColors();
-  const { widthClass } = useDevice();
-  const sheet = widthClass === "phone";
+  const edges = useEdges();
+  // By the window and not by the pane that asks: a question is over all of it.
+  const sheet = widthClassOf(useViewportWidth()) === "phone";
+  const around = sheet ? 0 : space[4];
   return (
-    <Modal testID="dialog" transparent animationType={sheet ? "slide" : "fade"} onRequestClose={dismissible ? onClose : undefined} statusBarTranslucent>
-      <View style={{ backgroundColor: SCRIM, flex: 1, justifyContent: sheet ? "flex-end" : "center", padding: sheet ? 0 : space[4] }}>
+    <AppWindow testID="dialog" motion={sheet ? "slide" : "fade"} onRequestClose={dismissible ? onClose : undefined} turns>
+      <KeyboardRoom style={{ backgroundColor: SCRIM, flex: 1 }}>
         <View
-          accessibilityViewIsModal
-          accessibilityLabel={title}
           style={{
-            alignSelf: "center",
-            backgroundColor: colors.bg.surface,
-            borderRadius: sheet ? undefined : app.sheetRadius,
-            borderTopLeftRadius: app.sheetRadius,
-            borderTopRightRadius: app.sheetRadius,
-            gap: space[3],
-            maxHeight: "100%",
-            maxWidth: size === "wide" ? layout.dialog * 1.8 : layout.dialog,
-            paddingBottom: space[5],
-            paddingHorizontal: space[5],
-            paddingTop: space[4],
-            width: "100%",
-            ...shadow.dialog,
+            flex: 1,
+            justifyContent: sheet ? "flex-end" : "center",
+            paddingBottom: sheet ? 0 : around + edges.bottom,
+            paddingLeft: around + edges.left,
+            paddingRight: around + edges.right,
+            paddingTop: around + edges.top,
           }}
         >
-          {sheet ? <View accessible={false} style={{ alignSelf: "center", backgroundColor: colors.text.faint, borderRadius: radius.pill, height: app.grabHeight, opacity: 0.5, width: app.grabWidth }} /> : null}
-          <View style={{ alignItems: "center", flexDirection: "row", gap: space[3] }}>
-            {icon ? (
-              <View style={{ alignItems: "center", backgroundColor: tone === "danger" ? colors.status.dangerBg : colors.status.infoBg, borderRadius: radius.pill, height: target.control, justifyContent: "center", width: target.control }}>
-                <InkContext.Provider value={tone === "danger" ? colors.status.danger : colors.status.info}>
-                  <Icon name={icon} size={16} />
-                </InkContext.Provider>
+          <WindowPanel
+            accessibilityViewIsModal
+            accessibilityLabel={title}
+            style={{
+              alignSelf: "center",
+              backgroundColor: colors.bg.surface,
+              borderRadius: sheet ? undefined : app.sheetRadius,
+              borderTopLeftRadius: app.sheetRadius,
+              borderTopRightRadius: app.sheetRadius,
+              gap: space[3],
+              maxHeight: "100%",
+              maxWidth: size === "wide" ? layout.dialog * 1.8 : layout.dialog,
+              paddingBottom: space[5] + (sheet ? edges.bottom : 0),
+              paddingHorizontal: space[5],
+              paddingTop: space[4],
+              width: "100%",
+              ...shadow.dialog,
+            }}
+          >
+            {sheet ? <View accessible={false} style={{ alignSelf: "center", backgroundColor: colors.text.faint, borderRadius: radius.pill, height: app.grabHeight, opacity: 0.5, width: app.grabWidth }} /> : null}
+            <View style={{ alignItems: "center", flexDirection: "row", gap: space[3] }}>
+              {icon ? (
+                <View style={{ alignItems: "center", backgroundColor: tone === "danger" ? colors.status.dangerBg : colors.status.infoBg, borderRadius: radius.pill, height: target.control, justifyContent: "center", width: target.control }}>
+                  <InkContext.Provider value={tone === "danger" ? colors.status.danger : colors.status.info}>
+                    <Icon name={icon} size={16} />
+                  </InkContext.Provider>
+                </View>
+              ) : null}
+              <NativeText accessibilityRole="header" style={{ color: colors.text.default, flex: 1, fontSize: app.sheetTitle, fontWeight: weights.bold, textAlign: "center" }}>
+                {title}
+              </NativeText>
+              <Button label="Close" iconOnly icon="close" variant="ghost" disabled={!dismissible} onPress={onClose} />
+            </View>
+            <ScrollView accessibilityLabel={size === "wide" ? `Details of ${title}` : undefined} style={{ flexShrink: 1 }} contentContainerStyle={{ gap: space[3] }} keyboardShouldPersistTaps="handled">
+              <AsText>{children}</AsText>
+            </ScrollView>
+            {note ? (
+              <View style={{ borderTopColor: colors.border.default, borderTopWidth: borderWidth.thin, paddingTop: space[3] }}>
+                <AsText tone="muted">{note}</AsText>
               </View>
             ) : null}
-            <NativeText accessibilityRole="header" style={{ color: colors.text.default, flex: 1, fontSize: app.sheetTitle, fontWeight: weights.bold, textAlign: "center" }}>
-              {title}
-            </NativeText>
-            <Button label="Close" iconOnly icon="close" variant="ghost" disabled={!dismissible} onPress={onClose} />
-          </View>
-          <ScrollView accessibilityLabel={size === "wide" ? `Details of ${title}` : undefined} style={{ flexShrink: 1 }} contentContainerStyle={{ gap: space[3] }} keyboardShouldPersistTaps="handled">
-            <AsText>{children}</AsText>
-          </ScrollView>
-          {note ? (
-            <View style={{ borderTopColor: colors.border.default, borderTopWidth: borderWidth.thin, paddingTop: space[3] }}>
-              <AsText tone="muted">{note}</AsText>
+            <View style={{ flexDirection: sheet ? "column-reverse" : "row", flexWrap: sheet ? "nowrap" : "wrap", gap: space[2], justifyContent: "flex-end" }}>
+              <FootContext.Provider value={sheet}>
+                <ChangesWait>{actions}</ChangesWait>
+              </FootContext.Provider>
             </View>
-          ) : null}
-          <View style={{ flexDirection: sheet ? "column-reverse" : "row", flexWrap: "wrap", gap: space[2], justifyContent: "flex-end" }}>{actions}</View>
+          </WindowPanel>
         </View>
-      </View>
-    </Modal>
+      </KeyboardRoom>
+    </AppWindow>
   );
 }

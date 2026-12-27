@@ -8,12 +8,13 @@ import { useComputers } from "../app-shell/computers";
 import { Chats } from "../chats/Chats";
 import { CHAT_SHOWS } from "../chats/chats";
 import { BesideList, useBeside } from "../shared/BesideList";
+import { NoKey } from "../shared/OnComputer";
 import { useActive } from "../shared/active";
 import { unpaired } from "../shared/refresh";
 import { Chat } from "./Chat";
 import { EMPTY_NEW_CHAT, NewChat, type NewChatProps } from "./NewChat";
 import { createChatClient } from "./client";
-import { NotStarted, isNewChat, newChatAddress, startChat, type ChatAddress } from "./newChat";
+import { isNewChat, newChatAddress, startChat, type ChatAddress } from "./newChat";
 import { createDesk, type Desk } from "./openChats";
 import { useChatEntry } from "./useChatEntry";
 
@@ -81,6 +82,9 @@ function ChatPlace({ computer, address }: { computer: string; address: ChatAddre
     return () => pressed.remove();
   }, [covers, navigate]);
 
+  if (transport === null) {
+    return <NoKey place="chats" />;
+  }
   const open = address.session ? (
     <Chat
       key={address.session}
@@ -98,9 +102,6 @@ function ChatPlace({ computer, address }: { computer: string; address: ChatAddre
       key={`${address.agent ?? ""} ${address.draft ?? ""}`}
       api={reads}
       start={async (text, options) => {
-        if (!transport) {
-          throw new NotStarted("Not paired with a PC.", false);
-        }
         const reply = await startChat(transport, text, options);
         mine.desk.begin(reply);
         changed();

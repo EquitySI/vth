@@ -11,7 +11,7 @@ import { ThemeProvider } from "../../../theme/ThemeProvider";
 // the three; one with `tabBarButton: () => null` can, and draws no button either way (the navigator draws no bar).
 
 jest.mock("../AppShell", () => ({ AppShell: ({ children }: { children: ReactNode }) => children }));
-jest.mock("../updateNotice", () => ({ UpdateNoticeProvider: ({ children }: { children: ReactNode }) => children }));
+jest.mock("../../../connection/provider", () => ({ useConnection: () => ({ computer: "c1", computers: [], opening: null }) }));
 
 const page = (name: string) =>
   function Page() {
@@ -30,18 +30,6 @@ const ROUTES: readonly (readonly [string, string, string])[] = [
   ["computers/index", "/computers", "computers"],
   ["computers/[id]", "/computers/c1", "computer c1"],
   ["feed", "/feed", "feed address"],
-  ["bots/index", "/bots", "bots"],
-  ["research", "/research", "research"],
-  ["runs/index", "/runs", "runs"],
-  ["runs/[id]", "/runs/abc", "run abc"],
-  ["runs/compare", "/runs/compare", "compare"],
-  ["paper", "/paper", "paper"],
-  ["connectors", "/connectors", "connectors"],
-  ["bots/[id]/index", "/bots/analyst", "bot analyst"],
-  ["bots/[id]/memory", "/bots/analyst/memory", "memory"],
-  ["bots/[id]/schedules", "/bots/analyst/schedules", "schedules"],
-  ["bots/[id]/schedule/[sid]", "/bots/analyst/schedule/s1", "schedule s1"],
-  ["bots/[id]/chat", "/bots/analyst/chat", "bot chat"],
   ["chat/index", "/chat", "chat"],
   ["chat/[session]", "/chat/s1", "conversation s1"],
 ];
@@ -80,16 +68,16 @@ describe("the routes inside the app's navigator", () => {
   it("opens by router.push and by router.replace too", async () => {
     const view = await mount();
 
-    await act(async () => router.push("/runs/abc" as never));
-    expect(await view.findByText("run abc")).toBeTruthy();
+    await act(async () => router.push("/agents/analyst" as never));
+    expect(await view.findByText("agent analyst")).toBeTruthy();
 
-    await act(async () => router.replace("/bots/analyst/schedule/s1" as never));
-    expect(await view.findByText("schedule s1")).toBeTruthy();
+    await act(async () => router.replace("/chat/s1" as never));
+    expect(await view.findByText("conversation s1")).toBeTruthy();
   });
 
   it("opens a route it is started on", async () => {
-    const view = await mount("/runs/compare");
+    const view = await mount("/agents/schedules");
 
-    expect(await view.findByText("compare")).toBeTruthy();
+    expect(await view.findByText("all schedules")).toBeTruthy();
   });
 });

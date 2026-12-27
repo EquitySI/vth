@@ -1,12 +1,7 @@
-import React from "react";
-import { useOpenAddress } from "../../../src/screens/app-shell/AppShell";
-import { SchedulesPlace } from "../../../src/screens/app-shell/PlainPlaces";
-import { InTabs } from "../../../src/screens/shared/routeChrome";
+import { useLocalSearchParams } from "expo-router";
+import { SchedulesScreen } from "../../../src/screens/schedules/SchedulesScreen";
 
 export default function SchedulesRoute() {
-  return (
-    <InTabs>
-      <SchedulesPlace onOpen={useOpenAddress()} />
-    </InTabs>
-  );
+  const { schedule, add, agent } = useLocalSearchParams<{ schedule?: string; add?: string; agent?: string }>();
+  return <SchedulesScreen address={{ schedule, add, agent }} />;
 }

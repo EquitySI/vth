@@ -1,6 +1,6 @@
 import { fetch as expoFetch } from "expo/fetch";
 import type { CliEvent, Envelope, RunOptions, StreamHandle, Transport } from "./transport";
-import { RemoteError } from "./errors";
+import { RemoteError, TIMEOUT_MESSAGE } from "./errors";
 import { parseNdjsonStream } from "./ndjson";
 import { isDroppedConnection, onlyReads, sendRead } from "./reads";
 import { createPinnedFetch, getPinnedHttpNative, normalizeFingerprint } from "./tls";
@@ -8,7 +8,8 @@ import { createPinnedFetch, getPinnedHttpNative, normalizeFingerprint } from "./
 export interface HttpTransportOptions {
   baseUrl: string;
   getToken?: () => Promise<string | null> | string | null;
-  onUnauthorized?: () => void | Promise<void>;
+  /** The PC refused the token (401); the error has its details, such as `revoked_at`. */
+  onUnauthorized?: (error: RemoteError) => void | Promise<void>;
   onCommandSuccess?: () => void;
   onTransportFailure?: (err: RemoteError, argv?: string[]) => void;
   timeoutMs?: number;
@@ -97,10 +98,16 @@ export function formatBaseUrl(
 export const networkError = (error: Error, fallback: string) =>
   new RemoteError("NETWORK", isDroppedConnection(error) ? "The connection to the PC was lost." : error.message || fallback);
 
+/** The details of a refusal, `error.details` of its body; none when it has no body that can be read. */
+export async function detailsOf(response: Response, signal: AbortSignal): Promise<Record<string, string>> {
+  const body = (await readJson(response, signal).catch(() => null)) as { error?: { details?: Record<string, string> } } | null;
+  return body?.error?.details ?? {};
+}
+
 async function mapErrorResponse(
   response: Response,
   signal: AbortSignal,
-  onUnauthorized?: () => void | Promise<void>
+  onUnauthorized?: HttpTransportOptions["onUnauthorized"]
 ): Promise<RemoteError> {
   const status = response.status;
   let body: any = null;
@@ -128,10 +135,9 @@ async function mapErrorResponse(
     : parseInt(details.retry_after || "0", 10) || 0;
 
   if (status === 401) {
-    if (onUnauthorized) {
-      void onUnauthorized();
-    }
-    return new RemoteError("UNAUTHORIZED", msg, status, details, retryAfterS);
+    const refused = new RemoteError("UNAUTHORIZED", msg, status, details, retryAfterS);
+    void onUnauthorized?.(refused);
+    return refused;
   }
 
   if (status === 403) {
@@ -262,7 +268,7 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
         if (err instanceof RemoteError) {
           remoteErr = err;
         } else if (timedOut) {
-          remoteErr = new RemoteError("TIMEOUT", `Request timed out after ${timeoutMs}ms`);
+          remoteErr = new RemoteError("TIMEOUT", TIMEOUT_MESSAGE);
         } else if (externalSignal?.aborted || err.name === "AbortError") {
           remoteErr = new RemoteError("ABORTED", "Request aborted");
         } else {
@@ -396,10 +402,7 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
           if (err instanceof RemoteError) {
             remoteErr = err;
           } else if (timedOut) {
-            remoteErr = new RemoteError(
-              "TIMEOUT",
-              `Stream timed out waiting for initial event (${initialTimeoutMs}ms)`
-            );
+            remoteErr = new RemoteError("TIMEOUT", TIMEOUT_MESSAGE);
           } else if (isCancelled || externalSignal?.aborted || err.name === "AbortError") {
             remoteErr = new RemoteError("ABORTED", "Stream aborted");
           } else {

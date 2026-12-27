@@ -377,7 +377,7 @@ def test_a_killed_server_comes_back_to_its_follows_and_appends_without_duplicate
     file = settings.data_dir / "demo.parquet"
 
     def rows() -> pl.DataFrame:
-        return pl.read_parquet(file)
+        return pl.read_parquet(file.read_bytes())
 
     def feeds() -> bool:
         listing = follows.listing(settings)

@@ -11,7 +11,7 @@ import { FigureBar } from "./loading";
 import { pointerTime } from "./pointer";
 import { indexAtShare, nearestIndex, onOrBefore, useScrub, type Scrub } from "./scrub";
 import { Text, type Tone } from "./text";
-import { InkContext, MONO, TABULAR, shadow, size as scale, toneColor, useColors, weight as weights } from "./theme";
+import { InkContext, MONO, TABULAR, figureSize, shadow, size as scale, toneColor, useColors, weight as weights } from "./theme";
 
 export interface Column<T> {
   key: string;
@@ -162,7 +162,8 @@ export function Table<T>(props: TableProps<T>) {
                   alignItems: column.wide === true || column.line === true ? "stretch" : "flex-start",
                   flexDirection: column.wide === true || column.line === true ? "column" : "row",
                   flexWrap: "wrap",
-                  gap: space[2],
+                  columnGap: space[4],
+                  rowGap: space[2],
                   justifyContent: "space-between",
                 }}
               >
@@ -232,7 +233,7 @@ export function Stat({ label, value, note, tone = "default", hint, trailing, loa
       {loading ? (
         <FigureBar />
       ) : (
-        <NativeText style={{ color: toneColor(colors, tone), fontSize: scale.xxl, fontWeight: weights.bold, ...TABULAR }}>{value}</NativeText>
+        <NativeText style={{ color: toneColor(colors, tone), fontSize: figureSize(value, scale.xxl), fontWeight: weights.bold, ...TABULAR }}>{value}</NativeText>
       )}
       {note ? <Text size="sm" tone="muted" variant="number">{note}</Text> : null}
       {hint ? <Text size="sm" tone="muted">{hint}</Text> : null}

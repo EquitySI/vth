@@ -2,11 +2,12 @@ import { AppState } from "react-native";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react-native";
 import { createHttpTransport } from "../../../api/http";
 import type { Transport } from "../../../api/transport";
+import { pairedAs } from "../../../connection/__tests__/connected";
 import { useConnection } from "../../../connection/provider";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { useAlertCounts } from "../../../features/alerts/AlertCountsProvider";
 import { setWidth } from "../../app-shell/__tests__/width";
-import { failure, type Pc } from "../../runs/__tests__/pc";
+import { failure, type Pc } from "../../shared/__tests__/pc";
 import { ACCOUNTS as WIRE, account, haltChange, livePc, wordsOf } from "../../trading-shared/__tests__/pc";
 import { Feed } from "../Feed";
 import { FEED_MS } from "../feed";
@@ -31,7 +32,7 @@ const draw = async (transport: Transport) => {
     state: "connected",
     transport,
     server: null,
-    pairing: { deviceId: "d_1", deviceName: "Pixel 8", serverName: "workstation", host: "192.168.1.20", port: 8765, pairedAt: "2026-12-01T00:00:00Z" },
+    ...pairedAs({ deviceId: "d_1", deviceName: "Pixel 8", serverName: "workstation", host: "192.168.1.20", port: 8765, pairedAt: "2026-12-01T00:00:00Z" }),
   });
   await renderIn(<Feed onOpen={jest.fn()} />);
   await act(async () => undefined);

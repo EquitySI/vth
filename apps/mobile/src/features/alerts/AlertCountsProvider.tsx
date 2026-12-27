@@ -3,12 +3,11 @@
  *
  * The app shell asks `alerts list --limit 0` when the app becomes active, every 30 s while it is
  * active and the connection is `connected`, and after every `alerts read` (`refresh()`). Nothing
- * runs in the background. The bell, the Home tab's badge and the Alerts screen read the same
- * counts through `useAlertCounts()`; none of them polls by itself.
+ * runs in the background. The Feed and Activity read the same counts through `useAlertCounts()` and
+ * read their list again when a new alert came.
  *
- * `FORBIDDEN_COMMAND` means the PC runs a vth without alerts: the state becomes `forbidden`, the
- * bell and the badge go away, and nothing asks again until the app restarts. The counts live in
- * memory only.
+ * `FORBIDDEN_COMMAND` means the PC runs a vth without alerts: the state becomes `forbidden` and
+ * nothing asks again until the app restarts. The counts live in memory only.
  */
 import React, {
   createContext,
@@ -22,7 +21,7 @@ import React, {
 import { AppState, type AppStateStatus } from "react-native";
 import type { AlertsCounts } from "../../api/types";
 import { useConnection } from "../../connection/provider";
-import { createPollChain } from "../paper/polling";
+import { createPollChain } from "./polling";
 import { isForbidden, listAlerts } from "./api";
 
 export const COUNTS_POLL_MS = 30_000;
@@ -70,6 +69,7 @@ export function AlertCountsProvider({ children }: { children: React.ReactNode })
 
   useEffect(() => {
     current.current = transport;
+    forbidden.current = false;
   }, [transport]);
 
   useEffect(() => {
@@ -128,14 +128,12 @@ export function AlertCountsProvider({ children }: { children: React.ReactNode })
     };
   }, [running, fetchCounts]);
 
-  // Unpaired: forget what the last PC said (state adjusted while rendering, as React documents).
+  // Another computer, or none: forget what the one before said (state adjusted while rendering, as React documents).
   const [owner, setOwner] = useState(transport);
   if (owner !== transport) {
     setOwner(transport);
-    if (transport === null) {
-      setCounts(null);
-      setState((previous) => (previous === "forbidden" ? previous : "loading"));
-    }
+    setCounts(null);
+    setState("loading");
   }
 
   const value = useMemo<AlertCountsValue>(

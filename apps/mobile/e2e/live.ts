@@ -1,6 +1,6 @@
 // Live and its Halt, on the fake sandbox account only.
 import { createLiveApi } from "../src/api/live";
-import { check, expectRefused, milestone, type Phone } from "./client";
+import { check, expectRefused, milestone, type Phone, type TwoComputers } from "./client";
 
 // The Live tab (Spec 30 section 6.10, Spec 16 section 18.40) and the live halt (Spec 30 section 13.2), both through the
 // app's own `src/api/live.ts`: the reads of one account, then the halt of the fake account. The phone still cannot
@@ -41,4 +41,24 @@ export async function liveSteps({ transport, deviceName }: Phone, haltKey: strin
     refused.push(error.details.command);
   }
   milestone("halt_refused", { commands: refused });
+}
+
+const haltedOn = async ({ computers }: TwoComputers, id: string, haltKey: string): Promise<boolean | undefined> => {
+  const link = computers.linkOf(id);
+  check(link !== null, "a computer has no pairing");
+  return (await createLiveApi(link.transport, "").accounts()).find((account) => account.key === haltKey)?.halted;
+};
+
+// Two computers hold an account with the same key. The question was opened on the first one and the app is on the second
+// one by the time of the press: the halt reaches the first one alone.
+export async function haltOfTwoSteps(phone: Phone, two: TwoComputers, haltKey: string): Promise<void> {
+  const { computers, first, second } = two;
+  const opened = computers.linkOf(first)?.transport;
+  check(opened !== undefined, "the first computer has no pairing");
+  await computers.open(second);
+  check(computers.snapshot().current === second, "the app did not turn to the second computer");
+  await liveSteps({ ...phone, transport: opened }, haltKey);
+  check((await haltedOn(two, first, haltKey)) === true, `${haltKey} of the first computer is not halted`);
+  check((await haltedOn(two, second, haltKey)) === false, `the halt of the first computer reached ${haltKey} of the second one`);
+  milestone("halt_of_two", { key: haltKey, first: true, second: false });
 }

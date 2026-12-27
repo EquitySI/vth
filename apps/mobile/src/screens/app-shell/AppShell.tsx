@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "expo-router";
+import { useConnection } from "../../connection/provider";
 import { UpdatingMark } from "../../design/primitives";
 import { NowProvider } from "../shared/clock";
 import { AppShellView } from "./AppShellView";
@@ -26,7 +27,8 @@ function useMinuteClock(): Date {
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const { state: computers, current } = useComputers();
+  const { state: computers, current, opening } = useComputers();
+  const { open, reload } = useConnection();
   return (
     <AppShellView
       address={usePathname()}
@@ -34,6 +36,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       link={useLink()}
       computers={computers}
       current={current}
+      opening={opening}
+      onComputer={(id) => void open(id)}
+      onComputersRetry={() => void reload()}
     >
       <NowProvider now={useMinuteClock()}>
         <UpdatingMark />

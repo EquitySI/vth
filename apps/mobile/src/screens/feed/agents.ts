@@ -1,5 +1,6 @@
 import type { AgentRow, AgentsView } from "../../design/contract/agents";
 import type { ChatEntry } from "../../design/contract/chatList";
+import { titleText } from "../chat/format";
 
 // What an agent is doing, read from its chats, so its row and the Chats list agree.
 
@@ -10,7 +11,7 @@ export interface AgentLine {
   waiting: number;
   /** Off, or paused with nothing to do. */
   stopped: boolean;
-  /** What it does, or its last chat's title: "2 working", "Weekly summary". */
+  /** What it does, or its last chat's title, as drawn: "2 working", "Weekly summary". */
   line: string;
   /** When its newest chat moved; null when it never had one. */
   at: string | null;
@@ -24,7 +25,7 @@ export function lineOfAgent(agent: AgentRow, chats: readonly ChatEntry[]): Agent
   const newest = own.reduce<ChatEntry | null>((top, chat) => (top === null || Date.parse(chat.updated_at) > Date.parse(top.updated_at) ? chat : top), null);
   // A paused agent runs no schedule but still answers a chat.
   const stopped = agent.status === "off" || (agent.status === "paused" && working + waiting === 0);
-  const line = stopped ? (agent.status === "off" ? "Off" : "Paused") : working > 0 ? `${working} working` : (newest?.title ?? "No chat yet");
+  const line = stopped ? (agent.status === "off" ? "Off" : "Paused") : working > 0 ? `${working} working` : newest ? titleText(newest.title) : "No chat yet";
   return { agent, working, waiting, stopped, line, at: newest?.updated_at ?? null };
 }
 

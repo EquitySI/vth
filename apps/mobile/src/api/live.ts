@@ -1,13 +1,11 @@
 /**
- * The reads of the Live tab (Spec 16 sections 18.17 to 18.19 and 18.40, Spec 30 sections 6.10.8, 13.2 and 13.3), the
- * halt and the paper controls, each one a call to the paired PC through the builders of `argv.ts`:
+ * The reads of Live and of an account's page (Spec 16 sections 18.19 and 18.40, Spec 30 section 13.2), and the halt, each
+ * one a call to the paired PC through the builders of `argv.ts`:
  *
  * - Live: `connectors accounts`, then for each account that is signed in (not `needs_auth`), on its own, `connectors account`
  *   and `connectors orders`.
- * - Accounts: `connectors list` and `connectors accounts`.
  * - An account: `connectors account`, `connectors orders --open`, `connectors fills --since`, `connectors doctor` and
  *   `live drift`.
- * - Paper: `paper status`, `paper table` and the four controls.
  * - The one write on the connectors, `connectors halt`. No resume, enable, disable, add, submit, cancel or version
  *   switch has a call here.
  *
@@ -20,29 +18,23 @@ import type {
   AccountHead,
   AccountRow,
   AccountSnapshot,
-  ConnectorInfo,
-  ConnectorsList,
   DoctorCheck,
   DriftReport,
   OpenOrder,
-  VenueRow,
 } from "../design/contract/connectors";
-import type { PaperControl, PaperQuery, PaperStatus as PaperStatusView, PaperTable as PaperTableView, PaperView } from "../design/contract/paper";
 import type { AccountStrategy } from "../design/contract/strategies";
+import type { LiveAccount } from "../design/contract/overview";
 import type { LastOrder } from "../design/contract/trading";
 import { argv } from "./argv";
-import { CommandError, unwrap } from "./errors";
-import { errorViewOf, liveAccountOf } from "./home";
+import { CommandError, errorViewOf, unwrap } from "./errors";
+import { requestId } from "./requestId";
 import type { Envelope, Transport } from "./transport";
 import type {
   ConnectorAccount,
-  ConnectorDescriptor,
   ConnectorFill,
   ConnectorFillsPage,
   ConnectorOrders,
   ConnectorSnapshot,
-  PaperStatus as WirePaperStatus,
-  PaperTable as WirePaperTable,
 } from "./types";
 
 /** What `connectors halt` answers (`vt.connectors.change.v1`): the account after the change. */
@@ -56,13 +48,6 @@ interface HaltChange {
 /** The page a fills read walks: `connectors fills` lists oldest first, and a page with no fills is the head. */
 export const FILLS_PAGE_CAP = 10;
 
-/** The newest fills the detail shows at first, and how many "Show more" adds (Spec 16 section 18.19). */
-export const FILLS_ROWS = 25;
-
-/** The rows of the paper tables, and of the equity chart (Spec 30 section 6.10.8). */
-export const PAPER_ROWS = 20;
-export const EQUITY_ROWS = 300;
-
 /** What one account's two reads give the Live card. A null figure is one the PC could not give. */
 export interface LiveFigures {
   currency: string | null;
@@ -75,8 +60,8 @@ export interface LiveFigures {
 export interface LiveApi {
   /** `connectors accounts`: every account, from the PC's own files (no venue call). */
   accounts(signal?: AbortSignal): Promise<AccountHead[]>;
-  /** `connectors list`: the connectors and the venue table (no venue call). */
-  list(signal?: AbortSignal): Promise<ConnectorsList>;
+  /** The same accounts as the Feed counts them: the key, the kind of money and what each does. */
+  states(signal?: AbortSignal): Promise<LiveAccount[]>;
   /** `connectors account` and `connectors orders` of one account; never asked for an account in `needs_auth`. */
   figures(head: Pick<AccountHead, "key" | "status"> & Partial<Pick<AccountHead, "session" | "authenticated_at">>, signal?: AbortSignal): Promise<LiveFigures>;
   /** One account, from `connectors accounts`. */
@@ -90,15 +75,12 @@ export interface LiveApi {
   drift(key: string, signal?: AbortSignal): Promise<DriftReport | null>;
   /** `connectors halt KEY`, once. It resolves only when the PC says the account is halted. */
   halt(key: string, signal?: AbortSignal): Promise<{ key: string; updated_at: string | null }>;
-  /** `paper status`, the table of the open tab and the equity chart. */
-  paperView(query: PaperQuery, signal?: AbortSignal): Promise<PaperView>;
-  /** `paper pause`, `resume`, `stop` or `stop --flatten`; the answer is the status as the PC has it now. */
-  paperControl(control: PaperControl, query: PaperQuery, signal?: AbortSignal): Promise<PaperView>;
 }
 
-async function read<T>(transport: Transport, args: string[], signal: AbortSignal | undefined): Promise<T> {
+async function read<T>(transport: Transport, args: string[], signal: AbortSignal | undefined, tap?: string): Promise<T> {
   try {
-    const envelope = await transport.run(args, signal ? { signal } : undefined);
+    const options = { ...(signal ? { signal } : {}), ...(tap === undefined ? {} : { requestId: tap }) };
+    const envelope = await transport.run(args, signal || tap ? options : undefined);
     return unwrap<T>(envelope as Envelope<T>);
   } catch (error) {
     throw error instanceof ApiError ? error : new ApiError(errorViewOf(error, args));
@@ -107,20 +89,20 @@ async function read<T>(transport: Transport, args: string[], signal: AbortSignal
 
 // --------------------------------------------------------------------------------------------------- accounts
 
+/** An account as the Feed counts it: halted first, then one that needs the person to sign in on the PC (no session, or a
+ * step pending), then one that trades (live orders enabled) and one that is ready. */
+export function liveAccountOf(account: ConnectorAccount): LiveAccount {
+  const signedIn = Boolean(account.session?.present || account.authenticated_at) && !account.pending;
+  const status: LiveAccount["status"] = account.halted ? "halted" : !signedIn ? "needs_auth" : account.live_enabled ? "live" : "ready";
+  return { key: account.key, environment: account.environment, status };
+}
+
 /** `connectors accounts` gives `strategy` as `NAME@V` text (Spec 40 section 11.1); an object with the same names is read too. */
 type WireVersion = string | { name: string | null; version: number | null; since?: string; due?: boolean; effective_from?: string } | null | undefined;
 
 interface WireAccount extends ConnectorAccount {
   caps_currency?: string | null;
   strategy?: { active?: WireVersion; pending?: WireVersion } | null;
-}
-
-interface WireConnector extends ConnectorDescriptor {
-  kind?: ConnectorInfo["kind"];
-  venue?: string;
-  installed?: boolean;
-  install?: string | null;
-  halves?: ConnectorInfo["halves"];
 }
 
 /** "crypto_core@2" as a name and a version, or null for what is not one. */
@@ -191,18 +173,6 @@ export function haltedHead<T extends Pick<AccountHead, "halted" | "status" | "ca
   return { ...head, halted: true, status: "halted", can_halt: false, updated_at: at ?? head.updated_at };
 }
 
-const connectorInfo = (item: WireConnector): ConnectorInfo => ({
-  id: item.id,
-  name: item.name,
-  description: item.description,
-  capabilities: { environments: item.capabilities.environments, order_types: item.capabilities.order_types },
-  halves: item.halves ?? [],
-  kind: item.kind ?? "test",
-  venue: item.venue ?? item.id,
-  installed: item.installed ?? true,
-  install: item.install ?? null,
-});
-
 // ------------------------------------------------------------------------------------------------ the account
 
 const orderOf = (order: ConnectorOrders["open_orders"][number]): OpenOrder => ({
@@ -272,118 +242,16 @@ export function driftOf(data: DriftData): DriftReport | null {
   return { alert: data.alert?.state ?? "unknown", weighted_bps: weighted, fill_rate: rate, orders: data.summary?.orders ?? 0, sent: data.summary?.sent ?? 0, reason };
 }
 
-// ------------------------------------------------------------------------------------------------------ paper
-
-type Columns = WirePaperTable["columns"];
-
-interface WirePaper extends Omit<WirePaperStatus, "session"> {
-  session: (WirePaperStatus["session"] & { strategy?: { name: string; version: number } | string | null }) | null;
-  metrics?: PaperStatusView["metrics"];
-  members?: PaperStatusView["members"];
-  residual?: number | null;
-  currency?: string | null;
-}
-
-const NO_STATUS: PaperStatusView = {
-  session: null,
-  control_state: "stopped",
-  flatten_on_stop: false,
-  stop_file: false,
-  last_bar: null,
-  equity: null,
-  cash: null,
-  drawdown: null,
-  metrics: null,
-  currency: null,
-  members: [],
-  residual: null,
-  positions: [],
-  counts: { bars: 0, fills: 0, decisions: 0 },
-  events: [],
-};
-
-function paperStrategyOf(value: NonNullable<WirePaper["session"]>["strategy"]): { name: string; version: number } | null {
-  if (typeof value === "string") {
-    return parseVersion(value);
-  }
-  return value ? { name: value.name, version: value.version } : null;
-}
-
-/** `paper status` as the screen holds it; the PC's "no session" error is an answer with no session. */
-export function paperStatusOf(wire: WirePaper): PaperStatusView {
-  const { session } = wire;
-  return {
-    session: session && {
-      id: session.id,
-      started_at: session.started_at,
-      alpha: session.alpha,
-      strategy: paperStrategyOf(session.strategy),
-      profile: session.profile,
-      feed: session.feed,
-      interval: session.interval,
-      max_order_value: session.max_order_value ?? null,
-      max_orders_per_bar: session.max_orders_per_bar ?? null,
-    },
-    control_state: wire.control_state,
-    flatten_on_stop: wire.flatten_on_stop,
-    stop_file: wire.stop_file,
-    last_bar: wire.last_bar ?? null,
-    equity: wire.equity ?? null,
-    cash: wire.cash ?? null,
-    drawdown: wire.drawdown ?? null,
-    metrics: wire.metrics ?? null,
-    currency: wire.currency ?? null,
-    members: wire.members ?? [],
-    residual: wire.residual ?? null,
-    positions: wire.positions.map((position) => ({ ...position, market_value: position.market_value ?? null })),
-    counts: wire.counts,
-    events: wire.events,
-  };
-}
-
-const tableOf = (table: { name: PaperTableView["name"]; columns: Columns }): PaperTableView => ({ name: table.name, columns: table.columns });
-
 // -------------------------------------------------------------------------------------------------- the calls
 
 export function createLiveApi(transport: Transport, deviceName: string): LiveApi {
-  const accounts = async (signal?: AbortSignal): Promise<AccountHead[]> => {
-    const data = await read<{ accounts: WireAccount[] }>(transport, argv.connectorsAccounts(), signal);
-    return data.accounts.map(headOf);
-  };
-
-  const paperStatus = async (signal?: AbortSignal): Promise<PaperStatusView> => {
-    try {
-      return paperStatusOf(await read<WirePaper>(transport, argv.paperStatus(), signal));
-    } catch (error) {
-      // No paper session on the PC is an answer, not a failure.
-      if (error instanceof ApiError && error.view.code === "PAPER_ERROR") {
-        return NO_STATUS;
-      }
-      throw error;
-    }
-  };
-
-  const paperTable = (query: PaperQuery, signal?: AbortSignal) => read<WirePaperTable>(transport, argv.paperTable(query.table, query.limit), signal);
-
-  /** The status, the table of the open tab and the equity chart: a table that fails leaves the status on screen. */
-  const viewOf = async (status: PaperStatusView, query: PaperQuery, signal?: AbortSignal): Promise<PaperView> => {
-    if (status.session === null) {
-      return { status, table: null, equity: null, pending_control: null };
-    }
-    const [table, equity] = await Promise.all([
-      paperTable(query, signal).then(tableOf, () => null),
-      read<WirePaperTable>(transport, argv.paperEquityTable(EQUITY_ROWS), signal).then(tableOf, () => null),
-    ]);
-    return { status, table, equity, pending_control: null };
-  };
+  const rows = async (signal?: AbortSignal) => (await read<{ accounts: WireAccount[] }>(transport, argv.connectorsAccounts(), signal)).accounts;
+  const accounts = async (signal?: AbortSignal): Promise<AccountHead[]> => (await rows(signal)).map(headOf);
 
   return {
     accounts,
 
-    async list(signal) {
-      const data = await read<{ connectors: WireConnector[]; venues?: VenueRow[] }>(transport, argv.connectorsList(), signal);
-      return { connectors: data.connectors.map(connectorInfo), venues: data.venues ?? [] };
-    },
+    states: async (signal) => (await rows(signal)).map(liveAccountOf),
 
     async figures(head, signal) {
       if (needsSignIn(head)) {
@@ -454,7 +322,7 @@ export function createLiveApi(transport: Transport, deviceName: string): LiveApi
     },
 
     async halt(key, signal) {
-      const change = await read<HaltChange>(transport, argv.connectorsHalt(key, deviceName), signal);
+      const change = await read<HaltChange>(transport, argv.connectorsHalt(key, deviceName), signal, requestId());
       if (change.action !== "halt" || change.key !== key || change.account?.halted !== true) {
         const error = new CommandError("HALT_NOT_CONFIRMED", `The PC did not report ${key} as halted.`, ["Check the account on the PC."]);
         throw new ApiError({
@@ -466,16 +334,6 @@ export function createLiveApi(transport: Transport, deviceName: string): LiveApi
         });
       }
       return { key, updated_at: change.account.updated_at ?? null };
-    },
-
-    async paperView(query, signal) {
-      return viewOf(await paperStatus(signal), query, signal);
-    },
-
-    async paperControl(control, query, signal) {
-      const args = control === "pause" ? argv.paperPause() : control === "resume" ? argv.paperResume() : argv.paperStop(control === "stop_flatten");
-      const status = paperStatusOf(await read<WirePaper>(transport, args, signal));
-      return viewOf(status, query, signal);
     },
   };
 }

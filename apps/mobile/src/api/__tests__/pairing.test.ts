@@ -100,6 +100,7 @@ describe("Pairing API", () => {
             error: {
               kind: "PAIR_CODE_INVALID",
               message: "Invalid pairing code",
+              details: { answer: "PAIR_CODE_USED", tries_left: 3 },
             },
           })
         );
@@ -118,6 +119,7 @@ describe("Pairing API", () => {
       ).rejects.toMatchObject({
         kind: "PAIR_CODE_INVALID",
         status: 401,
+        details: { answer: "PAIR_CODE_USED", tries_left: 3 },
       });
     });
 
@@ -242,7 +244,7 @@ describe("Pairing API", () => {
     it("throws UNAUTHORIZED on 401 response", async () => {
       serverHandler = (_req, res) => {
         res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: { message: "Revoked" } }));
+        res.end(JSON.stringify({ error: { kind: "DEVICE_REVOKED", message: "Revoked", details: { revoked_at: "2026-12-20T09:00:00Z" } } }));
       };
 
       await expect(
@@ -253,6 +255,7 @@ describe("Pairing API", () => {
       ).rejects.toMatchObject({
         kind: "UNAUTHORIZED",
         status: 401,
+        details: { revoked_at: "2026-12-20T09:00:00Z" },
       });
     });
   });

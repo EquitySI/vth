@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
-import { AccessibilityInfo, Platform, type TextStyle } from "react-native";
-import { useTheme } from "../../theme/ThemeProvider";
+import { AccessibilityInfo, Platform, useWindowDimensions, type TextStyle } from "react-native";
+import { TextScaleContext, useTheme } from "../../theme/ThemeProvider";
 import type { AccentId } from "../contract/appPrefs";
 import { accents, appDensity, appFontSize, elevation, fontWeight, themes, type ColorTheme, type ThemeName } from "../tokens/tokens";
 import type { Tone } from "./text";
@@ -60,6 +60,18 @@ export const SCRIM = elevation.scrim;
 /** The app's type is one step larger than the workspace's. */
 export const size = appFontSize;
 
+/** A size of text, or the height of its line, as the phone draws it: in the person's text size of the app and of the phone. */
+export function useDrawn(points: number): number {
+  const { fontScale } = useWindowDimensions();
+  return Math.round(points * useContext(TextScaleContext)) * fontScale;
+}
+
+/** Text larger than the app's own largest size gives alone: the phone's size comes on top of it. What stands side by side at every
+ * smaller size stands one under the other here. */
+export function useHugeText(): boolean {
+  return useDrawn(100) > 135;
+}
+
 export const weight: Record<"regular" | "medium" | "bold", TextStyle["fontWeight"]> = {
   regular: String(fontWeight.regular) as TextStyle["fontWeight"],
   medium: String(fontWeight.medium) as TextStyle["fontWeight"],
@@ -70,6 +82,12 @@ export const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 
 /** Tabular figures for numbers that line up in a column. */
 export const TABULAR: TextStyle = { fontVariant: ["tabular-nums"] };
+
+/** The size of a large figure: one with a long number is smaller, so the number stays on one line of a small phone at the largest
+ * text. A number is not broken inside, and never cut. */
+export function figureSize(value: string, usual: number): number {
+  return value.split(" ").some((word) => word.length > 12) ? Math.min(usual, size.xl) : usual;
+}
 
 /** The color of a tone of text. */
 export function toneColor(colors: ColorTheme, tone: Tone | undefined): string {
@@ -99,26 +117,37 @@ export function useInk(): string {
   return useContext(InkContext) ?? colors.text.default;
 }
 
-/** Whether the system asks for less motion: the moving light of a loading part and the spinners stop. */
-export function useReduceMotion(): boolean {
-  const [reduce, setReduce] = useState(false);
-  useEffect(() => {
-    let live = true;
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((on) => {
+/** A switch of the system's accessibility settings. What it said last is kept, so what is drawn next starts with that. */
+function systemSwitch(event: "reduceMotionChanged" | "screenReaderChanged", read: () => Promise<boolean>): () => boolean {
+  let last = false;
+  return function useSwitch() {
+    const [on, setOn] = useState(last);
+    useEffect(() => {
+      let live = true;
+      const take = (next: boolean) => {
+        last = next;
         if (live) {
-          setReduce(on);
+          setOn(next);
         }
-      })
-      .catch(() => undefined);
-    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduce);
-    return () => {
-      live = false;
-      subscription.remove();
-    };
-  }, []);
-  return reduce;
+      };
+      read()
+        .then(take)
+        .catch(() => undefined);
+      const subscription = AccessibilityInfo.addEventListener(event, take);
+      return () => {
+        live = false;
+        subscription.remove();
+      };
+    }, []);
+    return on;
+  };
 }
+
+/** Whether the system asks for less motion: the moving light of a loading part and the spinners stop, and no sheet slides. */
+export const useReduceMotion = systemSwitch("reduceMotionChanged", () => AccessibilityInfo.isReduceMotionEnabled());
+
+/** Whether a screen reader reads the app. */
+export const useScreenReader = systemSwitch("screenReaderChanged", () => AccessibilityInfo.isScreenReaderEnabled());
 
 /** A color of the tokens with some of its own opacity: the moving light over a placeholder. */
 export function withAlpha(hex: string, alpha: number): string {

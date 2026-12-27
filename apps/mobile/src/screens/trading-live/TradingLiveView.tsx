@@ -1,6 +1,6 @@
 import type { ScreenState } from "../../design/contract/common";
-import { Button, Dot, EmptyState, Grid, GroupList, Inline, Notice, Screen, Skeleton, StatBar, Stack, Text, type GroupRow } from "../../design/primitives";
-import { ModeBadge, STATUS_WORD } from "../connectors/badges";
+import { Button, Dot, Grid, GroupList, Inline, Notice, PaneHint, Screen, Skeleton, Stack, StatBar, Text, type GroupRow } from "../../design/primitives";
+import { ModeBadge, STATUS_WORD } from "../trading-shared/badges";
 import { ACCOUNT_STATUS } from "../trading-shared/words";
 import { errorText } from "../shared/refresh";
 import { useNow } from "../shared/clock";
@@ -15,15 +15,15 @@ import { sideWord, sums, withCurrency } from "../trading-shared/words";
 // (Spec 16 section 18.40). No figure of "today" is here: the CLI has no source for it.
 
 export const SIGN_IN = "Sign in on the PC";
-export const ON_THE_PC = "Open this on the PC";
 
 export interface TradingLiveViewProps {
   state: ScreenState<BookAccount[]>;
   halt: HaltControls;
+  /** The account that is open beside the list. */
+  current?: string | undefined;
   onRetry: () => void;
   /** Read one account again: the Retry of a card whose read failed. */
   onReread: (key: string) => void;
-  onAccounts: () => void;
   onOpen: (key: string) => void;
 }
 
@@ -75,7 +75,7 @@ function Figures({ account, now, onReread }: { account: BookAccount; now: Date; 
     );
   }
   return (
-    <Grid min={100} gap={2}>
+    <Grid min={100} gap={2} fit>
       <Figure label="Equity">{account.read === "reading" && account.equity === null ? "Reading..." : withCurrency(account.equity, account.currency)}</Figure>
       <Figure label="Orders">{formatCount(account.open_orders)}</Figure>
       <Figure label="Positions">{formatCount(account.positions)}</Figure>
@@ -84,7 +84,7 @@ function Figures({ account, now, onReread }: { account: BookAccount; now: Date; 
   );
 }
 
-function accountRow(account: BookAccount, now: Date, { halt, onOpen, onReread }: Pick<TradingLiveViewProps, "halt" | "onOpen" | "onReread">): GroupRow {
+function accountRow(account: BookAccount, now: Date, { halt, current, onOpen, onReread }: Pick<TradingLiveViewProps, "halt" | "current" | "onOpen" | "onReread">): GroupRow {
   const halted = account.status === "halted";
   return {
     id: account.key,
@@ -98,6 +98,7 @@ function accountRow(account: BookAccount, now: Date, { halt, onOpen, onReread }:
     ),
     onPress: () => onOpen(account.key),
     openLabel: `Open ${account.key}`,
+    current: current === account.key,
     action: halted ? undefined : <Button variant="danger" size="sm" icon="halt" label="Halt" context={account.key} popup="dialog" onPress={() => halt.ask(account.key)} />,
     below: (
       <Stack gap={2}>
@@ -113,23 +114,21 @@ export function TradingLiveView(props: TradingLiveViewProps) {
   const { state, halt } = props;
   const now = useNow();
   const accounts = state.data;
-  const at = state.fetched_at ? `Updated ${formatClock(state.fetched_at)} UTC` : undefined;
   let body;
   if (!accounts) {
     body =
       state.status === "error" ? (
         <Notice tone="danger" title="Live did not load" action={{ label: "Try again", onPress: props.onRetry }}>
-          {state.error ? errorText(state.error) : "The PC did not answer."}
+          {state.error ? errorText(state.error) : "The computer did not answer."}
         </Notice>
       ) : (
         <Skeleton label="Loading live" shape="grouped" rows={4} slow={state.slow} />
       );
   } else if (accounts.length === 0) {
     body = (
-      <EmptyState icon="plug" title="No account yet">
-        <Text tone="muted">Add a broker or an exchange on the PC first.</Text>
-        <Button variant="link" label="Open Accounts" onPress={props.onAccounts} />
-      </EmptyState>
+      <PaneHint icon="plug" title="No account yet">
+        <Text tone="muted" align="center">Connect a broker or an exchange on the PC. It shows here with its Halt.</Text>
+      </PaneHint>
     );
   } else {
     body = (
@@ -139,16 +138,16 @@ export function TradingLiveView(props: TradingLiveViewProps) {
             {errorText(state.error)}
           </Notice>
         ) : null}
+        {state.fetched_at ? <Text size="sm" tone="muted">{`Updated ${formatClock(state.fetched_at)} UTC`}</Text> : null}
         <HaltedNotice halt={halt} />
         <Totals accounts={accounts} />
         <GroupList label="Accounts" rows={accounts.map((account) => accountRow(account, now, props))} />
-        <GroupList label="Orders, Positions and Logs" rows={[{ id: "pc", title: "Orders, Positions and Logs", second: ON_THE_PC }]} />
         {halt.sheet(accounts.find((account) => account.key === halt.model.key) ?? null)}
       </Stack>
     );
   }
   return (
-    <Screen title="Live" large subtitle={at}>
+    <Screen title="Live" large host>
       {body}
     </Screen>
   );

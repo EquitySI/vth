@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import type { ChatSession } from "../../design/contract/chat";
+import { own } from "../../design/i18n";
 import { Avatar, Badge, Button, ChatLayout, Menu, Notice, SessionSwitch, Skeleton } from "../../design/primitives";
 import { ChatDialogs, type ChatDialogHandlers } from "./ChatDialogs";
 import { Footer, Messages, isRunning, type ConversationProps } from "./Conversation";
@@ -43,7 +44,7 @@ export function ChatView({ state, known, handlers, dialog, dialogHandlers, onBac
 
   if (data === null) {
     return (
-      <ChatLayout title={known?.agent ?? "Chat"} back={back} subtitle={known ? switcher(known.title) : undefined}>
+      <ChatLayout title={known?.agent ? own(known.agent) : "Chat"} back={back} subtitle={known ? switcher(known.title) : undefined}>
         {state.status === "loading" ? (
           <Skeleton label="Loading the messages" slow={state.slow} shape="chat" />
         ) : (
@@ -103,7 +104,7 @@ export function ChatView({ state, known, handlers, dialog, dialogHandlers, onBac
       <ChatLayout
         back={back}
         lead={<Avatar name={name} size={40} art={agent?.avatar} status={running || entry?.state === "working" ? "replying" : off ? "off" : undefined} />}
-        title={name}
+        title={agent ? own(name) : name}
         subtitle={switcher(session.title)}
         badges={badges}
         actions={actions}

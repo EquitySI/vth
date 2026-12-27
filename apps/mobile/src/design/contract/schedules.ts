@@ -95,79 +95,7 @@ export interface SchedulesRuns {
   total: number;
 }
 
-/** Every run opens a chat session of its own: there is no session to reuse (GAP: Spec 32 has `session: reuse`;
- * it has to go). */
-export interface SchedulesView {
-  scheduler: { enabled: boolean; running: boolean };
-  items: ScheduleItem[];
-  total: number;
-  /** GAP: the filter names bots; the real client reads `bots list` too. */
-  bots: { id: string; name: string }[];
-}
-
-export interface SchedulesFilters {
-  bot: string | null;
-  status: ScheduleStatus | "all";
-}
-
-export const NO_SCHEDULE_FILTERS: SchedulesFilters = { bot: null, status: "all" };
-
 export type RunRange = "24h" | "7d";
-
-export const RANGE_HOURS: Record<RunRange, number> = { "24h": 24, "7d": 168 };
-
-/** A run with the names a list of many schedules needs. */
-export interface BoardRun extends RunInfo {
-  schedule_name: string;
-  bot_name: string;
-}
-
-/** GAP: the Runs view and a bot's runs read every schedule at once; `bots schedules runs` is one schedule's, and no
- * command gives the fire times to come of a window. */
-export interface RunsBoard {
-  range: RunRange;
-  /** The window: the range back from now, and a quarter of it ahead. */
-  from: IsoTime;
-  to: IsoTime;
-  now: IsoTime;
-  schedules: { bot_id: string; bot_name: string; id: string; name: string }[];
-  /** Newest first. */
-  runs: BoardRun[];
-  upcoming: { bot_id: string; schedule_id: string; due_at: IsoTime }[];
-  bots: { id: string; name: string }[];
-}
-
-/** The item after a run started or ended: its last run and its strip. */
-export function withRun<T extends ScheduleItem>(item: T, run: LastRun): T {
-  const last: LastRun = { run_id: run.run_id, status: run.status, started_at: run.started_at, finished_at: run.finished_at };
-  return { ...item, last_run: last, recent_runs: [...item.recent_runs.filter((entry) => entry.run_id !== last.run_id), last].slice(-8) };
-}
-
-/** What the form sends for a trigger (`--at`, `--every` and `--tz`; GAP: `repeat` has no option). */
-export type TriggerInput =
-  | { kind: "once"; at: string; timezone: string }
-  | { kind: "interval"; every: string }
-  | ({ kind: "repeat" } & RepeatRule);
-
-export interface SchedulePreview {
-  trigger_text: string;
-  fires_per_day: number;
-  next_runs: IsoTime[];
-}
-
-export interface ScheduleInput {
-  bot: string;
-  id: string;
-  name: string;
-  prompt: string;
-  trigger: TriggerInput;
-  harness: string | null;
-  misfire: "run-once" | "skip";
-  /** `6h`, `30m`. */
-  catchup: string;
-  timeout: string;
-  paused: boolean;
-}
 
 export interface SchedulerStatus {
   enabled: boolean;
@@ -177,33 +105,4 @@ export interface SchedulerStatus {
   default_timezone: string;
   active_runs: { bot_id: string; schedule_id: string; run_id: string; started_at: IsoTime }[];
   counts: { schedules: number; active: number; paused: number; done: number };
-}
-
-export type SchedulesEvent =
-  | { type: "run-started"; bot_id: string; schedule_id: string; run: RunInfo; next_run_at: IsoTime | null }
-  | { type: "run-finished"; bot_id: string; schedule_id: string; run: RunInfo; next_run_at: IsoTime | null };
-
-export interface SchedulesApi {
-  list(filters: SchedulesFilters, signal?: AbortSignal): Promise<SchedulesView>;
-  show(botId: string, id: string, signal?: AbortSignal): Promise<ScheduleDetail>;
-  runs(botId: string, id: string, signal?: AbortSignal): Promise<SchedulesRuns>;
-  /** The runs and the fire times to come of every schedule, or of one bot's. */
-  board(range: RunRange, botId: string | null, signal?: AbortSignal): Promise<RunsBoard>;
-  pause(botId: string, id: string, signal?: AbortSignal): Promise<ScheduleDetail>;
-  resume(botId: string, id: string, signal?: AbortSignal): Promise<ScheduleDetail>;
-  /** PC: every schedule stops firing, or fires again. Runs in flight finish. */
-  pauseAll(signal?: AbortSignal): Promise<{ scheduler_enabled: boolean }>;
-  resumeAll(signal?: AbortSignal): Promise<{ scheduler_enabled: boolean }>;
-  /** Run now: resolves with the finished run; rejects with SCHEDULE_BUSY when the bot already runs or no slot is free. */
-  run(botId: string, id: string, signal?: AbortSignal): Promise<RunInfo>;
-  /** PC. */
-  remove(botId: string, id: string, signal?: AbortSignal): Promise<{ bot_id: string; id: string; deleted: true }>;
-  /** PC: `add` and `edit`. */
-  save(input: ScheduleInput, signal?: AbortSignal): Promise<ScheduleDetail>;
-  /** PC: the next fire times of a trigger, for the form. A trigger the specs refuse rejects with SCHEDULE_INVALID. */
-  preview(trigger: TriggerInput, signal?: AbortSignal): Promise<SchedulePreview>;
-  status(signal?: AbortSignal): Promise<SchedulerStatus>;
-  /** PC: the harnesses a schedule can name (`chat harnesses list`, status ready). GAP: the form needs them; no schedules command lists them. */
-  harnesses(signal?: AbortSignal): Promise<string[]>;
-  subscribe(onEvent: (event: SchedulesEvent) => void): () => void;
 }

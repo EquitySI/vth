@@ -1,20 +1,23 @@
 import { Fragment, type ReactNode } from "react";
 import type { Alert } from "../../design/contract/alerts";
 import type { FeedCardId } from "../../design/contract/appPrefs";
-import { isPlainLine, type ChatEntry, type ChatList, type ChatWork } from "../../design/contract/chatList";
+import { type ChatEntry, type ChatList, type ChatWork } from "../../design/contract/chatList";
 import type { ScreenState } from "../../design/contract/common";
 import type { Computer } from "../../design/contract/computers";
 import type { LiveAccount } from "../../design/contract/overview";
+import { own } from "../../design/i18n";
+import { alertLine } from "../../features/alerts/words";
 import { Button, Columns, Dot, FloatingBar, GroupCard, GroupList, Inline, NeedsBell, Notice, PaneHint, Parts, RowMark, Screen, Section, Skeleton, Stack, Text, WorkMark, useDevice, type GroupRow } from "../../design/primitives";
-import { SEVERITY_ICON, SEVERITY_TONE, SEVERITY_WORD } from "../alerts/format";
+import { SEVERITY_ICON, SEVERITY_TONE, SEVERITY_WORD } from "../activity/facts";
 import { COMPUTER_STATE, ROUTE_WORDS, workWords } from "../app-shell/computers";
 import { usePlaceName } from "../app-shell/places";
-import { shortAgo } from "../chat/format";
+import { shortAgo, titleText } from "../chat/format";
 import { chatRow } from "../chats/chatRow";
 import { WORK_WORD, lineOf, whoOf } from "../chats/chats";
-import { ModeBadge, STATUS_WORD } from "../connectors/badges";
+import { ModeBadge, STATUS_WORD } from "../trading-shared/badges";
 import { useAppPrefs } from "../shared/appPrefs";
 import { useNow } from "../shared/clock";
+import { NOT_PAIRED } from "../shared/refresh";
 import { HaltedNotice, type HaltControls } from "../trading-shared/useHalt";
 import { ACCOUNT_STATUS } from "../trading-shared/words";
 import { StartSheet } from "./StartSheet";
@@ -90,7 +93,7 @@ function needRow(chat: ChatEntry, now: Date, onOpen: (chat: ChatEntry) => void):
     id: chat.id,
     lead: <WorkMark state="waiting" label={WORK_WORD.waiting} />,
     title: lineOf(chat) ?? WORK_WORD.waiting,
-    second: <Parts items={[chat.title, whoOf(chat)]} />,
+    second: <Parts items={[titleText(chat.title), whoOf(chat)]} />,
     time: shortAgo(chat.updated_at, now),
     mark: <NeedsBell />,
     onPress: () => onOpen(chat),
@@ -103,7 +106,7 @@ function alertRow(alert: Alert, now: Date, onOpen: (alert: Alert) => void): Grou
     id: alert.id,
     lead: <RowMark icon={SEVERITY_ICON[alert.severity]} tone={tone === "danger" || tone === "warning" ? tone : "info"} label={SEVERITY_WORD[alert.severity]} />,
     title: alert.subject,
-    second: isPlainLine(alert.message) ? alert.message : SEVERITY_WORD[alert.severity],
+    second: alertLine({ ...alert, title: alert.subject }) ?? SEVERITY_WORD[alert.severity],
     time: shortAgo(alert.time, now),
     mark: null,
     onPress: () => onOpen(alert),
@@ -133,7 +136,7 @@ function computerRow(computer: Computer, current: string | null, onOpen: (comput
     // The line under the name has the word.
     lead: <Dot tone={tone} label="" bare />,
     slim: true,
-    title: computer.name,
+    title: own(computer.name),
     second: <Parts items={[word, workWords(computer), computer.route ? ROUTE_WORDS[computer.route] : null]} />,
     checked: computer.id === current,
     openLabel: computer.state === "revoked" ? "Pair it again" : undefined,
@@ -154,6 +157,8 @@ export function FeedView({ data, current, halt, start, handlers }: FeedViewProps
   // On a first day the cards with nothing to say give way to what to do first.
   const cards = first ? shown.filter((id) => id === "agents" || id === "computers") : shown;
   const go = handlers.onGo;
+  // This device has no key for the computer: the banner says it, with the way to pair again, and only the computers are left.
+  const noKey = allFailed(data) && chats.error?.code === NOT_PAIRED;
 
   const card: Record<FeedCardId, () => ReactNode> = {
     waiting: () => (
@@ -254,6 +259,9 @@ export function FeedView({ data, current, halt, start, handlers }: FeedViewProps
   const [left, right] = splitCards(cards);
 
   const body = () => {
+    if (noKey) {
+      return cards.includes("computers") ? card.computers() : null;
+    }
     if (allFailed(data)) {
       return (
         <Stack gap={4}>
@@ -274,9 +282,12 @@ export function FeedView({ data, current, halt, start, handlers }: FeedViewProps
     return (
       <Stack gap={4}>
         {first ? (
-          <PaneHint icon="sparkles" title="Nothing has happened yet" action={{ label: "New chat", onPress: () => handlers.onNewChat() }}>
-            Ask your Chief of staff something. What needs you shows here.
-          </PaneHint>
+          <>
+            <PaneHint icon="sparkles" title="Nothing has happened yet" action={{ label: "New chat", onPress: () => handlers.onNewChat() }}>
+              Ask your Chief of staff something. What needs you shows here.
+            </PaneHint>
+            <Button variant="secondary" fill icon="bot" label="Build your team" onPress={() => go("/agents")} />
+          </>
         ) : null}
         {widthClass === "tabletWide" && cards.length > 1 ? <Columns ratio="1:1" main={drawn(left)} side={drawn(right)} /> : drawn(cards)}
       </Stack>
@@ -290,10 +301,12 @@ export function FeedView({ data, current, halt, start, handlers }: FeedViewProps
       host
       aside={<Button variant="secondary" icon="settings" iconOnly label="Settings" onPress={() => go("/settings")} />}
       dock={
-        <FloatingBar
-          open={{ label: "Search or start new", onPress: () => handlers.onStart({ query: "", typing: true }) }}
-          add={{ label: "Start new", onPress: () => handlers.onStart({ query: "", typing: false }) }}
-        />
+        noKey ? undefined : (
+          <FloatingBar
+            open={{ label: "Search or start new", onPress: () => handlers.onStart({ query: "", typing: true }) }}
+            add={{ label: "Start new", onPress: () => handlers.onStart({ query: "", typing: false }) }}
+          />
+        )
       }
     >
       {body()}
@@ -308,6 +321,7 @@ export function FeedView({ data, current, halt, start, handlers }: FeedViewProps
           onChat={handlers.onChat}
           onAgent={handlers.onAgent}
           onNewChat={handlers.onNewChat}
+          onNewAgent={() => go("/agents?new=1")}
           onPair={handlers.onPair}
           onClose={() => handlers.onStart(null)}
         />

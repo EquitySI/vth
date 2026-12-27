@@ -98,7 +98,7 @@ export function getEncryptionBadge(
       // Without the module (Expo Go, a build made without it) nothing checks the fingerprint against
       // the certificate, so it must not claim the certificate is pinned.
       badge: "Encrypted, not pinned",
-      subtitle: "This phone keeps the fingerprint but cannot check it yet; prefer a VPN",
+      subtitle: "This device keeps the fingerprint but cannot check it yet; prefer a VPN",
       color: "amber",
       requiresConfirm: false,
     };

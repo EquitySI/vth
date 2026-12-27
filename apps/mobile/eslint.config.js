@@ -15,6 +15,7 @@ module.exports = [
       ".eslintrc.js",
       "babel.config.js",
       "setup-jest.js",
+      "setup-jest-loaded.js",
     ],
   },
   ...compat.extends("expo"),

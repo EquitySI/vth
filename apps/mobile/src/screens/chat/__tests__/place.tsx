@@ -3,10 +3,11 @@ import { act, fireEvent, screen } from "@testing-library/react-native";
 import { RemoteError } from "../../../api/errors";
 import type { CliEvent } from "../../../api/transport";
 import type { ChatSession, ChatWork } from "../../../api/types";
+import { pairedAs } from "../../../connection/__tests__/connected";
 import { useConnection } from "../../../connection/provider";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
-import { botInfo, botsPc, harness, session, withStreams } from "../../bots/__tests__/pc";
-import type { Answer } from "../../runs/__tests__/pc";
+import { botInfo, botsPc, harness, session, withStreams } from "../../shared/__tests__/botsPc";
+import type { Answer } from "../../shared/__tests__/pc";
 import { FixedAppPrefs } from "../../shared/appPrefs";
 import { NowProvider } from "../../shared/clock";
 import { ChatScreen } from "../ChatScreen";
@@ -98,7 +99,7 @@ export function computer(answers: Record<string, Answer> = {}) {
       pc.run.mockImplementation((argv: string[]) => (commands.some((words) => argv.join(" ").startsWith(words)) ? new Promise(() => undefined) : answer?.(argv)));
     },
     connect: (state: "connected" | "reconnecting" = "connected") =>
-      (useConnection as jest.Mock).mockReturnValue({ state, transport: streams.transport, server: null, pairing }),
+      (useConnection as jest.Mock).mockReturnValue({ state, transport: streams.transport, server: null, ...pairedAs(pairing) }),
     tell: async (...events: readonly CliEvent[]) => {
       await act(async () => events.forEach((event) => streams.emit(event)));
     },

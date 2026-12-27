@@ -1,5 +1,5 @@
-import { RemoteError } from "./errors";
-import { formatBaseUrl, networkError, readJson, selectFetch } from "./http";
+import { RemoteError, TIMEOUT_MESSAGE, UNPAIRED_MESSAGE } from "./errors";
+import { detailsOf, formatBaseUrl, networkError, readJson, selectFetch } from "./http";
 import { sendRead } from "./reads";
 import { normalizeFingerprint } from "./tls";
 import type { Pairing } from "../connection/store";
@@ -37,6 +37,8 @@ export interface Target {
 export interface PairingOptions {
   timeoutMs?: number;
   fetchFn?: typeof fetch;
+  /** The person stopped waiting (`pair` only). */
+  signal?: AbortSignal | undefined;
 }
 
 export function normalizePairCode(code: string): string {
@@ -70,6 +72,11 @@ export async function pair(
     timedOut = true;
     controller.abort();
   }, timeoutMs);
+  const stop = () => controller.abort();
+  options?.signal?.addEventListener("abort", stop);
+  if (options?.signal?.aborted) {
+    stop();
+  }
 
   try {
     const response = await fetchFn(`${base}/api/v1/remote/pair`, {
@@ -86,80 +93,39 @@ export async function pair(
       redirect: "error",
     });
 
-    clearTimeout(timer);
-
     if (response.status === 401) {
-      throw new RemoteError(
-        "PAIR_CODE_INVALID",
-        "The code is wrong, used or expired. Create a new one on the PC with: vth remote pair",
-        401
-      );
+      // `answer` says why, and `tries_left` how many wrong codes are left (Spec 30 section 3.3).
+      const details = await detailsOf(response, controller.signal);
+      throw new RemoteError("PAIR_CODE_INVALID", "The code is wrong, used or expired.", 401, details);
     }
 
     if (response.status === 429) {
-      let details: Record<string, string> = {};
-      try {
-        const body = await response.json();
-        details = (body?.error?.details as Record<string, string>) || {};
-      } catch {
-        // ignore
-      }
-      const retryHeader = response.headers.get("retry-after");
-      const retryAfterS = retryHeader
-        ? parseInt(retryHeader, 10) || 60
-        : parseInt(details.retry_after || "60", 10) || 60;
-      throw new RemoteError(
-        "PAIR_RATE_LIMITED",
-        `Too many wrong codes. Try again in ${retryAfterS} s.`,
-        429,
-        details,
-        retryAfterS
-      );
+      const details = await detailsOf(response, controller.signal);
+      const seconds = parseInt(response.headers.get("retry-after") ?? "", 10) || parseInt(details.retry_after ?? "", 10) || 60;
+      throw new RemoteError("PAIR_RATE_LIMITED", `Too many wrong codes. Try again in ${seconds} s.`, 429, details, seconds);
     }
 
     if (response.status === 422) {
-      let msg = "Invalid request";
-      try {
-        const body = await response.json();
-        msg = body?.error?.message || msg;
-      } catch {
-        // ignore
-      }
-      throw new RemoteError("INVALID_REQUEST", msg, 422);
+      const body = (await readJson(response, controller.signal).catch(() => null)) as { error?: { message?: string } } | null;
+      throw new RemoteError("INVALID_REQUEST", body?.error?.message || "Invalid request", 422);
     }
 
     if (!response.ok) {
-      throw new RemoteError(
-        "SERVER",
-        `Pairing failed with status ${response.status}`,
-        response.status
-      );
+      throw new RemoteError("SERVER", `Pairing failed with status ${response.status}`, response.status);
     }
 
-    try {
-      return (await response.json()) as PairResponse;
-    } catch {
-      throw new RemoteError(
-        "BAD_RESPONSE",
-        "Invalid JSON response from pairing endpoint",
-        response.status
-      );
-    }
+    return (await readJson(response, controller.signal)) as PairResponse;
   } catch (err: any) {
-    clearTimeout(timer);
     if (err instanceof RemoteError) {
       throw err;
     }
-    if (timedOut) {
-      throw new RemoteError(
-        "TIMEOUT",
-        `Cannot reach ${target.host}:${target.port}. Is vth serve --remote running, and is this phone on the same network or VPN?`
-      );
+    if (options?.signal?.aborted) {
+      throw new RemoteError("ABORTED", "The pairing was stopped.");
     }
-    throw new RemoteError(
-      "NETWORK",
-      `Cannot reach ${target.host}:${target.port}. Is vth serve --remote running, and is this phone on the same network or VPN?`
-    );
+    throw new RemoteError(timedOut ? "TIMEOUT" : "NETWORK", `Cannot reach ${target.host}:${target.port}.`);
+  } finally {
+    clearTimeout(timer);
+    options?.signal?.removeEventListener("abort", stop);
   }
 }
 
@@ -189,7 +155,7 @@ export async function me(
       redirect: "error",
     });
     if (response.status === 401) {
-      throw new RemoteError("UNAUTHORIZED", "This phone was unpaired on the PC. Pair it again.", 401);
+      throw new RemoteError("UNAUTHORIZED", UNPAIRED_MESSAGE, 401, await detailsOf(response, controller.signal));
     }
     if (!response.ok) {
       throw new RemoteError("SERVER", `me request failed with status ${response.status}`, response.status);
@@ -204,7 +170,7 @@ export async function me(
       throw err;
     }
     if (timedOut) {
-      throw new RemoteError("TIMEOUT", "Request to me timed out");
+      throw new RemoteError("TIMEOUT", TIMEOUT_MESSAGE);
     }
     throw networkError(err, "Failed to reach server");
   } finally {

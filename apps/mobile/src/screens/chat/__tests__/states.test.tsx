@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen, within } from "@testing-library/react-native";
 import type { CliEvent } from "../../../api/transport";
 import { setWidth } from "../../app-shell/__tests__/width";
-import { failure } from "../../runs/__tests__/pc";
+import { failure } from "../../shared/__tests__/pc";
 import { CHAT, HOLD_MS, NOW, TALK, box, button, computer, goTo, messageOf, noButton, openPlace, settle, wait, work, write, type Computer } from "./place";
 import { ANSWER, SECRETS, TURN } from "./recordedTurn";
 
@@ -386,7 +386,7 @@ describe("the states of the chat", () => {
     await openPlace(on, { session: "s_morning" }, locale);
     expect(screen.getByText(w("Scheduled", "Theo lịch"))).toBeTruthy();
     await fireEvent.press(button(/^(Open schedule|Mở lịch chạy)/));
-    expect(on.gone).toEqual(["/bots/researcher/schedule/morning"]);
+    expect(on.gone).toEqual(["/agents/schedules?schedule=researcher%3Amorning"]);
   });
 
   state("sessions-open", async (w, locale) => {
@@ -467,6 +467,7 @@ describe("the states of the chat", () => {
     on.pc.answers["chat sessions rename"] = () => ({ ...CHAT, title: "Fees" });
     await openPlace(on, { session: "s_1" }, locale);
     await menu(w, w("Rename chat", "Đổi tên chat"));
+    expect(screen.getByLabelText(w("Title", "Tiêu đề"))).toBeTruthy();
     expect(screen.getByText(w("Title", "Tiêu đề"))).toBeTruthy();
     const title = screen.getByDisplayValue("Paper overnight");
     expect(button(w("Save", "Lưu"))).toBeDisabled();

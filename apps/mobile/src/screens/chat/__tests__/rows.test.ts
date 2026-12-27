@@ -1,4 +1,5 @@
 import type { CliEvent } from "../../../api/transport";
+import { unmarked } from "../../../design/i18n";
 import { initialTurn, reduce, stopTurn, storedItems, failTransport, type Turn } from "../reducer";
 import type { TurnEnd } from "../composerModel";
 import type { LocalTurn } from "../localTurns";
@@ -207,9 +208,9 @@ describe("the rows as they are drawn", () => {
 
   it("say once what a screen reader needs, and tell when the end moved", () => {
     const done = chat({ messages: [QUESTION, REPLY] });
-    expect(announceOf(done, "Chief")).toBe("Chief replied");
+    expect(unmarked(announceOf(done, "Chief"))).toBe("Chief replied");
     expect(announceOf(chat({ turn: after(TURN) }), "Chief")).toBe("");
-    expect(announceOf(chat({ turn: after(TURN.slice(0, 11)) }), "Chief")).toBe("Researcher replied to Chief");
+    expect(unmarked(announceOf(chat({ turn: after(TURN.slice(0, 11)) }), "Chief"))).toBe("Researcher replied to Chief");
     expect(announceOf(chat({ turn: failTransport(initialTurn("s_1", START)) }), "Chief")).toBe("The reply failed");
     expect(announceOf([], "Chief")).toBe("");
     const steps = TURN.map((_event, at) => followOf(chat({ turn: after(TURN.slice(0, at + 1)) })));

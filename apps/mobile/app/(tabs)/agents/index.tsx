@@ -1,13 +1,8 @@
-import React from "react";
-import { useOpenAddress } from "../../../src/screens/app-shell/AppShell";
-import { Bots } from "../../../src/screens/bots/Bots";
-import { useBotsApi } from "../../../src/screens/bots/useBots";
-import { InTabs } from "../../../src/screens/shared/routeChrome";
+import { useLocalSearchParams } from "expo-router";
+import { AgentsScreen } from "../../../src/screens/agents/AgentsScreen";
 
+// `/agents` lists the agents; `/agents?new=1` opens New agent over the list.
 export default function AgentsRoute() {
-  return (
-    <InTabs>
-      <Bots api={useBotsApi()} navigate={useOpenAddress()} />
-    </InTabs>
-  );
+  const { new: fresh } = useLocalSearchParams<{ new?: string }>();
+  return <AgentsScreen address={{ new: fresh }} />;
 }

@@ -177,12 +177,11 @@ export function CodeView({ label, code, marks = [], visibleLines, chosenLine, pl
                   </NativeText>
                   <View style={{ alignItems: "center", justifyContent: "center", width: 14 }}>
                     {mark ? (
-                      <>
+                      <View accessible accessibilityRole="image" accessibilityLabel={`${mark.severity === "error" ? "Error" : "Warning"} on line ${at}: ${mark.message}`}>
                         <InkContext.Provider value={mark.severity === "error" ? colors.status.danger : colors.status.warning}>
                           <Icon name={mark.severity === "error" ? "close" : "alert"} size={14} />
                         </InkContext.Provider>
-                        <NativeText style={{ height: 0, opacity: 0 }}>{`${mark.severity === "error" ? "Error" : "Warning"} on line ${at}: ${mark.message}. `}</NativeText>
-                      </>
+                      </View>
                     ) : null}
                   </View>
                   <NativeText translate="no" style={{ color: colors.text.default, fontFamily: MONO, fontSize: scale.sm, lineHeight: line }}>

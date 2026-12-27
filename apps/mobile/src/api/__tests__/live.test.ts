@@ -1,11 +1,12 @@
 import { ApiError } from "../../design/contract/common";
-import { failure } from "../../screens/runs/__tests__/pc";
+import { failure } from "../../screens/shared/__tests__/pc";
 import { SENT_WORDS, doctor, fill, haltChange, livePc, wordsOf } from "../../screens/trading-shared/__tests__/pc";
 import { argv } from "../argv";
-import { createLiveApi, driftOf, haltedHead, lastOrderOf, parseVersion, strategyOf } from "../live";
+import { createLiveApi, driftOf, haltedHead, lastOrderOf, liveAccountOf, parseVersion, strategyOf } from "../live";
+import type { ConnectorAccount } from "../types";
 
-// The calls of the Live tab: each is a read, the one `connectors halt`, or a paper control (Spec 30 sections 4.1, 6.10.8
-// and 13.2). A recorded PC answers; no venue is called.
+// The calls of the Live tab: each is a read or the one `connectors halt` (Spec 30 sections 4.1 and
+// 13.2). A recorded PC answers; no venue is called.
 
 const DEVICE = "Pixel 9";
 
@@ -42,6 +43,16 @@ describe("the account list", () => {
     expect(strategyOf({ active: { name: "a", version: 1, since: "2026-12-01T00:00:00Z", due: true }, pending: null })?.active).toEqual({ name: "a", version: 1, since: "2026-12-01T00:00:00Z", due: true });
     expect(parseVersion("core@x")).toBeNull();
     expect(parseVersion("@2")).toBeNull();
+  });
+
+  it("tells halted, needing a sign-in, trading and ready accounts apart", () => {
+    const row = { key: "demo:main", environment: "SANDBOX", halted: false, live_enabled: false, pending: null, session: { present: true, expires_at: null }, authenticated_at: "2026-12-01T00:00:00Z" } as ConnectorAccount;
+    const statusOf = (over: object) => liveAccountOf({ ...row, ...over }).status;
+    expect(statusOf({ halted: true, live_enabled: true })).toBe("halted");
+    expect(statusOf({ session: { present: false, expires_at: null }, authenticated_at: null })).toBe("needs_auth");
+    expect(statusOf({ pending: { step_id: "s", started_at: "x", expires_at: null } })).toBe("needs_auth");
+    expect(statusOf({ live_enabled: true })).toBe("live");
+    expect(liveAccountOf(row)).toEqual({ key: "demo:main", environment: "SANDBOX", status: "ready" });
   });
 
   it("applies a halt to a row", () => {
@@ -92,25 +103,6 @@ describe("the figures of a Live card", () => {
     expect(lastOrderOf([])).toBeNull();
     expect(lastOrderOf([{ at: "2026-12-01T00:00:00Z", action: "submit", sent: true, dry_run: true, request: { symbol: "A", side: "BUY" } }])).toBeNull();
     expect(lastOrderOf([{ at: "2026-12-01T00:00:00Z", action: "cancel", sent: true, dry_run: false }])).toBeNull();
-  });
-});
-
-describe("the account center", () => {
-  it("reads `connectors list` with its venues and gives every connector its venue, kind and package", async () => {
-    const pc = livePc();
-
-    const list = await createLiveApi(pc.transport, DEVICE).list();
-
-    expect(pc.sent()).toEqual([argv.connectorsList()]);
-    expect(list.venues).toHaveLength(10);
-    expect(list.connectors.find((item) => item.id === "bybit")).toMatchObject({ kind: "live", venue: "bybit", installed: false, install: "vector-trading-connectors" });
-    expect(list.connectors.find((item) => item.id === "bybit-sandbox")).toMatchObject({ kind: "sandbox", venue: "bybit", installed: true });
-  });
-
-  it("shows an older PC with no venues as no venues", async () => {
-    const pc = livePc({ "connectors list": { connectors: [] } });
-
-    expect((await createLiveApi(pc.transport, DEVICE).list()).venues).toEqual([]);
   });
 });
 
@@ -198,67 +190,12 @@ describe("the halt", () => {
   });
 });
 
-describe("paper", () => {
-  const query = { table: "fills" as const, limit: 20 };
-
-  it("reads the status, the table of the open tab and the equity chart", async () => {
-    const pc = livePc();
-
-    const view = await createLiveApi(pc.transport, DEVICE).paperView(query);
-
-    expect(pc.sent()).toEqual(expect.arrayContaining([argv.paperStatus(), argv.paperTable("fills", 20), argv.paperEquityTable(300)]));
-    expect(view.status.session).toMatchObject({ id: "p_406287ca", alpha: "mom_demo", strategy: null });
-    expect(view.table?.name).toBe("fills");
-    expect(view.equity?.name).toBe("equity");
-  });
-
-  it("answers no session as an answer, and reads no table then", async () => {
-    const pc = livePc({ "paper status": failure("PAPER_ERROR", "no paper session") });
-
-    const view = await createLiveApi(pc.transport, DEVICE).paperView(query);
-
-    expect(view.status.session).toBeNull();
-    expect(pc.sent()).toEqual([argv.paperStatus()]);
-  });
-
-  it("keeps the status when a table does not load", async () => {
-    const pc = livePc({ "paper table": failure("SERVER", "busy") });
-
-    const view = await createLiveApi(pc.transport, DEVICE).paperView(query);
-
-    expect(view.status.session).not.toBeNull();
-    expect(view.table).toBeNull();
-    expect(view.equity).toBeNull();
-  });
-
-  it("reads the version a session runs, from the text or the object", async () => {
-    const withText = livePc({ "paper status": { ...livePcStatus(), session: { ...livePcStatus().session, strategy: "crypto_core@2" } } });
-    expect((await createLiveApi(withText.transport, DEVICE).paperView(query)).status.session?.strategy).toEqual({ name: "crypto_core", version: 2 });
-    const withObject = livePc({ "paper status": { ...livePcStatus(), session: { ...livePcStatus().session, strategy: { name: "crypto_core", version: 3 } } } });
-    expect((await createLiveApi(withObject.transport, DEVICE).paperView(query)).status.session?.strategy).toEqual({ name: "crypto_core", version: 3 });
-  });
-
-  it.each([
-    ["pause", argv.paperPause(), "paused"],
-    ["resume", argv.paperResume(), "running"],
-    ["stop", argv.paperStop(false), "stopped"],
-    ["stop_flatten", argv.paperStop(true), "stopped"],
-  ] as const)("sends %s once and answers the status as the PC has it", async (control, expected, state) => {
-    const pc = livePc();
-
-    const view = await createLiveApi(pc.transport, DEVICE).paperControl(control, query);
-
-    expect(pc.sent().filter((call) => call[0] === "paper" && call[1] !== "status" && call[1] !== "table")).toEqual([expected]);
-    expect(view.status.control_state).toBe(state);
-  });
-});
-
 describe("what the Live tab may send", () => {
-  it("is a read, the halt or a paper control: every call of a full walk is on the list", async () => {
+  it("is a read or the halt: every call of a full walk is on the list", async () => {
     const pc = livePc({ "connectors fills": { key: "k", fills: [fill("F1", 5)], cursor: null } });
     const api = createLiveApi(pc.transport, DEVICE);
     const heads = await api.accounts();
-    await api.list();
+    await api.states();
     for (const head of heads.filter((item) => item.status !== "needs_auth")) {
       await api.figures(head);
     }
@@ -269,10 +206,6 @@ describe("what the Live tab may send", () => {
     await api.doctor("binance:main");
     await api.drift("binance:main");
     await api.halt("binance:main");
-    await api.paperView({ table: "decisions", limit: 20 });
-    for (const control of ["pause", "resume", "stop", "stop_flatten"] as const) {
-      await api.paperControl(control, { table: "fills", limit: 20 });
-    }
 
     const words = new Set(pc.sent().map(wordsOf));
     expect([...words].filter((word) => !SENT_WORDS.includes(word))).toEqual([]);
@@ -283,19 +216,3 @@ describe("what the Live tab may send", () => {
     }
   });
 });
-
-function livePcStatus() {
-  return {
-    session: { id: "p_1", started_at: "2026-12-01T00:00:00Z", alpha: "mom_demo", params: "{}", profile: "binance_spot", feed: "f", interval: "60m", config: "{}", risk: "{}", max_order_value: 2000, max_orders_per_bar: 50 },
-    control_state: "running",
-    flatten_on_stop: false,
-    stop_file: false,
-    last_bar: null,
-    equity: 1,
-    cash: 1,
-    drawdown: 0,
-    positions: [],
-    counts: { bars: 1, fills: 0, decisions: 0 },
-    events: [],
-  };
-}

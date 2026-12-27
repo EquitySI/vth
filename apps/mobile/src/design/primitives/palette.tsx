@@ -1,10 +1,11 @@
-import { Modal, Pressable, ScrollView, Text as NativeText, TextInput, View } from "react-native";
+import { Pressable, ScrollView, Text as NativeText, TextInput, View } from "react-native";
 import type { ReactNode } from "react";
 import { borderWidth, layout, radius, space, target } from "../tokens/tokens";
 import { Button } from "./controls";
 import { Icon, type IconName } from "./icons";
 import { InkContext, SCRIM, shadow, size as scale, useColors, weight as weights } from "./theme";
 import { Kbd } from "./text";
+import { AppWindow, WindowPanel } from "./window";
 
 export interface PaletteOption {
   id: string;
@@ -61,10 +62,10 @@ export function Palette({ label, query, onQuery, placeholder, groups, selected, 
   const colors = useColors();
   const count = groups.reduce((total, group) => total + group.options.length, 0);
   return (
-    <Modal testID="palette" transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+    <AppWindow testID="palette" motion="fade" onRequestClose={onClose}>
       <View style={{ backgroundColor: SCRIM, flex: 1, paddingTop: space[8] }}>
-        <Pressable accessible={false} testID="palette-outside" onPress={onClose} style={{ ...absolute }} />
-        <View
+        <Pressable accessible={false} focusable={false} testID="palette-outside" onPress={onClose} style={{ ...absolute }} />
+        <WindowPanel
           accessibilityViewIsModal
           accessibilityLabel={label}
           style={{ alignSelf: "center", backgroundColor: colors.bg.raised, borderRadius: radius.lg, maxHeight: "90%", maxWidth: layout.sheet, overflow: "hidden", width: "100%", ...shadow.popover }}
@@ -141,9 +142,9 @@ export function Palette({ label, query, onQuery, placeholder, groups, selected, 
               </View>
             ))}
           </View>
-        </View>
+        </WindowPanel>
       </View>
-    </Modal>
+    </AppWindow>
   );
 }
 

@@ -264,9 +264,11 @@ describe("HttpTransport", () => {
         fetchFn: globalThis.fetch,
       });
 
-      await expect(transport.run(["version"])).rejects.toMatchObject({
-        kind: "TIMEOUT",
-      });
+      // In words for a person, for a read and for a change alike: no number and no name of a request.
+      for (const args of [["version"], ["connectors", "halt", "fake:main"]]) {
+        await expect(transport.run(args)).rejects.toMatchObject({ kind: "TIMEOUT", message: "The PC did not answer in time." });
+      }
+      await expect(transport.stream!(["chat", "send"], () => undefined).done).rejects.toMatchObject({ kind: "TIMEOUT", message: "The PC did not answer in time." });
     });
 
     it("maps caller abort signal to ABORTED", async () => {

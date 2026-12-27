@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useReducer } from "react";
+import { useCallback, useEffect, useEffectEvent, useReducer, useState } from "react";
 import { ApiError, type ErrorView, type ScreenState } from "../../design/contract/common";
 import { startUpdating } from "../../design/primitives/updating";
 import { SLOW_AFTER_MS, becameSlow, emptyState, errorState, fullState, loadingState, refreshing } from "./state";
@@ -115,6 +115,49 @@ export function useResource<T>(load: (signal: AbortSignal) => Promise<T>, option
     return () => clearTimeout(timer);
   }, [refreshMs, hasData, model.attempt]);
 
+  return {
+    state: model.state,
+    retry: useCallback(() => dispatch({ type: "retry" }), []),
+    refresh: useCallback(() => dispatch({ type: "refresh" }), []),
+    patch: useCallback((update: (data: T) => T) => dispatch({ type: "patch", update }), []),
+  };
+}
+
+/** What is opened over a page, by its name: read when it is opened, and again each time it is; null: nothing is open. */
+export function useOpened<T>(name: string | null, load: (name: string, signal: AbortSignal) => Promise<T>, now: () => string): Resource<T> {
+  const [model, dispatch] = useReducer(
+    (current: ResourceModel<T>, action: Action<T>) => resourceReducer(current, action),
+    undefined,
+    initialResource<T>,
+  );
+  const [shown, setShown] = useState(name);
+  if (shown !== name) {
+    setShown(name);
+    dispatch({ type: "retry" });
+  }
+  const read = useEffectEvent((opened: string, signal: AbortSignal) => load(opened, signal));
+  const stamp = useEffectEvent(() => now());
+  useEffect(() => {
+    if (shown === null) {
+      return undefined;
+    }
+    const controller = new AbortController();
+    const slow = setTimeout(() => dispatch({ type: "slow" }), SLOW_AFTER_MS);
+    const settle = (action: Action<T>) => {
+      clearTimeout(slow);
+      if (!controller.signal.aborted) {
+        dispatch(action);
+      }
+    };
+    read(shown, controller.signal).then(
+      (data) => settle({ type: "loaded", data, at: stamp(), empty: false }),
+      (error: unknown) => settle({ type: "failed", error: toErrorView(error) }),
+    );
+    return () => {
+      controller.abort();
+      clearTimeout(slow);
+    };
+  }, [shown, model.attempt]);
   return {
     state: model.state,
     retry: useCallback(() => dispatch({ type: "retry" }), []),

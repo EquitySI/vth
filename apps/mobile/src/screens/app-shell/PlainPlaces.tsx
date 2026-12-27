@@ -1,16 +1,6 @@
 import { PaneHint, Screen } from "../../design/primitives";
 
-// Two places whose own screens are still to come: Schedules leads to the agents, which keep them, and Usage says so.
-
-export function SchedulesPlace({ onOpen }: { onOpen: (address: string) => void }) {
-  return (
-    <Screen title="Schedules" large host>
-      <PaneHint icon="calendar" title="Every agent has its own schedules" action={{ label: "Open Agents", onPress: () => onOpen("/agents") }}>
-        Open an agent to see what it runs and when.
-      </PaneHint>
-    </Screen>
-  );
-}
+// The place whose own screen is still to come says so.
 
 export function UsagePlace() {
   return (

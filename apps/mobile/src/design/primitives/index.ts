@@ -73,6 +73,7 @@ export {
   Grid,
   PaneProvider,
   Screen,
+  SideScroll,
   Spacer,
   Stack,
   Toolbar,
@@ -102,7 +103,6 @@ export {
 } from "./workspace";
 export { CodeDisplay, type CodeDisplayProps } from "./codedisplay";
 export { Steps, type StepItem, type StepsProps, type StepState } from "./steps";
-export { RowList, type RowItem, type RowListProps } from "./rowlist";
 export { ScrollTable, type ScrollTableProps } from "./scrolltable";
 export { ChoiceGroups, type ChoiceGroup, type ChoiceGroupsProps, type ChoiceOption } from "./choice";
 export { Mark, type MarkProps } from "./mark";
@@ -116,7 +116,6 @@ export { TextArea, type TextAreaProps } from "./textarea";
 export { CopyCode, type CopyCodeProps } from "./copycode";
 export { CodeView, type CodeMark, type CodeViewProps } from "./codeview";
 export { HeatGrid, type HeatGridProps } from "./heatgrid";
-export { FeedList, TimeAgo, type FeedItem, type FeedListProps, type TimeAgoProps } from "./feed";
 export { ActionBar, type ActionBarProps } from "./actionbar";
 export { ToastStack, type ToastItem, type ToastStackProps } from "./toast";
 export { Menu, Select, type MenuGroup, type MenuItem, type MenuProps, type Option, type SelectProps, type SelectSearch } from "./menu";
@@ -140,9 +139,11 @@ export {
 } from "./sidebar";
 export { PaneHint } from "./panehint";
 export { Avatar, type AvatarProps } from "./avatar";
+export { IdentityCard, RoleCard, type RoleCardProps } from "./agentcard";
 export { HarnessBadge } from "./harnessbadge";
 export { ChatPage, ChatStart, ModelButton } from "./appchat";
 export { NeedsBell, RowMark, WorkMark } from "./workmark";
+export { AccentArt, AgentViewArt, DensityArt, FeedSketch, PreviewBox, RowIcon, TextSizeArt, ThemeArt, TileChoice, type FeedSketchCard, type TileChoiceProps, type TileOption } from "./appsettings";
 export { ReorderList, type ReorderItem, type ReorderListProps } from "./reorderlist";
 export { Popover, PopoverList, PopoverNote, PopoverRow, type PopoverProps, type PopoverRowProps } from "./popover";
 export type { NavTarget } from "./navlink";
@@ -155,7 +156,6 @@ export { MetricStrip, type Metric, type MetricStripProps } from "./metricstrip";
 export type { SparklineProps } from "./data";
 export type { GridCell } from "./scrub";
 export { StatBar, type BarStat } from "./statbar";
-export { DenseTable, DiffTable, type DenseColumn, type DenseTableProps, type DiffRow, type DiffTableProps } from "./densetable";
 export { Facts, Sheet, SplitPanel, type FactGroup, type FactRow, type SheetProps, type SplitPanelProps } from "./sheet";
 export { ToolbarSearch, type ToolbarSearchProps } from "./toolbarsearch";
 export { BareField, SectionLinks, SettingList, SettingRow, SettingSection } from "./settingrows";
@@ -163,7 +163,6 @@ export { Meter, type MeterProps } from "./meter";
 export { RowSwitch } from "./rowswitch";
 export { BlockTable, type BlockColumn, type BlockRow, type BlockTableProps } from "./blocktable";
 export { HintButton, type HintButtonProps } from "./hint";
-export { PriceChart, type PriceBar, type PriceChartProps } from "./pricechart";
 export { pointerTime, LOCAL_ZONE, type Zone } from "./pointer";
 export type { ChartPoint } from "./data";
 export { StepLine, type StepLineItem, type StepLineProps } from "./stepline";
@@ -172,3 +171,4 @@ export { RunLegend, RunStrip, RunTimeline, type RunMarkState, type RunTimelinePr
 export { ChoiceSheet, DockCard, type ChoiceField, AddButton, BottomSheet, Dot, FloatingBar, GroupCard, GroupList, Inline, Monogram, Parts, Section, WideButton, type BottomSheetProps, type DotTone, type FloatingBarProps, type GroupRow, type SectionProps } from "./mobile";
 // The language: a menu offers LANGUAGES and calls setLang; what the primitives show is translated for it.
 export { LANGUAGES, useLang, useT, type Lang } from "../i18n";
+export { OneWindow } from "./window";

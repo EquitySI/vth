@@ -60,13 +60,30 @@ describe("the catalog lookup in the JSX factory", () => {
     expect(screen.getAllByText("Cancel")).toHaveLength(2);
   });
 
+  it("keeps what is in an element whose name comes and goes", async () => {
+    const box = (name?: string) => (
+      <I18nProvider initialLocale="vi">
+        <View accessibilityLabel={name}>
+          <TextInput testID="field" />
+        </View>
+      </I18nProvider>
+    );
+    const { rerender } = await render(box());
+    const field = screen.getByTestId("field");
+    for (const name of ["Cancel", undefined]) {
+      await rerender(box(name));
+      // As a truth value: a failure would print the whole element.
+      expect(screen.getByTestId("field") === field).toBe(true);
+    }
+  });
+
   it("looks up strings and numbers that stand together as one sentence", async () => {
     await render(
       <I18nProvider initialLocale="vi">
         <Text>{3} of {7}</Text>
       </I18nProvider>,
     );
-    expect(screen.getByText("3/7")).toBeTruthy();
+    expect(screen.getByText("3 / 7")).toBeTruthy();
   });
 
   it("fills a template of useT with the values the catalog has, and keeps the ones it lacks", async () => {

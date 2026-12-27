@@ -1,28 +1,9 @@
-import React, { useMemo } from "react";
-import { useRouter } from "expo-router";
-import { useConnection } from "../../src/connection/provider";
-import { useAlertCounts } from "../../src/features/alerts/AlertCountsProvider";
-import { Alerts } from "../../src/screens/alerts/Alerts";
-import { createAlertsApi } from "../../src/screens/alerts/alertsApi";
-import { InTabs } from "../../src/screens/shared/routeChrome";
+import { useLocalSearchParams } from "expo-router";
+import { Activity } from "../../src/screens/activity/Activity";
+import { filterOf } from "../../src/screens/activity/activity";
 
-const UNREACHABLE = new Set(["reconnecting", "unreachable", "offline"]);
-
-// Activity shows the alerts (S-37): the list over the counts the app already polls, and a link that opens through the link table.
+// Activity (S-37): `?filter=unread|needs`, and one item at `?item=<id>`; `?alert=<id>` is an alert's address of the web.
 export default function ActivityRoute() {
-  const { transport, state } = useConnection();
-  const { counts, refresh } = useAlertCounts();
-  const router = useRouter();
-  const api = useMemo(() => (transport ? createAlertsApi(transport) : null), [transport]);
-  return (
-    <InTabs>
-      <Alerts
-        api={api}
-        counts={counts}
-        onRead={() => void refresh()}
-        dimmed={UNREACHABLE.has(state)}
-        onOpenRoute={(route) => router.push(route as never)}
-      />
-    </InTabs>
-  );
+  const { filter, item, alert } = useLocalSearchParams<{ filter?: string; item?: string; alert?: string }>();
+  return <Activity address={{ filter: filterOf(filter), item: item || alert || undefined }} />;
 }

@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, screen, within } from "@testing-library/react-
 import type { CliEvent } from "../../../api/transport";
 import { RemoteError } from "../../../api/errors";
 import { setWidth } from "../../app-shell/__tests__/width";
-import { failure, trackAppState } from "../../runs/__tests__/pc";
+import { failure, trackAppState } from "../../shared/__tests__/pc";
 import { CHAT, HOLD_MS, NOW, TALK, TURN_START, box, button, computer, goTo, messageOf, noButton, openPlace, settle, wait, work, write, type Computer } from "./place";
 
 jest.mock("expo-clipboard", () => ({ setStringAsync: jest.fn(async () => true) }));
@@ -265,8 +265,8 @@ describe("a link in a reply", () => {
   };
 
   it("opens a page this app has", async () => {
-    await follow("/paper");
-    expect(on.gone).toEqual(["/paper"]);
+    await follow("/bots/schedules");
+    expect(on.gone).toEqual(["/bots/schedules"]);
   });
 
   it("says that a run opens on the PC", async () => {
@@ -326,6 +326,49 @@ describe("what is read, and when", () => {
     await openPlace(on);
     expect(noButton("Chats")).toBeNull();
     expect(screen.getAllByText(CHAT.title).length).toBeGreaterThan(1);
+  });
+});
+
+describe("the tablet is turned", () => {
+  const turn = async (width: number) => {
+    await act(async () => setWidth(width));
+    await settle();
+  };
+
+  it.each([
+    ["on its side", 1_280, 800],
+    ["held upright", 800, 1_280],
+  ])("the open chat, its box and a reply that is being written stay, %s first", async (_name, from, to) => {
+    setWidth(from);
+    await openPlace(on);
+    await write("And the fees?");
+    await on.tell(TURN_START, delta("Three basis points", 2));
+    await wait(1_000);
+    expect(screen.getByText(/Three basis points/)).toBeTruthy();
+    await fireEvent.changeText(box(), "And the slippage?");
+    const field = box();
+    for (const width of [to, from]) {
+      await turn(width);
+      // As a truth value: a failure would print the whole element.
+      expect(box() === field).toBe(true);
+      expect(field.props.value).toBe("And the slippage?");
+      expect(screen.getByText(/Three basis points/)).toBeTruthy();
+    }
+    expect(on.texts()).toEqual(["And the fees?"]);
+    expect(on.changes()).toEqual([]);
+  });
+
+  it("the filter of the list and the message of a new chat stay", async () => {
+    setWidth(1_280);
+    await openPlace(on, { new: "1" });
+    await fireEvent.changeText(box(), "Hello");
+    const field = box();
+    await fireEvent.press(button("Filter chats"));
+    for (const width of [800, 1_280]) {
+      await turn(width);
+      expect(screen.getAllByTestId("bottom-sheet", { includeHiddenElements: true })).toHaveLength(1);
+      expect(box() === field).toBe(true);
+    }
   });
 });
 

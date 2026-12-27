@@ -1,4 +1,4 @@
-import { makePc, type Answer, type Pc } from "../../runs/__tests__/pc";
+import { makePc, type Answer, type Pc } from "../../shared/__tests__/pc";
 
 // A paired PC for the tests of the Live tab: every answer has the shape the CLI sends (`vt.connectors.*.v1`,
 // `vt.live.drift.v1`, `vt.paper.*.v1`), keyed by the command and its subcommand, and every call is kept so a test reads
@@ -270,15 +270,21 @@ export const wordsOf = (argv: string[]): string => {
 
 /** A PC with the accounts above; a test replaces any answer. */
 export function livePc(answers: Record<string, Answer> = {}): Pc {
+  // What was halted stays halted when the accounts are read again.
+  const halted = new Set<string>();
   return makePc({
-    "connectors accounts": { accounts: ACCOUNTS },
+    "connectors accounts": () => ({ accounts: ACCOUNTS.map((item) => (halted.has(item.key) ? { ...item, halted: true } : item)) }),
     "connectors list": { connectors: CONNECTORS, venues: VENUES },
     "connectors account": (argv: string[]) => snapshot(argv[argv.length - 1] ?? ""),
     "connectors orders": (argv: string[]) => orders(argv[argv.length - 1] ?? ""),
     "connectors fills": { key: "binance:main", fills: [], cursor: null },
     "connectors doctor": (argv: string[]) => doctor(argv[argv.length - 1] ?? ""),
     "live drift": DRIFT,
-    "connectors halt": (argv: string[]) => haltChange(argv[argv.length - 1] ?? ""),
+    "connectors halt": (argv: string[]) => {
+      const key = argv[argv.length - 1] ?? "";
+      halted.add(key);
+      return haltChange(key);
+    },
     "paper status": PAPER_STATUS,
     "paper table": (argv: string[]) => (argv[argv.length - 1] === "equity" ? EQUITY_TABLE : FILLS_TABLE),
     "paper pause": { ...PAPER_STATUS, control_state: "paused" },

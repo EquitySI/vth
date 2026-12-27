@@ -8,7 +8,7 @@ export type TextSize = "xs" | "sm" | "md" | "lg" | "xl" | "xxl";
 
 export interface TextProps {
   children: ReactNode;
-  /** `number` uses tabular figures and never wraps; `mono` is for ids, addresses and code. */
+  /** `number` uses tabular figures, and is never cut: one that has no room wraps; `mono` is for ids, addresses and code. */
   variant?: "body" | "small" | "number" | "mono" | undefined;
   tone?: Tone | undefined;
   size?: TextSize | undefined;
@@ -42,7 +42,7 @@ export function Text(props: TextProps) {
     ...(weight ? { fontWeight: weights[weight] } : {}),
     ...(align ? { textAlign: ALIGN[align] } : {}),
   };
-  const oneLine = nowrap || truncate || variant === "number";
+  const oneLine = nowrap || truncate;
   return (
     <NativeText
       style={style}
@@ -51,7 +51,7 @@ export function Text(props: TextProps) {
       accessibilityLiveRegion={announce ? "polite" : undefined}
       accessibilityRole={announce ? "alert" : undefined}
       accessibilityLabel={truncate && typeof children === "string" ? children : undefined}
-      maxFontSizeMultiplier={oneLine ? 1.6 : undefined}
+      maxFontSizeMultiplier={oneLine || variant === "number" ? 1.6 : undefined}
     >
       {children}
     </NativeText>
@@ -63,10 +63,12 @@ export function Heading({
   children,
   level = 2,
   size,
+  align,
 }: {
   children: ReactNode;
   level?: 2 | 3 | undefined;
   size?: TextSize | undefined;
+  align?: "start" | "end" | "center" | undefined;
 }) {
   const colors = useColors();
   return (
@@ -77,6 +79,7 @@ export function Heading({
         fontSize: scale[size ?? "md"],
         fontWeight: level === 2 ? weights.bold : weights.medium,
         lineHeight: Math.round(scale[size ?? "md"] * lineHeight.tight * 1.15),
+        ...(align ? { textAlign: ALIGN[align] } : {}),
       }}
     >
       {children}

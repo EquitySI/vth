@@ -1,7 +1,7 @@
 import { fireEvent, screen, within } from "@testing-library/react-native";
 import { DEFAULT_FEED_CARDS, type FeedCardId } from "../../../design/contract/appPrefs";
 import type { AgentsView } from "../../../design/contract/agents";
-import type { AlertsList } from "../../../design/contract/alerts";
+import type { Alert, AlertsList } from "../../../design/contract/alerts";
 import type { ChatList } from "../../../design/contract/chatList";
 import { apiError } from "../../../design/contract/common";
 import type { LiveAccount } from "../../../design/contract/overview";
@@ -10,6 +10,8 @@ import { setWidth } from "../../app-shell/__tests__/width";
 import { CHIEF, EMPTY_CHATS, LARGE_CHATS, OLDER_CHATS, ONE_COMPUTER, QUIET_CHATS, READY_AGENTS, agent, chat, listOf } from "../../chats/__tests__/entries";
 import { LANDSCAPE, NOW_ISO, PHONE, inEveryWay, textOf, type Way } from "../../shared/__tests__/states";
 import { errorState, fullState, loadingState } from "../../shared/state";
+import { wordsOf } from "../../activity/activity";
+import { ALERTS } from "../../activity/__tests__/pictures";
 import type { FeedData } from "../feed";
 import { ACCOUNTS, FeedPicture, READY_ALERTS, alert, alertsOf, haltAfter, type FeedPictureProps } from "./feedParts";
 
@@ -81,6 +83,7 @@ describe("feed", () => {
       expect(screen.getByText(t("Nothing has happened yet", "Chưa có gì xảy ra"))).toBeTruthy();
       expect(screen.getByText(t("Ask your Chief of staff something. What needs you shows here.", "Hãy hỏi Chief of staff một điều. Việc cần đến bạn sẽ hiện ở đây."))).toBeTruthy();
       expect(screen.getByRole("button", { name: t("New chat", "Chat mới") })).toBeTruthy();
+      expect(screen.getByRole("button", { name: t("Build your team", "Xây dựng đội của bạn") })).toBeTruthy();
       expect(cards(way)).toEqual([card("agents"), card("computers")]);
     });
   });
@@ -194,7 +197,8 @@ describe("feed", () => {
   it("feed start", async () => {
     await inWays({ start: { query: "", typing: false } }, ({ t }) => {
       const sheet = within(screen.getByTestId("bottom-sheet"));
-      expect(within(sheet.getByLabelText(t("Start new", "Tạo mới"))).getAllByRole("button")).toHaveLength(2);
+      expect(within(sheet.getByLabelText(t("Start new", "Tạo mới"))).getAllByRole("button")).toHaveLength(3);
+      expect(sheet.getByText(t("New agent", "Agent mới"))).toBeTruthy();
       expect(sheet.getByText(t("Pair a computer", "Ghép nối máy tính"))).toBeTruthy();
       expect(within(sheet.getByLabelText(t("Recent chats", "Chat gần đây"))).getAllByRole("button")).toHaveLength(3);
     });
@@ -269,6 +273,15 @@ describe("the rows of the Feed", () => {
     expect(onChat).toHaveBeenCalledWith(expect.objectContaining({ id: "s_archive" }));
     await fireEvent.press(rowsOf("Agents").getByRole("button", { name: /Backtester/ }));
     expect(onAgent).toHaveBeenCalledWith("tester");
+  });
+
+  it.each(Object.entries(ALERTS))("says the alert %s as Activity does, and opens it there", async (_name, told) => {
+    const onGo = jest.fn();
+    const { title: subject, id, kind, message, link, details, severity } = told;
+    await draw({ data: { alerts: full(alertsOf([alert(id, subject, 1, { kind, message, link, severity, details: details as Alert["details"] })])) }, handlers: { onGo } });
+    expect(rowsOf("Alerts").getByText(wordsOf(told).line!)).toBeTruthy();
+    await fireEvent.press(rowsOf("Alerts").getAllByRole("button")[0]!);
+    expect(onGo).toHaveBeenCalledWith(`/activity?alert=${id}`);
   });
 
   it("reads down and then across on a landscape tablet", async () => {

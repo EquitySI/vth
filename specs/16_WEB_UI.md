@@ -304,9 +304,8 @@ section 11.1); the new phone commands are the live halt of row 16
 ([D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and the agent and schedule commands of rows 20, 21 and 23
 ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
-The tablet and phone columns say what [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md) and [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md) decided. The app gets there with the
-packages PH-03 to PH-06; until then it still has the screens of rows 1, 2, 6 to 8, 13, 14, 40 and 41 and
-none of the new parts of rows 20, 21, 23, 24, 32, 34, 42, 48 and 58 to 61.
+The tablet and phone columns say what [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md) and [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md) decided, and the
+app is built so, but for Usage (row 58): its place says "Not available yet".
 
 | # | Feature | Desktop | Web | Tablet | Phone | Reason |
 |---|---|---|---|---|---|---|
@@ -347,7 +346,7 @@ none of the new parts of rows 20, 21, 23, 24, 32, 34, 42, 48 and 58 to 61.
 | 35 | Setup: choose the `vth` program and the home | Yes | No | No | No | Only the desktop app starts `vth` itself; the web is served by a running `vth` |
 | 36 | Jobs list, command palette, shortcuts (the tabs and panes were removed by [D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md), the bottom panel by [D-127](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | Yes | Yes | No | No | They need a pointer, a keyboard and width; the app uses list and detail instead (section 15) |
 | 37 | Tutorial | Yes | Yes | No | No | It teaches the PC workflow |
-| 38 | Generate examples: alphas, data, runs, an optimization and bots ([Spec 18](18_AGENT_SKILL_AND_SETUP.md) section 8) | Yes | Yes | No | No | It runs backtests and optimizations and creates bots on the PC, which is heavy work that starts at the PC; the app's empty Home says where to do it |
+| 38 | Generate examples: alphas, data, runs, an optimization and bots ([Spec 18](18_AGENT_SKILL_AND_SETUP.md) section 8) | Yes | Yes | No | No | It runs backtests and optimizations and creates bots on the PC, which is heavy work that starts at the PC |
 | 39 | Book backtest: set up legs on several profiles and start it ([Spec 10](10_BACKTEST_ENGINE.md) section 13) | Yes | Yes | No | No | Choosing profiles, datasets, alphas and limits is authoring; the form picks profiles and never defines one |
 | 40 | Book results: the book and each leg side by side, rolls and margin events, the realized hedge ratio | Yes | Yes | No | No | The app has no screen for it, and a link to one says "Open this on the PC" ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
 | 41 | Account center: every venue in two groups (stock brokers, crypto exchanges), each Connected or Not connected, with its sandbox and live connectors, its accounts, its capabilities and its market data | Yes | Yes | No | No | Adding an account stays at the PC (row 18); the app shows the accounts there are in Live (row 53); it has no screen for the center, and a link to it says "Open this on the PC" ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
@@ -430,12 +429,11 @@ menu or outside the shell, and keeps its address wherever it sits (13.2).
 - **Language**: English or Vietnamese, in the system menu and in Settings (row 34); quant terms stay
   in English. Only the client's words change: no command or schema does.
 - Profiles (S-16) is the screen of the market profiles, "for backtesting"; it is not a bot's profile.
-- **The tablet and the phone** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), built in PH-03) have eight places, Feed, Agents, Chats, Live,
+- **The tablet and the phone** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) have eight places, Feed, Agents, Chats, Live,
   Activity, Schedules, Usage and Settings (section 15, 18.2). Feed is always first; the person orders the others, and
   the order is kept on the device. There is no system menu: the computer the app is on stands under every title and
-  opens the computers; the list of several paired ones comes with PH-06
-  ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Live is always there: without an account it says "No account yet". Research and
-  Paper are no places of the app; until PH-05 a link still opens the screens it has of them. Optimize, Profiles, Strategies,
+  opens the list of the paired ones ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Live is always there: without an account it says
+  "No account yet". The app has no screen for Research and Paper, and an old address of one leads to a place. Optimize, Profiles, Strategies,
   Orders, Positions, Logs and the runs board stay PC only.
 - The names of the design's data contract are settled in 13.4.
 
@@ -538,60 +536,58 @@ schedules screen (S-47 here). The ids of this table are the ones the code and th
 | Id | Screen | PC address | App route (tablet, phone) | Platforms | Data |
 |---|---|---|---|---|---|
 | S-01 | Workspace shell: the top bar, the sidebar with the five sections and the bots, the system menu, the main view | every address except `/setup` | - | D W | 18.1 |
-| S-02 | App shell: Home, Research, Live and Bots with the system menu (a tab bar with Menu on the phone, a side rail on the tablet), connection banner | - | `/(tabs)` (its tabs `/(tabs)/index`, `/(tabs)/research`, `/(tabs)/live` and `/(tabs)/menu`; Bots is `/(tabs)/bots`) | T P | 18.2 |
-| S-03 | Home: the figures, the live accounts with Halt, the latest runs and shortcuts (PC); the four figures, the live accounts with Halt and the five latest runs as cards (app) | `/` | `/(tabs)/index` | D W T P | 18.3 |
-| S-04 | Alpha library | `/alphas` | `/alphas` | D W T P | 18.4 |
-| S-05 | Alpha detail | the dialog of `/alphas` | `/alphas/[name]` | D W T P | 18.5 |
+| S-02 | App shell: the eight places in a bottom bar with More (phone) or a side rail (tablet), with the computer and its connection under each title | - | `/(tabs)` | T P | 18.2 |
+| S-03 | Home: the figures, the live accounts with Halt, the latest runs and shortcuts (PC); the Feed: six cards of at most three rows (app) | `/` | `/(tabs)/index` | D W T P | 18.3 |
+| S-04 | Alpha library | `/alphas` | - | D W | 18.4 |
+| S-05 | Alpha detail | the dialog of `/alphas` | - | D W | 18.5 |
 | S-06 | Alpha pool | `/alphas?view=pool` | - | D W | 18.6 |
 | S-07 | Alpha Studio and New alpha | `/alphas/:name`, `/alphas/new` | - | D W | 18.7 |
-| S-08 | Runs | `/runs` | `/(tabs)/runs` | D W T P | 18.8 |
-| S-09 | Run detail | `/runs/:id` | `/(tabs)/runs/[id]` | D W T P | 18.9 |
-| S-10 | Compare runs | the Compare dialog of `/runs` | `/(tabs)/runs/compare` | D W T P | 18.10 |
+| S-08 | Runs | `/runs` | - | D W | 18.8 |
+| S-09 | Run detail | `/runs/:id` | - | D W | 18.9 |
+| S-10 | Compare runs | the Compare dialog of `/runs` | - | D W | 18.10 |
 | S-11 | Optimize | `/optimize`, `/optimize/:id` | - | D W | 18.11 |
-| S-12 | Datasets: one list, downloaded or not, one row per broker market and bar size | `/datasets` | `/datasets` | D W T P | 18.12 |
-| S-13 | Dataset detail: Table, Chart and SQL views (SQL on the PC only) | `/datasets/:id` | `/datasets/[id]` | D W T P | 18.13 |
+| S-12 | Datasets: one list, downloaded or not, one row per broker market and bar size | `/datasets` | - | D W | 18.12 |
+| S-13 | Dataset detail: Table, Chart and SQL views (SQL on the PC only) | `/datasets/:id` | - | D W | 18.13 |
 | S-14 | Download data | `/datasets/download` | - | D W | 18.14 |
 | S-15 | OHLCV store: removed ([D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its venues are rows of S-12 | - | - | - | 18.15 |
 | S-16 | Profiles | `/profiles` | - | D W | 18.16 |
-| S-17 | Paper | `/paper` | `/(tabs)/paper` | D W T P | 18.17 |
-| S-18 | Account center: venues in two groups, Connected or Not connected, their connectors and accounts | `/connectors` | `/(tabs)/connectors` | D W T P | 18.18 |
-| S-19 | Account detail with halt | `/connectors?account=<key>` | the account pane of `/(tabs)/connectors` | D W T P | 18.19 |
+| S-17 | Paper | `/paper` | - | D W | 18.17 |
+| S-18 | Account center: venues in two groups, Connected or Not connected, their connectors and accounts | `/connectors` | - | D W | 18.18 |
+| S-19 | Account detail with halt | `/connectors?account=<key>` | `/(tabs)/live?account=<key>` | D W T P | 18.19 |
 | S-20 | Order ticket | a pane of `/connectors?account=<key>` | - | D W | 18.20 |
-| S-21 | Bots | `/bots` | `/(tabs)/bots` | D W T P | 18.21 |
-| S-22 | Bot workspace (PC) and bot view (app) | `/bots/:id` | `/(tabs)/bots/[id]` | D W T P | 18.22 |
-| S-23 | Schedules: the list, one schedule with its runs, the form | `/bots/schedules` | `/(tabs)/bots/[id]/schedules` | D W T P | 18.23 |
-| S-24 | Chat | `/chat` | `/(tabs)/chat`, `/(tabs)/chat/[session]` | D W T P | 18.24 |
-| S-25 | Bot Dock | the right panel | the chat side panel (tablet, 1 100 pt and up) | D W T | [Spec 39](39_BOT_DOCK.md) section 9 |
+| S-21 | Bots (PC), Agents (app) | `/bots` | `/(tabs)/agents` | D W T P | 18.21 |
+| S-22 | Bot workspace (PC) and an agent's page (app) | `/bots/:id` | `/(tabs)/agents/[id]` | D W T P | 18.22 |
+| S-23 | Schedules: the list, one schedule with its runs, the form | `/bots/schedules` | `/(tabs)/agents/schedules` | D W T P | 18.23 |
+| S-24 | Chat | `/chat` | `/(tabs)/chat`, `/(tabs)/chat?new=1`, `/(tabs)/chat/[session]` | D W T P | 18.24 |
+| S-25 | Bot Dock | the right panel | - | D W | [Spec 39](39_BOT_DOCK.md) section 9 |
 | S-26 | Jobs list | the list under Jobs in the top bar | - | D W | 18.25 |
 | S-27 | Plugins | `/plugins` | - | D W | 18.26 |
 | S-28 | Connections (export keys, acting) | `/connections` | - | D W | 18.27 |
 | S-29 | Devices | `/devices` | - | D W | [Spec 30](30_MOBILE_REMOTE.md) section 12.7 |
 | S-30 | Pair | - | `/pair` | T P | [Spec 30](30_MOBILE_REMOTE.md) section 12.8 |
-| S-31 | Settings and update | `/settings` | `/(tabs)/settings` | D W T P | 18.28 |
+| S-31 | Settings and update | `/settings` | `/(tabs)/settings`, `/(tabs)/settings/[page]`, `/(tabs)/computers`, `/(tabs)/computers/[id]` | D W T P | 18.28 |
 | S-32 | Setup | `/setup` | - | D | 18.29 |
 | S-33 | Tutorial | `/tutorial` | - | D W | 18.30 |
 | S-34 | Command palette | an overlay over every view | - | D W | 18.31 |
-| S-35 | Generate examples: the action, its confirmation and its progress | `/examples`, from the Overview empty state and the palette | - (the app's Home says "On the PC") | D W | 18.32 |
+| S-35 | Generate examples: the action, its confirmation and its progress | `/examples`, from the Overview empty state and the palette | - | D W | 18.32 |
 | S-36 | Book backtest form | `/runs/book` | - | D W | 18.33 |
-| S-37 | Alerts: the list, the top bar's bell and Home's Unread alerts figure | `/alerts` | `/alerts`, from the bell on Home (phone) or at the bottom of the rail, above the system menu (tablet) | D W T P | 18.34 |
+| S-37 | Alerts: the list, the top bar's bell and Home's Unread alerts figure (PC); Activity: the alerts with what agents did or ask (app) | `/alerts` | `/(tabs)/activity` | D W T P | 18.34 |
 | S-38 | Data settings and cache: memory used, the budget, the entries, the SQL limits | `/research/datasets?panel=storage` (`/settings?section=data` and `/settings?tab=data` open it) | - | D W | 18.35 |
 | S-39 | Strategies: every strategy, its newest version and where its versions run | `/strategies` | - | D W | 18.36 |
 | S-40 | Strategy builder: candidates, correlation, combine, results, save | `/strategies/new` | - | D W | 18.37 |
 | S-41 | Strategy detail and versions | `/strategies/:name` | - | D W | 18.38 |
 | S-42 | Switch an account's version | a dialog over S-19 or S-41 (`assign` in the query) | - | D W | 18.39 |
-| S-43 | Live: every account with its money, orders, positions, last order and Halt; one card an account, read only but for Halt (app) | `/trading` | `/(tabs)/live` | D W T P | 18.40 |
+| S-43 | Live: every account with its money, orders, positions, last order and Halt; one row an account, read only but for Halt (app) | `/trading` | `/(tabs)/live` | D W T P | 18.40 |
 | S-44 | Orders: the open and past orders of every account, with Cancel | `/trading/orders` | - | D W | 18.41 |
 | S-45 | Positions of every account | `/trading/positions` | - | D W | 18.42 |
 | S-46 | Logs: every account's orders and events, and who did each | `/trading/logs` | - | D W | 18.43 |
 | S-47 | Schedule runs board: every schedule's runs and fire times over 24 hours or 7 days | `/bots/schedules/runs` | - | D W | 18.23 |
 | S-48 | A broker market's symbol list | `/datasets/lists/:market` | - | D W | 18.44 |
+| S-49 | Usage: it says "Not available yet" | - | `/(tabs)/usage` | T P | row 58 of 12.2 |
 
-**Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-03 to PH-06): S-02 becomes the shell of the eight places, S-03 the Feed at `/(tabs)`,
-S-21 and S-22 Agents (`/(tabs)/agents`), S-23 Schedules (`/(tabs)/schedules`), S-24 Chats and New chat, S-31
-nine pages of settings with the computers, S-37 Activity (`/(tabs)/activity`) and S-43 Live with one account's
-page; Usage (`/(tabs)/usage`) is new. S-04, S-05, S-08, S-09, S-10, S-12, S-13, S-17 and S-18 lose their app
-route, S-25 its panel on the tablet; an old address leads to the place that replaced it or says "Open this
-on the PC".
+The app route of a screen the app had before ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) leads to the place that replaced it, and one without
+a place to the Feed: `/bots/<id>` to the agent, `/bots/<id>/schedule/<schedule>` to the schedule, `/connectors` and `/paper` to
+Live, `/alerts` to Activity. An alert about something that only the PC shows says "Open this on the PC".
 
 ### 13.4 Names settled after the design round
 
@@ -648,7 +644,7 @@ lacks is not served until a spec adds it. The rounds of 2026-12-07 (datasets) an
 | Metrics | the Home's equity line | `paper.curve`, the newest 60 rows of `paper table equity`, oldest first | added, then removed with the PC's Home cards by [D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md) | 18.3 |
 | Chat | `ChatWork`, a turn's time and steps | `work` of a chat session: `state` (`working`, `waiting`, `failed` or `done`), `activity` (a word of a fixed list), `since` and `needs`; a turn's steps are its `items` ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | renamed | 18.24, Spec 29 section 5.4 |
 | Chat | `ChatNote`, a memory note written or a task handed on | none: the stream has no such event; a bot's writes are in `bots audit` | rejected | Spec 31 |
-| Chat | whether a bot's chat takes a harness and a model | yes: `chat send --harness --model --reasoning`; a bot's new session takes them, else the bot's own (Spec 31), and an existing one changes as Spec 29 section 5.3 says; the PC shows the pickers on every session, the phone shows none | holds | 18.24 |
+| Chat | whether a bot's chat takes a harness and a model | yes: `chat send --harness --model --reasoning`; a bot's new session takes them, else the bot's own (Spec 31), and an existing one changes as Spec 29 section 5.3 says; the PC shows the pickers on every session, and the app's New chat has them for every agent | holds | 18.24 |
 | Chat, shell | `workstation`, the PC's name | `server_name`: `server.name` of `remote status` (`serve --remote --name`, by default the host name); null while the remote server is off, and then the name is not shown | renamed | 18.1, 18.24 |
 | Chat | `ChatAttachment`, things to attach | page context: the picked run's or dataset's address, sent with `--context-url`, one a message, on the PC only; the list is the newest rows of `runs list` and `data list` | renamed | 18.24, Spec 29 section 6.3 |
 | Shell | `SidebarBot.running`, a turn runs | none on a bot: a chat session has it, `work.state` is `working`; the PC's sidebar still marks a bot busy while this window streams a turn of it, as the dock does (`busy`) | renamed | 18.1, 18.24, Spec 39 section 9.4 |
@@ -848,35 +844,46 @@ section 9.3 and its Ctrl+K chords win), a text field or the dock composer.
 
 ## 15. Layout rules (tablet and phone)
 
-The app takes the accepted phone and tablet design ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), built in PH-03). The width class decides the
+The app takes the accepted phone and tablet design ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)). The width class decides the
 layout; the feature set is the same on both (12.1).
 
 | Width class | Width | Navigation | Content |
 |---|---|---|---|
 | Phone | below 700 pt | a bottom bar: the first four places and More, a sheet with every place and their order | one column; a page opened from a list is a stacked screen with Back |
-| Tablet | 700 to 1 099 pt | a side rail with all eight places and Arrange at its foot | one column: an open chat replaces the list; Activity shows list and detail side by side |
-| Tablet, wide (in landscape) | 1 100 pt and up | the same side rail | the chats and the open chat side by side; the Feed in two columns that read down and then across |
+| Tablet | 700 to 1 099 pt | a side rail with all eight places and Arrange at its foot | one column: an open chat replaces the list; Agents shows the list and the open agent side by side |
+| Tablet, wide (in landscape) | 1 100 pt and up | the same side rail | the list and what is open in it side by side, in Chats, Agents, Live, Activity, Schedules, Settings and Computers; the Feed in two columns that read down and then across |
 
 - The current width decides, not the device: a phone turned to landscape 700 points wide or more
   gets the side rail, with the same features. Rotating keeps what is open.
 - Touch targets are at least 44 by 44 points; no action needs hover; pull to refresh on every list.
-- Paper stop, stop and flatten, and live halt ask for confirmation in a sheet that names the session or
-  the account, and with several computers paired the computer too ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md); planned, PH-06).
+- The live halt asks for confirmation in a sheet that names the account, and with several computers paired the
+  computer too ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 - Alerts are in the place Activity and, the newest unread ones, in a card of the Feed ([Spec 30](30_MOBILE_REMOTE.md)
   section 14.9). There is no bell, and no badge on the bar or the rail.
 - A screen the phone may not open (a PC-only feature) is not shown; a link to one shows "Open this on
   the PC".
 - **Edges and keyboard**: content starts below the status bar and ends above the home indicator, and keeps clear of both
-  sides, also in the bar, More and every sheet; a message box and its Send stay above the keyboard. Every label fits at
-  320 to 411 points, in English and Vietnamese, at the largest text size.
+  sides, also in the bar, More, every sheet and every question; a message box, its Send and the fields of a question
+  stay above the keyboard. Every label fits at 320 to 411 points, in English and Vietnamese, at the largest text size.
+  An amount is never cut: a long one takes a line of its own, and clear space stays between it and the figure beside it.
 - **The look**: a screen opens with a large title and, under it, the name of the computer the app is on and its connection as a
   dot with a word, which leads to the computers. Lists are grouped rounded lists and a detail is grouped cards; a
   state is a dot with a word (16). A list that searches has a search bar floating above it, and its filters open in a
   bottom sheet. More, every picker and the question of Halt are bottom sheets, and Halt keeps its words, states and
-  confirmation (18.19). An add button floats where a screen adds something the phone may add (New chat, 18.24).
+  confirmation (18.19). The buttons at the foot of a sheet, and of a question on a phone, are as wide as the foot, one under
+  the other; on a tablet a question stands in the middle with its buttons in a row. An add button floats where a screen adds something the phone may add (New chat, 18.24).
   Every empty list says so in the same way: a mark, a title and a line in the middle of the screen.
+  The native window of a sheet, a question or a popup is drawn in one file, `window.tsx`. On iOS it opens and closes at once and
+  the app slides the sheet in it: a window that the system still slides in when its page goes stays over the app, unseen, and
+  takes every tap. With reduced motion or a screen reader nothing slides. Android keeps the motion of the system.
+  What stands in such a window takes no tap until the window stands still at its place, on iOS and on Android: a button that
+  is still moving can lie under a finger that means another one. The shade and the back button close it from the start. The
+  button that changes something waits half a second more than the opening of the question, also where nothing slides, so
+  that the second tap of a double tap neither halts nor deletes (HALT-R5 in `apps/mobile/src/logic/logic.json`).
+  A page stays mounted under the one that opens over it, so only the page in front shows a sheet or a question of its own.
+  A question of Halt ends when another page comes over it; a halt on its way goes on, and its failure is told on the page in front.
 - **The person's own look**: a colour for links and marks, a text size and how close the rows are, kept on the device; a
-  row is never under 44 points. The page that sets them comes with PH-06.
+  row is never under 44 points. Settings, Appearance sets them (18.28).
 - **Left out of the app**, as no phone command gives their data ([Spec 30](30_MOBILE_REMOTE.md) section 4.1): the jobs
   (row 28), the runs board of Schedules (row 54), a market's symbol list (row 55), a search of runs by id (18.8), and
   voice and attached files in a message.
@@ -1260,7 +1267,7 @@ given, else Overview. A missing or unreadable `vt-sidebar` gives the defaults ab
 
 ### 18.2 App shell (S-02)
 
-Built in PH-03 ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Source: the connection machine of [Spec 30](30_MOBILE_REMOTE.md) section 6.6, the
+Built ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Source: the connection machine of [Spec 30](30_MOBILE_REMOTE.md) section 6.6, the
 person's choices on the device, and `["alerts", "list", "--limit", "0"]` (when the app becomes active, then every
 30 s; Spec 30 section 14.9), which tells the Feed and Activity that there is something to read.
 
@@ -1285,8 +1292,7 @@ section 6.6. Until the first check of the connection has answered, the shell dra
 with `grouped` loading parts (17.6); a later `checking` keeps the open screen.
 
 Under each large title stand `computer` and `connection` as a dot with a word ("Checking", "Connected", "Reconnecting",
-"Unreachable", "Offline"). The line leads to the computers, which until PH-06 is the one paired computer in Settings
-([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+"Not reachable", "Offline"), the words of the lists of computers. The line leads to the paired computers ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 **More and the order.** More on a phone, and Arrange at the foot of the rail, open the same sheet: every place in one list, with a line between
 those of the bar and those under More. A name opens its place. A place is dragged by its handle, or moved with its
@@ -1342,7 +1348,7 @@ The PC's Home, top to bottom:
 
 Loading (17.6): a `FigureBar` in each figure and `rows` in each card.
 
-**The app's Feed** (built in PH-03, [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) took the place of the app's Home. Sources: `chat sessions list`,
+**The app's Feed** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) took the place of the app's Home. Sources: `chat sessions list`,
 `alerts list`, `connectors accounts` and `bots list` ([Spec 30](30_MOBILE_REMOTE.md) section 6.10.2). Six cards of at most
 three rows, each with its count and See all:
 
@@ -1351,7 +1357,7 @@ three rows, each with its count and See all:
 - **Live accounts**: each with its status, Sandbox or Live, and Halt (18.40), those that trade first.
 - **Agents**: each with its mark and what it does or did last; those that work or wait come first, those that are off last.
 - **Active chats**: `work.state` `working`.
-- **Computers**: whether the paired computer answers.
+- **Computers**: each paired one, and whether it answers.
 
 A card whose data the PC does not send is left out, and a row opens what it names. No runs, no paper and no example
 figure. A bar "Search or start new" floats over the cards: it finds chats and agents, and starts a chat with the words as
@@ -2316,6 +2322,12 @@ blocks. Halt: a confirmation sheet "Halt `binance:main`? New orders stop until s
 the PC."; while sent, the button shows "Halting..."; after it, the status badge is `halted`. A drift
 `null` value is shown as `-` with its reason, never as 0 (Spec 33 section 10.2).
 
+**On the app** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) an account is a page of Live, `/live?account=KEY`: over the list on a phone and on a
+tablet held upright, beside it from 1,100 points. Balances, orders and fills are read again every 30 s while the page is
+in front, the health and the drift when it opens or the person comes back. Halt is there from the first moment, also
+while the page loads or did not load. A fill that came while the page was open is marked New. The code is in
+`apps/mobile/src/screens/account-detail/`.
+
 **The version it runs** ([D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md)): `AccountDetailView`
 gains the `strategy` of 18.18 and `history: AssignmentRow[]`, the account's last 10 changes from
 `["strategies", "history", KEY, "--limit", "10"]` ([Spec 40](40_STRATEGIES.md) section 11.4). The PC
@@ -2361,7 +2373,7 @@ run. A refusal shows the guard's code and `problems[0].field` (Spec 33 D8).
 ### 18.21 Bots (S-21)
 
 Source: `["bots", "list"]` (`vt.bots.list.v1`, `{items: BotInfo[], total}`), `["departments",
-"list"]`; the app: the Bots tab, as built.
+"list"]`; the app's place Agents is at the end of this section.
 
 ```ts
 interface BotsView {
@@ -2391,11 +2403,27 @@ T, "--name", N, ...]` makes the id from the name ([Spec 31](31_BOT_MODE.md) sect
 with the bot; the page then opens `/bots/<id>`. Names may repeat; the list and the page title show the
 name, never the id.
 
+**The app: Agents** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md); `apps/mobile/src/screens/agents/`, every call in `client.ts`). The app
+says "agent" for a bot. `/agents` lists all agents, read every 15 s in front: what waits or works first, then the newest,
+the ones that are off last, or by name; a search, a filter (Waits for you, Working, Idle, Off or paused), 50 rows and
+Show more. A tap opens the agent (18.22), over the list on a phone and beside it from 700 points.
+
+- **New agent** (`/agents?new=1`) starts from a role (`["bots", "templates", "list"]`) or from nothing, then asks for
+  the name, what it does and the model. `["bots", "create", "--name", N, ("--description", D)?, ("--template", T)?,
+  ("--harness", H, "--model", M, "--reasoning", R)?]` goes out once for a press of Create. A name another agent has is
+  refused before anything is sent.
+- **Build your team** shows when there is nobody but the chief of staff. It hires the picked roles one after the other,
+  `["bots", "create", "--template", T]` each. A role the computer refuses is named, the others go on, and Try again asks
+  for the failed ones alone. When an answer is lost, nobody knows whether the agent was made: the app reads the list
+  first and asks again, with the same `request_id`, only when the agent is not there. So a second try never makes a
+  second agent.
+- A vth that does not have one of these commands answers 403, and the app says "Update vth on the computer to do this
+  from here."
+
 ### 18.22 Bot workspace and bot view (S-22)
 
 PC source: `["bots", "show", ID]`, `["bots", "profile", "show", ID]`, the files, memory and skills
-commands, as built ([Spec 39](39_BOT_DOCK.md) section 8). App source: `bots show`, the memory list and
-the bot's sessions, as built (`/(tabs)/bots/[id]`).
+commands, as built ([Spec 39](39_BOT_DOCK.md) section 8). The app's page is at the end of this section.
 
 ```ts
 interface BotView {
@@ -2415,8 +2443,7 @@ interface BotView {
  "memory": [{"name": "MEMORY.md", "bytes": 1840, "updated_at": "2026-12-05T18:00:00Z"}]}
 ```
 
-States: the app shows the bot read-only with a Chat button; the PC opens the editors of Spec 39
-section 8.
+States: the PC opens the editors of Spec 39 section 8.
 
 **Its chats and its runs** ([D-129](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the PC's bot page
 lists the bot's chats (its Home chat first, then the newest) and its latest runs:
@@ -2426,11 +2453,30 @@ lists the bot's chats (its Home chat first, then the newest) and its latest runs
 link to its chat session (`/chat?session=<session_id>`); a failed or timed-out run shows its error's
 message. With none: "No scheduled runs in the last 7 days." The part loads and fails on its own.
 
-On the app ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)) the bot view lists its chats and its latest
-runs without the board, which the phone may not read (row 54): `["bots", "schedules", "runs",
-"--limit", "10", "--", ID]` and, for the schedules' names, `["bots", "schedules", "list", "--", ID]`;
-each run that has a `session_id` shows its schedule's name, its status, its start and its duration,
-and opens its chat. With no schedule: "This bot has no schedule."; with no run: "No run yet."
+**The app: an agent's page** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)), `/agents/<id>`, and `?tab=` for a page of it. It reads
+`bots show`, `bots list`, `departments list`, the agent's chats, its schedules and `["activity", "list", "--agent", ID]`
+every 15 s in front; the list, the departments and the events may fail without costing the page.
+
+| Page | What it holds |
+|---|---|
+| Chats | what needs the person, then the chats, its Home among them; New chat; Renew Home, which asks |
+| Settings | model and reasoning level (`bots edit`); Permissions, "Not available yet"; the computer; Active (`bots enable`, `disable`); the four pages below; Delete |
+| Schedules | its schedules with Run now, All schedules, New schedule (18.23) |
+| Skills | `bots skills list`, own, shared and built in, each with its text and a switch (`bots skills enable`, `disable`); a search |
+| Memory | `bots memory list` and one note, read only, and how full it is |
+| Soul | `bots soul show`, and Save with `["bots", "soul", "set", "--if-match", SHA, "--", ID, "-"]`, the text on standard input |
+
+- A **soul** is saved over the version that was read. When another one is on the computer (`BOT_CONFLICT`), nothing is
+  written: the page says "Changed on the computer" and offers Reload and Overwrite.
+- **The chief of staff and every department head**: the soul is read only and there is no New schedule, with "Set this
+  on the computer." in their place. The server refuses both (403, reason `agent`), and the app says the same when it did
+  not know.
+- **Delete** asks first and says what goes: "It goes to the trash of workstation with its 2 schedules, which stop." It is
+  off while the agent works, and the chief of staff has none. Deleting for good stays at the PC.
+- A switch moves at once and goes back when the computer refuses. One press sends one request; when its answer is lost,
+  the page says "Not confirmed" and is read again, and nothing is sent a second time by itself.
+- A change goes to the computer the page was opened on, also when the person turns to another one meanwhile
+  ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 ### 18.23 Schedules (S-23) and the runs board (S-47)
 
@@ -2443,11 +2489,8 @@ names), `["bots", "schedules", "show", BOT, ID]` and `["bots", "schedules", "run
 ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 7.8, 10.16 and 10.17) also `["bots",
 "commands", "list", BOT]`, `["bots", "secrets", "list", BOT]` (names only) and `["bots", "schedules",
 "log", BOT, RUN_ID, "--tail", "200"]`. Actions: pause,
-resume and run now on every platform; add, edit, delete, pause all and resume all on the PC only. The
-app keeps the screens of Spec 32 section 11.3 in the look of [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md):
-the schedules as grouped rows, each with a switch for pause and resume, which ask nothing; Run now,
-which asks; the bot and status filters in a sheet; and one schedule with its last 20 runs. The runs
-board is not on the app (row 54).
+resume, run now, add and resume all on every platform; edit, delete and pause all on the PC only
+([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)). The app's screen is at the end of this section; the runs board is not on the app (row 54).
 
 **The list** (`/bots/schedules`, PC): one row per schedule, in the order of `list`: the bot's name
 (from `bots list`), the schedule's name, `trigger_text`, the status, the next run, and the strip of
@@ -2531,8 +2574,19 @@ interface SchedulesView {
 ```
 
 The example leaves out the other fields of ScheduleInfo. Empty: "No schedules. Add one with New
-schedule." (app: "No schedules. Add one on the PC from a bot's page."); the board with no run: "No runs
-in this window", with the fire times to come still drawn.
+schedule."; the board with no run: "No runs in this window", with the fire times to come still drawn.
+
+**The app: Schedules** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md); argv and rules in [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 11), `/agents/schedules`. The schedules
+of every agent, grouped by agent, 50 rows and Show more, with a search, an agent filter and Turned on, Turned off and
+Needs a look. A row says when it runs, its next run or why it waits, and how the last run ended when it did not end
+well; its switch turns it on and off. A scheduler that is paused or does not run is said above the list, with Resume all.
+One schedule shows its runs on a timeline of 24 hours or 7 days and as rows, its settings, its next runs and its task;
+Run now asks, and a run that was started here can be stopped.
+
+**New schedule** asks for the agent, a name, the task (at most 8,000 characters) and when: Once, Every, or Repeats, with
+a time zone. The next five runs come from `preview` while the time is typed. Create goes out only when the computer has
+said how often that time runs; more than 24 runs a day ask first, "This runs 288 times a day. Add it?". The app sets no
+harness, misfire, catch-up or timeout, and makes no command schedule.
 
 ### 18.24 Chat (S-24)
 
@@ -2680,12 +2734,11 @@ PC source: `useThemePref`, the locale, `["version"]`, `["update", "check"]`, the
 install`; on desktop also the app's own update status (`web/src/api/desktop.ts`). App source:
 [Spec 30](30_MOBILE_REMOTE.md) section 6.10.10, plus the device's pairing data.
 
-**Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06): the app's Settings are nine pages: Appearance (theme, language, accent, text
+**Built** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #1165): the app's Settings are a list with nine pages: Appearance (theme, language, accent, text
 size, density; a row is never below 44 points), Tabs (the order of the places), Feed cards, Agent view, New
-chat (the agent and model it starts with), Voice, Notifications, Troubleshooting and About. They are kept
-on the device. The computers have a list of their own, each with its state, its page, Pair again and
-Forget; `device` below is then one a computer. A setting nothing serves yet is named, says "Not available
-yet" and cannot be pressed.
+chats (the agent and model one starts with), Voice, Notifications, Troubleshooting and About. A tenth page names the Example
+fund. The choices are kept on the device and take effect at once. The computers have a list of their own, each with its state, its page, Pair it again and
+Forget. A setting nothing serves yet is named, says "Not available yet" and cannot be pressed.
 
 On the PC, Settings sends no check of its own when it opens: it shows the answer of the shell's one
 check per page load (section 18.1, `useUpdateCheck`, without `--force`). Check for updates sends
@@ -2710,7 +2763,7 @@ interface SettingsView {
   install: { state: "idle" | "running" | "done" | "failed"; message: string | null };
   device: { id: string; name: string; scope: "mobile"; paired_at: string;
             server_name: string; host: string; port: number;
-            badge: "loopback" | "vpn" | "lan" | "name" | "public" | "encrypted_not_pinned" } | null;   // app only
+            badge: "loopback" | "vpn" | "lan" | "name" | "public" | "encrypted_pinned" | "encrypted_not_pinned" } | null;   // app only; one for each computer
 }
 ```
 
@@ -2885,7 +2938,7 @@ offers Alpha or Hedge; Hedge picks the alpha leg, the ratio and one symbol of th
 
 ### 18.34 Alerts (S-37)
 
-Built with [Spec 30](30_MOBILE_REMOTE.md) section 14 (`web/src/screens/alerts/`, `apps/mobile/src/screens/alerts/`; [D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)),
+Built with [Spec 30](30_MOBILE_REMOTE.md) section 14 (`web/src/screens/alerts/`, `apps/mobile/src/screens/activity/`; [D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)),
 which defines the alert, its kinds, the commands and the app's screens (`activity list` joins the alerts with
 what agents did or ask, section 14.14 there; the PC's page shows the alerts alone); this section is the PC's page
 and the view every platform shares. Source: `["alerts", "list", "--limit", "50"]`, with `--unread`
@@ -2903,7 +2956,7 @@ interface AlertsView {
   newest: string | null;
   items: Alert[];                  // newest first (Spec 30 section 14.6)
   next: string | null;             // the --before value of the next page
-  selected: string | null;         // the alert in the detail: beside the list (PC) or the detail (tablet)
+  selected: string | null;         // the alert in the detail beside the list
   notified: string | null;         // PC: the newest id this window has notified
 }
 ```
@@ -2929,14 +2982,13 @@ interface AlertsView {
 | Platform | Where | What it shows |
 |---|---|---|
 | Desktop, web | the top bar's bell (the unread count, in the colour of `worst`), Home's Unread alerts figure (18.3), and `/alerts` | a table of severity (icon and word), time, subject and message, with unread rows in bold and Open on each row; All and Unread; Mark all read; the selected alert's detail beside the list when the view is wide enough (14.4) |
-| Tablet | the bell at the bottom of the side rail, above the system menu; `/alerts` | a list and a detail ([Spec 30](30_MOBILE_REMOTE.md) section 14.9) |
-| Phone | the bell in the Home header and the badge on the Home tab; `/alerts` | one list; a tap marks the alert read and opens its link (Spec 30 section 14.9) |
+| Tablet and phone | the place Activity, `/activity`; the Feed's card with the newest unread alerts; no bell and no badge | the alerts and the events of the agents in one list ([Spec 30](30_MOBILE_REMOTE.md) section 14.9) |
 
-- **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-03 and PH-05): on the tablet and the phone the place Activity replaces the two rows
-  above. It lists the alerts and the events of the agents together, newest first (`activity list`): a
-  command that needs the person, a run or a turn that failed or finished, a skill an agent asks to share.
-  Mark all read stops at the newest row shown (`activity read --through`). No badge on the bar or the
-  rail; the Feed has a card with the newest alerts. The PC keeps the alerts as they are here.
+- **Activity** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), the app) puts what needs the person first (a question of an agent, its failure
+  not read yet, an unread `critical` alert), then Today, Yesterday and Earlier, with All, Unread and Needs you above.
+  An item says in words what happened, never a code, a command or a path; opening it marks it read and shows its
+  whole text, its details and where it leads. Mark all read stops at the newest item shown
+  (`activity read --through`). The PC keeps the alerts as they are here.
 - Opening an alert, from its row, its Open or its notification, marks it read and opens its `link`
   in the main view.
 - **Notifications.** The shell reads the counts every 15 s (18.1). When `newest` is a later id
@@ -2948,12 +3000,14 @@ interface AlertsView {
 - The PC holds no alert rule of its own: what an alert is, its severity and its words come from
   `vth` (section 2, rule 1).
 
-| State | Desktop and web | Tablet and phone |
-|---|---|---|
-| `loading` | the table's skeleton; the top bar's bell shows no count | [Spec 30](30_MOBILE_REMOTE.md) section 14.10 |
-| `empty` | "No alerts. The PC lists here when a live account halts, paper trading stops or pauses, an account needs a sign-in, a run ends, or the examples are ready."; with Unread, "No unread alerts."; no primary action | the same words |
-| `error` | the `ErrorView` of 17.2 and Retry; the top bar's bell shows `-` with the error as its tooltip | Spec 30 section 14.10; a PC without alerts hides the bell |
-| `full` | the example above | the same alerts, newest first |
+The states of Activity are in [Spec 30](30_MOBILE_REMOTE.md) section 14.10.
+
+| State | Desktop and web |
+|---|---|
+| `loading` | the table's skeleton; the top bar's bell shows no count |
+| `empty` | "No alerts. The PC lists here when a live account halts, paper trading stops or pauses, an account needs a sign-in, a run ends, or the examples are ready."; with Unread, "No unread alerts."; no primary action |
+| `error` | the `ErrorView` of 17.2 and Retry; the top bar's bell shows `-` with the error as its tooltip |
+| `full` | the example above |
 
 ### 18.35 Data settings and cache (S-38, PC)
 
@@ -3370,10 +3424,10 @@ answer, and the account shows a notice above the table until dismissed. A null f
 `needs_auth`, "Sign in on the PC"; for a failed read, its error and Retry on that row. Empty: "No
 accounts yet. Add one in Accounts."
 
-**The app** ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Live is one card an account, read only but for Halt, and is always there;
-without an account it says "No account yet". Planned (PH-05): a card opens one account's page (18.19) in
-Live, and no total "Real profit today" is shown, because nothing stores it. With several computers paired the
-Halt question names the computer, and the halt goes only there ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06).
+**The app** ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Live is one row an account, read only but for Halt, and is always there;
+without an account it says "No account yet". A row says the state and Sandbox or Live in words and opens the account's
+page (18.19) in Live, `/live?account=KEY`. No total "Real profit today" is shown, because nothing stores it. With several
+computers paired the Halt question names the computer, and the halt goes only there ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 ### 18.41 Orders (S-44, PC)
 
@@ -3507,17 +3561,17 @@ folders, and a test in each tree (`web/tests/reachable.test.ts`,
 | Language | `web/src/i18n/` (new): the design's catalogs, where the English text is the key, one Vietnamese catalog per area and the quant terms kept in English, with their lookup in the JSX factory, used by every screen taken from the design; the pages not taken over yet keep `web/src/locales/en.ts` and `web/src/locales/vi.ts`; both follow `vt-locale` as built (`web/src/lib/i18n.tsx`); the choice moves from the top bar to the system menu in `web/src/components/Layout.tsx` and stays in Settings | 13.1, row 34 |
 | New PC screens | `web/src/pages/Devices.tsx`, `web/src/pages/Settings.tsx`, routes in `web/src/routes/system.tsx` | 13.3, 18.28, Spec 30 section 12.7 |
 | Account halt | `web/src/pages/Connectors.tsx` and `web/src/screens/account-detail/`; `apps/mobile/src/screens/account-detail/`, `apps/mobile/src/screens/trading-shared/` (the halt sheet and its confirmation) and `apps/mobile/src/api/live.ts` | 18.19 |
-| Account center | `web/src/pages/Connectors.tsx` and `web/src/screens/connectors/` (the two venue groups, the cards, Add account with a venue chosen); `apps/mobile/app/(tabs)/connectors.tsx` and `apps/mobile/src/screens/connectors/` (the same groups, read only) | 18.18 |
-| Datasets by venue | `web/src/pages/Datasets.tsx` (venue label, filters, import fields), `web/src/pages/DatasetView.tsx` (venue block); `apps/mobile/src/screens/datasets/` and `apps/mobile/src/screens/dataset-detail/` (venue label) | 18.12, 18.13 |
-| Alerts | `web/src/pages/Alerts.tsx` (new), the top bar's bell in `web/src/components/Layout.tsx`, the figure in `web/src/pages/Overview.tsx`; the notification in `apps/desktop/src-tauri` (a notification plugin, a new dependency, granted only its own capability); `apps/mobile/app/alerts.tsx`, `apps/mobile/src/screens/alerts/` (the list), `apps/mobile/src/features/alerts/` (the counts poll `AlertCountsProvider.tsx`, the commands in `api.ts` and the link table in `links.ts`), the kit's bell in the header of Home and in the rail of `apps/mobile/src/screens/app-shell/` | 18.34, [Spec 30](30_MOBILE_REMOTE.md) section 14.9 |
+| Account center | `web/src/pages/Connectors.tsx` and `web/src/screens/connectors/` (the two venue groups, the cards, Add account with a venue chosen) | 18.18 |
+| Datasets by venue | `web/src/pages/Datasets.tsx` (venue label, filters, import fields), `web/src/pages/DatasetView.tsx` (venue block) | 18.12, 18.13 |
+| Alerts | `web/src/pages/Alerts.tsx` (new), the top bar's bell in `web/src/components/Layout.tsx`, the figure in `web/src/pages/Overview.tsx`; the notification in `apps/desktop/src-tauri` (a notification plugin, a new dependency, granted only its own capability); `apps/mobile/src/screens/activity/` (the app's place Activity), `apps/mobile/src/features/alerts/` (the counts poll `AlertCountsProvider.tsx`, the commands in `api.ts` and the link table in `links.ts`) | 18.34, [Spec 30](30_MOBILE_REMOTE.md) section 14.9 |
 | Tokens and controls | `web/src/styles.css` (unchanged values), `web/src/design/` (new: the design's tokens, controls and data types, taken over as they are, with the loading parts and busy controls), `apps/mobile/src/theme/tokens.ts` (mapped to the same values) | 16, 17.6 |
 | First load | `web/index.html` (the placeholder in the shape of the shell, its failure and slow texts), `web/vite.config.ts` (the built stylesheet becomes a preload), `web/src/main.tsx` (turns it into a stylesheet and draws once it has loaded); `apps/mobile/app.json` (the launch screen in the theme's `bg`), `apps/mobile/app/_layout.tsx` (the shell's shape while the connection is checked) | 17.6 |
-| App layout | `apps/mobile/app/(tabs)/_layout.tsx` (the tab bar under 700 pt, the side rail from 700 pt), the design's screens in `apps/mobile/src/screens/` in the look of D-135 on its controls rewritten for React Native in `apps/mobile/src/design/` (the grouped lists, sheets, search bar and add button with the others), list and detail, the chat list by bot, the chat side panel | 15, 18.24 |
-| App places (planned, [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `apps/mobile/src/screens/app-shell/` (`places.ts`, the More sheet), `apps/mobile/src/screens/feed/`, `apps/mobile/src/screens/chats/` (PH-03); `apps/mobile/src/screens/chat/` (PH-04); `apps/mobile/src/screens/agents/`, `apps/mobile/src/screens/schedules/`, `apps/mobile/src/screens/activity/`, and the screens that go (PH-05); `apps/mobile/src/screens/app-settings/`, `apps/mobile/src/screens/computers/`, `apps/mobile/src/connection/` (PH-06) | 13.1, 15, 18.2, 18.3, 18.28 |
+| App layout | `apps/mobile/app/(tabs)/_layout.tsx` (the tab bar under 700 pt, the side rail from 700 pt), the design's screens in `apps/mobile/src/screens/` in the look of D-135 on its controls rewritten for React Native in `apps/mobile/src/design/` (the grouped lists, sheets, search bar and add button with the others), list and detail side by side | 15, 18.24 |
+| App places ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | in `apps/mobile/src/`: `screens/app-shell/` (`places.ts`, the More sheet, the computers), `screens/feed/`, `screens/chats/`, `screens/chat/`, `screens/agents/`, `screens/schedules/`, `screens/trading-live/`, `screens/account-detail/`, `screens/activity/`, `screens/app-settings/`, `screens/computers/` and `connection/` | 13.1, 15, 18.2, 18.3, 18.19, 18.21 to 18.24, 18.28, 18.34, 18.40 |
 | Pairing | Spec 30 section 12.9 | - |
 | Datasets in one list, SQL, cache | `web/src/pages/Datasets.tsx` (the `--all` list, state, memory, Download), `web/src/pages/DatasetView.tsx` (Table, Chart and SQL views, their address), `web/src/pages/Settings.tsx` (the Data section); the OHLCV page and its route removed | 18.12 to 18.15, 18.35 |
 | Metrics line, pointer values | one `MetricsLine` component used by every result screen and one pointer layer used by every chart: the design's metric strip and pointer in `web/src/design/`, and their React Native versions in `apps/mobile/src/design/` | 17.4, 17.5 |
-| Strategies | `web/src/pages/Strategies.tsx`, `web/src/pages/StrategyBuilder.tsx` and `web/src/pages/StrategyDetail.tsx` (new), the switch dialog in `web/src/screens/switch-version/` (new), the version line in `web/src/pages/Connectors.tsx` and `web/src/pages/Paper.tsx`; the version line on the app's account and paper screens | 18.36 to 18.39, 18.17 to 18.19 |
+| Strategies | `web/src/pages/Strategies.tsx`, `web/src/pages/StrategyBuilder.tsx` and `web/src/pages/StrategyDetail.tsx` (new), the switch dialog in `web/src/screens/switch-version/` (new), the version line in `web/src/pages/Connectors.tsx` and `web/src/pages/Paper.tsx` and on the app's account page | 18.36 to 18.39, 18.17 to 18.19 |
 | Tests | Vitest for the workspace state, the address of each view and the palette; Playwright for navigation by address (reload, back, forward), restore from `vt-workspace` versions 1, 2 and 3, the SQL view's refusal message, the pointer label and both themes; jest for the width classes, the halt sheet and the press-and-hold label | 20 |
 
 ## 20. Checklist
@@ -3528,9 +3582,9 @@ folders, and a test in each tree (`web/tests/reachable.test.ts`,
 - [ ] The tablet and phone show no feature the table of section 12.2 marks No; a test walks the app's
   routes against the table.
   Open: the app follows the table in code and its link-table and argv tests pass, but no test walks the app's routes against section 12.2.
-- [x] The tablet and the phone show the look of section 15, the chats grouped by bot and New chat
-  without pickers (18.24), and no screen of the app sends a command the `mobile` scope lacks
-  ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+- [x] The tablet and the phone show the look of section 15, one list of the chats of every agent and New chat
+  with its pickers (18.24), and no screen of the app sends a command the `mobile` scope lacks
+  ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 - [x] No screen is blank while an answer is on the way: every data screen shows its loading parts of
   section 17.6, a second read keeps the data with "Updating", and a busy control keeps its width and
   takes no second press; the built `index.html` paints its placeholder before the stylesheet and the
@@ -3574,8 +3628,7 @@ folders, and a test in each tree (`web/tests/reachable.test.ts`,
   resume, enable or caps.
 - [ ] No component holds a colour literal or a formula for a metric, a fee or a quantity (section 9).
   Open: tests scan the design kit, the screens and the app's theme, and pass; `web/src/components/Chart.tsx` and `web/src/components/alphas/Combiner.tsx` still write hex colours.
-- [x] Generate examples is offered by the PC's empty Overview and its shortcuts; the app's Home says to
-  use the PC; a partial result lists each failed step with its error (section 18.32).
+- [x] Generate examples is offered by the PC's empty Overview and its shortcuts; a partial result lists each failed step with its error (section 18.32).
 - [x] The book form only picks profiles and never edits one; Start stays disabled until Check passes
   for the current values; a book run shows the book and each leg side by side on every platform
   (sections 18.9 and 18.33).

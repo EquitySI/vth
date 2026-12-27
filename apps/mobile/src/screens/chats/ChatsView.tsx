@@ -1,5 +1,6 @@
 import type { ChatEntry, ChatList } from "../../design/contract/chatList";
 import type { ScreenState } from "../../design/contract/common";
+import { own } from "../../design/i18n";
 import { Button, ChoiceSheet, FloatingBar, GroupList, Notice, PaneHint, Screen, Section, Skeleton, Stack, Text } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import { formatAgo, formatCount } from "../shared/format";
@@ -92,7 +93,7 @@ export function ChatsView({ state, ui, computers, current, news, onUi, onRetry, 
             <Button variant="secondary" label={`Show ${Math.min(CHATS_PAGE, page.matched - page.drawn)} more`} onPress={() => onUi({ type: "more" })} />
           </>
         ) : null}
-        {silent.length > 0 ? <Text tone="muted" size="sm">{silentText(silent.map((computer) => computer.name))}</Text> : null}
+        {silent.length > 0 ? <Text tone="muted" size="sm">{silentText(silent.map((computer) => own(computer.name)))}</Text> : null}
       </Stack>
     );
   };
@@ -105,7 +106,7 @@ export function ChatsView({ state, ui, computers, current, news, onUi, onRetry, 
             id: "computer",
             label: "Computer",
             value: ui.computer ?? EVERY,
-            options: [{ value: EVERY, label: "All computers" }, ...places.map((computer) => ({ value: computer.id, label: computer.name }))],
+            options: [{ value: EVERY, label: "All computers" }, ...places.map((computer) => ({ value: computer.id, label: own(computer.name) }))],
             onChange: (value: string) => onUi({ type: "computer", id: value === EVERY ? null : value }),
           },
         ]

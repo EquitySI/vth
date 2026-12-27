@@ -46,7 +46,7 @@ A phone app (iOS and Android) that **watches** and **asks**; the PC does all the
   is open (section 14). No access from the public internet by default.
 - No offline cache of server data on the phone (a screen shows what it fetched while open).
 - No relay between computers and no sync of what they hold. The app keeps a pairing for each of
-  several computers and shows one at a time ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md); planned, PH-06: until then it keeps one pairing).
+  several computers and shows one at a time ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 - No biometric lock of the app.
 - No certificate of another authority. With `--tls` the app trusts only the certificate whose
   fingerprint it got from the app link (section 5.9.4, in a build with the pinning module); without
@@ -1172,21 +1172,25 @@ ios`).
 
 ### 6.2 Folder structure and ownership
 
-> **Built in part** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)): PH-03 made the app of eight places. The table
-> below says where it is; the tree after it is what issue #49 made, kept for its history. PH-04 brings the open
-> chat, PH-05 `agents`, `schedules` and `activity`, PH-06 `app-settings` and `computers`. The folders of runs, compare,
-> alphas, datasets, paper and connectors go with PH-05.
+> **Built** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the table says where the app of eight places is. The tree after
+> it is what issue #49 made, kept for its history; of its folders of screens none is left.
 
 | Path in `apps/mobile/` | Holds |
 |---|---|
-| `app/(tabs)/index`, `agents/`, `chat/`, `live`, `activity`, `agents/schedules`, `usage`, `settings/` | one route for each place; `feed` and `/alerts` lead to the Feed and Activity, `computers/` to Settings until PH-06 |
-| `app/(tabs)/{research,runs,paper,connectors,bots}`, `app/{alphas,datasets}` | the pages of before: no place shows them, and a link or a row still opens them |
-| `src/screens/app-shell/` | `places.ts` (the one table of the places that the bar, the rail, More and the links read), the shell, `MoreSheet.tsx` |
+| `app/(tabs)/index`, `agents/`, `chat/`, `live`, `activity`, `agents/schedules`, `usage`, `settings/` | one route for each place, and one for a page of it |
+| `app/(tabs)/computers/`, `app/pair` | the paired computers and the page of each; Pair |
+| `app/+not-found` | every other address: it opens the page that replaced it, else the place it is under, else the Feed |
+| `src/screens/app-shell/` | `places.ts` (the one table of the places that the bar, the rail, More and the links read), the shell, `MoreSheet.tsx`, the computer under a title, and `PerComputer.tsx`, which gives each computer pages of its own |
 | `src/screens/feed/`, `src/screens/chats/` | the Feed with its start sheet; the chats of every agent |
 | `src/screens/chat/` | New chat with its model sheet, and the open chat |
-| `src/screens/shared/` | what several screens use: the list beside its detail, reading again on return, the person's choices |
+| `src/screens/agents/`, `src/screens/schedules/` | the agents, the page of one with its settings, skills, memory and soul, New agent and Build your team; the schedules, one schedule and New schedule |
+| `src/screens/trading-live/`, `src/screens/account-detail/`, `src/screens/trading-shared/` | Live, the page of one account, and Halt with its question |
+| `src/screens/activity/` | the alerts and what the agents did or ask |
+| `src/screens/app-settings/`, `src/screens/computers/`, `src/screens/pair/` | the pages of Settings; the paired computers; pairing |
+| `src/connection/` | the pairings on the device and a link for each computer (6.5, 6.6) |
+| `src/screens/shared/` | what several screens use: the list beside its detail, reading again on return, the person's choices, and `tap.ts`: one press sends one change |
 | `src/prefs/store.ts` | the person's choices, on the device only: the order of the places, the look, the cards of the Feed, what a new chat starts with |
-| `src/api/chats.ts` | the reads of the Feed, Chats and New chat |
+| `src/api/chats.ts`, `src/api/bots.ts`, `src/api/live.ts` | the calls that several screens use; `client.ts` of a screen holds its own |
 | `src/logic/logic.json` | the rules of the app that a wrong result would make unsafe, with their tests |
 | `e2e/` | `runner.ts` (the order of the steps) and one file of steps for each area |
 
@@ -1283,8 +1287,8 @@ export function unwrap<T>(envelope: Envelope<T>): T;   // data, or throws Comman
 
 Mapping of an HTTP response that is not 200: `kind` from the body's `error.kind` when it is one of
 the names above; 422 is `INVALID_REQUEST`; any other status or an unreadable body is `SERVER`
-(with `status`). `fetch` rejecting is `NETWORK`; the timer firing is `TIMEOUT`; the caller's signal is
-`ABORTED`; a 200 whose body is not the expected JSON or NDJSON is `BAD_RESPONSE`.
+(with `status`). `fetch` rejecting is `NETWORK`; the timer firing is `TIMEOUT`, with the
+message "The PC did not answer in time."; the caller's signal is `ABORTED`; a 200 whose body is not the expected JSON or NDJSON is `BAD_RESPONSE`.
 
 `pairing.ts` (functions that take the host and port explicitly, used before a pairing exists):
 
@@ -1326,14 +1330,18 @@ lines, `JSON.parse` each line; a line that is not a JSON object fails the stream
 connection closed before the command finished". The call id is the `call_id` of the first `start`
 event.
 
-### 6.5 Connection store (`src/connection/store.ts`)
+### 6.5 Connection store (`src/connection/store.ts`, `computers.ts`)
 
-> **Planned** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06): one entry for each computer, each in its own secure-store key with its
-> own address, token, device id and certificate fingerprint, and beside them the list of the computers and
-> which one the app shows, which hold no token. The pairing of `vt.pairing.v1` becomes the first entry
-> without pairing again. `clear` ends one entry and leaves the others.
+> **Built** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #1165): the app keeps a pairing for each of several computers. The rules are in
+> `apps/mobile/src/logic/logic.json` (MOVE, KEEP, REVOKE, SWITCH, FORGET, PIN, HALT-R3, HALT-R4) with their tests.
 
-One secure-store key, `vt.pairing.v1`, holding JSON:
+Every value is in the secure store, written with `keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`:
+
+| Key | Holds |
+|---|---|
+| `vt.computer.<n>`, `n` from 0 to 23 | the pairing of one computer, below, with its token |
+| `vt.computers.v1` | the list: one line for each computer, the one the app is on, the entry that is being written (`adding`) and those that have to go (`dropping`). It holds no token |
+| `vt.pairing.v1` | the one pairing of an app from before the list; it is moved (below) and then deleted |
 
 ```ts
 export interface Pairing {
@@ -1341,21 +1349,43 @@ export interface Pairing {
   token: string; deviceId: string; deviceName: string;
   serverName: string; serverVersion: string; homeLabel: string; pairedAt: string;
 }
+
+export interface Line {
+  id: string;                // the same for as long as the computer is in the list, also when it is paired again
+  slot: number | "v1" | null; // its entry; null: its token is not on this device any more
+  device: string; scheme: "http" | "https"; host: string; port: number; fp: string | null;
+  serverName: string; serverVersion: string;
+  name: string | null;       // what this device calls it; null: the computer's own name
+  pairedAt: string;
+  revokedAt: string | null;  // when the computer unpaired this device
+}
 ```
 
-- Written with `keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`.
-- `load(): Promise<Pairing | null>` returns `null` for a missing, unreadable or invalid value (and
-  deletes an invalid one). `save(p)`, `clear()`. Every call is wrapped in try/catch; an error is
-  reported as a `RemoteError("SERVER", "secure storage failed")` without the value.
-- The token is never in React state that is rendered, in AsyncStorage, in a log or in diagnostics.
-  Screens get a `Transport` from the provider, not the token.
+- **Order of the steps.** A new entry is written, read back and compared, then the list names it, and only then is an old
+  entry deleted. The app may end, or a step fail, before and after each of them: the next start has every pairing once and
+  finishes what was left.
+- **The move of the one old pairing.** The first start after the update moves `vt.pairing.v1` into an entry of its own, with
+  the same address, token, device id, fingerprint and date. It sends nothing, and a second start changes nothing.
+- **A store that does not answer is not an empty one.** While nothing can be read, the app says "The pairings cannot be read
+  now", changes nothing and does not ask to pair again. It reads again when the person asks or the app comes back to the front.
+  When only one entry cannot be read, that computer is "Not reachable" and the others work.
+- A line without its entry stays in the list and can be paired again; an entry without a line gets one.
+- **One computer never touches another.** Pairing a computer again renews its own line, after the new pairing is kept, and
+  then `unpair` is sent to it for the old token. Another computer at the same address is another line.
+- At most 16 computers. The next one is refused before a code is sent: "This device keeps at most 16 computers. Forget one of
+  them first."
+- **Forget** deletes the entry first and then calls `unpair` on that computer, once, for as long as it takes to answer or
+  5 s. When the entry cannot be deleted nothing changed, here or there.
+- An error of the store is a `RemoteError` with a text of its own and never the value.
+- The token is never in React state that is rendered, in AsyncStorage, in a log or in diagnostics. Screens get a `Transport`
+  from the provider, not the token. A `Transport` belongs to one computer for its whole life: after a switch the app has
+  another one, and a page that changes something keeps the one of the computer it was opened on.
+- When each computer last answered, with its name and version then, is in AsyncStorage (`vt.computers.seen.v1`).
 
 ### 6.6 Connection state machine (`src/connection/machine.ts`, pure, timers injected)
 
-> **Planned** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06): one state for each computer. A 401 (`UNAUTHORIZED` or `DEVICE_REVOKED`)
-> marks only the computer that answered it, with the date of `revoked_at` when the PC gives one; its entry
-> stays in the list, says so and offers to pair again, and the other computers are not touched. The app shows
-> Pair by itself only when no computer is left.
+> **Built** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #1165): every paired computer has a link of its own (`src/connection/link.ts`) with this
+> machine, its own transport and its own timers. The banner is about the computer the app is on.
 
 | State | Meaning | Banner |
 |---|---|---|
@@ -1364,16 +1394,34 @@ export interface Pairing {
 | `connected` | last `me` or command succeeded | none |
 | `reconnecting` | a transport failure; retries running | "Reconnecting to <server name>..." |
 | `unreachable` | 5 retries in a row failed; retries continue every 30 s | "Cannot reach <server name> at <host>:<port>" with a Retry button |
-| `offline` | the phone has no network (NetInfo `isConnected === false`) | "No network on this phone" |
-| `unauthorized` | a 401 `UNAUTHORIZED` | none: storage is cleared, then `unpaired` with the notice "This phone was unpaired on the PC. Pair it again." |
+| `offline` | the device has no network (NetInfo `isConnected === false`) | "No network on this device" |
+| (ended) | a 401 `UNAUTHORIZED` or `DEVICE_REVOKED`: the link is closed and its token deleted | "<server name> does not accept this device any more" with Pair it again |
+
+**A 401 ends the pairing of the computer that answered it, and of no other.** Its line stays in the list with the date of
+`revoked_at`, or with the present time when the PC gives none, and offers to pair it again. A late 401 for a token that was
+replaced since ends nothing. The app opens Pair by itself, with "This device was unpaired on the computer. Pair it again.",
+only when no computer it can use is left; with another one left the open page stays, without the data of the computer that ended.
+Until that one is paired again or another one is chosen, the banner says it, once: a place shows its title, the Feed its card of the
+computers, and Settings what this device knows by itself. Nothing says that it did not load, and nothing offers to try again. The
+banner offers another computer only when one can be used, and it is not drawn over Pair when Pair says it.
+
+**A switch** turns to the chosen computer at once, before it answered: the name on a page and what stands on it belong to one
+computer at every moment. The open place stays at its address and loads under the new name; the data and the streams of the
+computer before go with the choice, an open question ends and sends nothing, and a follow-up that waits for one computer is
+never sent to another. The line under the title says "Connecting" until the chosen one answers, for at most 5 s; when it did
+not answer by then, the banner says so under its name. A halt on its way ends at the computer it was sent to; when it fails
+after the switch, or after that computer ended the pairing, the page that is open says so with the account and the computer
+until the person dismisses it, and nothing is sent again. A start opens the computer the app was on; one that ended its
+pairing gives way to another one.
 
 | Event | Transition |
 |---|---|
-| app start | pairing stored: `checking`; else `unpaired` |
+| app start, a new pairing | `checking` |
 | `me` or any command succeeds | `connected`; failure count 0 |
 | `NETWORK`, `TIMEOUT` or `SERVER` (5xx) from `me` or any command | `reconnecting`; schedule a retry |
+| `CERTIFICATE` | `unreachable`; no retry by itself (5.9.4) |
 | retry fails, count reaches 5 | `unreachable` |
-| `UNAUTHORIZED` from anything | clear storage, `unauthorized`, then `unpaired` |
+| 401 from anything | the pairing of this computer ends (above) |
 | `FORBIDDEN_COMMAND`, `NOT_FOUND`, `TOO_MANY_CALLS`, a `CommandError` | no change (the screen shows it; 6.8) |
 | NetInfo offline | `offline`; timers stopped |
 | NetInfo online, or app returns to `active` | `checking` at once |
@@ -1403,8 +1451,8 @@ The HTTPS rows win over the host class, so an HTTPS target on a public address h
 encrypted" checkbox. "Valid `fp`" means 64 hex characters after normalization; an HTTPS target
 without one never reaches a badge (it is refused, 5.9.2). A build without the module (Expo Go, jest) never shows "Encrypted, pinned".
 
-The same badge is shown on the confirm step and in Settings; with [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md) (planned, PH-06) on the page of
-each computer, from that computer's own address and fingerprint.
+The same badge is shown on the confirm step and on the page of
+each computer ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)), from that computer's own address and fingerprint.
 
 ### 6.8 States every data screen has
 
@@ -1422,7 +1470,7 @@ person asked for also shows "Updating" after 250 ms, and a poll shows nothing
 scheduled after the previous finished), runs only while the screen is focused and the app is `active`,
 and stops on blur and in the background.
 
-### 6.9 Formatting (`src/features/runs/format.ts`, used by every screen)
+### 6.9 Formatting (`src/screens/shared/format.ts`, used by every screen)
 
 | Kind | Keys | Format |
 |---|---|---|
@@ -1430,29 +1478,18 @@ and stops on blur and in the background.
 | ratio | `sharpe_ratio`, `sortino_ratio`, `calmar_ratio`, `profit_factor`, `avg_win_loss_ratio`, `rank_correlation`, `best_train`, `best_test` | 2 decimals |
 | count | `trades`, `round_trips`, `bars`, `combinations` | integer with thousands separators |
 | money | `equity`, `cash`, `market_value`, `fees_paid`, `value`, `fee`, `pnl` | 2 decimals with thousands separators |
-| time | any ISO string | local time of the phone, `yyyy-MM-dd HH:mm`; the API sends both `2026-11-22T04:59:14Z` and `2026-11-22T04:59:09.381886+00:00`, the parser accepts both |
+| time | any ISO string | local time of the phone with its zone, `yyyy-MM-dd HH:mm UTC+7`; the API sends both `2026-11-22T04:59:14Z` and `2026-11-22T04:59:09.381886+00:00`, the parser accepts both |
 | `null` | any | `-` |
 
 ### 6.10 Screens
 
-> Built ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the
-> tablet and the phone take the design's app shell and narrow screens ([Spec 16](16_WEB_UI.md) section
-> 15), each in `apps/mobile/src/screens/<screen>/`. The screens below keep their argv, data and
-> refresh rules, under the new destinations; the old feature folders for Home, Connectors, Data and
-> Runs are gone.
->
-> In the look of [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md) two things changed: Chat lists the sessions
-> grouped by bot and starts a new one from a sheet with `chat sessions new`, with no harness, model or
-> reasoning picker (6.10.9, [Spec 16](16_WEB_UI.md) section 18.24), and Home shows three figures, not
-> the four of D-134 (Spec 16 section 18.3). Every argv stays within 4.1. The design draws four things
-> the phone has no command for, so the app leaves them out: Home's Jobs running figure (no jobs
-> command), the runs board of Schedules (`bots schedules board` is refused, Spec 32 section 11.1), a
-> market's symbol list (`data markets` is not in the scope) and a search of runs by id (`runs list` has
-> no option for it).
+> Each screen is in `apps/mobile/src/screens/<screen>/`, in the look of [Spec 16](16_WEB_UI.md) section 15. Every argv
+> stays within 4.1. The design draws three things the phone has no command for, so the app leaves them out: the jobs, the runs
+> board of Schedules (`bots schedules board` is refused, Spec 32 section 11.1) and a market's symbol list (`data markets` is not in the
+> scope).
 
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), packages PH-03 to PH-06): the app has the eight places Feed, Agents, Chats, Live,
-> Activity, Schedules, Usage and Settings and starts on the Feed. The notes "Planned" below say what each
-> screen becomes. Until its package is built, a screen is as the rest of its section says.
+> **Built** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the app has the eight places Feed, Agents, Chats, Live, Activity, Schedules, Usage and Settings
+> and starts on the Feed. Usage says "Not available yet": the app does not read `usage summary` yet.
 
 Each screen lists the argv it sends (built by `argv.ts`), the real data it consumes, refresh rules,
 empty text and acceptance criteria. "Real output" examples come from `main` as said at the top.
@@ -1461,20 +1498,20 @@ empty text and acceptance criteria. "Real output" examples come from `main` as s
 
 Section 12.8 specifies this screen: the address and a typed code.
 
-> **Planned** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06): pairing is a sheet over the open place, reached from the list of computers
-> and shown by itself when none is paired. It adds a computer and replaces none, and its check step shows the
-> certificate's fingerprint and "Encrypted, pinned".
+> **Built** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #1165): `/pair` is the page of a device without a computer it can use, and of an opened pairing
+> link. With a computer the app can use, Pair a computer opens the sheet over Computers (`/computers?pair=1`), which adds one
+> and replaces none. Both have the same steps and rules. `/pair` has Back only when a computer can be used.
 
 **A start with no link.** A start from the launcher has no link, and the router then hands
 `+native-intent.tsx` the root address of the app's own scheme, `vtpair:///`, on Android and on iOS. A
 `vtpair://` address with nothing after it but slashes is therefore no pairing link: it goes to `/`, the
-normal start. The connection state (6.6) decides from there: a stored pairing opens Home, no pairing
+normal start. The stored computers (6.5) decide from there: one that can be used opens the Feed, none
 opens an empty Pair form with no error. Every other `vtpair://` address opens Pair with the address
 filled in, from a closed and from a running app, and an invalid one shows the error of 5.7.
 
 #### 6.10.2 Feed (`/(tabs)/index`)
 
-> Built (PH-03, [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the Feed took the place of Home (issues #49, #52, #53). Home, its cards for paper and the
+> Built ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the Feed took the place of Home (issues #49, #52, #53). Home, its cards for paper and the
 > latest runs and its bell are gone: no card of the Feed shows runs, paper or an example figure.
 
 What the app opens on. Each card is a read of its own, so one that fails says so in its place and the others stay.
@@ -1485,10 +1522,10 @@ What the app opens on. Each card is a read of its own, so one that fails says so
 | Alerts | `["alerts", "list", "--unread", "--limit", "3"]` | when the counts of 14.9 change |
 | Live accounts, with Halt | `["connectors", "accounts"]` | every 30 s |
 | Agents | `["bots", "list"]` | every 30 s |
-| Computers | the paired computer and its connection (6.6) | state changes |
+| Computers | the paired computers and the connection of each (6.6) | state changes |
 
 - A card has at most three rows, its count and See all. The order and which cards are shown are the person's choice, kept on
-  the device; the page that changes them comes with PH-06.
+  the device; Settings, Feed changes them (6.10.10).
 - **An older PC** that sends no field `work` (6.10.9) leaves out Waiting for you and Active chats, and one that refuses
   `alerts list` leaves out Alerts. Nothing is shown as empty that could not be read.
 - Every row opens what it names, and its accessible name holds its state and, for an account, Sandbox or Live.
@@ -1500,16 +1537,15 @@ What the app opens on. Each card is a read of its own, so one that fails says so
 
 Tests: `src/screens/feed/__tests__/`, one render test for each of the 18 states, with a PC of today and with an older one.
 
-#### 6.10.3 Runs (`/(tabs)/runs`, issue #52)
+#### 6.10.3 Runs
 
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-05): the app has no Runs screen any more; a link to one says "Open this on the PC".
-> The rows of 4.1 stay for apps of an earlier version.
+Not a screen of the app any more ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a link to a run says "Open this on the PC", and the old
+address leads to the Feed. What follows is the contract of the commands: the PC's page ([Spec 16](16_WEB_UI.md) section
+18.8) reads the same, and an app of an earlier version still sends them, so their rows of 4.1 stay.
 
 Argv: `["runs", "list", "--page", P, "--page-size", "20", ("--alpha", A)?, ("--state", S)?, ("--kind", K)?]`.
-Filters: alpha (names from `["alphas", "list"]`), state (`running`, `succeeded`, `failed`,
-`cancelled`), kind (`backtest`, `optimization`). Infinite list: the next page loads when the end is
-reached and `page * page_size < total`. Pull to refresh reloads page 1. While a loaded run has state
-`running`, page 1 reloads every 10 s. Empty: "No runs match these filters."
+A phone asks for 20 a page. States: `running`, `succeeded`, `failed`, `cancelled`; kinds: `backtest`,
+`optimization`.
 
 Real output (`vt.runs.list.v1`, one item, `request`, `metrics` and `diagnostics` cut):
 
@@ -1545,27 +1581,17 @@ Backtest `metrics` keys (real): `total_return`, `cagr`, `annual_volatility`, `sh
 (real): `combinations`, `in_sample_only`, `rank_correlation`, `best_train`, `best_test`,
 `test_percentile_of_best`, `warning`, `objective`, `split_time`. Any value may be `null`.
 
-Acceptance:
-- [ ] Paging loads page 2 only when `1 * 20 < total`, and stops at the last page (mocked transport).
-- [ ] Changing a filter reloads from page 1 with exactly the argv above.
-- [ ] Polling every 10 s runs only while a `running` run is loaded and the screen is focused.
+#### 6.10.4 Run detail
 
-#### 6.10.4 Run detail (`/(tabs)/runs/[id]`, issue #52)
-
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-05): the app has no run detail any more; a link to one says "Open this on the PC".
-> The rows of 4.1 stay for apps of an earlier version.
+Not a screen of the app any more ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a link to a run says "Open this on the PC", and the old
+address leads to the Feed. What follows is the contract of the commands: the PC's page ([Spec 16](16_WEB_UI.md) section
+18.9) reads the same, and an app of an earlier version still sends them, so their rows of 4.1 stay.
 
 Argv: `["runs", "show", "--", id]` (`vt.runs.show.v1`, `data.run` is a `Run`). Backtest:
 `["runs", "series", "--what", "equity", "--max-points", "400", "--", id]` and trades pages
 `["runs", "series", "--what", "trades", "--page", P, "--page-size", "50", "--", id]`. Optimization:
 `["runs", "steps", "--page", P, "--page-size", "25", "--", id]` (an optimization has no equity
-table: `runs series` answers `ALPHA_NOT_FOUND` "run 'o_...' has no 'equity' table"). Refresh every
-10 s while `state === "running"`.
-
-Metrics grid: backtest `total_return`, `cagr`, `sharpe_ratio`, `sortino_ratio`, `max_drawdown`,
-`calmar_ratio`, `win_rate`, `profit_factor`, `trades`, `fees_paid`; optimization `objective`,
-`combinations`, `best_train`, `best_test`, `rank_correlation`, `split_time` and `warning` as a
-warning line. `error` (a failed run) is shown above the grid.
+table: `runs series` answers `ALPHA_NOT_FOUND` "run 'o_...' has no 'equity' table").
 
 Real output, equity (`vt.runs.series.v1`, `--max-points 5`; columns cut to two values each):
 
@@ -1579,7 +1605,7 @@ Real output, equity (`vt.runs.series.v1`, `--max-points 5`; columns cut to two v
 
 The server keeps the first, last, minimum and maximum row of each bucket, so it returns up to about
 `max_points + 4` rows (400 gave 338 rows for 1 500 bars), and returns **every** row when
-`max_points < 4`. The app always sends 400.
+`max_points < 4`. A phone sends 400.
 
 Real output, trades:
 
@@ -1612,28 +1638,13 @@ export interface Step { index: number; params: Record<string, unknown>; train: n
 export interface StepsPage { total: number; page: number; page_size: number; objective: string; steps: Step[] }
 ```
 
-Chart (`LineChart` on `react-native-svg`, math in `chart.ts`): x proportional to time; y from the
-minimum to the maximum with 5 % padding (equal values: plus or minus 1 % of the value, or plus or
-minus 1 when the value is 0). Equity on top, drawdown below it as an area from 0 down. Points with
-`null` break the line. Before drawing, `chart.ts` reduces the points to at most twice the chart
-width in pixels with the same per-bucket min/max rule as the server. Touch scrub: the nearest point
-by x shows its date, equity and drawdown; releasing hides it. Accessibility label: "Equity from
-<first date> to <last date>, start <v0>, end <vN>, lowest drawdown <min>".
+#### 6.10.5 Compare
 
-Acceptance:
-- [ ] `chart.ts` unit tests: scaling (including all-equal and single-point series), the reduction
-  keeps first, last, min and max of each bucket, scrub maps an x to the nearest index.
-- [ ] A backtest shows metrics, chart and trades; trades page 2 loads `--page 2`.
-- [ ] An optimization shows the steps table and no chart, and never calls `runs series`.
-- [ ] A failed run shows its `error` text.
+Not a screen of the app any more ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a link to a comparison says "Open this on the PC", and the old
+address leads to the Feed. What follows is the contract of the commands: the PC's page ([Spec 16](16_WEB_UI.md) section
+18.10) reads the same, and an app of an earlier version still sends them, so their rows of 4.1 stay.
 
-#### 6.10.5 Compare (`/(tabs)/runs/compare`, issue #52, optional in v1)
-
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-05): the app has no Compare screen any more; a link to one says "Open this on the PC".
-> The rows of 4.1 stay for apps of an earlier version.
-
-Selecting two runs in the list (long press) opens Compare: `["runs", "compare", "--max-points",
-"400", "--", id1, id2]`.
+Argv: `["runs", "compare", "--max-points", "400", "--", id1, id2]`.
 
 Real output (`vt.runs.compare.v1`, metrics cut to two keys):
 
@@ -1645,16 +1656,14 @@ Real output (`vt.runs.compare.v1`, metrics cut to two keys):
             "r_1d0b8483":{"total_return":-0.07022193591207893,"sharpe_ratio":-1.616187426901234}}}}
 ```
 
-Acceptance: [ ] two curves on one chart and a metrics table with one column per run.
+#### 6.10.6 Alphas
 
-#### 6.10.6 Alphas (`/alphas`, `/alphas/[name]`, issue #52)
-
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-05): the app has no alpha screens any more; a link to one says "Open this on the PC".
-> The rows of 4.1 stay for apps of an earlier version.
+Not a screen of the app any more ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a link to an alpha says "Open this on the PC", and the old
+address leads to the Feed. What follows is the contract of the commands: the PC's page ([Spec 16](16_WEB_UI.md) section
+18.4) reads the same, and an app of an earlier version still sends them, so their rows of 4.1 stay.
 
 List: `["alphas", "library"]`. Detail: `["alphas", "show", "--", name]` and
-`["alphas", "source", "--", name]`. A button "Runs of this alpha" opens Runs filtered by
-`--alpha name`. Refresh on focus. Empty: "No alphas in this home."
+`["alphas", "source", "--", name]`.
 
 Real output (`vt.alphas.library.v1`, one item):
 
@@ -1693,23 +1702,17 @@ export interface AlphaShow { name: string; description: string; file: string; so
 export interface AlphaSource { name: string; source: string }
 ```
 
-The app shows the file name only (the last path component of `file`), never the full path.
+A page shows the file name only (the last path component of `file`), never the full path.
 
-Acceptance:
-- [ ] The list shows name, description, runs, Sharpe and total return; an alpha with `error` shows
-  an "Import error" badge and the text.
-- [ ] Source renders in a monospace, horizontally scrollable, read-only view with a Copy button
-  (`expo-clipboard`); no edit control exists.
+#### 6.10.7 Datasets
 
-#### 6.10.7 Datasets (`/datasets`, `/datasets/[id]`, issue #52)
-
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-05): the app has no dataset screens any more; a link to one says "Open this on the PC".
-> The rows of 4.1 stay for apps of an earlier version.
+Not a screen of the app any more ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a link to a dataset says "Open this on the PC", and the old
+address leads to the Feed. What follows is the contract of the commands: the PC's page ([Spec 16](16_WEB_UI.md) section
+18.12) reads the same, and an app of an earlier version still sends them, so their rows of 4.1 stay.
 
 List: `["data", "list"]`. Detail: `["data", "show", "--", id]`, preview
-`["data", "preview", "--limit", "50", ("--symbol", S)?, "--", id]` (symbol picker from `symbols`),
-stats `["data", "stats", "--", id]` (30 s timeout). Refresh on focus. Empty: "No datasets in this
-home."
+`["data", "preview", "--limit", "50", ("--symbol", S)?, "--", id]`, stats
+`["data", "stats", "--", id]` (30 s timeout).
 
 Real output (`vt.data.list.v1` item; `vt.data.show.v1` adds `columns` and `recipe`):
 
@@ -1766,22 +1769,17 @@ export interface SymbolStats { symbol: string; rows: number; start: string; end:
 export interface DataStats { dataset: string; rows: number; columns: ColumnStats[]; per_symbol: SymbolStats[] }
 ```
 
-Acceptance:
-- [ ] The list shows id, interval, symbol count, date range, rows and an "invalid" badge when
-  `valid` is false.
-- [ ] Preview renders a horizontally scrollable table; choosing a symbol re-sends with `--symbol`.
-- [ ] A missing dataset (`DATA_ERROR`) shows the error state with the CLI message.
+#### 6.10.8 Paper
 
-#### 6.10.8 Paper (`/(tabs)/paper`, issue #53)
+Not a screen of the app any more ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a link to the paper session says "Open this on the PC", and the old
+address leads to Live. What follows is the contract of the commands: the PC's page ([Spec 16](16_WEB_UI.md) section
+18.17) reads the same, and an app of an earlier version still sends them, so their rows of 4.1 stay.
 
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-05): the app has no Paper screen, and so no pause, resume and stop any more; a link to one says "Open this on the PC".
-> The rows of 4.1 stay for apps of an earlier version.
+The app shows no paper session, and so has no pause, resume and stop.
 
-Argv: status `["paper", "status"]` every 3 s; the selected table tab
-`["paper", "table", "--limit", "50", "--", T]` with `T` in `fills`, `decisions`, `events` every 3 s;
-the equity chart `["paper", "table", "--limit", "300", "--", "equity"]` every 15 s. Controls:
+Argv: status `["paper", "status"]`; a table `["paper", "table", "--limit", "50", "--", T]` with `T` in `fills`,
+`decisions`, `events`; the equity `["paper", "table", "--limit", "300", "--", "equity"]`. Controls:
 `["paper", "pause"]`, `["paper", "resume"]`, `["paper", "stop"]`, `["paper", "stop", "--flatten"]`.
-Polling follows 6.8 (focused and `active` only, no overlap).
 
 Real output (`vt.paper.status.v1`; `vt.paper.control.v1` has the same `data` shape; events cut to
 one):
@@ -1798,7 +1796,7 @@ one):
  "events":[{"at":"2026-11-22T05:00:15Z","code":"CONTROL_PAUSED","details":{"flatten":false,"by":"cli"}}]}}
 ```
 
-Real output (`vt.paper.table.v1`, `--limit 2`; rows come oldest first, the app shows newest first):
+Real output (`vt.paper.table.v1`, `--limit 2`; rows come oldest first):
 
 ```json
 {"name":"equity","columns":{"datetime":["2024-03-03T11:00:00Z","2024-03-03T12:00:00Z"],"cash":[16.955892331393045,16.955892331393045],
@@ -1828,32 +1826,8 @@ export interface PaperStatus { session: PaperSession | null; control_state: Cont
 export interface PaperTable { name: "equity" | "fills" | "decisions" | "events"; columns: Columns }
 ```
 
-There are no "open orders" in paper trading: orders fill on the next bar, so the screen shows
-positions, fills, decisions and events. Per position the app derives mark price
-`market_value / qty` and unrealized P&L `market_value - qty * avg_price`.
-
-States:
-
-| Case | Detection | Shows |
-|---|---|---|
-| no session | `CommandError` code `PAPER_ERROR` from `paper status` | "No paper session on the PC. Start one at the PC with: vth paper start" |
-| stale | `control_state === "running"` and phone time minus `last_bar` is more than 3 bar lengths (`interval`: `1m` 60 s, `5m` 300, `15m` 900, `30m` 1800, `60m` 3600, `120m` 7200, `240m` 14400, `1d` 86400; unknown: 3600) | amber badge "No new bar since <last_bar>"; the PC loop may have stopped |
-| waiting | `last_bar === null` | "Waiting for the first bar" |
-| stopping | `control_state === "stopped"` and `stop_file === true` | "Stop requested" (plus "positions will be closed" when `flatten_on_stop`) |
-| forbidden, offline | 6.8 | |
-
-Controls (buttons shown by state): Pause when `running`; Resume when `paused`; Stop and "Stop and
-close positions" when `running` or `paused`. Each opens a confirm dialog that names the action, the
-session id and the alpha, for example "Stop paper session p_406287ca (mom_demo)? The loop on the PC
-stops on its next bar." and "Stop paper session p_406287ca (mom_demo) and close all its positions at
-the next bar?". The returned envelope's `data` replaces the shown status at once.
-
-Acceptance:
-- [ ] Fake timers: status polls every 3 s while focused and active; nothing is sent while blurred or
-  in the background; polling resumes on focus; a slow response delays the next poll (no overlap).
-- [ ] Each control sends exactly its argv only after confirm; cancel sends nothing.
-- [ ] The no-session, stale, waiting and stopping states render from fixtures built from the real
-  output above.
+There are no "open orders" in paper trading: orders fill on the next bar. Without a session `paper status` answers
+`PAPER_ERROR`.
 
 #### 6.10.9 Chat (`/(tabs)/chat`, `/(tabs)/chat/[session]`, issue #54)
 
@@ -1998,30 +1972,44 @@ Acceptance:
 - [ ] Two quick taps on Renew Home renew once, with `--if-home`; a refusal shows the PC's message.
 - [ ] No row shows a command line or a file path of a tool call that has both.
 
-#### 6.10.10 Settings (`/(tabs)/settings`, issue #55)
+#### 6.10.10 Settings and Computers (`/settings`, `/computers`, issues #55 and #1165)
 
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06): Settings has nine pages (Appearance, Tabs, Feed cards, Agent view,
-> New chat, Voice, Notifications, Troubleshooting, About), and Computers lists every paired computer with its
-> state, how many chats work or wait there, Pair and Forget. Forget calls `unpair` there when the computer
-> answers and ends that entry alone. A setting nothing serves yet says "Not available yet" and cannot be
-> pressed.
+> **Built** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #1165). It replaces the one Settings page of issue #55.
 
-Shows: server name, `host:port`, badge, server version (`["version"]`: `{"version":"0.1.0",
-"engine":"0.1.0","python":"3.12.3"}` real output), device name and id, scope, paired date (`me`
-`created`), app version, theme (System, Light, Dark; AsyncStorage `vt.theme`). Actions: "Copy
-diagnostics", "Pair with another PC" (opens Pair; 6.10.1 replacement rule), "Unpair this phone"
-(confirm; `POST /api/v1/remote/unpair`, then clear storage even if the call failed, then Pair).
+Settings is a list with a page for each subject (`/settings/<page>`); on a tablet in landscape the list stays beside the page.
+Reset everything puts every choice back and keeps the computers, the chats and the language. The choices are on the device
+only, in AsyncStorage (`vt.app.v1`; the language in `vt-mobile-locale`), and take effect at once.
+
+| Page | Holds |
+|---|---|
+| Appearance (`appearance`) | theme (Auto, Light, Dark), accent, text size, the space of the lists and the language, with a preview. A row is never under 44 pt |
+| Tabs (`tabs`) | the order of the places; Feed stays first |
+| Feed cards (`feed`) | which cards the Feed shows and their order |
+| Agent view (`agent-view`) | what a tap on an agent opens first: its chats or its settings |
+| New chats (`new-chat`) | the agent and the model a new chat starts with; a choice the computer does not have is named, and the chat starts without it |
+| Voice, Notifications, Example fund (`voice`, `notifications`, `example-fund`) | what nothing serves to a phone yet: named, "Not available yet", and not pressable |
+| Troubleshooting (`troubleshooting`) | the state of the computer, Check the connection, Copy diagnostics, Reset everything |
+| About (`about`) | this device on the computer, the versions there, Check for updates and Install (`update check`, `update install`), and the version and update of the app |
+
+A link of the web's `/settings?tab=` opens the page with the same subject.
+
+**Computers** lists every paired computer with its state (Connected, Connecting, Reconnecting, Not reachable, Unpaired there), how
+many chats wait or work there, how it is reached, and since when it is away. The line under a title opens the same list as a
+sheet to switch. The page of a computer (`/computers/<id>`) has Use this computer, the address, what protects the way to it
+(6.7), when it last answered, the date of the pairing, its version, Rename and Forget. A name given here is only on this device. Two
+computers with one name show their address too. An ended pairing says "This device was unpaired there on <date>" with Pair it
+again. Forget asks first and says that everything on the computer keeps running.
 
 Diagnostics text (`diagnostics.ts`), one `key: value` per line: app version, platform and OS
-version, connection state, server name, `host:port`, address class, device id, server version, and
-the last 10 errors as `time kind code command` (command path only). It never contains the token,
-a pairing code, argv values or chat text.
+version, connection state, and of the computer the app is on: server name, `host:port`, address class, device id, server
+version, and the last 10 errors as `time kind code command` (command path only). It never contains the token,
+a pairing code, argv values or chat text, and nothing of another computer.
 
 Acceptance:
-- [ ] Unpair clears secure storage and shows Pair, also when the server is unreachable.
-- [ ] A test builds diagnostics after a pairing, a chat send and a failed pair, and asserts the
+- [x] Forget deletes the entry in the secure store, also when the computer is unreachable, and leaves the others.
+- [x] A test builds diagnostics after a pairing, a chat send and a failed pair, and asserts the
   token, the code and the chat text do not occur in it.
-- [ ] Theme persists across a restart (mocked AsyncStorage).
+- [x] Every choice persists across a restart (mocked AsyncStorage).
 
 ### 6.11 Chat streaming events and the reducer (`src/screens/chat/reducer.ts`)
 
@@ -2112,7 +2100,7 @@ word, and bottom sheets for the menu, the pickers and the confirmations.
 | A paired phone, or a stolen token, halts a live account (`connectors halt`, 13.2, [D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | the row takes one account and `--reason` and writes that account's halt file through `ConnectorService.halt` ([Spec 33](33_LIVE_CONNECTORS.md) D8): it makes no venue call, moves no money and changes no guard, cap, send journal or audit; `resume`, `enable`, `disable`, `add`, `auth`, `remove`, `submit` and `cancel` stay in `REFUSED`, so trading starts again only at the PC; one audit line per call (3.10); the halt raises the alert `live_halted` (14.2), which a device that sends `alerts list` reads, and no other party; a halt whose alert cannot be written is still done. The answer is the change document with the redacted account view, never a field value | `tests/python/test_remote_scopes.py` (the row; `resume` refused), `tests/python/test_alerts_live.py` (a halt through the gateway writes the halt file and one alert; a submit after it is `CONNECTOR_HALTED`) |
 | Something stays after a revoke: a phone, or a stolen token, made or changed an agent, its soul or a schedule | revoking ends the phone, not what it made; so the rows are narrow (4.1): no command, no secret, no harness argument, no platform access, no `--purge`; the remote log has the device and the command, the bots' log the target and the origin `remote`; a deleted agent is in the trash of the PC. **Stated gap:** neither log alone names device and target together, and a phone chat can already change these files through the agent program it runs | `tests/python/test_remote_scopes.py`, `tests/api/test_remote_audit.py` (one line in each log for each change, no typed text) |
 | A schedule added from a phone spends money on a model for as long as it exists | at most 20 schedules a bot and 200 a home, no interval under 5 minutes; the app asks above 24 runs a day; pause all stops every one. The server sets no lower limit for a phone than for the person at the PC | `tests/api/test_remote_gateway.py`; mobile: the question at 288 runs a day |
-| A Halt, or another change, reaches the wrong one of several computers ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md); planned, PH-06) | every change goes through the pairing of the computer its row came from, and no computer forwards to another; the Halt question names the computer when more than one is paired | mobile (PH-06): two computers with the same account key, and the halt reaches only the named one |
+| A Halt, or another change, reaches the wrong one of several computers ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | every change goes through the pairing of the computer its row came from, and no computer forwards to another; the Halt question names the computer when more than one is paired | mobile: `src/screens/shared/__tests__/twoComputers.test.tsx` (each change of a page goes to the computer the page was opened on), the rules HALT-R3 and PHA-R5; `make mobile-e2e`: the same account key and the same agent on two servers, and Halt and Delete reach only the named one |
 | Replay of a pairing request | a code is redeemed once in a transaction | `tests/python/test_remote_store.py::test_code_is_single_use`, `::test_concurrent_redeem_gives_one_device` |
 | Replay of API requests with a sniffed token | same as a stolen token; a VPN prevents the sniffing (TLS mode only when the phone trusts the certificate, 5.9.3) | as above |
 | Reverse proxy or VPN serve tool making requests look local | no loopback exemption; uvicorn `proxy_headers=False`, so `X-Forwarded-For` is ignored for the rate limit and the audit | `tests/api/test_remote_auth.py::test_loopback_needs_a_token`, `::test_forwarded_for_is_ignored` |
@@ -2176,10 +2164,16 @@ The desktop allow-list file holds the four `remote` commands (12.5), so the expo
    slow `chat send`, cancels after the first delta and checks `cancelled` then `CANCELLED`; runs
    `["backtest", "--alpha", "x"]` and checks 403 `FORBIDDEN_COMMAND`; prints its device id.
 6. `vth remote revoke <id> --home H`; the runner calls `me` and checks 401 `UNAUTHORIZED`.
-   PH-01, PH-02, PH-07 and PH-08 add their steps before the revoke: a chat that is held open reads
-   `working` and then `done`, the activity list is read and marked, an agent is made, changed and deleted,
-   its soul is written and a schedule is added, and what stays at the PC is refused with 403
-   ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)). PH-06 adds a second loopback server: one is revoked and the other still works.
+   Before the revoke: a chat that is held open reads `working` and then `done` (`chat_held`), a call without its phone runs
+   on (`chat_detached`), a search finds the chat (`chat_search`), Home is renewed once (`chat_home`), the activity list is
+   read and marked (`activity: list ok`, `activity: read ok`), an agent is made, renamed, opened and deleted (`bots: create ok`,
+   `edit ok`, `page ok`, `delete ok`), its soul is written (`soul: set ok`) and a schedule is previewed and added
+   (`schedules: preview ok`, `add ok`). What stays at the PC is refused with 403: a deletion for good, a command schedule, the
+   deletion of a schedule, starting an account ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+   A second loopback server is a second PC of the same phone ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)). The app moves the one pairing it had
+   and pairs with the second one (`two_computers`). A Halt whose question was opened on the first PC reaches the first one
+   alone after the app turned to the second (`halt_of_two`), and so does the Delete of an agent that both have
+   (`agent_of_two`). When the first PC revokes the phone, the second one still answers and halts its own account (`revoked_of_two`).
 7. Stop the server; check `server.json` is gone; check `audit.log` has lines and contains neither
    the token nor the chat text. Any failure exits non-zero.
 
@@ -2467,7 +2461,7 @@ of #153). Each is medium.
 > Built ([D-109](24_DECISIONS_AND_OPEN_QUESTIONS.md)), except the web UI's parts: the Devices screen of
 > 12.7 and the `/pair` address of the web UI (12.6, 12.9).
 >
-> Amended by [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md) (planned, PH-06): a phone pairs with several computers. Pairing with another one adds it
+> Amended by [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md): a phone pairs with several computers. Pairing with another one adds it
 > and ends no other pairing; each PC still knows only its own devices, and nothing here changes at the PC.
 
 ### 12.1 Goal
@@ -2689,61 +2683,64 @@ A public or `any` address shows the red "not encrypted" line of 6.7 under the li
 
 ### 12.8 Pair screen (S-30, tablet and phone)
 
-> **Planned** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-06): a sheet that adds a computer. `replaces` goes, and with it the replace notice;
-> a computer that is paired already is paired again in its own entry. The error says why a code failed, from
-> `details.answer` and `details.tries_left` (3.3): wrong, with the tries left, used, or expired. The check
-> step compares the certificate the PC presents with the fingerprint before anything is sent (5.9.4).
+> **Built** ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #1165): the page and the sheet Pair a computer add a computer. The state is
+> `src/features/pair/state.ts`, the texts of the errors `src/features/pair/words.ts`.
 
-Paths in: the Pair tab or button (empty form); the app link from the pair page or a message
-(`+native-intent.tsx`, address prefilled, as built); Settings, Pair with another PC (6.10.10).
+Paths in: a start without a usable computer (empty form); the app link from the pair page or a message
+(`+native-intent.tsx`, address prefilled); Pair a computer and Pair it again in Computers (6.10.10).
 
 ```ts
 type PairStep = "enter" | "confirm" | "pairing" | "paired" | "error";
 
-interface PairScreenState {
+interface PairState {
   step: PairStep;
   address_text: string;                     // as typed, or the prefilled app link
   target: { scheme: "http" | "https"; host: string; port: number; name: string | null;
             fp: string | null; address_class: "loopback" | "vpn" | "lan" | "name" | "public" } | null;
   code: string;                             // as typed; shown ABCD-EFGH
   device_name: string;                      // prefilled from the device, 1 to 64 characters
-  replaces: string | null;                  // the server name of the pairing this replaces
   public_ack: boolean;                      // the "not encrypted" tick of a public address
-  error: { kind: "BAD_ADDRESS" | "HTTPS_NO_FP" | "PAIR_CODE_INVALID" | "PAIR_RATE_LIMITED"
-                 | "NETWORK" | "TIMEOUT" | "VALIDATION";
-           message: string; retry_after: number | null } | null;
+  fp_confirmed: boolean;                    // the fingerprint tick of an encrypted link (5.9.2)
+  error: { kind: "BAD_ADDRESS" | "HTTPS_NO_FP"; link?: boolean }
+       | { kind: "CODE"; answer: "wrong" | "used" | "expired" | null; triesLeft: number | null }
+       | { kind: "UNREACHABLE" | "CERTIFICATE" }
+       | { kind: "REFUSED" | "FAILED"; message: string } | null;
+  lock: { address: string; seconds: number } | null;   // after PAIR_RATE_LIMITED, for that address
+  slow: boolean;                            // no answer for a while
+  paired: { id: string; name: string } | null;
 }
-```
-
-```json
-{"step": "confirm", "address_text": "http://100.101.102.103:8765/pair",
- "target": {"scheme": "http", "host": "100.101.102.103", "port": 8765, "name": null, "fp": null, "address_class": "vpn"},
- "code": "ABCD-EFGH", "device_name": "Alex's phone", "replaces": null, "public_ack": false, "error": null}
 ```
 
 ```json
 {"step": "error", "address_text": "100.101.102.103:8765",
  "target": {"scheme": "http", "host": "100.101.102.103", "port": 8765, "name": null, "fp": null, "address_class": "vpn"},
- "code": "ABCD-EFGX", "device_name": "Alex's phone", "replaces": null, "public_ack": false,
- "error": {"kind": "PAIR_CODE_INVALID", "message": "The code is wrong, used or expired. Make a new one on the PC.", "retry_after": null}}
+ "code": "", "device_name": "Alex's phone", "public_ack": false, "fp_confirmed": false,
+ "error": {"kind": "CODE", "answer": "wrong", "triesLeft": 3}, "lock": null, "slow": false, "paired": null}
 ```
 
 | State | Shows |
 |---|---|
-| empty (`enter`) | two fields, "Address shown on your PC" and "Code", the device name, and Next |
-| `confirm` | the server name (or the host), `host:port`, the badge, "Check that this is the address on your PC", the device name, the replace notice when a pairing exists, and Pair |
-| loading (`pairing`) | Pair shows a spinner; the fields are locked |
-| error | the message of the table below under the field it concerns; the code field is cleared on `PAIR_CODE_INVALID` |
-| full (`paired`) | Home |
+| empty (`enter`) | the address, the code, and Next; the page also asks the name of the device here |
+| `confirm` | the server name of the link, `host:port`, the badge (6.7), the ticks a public address or an encrypted link needs, the name of the device, and Pair. A computer at this address that is paired already is named: "It is paired already, as <name>. The new pairing takes its place." |
+| loading (`pairing`) | a spinner and, after a while, "Still working..."; the sheet has Cancel, which stops the wait. The request is sent once and waits at most 30 s |
+| error | the message of the table below; the code field is cleared after a code that did not work |
+| full (`paired`) | the page: "Paired with <name>" and Open the Feed; the sheet: Use it now, and Done, which keeps the app where it is |
 
 | Error | Text |
 |---|---|
-| `BAD_ADDRESS` | "This is not the address shown on your PC" |
-| `HTTPS_NO_FP` | "Open the link from the PC's pair page so the app gets the certificate fingerprint" |
-| `PAIR_CODE_INVALID` | "The code is wrong, used or expired. Make a new one on the PC." |
-| `PAIR_RATE_LIMITED` | "Too many wrong codes. Try again in N s." with a countdown; Pair is disabled until 0 |
-| `NETWORK`, `TIMEOUT` | "Cannot reach HOST:PORT. Is `vth serve --remote` running, and is this phone on the same network or VPN?" |
-| `VALIDATION` | the server's message (422) |
+| `BAD_ADDRESS` | "This is not the address the computer shows"; from an opened link "This is not a pairing link of Vector Trading" |
+| `HTTPS_NO_FP` | "Open the link from the computer's pair page so the app gets the certificate fingerprint" |
+| `CODE`, wrong | "This code is wrong. Check it on the computer and type it again. N tries left." (no count when the PC gives none) |
+| `CODE`, used | "This code was used already. Make a new one on the computer." |
+| `CODE`, expired | "This code has expired. Make a new one on the computer." |
+| `CODE`, the PC does not say which | "The code is wrong, used or expired. Make a new one on the computer." |
+| `PAIR_RATE_LIMITED` | "Too many wrong codes" with "Try again in N s." counted down; Pair is disabled until 0, for that address |
+| `UNREACHABLE` (`NETWORK`, `TIMEOUT`) | "Cannot reach HOST:PORT." with "Check that the computer is on and awake, that Vector Trading runs there, and that this device is on the same network or VPN." |
+| `CERTIFICATE` | "This is not the computer of the link" with "It showed another certificate, so the code was not sent. Make a new link on the computer and open it here." |
+| `REFUSED` | "The computer did not accept the pairing" with the server's message (422, 5xx) |
+| `FAILED` | "The pairing did not finish" with the reason on the device, such as a pairing that could not be kept |
+
+The reasons of a code come from `details.answer` and `details.tries_left` (3.3). No text names how long a code lasts.
 
 Nothing is sent before the person confirms; the code goes only to the confirmed host and port, and
 the app never follows a redirect (as today).
@@ -2818,7 +2815,7 @@ the app never follows a redirect (as today).
 
 ### 13.1 Layout
 
-> Built (PH-03, [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): it replaced the five destinations, the bell, the system menu and the chat side panel
+> Built ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): it replaced the five destinations, the bell, the system menu and the chat side panel
 > of [D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md) and [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md).
 
 The app has eight places: Feed, Agents, Chats, Live, Activity, Schedules, Usage and Settings. Feed is always first; the person
@@ -2828,7 +2825,9 @@ section 15):
 - **Below 700 points** a bottom bar shows the first four places and More, a sheet that lists every place. A name opens its
   place, and dragging or the buttons up and down change the order; Reset the order puts the first one back.
 - **From 700 points** a side rail shows all eight, with Arrange at its foot, which opens the same sheet.
-- **From 1 100 points**, a tablet in landscape, the list of chats and the open chat stand side by side.
+- **From 1 100 points**, a tablet in landscape, a list and what is open in it stand side by side; for Agents from 700 points.
+- **Turning the device** keeps the list, what is open in it and every open sheet, with what was typed. A question of Halt stays
+  open and sends nothing; a halt on its way is not sent again, and its failure is told in the same sheet.
 
 No badge stands on the bar or the rail. The computer the app is on, with its connection as a dot and a word, stands under every
 title and leads to the computers. Plugins and the pages that only the PC has are never a place, and an address the app does not
@@ -2857,10 +2856,12 @@ One new row in the allow-list of 4.1, added with the code by the card that build
   the PC still works while halted; an execution run stops at the halt and lists its resting orders
   without cancelling them ([Spec 35](35_EXECUTION_MODEL.md)).
 - The app asks first ("Halt `binance:main`? New orders stop until someone resumes it on the PC.")
+- No tap that began before the question stood still, or within 500 ms after it opened (the time of a double tap), halts. The same
+  holds for whatever a question or a sheet of the app changes: a button, a choice that counts at once, the order of the places.
   and sends `--reason "halted from <device name>"`. It sends the halt once: when no answer comes the app says
   that the halt is not confirmed and offers it again.
 - With more than one computer paired the question names the computer too, and the halt goes only to the
-  computer its row came from ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md); planned, PH-06).
+  computer its row came from ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 - Threat: a stolen token can halt trading but not trade, move money or resume; revoke the device and
   resume at the PC. One audit line per call (3.10).
 - The halt raises `live_halted` once: halting an account that is already halted raises nothing, and a
@@ -2875,35 +2876,17 @@ One new row in the allow-list of 4.1, added with the code by the card that build
 |---|---|---|
 | S-02 App shell | `/(tabs)` | 13.1 and Spec 16 section 18.2; 6.6 and 6.7 here |
 | S-03 Feed | `/(tabs)/index` | 6.10.2 and Spec 16 section 18.3 |
-| S-04, S-05 Alphas | `/alphas`, `/alphas/[name]` | 6.10.6 |
-| S-08, S-09, S-10 Runs | `/(tabs)/runs`, `/(tabs)/runs/[id]`, `/(tabs)/runs/compare` | 6.10.3 to 6.10.5 |
-| S-12, S-13 Datasets | `/datasets`, `/datasets/[id]` | 6.10.7 |
-| S-17 Paper | `/(tabs)/paper` | 6.10.8 |
 | S-43 Live | `/(tabs)/live` | Spec 16 section 18.40, with the halt of 13.2 |
-| S-18, S-19 Connectors and account | `/(tabs)/connectors` | Spec 16 sections 18.18 and 18.19, with the halt of 13.2 |
-| S-21 to S-23 Agents and schedules | `/(tabs)/agents`, `/(tabs)/agents/[id]`, `/(tabs)/bots/[id]/schedules` | Spec 16 sections 18.21 to 18.23 |
+| S-19 One account | `/(tabs)/live?account=KEY` | Spec 16 section 18.19, with the halt of 13.2 |
+| S-21 to S-23 Agents and schedules | `/(tabs)/agents`, `/(tabs)/agents/[id]`, `/(tabs)/agents/schedules` | Spec 16 sections 18.21 to 18.23, Spec 32 section 11 |
 | S-24 Chats, New chat, one chat | `/(tabs)/chat`, `/(tabs)/chat?new=1`, `/(tabs)/chat/[session]` | 6.10.9 and 6.11, and Spec 16 section 18.24 |
 | S-30 Pair | `/pair` | 12.8 |
-| S-31 Settings | `/(tabs)/settings` | 6.10.10 and Spec 16 section 18.28 |
-| S-37 Alerts | `/(tabs)/activity`; `/alerts` leads there | 14.9 and 14.10, and Spec 16 section 18.34 |
+| S-31 Settings and Computers | `/(tabs)/settings`, `/(tabs)/settings/[page]`, `/(tabs)/computers`, `/(tabs)/computers/[id]` | 6.10.10 and Spec 16 section 18.28 |
+| S-37 Activity | `/(tabs)/activity`; `/alerts` leads there | `activity list`, `activity read`: 14.9, 14.10 and 14.14, and Spec 16 section 18.34 |
+| S-49 Usage | `/(tabs)/usage` | none yet: it says "Not available yet" |
 
-**Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the places, their data and the package that builds each. PH-03 is
-built. Until PH-05 the other places show the screens of before: Agents the list of bots, Activity the alerts,
-Schedules a line that leads to the agents, Usage that it is not available yet.
-
-| Place | App route | Data | Package |
-|---|---|---|---|
-| Feed | `/(tabs)` | 6.10.2 | PH-03 |
-| Agents, with an agent's page and settings | `/(tabs)/agents` | `bots list`, `bots show` and the agent rows of 4.1 ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | PH-05 |
-| Chats, New chat, one chat | `/(tabs)/chat` | 6.10.9 and 6.11 | PH-03, PH-04 |
-| Live and one account, with the halt of 13.2 | `/(tabs)/live` | Spec 16 sections 18.19 and 18.40; it is always there, without an account it says "No account yet" | PH-05 |
-| Activity | `/(tabs)/activity` | `activity list`, `activity read` | PH-05 |
-| Schedules | `/(tabs)/schedules` | the schedule rows of 4.1; one that runs a command is read only | PH-05 |
-| Usage | `/(tabs)/usage` | `usage summary`; limits: "The harness did not say how much is used" | PH-05 |
-| Settings and Computers | `/(tabs)/settings` | 6.10.10 | PH-06 |
-
-Runs, alphas, datasets, paper trading and the account center have no screen in the app then: their
-addresses lead to "Open this on the PC".
+Runs, alphas, datasets, paper trading and the account center have no screen in the app. An old address of one opens the place that
+replaced it, else the Feed; an alert about one says "Open this on the PC".
 
 ## 14. Alerts
 
@@ -2911,7 +2894,7 @@ addresses lead to "Open this on the PC".
 > commands (14.7), the phone's two rows (14.8) and the producers of `run_finished`, `run_failed`,
 > `paper_stopped`, `paper_paused`, `examples_done`, `live_halted`, `needs_sign_in` and the three
 > kinds of a live session (FINAL-5705). Built: the
-> screens (14.9, 14.10), `apps/mobile/src/screens/alerts/`. It amends M-8 (section 2) for one thing only: the
+> screens (14.9, 14.10), `apps/mobile/src/screens/activity/`. It amends M-8 (section 2) for one thing only: the
 > PC records alerts, and the app reads them while it is open. Push notifications, a cloud relay and
 > background fetch stay out (14.13). [Spec 16](16_WEB_UI.md) section 18.34 holds the screens of every
 > platform.
@@ -3306,7 +3289,7 @@ The answer is the envelope of 14.7. A revoked or unknown token gets the 401 of 3
 outside the list the 403 `FORBIDDEN_COMMAND` of 4.4, as for every other command.
 
 - Marking read is the one write of this section, and it changes nothing but `read_at`.
-- With [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md) (planned, PH-05) the app shows the alerts in the place Activity, together with what agents
+- The app shows the alerts ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) in the place Activity, together with what agents
   finished, failed or need (`activity list`), with one read mark per home. These two rows stay as they are.
 - No bot, head or Father scope gains `alerts` ([Spec 31](31_BOT_MODE.md) section 5): a bot that
   marked an alert read would hide it from the person. A bot sees the Alerts page only as its address
@@ -3316,59 +3299,62 @@ outside the list the 403 `FORBIDDEN_COMMAND` of 4.4, as for every other command.
   the list as read for 30 days, the audit log names the device, and a halt still shows in the
   top bar and in the account center. Revoke the device.
 
-### 14.9 The app: the badge, the Alerts screen and the tablet
+### 14.9 The app: Activity and the links
 
-> Built ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the
-> bell is the design kit's `AlertBell` in the header of Home and in the rail, and the badge comes from the
-> one counts poll (`apps/mobile/src/features/alerts/AlertCountsProvider.tsx`) under the polling rules of
-> 6.8. The Alerts screen is `apps/mobile/src/screens/alerts/` in the design's look: no pull to
-> refresh (the kit has none), the list reads again every 30 s while the screen is active, and
-> the link table below is `appRouteOf` in `apps/mobile/src/features/alerts/links.ts`.
+Built ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)). The app has no bell, no badge and no Alerts screen. The alerts and the events of the
+agents (14.14) are one list in the place Activity, `/activity`, in `apps/mobile/src/screens/activity/`; the Feed
+has a card with the newest unread alerts (6.10.2). What a person sees is in [Spec 16](16_WEB_UI.md) section 18.34.
 
-> **Planned** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), PH-03 and PH-05): the bell, the badge and the Alerts screen go. The Feed has a card
-> with the newest alerts, and Activity lists alerts and agents' events together with Mark all read; the bar
-> and the rail carry no badge. `/alerts` leads to Activity. The link table keeps its rule, a link without a
-> screen says "Open this on the PC", and then holds for `/paper` and `/runs/<id>` too, while an account opens
-> in Live.
+- **The list.** `["activity", "list", "--limit", "200"]` when the place opens, when the person comes back to it, and
+  every 30 s while it is in front, under the polling rules of 6.8; 200 is the most the command gives, and the list
+  says so when the PC holds more. When an agent's question is among them, `["chat", "sessions", "list"]` says which
+  chats still wait for an answer: such a question stays under "Needs you" also after it was read. When an event has an
+  agent, one `["bots", "list"]` for each read of the list gives the names: the row and the open item name the agent. An
+  agent that is gone, or names that did not load, leave only the name out. A vth without
+  `activity` answers 403, and the app then lists the alerts alone (`alerts list --limit 200`) and says so.
+- **The count.** The app sends `["alerts", "list", "--limit", "0"]` when it comes to the front, every 30 s while it is
+  there and after a mark (`apps/mobile/src/features/alerts/AlertCountsProvider.tsx`). A new `newest` makes the Feed and
+  Activity read their lists again at once.
+- **Reading.** Opening an item marks it read: `["activity", "read", "--", id]`. Mark all read sends the newest `al_`
+  and the newest `ev_` id shown with `--through`, so what came after the list was read stays unread. Each is one
+  request with its own `request_id`, never sent again by the app (6.4). A refused mark puts the dot back and says so.
+- **One item** is `/activity?item=<id>` (`?alert=<al_...>` opens the same): over the list on a phone and on a tablet
+  held upright, beside it from 1,100 points. It shows the whole message, the time and the details in words, and one
+  button for where it leads. An id that is not in the list any more says that it is gone.
+- **The links.** `appRouteOf` in `apps/mobile/src/features/alerts/links.ts` maps an alert's `link`, and
+  `opensOf` in `activity.ts` every item. An alert's code, command or path is never shown.
 
-- **The count.** The app shell (S-02) sends `["alerts", "list", "--limit", "0"]` when the app
-  becomes active, every 30 s while it is active, and after every `alerts read`, under the polling
-  rules of 6.8: nothing runs in the background.
-- **Phone Home.** A bell in the Home header carries the unread count as a badge: hidden at 0, `99+`
-  above 99, in the colour of `worst`. The Home tab icon carries the same badge, so it shows on every
-  tab. The bell opens `/alerts`, a stacked screen like `/alphas`.
-- **The Alerts screen** (`/alerts`). All and Unread at the top, Mark all read in the header, newest
-  first, 50 to a page with the next page loaded at the end of the list (`--before`), pull to
-  refresh, and a refresh on focus and every 30 s while focused. A row shows the severity's icon and
-  word, the subject, up to four lines of the message, the local time (6.9), `x2` when `count` is
-  above 1, and a dot while unread. A tap marks the alert read (`alerts read <id>`) and opens its
-  link. Mark all read sends `alerts read <newest id shown> --through`, so an alert that came after
-  the list loaded stays unread.
-- **The tablet** (700 points and up, [Spec 16](16_WEB_UI.md) section 15). The bell sits at the bottom
-  of the side rail, above the system menu, with the same badge, and `/alerts` is a list and a
-  detail. Selecting a row marks it read and shows its full message, its time, its `details` as
-  label and value lines, and Open for its link.
-
-| `link` | App route |
+| Item | Opens |
 |---|---|
-| `/connectors?account=<key>` | `/(tabs)/connectors`, with the account pane of `<key>` open |
-| `/paper` | `/(tabs)/paper` |
-| `/runs/<id>` | `/(tabs)/runs/[id]` |
-| `/` | `/(tabs)` (Home; the router has no address `/(tabs)/index`) |
-| any other | none: the row shows "Open this on the PC" ([Spec 16](16_WEB_UI.md) section 15) |
+| an alert with `/connectors?account=<key>` | the account in Live, `/live?account=<key>` |
+| an alert with `/bots/schedules` | the schedule its details name, `/agents/schedules?schedule=<bot>:<id>`, else Schedules |
+| an alert with `/paper`, `/runs/<id>`, `/` or any other link | its text in Activity, which says "Open this on the PC" |
+| an agent's event with a chat | the chat: "Answer in the chat" for a question, else "Open the chat" |
+| an agent's event with a schedule and no chat | the schedule |
+
+The app shows the line of an alert as the PC wrote it, in the person's language. A line that names a command or the code of an
+error is said in the app's own words, built from `kind` and `details` (`apps/mobile/src/features/alerts/words.ts`): the end of
+a live session, its wait for a bar, and what a scheduled run left. The Feed and Activity use the same words: a list says why,
+and the opened alert also what to do. The app holds a
+list of the kinds; a test compares it with the enum of `vt.alerts.list.v1.json`, so a new kind there needs its words here.
+
+**Old addresses.** Each address of the app before still opens, for a saved link or a chat may hold one: `/alerts` leads to
+Activity, `/bots` and what is under it to Agents and Schedules, `/connectors` and `/paper` to Live, and `/research`,
+`/runs`, `/alphas` and `/datasets` with what is under them to the Feed. The table is `appAddressOf` in
+`apps/mobile/src/screens/app-shell/places.ts`.
 
 ### 14.10 States
 
-| State | When | Alerts screen | Badge |
-|---|---|---|---|
-| loading | the first answer has not come | the loading state of 6.8 | none yet |
-| empty | `total` is 0 | "No alerts. The PC lists here when a live account halts, paper trading stops or pauses, an account needs a sign-in, a run ends, or the examples are ready." With Unread: "No unread alerts." | hidden |
-| error | `CommandError` | the message and `problems` verbatim, and Retry; `ALERT_NOT_FOUND` after a tap still opens the link and reloads the list | the last count, dimmed |
-| forbidden | `FORBIDDEN_COMMAND` for `alerts list`: the PC runs a vth without alerts | "Update the PC to see alerts here." | no bell |
-| full | at least one alert | the list (14.4) | the count |
-| offline, unreachable | the connection is not `connected` | the last list, dimmed, under the banner (6.6) | the last count, dimmed |
+| State | When | Activity |
+|---|---|---|
+| loading | the first answer has not come | the shape of the list; after 10 s also "Still working..." |
+| empty | the list holds nothing | "Nothing has happened yet"; a filter that leaves nothing says so in its own words |
+| error | `CommandError`, or no answer | "The activity did not load" and Try again; a list that was there stays, with the reason above it |
+| alerts only | 403 for `activity list`: the PC runs a vth without it | the alerts, and the line "What agents did is in their chats." |
+| full | at least one item | Needs you, Today, Yesterday and Earlier, each newest first, 50 rows and Show more |
+| offline, unreachable | the connection is not `connected` | the last list under the banner (6.6) |
 
-The empty answer:
+The empty answer of `alerts list`:
 
 ```json
 {"ok": true, "schema": "vt.alerts.list.v1", "data": {"unread": 0, "total": 0, "worst": null, "newest": null, "next": null, "items": []}}
@@ -3424,7 +3410,7 @@ The empty answer:
 ### 14.14 Activity: the alerts and what agents did or ask
 
 > Built (issue #1161, [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)). `vector_trading/services/agent_events.py` owns the table, `vth
-> activity` reads and marks it. The app's place Activity draws it (PH-05).
+> activity` reads and marks it. The app's place Activity draws it.
 
 Beside the alerts the PC records what an agent did or asks of the person, as an **agent event**. An
 event is written where it happens and once:

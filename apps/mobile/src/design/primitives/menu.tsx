@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from "react";
-import { Modal, Pressable, ScrollView, Text as NativeText, TextInput, View } from "react-native";
+import { Pressable, ScrollView, Text as NativeText, TextInput, View } from "react-native";
 import { app, borderWidth, layout, radius, space, target } from "../tokens/tokens";
 import { useT } from "../i18n";
 import { Icon, type IconName } from "./icons";
 import { InkContext, SCRIM, shadow, size as scale, useColors, weight as weights } from "./theme";
+import { AppWindow, WindowPanel } from "./window";
 
 // Every dropdown of the app has one look and one behaviour, from this file: Select (pick a value), Menu (pick an
 // action) and the popup under both. On the app the popup is a sheet from the bottom edge: it closes on its Close
@@ -36,10 +37,10 @@ export interface SelectSearch {
 export function PopupSheet({ title, onClose, header, children }: { title: string; onClose: () => void; header?: ReactNode | undefined; children: ReactNode }) {
   const colors = useColors();
   return (
-    <Modal testID="popup-sheet" transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+    <AppWindow testID="popup-sheet" motion="slide" onRequestClose={onClose}>
       <View style={{ backgroundColor: SCRIM, flex: 1, justifyContent: "flex-end", paddingTop: space[6] }}>
-        <Pressable accessible={false} testID="sheet-outside" onPress={onClose} style={{ flex: 1 }} />
-        <View
+        <Pressable accessible={false} focusable={false} testID="sheet-outside" onPress={onClose} style={{ flex: 1 }} />
+        <WindowPanel
           accessibilityViewIsModal
           accessibilityLabel={title}
           style={{
@@ -72,9 +73,9 @@ export function PopupSheet({ title, onClose, header, children }: { title: string
           <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled">
             {children}
           </ScrollView>
-        </View>
+        </WindowPanel>
       </View>
-    </Modal>
+    </AppWindow>
   );
 }
 

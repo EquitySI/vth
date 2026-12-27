@@ -1,10 +1,11 @@
 import { AppState } from "react-native";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react-native";
+import { pairedAs } from "../../../connection/__tests__/connected";
 import { useConnection } from "../../../connection/provider";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { setWidth } from "../../app-shell/__tests__/width";
-import { ago, botInfo, session } from "../../bots/__tests__/pc";
-import { failure, makePc, type Answer, type Pc } from "../../runs/__tests__/pc";
+import { ago, botInfo, session } from "../../shared/__tests__/botsPc";
+import { failure, makePc, type Answer, type Pc } from "../../shared/__tests__/pc";
 import { textOf } from "../../shared/__tests__/states";
 import { Chats, type ChatsProps } from "../Chats";
 import { CHATS_MS } from "../chats";
@@ -31,7 +32,7 @@ const draw = async (pc: Pc, props: Partial<ChatsProps> = {}, id = `d_${(device +
     state: "connected",
     transport: pc.transport,
     server: null,
-    pairing: { deviceId: id, deviceName: "Pixel 8", serverName: "workstation", host: "192.168.1.20", port: 8765, pairedAt: ago(9000) },
+    ...pairedAs({ deviceId: id, deviceName: "Pixel 8", serverName: "workstation", host: "192.168.1.20", port: 8765, pairedAt: ago(9000) }),
   });
   const view = await renderIn(<Chats onOpen={jest.fn()} onNew={jest.fn()} {...props} />);
   await act(async () => undefined);

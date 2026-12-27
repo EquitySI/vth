@@ -101,12 +101,6 @@ export function formatDay(iso: string): string {
   return `${MONTHS[p.mo] ?? ""} ${p.d}`;
 }
 
-/** Nov 2024 */
-export function formatMonth(ms: number): string {
-  const date = new Date(ms);
-  return `${MONTHS[date.getUTCMonth()] ?? ""} ${date.getUTCFullYear()}`;
-}
-
 /** "3 min ago", "2 h ago", "5 days ago", "just now": how long before `now` the time was. */
 export function formatAgo(iso: string | null | undefined, now: Date): string {
   if (!iso) {
@@ -141,12 +135,6 @@ export function formatDuration(ms: number | null | undefined): string {
   }
   const whole = Math.round(seconds);
   return `${Math.floor(whole / 60)} min ${whole % 60} s`;
-}
-
-/** 4:23, for a countdown. */
-export function formatCountdown(seconds: number): string {
-  const safe = Math.max(0, Math.round(seconds));
-  return `${Math.floor(safe / 60)}:${two(safe % 60)}`;
 }
 
 /** "1 run", "3 runs". */
