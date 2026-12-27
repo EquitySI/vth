@@ -18,6 +18,9 @@ venue string goes through this module's parse boundary — ``_sanitize`` masks e
 and session value, then bounds the string to one line — before it reaches a model, ``details``, a
 log call or an exception. The contract suite's behaviour 26 proves it.
 
+Every fake also has the words of an event stream (Spec 33 section 14.12), on hosts under
+``.invalid``: a test gives ``connectors.stream`` its own socket.
+
 The fakes do not enforce the live guard (``live_enabled``, ``max_order_value``): the guard lives
 in the connector service, never in a connector (Spec 33 D8, C12).
 """
@@ -54,6 +57,7 @@ from vector_trading.connectors.errors import (
 )
 from vector_trading.connectors.models import (
     SECRET_MASK,
+    AccountChanged,
     AccountSnapshot,
     AuthKind,
     AuthStep,
@@ -69,12 +73,18 @@ from vector_trading.connectors.models import (
     Instrument,
     OrderAck,
     OrderRequest,
+    OrdersChanged,
     OrderState,
     OrderStatus,
     OrderType,
     Position,
     Quote,
+    QuoteChanged,
+    RulesChanged,
+    StreamAnswer,
+    StreamFault,
     TimeInForce,
+    TradingRules,
 )
 from vector_trading.connectors.registry import register
 from vector_trading.services.bots._lock import FileLock
@@ -115,6 +125,10 @@ PRODUCTION_HOST = "production.fake.invalid"
 SANDBOX_HOST = "sandbox.fake.invalid"
 SANDBOX_BASE_URL = f"https://{SANDBOX_HOST}"
 PRODUCTION_BASE_URL = f"https://{PRODUCTION_HOST}"
+
+#: Where the fake's event stream would be; a name under ``.invalid`` never resolves.
+SANDBOX_STREAM_HOST = f"stream.{SANDBOX_HOST}"
+PRODUCTION_STREAM_HOST = f"stream.{PRODUCTION_HOST}"
 
 #: The marker the shared-host fake sends on every sandbox request (the OKX shape).
 SHARED_MARKER_HEADER = "x-fake-sandbox"
@@ -193,7 +207,7 @@ _CAPABILITIES = Capabilities(
     environments=(Environment.SANDBOX, Environment.LIVE),
     supports_cancel=True,
     supports_partial_fill=False,
-    supports_stream=False,
+    supports_stream=True,
     supports_quote=True,
     instrument_source="static",
     notes="Deterministic in-memory venue for tests and CI; it never makes a network call.",
@@ -435,6 +449,10 @@ class _FakeBase(Connector):
         Environment.SANDBOX: SANDBOX_BASE_URL,
         Environment.LIVE: PRODUCTION_BASE_URL,
     }
+    stream_hosts: ClassVar[Mapping[Environment, tuple[str, ...]]] = {
+        Environment.SANDBOX: (SANDBOX_STREAM_HOST,),
+        Environment.LIVE: (PRODUCTION_STREAM_HOST,),
+    }
     #: Whether the venue echoes its own order id in the ack and in every order read (D9). A venue
     #: that does not is bound by the attributes it does echo, and only when that match is unique.
     echoes_venue_order_id: ClassVar[bool] = True
@@ -463,6 +481,7 @@ class _FakeBase(Connector):
         self._content: dict[str, OrderRequest] = {}
         self._fills: list[Fill] = []
         self._sequence = 0
+        self._hellos = 0
         if isinstance(root, _Unset):
             root = _store_root()
         self._store_path = (
@@ -1182,6 +1201,63 @@ class _FakeBase(Connector):
             ask_size=Decimal("1"),
             at=at if at is not None else self.now(),
         )
+
+    # ---------------------------------------------------------------- the stream (section 14.12)
+
+    def stream_url(self) -> str:
+        """The address of the fake's event stream."""
+        return f"wss://{type(self).stream_hosts[self.environment][0]}/v1/events"
+
+    def stream_hello(self, now: datetime) -> list[str]:
+        """The sign-in of one connection; its nonce is a new one every time."""
+        self._hellos += 1
+        nonce = f"{int(now.timestamp() * 1000)}-{self._hellos}"
+        return [json.dumps({"op": "auth", "at": now.isoformat(), "nonce": nonce})]
+
+    def stream_subscribe(self, symbols: Sequence[str]) -> list[str]:
+        """One message for the account's events, and one for the symbols, if any."""
+        asked: list[dict[str, Any]] = [{"op": "subscribe", "channels": ["orders", "account"]}]
+        if symbols:
+            asked.append({"op": "subscribe", "channels": ["quotes"], "symbols": list(symbols)})
+        return [json.dumps(item) for item in asked]
+
+    def stream_read(self, message: str | bytes) -> StreamAnswer:
+        """What one message of the fake venue means; the quantity of an order event is not read."""
+        said = json.loads(message)
+        kind = said["type"]
+        if kind == "welcome":
+            return StreamAnswer(signed_in=True)
+        if kind == "refused":
+            return StreamAnswer(fault=StreamFault.SIGN_IN_REFUSED)
+        if kind == "error":
+            return StreamAnswer(fault=StreamFault.VENUE_ERROR)
+        if kind == "ping":
+            return StreamAnswer(reply=(json.dumps({"op": "pong", "id": said["id"]}),))
+        if kind == "order":
+            return StreamAnswer(events=(OrdersChanged(),))
+        if kind == "account":
+            return StreamAnswer(events=(AccountChanged(),))
+        if kind == "quote":
+            quote = Quote(
+                symbol=self._instrument(said["symbol"]).symbol,
+                bid=Decimal(said["bid"]),
+                ask=Decimal(said["ask"]),
+                bid_size=Decimal(said["bid_size"]),
+                ask_size=Decimal(said["ask_size"]),
+                at=self.now(),
+            )
+            return StreamAnswer(events=(QuoteChanged(quote),))
+        if kind == "rules":
+            rules = TradingRules(
+                symbol=self._instrument(said["symbol"]).symbol,
+                floor=Decimal(said["floor"]),
+                ceiling=Decimal(said["ceiling"]),
+                halted=said["halted"],
+            )
+            return StreamAnswer(events=(RulesChanged(rules),))
+        if kind == "subscribed":
+            return StreamAnswer()
+        raise ValueError("a message of another kind")
 
     async def doctor(self) -> list[Check]:
         """Return the four Spec 33 checks without touching the network."""

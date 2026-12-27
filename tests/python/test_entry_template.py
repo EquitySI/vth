@@ -571,7 +571,7 @@ def test_a_binance_perpetual_recipe_names_its_own_host() -> None:
     parsed = contracts.parse_dataset(
         json.dumps(recipe(requests=[request], hosts=["https://fapi.binance.com"]))
     )
-    assert parsed.requests[0].host == "https://fapi.binance.com"
+    assert parsed.requests[0].hosts == ("https://fapi.binance.com",)
 
 
 @pytest.mark.parametrize(
@@ -602,7 +602,7 @@ def request_with(**change: Any) -> dict[str, Any]:
     ("change", "match"),
     [
         ({"source": "evil"}, "source must be one of"),
-        ({"source": "tradingview"}, "source must be one of"),
+        ({"source": "tradingview"}, "hosts must be exactly"),
         ({"interval": "7s"}, "not an interval"),
         ({"start": "2015-13-01"}, "start must be a date"),
         ({"start": "15-01-01"}, "start must be a date"),

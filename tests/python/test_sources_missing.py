@@ -26,17 +26,21 @@ from vector_trading.services.sources import (
 )
 from vector_trading.services.sources.synthetic import SyntheticSource
 
-COMMANDS = {
-    "okx": "vth plugins install vth-data-okx --url <community URL> --folder data/okx",
-    "bybit": "vth plugins install vth-data-bybit --url <community URL> --folder data/bybit",
-    "hyperliquid": (
-        "vth plugins install vth-data-hyperliquid --url <community URL> --folder data/hyperliquid"
-    ),
-    "dex": "vth plugins install vth-data-dex --url <community URL> --folder data/dex",
-    "vietnam": (
-        "vth plugins install vth-data-vietnam-ssi --url <community URL> --folder data/vietnam-ssi"
-    ),
+PLUGINS = {
+    "okx": "equitysi/okx",
+    "bybit": "equitysi/bybit",
+    "hyperliquid": "equitysi/hyperliquid",
+    "dex": "equitysi/dex",
+    "vietnam": "equitysi/vietnam-ssi",
 }
+#: The rows of sources the core still has: their plugins may take the ids over.
+IN_CORE = {
+    "binance": "equitysi/binance-market-data",
+    "dnse": "equitysi/dnse-market-data",
+    "yahoo": "equitysi/yahoo-market-data",
+    "tradingview": "equitysi/tradingview-market-data",
+}
+COMMANDS = {source_id: f"vth plugins install {plugin}" for source_id, plugin in PLUGINS.items()}
 
 
 class _Stand(SyntheticSource):
@@ -54,7 +58,7 @@ def settings(tmp_path: Path) -> Settings:
 def not_installed(monkeypatch: pytest.MonkeyPatch) -> None:
     """No package of a moved source is installed, whatever the machine has."""
     len(SOURCES)  # read the installed ones first
-    for source_id in MOVED:
+    for source_id in PLUGINS:
         monkeypatch.delitem(SOURCES, source_id, raising=False)
 
 
@@ -79,9 +83,10 @@ def okx_dataset(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> str:
 
 
 def test_the_commands_name_every_moved_source() -> None:
-    assert set(MOVED) == set(COMMANDS)
-    assert {source_id: install_command(source_id) for source_id in MOVED} == COMMANDS
-    assert install_command("binance") is None and install_command("nope") is None
+    assert MOVED == PLUGINS | IN_CORE
+    assert {source_id: install_command(source_id) for source_id in PLUGINS} == COMMANDS
+    assert install_command("binance") == "vth plugins install equitysi/binance-market-data"
+    assert install_command("synthetic") is None and install_command("nope") is None
 
 
 @pytest.mark.parametrize("source_id", sorted(COMMANDS))
@@ -91,8 +96,11 @@ def test_a_moved_source_that_is_not_installed_says_the_install_command(
     with pytest.raises(ConfigError) as caught:
         get_source(source_id)
     message = str(caught.value)
-    assert f"`{COMMANDS[source_id]}`" in message
-    assert f"'{source_id}' is not installed" in message and "stay readable" in message
+    assert message.startswith(
+        f"The data source '{source_id}' is in the plugin {PLUGINS[source_id]}. "
+        f"Run: {COMMANDS[source_id]} "
+    )
+    assert "stay readable" in message and "<" not in message
 
 
 def test_an_unknown_source_is_still_unknown(not_installed: None) -> None:
@@ -144,7 +152,7 @@ def test_refresh_of_a_dataset_whose_source_is_missing_says_the_install_command(
     assert body["source"] == "okx"
     with pytest.raises(ConfigError) as caught:
         downloads.run_download(settings, body)
-    assert f"`{COMMANDS['okx']}`" in str(caught.value)
+    assert COMMANDS["okx"] in str(caught.value)
     # the dataset is as it was
     assert data_service.dataset_info(settings, okx_dataset)["rows"] == 120
 
@@ -169,7 +177,7 @@ def test_a_download_from_a_moved_source_says_the_install_command(
         "end": "2024-02-01",
         "dataset_id": "x",
     }
-    with pytest.raises(ConfigError, match="vth-data-bybit"):
+    with pytest.raises(ConfigError, match="plugin equitysi/bybit"):
         downloads.run_download(settings, body)
     assert not (settings.data_dir / "x.parquet").exists()
 

@@ -539,6 +539,8 @@ def _announce(
         notice(f"folder: {folder}")
     notice(f"kind: {m.kind} (contract revision {m.contract_revision})")
     notice(f"hosts: {', '.join(m.hosts) or 'none'}")
+    if m.origins:
+        notice(f"sent as the Origin header, never contacted: {', '.join(m.origins)}")
     notice(f"sends: {m.sends}")
     notice(f"credentials: {', '.join(m.credentials) or 'none'}")
     notice(TRUST)

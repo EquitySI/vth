@@ -15,6 +15,7 @@ that run open with that job, so a bot deleted and made again never gets the log 
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import threading
 import time
@@ -40,6 +41,8 @@ from vector_trading.services.job_registry import TERMINAL, JobRegistry
 from vector_trading.services.remote import node_watch
 from vector_trading.services.remote.nodes import node_store
 from vector_trading.services.settings import load_settings
+
+_LOG = logging.getLogger(__name__)
 
 _FMT: Final = "%Y-%m-%dT%H:%M:%SZ"
 SCHEMA: Final = "vt.bots.command.v1"
@@ -179,7 +182,20 @@ def end_run(
             exit=None,
             duration_ms=int(info["duration_ms"]),
         )
+    _tell(home, clock, info)
     return info
+
+
+def _tell(home: Path, clock: Callable[[], datetime], run: Mapping[str, Any]) -> None:
+    """The one alert of a run that did not end well, whoever learned its end."""
+    from vector_trading.services.alert_check import scheduled_command_ended
+    from vector_trading.services.alerts import AlertStore
+
+    try:
+        db_path = load_settings({**os.environ, "VT_HOME": str(home)}).db_path
+        scheduled_command_ended(AlertStore(db_path, clock), home, run)
+    except Exception as exc:
+        _LOG.warning("run %s raised no alert: %s", run["run_id"], type(exc).__name__)
 
 
 def _lines(path: Path) -> list[str]:

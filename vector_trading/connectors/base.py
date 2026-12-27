@@ -171,6 +171,11 @@ class Connector(ABC):
     #: Default base URL per environment, used by ``resolve_base_url`` when the config has none.
     base_urls: ClassVar[Mapping[Environment, str]] = {}
 
+    #: The WebSocket hosts of each environment, lower case; the package's manifest names them too.
+    #: A connector that streams (``Capabilities.supports_stream``, ``connectors.stream``) is
+    #: connected to these and to nothing else (Spec 33 section 14.12).
+    stream_hosts: ClassVar[Mapping[Environment, tuple[str, ...]]] = {}
+
     def __init__(
         self,
         config: ConnectorConfig,

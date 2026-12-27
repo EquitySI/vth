@@ -3,7 +3,7 @@
 It implements what a read-only subscriber needs and nothing else: CONNECT, SUBSCRIBE (QoS 0),
 incoming PUBLISH, PINGREQ and DISCONNECT. The transport is any object with ``send(bytes)``,
 ``recv(timeout)`` and ``close()``, so tests drive it with an in-memory server; the real transport
-is ``websockets`` with the ``mqtt`` subprotocol.
+is the guarded socket of ``sources/ws.py`` with the ``mqtt`` subprotocol.
 """
 
 from __future__ import annotations
@@ -12,9 +12,11 @@ import random
 import struct
 import time
 from collections.abc import Callable, Iterator
+from functools import partial
 from typing import Protocol
 
-from vector_trading.errors import DataError
+from vector_trading.services.sources.base import Source, StreamError
+from vector_trading.services.sources.ws import open_socket
 
 CONNECT, CONNACK, PUBLISH, SUBSCRIBE, SUBACK, PINGREQ, PINGRESP, DISCONNECT = (
     1,
@@ -49,7 +51,7 @@ class Transport(Protocol):
     def close(self) -> None: ...
 
 
-class MqttError(DataError):  # type: ignore[misc]
+class MqttError(StreamError):
     """The broker refused the connection or a subscription, or the link broke."""
 
 
@@ -128,15 +130,14 @@ def parse_publish(body: bytes) -> tuple[str, bytes]:
 
 
 class WebSocketTransport:
-    """``websockets`` as a ``Transport`` (the ``mqtt`` subprotocol, binary frames)."""
+    """A socket of ``source`` as a ``Transport`` (the ``mqtt`` subprotocol, binary frames)."""
 
-    def __init__(self, uri: str, origin: str | None, timeout: float) -> None:
-        from websockets.sync.client import connect
-
-        self._ws = connect(
+    def __init__(self, source: Source, uri: str, origin: str | None, timeout: float) -> None:
+        self._ws = open_socket(
+            source,
             uri,
-            subprotocols=["mqtt"],  # type: ignore[list-item]
-            origin=origin,  # type: ignore[arg-type]
+            subprotocols=["mqtt"],
+            origin=origin,
             open_timeout=timeout,
             max_size=None,
         )
@@ -162,6 +163,7 @@ class MqttClient:
         self,
         uri: str,
         *,
+        source: Source | None = None,
         username: str | None = None,
         password: str | None = None,
         origin: str | None = None,
@@ -173,9 +175,11 @@ class MqttClient:
         self.uri = uri
         self._username, self._password = username, password
         self._keepalive = keepalive
-        self._make: Callable[[], Transport] = transport or (
-            lambda: WebSocketTransport(uri, origin, connect_timeout)
-        )
+        if transport is None:
+            if source is None:
+                raise MqttError("a client needs the source whose hosts it may reach.")
+            link = partial(WebSocketTransport, source, uri, origin, connect_timeout)
+        self._make: Callable[[], Transport] = transport or link
         self._clock = clock
         self._link: Transport | None = None
         self._packet_id = 0

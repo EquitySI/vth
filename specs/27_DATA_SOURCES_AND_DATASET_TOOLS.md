@@ -14,7 +14,7 @@
 | # | Decision |
 |---|---|
 | D-58 | **Downloading is Python** (`httpx`), not Rust. A download is network-bound and changes with every vendor; the Rust core only ever sees a finished Parquet panel. |
-| D-59 | **Sources are plug-ins** behind one small interface (`Source`): `markets`, `groups`, `symbols`, `plan`, `fetch`. Built in: `dnse`, `binance`, `yahoo` (global), `tradingview` and `synthetic` (offline). `okx`, `bybit`, `hyperliquid`, `dex` (GeckoTerminal pools) and `vietnam` are community packages (`vth-community`), not built in: `vth plugins install vth-data-<name> --url <community URL> --folder data/<name>` installs one (`vietnam` is `vth-data-vietnam-ssi`). `register_source()` adds another. Changed by CCR-27-1 ([Spec 41](41_EXTENSION_INTERFACES.md), [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)): an installed package adds sources through the entry-point group `vector_trading.sources` (planned), `Source` gains `contract_revision` and `load`, and the five sources named above have left core for community packages (COM-09). |
+| D-59 | **Sources are plug-ins** behind one small interface (`Source`): `markets`, `groups`, `symbols`, `plan`, `fetch`. Built in: `dnse`, `binance`, `yahoo` (global), `tradingview` and `synthetic` (offline). `okx`, `bybit`, `hyperliquid`, `dex` (GeckoTerminal pools) and `vietnam` are community packages (`vth-community`), not built in: `vth plugins install equitysi/<name>` installs one (`vietnam` is `equitysi/vietnam-ssi`). The official plugin of `binance`, `dnse`, `yahoo` or `tradingview` takes the id over from core (section 3.1, CCR-27-3). `register_source()` adds another. Changed by CCR-27-1 ([Spec 41](41_EXTENSION_INTERFACES.md), [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)): an installed package adds sources through the entry-point group `vector_trading.sources` (planned), `Source` gains `contract_revision` and `load`, and the five sources named above have left core for community packages (COM-09). |
 | D-60 | **Vietnam is first-class.** The `vietnam` source lists HOSE, HNX, UPCOM, ETFs, VN30 futures and indices, with the baskets investors actually use (VN30, VN100, HNX30, ...). Every market and symbol carries `tradable`: an index is data only, a covered warrant is excluded by default. Built-in Vietnamese market profiles are provided. |
 | D-61 | **Datasets are Parquet** `{id}.parquet` plus a sidecar `{id}.meta.json` recording source, market, interval, symbols, scale and the request, so a dataset can be **refreshed** and so every number has a provenance. Every dataset's sidecar is now `vt.dataset.v2` ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 10.5). |
 
@@ -40,9 +40,9 @@ Columns `datetime` (bar **end**, UTC), `symbol`, `open`, `high`, `low`, `close`,
 | `synthetic` | open time + interval | arbitrary |
 
 `dnse`, `binance`, `yahoo`, `tradingview` and `synthetic` ship in core and work on a clean start. A source marked
-*installable* is a package of a community repository, not part of core: `vth plugins install vth-data-<name>
---url <community URL> --folder data/<name>` installs it ([Spec 41](41_EXTENSION_INTERFACES.md) section 7); `vietnam`
-is `vth-data-vietnam-ssi` and keeps the source id `vietnam`. A dataset of a source that is not installed stays readable;
+*installable* is a package of the plugin catalog, not part of core: `vth plugins install equitysi/<name>`
+installs it ([Spec 41](41_EXTENSION_INTERFACES.md) section 7); `vietnam` is `equitysi/vietnam-ssi` and keeps the
+source id `vietnam`. A dataset of a source that is not installed stays readable;
 refreshing or downloading it says the install command.
 
 A daily bar ends at its market's close, the end of the last session of the market's profile: a
@@ -81,6 +81,7 @@ class Source:
     modes: tuple[str, ...] = ("offline", "realtime")              # CCR-27-2: what it can do
     streams: bool = False                                         # realtime: pushed (True) or polled
     def poll_seconds(self, interval) -> float | None              # CCR-27-2: the pace of a polled source
+    def download_hosts(self, market_id) -> tuple[str, ...]        # CCR-27-3: the hosts a download of a market contacts
 ```
 
 > Changed by CCR-27-1 ([Spec 41](41_EXTENSION_INTERFACES.md) section 2.1). `load` is new: by default
@@ -99,6 +100,54 @@ is **skipped** and reported; the job fails only when no symbol produced data.
 > 5 min (`base.poll_wait`), and a dataset with several legs is polled at the pace of its slowest
 > source. A feed on a dataset of a source without `realtime` is refused with the command that
 > updates it (`vth data refresh ID`).
+
+> Changed by CCR-27-3 (FINAL-5511). `download_hosts(market_id)` is optional and gives the hosts of
+> the class by default. A class that names more hosts than one market's download needs says which:
+> `dnse` gives `api.dnse.com.vn`, `yahoo` gives `query1.finance.yahoo.com`, and `binance` the spot
+> or the futures host. A dataset recipe names exactly these ([Spec 41](41_EXTENSION_INTERFACES.md)
+> section 17.3). A host that is not in the class's `hosts` is refused.
+>
+> A push that breaks raises `StreamError` (`sources/base.py`), a `DataError`: the feed counts it as a
+> failed poll whatever protocol the source speaks. `MqttError` is one.
+
+### 3.1 Who serves a source id (CCR-27-3, FINAL-5511)
+
+`sources.MOVED` gives each source id that has a plugin the catalog id of that plugin: `okx`,
+`bybit`, `hyperliquid`, `dex` and `vietnam`, which core no longer has, and `binance`, `dnse`,
+`yahoo` and `tradingview`, which it still has.
+
+| The id | Who may serve it |
+|---|---|
+| has a row, core has no class for it | the package the row names, however it was installed |
+| has a row, core has a class for it | the package the row names, when its install is proved: the files on disk are those of a reviewed release of the catalog, or a part of the Docker image or the desktop app (`install_proof`, [Spec 33](33_LIVE_CONNECTORS.md)). Until then core's class serves the id |
+| has no row, core has a class for it (`synthetic`) | core, always |
+| has no row, core has no class for it | the first installed package with that id |
+
+A package that may not serve the id is named in the problems of `vth plugins list` and in the log,
+and the source goes on as before; nothing else of the package is lost. The rule is asked for each
+class an entry point gives, once per process.
+
+A source whose plugin is not installed is refused with the command:
+`The data source 'okx' is in the plugin equitysi/okx. Run: vth plugins install equitysi/okx
+(datasets already downloaded from it stay readable)`.
+
+**Which source needs a login.** `needs_login` of each item of `vt.sources.list.v1` says whether a
+download may need one. The core's own sources need none. An installed source needs none when the
+manifest it ships says `credentials = []`; the manifest is the `pyproject.toml` among the files the
+package's `RECORD` lists, with the SHA-256 that `RECORD` gives. A package that ships no manifest, one
+whose manifest cannot be read and a source that is not installed all count as needing a login. A
+worker downloads only from a source that needs none ([Spec 42](42_DISTRIBUTED_MODE.md)); the job
+names the package of an installed source, so a worker without it is not chosen.
+
+### 3.2 The socket of a source (CCR-27-3, FINAL-5511)
+
+A source opens a WebSocket only with `open_socket(source, url, **options)` (`sources/ws.py`, also in
+`extensions.contracts`). The address must be `wss`, hold no user name and name a host of the class's
+`hosts`; anything else is refused with `StreamError` before a socket opens. A redirect is not
+followed. `options` are those of the `websockets` library that say how to talk (the `Origin` header,
+time limits, sizes, subprotocols); one that says where the socket goes is refused. The MQTT client of
+`dnse` uses it, and the checker counts a direct import of `websockets` or `websocket` in a dataset
+package as `HC-NET`.
 
 ## 4. Download jobs
 
@@ -220,12 +269,11 @@ become one price series ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 10
 ## 6. Vietnam markets
 
 DNSE (`dnse`, section 6b) is the preferred Vietnamese source: it has the realtime stream and a deeper
-minute history. The `vietnam` source below is not built in: it is a community package, `vth-data-vietnam-ssi`
-(`vth plugins install vth-data-vietnam-ssi --url <community URL> --folder data/vietnam-ssi`), and keeps the
-source id `vietnam`. Datasets already downloaded from it stay readable without it.
+minute history. The `vietnam` source below is not built in: it is the plugin `equitysi/vietnam-ssi`
+(`vth plugins install equitysi/vietnam-ssi`), and keeps the source id `vietnam`. Datasets already downloaded from it stay readable without it.
 
 **Hosts.** The `vietnam` source reads public market data from two SSI iBoard hosts, with no key and no
-login (the package `vth-data-vietnam-ssi`):
+login (the plugin `equitysi/vietnam-ssi`):
 
 | Host | Requests |
 |---|---|
@@ -388,9 +436,8 @@ prices. A broken link is retried; five failures in a row end the feed. A source 
 ## 6c. Crypto sources: OKX, Bybit, Hyperliquid and DEX pools
 
 Four sources read public crypto market data over HTTPS, with no key and no login. They are not built in:
-each is a community package (`vth-data-okx`, `vth-data-bybit`, `vth-data-hyperliquid`, `vth-data-dex`),
-installed with `vth plugins install vth-data-<name> --url <community URL> --folder data/<name>`, and
-datasets already downloaded from one stay readable without it. Each serves
+each is a plugin (`equitysi/okx`, `equitysi/bybit`, `equitysi/hyperliquid`, `equitysi/dex`),
+installed with `vth plugins install equitysi/<name>`, and datasets already downloaded from one stay readable without it. Each serves
 `1m` and `1d`; the panel resamples other sizes (section 6a).
 
 | Source | Market | Symbols | Panel name |

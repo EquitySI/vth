@@ -79,6 +79,7 @@ once per environment and owns any behaviour that differs.**
 | Inherited and overridable | `connect`, `auth`, `refresh`, `instruments`, `constraints`, `account`, `submit`, `cancel`, `open_orders`, `fills_since`, `doctor`, `request_headers` are inherited. A half overrides one only where the venue genuinely differs, and carries a test that exercises the override.
 | Hosts and markers | A half does not narrow `hosts` or `sandbox_headers` (C14). Both are class attributes of `<V>Base`, from `wire.HOSTS` and `wire.MARKERS`; a narrowing is `CONNECTOR_CONFIG` at registration.
 | Host fence | The base builds each request, passes it to `require_sandbox_host` and only then sends it, without following redirects. For a `SANDBOX` connection any host outside `hosts[SANDBOX]`, a scheme other than `https`, or a shared host without every marker is `CONNECTOR_CONFIG` before a socket opens (section 12.5). A base with a second send path must call it there too.
+| Event stream (optional) | With `supports_stream` a connector has the four methods of `StreamsEvents` and names its WebSocket hosts in `stream_hosts`. They return words and open nothing; the core opens the socket and an event only starts a read ([Spec 33](../specs/33_LIVE_CONNECTORS.md) section 14.12).
 | Constructor | The `Connector` constructor refuses a `config.environment` outside `capabilities.environments` with `CONNECTOR_ENVIRONMENT_UNAVAILABLE` and `details.served`; the registry keys a class by `(id, environment)` (C15).
 | Contract revision | A half written for the split declares `contract_revision = CONTRACT_REVISION` (2). The registry refuses a class above core's revision ("built for a newer core") and below `MIN_CONTRACT_REVISION` ("too old").
 | No network in CI | `make check` is network-free: the contract case runs the half over `httpx.MockTransport`, never a socket.
@@ -100,7 +101,8 @@ host is distinct. A LIVE-only class declares `environments=(LIVE,)`, a non-empty
 - Two classes on one `(id, environment)` key fail `discover()` naming both modules; the fix is to
   upgrade the package, never to pick a winner.
 - Run the generated `testing.py` in the half's own suite, then `make check`. The suite includes
-  behaviours 22 (hosts and markers), 27 (one copy of the mapping) and 28 (the environment fence).
+  behaviours 22 (hosts and markers), 27 (one copy of the mapping), 28 (the environment fence) and, for a
+  connector with a stream, 32 (its words).
 - `vth connectors show <id>-sandbox` prints the kind, venue and module that serves it.
   `vth connectors add <id>-sandbox --account a` takes the connector's environment; an `--env` that
   disagrees, or `add <id>` without the live package, raises `CONNECTOR_ENVIRONMENT_UNAVAILABLE`

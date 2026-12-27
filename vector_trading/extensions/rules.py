@@ -350,7 +350,7 @@ RULES: Final[tuple[Rule, ...]] = (
         "HC-URL",
         "hardcode",
         _CODE,
-        "a URL or host literal that the manifest's hosts or connect does not name.",
+        "a URL or host literal that the manifest's hosts, origins or connect does not name.",
     ),
     _r(
         "HC-ENV",
@@ -375,9 +375,9 @@ RULES: Final[tuple[Rule, ...]] = (
         "HC-NET",
         "hardcode",
         ("dataset", "page"),
-        "a direct HTTP client (requests, urllib.request, httpx, "
-        "aiohttp): a source reads the network through self.http; a worker plugin uses "
-        "importScripts, import(, new Worker, SharedWorker or sendBeacon, or fetch, "
+        "a direct HTTP or WebSocket client (requests, urllib.request, httpx, aiohttp, "
+        "websockets): a source reads the network through self.http and open_socket; a worker "
+        "plugin uses importScripts, import(, new Worker, SharedWorker or sendBeacon, or fetch, "
         "XMLHttpRequest, WebSocket or EventSource with an empty connect.",
     ),
     _r(

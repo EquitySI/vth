@@ -29,6 +29,7 @@ from typing import Any, Final
 from vector_trading.connectors.account_files import account_file, lock_file
 from vector_trading.connectors.audit_scan import read_audit
 from vector_trading.connectors.errors import ConnectorConfigError
+from vector_trading.connectors.send_journal import Reservation, without_result
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.audit import format_audit_timestamp
 
@@ -41,6 +42,7 @@ __all__ = [
     "LOG_LIMIT_MAX",
     "LOG_LIMIT_MIN",
     "REASON_LIMIT",
+    "RESULT_UNKNOWN",
     "append_event",
     "check_actor",
     "clean_reason",
@@ -51,6 +53,7 @@ __all__ = [
     "run_errors",
     "scheduled_turn",
     "turn_fields",
+    "unknown_orders",
 ]
 
 logger = logging.getLogger(__name__)
@@ -67,6 +70,12 @@ REASON_LIMIT: Final = 500
 LOCK_WAIT: Final = 5.0
 _LOCK_POLL: Final = 0.05
 _MASK: Final = "***"
+
+#: The state of an order that was handed to the venue and whose result vth never learned.
+RESULT_UNKNOWN: Final = "result unknown"
+
+#: What such an order shows of its send journal line.
+_ORDER_KEYS: Final = ("symbol", "side", "type", "qty", "limit_price")
 
 _TURN_KEYS: Final = ("schedule", "run")
 
@@ -315,6 +324,36 @@ def read_log(
     ranked = sorted(enumerate(items), key=lambda pair: (pair[1]["at"], pair[0]), reverse=True)
     newest = [item for _, item in ranked]
     return {"key": f"{connector}:{account}", "items": newest[:limit], "total": len(newest)}
+
+
+def unknown_orders(
+    sends: Mapping[str, Reservation],
+    audit_rows: Iterable[Mapping[str, Any]],
+    settled: Mapping[str, Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """The orders that vth handed to the venue without writing a result, oldest first (section 5.7).
+
+    ``sends`` is the send journal, ``audit_rows`` the order audit read after it, and ``settled`` the
+    ``settled`` line of each order id of the session journal. ``state`` is :data:`RESULT_UNKNOWN`,
+    or the ``result`` of the order's ``settled`` line. ``request`` is ``null`` on a journal line
+    written by hand, and the order's fields are then ``null`` too.
+    """
+    found = []
+    for line in without_result(sends, audit_rows):
+        request, end = _mapping(line.request), settled.get(line.client_order_id) or {}
+        value = line.order_value
+        found.append(
+            {
+                "at": line.at,
+                "client_order_id": line.client_order_id,
+                "state": end.get("result", RESULT_UNKNOWN),
+                **{key: _text(request.get(key)) for key in _ORDER_KEYS},
+                "order_value": None if value is None else str(value),
+                "venue_order_id": end.get("venue_order_id"),
+                "settled_at": end.get("at"),
+            }
+        )
+    return found
 
 
 def run_errors(root: Path, actor: str, run: str) -> list[str]:

@@ -9,6 +9,7 @@ chat turn, the terminal or the server that started it is gone.
   ``live stop`` and a final end do.
 - LIV-R16: one account has one runner, however it was started, and the runner outlives the process
   that started it.
+- LIV-R20: each wait, return and stop of a session tells the person once (``live_alerts``).
 
 A runner asks before every bar and every send whether its own request still says ``running``, so
 a stop also holds for a runner that is only just starting.
@@ -35,11 +36,14 @@ from typing import Any, Final
 
 from vector_trading import _core
 from vector_trading.connectors import account_files
+from vector_trading.connectors.credentials import AccountDocument, FileStore
 from vector_trading.connectors.service import AccountRef, utc_now
 from vector_trading.errors import CancelledError, ConfigError, VectorTradingError
 from vector_trading.services import follows, live_session
+from vector_trading.services.alerts import AlertStore
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.commands import ALLOWED_ENV
+from vector_trading.services.live_alerts import LiveAlerts
 from vector_trading.services.live_session_base import (
     ERROR,
     RUNNING,
@@ -161,6 +165,31 @@ def _wanted(want: Want, rev: int) -> bool:
     return False
 
 
+def _stop_wanted(want: Want, files: Files, rev: int) -> bool:
+    """Whether a person or a bot asked for the end of the session of ``rev``: by ``live stop``, or
+    by a newer start. A signal asks for nothing, and neither does a file that cannot be read."""
+    if os.path.lexists(files.stop):
+        return True
+    try:
+        found = want.read()
+    except SessionRefused:
+        return False
+    return found is not None and (found["rev"] != rev or found["wanted"] == "stopped")
+
+
+def _alerts(
+    settings: Settings, ref: AccountRef, clock: Callable[[], datetime], asked: Callable[[], bool]
+) -> LiveAlerts:
+    """What tells the person that the session waits, is back or stopped (LIV-R20)."""
+
+    def document() -> AccountDocument | None:
+        root = Path(settings.home) / "connectors"
+        return FileStore(root, env=os.environ).load(ref.connector, ref.account)
+
+    store = AlertStore(settings.db_path, clock)
+    return LiveAlerts(store, settings.home, ref, clock, asked=asked, document=document)
+
+
 def run(
     settings: Settings,
     key: str,
@@ -216,6 +245,7 @@ def run(
                 actor=request["by"],
                 gone=lambda: not _wanted(want, rev),
                 clock=clock,
+                on_change=_alerts(settings, ref, clock, lambda: _stop_wanted(want, files, rev)),
             )
         except VectorTradingError as exc:
             code = getattr(exc, "code", None) or ERROR
@@ -457,6 +487,10 @@ def foreground(
                 request.want.end(request.rev, payload["stop"])
         emit(name, payload)
 
+    def asked() -> bool:
+        """Also after ``Ctrl-C``: ``told`` cleared the request before the end is an alert."""
+        return _stop_wanted(request.want, request.files, request.rev)
+
     try:
         return live_session.start(
             settings,
@@ -467,6 +501,7 @@ def foreground(
             actor=actor,
             gone=lambda: (gone is not None and gone()) or not _wanted(request.want, request.rev),
             clock=clock,
+            on_change=_alerts(settings, request.ref, clock, asked),
         )
     except VectorTradingError as exc:
         request.withdraw(getattr(exc, "code", None) or ERROR, str(exc))

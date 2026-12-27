@@ -36,6 +36,7 @@ from vector_trading.services.sources.base import (
     Quote,
     Source,
     StreamBar,
+    StreamError,
     clean,
     parse_day,
     poll_wait,
@@ -941,7 +942,6 @@ def run_stream(
     is retried; five failures in a row end the feed. ``catch_up`` runs before every connection:
     a push carries only what happens from now on, so it loads the bars that closed meanwhile."""
     from vector_trading.extensions.contracts import append_bars
-    from vector_trading.services.sources.mqtt import MqttError
 
     say = log or (lambda message: None)
     market = source.market(meta["market"])
@@ -1057,8 +1057,8 @@ def run_stream(
                 if max_batches is not None and batches >= max_batches:
                     flush()
                     return {"dataset_id": dataset_id, "batches": batches, "new_bars": total_new}
-            raise MqttError("the stream ended.")
-        except (MqttError, DataError) as exc:
+            raise StreamError("the stream ended.")
+        except DataError as exc:
             failures += 1
             say(f"live stream failed ({failures}/5): {exc}")
             if failures >= 5:

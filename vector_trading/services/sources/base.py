@@ -18,6 +18,11 @@ from vector_trading.services.sources.http import USER_AGENT as USER_AGENT  # re-
 from vector_trading.services.sources.http import Http as Http  # re-exported
 from vector_trading.services.sources.http import NotFound as NotFound  # re-exported
 
+
+class StreamError(DataError):  # type: ignore[misc]
+    """The live feed of a source ended, broke or was refused. A feed tries again after one."""
+
+
 #: The source contract this core implements (Spec 41 section 3). A package declares the revision
 #: it was written against as ``Source.contract_revision``; core refuses one outside this range.
 SOURCE_CONTRACT_REVISION = 1
@@ -299,6 +304,11 @@ class Source:
     def normalize_symbol(self, symbol: str) -> str:
         """Normalize a caller-supplied symbol for this source (default: uppercase)."""
         return symbol.strip().upper()
+
+    def download_hosts(self, market_id: str) -> tuple[str, ...]:
+        """The hosts a download of the market ``market_id`` contacts, a part of ``hosts``: all of
+        them (the default). A dataset recipe names exactly these (Spec 41 section 17.3)."""
+        return self.hosts or ()
 
     def groups(self, market: Market) -> list[Group]:
         return []

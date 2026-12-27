@@ -1,13 +1,18 @@
 """Data sources (Spec 27): ``dnse``, ``binance``, ``yahoo``, ``tradingview`` and ``synthetic``,
 and the sources installed packages register in the entry-point group ``vector_trading.sources`` (Spec 41 section 4).
-``okx``, ``bybit``, ``hyperliquid``, ``dex`` and ``vietnam`` are installed packages (``MOVED``)."""
+``okx``, ``bybit``, ``hyperliquid``, ``dex`` and ``vietnam`` are installed packages (``MOVED``); the
+official package of a row of ``MOVED`` also takes over the id of a source the core still has."""
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from importlib import metadata
+from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from vector_trading.errors import ConfigError
@@ -26,17 +31,22 @@ ENTRY_POINT_GROUP = "vector_trading.sources"
 #: What a source id served by core is reported as in a clash message.
 CORE = "vector-trading (core)"
 
-#: The sources that left core: id -> (the distribution, its folder in a community repository).
-#: Core names no repository, so the install command it prints has a placeholder for the URL.
-MOVED: dict[str, tuple[str, str]] = {
-    "okx": ("vth-data-okx", "data/okx"),
-    "bybit": ("vth-data-bybit", "data/bybit"),
-    "hyperliquid": ("vth-data-hyperliquid", "data/hyperliquid"),
-    "dex": ("vth-data-dex", "data/dex"),
-    "vietnam": ("vth-data-vietnam-ssi", "data/vietnam-ssi"),
+#: The source ids that have a plugin: id -> the catalog id of its package. Only that package may
+#: serve the id. While the core has a class of its own for it, the package must also be proved by
+#: its install (``install_proof``). ``synthetic`` has no row, so no package can take it.
+MOVED: dict[str, str] = {
+    "okx": "equitysi/okx",
+    "bybit": "equitysi/bybit",
+    "hyperliquid": "equitysi/hyperliquid",
+    "dex": "equitysi/dex",
+    "vietnam": "equitysi/vietnam-ssi",
+    "binance": "equitysi/binance-market-data",
+    "dnse": "equitysi/dnse-market-data",
+    "yahoo": "equitysi/yahoo-market-data",
+    "tradingview": "equitysi/tradingview-market-data",
 }
 
-#: ``(source, market)`` to ``(time zone, close)`` of every market of a source in ``MOVED``. A bar
+#: ``(source, market)`` to ``(time zone, close)`` of every market of a source that left core. A bar
 #: file or a dataset of a source that is not installed stays readable, and a daily bar made from
 #: its minutes ends where the vendor's trading day ends (``Market.close``): the installed package's
 #: own markets take the place of these rows when it is installed.
@@ -71,6 +81,8 @@ _CORE: dict[str, type[Source]] = {
     TradingViewSource.id: TradingViewSource,
     SyntheticSource.id: SyntheticSource,
 }
+#: The core's own sources, whoever serves their ids now.
+CORE_SOURCES: Mapping[str, type[Source]] = MappingProxyType(_CORE)
 
 
 @dataclass(frozen=True)
@@ -103,11 +115,35 @@ def _classes(value: Any) -> list[Any]:
     return [value]
 
 
+def _claim_problem(cls: type[Source], package: str) -> str | None:
+    """Why ``package`` may not serve the id of ``cls``, or ``None`` (Spec 27 section 3.1)."""
+    from vector_trading.connectors import install_proof
+    from vector_trading.services.plugin_review_facts import distribution_of
+
+    row = MOVED.get(cls.id)
+    if row is None:
+        return f"the source id '{cls.id}' is already served by {CORE}." if cls.id in _CORE else None
+    owner = distribution_of(row.replace("/", "."))
+    if install_proof.package_name(owner) != install_proof.package_name(package):
+        here = f" and is served by {CORE}" if cls.id in _CORE else ""
+        return f"the source id '{cls.id}' belongs to the plugin {row}{here}."
+    if cls.id not in _CORE:
+        return None
+    why = install_proof.problem(cls, owner)
+    if why is None:
+        return None
+    return (
+        f"the source id '{cls.id}' is served by {CORE} until the plugin {row} is installed from "
+        f"the plugin catalog: {why}."
+    )
+
+
 def _read_group() -> Discovery:
+    from vector_trading.connectors import install_proof
     from vector_trading.extensions.testing import check_source
 
     found: dict[str, type[Source]] = {}
-    owner: dict[str, str] = dict.fromkeys(_CORE, CORE)
+    owner: dict[str, str] = {}
     problems: list[SourceProblem] = []
     entries = sorted(
         metadata.entry_points(group=ENTRY_POINT_GROUP),
@@ -118,12 +154,16 @@ def _read_group() -> Discovery:
         try:
             for cls in _classes(entry.load()):
                 check_source(cls)
+                install_proof.record_origin(cls, entry.dist)
                 if found.get(cls.id) is cls:
                     continue  # the same class named twice
                 if cls.id in owner:
                     raise ConfigError(
                         f"the source id '{cls.id}' is already served by {owner[cls.id]}."
                     )
+                refused = _claim_problem(cls, package)
+                if refused is not None:
+                    raise ConfigError(refused)
                 found[cls.id] = cls
                 owner[cls.id] = f"package '{package}'"
         except Exception as exc:  # a broken package must never break the list
@@ -141,8 +181,8 @@ def discover_sources(*, refresh: bool = False) -> Discovery:
 
     The group is read once per process (``refresh`` reads it again). A package that does not
     import, whose entry point fails or returns something else than ``Source`` subclasses, that
-    breaks the contract (``check_source``), or whose source id is already served (by core or an
-    earlier package) is listed in ``problems`` by its name and logged; it never raises."""
+    breaks the contract (``check_source``), or whose source id is already served or belongs to
+    another package (``MOVED``) is listed in ``problems`` by its name and logged; it never raises."""
     global _discovery
     if _discovery is None or refresh:
         _discovery = _read_group()
@@ -164,7 +204,8 @@ class _Sources(dict[str, type[Source]]):
         if not self._loaded:
             self._loaded = True
             for source_id, cls in discover_sources().sources.items():
-                super().setdefault(source_id, cls)
+                if super().get(source_id) in (None, _CORE.get(source_id)):
+                    super().__setitem__(source_id, cls)
 
     def __getitem__(self, key: str) -> type[Source]:
         self._load()
@@ -213,26 +254,23 @@ def register_source(source: type[Source]) -> None:
 
 
 def install_command(source_id: str) -> str | None:
-    """The command that installs a source that left core, or ``None`` for any other id."""
-    moved = MOVED.get(source_id)
-    if moved is None:
-        return None
-    distribution, folder = moved
-    return f"vth plugins install {distribution} --url <community URL> --folder {folder}"
+    """The command that installs the plugin of a source, or ``None`` for an id without one."""
+    plugin = MOVED.get(source_id)
+    return None if plugin is None else f"vth plugins install {plugin}"
 
 
 def source_class(source_id: str) -> type[Source]:
-    """The class of a source. A source that left core and is not installed is refused with the
-    command that installs it (the datasets already downloaded from it stay readable); any other
-    unknown id with the list of sources."""
+    """The class of a source. A source whose plugin is not installed is refused with the command
+    that installs it (the datasets already downloaded from it stay readable); any other unknown id
+    with the list of sources."""
     try:
         return SOURCES[source_id]
     except KeyError:
         command = install_command(source_id)
         if command is not None:
             raise ConfigError(
-                f"the data source '{source_id}' is not installed. Install it with `{command}`. "
-                "Datasets already downloaded from it stay readable."
+                f"The data source '{source_id}' is in the plugin {MOVED[source_id]}. "
+                f"Run: {command} (datasets already downloaded from it stay readable)"
             ) from None
         raise ConfigError(
             f"unknown data source '{source_id}'. Sources: {', '.join(SOURCES)}."
@@ -244,9 +282,23 @@ def get_source(source_id: str, http: Http | None = None) -> Source:
     return source_class(source_id)(http)
 
 
+def download_hosts(source_id: str, market_id: str) -> tuple[str, ...]:
+    """The hosts a download of a market contacts, as the class of its source says. They are a part
+    of the ``hosts`` of the class: its client reaches no other."""
+    source = get_source(source_id)
+    found = tuple(host.strip().lower() for host in source.download_hosts(market_id))
+    outside = sorted(set(found) - (source.http.hosts or frozenset()))
+    if outside:
+        raise ConfigError(
+            f"the source '{source_id}' downloads from {', '.join(outside)}, which its class does "
+            "not name in hosts."
+        )
+    return found
+
+
 def known_closes() -> dict[tuple[str, str], tuple[str, str]]:
     """``(source, market)`` to ``(time zone, close)`` of every market a source serves: the
-    installed sources', and ``MOVED_CLOSES`` for a moved source that is not installed."""
+    installed sources', and ``MOVED_CLOSES`` for a source that left core and is not installed."""
     closes = dict(MOVED_CLOSES)
     for cls in SOURCES.values():
         for market in cls.markets:
@@ -254,8 +306,52 @@ def known_closes() -> dict[tuple[str, str], tuple[str, str]]:
     return closes
 
 
+def shipped_pyproject(dist: metadata.Distribution) -> str | None:
+    """The ``pyproject.toml`` a package ships beside its metadata, with the SHA-256 that ``RECORD``
+    states for it. ``pip`` keeps no ``[tool.vth]`` table, so a package ships the file itself (the
+    setuptools line ``license-files = ["LICENSE", "pyproject.toml"]``)."""
+    for file in dist.files or ():
+        if file.name != "pyproject.toml" or not file.parts[0].endswith(".dist-info"):
+            continue
+        content = Path(str(dist.locate_file(file))).read_bytes()
+        digest = base64.urlsafe_b64encode(hashlib.sha256(content).digest()).rstrip(b"=").decode()
+        if file.hash is not None and (file.hash.mode, file.hash.value) == ("sha256", digest):
+            return content.decode("utf-8")
+    return None
+
+
+def package_of(source_id: str) -> str | None:
+    """The installed package that serves a source; ``None`` for a source of the core."""
+    from vector_trading.connectors import install_proof
+
+    cls = SOURCES.get(source_id)
+    origin = None if cls is None else install_proof.origin_of(cls)
+    return None if origin is None else origin.package
+
+
+def needs_login(source_id: str) -> bool:
+    """Whether a download from a source may need a login. The core's own sources need none, and an
+    installed one needs none when the manifest it ships says ``credentials = []``. Everything else
+    does: a source that is not installed, or one whose manifest cannot be read."""
+    from vector_trading.extensions.manifest import parse_package_manifest
+
+    cls = SOURCES.get(source_id)
+    if cls is not None and cls is _CORE.get(source_id):
+        return False
+    package = package_of(source_id)
+    if package is None:
+        return True
+    try:
+        text = shipped_pyproject(metadata.distribution(package))
+        manifest = None if text is None else parse_package_manifest(text)
+    except Exception as exc:  # whatever is wrong, the manifest says nothing
+        log.warning("the manifest of %s cannot be read: %s", package, type(exc).__name__)
+        return True
+    return manifest is None or manifest.kind != "dataset" or bool(manifest.credentials)
+
+
 def describe_sources() -> list[dict[str, Any]]:
-    """Every source with its markets (for the download form)."""
+    """Every source with its markets (for the download form), and whether it may need a login."""
     out = []
     for cls in SOURCES.values():
         out.append(
@@ -264,6 +360,7 @@ def describe_sources() -> list[dict[str, Any]]:
                 "name": cls.name,
                 "description": cls.description,
                 "notes": list(cls.notes),
+                "needs_login": needs_login(cls.id),
                 "markets": [m.to_dict() for m in cls.markets],
             }
         )
@@ -271,6 +368,7 @@ def describe_sources() -> list[dict[str, Any]]:
 
 
 __all__ = [
+    "CORE_SOURCES",
     "ENTRY_POINT_GROUP",
     "MOVED",
     "MOVED_CLOSES",
@@ -281,10 +379,14 @@ __all__ = [
     "SourceProblem",
     "describe_sources",
     "discover_sources",
+    "download_hosts",
     "get_source",
     "install_command",
     "known_closes",
+    "needs_login",
+    "package_of",
     "register_source",
+    "shipped_pyproject",
     "source_class",
     "source_problems",
 ]

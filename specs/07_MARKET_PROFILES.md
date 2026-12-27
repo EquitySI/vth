@@ -298,7 +298,14 @@ max_leverage: 2.0
 > `description`, a `changelog` and optional `assets` that only the catalog shows. A futures profile
 > brings its margin, price step and lot with it. In the `src/` of a release (CCR-41-18) the file has
 > `schema: vth.profile.v2`, the `version` of the release and `profile`, and nothing else: the setup
-> object is the same. For example:
+> object is the same.
+>
+> Note (CCR-07-1, FINAL-5511). An **official** catalog profile may take the id of a built-in when
+> its name says it: `equitysi/vn-stock-hose` takes `vn_stock_hose` (`-` read as `_`). Its file goes
+> to the profiles folder, where it wins over the core's as any profile of a person does, and with
+> the same setup it has the same `profile_hash`. Any other item with a built-in's id is refused by
+> name. A file in the profiles folder that vth did not install from this item is never written over.
+> Removing the item gives the id back to the core's profile. For example (the version folder form):
 >
 > ```yaml
 > schema: vth.profile.v1

@@ -38,7 +38,8 @@ from vector_trading.services import downloads, ohlcv
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.sources import Http, get_source
 from vector_trading.services.sources import dnse as dnse_module
-from vector_trading.services.sources.base import Bar, DownloadRequest, StreamBar
+from vector_trading.services.sources import mqtt as mqtt_module
+from vector_trading.services.sources.base import Bar, DownloadRequest, StreamBar, StreamError
 from vector_trading.services.sources.dnse import bar_end, decode_ohlc
 from vector_trading.services.sources.mqtt import (
     CONNACK,
@@ -271,6 +272,25 @@ def test_a_refused_connection_or_topic_is_a_clear_error() -> None:
         client.subscribe(["x/y"])
 
 
+def test_the_feed_of_dnse_opens_only_the_socket_its_class_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[tuple[Any, str, dict[str, Any]]] = []
+
+    def refuse(source: Any, url: str, **options: Any) -> Any:
+        asked.append((source, url, options))
+        raise StreamError("no socket in a test")
+
+    monkeypatch.setattr(mqtt_module, "open_socket", refuse)
+    source = get_source("dnse", http(chart))
+    with pytest.raises(MqttError, match="no socket in a test"):
+        next(source.stream(source.market("hose"), ["FPT"], "1m", None))
+    [(given, url, options)] = asked
+    assert given is source and url == "wss://datafeed-krx.dnse.com.vn/wss"
+    assert options["origin"] == "https://banggia.dnse.com.vn"
+    assert options["subprotocols"] == ["mqtt"]
+
+
 class Cancel:
     def __init__(self, after: int) -> None:
         self.left = after
@@ -288,7 +308,7 @@ def test_the_source_stream_subscribes_per_symbol_and_batches_updates(
     monkeypatch.setattr(
         dnse_module,
         "MqttClient",
-        lambda uri, origin=None: MqttClient(uri, transport=lambda: broker),
+        lambda uri, source, origin=None: MqttClient(uri, transport=lambda: broker),
     )
     source = get_source("dnse", http(chart))
     stream = source.stream(source.market("hose"), ["FPT", "VNM"], "1m", Cancel(50))
@@ -312,7 +332,7 @@ def test_a_big_universe_uses_one_wildcard_topic(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(
         dnse_module,
         "MqttClient",
-        lambda uri, origin=None: MqttClient(uri, transport=lambda: broker),
+        lambda uri, source, origin=None: MqttClient(uri, transport=lambda: broker),
     )
     source = get_source("dnse", http(chart))
     names = [f"S{i:03d}" for i in range(400)]
@@ -440,14 +460,14 @@ def test_a_pushed_feed_loads_what_it_missed_before_every_connection(
 
     def broken(self: Any, *args: Any) -> Iterator[list[StreamBar]]:
         order.append("connect")
-        raise MqttError("the link broke")
+        raise StreamError("the link broke")
         yield []
 
     monkeypatch.setattr(downloads, "run_download", counted)
     monkeypatch.setattr(type(get_source("dnse", http(chart))), "stream", broken)
     slept: list[float] = []
     before = ohlcv.catalog(settings)["rows"]
-    with pytest.raises(MqttError):
+    with pytest.raises(StreamError):
         downloads.run_live(
             settings, "gap1m", Cancel(10_000), lambda kind, payload: None,
             http=http(chart), sleep=slept.append,

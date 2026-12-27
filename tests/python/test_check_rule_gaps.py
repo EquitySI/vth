@@ -19,9 +19,10 @@ from typing import Any
 import polars as pl
 import pytest
 
-from vector_trading.errors import DataError
+from vector_trading.errors import ConfigError, DataError
 from vector_trading.extensions import check, check_contract, check_repo, check_stream, scan, testing
 from vector_trading.extensions.contracts import Bar, DownloadRequest, StreamBar
+from vector_trading.extensions.entry import check_entry
 
 FIXTURES = check.FIXTURES
 
@@ -314,11 +315,17 @@ def test_every_core_profile_checks_as_a_built_in_entry(static: bool, tmp_path: P
         assert report.findings == (), (market, report.text())
 
 
-def test_a_built_in_profile_holds_no_profile_yaml(tmp_path: Path) -> None:
+def test_an_official_profile_with_a_file_of_its_own_is_no_built_in_entry(tmp_path: Path) -> None:
     entry = _profile(tmp_path, "profile/equitysi/binance-spot", copy=True)
-    report = check.run("profile", entry)
-    assert report.rules() == {"ENT-FILE"}, report.text()
-    assert "a built-in profile has no profile.yaml" in report.text()
+    assert check.run("profile", entry).findings == ()
+
+
+def test_an_entry_marked_built_in_holds_no_profile_yaml(tmp_path: Path) -> None:
+    entry = _profile(tmp_path, "profile/equitysi/binance-spot", copy=True)
+    files = {p.relative_to(entry).as_posix(): p.read_bytes() for p in entry.rglob("*.*")}
+    assert "src/profile.yaml" in files
+    with pytest.raises(ConfigError, match=r"a built-in profile has no profile\.yaml"):
+        check_entry("profile", files, ("1.0.0",), built_in=True)
 
 
 @pytest.mark.parametrize(

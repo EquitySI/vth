@@ -35,7 +35,7 @@ from vector_trading.cli.runner import EXIT_CHECK, EXIT_OK, Env, Result, cmd
 if TYPE_CHECKING:
     from vector_trading.connectors.base import Connector
     from vector_trading.connectors.models import AuthStep, Environment, FieldSpec
-    from vector_trading.connectors.service import ConnectorService
+    from vector_trading.connectors.service import AccountRef, ConnectorService
 
 __all__ = ["add"]
 
@@ -776,6 +776,61 @@ def _history_table(rows: Sequence[Mapping[str, Any]]) -> str:
     )
 
 
+def _unknown_table(rows: Sequence[Mapping[str, Any]]) -> str:
+    return render.table(
+        list(rows),
+        [
+            ("at", "At", "l"),
+            ("client_order_id", "Client id", "l"),
+            ("symbol", "Symbol", "l"),
+            ("side", "Side", "l"),
+            ("type", "Type", "l"),
+            ("qty", "Qty", "r"),
+            ("limit_price", "Limit", "r"),
+            ("state", "State", "l"),
+        ],
+    )
+
+
+def _order_files(home: Path, ref: "AccountRef", service: "ConnectorService") -> dict[str, Any]:
+    """The order audit of one account, the orders that vth handed over without writing a result,
+    and what to know about them. It reads three local files and writes nothing."""
+    from vector_trading.connectors import trail
+    from vector_trading.connectors.errors import ConnectorError
+    from vector_trading.services.live_journal import Journal
+
+    notes = []
+    missing = "so an order whose result vth never learned may be missing here."
+    journal = service.send_journal(ref.key)
+    sends: dict[str, Any] = {}
+    # Before the audit: an order that ends between the two reads has its row then.
+    try:
+        sends = journal.read()
+        if not journal.path.exists():
+            notes.append(
+                f"The send journal could not be read: there is no {journal.path.name}, {missing} "
+                "An account that never sent an order has none."
+            )
+    except (ConnectorError, RecursionError) as exc:  # brackets nested without end are damage too
+        why = str(exc) if isinstance(exc, ConnectorError) else "It holds no journal line."
+        notes.append(f"The send journal could not be read, {missing} {why}")
+    history = service.audit(ref.key).read()
+    unknown = trail.unknown_orders(sends, history, {})
+    if unknown:
+        try:
+            unknown = trail.unknown_orders(sends, history, Journal(home, ref).settled())
+        except ConnectorError as exc:
+            notes.append(f"What a live session settled could not be read. {exc}")
+    if any(row["state"] == trail.RESULT_UNKNOWN for row in unknown):
+        notes.append(
+            f"{trail.RESULT_UNKNOWN}: vth handed the order to the venue and wrote no answer; it "
+            "ended before, or still waits for it. Look at the open orders above and at "
+            f"'vth connectors fills {ref.key}'. A live session asks the venue itself when it runs "
+            f"again: 'vth live status {ref.key}' shows it, and the result is then listed here."
+        )
+    return {"history": history, "unknown": unknown, "notes": notes}
+
+
 def _with_strategy(env: Env, views: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Each account's ``strategy``: the version it runs and the one that waits for its bar
     (Spec 40 section 11.1), each ``NAME@V`` or ``None``. A change that takes the version away
@@ -1411,23 +1466,29 @@ def add(app: typer.Typer) -> None:
             bool, typer.Option("--open", help="Only the orders still open at the venue.")
         ] = False,
     ) -> Result:
-        """Open orders at the venue and, without --open, this account's order audit."""
+        """Open orders at the venue and, without --open, this account's order audit and each order
+        whose result vth never learned."""
         from vector_trading.connectors.service import AccountRef
 
-        key = AccountRef.parse(target).key
+        ref = AccountRef.parse(target)
+        key = ref.key
 
-        async def read(service: "ConnectorService") -> tuple[Any, list[dict[str, Any]]]:
+        async def read(service: "ConnectorService") -> dict[str, Any]:
             listed = await service.open_orders(key)
-            return listed, [] if open_only else service.audit(key).read()
+            found: dict[str, Any] = {"history": [], "unknown": [], "notes": []}
+            if not open_only:
+                found = _order_files(env.settings.home, ref, service)
+            return {"key": key, "open_orders": listed, **found}
 
-        open_orders, history = _run(env, read)
-        data = {"key": key, "open_orders": open_orders, "history": history}
+        data = _run(env, read)
 
         def text() -> str:
-            blocks = [f"{key}", "Open orders\n" + _order_states_table(open_orders)]
+            blocks = [f"{key}", "Open orders\n" + _order_states_table(data["open_orders"])]
             if not open_only:
-                blocks.append("Order audit\n" + _history_table(history))
-            return render.join(*blocks)
+                blocks.append("Order audit\n" + _history_table(data["history"]))
+            if data["unknown"]:
+                blocks.append(f"Result unknown\n{_unknown_table(data['unknown'])}")
+            return render.join(*blocks, *data["notes"])
 
         return Result("vt.connectors.orders.v1", data, text)
 

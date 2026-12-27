@@ -473,9 +473,16 @@ order without a `limit_price` has no trusted price either, but `constraints` ref
 
 ### 4.42 `vt.connectors.orders.v1`
 
-`{key: str, open_orders: list[OrderState], history: list[AuditRow]}`. `open_orders` is what the venue
+`{key: str, open_orders: list[OrderState], history: list[AuditRow], unknown: list[UnknownOrder], notes: list[str]}`. `open_orders` is what the venue
 reports as open (`PENDING`, `NEW`, `PARTIALLY_FILLED`, `UNKNOWN`); `history` is the account's order
 audit, oldest first, and is empty with `--open`.
+
+`unknown` holds the orders that vth handed to the venue without writing an answer, oldest first, and is
+empty with `--open`. `UnknownOrder` is `{at: dt, client_order_id: str, state: str, symbol: str?, side: str?, type: str?, qty: str?, limit_price: str?, order_value: str?, venue_order_id: str?, settled_at: dt?}`.
+`state` is `result unknown`, or what a live session settled later: `at_venue`, `not_at_venue`,
+`day_over` or `by_person`; `settled_at` and `venue_order_id` come from there and are null before.
+`notes` are plain sentences: how to find out the result, and that the send journal could not be read when
+it is missing or damaged.
 
 ### 4.43 `vt.connectors.fills.v1`
 
@@ -631,9 +638,9 @@ is `null`.
 `{account: str, state: enum(none,starting,running,waiting,stopping,stopped), needs_restart: bool, session: str?, started_at: dt?, started_by: str?, stopped_at: dt?, stop: Stop?, alpha: str?, strategy: str?, dataset: str?, profile: str?, max_order_value: num?, max_orders_per_bar: int?, evidence: str?, bar: Bar?, counts: {decided: int, skipped: int, failed: int, orders: int, errors: int}, checked_at: dt?, wanted: bool, wait: Wait?, back: {count: int, last_at: dt?}, at: dt}`.
 
 - `Stop = {code: str, message: str, cause: str?}`. `code` is a `LIVE_SESSION_*` code.
-- `Bar = {at: dt, state: enum(deciding,done,skipped,failed,unsettled), reason: str?}`.
+- `Bar = {at: dt, state: enum(deciding,done,skipped,failed,unsettled), reason: str?}`; optional `message: str`, why a bar failed, when vth can say it.
 - `Wait = {reason: enum(VENUE,SIGN_IN,SETTLING,FEED,RESTART), since: dt, next_try: dt?, message: str}`; `null` unless `state` is `waiting`.
-- The NDJSON events `session`, `bar` and `stopped` of `live start` hold `account`, `session`, `bar`, `counts` and `stop`.
+- The NDJSON events `session`, `bar` and `stopped` come only from `live start --foreground`. They hold `account`, `session`, `bar`, `counts` and `stop`.
 
 ## 5. The dataset sidecar `vt.dataset.v1`
 

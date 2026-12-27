@@ -10,9 +10,11 @@ from typing import Any
 import pytest
 
 from vector_trading.errors import ConfigError
+from vector_trading.services import sources
 from vector_trading.services.dispatch import placement, rules
 from vector_trading.services.dispatch.placement import Candidate, PlacementRefused
 from vector_trading.services.settings import load_settings
+from vector_trading.services.sources.synthetic import SyntheticSource
 
 ALPHAS = Path(__file__).resolve().parents[2] / "alphas"
 
@@ -96,6 +98,36 @@ def test_a_download_travels_only_from_a_source_with_no_login() -> None:
         rules.check_argv("data download", ["data", "download", "--id", "x", "--legs", legs])
     with pytest.raises(ConfigError, match="broker market"):
         rules.check_argv("data download", ["data", "download", "--id", "binance_spot_1d"])
+
+
+class _Installed(SyntheticSource):
+    """A source of an installed package, with an id of its own."""
+
+    id = "installed-feed"
+
+
+def test_a_download_travels_from_an_installed_source_whose_manifest_needs_no_credential(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    len(sources.SOURCES)
+    monkeypatch.setitem(sources.SOURCES, "installed-feed", _Installed)
+    monkeypatch.setattr(
+        sources, "package_of", lambda name: "acme.feed" if name == "installed-feed" else None
+    )
+    monkeypatch.setattr(rules.metadata, "version", lambda name: "1.2.0")
+    argv = ["data", "download", "--id", "x", "--source", "installed-feed"]
+    # no manifest: it stays on the main
+    with pytest.raises(ConfigError, match="'installed-feed' is not installed here or may need"):
+        rules.check_argv("data download", argv)
+    monkeypatch.setattr(
+        sources, "needs_login", lambda name: name not in ("installed-feed", "yahoo")
+    )
+    settings = load_settings({"VT_HOME": str(home)}).ensure()
+    spec = rules.job_spec(settings, "data download", argv)
+    assert spec["plugins"] == [{"name": "acme.feed", "version": "1.2.0"}]
+    # a source the core has too needs no package on the worker
+    argv[-1] = "yahoo"
+    assert rules.job_spec(settings, "data download", argv)["plugins"] == []
 
 
 # -- the job spec ---------------------------------------------------------------------------------
