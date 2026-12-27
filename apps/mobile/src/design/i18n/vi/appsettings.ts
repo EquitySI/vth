@@ -174,6 +174,7 @@ export const appsettings: Readonly<Record<string, string>> = {
   "Pair the computer that runs your agents to see it here.": "Ghép nối máy tính đang chạy các agent của bạn để thấy nó ở đây.",
   "{} does not accept this device any more": "{} không còn chấp nhận thiết bị này",
   "Pair it again, or use another computer.": "Ghép nối lại, hoặc dùng máy tính khác.",
+  "Pair it again to use it.": "Ghép nối lại để dùng.",
   "This device was unpaired on the computer. Pair it again.": "Thiết bị này đã bị hủy ghép nối trên máy tính. Hãy ghép nối lại.",
   "The key of the pairing is not on this device any more. Pair it again.": "Khóa ghép nối không còn trên thiết bị này. Hãy ghép nối lại.",
   "The pairings cannot be read now": "Chưa đọc được các ghép nối",

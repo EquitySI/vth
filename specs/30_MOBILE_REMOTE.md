@@ -1402,7 +1402,8 @@ export interface Line {
 replaced since ends nothing. The app opens Pair by itself, with "This device was unpaired on the computer. Pair it again.",
 only when no computer it can use is left; with another one left the open page stays, without the data of the computer that ended.
 Until that one is paired again or another one is chosen, the banner says it, once: a place shows its title, the Feed its card of the
-computers, and Settings what this device knows by itself. Nothing says that it did not load, and nothing offers to try again.
+computers, and Settings what this device knows by itself. Nothing says that it did not load, and nothing offers to try again. The
+banner offers another computer only when one can be used, and it is not drawn over Pair when Pair says it.
 
 **A switch** tries the chosen computer for at most 5 s and then turns to it, also when it does not answer. The open place
 stays, the data and the streams of the computer before go, and a follow-up that waits for one computer is never sent to

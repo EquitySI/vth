@@ -134,6 +134,8 @@ describe("a phone the PC revoked lands on Pair and says why", () => {
 
     expect(await view.findByText(UNPAIRED)).toBeTruthy();
     expect(view.queryByText("home")).toBeNull();
+    // The page says it, so no banner over it says it again.
+    expect(view.queryByText(/does not accept this device any more/)).toBeNull();
   });
 
   it("PAIR-R2 when a poll of the open app is the first to be refused", async () => {

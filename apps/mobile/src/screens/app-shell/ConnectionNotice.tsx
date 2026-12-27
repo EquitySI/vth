@@ -17,6 +17,8 @@ export interface Link {
   onRetry: () => void;
   /** This device has no key for the computer the app is on: another one can be used, or this one paired again. */
   ended?: boolean | undefined;
+  /** Another computer is paired and can be used. */
+  another?: boolean | undefined;
   onPair?: (() => void) | undefined;
 }
 
@@ -41,6 +43,7 @@ export function useLink(): Link {
     certificate: error === CERTIFICATE_MESSAGE,
     onRetry: () => void (unread ? reload() : retry()),
     ended: open !== undefined && open.link === null && !open.unread,
+    another: computers.some((row) => row.id !== computer && row.link !== null),
   };
 }
 
@@ -49,7 +52,7 @@ export function ConnectionNotice({ link, computer }: { link: Link; computer: Pic
   if (link.ended) {
     return (
       <Notice banner tone="warning" icon="phone" title={`${name} does not accept this device any more`} action={link.onPair ? { label: "Pair it again", onPress: link.onPair } : undefined}>
-        Pair it again, or use another computer.
+        {link.another ? "Pair it again, or use another computer." : "Pair it again to use it."}
       </Notice>
     );
   }
@@ -73,8 +76,9 @@ export function ConnectionNotice({ link, computer }: { link: Link; computer: Pic
   }
 }
 
-/** The banner of a page without a shell. */
+/** The banner of a page without a shell: Pair. That page itself says why there is no computer to use, so the banner does not. */
 export function ConnectionBanner() {
   const { state, current } = useComputers();
-  return <ConnectionNotice link={useLink()} computer={state.data?.find((row) => row.id === current)} />;
+  const link = useLink();
+  return link.ended && !link.another ? null : <ConnectionNotice link={link} computer={state.data?.find((row) => row.id === current)} />;
 }

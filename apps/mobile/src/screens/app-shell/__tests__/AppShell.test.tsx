@@ -120,6 +120,35 @@ describe("the banner of a page without a shell", () => {
   });
 });
 
+describe("the banner of a pairing that ended, over the page Pair", () => {
+  const ENDED = { ...ROW, link: null, revokedAt: "2026-12-20T09:00:00Z" };
+  const LAPTOP = { ...ROW, id: "d_2", name: "laptop" };
+
+  it("offers another computer when there is one that can be used", async () => {
+    connect({ state: "unpaired", computers: [ENDED, LAPTOP] });
+    await renderIn(<ConnectionBanner />);
+    expect(screen.getByText("workstation does not accept this device any more")).toBeTruthy();
+    expect(screen.getByText("Pair it again, or use another computer.")).toBeTruthy();
+  });
+
+  // Without one the page Pair is all there is, and it says it over its form.
+  it.each([
+    ["it is the only one", []],
+    ["the other one ended it as well", [{ ...LAPTOP, link: null, revokedAt: "2026-12-20T09:00:00Z" }]],
+  ])("is nothing when %s", async (_why, others) => {
+    connect({ state: "unpaired", computers: [ENDED, ...others] });
+    await renderIn(<ConnectionBanner />);
+    expect(screen.toJSON()).toBeNull();
+  });
+
+  it("offers no other computer in the shell when the other one cannot be read", async () => {
+    connect({ state: "unpaired", computers: [ENDED, { ...LAPTOP, link: null, unread: true }] });
+    await draw();
+    expect(screen.getByText("Pair it again to use it.")).toBeTruthy();
+    expect(screen.queryByText(/use another computer/)).toBeNull();
+  });
+});
+
 describe("the paired computer", () => {
   it.each([
     ["192.168.1.50", "lan"],
