@@ -258,7 +258,7 @@ const CHANGES: Record<string, Change> = {
     },
     sends: "bots schedules add --name Market look --every 5m -- scout -",
   },
-  "the switch of a schedule": { address: "/agents/schedules", ask: () => flip("Morning note is on"), sends: "bots schedules pause -- scout morning" },
+  "the switch of a schedule": { address: "/agents/schedules", ask: () => flip("Morning note"), sends: "bots schedules pause -- scout morning" },
   "Resume all": {
     address: "/agents/schedules",
     given: (pc) => {

@@ -19,9 +19,9 @@ afterEach(async () => {
   jest.useRealTimers();
 });
 
-const isOn = (name: string): boolean => toggle(`${name} is on`).props.accessibilityState.checked;
+const isOn = (name: string): boolean => toggle(name).props.accessibilityState.checked;
 async function flip(name: string) {
-  await pressTwice(toggle(`${name} is on`));
+  await pressTwice(toggle(name));
 }
 
 describe("the switch of a row", () => {
@@ -59,8 +59,8 @@ describe("the switch of a row", () => {
 
   it("is read again by the page of the schedule that is open beside the list", async () => {
     await open(pc, MORNING, { width: 1180 });
-    await pressTwice(screen.getAllByRole("switch", { name: "Morning note is on" })[0]!);
-    expect(screen.getAllByRole("switch", { name: "Morning note is on" }).map((one) => one.props.accessibilityState.checked)).toEqual([false, false]);
+    await pressTwice(screen.getAllByRole("switch", { name: "Morning note" })[0]!);
+    expect(screen.getAllByRole("switch", { name: "Morning note" }).map((one) => one.props.accessibilityState.checked)).toEqual([false, false]);
   });
 });
 

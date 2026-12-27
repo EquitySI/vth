@@ -15,8 +15,10 @@ describe("app-schedules", () => {
       expect(lineOf("Broker login")).toContain(t("Command", "Câu lệnh"));
       expect(lineOf("Friday review")).toContain(t("Off", "Tắt"));
       expect(lineOf("Index change")).toContain(t("Finished, it ran once", "Xong, chỉ chạy một lần"));
-      expect(toggle(t("Morning brief is on", "Morning brief đang bật")).props.accessibilityState.checked).toBe(true);
-      expect(toggle(t("Friday review is on", "Friday review đang bật")).props.accessibilityState.checked).toBe(false);
+      expect(toggle("Morning brief").props.accessibilityState.checked).toBe(true);
+      expect(toggle("Friday review").props.accessibilityState.checked).toBe(false);
+      // The name of a switch is the schedule; whether it is on is the state of the switch (a screen reader says both).
+      expect(screen.getAllByRole("switch").map((one) => one.props.accessibilityLabel as string).filter((name) => / is |đang/.test(name))).toEqual([]);
       // A command schedule is only read here, and one that ran once has nothing left to turn on.
       expect(noToggle(/^Broker login/)).toBeNull();
       expect(noToggle(/^Index change/)).toBeNull();
@@ -78,13 +80,13 @@ describe("app-schedules", () => {
 
   it("app-schedules turning-off", async () => {
     await ways({ flips: { "father:morning-brief": false } }, ({ t }) => {
-      expect(toggle(t("Morning brief is on", "Morning brief đang bật")).props.accessibilityState.checked).toBe(false);
+      expect(toggle("Morning brief").props.accessibilityState.checked).toBe(false);
     });
   });
 
   it("app-schedules turned-off", async () => {
     await ways({ state: full(listOf([{ ...BRIEF, enabled: false, status: "paused", next_run_at: null }, WATCH])) }, ({ t }) => {
-      expect(toggle(t("Morning brief is on", "Morning brief đang bật")).props.accessibilityState.checked).toBe(false);
+      expect(toggle("Morning brief").props.accessibilityState.checked).toBe(false);
       expect(lineOf("Morning brief")).toContain(t("Off", "Tắt"));
       expect(screen.getByText(t("2 schedules, 1 on", "2 lịch chạy, 1 đang bật"))).toBeTruthy();
     });
@@ -93,7 +95,7 @@ describe("app-schedules", () => {
   it("app-schedules switch-failed", async () => {
     await ways({ ui: { failure: { title: "Morning brief was not changed", text: failure.message, open: false } } }, ({ t }) => {
       expect(screen.getByText(t("Morning brief was not changed", "Chưa đổi được Morning brief"))).toBeTruthy();
-      expect(toggle(t("Morning brief is on", "Morning brief đang bật")).props.accessibilityState.checked).toBe(true);
+      expect(toggle("Morning brief").props.accessibilityState.checked).toBe(true);
     });
   });
 
@@ -104,7 +106,7 @@ describe("app-schedules", () => {
       expect(button(t("Resume all", "Tiếp tục hết"))).toBeTruthy();
       expect(lineOf("Morning brief")).toContain(t("Waits: all schedules are paused", "Đang chờ: mọi lịch chạy đang tạm dừng"));
       // The schedule itself was not turned off.
-      expect(toggle(t("Morning brief is on", "Morning brief đang bật")).props.accessibilityState.checked).toBe(true);
+      expect(toggle("Morning brief").props.accessibilityState.checked).toBe(true);
     });
   });
 
@@ -148,7 +150,7 @@ describe("app-schedules", () => {
     await opened(BRIEF, ({ t, width }) => {
       expect(screen.getByLabelText(t("Its runs on a timeline", "Dòng thời gian của lịch chạy này"))).toBeTruthy();
       expect(button(t("Run now Morning brief", "Chạy ngay Morning brief"))).toBeTruthy();
-      expect(screen.getAllByRole("switch", { name: t("Morning brief is on", "Morning brief đang bật") })).toHaveLength(width === PHONE ? 1 : 2);
+      expect(screen.getAllByRole("switch", { name: "Morning brief" })).toHaveLength(width === PHONE ? 1 : 2);
       expect(screen.getByText("Write the brief of the day.")).toBeTruthy();
       expect(screen.getByText(t("Change or delete it on the PC.", "Đổi hoặc xóa nó trên PC."))).toBeTruthy();
     });

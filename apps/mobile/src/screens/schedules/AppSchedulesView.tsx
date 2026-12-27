@@ -67,7 +67,7 @@ function rowOf(item: ScheduleRow, now: Date, { current, flips, onOpen, onToggle 
     onPress: () => onOpen(item),
     openLabel: "Open the schedule",
     muted: !isOn(item),
-    ...(canSwitch(item) ? { action: <RowSwitch label={`${own(item.name)} is on`} checked={flips[key] ?? isOn(item)} onChange={(on) => onToggle(item, on)} /> } : {}),
+    ...(canSwitch(item) ? { action: <RowSwitch label={own(item.name)} checked={flips[key] ?? isOn(item)} onChange={(on) => onToggle(item, on)} /> } : {}),
   };
 }
 

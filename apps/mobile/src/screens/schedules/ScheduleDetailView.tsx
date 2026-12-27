@@ -193,7 +193,7 @@ export function ScheduleDetailView(props: ScheduleDetailViewProps) {
             <>
               <WideButton icon="zap" label="Run now" context={own(detail.name)} disabled={ui.running || detail.status === "bot-disabled"} onPress={() => props.onUi({ asking: true })} />
               {canSwitch(detail) ? (
-                <GroupList label="On" rows={[{ id: "on", title: "On", action: <RowSwitch label={`${own(detail.name)} is on`} checked={ui.switching ?? isOn(detail)} onChange={props.onToggle} /> }]} />
+                <GroupList label="On" rows={[{ id: "on", title: "On", action: <RowSwitch label={own(detail.name)} checked={ui.switching ?? isOn(detail)} onChange={props.onToggle} /> }]} />
               ) : null}
             </>
           )}

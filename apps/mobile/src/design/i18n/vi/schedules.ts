@@ -75,7 +75,6 @@ export const schedules: Readonly<Record<string, string>> = {
   "Run now": "Chạy ngay",
   "Run now {}": "Chạy ngay {}",
   "Edit {}": "Sửa {}",
-  "{} is on": "{} đang bật",
   "Agent disabled": "Agent đang tắt",
   "All paused": "Tạm dừng hết",
   "Paused": "Đã tạm dừng",
