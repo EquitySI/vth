@@ -1,4 +1,5 @@
 import type { LiveAccount } from "../../design/contract/overview";
+import { useT } from "../../design/i18n";
 import { Button, Dialog, Notice, Stack, Text } from "../../design/primitives";
 import { ModeBadge } from "./badges";
 import { errorText } from "../shared/refresh";
@@ -34,6 +35,7 @@ export interface HaltSheetProps {
 export function HaltSheet({ model, account, computer, onCancel, onConfirm }: HaltSheetProps) {
   const key = model.key ?? account?.key ?? "";
   const sending = model.phase === "sending";
+  const t = useT();
   return (
     <Dialog
       title={computer ? `Halt ${key} on ${computer}?` : `Halt ${key}?`}
@@ -55,7 +57,7 @@ export function HaltSheet({ model, account, computer, onCancel, onConfirm }: Hal
             title={haltFailedTitle(key, model.error.code)}
             action={{ label: "Try again", onPress: onConfirm }}
           >
-            {`${errorText(model.error)} The PC did not confirm the halt, so it may still be trading. If it keeps failing, halt it at the PC.`}
+            {t("{} {}", errorText(model.error), "The PC did not confirm the halt, so it may still be trading. If it keeps failing, halt it at the PC.")}
           </Notice>
         ) : null}
         <Stack direction="row" gap={2} align="center" wrap>

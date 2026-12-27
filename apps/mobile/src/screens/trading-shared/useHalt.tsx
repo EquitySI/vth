@@ -3,6 +3,7 @@ import type { LiveApi } from "../../api/live";
 import type { ErrorView } from "../../design/contract/common";
 import type { LiveAccount } from "../../design/contract/overview";
 import { IDLE_HALT, haltReducer, isHaltOpen, type HaltModel } from "./haltModel";
+import { useT } from "../../design/i18n";
 import { Notice } from "../../design/primitives";
 import { InFrontContext } from "../../design/primitives/window";
 import { HaltSheet, haltFailedTitle } from "./HaltSheet";
@@ -181,6 +182,7 @@ export function HaltedNotice({ halt }: { halt: Pick<HaltControls, "last" | "dism
  * second halt: the page can be the one of another computer. */
 export function LostHalts() {
   const rows = useSyncExternalStore(watchLost, () => lost);
+  const t = useT();
   return rows.map((row) => {
     const { key, computer, error } = row;
     return (
@@ -192,7 +194,7 @@ export function LostHalts() {
         title={haltFailedTitle(`${key} on ${computer}`, error.code)}
         action={{ label: "Dismiss", onPress: () => setLost(othersThan(row)) }}
       >
-        {errorText(error)} {`It may still be trading. The app sends no second halt: check the account on ${computer}.`}
+        {t("{} {}", errorText(error), `It may still be trading. The app sends no second halt: check the account on ${computer}.`)}
       </Notice>
     );
   });

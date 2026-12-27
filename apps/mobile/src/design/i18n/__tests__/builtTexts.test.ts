@@ -96,12 +96,12 @@ describe("a text built from parts", () => {
     expect([0, 1, 2].map((count) => translate(ofDay(count), "vi"))).toEqual([0, 1, 2].map((count) => `Lệnh 500 USDT, Ngày 5,000 USDT, ${count} lệnh`));
   });
 
-  it("has the halt that the computer did not carry out, alone and before each of the sentences that follow it", () => {
+  it("has the halt that the computer did not carry out, and each of the sentences that follow it", () => {
     const message = "The PC did not report demo_x as halted. Check the account on the PC.";
     const lines = [
       message,
-      `${message} The PC did not confirm the halt, so it may still be trading. If it keeps failing, halt it at the PC.`,
-      `${message} It may still be trading. The app sends no second halt: check the account on ${FILLS[0] ?? ""}.`,
+      "The PC did not confirm the halt, so it may still be trading. If it keeps failing, halt it at the PC.",
+      `It may still be trading. The app sends no second halt: check the account on ${FILLS[0] ?? ""}.`,
     ];
     // An account of this name is no word of the catalog, so it stays.
     expect(lines.filter((line) => leftOf(line).some((word) => word !== "demo")).map(said)).toEqual([]);

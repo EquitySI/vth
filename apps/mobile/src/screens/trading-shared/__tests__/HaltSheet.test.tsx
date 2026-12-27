@@ -1,9 +1,12 @@
-import { fireEvent, screen } from "@testing-library/react-native";
-import type { ErrorView } from "../../../design/contract/common";
+import { useState } from "react";
+import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { ApiError, type ErrorView } from "../../../design/contract/common";
 import type { LiveAccount } from "../../../design/contract/overview";
+import { Button } from "../../../design/primitives";
 import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { IDLE_HALT, type HaltModel } from "../haltModel";
 import { HaltSheet } from "../HaltSheet";
+import { ComputerOfPage, LostHalts, useHalt } from "../useHalt";
 import { TIMEOUT_MESSAGE, type RemoteErrorKind } from "../../../api/errors";
 
 const ASKING: HaltModel = { phase: "asking", key: "fake:main", error: null };
@@ -69,6 +72,61 @@ describe("HaltSheet", () => {
     await renderIn(<HaltSheet model={{ phase: "failed", key: "fake:main", error }} account={SANDBOX} onCancel={jest.fn()} onConfirm={jest.fn()} />, "light", locale);
     expect(screen.getByText(title)).toBeTruthy();
     expect(screen.getByText(text)).toBeTruthy();
+  });
+
+  // What the computer says in several sentences stays as it is, and the sentences of the app beside it are in the person's language.
+  describe("a failure of several sentences", () => {
+    const REFUSED: ErrorView = { code: "VENUE", message: "The venue is in maintenance. It opens at 10:00.", problems: [{ field: "", message: "Ask its support" }], retryable: true, command: null };
+    const VENUE = "The venue is in maintenance. It opens at 10:00. Ask its support.";
+    const NOT_HALTED: ErrorView = { code: "HALT_NOT_CONFIRMED", message: "The PC did not report fake:main as halted.", problems: [{ field: "", message: "Check the account on the PC." }], retryable: true, command: null };
+    const ON_PC = "PC không báo là fake:main đã Halt. Hãy kiểm tra tài khoản trên PC.";
+    const ASKS = "PC chưa xác nhận Halt nên tài khoản có thể vẫn đang giao dịch. Nếu vẫn không được, hãy Halt tại PC.";
+    const TELLS = "Tài khoản có thể vẫn đang giao dịch. Ứng dụng không gửi Halt lần nữa: hãy kiểm tra tài khoản trên desk.";
+
+    it.each([
+      ["the computer's own words", "en", REFUSED, `${VENUE} The PC did not confirm the halt, so it may still be trading. If it keeps failing, halt it at the PC.`],
+      ["the computer's own words", "vi", REFUSED, `${VENUE} ${ASKS}`],
+      ["the words of the app", "vi", NOT_HALTED, `${ON_PC} ${ASKS}`],
+    ] as const)("is told in the question: %s (%s)", async (_whose, locale, error, text) => {
+      await renderIn(<HaltSheet model={{ phase: "failed", key: "fake:main", error }} account={SANDBOX} onCancel={jest.fn()} onConfirm={jest.fn()} />, "light", locale);
+      expect(screen.getByText(text)).toBeTruthy();
+    });
+
+    it.each([
+      ["the computer's own words", "en", REFUSED, `${VENUE} It may still be trading. The app sends no second halt: check the account on desk.`],
+      ["the computer's own words", "vi", REFUSED, `${VENUE} ${TELLS}`],
+      ["the words of the app", "vi", NOT_HALTED, `${ON_PC} ${TELLS}`],
+    ] as const)("is told on the page that is open when its own is gone: %s (%s)", async (_whose, locale, error, text) => {
+      const halt = jest.fn(async () => Promise.reject(new ApiError(error)));
+      const Asks = () => {
+        const controls = useHalt({ halt });
+        return (
+          <>
+            <Button label="Ask" onPress={() => controls.ask("fake:main")} />
+            {controls.sheet(SANDBOX)}
+          </>
+        );
+      };
+      const Page = () => {
+        const [here, setHere] = useState(true);
+        return (
+          <ComputerOfPage value="desk">
+            <LostHalts />
+            <Button label="Leave" onPress={() => setHere(false)} />
+            {here ? <Asks /> : null}
+          </ComputerOfPage>
+        );
+      };
+      await renderIn(<Page />, "light", locale);
+      const press = (label: string) => fireEvent.press(screen.getAllByText(label, { includeHiddenElements: true }).at(-1)!);
+      await press("Ask");
+      await fireEvent.press(button(/^Halt fake:main$/));
+      await waitFor(() => expect(screen.getByRole("button", { name: locale === "vi" ? "Thử lại" : "Try again" })).toBeTruthy());
+      await press("Leave");
+      expect(screen.getByText(text)).toBeTruthy();
+      expect(halt).toHaveBeenCalledTimes(1);
+      await fireEvent.press(button(locale === "vi" ? /^Bỏ qua$/ : /^Dismiss$/));
+    });
   });
 
   // Every way a request can fail, and what the sheet may claim about the halt.
