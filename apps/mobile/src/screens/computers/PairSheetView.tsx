@@ -1,4 +1,4 @@
-import { Fragment, type ComponentProps, type ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { useT } from "../../design/i18n";
 import { BottomSheet, Button, Dot, GroupList, Notice, Spinner, Stack, Text, TextField } from "../../design/primitives";
 import { formatHostPort } from "../../features/pair/link";
@@ -15,7 +15,7 @@ import { BADGE_TONE, Confirmations, PairFailure } from "../pair/parts";
 // while it still slides in over the page, unseen, where it takes every tap. The computer can answer sooner than that.
 
 /** What a step puts into the sheet. */
-type Step = Omit<ComponentProps<typeof BottomSheet>, "onClose">;
+type Step = Omit<ComponentProps<typeof BottomSheet>, "onClose" | "step">;
 
 export interface PairSheetViewProps extends PairState {
   /** The name of the paired computer at this address: the new pairing takes its place. */
@@ -32,12 +32,7 @@ export function PairSheetView(props: PairSheetViewProps) {
   const t = useT();
   const { state, onClose } = props;
   const step = state.step === "pairing" ? "waiting" : layoutOf(state);
-  const { children, ...sheet } = STEPS[step](props, t);
-  return (
-    <BottomSheet {...sheet} onClose={onClose}>
-      <Fragment key={step}>{children}</Fragment>
-    </BottomSheet>
-  );
+  return <BottomSheet {...STEPS[step](props, t)} step={step} onClose={onClose} />;
 }
 
 const STEPS = { form, check, waiting, paired };

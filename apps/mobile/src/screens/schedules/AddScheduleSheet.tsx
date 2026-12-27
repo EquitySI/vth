@@ -1,10 +1,12 @@
-import { BottomSheet, Button, Checkbox, Dialog, GroupList, Notice, Segmented, Select, Skeleton, Stack, Switch, Text, TextArea, TextField, useT } from "../../design/primitives";
+import { BottomSheet, Button, Checkbox, Dialog, GroupList, Notice, OneWindow, Segmented, Select, Skeleton, Stack, Switch, Text, TextArea, TextField, useT } from "../../design/primitives";
 import { formatCount } from "../shared/format";
 import { DAYS, NAME_LIMIT, TASK_LIMIT, nextStep, oftenText, previewOf, problemsOf, whenOf, type Day, type Repeat, type ScheduleForm, type WhenKind } from "./addSchedule";
 import { utcText } from "./format";
 
 // New schedule as a sheet: which agent, what it should do, and when, with the next runs the computer works out. An agent's
-// task only: a command is registered and scheduled on the computer. Closing the sheet keeps what was typed.
+// task only: a command is registered and scheduled on the computer. Closing the sheet keeps what was typed. The question whether
+// it may run often stands in the same window: after its Yes the computer can answer at once, and a window of its own would then be
+// taken away while it still slides in.
 
 export interface AddScheduleSheetProps {
   form: ScheduleForm;
@@ -85,7 +87,15 @@ function NextRuns({ form }: { form: ScheduleForm }) {
   );
 }
 
-export function AddScheduleSheet({ form, agents, onField, onSave, onClose }: AddScheduleSheetProps) {
+export function AddScheduleSheet(props: AddScheduleSheetProps) {
+  return (
+    <OneWindow>
+      <FormOrQuestion {...props} />
+    </OneWindow>
+  );
+}
+
+function FormOrQuestion({ form, agents, onField, onSave, onClose }: AddScheduleSheetProps) {
   const t = useT();
   const problems = problemsOf(form);
   const step = nextStep(form, false);

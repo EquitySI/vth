@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Modal, ScrollView, Text as NativeText, View } from "react-native";
+import { ScrollView, Text as NativeText, View } from "react-native";
 import { app, borderWidth, layout, radius, space, target } from "../tokens/tokens";
 import { Button, FootContext, type ButtonProps } from "./controls";
 import { useViewportWidth, widthClassOf } from "./device";
@@ -9,6 +9,7 @@ import { useEdges } from "./safetop";
 import { Heading, Text, type Tone } from "./text";
 import { InkContext, SCRIM, shadow, size as scale, useColors, weight as weights } from "./theme";
 import { AsText } from "./words";
+import { AppWindow } from "./window";
 
 export interface BadgeProps {
   label: string;
@@ -191,7 +192,7 @@ export function Dialog({ title, children, actions, onClose, tone = "default", ic
   const sheet = widthClassOf(useViewportWidth()) === "phone";
   const around = sheet ? 0 : space[4];
   return (
-    <Modal testID="dialog" transparent animationType={sheet ? "slide" : "fade"} onRequestClose={dismissible ? onClose : undefined} statusBarTranslucent supportedOrientations={["portrait", "portrait-upside-down", "landscape"]}>
+    <AppWindow testID="dialog" motion={sheet ? "slide" : "fade"} onRequestClose={dismissible ? onClose : undefined} turns>
       <KeyboardRoom style={{ backgroundColor: SCRIM, flex: 1 }}>
         <View
           style={{
@@ -250,6 +251,6 @@ export function Dialog({ title, children, actions, onClose, tone = "default", ic
           </View>
         </View>
       </KeyboardRoom>
-    </Modal>
+    </AppWindow>
   );
 }

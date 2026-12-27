@@ -1,7 +1,8 @@
+import type { ReactNode } from "react";
 import type { BotTemplateInfo } from "../../api/types";
 import type { ScreenState } from "../../design/contract/common";
 import { Avatar, BottomSheet, Button, GroupList, Notice, Section, Skeleton, Stack, Text, TextArea, TextField, useT } from "../../design/primitives";
-import { ModelSheet } from "../chat/ModelSheet";
+import { useModelSheet } from "../chat/ModelSheet";
 import { engineToStart } from "../chat/newChat";
 import { harnessIn, levelName, modelIn } from "../chat/modelSheet";
 import type { Engines } from "../chat/useEngines";
@@ -10,7 +11,7 @@ import { NAME_LIMIT } from "./page";
 import { artOf } from "./TeamView";
 
 // New agent as a sheet over the list: first what it starts from, then its name, what it does and its model. The model is
-// chosen in the sheet of the composer.
+// chosen as in the sheet of the composer. One sheet for all of it: each step says what stands in it.
 
 export interface NewAgentSheetProps {
   ui: NewAgentUi;
@@ -25,42 +26,44 @@ export interface NewAgentSheetProps {
   onClose: () => void;
 }
 
-function Roles({ roles, onRole, onRetryRoles, onClose }: NewAgentSheetProps) {
+function Roles({ roles, onRole, onRetryRoles }: Pick<NewAgentSheetProps, "roles" | "onRole" | "onRetryRoles">): ReactNode {
   const open = (roles.data ?? []).filter((role) => role.available);
   return (
-    <BottomSheet title="New agent" onClose={onClose}>
-      <Stack gap={4}>
-        <GroupList label="Start from" rows={[{ id: "blank", title: "Blank agent", second: "You choose its name and say what it does", wrap: true, onPress: () => onRole(null) }]} />
-        {roles.status === "loading" ? (
-          <Skeleton label="Loading the roles" shape="grouped" rows={4} slow={roles.slow} />
-        ) : roles.data === null ? (
-          <Notice tone="danger" title="The roles did not load" action={{ label: "Try again", onPress: onRetryRoles }}>
-            {`${roles.error?.message ?? "The computer did not answer."} You can still start with a blank agent.`}
-          </Notice>
-        ) : open.length > 0 ? (
-          <Section label="Start from a role" count={open.length}>
-            <GroupList
-              label="Start from a role"
-              rows={open.map((role) => ({ id: role.id, lead: <Avatar name={role.name} art={artOf(role)} />, title: role.name, second: role.description, meta: role.department, wrap: true, onPress: () => onRole(role) }))}
-            />
-          </Section>
-        ) : null}
-      </Stack>
-    </BottomSheet>
+    <Stack gap={4}>
+      <GroupList label="Start from" rows={[{ id: "blank", title: "Blank agent", second: "You choose its name and say what it does", wrap: true, onPress: () => onRole(null) }]} />
+      {roles.status === "loading" ? (
+        <Skeleton label="Loading the roles" shape="grouped" rows={4} slow={roles.slow} />
+      ) : roles.data === null ? (
+        <Notice tone="danger" title="The roles did not load" action={{ label: "Try again", onPress: onRetryRoles }}>
+          {`${roles.error?.message ?? "The computer did not answer."} You can still start with a blank agent.`}
+        </Notice>
+      ) : open.length > 0 ? (
+        <Section label="Start from a role" count={open.length}>
+          <GroupList
+            label="Start from a role"
+            rows={open.map((role) => ({ id: role.id, lead: <Avatar name={role.name} art={artOf(role)} />, title: role.name, second: role.description, meta: role.department, wrap: true, onPress: () => onRole(role) }))}
+          />
+        </Section>
+      ) : null}
+    </Stack>
   );
 }
 
 export function NewAgentSheet(props: NewAgentSheetProps) {
   const { ui, engines, taken, onUi, onCreate, onClose } = props;
   const t = useT();
-  if (ui.step === "role") {
-    return <Roles {...props} />;
-  }
   const harnesses = engines.harnesses ?? [];
   const engine = ui.engine ?? engineToStart(harnesses, null, { harness: null, model: null });
+  const modelStep = useModelSheet({ harnesses, value: engine, loading: engines.loading, onEngine: (next) => onUi({ engine: next }), onClose: () => onUi({ step: "form" }) });
+  if (ui.step === "role") {
+    return (
+      <BottomSheet step="role" title="New agent" onClose={onClose}>
+        <Roles {...props} />
+      </BottomSheet>
+    );
+  }
   if (ui.step === "model") {
-    const done = () => onUi({ step: "form" });
-    return <ModelSheet harnesses={harnesses} value={engine} loading={engines.loading} onEngine={(next) => onUi({ engine: next })} onClose={done} />;
+    return <BottomSheet {...modelStep} />;
   }
   const problems = problemsOf(ui, taken);
   const shown = ui.tried ? problems : { name: null, description: null };
@@ -68,6 +71,7 @@ export function NewAgentSheet(props: NewAgentSheetProps) {
   const chosen = [model?.name ?? engine.model ?? engine.harness, engine.level === null ? null : levelName(engine.level)].filter((part) => part !== null).join(" · ");
   return (
     <BottomSheet
+      step="form"
       title="New agent"
       subtitle={ui.role ? `From the role ${ui.role.name}` : undefined}
       onClose={onClose}

@@ -1,5 +1,5 @@
 import { Fragment, useState, type ReactNode } from "react";
-import { Modal, Pressable, ScrollView, Text as NativeText, TextInput, View } from "react-native";
+import { Pressable, ScrollView, Text as NativeText, TextInput, View } from "react-native";
 import { useT } from "../i18n";
 import { app, borderWidth, layout, radius, space, target } from "../tokens/tokens";
 import { Button, Checkbox, FootContext } from "./controls";
@@ -9,6 +9,7 @@ import { KeyboardRoom } from "./keyboard";
 import { useEdges } from "./safetop";
 import { RowLine } from "./spoken";
 import { InkContext, MONO, SCRIM, shadow, size as scale, useColors, useDensity, weight as weights } from "./theme";
+import { AppWindow } from "./window";
 
 // The pieces of the phone and tablet look: a labelled section, a grouped list of rows, a status dot with its word,
 // the floating add button and search bar, and the sheet that is chosen from. A large page title is the Screen's own
@@ -343,7 +344,7 @@ export function ChoiceSheet({ title, fields, clear, onClose }: { title: string; 
   if (!field) {
     return (
       <BottomSheet
-        key="fields"
+        step="fields"
         title={title}
         onClose={onClose}
         done={onClose}
@@ -365,7 +366,7 @@ export function ChoiceSheet({ title, fields, clear, onClose }: { title: string; 
   const options = field.options.filter((option) => option.label.toLowerCase().includes(wanted));
   return (
     <BottomSheet
-      key={field.id}
+      step={`field ${field.id}`}
       title={field.label}
       onClose={onClose}
       back={single ? undefined : leave}
@@ -565,6 +566,9 @@ export interface BottomSheetProps {
   footer?: ReactNode | undefined;
   /** False while what it asked for is on its way. */
   dismissible?: boolean | undefined;
+  /** For a sheet of several steps: which one stands in it. The window stays and the content of a new step begins at its top.
+   * A sheet of its own for each step would be a window that opens while the one before is taken away. */
+  step?: string | undefined;
   children: ReactNode;
 }
 
@@ -584,15 +588,15 @@ function Round({ label, icon, onPress, disabled }: { label: string; icon: IconNa
   );
 }
 
-/** A sheet from the bottom to choose from: a React Native Modal that slides up. It closes on its Close button, on a
+/** A sheet from the bottom to choose from: it slides up. It closes on its Close button, on a
  * press outside and on the back button. It is a window of its own, so it keeps clear of the device's edges itself, and
  * what it holds stays above an open keyboard. */
-export function BottomSheet({ title, subtitle, onClose, back, done, search, footer, dismissible = true, children }: BottomSheetProps) {
+export function BottomSheet({ title, subtitle, onClose, back, done, search, footer, dismissible = true, step, children }: BottomSheetProps) {
   const colors = useColors();
   const edges = useEdges();
   const close = dismissible ? onClose : undefined;
   return (
-    <Modal testID="bottom-sheet" transparent animationType="slide" onRequestClose={close} statusBarTranslucent supportedOrientations={["portrait", "portrait-upside-down", "landscape"]}>
+    <AppWindow testID="bottom-sheet" motion="slide" onRequestClose={close} turns>
       <KeyboardRoom style={{ backgroundColor: SCRIM, flex: 1, justifyContent: "flex-end", paddingLeft: edges.left, paddingRight: edges.right, paddingTop: space[6] + edges.top }}>
         <Pressable accessible={false} testID="sheet-outside" onPress={close} style={{ flex: 1 }} />
         <View
@@ -632,8 +636,8 @@ export function BottomSheet({ title, subtitle, onClose, back, done, search, foot
               )}
             </View>
           </View>
-          {search ? <SearchInput search={search} soft /> : null}
-          <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: space[4] }} keyboardShouldPersistTaps="handled">
+          {search ? <SearchInput key={`search ${step}`} search={search} soft /> : null}
+          <ScrollView key={`content ${step}`} style={{ flexShrink: 1 }} contentContainerStyle={{ gap: space[4] }} keyboardShouldPersistTaps="handled">
             {children}
           </ScrollView>
           {footer ? (
@@ -643,7 +647,7 @@ export function BottomSheet({ title, subtitle, onClose, back, done, search, foot
           ) : null}
         </View>
       </KeyboardRoom>
-    </Modal>
+    </AppWindow>
   );
 }
 

@@ -148,6 +148,7 @@ import {
   AddButton,
   BottomSheet,
   ChoiceSheet,
+  OneWindow,
   DockCard,
   Dot,
   FloatingBar,
@@ -209,6 +210,13 @@ export const GALLERY: Record<string, () => ReactElement> = {
   ChatLayout: () => <ChatLayout title="Researcher" subtitle={body} footer={body}>{body}</ChatLayout>,
   Checkbox: () => <Checkbox label="Accept" checked onChange={noop} hint="Required" />,
   ChoiceGroups: () => <ChoiceGroups label="Kind" groups={[{ label: "One", options: [{ value: "a", label: "A", detail: "first" }] }]} value="a" onChange={noop} />,
+  OneWindow: () => (
+    <OneWindow>
+      <BottomSheet title="In one window" onClose={noop}>
+        <Text>A question can take its place.</Text>
+      </BottomSheet>
+    </OneWindow>
+  ),
   ChoiceSheet: () => <ChoiceSheet title="Filters" fields={[{ id: "k", label: "Kind", value: "a", options: [{ value: "a", label: "A" }], onChange: noop }]} onClose={noop} />,
   Code: () => <Code label="Command">vth run</Code>,
   CodeDisplay: () => <CodeDisplay label="Token" value="abc123" />,
