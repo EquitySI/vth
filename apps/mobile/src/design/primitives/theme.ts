@@ -66,6 +66,12 @@ export function useDrawn(points: number): number {
   return Math.round(points * useContext(TextScaleContext)) * fontScale;
 }
 
+/** Text larger than the app's own largest size gives alone: the phone's size comes on top of it. What stands side by side at every
+ * smaller size stands one under the other here. */
+export function useHugeText(): boolean {
+  return useDrawn(100) > 135;
+}
+
 export const weight: Record<"regular" | "medium" | "bold", TextStyle["fontWeight"]> = {
   regular: String(fontWeight.regular) as TextStyle["fontWeight"],
   medium: String(fontWeight.medium) as TextStyle["fontWeight"],

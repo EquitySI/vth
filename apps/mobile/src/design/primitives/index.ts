@@ -73,6 +73,7 @@ export {
   Grid,
   PaneProvider,
   Screen,
+  SideScroll,
   Spacer,
   Stack,
   Toolbar,

@@ -9,7 +9,7 @@ import { useT } from "../i18n";
 import { KeyboardRoom } from "./keyboard";
 import { Dot, type DotTone } from "./mobile";
 import { Heading } from "./text";
-import { InkContext, size as scale, useColors, weight as weights } from "./theme";
+import { InkContext, size as scale, useColors, useHugeText, weight as weights } from "./theme";
 
 export type Space = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
@@ -56,17 +56,24 @@ export function HostLine() {
 function HostText({ host }: { host: ShellHost }) {
   const colors = useColors();
   const t = useT();
+  const huge = useHugeText();
   const words = { color: colors.text.muted, fontSize: app.context } as const;
-  const line = (
+  const about = (
     <>
-      <Dot tone={host.tone} label={host.word} bare />
       {host.name === null ? null : (
-        <NativeText translate="no" numberOfLines={1} style={{ ...words, flexShrink: 1 }}>
+        <NativeText translate="no" numberOfLines={huge ? 2 : 1} style={{ ...words, flexShrink: 1 }}>
           {host.name}
         </NativeText>
       )}
       {/* Connected is the usual state: its dot is enough to see, and its word is still read out. */}
       {host.tone === "success" ? null : <NativeText style={words}>{host.word}</NativeText>}
+    </>
+  );
+  const line = (
+    <>
+      <Dot tone={host.tone} label={host.word} bare />
+      {/* At a huge text the state is under the name: beside it, it would leave the name one letter. */}
+      {huge && host.tone !== "success" ? <View style={{ flexShrink: 1, minWidth: 0 }}>{about}</View> : about}
       {host.onPress ? (
         <InkContext.Provider value={colors.text.muted}>
           <Icon name="chevronDown" size={16} />
@@ -120,6 +127,7 @@ export function Screen({ title, subtitle, back, aside, large, status, host, dock
     }
   };
   const big = platform === "app" && !classic && Boolean(large);
+  const huge = useHugeText();
   const header = big ? (
     <View style={{ gap: space[3], minWidth: 0 }}>
       {back ? (
@@ -132,7 +140,8 @@ export function Screen({ title, subtitle, back, aside, large, status, host, dock
           <Icon name="chevronLeft" size={22} />
         </Pressable>
       ) : null}
-      <View style={{ alignItems: "flex-start", flexDirection: "row", gap: space[4], justifyContent: "space-between" }}>
+      {/* At a huge text nothing fits beside the title: it goes under it. Only the style changes, so nothing is built again. */}
+      <View style={{ alignItems: huge ? "stretch" : "flex-start", flexDirection: huge ? "column" : "row", gap: space[4], justifyContent: "space-between" }}>
         <View style={{ flexShrink: 1, gap: space[1], minWidth: 0 }}>
           <NativeText accessibilityRole="header" style={{ color: colors.text.default, fontSize: app.title, fontWeight: weights.bold, lineHeight: Math.round(app.title * 1.2) }}>
             {title}
@@ -240,6 +249,16 @@ export function Stack(props: StackProps) {
     >
       {children}
     </View>
+  );
+}
+
+/** A bar of choices that is wider than the page at a huge text: it moves sideways there. One that fits does not move and
+ * stands as it does alone. */
+export function SideScroll({ children }: { children: ReactNode }) {
+  return (
+    <ScrollView horizontal alwaysBounceHorizontal={false} showsHorizontalScrollIndicator={false} style={{ alignSelf: "stretch", flexGrow: 0, flexShrink: 0 }}>
+      {children}
+    </ScrollView>
   );
 }
 

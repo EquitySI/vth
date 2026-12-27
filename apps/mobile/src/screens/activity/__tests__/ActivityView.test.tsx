@@ -110,6 +110,17 @@ describe("Activity in each of its states", () => {
       expect(rows()).toHaveLength(READY.unread);
     }));
 
+  // At a large text the three are wider than a phone.
+  test("the filters move sideways when they are wider than the page", () =>
+    ways(full(READY), {}, ({ t }) => {
+      let over = screen.getByLabelText(t("Show", "Hiện")).parent;
+      while (over && over.props.horizontal !== true) {
+        over = over.parent;
+      }
+      expect(over).not.toBeNull();
+      expect(over!.props.scrollEnabled).not.toBe(false);
+    }));
+
   test("app-activity needs", () =>
     ways(full(READY), { filter: "needs" }, ({ t }) => {
       expect(rows()).toHaveLength(READY.items.filter(needsYou).length);

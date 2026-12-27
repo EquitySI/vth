@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { ActivityItem, ActivityList } from "../../design/contract/activity";
 import type { ScreenState } from "../../design/contract/common";
-import { Badge, Button, Dot, GroupList, Inline, Notice, PaneHint, Parts, Screen, Section, Segmented, Skeleton, Stack, Text, type GroupRow } from "../../design/primitives";
+import { Badge, Button, Dot, GroupList, Inline, Notice, PaneHint, Parts, Screen, Section, Segmented, SideScroll, Skeleton, Stack, Text, type GroupRow } from "../../design/primitives";
 import { usePlaceName } from "../app-shell/places";
 import { BesideList } from "../shared/BesideList";
 import { useNow } from "../shared/clock";
@@ -138,7 +138,9 @@ export function ActivityView(props: ActivityViewProps) {
           <Stack gap={4}>
             {list && list.items.length > 0 ? (
               <Stack gap={2} align="start">
-                <Segmented label="Show" value={props.filter} options={FILTERS} onChange={(value) => props.onFilter(value as ActivityFilter)} />
+                <SideScroll>
+                  <Segmented label="Show" value={props.filter} options={FILTERS} onChange={(value) => props.onFilter(value as ActivityFilter)} />
+                </SideScroll>
                 <Text size="sm" tone="muted" announce>{countLine(list, props.open)}</Text>
               </Stack>
             ) : null}

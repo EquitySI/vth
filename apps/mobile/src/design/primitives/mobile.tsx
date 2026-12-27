@@ -8,7 +8,7 @@ import { Icon, type IconName } from "./icons";
 import { KeyboardRoom } from "./keyboard";
 import { useEdges } from "./safetop";
 import { InRowContext, RowLine } from "./spoken";
-import { InkContext, MONO, SCRIM, shadow, size as scale, useColors, useDensity, useDrawn, weight as weights } from "./theme";
+import { InkContext, MONO, SCRIM, shadow, size as scale, useColors, useDensity, useDrawn, useHugeText, weight as weights } from "./theme";
 import { AppWindow, ChangePressable, ChangesWait, WindowPanel } from "./window";
 
 // The pieces of the phone and tablet look: a labelled section, a grouped list of rows, a status dot with its word,
@@ -28,8 +28,10 @@ export function Dot({ tone, label, bare = false }: { tone: DotTone; label: React
   const colors = useColors();
   const lineHeight = Math.round(app.context * 1.35);
   const firstLine = useDrawn(lineHeight);
+  const inRow = useContext(InRowContext);
+  const huge = useHugeText();
   // Two lines in a row; at a text so large that two would cut the time at the end, as many as the words need.
-  const lines = useContext(InRowContext) && firstLine <= lineHeight * 1.35 ? 2 : undefined;
+  const lines = inRow && !huge ? 2 : undefined;
   const fill = {
     success: colors.status.successFill,
     warning: colors.status.warningFill,
