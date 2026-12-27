@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, screen } from "@testing-library/react-native";
 import { RemoteError } from "../../../api/errors";
 import { button, noButton, open, press, pressTwice, settle, switchTo, toggle, type, wait } from "./app";
+import { textOf } from "../../shared/__tests__/states";
 import { CHIEF, template, world, type World } from "./world";
 
 // The Agents place as a person uses it, over a computer in memory: New agent, Build your team, and what an agent's page
@@ -249,6 +250,18 @@ describe("an agent's page", () => {
     await pressTwice(button("Renew Home"));
     expect(pc.commands()).toEqual(["chat sessions renew --bot scout --if-home s_home"]);
     expect(screen.getByText("Home was renewed")).toBeTruthy();
+  });
+
+  it("the row of Settings counts the skills as their page does, also after one is switched off", async () => {
+    await at("scout", "settings");
+    expect(textOf(button(/^Skills/))).toContain("2 of 4 on");
+    await press(/^Skills/);
+    expect(screen.getByText("2 of 4 skills on")).toBeTruthy();
+    await fireEvent.press(toggle("platform-help"));
+    await settle();
+    expect(screen.getByText("1 of 4 skills on")).toBeTruthy();
+    await press("Settings");
+    expect(textOf(button(/^Skills/))).toContain("1 of 4 on");
   });
 
   it("a skill is switched with one call, and its text can be read", async () => {

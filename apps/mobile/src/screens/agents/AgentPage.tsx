@@ -56,7 +56,9 @@ export function AgentPage({ client, id, tab, created, beside, navigate, onBack, 
   const [engine, setEngine] = useState<EngineChoice | null>(null);
   const [running, setRunning] = useState<readonly string[]>([]);
 
-  const skills = useOpened(place === "skills" ? id : null, client.skills, nowIso);
+  // The row of Settings counts what the page of the skills lists.
+  const readsSkills = place === "skills" || place === "settings";
+  const skills = useOpened(readsSkills ? id : null, client.skills, nowIso);
   const skillText = useOpened(skill, (name, signal) => client.skill(id, name, signal), nowIso);
   const memory = useOpened(place === "memory" ? id : null, client.memory, nowIso);
   const note = useOpened(file, (name, signal) => client.memoryFile(id, name, signal), nowIso);
@@ -65,7 +67,7 @@ export function AgentPage({ client, id, tab, created, beside, navigate, onBack, 
 
   const refresh = () => {
     page.refresh();
-    if (place === "skills") {
+    if (readsSkills) {
       skills.refresh();
     }
   };

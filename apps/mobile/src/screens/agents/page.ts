@@ -38,8 +38,6 @@ export interface AgentPageData {
   chats: AgentChat[];
   needs: AgentNeed[];
   schedules: ScheduleInfo[];
-  /** How many skills it has. */
-  skills: number;
 }
 
 /** The chief of staff and the head of a department: the computer alone sets their soul and their schedules. */

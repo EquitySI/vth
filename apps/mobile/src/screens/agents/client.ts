@@ -170,7 +170,6 @@ export function createAgentsClient(transport: Transport | null): AgentsClient {
         })),
         needs: needsOf(events?.items.filter((item): item is AgentEventInfo => item.type === "agent") ?? null, chats),
         schedules: schedules.items ?? [],
-        skills: shown.stats.skills,
       };
     },
 

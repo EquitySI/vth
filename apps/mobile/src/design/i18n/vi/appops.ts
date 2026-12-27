@@ -142,6 +142,7 @@ export const appops: Readonly<Record<string, string>> = {
   "Search skills": "Tìm kỹ năng",
   "Loading the skills": "Đang tải kỹ năng",
   "The skills did not load": "Không tải được kỹ năng",
+  "{n} of {n} on": "{}/{} đang bật",
   "{n} of {n} skills on": "{}/{} kỹ năng đang bật",
   "{n} of {n} skill on": "{}/{} kỹ năng đang bật",
   "This agent has no skills.": "Agent này chưa có kỹ năng nào.",

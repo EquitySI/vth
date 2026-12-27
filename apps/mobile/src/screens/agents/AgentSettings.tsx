@@ -14,6 +14,8 @@ export function engineOf(harnesses: readonly HarnessRow[], { agent }: Pick<Agent
 
 export interface AgentSettingsProps {
   page: AgentPageData;
+  /** Of the skills it can use, how many are on; null until they are read. */
+  skills: { on: number; of: number } | null;
   harnesses: readonly HarnessRow[];
   /** The computer the agent runs on. */
   computer: string;
@@ -26,8 +28,8 @@ export interface AgentSettingsProps {
   onDelete: () => void;
 }
 
-export function AgentSettings({ page, harnesses, computer, active, onModel, onComputers, onActive, onPlace, onDelete }: AgentSettingsProps) {
-  const { agent, schedules, skills } = page;
+export function AgentSettings({ page, skills, harnesses, computer, active, onModel, onComputers, onActive, onPlace, onDelete }: AgentSettingsProps) {
+  const { agent, schedules } = page;
   const engine = engineOf(harnesses, page);
   const harness = engine && harnessIn(harnesses, engine.harness);
   const model = engine && modelIn(harness, engine.model);
@@ -66,7 +68,7 @@ export function AgentSettings({ page, harnesses, computer, active, onModel, onCo
           label="What it knows and does"
           rows={[
             { id: "schedules", title: "Schedules", second: "What it runs on its own", value: String(schedules.length), onPress: () => onPlace("schedules") },
-            { id: "skills", title: "Skills", second: "What it can do", value: String(skills), onPress: () => onPlace("skills") },
+            { id: "skills", title: "Skills", second: "What it can do", value: skills ? `${skills.on} of ${skills.of} on` : undefined, onPress: () => onPlace("skills") },
             { id: "memory", title: "Memory", second: "What it remembers between chats", onPress: () => onPlace("memory") },
             { id: "soul", title: "Soul", second: "Who it is and how it speaks", onPress: () => onPlace("soul") },
           ]}

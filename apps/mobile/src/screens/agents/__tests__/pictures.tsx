@@ -42,7 +42,6 @@ export const PAGE: AgentPageData = {
   ],
   needs: [{ id: "ev_1", kind: "approval", title: "Archive 14 finished jobs", at: ago(20), session: "s_idea" }],
   schedules: PLANS,
-  skills: 4,
 };
 
 export const HARNESSES: HarnessRow[] = [

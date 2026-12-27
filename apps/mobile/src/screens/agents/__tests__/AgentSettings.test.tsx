@@ -5,6 +5,7 @@ import { initialAgentUi, type AgentUi } from "../AgentPageView";
 import { initialSoulUi } from "../AgentSoulView";
 import type { AgentPageData } from "../page";
 import { MEMORY, PAGE, PLANS, SCOUT, SOUL, button, failed, full, loadingState, noButton, rowsIn, settingsWays, type PageDraw } from "./pictures";
+import { SKILLS } from "./world";
 
 // One test for each state of an agent's settings in the design and of the pages they open, on a phone and on a tablet, in
 // English and in Vietnamese.
@@ -30,10 +31,11 @@ describe("agent-settings", () => {
     });
   });
   it("agent-settings empty", async () => {
-    await settingsWays({ state: full({ ...withAgent({ harness: { name: null, model: null } }), schedules: [], skills: 0 }) }, ({ t }) => {
+    await settingsWays({ state: full({ ...withAgent({ harness: { name: null, model: null } }), schedules: [] }), skills: { state: full([]) } }, ({ t }) => {
       expect(textOf(button(new RegExp(`^${t("Model", "Mô hình")}`)))).toContain(t("Chat default", "Mặc định của chat"));
       expect(noButton(new RegExp(`^${t("Reasoning level", "Mức suy luận")}`))).toBeNull();
       expect(rowsIn(t("What it knows and does", "Những gì nó biết và làm"))[0]).toContain("0");
+      expect(rowsIn(t("What it knows and does", "Những gì nó biết và làm"))[1]).toContain(t("0 of 0 on", "0/0 đang bật"));
     });
   });
   it("agent-settings error", async () => {
@@ -47,9 +49,9 @@ describe("agent-settings", () => {
     });
   });
   it("agent-settings large", async () => {
-    await settingsWays({ state: full({ ...PAGE, schedules: Array.from({ length: 40 }, (_, at) => ({ ...PLANS[0]!, id: `p${at}` })), skills: 140 }) }, ({ t }) => {
+    await settingsWays({ state: full({ ...PAGE, schedules: Array.from({ length: 40 }, (_, at) => ({ ...PLANS[0]!, id: `p${at}` })) }), skills: { state: full(Array.from({ length: 140 }, (_, at) => ({ ...SKILLS[0]!, name: `s${at}` }))) } }, ({ t }) => {
       expect(rowsIn(t("What it knows and does", "Những gì nó biết và làm"))[0]).toContain("40");
-      expect(rowsIn(t("What it knows and does", "Những gì nó biết và làm"))[1]).toContain("140");
+      expect(rowsIn(t("What it knows and does", "Những gì nó biết và làm"))[1]).toContain(t("140 of 140 on", "140/140 đang bật"));
     });
   });
   it("agent-settings realtime", async () => {
@@ -175,6 +177,14 @@ describe("agent-settings", () => {
       expect(screen.getByRole("switch", { name: "broken-notes", disabled: true })).toBeTruthy();
       expect(screen.getByText(t("2 of 4 skills on", "2/4 kỹ năng đang bật"))).toBeTruthy();
     }, "skills");
+  });
+  it("agent-settings skills: the row counts what the page lists, and says nothing before it is read", async () => {
+    await settingsWays({}, ({ t }) => {
+      expect(rowsIn(t("What it knows and does", "Những gì nó biết và làm"))[1]).toContain(t("2 of 4 on", "2/4 đang bật"));
+    });
+    await settingsWays({ skills: { state: loadingState() } }, ({ t }) => {
+      expect(rowsIn(t("What it knows and does", "Những gì nó biết và làm"))[1]).not.toMatch(/\d/);
+    });
   });
   it("agent-settings delete: the question says what goes", async () => {
     await settingsWays(ui({ remove: { sending: false, failure: null } }), ({ t }) => {

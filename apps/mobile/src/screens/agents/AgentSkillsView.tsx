@@ -18,6 +18,12 @@ const RANK: Record<BotSkillInfo["source"], number> = { own: 0, shared: 1, builti
 export const skillKey = (skill: Pick<BotSkillInfo, "source" | "name">): string => `${skill.source} ${skill.name}`;
 
 /** Its own first, then the shared ones, then those built in; by name inside. */
+/** How many skills the agent can use, and how many of them are on: one that another of the same name stands in for is none. */
+export function skillsOn(skills: readonly BotSkillInfo[], flips: Readonly<Record<string, boolean>>): { on: number; of: number } {
+  const used = skills.filter((skill) => skill.overridden === null);
+  return { on: used.filter((skill) => flips[skillKey(skill)] ?? skill.enabled).length, of: used.length };
+}
+
 function foundSkills(skills: readonly BotSkillInfo[], query: string): BotSkillInfo[] {
   const needle = query.trim().toLowerCase();
   return skills
@@ -76,10 +82,10 @@ export function AgentSkillsView({ state, query, flips, open, text, onRetry, onOp
   }
   const isOn = (skill: BotSkillInfo) => flips[skillKey(skill)] ?? skill.enabled;
   const found = foundSkills(data, query);
-  const used = data.filter((skill) => skill.overridden === null);
+  const count = skillsOn(data, flips);
   return (
     <Stack gap={4}>
-      <Text tone="muted" announce>{`${used.filter(isOn).length} of ${plural(used.length, "skill")} on`}</Text>
+      <Text tone="muted" announce>{`${count.on} of ${plural(count.of, "skill")} on`}</Text>
       {data.length === 0 ? (
         <GroupCard>
           <Text tone="muted">This agent has no skills.</Text>

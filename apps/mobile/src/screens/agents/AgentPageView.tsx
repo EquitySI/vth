@@ -40,7 +40,7 @@ import { formatAgo, plural } from "../shared/format";
 import { SET_ON_COMPUTER } from "../shared/tap";
 import { AgentMemoryView, type AgentMemoryViewProps } from "./AgentMemoryView";
 import { AgentSettings, engineOf } from "./AgentSettings";
-import { AgentSkillsView, type AgentSkillsViewProps } from "./AgentSkillsView";
+import { AgentSkillsView, skillsOn, type AgentSkillsViewProps } from "./AgentSkillsView";
 import { AgentSoulView, isEdited, isTooLong, type AgentSoulViewProps } from "./AgentSoulView";
 import { NAME_LIMIT, STATUS_TONE, STATUS_WORD, deleteText, descriptionProblem, homeOf, isLocked, nameProblem, subtitleOf, untilText, type AgentPageData, type AgentPlace } from "./page";
 
@@ -389,6 +389,7 @@ export function AgentPageView(props: AgentPageViewProps) {
             {place === "settings" ? (
               <AgentSettings
                 page={page}
+                skills={skills.state.data && skillsOn(skills.state.data, skills.flips)}
                 harnesses={harnesses}
                 computer={computer}
                 active={on}
