@@ -11,7 +11,9 @@ producer.
 a code (Spec 33 section 5.1): one per scheduled run, "DNSE needs your code".
 :func:`scheduled_order_refused` is the alert of an agent's scheduled turn with an order command
 that was refused or failed, and :func:`scheduled_turn_lost` that of a turn that did not start: one
-per run too.
+per run too. So are :func:`scheduled_command_ended`, for a command schedule with an order that was
+refused or with a run that ended in error, and :func:`scheduled_run_cut`, for a run of either kind
+that was cut off when ``vth serve`` or the PC stopped.
 
 The third producer is :func:`check_sessions`, run by :class:`AlertCheckThread` while ``vth serve``
 runs: an account that signed in before, whose stored session has expired and whose connector
@@ -21,24 +23,28 @@ local account files and calls no venue: no connector is opened, only its class i
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import threading
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
-from vector_trading.connectors import registry
+from vector_trading.connectors import registry, trail
 from vector_trading.connectors.auth import AccountAlert, OnAlert, credential_only_plan
 from vector_trading.connectors.credentials import AccountDocument, FileStore
-from vector_trading.services.alerts import REASON_LIMIT, TIME_FORMAT, AlertStore, clean
+from vector_trading.services.alerts import PAGE_MAX, REASON_LIMIT, TIME_FORMAT, AlertStore, clean
 
 __all__ = [
     "CHECK_SECONDS",
     "AlertCheckThread",
     "check_sessions",
     "connector_alerts",
+    "scheduled_command_ended",
     "scheduled_order_refused",
+    "scheduled_run_cut",
     "scheduled_sign_in",
     "scheduled_turn_lost",
 ]
@@ -181,6 +187,71 @@ def scheduled_turn_lost(
         {"run_kind": "schedule", "bot": bot, "schedule": schedule, "code": code},
         run=run,
     )
+
+
+def _schedule_failed(
+    alerts: AlertStore, bot: str, schedule: str, code: str, run: str, what: str, message: str
+) -> None:
+    alerts.record(
+        "run_failed",
+        "warning",
+        f"{bot}/{schedule}",
+        run,
+        "/bots/schedules",
+        f"{bot}: {what}",
+        message,
+        {"run_kind": "schedule", "bot": bot, "schedule": schedule, "code": code},
+        run=run,
+    )
+
+
+def _waits_for_code(alerts: AlertStore, run: str) -> bool:
+    """Whether ``run`` was told already: a sign-in that waits for a code ends in error too."""
+    mark = hashlib.sha256(run.encode()).hexdigest()[:16]  # as AlertStore.record writes it
+    newest = alerts.list(limit=PAGE_MAX)["items"]
+    return any(
+        item["kind"] == "needs_sign_in" and item["details"].get("run") == mark for item in newest
+    )
+
+
+def scheduled_command_ended(alerts: AlertStore, home: Path, run: Mapping[str, Any]) -> bool:
+    """Tell the person of the run ``run`` of a command schedule when it ended in error, or when an
+    order of it was refused, whatever the command made of that. Whether there was something to tell.
+
+    One alert per run. The text names the bot, the schedule and the error code: no account and no
+    word of the command. A cancelled or a skipped run raises none.
+    """
+    bot, schedule, run_id = (str(run[key]) for key in ("bot_id", "schedule_id", "run_id"))
+    refused = trail.run_errors(home / "connectors", f"bot:{bot}", run_id)
+    code = str((run["error"] or {}).get("code"))
+    if code == "CANCELLED":
+        return False
+    if refused:
+        code = refused[0]
+        what = "a scheduled order was refused"
+        reason = _ORDER_WORDS.get(code, f"The error is {code}.")
+        message = f"An order of bot {bot} did not go through in schedule {schedule}. {reason}"
+    elif run["status"] not in ("failed", "timeout"):
+        return False
+    elif _waits_for_code(alerts, run_id):
+        return True
+    else:
+        what = "a scheduled command failed"
+        message = (
+            f"The command of bot {bot} in schedule {schedule} ended in error. The error is {code}. "
+            "Read its run log on the PC."
+        )
+    _schedule_failed(alerts, bot, schedule, code, run_id, what, message)
+    return True
+
+
+def scheduled_run_cut(alerts: AlertStore, bot: str, schedule: str, code: str, run: str) -> None:
+    """The one alert of the run ``run`` that was going on when ``vth serve`` or the PC stopped."""
+    message = (
+        f"The run of bot {bot} in schedule {schedule} was cut off when vth serve or the PC "
+        "stopped. It is not run again. Look at what it did before."
+    )
+    _schedule_failed(alerts, bot, schedule, code, run, "a scheduled run was cut off", message)
 
 
 def connector_alerts(alerts: AlertStore) -> OnAlert:

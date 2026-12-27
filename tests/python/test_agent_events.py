@@ -269,15 +269,15 @@ def test_a_scheduled_turn_with_a_command_to_confirm_writes_that_one_row(
 
 
 def test_an_interrupted_run_writes_one_row(home: Path, clock: Clock, events: AgentEvents) -> None:
+    """The row is its alert (section 14.5), so there is no event beside it."""
     add_schedule(home)
     ScheduleStore(home, clock).append_run(running_line("daily.20261122T050000Z"))
 
     assert Runner(home, clock).repair() == 1
-    assert kinds(events) == [("failed", 1)]
-    assert events.list()["items"][0]["details"] == {
-        "schedule": "daily",
-        "code": "SCHEDULE_INTERRUPTED",
-    }
+    (item,) = events.list()["items"]
+    assert (item["type"], item["kind"], item["count"]) == ("alert", "run_failed", 1)
+    assert item["details"]["schedule"] == "daily"
+    assert item["details"]["code"] == "SCHEDULE_INTERRUPTED"
 
 
 SKILL = "---\nname: notes\ndescription: My private words.\n---\nMore of my words.\n"

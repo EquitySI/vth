@@ -26,6 +26,7 @@ import pytest
 from tests.services.two_homes import TwoHomes, job_rows, ok
 from vector_trading.cli import runner as cli_runner
 from vector_trading.errors import ConfigError
+from vector_trading.services.alerts import AlertStore
 from vector_trading.services.bots.errors import BotError, ScheduleInvalid
 from vector_trading.services.bots.paths import bots_root, run_log_file, schedule_file
 from vector_trading.services.bots.schedule_model import RunRequest, load_schedules_file
@@ -171,6 +172,12 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     return specs
 
 
+def alerts_of(fund: Fund) -> list[dict[str, Any]]:
+    """The alerts of the main."""
+    items: list[dict[str, Any]] = AlertStore(fund.main_settings.db_path, _now).list()["items"]
+    return items
+
+
 # -- a run on the worker ---------------------------------------------------------------------------
 
 
@@ -231,6 +238,9 @@ def test_a_command_that_fails_ends_its_run_and_its_job_so(
     assert ("bad" if exit_code else "slow") in fund.log(run["run_id"])
     (row,) = job_rows(fund.main_home)
     assert (row["state"], row["error"]["code"]) == ("failed", code)
+    (alert,) = alerts_of(fund)
+    assert (alert["kind"], alert["ref"], alert["count"]) == ("run_failed", run["run_id"], 1)
+    assert (alert["subject"], alert["details"]["code"]) == ("ops: a scheduled command failed", code)
 
 
 def test_a_program_the_worker_does_not_have_fails_there(
@@ -254,6 +264,7 @@ def test_a_cancel_stops_the_program_on_the_worker(fund: Fund) -> None:
     run = end()
     assert (run["status"], run["error"]["code"]) == ("failed", "CANCELLED")
     assert job_rows(fund.main_home)[0]["state"] == "cancelled"
+    assert alerts_of(fund) == []  # the person who cancelled knows
 
 
 # -- placement -------------------------------------------------------------------------------------
