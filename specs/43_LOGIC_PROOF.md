@@ -467,6 +467,10 @@ reference, which needs Java.
    `ORD`, `SEND` and `LIV-R10` to `LIV-R19`, where a few tests take nearly all the time, have
    `--maxschedchunk=1`, which hands out one test at a time, and their files keep short tests between two
    long ones.
+   A test that writes a home for each case keeps it in memory (`/dev/shm`), because the store waits for
+   the disk at every commit, and on a shared computer the disk is busy. A suite whose tests ask only for a
+   temporary folder gets that from its command: `TMPDIR=/dev/shm` for `tests/cli/test_live_process.py`.
+   Where there is no `/dev/shm`, Python takes its usual temporary folder.
 9. A test that is too long for one worker runs in parts (`@every(..., parts=2)`), as those of LIV-R10,
    LIV-R14, LIV-R15 and LIV-R19 do. Each part draws from a seed of its own, and together they are all the
    cases of the rule. A part that fails prints the command that repeats it, with its `LOGIC_SEED`. A part that
