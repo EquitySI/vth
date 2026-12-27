@@ -65,7 +65,6 @@ export {
 export { Skeleton, Spinner, type LoadingShape, type SkeletonProps } from "./loading";
 export { UpdatingMark } from "./updatingmark";
 export { Icon, type IconName, type IconProps } from "./icons";
-export { KeyboardRoom } from "./keyboard";
 export {
   AppPage,
   Card,

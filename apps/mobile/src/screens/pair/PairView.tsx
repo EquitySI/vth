@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useT } from "../../design/i18n";
-import { AppPage, Badge, Button, Card, EmptyState, KeyboardRoom, KeyValue, Notice, Screen, Spinner, Stack, Text, TextField, WindowFrame } from "../../design/primitives";
+import { AppPage, Badge, Button, Card, EmptyState, KeyValue, Notice, Screen, Spinner, Stack, Text, TextField, WindowFrame } from "../../design/primitives";
+import { KeyboardRoom } from "../../design/primitives/keyboard";
 import { layout } from "../../design/tokens/tokens";
 import { formatHostPort } from "../../features/pair/link";
 import { canNext, layoutOf, nameProblem, type PairAction } from "../../features/pair/state";
