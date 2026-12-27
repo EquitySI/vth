@@ -26,7 +26,7 @@ jest.mock("expo-router", () => {
 });
 
 const mockComputer: { transport: unknown } = { transport: null };
-jest.mock("../../../connection/provider", () => ({ useConnection: () => ({ state: "connected", ...mockComputer, server: null, pairing: null }) }));
+jest.mock("../../../connection/provider", () => ({ useConnection: () => ({ state: "connected", ...mockComputer, server: null, ...jest.requireActual("../../../connection/__tests__/connected").pairedAs(null) }) }));
 
 const go = jest.fn();
 /** A computer whose Scout asks for something in a chat. */
