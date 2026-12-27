@@ -694,7 +694,8 @@ def test_a_journal_that_cannot_be_read_gives_the_list_of_the_audit_and_says_so(
             file.write(damage)
     after = orders_json(desk)
     assert after["unknown"] == [] and after["history"] == before["history"]
-    (note,) = after["notes"]
+    assert len(after["notes"]) == 1
+    note = after["notes"][0]
     assert note.startswith("The send journal could not be read") and str(desk) not in note
     assert "The send journal could not be read" in vth(desk, *ORDERS)
     assert path.exists() is (damage is not None)  # the read made none
