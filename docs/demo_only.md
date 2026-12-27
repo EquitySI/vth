@@ -10,8 +10,10 @@ connection opens:
 | `dnse-sandbox` | `sb-openapi.dnse.com.vn` (the [DNSE sandbox](https://developers.dnse.com.vn/docs/guide/sandbox/)); its WebSocket host is `ws-sb-openapi.dnse.com.vn` |
 | `dnse-lightspeed-api-v2-sandbox` | the same two hosts, through the plugin `kimnt93.dnse-lightspeed-api-v2` |
 
-`vth` opens no WebSocket to a broker today. The DNSE one is on the list so that a later order stream passes
-the same check: `wss`, port 443, that exact host. A WebSocket to any other host is refused.
+The WebSocket host is for the events of an account ([Spec 33](../specs/33_LIVE_CONNECTORS.md) section 14.12). `vth`
+opens one only for an account you added, and only when its connector offers a stream; the connectors that `vth`
+ships offer none. The address is checked before every connection: `wss`, port 443, that exact host. A WebSocket
+to any other host is refused.
 
 Binance Demo Trading and the Spot Testnet are separate systems with separate keys. A key made on the
 [Demo Trading API page](https://demo.binance.com/en/my/settings/api-management) works only with

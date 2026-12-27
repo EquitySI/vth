@@ -5,8 +5,9 @@ A venue package (or a fake) subclasses ``ConnectorContract`` in its own test mod
 ``config``, ``connector`` and ``transport`` fixtures, and overrides the small hooks for its
 credentials. The tests below are the 25 behaviours of Spec 33 section 9 plus behaviours 27 and 28
 of Spec 34 section 10 (one copy of the mapping, the environment fence), behaviour 29 of
-Spec 35 (the touch, C22) and behaviours 30 and 31 of Spec 33 (one instrument, a connector that
-takes no orders); they are the only thing that makes two venues comparable. For a connector whose
+Spec 35 (the touch, C22) and behaviours 30 to 32 of Spec 33 (one instrument, a connector that
+takes no orders, the words of a stream); they are the only thing that makes two venues comparable.
+For a connector whose
 ``supports_orders`` is false the order behaviours are skipped and 31 checks that it refuses.
 Nothing here touches a network: the ``transport`` is whatever records the venue's requests (an
 in-memory fake or an HTTP mock).
@@ -64,7 +65,9 @@ from vector_trading.connectors.models import (
     Position,
     Quote,
     Side,
+    StreamAnswer,
 )
+from vector_trading.connectors.stream import StreamsEvents, require_stream_url
 from vector_trading.connectors.venues import SEALED, SEALED_PREFIXES, install_for
 
 if TYPE_CHECKING:
@@ -1482,6 +1485,37 @@ class ConnectorContract:
         assert transport.writes == writes, (
             f"connector '{cls.id}' counted a venue write while reading an instrument."
         )
+
+    # ------------------------------------------------------------------ 32: the event stream
+
+    @_sync
+    async def test_32_the_stream_matches_the_flag(
+        self, connector: Connector, transport: ContractTransport
+    ) -> None:
+        """The words of the stream (Spec 33 section 14.12): asked only with ``supports_stream``.
+
+        The address is one the core accepts, the sign-in is made anew for each connection, every
+        message is text, and none of the four methods sends a request.
+        """
+        cls = type(connector)
+        if not cls.capabilities.supports_stream:
+            pytest.skip("this connector has no event stream (supports_stream is false)")
+        assert isinstance(connector, StreamsEvents), "a method of StreamsEvents is missing"
+        instrument = await self._ready(connector)
+        sent = len(transport.hosts)
+        environment = connector.environment
+        require_stream_url(cls.id, environment, cls, connector.stream_url())
+        now = connector.now()
+        first, second = connector.stream_hello(now), connector.stream_hello(now)
+        assert first and first != second, "a sign-in is used once: make it anew"
+        for asked in (first, second, connector.stream_subscribe([instrument.symbol])):
+            assert isinstance(asked, list) and all(isinstance(text, str) for text in asked)
+        try:
+            answer = connector.stream_read("\x00 no message of any venue")
+        except Exception:  # an exception says "this cannot be read"
+            answer = StreamAnswer()
+        assert not (answer.signed_in or answer.events or answer.reply)
+        assert len(transport.hosts) == sent, "the words of the stream send no request"
 
     # ------------------------------------------------------------------ 27: one copy
 

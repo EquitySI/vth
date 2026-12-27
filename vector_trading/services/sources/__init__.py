@@ -306,7 +306,7 @@ def known_closes() -> dict[tuple[str, str], tuple[str, str]]:
     return closes
 
 
-def _shipped_pyproject(dist: metadata.Distribution) -> str | None:
+def shipped_pyproject(dist: metadata.Distribution) -> str | None:
     """The ``pyproject.toml`` a package ships beside its metadata, with the SHA-256 that ``RECORD``
     states for it. ``pip`` keeps no ``[tool.vth]`` table, so a package ships the file itself (the
     setuptools line ``license-files = ["LICENSE", "pyproject.toml"]``)."""
@@ -342,7 +342,7 @@ def needs_login(source_id: str) -> bool:
     if package is None:
         return True
     try:
-        text = _shipped_pyproject(metadata.distribution(package))
+        text = shipped_pyproject(metadata.distribution(package))
         manifest = None if text is None else parse_package_manifest(text)
     except Exception as exc:  # whatever is wrong, the manifest says nothing
         log.warning("the manifest of %s cannot be read: %s", package, type(exc).__name__)
@@ -386,6 +386,7 @@ __all__ = [
     "needs_login",
     "package_of",
     "register_source",
+    "shipped_pyproject",
     "source_class",
     "source_problems",
 ]

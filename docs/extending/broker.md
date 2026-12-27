@@ -81,6 +81,42 @@ Change the base class of `VenueConnector` in `src/vth/community_<you>/acme/__ini
 through the core's `Http` and `self.request_headers()`, make `submit` idempotent on
 `client_order_id`, and never put a credential in a log line, an error or a file.
 
+**Events, if your venue has a WebSocket (optional).** Without them the core polls, and everything works.
+With them it reads an order or the account as soon as the venue says that it changed. You write the words and
+open no socket: the core checks the host, connects, answers pings and connects again. Set
+`supports_stream=True` in `capabilities`, name the host in `stream_hosts` and in the `hosts` of the manifest, and
+write the four methods of `StreamsEvents`:
+
+```python
+from vector_trading.connectors.models import AccountChanged, OrdersChanged, StreamAnswer, StreamFault
+
+stream_hosts = {Environment.LIVE: ("stream.acme.com",)}
+
+def stream_url(self) -> str:
+    return "wss://stream.acme.com/v1"
+
+def stream_hello(self, now) -> list[str]:         # made anew for every connection: a new nonce
+    return [self._signed_login(now)]
+
+def stream_subscribe(self, symbols) -> list[str]:  # sent once the sign-in was accepted
+    return ['{"op": "subscribe", "channel": "orders"}']
+
+def stream_read(self, message) -> StreamAnswer:
+    said = json.loads(message)
+    if said["type"] == "welcome":
+        return StreamAnswer(signed_in=True)
+    if said["type"] == "login_refused":
+        return StreamAnswer(fault=StreamFault.SIGN_IN_REFUSED)
+    if said["type"] == "order":
+        return StreamAnswer(events=(OrdersChanged(),))  # no quantity: the core reads the fills
+    return StreamAnswer()
+```
+
+The core reads the manifest from the installed package, so the package ships it: add
+`license-files = ["LICENSE", "pyproject.toml"]` to `[project]`. Without that line the stream is refused and the
+account is polled. An event never carries a fill, and a message you cannot read may raise: it is counted and
+skipped. [Spec 33](../../specs/33_LIVE_CONNECTORS.md) section 14.12 has the limits.
+
 ## 5. Write the tests and the README
 
 `tests/test_contract.py` calls `check_connector` and subclasses `ConnectorContract`, the behaviours
