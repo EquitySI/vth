@@ -211,6 +211,9 @@ test("schedules: add a command schedule with a fake command, run it, read its ex
   await form.getByRole("button", { name: "Check again" }).click();
   await form.getByRole("combobox", { name: "Command" }).click();
   await page.getByRole("option", { name: COMMAND }).click();
+  // Runs on: this main alone, for no worker is paired, and the line under it says so (FINAL-10).
+  await expect(form.getByRole("combobox", { name: "Runs on" })).toBeVisible();
+  await expect(form.getByText(/^Runs on .*this main\./)).toBeVisible();
   await form.getByLabel("Time zone").fill("UTC");
   await form.getByRole("button", { name: "Create" }).click();
   await expect(form).toHaveCount(0);
@@ -228,6 +231,7 @@ test("schedules: add a command schedule with a fake command, run it, read its ex
   await expect(rows).toHaveCount(1, { timeout: 30_000 });
   await expect(rows.first().getByText("OK", { exact: true })).toBeVisible();
   await expect(rows.first().getByText("0", { exact: true })).toBeVisible();
+  await expect(rows.first().getByText("This main", { exact: true })).toBeVisible();
   await expect(rows.first().getByRole("button", { name: /^Open chat/ })).toHaveCount(0);
   await rows.first().getByRole("button", { name: /^Log of/ }).click();
   const viewer = page.getByRole("dialog", { name: `Log of ${COMMAND_SCHEDULE}` });

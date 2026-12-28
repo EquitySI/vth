@@ -7,6 +7,7 @@ import { useNow } from "../../shared/clock";
 import { formatAgo, formatClock, formatDateTime } from "../../shared/format";
 import { canCancel, canCheckStop, canRetry, startsText, stoppedAfterStarts, timelineOf, MAX_STARTS } from "./machine";
 import { KIND_WORD, LOST_TEXT, RAN_ON_MAIN, RETRY_WHY, chipOf, durationOf, heartbeatText, namesOf } from "./jobs";
+import { NotRetried, ScheduleOrigin, ScheduleResult, type OpenSchedule } from "./ScheduleJob";
 import { FailureNotices, ImportFailedResult, MarkLostDialog } from "./JobFailures";
 
 // The page of one job (UX-10 W2, PC): where it runs and why it was placed there, the states it went through, every
@@ -48,6 +49,7 @@ export interface JobDetailViewProps {
   onCopy: (text: string) => void;
   onOpenWorker: (id: string) => void;
   onOpenRun: (id: string) => void;
+  onOpenSchedule: OpenSchedule;
   onJobs: () => void;
   onReload: () => void;
   /** The page's link to its main; left out, it answers. While it does not, the shell's banner says so and the page draws no error of its own. */
@@ -106,6 +108,7 @@ function Page(props: JobDetailViewProps & { detail: JobDetail }) {
   const { detail, local } = props;
   const now = useNow();
   const { job } = detail;
+  const scheduled = job.kind === "schedule";
   const names = namesOf(detail);
   const where = job.worker_id ?? job.placement.target;
   const whereName = names(where);
@@ -138,7 +141,7 @@ function Page(props: JobDetailViewProps & { detail: JobDetail }) {
     </Stack>
   );
   const attemptColumns: DenseColumn<Attempt>[] = [
-    { key: "n", header: "Attempt", primary: true, share: 10, cell: (row) => <Text variant="number">{`${row.n} of ${Math.max(MAX_STARTS, job.attempts.length)}`}</Text> },
+    { key: "n", header: "Attempt", primary: true, share: 10, cell: (row) => <Text variant="number">{`${row.n} of ${Math.max(scheduled ? 1 : MAX_STARTS, job.attempts.length)}`}</Text> },
     {
       key: "worker",
       header: "Worker",
@@ -184,6 +187,7 @@ function Page(props: JobDetailViewProps & { detail: JobDetail }) {
           )}
           <Text tone="muted">{`Placed because: ${job.placement.reason}.`}</Text>
         </Stack>
+        {detail.schedule ? <ScheduleOrigin schedule={detail.schedule} onOpen={props.onOpenSchedule} /> : null}
         <CopyCode label="Command" value={`vth ${job.command}`} copied={local.copied === `vth ${job.command}`} onCopy={() => props.onCopy(`vth ${job.command}`)} />
         {local.failure ? <Notice tone="danger" title={local.failure} /> : null}
         <FailureNotices detail={detail} whereName={whereName} now={now} onMarkLost={() => props.onMarkLost?.()} />
@@ -206,12 +210,14 @@ function Page(props: JobDetailViewProps & { detail: JobDetail }) {
                 ) : (
                   <Stack gap={2}>
                     <DenseTable label={`Attempts of job ${job.id}`} columns={attemptColumns} rows={job.attempts} rowKey={(row) => String(row.n)} />
-                    <Text size="sm" tone="muted">{`A failed start is tried again on the same worker; after ${MAX_STARTS} failed starts the job stops. A retry by you is a new attempt.`}</Text>
+                    <Text size="sm" tone="muted">{scheduled ? "A schedule run has one attempt: the main never starts it again. The schedule runs at its next time." : `A failed start is tried again on the same worker; after ${MAX_STARTS} failed starts the job stops. A retry by you is a new attempt.`}</Text>
                   </Stack>
                 )}
               </Card>
               {job.result_state === "import_failed" && detail.import_failure ? (
                 <ImportFailedResult detail={detail} whereName={whereName} now={now} importing={props.importing} onRetryImport={() => props.onRetryImport?.()} />
+              ) : scheduled ? (
+                <ScheduleResult detail={detail} whereName={whereName} onOpen={props.onOpenSchedule} />
               ) : (
                 <Result detail={detail} whereName={whereName} now={now} onOpenRun={props.onOpenRun} />
               )}
@@ -239,6 +245,7 @@ function Page(props: JobDetailViewProps & { detail: JobDetail }) {
                   ]}
                 />
               </Card>
+              {scheduled && (job.state === "lost" || job.state === "failed") ? <NotRetried /> : null}
               {retry ? (
                 <Card title="Retry">
                   <Stack gap={2}>

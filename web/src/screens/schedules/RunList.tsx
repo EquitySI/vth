@@ -1,15 +1,17 @@
 import { useState } from "react";
 import { LOG_LINES, type BoardRun, type RunLog } from "../../design/contract/schedules";
-import { Badge, Button, DenseTable, Dialog, Dot, GroupList, KeyValue, LogPanel, Notice, Parts, Skeleton, Stack, StatusChip, Text, useDevice, type DenseColumn, type DotTone, type GroupRow } from "../../design/primitives";
+import { Badge, Button, CellLink, CellText, DataTable, Dialog, KeyValue, LogPanel, Notice, Skeleton, Stack, StatusChip, Text, type DataColumn, type StatusTone } from "../../design/primitives";
 import { copyText } from "../../design/primitives/clipboard";
 import { useNow } from "../shared/clock";
 import { EMPTY } from "../shared/format";
 import { useResource } from "../shared/resource";
-import { RUN_LABEL, RUN_TONE, durationText, exitOf, problemCode, problemText, triggerKindText, utcText } from "./format";
+import { NodeName } from "../workers/parts";
+import { durationText, exitOf, problemCode, triggerKindText, utcText } from "./format";
+import { isLost, isPlacementSkip, runNode, runProblem, runStateText, type ScheduleNodes } from "./node";
 
-// Runs as a list: when each was due and started, how long it took, how it ended, what started it, what went wrong,
-// and the chat it opened. A command run opens no chat: it has its exit code and its log. The PC has a table; the app
-// has rows.
+// Runs as a table: when each was due and started, how long it took, how it ended, what started it, what went wrong,
+// and the chat it opened. A command run opens no chat: it has its exit code, its log, the node it ran on and, when a
+// worker ran it, its job.
 
 export interface RunListProps {
   /** The list's name, read by screen readers. */
@@ -20,13 +22,20 @@ export interface RunListProps {
   onLog?: ((bot: string, runId: string, signal?: AbortSignal) => Promise<RunLog>) | undefined;
   /** Left out on a schedule's own page, which drops the schedule and bot columns. */
   onOpenSchedule?: ((bot: string, id: string) => void) | undefined;
+  /** The main and its workers, for the names of the nodes; without them the main is "This main" and a worker its id. */
+  nodes?: ScheduleNodes | null | undefined;
+  /** The page of the worker a run ran on, by its node id. */
+  onOpenNode?: ((id: string) => void) | undefined;
+  /** The job of a run sent to a worker. */
+  onOpenJob?: ((id: string) => void) | undefined;
 }
 
 const dash = <Text tone="muted">{EMPTY}</Text>;
-const time = (iso: string | null) => (iso ? <Text size="sm" variant="number">{utcText(iso).replace(" UTC", "")}</Text> : dash);
+
+const TONE: Record<BoardRun["status"], StatusTone> = { ok: "success", running: "info", failed: "danger", timeout: "danger", skipped: "muted" };
 
 function State({ run }: { run: BoardRun }) {
-  return <Badge label={RUN_LABEL[run.status]} tone={RUN_TONE[run.status]} dot={run.status === "running"} />;
+  return <StatusChip label={runStateText(run)} tone={TONE[run.status]} />;
 }
 
 /** Where a run's output is: the chat it opened, or the log it kept. */
@@ -46,12 +55,12 @@ export function ExitChip({ run }: { run: BoardRun }) {
 
 /** What went wrong, after the code of a command that did not start. */
 export function RunProblem({ run }: { run: BoardRun }) {
-  const problem = problemText(run);
+  const problem = runProblem(run);
   const code = problemCode(run);
   if (!problem) {
     return dash;
   }
-  const text = <Text size="sm" tone={run.status === "skipped" ? "muted" : "danger"}>{problem}</Text>;
+  const text = <Text size="sm" tone={run.status === "skipped" || isLost(run) ? "muted" : "danger"}>{problem}</Text>;
   return code ? (
     <>
       <Badge label={code} tone="danger" quiet verbatim /> {text}
@@ -124,78 +133,104 @@ export function useRunLog(onLog: RunListProps["onLog"]) {
   };
 }
 
-type OpenLog = ((run: BoardRun) => void) | undefined;
+const none = <CellText tone="muted">{EMPTY}</CellText>;
+const time = (iso: string | null) => (iso ? <CellText number>{utcText(iso).replace(" UTC", "")}</CellText> : none);
+const ofRun = (run: BoardRun) => `${run.schedule_name}, ${utcText(run.started_at)}`;
 
-function columns({ runs, onOpenSession, onOpenSchedule }: RunListProps, onOpenLog: OpenLog): DenseColumn<BoardRun>[] {
+/** The chat a run opened, or the log it kept, and beside it the job of a run a worker had. */
+function outputCell(run: BoardRun, tab: 0 | -1, { onOpenSession, onOpenJob }: RunListProps, onOpenLog: ((run: BoardRun) => void) | undefined) {
+  if (run.kind !== "command") {
+    const session = run.session_id;
+    return session ? <CellLink label={`Open chat of ${ofRun(run)}`} tab={tab} onPress={() => onOpenSession(session)}>Open chat</CellLink> : none;
+  }
+  const log = run.has_log && onOpenLog ? <CellLink label={`Log of ${ofRun(run)}`} tab={tab} onPress={() => onOpenLog(run)}>Log</CellLink> : null;
+  const job = run.job_id;
+  if (job === null || !onOpenJob) {
+    return log ?? none;
+  }
+  return (
+    <Stack direction="row" gap={2} align="center">
+      {log}
+      <CellLink label={`Open job ${job} of ${ofRun(run)}`} tab={tab} onPress={() => onOpenJob(job)}>Job</CellLink>
+    </Stack>
+  );
+}
+
+function nodeCell(run: BoardRun, tab: 0 | -1, { nodes, onOpenNode }: RunListProps) {
+  const node = runNode(run, nodes ?? null);
+  if (node === null) {
+    return none;
+  }
+  if (node.main) {
+    return node.name === "" ? <CellText tone="muted">This main</CellText> : <NodeName name={node.name} state="main" />;
+  }
+  return <NodeName name={node.name} tab={tab} onPress={onOpenNode ? () => onOpenNode(node.id) : undefined} />;
+}
+
+function columns(props: RunListProps, onOpenLog: ((run: BoardRun) => void) | undefined): DataColumn<BoardRun>[] {
+  const { runs, onOpenSchedule } = props;
   const output = outputOf(runs);
-  const named: DenseColumn<BoardRun>[] = onOpenSchedule
+  // A run skipped for its worker or lost with it has a longer state, and a reason that must stay in view.
+  const placed = runs.some((run) => isPlacementSkip(run) || isLost(run));
+  const commands: DataColumn<BoardRun>[] = output.exit
+    ? [
+        { id: "exit", label: "Exit", priority: 1, width: 92, render: (run) => <ExitChip run={run} /> },
+        // A schedule's own page says its node in its settings: there the column goes first.
+        { id: "node", label: "Node", priority: onOpenSchedule ? 2 : 3, width: 136, title: (run) => runNode(run, props.nodes ?? null)?.name || undefined, render: (run, cell) => nodeCell(run, cell.tab, props) },
+      ]
+    : [];
+  const named: DataColumn<BoardRun>[] = onOpenSchedule
     ? [
         {
-          key: "schedule",
-          header: "Schedule",
+          id: "schedule",
+          label: "Schedule",
+          priority: 1,
+          minWidth: 180,
           primary: true,
-          cell: (run) => <Text size="sm">{run.schedule_name}</Text>,
+          title: (run) => run.schedule_name,
+          render: (run, cell) => (
+            <CellLink tab={cell.tab} label={`Open the schedule ${run.schedule_name}`} onPress={() => onOpenSchedule(run.bot_id, run.schedule_id)}>
+              {run.schedule_name}
+            </CellLink>
+          ),
         },
-        { key: "bot", header: "Agent", drop: 2, cell: (run) => <Text size="sm">{run.bot_name}</Text> },
+        { id: "bot", label: "Agent", priority: placed ? 3 : 2, width: 150, title: (run) => run.bot_name, render: (run) => <CellText>{run.bot_name}</CellText> },
       ]
     : [];
   return [
     ...named,
-    { key: "due", header: "Due (UTC)", drop: 1, cell: (run) => time(run.due_at) },
-    { key: "started", header: "Started (UTC)", primary: onOpenSchedule === undefined, cell: (run) => time(run.started_at) },
-    { key: "duration", header: "Duration", align: "end", drop: 2, cell: (run) => <Text size="sm" variant="number">{durationText(run)}</Text> },
-    { key: "state", header: "State", cell: (run) => <State run={run} /> },
-    ...(output.exit ? [{ key: "exit", header: "Exit", cell: (run: BoardRun) => <ExitChip run={run} /> }] : []),
-    { key: "trigger", header: "Trigger", drop: 1, cell: (run) => <Text size="sm">{triggerKindText(run)}</Text> },
+    { id: "due", label: "Due (UTC)", priority: output.exit ? 3 : 2, width: 150, render: (run) => time(run.due_at) },
+    { id: "started", label: "Started (UTC)", priority: 1, width: 150, primary: onOpenSchedule === undefined, render: (run) => time(run.started_at) },
+    { id: "duration", label: "Duration", align: "end", priority: 3, width: 90, render: (run) => <CellText number>{durationText(run)}</CellText> },
+    { id: "state", label: "State", priority: 1, width: placed ? 210 : 110, title: runStateText, render: (run) => <State run={run} /> },
+    ...commands,
+    { id: "trigger", label: "Trigger", priority: output.exit ? 3 : 2, width: 130, render: (run) => <CellText>{triggerKindText(run)}</CellText> },
     {
-      key: "error",
-      header: "Error",
-      clip: true,
-      full: (run) => problemText(run) ?? "",
-      cell: (run) => <RunProblem run={run} />,
+      id: "error",
+      label: "Error",
+      priority: placed ? 1 : output.exit ? 2 : 3,
+      minWidth: placed ? 160 : 200,
+      title: (run) => runProblem(run) ?? undefined,
+      render: (run) => <RunProblem run={run} />,
     },
-    { key: "chat", header: output.header, control: true, cell: (run) => <RunOutput run={run} onOpenSession={onOpenSession} onOpenLog={onOpenLog} /> },
+    { id: "output", label: output.header, priority: 1, width: 120, render: (run, cell) => outputCell(run, cell.tab, props, onOpenLog) },
   ];
 }
 
-const DOT: Record<BoardRun["status"], DotTone> = { ok: "success", running: "info", failed: "danger", timeout: "danger", skipped: "muted" };
-
-/** A run as a grouped row: its dot and word, when it started, and a chevron to the chat it opened or the log it kept. */
-function rowOf(run: BoardRun, { onOpenSession, onOpenSchedule }: RunListProps, onOpenLog: OpenLog): GroupRow {
-  const problem = problemText(run);
-  const session = run.session_id;
-  const log = run.has_log ? onOpenLog : undefined;
-  const exit = exitOf(run);
-  const rest = [onOpenSchedule ? run.bot_name : null, triggerKindText(run), run.status === "ok" ? durationText(run) : null, exit ? `Exit ${exit.label}` : null].filter(Boolean);
-  return {
-    id: `${run.bot_id}:${run.run_id}`,
-    lead: <Dot bare tone={DOT[run.status] ?? "muted"} label={RUN_LABEL[run.status]} />,
-    title: onOpenSchedule ? run.schedule_name : utcText(run.started_at),
-    second: <Parts items={[RUN_LABEL[run.status], onOpenSchedule ? utcText(run.started_at) : null]} />,
-    meta: <Parts items={rest} />,
-    below: problem ? <Text size="sm" tone={run.status === "skipped" ? "muted" : "danger"} lines={2}>{problem}</Text> : undefined,
-    onPress: log ? () => log(run) : session ? () => onOpenSession(session) : undefined,
-    openLabel: log ? "Open its log" : session ? "Open its chat" : undefined,
-  };
-}
-
 export function RunList(props: RunListProps) {
-  const { platform } = useDevice();
   const log = useRunLog(props.onLog);
   return (
     <>
-      {platform === "pc" ? (
-        <DenseTable
-          label={props.label}
-          columns={columns(props, log.open)}
-          rows={props.runs}
-          rowKey={(run) => `${run.bot_id}:${run.run_id}`}
-          onOpen={props.onOpenSchedule ? (run) => props.onOpenSchedule?.(run.bot_id, run.schedule_id) : undefined}
-          openLabel={(run) => `Open the schedule ${run.schedule_name}`}
-        />
-      ) : (
-        <GroupList label={props.label} rows={props.runs.map((run) => rowOf(run, props, log.open))} />
-      )}
+      <DataTable
+        label={props.label}
+        columns={columns(props, log.open)}
+        rows={props.runs}
+        rowKey={(run) => `${run.bot_id}:${run.run_id}`}
+        onOpen={props.onOpenSchedule ? (run) => props.onOpenSchedule?.(run.bot_id, run.schedule_id) : undefined}
+        openLabel={(run) => `Open the schedule ${run.schedule_name}`}
+        copyId={(run) => run.run_id}
+        footer={{ total: props.runs.length, noun: "runs" }}
+      />
       {log.viewer}
     </>
   );

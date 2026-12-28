@@ -82,6 +82,8 @@ export interface ScheduleItem {
   kind: ScheduleKind;
   /** The name of the registered command; null for an agent schedule. */
   command: string | null;
+  /** Where it runs: `main`, or the node id of the worker a command schedule names. There is no `auto`. */
+  on: string;
   /** The prompt a run sends; at most 8 000 characters. Empty for a command schedule. */
   prompt: string;
   trigger: ScheduleTrigger;
@@ -129,8 +131,8 @@ export interface RunInfo {
   started_at: IsoTime;
   finished_at: IsoTime | null;
   status: RunStatus;
-  /** For a skipped run: `missed` or `overlap`. */
-  reason: "missed" | "overlap" | null;
+  /** For a skipped run: `missed`, `overlap`, or `placement` when the worker it names was not ready. */
+  reason: "missed" | "overlap" | "placement" | null;
   late_seconds: number;
   missed_count: number;
   session_id: string | null;
@@ -141,6 +143,9 @@ export interface RunInfo {
   exit_code: number | null;
   /** Whether the run kept a log: a command run that started and has ended. */
   has_log: boolean;
+  /** The worker a command run was sent to, and its job there; null for a run of the main. */
+  node_id: string | null;
+  job_id: string | null;
 }
 
 /** The last lines of a command run (`bots schedules log`); a secret's value reads `[secret]`. */
@@ -232,6 +237,8 @@ export interface ScheduleInput {
   prompt: string;
   /** The registered command; null for an agent schedule. */
   command: string | null;
+  /** `main` or a worker's node id; `main` for an agent schedule. */
+  on: string;
   /** Null keeps the trigger a schedule has: a cron trigger, which the form does not offer. */
   trigger: TriggerInput | null;
   harness: string | null;

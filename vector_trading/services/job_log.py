@@ -49,6 +49,7 @@ KINDS = {
     "optimize": "optimize",
     "data_download": "data download",
     "alpha_check": "check",
+    "schedule": "bots command",
 }
 
 _FMT = "%Y-%m-%dT%H:%M:%SZ"

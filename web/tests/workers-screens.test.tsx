@@ -10,6 +10,7 @@ import { vi as CATALOG } from "../src/i18n/vi";
 import { I18nProvider } from "../src/lib/i18n";
 import { systemRoutes } from "../src/routes/system";
 import { FP, GPU, GPU_REPORT, LAPTOP, MAIN_REPORT, OTHER_FP, RUNNING_JOB, installMain, jobRow, main, sentOf, type Main } from "./fixtures/workers";
+import { FIXTURE_RUN, FIXTURE_SCHEDULE_MORNING } from "./fixtures/schedules";
 import { RAN_ON_MAIN } from "../src/screens/workers/jobs/jobs";
 
 // The Workers, Add worker, worker, Jobs and job pages (DIST-06) at their addresses, on a fake main: each state the
@@ -22,7 +23,7 @@ vi.mock("../src/api/desktop", () => ({ isDesktop: () => false }));
 
 function open(state: Main, address: string) {
   installMain(state);
-  const router = createMemoryRouter(systemRoutes, { initialEntries: [address] });
+  const router = createMemoryRouter([...systemRoutes, { path: "/schedules", element: null }], { initialEntries: [address] });
   render(
     <I18nProvider>
       <I18nBridge>
@@ -46,6 +47,75 @@ afterEach(() => {
 });
 
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+
+/** A command schedule that names gpu-box, its last run, and the job of that run. */
+const LOGIN = { ...FIXTURE_SCHEDULE_MORNING, id: "daily-login", name: "Daily login", kind: "command" as const, command: "login", prompt: null, on: GPU.id };
+const LOGIN_RUN = { ...FIXTURE_RUN, bot_id: "analyst", schedule_id: "daily-login", run_id: "daily-login.1", kind: "command" as const, session_id: null, exit_code: 3, duration_ms: 4000, log: "logs/analyst/daily-login.1.log", node_id: GPU.id, job_id: "job_sched00001" };
+const LOGIN_JOB = jobRow({ id: "job_sched00001", command: "bots command", argv: ["bots", "command", "analyst", "login", "daily-login.1"], state: "failed", finished: "2026-12-19T09:59:50Z", error: { code: "SCHEDULE_FAILED", message: "command 'login' exited with code 3" } });
+
+describe("Schedules placed here", () => {
+  it("lists on a worker's page the command schedules that name it, and opens one", async () => {
+    const router = open(main({ schedules: [LOGIN, FIXTURE_SCHEDULE_MORNING] }), `/workers/${GPU.id}`);
+    const table = await screen.findByRole("table", { name: "Schedules placed on gpu-box" });
+    expect(within(table).getByText("Daily login")).toBeInTheDocument();
+    expect(within(table).getByText("login")).toBeInTheDocument();
+    expect(within(table).queryByText("Morning report")).not.toBeInTheDocument();
+    fireEvent.click(within(table).getByRole("button", { name: /Open schedule Daily login$/ }));
+    expect(`${router.state.location.pathname}${decodeURIComponent(router.state.location.search)}`).toBe("/schedules?schedule=analyst:daily-login");
+  });
+
+  it("lists every agent task on the main's own page", async () => {
+    open(main({ schedules: [LOGIN, FIXTURE_SCHEDULE_MORNING] }), "/workers/workstation");
+    const table = await screen.findByRole("table", { name: "Schedules placed on workstation" });
+    expect(within(table).getByText("Morning report")).toBeInTheDocument();
+    expect(within(table).getByText("Agent task")).toBeInTheDocument();
+    expect(within(table).queryByText("Daily login")).not.toBeInTheDocument();
+  });
+
+  it("says that their runs are skipped while the worker is away, and nothing of the kind on a revoked one", async () => {
+    open(main({ schedules: [{ ...LOGIN, on: LAPTOP.id }] }), `/workers/${LAPTOP.id}`);
+    expect(await screen.findByText("These schedules are skipped while old-laptop is not ready.")).toBeInTheDocument();
+    cleanup();
+    open(main({ schedules: [] }), "/workers/n_gone000000003");
+    await screen.findByRole("heading", { level: 1, name: "spare" });
+    expect(screen.queryByText("Schedules placed here")).not.toBeInTheDocument();
+  });
+
+  it("keeps the page when the schedules cannot be read", async () => {
+    open(main({ failing: { "bots schedules": "the schedules file is locked" } }), `/workers/${GPU.id}`);
+    expect(await screen.findByText("The schedules placed here could not be read.")).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Datasets on gpu-box" })).toBeInTheDocument();
+  });
+});
+
+describe("a schedule's job", () => {
+  it("is of the kind Schedule, and the list says so", async () => {
+    open(main({ jobs: [LOGIN_JOB] }), "/jobs");
+    expect(await screen.findByText(/a command schedule's run placed on a worker is a job of kind Schedule\.$/)).toBeInTheDocument();
+    cleanup();
+    open(main({ jobs: [LOGIN_JOB], schedules: [LOGIN], scheduleRuns: [LOGIN_RUN] }), `/jobs/${LOGIN_JOB.id}`);
+    expect(await screen.findByText(/^Schedule, created /)).toBeInTheDocument();
+  });
+
+  it("names its schedule, says how the command ended, and offers no retry", async () => {
+    const router = open(main({ jobs: [LOGIN_JOB], schedules: [LOGIN], scheduleRuns: [LOGIN_RUN] }), `/jobs/${LOGIN_JOB.id}`);
+    expect(await screen.findByText("Started by schedule")).toBeInTheDocument();
+    expect(screen.getByText("Kept with the run")).toBeInTheDocument();
+    expect(screen.getByText("Exit").closest("div")).toHaveTextContent("Exit3");
+    expect(screen.getByText("1 of 1")).toBeInTheDocument();
+    expect(screen.getByText(/^A schedule run is not retried/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Retry/ })).not.toBeInTheDocument();
+    press("Daily login schedule page");
+    expect(router.state.location.pathname).toBe("/schedules");
+  });
+
+  it("says that a lost one may still have run there", async () => {
+    const lost = { ...LOGIN_JOB, state: "lost", error: { code: "LOST", message: "no answer" } };
+    open(main({ jobs: [lost], schedules: [LOGIN], scheduleRuns: [] }), `/jobs/${lost.id}`);
+    expect(await screen.findByText("Failed: worker lost")).toBeInTheDocument();
+    expect(screen.getByText(/It may still have run there\. Nothing was retried\./)).toBeInTheDocument();
+  });
+});
 
 describe("Workers", () => {
   it("lists the main first, then each worker with its state; revoked ones too", async () => {
@@ -389,6 +459,28 @@ describe("Vietnamese", () => {
       cleanup();
     }
     expect([...seen].sort()).toEqual([]);
+  });
+
+  it("has an entry for every text of the schedules placed on a node and of a schedule's job", async () => {
+    const seen = new Set<string>();
+    const note = () => untranslated().forEach((text) => seen.add(text));
+    const schedules = [LOGIN, FIXTURE_SCHEDULE_MORNING];
+    open(main({ schedules }), `/workers/${GPU.id}`);
+    await screen.findByText("Daily login");
+    note();
+    cleanup();
+    open(main({ schedules: [], nodes: [{ ...GPU, state: "unverifiable" }] }), `/workers/${GPU.id}`);
+    await screen.findByText("No schedule runs here");
+    note();
+    cleanup();
+    for (const state of ["running", "failed", "lost"]) {
+      const job = { ...LOGIN_JOB, state, error: state === "running" ? null : { code: "SCHEDULE_FAILED", message: null } };
+      open(main({ jobs: [job], schedules, scheduleRuns: [state === "running" ? { ...LOGIN_RUN, status: "running", log: null } : LOGIN_RUN] }), `/jobs/${job.id}`);
+      await screen.findByText("Started by schedule");
+      note();
+      cleanup();
+    }
+    expect([...seen].filter((text) => !["Daily login", "Analyst", "SCHEDULE_FAILED"].includes(text) && !text.startsWith("Cron ")).sort()).toEqual([]);
   });
 
   it("has an entry for every text of a worker's page and the list as of their last check", async () => {

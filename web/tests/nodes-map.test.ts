@@ -114,7 +114,7 @@ describe("a job", () => {
   });
 
   it("names the kind of each command; others are other", () => {
-    expect(["backtest", "optimize", "data download", "check", "paper start"].map(jobKindOf)).toEqual(["backtest", "optimize", "data_download", "alpha_check", "other"]);
+    expect(["backtest", "optimize", "data download", "check", "bots command", "paper start"].map(jobKindOf)).toEqual(["backtest", "optimize", "data_download", "alpha_check", "schedule", "other"]);
   });
 
   it("a cancel asked and not yet seen is stop unknown", () => {

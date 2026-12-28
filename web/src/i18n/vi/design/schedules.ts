@@ -323,4 +323,88 @@ export const schedules: Readonly<Record<string, string>> = {
   "The script wrote nothing.": "Script không ghi gì.",
   "The last {n} lines.": "{} dòng cuối.",
   "Secret values are removed from logs.": "Giá trị secret được xóa khỏi log.",
+
+  // Where a schedule runs: Runs on, the node of a run, Schedules placed here, and a schedule's job.
+  "This main": "Máy chính này",
+  "This machine: the scheduler runs here": "Máy này: bộ lập lịch chạy ở đây",
+  "Ready: accepts commands": "Sẵn sàng: nhận câu lệnh",
+  "Runs on this main. The scheduler and every agent task run here too.":
+    "Chạy trên máy chính này. Bộ lập lịch và mọi nhiệm vụ của agent cũng chạy ở đây.",
+  "Runs on {}, this main. The scheduler and every agent task run here too.":
+    "Chạy trên {}, máy chính này. Bộ lập lịch và mọi nhiệm vụ của agent cũng chạy ở đây.",
+  "Runs on {}: the worker you named. If it is not ready at run time the run is skipped; it is never moved to another machine.":
+    "Chạy trên {}: worker bạn chỉ định. Nếu đến giờ chạy nó chưa sẵn sàng, lượt chạy bị bỏ qua; không bao giờ chuyển sang máy khác.",
+  "Runs on: this main. Agent tasks on a worker:": "Chạy trên: máy chính này. Nhiệm vụ của agent trên worker:",
+  "Stays on this main: this command uses secrets ({}). No credential leaves the main.":
+    "Ở lại máy chính này: câu lệnh này dùng secret ({}). Không thông tin đăng nhập nào rời máy chính.",
+  "Stays on this main: this command uses a working folder.": "Ở lại máy chính này: câu lệnh này dùng thư mục làm việc.",
+  "Until then every run is skipped: worker not ready. Pick this main or a ready worker to run it now.":
+    "Đến lúc đó mọi lượt chạy đều bị bỏ qua: worker chưa sẵn sàng. Hãy chọn máy chính này hoặc một worker sẵn sàng để chạy ngay.",
+  "The workers could not be read: {}. Only this main is offered.": "Không đọc được danh sách worker: {}. Chỉ có máy chính này để chọn.",
+  "{} cannot run this command": "{} không chạy được câu lệnh này",
+  "Command for {}'s console": "Lệnh cho console của {}",
+  "{} is revoked": "{} đã bị thu hồi",
+  "{} does not accept commands.": "{} không nhận câu lệnh.",
+  "{} is offline. Runs will be skipped: worker not ready (offline).":
+    "{} mất kết nối. Các lượt chạy sẽ bị bỏ qua: worker chưa sẵn sàng (mất kết nối).",
+  "{} is reconnecting. Runs will be skipped: worker not ready (reconnecting).":
+    "{} đang kết nối lại. Các lượt chạy sẽ bị bỏ qua: worker chưa sẵn sàng (đang kết nối lại).",
+  "{} is checking. Runs will be skipped: worker not ready (checking).":
+    "{} đang kiểm tra. Các lượt chạy sẽ bị bỏ qua: worker chưa sẵn sàng (đang kiểm tra).",
+  "{} is offline. Runs are skipped: worker not ready (offline).": "{} mất kết nối. Các lượt chạy bị bỏ qua: worker chưa sẵn sàng (mất kết nối).",
+  "{} does not accept commands. Runs are skipped: worker not ready (does not accept commands).":
+    "{} không nhận câu lệnh. Các lượt chạy bị bỏ qua: worker chưa sẵn sàng (không nhận câu lệnh).",
+  "At {}'s own console, start it with:": "Tại console của chính {}, hãy khởi động bằng:",
+  "Each run at its time is skipped with the worker's reason; it is never moved to another machine. It runs again once the worker is back.":
+    "Mỗi lượt đến giờ đều bị bỏ qua kèm lý do của worker; không bao giờ chuyển sang máy khác. Nó chạy lại khi worker trở lại.",
+  "Skipped: worker not ready": "Bỏ qua: worker chưa sẵn sàng",
+  "Failed: worker lost": "Lỗi: mất worker",
+  "Not retried: a command may have side effects. It runs again at its next time or with Run now.":
+    "Không thử lại: câu lệnh có thể có tác dụng phụ. Nó chạy lại vào lượt tới hoặc khi bấm Chạy ngay.",
+  "Schedules placed here": "Lịch chạy đặt ở đây",
+  "Schedules placed on {}": "Lịch chạy đặt trên {}",
+  "The command schedules that name {}. A run is never moved to another machine: when {} is not ready at its time, it is skipped.":
+    "Các lịch chạy câu lệnh chỉ định {}. Một lượt chạy không bao giờ chuyển sang máy khác: khi đến giờ mà {} chưa sẵn sàng, lượt đó bị bỏ qua.",
+  "The schedules that run on {}, the main: every agent task, and each command that names the main.":
+    "Các lịch chạy trên {}, máy chính: mọi nhiệm vụ của agent và mỗi câu lệnh chỉ định máy chính.",
+  "These schedules are skipped while {} is not ready.": "Các lịch chạy này bị bỏ qua khi {} chưa sẵn sàng.",
+  "No schedule runs here": "Không có lịch chạy nào ở đây",
+  "Choose this machine in a command schedule's Runs on.": "Hãy chọn máy này ở mục Chạy trên của một lịch chạy câu lệnh.",
+  "{} schedule page": "Trang lịch chạy {}",
+  "Started by schedule": "Bắt đầu bởi lịch chạy",
+  "A schedule run is not retried: a command may have side effects. It runs again at its next time or with Run now.":
+    "Lượt chạy theo lịch không được thử lại: câu lệnh có thể có tác dụng phụ. Nó chạy lại vào lượt tới hoặc khi bấm Chạy ngay.",
+  "No result yet: when the command ends, {} sends its exit code and log back, and the main keeps them with the run.":
+    "Chưa có kết quả: khi câu lệnh kết thúc, {} gửi mã thoát và log về, và máy chính giữ chúng cùng lượt chạy.",
+  "The main lost contact with {} while this ran. It may still have run there. Nothing was retried.":
+    "Máy chính mất liên lạc với {} khi việc này đang chạy. Có thể nó vẫn đã chạy ở đó. Không có gì được thử lại.",
+  "A schedule run has one attempt: the main never starts it again. The schedule runs at its next time.":
+    "Lượt chạy theo lịch chỉ có một lần thử: máy chính không bao giờ khởi chạy lại nó. Lịch chạy sẽ chạy vào lượt tới.",
+  "Open job {} of {}, {}": "Mở tác vụ {} của {}, {}",
+  "Runs on": "Chạy trên",
+  "Node": "Node",
+  "The worker was not ready": "Worker chưa sẵn sàng",
+  "Stays on this main: it pins {n} files; the limit is {n}.": "Ở lại máy chính này: nó ghim {} tệp; giới hạn là {}.",
+  "{} is offline: {}": "{} mất kết nối: {}",
+  "{} is reconnecting: {}": "{} đang kết nối lại: {}",
+  "{} is checking: {}": "{} đang kiểm tra: {}",
+  "{} is incompatible: {}": "{} không tương thích: {}",
+  "{} is not ready: {}": "{} chưa sẵn sàng: {}",
+  "{} is reconnecting. Runs are skipped: worker not ready (reconnecting).":
+    "{} đang kết nối lại. Các lượt chạy bị bỏ qua: worker chưa sẵn sàng (đang kết nối lại).",
+  "{} is checking. Runs are skipped: worker not ready (checking).":
+    "{} đang kiểm tra. Các lượt chạy bị bỏ qua: worker chưa sẵn sàng (đang kiểm tra).",
+  "{} is revoked. Runs are skipped: worker not ready (revoked).":
+    "{} đã bị thu hồi. Các lượt chạy bị bỏ qua: worker chưa sẵn sàng (đã bị thu hồi).",
+  "{} is incompatible. Runs are skipped: worker not ready (incompatible).":
+    "{} không tương thích. Các lượt chạy bị bỏ qua: worker chưa sẵn sàng (không tương thích).",
+  "{} is not ready. Runs are skipped: worker not ready ({}).": "{} chưa sẵn sàng. Các lượt chạy bị bỏ qua: worker chưa sẵn sàng ({}).",
+  "{} is not a paired worker. Runs are skipped: worker not ready.":
+    "{} không phải worker đã ghép nối. Các lượt chạy bị bỏ qua: worker chưa sẵn sàng.",
+  "The schedules placed here could not be read.": "Không đọc được các lịch chạy đặt ở đây.",
+  "Kept with the run": "Giữ cùng lượt chạy",
+  "Open the run's schedule": "Mở lịch chạy của lượt này",
+  "{n} schedule": "{} lịch chạy",
+  "{n} schedules": "{} lịch chạy",
+  "{n} of {n} runs": "{} trên {} lượt chạy",
 };

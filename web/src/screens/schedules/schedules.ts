@@ -11,6 +11,8 @@ import {
   type TriggerInput,
 } from "../../design/contract/schedules";
 import { localInZone } from "./format";
+import { ON_MAIN, lockedToMain } from "./node";
+import { NO_NODES, type NodesState } from "./RunsOnField";
 
 // The state of the Schedules page that is not data: the filters, how many rows are shown, the confirmations, and
 // the New and Edit form. The form asks for no id (the command makes it from the name, D-130), the trigger is Once,
@@ -58,6 +60,10 @@ export interface ScheduleFormState {
   commands: CommandsState;
   /** Counts the presses of Check again, each of which reads the commands anew. */
   commandReads: number;
+  /** `main`, or the node id of the worker the command runs on. */
+  on: string;
+  /** The main and its workers, read when What runs is Command. */
+  nodes: NodesState;
   kind: TriggerKind;
   at: string;
   timezone: string;
@@ -96,6 +102,8 @@ export function emptyForm(bot: string, timezone: string): ScheduleFormState {
     command: "",
     commands: NO_COMMANDS,
     commandReads: 0,
+    on: ON_MAIN,
+    nodes: NO_NODES,
     kind: "repeat",
     at: "",
     timezone,
@@ -132,6 +140,7 @@ export function formOf(detail: ScheduleDetail): ScheduleFormState {
     name: detail.name,
     prompt: detail.prompt,
     command: detail.command ?? "",
+    on: detail.on,
     harness: detail.harness ?? "",
     misfire: detail.misfire,
     catchup: `${detail.catchup_minutes % 60 === 0 ? detail.catchup_minutes / 60 : detail.catchup_minutes}${detail.catchup_minutes % 60 === 0 ? "h" : "m"}`,
@@ -250,6 +259,7 @@ export function inputOfForm(form: ScheduleFormState): ScheduleInput | null {
     return null;
   }
   const command = form.scheduleKind === "command";
+  const picked = form.commands.items.find((one) => one.name === form.command) ?? null;
   return {
     bot: form.bot,
     id: form.mode === "edit" ? form.id : null,
@@ -258,6 +268,8 @@ export function inputOfForm(form: ScheduleFormState): ScheduleInput | null {
     // `--command` refuses a prompt and a harness: what was typed before the switch to Command is not sent.
     prompt: command ? "" : form.prompt,
     command: command ? form.command : null,
+    // A command that stays on the main is sent there, whatever was picked before it.
+    on: command && lockedToMain(picked) === null ? form.on : ON_MAIN,
     trigger,
     harness: command || form.harness === "" ? null : form.harness,
     misfire: form.misfire,
@@ -299,6 +311,7 @@ export type SchedulesAction =
   | { type: "field"; change: Partial<ScheduleFormState> }
   | { type: "preview"; preview: PreviewState }
   | { type: "commands"; commands: CommandsState }
+  | { type: "nodes"; nodes: NodesState }
   | { type: "sending" }
   | { type: "formRefused"; error: ErrorView }
   | { type: "closeForm" };
@@ -338,6 +351,8 @@ export function schedulesReducer(ui: SchedulesUi, action: SchedulesAction): Sche
       return editForm(ui, (form) => ({ ...form, preview: action.preview }));
     case "commands":
       return editForm(ui, (form) => ({ ...form, commands: action.commands }));
+    case "nodes":
+      return editForm(ui, (form) => ({ ...form, nodes: action.nodes }));
     case "sending":
       return editForm(ui, (form) => ({ ...form, sending: true, problems: [], refusal: null }));
     case "formRefused":

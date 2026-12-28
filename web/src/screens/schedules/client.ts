@@ -42,6 +42,7 @@ import {
 } from "../../design/contract/schedules";
 import { toErrorView } from "../shared/resource";
 import { registerLine, secretLine } from "./format";
+import { ON_MAIN } from "./node";
 
 // The design's `SchedulesApi` over the calls of `web/src/api/`: what the screens ask, in the commands of Spec 32
 // section 12.2. A bot's name comes from `bots list` (the list answers ids only), and an error of the CLI becomes the
@@ -90,6 +91,9 @@ export function changesOf(input: ScheduleInput, base: ScheduleInput): ScheduleEd
   }
   if (input.command !== null && input.command !== base.command) {
     changes.command = input.command;
+  }
+  if (input.command !== null && input.on !== base.on) {
+    changes.on = input.on;
   }
   if (input.trigger !== null && !sameTrigger(input.trigger, base.trigger)) {
     changes.trigger = triggerOptions(input.trigger);
@@ -144,6 +148,7 @@ const itemOf = (item: ApiScheduleInfo, bots: readonly { id: string; name: string
   bot_name: nameOf(bots, item.bot_id),
   kind: item.kind ?? "agent",
   command: item.command ?? null,
+  on: item.on ?? ON_MAIN,
   prompt: item.prompt ?? "",
 });
 
@@ -152,6 +157,8 @@ const runOf = <T extends ApiRunInfo>(run: T): T & RunInfo => ({
   kind: run.kind ?? "agent",
   exit_code: run.exit_code ?? null,
   has_log: Boolean(run.log) && run.status !== "running",
+  node_id: run.node_id ?? null,
+  job_id: run.job_id ?? null,
 });
 
 /** A bot's registered commands, each secret with whether it is stored. A device that may not list the names of the
@@ -260,7 +267,7 @@ export function createSchedulesApi(): SchedulesApi {
           await scheduleAdd({
             bot: input.bot,
             name: input.name,
-            ...(input.command === null ? { prompt: input.prompt } : { command: input.command }),
+            ...(input.command === null ? { prompt: input.prompt } : { command: input.command, ...(input.on === ON_MAIN ? {} : { on: input.on }) }),
             trigger: input.trigger === null ? {} : triggerOptions(input.trigger),
             ...(input.harness ? { harness: input.harness } : {}),
             ...(input.misfire !== defaults.misfire ? { misfire: input.misfire } : {}),

@@ -440,5 +440,6 @@ def test_jobs_are_listed_by_worker_and_kind(tmp_path: Path) -> None:
     assert job_log.kind_command("data_download") == "data download"
     assert job_log.kind_command("alpha_check") == "check"
     assert job_log.kind_command("optimize") == "optimize"
+    assert job_log.kind_command("schedule") == "bots command"
     with pytest.raises(ConfigError, match="--kind must be one of"):
         job_log.kind_command("live")

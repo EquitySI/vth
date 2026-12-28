@@ -2,13 +2,17 @@ import { useEffect, useReducer, useRef, type ReactNode } from "react";
 import type { ScheduleDetail as ScheduleDetailData, SchedulesApi } from "../../design/contract/schedules";
 import { toErrorView, useResource } from "../shared/resource";
 import { detailReducer, initialDetailUi } from "./detail";
+import { ON_MAIN } from "./node";
 import { ScheduleDetailView } from "./ScheduleDetailView";
+import { useScheduleNodes, type NodesRead } from "./useNodes";
 
 // The container of one schedule: loads it and its runs, runs the actions (Pause, Resume, Run now with Stop, Delete)
 // and tells the list what changed. Run now keeps the page open until the run ends (Spec 32 section 12.4).
 
 export interface ScheduleDetailProps {
   api: SchedulesApi;
+  /** Reads the main and its workers. */
+  nodes: NodesRead;
   now: () => string;
   bot: string;
   id: string;
@@ -23,14 +27,19 @@ export interface ScheduleDetailProps {
   onDeleted: () => void;
   onEdit: (detail: ScheduleDetailData) => void;
   onOpenSession: (sessionId: string) => void;
+  onOpenNode: (id: string) => void;
+  onOpenJob: (id: string) => void;
 }
 
-export function ScheduleDetail({ api, now, bot, id, form, confirmRun, refreshToken = 0, onBack, onChanged, onDeleted, onEdit, onOpenSession }: ScheduleDetailProps) {
+export function ScheduleDetail({ api, nodes, now, bot, id, form, confirmRun, refreshToken = 0, onBack, onChanged, onDeleted, onEdit, onOpenSession, onOpenNode, onOpenJob }: ScheduleDetailProps) {
   const detail = useResource((signal) => api.show(bot, id, signal), { now });
   const runs = useResource((signal) => api.runs(bot, id, signal), { now });
   const [ui, dispatch] = useReducer(detailReducer, initialDetailUi);
   const run = useRef<AbortController | null>(null);
   const { refresh } = runs;
+  // The worker it names is asked whether it takes commands now; a command of the main reads only the names.
+  const shown = detail.state.data;
+  const known = useScheduleNodes(nodes, shown?.kind !== "command" ? null : shown.on === ON_MAIN ? "none" : shown.on, detail.state.fetched_at);
 
   useEffect(() => {
     if (refreshToken > 0) {
@@ -100,6 +109,9 @@ export function ScheduleDetail({ api, now, bot, id, form, confirmRun, refreshTok
       onCancel={() => dispatch({ type: "cancel" })}
       onDismiss={() => dispatch({ type: "dismiss" })}
       onOpenSession={onOpenSession}
+      nodes={known}
+      onOpenNode={onOpenNode}
+      onOpenJob={onOpenJob}
       onLog={api.log}
     />
   );

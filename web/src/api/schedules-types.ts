@@ -60,6 +60,8 @@ export interface ScheduleInfo {
   kind?: ScheduleKind;
   /** The name of the registered command, for a `command` schedule only. */
   command?: string;
+  /** Where a `command` schedule runs: `main` or a worker's node id. */
+  on?: string;
   /** Null for a `command` schedule. */
   prompt: string | null;
   trigger: ScheduleTrigger;
@@ -138,7 +140,8 @@ export interface RunInfo {
   started_at: string;
   finished_at: string | null;
   status: RunStatus;
-  reason: "missed" | "overlap" | null;
+  /** `placement`: the worker the schedule names was not ready; `error` says why. */
+  reason: "missed" | "overlap" | "placement" | null;
   late_seconds: number;
   missed_count: number;
   session_id: string | null;
@@ -149,6 +152,9 @@ export interface RunInfo {
   exit_code?: number | null;
   /** The run log of a command run that started; null otherwise. */
   log?: string | null;
+  /** The worker a command run was sent to, and its job in the job registry; null on the main. */
+  node_id?: string | null;
+  job_id?: string | null;
 }
 
 /** `bots schedules log` (`vt.bots.schedules.log.v1`): the last lines of one command run, secrets already removed. */
@@ -237,6 +243,8 @@ export interface ScheduleAddInput {
   prompt?: string;
   /** The registered command to run: makes a `command` schedule. */
   command?: string;
+  /** `main` or a worker, by its node id or name (`--on`); only with `command`. */
+  on?: string;
   name?: string;
   trigger: TriggerInput;
   harness?: string;
@@ -253,6 +261,8 @@ export interface ScheduleEditInput {
   prompt?: string;
   /** Another registered command, for a `command` schedule only. */
   command?: string;
+  /** Another place for a `command` schedule: `main` or a worker (`--on`). */
+  on?: string;
   name?: string;
   trigger?: TriggerInput;
   harness?: string;

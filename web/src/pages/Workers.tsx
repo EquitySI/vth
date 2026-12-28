@@ -1,6 +1,7 @@
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { jobsPagesApi, viewer, workersApi } from "../api/nodes";
 import { Notice, Screen, Skeleton, UpdatingMark } from "../design/primitives";
+import { scheduleAddress } from "../screens/schedules/addresses";
 import { useResource } from "../screens/shared/resource";
 import { AddWorker } from "../screens/workers/AddWorker";
 import { copyText } from "../screens/workers/clipboard";
@@ -50,6 +51,7 @@ export function WorkerPage() {
       refreshMs={REFRESH_MS}
       copy={copyText}
       onOpenJob={(job) => navigate(jobPage(job))}
+      onOpenSchedule={(bot, schedule) => navigate(scheduleAddress(bot, schedule))}
       onAdd={() => navigate(ADD_WORKER_PATH)}
       onWorkers={() => navigate(WORKERS_PATH)}
     />
@@ -120,6 +122,7 @@ export function JobPage() {
       copy={copyText}
       onOpenWorker={(worker) => navigate(workerAddress(worker))}
       onOpenRun={(run) => navigate(`/research/runs/${encodeURIComponent(run)}`)}
+      onOpenSchedule={(bot, schedule) => navigate(scheduleAddress(bot, schedule))}
       onJobs={() => navigate(JOBS_PATH)}
       onOpenJob={(job) => navigate(jobPage(job))}
     />

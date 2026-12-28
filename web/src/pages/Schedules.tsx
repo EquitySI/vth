@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { scheduleNodes } from "../api/nodes";
 import { useAddressState } from "../components/workspace/useAddressState";
 import type { SchedulesFilters } from "../design/contract/schedules";
 import { UpdatingMark } from "../design/primitives";
@@ -68,6 +69,7 @@ export function Schedules() {
       <UpdatingMark />
       <SchedulesScreen
         api={api}
+        nodes={scheduleNodes}
         now={nowIso}
         navigate={go}
         selected={address.schedule || undefined}

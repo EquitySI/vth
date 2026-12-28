@@ -1,4 +1,4 @@
-import type { DatasetMatch, Job, PluginMatch, Worker, WorkerReady, WorkersList } from "../../design/contract/workers";
+import type { DatasetMatch, Job, PlacedSchedule, PluginMatch, Worker, WorkerReady, WorkersList } from "../../design/contract/workers";
 import { MAIN_TARGET } from "../../design/contract/workers";
 import type { StatusTone } from "../../design/primitives";
 import { formatBytes } from "../datasets/format";
@@ -13,6 +13,8 @@ export interface WorkerDetailData {
   worker: Worker | null;
   ready: WorkerReady | null;
   jobs: Job[];
+  /** The schedules whose runs go here; null when they could not be read. */
+  schedules: PlacedSchedule[] | null;
 }
 
 export const DATASET_MATCH: Readonly<Record<DatasetMatch, { label: string; tone: StatusTone }>> = {

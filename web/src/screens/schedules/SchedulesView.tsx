@@ -23,6 +23,7 @@ import {
 } from "../../design/primitives";
 import { formatCount } from "../shared/format";
 import { RUN_LABEL, STATUS_LABEL, nextText, zoneOf } from "./format";
+import type { ScheduleNodes } from "./node";
 import { ScheduleViews } from "./RunsView";
 import { ScheduleForm, type ScheduleFormProps } from "./ScheduleForm";
 import { SchedulesTable, scheduleKey as keyOf } from "./SchedulesTable";
@@ -51,6 +52,8 @@ export interface SchedulesViewProps {
   /** The key (`<bot>:<id>`) of the open schedule: its row says Open. */
   active?: string | undefined;
   harnesses: readonly string[];
+  /** The main and its workers; null until read, or when no schedule names a worker. */
+  nodes: ScheduleNodes | null;
   onRetry: () => void;
   onFilter: (change: Partial<SchedulesFilters>) => void;
   onClearFilters: () => void;
@@ -204,6 +207,7 @@ export function SchedulesView(props: SchedulesViewProps) {
     <SchedulesTable
       data={data}
       ui={ui}
+      nodes={props.nodes}
       compact={compact}
       empty={nothing}
       onFilter={props.onFilter}

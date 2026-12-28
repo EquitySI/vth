@@ -25,6 +25,8 @@ import {
 import { useNow } from "../shared/clock";
 import { formatCount } from "../shared/format";
 import { STATUS_LABEL, STATUS_TONE, WHAT_RUNS, harnessText, lastRunText, limitText, misfireText, nextText, utcText, zoneOf } from "./format";
+import { nodeOf, type ScheduleNodes } from "./node";
+import { NodeFact, NodeNotice } from "./NodeParts";
 import { RunList, type RunListProps } from "./RunList";
 import { TerminalLine } from "./ScheduleForm";
 import { RANGES, boardOfOne, nowPlace, ticksOf, timelineRows } from "./timeline";
@@ -74,6 +76,10 @@ export interface ScheduleDetailViewProps {
   onOpenSession: (sessionId: string) => void;
   /** Reads a command run's log. */
   onLog?: RunListProps["onLog"];
+  /** The main and its workers; null until read, and for an agent task. */
+  nodes: ScheduleNodes | null;
+  onOpenNode: (id: string) => void;
+  onOpenJob: (id: string) => void;
 }
 
 /** Runs shown first, and added by "Show more". */
@@ -108,7 +114,7 @@ function History({ detail, props }: { detail: ScheduleDetail; props: ScheduleDet
         <RunLegend states={["ok", "running", "failed", "timeout", "skipped", "upcoming"]} />
         <Text size="xs" tone="muted">Times are UTC.</Text>
       </Stack>
-      <RunList label="Runs" runs={shown} onOpenSession={props.onOpenSession} onLog={props.onLog} />
+      <RunList label="Runs" runs={shown} onOpenSession={props.onOpenSession} onLog={props.onLog} nodes={props.nodes} onOpenNode={props.onOpenNode} onOpenJob={props.onOpenJob} />
       {all.length > shown.length ? (
         <Stack direction="row" gap={3} align="center" wrap>
           <Text tone="muted" announce>{`Showing ${formatCount(shown.length)} of ${formatCount(all.length)} runs`}</Text>
@@ -217,6 +223,7 @@ function Body({ detail, props }: { detail: ScheduleDetail; props: ScheduleDetail
   return (
     <Stack gap={4}>
       {detail.problem ? <ProblemNotice problem={detail.problem} /> : null}
+      <NodeNotice item={detail} nodes={props.nodes} />
       {detail.status === "bot-disabled" ? (
         <Notice tone="warning" title={`${detail.bot_name} is off`}>
           Its schedules do not fire until the agent is turned on. Missed runs follow the rule below.
@@ -261,6 +268,7 @@ function Body({ detail, props }: { detail: ScheduleDetail; props: ScheduleDetail
                 items={[
                   { label: "Agent", value: detail.bot_name },
                   { label: "What runs", value: WHAT_RUNS[detail.kind] },
+                  { label: "Runs on", value: <NodeFact node={nodeOf(detail.on, props.nodes)} onOpen={props.onOpenNode} /> },
                   { label: "When", value: zone && !detail.trigger_text.includes(`(${zone})`) ? `${detail.trigger_text} (${zone})` : detail.trigger_text },
                   { label: "Next run", value: nextText(detail) },
                   { label: "Last run", value: lastRunText(detail.last_run) },

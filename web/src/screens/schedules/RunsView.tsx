@@ -35,6 +35,10 @@ export interface RunsViewProps {
   onOpenSchedule: NonNullable<TimelineHandlers["onOpenSchedule"]>;
   /** Reads a command run's log. */
   onLog?: RunListProps["onLog"];
+  /** The main and its workers, for the Node column; null until read, or when no run names a worker. */
+  nodes?: RunListProps["nodes"];
+  onOpenNode?: RunListProps["onOpenNode"];
+  onOpenJob?: RunListProps["onOpenJob"];
 }
 
 /** The two views of Schedules: what is set up, and what ran. On the PC they are the tabs of the Schedules section, under
@@ -126,7 +130,7 @@ function Body({ board, props }: { board: RunsBoard; props: RunsViewProps }) {
       {runs.length === 0 ? (
         <Text tone="muted">{filters.state === "all" ? "No run in this range." : `No ${RUN_LABEL[filters.state].toLowerCase()} run in this range.`}</Text>
       ) : (
-        <RunList label="Runs" runs={shownRuns} onOpenSession={props.onOpenSession} onOpenSchedule={props.onOpenSchedule} onLog={props.onLog} />
+        <RunList label="Runs" runs={shownRuns} onOpenSession={props.onOpenSession} onOpenSchedule={props.onOpenSchedule} onLog={props.onLog} nodes={props.nodes} onOpenNode={props.onOpenNode} onOpenJob={props.onOpenJob} />
       )}
       {board.more ? <Text tone="muted" announce>1,000 runs shown</Text> : null}
       {runs.length > shownRuns.length ? (

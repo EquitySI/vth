@@ -20,12 +20,14 @@ export interface JobDetailProps {
   copy: (text: string) => void;
   onOpenWorker: (id: string) => void;
   onOpenRun: (id: string) => void;
+  /** The schedule that started a `schedule` job. */
+  onOpenSchedule: (bot: string, id: string) => void;
   onJobs: () => void;
   /** Opens another job: the new one a retry made. */
   onOpenJob?: ((id: string) => void) | undefined;
 }
 
-export function JobDetail({ api, id, now, refreshMs, copy, onOpenWorker, onOpenRun, onJobs, onOpenJob }: JobDetailProps) {
+export function JobDetail({ api, id, now, refreshMs, copy, onOpenWorker, onOpenRun, onOpenSchedule, onJobs, onOpenJob }: JobDetailProps) {
   const clock = useTicker(now);
   const resource = useResource<JobDetailData>((signal) => api.show(id, signal), { now, ...(refreshMs ? { refreshMs } : {}) });
   const link = useMainLink(resource, resource.state.data?.main_name ?? "the main", now);
@@ -98,6 +100,7 @@ export function JobDetail({ api, id, now, refreshMs, copy, onOpenWorker, onOpenR
       }}
       onOpenWorker={onOpenWorker}
       onOpenRun={onOpenRun}
+      onOpenSchedule={onOpenSchedule}
       onJobs={onJobs}
       onReload={resource.retry}
     />
