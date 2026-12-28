@@ -218,7 +218,7 @@ recorded: each kind of wrong answer, for an order that is there and one that is 
 an order at a venue that keeps no client id is the matter of its plugin. Not covered: a real venue, and
 whether 90 s are enough for one.
 
-### 3.9 A fill and the id of its order
+### 3.9 A fill, the id of its order and its day
 
 | ID | Rule |
 |---|---|
@@ -231,6 +231,27 @@ program, up to four fills, and up to four reads. Each read is by the same proces
 told the orders of this home or was not, from the start or from the cursor of an earlier read. After each
 read the journal holds one line for each fill that was ever read, with the amounts of the venue, and a
 last read from the start misses none. Not covered: a real venue, and a venue that gives one fill two ids.
+
+DNSE numbers a fill `<order number>-<cumulative quantity>` and may use an order number again on another day:
+
+| ID | Rule |
+|---|---|
+| `FIL-R1` | A DNSE fill is identified by its fill id and the DNSE day of its time. |
+| `FIL-R2` | A fill that is read again, on its DNSE day or on a later one, is one line, also in a journal written before this change. |
+| `FIL-R3` | A known key that comes with another symbol, side, quantity or price keeps its first line, gives one warning and moves no state. |
+| `FIL-R4` | The key gives no completeness claim: the claim follows `registry.fill_venue` alone. |
+| `FIL-R5` | A page continues a DNSE chain by its anchor only on the DNSE day that the chain started on. |
+| `FIL-R6` | A page that names an order in `incomplete` is stored and moves no state. |
+
+The code is that of [Spec 33](33_LIVE_CONNECTORS.md) section 5.7; the tests are in
+`tests/logic/test_fill_key_rules.py`. They call the real fill journal for the four connector ids of DNSE.
+FIL-R1, FIL-R2, FIL-R3, FIL-R5 and FIL-R6 draw fills of up to three days, with times at the first and last
+seconds of a DNSE day and of a UTC day, pages that repeat, journals written before the change, processes
+that start anew, and pages with and without `incomplete`; FIL-R4 is a table over the four ids and
+`binance`, `okx`, `bybit` and `fake`. "The day that the chain started on" is the day of the stored `since`.
+Not covered: a real account; a fill whose time DNSE moves to another day; a claim that a later read makes
+after a page that moved no state, because each read is judged by its own page; and a fill with the anchor's
+id from a later day that another reader stored first, while the stored `since` has moved to that day.
 
 ### 3.10 The money of the simulator
 

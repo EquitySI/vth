@@ -1,18 +1,23 @@
 """The fill journal: each fill the connector service reads from a venue (Spec 33 section 5.7).
 
 ``<home>/connectors/<stem>.fills.jsonl`` (``account_files.account_stem``; 0600, folders 0700)
-holds one line per ``fill_id``, built from named fields: ``{"v": 1, "fill_id",
+holds one line per fill, built from named fields: ``{"v": 1, "fill_id",
 "client_order_id", "symbol", "side", "qty", "price", "fee", "fee_currency", "at", "read_at"}``,
 money as the page's decimal strings and ``read_at`` the service clock. It is append-only, one
 write and one ``fsync`` per page. A line that is not complete JSON of this shape is skipped and
-counted, and its fill is stored again.
+counted, and its fill is stored again. A fill is known by its ``fill_id``, a DNSE fill by its
+``fill_id`` and the DNSE day of its ``at`` (``_key``), and its first line stays. A read that lists a
+known DNSE fill with another symbol, side, quantity or price gives one warning.
 
 ``<stem>.fills.state.json`` (0600, replaced atomically) is ``{"v": 1, "cursor",
 "anchor", "since", "read_through", "bytes", "sha256", "excused"}``, written only after the lines
 are on disk. A read is a chain link when its input cursor equals ``cursor`` (no file counts as
-``null``) or, for the connectors in ``_ANCHORED``, when its page holds the ``anchor`` fill. A link
-with fills moves ``cursor`` to the page's cursor and ``anchor`` to its last fill. An empty page at
-``cursor`` is a claim: every fill with ``at`` in [``since``, ``read_through``] is stored (``since``
+``null``) or, for the connectors in ``_ANCHORED``, when its page holds the ``anchor`` fill (on DNSE
+only on the day that starts at ``since``, and only a fill that the journal held before). It is none
+when a known DNSE fill came with other content or a DNSE page names an order in ``incomplete``: such
+a read stores its fills and moves nothing. A link with fills moves ``cursor`` to the page's cursor
+and ``anchor`` to its last fill. An empty page at ``cursor`` is a claim: every fill with ``at`` in
+[``since``, ``read_through``] is stored (``since``
 ``null``: from the oldest). ``since`` is each venue's reach (``_claim``); a connector without one
 claims nothing. A core sandbox connector follows its venue's rules (``registry.fill_venue``).
 ``bytes`` and ``sha256`` cover the journal's first bytes when the state was
@@ -30,6 +35,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import re
 import stat
@@ -50,6 +56,8 @@ from vector_trading.services.bots.audit import format_audit_timestamp
 
 __all__ = ["JOURNAL_VERSION", "FillJournal", "FillState"]
 
+logger = logging.getLogger(__name__)
+
 JOURNAL_VERSION: Final = 1
 _KEYS: Final = frozenset(
     {"v", "fill_id", "client_order_id", "symbol", "side", "qty", "price", "fee"}
@@ -65,6 +73,11 @@ _SHA256: Final = re.compile(r"[0-9a-f]{64}")
 _ANCHORED: Final = frozenset({"fake", "okx", "bybit", "dnse"})
 #: How far back a read from ``None`` reaches: venue assumptions, not checked on a real venue.
 _REACH: Final = {"okx": timedelta(days=80), "bybit": timedelta(days=7)}
+#: Connectors that use a ``fill_id`` again on another DNSE day, so the day is part of ``_key``. This
+#: is no claim rule: what an account may claim comes from ``registry.fill_venue`` alone.
+_DAY_IN_KEY: Final = frozenset(
+    {"dnse", "dnse-sandbox", "dnse-lightspeed-api-v2", "dnse-lightspeed-api-v2-sandbox"}
+)
 _VENUE_DAY_OFFSET: Final = timedelta(hours=7)
 _CHUNK: Final = 1 << 20
 _LAST: Final = 64
@@ -93,15 +106,22 @@ class _Cover:
     excused: tuple[int, ...] = ()
 
 
+#: What a fill is known by: its ``fill_id`` and, for ``_DAY_IN_KEY``, the start of its DNSE day.
+_Key = tuple[str, datetime | None]
+#: What a known fill may not change: symbol, side, quantity and price.
+_Content = tuple[str, str, Decimal, Decimal]
+
+
 @dataclass
 class _Tail:
-    """What this process has read of one journal: up to ``offset``, ending in ``last``."""
+    """What this process has read of one journal: up to ``offset``, ending in ``last``. ``ids``
+    has the content of each fill's first line, or ``None`` where it is not compared."""
 
     device: int
     inode: int
     offset: int = 0
     last: bytes = b""
-    ids: set[str] = field(default_factory=set)
+    ids: dict[_Key, _Content | None] = field(default_factory=dict)
 
 
 _TAILS: dict[Path, _Tail] = {}
@@ -195,6 +215,22 @@ def _write_all(descriptor: int, data: bytes) -> None:
         view = view[written:]
 
 
+def _key(connector: str, fill_id: str, at: datetime) -> _Key:
+    """What a fill of ``connector`` is known by, on a page and in a line of the journal."""
+    if connector not in _DAY_IN_KEY:
+        return fill_id, None
+    try:
+        return fill_id, _venue_day(at)
+    except OverflowError:  # the first or last hours of the calendar: a time the venue left out
+        return fill_id, at
+
+
+def _content(connector: str, row: dict[str, Any]) -> _Content | None:
+    if connector not in _DAY_IN_KEY:
+        return None
+    return row["symbol"], row["side"], Decimal(row["qty"]), Decimal(row["price"])
+
+
 class FillJournal:
     """The fill journal of one ``<connector>:<account>`` under ``<home>/connectors``."""
 
@@ -211,13 +247,13 @@ class FillJournal:
         return cls(root, connector, account_stem(connector, account))
 
     def read(self) -> tuple[list[dict[str, Any]], int]:
-        """The fills, oldest first, one per ``fill_id`` (the first line), and the unreadable
+        """The fills, oldest first, one line each (the first, ``_key``), and the unreadable
         line count. A missing journal is no fill."""
         try:
             descriptor = os.open(self.path, os.O_RDONLY | _OPEN)
         except FileNotFoundError:
             return [], 0
-        fills: dict[str, dict[str, Any]] = {}
+        fills: dict[_Key, dict[str, Any]] = {}
         unreadable = 0
         try:
             end = os.fstat(descriptor).st_size
@@ -226,7 +262,8 @@ class FillJournal:
                 if row is None:
                     unreadable += 1
                 else:
-                    fills.setdefault(row["fill_id"], row)
+                    key = _key(self.connector, row["fill_id"], _time(row["at"]))
+                    fills.setdefault(key, row)
         finally:
             os.close(descriptor)
         return sorted(fills.values(), key=lambda row: _time(row["at"])), unreadable
@@ -272,20 +309,36 @@ class FillJournal:
             if os.name == "posix" and fchmod is not None:
                 fchmod(descriptor, 0o600)
             tail, torn = self._scan(descriptor, info)
-            fresh: dict[str, bytes] = {}
-            for fill in page.fills:
-                if fill.fill_id not in tail.ids and fill.fill_id not in fresh:
-                    fresh[fill.fill_id] = _line(fill.to_dict(), read_at)
+            fresh: dict[_Key, dict[str, Any]] = {}
+            other: set[_Key] = set()
+            keys = [_key(self.connector, fill.fill_id, fill.at) for fill in page.fills]
+            for key, fill in zip(keys, page.fills, strict=True):
+                row = fill.to_dict()
+                if key not in tail.ids and key not in fresh:
+                    fresh[key] = row
+                    continue
+                first = tail.ids[key] if key in tail.ids else _content(self.connector, fresh[key])
+                if _content(self.connector, row) != first:
+                    other.add(key)
+            if other:
+                logger.warning(
+                    "event=known_fill_other_content connector=%s fills=%d",
+                    self.connector,
+                    len(other),
+                )
             rules = registry.fill_venue(self.connector)
-            new = _next(rules, old, cursor, page, read_at)
+            held = {key[0] for key in keys if key in tail.ids}
+            new = _next(rules, old, cursor, page, read_at, held)
+            named = self.connector in _DAY_IN_KEY and getattr(page, "incomplete", None)
+            if other or named:
+                new = None
             repaired = torn if fresh else None
             digest = None
             if writable and ((new is not None and new != old) or repaired is not None):
                 digest = _verified(descriptor, cover, info.st_size)
             if fresh:
-                _write_all(
-                    descriptor, (b"\n" if torn is not None else b"") + b"".join(fresh.values())
-                )
+                added = b"".join(_line(row, read_at) for row in fresh.values())
+                _write_all(descriptor, (b"\n" if torn is not None else b"") + added)
                 os.fsync(descriptor)
                 if created and os.name == "posix":
                     _sync_folder(root)
@@ -315,7 +368,8 @@ class FillJournal:
             tail.offset = offset + len(raw) + 1
             row = _parse(raw)
             if row is not None:
-                tail.ids.add(row["fill_id"])
+                key = _key(self.connector, row["fill_id"], _time(row["at"]))
+                tail.ids.setdefault(key, _content(self.connector, row))
         size = min(_LAST, tail.offset)
         tail.last = _read_at(descriptor, tail.offset - size, size)
         _TAILS[self.path] = tail
@@ -458,9 +512,15 @@ def _claim(
 
 
 def _next(
-    connector: str, old: FillState, cursor: str | None, page: FillsPage, read_at: datetime
+    connector: str,
+    old: FillState,
+    cursor: str | None,
+    page: FillsPage,
+    read_at: datetime,
+    held: set[str],
 ) -> FillState | None:
-    """The state after one read, or ``None`` when the read is not a chain link."""
+    """The state after one read, or ``None`` when the read is not a chain link. ``held`` has the
+    ids of the page's fills that the journal held before: on DNSE only such a fill is the anchor."""
     fills = page.fills
     if connector == "dnse" and cursor is None and old != _EMPTY:
         day = _venue_day(read_at)
@@ -473,6 +533,7 @@ def _next(
         and old.anchor is not None
         and page.cursor is not None
         and any(fill.fill_id == old.anchor for fill in fills)
+        and (connector != "dnse" or (old.since == _venue_day(read_at) and old.anchor in held))
     )
     if cursor != old.cursor and not anchored:
         return None

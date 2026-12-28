@@ -1,18 +1,22 @@
-"""Replay one recorded day of fill pages through the real ``ConnectorService`` (DRIFT-03).
+"""Replay recorded days of fill pages through the real ``ConnectorService`` (DRIFT-03).
 
     python tests/python/fill_journal_replay.py < tests/golden/fill_journal/day.pages.jsonl
+    python tests/python/fill_journal_replay.py --connector dnse-sandbox \\
+        < tests/golden/fill_journal/dnse_days.pages.jsonl
 
 Each JSON line is one fills read: ``reader`` (who read it), ``at`` (the service clock), ``cursor``
 (the input cursor) and ``page`` (the venue's answer, as ``FillsPage.to_dict()`` writes it). The
 venue answers each read with its recorded page; a read whose input cursor is not the recorded one
-is a mismatch. The service runs on a ``MemoryStore``, a temporary home and the in-memory fake;
-nothing leaves the process. The end state is printed as one JSON object with sorted keys: the
+is a mismatch. The service runs on a ``MemoryStore``, a temporary home and the in-memory fake under
+the id of ``--connector``; nothing leaves the process. With ``--home`` the journal stays in that
+folder, so the next run goes on as a new process does. The end state is printed as one JSON object with sorted keys: the
 journal's fills (every key but ``read_at``), its line and unreadable counts, the state, and the
 reads whose returned page differed from the venue's page under ``mismatches``.
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import sys
@@ -29,7 +33,6 @@ from vector_trading.connectors.models import Fill, FillsPage
 from vector_trading.connectors.service import ConnectorService
 
 CREDS = {"api_key": "replay-key-1234", "api_secret": "replay-secret-1234"}
-ACCOUNT = "fake:main"
 OPENED_AT = "2026-11-24T08:59:00Z"
 
 
@@ -75,31 +78,32 @@ class ReplayVenue(FakeConnector):
         return FillsPage(fills, page["cursor"])
 
 
-async def replay(lines: list[str]) -> dict[str, Any]:
+async def replay(lines: list[str], connector: str, home: Path) -> dict[str, Any]:
+    account = f"{connector}:main"
+    venue = type("Venue", (ReplayVenue,), {"id": connector})
     clock = Clock()
     mismatches: list[str] = []
     ReplayVenue.wrong_cursor = []
-    with tempfile.TemporaryDirectory() as home:
-        async with ConnectorService(
-            Path(home),
-            store=MemoryStore(),
-            clock=clock,
-            connectors={"fake": ReplayVenue},
-            order_proof=lambda connector_id, cls: None,
-        ) as svc:
-            svc.add_account(ACCOUNT, environment="sandbox", fields=CREDS)
-            await svc.auth(ACCOUNT)
-            for line in lines:
-                event = json.loads(line)
-                clock.now = _time(str(event["at"]))
-                ReplayVenue.event = event
-                returned = await svc.fills(ACCOUNT, event["cursor"])
-                if returned != event["page"]:
-                    mismatches.append(str(event["at"]))
-            journal = svc.fill_journal(ACCOUNT)
-            rows, unreadable = journal.read()
-            state = journal.state()
-            written = len(journal.path.read_bytes().splitlines())
+    async with ConnectorService(
+        home,
+        store=MemoryStore(),
+        clock=clock,
+        connectors={connector: venue},
+        order_proof=lambda connector_id, cls: None,
+    ) as svc:
+        svc.add_account(account, environment="sandbox", fields=CREDS)
+        await svc.auth(account)
+        for line in lines:
+            event = json.loads(line)
+            clock.now = _time(str(event["at"]))
+            ReplayVenue.event = event
+            returned = await svc.fills(account, event["cursor"])
+            if returned != event["page"]:
+                mismatches.append(str(event["at"]))
+        journal = svc.fill_journal(account)
+        rows, unreadable = journal.read()
+        state = journal.state()
+        written = len(journal.path.read_bytes().splitlines())
     return {
         "fills": [{key: value for key, value in row.items() if key != "read_at"} for row in rows],
         "lines": written,
@@ -115,8 +119,14 @@ async def replay(lines: list[str]) -> dict[str, Any]:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--connector", default="fake")
+    parser.add_argument("--home", type=Path)
+    options = parser.parse_args()
     lines = [line for line in sys.stdin.read().splitlines() if line.strip()]
-    state = asyncio.run(replay(lines))
+    with tempfile.TemporaryDirectory() as folder:
+        home = options.home or Path(folder)
+        state = asyncio.run(replay(lines, options.connector, home))
     sys.stdout.write(json.dumps(state, indent=2, sort_keys=True) + "\n")
     return 0
 

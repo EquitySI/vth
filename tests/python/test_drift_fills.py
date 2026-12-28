@@ -600,6 +600,33 @@ def test_a_dnse_claim_starts_at_the_venue_day(tmp_path: Path) -> None:
     assert order(data, after)["fill_state"] == "unfilled"
 
 
+def test_two_dnse_days_with_equal_fill_ids_are_both_filled(tmp_path: Path) -> None:
+    """DNSE uses its order numbers again: 1001-100 is a fill of 24 and one of 25 November."""
+    account = "dnse-sandbox:main"
+    first = datetime(2026, 11, 24, 3, 0, tzinfo=UTC)
+    for days, price in ((0, "25000"), (1, "27000")):
+        at = first + timedelta(days=days)
+        submit(tmp_path, "ACB", qty="100", account=account, client_order_id=f"d{days}", at=at)
+        done = fill(
+            "1001-100",
+            f"d{days}",
+            "100",
+            price,
+            symbol="ACB",
+            fee_currency="VND",
+            at=at + timedelta(seconds=5),
+        )
+        j = journal(tmp_path, account)
+        record(j, None, FillsPage((done,), f"p{days}"), at + timedelta(minutes=2))
+        record(j, f"p{days}", FillsPage((), f"p{days}"), at + timedelta(minutes=3))
+    data = report(tmp_path, account=account)
+    for order_id, price in (("d0", "25000"), ("d1", "27000")):
+        row = order(data, order_id)
+        assert (row["fill_state"], row["filled_qty"]) == ("filled", "100"), order_id
+        assert row["fill_price"] == price
+    assert data["fills"]["fill_rate"] == 1.0
+
+
 # -- a damaged, cut or racing journal --------------------------------------------------------------
 
 
