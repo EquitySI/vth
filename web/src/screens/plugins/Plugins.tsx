@@ -12,11 +12,11 @@ import { Loaded, marketLine } from "./Loaded";
 import { INITIAL, pluginsUi, withPairing } from "./pageState";
 import { ChangeDialog } from "./ChangeDialog";
 import { changeText, refusalOf, reviewOf, type ChangeAddress, type Job } from "./change";
-import { changeLine, familyOf, isClickable, itemsOfTab, offerOf, type Offer } from "./model";
+import { changeLine, familyOf, installedCount, isClickable, offerOf, type InstalledRow, type Offer } from "./model";
 import { latestOf, needsRestart, newVersions, NEWS_POLL_MS } from "./news";
 import { type PairingAction } from "./pairing";
 import { type PluginListProps } from "./PluginList";
-import { markIncluded, readIncluded, readStarters, useIncluded, StarterMenu, StarterNotice, useStarter, type StarterRow } from "./starter";
+import { markIncluded, readIncluded, readInstalled, readStarters, useIncluded, StarterMenu, StarterNotice, useStarter, type StarterRow } from "./starter";
 
 // S-27: Plugins (PLG-15; Spec 41 sections 15 and 16; the PLG-05, PLG-29 and UX-07e designs). Two pages over one
 // catalog: `/plugins` lists the JS plugins only, each with its own tab in the left bar, with the Create a plugin
@@ -46,6 +46,8 @@ export interface PluginsProps {
   starters?: (() => Promise<StarterRow[]>) | undefined;
   /** What came with the desktop app; `vth plugins list` unless a test gives it. Read in the desktop app only. */
   included?: (() => Promise<string[]>) | undefined;
+  /** Every package, profile and dataset installed here; `vth plugins list` unless a test gives it. */
+  installed?: (() => Promise<InstalledRow[]>) | undefined;
   /** Drawn in place of the page: the detail of one item (PLG-30). */
   detail?: ((context: PluginsContext) => ReactNode) | undefined;
 }
@@ -83,6 +85,8 @@ export function Plugins(props: PluginsProps) {
   const offersData = offers.state.data;
   // The JS plugins of this PC as the host reads them: one that does not load says so in its row.
   const hosted = useResource<JsPluginItem[]>(() => api.installedJs(), { now: props.now });
+  // The packages, profiles and datasets of this PC, for the number in the first line: the catalog does not have them all.
+  const held = useResource<InstalledRow[]>(() => (props.installed ?? readInstalled)(), { now: props.now });
   const broken = new Map((hosted.state.data ?? []).filter((one) => one.status === "broken").map((one) => [one.id, one.error]));
   const fromApp = useIncluded(offersData?.install_mode === "frozen_sidecar", props.included ?? readIncluded);
   const items = markIncluded(catalog.state.data?.entries ?? [], fromApp);
@@ -280,6 +284,7 @@ export function Plugins(props: PluginsProps) {
         if (next.state !== "running") {
           catalog.refresh();
           hosted.refresh();
+          held.refresh();
           props.onChanged?.();
         }
       } catch {
@@ -405,6 +410,7 @@ export function Plugins(props: PluginsProps) {
     catalog.refresh();
     offers.refresh();
     hosted.refresh();
+    held.refresh();
   };
   const check = () => {
     dispatch({ type: "checking", on: true });
@@ -425,14 +431,15 @@ export function Plugins(props: PluginsProps) {
       ) : null}
     </Stack>
   );
-  const installedCount = itemsOfTab(items, "js").filter((item) => item.installed).length;
+  const count = installedCount(listing?.entries ?? null, hosted.state.data, held.state.data);
+  const countLine = count === null ? undefined : count === 0 ? "Nothing is installed yet" : `${count} installed`;
   return (
     <NowProvider now={clock}>
       <Screen
         title={market ? "Marketplace" : "Plugins"}
         large
         back={market ? { label: "Plugins", onPress: () => navigate(pluginsAddress()) } : undefined}
-        subtitle={catalog.state.data ? (market ? marketLine(items) : installedCount === 0 ? "Nothing is installed yet" : `${installedCount} installed`) : undefined}
+        subtitle={catalog.state.data ? (market ? marketLine(items) : countLine) : undefined}
         aside={aside}
       >
         <Stack gap={4}>

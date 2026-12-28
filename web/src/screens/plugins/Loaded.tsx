@@ -148,7 +148,8 @@ export function Loaded(props: LoadedProps) {
   );
 }
 
-/** Where the plugins come from, and when the catalog was last checked: "Checked 12 min ago from <repo> at <commit>". */
+/** Where the plugins come from, and when the catalog was last checked: "Checked 12 min ago from <repo> at commit
+ * <commit>", without the commit when the server names none. */
 function RepoLine({ listing }: { listing: CatalogListing }) {
   const checked = checkedOf(listing, useNow());
   return (
@@ -169,12 +170,16 @@ function RepoLine({ listing }: { listing: CatalogListing }) {
                 <Address address={checked.repo} />
               </Text>
             )}
-            <Text size="sm" tone="muted">
-              at commit
-            </Text>
-            <Text size="sm" variant="mono">
-              {checked.commit}
-            </Text>
+            {checked.commit === null ? null : (
+              <>
+                <Text size="sm" tone="muted">
+                  at commit
+                </Text>
+                <Text size="sm" variant="mono">
+                  {checked.commit}
+                </Text>
+              </>
+            )}
           </>
         )}
       </Stack>

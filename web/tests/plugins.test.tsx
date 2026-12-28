@@ -48,7 +48,8 @@ function serve(over: Partial<Omit<Server, "calls">> = {}) {
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      server.calls.push(`${init?.method ?? "GET"} ${url}`);
+      const argv = url === "/api/v1/cli" ? ` ${(JSON.parse(String(init?.body)) as { argv: string[] }).argv.join(" ")}` : "";
+      server.calls.push(`${init?.method ?? "GET"} ${url}${argv}`);
       const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
       if (url.startsWith("/api/v1/plugins/catalog")) return json(server.catalog);
       if (url === "/api/v1/plugins/changes") return json(server.offers);
@@ -97,7 +98,8 @@ describe("the Plugins page", () => {
     expect(await screen.findByText("Yahoo chart")).toBeInTheDocument();
     expect(server.calls).toContain("GET /api/v1/plugins/catalog?kind=all");
     expect(server.calls).toContain("GET /api/v1/plugins/changes");
-    expect(server.calls.filter((call) => call.startsWith("POST"))).toEqual([]);
+    // The one POST is a read: the list of what is installed, for the number in the first line.
+    expect(server.calls.filter((call) => call.startsWith("POST"))).toEqual(["POST /api/v1/cli plugins list --json"]);
   });
 
   it("sends the CSRF word with prepare, and never apply without the button", async () => {

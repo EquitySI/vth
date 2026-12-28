@@ -1,12 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CatalogItem, PluginsApi } from "../src/api/plugins";
+import type { CatalogItem, JsPluginItem, PluginsApi } from "../src/api/plugins";
 import { movedPluginsAddress, readPluginsAddress } from "../src/screens/plugins/address";
 import { PLUGIN_COMMANDS, PLUGIN_RULES } from "../src/screens/plugins/createPlugin";
+import { installedCount, type InstalledRow } from "../src/screens/plugins/model";
+import { checkedOf } from "../src/screens/plugins/news";
 import { pageOf, sortItems } from "../src/screens/plugins/Market";
 import { Plugins } from "../src/screens/plugins/Plugins";
-import { DNSE, EXEC, fakeApi, item, listing, offers, TIGHT, YAHOO } from "../src/screens/plugins/testing";
+import { DNSE, EXEC, fakeApi, item, listing, offers, SHA, TIGHT, YAHOO } from "../src/screens/plugins/testing";
 import { missing, textsOf } from "./i18n-words";
 
 // The states of the plugins page (JS plugins only, with the create-plugin panel) and of the marketplace (every entry of
@@ -23,7 +25,9 @@ function Where() {
   return <p data-testid="where">{`${location.pathname}${location.search}`}</p>;
 }
 
-function Harness({ api, copy }: { api: PluginsApi; copy: (text: string) => void }) {
+type Installed = () => Promise<InstalledRow[]>;
+
+function Harness({ api, copy, installed }: { api: PluginsApi; copy: (text: string) => void; installed: Installed }) {
   const location = useLocation();
   const navigate = useNavigate();
   return (
@@ -32,6 +36,7 @@ function Harness({ api, copy }: { api: PluginsApi; copy: (text: string) => void 
         api={api}
         now={() => new Date().toISOString()}
         copy={copy}
+        installed={installed}
         address={readPluginsAddress(new URLSearchParams(location.search), location.pathname)}
         navigate={(address, options) => void navigate(address, options)}
       />
@@ -40,11 +45,11 @@ function Harness({ api, copy }: { api: PluginsApi; copy: (text: string) => void 
   );
 }
 
-function view(api: PluginsApi, at = "/plugins") {
+function view(api: PluginsApi, at = "/plugins", installed: Installed = async () => []) {
   const copy = vi.fn();
   const result = render(
     <MemoryRouter initialEntries={[at]}>
-      <Harness api={api} copy={copy} />
+      <Harness api={api} copy={copy} installed={installed} />
     </MemoryRouter>,
   );
   return { copy, ...result };
@@ -90,7 +95,7 @@ describe("the plugins page (JS plugins only)", () => {
   it("says nothing is installed and the repository lists no plugins on an empty catalog", async () => {
     view(fakeApi({ catalog: listing([]) }));
     expect(await screen.findByText("The repository lists no plugins")).toBeInTheDocument();
-    expect(screen.getByText("Nothing is installed yet")).toBeInTheDocument();
+    expect(await screen.findByText("Nothing is installed yet")).toBeInTheDocument();
     expect(screen.getByText("Press Check for updates to read the repository again.")).toBeInTheDocument();
   });
 
@@ -100,7 +105,7 @@ describe("the plugins page (JS plugins only)", () => {
     expect(screen.getByText("DNSE data")).toBeInTheDocument();
     expect(screen.queryByText("Execution algorithms")).toBeNull();
     expect(screen.queryByText("VN tight")).toBeNull();
-    expect(screen.getByText("1 installed")).toBeInTheDocument();
+    expect(await screen.findByText("1 installed")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "Plugins" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Marketplace" }));
     expect(where()).toBe("/plugins/marketplace");
@@ -129,6 +134,66 @@ describe("the plugins page (JS plugins only)", () => {
     expect(screen.getByText("It was installed outside this page and has its own tab in the left bar.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText(/^Refreshed:/)).toBeNull();
+  });
+});
+
+// The hash of the index file, as the server gives it: 64 characters, where a commit has 40.
+const FILE_HASH = "92ba36a4".repeat(8);
+const row = (over: Partial<InstalledRow>): InstalledRow => ({ name: "kimnt93/vn-tight", installed: true, ...over });
+const hostedPage = (id: string): JsPluginItem => ({ id, name: id, title: id, version: "1.0.0", commit: null, entry: "index.html", icon: "chart", host_api: 1, permissions: [], connect: [], sends: "", status: "ok", error: null }) as unknown as JsPluginItem;
+
+describe("the first line of the plugins page", () => {
+  it("counts a page and a profile that were installed by address, with none from the catalog", async () => {
+    const api = fakeApi({ catalog: listing([YAHOO, DNSE]) });
+    api.installedJs.mockResolvedValue([hostedPage("someone/board")]);
+    view(api, "/plugins", async () => [row({ name: "someone/my-market" }), row({ name: "vector-trading-exec", installed: false })]);
+    expect(await screen.findByText("2 installed")).toBeInTheDocument();
+    expect(screen.queryByText("Nothing is installed yet")).toBeNull();
+  });
+
+  it("counts a plugin once that the catalog, the host and the list of vth all have", async () => {
+    const api = fakeApi({ catalog: listing([INSTALLED_YAHOO, { ...TIGHT, installed: true, current: "1.0.0" }, { ...EXEC, installed: true, current: "0.1.0" }]) });
+    api.installedJs.mockResolvedValue([hostedPage(YAHOO.id)]);
+    // A package has a row per entry point group, and an old one keeps its pip name.
+    const exec = row({ name: "vector-trading-exec", owner: "equitysi", slug: "exec" });
+    view(api, "/plugins", async () => [row({}), exec, exec]);
+    expect(await screen.findByText("3 installed")).toBeInTheDocument();
+  });
+
+  it("says no number and not Nothing while the installed list loads, and when it could not be read", async () => {
+    const quiet = async (api: PluginsApi, installed?: Installed) => {
+      view(api, "/plugins", installed);
+      await screen.findByText("Yahoo chart");
+      await act(async () => undefined);
+      expect(screen.queryByText("Nothing is installed yet")).toBeNull();
+      expect(screen.queryByText(/^\d+ installed$/)).toBeNull();
+      cleanup();
+    };
+    await quiet(fakeApi(), never);
+    await quiet(fakeApi(), async () => Promise.reject(new Error("no answer")));
+    const loading = fakeApi();
+    loading.installedJs.mockImplementation(never);
+    await quiet(loading);
+    const failed = fakeApi();
+    failed.installedJs.mockRejectedValue(new Error("no answer"));
+    await quiet(failed);
+    expect(installedCount([], [], null)).toBeNull();
+    expect(installedCount([], [], [])).toBe(0);
+  });
+
+  it("names the commit of the catalog by its first seven characters", async () => {
+    view(fakeApi());
+    expect(await screen.findByText("at commit")).toBeInTheDocument();
+    expect(screen.getByText(SHA.slice(0, 7))).toBeInTheDocument();
+  });
+
+  it("leaves the words and the value out without a commit, and never shows the hash of the file", async () => {
+    const catalog = { ...listing(), revision: FILE_HASH };
+    view(fakeApi({ catalog }));
+    expect(await screen.findByText("https://github.com/EquitySI/vth-community")).toBeInTheDocument();
+    expect(screen.queryByText("at commit")).toBeNull();
+    expect(document.body.textContent).not.toContain(FILE_HASH.slice(0, 7));
+    expect(checkedOf(catalog, new Date()).commit).toBeNull();
   });
 });
 

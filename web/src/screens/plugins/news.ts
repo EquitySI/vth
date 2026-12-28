@@ -1,7 +1,7 @@
 import type { CatalogItem, CatalogListing, ChangeJobState } from "../../api/plugins";
 import { shownName } from "../../design/contract/pluginIds";
 import { formatAgo } from "../shared/format";
-import { shortCommit } from "./model";
+import { isCommit, shortCommit } from "./model";
 
 // What the Plugins page says around its list (UX11-20): when the catalog was checked and from where, the command that
 // shows which git this PC has, where an installed profile or dataset went, the sentence a package needs after it
@@ -25,7 +25,8 @@ export interface Checked {
   when: string | null;
   /** The repository, or null when the catalog lists nothing to name it by. */
   repo: string | null;
-  commit: string;
+  /** The first characters of the commit of the catalog, or null when the server names none. */
+  commit: string | null;
 }
 
 /** "Checked 12 min ago from https://github.com/EquitySI/vth-plugins at commit 3f9a7c1", in parts so each is read on its
@@ -35,7 +36,7 @@ export function checkedOf(listing: CatalogListing, now: Date): Checked {
   return {
     when: listing.checked_at ? formatAgo(listing.checked_at, now) : null,
     repo: repo === null ? null : repoText(repo),
-    commit: shortCommit(listing.revision),
+    commit: isCommit(listing.revision) ? shortCommit(listing.revision) : null,
   };
 }
 
