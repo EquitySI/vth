@@ -3,16 +3,19 @@
 `VT_DEMO_ONLY=1` makes `vth` talk only to these demo endpoints, and refuse everything else before a
 connection opens:
 
-| Connector | Host |
-|---|---|
-| `binance-demo` | `demo-api.binance.com` (Binance Demo Trading, spot) |
-| `binance-sandbox` | `testnet.binance.vision` (the Binance spot testnet) |
-| `dnse-sandbox` | `sb-openapi.dnse.com.vn` (the [DNSE sandbox](https://developers.dnse.com.vn/docs/guide/sandbox/)); its WebSocket host is `ws-sb-openapi.dnse.com.vn` |
-| `dnse-lightspeed-api-v2-sandbox` | the same two hosts, through the plugin `kimnt93.dnse-lightspeed-api-v2` |
+| Connector | Host | Plugin |
+|---|---|---|
+| `binance-demo` | `demo-api.binance.com` (Binance Demo Trading, spot) | `equitysi/binance-demo` |
+| `binance-sandbox` | `testnet.binance.vision` (the Binance spot testnet) | `equitysi/binance-demo` |
+| `dnse-sandbox` | `sb-openapi.dnse.com.vn` (the [DNSE sandbox](https://developers.dnse.com.vn/docs/guide/sandbox/)); its WebSocket host is `ws-sb-openapi.dnse.com.vn` | `equitysi/dnse-sandbox` |
+| `dnse-lightspeed-api-v2-sandbox` | the same two hosts | `kimnt93.dnse-lightspeed-api-v2` |
+
+Each connector is served by the plugin of its row, or by nobody. The Docker image and the desktop app
+include the first two plugins; elsewhere install them, for example with
+`vth plugins install equitysi/dnse-sandbox`.
 
 The WebSocket host is for the events of an account ([Spec 33](../specs/33_LIVE_CONNECTORS.md) section 14.12). `vth`
-opens one only for an account you added, and only when its connector offers a stream; the connectors that `vth`
-ships offer none. The address is checked before every connection: `wss`, port 443, that exact host. A WebSocket
+opens one only for an account you added, and only when its connector offers a stream. The address is checked before every connection: `wss`, port 443, that exact host. A WebSocket
 to any other host is refused.
 
 Binance Demo Trading and the Spot Testnet are separate systems with separate keys. A key made on the
@@ -48,8 +51,8 @@ Every refusal is `CONNECTOR_HALTED` (exit code 1, HTTP 422 from the API) with
 - **Any other URL**, even for those connectors: `http://`, a port other than 443, a user name in
   the URL, a trailing dot, an IP address, `localhost`, a longer or look-alike name, and a redirect to
   another host.
-- **A connector class that is not the one `vth` ships** for those ids or the one of the official plugin,
-  for example one loaded through `VT_CONNECTORS`.
+- **A connector class that is not the one of the plugin in the table**, proved by its install.
+  `VT_CONNECTORS` cannot name a class with an id of the table at all: that is `CONNECTOR_CONFIG`.
 - **`vth connectors add` of a `LIVE` account** (`CONNECTOR_CONFIG`, field `environment`) or of
   another connector (field `connector`).
 - **`vth connectors enable ... --live`** on a `LIVE` account.

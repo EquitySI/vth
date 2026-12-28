@@ -1,8 +1,7 @@
 """``connectors add|auth|test --fields-env-file``: the demo connectors' keys from an env file.
 
-Every value is fake and no test reaches a venue: the sign-ins run against ``BinanceMock`` and
-``DnseMock`` behind ``httpx.MockTransport``. The one-time code is the DNSE mock's own, typed at
-the prompt.
+Every value is fake and no test reaches a venue: the connectors and the venue of the sign-ins are
+the ones of ``venue_double``. The one-time code is that venue's own, typed at the prompt.
 """
 
 import json
@@ -15,22 +14,26 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar
 
-import httpx
 import pytest
+from python.venue_double import (
+    API_KEY,
+    API_SECRET,
+    CLASSES,
+    CODE,
+    Exchange,
+    on_the_wire,
+    serve,
+    write_site,
+)
 
 from tests.cli.conftest import Out
 from vector_trading.cli import runner
 from vector_trading.cli.commands import connectors as cli
-from vector_trading.connectors import registry
+from vector_trading.connectors import install_proof, registry
 from vector_trading.connectors.credentials import FileStore
 from vector_trading.connectors.env_aliases import SANDBOX_ENV_ALIASES, fields_from_env_text
 from vector_trading.connectors.errors import ConnectorConfigError
 from vector_trading.connectors.models import ConnectorConfig, Environment
-from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
-from vector_trading.connectors.venues.binance.testing import BinanceMock
-from vector_trading.connectors.venues.dnse import testing as dnse_testing
-from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
-from vector_trading.connectors.venues.dnse.wire import SANDBOX_HOST
 
 Pbt = Callable[..., Out]
 
@@ -55,6 +58,18 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in list(os.environ):
         if name.startswith("VT_CONNECTORS") or name in {"VT_BOT_ID", "VT_DEMO_ONLY"}:
             monkeypatch.delenv(name)
+
+
+SERVED = [CLASSES[name] for name in ("binance-demo", "binance-sandbox", "dnse-sandbox")]
+
+
+@pytest.fixture(autouse=True)
+def plugins(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The plugins of the three connectors are installed."""
+    serve(monkeypatch, *SERVED)
+    registry.clear()
+    yield
+    registry.clear()
 
 
 @pytest.fixture
@@ -253,8 +268,8 @@ def test_a_program_or_a_bot_cannot_name_the_file(pbt: Pbt, tmp_path: Path) -> No
 # -- the guard ------------------------------------------------------------------------------------
 
 
-class LookAlike(BinanceSandbox):
-    """A class under the demo id from outside core's venue package (the ``VT_CONNECTORS`` hook)."""
+class LookAlike(CLASSES["binance-sandbox"]):  # type: ignore[misc]
+    """A class under the demo id that is not proved to be the one of its row's package."""
 
     built: ClassVar[list[str]] = []
 
@@ -265,17 +280,17 @@ class LookAlike(BinanceSandbox):
 
 @pytest.fixture
 def look_alike(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """``binance-sandbox`` served by ``LookAlike`` instead of core's class."""
-    others = tuple(cls for cls in registry._builtins() if cls is not BinanceSandbox)
-    monkeypatch.setattr(registry, "_REGISTRY", {})
-    monkeypatch.setattr(registry, "_builtins", lambda: others)
-    monkeypatch.setenv("VT_CONNECTORS", f"{__name__}:LookAlike")
+    """``binance-sandbox`` served by ``LookAlike``, whose install is not proved."""
+    problem = install_proof.problem
+    serve(monkeypatch, *(cls for cls in SERVED if cls.id != "binance-sandbox"), LookAlike)
+    monkeypatch.setattr(install_proof, "problem", problem)
+    registry.clear()
     LookAlike.built.clear()
     yield
     LookAlike.built.clear()
 
 
-def test_the_option_refuses_a_class_that_is_not_cores_sandbox(
+def test_the_option_refuses_a_class_that_its_plugin_does_not_serve(
     pbt: Pbt, home: Path, tmp_path: Path, typed: None, look_alike: None
 ) -> None:
     assert registry.discover()[("binance-sandbox", Environment.SANDBOX)] is LookAlike
@@ -285,6 +300,31 @@ def test_the_option_refuses_a_class_that_is_not_cores_sandbox(
     assert "testnet.binance.vision" in error["message"]
     assert not enc(home, "binance-sandbox").exists()
     assert LookAlike.built == []
+
+
+def test_the_setting_for_tests_takes_no_id_of_the_order_table(
+    pbt: Pbt, home: Path, tmp_path: Path, typed: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ok(pbt(*ADD, "--fields-env-file", str(binance_file(tmp_path)), "--json"))
+    stored = enc(home, "binance-sandbox").read_bytes()
+    monkeypatch.setenv("VT_CONNECTORS", f"{__name__}:LookAlike")
+    LookAlike.built.clear()
+    commands = (
+        ("connectors", "doctor", "binance-sandbox:demo"),
+        ("connectors", "account", "binance-sandbox:demo"),
+        (*ADD[:4], "other", *ADD[5:], "--fields-env-file", str(binance_file(tmp_path))),
+    )
+    for command in commands:
+        registry.clear()
+        out = pbt(*command, "--json")
+        error = document(out)["error"]
+        assert out.code == 1 and error["code"] == "CONNECTOR_CONFIG", error
+        assert "'binance-sandbox'" in error["message"]
+        assert "Install that package" in error["message"]
+        assert_no_value(out.stdout, out.stderr)
+    assert LookAlike.built == []
+    assert enc(home, "binance-sandbox").read_bytes() == stored
+    assert not enc(home, "binance-sandbox", "other").exists()
 
 
 def test_demo_only_still_refuses_an_account_added_this_way_off_its_sandbox(
@@ -322,28 +362,22 @@ def test_demo_only_still_refuses_an_account_added_this_way_off_its_sandbox(
 
 
 @pytest.fixture
-def binance_venue(monkeypatch: pytest.MonkeyPatch) -> BinanceMock:
-    """Core's ``BinanceSandbox`` itself, its HTTP client answering from ``BinanceMock``."""
-    mock = BinanceMock(api_key=BINANCE_KEY, api_secret=BINANCE_SECRET)
-    built = BinanceSandbox.__init__
-
-    def on_mock(self: BinanceSandbox, config: ConnectorConfig, *args: Any, **kwargs: Any) -> None:
-        kwargs["http"] = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
-        kwargs["clock"] = mock.client_clock
-        built(self, config, **kwargs)
-
-    monkeypatch.setattr(BinanceSandbox, "__init__", on_mock)
-    return mock
+def binance_venue(monkeypatch: pytest.MonkeyPatch) -> Exchange:
+    """The network itself: every request of the connector, its client and the guard ends here."""
+    venue = Exchange(lambda: datetime.now(UTC))
+    venue.key = BINANCE_KEY
+    on_the_wire(monkeypatch, venue)
+    return venue
 
 
 def test_connectors_test_signs_in_with_the_file_and_keeps_nothing(
-    pbt: Pbt, home: Path, tmp_path: Path, typed: None, binance_venue: BinanceMock
+    pbt: Pbt, home: Path, tmp_path: Path, typed: None, binance_venue: Exchange
 ) -> None:
     path = str(binance_file(tmp_path))
     out = pbt("connectors", "test", "binance-sandbox", "--fields-env-file", path, "--json")
     data = ok(out)
     assert (data["accepted"], data["kept"], data["environment"]) == (True, False, "SANDBOX")
-    assert binance_venue.hosts and set(binance_venue.hosts) == {"testnet.binance.vision"}
+    assert binance_venue.hosts == {"testnet.binance.vision"}
     assert not enc(home, "binance-sandbox", "test").exists()
     assert_no_value(out.stdout, out.stderr)
     out = pbt("connectors", "test", "binance", "--fields-env-file", path, "--json")
@@ -351,7 +385,7 @@ def test_connectors_test_signs_in_with_the_file_and_keeps_nothing(
 
 
 def test_auth_takes_the_file_on_the_credentials_step(
-    pbt: Pbt, home: Path, tmp_path: Path, typed: None, binance_venue: BinanceMock
+    pbt: Pbt, home: Path, tmp_path: Path, typed: None, binance_venue: Exchange
 ) -> None:
     ok(pbt(*ADD, "--field", "api_key=fake-old-key", "--field", "api_secret=fake-old", "--json"))
     out = pbt("connectors", "auth", "binance-sandbox:demo", "--fields-env-file",
@@ -359,27 +393,6 @@ def test_auth_takes_the_file_on_the_credentials_step(
     assert ok(out)["authenticated"] is True
     assert stored_fields(home, "binance-sandbox")["api_secret"] == BINANCE_SECRET
     assert_no_value(out.stdout, out.stderr)
-
-
-class NowBinance(BinanceMock):
-    """The venue's time is the present, as the commands' own clock is."""
-
-    def handler(self, request: httpx.Request) -> httpx.Response:
-        self.server_ms = int(datetime.now(UTC).timestamp() * 1000)
-        return super().handler(request)
-
-
-@pytest.fixture
-def demo_venue(monkeypatch: pytest.MonkeyPatch) -> BinanceMock:
-    """The network itself: every real HTTP transport, the demo guard's included, answers from the
-    mock, so the connector, its client and the guard are the ones a person runs."""
-    mock = NowBinance(api_key=BINANCE_KEY, api_secret=BINANCE_SECRET)
-
-    def network(*args: Any, **kwargs: Any) -> httpx.MockTransport:
-        return httpx.MockTransport(mock.handler)
-
-    monkeypatch.setattr(httpx, "AsyncHTTPTransport", network)
-    return mock
 
 
 DEMO = "binance-demo:demo"
@@ -400,7 +413,7 @@ def test_binance_demo_from_the_env_file_to_a_canceled_order_in_demo_only_mode(
     home: Path,
     tmp_path: Path,
     typed: None,
-    demo_venue: BinanceMock,
+    binance_venue: Exchange,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Add, auth, test, a planned limit order, the same order sent, its cancel: one host."""
@@ -418,7 +431,7 @@ def test_binance_demo_from_the_env_file_to_a_canceled_order_in_demo_only_mode(
         "api_key": BINANCE_KEY,
         "api_secret": BINANCE_SECRET,
     }
-    assert demo_venue.requests == []
+    assert binance_venue.requests == []
     assert run("connectors", "auth", DEMO)["authenticated"] is True
     tested = run("connectors", "test", "binance-demo", "--fields-env-file", path)
     assert (tested["accepted"], tested["kept"]) == (True, False)
@@ -427,23 +440,25 @@ def test_binance_demo_from_the_env_file_to_a_canceled_order_in_demo_only_mode(
     order = json.dumps(PLANNED)
     planned = run("connectors", "submit", DEMO, "--order", "-", input=order)
     assert (planned["dry_run"], planned["would_submit"]) == (True, True)
-    assert demo_venue.writes == 0
+    assert binance_venue.writes == []
     sent = run("connectors", "submit", DEMO, "--order", "-", "--live", input=order)
     assert sent["ack"]["client_order_id"] == "env-file-demo-1"
     canceled = ("connectors", "cancel", DEMO, "--client-order-id", "env-file-demo-1")
     run(*canceled)
 
-    writes = [(row.method, row.path) for row in demo_venue.requests if row.method != "GET"]
-    assert writes == [("POST", "/api/v3/order"), ("DELETE", "/api/v3/order")]
-    placed = next(row.params for row in demo_venue.requests if row.method == "POST")
-    assert (placed["side"], placed["type"], placed["price"]) == ("BUY", "LIMIT", "20000")
-    assert set(demo_venue.hosts) == {"demo-api.binance.com"}
-    assert all(row.path.startswith("/api/v3/") for row in demo_venue.requests)
+    placed, cancelled = binance_venue.writes
+    assert [(row.method, row.path) for row in (placed, cancelled)] == [
+        ("POST", "/order"),
+        ("DELETE", "/order"),
+    ]
+    sent = placed.body
+    assert (sent["side"], sent["type"], sent["limit_price"]) == ("BUY", "LIMIT", "20000")
+    assert binance_venue.hosts == {"demo-api.binance.com"}
     assert_no_value(*texts)
 
 
-def test_a_testnet_key_at_binance_demo_fails_with_where_each_key_is_made(
-    pbt: Pbt, tmp_path: Path, typed: None, demo_venue: BinanceMock, monkeypatch: pytest.MonkeyPatch
+def test_a_key_the_venue_refuses_fails_and_is_not_shown(
+    pbt: Pbt, tmp_path: Path, typed: None, binance_venue: Exchange, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("VT_DEMO_ONLY", "1")
     other = env_file(tmp_path, "BINANCE_API_KEY=fake-testnet-key\nBINANCE_API_SECRET=fake-other\n")
@@ -451,71 +466,51 @@ def test_a_testnet_key_at_binance_demo_fails_with_where_each_key_is_made(
     out = pbt("connectors", "auth", DEMO, "--json")
     error = document(out)["error"]
     assert error["code"] == "CONNECTOR_AUTH_FAILED"
-    assert "Demo Trading keys and Spot Testnet keys are different" in error["message"]
-    assert "demo.binance.com" in error["message"] and "testnet.binance.vision" in error["message"]
     assert "fake-testnet-key" not in out.stdout + out.stderr
     assert "fake-other" not in out.stdout + out.stderr
 
 
-class NowClock(dnse_testing.MockClock):
-    """The venue mock reads the same time as the service, which stamps the pending step."""
-
-    def __call__(self) -> datetime:
-        return datetime.now(UTC)
-
-
 @pytest.fixture
-def dnse_venue(monkeypatch: pytest.MonkeyPatch) -> dnse_testing.DnseMock:
-    """Core's ``DnseSandbox`` itself, its HTTP client answering from ``DnseMock``."""
-    mock = dnse_testing.DnseMock(NowClock())
-    built = DnseSandbox.__init__
-
-    def on_mock(self: DnseSandbox, config: ConnectorConfig, *args: Any, **kwargs: Any) -> None:
-        kwargs["http"] = httpx.AsyncClient(
-            base_url=f"https://{SANDBOX_HOST}", transport=httpx.MockTransport(mock.handler)
-        )
-        built(self, config, **kwargs)
-
-    monkeypatch.setattr(DnseSandbox, "__init__", on_mock)
-    return mock
+def dnse_venue(monkeypatch: pytest.MonkeyPatch) -> Exchange:
+    """The same for the venue that asks for a one-time code."""
+    venue = Exchange(lambda: datetime.now(UTC), coded=True)
+    on_the_wire(monkeypatch, venue)
+    return venue
 
 
 def test_the_terminal_walk_asks_for_the_optional_dnse_code(
-    pbt: Pbt, dnse_venue: dnse_testing.DnseMock, monkeypatch: pytest.MonkeyPatch
+    pbt: Pbt, dnse_venue: Exchange, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Pre-existing bug: the walk asked only the OTP method, so it emailed a code each round.
+    """An empty code asks the venue to mail one; the code typed next makes the session.
 
-    An empty code asks DNSE to email one; the code typed next mints the token. The requests are
-    the ones a fields file sends: the email request, then the token request with the code.
+    A walk that asked only the method would mail a code each round.
     """
     args = ("connectors", "add", "dnse-sandbox", "--account", "demo", "--env", "sandbox")
-    keys = json.dumps({"api_key": dnse_testing.API_KEY, "api_secret": dnse_testing.API_SECRET})
+    keys = json.dumps({"api_key": API_KEY, "api_secret": API_SECRET})
     ok(pbt(*args, "--fields-file", "-", "--json", input=keys))
     monkeypatch.setattr(cli, "_can_prompt", lambda env: True)
-    answers = f"email_otp\n\nemail_otp\n{dnse_testing.OTP_CODE}\n"
+    answers = f"mail\n\nmail\n{CODE}\n"
     out = pbt("connectors", "auth", "dnse-sandbox:demo", "--json", input=answers)
     assert document(out)["data"]["authenticated"] is True, out.stdout + out.stderr
-    assert (dnse_venue.emails_sent, dnse_venue.tokens_minted) == (1, 1)
-    assert set(dnse_venue.hosts) == {SANDBOX_HOST}
-    assert dnse_testing.OTP_CODE not in out.stdout + out.stderr
+    assert (dnse_venue.codes_sent, len(dnse_venue.sessions)) == (1, 1)
+    assert dnse_venue.hosts == {"sb-openapi.dnse.com.vn"}
+    assert CODE not in out.stdout + out.stderr
 
 
-def test_on_a_pipe_the_dnse_code_stays_optional(
-    pbt: Pbt, dnse_venue: dnse_testing.DnseMock
-) -> None:
+def test_on_a_pipe_the_dnse_code_stays_optional(pbt: Pbt, dnse_venue: Exchange) -> None:
     args = ("connectors", "add", "dnse-sandbox", "--account", "demo", "--env", "sandbox")
-    keys = json.dumps({"api_key": dnse_testing.API_KEY, "api_secret": dnse_testing.API_SECRET})
+    keys = json.dumps({"api_key": API_KEY, "api_secret": API_SECRET})
     ok(pbt(*args, "--fields-file", "-", "--json", input=keys))
     assert waiting_step(pbt("connectors", "auth", "dnse-sandbox:demo", "--json")) == "otp"
     # ``waiting_step`` checks exit code 6: nobody gave the code, so the step still waits.
     assert waiting_step(pbt("connectors", "auth", "dnse-sandbox:demo", "--json")) == "otp"
-    assert dnse_venue.emails_sent == 0
+    assert dnse_venue.codes_sent == 0
 
 
 def dnse_file(tmp_path: Path) -> Path:
     text = (
-        f"DNSE_API_KEY={dnse_testing.API_KEY}\n"
-        f"DNSE_API_SECRET={dnse_testing.API_SECRET}\n"
+        f"DNSE_API_KEY={API_KEY}\n"
+        f"DNSE_API_SECRET={API_SECRET}\n"
         f"DNSE_OTP={DECOYS['DNSE_OTP']}\n"
         f"DNSE_PASSCODE={DECOYS['DNSE_PASSCODE']}\n"
     )
@@ -527,7 +522,7 @@ def test_dnse_keys_come_from_the_file_and_the_code_is_typed_at_the_prompt(
     home: Path,
     tmp_path: Path,
     typed: None,
-    dnse_venue: dnse_testing.DnseMock,
+    dnse_venue: Exchange,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     path = str(dnse_file(tmp_path))
@@ -538,25 +533,25 @@ def test_dnse_keys_come_from_the_file_and_the_code_is_typed_at_the_prompt(
         "api_secret": True,
     }
     assert stored_fields(home, "dnse-sandbox") == {
-        "api_key": dnse_testing.API_KEY,
-        "api_secret": dnse_testing.API_SECRET,
+        "api_key": API_KEY,
+        "api_secret": API_SECRET,
     }
     monkeypatch.setattr(cli, "_can_prompt", lambda env: True)
-    # The walk: the stored keys pass the credentials step; then the OTP method and the code are
-    # typed at the prompt (the first answer asks DNSE to email the code).
-    typed_answers = f"email_otp\n\nemail_otp\n{dnse_testing.OTP_CODE}\n"
+    # The walk: the stored keys pass the credentials step; then the method and the code are
+    # typed at the prompt (the first answer asks the venue to mail the code).
+    typed_answers = f"mail\n\nmail\n{CODE}\n"
     out = pbt("connectors", "auth", "dnse-sandbox:demo", "--json", input=typed_answers)
     assert document(out)["data"]["authenticated"] is True, out.stdout + out.stderr
-    assert dnse_venue.emails_sent == 1 and dnse_venue.tokens_minted == 1
+    assert (dnse_venue.codes_sent, len(dnse_venue.sessions)) == (1, 1)
     # The code is read without echo, as a secret field.
-    assert dnse_testing.OTP_CODE not in out.stdout + out.stderr
+    assert CODE not in out.stdout + out.stderr
     sent = json.dumps([row.body for row in dnse_venue.requests])
     assert DECOYS["DNSE_OTP"] not in sent and DECOYS["DNSE_PASSCODE"] not in sent
     assert_no_value(out.stdout, out.stderr)
 
 
 def test_auth_refuses_the_file_while_a_code_is_pending(
-    pbt: Pbt, tmp_path: Path, typed: None, dnse_venue: dnse_testing.DnseMock
+    pbt: Pbt, tmp_path: Path, typed: None, dnse_venue: Exchange
 ) -> None:
     path = str(dnse_file(tmp_path))
     args = ("connectors", "add", "dnse-sandbox", "--account", "demo", "--env", "sandbox")
@@ -564,7 +559,7 @@ def test_auth_refuses_the_file_while_a_code_is_pending(
     assert waiting_step(pbt("connectors", "auth", "dnse-sandbox:demo", "--json")) == "otp"
     out = pbt("connectors", "auth", "dnse-sandbox:demo", "--fields-env-file", path, "--json")
     assert "type the code at the prompt" in refused(out)["message"]
-    assert dnse_venue.emails_sent == 0 and dnse_venue.tokens_minted == 0
+    assert (dnse_venue.codes_sent, len(dnse_venue.sessions)) == (0, 0)
 
 
 # -- functional: a person's own terminal, the installed vth ---------------------------------------
@@ -592,9 +587,13 @@ sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
 
 
 def vth(home: Path, *args: str, extra: dict[str, str] | None = None) -> Out:
-    """``vth ARGS --home HOME`` typed at a new terminal, with ``extra`` in its environment."""
+    """``vth ARGS --home HOME`` typed at a new terminal, with ``extra`` in its environment.
+
+    Its connectors are the three of ``plugins``; it needs no answer of a venue."""
     environ = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
-    environ.update(extra or {})
+    site = home.with_name("site")
+    paths = write_site(site, site / "book", site / "wire", *(cls.id for cls in SERVED))
+    environ.update({"PYTHONPATH": paths, **(extra or {})})
     program = str(Path(sys.executable).parent / "vth")
     done = subprocess.run(
         [sys.executable, "-c", TERMINAL, program, *args, "--home", str(home)],

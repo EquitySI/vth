@@ -32,7 +32,6 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl
 
 import httpx
 import polars as pl
@@ -41,6 +40,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from typer.testing import CliRunner
 
+from tests.python import venue_double
 from tests.python.test_caller_file_reads import CHILD, TERMINAL, VTH, _env, _local
 from vector_trading import _core
 from vector_trading.cli.main import app as cli_app
@@ -50,19 +50,14 @@ from vector_trading.connectors.errors import (
     ConnectorConfigError,
     ConnectorError,
     ConstraintViolation,
+    OrderRejected,
+    RateLimited,
     UnknownOrderState,
     VenueUnavailable,
 )
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import Environment, OrderRequest, OrderType, Side
 from vector_trading.connectors.service import ConnectorService
-from vector_trading.connectors.venues.binance import wire as binance_wire
-from vector_trading.connectors.venues.binance.testing import BinanceMock, Recorded
-from vector_trading.connectors.venues.binance.testing import ContractCase as BinanceCase
-from vector_trading.connectors.venues.binance.wire import venue_client_order_id
-from vector_trading.connectors.venues.dnse import wire as dnse_wire
-from vector_trading.connectors.venues.dnse.testing import ContractCase as DnseCase
-from vector_trading.connectors.venues.dnse.testing import DnseMock
 from vector_trading.errors import ConfigError
 from vector_trading.services import data as data_service
 from vector_trading.services import (
@@ -90,6 +85,7 @@ rule = settings(
 
 #: How often a session may ask for a stop before the time of :meth:`World.play` moves.
 SPINS = 20_000
+VENUES = venue_double.CLASSES
 KEY = "binance-demo:main"
 HOUR = timedelta(hours=1)
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
@@ -118,11 +114,7 @@ class World:
         self.home = root
         self.settings = load_settings({"VT_HOME": str(root)})
         self.store = FileStore(root / "connectors", env={})
-        self.mock = BinanceMock()
-        self.mock.account_body = {
-            **self.mock.account_body,
-            "balances": [{"asset": "USDT", "free": "100000.0", "locked": "0.0"}],
-        }
+        self.mock = venue_double.Exchange(self.clock)
         self.key = KEY
         self.ahead = timedelta(0)
         #: What the runner slept without real time passing, in seconds.
@@ -174,7 +166,6 @@ class World:
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.reached.append(f"{request.method} {request.url.path}")
         self.on_request(request)
-        self.mock.server_ms = int(self.clock().timestamp() * 1000)
         return self.mock.handler(request)
 
     def service(self, abandoned: Callable[[], bool], **kwargs: Any) -> ConnectorService:
@@ -192,15 +183,15 @@ class World:
     def sends(self) -> list[str]:
         """The client order id of every order that reached the venue, in order."""
         return [
-            dict(parse_qsl(item.query))["newClientOrderId"]
+            item.body["client_order_id"]
             for item in self.mock.requests
-            if (item.method, item.path) == ("POST", "/api/v3/order")
+            if (item.method, item.path) == ("POST", "/order")
         ]
 
     def epochs(self) -> list[int]:
         """The bar of every order that reached the venue: each must be in the send journal."""
         kept = self.service(lambda: True).send_journal(self.key).read()
-        names = {venue_client_order_id(name): name for name in kept}
+        names = {VENUES["binance-demo"].sent_as(name): name for name in kept}
         sent = [names[order] for order in self.sends()] if self.key == KEY else list(kept)
         prefix = self.key.replace(":", "-") + "-"
         return [int(name.removeprefix(prefix).split("-")[0]) for name in sent]
@@ -401,7 +392,7 @@ def template() -> Path:
         async with world.service(lambda: False) as service:
             service.add_account(
                 KEY,
-                fields=BinanceCase().credentials(),
+                fields=venue_double.CREDENTIALS,
                 max_order_value="1000000",
                 caps_currency="USDT",
             )
@@ -440,6 +431,7 @@ class CountingFeed(paper.DatasetFeed):
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch: pytest.MonkeyPatch) -> None:
+    venue_double.serve(monkeypatch, *VENUES.values())
     monkeypatch.setattr(live_session, "DatasetFeed", CountingFeed)
     for name in list(os.environ):
         if name.startswith(("VT_CONNECTORS", "VT_DEMO")) or name in ("VT_CANCEL_FILE", "VT_HOME"):
@@ -482,7 +474,7 @@ def test_the_session_uses_the_settings_of_its_paper_session(world: World) -> Non
     world.settle(world.bar())
     world.stop()
     (order,) = [item for item in world.mock.requests if item.method == "POST"]
-    quantity = Decimal(dict(parse_qsl(order.query))["quantity"])
+    quantity = Decimal(order.body["qty"])
     assert Decimal("0.32") < quantity * 60000 / 100000 / Decimal("0.6") < Decimal("0.34")
 
 
@@ -577,7 +569,6 @@ def test_liv_r1_one_bar_is_decided_and_sent_at_most_once(steps: list[str]) -> No
             if dying["at"] == "die before":
                 raise Died
             if dying["at"] == "die after" and request.method == "POST":
-                world.mock.server_ms = int(world.clock().timestamp() * 1000)
                 world.mock.handler(request)
                 raise Died
 
@@ -645,7 +636,7 @@ def test_liv_r2_nothing_is_sent_after_a_stop(at: int, how: str) -> None:
         world.until(lambda: world.outcome is not None)
         ended = world.end()
         after = world.reached[seen["stopped at"] :]
-        assert seen["stopped at"] and "POST /api/v3/order" not in after, after
+        assert seen["stopped at"] and "POST /order" not in after, after
         assert ended["state"] == "stopped" and (ended["bar"] or {}).get("state") != "deciding"
         code = "LIVE_SESSION_HALTED" if how == "halt" else "LIVE_SESSION_STOPPED"
         assert ended["stop"]["code"] == code
@@ -683,18 +674,16 @@ def an_unknown_connector(world: World, patch: pytest.MonkeyPatch) -> None:
 
 
 def a_changed_endpoint(world: World, patch: pytest.MonkeyPatch) -> None:
-    from vector_trading.connectors.venues.binance.demo import BinanceDemo
-
     urls = {Environment.SANDBOX: "https://api.binance.com"}
-    patch.setattr(BinanceDemo, "base_urls", urls)
+    patch.setattr(VENUES["binance-demo"], "base_urls", urls)
 
 
 def a_connector_that_resolves_elsewhere(world: World, patch: pytest.MonkeyPatch) -> None:
     """The class still names the demo host; the open connector would use another one."""
-    from vector_trading.connectors.venues.binance.demo import BinanceDemo
-
     patch.setattr(
-        BinanceDemo, "resolve_base_url", lambda self, environment: "https://api.binance.com"
+        VENUES["binance-demo"],
+        "resolve_base_url",
+        lambda self, environment: "https://api.binance.com",
     )
 
 
@@ -762,7 +751,7 @@ def test_liv_r3_nothing_is_sent_once_the_demo_check_refuses(
                 world.settle(world.bar())
         world.until(lambda: world.outcome is not None)
         after = world.reached[seen["changed at"] :]
-        assert seen["changed at"] and "POST /api/v3/order" not in after, after
+        assert seen["changed at"] and "POST /order" not in after, after
         assert world.end()["stop"]["code"] in REFUSED
         assert set(world.mock.hosts) == {"demo-api.binance.com"}
 
@@ -826,6 +815,7 @@ def test_a_service_that_is_not_in_demo_only_mode_is_refused(world: World) -> Non
 
 def _child(home: str, ready: Any, answers: Any) -> None:
     """One process of the race: start a session and tell how it went."""
+    venue_double.serve_all()
     world = World(Path(home))
     ready.wait(60)
     world.start()
@@ -958,7 +948,7 @@ def test_liv_r5_an_error_nobody_knows_ends_the_session(
         assert ended["state"] == "stopped" and ended["stop"]["code"] == "LIVE_SESSION_ERROR"
 
 
-@pytest.mark.parametrize("body", [b'{"orderId": 1}', b'{"orderId": 1, "status": "WAT"}'], ids=str)
+@pytest.mark.parametrize("body", [b'{"id": "1"}', b'{"id": "1", "status": "WAT"}'], ids=str)
 def test_an_order_at_the_venue_in_a_state_nobody_knows_ends_the_session(
     world: World, body: bytes
 ) -> None:
@@ -992,7 +982,7 @@ def test_an_answer_nobody_can_read_is_settled_and_never_sent_again(name: str, ba
             if request.method == "POST" and len(world.sends()) == odd:
                 answered.append(world.clock())
                 return UNKNOWN[name](request)
-            if answered and request.url.path == "/api/v3/order" and request.method == "GET":
+            if answered and request.url.path == "/order" and request.method == "GET":
                 answered.append(world.clock())
             return answer
 
@@ -1049,14 +1039,14 @@ def test_a_call_that_hangs_is_left_and_sends_nothing_later(world: World, blocks:
     free = threading.Event()
 
     def on_request(request: httpx.Request) -> None:
-        if request.url.path.endswith("bookTicker"):
+        if "/quote/" in request.url.path:
             free.wait(20)
 
     if not blocks:
         real = world.handler
 
         async def slow(request: httpx.Request) -> httpx.Response:
-            if request.url.path.endswith("bookTicker"):
+            if "/quote/" in request.url.path:
                 await asyncio.sleep(20)
             return real(request)
 
@@ -1087,7 +1077,7 @@ def test_a_read_that_fails_in_a_decision_fails_the_bar_and_does_not_end_the_sess
 ) -> None:
     """The account can be read and the price cannot: each bar is over and none is decided again, and
     more than three of them do not end the session."""
-    world.on_request = down(world, "bookTicker")
+    world.on_request = down(world, "/quote/BTCUSDT")
     ended = world.play("05:30", [("05:01", lambda: setattr(world, "on_request", lambda _: None))])
     assert ended["stop"]["code"] == "LIVE_SESSION_STOPPED"
     assert (ended["counts"]["failed"], ended["counts"]["decided"]) == (5, 1)
@@ -1253,7 +1243,7 @@ def test_a_stop_of_a_bar_that_hangs_speaks_of_an_order_only_after_one(
     free = threading.Event()
 
     def on_request(request: httpx.Request) -> None:
-        if request.method == "POST" if sent else request.url.path.endswith("bookTicker"):
+        if request.method == "POST" if sent else "/quote/" in request.url.path:
             world.cancel.cancel()
             free.wait(20)
 
@@ -1269,29 +1259,22 @@ def test_a_stop_of_a_bar_that_hangs_speaks_of_an_order_only_after_one(
     assert ("connectors orders" in stop["message"]) is sent
 
 
-def dnse_error(status: int, context: dnse_wire.Context) -> ConnectorError:
-    """What the connector makes of a DNSE answer whose code and message name an account."""
-    said = {"code": "A0001", "venue_message": "account 0001"}
-    return dnse_wire.map_error(
-        status=status, context=context, account="dnse-sandbox:main", retry=1.0, **said
-    )
-
-
 CLOCK_WORDS = (
     "Binance's clock could not be measured: none of three time requests came back within 1500 ms"
 )
 
 
-def test_a_wait_for_a_clock_that_could_not_be_measured_says_so(world: World) -> None:
-    """Each answer of Binance's clock takes 2 s, so none of the three measures counts. The account
-    cannot be read then, and the bar is not claimed."""
+def test_a_wait_for_a_clock_that_could_not_be_measured_says_so(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A connector that cannot measure the clock of its venue signs nothing: the account cannot be
+    read then, and the bar is not claimed."""
 
-    def slow(request: httpx.Request) -> None:
-        if request.url.path == "/api/v3/time":
-            world.ahead += timedelta(seconds=2)
+    async def account(self: Any) -> Any:
+        raise VenueUnavailable(f"{CLOCK_WORDS}, so no request can be signed. Check the network.")
 
+    monkeypatch.setattr(VENUES["binance-demo"], "account", account, raising=False)
     shown: list[dict[str, Any]] = []
-    world.on_request = slow
     ended = world.play("00:30", [("00:20", lambda: shown.append(world.status()))])
     assert (shown[0]["state"], shown[0]["wait"]["reason"]) == ("waiting", "VENUE")
     assert CLOCK_WORDS in shown[0]["wait"]["message"] and shown[0]["wait"]["next_try"]
@@ -1303,19 +1286,22 @@ def test_a_wait_for_a_clock_that_could_not_be_measured_says_so(world: World) -> 
     [
         (VenueUnavailable("could not reach Binance (ConnectError). Check the network and retry."),
          "could not reach Binance (ConnectError)"),
-        (binance_wire.map_error(500, -1001, "account 0001", None, binance_wire.Context.READ),
+        (VenueUnavailable("Binance is unavailable (HTTP 500 (-1001)). Retry later."),
          "Binance is unavailable (HTTP 500 (-1001))"),
         (VenueUnavailable("DNSE timed out for account 'dnse-sandbox:main'; the outcome is unknown."),
          "DNSE timed out"),
-        (dnse_error(500, dnse_wire.Context.SIGNED_READ), "DNSE is unavailable"),
-        (dnse_error(429, dnse_wire.Context.SIGNED_READ), "DNSE rate limit reached"),
-        (dnse_error(400, dnse_wire.Context.SUBMIT), "DNSE rejected the order"),
+        (VenueUnavailable("DNSE is unavailable for account 'dnse-sandbox:main' (HTTP 500, A0001)."),
+         "DNSE is unavailable"),
+        (RateLimited("DNSE rate limit reached for account 'dnse-sandbox:main' (HTTP 429). Wait 1 s."),
+         "DNSE rate limit reached"),
+        (OrderRejected("DNSE rejected the order for account 'dnse-sandbox:main' (A0001). Check it.", details={"venue_message": "account 0001"}),
+         "DNSE rejected the order"),
         (VenueUnavailable("the venue call failed (KeyError). Retry later."),
          "the venue call failed (KeyError)"),
         (VenueUnavailable("DNSE's holdings of account 'x' cannot be read: '0001' is no number."),
          None),
         (VenueUnavailable("the venue says: account 0001 is closed"), None),
-        (binance_wire.map_error(400, -2010, "account 0001", None, binance_wire.Context.SUBMIT),
+        (OrderRejected("Binance rejected the order (-2010). See details.venue_code; fix the order.", details={"venue_message": "account 0001"}),
          "Binance rejected the order (-2010)"),
         (ConstraintViolation("order binance-demo-main-1 is worth 9, above the cap",
                              problems=[{"field": "max_order_value", "message": "account 0001"},
@@ -1366,7 +1352,7 @@ def test_a_clock_that_jumps_ahead_in_a_bar_sends_nothing(world: World) -> None:
     """The PC slept in the middle of a decision: the bar is too old at the send."""
 
     def on_request(request: httpx.Request) -> None:
-        if request.url.path.endswith("bookTicker"):
+        if "/quote/" in request.url.path:
             world.ahead = HOUR * 5
 
     world.on_request = on_request
@@ -1377,27 +1363,25 @@ def test_a_clock_that_jumps_ahead_in_a_bar_sends_nothing(world: World) -> None:
     assert world.sends() == []
 
 
-# -- the sign-in of DNSE ---------------------------------------------------------------------------
+# -- a sign-in that ends ---------------------------------------------------------------------------
 
 
 @pytest.fixture
-def dnse(world: World) -> tuple[World, DnseMock]:
+def dnse(world: World) -> tuple[World, venue_double.Exchange]:
     """The same world on ``dnse-sandbox``: signed in with a code, for eight hours."""
-    mock = DnseMock()
+    mock = venue_double.Exchange(world.clock, coded=True)
     world.key = "dnse-sandbox:main"
-    mock.clock._now = world.clock()
 
     def handler(request: httpx.Request) -> httpx.Response:
         world.reached.append(f"{request.method} {request.url.path}")
         world.on_request(request)
-        mock.clock._now = world.clock()
         return mock.handler(request)
 
     world.handler = handler  # type: ignore[method-assign]
     service = world.service(lambda: False)
     service.add_account(
         world.key,
-        fields=DnseCase().credentials(),
+        fields=venue_double.CREDENTIALS,
         max_order_value="200000000000",
         caps_currency="VND",
     )
@@ -1405,7 +1389,7 @@ def dnse(world: World) -> tuple[World, DnseMock]:
     async def sign_in() -> None:
         async with service:
             await service.auth(world.key)
-            await service.auth(world.key, DnseCase().answers()["otp"])
+            await service.auth(world.key, venue_double.ANSWER)
 
     asyncio.run(sign_in())
     world.reached.clear()
@@ -1422,12 +1406,12 @@ def orders_of(service: Any, target: str, bar: datetime, count: int) -> Any:
                 live_session.AccountRef.parse(target), bar, "HPG", number
             )
             order = {"client_order_id": order_id, "symbol": "HPG", "side": "BUY", "type": "LIMIT",
-                     "qty": "100", "limit_price": "1000000", "tif": "DAY"}  # fmt: skip
+                     "qty": "100", "limit_price": "25000", "tif": "DAY"}  # fmt: skip
             if target == KEY:
                 order = {"client_order_id": order_id, "symbol": "BTCUSDT", "side": "BUY",
                          "type": "MARKET", "qty": "0.01"}  # fmt: skip
             try:
-                price = Decimal(60000 if target == KEY else 1000000)
+                price = Decimal(60000 if target == KEY else 25000)
                 done = await service.submit(target, order, dry_run=False, reference_price=price)
             except ConnectorError as error:
                 errors.append({**error.to_dict(), "client_order_id": order_id})
@@ -1440,7 +1424,7 @@ def orders_of(service: Any, target: str, bar: datetime, count: int) -> Any:
 
 
 def test_the_sign_in_of_dnse_ends_and_returns_and_no_order_goes_out_between(
-    dnse: tuple[World, DnseMock], monkeypatch: pytest.MonkeyPatch
+    dnse: tuple[World, venue_double.Exchange], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     world, mock = dnse
     expires = world.document().session_expires_at()
@@ -1459,7 +1443,7 @@ def test_the_sign_in_of_dnse_ends_and_returns_and_no_order_goes_out_between(
     async def sign_in() -> None:
         async with world.service(lambda: False) as service:
             await service.auth(world.key)
-            await service.auth(world.key, DnseCase().answers()["otp"])
+            await service.auth(world.key, venue_double.ANSWER)
 
     def again() -> None:
         before = len(asked)
@@ -1480,12 +1464,12 @@ def test_the_sign_in_of_dnse_ends_and_returns_and_no_order_goes_out_between(
     assert world.told()[:2] == [("waiting", "SIGN_IN"), ("back", "SIGN_IN")]
     assert ended["stop"]["code"] == "LIVE_SESSION_STOPPED"
     # The bar 08:00 closed without a sign-in and is left out.
-    assert world.hours() == [0, 1, 2, 3, 4, 5, 6, 7, 9] and mock.writes >= 9
+    assert world.hours() == [0, 1, 2, 3, 4, 5, 6, 7, 9] and len(mock.writes) >= 9
     assert not [moment for moment in asked if expires <= moment < at("08:40")]
     assert ended["counts"]["skipped"] == 1 and len(posts) == 9
 
 
-def test_a_start_without_a_sign_in_is_refused(dnse: tuple[World, DnseMock]) -> None:
+def test_a_start_without_a_sign_in_is_refused(dnse: tuple[World, venue_double.Exchange]) -> None:
     world, _ = dnse
     expires = world.document().session_expires_at()
     assert expires is not None
@@ -1496,7 +1480,7 @@ def test_a_start_without_a_sign_in_is_refused(dnse: tuple[World, DnseMock]) -> N
 
 
 def test_a_sign_in_that_ends_in_the_middle_of_a_bar_sends_nothing(
-    dnse: tuple[World, DnseMock], monkeypatch: pytest.MonkeyPatch
+    dnse: tuple[World, venue_double.Exchange], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The real service gets a DNSE order; the token ends at the last read before the send."""
     world, mock = dnse
@@ -1508,7 +1492,7 @@ def test_a_sign_in_that_ends_in_the_middle_of_a_bar_sends_nothing(
         "side": "BUY",
         "type": "LIMIT",
         "qty": "100",
-        "limit_price": "1000000",
+        "limit_price": "25000",
         "tif": "DAY",
     }
     ends = {"now": False}
@@ -1530,7 +1514,7 @@ def test_a_sign_in_that_ends_in_the_middle_of_a_bar_sends_nothing(
     ends["now"] = True
     world.start()
     world.settle(world.bar())
-    assert mock.writes == 0
+    assert mock.writes == []
     world.until(lambda: world.status()["state"] == "waiting")
     shown = world.status()
     assert (shown["wait"]["reason"], shown["bar"]["state"]) == ("SIGN_IN", "failed")
@@ -1551,7 +1535,9 @@ def lost(world: World, number: int, arrives: bool) -> None:
                 real(request)
             else:  # it left this PC, so it counts as one sent
                 world.mock.requests.append(
-                    Recorded("POST", request.url.path, request.url.query.decode(), None)
+                    venue_double.Seen(
+                        "POST", request.url.host, request.url.path, json.loads(request.content), {}
+                    )
                 )
             raise httpx.ReadError("gone", request=request)
         return real(request)
@@ -1571,7 +1557,7 @@ def many(count: int) -> Any:
 def ids(world: World, bar: datetime, numbers: range) -> list[str]:
     ref = live_session.AccountRef.parse(KEY)
     names = [live.client_order_id(ref, bar, "HPG", number) for number in numbers]
-    return [venue_client_order_id(name) for name in names]
+    return [VENUES["binance-demo"].sent_as(name) for name in names]
 
 
 def test_the_venue_is_away_for_three_bars_and_the_fourth_sends_one_order(world: World) -> None:
@@ -1725,19 +1711,16 @@ def test_a_session_that_goes_round_without_time_fails_by_an_assertion(world: Wor
     ids=repr,
 )
 def test_an_amount_that_is_no_number_is_no_good_read(world: World, free: Any) -> None:
-    body = world.mock.account_body
-    world.mock.account_body = {**body, "balances": [{"asset": "USDT", "free": free, "locked": "0"}]}
-    good = [("01:10", lambda: setattr(world.mock, "account_body", body))]
+    cash, world.mock.cash = world.mock.cash, free
+    good = [("01:10", lambda: setattr(world.mock, "cash", cash))]
     ended = world.play("01:30", good)
     assert ("waiting", "VENUE") in world.told() and world.hours() == [1], ended["stop"]
     assert ended["stop"]["code"] == "LIVE_SESSION_STOPPED"
     assert "9" * 20 not in str(ended)
 
 
-def test_an_amount_below_every_number_is_no_cash(world: World) -> None:
-    """The connector counts no balance below zero, so nothing is there to decide with."""
-    rows = [{"asset": "USDT", "free": "-Infinity", "locked": "0"}]
-    world.mock.account_body = {**world.mock.account_body, "balances": rows}
+def test_an_account_without_cash_has_nothing_to_decide_with(world: World) -> None:
+    world.mock.cash = Decimal(0)
     assert world.play("01:30")["stop"]["code"] == "LIVE_SESSION_ERROR" and world.sends() == []
 
 
@@ -1750,7 +1733,7 @@ def test_a_read_that_hangs_is_left_and_read_again(
 
     def on_request(request: httpx.Request) -> None:
         seen[request.url.path] += 1
-        if request.url.path == "/api/v3/account" and seen["/api/v3/account"] == 1:
+        if request.url.path == "/account" and seen["/account"] == 1:
             world._to(world.clock() + timedelta(seconds=live_wait.READ_SECONDS + 1))
             answered.append(free.wait(20))
 
@@ -1769,7 +1752,7 @@ def test_a_stop_ends_a_session_whose_read_hangs(world: World) -> None:
     answered: list[bool] = []
 
     def on_request(request: httpx.Request) -> None:
-        if request.url.path == "/api/v3/account":
+        if request.url.path == "/account":
             world.gone = True
             answered.append(free.wait(20))
 
@@ -1805,6 +1788,7 @@ def test_a_read_that_was_left_writes_nothing_into_the_journal(world: World) -> N
 
 def _dies_at_the_third(home: str) -> None:
     """A session whose process is killed while the venue holds the third order of five."""
+    venue_double.serve_all()
     world = World(Path(home))
     live.run_live = many(5)
     real = world.handler
@@ -1812,7 +1796,7 @@ def _dies_at_the_third(home: str) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         answer = real(request)
         if len(world.sends()) == 3:
-            kept = (world.mock._orders, world.mock.requests, world.bars, world.clock())
+            kept = (world.mock.orders, world.mock.requests, world.bars, world.clock())
             (world.home / "venue").write_bytes(pickle.dumps(kept))
             os.kill(os.getpid(), signal.SIGKILL)
         return answer
@@ -1835,7 +1819,7 @@ def test_a_session_killed_after_three_of_five_orders_comes_back_and_sends_no_fou
     before = world.files.read()
     assert before is not None and before["bar"]["state"] == "deciding"
     kept = pickle.loads((world.home / "venue").read_bytes())  # noqa: S301 - this test wrote it
-    world.mock._orders, world.mock.requests, world.bars, world.now = kept
+    world.mock.orders, world.mock.requests, world.bars, world.now = kept
     monkeypatch.setattr(live, "run_live", many(5))
     ended = world.play("01:30", comeback=True)
     first = ids(world, at("00:00"), range(1, 4))
@@ -2062,8 +2046,13 @@ STARTED = ("live", "start", KEY, "-a", "steady", "-d", "feed", "--max-order-valu
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a pseudo-terminal")
-def test_a_person_at_a_terminal_settles_the_orders_and_nobody_else(world: World) -> None:
+def test_a_person_at_a_terminal_settles_the_orders_and_nobody_else(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The real ``vth`` and a real session process. No bar closes, so no venue is asked."""
+    wire = tmp_path / "wire.txt"
+    path = venue_double.write_site(tmp_path / "site", tmp_path / "book", wire, "binance-demo")
+    monkeypatch.setenv("PYTHONPATH", path)
     order_id = an_open_order(world)
     journal = Journal(world.home, live_session.AccountRef.parse(KEY))
     script = [VTH, *STARTED, "--json"]
@@ -2095,6 +2084,7 @@ def test_a_person_at_a_terminal_settles_the_orders_and_nobody_else(world: World)
     finally:
         stopped = _local(world.home, "live", "stop", KEY)
     assert json.loads(stopped.stdout)["data"]["state"] == "stopped"
+    assert not wire.exists()
 
 
 def test_the_word_of_a_person_counts_for_a_demo_account_only(world: World) -> None:
@@ -2394,17 +2384,17 @@ def the_command_line(world: World, monkeypatch: pytest.MonkeyPatch) -> Callable[
 
 
 def test_live_start_on_dnse_names_the_missing_market_data(
-    dnse: tuple[World, DnseMock], monkeypatch: pytest.MonkeyPatch
+    dnse: tuple[World, venue_double.Exchange], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The sandbox has no list of instruments, so the first bar ends the session."""
     world, mock = dnse
-    real = world.handler
-    # The sandbox's own answer; the mock lists the instruments of production.
-    world.handler = lambda request: (  # type: ignore[method-assign]
-        httpx.Response(404, content=b"")
-        if request.url.path == "/market/instruments"
-        else real(request)
-    )
+
+    async def instruments(self: Any) -> Any:
+        raise ConnectorConfigError(
+            "DNSE lists no instruments: the sandbox has no market data.", field="symbol"
+        )
+
+    monkeypatch.setattr(VENUES["dnse-sandbox"], "instruments", instruments, raising=False)
     pbt = the_command_line(world, monkeypatch)
     found: list[Any] = []
     args = ("live", "start", world.key, "-a", "steady", "-d", "feed", "--max-order-value",
@@ -2420,7 +2410,7 @@ def test_live_start_on_dnse_names_the_missing_market_data(
     assert "no order was sent" in data["stop"]["message"]
     assert "the sandbox has no market data" in data["stop"]["message"]
     assert "an order ended" not in data["stop"]["message"]
-    assert data["counts"]["orders"] == 0 and mock.writes == 0
+    assert data["counts"]["orders"] == 0 and mock.writes == []
 
 
 def test_the_help_of_live_start_says_which_dataset_is_needed() -> None:
@@ -2455,7 +2445,7 @@ def test_the_commands_on_a_demo_account(world: World, monkeypatch: pytest.Monkey
     words = pbt("live", "status", KEY)
     assert "stopped" in words.stdout and "LIVE_SESSION_STOPPED" in words.stdout
     kept = out.stdout + words.stdout + world.files.state.read_text()
-    for secret in BinanceCase().credentials().values():
+    for secret in venue_double.CREDENTIALS.values():
         assert secret not in kept
 
 

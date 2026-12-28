@@ -140,6 +140,4 @@ def test_the_reconcile_step_is_written_once_in_the_package() -> None:
         if "fills_since before using a new id" in path.read_text("utf-8")
     )
     assert holders == ["connectors/reconcile_text.py"]
-    for name in ("connectors/service.py", "connectors/venues/dnse/wire.py",
-                 "connectors/venues/dnse/base.py"):  # fmt: skip
-        assert "RECONCILE_WITH" in (root / name).read_text("utf-8")
+    assert "RECONCILE_WITH" in (root / "connectors/service.py").read_text("utf-8")

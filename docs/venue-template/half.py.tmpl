@@ -1,9 +1,9 @@
-"""The {{name}} {{environment}} connector of the venue ``{{id}}``.
+"""The {{name}} {{environment}} connector: ``{{connector_id}}``.
 
 Spec 34, sections 3 and 7: a half declares **only** what differs by environment — ``id``,
 ``version``, ``capabilities`` (with its one environment) and ``base_urls`` for that environment.
 ``hosts`` and ``sandbox_headers`` are inherited from ``{{flow_class}}`` and are never narrowed
-(C14); the mapping stays in ``wire.py`` and is never redefined here (behaviour 27).
+(C14); the mapping stays in ``_{{package}}/wire.py`` and is never redefined here (behaviour 27).
 """
 
 from __future__ import annotations
@@ -21,7 +21,8 @@ from vector_trading.connectors import (
     OrderType,
     TimeInForce,
 )
-{{half_base_import}}
+
+from ._{{package}}.base import {{flow_class}}
 
 __all__ = ["{{half_class}}"]
 
@@ -47,12 +48,10 @@ _CREDENTIAL_FIELDS = (
 
 
 class {{half_class}}({{flow_class}}):
-    """The {{name}} {{environment}} half; see ``NOTES.md`` for what to fill."""
+    """The {{name}} {{environment}} half; see ``_{{package}}/NOTES.md`` for what to fill."""
 
     #: A sandbox connector is ``<venue>-sandbox``; a live one is the venue id (Spec 34, 12.2).
-    id: ClassVar[str] = (
-        "{{id}}-sandbox" if Environment.{{environment}} is Environment.SANDBOX else "{{id}}"
-    )
+    id: ClassVar[str] = "{{connector_id}}"
     name: ClassVar[str] = "{{name}}"
     description: ClassVar[str] = {{description}}
     version: ClassVar[str] = "{{version}}"

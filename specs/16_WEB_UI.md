@@ -2102,7 +2102,7 @@ interface ConnectorsView {
 {"connectors": [{"id": "binance", "name": "Binance Spot", "description": "Spot orders on Binance",
                  "capabilities": {"environments": ["SANDBOX", "LIVE"], "order_types": ["MARKET", "LIMIT"]},
                  "halves": [{"environment": "SANDBOX", "side": "core",
-                             "module": "vector_trading.connectors.venues.binance.sandbox", "version": "1.0.0"},
+                             "module": "vth.community_equitysi.binance_demo.sandbox", "version": "1.0.0"},
                             {"environment": "LIVE", "side": "external",
                              "module": "vector_trading_connectors.binance.live", "version": "0.4.0"}]}],
  "accounts": [{"key": "binance:main", "connector": "binance", "account": "main", "environment": "SANDBOX",

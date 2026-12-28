@@ -13,11 +13,13 @@ from typing import Any
 
 import pytest
 from typer.testing import CliRunner
+from venue_double import CLASSES, serve
 
 from vector_trading.cli.main import app
 from vector_trading.connectors import registry
 from vector_trading.connectors import venues as venues_package
-from vector_trading.connectors.venues import KNOWN_LIVE, VENUES, venue_rows
+from vector_trading.connectors.models import Environment
+from vector_trading.connectors.venues import KNOWN_LIVE, VENUES, install_for, venue_rows
 
 ORDER = ("dnse", "ssi", "alpaca", "ibkr", "binance", "okx", "bybit", "bitget", "gate", "htx")
 BUILT = {"dnse", "ssi", "binance", "okx", "bybit"}
@@ -66,14 +68,18 @@ def test_a_built_venues_live_connector_is_a_known_live_one() -> None:
             assert row.live in KNOWN_LIVE, row.venue
 
 
-def test_built_sandbox_connectors_are_registered_in_core() -> None:
+def test_the_test_connector_of_a_built_venue_has_a_plugin_and_is_not_in_core() -> None:
     ids = {item["id"] for item in registry.describe_all()}
     for row in VENUES:
         if row.state == "built" and row.sandbox is not None:
-            assert row.sandbox in ids, row.venue
+            assert row.sandbox not in ids, row.venue
+            assert install_for(row.sandbox, Environment.SANDBOX) is not None, row.venue
 
 
-def test_binances_row_keeps_the_testnet_and_the_demo_connector_belongs_to_it() -> None:
+def test_binances_row_keeps_the_testnet_and_the_demo_connector_belongs_to_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    serve(monkeypatch, *CLASSES.values())
     row = {row.venue: row for row in VENUES}["binance"]
     assert (row.sandbox, row.live) == ("binance-sandbox", "binance")
     listed = {item["id"]: item for item in registry.describe_all()}
@@ -174,9 +180,7 @@ def test_connectors_list_adds_the_venues_array_and_keeps_the_rest(home: Path) ->
     assert [row["venue"] for row in data["venues"]] == list(ORDER)
     assert all(set(row) == KEYS for row in data["venues"])
     assert data["venues"] == venue_rows()
-    assert {"fake", "fake-otp", "binance-sandbox", "bybit"} <= {
-        item["id"] for item in data["connectors"]
-    }
+    assert {"fake", "fake-otp", "binance", "bybit"} <= {item["id"] for item in data["connectors"]}
 
 
 def test_the_venues_array_holds_no_account_data(home: Path) -> None:
@@ -407,7 +411,7 @@ def test_connectors_venues_lists_every_venue_and_no_account_data(home: Path) -> 
 def test_connectors_list_rows_carry_owner_and_tier(home: Path) -> None:
     rows = {row["id"]: row for row in _list("--json", "--home", str(home))["data"]["connectors"]}
     assert (rows["fake"]["owner"], rows["fake"]["tier"]) == ("equitysi", "official")
-    assert (rows["binance-sandbox"]["owner"], rows["binance-sandbox"]["tier"]) == (
+    assert (rows["binance"]["owner"], rows["binance"]["tier"]) == (
         "equitysi",
         "official",
     )
@@ -456,7 +460,8 @@ def test_a_venue_row_names_the_missing_plugins_and_what_reads_only(
     from vector_trading.services.connector_venues import venue_list
 
     monkeypatch.setattr(plugin_starter, "listed", lambda plugin: plugin == "equitysi/connectors")
-    rows = [row for row in registry.describe_all() if row["id"] != "dnse-sandbox"]
+    serve(monkeypatch, *(cls for name, cls in CLASSES.items() if name != "dnse-sandbox"))
+    rows = registry.describe_all()
     found = {row["venue"]: row for row in venue_list(rows, [])}
     assert found["dnse"]["missing"] == [
         {
@@ -475,7 +480,7 @@ def test_a_venue_row_names_the_missing_plugins_and_what_reads_only(
     assert [item["connector"] for item in found["binance"]["missing"]] == ["binance"]
     assert found["dnse"]["detail"] == found["dnse"]["missing"][0]["message"]
     assert found["ibkr"]["missing"] == []
-    # core's own sandbox connectors may order; one the check refuses is read only
+    # the packages of the order table may order; one the check refuses is read only
     assert all(row["reads_only"] == [] for row in found.values())
     monkeypatch.setattr(
         demo_guard, "ORDER_ROWS", {k: v for k, v in demo_guard.ORDER_ROWS.items() if k != "okx-sandbox"}

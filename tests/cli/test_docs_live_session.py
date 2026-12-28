@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 import typer.main
+from python.venue_double import write_site
 
 from vector_trading.cli.main import app
 from vector_trading.services import live_session, live_session_base
@@ -129,7 +130,9 @@ def test_the_blocks_try_the_three_commands() -> None:
 def test_each_bash_block_runs_on_an_empty_home(tmp_path: Path) -> None:
     program = Path(sys.executable).parent / ("vth.exe" if os.name == "nt" else "vth")
     kept = {k: v for k, v in os.environ.items() if not k.startswith(("VT_", "BINANCE", "DNSE"))}
-    env = {**kept, "VT_HOME": str(tmp_path), "HOME": str(tmp_path)}
+    # The page is for a person who has the connector of the account: its plugin is installed.
+    path = write_site(tmp_path / "site", tmp_path / "book", tmp_path / "wire", "binance-demo")
+    env = {**kept, "VT_HOME": str(tmp_path / "home"), "HOME": str(tmp_path), "PYTHONPATH": path}
     for words, exit_code, printed in commands():
         done = subprocess.run(
             [str(program), *words[1:]],
@@ -143,3 +146,4 @@ def test_each_bash_block_runs_on_an_empty_home(tmp_path: Path) -> None:
         )
         seen = " ".join((done.stdout + done.stderr).split())
         assert (done.returncode, printed in seen) == (exit_code, True), f"{words}: {seen}"
+    assert not (tmp_path / "wire").exists()  # no command asked the venue

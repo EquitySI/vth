@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 from typer.testing import CliRunner
+from venue_double import CLASSES, serve
 
 from vector_trading.cli.main import app
 from vector_trading.errors import CancelledError
@@ -127,8 +128,10 @@ def item(result: dict[str, Any], kind: str, name: str) -> dict[str, Any]:
 
 
 @pytest.fixture(scope="module", autouse=True)
-def _no_credentials() -> Iterator[None]:
+def _plugins_and_no_credentials() -> Iterator[None]:
+    """The plugins of the two example accounts are installed; the environment names no key."""
     with pytest.MonkeyPatch.context() as patch:
+        serve(patch, CLASSES["binance-demo"], CLASSES["dnse-sandbox"])
         for name in [*os.environ]:
             if name.startswith("VT_CONNECTORS") or name == "VT_DEMO_ONLY":
                 patch.delenv(name)
@@ -451,10 +454,8 @@ def test_an_account_without_its_plugin_is_left_out_and_the_step_says_why(
     from vector_trading.connectors import registry as connectors
 
     home.change("connectors", "remove", "fake:demo", "--yes")
-    kept = tuple(cls for cls in connectors._builtins() if cls.id != "binance-demo")
-    monkeypatch.setattr(connectors, "_builtins", lambda: kept)
-    monkeypatch.setattr(connectors, "_entry_points", list)
     monkeypatch.setattr(connectors, "_REGISTRY", {})
+    serve(monkeypatch, CLASSES["dnse-sandbox"])
     said = (
         "The connector 'binance-demo' is in the plugin 'equitysi/binance-demo'. "
         "Run: vth plugins install equitysi/binance-demo"
@@ -470,8 +471,7 @@ def test_an_account_without_its_plugin_is_left_out_and_the_step_says_why(
     assert result["phase"] == "partial" and told[0]["skipped"] == 1 and told[0]["failed"] == 0
     assert "binance-demo:demo" not in result["created"]["accounts"]
     # no account of the step waits for a secret: it is skipped, though the fake one was made
-    monkeypatch.setattr(connectors, "_builtins", lambda: tuple(
-        cls for cls in kept if cls.id != "dnse-sandbox"))  # fmt: skip
+    monkeypatch.setattr(connectors, "_entry_points", list)
     monkeypatch.setattr(connectors, "_REGISTRY", {})
     home.change("connectors", "remove", "fake:demo", "--yes")
     [step] = [s for s in home.job("setup")["steps"] if s["index"] == manifests.ACCOUNT_STEP]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -12,6 +13,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+import venue_double
 
 from vector_trading.connectors.credentials import AccountDocument, FileStore
 from vector_trading.connectors.demo_guard import DEMO_ENDPOINTS
@@ -656,7 +658,12 @@ def _instructions(store: BotStore, bot_id: str) -> str:
     return (store.root / bot_id / "AGENTS.md").read_text(encoding="utf-8")
 
 
-def test_the_instructions_offer_trading_only_while_a_demo_account_can_send(tmp_path: Path) -> None:
+def test_the_instructions_offer_trading_only_while_a_demo_account_can_send(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    venue_double.serve(
+        monkeypatch, *(venue_double.CLASSES[name] for name in ("binance-demo", "dnse-sandbox"))
+    )
     store, _ = _org(tmp_path)
     store.create("blind", name="Blind", platform_access="none")
     roles = ("scout", "lead", "father")
@@ -777,9 +784,11 @@ print(json.dumps(loaded))
 def test_a_new_process_loads_no_connector_code_while_it_holds_the_lock(tmp_path: Path) -> None:
     store = _store(tmp_path)
     _account(tmp_path, "binance-demo", Environment.SANDBOX)
+    site, book, wire = (tmp_path / name for name in ("site", "book.json", "wire.txt"))
+    path = venue_double.write_site(site, book, wire, "binance-demo")
     done = subprocess.run(
         [sys.executable, "-c", LOADED_IN_THE_LOCK, str(store.root)],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, check=True, env={**os.environ, "PYTHONPATH": path},
     )  # fmt: skip
     loaded = json.loads(done.stdout)
     assert [name for name in loaded if "connector" in name or "live_session" in name] == []

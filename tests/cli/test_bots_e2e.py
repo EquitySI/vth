@@ -8,21 +8,25 @@ and two commands that are not its own (refused by the bot scope).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import stat
 import subprocess
 import sys
-import time
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
+from python.venue_double import CLASSES, CREDENTIALS, Exchange, serve, write_site
 
 from tests.cli.test_harness_program_caller import seed_harness
 from vector_trading.connectors.credentials import FileStore
 from vector_trading.connectors.models import Environment
+from vector_trading.connectors.service import ConnectorService
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.instructions import MARKER
 
@@ -225,47 +229,11 @@ ORDER = {
     "side": "BUY",
     "type": "LIMIT",
     "qty": "0.001",
-    "limit_price": "50000",
+    "limit_price": "60000",
     "tif": "GTC",
 }
 
 SUBMIT = ["connectors", "submit", ACCOUNT, "--order", "-", "--live", "--json"]
-
-#: Python loads this module at the start of every ``vth`` process of the test: below ``httpx``, the
-#: venue's mock answers in place of the network, and each request is one line of a shared file. An
-#: order that one process sent is filled for the next one.
-STAND_IN_VENUE = """
-import os
-import time
-from urllib.parse import parse_qsl
-
-import httpx
-
-
-async def answer(self, request):
-    from vector_trading.connectors.venues.binance.testing import BinanceMock
-
-    with open(@WIRE@, "a", encoding="utf-8") as wire:
-        wire.write(f"{request.method} {request.url.host} {request.url.path}\\n")
-    if not hasattr(httpx, "stand_in"):
-        httpx.stand_in = BinanceMock()
-        balances = [{"asset": "USDT", "free": "100000.0", "locked": "0.0"}]
-        httpx.stand_in.account_body = {**httpx.stand_in.account_body, "balances": balances}
-        for query in open(@ORDERS@, encoding="utf-8") if os.path.exists(@ORDERS@) else ():
-            order = dict(parse_qsl(query.strip()))
-            httpx.stand_in._post_order(order)
-            httpx.stand_in.fill_one([order["newClientOrderId"]])
-            balances.append({"asset": "BTC", "free": order["quantity"], "locked": "0.0"})
-    httpx.stand_in.server_ms = int(time.time() * 1000)
-    answered = httpx.stand_in.handler(request)
-    if request.method == "POST" and answered.status_code == 200:
-        with open(@ORDERS@, "a", encoding="utf-8") as orders:
-            orders.write(request.url.query.decode() + "\\n")
-    return answered
-
-
-httpx.AsyncHTTPTransport.handle_async_request = answer
-"""
 
 #: A harness whose turn runs the ``vth`` lines ``@CALLS@`` and says nothing about them, with the order
 #: on their standard input. ``-IS`` keeps the stand-in venue out of it: vth waits 2 s for ``--version``, and importing ``httpx`` takes part of that.
@@ -301,13 +269,9 @@ class _Desk:
     def __init__(self, folder: Path, bot: str, calls: list[list[str]]) -> None:
         self.home, self.bot = folder / "home", bot
         self.wire, self.record = folder / "wire.txt", folder / "calls.json"
-        site = folder / "site"
-        site.mkdir()
-        wire = json.dumps(str(self.wire))
-        orders = json.dumps(str(folder / "orders.txt"))
-        stand_in = STAND_IN_VENUE.replace("@WIRE@", wire).replace("@ORDERS@", orders)
-        (site / "sitecustomize.py").write_text(stand_in)
-        self.paths = os.pathsep.join([str(site), str(REPO_ROOT)])
+        self.paths = write_site(
+            folder / "site", folder / "book.json", self.wire, "binance-demo", fills=True
+        )
         script = TRADING_CLAUDE
         for name, value in {
             "PYTHON": sys.executable, "PATHS": repr(self.paths), "ORDER": repr(ORDER),
@@ -334,29 +298,20 @@ class _Desk:
         return "trade.md"
 
     def _account(self) -> None:
-        import asyncio
-
-        import httpx
-
-        from vector_trading.connectors.service import ConnectorService
-        from vector_trading.connectors.venues.binance.testing import BinanceMock, ContractCase
-
         async def add() -> None:
             async with ConnectorService(
-                self.home, demo_only=True, demo_transport=httpx.MockTransport(answer)
+                self.home, demo_only=True, demo_transport=httpx.MockTransport(venue.handler)
             ) as service:
                 service.add_account(
-                    ACCOUNT, fields=ContractCase().credentials(),
+                    ACCOUNT, fields=CREDENTIALS,
                     max_order_value="1000", caps_currency="USDT",
                 )  # fmt: skip
                 await service.auth(ACCOUNT)
 
-        def answer(request: httpx.Request) -> httpx.Response:
-            mock.server_ms = int(time.time() * 1000)
-            return mock.handler(request)
-
-        mock = BinanceMock()
-        asyncio.run(add())
+        venue = Exchange(lambda: datetime.now(UTC))
+        with pytest.MonkeyPatch.context() as patch:
+            serve(patch, CLASSES["binance-demo"])
+            asyncio.run(add())
 
     def make_live(self) -> None:
         """The stored account becomes a LIVE one: the same turn must send nothing."""
@@ -409,7 +364,7 @@ def test_a_scheduled_turn_sends_one_order_on_a_demo_account_with_nobody_asked(
     (call,) = desk.calls()
     assert call["ok"] is True, call
     assert call["data"]["ack"]["status"] == "NEW"
-    assert desk.sent() == ["POST demo-api.binance.com /api/v3/order"]
+    assert desk.sent() == ["POST demo-api.binance.com /order"]
     assert (run["status"], run["error"]) == ("ok", None)
 
     items = desk.vth("connectors", "log", ACCOUNT)["data"]["items"]
@@ -465,7 +420,7 @@ def test_a_scheduled_turn_asks_for_help_sends_one_order_and_reads_its_fill(
     assert account["key"] == ACCOUNT
     assert "turn-1" in [item.get("client_order_id") for item in log["items"]]
 
-    assert desk.sent() == ["POST demo-api.binance.com /api/v3/order"]
+    assert desk.sent() == ["POST demo-api.binance.com /order"]
     hosts = {line.split()[1] for line in desk.wire.read_text().splitlines()}
     assert hosts == {"demo-api.binance.com"}
     assert (run["status"], run["error"]) == ("ok", None)
@@ -561,7 +516,7 @@ def test_a_due_turn_that_the_lock_kept_waiting_starts_afterwards_and_sends_its_o
 
     (run,) = report["started"]
     assert (run["trigger"], run["status"], run["error"]) == ("schedule", "ok", None)
-    assert desk.sent() == ["POST demo-api.binance.com /api/v3/order"]
+    assert desk.sent() == ["POST demo-api.binance.com /order"]
     items = desk.vth("connectors", "log", ACCOUNT)["data"]["items"]
     (sent,) = [item for item in items if item["kind"] == "sent"]
     assert (sent["schedule"], sent["run"]) == ("trade", run["run_id"])
@@ -649,7 +604,7 @@ def test_a_lock_held_over_one_tick_delays_the_due_turn_and_its_one_order(tmp_pat
         ticks = [first, go_on(), go_on()]
         scheduler.stdin.close()
 
-    assert desk.sent() == ["POST demo-api.binance.com /api/v3/order"]
+    assert desk.sent() == ["POST demo-api.binance.com /order"]
     assert ticks == [[0, 0, 1], [1, 0, 0], [0, 0, 0]]
     runs = desk.vth("bots", "schedules", "runs", "trader", "trade")["data"]["items"]
     ends = [(run["due_at"], run["status"], (run["error"] or {}).get("code")) for run in runs]

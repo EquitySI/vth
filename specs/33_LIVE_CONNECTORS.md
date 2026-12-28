@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). Section 14 is planned, not built: what is missing for live trading and the order of work ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)); it changes no contract. Its section 14.6, the account trail, is built (CCR-33-7), and so is its section 14.8, the live session runner, for demo accounts only (CCR-33-10); of its section 14.9, the session that runs around the clock, the state (CCR-33-12) and the settling of an order without an answer (CCR-33-14) are built; its section 14.10, agents that trade demo accounts, is built (CCR-33-11), and so are its section 14.11, who may order (CCR-33-13), and its section 14.12, the event stream of an account (CCR-33-17). Section 15 is planned, not built: Alpaca Markets, Interactive Brokers, Bitget, Gate.io and HTX, and Bybit's derivatives ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its venue table of the account center (15.5) is built. |
 | **Milestone** | M6 |
-| **Code** | `vector_trading/connectors/` (`models.py`, `errors.py`, `base.py`, `registry.py`, `fake.py`, `contract.py`, `stream.py`), `vector_trading/connectors/venues/**` (the core sandbox halves), `tests/python/test_connector_contract.py`, `tests/python/test_venue_halves.py` |
+| **Code** | `vector_trading/connectors/` (`models.py`, `errors.py`, `base.py`, `registry.py`, `fake.py`, `contract.py`, `stream.py`), `vector_trading/connectors/venues/` (the id rule, the host fence and the venue table), `tests/python/test_connector_contract.py`, `tests/python/test_venue_halves.py` |
 | **Amends** | [Spec 15](15_PAPER_TRADING.md) section 10 (the "custom broker" is this `Connector`), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (one Python carve-out) |
 | **Related** | [03 Data model](03_DATA_MODEL_AND_CONTRACTS.md) sections 9 and 10, [13 CLI](13_CLI.md), [15 Paper trading](15_PAPER_TRADING.md) sections 4.3 and 7, [20 Testing](20_TESTING_AND_QUALITY.md), [34 Sandbox and live halves](34_SANDBOX_LIVE_SPLIT.md) (D13 replaces D3), [35 Execution model](35_EXECUTION_MODEL.md) (D14 amends D12) |
 
@@ -15,12 +15,12 @@
 Paper trading ([Spec 15](15_PAPER_TRADING.md)) never sends an order anywhere. This spec adds **live and
 sandbox execution** through one normalized adapter, the `Connector`, so that the paper engine, the
 one-shot live run and the CLI share one contract and one test suite. Core ships the contract, the
-registry, four fake connectors (three registered) and the sandbox connector, `<venue>-sandbox`, of
-every venue that has a sandbox ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12); the live connector of a
-venue, `<venue>`, ships in a separate package discovered through an entry point. A venue connector
+registry and four fake connectors (three registered). Every connector of a venue is a plugin discovered
+through an entry point ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 13): the sandbox connector,
+`<venue>-sandbox`, of a venue that has a sandbox, and the live connector, `<venue>`. A venue connector
 serves one environment: an account takes it and is never promoted.
 
-Non-goals: no live connector in core; no autonomous in-engine trading loop (a later card, D12); no order type
+Non-goals: no connector of a venue in core; no autonomous in-engine trading loop (a later card, D12); no order type
 beyond `MARKET` and `LIMIT`; no webhooks; no order routing across venues; no order entry or credential
 entry on mobile. A venue stream only starts a read: `open_orders` and `fills_since` stay the one way to
 reconcile (section 14.12).
@@ -31,7 +31,7 @@ reconcile (section 14.12).
 |---|---|
 | D1 | **One protocol.** `Connector` carries the [Spec 15](15_PAPER_TRADING.md) section 4.3 `Broker` methods with identical semantics (`connect`, `close`, `account`, `submit`, `cancel`, `open_orders`, `fills_since`) plus `instruments`, `constraints`, `capabilities`, `fields`, `auth_steps`. The Spec 15 "custom broker" is this object. |
 | D2 | **Connectors are Python; the money rules of the simulator stay in Rust.** A venue needs signed HTTP, token refresh and multi-step one-time codes, written by people outside this repository. The order checks and risk limits of a simulated account stay in `crates/vt-core` and are reached through `_core` (the `Simulator` limits `max_order_value` and `max_orders_per_bar`). The caps and the order value of a live account are checked in the Python connector service (D8). A connector never owns a risk rule. |
-| D3 | **Replaced by D13** ([Spec 34](34_SANDBOX_LIVE_SPLIT.md)). Core ships the sandbox half of every venue that has one; the live half is a package that declares an entry point in the group `vector_trading.connectors`. The row stays so older references resolve. `make check` stays network-free. |
+| D3 | **Replaced by D13** ([Spec 34](34_SANDBOX_LIVE_SPLIT.md)). Both halves of a venue are plugins that declare an entry point in the group `vector_trading.connectors` (Spec 34 section 13); core ships none. The row stays so older references resolve. `make check` stays network-free. |
 | D4 | **Auth is a declarative step machine.** A connector declares an ordered tuple of `AuthStep` descriptors; each names its inputs (`FieldSpec`), never its rendering. Every client renders the same descriptors. The pending step is persisted server-side so a wizard resumes after a reload or from another client. |
 | D5 | **One vocabulary, `Decimal` everywhere.** Money and quantity are `Decimal` in Python and **strings** in JSON; a `float` is rejected at construction. Datetimes are aware UTC, written `...Z`. Documents use the envelope `{"ok", "schema", "data"}` of [Spec 13](13_CLI.md). |
 | D6 | **The account is the addressable unit**, written `<connector>:<account>`. It stores an `environment` (`SANDBOX` or `LIVE`) from `capabilities.environments`; the venue maps it to its own test host. |
@@ -255,7 +255,7 @@ is ever `None`. When the answer does not settle it, it is `ORDER_UNKNOWN` with `
 
 - Binance: one `GET /api/v3/order` with the client order id. Only the codes -2011 and -2013 are "no such
   order".
-- DNSE: the whole order book of the day, by content (`LIV-R13`, section 14.9). An order that this home
+- DNSE: the whole order book of the day, by content (section 14.9). An order that this home
   knows by its venue id is left out. `createdDate` is compared with the time of the send, less what DNSE's
   clock is behind this one; clocks that differ by more than 5 minutes are `CONNECTOR_CONFIG`, field
   `clock`. A book with a page, a row or a count that does not fit is an error, because the order could be
@@ -668,7 +668,7 @@ section 12). A sandbox connector's request to any other host is `CONNECTOR_CONFI
 |---|---|
 | `register(cls)` | Decorator; validates the class (id, descriptors, non-abstract) and writes one key `(cls.id, env)` per entry of `capabilities.environments` (C15, [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 4). The same class again is a no-op; a different class on one of those keys is `CONNECTOR_CONFIG` naming both modules. |
 | `register_all(obj)` | `obj` is a class, a zero-argument callable returning classes, or a collection of classes (C1). |
-| `discover()` | Built-ins, then entry points of group `vector_trading.connectors`, then `VT_CONNECTORS` (comma list of `module:Class` or `module:factory`); returns `dict[tuple[str, Environment], type[Connector]]`. Idempotent. Each entry point loads alone (`discovery.py`): one that raises, names no connector or claims an id it may not serve is left out and listed with its error, and the others load. An id with a row in the order table (section 14.11) belongs to the package of its row, whose class takes the place of the core's; an id without a row that two packages claim is served by neither. |
+| `discover()` | Built-ins, then entry points of group `vector_trading.connectors`, then `VT_CONNECTORS` (comma list of `module:Class` or `module:factory`); returns `dict[tuple[str, Environment], type[Connector]]`. Idempotent. Each entry point loads alone (`discovery.py`): one that raises, names no connector or claims an id it may not serve is left out and listed with its error, and the others load. An id with a row in the order table (section 14.11) belongs to the package of its row; an id without a row that two packages claim is served by neither. A `VT_CONNECTORS` entry with an id of the order table is `CONNECTOR_CONFIG` naming the id and the package to install, whether or not that package is installed, and nothing of the entry is registered; a test uses an id of its own. |
 | `broken()` | The entry points that the last `discover()` left out, each with its package and error. |
 | `resolve(id, environment)` | The class on that key; a missing key raises `ConnectorEnvironmentUnavailable` with `served` and `install` (section 6, C16). |
 | `get(id, config)` | Resolves `(config.connector_id, config.environment)` and builds it; an unknown id raises `ConnectorNotFound` listing the known ids. |
@@ -930,20 +930,20 @@ output.
 | CCR-33-15 | Sections 5.3 and 5.7 (#1268): an order keeps the core's id when its venue got a shorter one. A connector may set `names_by_client_id = True`; `remember_orders` then gives it every order this home handed over, also one without an answer, whose venue id is empty. Binance and OKX do. The ids that are sent, `submit`, `cancel`, the send journal, the caps and the stored fills do not change; no new request and no contract revision bump. | Spec 33 |
 | CCR-33-16 | Section 5.7 (#1216): `vt.connectors.orders.v1` gains the keys `unknown`, the orders with a line in the send journal and no row of their send in the order audit, and `notes`. The other keys, `submit`, `cancel`, the audit, the caps, the duplicate check and both journals do not change; no new request and no contract revision bump. | Spec 33 |
 | CCR-33-17 | Sections 1, 3, 4, 8, 9, 14.7 and the new 14.12 ([D-152](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1190): the event stream of an account. `supports_stream` gets its meaning: the four methods of `StreamsEvents`; `Connector.stream_hosts`; `StreamAnswer`, four events and `TradingRules`; `ConnectorService.watch`; contract behaviour 32. An event starts a read that exists today and books nothing. `submit`, `cancel`, `enable`, the caps, the send journal and both other journals do not change; a connector without a stream works as before and no contract revision bump. | Spec 33 |
+| CCR-33-18 | Sections 1, 7, 13, 14.1, 14.7, 14.11 and 15.6 ([D-153](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1192): the sandbox connectors leave the core. An id of the order table is served by the package of its row or by nobody, and `VT_CONNECTORS` takes none; core's own classes are the fakes. The order table, the demo hosts, the protocol, `submit`, `cancel`, the caps, the halt file, the three journals and every account file do not change; no contract revision bump. | Spec 33 |
 
 ## 13. Checklist
 
 - [ ] `pytest tests/python/test_connector_contract.py -q` passes for `fake`, `fake-otp`,
-  `fake-shared` and `fake-no-echo`, and `pytest tests/python/test_venue_halves.py -q` passes each
-  core sandbox half.
-- [ ] With only core installed, `describe_all()` ids are exactly `binance`, `binance-demo`,
-  `binance-sandbox`, `bybit`, `bybit-sandbox`, `dnse`, `dnse-sandbox`, `fake`, `fake-otp`,
-  `fake-shared`, `okx`, `okx-sandbox` and `ssi`: the three fakes are `kind: "test"` and serve both
-  environments (`side: "core"` for each half), `binance-demo` and each `<venue>-sandbox` are
-  `SANDBOX` only, and each `<venue>` is
-  `installed: false` with its `install` until the package is installed
-  (`tests/python/test_venue_halves.py::test_describe_all_lists_the_fakes_the_sandbox_halves_and_the_live_ids`
-  and `::test_every_core_venue_connector_serves_sandbox_only_and_says_so`).
+  `fake-shared` and `fake-no-echo`. The suite of a venue's connector runs in its plugin.
+- [ ] With only core installed, `describe_all()` ids are exactly `binance`, `bybit`, `dnse`, `fake`,
+  `fake-otp`, `fake-shared`, `okx` and `ssi`: the three fakes are `kind: "test"` and serve both
+  environments (`side: "core"` for each half), and each `<venue>` is `installed: false` with its
+  `install` until the package is installed
+  (`tests/python/test_connector_contract.py::test_describe_all_lists_the_fakes_and_the_live_ids`).
+  With their plugins, `binance-demo` and each `<venue>-sandbox` are listed too and are `SANDBOX` only
+  (`tests/python/test_venue_halves.py::test_describe_all_lists_the_fakes_the_plugins_and_the_live_ids`
+  and `::test_each_plugin_is_registered_for_sandbox_only`).
 - [ ] An account made before the sandbox connectors keeps its files, and a repeated
   `client_order_id` answers `duplicate: true` with no order request
   (`tests/python/test_connector_service.py::test_an_account_made_before_the_split_never_sends_an_id_twice`);
@@ -960,7 +960,7 @@ output.
   venue `code` raw fails the probe.
 - [ ] No `float` in a model; no value of a credential field in any output.
 - [ ] `pytest tests/python/test_connector_one_send.py tests/python/test_connector_one_send_replay.py
-  tests/cli/test_live_run_one_send.py -q`: one id reaches the DNSE mock once from several
+  tests/cli/test_live_run_one_send.py -q`: one id reaches the venue double once from several
   processes, after a restart and after a kill at each point, the caps count it, and an unusable
   journal sends nothing (section 5.6).
 - [ ] A `SANDBOX` config resolves inside `hosts[SANDBOX]`; a shared host carries every declared marker
@@ -987,8 +987,8 @@ Five venues have a live half; none has been proven against a real venue.
 | DNSE OpenAPI (`dnse`) | Vietnam equities | DNSE's sandbox host, `sb-openapi.dnse.com.vn` | yes | API key and secret, then an email or Smart OTP that mints an 8-hour trading token | recorded fixtures only |
 | SSI FastConnect (`ssi`) | Vietnam equities | none: the venue publishes no test host | yes, LIVE only | consumer id, secret and RSA key, then a second factor that issues an 8-hour token | recorded fixtures only |
 
-Sources: `KNOWN_LIVE` in `vector_trading/connectors/venues/__init__.py`, the core sandbox halves in
-`vector_trading/connectors/venues/`, and the venue table of the connector package, which states that
+Sources: `KNOWN_LIVE` in `vector_trading/connectors/venues/__init__.py`, the plugins of the sandbox
+connectors, and the venue table of the connector package, which states that
 no venue has run against a real account and that its suites replay recorded responses through a mock
 transport with no network test.
 
@@ -1016,15 +1016,14 @@ Each step starts only when the step before it passed its gate.
 
 | Step | What | Repository | Gate |
 |---|---|---|---|
-| 1. Sandbox proof | For `binance`, `okx`, `bybit` and `dnse`: an opt-in test module marked `network` runs authentication, account, instruments, quote, one LIMIT order priced where it cannot fill, its cancel, open orders and `fills_since` against the venue's sandbox, with sandbox keys from the environment; it is skipped without them and never runs in CI. Differences from the recorded fixtures become new sanitized fixtures and fixes in the sandbox half or `wire.py` | this repository | each of the four venues passes the module by hand, and the contract suite passes on the new fixtures |
-| 2. Supervised live proof, one venue at a time | A person at the terminal follows the first-live-order runbook (14.5) on a real account with the smallest caps: `binance`, then `okx`, `bybit`, `dnse`, and `ssi` last because it has no sandbox | the connector package for a live-half fix; this repository for the service, `wire.py` and the runbook | the runbook passes for the venue, and the person records the sanitized result in the venue notes |
+| 1. Sandbox proof | For `binance`, `okx`, `bybit` and `dnse`: an opt-in test module marked `network` runs authentication, account, instruments, quote, one LIMIT order priced where it cannot fill, its cancel, open orders and `fills_since` against the venue's sandbox, with sandbox keys from the environment; it is skipped without them and never runs in CI. Differences from the recorded fixtures become new sanitized fixtures and fixes in the sandbox half or `wire.py` | the plugin of the connector | each of the four venues passes the module by hand, and the contract suite passes on the new fixtures |
+| 2. Supervised live proof, one venue at a time | A person at the terminal follows the first-live-order runbook (14.5) on a real account with the smallest caps: `binance`, then `okx`, `bybit`, `dnse`, and `ssi` last because it has no sandbox | the connector package for a live-half fix; this repository for the service and the runbook | the runbook passes for the venue, and the person records the sanitized result in the venue notes |
 | 3. Live session (built for demo accounts only: 14.8; a live account still waits for steps 1 and 2) | `vth live start`, `status` and `stop`: the one-shot run of section 10.1 called each bar by one runner per account, with the same guard, journal and halt file; it stops on the first error it cannot classify; it refuses to start without the paper evidence of rule 4 (14.4). This is the later card of D12; its status schema is part of its CCR | this repository | a fake-connector session runs, halts and resumes in tests; a sandbox session runs one day by hand |
 | 4. Live on the screens | The live state in the top bar and on Home; the Live trading section of [D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md) with its PC views Live, Orders, Positions and Logs, each account read on its own, and the account trail of 14.6 for Logs; the account detail with halt on every platform (the phone's halt is [Spec 30](30_MOBILE_REMOTE.md) section 13.2), the drift alert, and the desktop notification ([Spec 16](16_WEB_UI.md) sections 12.4, 18.18 to 18.20 and 18.40 to 18.43) | this repository | the screens' checklist of [Spec 16](16_WEB_UI.md) section 20 for these screens; CCR-33-7 (14.6) accepted before the trail is built |
 | 5. Derivatives | Vietnam index futures, then crypto perpetuals, on venues already proven | both | a CCR on models and the guard (margin, leverage, funding) accepted before any code |
 
 No new spot venue is added before step 2 has passed for the five venues; a new venue then follows
-the template of [Spec 34](34_SANDBOX_LIVE_SPLIT.md) (a core sandbox half when the venue has a sandbox,
-the live half in the package).
+the template of [Spec 34](34_SANDBOX_LIVE_SPLIT.md) (one plugin per environment).
 
 ### 14.4 Safety rules
 
@@ -1147,10 +1146,9 @@ too, and `demo_only=False` cannot turn off what `VT_DEMO_ONLY` turned on.
   turns the mode on.
 - **The proof** (`require_demo_endpoint(connector_id, environment, cls, base_url)`): (1) the
   account is `SANDBOX` and its connector id is in the allowlist; (2) the class declares only
-  `SANDBOX`; (3) the class is core's own class for that id, from `vector_trading.connectors.venues`
-  (compared by identity), or the class of the id's package in the order table, proved by its install
-  (section 14.11). A class registered through `VT_CONNECTORS`, or by another package, is refused
-  whatever its `__module__` says; (4) the URL is `https`, carries no user
+  `SANDBOX`; (3) the class is the one of the id's package in the order table, proved by its install
+  (section 14.11). A class in a module of core or of another package is refused whatever its
+  `__module__` says, and `VT_CONNECTORS` registers no id of the table (section 7); (4) the URL is `https`, carries no user
   information, uses port 443 or none, and its host, lower case, equals the allowlisted host (a
   trailing dot, another port, an IP address, `localhost`, an IDN look-alike or a longer name is
   another host). `httpx` and `urllib` must both read the URL that way.
@@ -1443,7 +1441,7 @@ once ([Spec 30](30_MOBILE_REMOTE.md) section 14).
 **The rules.** `LIV-R1` to `LIV-R5` (14.8) stay as they are. "Table" is a test over every case, "property"
 one over drawn cases, their number from `LOGIC_CASES`. The tests of `LIV-R7` to `LIV-R9` are in
 `tests/python/test_live_state.py`, those of `LIV-R6` and `LIV-R16` in `tests/cli/test_live_process.py`, those of
-`LIV-R11` to `LIV-R13` in `tests/logic/test_live_settle_rules.py`, and those of `LIV-R10`, `LIV-R14`, `LIV-R15` and
+`LIV-R11` and `LIV-R12` in `tests/logic/test_live_settle_rules.py`, and those of `LIV-R10`, `LIV-R14`, `LIV-R15` and
 `LIV-R19` in `tests/logic/test_live_session_rules.py`, and that of `LIV-R20` in
 `tests/python/test_live_alerts.py` ([Spec 43](43_LOGIC_PROOF.md) sections 3.8 and 3.11).
 
@@ -1456,7 +1454,6 @@ one over drawn cases, their number from `LOGIC_CASES`. The tests of `LIV-R7` to 
 | `LIV-R10` | No bar is decided while an order of the runner has no known result. | 5 orders sent, 5 known: the next bar is decided | 4 known, 1 `ORDER_UNKNOWN`: the next bar is decided | property with crashes, TLA+: `test_liv_r10_nothing_new_before_every_answer` | built, FINAL-5704 (#1208) |
 | `LIV-R11` | `not_at_venue` needs two answers "no such order", the first at least 90 s after the send journal line and the second at least 10 s after the first. An error is not an answer. | sent 10:00:00, "no such order" at 10:01:30 and 10:01:40: settled | answers at 10:00:20 and 10:00:30; or one answer and one timeout: settled | property: `test_liv_r11_absence_needs_two_late_answers` | built, FINAL-5702 (#1206) |
 | `LIV-R12` | Settling sends GET requests only. | 1 unknown order: 2 GET, 0 other requests | 1 POST or DELETE | property: `test_liv_r12_settling_only_reads` | built, FINAL-5702 (#1206) |
-| `LIV-R13` | A venue that keeps no client id is asked by content (symbol, side, quantity, price, not older than the send): 1 match is the order, 0 is "no such order", 2 or more is `unclear`. | BUY 100 at 25,000 sent; one unnamed order BUY 100 at 25,000 at the venue: found | two such orders: one of them is taken | table: `test_liv_r13_one_match_or_no_answer` | built, FINAL-5702 (#1206) |
 | `LIV-R14` | A `client_order_id` is handed to the venue at most once, over every wait, crash and comeback. | crash after order 3 of 5, comeback: ids 1 to 3 once each, ids 4 and 5 never, the next bar gets new ids | id 3 or id 4 is sent by the comeback | property with crashes, TLA+: `test_liv_r14_an_id_goes_out_once` | built, FINAL-5704 (#1208) |
 | `LIV-R15` | Only reads are repeated, and only before the bar is claimed. After a wait a bar is decided only when it is the newest and at most two intervals old. | bars of 1 h, bar 10:00, venue back at 10:25: decided once | venue back at 11:01 with bar 11:00 there: bar 10:00 decided; or a claimed bar decided again | property: `test_liv_r15_a_wait_never_decides_a_bar_late` | built, FINAL-5704 (#1208) |
 | `LIV-R16` | One account has one runner, however it was started, and the runner outlives the process that started it. | the starter's process group is killed: the runner decides the next bar | two starts at once: 2 runners; or the runner dies with the starter | two processes: `test_liv_r16_the_runner_outlives_its_starter` | built, FINAL-5703 (#1207) |
@@ -1467,6 +1464,10 @@ one over drawn cases, their number from `LOGIC_CASES`. The tests of `LIV-R7` to 
 | `LIV-R21` | On a venue without MARKET orders the session sends LIMIT at the bar's close, a BUY rounded up to the tick and a SELL down. The value at that price is within every cap. | close 25,040, tick 100, qty 100, cap 2,510,000: BUY LIMIT 25,100, value 2,510,000: sent | the same with cap 2,509,999: sent; or BUY at 25,000 | property: `test_liv_r21_the_price_and_the_cap` | planned, FINAL-5708 (#1212) |
 | `LIV-R22` | A new bar is decided only when every earlier order of the runner is final. An open one is cancelled once, and the bar is skipped when it is still open. | open BUY 100, cancel, `CANCELED`: position 0 is read, the bar is decided | cancel sent, order still `NEW`: the bar is decided | property: `test_liv_r22_no_order_rests_under_a_new_decision` | planned, FINAL-5708 (#1212) |
 | `LIV-R23` | Only a live session on a proved demo account uses this price. `live run` keeps its orders. | session on `dnse-sandbox`: LIMIT | `live run` on any account sends a LIMIT; or a live account does | table: `test_liv_r23_live_run_is_unchanged` | planned, FINAL-5708 (#1212) |
+
+`LIV-R13` was the rule for a venue that keeps no client id. It holds for the connector, which is a plugin:
+such a venue is asked by content (symbol, side, quantity, price, not older than the send), one match is the
+order, none is "no such order", and two or more is `unclear`.
 
 ### 14.10 Agents trade demo accounts by themselves (built, D-145)
 
@@ -1569,7 +1570,7 @@ raises `CONNECTOR_HALTED` (exit 1) with `details.reason = "orders_refused"` and
 
 1. The id has a row, and the class does not set `supports_orders` false. The capability is true when it
    is left out, and true gives no right.
-2. The class is the core's own for that id, or it is proved to be the package's.
+2. The class is proved to be the package's. Only a fake is served by a class of core, compared by identity.
 3. "demo": `require_demo_endpoint` (14.7) holds too, with demo-only mode on and off, and raises its own
    refusal. "after enable": the class serves the row's one environment, its URL is `https`, port 443, on
    a host the class declares, and a real order also needs `live_enabled` and a value within
@@ -1854,10 +1855,11 @@ may already call ([Spec 30](30_MOBILE_REMOTE.md) section 4.1), so no new command
 ### 15.6 What each venue's card builds
 
 - **In vth:**
-  - `vector_trading/connectors/venues/<venue>/` (`wire.py`, the base class, `sandbox.py`) and recorded fixtures;
   - its row of `venues.VENUES` set to `built`, and its live id in `KNOWN_LIVE` once the live connector ships;
+  - a row of the order table (14.11), reviewed on its own, before one of its connectors may order;
   - a source in `vector_trading/services/sources/<venue>.py` when the venue has public data;
   - a profile when no built profile fits (a US stock profile for `alpaca` and `ibkr`).
+- **In the plugin of the sandbox connector:** `wire.py`, the base class, the connector and recorded fixtures.
 - **In the connector package:** the live connector, which subclasses the same base, its fixtures and its venue notes.
 
 ### 15.7 Tests

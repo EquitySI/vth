@@ -1,9 +1,9 @@
 """An order keeps the core's id when its venue got a shorter one (Spec 33 sections 5.3 and 5.7).
 
-A ``vth live run`` id has 38 characters on ``binance-demo:main``. Binance takes 36, OKX 32 letters and
-digits, Bybit 36: each gets a shorter id. Every read here is asked in the process that sent the order
-and in a new one, after each change of the order. The connectors and the service are the real ones
-over the repository's venue mocks; the last tests run ``vth`` itself. No test opens a socket.
+A ``vth live run`` id has 38 characters on ``binance-demo:main``. A venue takes 36 or 32: each gets a
+shorter id. Every read here is asked in the process that sent the order and in a new one, after each
+change of the order. The service is the real one over a stand-in connector of each id and a stand-in
+venue; the last tests run ``vth`` itself. No test opens a socket.
 """
 
 from __future__ import annotations
@@ -25,6 +25,8 @@ from typing import Any
 import httpx
 import polars as pl
 import pytest
+from venue_double import CLASSES as DOUBLES
+from venue_double import CREDENTIALS, Exchange, write_site
 
 from vector_trading.connectors.errors import (
     ConnectorConfigError,
@@ -40,28 +42,10 @@ from vector_trading.connectors.models import (
     Side,
 )
 from vector_trading.connectors.service import ConnectorService
-from vector_trading.connectors.venues.binance import testing as binance
-from vector_trading.connectors.venues.binance.demo import BinanceDemo
-from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
-from vector_trading.connectors.venues.binance.wire import venue_client_order_id as binance_id
-from vector_trading.connectors.venues.bybit import testing as bybit
-from vector_trading.connectors.venues.bybit.links import order_link_id
-from vector_trading.connectors.venues.bybit.sandbox import BybitSandbox
-from vector_trading.connectors.venues.okx import testing as okx
-from vector_trading.connectors.venues.okx.sandbox import OkxSandbox
-from vector_trading.connectors.venues.okx.wire import venue_client_order_id as okx_id
 
 REPO = Path(__file__).resolve().parents[2]
-CLASSES: dict[str, Any] = {
-    "binance-demo": BinanceDemo,
-    "binance-sandbox": BinanceSandbox,
-    "okx-sandbox": OkxSandbox,
-    "bybit-sandbox": BybitSandbox,
-}
-VENUES = tuple(CLASSES)
-#: The venues whose id of an order does not hold the core's.
-SHORTENS = ("binance-demo", "binance-sandbox", "okx-sandbox")
-FILL_PATHS = ("/api/v3/myTrades", "/api/v5/trade/fills-history", "/v5/execution/list")
+VENUES = ("binance-demo", "binance-sandbox", "okx-sandbox", "bybit-sandbox")
+CLASSES: dict[str, Any] = {name: DOUBLES[name] for name in VENUES}
 
 
 def sync(func: Callable[..., Awaitable[None]]) -> Callable[..., None]:
@@ -82,13 +66,7 @@ def core_id(connector: str, length: int = 38, number: int = 0) -> str:
 
 def sent_as(connector: str, order_id: str) -> str:
     """The id that the venue gets for ``order_id``."""
-    if connector.startswith("binance"):
-        return binance_id(order_id)
-    if connector.startswith("okx"):
-        return okx_id(order_id)
-    link = order_link_id(connector, order_id)
-    assert link is not None
-    return link
+    return str(CLASSES[connector].sent_as(order_id))
 
 
 class Desk:
@@ -97,22 +75,10 @@ class Desk:
 
     def __init__(self, home: Path, connector: str, page: int = 100) -> None:
         self.home, self.connector, self.key = home, connector, f"{connector}:main"
-        self.kind = connector.split("-")[0]
         self.page = page
-        keys = {"api_key", "api_secret"}
-        made: Any = {"binance": binance, "okx": okx, "bybit": bybit}[self.kind]
-        self.fields = {name: getattr(made, name.upper()) for name in keys}
-        if self.kind == "okx":
-            self.fields["passphrase"] = okx.PASSPHRASE
-        self.mock: Any = {
-            "binance": binance.BinanceMock,
-            "okx": okx.OkxMock,
-            "bybit": bybit.BybitMock,
-        }[self.kind]()
-        if self.kind == "binance":
-            held = [{"asset": coin, "free": "9", "locked": "0"} for coin in ("BTC", "USDT")]
-            self.mock.account_body = {**self.mock.account_body, "balances": held}
-        self.symbol = "BTC-USDT" if self.kind == "okx" else "BTCUSDT"
+        self.fields = dict(CREDENTIALS)
+        self.mock = Exchange()
+        self.symbol = "BTCUSDT"
         self.paths: list[str] = []
         #: Changes the rows of the next answers that list fills.
         self.listed: Callable[[list[Any]], list[Any]] = lambda rows: rows
@@ -123,16 +89,9 @@ class Desk:
         answer: httpx.Response = self.mock.handler(request)
         if self.lost and request.method == "POST":
             raise httpx.ReadTimeout("no answer")
-        if request.url.path not in FILL_PATHS or answer.status_code != 200:
+        if request.url.path != "/fills" or answer.status_code != 200:
             return answer
-        body = answer.json()
-        if self.kind == "binance":
-            body = self.listed(body)
-        elif self.kind == "okx":
-            body["data"] = self.listed(body["data"])
-        else:
-            body["result"]["list"] = self.listed(body["result"]["list"])
-        return httpx.Response(200, json=body)
+        return httpx.Response(200, json={"fills": self.listed(answer.json()["fills"])})
 
     def service(self) -> ConnectorService:
         desk, real = self, CLASSES[self.connector]
@@ -145,7 +104,7 @@ class Desk:
 
         return ConnectorService(
             self.home,
-            clock=self.mock.client_clock,
+            clock=self.mock.clock,
             connectors={self.connector: Mocked},
             order_proof=lambda connector_id, cls: None,
         )
@@ -153,7 +112,7 @@ class Desk:
     def connector_alone(self) -> Any:
         config = ConnectorConfig(self.connector, "main", Environment.SANDBOX, fields=self.fields)
         http = httpx.AsyncClient(transport=httpx.MockTransport(self.handle))
-        return CLASSES[self.connector](config, http=http, clock=self.mock.client_clock)
+        return CLASSES[self.connector](config, http=http, clock=self.mock.clock)
 
     async def ready(self) -> ConnectorService:
         """The process that sends the orders, signed in and enabled."""
@@ -180,56 +139,15 @@ class Desk:
 
     def row(self, venue_id: str) -> dict[str, Any]:
         """The venue's own order ``venue_id``."""
-        name = {"binance": "clientOrderId", "okx": "clOrdId", "bybit": "orderLinkId"}[self.kind]
-        found: list[dict[str, Any]] = [
-            row for row in self.mock._orders.values() if row[name] == venue_id
-        ]
-        (row,) = found
-        return row
+        return self.mock.row(venue_id)
 
     def foreign(self, venue_id: str) -> str:
         """An open order that another program sent as ``venue_id``; the venue's number of it."""
-        if self.kind == "okx":
-            return str(self.mock.add_order(clOrdId=venue_id, sz="0.005"))
-        if self.kind == "bybit":
-            return str(self.mock.add_order(orderLinkId=venue_id, qty="0.005"))
-        return str(
-            self.mock.add_order(
-                symbol="BTCUSDT",
-                clientOrderId=venue_id,
-                side="BUY",
-                type="LIMIT",
-                timeInForce="GTC",
-                price="50000",
-                origQty="0.005",
-                executedQty="0",
-                cummulativeQuoteQty="0",
-                status="NEW",
-                time=self.mock.server_ms,
-                updateTime=self.mock.server_ms,
-            )
-        )
+        return self.mock.add_order(venue_id, limit_price="50000")
 
     def fill(self, venue_id: str, qty: str, price: str = "50000") -> None:
         """The venue fills ``qty`` of its order ``venue_id``."""
-        row, at = self.row(venue_id), Decimal(price)
-        size = {"binance": "origQty", "okx": "sz", "bybit": "qty"}[self.kind]
-        so_far = {"binance": "executedQty", "okx": "accFillSz", "bybit": "cumExecQty"}[self.kind]
-        part = {**row, size: qty}
-        done = Decimal(str(row[so_far])) + Decimal(qty)
-        whole = done == Decimal(row[size])
-        row[so_far] = str(done)
-        if self.kind == "binance":
-            self.mock._trade(part, at)
-            row["cummulativeQuoteQty"] = str(done * at)
-            row["status"] = "FILLED" if whole else "PARTIALLY_FILLED"
-        elif self.kind == "okx":
-            self.mock._add_fill(part, at)
-            row["avgPx"], row["state"] = price, "filled" if whole else "partially_filled"
-        else:
-            self.mock._execute(part, at)
-            row["avgPrice"] = price
-            row["orderStatus"] = "Filled" if whole else "PartiallyFilled"
+        self.mock.fill(venue_id, qty, price)
 
     # -- what this home shows --
 
@@ -301,10 +219,9 @@ async def test_an_order_keeps_its_id_in_every_process(
             assert [row["client_order_id"] for row in rows] == still_open
             assert [Decimal(row["filled_qty"]) for row in rows] == [Decimal(filled)] * len(rows)
             assert await desk.all_fills(service) == named
-            if desk.kind == "binance":
-                state = await service.find_order(desk.key, mine)
-                assert state is not None and state["client_order_id"] == mine
-                assert Decimal(state["filled_qty"]) == Decimal(filled)
+            state = await service.find_order(desk.key, mine)
+            assert state is not None and state["client_order_id"] == mine
+            assert Decimal(state["filled_qty"]) == Decimal(filled)
             assert desk.booked() == named
 
     await everywhere("0", [])
@@ -314,16 +231,6 @@ async def test_an_order_keeps_its_id_in_every_process(
     await everywhere("0.002", ["0.001", "0.001"])
     desk.fill(venue_id, "0.003")
     await everywhere("0.005", ["0.001", "0.001", "0.003"])
-
-
-def test_the_id_that_is_sent_stays_as_it_was() -> None:
-    """Binance gets an id of 36 characters as it is, and the longer ones as before."""
-    ids = [core_id("binance-demo", length) for length in (36, 37, 38)]
-    assert [binance_id(order_id) for order_id in ids] == [
-        ids[0],
-        "R4Y6QJ7XKVUZV5WE733AW7RMENPHDWDI",
-        "S7AP7WVYR4HKV7DCZGIUWGAT5RPRBOZ3",
-    ]
 
 
 @pytest.mark.parametrize("connector", VENUES)
@@ -381,7 +288,7 @@ async def test_the_cursor_of_an_earlier_read_goes_on(tmp_path: Path, connector: 
     assert [qty for _, qty in desk.booked()] == ["0.001", "0.002"]
 
 
-@pytest.mark.parametrize("connector", SHORTENS)
+@pytest.mark.parametrize("connector", VENUES)
 @sync
 async def test_an_order_without_an_answer_has_its_name(tmp_path: Path, connector: str) -> None:
     """Only the send journal has it: the answer was lost, or the sender is still waiting for it."""
@@ -411,7 +318,6 @@ async def test_the_order_of_another_program_stays_as_the_venue_names_it(
     sender, mine = await desk.ready(), core_id(connector)
     await desk.submit(sender, mine)
     looks_shortened = sent_as("binance-demo", "x" * 40)
-    # OKX and Binance show an empty id for an order that was sent without one.
     numbers = [desk.foreign(name) for name in ("web7f31", looks_shortened, "")]
     names = ["web7f31", looks_shortened, numbers[2]]
     for name, qty in (("web7f31", "0.001"), (looks_shortened, "0.002"), ("", "0.003")):
@@ -419,39 +325,31 @@ async def test_the_order_of_another_program_stays_as_the_venue_names_it(
     desk.fill(sent_as(connector, mine), "0.004")
     expected = [*zip(names, ("0.001", "0.002", "0.003"), strict=True), (mine, "0.004")]
     for service in (sender, desk.service(), desk.service()):
-        if desk.kind != "bybit":
-            assert sorted(await desk.open_ids(service)) == sorted(expected)
+        assert sorted(await desk.open_ids(service)) == sorted(expected)
         assert await desk.all_fills(service) == expected
     assert desk.booked() == expected
 
 
 @pytest.mark.parametrize("shown", ["left out", None, "", " "])
-@pytest.mark.parametrize("connector", SHORTENS)
+@pytest.mark.parametrize("connector", VENUES)
 @sync
 async def test_an_old_order_that_lost_its_client_id_keeps_its_fill(
     tmp_path: Path, connector: str, shown: str | None
 ) -> None:
-    """The order is over, so no list of open orders names it. Binance is asked for the order, OKX
-    has the id in the fill itself: without one, the fill shows the venue's number of the order."""
+    """The order is over, so no list of open orders names it. The fill itself has the id: without one, the fill shows the venue's number of the order."""
     desk = Desk(tmp_path, connector)
     await desk.ready()
     number = desk.foreign("old")
     desk.fill("old", "0.005")
-    name = "clientOrderId" if desk.kind == "binance" else "clOrdId"
-    find = getattr(desk.mock, "_find", None)
+    name = "client_order_id"
 
     def without(row: dict[str, Any]) -> dict[str, Any]:
         rest = {key: value for key, value in row.items() if key != name}
         return rest if shown == "left out" else {**rest, name: shown}
 
-    if find is None:
-        desk.listed = lambda rows: [without(row) for row in rows]
-    else:
-        desk.mock._find = lambda params: without(find(params))
+    desk.listed = lambda rows: [without(row) for row in rows]
     for _ in range(2):
-        desk.paths.clear()
         assert await desk.all_fills(desk.service()) == [(number, "0.005")]
-        assert ("GET /api/v3/order" in desk.paths) == (desk.kind == "binance")
     assert desk.booked() == [(number, "0.005")]
 
 
@@ -459,10 +357,10 @@ async def test_an_old_order_that_lost_its_client_id_keeps_its_fill(
 @pytest.mark.parametrize("turned", [False, True])
 @sync
 async def test_an_id_that_two_orders_share_is_shown_as_it_is(
-    tmp_path: Path, connector: str, turned: bool, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, connector: str, turned: bool
 ) -> None:
     """The second core id is the shortened id of the first. No answer of the venue tells which of
-    the two an order is: neither is picked, its fill is kept, and the log says so."""
+    the two an order is: neither is picked, and its fill is kept."""
     desk = Desk(tmp_path, connector)
     long = core_id(connector)
     shared = sent_as(connector, long)
@@ -475,18 +373,16 @@ async def test_an_id_that_two_orders_share_is_shown_as_it_is(
     lines = [other, line] if turned else [line, other]
     journal.write_text("".join(json.dumps(row) + "\n" for row in lines))
     desk.fill(shared, "0.001")
-    with caplog.at_level(logging.WARNING):
-        for service in (desk.service(), sender, desk.service()):
-            assert await desk.open_ids(service) == [(shared, "0.001")]
-            assert await desk.all_fills(service) == [(shared, "0.001")]
-    assert "two orders share one id at the venue" in caplog.text
+    for service in (desk.service(), sender, desk.service()):
+        assert await desk.open_ids(service) == [(shared, "0.001")]
+        assert await desk.all_fills(service) == [(shared, "0.001")]
     assert desk.booked() == [(shared, "0.001")]
 
 
 # -- fills that are stored already ------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("connector", SHORTENS)
+@pytest.mark.parametrize("connector", VENUES)
 @sync
 async def test_a_fill_stored_under_the_venues_id_is_not_booked_again(
     tmp_path: Path, connector: str
@@ -514,7 +410,7 @@ async def test_a_fill_stored_under_the_venues_id_is_not_booked_again(
     assert ([row["client_order_id"] for row in rows], unreadable) == ([short, short], 0)
 
 
-@pytest.mark.parametrize("connector", SHORTENS)
+@pytest.mark.parametrize("connector", VENUES)
 @sync
 async def test_the_files_of_an_older_home_are_read(tmp_path: Path, connector: str) -> None:
     """A home from before the send journal: an audit row without ``actor`` and one stored fill."""
@@ -561,10 +457,7 @@ async def test_pages_with_repeated_and_turned_rows_give_each_fill_once(
     for number in range(5):
         expected.append((ids[number % 2], f"0.00{number % 2 + 1}"))
         desk.fill(sent_as(connector, expected[-1][0]), expected[-1][1])
-    rows = venue_rows(desk)
-    for row in rows:
-        for name in {"time", "ts", "fillTime", "execTime"} & set(row):
-            row[name] = rows[0][name]
+    assert len({row["at"] for row in desk.mock.fills}) == 1
     for listed in (
         lambda rows: rows,
         lambda rows: rows + rows,
@@ -577,76 +470,7 @@ async def test_pages_with_repeated_and_turned_rows_give_each_fill_once(
         assert desk.booked() == expected
 
 
-def venue_rows(desk: Desk) -> list[dict[str, Any]]:
-    """The fills as the venue keeps them."""
-    rows: list[dict[str, Any]] = (
-        desk.mock._trades["BTCUSDT"] if desk.kind == "binance" else desk.mock._fills
-    )
-    return rows
-
-
-@sync
-async def test_binance_does_not_give_a_trade_before_the_cursor_again(tmp_path: Path) -> None:
-    desk = Desk(tmp_path, "binance-demo")
-    mine = core_id("binance-demo")
-    await desk.submit(await desk.ready(), mine)
-    desk.fill(sent_as("binance-demo", mine), "0.001")
-    first = await desk.service().fills(desk.key)
-    desk.fill(sent_as("binance-demo", mine), "0.002")
-    everything = list(venue_rows(desk))
-    desk.listed = lambda rows: everything
-    page = await desk.service().fills(desk.key, first["cursor"])
-    assert [fill["qty"] for fill in page["fills"]] == ["0.002"]
-
-
-@pytest.mark.parametrize("turned", [False, True])
-@pytest.mark.parametrize("size", [1, 2, 3, 4])
-@sync
-async def test_binance_gives_the_trades_of_two_symbols_by_time(
-    tmp_path: Path, size: int, turned: bool
-) -> None:
-    """Each symbol counts its trades by itself: the numbers of one say nothing about the time of the
-    other. The order is time, then symbol, then number, on both sides of each cut."""
-    desk = Desk(tmp_path, "binance-demo", page=size)
-    held = [{"asset": coin, "free": "9", "locked": "0"} for coin in ("BTC", "ETH", "USDT")]
-    desk.mock.account_body = {**desk.mock.account_body, "balances": held}
-    await desk.ready()
-    trades = [  # the order they are given in: symbol, number, milliseconds
-        ("BTCUSDT", 900, 1),
-        ("ETHUSDT", 5, 2),
-        ("BTCUSDT", 901, 3),
-        ("BTCUSDT", 902, 3),
-        ("ETHUSDT", 6, 3),
-        ("ETHUSDT", 7, 4),
-    ]
-    for symbol, number, at in trades:
-        order = {"symbol": symbol, "orderId": number, "origQty": "0.001", "side": "BUY"}
-        desk.mock._next_trade = number
-        desk.mock._trade(order, Decimal("50000"))
-        desk.mock._trades[symbol][-1]["time"] = desk.mock.server_ms + at
-    if turned:
-        desk.listed = lambda rows: rows[::-1]
-    expected = [f"{symbol}:{number}" for symbol, number, _ in trades]
-    cursor, found = None, []
-    for start in range(0, len(expected), size):
-        page = await desk.service().fills(desk.key, cursor)
-        assert [fill["fill_id"] for fill in page["fills"]] == expected[start : start + size]
-        found += [fill["fill_id"] for fill in page["fills"]]
-        cursor = page["cursor"]
-    assert found == expected
-    assert (await desk.service().fills(desk.key, cursor))["fills"] == []
-    rows, unreadable = desk.service().fill_journal(desk.key).read()
-    assert sorted(row["fill_id"] for row in rows) == sorted(expected) and unreadable == 0
-    assert len(desk.booked()) == len(expected)
-
-
 # -- amounts ----------------------------------------------------------------------------------------
-
-AMOUNTS = {
-    "binance": ("qty", "price", "commission"),
-    "okx": ("fillSz", "fillPx", "fee"),
-    "bybit": ("execQty", "execPrice", "execFee"),
-}
 
 
 def with_amount(name: str, amount: str, rows: list[Any]) -> list[Any]:
@@ -664,7 +488,7 @@ async def test_an_amount_that_is_no_number_is_never_booked(
     mine = core_id(connector)
     await desk.submit(await desk.ready(), mine)
     desk.fill(sent_as(connector, mine), "0.001")
-    for name in AMOUNTS[desk.kind]:
+    for name in ("qty", "price", "fee"):
         desk.listed = functools.partial(with_amount, name, bad)
         with pytest.raises(VenueUnavailable):
             await desk.service().fills(desk.key)
@@ -680,8 +504,7 @@ async def test_amounts_are_kept_to_the_last_digit(tmp_path: Path, connector: str
     mine = core_id(connector)
     await desk.submit(await desk.ready(), mine)
     desk.fill(sent_as(connector, mine), "0.001")
-    qty, price, _ = AMOUNTS[desk.kind]
-    exact = {qty: "0.000123456789012345678", price: "49999.123456789012345678901"}
+    exact = {"qty": "0.000123456789012345678", "price": "49999.123456789012345678901"}
     desk.listed = lambda rows: [{**row, **exact} for row in rows]
     (fill,) = (await desk.service().fills(desk.key))["fills"]
     (kept,), _ = desk.service().fill_journal(desk.key).read()
@@ -692,7 +515,7 @@ async def test_amounts_are_kept_to_the_last_digit(tmp_path: Path, connector: str
 # -- names are only names ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("connector", SHORTENS)
+@pytest.mark.parametrize("connector", VENUES)
 @pytest.mark.parametrize("damaged", ["sends", "orders", "both"])
 @sync
 async def test_a_damaged_file_stops_no_read_and_no_cancel(
@@ -741,7 +564,7 @@ async def test_a_line_whose_order_is_not_known_gives_no_name(tmp_path: Path) -> 
     assert names == [sent_as("binance-demo", ids[0]), sent_as("binance-demo", ids[1]), ids[2]]
 
 
-@pytest.mark.parametrize("connector", SHORTENS)
+@pytest.mark.parametrize("connector", VENUES)
 @sync
 async def test_the_names_cost_no_request(tmp_path: Path, connector: str) -> None:
     """A new process asks the venue the same questions with the names as without them."""
@@ -762,18 +585,6 @@ async def test_the_names_cost_no_request(tmp_path: Path, connector: str) -> None
         before.setattr(ConnectorService, "_remember_orders", lambda *given: None)
         without = await asked()
     assert await asked() == without
-
-
-@pytest.mark.parametrize("connector", SHORTENS)
-def test_a_connector_learns_names_and_nothing_else(connector: str) -> None:
-    """A symbol of an old order is not asked for: that would be a new request."""
-    made = CLASSES[connector](ConnectorConfig(connector, "main", Environment.SANDBOX))
-    mine = core_id(connector)
-    order = OrderRequest(mine, "BTCUSDT", Side.BUY, OrderType.MARKET, Decimal(1))
-    made.remember_orders({mine: ("", order)})
-    made.remember_orders({mine: ("7", order)})  # told again before each read
-    assert made._core_id(sent_as(connector, mine)) == mine
-    assert made._symbols_seen == set()
 
 
 # -- the messages -----------------------------------------------------------------------------------
@@ -826,41 +637,6 @@ from vector_trading import DataFrame, Series, register_alpha
 def steady(df: DataFrame, weight: float = 0.1) -> Series:
     return (df["close"] > 0) * weight
 '''
-#: Python loads this module at the start of every ``vth`` process of the test: below ``httpx`` the
-#: venue's mock answers in place of the network, and its orders and trades are in one shared file.
-STAND_IN_VENUE = """
-import json
-import os
-import time
-
-import httpx
-
-
-async def answer(self, request):
-    from vector_trading.connectors.venues.binance.testing import BinanceMock
-
-    mock = BinanceMock()
-    if os.path.exists(@BOOK@):
-        with open(@BOOK@, encoding="utf-8") as book:
-            kept = json.load(book)
-        mock._orders = {int(number): row for number, row in kept["orders"].items()}
-        mock._trades = kept["trades"]
-        mock._next_order, mock._next_trade = kept["next"]
-    coins = ["USDT"] + (["BTC"] if mock._trades else [])
-    held = [{"asset": coin, "free": "100000.0", "locked": "0.0"} for coin in coins]
-    mock.account_body = {**mock.account_body, "balances": held}
-    mock.server_ms = int(time.time() * 1000)
-    answered = mock.handler(request)
-    with open(@BOOK@, "w", encoding="utf-8") as book:
-        following = [mock._next_order, mock._next_trade]
-        json.dump({"orders": mock._orders, "trades": mock._trades, "next": following}, book)
-    with open(@WIRE@, "a", encoding="utf-8") as wire:
-        wire.write(f"{request.method} {request.url.host} {request.url.path}\\n")
-    return answered
-
-
-httpx.AsyncHTTPTransport.handle_async_request = answer
-"""
 
 
 class Person:
@@ -868,11 +644,7 @@ class Person:
 
     def __init__(self, folder: Path) -> None:
         self.home, self.wire, self.book = folder / "home", folder / "wire.txt", folder / "book.json"
-        site = folder / "site"
-        site.mkdir()
-        text = STAND_IN_VENUE.replace("@BOOK@", repr(str(self.book)))
-        (site / "sitecustomize.py").write_text(text.replace("@WIRE@", repr(str(self.wire))))
-        self.paths = os.pathsep.join([str(site), str(REPO)])
+        self.paths = write_site(folder / "site", self.book, self.wire, "binance-demo")
         for name in ("data", "alphas"):
             (self.home / name).mkdir(parents=True)
         (self.home / "alphas" / "steady.py").write_text(ALPHA)
@@ -902,9 +674,9 @@ class Person:
 
 def test_a_live_run_order_is_the_same_order_in_the_next_vth(tmp_path: Path) -> None:
     """``vth live run --live`` fills an order; other ``vth`` processes show it under its own id with
-    its quantity and price, also when an earlier release stored the fill under Binance's id."""
+    its quantity and price, also when an earlier release stored the fill under the venue's id."""
     person = Person(tmp_path)
-    keys = json.dumps({"api_key": binance.API_KEY, "api_secret": binance.API_SECRET})
+    keys = json.dumps(CREDENTIALS)
     person.vth(
         "connectors", "add", "binance-demo", "--account", "main", "--env", "sandbox",
         "--fields-file", "-", given=keys,
@@ -921,7 +693,7 @@ def test_a_live_run_order_is_the_same_order_in_the_next_vth(tmp_path: Path) -> N
     mine = sent["client_order_id"]
     assert (sent["status"], len(mine)) == ("FILLED", 38), ran
     (order,) = json.loads(person.book.read_text())["orders"].values()
-    assert order["clientOrderId"] == binance_id(mine) != mine
+    assert order["client_order_id"] == sent_as("binance-demo", mine) != mine
 
     def shown() -> dict[str, Any]:
         orders = person.vth("connectors", "orders", DEMO)
@@ -930,14 +702,14 @@ def test_a_live_run_order_is_the_same_order_in_the_next_vth(tmp_path: Path) -> N
         assert [fill["client_order_id"] for fill in fills] == [mine]
         return orders_page(orders["history"], fills)
 
-    (trade,) = json.loads(person.book.read_text())["trades"]["BTCUSDT"]
-    expected = {mine: (Decimal(order["origQty"]), trade["price"])}
+    (trade,) = json.loads(person.book.read_text())["fills"]
+    expected = {mine: (Decimal(order["qty"]), trade["price"])}
     assert shown() == expected
     path = person.fills_file()
     (line,) = path.read_text().splitlines()
     assert json.loads(line)["client_order_id"] == mine
 
-    earlier = line.replace(mine, binance_id(mine)) + "\n"
+    earlier = line.replace(mine, sent_as("binance-demo", mine)) + "\n"
     path.write_text(earlier)
     path.with_name(path.name.replace(".jsonl", ".state.json")).unlink()
     assert shown() == expected
@@ -947,4 +719,4 @@ def test_a_live_run_order_is_the_same_order_in_the_next_vth(tmp_path: Path) -> N
     hosts = {line.split()[1] for line in person.wire.read_text().splitlines()}
     assert hosts == {"demo-api.binance.com"}
     writes = [line for line in person.wire.read_text().splitlines() if not line.startswith("GET")]
-    assert writes == ["POST demo-api.binance.com /api/v3/order"]
+    assert writes == ["POST demo-api.binance.com /order"]

@@ -29,5 +29,6 @@ suite red, so they are review items instead of tags:
 - **An override of the flow** (a half that differs) has to be exercised by that half's own test.
   The template has no override, so there is no line to delete; a real venue's review asks for the
   test that turns red when the override's body is mutated.
-- **No second copy of the mapping in the external package**: the live half imports the core base
-  and defines no sealed name. Behaviour 27 checks it; a template line cannot express absence.
+- **The two plugins of a venue carry the same `_<venue>/` folder**: each defines the mapping once,
+  and behaviour 27 checks each. That the two copies are equal is a check of the repository that holds
+  both; a template line cannot express it.

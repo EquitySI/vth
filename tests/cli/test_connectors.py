@@ -9,18 +9,16 @@ import re
 import shutil
 import subprocess
 import sys
-import threading
-import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import httpx
 import pytest
 from python.order_double import InstalledPackage, Recording, no_sockets, order_double
+from python.venue_double import API_KEY, API_SECRET, CLASSES, CODE, Exchange, serve, write_site
 
 from vector_trading.cli import runner
 from vector_trading.cli.commands import connectors as cli
@@ -37,7 +35,6 @@ from vector_trading.connectors.models import (
 )
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.connectors.venues import VENUES
-from vector_trading.connectors.venues.dnse import testing as dnse_testing
 from vector_trading.errors import ConfigError
 from vector_trading.services.alerts import AlertStore
 
@@ -165,6 +162,15 @@ def submit(pbt: Pbt, *extra: str, order: dict[str, Any] | None = None) -> Out:
 # -- discovery ------------------------------------------------------------------------------------
 
 
+@pytest.fixture
+def binance_plugin(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The plugin of ``binance-sandbox`` is installed."""
+    serve(monkeypatch, CLASSES["binance-sandbox"])
+    registry.clear()
+    yield
+    registry.clear()
+
+
 def test_list_needs_no_connector_directory_and_creates_nothing(pbt: Pbt, home: Path) -> None:
     before = sorted(home.rglob("*"))
     out = pbt("connectors", "list", "--json")
@@ -173,26 +179,20 @@ def test_list_needs_no_connector_directory_and_creates_nothing(pbt: Pbt, home: P
     rows = {item["id"]: item for item in data["connectors"]}
     assert list(rows) == [
         "binance",
-        "binance-demo",
-        "binance-sandbox",
         "bybit",
-        "bybit-sandbox",
         "dnse",
-        "dnse-sandbox",
         "fake",
         "fake-otp",
         "fake-shared",
         "okx",
-        "okx-sandbox",
         "ssi",
     ]
     assert {
         name: (row["kind"], row["venue"], row["installed"], row["install"])
         for name, row in rows.items()
-        if name in ("binance", "binance-sandbox", "fake")
+        if name in ("binance", "fake")
     } == {
         "binance": ("live", "binance", False, "vector-trading-connectors"),
-        "binance-sandbox": ("sandbox", "binance", True, None),
         "fake": ("test", "fake", True, None),
     }
     assert not (home / "connectors").exists()
@@ -214,22 +214,25 @@ def test_show_renders_every_descriptor_and_refuses_an_unknown_id(pbt: Pbt) -> No
     error = failed(pbt("connectors", "show", "nope", "--json"), "CONNECTOR_NOT_FOUND", 1)
     assert error["details"]["known"] == [
         "binance",
-        "binance-demo",
-        "binance-sandbox",
         "bybit",
-        "bybit-sandbox",
         "dnse",
-        "dnse-sandbox",
         "fake",
         "fake-otp",
         "fake-shared",
         "okx",
-        "okx-sandbox",
         "ssi",
     ]
 
 
-def test_show_says_kind_venue_and_what_to_install(pbt: Pbt) -> None:
+def test_the_connector_of_a_plugin_is_in_the_list(pbt: Pbt, binance_plugin: None) -> None:
+    rows = {row["id"]: row for row in ok(pbt("connectors", "list", "--json"))["connectors"]}
+    shown = {name: rows["binance-sandbox"][name] for name in ("kind", "venue", "installed")}
+    assert shown == {"kind": "sandbox", "venue": "binance", "installed": True}
+    assert rows["binance-sandbox"]["install"] is None
+    assert "binance-demo" not in rows
+
+
+def test_show_says_kind_venue_and_what_to_install(pbt: Pbt, binance_plugin: None) -> None:
     for connector_id, expected in (
         ("binance-sandbox", ("sandbox", "binance", True, None)),
         ("binance", ("live", "binance", False, "vector-trading-connectors")),
@@ -246,7 +249,7 @@ def test_show_says_kind_venue_and_what_to_install(pbt: Pbt) -> None:
 # -- one id, one environment ----------------------------------------------------------------------
 
 
-def test_add_takes_the_connectors_environment_without_env(pbt: Pbt) -> None:
+def test_add_takes_the_connectors_environment_without_env(pbt: Pbt, binance_plugin: None) -> None:
     for connector_id in ("binance-sandbox", "fake"):
         out = pbt(
             "connectors", "add", connector_id, "--account", "main",
@@ -264,7 +267,7 @@ def test_add_takes_the_connectors_environment_without_env(pbt: Pbt) -> None:
     ],
 )
 def test_add_refuses_an_env_that_disagrees(
-    pbt: Pbt, home: Path, connector_id: str, env: str, use: str
+    pbt: Pbt, home: Path, binance_plugin: None, connector_id: str, env: str, use: str
 ) -> None:
     out = pbt(
         "connectors", "add", connector_id, "--account", "main", "--env", env,
@@ -275,11 +278,11 @@ def test_add_refuses_an_env_that_disagrees(
     assert ok(pbt("connectors", "accounts", "--json"))["accounts"] == []
 
 
-def _old_binance_account(home: Path) -> None:
-    """An account document as the release before the split wrote it: the venue id, SANDBOX."""
+def _kept_account(home: Path, connector: str) -> None:
+    """The document of an account that an earlier release made."""
     FileStore(home / "connectors").save(
         AccountDocument(
-            connector="binance",
+            connector=connector,
             account="main",
             environment=Environment.SANDBOX,
             created_at=datetime(2026, 11, 1, tzinfo=UTC),
@@ -289,8 +292,10 @@ def _old_binance_account(home: Path) -> None:
     )
 
 
-def test_an_old_account_keeps_working_and_doctor_calls_it_legacy(pbt: Pbt, home: Path) -> None:
-    _old_binance_account(home)
+def test_an_old_account_keeps_working_and_doctor_calls_it_legacy(
+    pbt: Pbt, home: Path, binance_plugin: None
+) -> None:
+    _kept_account(home, "binance")  # the release before the split: the venue id, SANDBOX
     accounts = ok(pbt("connectors", "accounts", "--json"))["accounts"]
     assert [item["key"] for item in accounts] == ["binance:main"]
     checks = one_document(pbt("connectors", "doctor", "binance:main", "--json"))["data"]["checks"]
@@ -1013,7 +1018,7 @@ def test_a_symbol_held_in_two_currencies_is_never_summed_across_them() -> None:
     ]
 
 
-def test_venues_count_the_accounts_of_a_venue(pbt: Pbt) -> None:
+def test_venues_count_the_accounts_of_a_venue(pbt: Pbt, binance_plugin: None) -> None:
     add_account(pbt, "binance-sandbox:t1")
     rows = {row["venue"]: row for row in ok(pbt("connectors", "venues", "--json"))["venues"]}
     binance = rows["binance"]
@@ -1240,31 +1245,6 @@ def test_halt_then_resume_after_the_move_is_done(pbt: Pbt, home: Path) -> None:
 
 DNSE = "dnse-sandbox:main"
 
-#: Loaded by every ``vth`` process of these tests (``PYTHONPATH``). It replaces the socket below
-#: ``httpx``, so the connector, its base URL and the demo guard are the shipped ones: a request to
-#: DNSE's sandbox host goes to the stand-in on this machine, any other host is refused.
-STAND_IN_SEAM = """\
-import http.client, os
-import httpx
-
-async def handle(self, request):
-    if (request.url.scheme, request.url.host) != ("https", "sb-openapi.dnse.com.vn"):
-        raise httpx.ConnectError(f"the test reaches no host {request.url.host}")
-    there = http.client.HTTPConnection("127.0.0.1", int(os.environ["STAND_IN_PORT"]), timeout=30)
-    try:
-        there.request(
-            request.method, request.url.raw_path.decode(), await request.aread() or None,
-            dict(request.headers),
-        )
-        answer = there.getresponse()
-        return httpx.Response(answer.status, headers=answer.getheaders(), content=answer.read())
-    finally:
-        there.close()
-
-httpx.AsyncHTTPTransport.handle_async_request = handle
-"""
-
-
 # A person at a terminal: runs argv[2:] on a new pseudo-terminal and types the next answer of the
 # JSON list argv[1] each time its prompt shows whole (it ends in ": "; a hidden answer typed before
 # that is dropped, as the terminal turns its echo off). Prints all that the terminal showed.
@@ -1291,82 +1271,58 @@ sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
 """
 
 
-class SandboxDesk(dnse_testing.DnseMock):
-    """DNSE's sandbox as the live test saw it, on the real clock.
+class Desk:
+    """The stand-in venue of these processes: its state and its requests are files between them."""
 
-    A buy at 23,000 or more is filled five seconds after it was placed; a lower one rests.
-    """
+    def __init__(self, folder: Path) -> None:
+        self.book, self.wire = folder / "book.json", folder / "wire"
+        self.paths = write_site(folder / "site", self.book, self.wire, "dnse-sandbox", fills=True)
 
-    FILL_AFTER = timedelta(seconds=5)
+    @property
+    def venue(self) -> Exchange:
+        found = Exchange(lambda: datetime.now(UTC), coded=True)
+        if self.book.exists():
+            found.load(self.book)
+        return found
 
-    def __init__(self) -> None:
-        super().__init__(cast("Any", lambda: datetime.now(UTC)), as_seen=True)
-        self.lock = threading.Lock()
+    def limit_next(self, method: str) -> None:
+        venue = self.venue
+        venue.inject("limited", method)
+        venue.save(self.book)
 
-    def answer(self, request: httpx.Request) -> httpx.Response:
-        with self.lock:
-            for number, row in list(self._orders.items()):
-                placed = datetime.fromisoformat(row["createdDate"])
-                due = row["orderStatus"] == "PendingNew" and row["price"] >= 23000
-                if due and datetime.now(UTC) - placed >= self.FILL_AFTER:
-                    self.fill(number)
-            return self.handler(request)
+    @property
+    def requests(self) -> list[str]:
+        return self.wire.read_text("utf-8").splitlines() if self.wire.exists() else []
 
+    @property
+    def sent(self) -> int:
+        """The orders that were sent."""
+        return sum(line.startswith("POST ") and line.endswith("/order") for line in self.requests)
 
-@pytest.fixture
-def desk() -> Iterator[tuple[SandboxDesk, int]]:
-    """The stand-in, listening on a free port of the loopback interface."""
-    venue = SandboxDesk()
-
-    class Handler(BaseHTTPRequestHandler):
-        def respond(self) -> None:
-            size = int(self.headers.get("content-length") or 0)
-            reply = venue.answer(
-                httpx.Request(
-                    self.command,
-                    f"https://{self.headers['host']}{self.path}",
-                    headers=dict(self.headers.items()),
-                    content=self.rfile.read(size),
-                )
-            )
-            self.send_response_only(reply.status_code)
-            for name, value in reply.headers.items():
-                if name.lower() != "content-length":
-                    self.send_header(name, value)
-            self.send_header("content-length", str(len(reply.content)))
-            self.end_headers()
-            self.wfile.write(reply.content)
-
-        do_GET = do_POST = do_DELETE = respond
-
-        def log_message(self, *args: object) -> None:
-            return
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    yield venue, server.server_address[1]
-    server.shutdown()
-    server.server_close()
-    thread.join(timeout=10)
+    @property
+    def sign_ins(self) -> tuple[int, int]:
+        """The codes that were sent and the sessions that were made."""
+        return self.venue.codes_sent, len(self.venue.sessions)
 
 
 @pytest.fixture
-def step(home: Path, tmp_path_factory: pytest.TempPathFactory, desk: Any) -> Pbt:
+def desk(tmp_path_factory: pytest.TempPathFactory) -> Desk:
+    return Desk(tmp_path_factory.mktemp("desk"))
+
+
+@pytest.fixture
+def step(home: Path, desk: Desk) -> Pbt:
     """One ``vth`` process in ``home`` against the stand-in: ``input`` on a pipe, or typed on a
     terminal of its own that answers the prompts of ``typed`` in turn."""
     from tests.cli.conftest import Out as Result
 
-    seam = tmp_path_factory.mktemp("seam")
-    (seam / "sitecustomize.py").write_text(STAND_IN_SEAM)
     vth = str(Path(sys.executable).parent / "vth")
 
     def run(*args: str, input: str = "", typed: Any = None, run_id: str | None = None) -> Result:
         environ = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
         environ |= {
             "HOME": str(home),
-            "PYTHONPATH": str(seam),
-            "STAND_IN_PORT": str(desk[1]),
+            "PYTHONPATH": desk.paths,
             **({} if run_id is None else {"VT_RUN_ID": run_id}),
         }
         person = [] if typed is None else [sys.executable, "-c", TYPIST, json.dumps(typed)]
@@ -1378,77 +1334,68 @@ def step(home: Path, tmp_path_factory: pytest.TempPathFactory, desk: Any) -> Pbt
             input=input,
             timeout=600,
         )
-        assert dnse_testing.TOKEN not in done.stdout + done.stderr
-        assert dnse_testing.API_SECRET not in done.stdout + done.stderr
+        assert "desk-session-" not in done.stdout + done.stderr
+        assert API_SECRET not in done.stdout + done.stderr
         return Result(done.returncode, done.stdout, done.stderr)
 
     return run
 
 
 def test_dnse_sandbox_from_the_sign_in_to_a_holding_each_step_its_own_process(
-    step: Pbt, home: Path, desk: tuple[SandboxDesk, int]
+    step: Pbt, home: Path, desk: Desk
 ) -> None:
-    venue, _ = desk
-    keys = json.dumps({"api_key": dnse_testing.API_KEY, "api_secret": dnse_testing.API_SECRET})
-    # 200 shares of VNM at 20,000 rest below the market; at 23,500 the desk fills them.
-    order = {"symbol": "VNM", "side": "BUY", "type": "LIMIT", "tif": "DAY", "qty": "200"}
+    keys = json.dumps({"api_key": API_KEY, "api_secret": API_SECRET})
+    # 200 shares of HPG at 20,000 rest below the market; at 25,000 the venue fills them.
+    order = {"symbol": "HPG", "side": "BUY", "type": "LIMIT", "tif": "DAY", "qty": "200"}
     rests = json.dumps({**order, "client_order_id": "rests", "limit_price": "20000"})
-    fills_at_once = json.dumps({**order, "client_order_id": "fills", "limit_price": "23500"})
+    fills_at_once = json.dumps({**order, "client_order_id": "fills", "limit_price": "25000"})
     submit = ("connectors", "submit", DNSE, "--order", "-", "--json")
 
     add = ("connectors", "add", "dnse-sandbox", "--account", "main", "--env", "sandbox")
     ok(step(*add, "--fields-file", "-", "--json", input=keys))
 
-    # Sign in: without a code the exit code is 6; a person at a terminal asks for the email with
+    # Sign in: without a code the exit code is 6; a person at a terminal asks for the mail with
     # an empty code, then types the code it brought.
     assert waiting(step("connectors", "auth", DNSE, "--json"))["step"]["id"] == "otp"
-    assert (venue.emails_sent, venue.tokens_minted) == (0, 0)
-    answers = [["OTP method", ""], ["One-time code", ""]]
-    answers += [["OTP method", ""], ["One-time code", dnse_testing.OTP_CODE]]
+    assert desk.sign_ins == (0, 0)
+    answers = [["Method", ""], ["Code", ""], ["Method", ""], ["Code", CODE]]
     signed_in = step("connectors", "auth", DNSE, typed=answers)
     assert signed_in.code == 0, signed_in.stdout
-    assert dnse_testing.OTP_CODE not in signed_in.stdout  # typed without an echo
-    assert (venue.emails_sent, venue.tokens_minted) == (1, 1)
+    assert CODE not in signed_in.stdout  # typed without an echo
+    assert desk.sign_ins == (1, 1)
 
     # Every later step is a new process that uses the stored token: no second sign-in.
     cap = ("--max-order-value", "10000000", "--caps-currency", "VND")
     ok(step("connectors", "enable", DNSE, *cap, "--json"))
     dry = ok(step(*submit, input=rests))
-    assert dry["dry_run"] is True and venue.writes == 0
-    band = next(check for check in dry["risk"]["checks"] if check["name"] == "price_band")
-    assert band["ok"] is True
-    assert "price band not checked: the sandbox has no market data" in band["detail"]
-
+    assert dry["dry_run"] is True and desk.sent == 0
     ok(step(*submit, "--live", input=rests))
-    assert venue.writes == 1
+    assert desk.sent == 1
     (resting,) = ok(step("connectors", "orders", DNSE, "--open", "--json"))["open_orders"]
     assert (resting["client_order_id"], resting["filled_qty"]) == ("rests", "0")
     ok(step("connectors", "cancel", DNSE, "--client-order-id", "rests", "--json"))
-    assert venue.order(resting["venue_order_id"])["orderStatus"] == "Canceled"
+    assert desk.venue.row(resting["venue_order_id"])["status"] == "CANCELED"
 
     ok(step(*submit, "--live", input=fills_at_once))
-    deadline = time.monotonic() + 60
-    while not (fills := ok(step("connectors", "fills", DNSE, "--json"))["fills"]):
-        assert time.monotonic() < deadline, "the stand-in never filled the second order"
-    (fill,) = fills
-    assert (fill["client_order_id"], fill["qty"], fill["price"]) == ("fills", "200", "23500")
+    (fill,) = ok(step("connectors", "fills", DNSE, "--json"))["fills"]
+    assert (fill["client_order_id"], fill["qty"], fill["price"]) == ("fills", "200", "25000")
     assert fill["source"] == "order"
     (holding,) = ok(step("connectors", "account", DNSE, "--json"))["positions"]
-    assert (holding["symbol"], holding["qty"]) == ("VNM", "200")
+    assert (holding["symbol"], holding["qty"]) == ("HPG", "200")
 
     # The same two answers as a person reads them.
     shown = step("connectors", "fills", DNSE, typed=[])
-    assert shown.code == 0 and "23500" in shown.stdout and "Source" in shown.stdout
+    assert shown.code == 0 and "25000" in shown.stdout and "Source" in shown.stdout
     shown = step("connectors", "account", DNSE, typed=[])
-    assert shown.code == 0 and "VNM" in shown.stdout
+    assert shown.code == 0 and "HPG" in shown.stdout
 
-    assert (venue.emails_sent, venue.tokens_minted) == (1, 1)
-    assert set(venue.hosts) == {"sb-openapi.dnse.com.vn"}
+    assert desk.sign_ins == (1, 1)
+    assert {line.split()[1] for line in desk.requests} == {"sb-openapi.dnse.com.vn"}
     for path in home.rglob("*"):
         if path.is_file():
             stored = path.read_bytes()
-            assert dnse_testing.TOKEN.encode() not in stored, path
-            assert dnse_testing.API_SECRET.encode() not in stored, path
+            assert b"desk-session-" not in stored, path
+            assert API_SECRET.encode() not in stored, path
 
     # Removing the account ends the sign-in: the next command has no account to use.
     ok(step("connectors", "remove", DNSE, "--yes", "--json"))
@@ -1456,49 +1403,42 @@ def test_dnse_sandbox_from_the_sign_in_to_a_holding_each_step_its_own_process(
 
 
 def test_the_schedule_of_a_dnse_sign_in_raises_one_alert_and_asks_for_no_code(
-    step: Pbt, home: Path, desk: tuple[SandboxDesk, int]
+    step: Pbt, home: Path, desk: Desk
 ) -> None:
-    keys = json.dumps({"api_key": dnse_testing.API_KEY, "api_secret": dnse_testing.API_SECRET})
+    keys = json.dumps({"api_key": API_KEY, "api_secret": API_SECRET})
     add = ("connectors", "add", "dnse-sandbox", "--account", "main", "--env", "sandbox")
     ok(step(*add, "--fields-file", "-", "--json", input=keys))
     for _ in range(2):
         waiting(step("connectors", "auth", DNSE, "--json", run_id="run-monday"))
     (alert,) = code_alerts(home)
-    assert (alert["subject"], alert["count"]) == ("DNSE needs your code", 1)
+    assert (alert["subject"], alert["count"]) == ("dnse-sandbox needs your code", 1)
     assert alert["link"] == f"/connectors?account={DNSE}"
-    assert desk[0].emails_sent == 0
+    assert desk.sign_ins == (0, 0)
 
 
 def test_auth_of_dnse_without_a_terminal_exits_6_each_time_while_the_code_is_awaited(
-    step: Pbt, home: Path, desk: tuple[SandboxDesk, int]
+    step: Pbt, home: Path, desk: Desk
 ) -> None:
-    keys = json.dumps({"api_key": dnse_testing.API_KEY, "api_secret": dnse_testing.API_SECRET})
+    keys = json.dumps({"api_key": API_KEY, "api_secret": API_SECRET})
     add = ("connectors", "add", "dnse-sandbox", "--account", "main", "--env", "sandbox")
     ok(step(*add, "--fields-file", "-", "--json", input=keys))
     first = waiting(step("connectors", "auth", DNSE, "--json"))
-    requests = len(desk[0].requests)
+    requests = len(desk.requests)
     for _ in range(3):
         again = waiting(step("connectors", "auth", DNSE, "--json"))
         assert again["step"] == first["step"]
         assert again["step"]["id"] == "otp"
-    assert (len(desk[0].requests), desk[0].emails_sent) == (requests, 0)
+    assert (len(desk.requests), desk.sign_ins) == (requests, (0, 0))
     assert code_alerts(home) == []  # only a scheduled run raises one
 
 
-@pytest.mark.parametrize("limit", ["rate_limited", "quota_used_up"])
-def test_a_limit_of_dnse_is_shown_and_the_next_order_needs_no_code(
-    step: Pbt, home: Path, desk: tuple[SandboxDesk, int], limit: str
-) -> None:
-    venue, _ = desk
-    keys = json.dumps({"api_key": dnse_testing.API_KEY, "api_secret": dnse_testing.API_SECRET})
-    code = json.dumps({"otp_type": "email_otp", "passcode": dnse_testing.OTP_CODE})
-    order = {"symbol": "VNM", "side": "BUY", "type": "LIMIT", "tif": "DAY", "qty": "200",
+def test_a_rate_limit_is_shown_and_the_next_order_needs_no_code(step: Pbt, desk: Desk) -> None:
+    keys = json.dumps({"api_key": API_KEY, "api_secret": API_SECRET})
+    code = json.dumps({"method": "mail", "code": CODE})
+    order = {"symbol": "HPG", "side": "BUY", "type": "LIMIT", "tif": "DAY", "qty": "200",
              "limit_price": "20000"}  # fmt: skip
     first, second = (json.dumps({**order, "client_order_id": name}) for name in ("one", "two"))
     submit = ("connectors", "submit", DNSE, "--order", "-", "--live")
-
-    def sent() -> int:
-        return sum(row.method == "POST" and row.path.endswith("/orders") for row in venue.requests)
 
     add = ("connectors", "add", "dnse-sandbox", "--account", "main", "--env", "sandbox")
     ok(step(*add, "--fields-file", "-", "--json", input=keys))
@@ -1508,32 +1448,28 @@ def test_a_limit_of_dnse_is_shown_and_the_next_order_needs_no_code(
     ok(step("connectors", "enable", DNSE, *cap, "--json"))
 
     # A read.
-    venue.limit_next("GET", limit)
+    desk.limit_next("GET")
     read = failed(step("connectors", "account", DNSE, "--json"), "CONNECTOR_RATE_LIMITED", 5)
-    assert read["message"].startswith(f"DNSE rate limit reached for account '{DNSE}'")
+    assert "rate limit was reached" in read["message"]
 
     # An order, as a person at a terminal reads it: it is sent once.
-    venue.limit_next("POST", limit)
+    desk.limit_next("POST")
     refused = step(*submit, input=first)
     assert refused.code == 5
     said = " ".join((refused.stdout + refused.stderr).split())
-    assert f"DNSE rate limit reached for account '{DNSE}'" in said
-    assert "vth does not send the order again by itself." in said
-    assert "otp" not in said and "API key and secret" not in said
-    assert (sent(), venue.writes) == (1, 0)
+    assert "rate limit was reached" in said
+    assert "otp" not in said and "API secret" not in said
+    assert (desk.sent, len(desk.venue.orders)) == (1, 0)
 
     # The same id is not sent again; the next order goes out on the same sign-in.
     failed(step(*submit, "--json", input=first), "ORDER_UNKNOWN", 5)
-    assert sent() == 1
+    assert desk.sent == 1
     ok(step(*submit, "--json", input=second))
-    assert (sent(), venue.writes) == (2, 1)
-    assert (venue.emails_sent, venue.tokens_minted) == (0, 1)
+    assert (desk.sent, len(desk.venue.orders)) == (2, 1)
+    assert desk.sign_ins == (0, 1)
 
 
-def test_the_seam_of_these_tests_leaves_the_demo_guard_in_force(
-    desk: tuple[SandboxDesk, int], tmp_path: Path
-) -> None:
-    (tmp_path / "sitecustomize.py").write_text(STAND_IN_SEAM)
+def test_the_stand_in_of_these_tests_leaves_the_demo_guard_in_force(desk: Desk) -> None:
     program = (
         "import asyncio, sys\n"
         "from vector_trading.connectors.demo_guard import demo_client\n"
@@ -1542,14 +1478,14 @@ def test_the_seam_of_these_tests_leaves_the_demo_guard_in_force(
         "        await client.get(sys.argv[1])\n"
         "asyncio.run(main())\n"
     )
-    environ = {**os.environ, "PYTHONPATH": str(tmp_path), "STAND_IN_PORT": str(desk[1])}
+    environ = {**os.environ, "PYTHONPATH": desk.paths}
     for url in ("https://openapi.dnse.com.vn/accounts", "https://example.com/"):
         done = subprocess.run(
             [sys.executable, "-c", program, url],
             capture_output=True, text=True, env=environ, timeout=600,
         )  # fmt: skip
         assert done.returncode != 0 and "AccountHalted" in done.stderr, done.stderr
-    assert desk[0].hosts == []
+    assert desk.requests == []
 
 
 # -- an account whose plugin was removed (Spec 33 section 7.1) ------------------------------------
@@ -1583,14 +1519,15 @@ class Plugin:
         name: str = PLUGIN,
         connector_id: str = "demo-venue",
         module: str = "vth_test_demo_connector",
+        version: str = "0.1.0",
     ) -> None:
         self.site = site
         self.module = module
-        info = site / f"{re.sub('[-.]', '_', name)}-0.1.0.dist-info"
+        info = site / f"{re.sub('[-.]', '_', name)}-{version}.dist-info"
         info.mkdir(parents=True)
         code = PLUGIN_CODE.replace("{connector_id}", connector_id)
         (site / f"{self.module}.py").write_text(code)
-        (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 0.1.0\n")
+        (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n")
         (info / "RECORD").write_text(f"{self.module}.py,,\n")
         (info / "entry_points.txt").write_text(
             f"[vector_trading.connectors]\ndemo = {self.module}:connectors\n"
@@ -1662,12 +1599,14 @@ def test_positions_name_the_orphan_they_leave_out(pbt: Pbt, orphan: Plugin) -> N
 
 
 def test_venues_count_an_orphan_and_name_the_package(
-    pbt: Pbt, plugin: Plugin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    pbt: Pbt, home: Path, plugin: Plugin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    live = Plugin(tmp_path / "live-site", "vector-trading-connectors", "binance", "vth_test_live")
+    live = Plugin(
+        tmp_path / "live-site", "vector-trading-connectors", "binance", "vth_test_live", "0.2.0"
+    )
     monkeypatch.syspath_prepend(str(live.site))
     live.forget()
-    add_account(pbt, "binance-sandbox:good")
+    _kept_account(home, "binance-sandbox")
     add_account(pbt, "binance:old", env="live")
     add_account(pbt, "demo-venue:old", env="live")
     plugin.remove()

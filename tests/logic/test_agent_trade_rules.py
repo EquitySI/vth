@@ -9,7 +9,7 @@ refused order command raises one alert and does not end ``ok``; a line that asks
 order command. ``AGT-R4``: a scheduled turn that began is never started again. ``AGT-R5``: one due
 time gives at most one turn, and the claim of a run is always released.
 
-The venue is the repository's Binance mock. What reached it is counted below ``httpx``, so
+The venue is the stand-in of ``venue_double``. What reached it is counted below ``httpx``, so
 "nothing was sent" is a fact about the wire, and no test opens a socket. The sets of R1, R3, R4 and R5
 are small and finite, so every case runs; the command lines of R2 are drawn.
 """
@@ -33,6 +33,7 @@ from typing import Any, NamedTuple
 import httpx
 import pytest
 import typer
+from python.venue_double import CLASSES, CREDENTIALS, Exchange, serve
 
 from logic.every import Drawn, drawn, every
 from vector_trading.connectors import demo_guard, registry, trail
@@ -40,8 +41,6 @@ from vector_trading.connectors.credentials import FileStore
 from vector_trading.connectors.errors import ConnectorConfigError, ConnectorError
 from vector_trading.connectors.models import Environment
 from vector_trading.connectors.service import ConnectorService
-from vector_trading.connectors.venues.binance.demo import BinanceDemo
-from vector_trading.connectors.venues.binance.testing import BinanceMock, ContractCase
 from vector_trading.services.alerts import AlertStore
 from vector_trading.services.bots import (
     demo_trade,
@@ -90,18 +89,14 @@ class Venue:
         self.home = home
         self.patch = patch
         self.store = FileStore(home / "connectors", env={})
-        self.mock = BinanceMock()
-        self.mock.account_body = {
-            **self.mock.account_body,
-            "balances": [{"asset": "USDT", "free": "100000.0", "locked": "0.0"}],
-        }
+        serve(patch, CLASSES["binance-demo"])
+        self.mock = Exchange(utc_now)
         self.wire: list[tuple[str, str, str]] = []
         self.on_request: Callable[[httpx.Request], None] = lambda request: None
 
         async def answer(_: Any, request: httpx.Request) -> httpx.Response:
             self.wire.append((request.method, request.url.host, request.url.path))
             self.on_request(request)
-            self.mock.server_ms = int(utc_now().timestamp() * 1000)
             return self.mock.handler(request)
 
         patch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", answer)
@@ -117,7 +112,7 @@ class Venue:
         async def account(service: ConnectorService) -> None:
             service.add_account(
                 KEY,
-                fields=ContractCase().credentials(),
+                fields=CREDENTIALS,
                 max_order_value="1000000",
                 caps_currency="USDT",
             )
@@ -177,11 +172,11 @@ def an_unknown_connector(venue: Venue) -> None:
 
 def a_changed_endpoint(venue: Venue) -> None:
     urls = {Environment.SANDBOX: "https://api.binance.com"}
-    venue.patch.setattr(BinanceDemo, "base_urls", urls)
+    venue.patch.setattr(CLASSES["binance-demo"], "base_urls", urls)
 
 
 def another_class(venue: Venue) -> None:
-    class Copy(BinanceDemo):
+    class Copy(CLASSES["binance-demo"]):
         pass
 
     venue.patch.setattr(registry, "resolve_account", lambda *_, **__: Copy)
@@ -221,11 +216,7 @@ def decide(words: list[str], caller: str, origin: str) -> str:
 def test_agt_r1_a_demo_account_is_traded(venue: Venue) -> None:
     for mode, actor in itertools.product(MODES, ("bot:analyst", "bot:father")):
         set_mode(venue.patch, mode)
-        venue.mock = BinanceMock()
-        venue.mock.account_body = {
-            **venue.mock.account_body,
-            "balances": [{"asset": "USDT", "free": "100000.0", "locked": "0.0"}],
-        }
+        venue.mock = Exchange(utc_now)
         venue.wire.clear()
         order = {**ORDER, "client_order_id": f"c-{mode}-{actor[4:]}"}
         assert decide(["connectors", "submit", KEY, "--live"], "chief", "local")
@@ -233,8 +224,8 @@ def test_agt_r1_a_demo_account_is_traded(venue: Venue) -> None:
         assert sent["ack"]["status"] == "NEW"
         venue.call(actor, lambda service, o=order: service.cancel(KEY, o["client_order_id"]))
         assert venue.writes() == [
-            ("POST", DEMO_HOST, "/api/v3/order"),
-            ("DELETE", DEMO_HOST, "/api/v3/order"),
+            ("POST", DEMO_HOST, "/order"),
+            ("DELETE", DEMO_HOST, "/order"),
         ]
         assert {host for _, host, _ in venue.wire} == {DEMO_HOST}
 
@@ -244,7 +235,7 @@ def granted(connector_id: str, *_: Any, **__: Any) -> demo_guard.OrderRight:
 
 
 #: What the connector itself reads after the service's last check.
-LOOKUPS = {"submit": "/api/v3/order", "cancel": "/api/v3/openOrders"}
+LOOKUPS = {"submit": "/order", "cancel": "/orders"}
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -258,7 +249,7 @@ def test_agt_r1_an_account_changed_before_the_send_gets_no_order(
     second, ... request of the call is on its way, the connector's own lookup after the service's
     last check too. Only a change during the write itself comes too late. With the order right (Spec
     33 section 14.11) ``granted`` to everybody, the checks of an agent refuse on their own."""
-    refusals = 0
+    asked: list[str] = []  # the path of the request that each change came with
     for when in itertools.count():
         with pytest.MonkeyPatch.context() as patch:
             home = tmp_path / str(when)
@@ -294,8 +285,9 @@ def test_agt_r1_an_account_changed_before_the_send_gets_no_order(
             # Before the connector's own lookup the service refuses, and no id is used up.
             sent = {row["sent"] for row in venue.rows() if row["actor"] == "bot:analyst"}
             assert sent <= {during[2] == LOOKUPS[action]}, (when, during)
-            refusals += 1
-    assert refusals >= 4  # before the call, and during each read before the write
+            asked.append(during[2])
+    # Before the call, during each read before the write, and the connector's own lookup is the last.
+    assert asked[0] == "" and "" not in asked[1:] and asked[-1] == LOOKUPS[action]
 
 
 @pytest.mark.parametrize("change", CHANGES)
@@ -1230,7 +1222,7 @@ def test_the_trail_names_the_schedule_and_the_run_of_a_scheduled_turn(
     named = [item for item in items if item["actor"] == "bot:analyst"]
     assert len(named) == 2 and all(turn.items() <= item.items() for item in named)
     assert not any("run" in item for item in items if item["actor"] == "user")
-    secrets = ContractCase().credentials().values()
+    secrets = CREDENTIALS.values()
     assert not [s for s in secrets if s in json.dumps(venue.rows()) + json.dumps(items)]
 
     # A command schedule names its run itself; the name must be a run of this bot that goes on now.

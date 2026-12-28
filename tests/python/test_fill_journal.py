@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from venue_double import ANSWER, CLASSES, CREDENTIALS, Exchange, client, is_coded
 
 from vector_trading.connectors import fill_journal as journal_module
 from vector_trading.connectors import service as service_module
@@ -788,72 +789,27 @@ def test_removing_and_adding_an_account_again_keeps_its_journal(tmp_path: Path) 
     asyncio.run(body())
 
 
-# ------------------------------------------------------------------ each venue base, on its mock
+# ------------------------------------------------------------- the rule of each venue, by its id
 
 
-def _venue(name: str) -> tuple[Any, Any, Any, Any]:
-    """The venue's contract case, its mock, a connector over it (two fills a page) and a clock."""
-    import httpx
-
+def _venue(connector_id: str) -> tuple[Exchange, Any]:
+    """The venue and a connector over it with two fills a page."""
     from vector_trading.connectors.models import ConnectorConfig, Environment
 
-    if name == "okx":
-        from vector_trading.connectors.venues.okx import testing
-        from vector_trading.connectors.venues.okx.sandbox import OkxSandbox as cls
-
-        case: Any = testing.ContractCase()
-        mock: Any = testing.OkxMock()
-        clock = mock.client_clock
-        http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
-    elif name == "bybit":
-        from vector_trading.connectors.venues.bybit import testing as bybit
-        from vector_trading.connectors.venues.bybit.sandbox import BybitSandbox as cls
-
-        case, mock = bybit.ContractCase(), bybit.BybitMock()
-        clock = mock.client_clock
-        http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
-    elif name == "binance":
-        from vector_trading.connectors.venues.binance import testing as binance
-        from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox as cls
-
-        case, mock = binance.ContractCase(), binance.BinanceMock()
-        clock = mock.client_clock
-        http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
-    else:
-        from vector_trading.connectors.venues.dnse import testing as dnse
-        from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox as cls
-
-        case, clock = dnse.ContractCase(), dnse.MockClock()
-        mock = dnse.DnseMock(clock)
-        http = httpx.AsyncClient(
-            base_url=f"https://{dnse.SANDBOX_HOST}", transport=httpx.MockTransport(mock.handler)
-        )
+    mock = Exchange(coded=is_coded(connector_id))
     config = ConnectorConfig(
-        connector_id=f"{name}-sandbox",
+        connector_id=connector_id,
         account="main",
         environment=Environment.SANDBOX,
-        fields=case.credentials(),
+        fields=CREDENTIALS,
         options={"fills_page_size": "2"},
     )
-    connector = cls(config, http=http, clock=clock)
-    if name == "dnse":
-        mock.attach(connector)
-    return case, mock, connector, http
+    return mock, CLASSES[connector_id](config, http=client(mock), clock=mock.clock)
 
 
-async def _fill(name: str, case: Any, mock: Any, connector: Any, prefix: str, count: int) -> None:
-    from dataclasses import replace
-
-    from vector_trading.connectors.models import OrderType
-
-    instrument = (await connector.instruments())[0]
-    for index in range(count):
-        if name == "dnse":
-            ack = await connector.submit(case.sample_order(instrument, f"{prefix}{index}"))
-            mock.fill(ack.venue_order_id)
-            continue
-        order = case.sample_order(instrument, f"{prefix}{index}", kind=OrderType.MARKET)
-        await connector.submit(replace(order, qty=order.qty + instrument.step_size * index))
+async def _fill(mock: Exchange, count: int) -> None:
+    for _ in range(count):
+        mock.fill(mock.add_order())
 
 
 async def _reconcile(connector: Any, journal: FillJournal, at: datetime) -> list[FillsPage]:
@@ -871,7 +827,7 @@ async def _reconcile(connector: Any, journal: FillJournal, at: datetime) -> list
 
 
 @pytest.mark.parametrize("name", ["okx", "bybit", "dnse", "binance"])
-def test_each_venue_base_follows_the_runtime_read_only_where_its_order_allows(
+def test_each_venue_follows_the_runtime_read_only_where_its_order_allows(
     tmp_path: Path, name: str
 ) -> None:
     """okx, bybit and dnse move with the anchor; binance keeps the plan's rule and stalls."""
@@ -880,16 +836,19 @@ def test_each_venue_base_follows_the_runtime_read_only_where_its_order_allows(
     second = first + timedelta(hours=1)
 
     async def body() -> None:
-        case, mock, connector, http = _venue(name)
+        mock, connector = _venue(f"{name}-sandbox")
         try:
-            await case._login(connector)
-            await _fill(name, case, mock, connector, "a", 3)
+            await connector.connect()
+            await connector.auth(CREDENTIALS)
+            if is_coded(connector.id):
+                await connector.auth(ANSWER)
+            await _fill(mock, 3)
             pages = await _reconcile(connector, journal, first)
             assert sum(len(item.fills) for item in pages) == 3
             end = pages[-1].cursor
             state = journal.state()
             assert (state.cursor, state.anchor) == (end, pages[-2].fills[-1].fill_id)
-            await _fill(name, case, mock, connector, "b", 2)
+            await _fill(mock, 2)
             stored = journal.state_path.read_bytes()
             page_one = await connector.fills_since(None)
             assert state.anchor not in [item.fill_id for item in page_one.fills]
@@ -907,7 +866,7 @@ def test_each_venue_base_follows_the_runtime_read_only_where_its_order_allows(
             assert after.anchor == pages[-2].fills[-1].fill_id
             assert after.read_through == second
         finally:
-            await http.aclose()
+            await connector.close()
 
     asyncio.run(body())
 

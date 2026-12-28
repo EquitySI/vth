@@ -1,7 +1,7 @@
-"""``vth live run`` ids on ``bybit-sandbox``, through the connector service over ``BybitMock``.
+"""``vth live run`` ids at a venue that takes a shorter one, through the connector service.
 
-A new sandbox account's ids are longer than Bybit's ``orderLinkId``. Each test runs on a
-temporary home and a mock transport; nothing here opens a socket.
+A new sandbox account's ids are longer than the id the venue of ``venue_double`` keeps. Each test
+runs on a temporary home and a mock transport; nothing here opens a socket.
 """
 
 from __future__ import annotations
@@ -16,26 +16,25 @@ from typing import Any
 
 import httpx
 import pytest
+from venue_double import CREDENTIALS, Exchange, on_mock
 
 from vector_trading.connectors.base import Connector
 from vector_trading.connectors.errors import ConstraintViolation, UnknownOrderState
 from vector_trading.connectors.models import (
-    ConnectorConfig,
     Environment,
     OrderRequest,
     OrderType,
     Side,
 )
 from vector_trading.connectors.service import AccountRef, ConnectorService
-from vector_trading.connectors.venues.bybit.sandbox import BybitSandbox
-from vector_trading.connectors.venues.bybit.testing import API_KEY, API_SECRET, BybitMock
 from vector_trading.services.live import client_order_id
 
 TARGET = "bybit-sandbox:main"
 REFERENCE = AccountRef("bybit-sandbox", "main")
 BAR = datetime.fromtimestamp(1796774400, tz=UTC)
 CORE_ID = "bybit-sandbox-main-1796774400-BTCUSDT-1"
-LINK = "_main-1796774400-BTCUSDT-1"
+VENUE = on_mock("bybit-sandbox", lambda request: httpx.Response(500))
+SHORT = VENUE.sent_as(CORE_ID)
 
 
 def sync(func: Callable[..., Awaitable[None]]) -> Callable[..., None]:
@@ -46,26 +45,23 @@ def sync(func: Callable[..., Awaitable[None]]) -> Callable[..., None]:
     return wrapper
 
 
-def _service(home: Path, mock: BybitMock) -> ConnectorService:
+def _service(home: Path, mock: Exchange) -> ConnectorService:
     """A service of its own over ``home``: a new one stands for a new process."""
 
-    class Mocked(BybitSandbox):
-        def __init__(self, config: ConnectorConfig, **kwargs: Any) -> None:
-            kwargs["http"] = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
-            super().__init__(config, **kwargs)
-
-    classes: dict[str, type[Connector]] = {"bybit-sandbox": Mocked}
+    classes: dict[str, type[Connector]] = {
+        "bybit-sandbox": on_mock("bybit-sandbox", mock.handler),
+    }
     return ConnectorService(
         home,
-        clock=mock.client_clock,
+        clock=mock.clock,
         connectors=classes,
         order_proof=lambda connector_id, cls: None,
     )
 
 
-async def _ready(home: Path, mock: BybitMock) -> ConnectorService:
+async def _ready(home: Path, mock: Exchange) -> ConnectorService:
     service = _service(home, mock)
-    service.add_account(TARGET, fields={"api_key": API_KEY, "api_secret": API_SECRET})
+    service.add_account(TARGET, fields=CREDENTIALS)
     await service.auth(TARGET)
     service.enable_live(TARGET, max_order_value="1000", caps_currency="USDT")
     return service
@@ -82,15 +78,15 @@ def _order(order_id: str) -> dict[str, str]:
     }
 
 
-def _creates(mock: BybitMock) -> list[Any]:
-    return [item for item in mock.requests if item.path == "/v5/order/create"]
+def _creates(mock: Exchange) -> list[Any]:
+    return [item for item in mock.requests if (item.method, item.path) == ("POST", "/order")]
 
 
 @sync
 async def test_a_live_run_id_is_sent_once_and_read_back_in_another_process(
     tmp_path: Path,
 ) -> None:
-    mock = BybitMock()
+    mock = Exchange()
     service = await _ready(tmp_path, mock)
     order_id = client_order_id(REFERENCE, BAR, "BTCUSDT", 1)
     assert order_id == CORE_ID and len(order_id) == 39
@@ -100,7 +96,7 @@ async def test_a_live_run_id_is_sent_once_and_read_back_in_another_process(
     assert first["ack"]["duplicate"] is False
     assert first["ack"]["client_order_id"] == CORE_ID
     (create,) = _creates(mock)
-    assert create.payload["orderLinkId"] == LINK and len(LINK) == 26
+    assert create.body["client_order_id"] == SHORT != CORE_ID and len(SHORT) <= 36
     assert list(service.send_journal(TARGET).read()) == [CORE_ID]
     assert {row["client_order_id"] for row in service.audit(TARGET).read()} == {CORE_ID}
 
@@ -113,7 +109,7 @@ async def test_a_live_run_id_is_sent_once_and_read_back_in_another_process(
     other = _service(tmp_path, mock)
     orders = await other.open_orders(TARGET)
     assert [item["client_order_id"] for item in orders] == [CORE_ID]
-    mock.fill_one([LINK])
+    mock.fill(SHORT)
     page = await other.fills(TARGET)
     assert [item["client_order_id"] for item in page["fills"]] == [CORE_ID]
     fills, unreadable = other.fill_journal(TARGET).read()
@@ -125,7 +121,7 @@ async def test_a_live_run_id_is_sent_once_and_read_back_in_another_process(
 @sync
 async def test_an_id_refused_before_stays_used_and_the_next_bar_sends(tmp_path: Path) -> None:
     """D9: a refusal inside ``connector.submit`` uses up the id."""
-    mock = BybitMock()
+    mock = Exchange()
     service = await _ready(tmp_path, mock)
     # One send first, so the instrument is cached and a refused repeat needs no venue read.
     earlier = client_order_id(REFERENCE, BAR - timedelta(days=1), "BTCUSDT", 1)
@@ -139,11 +135,9 @@ async def test_an_id_refused_before_stays_used_and_the_next_bar_sends(tmp_path: 
         qty=Decimal("0.005"),
         limit_price=Decimal("1000"),
     )
-    service.send_journal(TARGET).reserve(
-        refused, mock.client_clock(), Decimal("5"), request.to_dict()
-    )
+    service.send_journal(TARGET).reserve(refused, mock.clock(), Decimal("5"), request.to_dict())
     service.audit(TARGET).write(
-        at=mock.client_clock(),
+        at=mock.clock(),
         action="submit",
         account=TARGET,
         environment=Environment.SANDBOX,
@@ -153,7 +147,7 @@ async def test_an_id_refused_before_stays_used_and_the_next_bar_sends(tmp_path: 
         risk={"ok": True, "order_value": "5", "checks": []},
         sent=True,
         result=None,
-        error=ConstraintViolation("Bybit takes an orderLinkId of 1 to 36 characters."),
+        error=ConstraintViolation("the venue takes an id of 1 to 36 characters."),
         latency_ms=1,
     )
     requests = len(mock.requests)
@@ -167,7 +161,7 @@ async def test_an_id_refused_before_stays_used_and_the_next_bar_sends(tmp_path: 
     following = client_order_id(REFERENCE, BAR + timedelta(days=1), "BTCUSDT", 1)
     sent = await service.submit(TARGET, _order(following), dry_run=False)
     assert sent["ack"]["duplicate"] is False
-    assert [item.payload["orderLinkId"] for item in _creates(mock)][1:] == [
-        "_main-1796860800-BTCUSDT-1"
+    assert [item.body["client_order_id"] for item in _creates(mock)][1:] == [
+        VENUE.sent_as(following)
     ]
     await service.aclose()

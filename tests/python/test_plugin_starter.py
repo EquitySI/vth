@@ -1,5 +1,6 @@
 """The starter list, the one message of a missing plugin, and what a home misses (Spec 37 section
-14). ``without`` takes ids out of the core, as the packages that move them to plugins do. The homes
+14). The core has no connector of a venue; ``without`` takes other ids out of it, as the packages that move
+them to plugins do. The homes
 are throwaway folders; nothing opens a socket and nothing is installed.
 """
 
@@ -14,6 +15,7 @@ from typing import Any
 
 import pytest
 from order_double import no_sockets
+from venue_double import CLASSES, serve
 
 from vector_trading.connectors import registry
 from vector_trading.connectors.credentials import AccountDocument, FileStore
@@ -53,12 +55,10 @@ GROUPS = {
 
 
 def without(
-    patch: pytest.MonkeyPatch, tmp_path: Path, *, connectors: tuple[str, ...] = (),
+    patch: pytest.MonkeyPatch, tmp_path: Path, *,
     sources: tuple[str, ...] = (), markets: tuple[str, ...] = (), algos: tuple[str, ...] = (),
 ) -> None:  # fmt: skip
     """The core without these ids, and no plugin of the machine that serves them."""
-    kept = tuple(cls for cls in registry._builtins() if cls.id not in connectors)
-    patch.setattr(registry, "_builtins", lambda: kept)
     patch.setattr(registry, "_entry_points", list)
     patch.setattr(registry, "_REGISTRY", {})
     len(SOURCES)  # read the installed ones first
@@ -148,7 +148,7 @@ def test_the_list_names_no_host_and_no_address() -> None:
 def test_a_missing_connector_says_its_plugin(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    without(monkeypatch, tmp_path, connectors=("dnse-sandbox", "binance-sandbox"))
+    without(monkeypatch, tmp_path)
     cases = [
         ("dnse-sandbox", Environment.SANDBOX, "dnse-sandbox", "equitysi/dnse-sandbox"),
         ("binance", Environment.LIVE, "binance", "equitysi/connectors"),
@@ -168,7 +168,8 @@ def test_a_missing_connector_says_its_plugin(
         assert (error.code, error.exit_code) == (code, exit_code)
 
 
-def test_another_connector_error_keeps_its_text() -> None:
+def test_another_connector_error_keeps_its_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    serve(monkeypatch, CLASSES["binance-demo"], CLASSES["binance-sandbox"])
     kept: list[Exception] = [
         ConnectorConfigError("the cap is not a number"),
         ConnectorNotFound("nope", ["fake"]),
@@ -308,9 +309,10 @@ def test_a_home_that_needs_nothing_misses_nothing(settings: Settings) -> None:
 def test_the_connectors_of_the_accounts_are_found(
     settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    without(monkeypatch, tmp_path, connectors=("dnse-sandbox", "binance-sandbox"))
+    without(monkeypatch, tmp_path)
     _account(settings, "dnse-sandbox", Environment.SANDBOX)
-    _account(settings, "okx-sandbox", Environment.SANDBOX)  # the core serves it
+    serve(monkeypatch, CLASSES["okx-sandbox"])
+    _account(settings, "okx-sandbox", Environment.SANDBOX)  # its plugin is installed
     _account(settings, "ssi", Environment.LIVE)
     _account(settings, "binance", Environment.SANDBOX)  # made before the sandbox connectors
     assert _missing(settings) == {
