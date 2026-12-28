@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
@@ -17,6 +18,7 @@ from typing import Any
 
 import httpx
 import pytest
+import typer
 from python.order_double import InstalledPackage, Recording, no_sockets, order_double
 from python.venue_double import API_KEY, API_SECRET, CLASSES, CODE, Exchange, serve, write_site
 
@@ -627,6 +629,84 @@ def test_a_prompt_enforces_options_and_pattern(monkeypatch: pytest.MonkeyPatch) 
     spec = FieldSpec("code", "Code", FieldKind.OTP, pattern=r"^[0-9]{6}$")
     assert cli._prompt_field(spec) == "123456"
     assert seen[0]["hide_input"] is True and seen[0]["err"] is True
+
+
+# -- one Ctrl-C ends a prompt (issue 1311) ---------------------------------------------------------
+
+CTRL_C, CTRL_D = "\x03", "\x04"
+
+
+@pytest.fixture
+def first_ctrl_c_only_marks() -> Iterator[None]:
+    """The handler ``vth`` installs: the first Ctrl-C sets a mark, and a read of the terminal goes
+    on after it."""
+    before = signal.signal(signal.SIGINT, lambda *_: None)
+    yield
+    signal.signal(signal.SIGINT, before)
+
+
+def types(monkeypatch: pytest.MonkeyPatch, *answers: str) -> list[str]:
+    """A person at the prompts, one of ``answers`` each; the labels of the prompts they saw."""
+    left, seen = iter(answers), []
+
+    def prompt(text: str, **_: Any) -> str:
+        seen.append(text)
+        answer = next(left)
+        if answer == CTRL_C:
+            signal.raise_signal(signal.SIGINT)
+            return "typed-after-it"  # the first Ctrl-C did not end the read
+        if answer == CTRL_D:
+            raise typer.Abort from EOFError()
+        return answer
+
+    monkeypatch.setattr(cli, "_can_prompt", lambda env: True)
+    monkeypatch.setattr(cli.typer, "prompt", prompt)
+    return seen
+
+
+@pytest.mark.parametrize(
+    "answers", [(CTRL_C,), ("key-0123456789", CTRL_C)], ids=["visible", "hidden"]
+)
+def test_one_ctrl_c_at_a_prompt_of_add_stores_nothing(
+    pbt: Pbt,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    first_ctrl_c_only_marks: None,
+    answers: tuple[str, ...],
+) -> None:
+    ours = signal.getsignal(signal.SIGINT)
+    seen = types(monkeypatch, *answers)
+    out = pbt("connectors", "add", "fake", "--account", "main", "--env", "sandbox", "--json")
+    failed(out, "CANCELLED", 4)
+    assert len(seen) == len(answers)  # no prompt after it
+    assert not (home / "connectors").exists()
+    assert signal.getsignal(signal.SIGINT) is ours
+
+
+def test_one_ctrl_c_at_a_prompt_of_auth_or_remove_changes_nothing(
+    pbt: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch, first_ctrl_c_only_marks: None
+) -> None:
+    add_account(pbt, "fake-otp:main")
+    waiting(pbt("connectors", "auth", "fake-otp:main", "--json"))
+    stored = {p: p.read_bytes() for p in (home / "connectors").rglob("*.enc")}
+    assert stored
+    seen = types(monkeypatch, CTRL_C)
+    failed(pbt("connectors", "auth", "fake-otp:main", "--json"), "CANCELLED", 4)
+    assert len(seen) == 1
+    seen = types(monkeypatch, CTRL_C)
+    monkeypatch.setattr(cli.typer, "confirm", cli.typer.prompt)
+    failed(pbt("connectors", "remove", "fake-otp:main", "--json"), "CANCELLED", 4)
+    assert len(seen) == 1
+    assert {p: p.read_bytes() for p in (home / "connectors").rglob("*.enc")} == stored
+
+
+def test_the_end_of_the_input_at_a_prompt_stays_an_abort(
+    pbt: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    types(monkeypatch, CTRL_D)
+    out = pbt("connectors", "add", "fake", "--account", "main", "--env", "sandbox")
+    assert out.code == 1 and "Aborted" in out.stderr
+    assert not (home / "connectors").exists()
 
 
 # -- the live guard (C7) --------------------------------------------------------------------------
@@ -1248,12 +1328,22 @@ DNSE = "dnse-sandbox:main"
 # A person at a terminal: runs argv[2:] on a new pseudo-terminal and types the next answer of the
 # JSON list argv[1] each time its prompt shows whole (it ends in ": "; a hidden answer typed before
 # that is dropped, as the terminal turns its echo off). Prints all that the terminal showed.
+# Ctrl-C waits until the command sleeps in its read, as it does when a person has read the prompt:
+# Python notes a signal between the prompt and the read, and the read then waits all the same.
 TYPIST = """\
-import json, os, pty, sys
+import json, os, pty, sys, time
 answers = json.loads(sys.argv[1])
 pid, fd = pty.fork()
 if pid == 0:
     os.execv(sys.argv[2], sys.argv[2:])
+def until_it_waits():
+    same, last = 0, None
+    while same < 10:  # asleep, and not woken once in ten looks
+        time.sleep(0.01)
+        with open(f"/proc/{pid}/status") as file:
+            now = [x for x in file if x.startswith(("State", "voluntary"))]
+        same = same + 1 if now == last and "S (sleeping)" in now[0] else 0
+        last = now
 shown, seen = b"", 0
 while True:
     try:
@@ -1265,7 +1355,10 @@ while True:
     shown += chunk
     if answers and answers[0][0].encode() in shown[seen:] and shown.endswith(b": "):
         seen = len(shown)
-        os.write(fd, answers.pop(0)[1].encode() + b"\\n")
+        key = answers.pop(0)[1].encode()
+        if key == b"\\x03":
+            until_it_waits()
+        os.write(fd, key if key == b"\\x03" else key + b"\\n")  # Ctrl-C needs no Enter
 sys.stdout.write(shown.decode())
 sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
 """
@@ -1318,7 +1411,13 @@ def step(home: Path, desk: Desk) -> Pbt:
 
     vth = str(Path(sys.executable).parent / "vth")
 
-    def run(*args: str, input: str = "", typed: Any = None, run_id: str | None = None) -> Result:
+    def run(
+        *args: str,
+        input: str = "",
+        typed: Any = None,
+        run_id: str | None = None,
+        seconds: float = 600,
+    ) -> Result:
         environ = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
         environ |= {
             "HOME": str(home),
@@ -1332,7 +1431,7 @@ def step(home: Path, desk: Desk) -> Pbt:
             text=True,
             env=environ,
             input=input,
-            timeout=600,
+            timeout=seconds,
         )
         assert "desk-session-" not in done.stdout + done.stderr
         assert API_SECRET not in done.stdout + done.stderr
@@ -1400,6 +1499,33 @@ def test_dnse_sandbox_from_the_sign_in_to_a_holding_each_step_its_own_process(
     # Removing the account ends the sign-in: the next command has no account to use.
     ok(step("connectors", "remove", DNSE, "--yes", "--json"))
     assert step("connectors", "account", DNSE, "--json").code != 0
+
+
+@pytest.mark.parametrize(
+    "typed", [["API key"], ["API key", "API secret"]], ids=["visible", "hidden"]
+)
+def test_one_ctrl_c_on_a_real_terminal_ends_add(
+    step: Pbt, home: Path, desk: Desk, typed: list[str]
+) -> None:
+    answers = [[label, API_KEY] for label in typed[:-1]] + [[typed[-1], CTRL_C]]
+    add = ("connectors", "add", "dnse-sandbox", "--account", "main", "--env", "sandbox")
+    out = step(*add, typed=answers, seconds=60)
+    assert out.code == 4 and "CANCELLED" in out.stdout, out.stdout
+    assert not (home / "connectors").exists()
+    assert desk.requests == []
+
+
+@pytest.mark.parametrize("typed", [["Method"], ["Method", "Code"]], ids=["visible", "hidden"])
+def test_one_ctrl_c_on_a_real_terminal_ends_auth(
+    step: Pbt, home: Path, desk: Desk, typed: list[str]
+) -> None:
+    keys = json.dumps({"api_key": API_KEY, "api_secret": API_SECRET})
+    add = ("connectors", "add", "dnse-sandbox", "--account", "main", "--env", "sandbox")
+    ok(step(*add, "--fields-file", "-", "--json", input=keys))
+    answers = [[label, ""] for label in typed[:-1]] + [[typed[-1], CTRL_C]]
+    out = step("connectors", "auth", DNSE, typed=answers, seconds=60)
+    assert out.code == 4 and "CANCELLED" in out.stdout, out.stdout
+    assert desk.sign_ins == (0, 0)  # no code was asked for and no session was made
 
 
 def test_the_schedule_of_a_dnse_sign_in_raises_one_alert_and_asks_for_no_code(
