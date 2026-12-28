@@ -26,6 +26,8 @@ from decimal import Context, Decimal
 from pathlib import Path
 from typing import Any, ClassVar, NamedTuple, TypeVar
 
+import httpx
+
 import vector_trading
 from logic.exec_cases import Case, Draws, often
 from vector_trading.connectors.credentials import MemoryStore
@@ -203,6 +205,14 @@ class Venue(FakeConnector):
         return type(self).gap
 
 
+class NoNetwork(httpx.AsyncBaseTransport):
+    """The transport of a venue in memory, which sends nothing. Without it the core makes a network
+    client for each account it opens, and that reads every root certificate: 3 ms."""
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"a request left: {request.method} {request.url}")
+
+
 def runner() -> Any:
     """Runs coroutines on one event loop; a new loop for each case takes longer than the case."""
     loop = asyncio.new_event_loop()
@@ -241,6 +251,7 @@ class Desk:
             clock=lambda: self.now,
             monotonic=lambda: 0.0,
             connectors={"fake": self.venue},
+            demo_transport=NoNetwork(),
             order_proof=lambda connector_id, cls: None,
         )
 
