@@ -108,6 +108,8 @@ except OSError:
         time.sleep(5)
 text = answer["choices"][0]["message"]["content"]
 emit({{"type": "text", "sessionID": sid, "part": {{"id": "p1", "type": "text", "text": text}}}})
+if answer.get("more"):  # the rest of the answer does not come
+    time.sleep(60)
 emit({{"type": "step_finish", "sessionID": sid,
       "part": {{"type": "step-finish", "tokens": {{"input": 5, "output": 1}}}}}})
 """
@@ -141,7 +143,8 @@ class FakeProvider:
     """An OpenAI-compatible ``/v1/chat/completions`` on loopback that takes one bearer key.
 
     ``mode``: ``ok`` answers PONG; ``echo`` answers 401 and repeats the key it got, as a careless
-    proxy does; ``slow`` holds the request until ``release`` is set.
+    proxy does; ``slow`` holds the request until ``release`` is set; ``half`` answers the first
+    words, and opencode then waits a minute for the rest.
     """
 
     def __init__(self, key: str) -> None:
@@ -168,7 +171,9 @@ class FakeProvider:
                     shown = sent.removeprefix("Bearer ")
                     self._send(401, {"error": {"message": f"invalid key {shown}"}})
                     return
-                self._send(200, {"choices": [{"message": {"content": "PONG"}}]})
+                half = provider.mode == "half"
+                content = "PO" if half else "PONG"
+                self._send(200, {"choices": [{"message": {"content": content}}], "more": half})
 
             def _send(self, status: int, data: dict[str, Any]) -> None:
                 raw = json.dumps(data).encode()

@@ -168,6 +168,33 @@ def test_h21_a_cancelled_turn_exits_4(home: Path, provider: FakeProvider) -> Non
     assert_key_nowhere(home, output, FAKE_KEY)
 
 
+def test_h21_a_turn_cancelled_in_the_middle_of_its_answer_exits_4(
+    home: Path, provider: FakeProvider
+) -> None:
+    """The cancel comes after the first words of the answer were shown."""
+    setup_home(home, provider.base_url)
+    provider.mode = "half"
+    cancel = home / "cancel"
+    words = ("--new", "--harness", "opencode", "--model", MODEL, PROMPT)
+
+    with vth(home, *words, env={"VT_CANCEL_FILE": str(cancel)}) as proc:
+        assert proc.stdout is not None and proc.stderr is not None
+        output, events = "", []
+        for line in proc.stdout:  # it ends by itself: the fake waits a minute, not for ever
+            output += line
+            events.append(json.loads(line))
+            if events[-1]["event"] == "delta":
+                cancel.write_text("", encoding="utf-8")
+        output += proc.stderr.read()
+
+    assert proc.returncode == 4, output
+    assert "PO" in "".join(str(e) for e in events if e["event"] == "delta")
+    assert [e["event"] for e in events].count("result") == 0
+    assert events[-1]["event"] == "error"
+    assert events[-1]["error"]["code"] == "CANCELLED"
+    assert_key_nowhere(home, output, FAKE_KEY)
+
+
 def test_a_model_that_is_not_offered_fails_with_no_fallback(home: Path) -> None:
     binary, log = fake_opencode(home / "fake_opencode")
     update_harness_config(get_config_path(home), "opencode", path=str(binary))

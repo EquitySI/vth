@@ -245,15 +245,19 @@ mod tests {
         assert_eq!(value["schema"], "vt.error.v1");
     }
 
+    /// The program of a fake `vth`: the shell reads the script, so nothing executes a file this
+    /// process has just written. A child that another test starts holds such a file open for
+    /// writing for a moment, and to execute it then fails with "Text file busy".
+    #[cfg(unix)]
+    const SHELL: &str = "/bin/sh";
+
     #[cfg(unix)]
     #[test]
     fn a_json_command_and_a_stream_are_read_from_a_fake_vth() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("vt-fake-vth-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap_or_default();
         let script = dir.join("vth");
-        let body = "#!/bin/sh\n\
-            for a in \"$@\"; do last=$a; done\n\
+        let body = "for a in \"$@\"; do last=$a; done\n\
             if [ \"$last\" = \"--ndjson\" ]; then\n\
               echo '{\"event\":\"start\",\"command\":\"x\"}'\n\
               echo '{\"event\":\"progress\",\"percent\":50.0}'\n\
@@ -262,14 +266,14 @@ mod tests {
               echo '{\"ok\":true,\"schema\":\"vt.x.v1\",\"data\":{\"n\":1}}'\n\
             fi\n";
         std::fs::write(&script, body).unwrap_or_default();
-        let _ = std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755));
-        let args = vec!["x".to_owned()];
+        let shell = Path::new(SHELL);
+        let args = vec![script.to_string_lossy().into_owned(), "x".to_owned()];
         let one =
-            run_json(&script, &dir, &args, None, &dir.join("cancel"), &|_| {}).unwrap_or_default();
+            run_json(shell, &dir, &args, None, &dir.join("cancel"), &|_| {}).unwrap_or_default();
         assert_eq!(one["data"]["n"], 1);
         let mut seen = Vec::new();
         let two = run_stream(
-            &script,
+            shell,
             &dir,
             &args,
             None,
@@ -357,17 +361,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn creating_the_cancel_file_ends_a_running_command() {
-        use std::os::unix::fs::PermissionsExt;
         use std::sync::mpsc;
         use std::time::Instant;
         let dir = std::env::temp_dir().join(format!("vt-cancel-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap_or_default();
         let script = dir.join("vth");
-        let body = "#!/bin/sh\n\
-            while [ ! -f \"$VT_CANCEL_FILE\" ]; do sleep 0.05; done\n\
+        let body = "while [ ! -f \"$VT_CANCEL_FILE\" ]; do sleep 0.05; done\n\
             echo '{\"event\":\"error\",\"ok\":false,\"schema\":\"vt.error.v1\",\"error\":{\"code\":\"CANCELLED\",\"message\":\"c\"}}'\n";
         std::fs::write(&script, body).unwrap_or_default();
-        let _ = std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755));
         let calls: Calls = Arc::new(Mutex::new(HashMap::new()));
         let cancel_file = dir.join("cancel");
         let (sender, receiver) = mpsc::channel();
@@ -391,9 +392,9 @@ mod tests {
                     }
                 };
                 let result = run_stream(
-                    &script,
+                    Path::new(SHELL),
                     &dir,
-                    &["x".to_owned()],
+                    &[script.to_string_lossy().into_owned(), "x".to_owned()],
                     None,
                     &cancel_file,
                     &register,

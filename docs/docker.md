@@ -175,6 +175,24 @@ the other four and set only `VT_HARNESS_CODEX_DIR`.
   `/login`; for codex see [below](#sign-in-to-codex). A login kept in a mounted folder survives a rebuild; one
   written elsewhere in `/tmp` does not.
 
+### OpenCode in the container
+
+The `vth` image does not contain the `opencode` program, and `compose.harness.example.yaml` has no mount for it.
+It is one self-contained file (its installer puts it at `~/.opencode/bin/opencode`): add a read-only mount of it
+to your `compose.harness.yaml`, under `volumes:` of `services: app:`, at a place that is on the `PATH`:
+
+```yaml
+      - type: bind
+        source: /home/me/.opencode/bin/opencode   # the real file on the host, not a link to it
+        target: /usr/local/bin/opencode
+        read_only: true
+```
+
+After `make docker-up`, `docker exec vth opencode --version` prints its version and `vth chat harnesses` lists it.
+Your own model endpoint is set on your own terminal, as [above](#your-own-model-endpoint). opencode writes its
+state below `/tmp` in the container (`HOME` is `/tmp`), so its sessions and sign-ins go when the container is made
+again.
+
 ### Sign in to Codex
 
 `codex` is not on the `PATH` of the container, so call it by its path:

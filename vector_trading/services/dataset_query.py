@@ -12,7 +12,7 @@ import polars as pl
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.intervals import label as interval_label
 from vector_trading.services import data as data_service
-from vector_trading.services import data_errors, dataset_meta, downloads
+from vector_trading.services import data_errors, data_read, dataset_meta, downloads
 from vector_trading.services.settings import Settings
 
 OPS = (
@@ -28,8 +28,9 @@ _TIME = pl.Datetime("ns", "UTC")
 
 def _scan(settings: Settings, dataset_id: str) -> pl.LazyFrame:
     path = data_service._path(settings, dataset_id)
-    with data_errors.reading(path):
-        lazy = pl.scan_parquet(path) if path.suffix == ".parquet" else pl.read_csv(path).lazy()
+    with data_errors.reading(path), path.open("rb") as handle:
+        parquet = path.suffix == ".parquet"
+        lazy = data_read.scanned(path, handle) if parquet else pl.read_csv(handle).lazy()
         schema = lazy.collect_schema()
     if "datetime" in schema:
         dtype = schema["datetime"]

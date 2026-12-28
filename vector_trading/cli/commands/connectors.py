@@ -19,8 +19,11 @@ annotation objects.
 import json
 import os
 import re
+import signal
 import sys
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+import threading
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -283,6 +286,37 @@ def _can_prompt(env: Env) -> bool:
     return stream is not None and stream.isatty()
 
 
+@contextmanager
+def _prompting(env: Env) -> Iterator[None]:
+    """One Ctrl-C ends the prompts inside: the command is cancelled, exit code 4.
+
+    ``vth`` answers the first Ctrl-C by setting the cancel token, and a read of the terminal goes on
+    after such a handler. So the signal raises here, and ``vth``'s own handler is back afterwards.
+    Ctrl-D, the end of the input, stays ``typer.Abort``.
+    """
+    from vector_trading.errors import CancelledError
+
+    def interrupt(signum: int, frame: object) -> None:
+        raise KeyboardInterrupt
+
+    ours = threading.current_thread() is threading.main_thread()  # the only one that may set it
+    before = signal.getsignal(signal.SIGINT)
+    try:
+        if ours:
+            signal.signal(signal.SIGINT, interrupt)
+        if env.cancel.cancelled:  # a Ctrl-C before the first prompt
+            raise KeyboardInterrupt
+        yield
+    except (KeyboardInterrupt, typer.Abort) as exc:
+        # Typer turns a Ctrl-C and the end of the input into the same Abort.
+        if isinstance(exc, typer.Abort) and not isinstance(exc.__context__, KeyboardInterrupt):
+            raise
+        raise CancelledError("cancelled at the prompt; nothing typed there was used.") from None
+    finally:
+        if ours:
+            signal.signal(signal.SIGINT, before)
+
+
 def _parse_field_items(items: Sequence[str] | None) -> dict[str, str]:
     values: dict[str, str] = {}
     for item in items or []:
@@ -468,7 +502,8 @@ def _complete(
             for spec in specs
             if spec.name not in present and (spec.required or spec.kind is FieldKind.OTP)
         ]
-        answers = {spec.name: _prompt_field(spec) for spec in asked}
+        with _prompting(env):
+            answers = {spec.name: _prompt_field(spec) for spec in asked}
         return {name: value for name, value in answers.items() if value}
     missing = [spec for spec in specs if spec.required and spec.name not in present]
     if not missing:
@@ -1292,7 +1327,9 @@ def add(app: typer.Typer) -> None:
         if not yes:
             if not _can_prompt(env):
                 raise _config_error(f"pass --yes to remove '{target}' without a prompt.", "yes")
-            if not typer.confirm(f"Remove the credentials of {target}?", err=True):
+            with _prompting(env):
+                sure = typer.confirm(f"Remove the credentials of {target}?", err=True)
+            if not sure:
                 from vector_trading.errors import CancelledError
 
                 raise CancelledError("nothing was removed.")

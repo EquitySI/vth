@@ -24,7 +24,7 @@ import polars as pl
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.intervals import INTERVAL_SECONDS
 from vector_trading.services import data as data_service
-from vector_trading.services import downloads, markets, symbol_lists
+from vector_trading.services import data_read, downloads, markets, symbol_lists
 from vector_trading.services.settings import Settings
 from vector_trading.services.sources import Http, get_source
 
@@ -55,9 +55,10 @@ def held(settings: Settings, dataset_id: str) -> dict[str, dict[str, Any]]:
     if not target.is_file():
         return {}
     try:
+        with target.open("rb") as handle:
+            scan = data_read.scanned(target, handle)
         frame = (
-            pl.scan_parquet(target)
-            .group_by("symbol")
+            scan.group_by("symbol")
             .agg(
                 pl.col("datetime").min().alias("start"),
                 pl.col("datetime").max().alias("end"),
