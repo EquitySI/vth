@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -1261,3 +1262,230 @@ def test_an_old_and_a_new_sandbox_account_follow_the_venues_claim(
 def test_no_other_connector_claims(tmp_path: Path, connector: str) -> None:
     state = claim_of(tmp_path, connector).state()
     assert (state.read_through, state.since) == (None, None)
+
+
+# ----------------------------------------------------- the key of a DNSE fill: its id and its day
+
+DNSE = ("dnse", "dnse-sandbox", "dnse-lightspeed-api-v2", "dnse-lightspeed-api-v2-sandbox")
+#: 10:00 on 28 December in Vietnam.
+MONDAY = datetime(2026, 12, 28, 3, 0, tzinfo=UTC)
+
+
+def dnse_fill(price: str = "25000", *, days: int = 0, **other: Any) -> Fill:
+    values = {
+        "fill_id": "1001-100",
+        "client_order_id": "c-1001",
+        "symbol": "ACB",
+        "side": Side.BUY,
+        "qty": Decimal(100),
+        "price": Decimal(price),
+        "fee": Decimal(0),
+        "fee_currency": "VND",
+        "at": MONDAY + timedelta(days=days),
+    }
+    return Fill(**{**values, **other})
+
+
+def two_days(journal: FillJournal) -> list[tuple[str, str]]:
+    """The fill 1001-100 of 28 and of 29 December, read on their days: the quantity and price of
+    each line."""
+    for days, price in ((0, "25000"), (1, "27000")):
+        one = FillsPage((dnse_fill(price, days=days),), f"p{days}")
+        record(journal, None, one, MONDAY + timedelta(days=days, minutes=1))
+        journal_module._TAILS.clear()
+    rows = [json.loads(line) for line in lines(journal)]
+    assert journal.read() == (rows, 0)
+    return [(row["qty"], row["price"]) for row in rows]
+
+
+@pytest.mark.parametrize("connector", DNSE)
+def test_a_dnse_fill_id_of_two_days_is_two_fills(tmp_path: Path, connector: str) -> None:
+    j = FillJournal.for_account(tmp_path, connector, "main")
+    assert two_days(j) == [("100", "25000"), ("100", "27000")]
+
+
+@pytest.mark.parametrize(
+    "connector",
+    ["fake", "binance", "binance-demo", "okx", "okx-sandbox", "bybit", "ssi", "dnse-v3", "my-dnse"],
+)
+def test_other_connectors_keep_fill_id_alone(
+    tmp_path: Path, connector: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """One line and no warning, and a page with other content moves the state as before."""
+    j = FillJournal.for_account(tmp_path, connector, "main")
+    assert two_days(j) == [("100", "25000")]
+    state = j.state()
+    page_two = FillsPage((dnse_fill("26000"), dnse_fill(fill_id="1002-100")), "p2")
+    record(j, state.cursor, page_two, MONDAY + timedelta(days=1, minutes=2))
+    assert (j.state().cursor, j.state().anchor) == ("p2", "1002-100")
+    assert caplog.records == []
+
+
+def test_a_page_with_one_dnse_key_twice_is_one_line(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    j = FillJournal.for_account(tmp_path, "dnse-sandbox", "main")
+    assert record(j, None, FillsPage((dnse_fill(), dnse_fill("25000.0")), "p1"), MONDAY) == 1
+    assert (j.state().cursor, caplog.records) == ("p1", [])
+    # Twice with two prices on one page: the first one stays, and nobody knows which one is true.
+    before = j.state()
+    new = {"fill_id": "1002-100"}
+    odd = FillsPage((dnse_fill(**new), dnse_fill("27000", **new), dnse_fill("28000", **new)), "p2")
+    assert record(j, "p1", odd, MONDAY) == 1
+    assert [json.loads(line)["price"] for line in lines(j)] == ["25000", "25000"]
+    assert j.state() == before
+    assert [record.getMessage() for record in caplog.records] == [
+        "event=known_fill_other_content connector=dnse-sandbox fills=1"
+    ]
+
+
+def test_the_warning_holds_the_connector_and_the_count_and_nothing_else(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    j = FillJournal.for_account(tmp_path, "dnse-lightspeed-api-v2", "account-marker")
+    known = [dnse_fill(fill_id=f"77{n}1-100", client_order_id=f"order-{n}") for n in range(3)]
+    record(j, None, FillsPage(tuple(known), "p1"), MONDAY)
+    assert caplog.records == []
+    changed = (
+        dnse_fill("31234", fill_id="7701-100"),
+        dnse_fill(fill_id="7711-100", symbol="HPG", qty=Decimal(4321)),
+        dnse_fill(fill_id="7721-100"),
+    )
+    record(j, "p1", FillsPage(changed, "p2"), MONDAY)
+    (said,) = caplog.records
+    assert said.levelno == logging.WARNING
+    assert said.name == "vector_trading.connectors.fill_journal"
+    assert said.args == ("dnse-lightspeed-api-v2", 2)
+    assert (
+        said.getMessage()
+        == "event=known_fill_other_content connector=dnse-lightspeed-api-v2 fills=2"
+    )
+    assert said.exc_info is None
+    assert said.stack_info is None
+
+
+#: Two lines and the state that the version before the day was in the key wrote for these reads.
+BEFORE_LINES = (
+    b'{"v":1,"fill_id":"1001-100","client_order_id":"c-1001","symbol":"ACB","side":"BUY",'
+    b'"qty":"100","price":"25000","fee":"0","fee_currency":"VND","at":"2026-12-28T03:00:00Z",'
+    b'"read_at":"2026-12-28T03:01:00.000Z"}\n'
+    b'{"v":1,"fill_id":"1002-200","client_order_id":"c-1002","symbol":"HPG","side":"SELL",'
+    b'"qty":"200","price":"27300.0","fee":"0","fee_currency":"VND","at":"2026-12-28T03:00:30Z",'
+    b'"read_at":"2026-12-28T03:01:00.000Z"}\n'
+)
+BEFORE_STATE = (
+    b'{"v":1,"cursor":"p1","anchor":"1002-200","since":"2026-12-27T17:00:00.000Z",'
+    b'"read_through":"2026-12-28T03:02:00.000Z","bytes":419,'
+    b'"sha256":"5be3e367ed22043159157a7d029fa7d65f57fbf81304db405d63648d265b5009","excused":[]}\n'
+)
+
+
+def test_a_journal_from_before_gives_the_same_fills_and_no_line_is_rewritten(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    j = FillJournal.for_account(tmp_path, "dnse-sandbox", "main")
+    j.path.write_bytes(BEFORE_LINES)
+    j.state_path.write_bytes(BEFORE_STATE)
+    rows, unreadable = j.read()
+    assert rows == [json.loads(line) for line in BEFORE_LINES.splitlines()]
+    assert unreadable == 0
+    claimed = FillState(
+        "p1", MONDAY + timedelta(minutes=2), datetime(2026, 12, 27, 17, tzinfo=UTC), "1002-200"
+    )
+    assert j.state() == claimed
+
+    first = dnse_fill()
+    second = dnse_fill(
+        "27300",
+        fill_id="1002-200",
+        client_order_id="c-1002",
+        symbol="HPG",
+        side=Side.SELL,
+        qty=Decimal(200),
+        at=MONDAY + timedelta(seconds=30),
+    )
+    record(j, None, FillsPage((first, second), "p1"), MONDAY + timedelta(minutes=5))
+    assert (j.path.read_bytes(), j.state()) == (BEFORE_LINES, claimed)
+    # The next day has a fill with the same id: a new line behind the old ones.
+    next_day = MONDAY + timedelta(days=1)
+    record(j, None, FillsPage((dnse_fill("27000", days=1),), "p2"), next_day)
+    assert j.path.read_bytes().startswith(BEFORE_LINES)
+    assert [row["fill_id"] for row in j.read()[0]] == ["1001-100", "1002-200", "1001-100"]
+    assert caplog.records == []
+
+
+def test_a_dnse_time_at_the_start_of_the_calendar_does_not_stop_the_journal(
+    tmp_path: Path,
+) -> None:
+    """Some programs write year 1 for a time they do not have; its DNSE day would start before it."""
+    j = FillJournal.for_account(tmp_path, "dnse-sandbox", "main")
+    never = dnse_fill(at=datetime(1, 1, 1, tzinfo=UTC))
+    later = dnse_fill(at=datetime(9999, 12, 31, 23, tzinfo=UTC))
+    assert record(j, None, FillsPage((never, dnse_fill(), later), "p1"), MONDAY) == 3
+    line = {**json.loads(lines(j)[1]), "at": "0001-01-01T00:00:00Z", "fill_id": "1009-100"}
+    with j.path.open("ab") as handle:
+        handle.write(json.dumps(line).encode() + b"\n")
+    journal_module._TAILS.clear()
+    assert record(j, "p1", FillsPage((dnse_fill(fill_id="1003-100"),), "p2"), MONDAY) == 1
+    assert "1003-100" in ids(j)
+    assert "1009-100" in ids(j)
+
+
+def test_a_fill_that_a_page_brings_first_is_not_the_anchor(tmp_path: Path) -> None:
+    """The claim of 28 December goes on over midnight. Then the 29th uses the anchor's id again."""
+    j = FillJournal.for_account(tmp_path, "dnse-sandbox", "main")
+    record(j, None, FillsPage((dnse_fill(),), "p1"), MONDAY)
+    morning = MONDAY + timedelta(hours=23)
+    record(j, "p1", FillsPage((), "p1"), morning)
+    claimed = FillState("p1", morning, datetime(2026, 12, 28, 17, tzinfo=UTC), "1001-100")
+    assert j.state() == claimed
+    new = FillsPage((dnse_fill("27000", days=1),), "p9")
+    assert record(j, "elsewhere", new, MONDAY + timedelta(days=1, minutes=5)) == 1
+    assert j.state() == claimed
+    # The anchor's own fill continues the chain.
+    both = FillsPage((dnse_fill(), dnse_fill(days=1, fill_id="1002-100")), "p10")
+    record(j, "elsewhere", both, MONDAY + timedelta(days=1, minutes=6))
+    assert (j.state().cursor, j.state().anchor) == ("p10", "1002-100")
+
+
+@pytest.mark.parametrize("line_of", ["another fill", "the day before"])
+def test_an_anchor_whose_fill_is_not_in_the_journal_continues_no_chain(
+    tmp_path: Path, line_of: str
+) -> None:
+    """The state names 1001-100 of 29 December. The journal has another fill only, or, as the version
+    before the day was in the key left it, the fill 1001-100 of the 28th."""
+    j = FillJournal.for_account(tmp_path, "dnse-sandbox", "main")
+    held = dnse_fill(fill_id="1009-100" if line_of == "another fill" else "1001-100")
+    day = MONDAY + timedelta(days=1)
+    record(j, None, FillsPage((held,), "p1"), day)
+    row = {**json.loads(j.state_path.read_bytes()), "anchor": "1001-100"}
+    j.state_path.write_text(json.dumps(row))
+    before = j.state()
+    assert (before.cursor, before.anchor) == ("p1", "1001-100")
+    listed = FillsPage((dnse_fill("27000", days=1), dnse_fill(days=1, fill_id="1002-100")), "p2")
+    assert record(j, None, listed, day + timedelta(minutes=1)) == 2
+    assert j.state() == before
+    # The journal has the fill now, so the next read goes on by it: one read later, none is lost.
+    assert record(j, None, listed, day + timedelta(minutes=2)) == 0
+    assert (j.state().cursor, j.state().anchor) == ("p2", "1002-100")
+    record(j, "p2", FillsPage((), "p2"), day + timedelta(minutes=3))
+    assert j.state().read_through == day + timedelta(minutes=3)
+
+
+@dataclass(frozen=True)
+class NamingPage(FillsPage):
+    incomplete: tuple[str, ...] = ()
+
+
+@pytest.mark.parametrize(
+    ("connector", "moves"),
+    [*((name, False) for name in DNSE), ("fake", True), ("okx", True), ("binance", True)],
+)
+def test_the_field_incomplete_is_read_for_the_dnse_ids_only(
+    tmp_path: Path, connector: str, moves: bool
+) -> None:
+    j = FillJournal.for_account(tmp_path, connector, "main")
+    assert record(j, None, NamingPage((dnse_fill(),), "p1", ("c-1002",)), MONDAY) == 1
+    assert j.state().cursor == ("p1" if moves else None)
+    assert len(j.read()[0]) == 1
