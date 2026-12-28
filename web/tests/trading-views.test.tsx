@@ -685,6 +685,14 @@ describe("Positions", () => {
     expect(await screen.findByRole("table", { name: "Positions by symbol" })).toBeInTheDocument();
   });
 
+  it("by symbol names a signed-out account once, though the server lists it as unread too", async () => {
+    const desk = { key: "fake-otp:desk", code: "CONNECTOR_AUTH_REQUIRED", message: "fake-otp:desk needs sign-in" };
+    open("/trading/positions?by=symbol", { positions: () => ok({ ...BY_SYMBOL, errors: [...BY_SYMBOL.errors, desk] }) });
+    expect(await screen.findByText("fake:b could not be read")).toBeInTheDocument();
+    expect(screen.getByText("Not read, needs sign-in: fake-otp:desk")).toBeInTheDocument();
+    expect(screen.queryByText("fake-otp:desk could not be read")).not.toBeInTheDocument();
+  });
+
   it("switches between By account and By symbol in the address", async () => {
     open("/trading/positions");
     await screen.findAllByText("0.00120");

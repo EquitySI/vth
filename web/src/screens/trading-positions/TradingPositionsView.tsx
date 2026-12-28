@@ -315,12 +315,14 @@ export function TradingPositionsView(props: TradingPositionsViewProps) {
               footer={{ total: holders.length, noun: "positions" }}
             />
           );
+        // An account that was not asked is named by `Unread` already.
+        const unread = (symbols?.data?.errors ?? []).filter((error) => !book.accounts.some((account) => account.key === error.key && account.read === "not_read"));
         return (
           <Stack gap={2}>
             {/* By symbol the server says which accounts it could not read, below. */}
             <Unread accounts={by === "account" ? book.accounts : book.accounts.filter((account) => account.read !== "failed")} part="positions" onRetryAccount={props.onRetryAccount} />
             {by === "symbol" && symbols?.data
-              ? symbols.data.errors.map((error) => (
+              ? unread.map((error) => (
                   <Notice key={error.key} tone="warning" title={`${error.key} could not be read`} action={{ label: "Retry", onPress: props.onRetrySymbols }}>
                     {error.message}
                   </Notice>
