@@ -146,7 +146,7 @@ export { Figure, FigureViewer, type FigureImage, type FigureProps } from "./figu
 export { FigureStrip } from "./figurestrip";
 export { BarChart, MiniSpark, type BarChartBar, type BarChartProps, type MiniSparkProps } from "./gauges";
 export { HarnessBadge, HarnessBadgeSheet, type HarnessBadgeProps } from "./harnessbadge";
-export { HARNESS_LABELS, HarnessIcon, HarnessIconSheet, type HarnessIconProps } from "./harnessicon";
+export { HARNESS_LABELS, HarnessIcon, HarnessIconSheet, isDrawnHarness, type HarnessIconProps } from "./harnessicon";
 export { HarnessMenu, type HarnessMenuProps, type HarnessRow } from "./harnessmenu";
 export { HarnessSelect, type HarnessChoiceRow, type HarnessSelectProps } from "./harnessselect";
 export { HeatGrid, type HeatGridProps } from "./heatgrid";

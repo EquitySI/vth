@@ -3,8 +3,7 @@ import { botDelete, defaultName, departmentCreate, departmentDelete, departmentE
 import type { Department } from "../../api/bots-types";
 import type { BotListItem } from "../../design/contract/bots";
 import { Button, Dialog, Menu, Notice, Select, Skeleton, Stack, Text, TextField } from "../../design/primitives";
-import type { BotGroup } from "../../screens/bots/bots";
-import type { BotsManage } from "../../screens/bots/manage";
+import type { BotGroup, BotsManage } from "../../screens/bots/manage";
 
 // The bots list's own changes (Spec 31 sections 7.3, 7.4 and 10.3): delete a bot, and make, rename and remove a
 // department. Each is one `vth` command through the same gateway as the rest of the page; the list is read again after it.
@@ -37,18 +36,6 @@ export function useBotsAdmin(onChanged: () => void): { manage: BotsManage; dialo
   }, [onChanged]);
   const manage = useMemo<BotsManage>(
     () => ({
-      rowMenu: (bot) =>
-        bot.kind === "father" ? null : (
-          <Menu
-            label={`Actions for ${bot.name}`}
-            icon="more"
-            iconOnly
-            look="ghost"
-            align="end"
-            groups={[{ id: "bot", items: [{ id: "delete", label: "Delete", icon: "trash", danger: true }] }]}
-            onPick={() => setOpen({ kind: "deleteBot", bot })}
-          />
-        ),
       groupMenu: (group) => (
         <Menu
           label={`Actions for ${group.title}`}

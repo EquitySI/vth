@@ -1,16 +1,17 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useEffectEvent, useMemo, useReducer, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useReducer, useState, type ComponentType } from "react";
 import { chatSessionNew } from "../../api/chat";
 import type { AgentTemplate, TemplatesView } from "../../design/contract/agentTemplates";
 import type { HarnessId } from "../../design/contract/chatStream";
 import type { ScreenState } from "../../design/contract/common";
 import { providerOf, type ProviderInfo } from "../../design/contract/providers";
-import { Notice, Text, base64Of } from "../../design/primitives";
+import { Notice, Text, base64Of, useDevice } from "../../design/primitives";
 import { availabilityOf, availabilityText, canAnswer, type HarnessRow } from "../chat/providers";
 import { useHarnessRows } from "../chat/useSlash";
 import { formatDate } from "../shared/format";
 import { toErrorView, useResource } from "../shared/resource";
 import { AgentsView } from "./AgentsView";
+import { AppAgentsView, type AppAgentsViewProps } from "./AppAgentsView";
 import { agentsClient, modelIdOf, type AgentsClient } from "./agentsClient";
 import { harnessIdOf, hiredTemplates, templateOf, type AgentsData } from "./agentsData";
 import { agentsReducer, createReducer, emptyCreate, initialAgentsUi, nameProblem, teamSize, type CreateForm } from "./agents";
@@ -33,6 +34,8 @@ export interface AgentsProps {
   version?: number | undefined;
   refreshMs?: number | undefined;
   client?: AgentsClient | undefined;
+  /** The agent whose page is open beside the list (a tablet). */
+  active?: string | undefined;
 }
 
 export const agentAddress = (id: string, query = ""): string => `/agents/${encodeURIComponent(id)}${query}`;
@@ -58,7 +61,8 @@ export function providerRowsOf(rows: readonly HarnessRow[]): ProviderInfo[] {
   });
 }
 
-export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0, refreshMs, client = agentsClient }: AgentsProps) {
+export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0, refreshMs, client = agentsClient, active }: AgentsProps) {
+  const app = useDevice().platform === "app";
   const queryClient = useQueryClient();
   const list = useResource<AgentsData>((signal) => client.list(signal), { now, isEmpty: (view) => teamSize(view) === 0, ...(refreshMs === undefined ? {} : { refreshMs }) });
   const templates = useResource((signal) => client.templates(signal), { now });
@@ -213,8 +217,11 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
   const batch = hireUi && hireUi.failed.length > 0 ? hireUi.failed : (hireUi?.ids ?? []);
   const hiring = hireUi?.phase === "hiring" ? batch.slice(Math.max(0, hireUi.done - (hireUi.ids.length - batch.length))) : [];
 
+  // The PC has the dense table; below 1024 px the list is cards.
+  const View: ComponentType<AppAgentsViewProps> = app ? AppAgentsView : AgentsView;
   return (
-    <AgentsView
+    <View
+      active={active}
       state={list.state}
       ui={ui}
       until={formatDate(now())}

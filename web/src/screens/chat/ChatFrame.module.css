@@ -60,14 +60,6 @@
   max-width: 100%;
 }
 
-.subtitle {
-  color: var(--color-text-muted);
-  font-size: var(--font-size-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .badges {
   align-items: center;
   display: flex;
@@ -105,20 +97,6 @@
     flex-basis: 100%;
     order: 1;
   }
-}
-
-.back {
-  align-items: center;
-  background: var(--color-app-fill);
-  border: 0;
-  border-radius: var(--radius-pill);
-  color: var(--color-text-default);
-  cursor: pointer;
-  display: inline-flex;
-  flex: none;
-  height: var(--target-touch);
-  justify-content: center;
-  width: var(--target-touch);
 }
 
 /* The session tabs sit in a row of their own under the header. */

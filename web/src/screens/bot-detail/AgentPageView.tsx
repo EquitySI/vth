@@ -64,8 +64,8 @@ export interface AgentPageViewProps extends AgentPcProps {
   state: ScreenState<BotView>;
   tab: MainTab;
   onTab: (tab: BotTab) => void;
-  /** Back to the list of the agents. */
-  onBack: () => void;
+  /** Back to the list of the agents; none beside the list on a tablet. */
+  onBack: (() => void) | undefined;
   onRetry: () => void;
   /** The chat of the agent, narrowed to its sessions: the Sessions tab. */
   sessions: ReactNode;
@@ -167,7 +167,7 @@ export function AgentPageView(props: AgentPageViewProps) {
   );
   return (
     <>
-      <Screen title={bot.name} subtitle={subtitleOf(bot, page.extras?.team ?? null)} back={{ label: "Agents", onPress: props.onBack }} aside={aside} own>
+      <Screen title={bot.name} subtitle={subtitleOf(bot, page.extras?.team ?? null)} back={props.onBack ? { label: "Agents", onPress: props.onBack } : undefined} aside={aside} own>
         <Stack gap={4}>
           {props.created ? (
             <Notice tone="success" title={`${bot.name} is ready`} action={{ label: "Dismiss", onPress: props.onDismissCreated, variant: "secondary" }}>

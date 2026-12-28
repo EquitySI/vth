@@ -30,12 +30,6 @@ export interface DepartmentRow {
   head: string | null;
 }
 
-/** `bots list` and `departments list`; items are in display order (the chief, each department's members, the rest). */
-export interface BotsView {
-  items: BotListItem[];
-  departments: DepartmentRow[];
-}
-
 export interface BotSession {
   id: string;
   title: string;
@@ -133,28 +127,9 @@ export interface BotFilesView {
   limit_bytes: number;
 }
 
-/** `bots templates list` (Spec 39 section 6.4). */
-export interface BotTemplate {
-  id: string;
-  version: number;
-  name: string;
-  description: string;
-  skills: string[];
-}
-
 export interface HarnessOption {
   name: string;
   ready: boolean;
-}
-
-export interface NewBotInput {
-  template: string;
-  // No id (D-130, Spec 16 section 13.4): `bots create` makes it from the name, and names may repeat.
-  /** Empty keeps the template's name. */
-  name: string;
-  department: string | null;
-  /** Empty: the platform default. */
-  harness: string | null;
 }
 
 /** What the settings popup saves: only what changed (Spec 39 section 8.1). */
@@ -173,16 +148,13 @@ export interface SaveResult {
 export type BotsEvent = { type: "session"; id: string; session: BotSession };
 
 export interface BotsApi {
-  list(signal?: AbortSignal): Promise<BotsView>;
   show(id: string, signal?: AbortSignal): Promise<BotView>;
   /** PC: the profile files and skills (`bots profile show`). */
   profile(id: string, signal?: AbortSignal): Promise<BotProfile>;
   memoryShow(id: string, file: string, signal?: AbortSignal): Promise<MemoryText>;
   /** PC: one level of the bot's files. */
   files(id: string, path: string, signal?: AbortSignal): Promise<BotFilesView>;
-  templates(signal?: AbortSignal): Promise<BotTemplate[]>;
   harnesses(signal?: AbortSignal): Promise<HarnessOption[]>;
-  create(input: NewBotInput, signal?: AbortSignal): Promise<BotListItem>;
   saveProfile(id: string, changes: BotChanges, signal?: AbortSignal): Promise<SaveResult>;
   /** Live changes: a chat is added to a bot. Returns the way to stop. */
   subscribe(onEvent: (event: BotsEvent) => void): () => void;

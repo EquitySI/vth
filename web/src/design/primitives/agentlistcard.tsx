@@ -14,6 +14,8 @@ export interface AgentListCardProps {
   /** What the agent does. */
   job: string;
   art?: AvatarArt | undefined;
+  /** The picture as a data address; it stands in for the mark. */
+  src?: string | undefined;
   mark?: AvatarStatus | undefined;
   /** The harness, for its icon; `null` is the chat's default. */
   harness: HarnessId | null;
@@ -29,11 +31,11 @@ export interface AgentListCardProps {
   onPress: () => void;
 }
 
-export function AgentListCard({ name, job, art, mark, harness, engine, role, status, current, muted, onPress }: AgentListCardProps) {
+export function AgentListCard({ name, job, art, src, mark, harness, engine, role, status, current, muted, onPress }: AgentListCardProps) {
   return (
     <button type="button" className={css.card} data-current={current || undefined} data-muted={muted || undefined} aria-current={current ? "page" : undefined} onClick={onPress}>
       <span className={css.top}>
-        <Avatar name={name} size={40} art={art} status={mark} />
+        <Avatar name={name} size={40} art={art} src={src} status={mark} />
         <span className={css.titles}>
           <span className={css.name} dir="auto">
             {name}

@@ -1,10 +1,9 @@
 import { useEffect, useEffectEvent, useReducer, useRef } from "react";
 import type { ChatApi, ChatMessageRow, ChatSession, PageContextChoice, StoredItem } from "../../design/contract/chat";
-import { ListDetail, PaneProvider, copyText, useDevice, type SentFile } from "../../design/primitives";
+import { copyText, useDevice, type SentFile } from "../../design/primitives";
 import { harnessSwitched } from "../../components/chat/harness";
 import { toErrorView, useResource } from "../shared/resource";
-import { ChatDialogs, type ChatDialogHandlers } from "./ChatDialogs";
-import { ChatSessions } from "./ChatSessions";
+import type { ChatDialogHandlers } from "./ChatDialogs";
 import { ChatView, type ChatHandlers } from "./ChatView";
 import type { ChatPageApi, ScopedView } from "./client";
 import type { NewNotice } from "./items";
@@ -49,8 +48,8 @@ export interface ChatProps {
   memory?: { read: () => ChatMemory | undefined; write: (memory: ChatMemory) => void } | undefined;
   /** A turn of a bot streams in this window; the answer is called when it ends. */
   onStream?: ((bot: string) => () => void) | undefined;
-  /** What each bot answers with, for the phone's New chat sheet. */
-  engines?: Readonly<Record<string, string>> | undefined;
+  /** The text the address asks for in the composer (`draft`): the person reads it and presses Send. */
+  draft?: string | undefined;
   /** How often the chats are read again while the page is open, with no mark: the PC pushes no event. Not while a reply streams. */
   refreshMs?: number | undefined;
   /** The Sessions tab of an agent's page: a part of that page, not a page. */
@@ -64,8 +63,8 @@ interface SentAlong {
   page?: string | null | undefined;
 }
 
-export function Chat({ api, now, navigate, selected, context: asked, memory, onStream, engines, refreshMs, embedded }: ChatProps) {
-  const { platform, widthClass } = useDevice();
+export function Chat({ api, now, navigate, selected, context: asked, memory, onStream, draft: askedDraft, refreshMs, embedded }: ChatProps) {
+  const { platform } = useDevice();
   const [ui, dispatch] = useReducer(chatReducer, undefined, () => rememberedUi(memory?.read()));
   const open = selected ?? null;
   const context = contextOf(asked);
@@ -102,6 +101,20 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
       correct();
     }
   }, [insteadOf, open]);
+
+  // The address brought a text for the composer: it goes in once, over nothing that is being typed, and leaves the address.
+  const fill = useEffectEvent((session: string) => {
+    if (askedDraft && !ui.drafts[session]) {
+      dispatch({ type: "draft", session, value: askedDraft });
+    }
+    navigate(chatAddress(session, context));
+  });
+  const wantsDraft = askedDraft !== undefined && askedDraft !== "";
+  useEffect(() => {
+    if (wantsDraft && shownId !== null) {
+      fill(shownId);
+    }
+  }, [wantsDraft, shownId]);
 
   // What another client does: a message, a turn that streams in, a chat that changed.
   const onEvent = useEffectEvent((event: Parameters<Parameters<ChatApi["subscribe"]>[0]>[0]) => {
@@ -311,12 +324,12 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
   };
 
   // A session of the open agent (or a plain chat) with the harness picked in New session.
-  const newSession = (harness: string) => {
+  const newSession = (harness: string): Promise<void> => {
     if (!active) {
-      return;
+      return Promise.resolve();
     }
     const id = active.session.id;
-    api.newSession({ bot_id: active.session.bot_id, harness }).then(
+    return api.newSession({ bot_id: active.session.bot_id, harness }).then(
       (session: ChatSession) => {
         patch((view) => withSession(view, session));
         navigate(chatAddress(session.id, context));
@@ -422,51 +435,7 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     onHarness: (harness) => dispatch({ type: "newHarness", harness }),
     onTitle: (title) => dispatch({ type: "renameTitle", title }),
     onConfirm: confirm,
-    onStart: (bot) => {
-      if (ui.dialog?.kind === "new") {
-        dispatch({ type: "newBot", bot });
-        start(bot, ui.dialog.harness);
-      }
-    },
     onClose: () => dispatch({ type: "closeDialog" }),
   };
-  const conversation = (
-    <ChatView
-      state={list.state}
-      ui={ui}
-      selected={open}
-      context={context}
-      engines={engines}
-      embedded={embedded}
-      onBack={platform === "app" && widthClass === "phone" ? () => navigate("/chat") : undefined}
-      handlers={handlers}
-      dialog={dialog}
-    />
-  );
-  if (platform !== "app") {
-    return conversation;
-  }
-  const sessions = (
-    <ChatSessions
-      state={list.state}
-      ui={ui}
-      current={widthClass === "phone" ? undefined : (open ?? active?.session.id)}
-      onRetry={handlers.onRetry}
-      onSearch={handlers.onSearch}
-      onNew={handlers.onNew}
-      onOpen={handlers.onOpen}
-    />
-  );
-  // A phone shows the list, then the chat that was picked; a tablet shows them side by side.
-  if (widthClass === "phone") {
-    return open !== null ? (
-      conversation
-    ) : (
-      <>
-        {sessions}
-        <ChatDialogs dialog={ui.dialog} bots={data?.bots ?? []} engines={engines} handlers={dialog} />
-      </>
-    );
-  }
-  return <ListDetail widthClass={widthClass} list={<PaneProvider focused={false}>{sessions}</PaneProvider>} detail={conversation} />;
+  return <ChatView state={list.state} ui={ui} selected={open} context={context} embedded={embedded} handlers={handlers} dialog={dialog} />;
 }

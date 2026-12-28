@@ -10,7 +10,7 @@ import { guard } from "../runs/client";
 import { toErrorView, useResource } from "../shared/resource";
 import { automationsOf, type Automation, type NeedsView } from "./agentPage";
 
-// What the agent's page on the PC reads beside `bots show` (UX11-35): what needs the person (`bots needs`), its schedules
+// What the agent's page reads beside `bots show` (UX11-35): what needs the person (`bots needs`), its schedules
 // (`bots schedules list --bot`), its picture (`bots avatar`), its row of `bots list` (Replying, Paused, and the names the
 // Settings form may not take), and who it works for (`departments list`, `bots templates list`). And what it does from the page: Run now, Renew Home and the avatar.
 
@@ -27,19 +27,15 @@ const EMPTY_NEEDS: NeedsView = { bot_id: "", items: [], total: 0, closed: 0 };
 
 const needsOf = (answer: Partial<NeedsView>): NeedsView => ({ bot_id: answer.bot_id ?? "", items: answer.items ?? [], total: answer.total ?? 0, closed: answer.closed ?? 0 });
 
-/** `on` is false on the phone and the tablet, whose page reads none of it. */
-export function useAgentPage(id: string, schedules: SchedulesApi, now: () => string, on: boolean, refreshMs?: number) {
-  const timed = refreshMs === undefined || !on ? {} : { refreshMs };
-  const needs = useResource<NeedsView>(() => (on ? guard(() => run<Partial<NeedsView>>(["bots", "needs", "--", id]), "bots needs").then(needsOf) : Promise.resolve(EMPTY_NEEDS)), { now, ...timed });
+export function useAgentPage(id: string, schedules: SchedulesApi, now: () => string, refreshMs?: number) {
+  const timed = refreshMs === undefined ? {} : { refreshMs };
+  const needs = useResource<NeedsView>(() => guard(() => run<Partial<NeedsView>>(["bots", "needs", "--", id]), "bots needs").then(needsOf), { now, ...timed });
   const plans = useResource<Automation[]>(
-    (signal) => (on ? schedules.list({ bot: id, status: "all" }, signal).then((view) => automationsOf(view.items ?? [], id)) : Promise.resolve([])),
+    (signal) => schedules.list({ bot: id, status: "all" }, signal).then((view) => automationsOf(view.items ?? [], id)),
     { now, ...timed },
   );
   const extras = useResource<AgentExtras>(
     async () => {
-      if (!on) {
-        return { bot: null, taken: [], face: null, team: null };
-      }
       const [list, faces, departments, templates] = await Promise.all([
         botsList().catch(() => null),
         facesOf([id]),

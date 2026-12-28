@@ -439,23 +439,62 @@ describe("loading, updating and busy", () => {
   });
 });
 
-describe("on a tablet and a phone", () => {
-  it("lists the chats beside the open one on a tablet, and has no pickers or Attach", async () => {
+describe("below 1024 px", () => {
+  const sheet = async (name: string) => {
+    fireEvent.click(await screen.findByRole("button", { name: /^Switch session: / }));
+    return screen.findByRole("dialog", { name });
+  };
+
+  it.each([PHONE, TABLET])("shows the newest chat with a composer for text only, and no tabs: %o", async (device) => {
     messages = { s_1: STORED };
     setTransport(transport([harness("claude")], [CHAT, OLDER]));
-    renderChat("/chat?session=s_1", TABLET);
+    renderChat("/chat", device);
     expect(await screen.findByText("Equity is up 0.4 %.")).toBeInTheDocument();
-    expect(screen.getAllByText("Morning check").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Switch session: Morning check" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab")).toBeNull();
     expect(screen.queryByRole("button", { name: "Attach" })).toBeNull();
-    expect(screen.queryByLabelText("Harness")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Harness: / })).toBeNull();
   });
 
-  it("shows the list first on a phone and opens a chat from it", async () => {
+  it("switches the chat from the sheet of the header", async () => {
     setTransport(transport([harness("claude")], [CHAT, OLDER]));
-    renderChat("/chat", PHONE);
-    const row = await screen.findByText("Older chat");
-    fireEvent.click(row);
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/chat?session="));
+    renderChat("/chat?session=s_1", PHONE);
+    const chats = await sheet("Chats");
+    expect(within(chats).getByRole("searchbox", { name: "Search chats" })).toBeInTheDocument();
+    fireEvent.click(within(chats).getByText("Older chat"));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/chat?session=s_2"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("starts a session with a harness, says so until the PC answers, and opens it", async () => {
+    let open: () => void = () => undefined;
+    setTransport(transport([harness("claude")], [CHAT]));
+    renderChat("/chat?session=s_1", PHONE);
+    fireEvent.click(within(await sheet("Chats")).getByRole("button", { name: "New session" }));
+    const step = await screen.findByRole("dialog", { name: "New session" });
+    held = { command: "chat sessions new", open: new Promise<void>((resolve) => (open = resolve)) };
+    fireEvent.click(within(step).getByRole("button", { name: /claude/i }));
+    expect(await screen.findByText("Starting the session…")).toBeInTheDocument();
+    open();
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/chat?session=s_made_1"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(runs.filter((argv) => argv[1] === "sessions" && argv[2] === "new")).toHaveLength(1);
+  });
+
+  it("starts a chat with another agent from the header's menu", async () => {
+    setTransport(transport([harness("claude")], [CHAT]));
+    renderChat("/chat?session=s_1", PHONE);
+    fireEvent.click(await screen.findByRole("button", { name: "Chat actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /New chat with another agent/ }));
+    expect(await screen.findByRole("dialog", { name: "New chat" })).toBeInTheDocument();
+  });
+
+  it("puts the text of the address in the composer once, and never sends it", async () => {
+    setTransport(transport([harness("claude")], [CHAT]));
+    renderChat("/chat?session=s_1&draft=Install%20this", PHONE);
+    await waitFor(async () => expect(await message()).toHaveValue("Install this"));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/chat\?session=s_1$/));
+    expect(streams).toHaveLength(0);
   });
 });
 

@@ -113,12 +113,47 @@ const grouped = async () => {
   return screen.findByRole("heading", { name: "Research" });
 };
 
-describe("the phone's list", () => {
-  it("draws the app's grouped list on a phone, which creates no bot", async () => {
+describe("the list below 1024 px", () => {
+  it("draws the agents as cards by department, with their harness and state, and opens one", async () => {
     renderBots("/agents", {}, "app");
-    expect(await screen.findByRole("list", { name: "Research bots" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "New bot" })).not.toBeInTheDocument();
-    expect(screen.getByText("Create and edit bots on the PC.")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Research" })).toBeInTheDocument();
+    const card = screen.getByRole("button", { name: /^Analyst/ });
+    expect(card).toHaveTextContent("Idle");
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.getByText(/^\d+ agents$/)).toBeInTheDocument();
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/agents/analyst"));
+  });
+
+  it("finds an agent from the bar at the bottom and says when none matches", async () => {
+    renderBots("/agents", {}, "app");
+    await screen.findByRole("button", { name: /^Analyst/ });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Find an agent" }), { target: { value: "nobody" } });
+    expect(await screen.findByRole("heading", { name: "No agent matches" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(await screen.findByRole("button", { name: /^Analyst/ })).toBeInTheDocument();
+  });
+
+  it("makes an agent from the New agent button and hires from the templates", async () => {
+    renderBots("/agents", {}, "app");
+    await screen.findByRole("button", { name: /^Analyst/ });
+    fireEvent.click(screen.getByRole("button", { name: "New agent" }));
+    expect(await screen.findByRole("dialog", { name: "New agent" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Hire a template/ }));
+    expect(await screen.findByText("Quant Researcher")).toBeInTheDocument();
+  });
+
+  it("is Build your team while there is only the chief of staff", async () => {
+    renderBots("/agents", { bots: { ...FIXTURE_BOTS_LIST, items: FIXTURE_BOTS_LIST.items.filter((bot) => bot.kind === "father"), total: 1 } }, "app");
+    expect(await screen.findByRole("heading", { name: "Build your team", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByText("Quant Researcher")).toBeInTheDocument();
+  });
+
+  it("says why the agents did not load", async () => {
+    renderBots("/agents", { answer: (argv) => (starts(argv, "bots", "list") ? { ok: false, schema: "vt.error.v1", error: { code: "INTERNAL", message: "the store is locked" } } : undefined) }, "app");
+    expect(await screen.findByText("The agents did not load")).toBeInTheDocument();
+    expect(screen.getByText("the store is locked")).toBeInTheDocument();
   });
 });
 
@@ -171,10 +206,12 @@ describe("delete an agent and manage departments (QA-04 BUG-11)", () => {
     });
     await askDelete("scout");
     const dialog = await dialogOf("Delete Scout?");
-    expect(within(dialog).getByText("The bot directory moves to bots/.trash. Its chats stay.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Scout, with its memory and files, moves to the trash of this computer. Its chats are kept. Its schedules stop.")).toBeInTheDocument();
+    // There is one way to delete: into the trash (O-7).
+    expect(within(dialog).queryByRole("checkbox")).toBeNull();
     // Nothing is sent before the person confirms.
     expect(callsOf("bots", "delete")).toHaveLength(0);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Delete bot" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(callsOf("bots", "delete")).toHaveLength(1));
     expect(callsOf("bots", "delete")[0]).toEqual(["bots", "delete", "--", "scout"]);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -182,32 +219,10 @@ describe("delete an agent and manage departments (QA-04 BUG-11)", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["bots"] });
   });
 
-  it("deletes for good with --purge only when the box is ticked", async () => {
-    renderBots();
-    await askDelete("scout");
-    const dialog = await dialogOf("Delete Scout?");
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Delete for good/ }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Delete for good" }));
-    await waitFor(() => expect(callsOf("bots", "delete")).toHaveLength(1));
-    expect(callsOf("bots", "delete")[0]).toEqual(["bots", "delete", "--purge", "--", "scout"]);
-  });
-
-  it("says what the box does: the directory moves to bots/.trash until Delete for good is ticked, then it is removed (QA-05 N-05)", async () => {
-    renderBots();
-    await askDelete("scout");
-    const dialog = await dialogOf("Delete Scout?");
-    const box = within(dialog).getByRole("checkbox", { name: /Delete for good/ });
-    expect(within(dialog).getByText("The bot directory moves to bots/.trash. Its chats stay.")).toBeInTheDocument();
-    fireEvent.click(box);
-    expect(within(dialog).getByText("The bot directory is removed from the disk. Its chats stay.")).toBeInTheDocument();
-    expect(dialog).not.toHaveTextContent("moves to bots/.trash");
-    fireEvent.click(box);
-    expect(within(dialog).getByText("The bot directory moves to bots/.trash. Its chats stay.")).toBeInTheDocument();
-  });
-
-  it("says it in Vietnamese too, for the box ticked and not", () => {
-    expect(translate("The bot directory moves to bots/.trash. Its chats stay.", "vi")).toBe("Thư mục của bot được chuyển vào bots/.trash. Các chat của nó vẫn còn.");
-    expect(translate("The bot directory is removed from the disk. Its chats stay.", "vi")).toBe("Thư mục của bot bị xóa khỏi ổ đĩa. Các chat của nó vẫn còn.");
+  it("says in Vietnamese too what goes and what stays", () => {
+    expect(translate("Scout, with its memory and files, moves to the trash of this computer. Its chats are kept. Its schedules stop.", "vi")).toBe(
+      "Scout, cùng bộ nhớ và tệp của nó, được chuyển vào thùng rác của máy này. Các chat của nó được giữ lại. Lịch của nó dừng.",
+    );
   });
 
   it("cancels without sending, and shows a refusal inside the dialog", async () => {
@@ -219,7 +234,7 @@ describe("delete an agent and manage departments (QA-04 BUG-11)", () => {
 
     await askDelete("scout");
     const dialog = await dialogOf("Delete Scout?");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Delete bot" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     expect(await within(dialog).findByText("bot 'scout' was not found.")).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Delete Scout?" })).toBeInTheDocument();
   });
@@ -298,7 +313,7 @@ describe("delete an agent and manage departments (QA-04 BUG-11)", () => {
 
   it("offers none of this on a phone", async () => {
     renderBots("/agents", {}, "app");
-    await screen.findByRole("list", { name: "Research bots" });
+    await screen.findByRole("button", { name: /^Analyst/ });
     expect(screen.queryByRole("button", { name: /Actions for/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "New department" })).toBeNull();
   });

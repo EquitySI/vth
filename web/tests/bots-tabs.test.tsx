@@ -135,13 +135,13 @@ function Probe() {
   return <span data-testid="location">{`${location.pathname}${location.search}`}</span>;
 }
 
-function renderWorkspace(initial = "/agents/analyst", options: Options = {}, platform: "pc" | "app" = "pc") {
+function renderWorkspace(initial = "/agents/analyst", options: Options = {}, device: "pc" | "phone" | "tablet" = "pc") {
   setTransport(transport(options));
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
   render(
     <QueryClientProvider client={queryClient}>
-      <DeviceProvider value={platform === "pc" ? { platform: "pc", widthClass: "tabletWide" } : { platform: "app", widthClass: "phone" }}>
+      <DeviceProvider value={device === "pc" ? { platform: "pc", widthClass: "tabletWide" } : { platform: "app", widthClass: device }}>
         <MemoryRouter initialEntries={[initial]}>
           <Routes>
             <Route path="/agents/:id" element={<BotWorkspace />} />
@@ -563,14 +563,42 @@ describe("reading again", () => {
   });
 });
 
-describe("the app", () => {
-  it("shows the bot read-only on a phone with a Chat button, the profile and the settings staying on the PC", async () => {
-    renderWorkspace("/agents/analyst", {}, "app");
+describe("the page below 1024 px", () => {
+  it("has the agent with its harness, New session and the tabs Home, Sessions and Skills on a phone", async () => {
+    renderWorkspace("/agents/analyst", {}, "phone");
     await loaded();
-    expect(await screen.findByRole("button", { name: "Chat with Analyst" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Settings" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^(Enable|Disable)/ })).not.toBeInTheDocument();
-    // The phone never reads the profile.
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.replace(/\s*\d+$/, "").trim())).toEqual(["Home", "Sessions", "Skills"]);
+    expect(screen.getByRole("button", { name: /New session/ })).toBeEnabled();
+    expect(await screen.findByRole("heading", { name: "Needs you" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Automations" })).toBeInTheDocument();
+    // Settings, the picture, Advanced and Delete stay on the PC, and the phone never reads the profile.
+    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
     expect(callsOf("bots", "profile")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Agents" }));
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent(/^\/agents$/));
+  });
+
+  it("opens a session in Chat from its Sessions tab, Home first", async () => {
+    renderWorkspace("/agents/analyst?tab=sessions", {}, "phone");
+    await loaded();
+    const rows = within(await screen.findByRole("list", { name: "Sessions" })).getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent)).toEqual([expect.stringContaining("Home"), expect.stringContaining("Weekly digest run"), expect.stringContaining("Old thoughts")]);
+    fireEvent.click(screen.getByRole("button", { name: /Weekly digest run/ }));
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/chat?session=s_new"));
+  });
+
+  it("turns an agent that is off on again", async () => {
+    renderWorkspace("/agents/analyst", { bot: { ...FIXTURE_BOT_ANALYST, enabled: false } }, "phone");
+    await loaded();
+    fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
+    await waitFor(() => expect(callsOf("bots", "enable")).toHaveLength(1));
+  });
+
+  it("keeps the list beside the page on a tablet, with the open agent marked", async () => {
+    renderWorkspace("/agents/analyst", {}, "tablet");
+    await loaded();
+    const card = await screen.findByRole("button", { name: /^Analyst/ });
+    expect(card).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("button", { name: "Agents" })).toBeNull();
   });
 });

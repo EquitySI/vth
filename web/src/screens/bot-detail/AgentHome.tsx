@@ -24,7 +24,8 @@ export interface AgentHomeProps {
   /** A share request opens the Skills tab, where it is answered. */
   onSkills: () => void;
   onRunNow: (id: string) => void;
-  onAllSchedules: () => void;
+  /** Left out where the schedules have no page of their own (the app). */
+  onAllSchedules?: (() => void) | undefined;
   onAllSessions: () => void;
 }
 
@@ -83,7 +84,7 @@ function Automations(props: AgentHomeProps) {
     <Stack gap={2}>
       <Stack direction="row" gap={3} align="baseline" wrap>
         <Heading level={2}>Automations</Heading>
-        {items.length > 0 ? <Button variant="link" size="sm" label="All schedules" onPress={props.onAllSchedules} /> : null}
+        {items.length > 0 && props.onAllSchedules ? <Button variant="link" size="sm" label="All schedules" onPress={props.onAllSchedules} /> : null}
       </Stack>
       {plans.status === "loading" ? (
         <Skeleton label="Loading the automations" rows={2} slow={plans.slow} />

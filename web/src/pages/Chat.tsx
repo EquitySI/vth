@@ -32,16 +32,16 @@ const memory = {
 /** `/chat?bot=<id>`: the Home chat of that bot, which `chat sessions home` starts on the first open. The address is then
  * replaced by the chat's own (`?session=`), so Back leaves the bot's page and a reload shows the same chat. The chat of
  * another bot is never shown in its place. */
-function OpenBotChat({ bot, context }: { bot: string; context: string | null }) {
+function OpenBotChat({ bot, context, draft }: { bot: string; context: string | null; draft: string | null }) {
   const navigate = useNavigate();
   const clock = useClock();
   const home = useResource((): Promise<string> => sessionHome(bot).then((found) => found.session.id), { now: nowIso });
   const id = home.state.data;
   useEffect(() => {
     if (id) {
-      navigate(chatAddress(id, context), { replace: true });
+      navigate(chatAddress(id, context, draft), { replace: true });
     }
-  }, [id, context, navigate]);
+  }, [id, context, draft, navigate]);
   return (
     <NowProvider now={clock}>
       <Screen title="Chat" large>
@@ -64,12 +64,12 @@ function OpenBotChat({ bot, context }: { bot: string; context: string | null }) 
 
 /** Chat (S-24, `/chat`): the design's screen over `chat sessions`, `chat search` and the streamed `chat send`. The open
  * chat is `?session=` and the attached page `?context=`, so a reload, Back and a link bring the same view. `?bot=` asks
- * for the Home chat of a bot (a bot's page links there when it has no chat yet). */
+ * for the Home chat of a bot (a bot's page links there when it has no chat yet), `?draft=` puts a text in the composer. */
 export function Chat() {
   const [params] = useSearchParams();
   const bot = params.get("bot");
   if (bot && !params.get("session")) {
-    return <OpenBotChat key={bot} bot={bot} context={contextOf(params.get("context"))} />;
+    return <OpenBotChat key={bot} bot={bot} context={contextOf(params.get("context"))} draft={params.get("draft")} />;
   }
   return <ChatPage />;
 }
@@ -90,6 +90,7 @@ function ChatPage() {
           navigate={navigate}
           selected={params.get("session") ?? undefined}
           context={params.get("context") ?? undefined}
+          draft={params.get("draft") ?? undefined}
           memory={memory}
           refreshMs={CHAT_REREAD_MS}
         />
