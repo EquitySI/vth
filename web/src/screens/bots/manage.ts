@@ -1,13 +1,19 @@
 import type { ReactNode } from "react";
 import type { BotListItem } from "../../design/contract/bots";
-import type { BotGroup } from "./bots";
 
-/** What the PC's Bots page adds to the design's list: a menu on each bot row and on each department, and the New
- * department button. The menus and the dialogs they open are the page's (`components/bots/`), so the screen stays a
+/** A department of the list with its agents. */
+export interface BotGroup {
+  id: string;
+  title: string;
+  /** The department's head, or null. */
+  head: string | null;
+  items: BotListItem[];
+}
+
+/** What the page adds to the PC's list: Delete on each row, a menu on each department, and the New department
+ * button. The menus and the dialogs they open are the page's (`components/bots/`), so the screen stays a
  * view of the list. */
 export interface BotsManage {
-  /** The menu at the end of a bot's row; null for the chief of staff, which cannot be deleted. */
-  rowMenu: (bot: BotListItem) => ReactNode;
   /** The menu of a department's heading; null for the chief of staff and the bots with no department. */
   groupMenu: (group: BotGroup) => ReactNode;
   /** The header button that makes a department. */

@@ -101,7 +101,7 @@ export function useAlertNotifications(counts: AlertsCounts | null, onNavigate: (
         .catch(() => undefined)
         .finally(() => void qc.invalidateQueries({ queryKey: ALERT_COUNTS_KEY }));
       dispatch({ type: "dismiss", id: alert.id });
-      const address = addressOf(alert.link, "pc");
+      const address = addressOf(alert.link);
       if (address) {
         onNavigate(address);
       }

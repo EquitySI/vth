@@ -11,9 +11,10 @@ import { challengeOf, type Challenge, type CodeEntry } from "../otp";
 // Save is `connectors add --verify`: the account is kept only once the venue accepted the credentials, with the code step
 // the venue asks for next.
 
-export type VenueKind = "stock" | "crypto_spot" | "test";
+export type VenueKind = "stock" | "crypto_spot" | "test" | "unknown";
 export type VenueSource = "official" | "community";
-export type VenueReadiness = "ready" | "needs_setup" | "not_installed";
+/** `not_loaded`: the plugin is installed and could not be loaded; `detail` is its error. */
+export type VenueReadiness = "ready" | "needs_setup" | "not_installed" | "not_loaded";
 export type ConnectionMode = "live" | "test";
 
 /** The plugin of a connector of the venue that is not installed (`services/plugin_starter.py`). */
@@ -28,9 +29,10 @@ export interface MissingPlugin {
   message: string;
 }
 
-/** One environment of a venue a connection can be made on: its connector and the fields its form declares. */
-export interface VenueMode {
+/** One installed connector of a venue: test money or real money, and the fields its form declares. */
+export interface VenueConnector {
   connector: string;
+  mode: ConnectionMode;
   fields: FieldSpec[];
   /** The venue asks for a code after the credentials. */
   asks: boolean;
@@ -50,9 +52,8 @@ export interface ConnectorVenue {
   /** The package to install for live; null when installed. */
   package: string | null;
   accounts: number;
-  /** The label of its test environment; null when the venue has none. */
-  test_mode: string | null;
-  modes: Record<ConnectionMode, VenueMode | null>;
+  /** Its installed connectors, as the server lists them: those with test money first. */
+  connectors: VenueConnector[];
   /** The connectors of the venue whose plugin is not installed. */
   missing: MissingPlugin[];
   /** The modes whose connector has no right to order: it reads the account only. */
@@ -67,7 +68,7 @@ interface VenueWire {
   region: string;
   sandbox: string | null;
   live: string;
-  readiness: VenueReadiness;
+  readiness: Exclude<VenueReadiness, "not_loaded">;
   detail: string | null;
   package: string | null;
   accounts: number;
@@ -87,11 +88,26 @@ const modeOfEnvironment = (environment: Environment): ConnectionMode => (environ
 const catalogId = (plugin: string): string => plugin.replace("/", ".");
 
 const asks = (steps: readonly AuthStep[]): boolean => steps.some((step) => step.kind === "challenge");
-const modeOf = (connector: string, fields: FieldSpec[], steps: AuthStep[]): VenueMode => ({ connector, fields, asks: asks(steps) });
+const NO_ACCOUNT = "No account yet: add one.";
+const connectorOf = (connector: string, mode: ConnectionMode, fields: FieldSpec[], steps: readonly AuthStep[]): VenueConnector => ({ connector, mode, fields, asks: asks(steps) });
+const ofDescriptor = (d: Descriptor): VenueConnector => connectorOf(d.id, d.kind === "live" ? "live" : "test", d.fields, d.auth_steps);
+const testFirst = (rows: VenueConnector[]): VenueConnector[] => [...rows.filter((row) => row.mode === "test"), ...rows.filter((row) => row.mode === "live")];
 
-export function venueOf(row: VenueWire): ConnectorVenue {
-  const live = row.readiness === "not_installed" ? null : modeOf(row.live, row.fields, row.auth_steps);
-  const test = row.sandbox && (row.sandbox_fields.length > 0 || row.sandbox_auth_steps.length > 0) ? modeOf(row.sandbox, row.sandbox_fields, row.sandbox_auth_steps) : null;
+/** A venue of the server's table. `others` are the installed connectors the list has for it beside the two of its row (a
+ * second test system of the venue): they are offered as the server lists them. */
+export function venueOf(row: VenueWire, others: readonly Descriptor[] = []): ConnectorVenue {
+  const connectors: VenueConnector[] = [];
+  if (row.sandbox && (row.sandbox_fields.length > 0 || row.sandbox_auth_steps.length > 0)) {
+    connectors.push(connectorOf(row.sandbox, "test", row.sandbox_fields, row.sandbox_auth_steps));
+  }
+  connectors.push(...others.map(ofDescriptor));
+  if (row.readiness !== "not_installed") {
+    connectors.push(connectorOf(row.live, "live", row.fields, row.auth_steps));
+  }
+  // The row's word is about its live connector: a venue whose test connector is installed can be used, so it is not
+  // "not installed" beside a working connection. What is missing is still said, and offered to install.
+  const usable = row.readiness === "not_installed" && connectors.length > 0;
+  const readiness = usable ? (row.accounts > 0 ? "ready" : "needs_setup") : row.readiness;
   return {
     id: row.venue,
     name: row.name,
@@ -99,39 +115,77 @@ export function venueOf(row: VenueWire): ConnectorVenue {
     source: row.tier,
     plugin: row.tier === "community" ? row.owner : null,
     region: row.region,
-    readiness: row.readiness,
-    detail: row.detail,
+    readiness,
+    detail: usable ? (readiness === "ready" ? null : NO_ACCOUNT) : row.detail,
     package: row.package,
     accounts: row.accounts,
-    test_mode: test ? "Sandbox" : null,
-    modes: { live, test },
+    connectors: testFirst(connectors),
     missing: (row.missing ?? []).map(({ connector, environment, plugin, listed, message }) => ({ mode: modeOfEnvironment(environment), connector, plugin: catalogId(plugin), listed, message })),
     readsOnly: (row.reads_only ?? []).map(modeOfEnvironment),
   };
 }
 
-/** A bundled test connector (`fake`, `fake-otp`): no venue row, no network, no money. */
-export function testVenueOf(descriptor: Descriptor, accounts: number): ConnectorVenue {
+/** A venue the server's table does not have, from the installed connectors the list gives for it: a plugin's own venue, or
+ * a bundled test connector (`fake`, `fake-otp`), which has no network and no money. */
+export function pluginVenueOf(id: string, descriptors: readonly Descriptor[], accounts: number): ConnectorVenue {
+  const first = descriptors.find((d) => d.kind === "live") ?? descriptors[0];
+  const test = first?.kind === "test";
+  const source = first?.tier ?? "official";
   return {
-    id: descriptor.id,
-    name: descriptor.name,
-    kind: "test",
-    source: "official",
-    plugin: null,
-    region: "No network, no money",
+    id,
+    name: first?.name ?? id,
+    kind: test ? "test" : first?.capabilities.markets.some((market) => /crypto/i.test(market)) ? "crypto_spot" : "stock",
+    source,
+    plugin: source === "community" ? (first?.owner ?? null) : null,
+    region: test ? "No network, no money" : "",
     readiness: accounts > 0 ? "ready" : "needs_setup",
-    detail: accounts > 0 ? null : "No account yet: add one.",
+    detail: accounts > 0 ? null : NO_ACCOUNT,
     package: null,
     accounts,
-    test_mode: "Test",
-    modes: { live: null, test: modeOf(descriptor.id, descriptor.fields, descriptor.auth_steps) },
+    connectors: testFirst(descriptors.map(ofDescriptor)),
     missing: [],
     readsOnly: [],
   };
 }
 
-/** The connector a connection is made on, for the mode chosen. */
-export const modeFor = (venue: ConnectorVenue | undefined, mode: ConnectionMode): VenueMode | null => venue?.modes[mode] ?? null;
+/** A connector plugin that is installed and could not be loaded: none of its connectors is served, and the row says why. */
+export const brokenVenueOf = (d: Descriptor): ConnectorVenue => ({
+  id: d.id,
+  name: d.name,
+  kind: "unknown",
+  source: d.tier ?? "community",
+  plugin: d.tier === "official" ? null : (d.owner ?? null),
+  region: "",
+  readiness: "not_loaded",
+  detail: d.error ?? null,
+  package: null,
+  accounts: 0,
+  connectors: [],
+  missing: [],
+  readsOnly: [],
+});
+
+/** Every row of the page: the table's venues, the venues only a plugin has, the bundled test connectors, then the plugins
+ * that could not be loaded. No venue is known here: all of it is what the server lists. */
+export function venuesOf(rows: readonly VenueWire[], list: readonly Descriptor[], accounts: readonly AccountView[]): ConnectorVenue[] {
+  const installed = list.filter((d) => !d.error && d.installed !== false);
+  const venueIdOf = (d: Descriptor) => d.venue ?? d.id;
+  const known = new Set(rows.map((row) => row.venue));
+  const own = [...new Set(installed.map(venueIdOf).filter((id) => !known.has(id)))].map((id) => {
+    const descriptors = installed.filter((d) => venueIdOf(d) === id);
+    return pluginVenueOf(id, descriptors, accounts.filter((account) => descriptors.some((d) => d.id === account.connector)).length);
+  });
+  return [
+    ...rows.map((row) => venueOf(row, installed.filter((d) => venueIdOf(d) === row.venue && d.id !== row.live && d.id !== row.sandbox))),
+    ...own.filter((venue) => venue.kind !== "test"),
+    ...own.filter((venue) => venue.kind === "test"),
+    ...list.filter((d) => d.error).map(brokenVenueOf),
+  ];
+}
+
+/** The installed connector of the venue with this id; null when it has none. */
+export const connectorFor = (venue: ConnectorVenue | undefined, connector: string): VenueConnector | null =>
+  venue?.connectors.find((item) => item.connector === connector) ?? null;
 
 /** What the form sends to test or save a connection. Values are as typed; none is read back. */
 export interface ConnectionRequest {
@@ -183,9 +237,7 @@ export const connectorVenuesApi: ConnectorVenuesApi = {
       commandCall<{ connectors: Descriptor[] }>(["connectors", "list"]),
       accountsNow(),
     ]);
-    const tests = list.connectors.filter((descriptor) => descriptor.kind === "test" && descriptor.installed !== false);
-    const used = (id: string) => accounts.filter((account) => account.connector === id).length;
-    return [...venues.venues.map(venueOf), ...tests.map((descriptor) => testVenueOf(descriptor, used(descriptor.id)))];
+    return venuesOf(venues.venues, list.connectors, accounts);
   },
   async taken() {
     return (await accountsNow()).map((account) => account.key);
@@ -228,4 +280,4 @@ export const connectorVenuesApi: ConnectorVenuesApi = {
 };
 
 /** Whether a saved account signed in (its status reads as on the accounts page). */
-export const signedIn = (account: AccountView): boolean => accountStatus(account) !== "needs_auth";
+export const signedIn = (account: AccountView): boolean => !["needs_auth", "unavailable"].includes(accountStatus(account));

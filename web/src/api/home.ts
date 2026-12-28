@@ -6,7 +6,7 @@ import { ApiError } from "./cli";
 import { listAccounts } from "./connectors";
 import { datasetsList } from "./datasets";
 import { examplesApi, viewed } from "./examples";
-import { paperStatus } from "./paper";
+import { paperStatus, paperTable } from "./paper";
 import { runsList } from "./runs";
 import { liveAccounts } from "./shell";
 
@@ -64,6 +64,24 @@ export async function readPaperSummary(): Promise<PaperSummary> {
   }
   const state = status.control_state === "paused" || status.control_state === "stopped" ? status.control_state : "running";
   return { state, session_id: status.session.id, equity: status.equity, drawdown: status.drawdown, last_bar: status.last_bar, alpha: status.session.alpha };
+}
+
+/** The points of the equity line of a paper session: the newest bars of `paper table equity`. */
+export const PAPER_POINTS = 120;
+
+/** The Paper card of Live: `paper status`, and the equity of its newest bars. A curve that does not read is left out: the
+ * session's own figures still show. */
+export async function readPaperCard(): Promise<PaperSummary> {
+  const paper = await readPaperSummary();
+  if (paper.state === "none") {
+    return paper;
+  }
+  try {
+    const { columns } = await paperTable("equity", PAPER_POINTS);
+    return { ...paper, curve: (columns.equity ?? []).map(number) };
+  } catch {
+    return paper;
+  }
 }
 
 /** The jobs of the shell, counted: `jobs` gives the list as it is now. */

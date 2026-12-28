@@ -6,8 +6,8 @@ import type { HarnessInfo } from "../src/api/commands";
 import { type CliEvent, type Envelope, setTransport, type Transport } from "../src/api/transport";
 import { pickHarness } from "../src/components/chat/harness";
 import { DeviceProvider, type Device } from "../src/design/primitives";
-import { openOptions, pickValue, selectControl } from "../src/design/primitives/testing";
-import { effortLevels, modelChip, openModels, pickEngine } from "./chat-pickers";
+import { openOptions, pickValue } from "../src/design/primitives/testing";
+import { effortLevels, modelChip, openModels, pickEngine, switchHarness } from "./chat-pickers";
 import { Chat, forgetChatMemory } from "../src/pages/Chat";
 
 function harness(name: string, over: Partial<HarnessInfo> = {}): HarnessInfo {
@@ -74,6 +74,9 @@ function transport(harnesses: HarnessInfo[], sessions: unknown[] = []): Transpor
       }
       if (a === "bots" && b === "schedules" && c === "list") {
         return { ok: true, schema: "vt.bots.schedules.list.v1", data: { items: [{ bot_id: "analyst", id: "morning-report", name: "Morning report" }], total: 1, scheduler: { enabled: true, running: true } } };
+      }
+      if (a === "bots" && b === "schedules" && c === "runs") {
+        return { ok: true, schema: "vt.bots.schedules.runs.v1", data: { bot_id: "analyst", schedule_id: "morning-report", items: [{ run_id: "x", session_id: "s_5d6e7f80", trigger: "manual" }], total: 1 } };
       }
       return { ok: true, schema: "vt.ok.v1", data: {} };
     },
@@ -231,18 +234,18 @@ describe("the composer", () => {
     expect(streams[0]!.argv).toEqual(["chat", "send", "--", "s_1", "hello"]);
   });
 
-  it("sends with the harness and model picked for the chat, and the page attached to it", async () => {
+  it("sends with the harness and model picked for the chat, and the page once its switch is on", async () => {
     setTransport(transport([harness("claude"), harness("agy", { default_model: "g1" })], [CHAT]));
     renderChat("/chat?session=s_1&context=%2Fresearch%2Fruns%2Fr_67341871");
     await message();
-    await waitFor(() => expect(openOptions("Harness").length).toBeGreaterThan(1));
     pickEngine("agy", "Model 1");
+    fireEvent.click(screen.getByRole("switch", { name: "Page context" }));
     await typeAndSend("hello");
     await waitFor(() => expect(streams).toHaveLength(1));
     expect(streams[0]!.argv).toEqual(["chat", "send", "--harness", "agy", "--model", "m1", "--context-url", "/research/runs/r_67341871", "--", "s_1", "hello"]);
   });
 
-  it("Attach lists the newest runs and datasets, and the one picked goes into the address", async () => {
+  it("Attach lists the newest runs and datasets, and the one picked goes with the message, once", async () => {
     setTransport(transport([harness("claude")], [CHAT]));
     renderChat("/chat?session=s_1");
     await message();
@@ -250,7 +253,13 @@ describe("the composer", () => {
     expect(await screen.findByText("r_67341871")).toBeInTheDocument();
     expect(screen.getByText("sample_panel")).toBeInTheDocument();
     fireEvent.click(screen.getByText("r_67341871"));
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/chat?session=s_1&context=%2Fresearch%2Fruns%2Fr_67341871"));
+    expect(await screen.findByRole("group", { name: "File 1: r_67341871" })).toHaveTextContent("Run of this app");
+    await typeAndSend("look at it");
+    await waitFor(() => expect(streams).toHaveLength(1));
+    expect(streams[0]!.argv).toEqual(["chat", "send", "--context-url", "/research/runs/r_67341871", "--", "s_1", "look at it"]);
+    // It is a file of that message now, and the next one goes without it.
+    expect(screen.queryByRole("group", { name: "File 1: r_67341871" })).toBeNull();
+    expect(within(screen.getByRole("article", { name: /^You, / })).getByRole("list", { name: "Files" })).toHaveTextContent("r_67341871");
   });
 
   it("a harness that is not ready shows its sign-in command and keeps Send closed", async () => {
@@ -261,6 +270,7 @@ describe("the composer", () => {
     expect(screen.getByText("Sign in to claude to send messages")).toBeInTheDocument();
     fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "hi" } });
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(screen.getByText("Sign in to send")).toBeInTheDocument();
   });
 
   it("a harness that is not found says it is not set up, with no command to run", async () => {
@@ -272,7 +282,7 @@ describe("the composer", () => {
 });
 
 describe("turn states", () => {
-  it("Working, then the reply as it streams, then its time", async () => {
+  it("Working, then the reply as it streams, then its line", async () => {
     setTransport(transport([harness("claude")], [CHAT]));
     renderChat("/chat?session=s_1");
     await typeAndSend("hello");
@@ -290,7 +300,7 @@ describe("turn states", () => {
     const reply = { id: "m_reply", session_id: "s_1", role: "assistant", content: "partial answer", created_at: "2026-11-30T09:31:00Z" };
     messages = { s_1: [...STORED, { id: "m_u", session_id: "s_1", role: "user", content: "hello", created_at: "2026-11-30T09:30:50Z" }, reply] };
     await act(async () => streams[0]!.finish({ ok: true, schema: "vt.chat.send.v1", data: { session: CHAT, message: reply, usage: { input_tokens: 12, output_tokens: 3 } } }));
-    expect(await screen.findByText(/12 tokens in, 3 out/)).toBeInTheDocument();
+    expect(await screen.findByText(/^09:31 · 15.tokens$/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   });
 
@@ -429,23 +439,62 @@ describe("loading, updating and busy", () => {
   });
 });
 
-describe("on a tablet and a phone", () => {
-  it("lists the chats beside the open one on a tablet, and has no pickers or Attach", async () => {
+describe("below 1024 px", () => {
+  const sheet = async (name: string) => {
+    fireEvent.click(await screen.findByRole("button", { name: /^Switch session: / }));
+    return screen.findByRole("dialog", { name });
+  };
+
+  it.each([PHONE, TABLET])("shows the newest chat with a composer for text only, and no tabs: %o", async (device) => {
     messages = { s_1: STORED };
     setTransport(transport([harness("claude")], [CHAT, OLDER]));
-    renderChat("/chat?session=s_1", TABLET);
+    renderChat("/chat", device);
     expect(await screen.findByText("Equity is up 0.4 %.")).toBeInTheDocument();
-    expect(screen.getAllByText("Morning check").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Switch session: Morning check" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab")).toBeNull();
     expect(screen.queryByRole("button", { name: "Attach" })).toBeNull();
-    expect(screen.queryByLabelText("Harness")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Harness: / })).toBeNull();
   });
 
-  it("shows the list first on a phone and opens a chat from it", async () => {
+  it("switches the chat from the sheet of the header", async () => {
     setTransport(transport([harness("claude")], [CHAT, OLDER]));
-    renderChat("/chat", PHONE);
-    const row = await screen.findByText("Older chat");
-    fireEvent.click(row);
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/chat?session="));
+    renderChat("/chat?session=s_1", PHONE);
+    const chats = await sheet("Chats");
+    expect(within(chats).getByRole("searchbox", { name: "Search chats" })).toBeInTheDocument();
+    fireEvent.click(within(chats).getByText("Older chat"));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/chat?session=s_2"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("starts a session with a harness, says so until the PC answers, and opens it", async () => {
+    let open: () => void = () => undefined;
+    setTransport(transport([harness("claude")], [CHAT]));
+    renderChat("/chat?session=s_1", PHONE);
+    fireEvent.click(within(await sheet("Chats")).getByRole("button", { name: "New session" }));
+    const step = await screen.findByRole("dialog", { name: "New session" });
+    held = { command: "chat sessions new", open: new Promise<void>((resolve) => (open = resolve)) };
+    fireEvent.click(within(step).getByRole("button", { name: /claude/i }));
+    expect(await screen.findByText("Starting the session…")).toBeInTheDocument();
+    open();
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/chat?session=s_made_1"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(runs.filter((argv) => argv[1] === "sessions" && argv[2] === "new")).toHaveLength(1);
+  });
+
+  it("starts a chat with another agent from the header's menu", async () => {
+    setTransport(transport([harness("claude")], [CHAT]));
+    renderChat("/chat?session=s_1", PHONE);
+    fireEvent.click(await screen.findByRole("button", { name: "Chat actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /New chat with another agent/ }));
+    expect(await screen.findByRole("dialog", { name: "New chat" })).toBeInTheDocument();
+  });
+
+  it("puts the text of the address in the composer once, and never sends it", async () => {
+    setTransport(transport([harness("claude")], [CHAT]));
+    renderChat("/chat?session=s_1&draft=Install%20this", PHONE);
+    await waitFor(async () => expect(await message()).toHaveValue("Install this"));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/chat\?session=s_1$/));
+    expect(streams).toHaveLength(0);
   });
 });
 
@@ -465,11 +514,11 @@ describe("a chat a schedule opened", () => {
   };
   const plain = { ...scheduled, id: "s_00000001", title: "Hello", schedule_id: null };
 
-  it("opens the session of /chat?session=<id> and shows the line 'Run of <schedule>'", async () => {
+  it("opens the session of /chat?session=<id> and says which schedule opened it", async () => {
     setTransport(transport([harness("claude")], [scheduled, plain]));
     renderChat("/chat?session=s_5d6e7f80");
 
-    expect(await screen.findByText("Run of Morning report, 2026-11-23 02:00 UTC")).toBeInTheDocument();
+    expect(await screen.findByText('Opened by the schedule "Morning report", run by hand on 2026-11-23 02:00 UTC.')).toBeInTheDocument();
     expect(screen.getByText("Scheduled")).toBeInTheDocument();
     expect(runs).toContainEqual(["chat", "sessions", "show", "s_5d6e7f80"]);
     fireEvent.click(screen.getByRole("button", { name: /Open schedule/ }));
@@ -482,7 +531,7 @@ describe("a chat a schedule opened", () => {
 
     await waitFor(() => expect(runs).toContainEqual(["chat", "sessions", "show", "s_00000001"]));
     await message();
-    expect(screen.queryByText(/^Run of /)).toBeNull();
+    expect(screen.queryByText(/^Opened by the schedule/)).toBeNull();
     expect(screen.queryByRole("button", { name: /Open schedule/ })).toBeNull();
   });
 });
@@ -496,7 +545,8 @@ describe("the reasoning picker", () => {
     renderChat("/chat?session=s_1");
     await message();
     await waitFor(() => expect(runs).toContainEqual(["chat", "reasoning", "claude", "--model", "m1"]));
-    await waitFor(() => expect(effortLevels()).toEqual(["Default", "Low", "High"]));
+    await within(openModels()).findByRole("radio", { name: "High" });
+    expect(effortLevels()).toEqual(["Default", "Low", "High"]);
     fireEvent.click(within(openModels()).getByRole("radio", { name: "High" }));
     expect(modelChip()).toHaveTextContent("Model 1 High");
 
@@ -536,55 +586,51 @@ describe("the reasoning picker", () => {
   });
 });
 
-describe("the notice that a new harness does not see the earlier messages", () => {
+describe("the row of a harness that was switched", () => {
   const SEEN = (harnessName: string) => [
     { id: "m_1", session_id: "s_1", role: "user", content: "How did paper do overnight?", created_at: "2026-11-30T09:29:40Z", harness: harnessName },
     { id: "m_2", session_id: "s_1", role: "assistant", content: "Equity is up 0.4 %.", created_at: "2026-11-30T09:30:00Z", harness: harnessName },
   ];
-  const notice = /does not see the earlier messages of this chat/;
   const two = () => [harness("claude"), harness("agy")];
 
-  it("shows once the harness differs from the last turn's in a chat with messages, and not for the harness of that turn", async () => {
+  it("says that the new harness does not see the earlier messages, and not of the one that wrote them", async () => {
     messages = { s_1: SEEN("claude") };
     setTransport(transport(two(), [CHAT]));
     renderChat("/chat?session=s_1");
     await screen.findByText("Equity is up 0.4 %.");
-    expect(screen.queryByText(notice)).toBeNull();
-    pickEngine("agy", "Model 1");
-    expect(await screen.findByText("agy does not see the earlier messages of this chat.")).toBeInTheDocument();
-    pickEngine("claude", "Model 1");
-    await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+    switchHarness("agy");
+    expect(await screen.findByText("Harness switched to AGY. It does not see the earlier messages of this chat.")).toBeInTheDocument();
+    switchHarness("claude");
+    expect(await screen.findByText("Harness switched to CLAUDE")).toBeInTheDocument();
   });
 
-  it("goes away with the next turn", async () => {
-    messages = { s_1: SEEN("claude") };
-    setTransport(transport(two(), [CHAT]));
-    renderChat("/chat?session=s_1");
-    await screen.findByText("Equity is up 0.4 %.");
-    pickEngine("agy", "Model 1");
-    await screen.findByText(notice);
-    await typeAndSend("and now?");
-    await waitFor(() => expect(streams).toHaveLength(1));
-    await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
-  });
-
-  it("is not shown in a chat with no messages", async () => {
+  it("does not say it in a chat with no messages, and a plain chat has no default to set", async () => {
     setTransport(transport(two(), [{ ...CHAT, message_count: 0 }]));
     renderChat("/chat?session=s_1");
     await message();
-    await waitFor(() => expect(openOptions("Harness").length).toBeGreaterThan(1));
-    pickEngine("agy", "Model 1");
-    await waitFor(() => expect(selectControl("Harness")).toHaveTextContent("AGY"));
-    expect(screen.queryByText(notice)).toBeNull();
+    switchHarness("agy");
+    expect(await screen.findByText("Harness switched to AGY")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use as the agent's default" })).toBeNull();
   });
 
-  it("falls back to the harness of the chat when its messages do not name one", async () => {
+  it("takes the harness of the chat when its messages do not name one", async () => {
     messages = { s_1: STORED };
     setTransport(transport(two(), [CHAT]));
     renderChat("/chat?session=s_1");
     await screen.findByText("Equity is up 0.4 %.");
-    expect(screen.queryByText(notice)).toBeNull();
-    pickEngine("agy", "Model 1");
-    expect(await screen.findByText(notice)).toBeInTheDocument();
+    switchHarness("agy");
+    expect(await screen.findByText(/^Harness switched to AGY\. It does not see/)).toBeInTheDocument();
   });
+
+  it("makes it the agent's default: the old harness's model and level go with it", async () => {
+    messages = { s_2: STORED };
+    setTransport(transport(two(), [OLDER]));
+    renderChat("/chat?session=s_2");
+    await screen.findByText("Equity is up 0.4 %.");
+    switchHarness("agy");
+    fireEvent.click(await screen.findByRole("button", { name: "Use as the agent's default" }));
+    expect(await screen.findByText("AGY is now the default of this agent")).toBeInTheDocument();
+    expect(runs).toContainEqual(["bots", "edit", "--harness", "agy", "--clear-model", "--clear-reasoning", "--", "analyst"]);
+  });
+
 });

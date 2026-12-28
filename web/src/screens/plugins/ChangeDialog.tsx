@@ -237,6 +237,7 @@ function ReviewBody({ review, ticks, tier, item, busy, onTick }: { review: Revie
   return (
     <Stack gap={4}>
       {/* What the person must decide comes first, in view before the facts and the long lists. */}
+      {review.action === "remove" ? <LostAccounts review={review} /> : null}
       {needs.includes("runs_code") ? (
         <Stack gap={2}>
           <Notice tone="warning" icon="terminal" title={RUNS_CODE_BANNER}>
@@ -392,6 +393,32 @@ function Stops({ kind }: { kind: string }) {
         </IconLine>
       ))}
     </Stack>
+  );
+}
+
+/** The accounts that nothing serves once the package is gone; none is said for a package without one. */
+function LostAccounts({ review }: { review: Review }) {
+  if (review.accounts_error !== null) {
+    return (
+      <Notice tone="warning" title="The accounts that use this plugin are not known">
+        {review.accounts_error}
+      </Notice>
+    );
+  }
+  if (review.accounts.length === 0) {
+    return null;
+  }
+  return (
+    <Notice tone="warning" title={`This makes ${plural(review.accounts.length, "account")} unavailable`}>
+      <Stack gap={1}>
+        {review.accounts.map((key) => (
+          <Text key={key} variant="mono">
+            {key}
+          </Text>
+        ))}
+        <Text>Their stored credentials stay on this computer until you remove the account on the Accounts page.</Text>
+      </Stack>
+    </Notice>
   );
 }
 

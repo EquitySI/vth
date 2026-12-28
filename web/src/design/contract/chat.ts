@@ -1,3 +1,4 @@
+import type { AvatarArt } from "./agents";
 import type { IsoTime } from "./common";
 
 // The data of Chat (S-24, Spec 16 section 18.24): `chat sessions list`, `chat sessions show`, the streamed
@@ -41,6 +42,26 @@ export interface ChatMessageRow {
   harness: string | null;
   model: string | null;
   context: ChatContext | null;
+  /** The usage stored with an answer; null for a question and for a harness that did not say. */
+  usage?: TurnUsage | null | undefined;
+}
+
+/** One row of a turn as `chat send` streams it and `chat sessions show` returns it. The id is the row's place in its
+ * turn ("1", "2"...), so a session's rows are told apart by `message_id` too. */
+export interface StoredItem {
+  id: string;
+  kind: "reasoning" | "tool" | "agent" | "notice";
+  at: IsoTime;
+  /** The question of the turn; absent while the turn streams. */
+  message_id?: string | undefined;
+  text?: string | undefined;
+  name?: string | undefined;
+  input?: string | undefined;
+  output?: string | undefined;
+  reply?: string | undefined;
+  state?: string | undefined;
+  /** How long a tool call took, for a turn this window streamed. GAP: the PC stores no time of its end. */
+  ms?: number | undefined;
 }
 
 /** The `usage` of a turn's `result` (Spec 30 section 6.10.9): whatever the harness reports. The client shows it with
@@ -71,11 +92,16 @@ export interface ChatBotChoice {
   id: string;
   name: string;
   enabled: boolean;
+  /** Its generated mark (`bots avatar`); left out, the default of the name. */
+  avatar?: AvatarArt | undefined;
+  /** Its picture as a data URI, when the owner gave one. */
+  picture?: string | null | undefined;
 }
 
 export interface ChatView {
   sessions: ChatSession[];
-  active: { session: ChatSession; messages: ChatMessageRow[] } | null;
+  /** The open chat. `items` are the rows of its turns, each with the question it belongs to; none while the read had none. */
+  active: { session: ChatSession; messages: ChatMessageRow[]; items?: StoredItem[] | undefined } | null;
   turn: ChatTurn;
   harness_ready: boolean;
   /** The sign-in command is `login_hint` of `chat harnesses list` (Spec 16 section 18.24, Spec 29 section 4.1). */
@@ -89,6 +115,8 @@ export interface ChatView {
   page_contexts: PageContextChoice[];
   /** `server.name` of `remote status`, for the line under the composer; null while the remote server is off. */
   server_name: string | null;
+  /** Questions an empty chat offers. GAP: no command lists them, so the client names three. */
+  suggestions: string[];
 }
 
 /** A run or a dataset whose address can go with a message as its page context: `--context-url`, one a message. */
@@ -118,6 +146,19 @@ export interface HarnessChoice {
   login_hint: string | null;
   /** The items of `chat models` for this harness (Spec 30 section 6.10.9); "default" leaves the choice to it. The client joins the two commands. */
   models: string[];
+  /** What `chat models` says of each model; none for a harness that cannot answer. */
+  model_details?: ModelDetail[] | undefined;
+}
+
+/** What `chat models` says of a model, for the composer's model popover and its usage ring. */
+export interface ModelDetail {
+  id: string;
+  name: string;
+  note: string;
+  /** The model the harness picks when none is asked for. */
+  default: boolean;
+  /** The tokens the model's context holds; null when the harness does not tell. */
+  context_window: number | null;
 }
 
 export interface NewChatInput {
@@ -129,6 +170,8 @@ export interface NewChatInput {
 export type ChatEvent =
   | { type: "turn"; session_id: string; turn: ChatTurn }
   | { type: "message"; session_id: string; message: ChatMessageRow }
+  /** A row of a turn another client runs. GAP: the PC pushes no events, so a page reads the chat again instead. */
+  | { type: "item"; session_id: string; item: StoredItem }
   | { type: "session"; session: ChatSession };
 
 export interface ChatApi {

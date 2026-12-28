@@ -26,6 +26,8 @@ export interface SlashComposerProps {
   /** The start of the bottom row: Attach and the harness, model and effort pickers. */
   tools?: ReactNode | undefined;
   footnote?: string | undefined;
+  /** After the footnote: why the composer waits, or that the open page goes along. */
+  hint?: string | undefined;
   /** What the menu reads; null draws no menu (the app). */
   slash: SlashContext | null;
   /** A command was picked with its argument ("" when it takes none). */
@@ -124,6 +126,7 @@ export function SlashComposer(props: SlashComposerProps) {
         mention={mention}
         onFiles={props.onFiles}
         footnote={props.footnote}
+        hint={props.hint}
       />
     </div>
   );

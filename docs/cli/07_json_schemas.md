@@ -420,7 +420,9 @@ One `Descriptor`.
 
 ### 4.36 `vt.connectors.accounts.v1`
 
-`{accounts: list[AccountView]}`, sorted by `key`.
+`{accounts: list[AccountView]}`, sorted by `key`. An account whose connector plugin was removed is
+listed too: `unavailable` is `{reason: str, plugin: str?}`, where `plugin` is the package to install,
+and `null` on every other account.
 
 ### 4.37 `vt.connectors.change.v1`
 

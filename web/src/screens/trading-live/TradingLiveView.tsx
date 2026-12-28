@@ -1,8 +1,7 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { TradingAccount, TradingRows } from "../../design/contract/trading";
-import { Button, DenseTable, Dot, Grid, GroupList, Inline, Notice, StatBar, Stack, Text, useDevice, type DenseColumn, type GroupRow } from "../../design/primitives";
-import { ModeBadge, STATUS_WORD, StatusBadge } from "../connectors/badges";
-import { ACCOUNT_STATUS } from "../overview/Cards";
+import { Button, DenseTable, Notice, StatBar, Stack, Text, type DenseColumn } from "../../design/primitives";
+import { ModeBadge, StatusBadge } from "../connectors/badges";
 import { useNow } from "../shared/clock";
 import { EMPTY, formatAgo, formatCount } from "../shared/format";
 import { TradingPage } from "../trading-shared/Page";
@@ -10,8 +9,8 @@ import { sideWord, sums, withCurrency } from "../trading-shared/words";
 
 // Live: one row an account, what it runs and holds, and Halt on every account that is not halted. Each account is read on
 // its own: a row that is still being read says so, a row whose read failed says why and offers Retry, and an account that
-// needs a sign-in is never read. The app draws the accounts as grouped rows, read only but for Halt; the PC's `/live` is the
-// Live summary (`live-home/`), whose Accounts card shares the row's figures and actions from here.
+// needs a sign-in is never read. No address opens this screen: `/live` is the Live summary (`live-home/`), whose Accounts
+// card shares the row's figures and actions from here.
 
 export interface TradingLiveViewProps {
   state: ScreenState<TradingRows>;
@@ -43,6 +42,9 @@ function lastOrder(account: TradingAccount, now: Date): string {
 
 /** What stands in a figure's place when the account has none: why it has none. */
 export function gap(account: TradingAccount): string | null {
+  if (account.status === "unavailable") {
+    return "Its connector is not installed";
+  }
   if (account.read === "not_read") {
     return SIGN_IN;
   }
@@ -93,57 +95,8 @@ export function Actions({ account, onHaltAsk, onRetryAccount }: { account: Tradi
   );
 }
 
-/** One account on the app as a grouped row: Halt beside the name, and under it every figure of the PC's row. */
-function accountRow(account: TradingAccount, now: Date, { onOpen, onHaltAsk, onRetryAccount }: Pick<TradingLiveViewProps, "onOpen" | "onHaltAsk" | "onRetryAccount">): GroupRow {
-  const halted = account.status === "halted";
-  const why = gap(account);
-  const figures = [
-    { label: "Runs", value: runs(account) },
-    { label: "Equity", value: why ?? withCurrency(account.equity, account.currency), words: true },
-    { label: "Orders", value: formatCount(account.open_orders) },
-    { label: "Positions", value: formatCount(account.positions) },
-    { label: "Last order", value: lastOrder(account, now), words: true },
-  ];
-  return {
-    id: account.key,
-    title: account.key,
-    mono: true,
-    second: (
-      <Inline>
-        <Dot tone={ACCOUNT_STATUS[account.status].tone} label={STATUS_WORD[account.status]} />
-        <ModeBadge environment={account.environment} />
-      </Inline>
-    ),
-    onPress: () => onOpen(account.key),
-    openLabel: `Open ${account.key}`,
-    action: halted ? undefined : <HaltButton account={account} onHaltAsk={onHaltAsk} />,
-    below: (
-      <Stack gap={2}>
-        <Grid min={100} gap={2}>
-          {figures.map((figure) => (
-            <Stack key={figure.label} gap={1}>
-              <Text size="xs" tone="muted">{figure.label}</Text>
-              <Text size="sm" variant={figure.words ? "body" : "number"}>{figure.value}</Text>
-            </Stack>
-          ))}
-        </Grid>
-        {account.read === "failed" ? (
-          <Stack direction="row">
-            <RetryButton account={account} onRetryAccount={onRetryAccount} />
-          </Stack>
-        ) : null}
-        {halted ? <Text size="sm" tone="muted">{RESUME}</Text> : null}
-      </Stack>
-    ),
-  };
-}
-
 function Accounts({ accounts, onOpen, onHaltAsk, onRetryAccount }: { accounts: TradingAccount[] } & Pick<TradingLiveViewProps, "onOpen" | "onHaltAsk" | "onRetryAccount">) {
-  const { platform } = useDevice();
   const now = useNow();
-  if (platform === "app") {
-    return <GroupList label="Accounts" rows={accounts.map((account) => accountRow(account, now, { onOpen, onHaltAsk, onRetryAccount }))} />;
-  }
   const columns: DenseColumn<TradingAccount>[] = [
     { key: "account", header: "Account", primary: true, clip: true, share: 18, full: (a) => a.key, cell: (a) => a.key },
     { key: "money", header: "Money", cell: (a) => <ModeBadge environment={a.environment} /> },

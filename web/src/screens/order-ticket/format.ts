@@ -66,7 +66,3 @@ export function quantityHint(instrument: Instrument | null): string | undefined 
 export function priceHint(instrument: Instrument | null): string | undefined {
   return instrument ? `Tick ${instrument.tick_size}. Smallest value ${withUnit(instrument.min_notional, instrument.quote)}.` : undefined;
 }
-
-/** What the app says in place of the ticket: orders are entered at the PC only. */
-export const ORDER_ON_THE_PC =
-  "Orders are entered at the PC, where the account's keys and limits are. The app shows an account's orders and fills and can halt it, but it sends and cancels nothing.";

@@ -1,68 +1,12 @@
 import type { ReactNode } from "react";
-import type { BotSession } from "../../design/contract/bots";
 import type { ScreenState } from "../../design/contract/common";
-import { Badge, Button, CellLink, CellText, DataTable, EmptyState, Notice, RowList, SearchField, Skeleton, Stack, StatusChip, Text } from "../../design/primitives";
+import { Button, CellLink, CellText, DataTable, EmptyState, Notice, Skeleton, Stack, StatusChip, Text } from "../../design/primitives";
 import { useNow } from "../shared/clock";
-import { EMPTY, formatAgo, plural } from "../shared/format";
-import { formatUntil, sessionsFound, type Automation } from "./agentPage";
+import { EMPTY } from "../shared/format";
+import { formatUntil, type Automation } from "./agentPage";
 
-// The Sessions and Schedules tabs of an agent (UX11-35, design agent-page). Sessions: a search over its sessions, Renew
-// Home, and each session opening in Chat. Schedules: a table of its schedules, each opening on `/schedules`, with Run now,
-// and the runs of the last 7 days under it.
-
-export interface AgentSessionsProps {
-  name: string;
-  sessions: readonly BotSession[];
-  query: string;
-  onQuery: (value: string) => void;
-  onOpenSession: (id: string) => void;
-  /** Renew Home is offered when the agent has a Home session. */
-  onRenew: () => void;
-  enabled: boolean;
-}
-
-export function AgentSessions(props: AgentSessionsProps) {
-  const now = useNow();
-  const found = sessionsFound(props.sessions, props.query);
-  const home = props.sessions.some((session) => session.home);
-  return (
-    <Stack gap={3}>
-      <Stack direction="row" gap={3} align="center" wrap>
-        <SearchField label="Search sessions" value={props.query} onChange={props.onQuery} />
-        {home ? <Button variant="secondary" icon="refresh" label="Renew Home" disabled={!props.enabled} onPress={props.onRenew} /> : null}
-        <Text size="sm" tone="muted" announce>
-          {props.query.trim() === "" ? plural(props.sessions.length, "session") : `${found.length} of ${props.sessions.length}`}
-        </Text>
-      </Stack>
-      {props.sessions.length === 0 ? (
-        <EmptyState icon="message" title="No session yet" headingLevel={3}>
-          <Text tone="muted">{`Start one with New session. ${props.name}'s Home session starts when you first talk to it.`}</Text>
-        </EmptyState>
-      ) : found.length === 0 ? (
-        <EmptyState icon="search" title="No session matches" headingLevel={3}>
-          <Text tone="muted">Change the search to see more sessions.</Text>
-        </EmptyState>
-      ) : (
-        <RowList
-          label={`Sessions of ${props.name}`}
-          items={found.map((session) => ({
-            id: session.id,
-            primary: (
-              <Stack direction="row" gap={2} align="center">
-                <Text weight="medium">{session.title}</Text>
-                {session.home ? <Badge label="Home" quiet /> : null}
-                {session.schedule_id ? <Badge label="Scheduled" quiet /> : null}
-              </Stack>
-            ),
-            secondary: `${plural(session.message_count, "message")} · ${formatAgo(session.updated_at, now)}`,
-            onPress: () => props.onOpenSession(session.id),
-            openLabel: `Open ${session.title}`,
-          }))}
-        />
-      )}
-    </Stack>
-  );
-}
+// The Schedules tab of an agent (UX11-35, design agent-page): a table of its schedules, each opening on `/schedules`, with
+// Run now, and the runs of the last 7 days under it.
 
 export interface AgentSchedulesProps {
   name: string;
@@ -132,7 +76,7 @@ export function AgentSchedules(props: AgentSchedulesProps) {
     <Stack gap={3}>
       <Stack direction="row" gap={2} align="center" wrap>
         <Button variant="secondary" icon="calendar" label="All schedules" onPress={props.onAllSchedules} />
-        <Text size="sm" tone="muted">{`The schedules of ${props.name} start a session of their own each time they run.`}</Text>
+        <Text size="sm" tone="muted">{`A schedule of ${props.name} starts a session of its own each time it runs; one that runs a command keeps a log.`}</Text>
       </Stack>
       {table}
       {props.runs}

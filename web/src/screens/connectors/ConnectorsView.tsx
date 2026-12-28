@@ -1,5 +1,5 @@
 import type { ScreenState } from "../../design/contract/common";
-import type { AccountHealth, AccountRow, AccountStatus, ConnectorsList, Environment } from "../../design/contract/connectors";
+import type { AccountHealth, AccountRow, AccountStatus, AccountUnavailable, ConnectorsList, Environment } from "../../design/contract/connectors";
 import type { AccountStrategy } from "../../design/contract/strategies";
 import {
   Button,
@@ -18,23 +18,23 @@ import {
   StatusChip,
   Text,
   useColumnChoice,
-  useDevice,
   type DataColumn,
   type IconName,
   type StatusTone,
 } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import { formatClock, formatCount, plural } from "../shared/format";
+import { INSTALL_STEP } from "./venues/addConnection";
 import { activeText, pendingText } from "../switch-version/versions";
 import { STATUS_WORD, modeWords } from "./badges";
+import { unavailableText } from "./RemoveAccount";
 import { GROUP_LABEL, buildAccountCenter, type PlacedCard, type PlacedGroup } from "./center";
 import type { ConnectorsUi, StatusChange } from "./screen";
 
 // S-18: the account center (Spec 16 section 18.18). A pure view of the two commands it is built from, `connectors list`
 // and `connectors accounts`, each its own ScreenState because each can fail alone. Two tables on the list pattern: the
 // accounts (a venue, opened, narrows them to its own) and the venues with their state in words and why one is not
-// connected. Adding an account is the venue's form on the Connectors page; the tablet and the phone only look (Spec 30
-// section 4.1).
+// connected. Add account opens the venue's form over the page.
 
 export interface ConnectorsViewProps {
   list: ScreenState<ConnectorsList>;
@@ -42,17 +42,15 @@ export interface ConnectorsViewProps {
   ui: ConnectorsUi;
   /** Statuses that changed while the page was open: said in words above the tables and announced. */
   changes?: readonly StatusChange[] | undefined;
-  /** The account open beside the list (tablet). */
-  selected?: string | undefined;
-  /** The list pane of a tablet: no counts and no header actions. */
-  compact?: boolean | undefined;
   onRetry: () => void;
   onToggle: (venue: string) => void;
   onOpenAccount: (key: string) => void;
   /** The quick actions of an account row: Connect (signs in) and Run health check. The account page opens and starts it. */
   onConnect?: ((key: string) => void) | undefined;
   onHealth?: ((key: string) => void) | undefined;
-  /** Add an account on a venue, or on none (the header's button): the venue's form on the Connectors page. */
+  /** Remove, offered only on an account that no installed connector serves. */
+  onRemove?: ((key: string) => void) | undefined;
+  /** Add an account on a venue, or on none (the header's button). */
   onAdd: (venue: string | null) => void;
 }
 
@@ -65,6 +63,8 @@ interface AccountLine {
   status: AccountStatus;
   strategy: AccountStrategy | null;
   health: AccountHealth;
+  /** Why no installed connector serves it; null when one does. */
+  unavailable: AccountUnavailable | null;
   /** No session, or the session ended: Connect is offered. */
   connect: boolean;
 }
@@ -82,8 +82,8 @@ const HEALTH_WORD: Record<AccountHealth, string> = { ok: "OK", warning: "Warning
 const HEALTH_TONE: Record<AccountHealth, StatusTone> = { ok: "success", warning: "warning", unchecked: "muted" };
 const HEALTH_ICON: Record<AccountHealth, IconName> = { ok: "check", warning: "alert", unchecked: "circle" };
 
-const STATUS_TONE: Record<AccountStatus, StatusTone> = { live: "success", ready: "muted", halted: "danger", needs_auth: "warning" };
-const STATUS_ICON: Record<AccountStatus, IconName> = { live: "zap", ready: "check", halted: "halt", needs_auth: "lock" };
+const STATUS_TONE: Record<AccountStatus, StatusTone> = { live: "success", ready: "muted", halted: "danger", needs_auth: "warning", unavailable: "warning" };
+const STATUS_ICON: Record<AccountStatus, IconName> = { live: "zap", ready: "check", halted: "halt", needs_auth: "lock", unavailable: "alert" };
 
 function versionLine(strategy: AccountStrategy | null): string {
   const pending = pendingText(strategy);
@@ -120,7 +120,16 @@ function accountColumns(onOpen: (key: string) => void, changed: readonly string[
       priority: 1,
       width: 150,
       title: (line) => (changed.includes(line.key) ? "Changed while this page was open" : undefined),
-      render: (line) => <StatusChip label={STATUS_WORD[line.status]} tone={STATUS_TONE[line.status]} icon={STATUS_ICON[line.status]} />,
+      render: (line, cell) => (
+        <StatusChip
+          label={STATUS_WORD[line.status]}
+          tone={STATUS_TONE[line.status]}
+          icon={STATUS_ICON[line.status]}
+          reason={line.unavailable ? unavailableText(line.unavailable) : undefined}
+          reasonTitle="Why it is not available"
+          tab={cell.tab}
+        />
+      ),
     },
     {
       id: "version",
@@ -157,6 +166,9 @@ const VENUE_COLUMNS = [
   { id: "accounts", label: "Accounts" },
 ];
 
+/** What brings a venue that is not installed here, in the PC's words when it gave them. */
+const installStep = (card: PlacedCard): string => card.live.install ?? card.sandbox?.install ?? INSTALL_STEP;
+
 function venueColumns(groupOf: (venue: string) => string, onOpen: (venue: string) => void, open: string | null): DataColumn<PlacedCard>[] {
   return [
     {
@@ -173,7 +185,7 @@ function venueColumns(groupOf: (venue: string) => string, onOpen: (venue: string
       ),
     },
     { id: "group", label: "Group", priority: 3, width: 150, render: (card) => <CellText tone="muted">{groupOf(card.venue)}</CellText> },
-    { id: "region", label: "Region", priority: 2, width: 90, render: (card) => <CellText tone="muted">{card.region}</CellText> },
+    { id: "region", label: "Region", priority: 2, width: 140, title: (card) => card.region, render: (card) => <CellText tone="muted">{card.region}</CellText> },
     {
       id: "state",
       label: "State",
@@ -181,7 +193,14 @@ function venueColumns(groupOf: (venue: string) => string, onOpen: (venue: string
       width: 150,
       render: (card) => <StatusChip label={card.state === "connected" ? "Connected" : "Not connected"} tone={card.state === "connected" ? "success" : "muted"} icon={card.state === "connected" ? "check" : "plug"} />,
     },
-    { id: "why", label: "Why", priority: 2, minWidth: 170, render: (card) => <CellText tone="muted">{card.reason ? VENUE_REASON[card.reason] : ""}</CellText> },
+    {
+      id: "why",
+      label: "Why",
+      priority: 2,
+      minWidth: 170,
+      title: (card) => (card.reason === "not_installed" ? installStep(card) : undefined),
+      render: (card) => <CellText tone="muted">{card.reason ? VENUE_REASON[card.reason] : ""}</CellText>,
+    },
     { id: "accounts", label: "Accounts", align: "end", priority: 1, width: 90, render: (card) => <CellText number>{formatCount(card.accounts.length)}</CellText> },
   ];
 }
@@ -191,8 +210,7 @@ function venueOfAccount(groups: readonly PlacedGroup[], key: string): PlacedCard
 }
 
 export function ConnectorsView(props: ConnectorsViewProps) {
-  const { list, accounts, ui, changes = [], selected, compact = false, onRetry } = props;
-  const pc = useDevice().platform === "pc";
+  const { list, accounts, ui, changes = [], onRetry } = props;
   const accountChoice = useColumnChoice("connectors-accounts");
   const venueChoice = useColumnChoice("connectors-venues");
   const now = useNow();
@@ -230,6 +248,7 @@ export function ConnectorsView(props: ConnectorsViewProps) {
   const lines: AccountLine[] = cards.flatMap((card) =>
     card.accounts.map((account) => {
       const expires = rowOf.get(account.key)?.session.expires_at ?? null;
+      const unavailable = rowOf.get(account.key)?.unavailable ?? null;
       return {
         key: account.key,
         venue: card.venue,
@@ -238,21 +257,21 @@ export function ConnectorsView(props: ConnectorsViewProps) {
         status: account.status,
         strategy: account.strategy,
         health: rowOf.get(account.key)?.health ?? "unchecked",
-        connect: account.status === "needs_auth" || (expires !== null && Date.parse(expires) <= now.getTime()),
+        unavailable,
+        connect: unavailable === null && (account.status === "needs_auth" || (expires !== null && Date.parse(expires) <= now.getTime())),
       };
     }),
   );
   const shown = ui.open === null ? lines : lines.filter((line) => line.venue === ui.open);
-  const aside =
-    compact ? undefined : (
-      <>
-        {list.fetched_at ? <Text size="sm" tone="muted">{`Updated ${formatClock(list.fetched_at)} UTC`}</Text> : null}
-        {pc ? <Button icon="plus" variant="primary" label="Add account" onPress={() => props.onAdd(null)} /> : null}
-      </>
-    );
+  const aside = (
+    <>
+      {list.fetched_at ? <Text size="sm" tone="muted">{`Updated ${formatClock(list.fetched_at)} UTC`}</Text> : null}
+      <Button icon="plus" variant="primary" label="Add account" onPress={() => props.onAdd(null)} />
+    </>
+  );
   const noAccounts = (
-    <EmptyState icon="plug" title="No accounts yet" action={pc ? { label: "Add account", onPress: () => props.onAdd(null), variant: "secondary" } : undefined}>
-      <Text tone="muted">{pc ? "Connect a broker or an exchange. Every venue below is Not connected until an account is added." : "Add one on the PC: Connectors, Add connection."}</Text>
+    <EmptyState icon="plug" title="No accounts yet" action={{ label: "Add account", onPress: () => props.onAdd(null), variant: "secondary" }}>
+      <Text tone="muted">Connect a broker or an exchange. Every venue below is Not connected until an account is added.</Text>
     </EmptyState>
   );
   return (
@@ -283,7 +302,7 @@ export function ConnectorsView(props: ConnectorsViewProps) {
           </Notice>
         );
       })}
-      {compact || !known || center.accounts === 0 ? null : (
+      {!known || center.accounts === 0 ? null : (
         <Grid min={140} gap={3}>
           <Stat label="Accounts" value={formatCount(center.accounts)} note={`on ${plural(connectedVenues, "venue")}`} />
           <Stat label="Trading enabled" value={formatCount(counts.live)} note={counts.live === 1 ? "sends orders" : "send orders"} />
@@ -329,7 +348,6 @@ export function ConnectorsView(props: ConnectorsViewProps) {
           loading={accounts.status === "loading"}
           slow={accounts.slow}
           empty={known ? noAccounts : <Text tone="muted">Nothing was read yet.</Text>}
-          current={selected ?? null}
           onOpen={(line) => props.onOpenAccount(line.key)}
           openLabel={(line) => `Open account ${line.key}`}
           fresh={(line) => changedKeys.includes(line.key)}
@@ -337,15 +355,21 @@ export function ConnectorsView(props: ConnectorsViewProps) {
             {
               id: "verbs",
               items: [
-                ...(line.connect && pc && props.onConnect ? [{ id: "connect", label: "Connect", icon: "plug" as const }] : []),
-                ...(pc && props.onHealth ? [{ id: "health", label: "Run health check", icon: "refresh" as const }] : []),
+                ...(line.connect && props.onConnect ? [{ id: "connect", label: "Connect", icon: "plug" as const }] : []),
+                ...(line.unavailable === null && props.onHealth ? [{ id: "health", label: "Run health check", icon: "refresh" as const }] : []),
                 { id: "venue", label: ui.open === line.venue ? "Show every venue" : `Show only ${line.venueName}`, icon: "filter" as const },
+                ...(line.unavailable && props.onRemove ? [{ id: "remove", label: "Remove", icon: "trash" as const, danger: true }] : []),
               ],
             },
           ]}
-          onRowAction={(line, action) =>
-            action === "connect" ? props.onConnect?.(line.key) : action === "health" ? props.onHealth?.(line.key) : props.onToggle(line.venue)
-          }
+          onRowAction={(line, action) => {
+            const verbs: Record<string, ((key: string) => void) | undefined> = { connect: props.onConnect, health: props.onHealth, remove: props.onRemove };
+            if (action in verbs) {
+              verbs[action]?.(line.key);
+            } else {
+              props.onToggle(line.venue);
+            }
+          }}
           copyId={(line) => line.key}
           footer={{ total: shown.length, noun: "accounts" }}
         />
@@ -377,7 +401,7 @@ export function ConnectorsView(props: ConnectorsViewProps) {
               id: "verbs",
               items: [
                 ...(card.accounts.length > 0 ? [{ id: "accounts", label: ui.open === card.venue ? "Show every account" : "Show its accounts", icon: "filter" as const }] : []),
-                ...(pc && card.reason !== "planned" ? [{ id: "add", label: "Add account", icon: "plus" as const }] : []),
+                ...(card.reason !== "planned" && card.reason !== "not_installed" ? [{ id: "add", label: "Add account", icon: "plus" as const }] : []),
               ],
             },
           ]}

@@ -76,8 +76,16 @@ export function harnessLine(harness: BotView["bot"]["harness"]): string {
   return [harness.name, harness.model, harness.reasoning ? `reasoning ${harness.reasoning}` : null].filter((part) => part !== null).join(DOT);
 }
 
-/** The second line of a bot's page: its id, and its department with the role it has there. */
-export function subtitleOf(bot: BotView["bot"]): string {
-  const role = bot.kind === "father" ? "Chief of staff" : bot.department_name ? `${bot.department_name}${bot.is_head ? " (head)" : ""}` : "No department";
-  return role;
+/** Where an agent sits: its department with the role it has there. */
+export function placeOf(bot: BotView["bot"]): string {
+  return bot.kind === "father" ? "Chief of staff" : bot.department_name ? `${bot.department_name}${bot.is_head ? " (head)" : ""}` : "No department";
+}
+
+/** The second line of an agent's page: its role, who it works for and the owner. `lead` is not there until the team is
+ * read; an agent that no template made has no role, so its place in the team stands for it. */
+export function subtitleOf(bot: BotView["bot"], team: { role: string; lead: string | null } | null): string {
+  if (team === null) {
+    return placeOf(bot);
+  }
+  return [team.role || placeOf(bot), team.lead === null ? "Leads the team" : `Works for ${team.lead}`, "Owner: You"].join(DOT);
 }

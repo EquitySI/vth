@@ -1,8 +1,9 @@
 import type { ErrorView } from "../../design/contract/common";
-import type { ChatMessageRow, ChatSearchHit, ChatSession, ChatTurn, ChatView, HarnessChoice, TurnUsage } from "../../design/contract/chat";
+import type { ChatMessageRow, ChatSearchHit, ChatSession, ChatTurn, ChatView, HarnessChoice, PageContextChoice, StoredItem, TurnUsage } from "../../design/contract/chat";
 import { IDLE_TURN } from "../../design/contract/chat";
 import type { TurnReceipt } from "./format";
-import { withItem, type StoredItem } from "./items";
+import type { SentFile } from "../../design/primitives";
+import { withItem, withNotice, type LocalNotice, type NewNotice, type SentWith } from "./items";
 
 // The state of the Chat page that is not data: the search of the session dropdown, the draft and the picked harness
 // and model of each chat, the turn this client sends with the rows it streams, and the questions (New chat, Rename,
@@ -37,6 +38,8 @@ export interface LocalTurn {
   items: StoredItem[];
   /** When it was sent. */
   at: string;
+  /** The reasoning level asked for; "" is the harness's own. */
+  level?: string | undefined;
 }
 
 export interface NewChatForm {
@@ -100,17 +103,23 @@ export interface ChatUi {
   dialog: ChatDialog | null;
   /** `/clear`: how many messages of a chat are hidden here, by session id; the history is kept. */
   cleared: Record<string, number>;
-  /** What the last app command said in a chat ("Harness switched to codex"), by session id. */
-  ran: Record<string, string>;
+  /** The rows this window adds to a chat, by session id: a command that ran, a harness that was switched. */
+  notices: Record<string, LocalNotice[]>;
+  /** The run or dataset picked for the next message of a chat, by session id. */
+  refs: Record<string, PageContextChoice>;
+  /** Page context switched on for a chat, by session id: off until the person turns it on. */
+  pageOn: Record<string, boolean>;
+  /** The files that went with the messages this window sent, by session id. */
+  sent: Record<string, SentWith[]>;
 }
 
-export const initialChatUi: ChatUi = { query: "", search: { status: "idle" }, drafts: {}, engines: {}, reasonings: {}, local: null, receipts: {}, kept: {}, dialog: null, cleared: {}, ran: {} };
+export const initialChatUi: ChatUi = { query: "", search: { status: "idle" }, drafts: {}, engines: {}, reasonings: {}, local: null, receipts: {}, kept: {}, dialog: null, cleared: {}, notices: {}, refs: {}, pageOn: {}, sent: {} };
 
 /** What outlives the page: going to look at the attached page and back keeps what was typed and picked. */
-export type ChatMemory = Pick<ChatUi, "drafts" | "engines" | "receipts"> & Partial<Pick<ChatUi, "reasonings">>;
+export type ChatMemory = Pick<ChatUi, "drafts" | "engines" | "receipts"> & Partial<Pick<ChatUi, "reasonings" | "refs" | "pageOn" | "sent">>;
 
 export function rememberedUi(memory: ChatMemory | undefined): ChatUi {
-  return memory ? { ...initialChatUi, drafts: memory.drafts, engines: memory.engines, reasonings: memory.reasonings ?? {}, receipts: memory.receipts } : initialChatUi;
+  return memory ? { ...initialChatUi, drafts: memory.drafts, engines: memory.engines, reasonings: memory.reasonings ?? {}, receipts: memory.receipts, refs: memory.refs ?? {}, pageOn: memory.pageOn ?? {}, sent: memory.sent ?? {} } : initialChatUi;
 }
 
 export type ChatAction =
@@ -120,7 +129,9 @@ export type ChatAction =
   | { type: "draft"; session: string; value: string }
   | { type: "engine"; session: string; value: string }
   | { type: "reasoning"; session: string; value: string }
-  | { type: "sending"; session: string; text: string; at?: string | undefined }
+  | { type: "ref"; session: string; ref: PageContextChoice | null }
+  | { type: "pageOn"; session: string; on: boolean }
+  | { type: "sending"; session: string; text: string; at?: string | undefined; level?: string | undefined; count?: number | undefined; files?: SentFile[] | undefined }
   | { type: "delta"; text: string }
   | { type: "item"; item: StoredItem }
   | { type: "tick" }
@@ -140,7 +151,7 @@ export type ChatAction =
   | { type: "dialogRefused"; message: string }
   | { type: "closeDialog" }
   | { type: "clear"; session: string; count: number }
-  | { type: "ran"; session: string; text: string | null };
+  | { type: "notice"; session: string; notice: NewNotice; count: number };
 
 /** A search is wanted once the query has SEARCH_MIN characters that are not spaces. */
 export function searchWanted(query: string): boolean {
@@ -196,13 +207,26 @@ export function chatReducer(ui: ChatUi, action: ChatAction): ChatUi {
       return action.query === ui.query.trim() ? { ...ui, search: { status: "error", query: action.query, message: action.message } } : ui;
     case "draft":
       return { ...ui, drafts: { ...ui.drafts, [action.session]: action.value } };
-    case "clear":
-      return { ...ui, cleared: { ...ui.cleared, [action.session]: action.count } };
-    case "ran": {
-      const { [action.session]: _old, ...rest } = ui.ran;
-      void _old;
-      return { ...ui, ran: action.text === null ? rest : { ...rest, [action.session]: action.text } };
+    case "clear": {
+      const { [action.session]: _hidden, ...notices } = ui.notices;
+      void _hidden;
+      return { ...ui, notices, cleared: { ...ui.cleared, [action.session]: action.count } };
     }
+    case "ref": {
+      const { [action.session]: _old, ...rest } = ui.refs;
+      void _old;
+      // One page goes with a message: a run that is picked takes the place of the open page.
+      return action.ref === null
+        ? { ...ui, refs: rest }
+        : { ...ui, refs: { ...rest, [action.session]: action.ref }, pageOn: { ...ui.pageOn, [action.session]: false } };
+    }
+    case "pageOn": {
+      const { [action.session]: _ref, ...rest } = ui.refs;
+      void _ref;
+      return { ...ui, refs: action.on ? rest : ui.refs, pageOn: { ...ui.pageOn, [action.session]: action.on } };
+    }
+    case "notice":
+      return { ...ui, notices: { ...ui.notices, [action.session]: withNotice(ui.notices[action.session] ?? [], action.notice, action.count) } };
     case "engine": {
       if (ui.engines[action.session] === action.value) {
         return ui;
@@ -214,12 +238,17 @@ export function chatReducer(ui: ChatUi, action: ChatAction): ChatUi {
     }
     case "reasoning":
       return { ...ui, reasonings: { ...ui.reasonings, [action.session]: action.value } };
-    case "sending":
+    case "sending": {
+      const { [action.session]: _sent, ...refs } = ui.refs;
+      void _sent;
       return {
         ...ui,
+        refs,
+        sent: action.files && action.files.length > 0 ? { ...ui.sent, [action.session]: [...(ui.sent[action.session] ?? []), { at: action.count ?? 0, text: action.text, files: action.files }] } : ui.sent,
         drafts: { ...ui.drafts, [action.session]: "" },
-        local: { session: action.session, text: action.text, turn: { state: "sending", text: "", error: null }, seconds: 0, items: [], at: action.at ?? "" },
+        local: { session: action.session, text: action.text, turn: { state: "sending", text: "", error: null }, seconds: 0, items: [], at: action.at ?? "", level: action.level ?? "" },
       };
+    }
     case "delta":
       return localTurn(ui, { state: "streaming", text: action.text });
     case "item":
@@ -235,7 +264,7 @@ export function chatReducer(ui: ChatUi, action: ChatAction): ChatUi {
         ? {
             ...ui,
             local: null,
-            receipts: { ...ui.receipts, [action.reply]: { seconds: ui.local.seconds, usage: action.usage } },
+            receipts: { ...ui.receipts, [action.reply]: { seconds: ui.local.seconds, usage: action.usage, level: ui.local.level } },
             kept: ui.local.items.length > 0 ? { ...ui.kept, [action.reply]: ui.local.items } : ui.kept,
           }
         : ui;
@@ -316,6 +345,17 @@ export function withMessage(view: ChatView, sessionId: string, message: ChatMess
     sessions: newestFirst(view.sessions.map((session) => (session.id === sessionId ? next : session))),
     active: open ? { ...open, session: next, messages: [...open.messages, message] } : view.active,
   };
+}
+
+/** A row of a turn another client runs: the open chat shows it under its question. */
+export function withTurnItem(view: ChatView, sessionId: string, item: StoredItem): ChatView {
+  const { active } = view;
+  if (active?.session.id !== sessionId) {
+    return view;
+  }
+  const items = active.items ?? [];
+  const same = (entry: StoredItem) => entry.id === item.id && entry.message_id === item.message_id;
+  return { ...view, active: { ...active, items: items.some(same) ? items.map((entry) => (same(entry) ? item : entry)) : [...items, item] } };
 }
 
 /** The turn of a chat changed: only the open chat shows it. */

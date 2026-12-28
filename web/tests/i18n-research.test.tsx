@@ -30,7 +30,7 @@ describe("research and data dictionaries", () => {
   });
 
   it("translates the chrome but keeps quant terms in English", () => {
-    for (const key of ["alphas.sub", "runs.sub", "optimize.addRange", "ohlcv.intro", "newAlpha.pickIntro", "download.keepLiveAbout"] as const) {
+    for (const key of ["alphas.sub", "runs.sub", "optimize.addRange", "ohlcv.intro", "newAlpha.pickIntro"] as const) {
       expect(viMessages[key], key).not.toBe(en[key]);
     }
     const KEEP: [keyof typeof en, string][] = [
@@ -47,7 +47,6 @@ describe("research and data dictionaries", () => {
       ["dossier.inSample", "out-of-sample"],
       ["ohlcv.intro", "market"],
       ["newAlpha.transformIntro", "resample"],
-      ["download.keepLiveAbout", "realtime feed"],
       ["risk.stop_loss_pct.label", "Stop-loss"],
       ["risk.take_profit_pct.label", "Take-profit"],
       ["risk.max_gross_leverage.label", "leverage"],

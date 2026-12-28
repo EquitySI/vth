@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { HarnessChoice } from "../../design/contract/chat";
+import type { ChatBotChoice, HarnessChoice, StoredItem } from "../../design/contract/chat";
 import type { ScreenState } from "../../design/contract/common";
-import type { DockMessage, DockView } from "../../design/contract/workspace";
+import type { DockView } from "../../design/contract/workspace";
 import { failedReply, type TurnReceipt } from "../chat/format";
-import { withItem, type StoredItem } from "../chat/items";
+import type { OutgoingMessage } from "../chat/composerModel";
+import type { AddedFile } from "../chat/client";
+import { withItem, type SentWith } from "../chat/items";
 import { toErrorView, useResource } from "../shared/resource";
 import { loadingState } from "../shared/state";
-import { HIDDEN, messageOf, type DockApi, type DockLoad } from "./client";
+import { HIDDEN, messageOf, type DockApi, type DockLoad, type DockRow } from "./client";
 
 // The container of the Agent Dock (S-25): reads the agent and the open session when the panel is shown, sends a
 // message with the page as its context, streams the reply and the rows of its turn into the transcript and keeps the
@@ -40,19 +42,20 @@ interface LocalTurn {
   streamed: string;
   error: string | null;
   seconds: number;
-  reply: DockMessage | null;
+  reply: DockRow | null;
+  /** What went with it, to send again. */
+  files: OutgoingMessage["files"];
+  level: string;
   /** The rows the turn streamed: reasoning, tool calls, messages to other agents, notices. */
   items: StoredItem[];
 }
 
 /** The dock's view with the rows of the session's turns, and those of the turn this window runs. */
-export type DockData = DockView & { items?: StoredItem[] | undefined; turn_items?: StoredItem[] | undefined; turn_at?: string | undefined };
+export type DockData = Omit<DockView, "messages"> & { messages: DockRow[]; bots: ChatBotChoice[]; items?: StoredItem[] | undefined; turn_items?: StoredItem[] | undefined; turn_at?: string | undefined };
 
 export interface DockActions {
   /** The session of a bot changed (null is its Home): the caller keeps it, and the dock reads again. */
   onSession: (bot: string, id: string | null) => void;
-  /** Renew Home asks the person first. */
-  confirmRenew: (name: string) => boolean;
 }
 
 export interface DockSession {
@@ -63,11 +66,18 @@ export interface DockSession {
   busyBot: string | null;
   draft: string;
   setDraft: (text: string) => void;
-  send: () => void;
+  /** Sends the draft with its files; a follow-up that waited brings its own text. */
+  send: (message?: OutgoingMessage) => void;
   sendAgain: () => void;
   stop: () => void;
   seconds: number;
   receipts: Readonly<Record<string, TurnReceipt>>;
+  /** The files that went with the messages of this window, for the open session. */
+  sent: readonly SentWith[];
+  /** `chat files add` in the open session. */
+  upload: (name: string, base64: string) => Promise<AddedFile>;
+  /** "Use as the agent's default". */
+  useAsDefault: (harness: string, model: string) => Promise<void>;
   harnesses: readonly HarnessChoice[];
   serverName: string | null;
   engine: string | null;
@@ -77,10 +87,10 @@ export interface DockSession {
   setReasoning: (value: string) => void;
   chooseSession: (id: string) => void;
   newSession: () => void;
-  renew: () => void;
   notice: string | null;
 }
 
+const NOTHING_SENT: readonly SentWith[] = [];
 const running = (turn: LocalTurn | null): boolean => turn?.state === "sending" || turn?.state === "streaming";
 
 /** The view with what this window is doing laid over what the PC stored. */
@@ -106,6 +116,7 @@ export function composeDock(
   const sendsWithPage = mine && running(turn) ? turn.page : input.sendContext ? input.page : null;
   return {
     ...stored,
+    bots: load.bots,
     messages,
     harness_ready: picked ? picked.ready : stored.harness_ready,
     turn: mine && turn.state !== "done" ? { state: turn.state === "sending" ? "streaming" : turn.state, text: turn.streamed, error: turn.error } : null,
@@ -127,6 +138,7 @@ export function useDock(api: DockApi, input: DockInput, actions: DockActions, no
   const [engines, setEngines] = useState<Record<string, string>>({});
   const [reasonings, setReasonings] = useState<Record<string, string>>({});
   const [receipts, setReceipts] = useState<Record<string, TurnReceipt>>({});
+  const [sent, setSent] = useState<Record<string, SentWith[]>>({});
   const [notice, setNotice] = useState<string | null>(null);
   const counter = useRef(0);
   const controller = useRef<AbortController | null>(null);
@@ -172,27 +184,31 @@ export function useDock(api: DockApi, input: DockInput, actions: DockActions, no
   const reasoning = loaded?.active_session ? (reasonings[loaded.active_session] ?? "") : "";
   const view = useMemo(() => (data ? composeDock(data, turn, { sendContext, page }, engine) : null), [data, turn, sendContext, page, engine]);
 
-  const deliver = (text: string, pageUrl: string | null) => {
+  const deliver = (text: string, pageUrl: string | null, files: OutgoingMessage["files"]) => {
     if (!data || !loaded || !view || !loaded.active_session || !loaded.bot.enabled || !view.harness_ready || running(turnNow.current) || text.trim() === "") {
       return;
     }
     const session = loaded.active_session;
     const id = (counter.current += 1);
-    const mine: LocalTurn = { id, bot: loaded.bot.id, session, text, base: loaded.messages.length, page: pageUrl, harness: engine === null ? null : engine.slice(0, engine.indexOf(":")), at: now(), state: "sending", streamed: "", error: null, seconds: 0, reply: null, items: [] };
+    const mine: LocalTurn = { id, bot: loaded.bot.id, session, text, base: loaded.messages.length, page: pageUrl, harness: engine === null ? null : engine.slice(0, engine.indexOf(":")), at: now(), state: "sending", streamed: "", error: null, seconds: 0, reply: null, items: [], files, level: reasoning };
     const stop = new AbortController();
     controller.current = stop;
     const same = (change: (current: LocalTurn) => LocalTurn) => setTurn((current) => (current?.id === id ? change(current) : current));
     const picked = engine === null ? undefined : { harness: engine.slice(0, engine.indexOf(":")), model: engine.slice(engine.indexOf(":") + 1) };
     setNotice(null);
     setTurn(mine);
+    if (files && files.length > 0) {
+      setSent((kept) => ({ ...kept, [session]: [...(kept[session] ?? []), { at: mine.base, text, files: [...files] }] }));
+    }
     api.send(session, text, (soFar) => same((current) => ({ ...current, state: "streaming", streamed: soFar })), stop.signal, {
       context_url: pageUrl,
       ...picked,
       ...(reasoning === "" ? {} : { reasoning }),
+      ...(files && files.length > 0 ? { files: files.map((file) => file.id) } : {}),
     }, (item) => same((current) => ({ ...current, state: current.state === "sending" ? "streaming" : current.state, items: withItem(current.items, item) }))).then(
       (result) => {
         const reply = messageOf(result.message);
-        setReceipts((kept) => ({ ...kept, [result.message.id]: { seconds: turnNow.current?.id === id ? turnNow.current.seconds : 0, usage: result.usage } }));
+        setReceipts((kept) => ({ ...kept, [result.message.id]: { seconds: turnNow.current?.id === id ? turnNow.current.seconds : 0, usage: result.usage, level: mine.level } }));
         same((current) => ({ ...current, state: "done", reply }));
         if (openNow.current) {
           refresh();
@@ -211,7 +227,6 @@ export function useDock(api: DockApi, input: DockInput, actions: DockActions, no
   };
 
   const botId = loaded?.bot.id ?? bot;
-  const home = loaded?.sessions.find((session) => session.home) ?? null;
   const fail = (error: unknown) => setNotice(toErrorView(error).message);
   return {
     state: view
@@ -223,27 +238,32 @@ export function useDock(api: DockApi, input: DockInput, actions: DockActions, no
     busyBot: running(turn) ? (turn?.bot ?? null) : null,
     draft,
     setDraft,
-    send: () => {
-      const text = draft.trim();
+    send: (message) => {
+      const text = (message?.text ?? draft).trim();
       if (text !== "" && view) {
-        setDraft("");
-        deliver(text, sendContext ? page : null);
+        if (message?.text === undefined) {
+          setDraft("");
+        }
+        deliver(text, sendContext ? page : null, message?.files);
       }
     },
     // The turn of this window sends its text again; after a reload there is only the stored marker, and the message before it is sent.
     sendAgain: () => {
       if (turn && view?.turn?.state === "failed") {
-        deliver(turn.text, turn.page);
+        deliver(turn.text, turn.page, turn.files);
         return;
       }
       const ended = loaded ? failedReply(loaded.messages) : null;
       if (ended?.asked) {
-        deliver(ended.asked, ended.page);
+        deliver(ended.asked, ended.page, undefined);
       }
     },
     stop: () => controller.current?.abort(),
     seconds: turn?.seconds ?? 0,
     receipts,
+    sent: (loaded?.active_session && sent[loaded.active_session]) || NOTHING_SENT,
+    upload: (name, base64) => (loaded?.active_session ? api.addFile(loaded.active_session, name, base64) : Promise.reject(new Error("The session is not open yet."))),
+    useAsDefault: (harness, model) => api.useAsDefault(botId, harness, model),
     harnesses: data?.harnesses ?? [],
     serverName: data?.server_name ?? null,
     engine,
@@ -262,22 +282,6 @@ export function useDock(api: DockApi, input: DockInput, actions: DockActions, no
     newSession: () => {
       setNotice(null);
       api.newSession(botId).then((id) => actions.onSession(botId, id), fail);
-    },
-    renew: () => {
-      if (!home || !loaded || !actions.confirmRenew(loaded.bot.name)) {
-        return;
-      }
-      setNotice(null);
-      api.renew(botId, home.id).then(
-        () => {
-          actions.onSession(botId, null);
-          retry();
-        },
-        (error: unknown) => {
-          fail(error);
-          refresh();
-        },
-      );
     },
     notice,
   };

@@ -8,11 +8,12 @@ export function contextOf(value: string | null | undefined): string | null {
   return value && isAppAddress(value) ? value : null;
 }
 
-/** The address of Chat with a session open and a page attached; both are optional. */
-export function chatAddress(session?: string | null, context?: string | null): string {
+/** The address of Chat with a session open, a page attached and a text for the composer; each is optional. */
+export function chatAddress(session?: string | null, context?: string | null, draft?: string | null): string {
   const parts = [
     session ? `session=${encodeURIComponent(session)}` : null,
     context ? `context=${encodeURIComponent(context)}` : null,
+    draft ? `draft=${encodeURIComponent(draft)}` : null,
   ].filter((part) => part !== null);
   return parts.length === 0 ? "/chat" : `/chat?${parts.join("&")}`;
 }

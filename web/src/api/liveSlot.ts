@@ -37,7 +37,8 @@ export interface SlotRecord {
 /** What runs on the account. An alpha runs as a saved strategy of one member: `name` is the alpha, `strategy` the version. */
 export interface SlotRun {
   account: string;
-  source: SlotSource;
+  /** "portfolio" only with `later`: the engine has none to run yet. */
+  source: SlotSource | "portfolio";
   name: string;
   /** "NAME@V" of the version that runs. */
   strategy: string;
@@ -46,12 +47,14 @@ export interface SlotRun {
   member_names: string[];
   /** The symbols of the last decided bar; empty before the first one. */
   symbols: string[];
+  /** The account's own environment in the engine's words: "paper" is a sandbox account, whose orders go to the venue's sandbox. */
   mode: "live" | "paper";
   since: string;
   last_signal: { at: string; text: string } | null;
   record: SlotRecord | null;
   gates: SlotGate[];
   can_roll_back: boolean;
+  /** Drawn for later: it cannot run or change today. */
   later: boolean;
 }
 

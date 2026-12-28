@@ -1,7 +1,6 @@
 import { fireEvent, screen, within } from "@testing-library/react";
-import { pickValue } from "../src/design/primitives/testing";
 
-// For the Chat tests: the composer's Harness select and its model popover (UX11-39), whose chip is named by its words.
+// For the Chat tests: the composer's harness menu and its model popover (UX11-39), whose chip is named by its words.
 
 export const modelChip = (): HTMLElement => screen.getByTitle("Model and reasoning level");
 
@@ -15,9 +14,15 @@ export function openModels(): HTMLElement {
 
 const closeModels = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
 
+/** Picks a harness in the menu titled "Switch harness for this chat". */
+export function switchHarness(name: string): void {
+  fireEvent.click(screen.getByRole("button", { name: /^Harness: / }));
+  fireEvent.click(within(screen.getByRole("menu", { name: "Switch harness for this chat" })).getByRole("menuitemradio", { name: new RegExp(name, "i") }));
+}
+
 /** Picks the harness, then a model by its name in the popover; a model with levels leaves Effort open, Escape closes it. */
 export function pickEngine(harness: string, modelName: string): void {
-  pickValue("Harness", harness);
+  switchHarness(harness);
   fireEvent.click(within(openModels()).getByText(modelName));
   if (modelChip().getAttribute("aria-expanded") === "true") {
     closeModels();

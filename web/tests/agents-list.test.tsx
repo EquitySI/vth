@@ -5,8 +5,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { BotInfo } from "../src/api/bots-types";
 import { type Envelope, setTransport, type Transport } from "../src/api/transport";
 import { DeviceProvider } from "../src/design/primitives";
+import { MAX_AVATAR_BYTES, base64Bytes, cropBox, cropToPng, sourceProblem } from "../src/design/primitives/avatarimage";
 import { Bots } from "../src/pages/Bots";
-import { MAX_AVATAR_BYTES, base64Bytes, cropBox, cropToPng, sourceProblem } from "../src/components/bots/avatarImage";
 import { agentsOf, statusOf, templateOf } from "../src/screens/bots/agentsData";
 import { agentsReducer, initialAgentsUi, nameProblem, pageOf } from "../src/screens/bots/agents";
 import { FIXTURE_BOT_ANALYST, FIXTURE_BOT_HELPER, FIXTURE_BOT_SCOUT, FIXTURE_DEPARTMENTS_LIST, FIXTURE_FATHER } from "./fixtures/bots";
@@ -254,7 +254,7 @@ describe("the Agents table", () => {
     expect(callsOf("chat", "sessions", "renew")).toHaveLength(0);
     fireEvent.click(within(ask).getByRole("button", { name: "Renew Home" }));
     await waitFor(() => expect(callsOf("chat", "sessions", "renew")[0]?.argv).toEqual(["chat", "sessions", "renew", "--bot", "analyst"]));
-    expect(await screen.findByText("The Home session of Analyst is renewed.")).toBeInTheDocument();
+    expect(await screen.findByText("Home renewed")).toBeInTheDocument();
   });
 
   it("says the list did not load, with Try again", async () => {
@@ -284,6 +284,17 @@ describe("New agent", () => {
     fireEvent.click(within(dialog).getByRole("radio", { name: /Quant Researcher/ }));
     expect(await within(dialog).findByRole("textbox", { name: "Name" })).toHaveValue("Quant Researcher");
     expect(within(dialog).getByRole("textbox", { name: "What it does" })).toHaveValue("Does the Quant Researcher work.");
+  });
+
+  it("the form has the avatar with its pencil and the harness with its mark", async () => {
+    renderList();
+    const dialog = await openNew();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Blank" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    await within(dialog).findByRole("textbox", { name: "Name" });
+    expect(within(dialog).getByRole("button", { name: /^Change the avatar/ })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Harness/ }));
+    await waitFor(() => expect(document.querySelectorAll("[role=menu] [data-harness], [role=listbox] [data-harness]").length).toBeGreaterThan(0));
   });
 
   it("says a name another agent has before anything is sent, and an empty one once Create is tried", async () => {
@@ -347,7 +358,7 @@ describe("New agent", () => {
     fireEvent.click(await within(dialog).findByRole("button", { name: "Change the avatar of this agent" }));
     const file = new File(["%PDF"], "notes.pdf", { type: "application/pdf" });
     fireEvent.change(within(dialog).getByLabelText("Picture file"), { target: { files: [file] } });
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("That file is not a picture this page can read.");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("That file is not an image. Pick a PNG, a JPG or an SVG.");
   });
 
   it("opens from /agents?new=1 once the list has loaded", async () => {
@@ -416,9 +427,11 @@ describe("the picture cropped in the browser", () => {
     expect(base64Bytes("AAAA")).toBe(3);
   });
 
-  it("reads PNG, JPEG, WebP and GIF of at most 10 MB", () => {
+  it("reads PNG, JPEG, SVG, WebP and GIF of at most 2 MB", () => {
     expect(sourceProblem({ type: "image/png", size: 1000 })).toBeNull();
-    expect(sourceProblem({ type: "image/svg+xml", size: 1000 })).toMatch(/not a picture/);
-    expect(sourceProblem({ type: "image/jpeg", size: 11 * 1024 * 1024 })).toMatch(/over 10 MB/);
+    expect(sourceProblem({ type: "image/svg+xml", size: 1000 })).toBeNull();
+    expect(sourceProblem({ type: "application/pdf", size: 1000 })).toMatch(/not an image/);
+    expect(sourceProblem({ type: "image/jpeg", size: 2 * 1024 * 1024 })).toBeNull();
+    expect(sourceProblem({ type: "image/jpeg", size: 2 * 1024 * 1024 + 1 })).toMatch(/over 2 MB/);
   });
 });

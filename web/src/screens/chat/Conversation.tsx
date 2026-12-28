@@ -1,18 +1,15 @@
-import type { ReactNode } from "react";
-import type { ChatSession, ChatTurn, ChatView as ChatData, HarnessChoice, PageContextChoice } from "../../design/contract/chat";
-import { Button, Code, Notice, ReplyBar, Select, Stack, Text, useDevice, type MenuGroup } from "../../design/primitives";
+import type { ChatMessageRow, ChatSession, ChatTurn, ChatView as ChatData, HarnessChoice, PageContextChoice } from "../../design/contract/chat";
+import { Button, Code, Notice, ReplyBar, Stack, Text, useDevice } from "../../design/primitives";
 import { utcText } from "../schedules/format";
 import { useNow } from "../shared/clock";
 import { ChatTranscript } from "./Transcript";
 import { SEND_LIMIT, counterShown, sendProblem, type ChatUi, type LocalTurn } from "./chat";
-import { itemsOf, type AddedFile } from "./client";
+import { modelDetailsOf, type AddedFile } from "./client";
 import { Composer } from "./Composer";
 import type { OutgoingMessage } from "./composerModel";
-import { authorName, elapsedText, footnoteText, isRunning, limitText, receiptText } from "./format";
-import { SUGGESTIONS, transcriptOf, type TurnOverlay } from "./items";
-import { engineOf, engineOptions, engineValue } from "./pickers";
-import { harnessSwitched } from "../../components/chat/harness";
-import { HarnessNotice } from "../../components/chat/HarnessNotice";
+import { authorName, elapsedText, footnoteText, isRunning, limitText, tokensOf } from "./format";
+import { transcriptOf, type TurnOverlay } from "./items";
+import { engineOf } from "./pickers";
 import type { SlashName } from "./slash";
 import { useSlashContext } from "./useSlash";
 
@@ -20,11 +17,13 @@ import { useSlashContext } from "./useSlash";
 // (the questions, the reasoning, the tool calls, the messages to other agents, the notices and the answers), and under
 // it the composer (Composer.tsx): files, the follow-ups that wait, the `@` and `/` menus, the harness, the model and its
 // effort, the page context and the usage ring (PC), and Send. A turn that failed ends with the reason,
-// Retry and Switch harness; one that was stopped keeps what was written, greyed, and says "Stopped by you".
+// Retry and Switch harness; one that was stopped keeps what was written, greyed, and says "Stopped by you". A command that
+// ran and a harness that was switched are rows of the transcript. The open page is a switch in the composer: it is never
+// printed as a message.
 
 export interface ConversationHandlers {
   onDraft: (value: string) => void;
-  /** Send the draft; a queued follow-up brings its own text. `files` are names `chat files add` stored. */
+  /** Send the draft; a queued follow-up brings its own text. `files` are what `chat files add` stored. */
   onSend: (message?: OutgoingMessage) => void;
   /** Store a file the person attached in the open chat; left out, the composer offers no upload. */
   onUpload?: ((name: string, base64: string) => Promise<AddedFile>) | undefined;
@@ -35,8 +34,12 @@ export interface ConversationHandlers {
   onEngine: (value: string) => void;
   /** The reasoning level picked for the next message; "" is the harness's own. */
   onReasoning: (value: string) => void;
-  /** Attach a page, or drop it with null: the address of Chat carries it. */
-  onContext: (address: string | null) => void;
+  /** Page context switched on or off. */
+  onPageOn: (on: boolean) => void;
+  /** The run or dataset that goes with the next message; null takes it away. */
+  onPicked: (ref: PageContextChoice | null) => void;
+  /** "Use as the agent's default" on the row of a switched harness. Left out, the row does not offer it. */
+  onDefaultHarness?: ((harness: string, model: string) => void) | undefined;
   /** Open another chat. */
   onOpen: (id: string) => void;
   onNavigate: (address: string) => void;
@@ -53,51 +56,10 @@ export interface ConversationProps extends ConversationHandlers {
   turn: ChatTurn;
   /** The chat that is answering while this one waits. */
   elsewhere: ChatSession | null;
-  /** The page attached to the next message. */
+  /** The page in the address: what the Page context switch is about. */
   context: string | null;
-  /** Drawn open: the Attach menu, what was sent with a message; the transcript away from its end. */
-  open?: { add?: boolean | undefined; sent?: string | undefined; away?: boolean | undefined } | undefined;
-  /** What the PC adds under a message of the open chat. */
-  after?: ((sessionId: string, message: { id: string; role: "user" | "assistant" }) => ReactNode) | undefined;
-}
-
-/** What Attach offers: this page (in the Agent Dock), then the newest runs and datasets. One page goes with a message. */
-export function attachGroups(page: string | null, choices: readonly PageContextChoice[], attached: string | null): MenuGroup[] {
-  const entry = (url: string, label: string, detail: string, icon: "link" | "runs" | "database") => ({
-    id: url,
-    label,
-    detail,
-    icon,
-    disabled: url === attached,
-  });
-  const of = (kind: PageContextChoice["kind"], label: string, icon: "runs" | "database"): MenuGroup[] => {
-    const items = choices.filter((item) => item.kind === kind).map((item) => entry(item.url, item.label, item.detail, icon));
-    return items.length > 0 ? [{ id: kind, label, items }] : [];
-  };
-  return [
-    ...(page ? [{ id: "page", items: [entry(page, "This page", page, "link")] }] : []),
-    ...of("run", "A run", "runs"),
-    ...of("dataset", "A dataset", "database"),
-  ];
-}
-
-export function EngineSelect(props: {
-  harnesses: readonly HarnessChoice[];
-  engine: { harness: string; model: string };
-  onChange: (value: string) => void;
-  disabled?: boolean | undefined;
-}) {
-  return (
-    <Select
-      bare
-      look="ghost"
-      label="Harness and model"
-      value={engineValue(props.engine)}
-      options={engineOptions(props.harnesses, props.engine)}
-      onChange={props.onChange}
-      disabled={props.disabled}
-    />
-  );
+  /** Drawn open: the Attach menu; the transcript away from its end. */
+  open?: { add?: boolean | undefined; away?: boolean | undefined } | undefined;
 }
 
 /** Whether the harness this chat would send with can answer, and what to run when it cannot. */
@@ -124,6 +86,12 @@ export function overlayOf(local: LocalTurn | null, sessionId: string, fallback: 
 /** A turn that waits this long with nothing written says "Still working...". */
 export const SLOW_TURN_SECONDS = 5;
 
+/** The name of a model as `chat models` says it. */
+export const modelNameIn =
+  (harnesses: readonly HarnessChoice[]) =>
+  (harness: string, model: string): string =>
+    modelDetailsOf(harnesses.find((entry) => entry.name === harness)).find((entry) => entry.id === model)?.name ?? model;
+
 export function Messages(props: ConversationProps) {
   const { data, active, ui, turn, open } = props;
   const now = useNow();
@@ -136,38 +104,29 @@ export function Messages(props: ConversationProps) {
   const elsewhere: TurnOverlay | null = !local && isRunning(turn) ? { items: [], text: turn.text, state: "streaming", error: null, at: active.session.updated_at } : null;
   const items = transcriptOf({
     messages: kept,
-    stored: itemsOf(active),
+    stored: active.items ?? [],
     kept: ui.kept,
     overlay: overlayOf(local, active.session.id, now.toISOString()) ?? elsewhere,
     author: { id: active.session.bot_id ?? "", name: author },
     bots: data.bots,
-    receipt: (id) => {
-      const receipt = ui.receipts[id];
-      return receipt ? receiptText(receipt) : undefined;
-    },
+    receipt: (id) => ui.receipts[id],
+    modelName: modelNameIn(data.harnesses),
+    notices: (ui.notices[active.session.id] ?? []).map((notice) => ({ ...notice, count: notice.count - hidden })),
+    sent: (ui.sent[active.session.id] ?? []).map((entry) => ({ ...entry, at: entry.at - hidden })),
   });
   const running = isRunning(turn);
-  const head =
-    active.session.schedule_run || hidden > 0 ? (
-      <Stack gap={1}>
-        {active.session.schedule_run ? (
-          <Text size="sm" tone="muted" align="center">
-            {`Run of ${active.session.schedule_run.schedule_name}, ${utcText(active.session.schedule_run.started_at)}`}
-          </Text>
-        ) : null}
-        {hidden > 0 ? (
-          <Text size="sm" tone="muted" align="center">
-            {`${hidden} earlier ${hidden === 1 ? "message is" : "messages are"} hidden in this view. The history is kept.`}
-          </Text>
-        ) : null}
-      </Stack>
-    ) : null;
+  const opened = active.session.schedule_run;
+  const head = opened ? (
+    <Text size="sm" tone="muted" align="center">
+      {`Opened by the schedule "${opened.schedule_name}", ${opened.trigger === "manual" ? "run by hand" : "run"} on ${utcText(opened.started_at)}.`}
+    </Text>
+  ) : null;
   const slow = local !== null && running && local.seconds >= SLOW_TURN_SECONDS && local.turn.text === "" && local.items.length === 0;
   const empty = (
     <Stack gap={4} align="center">
       <Text tone="muted" align="center">{`Ask ${author}`}</Text>
       <Stack direction="row" gap={2} justify="center" wrap>
-        {SUGGESTIONS.map((text) => (
+        {data.suggestions.map((text) => (
           <Button key={text} size="sm" variant="secondary" label={text} onPress={() => props.onDraft(text)} />
         ))}
       </Stack>
@@ -181,6 +140,8 @@ export function Messages(props: ConversationProps) {
       onNavigate={props.onNavigate}
       onRetry={props.onSendAgain}
       onSwitchHarness={props.onSwitchHarness}
+      onDefaultHarness={props.onDefaultHarness}
+      bots={data.bots}
       busy={running}
       head={head}
       tail={
@@ -192,8 +153,6 @@ export function Messages(props: ConversationProps) {
       }
       empty={empty}
       openAway={open?.away}
-      openSent={open?.sent}
-      after={props.after ? (message) => props.after?.(active.session.id, message) : undefined}
     />
   );
 }
@@ -227,15 +186,16 @@ function Readiness({ data, active, ui, pc }: { data: ChatData; active: NonNullab
   );
 }
 
-/** The tokens the chat's last answered turn used (what it read and wrote), from what this window streamed; null when
- * the harness did not say or no turn ran here. */
-export function usedTokensOf(messages: readonly { id: string; role: string }[], receipts: ChatUi["receipts"]): number | null {
-  const last = [...messages].reverse().find((message) => message.role === "assistant" && receipts[message.id]?.usage);
-  const usage = last ? receipts[last.id]?.usage : null;
-  if (!usage || (usage.input_tokens === undefined && usage.output_tokens === undefined)) {
-    return null;
+/** The tokens the chat's last answered turn used (what it read and wrote), as the PC stored them or this window saw them;
+ * null when the harness did not say. */
+export function usedTokensOf(messages: readonly Pick<ChatMessageRow, "id" | "role" | "usage">[], receipts: ChatUi["receipts"]): number | null {
+  for (const message of [...messages].reverse()) {
+    const used = message.role === "assistant" ? (tokensOf(message.usage) ?? tokensOf(receipts[message.id]?.usage)) : null;
+    if (used !== null) {
+      return used;
+    }
   }
-  return (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0);
+  return null;
 }
 
 export function Footer(props: ConversationProps) {
@@ -251,18 +211,14 @@ export function Footer(props: ConversationProps) {
   const running = isRunning(turn);
   const mine = ui.local?.session === session.id && running;
   const problem = sendProblem(draft);
-  const notes = [
-    counterShown(draft) ? (
-      <Text key="counter" size="sm" tone={problem === "too-long" ? "danger" : "muted"} announce>
-        {problem === "too-long" ? `${limitText(draft.length, SEND_LIMIT)}. Shorten the message to send it.` : limitText(draft.length, SEND_LIMIT)}
-      </Text>
-    ) : null,
-    !pc && context ? (
-      <Text key="app" size="sm" tone="muted">
-        A page is attached from the PC only: this message is sent without it.
-      </Text>
-    ) : null,
-  ].filter((note) => note !== null);
+  const notes = counterShown(draft)
+    ? [
+        <Text key="counter" size="sm" tone={problem === "too-long" ? "danger" : "muted"} announce>
+          {problem === "too-long" ? `${limitText(draft.length, SEND_LIMIT)}. Shorten the message to send it.` : limitText(draft.length, SEND_LIMIT)}
+        </Text>,
+      ]
+    : [];
+  const reason = off ? `${author} is off` : !ready ? "Sign in to send" : elsewhere ? `A reply is being written in "${elsewhere.title}"` : null;
   const level = ui.reasonings[session.id] ?? "";
   const slash = useSlashContext({
     harness: engine.harness,
@@ -304,21 +260,23 @@ export function Footer(props: ConversationProps) {
         onReasoning={props.onReasoning}
         bots={data.bots}
         pageContexts={data.page_contexts}
-        context={context}
-        onContext={props.onContext}
-        onNavigate={props.onNavigate}
+        page={context}
+        pageOn={ui.pageOn[session.id] ?? false}
+        onPageOn={props.onPageOn}
+        picked={ui.refs[session.id] ?? null}
+        onPicked={props.onPicked}
         usedTokens={usedTokensOf(active.messages, ui.receipts)}
         slash={slash}
         onCommand={(name, arg) => props.onCommand?.(name, arg)}
-        ran={ui.ran[session.id] ?? null}
-        placeholder={off ? `${author} is off` : `Ask ${author}`}
-        disabled={off || !ready || elsewhere !== null}
+        session={session.id}
+        placeholder={pc ? `Ask ${author}, @ to mention agents or files` : `Ask ${author}`}
+        reason={reason}
+        disabled={reason !== null}
         sendDisabled={problem === "too-long"}
         notes={notes}
         footnote={footnoteText(data.server_name, engine)}
         openAttach={open?.add}
       />
-      {pc && harnessSwitched(active.messages, engine.harness, session.harness) ? <HarnessNotice harness={engine.harness} /> : null}
     </>
   );
 }

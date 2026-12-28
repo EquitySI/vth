@@ -7,7 +7,13 @@ import type { AccountStrategy } from "./strategies";
 // Spec 34 section 12.
 
 export type Environment = "SANDBOX" | "LIVE";
-export type AccountStatus = "needs_auth" | "ready" | "halted" | "live";
+/** `unavailable`: no installed connector serves the account (its plugin was removed); it can only be removed. */
+export type AccountStatus = "needs_auth" | "ready" | "halted" | "live" | "unavailable";
+/** Why an account is unavailable, in the PC's words, and the plugin that would serve it again. */
+export interface AccountUnavailable {
+  reason: string;
+  plugin: string;
+}
 export type ConnectorKind = "sandbox" | "live" | "test";
 
 export interface ConnectorHalf {
@@ -76,6 +82,8 @@ export interface AccountRow {
   strategy: AccountStrategy | null;
   /** The last health check: ok, warning (a check failed) or unchecked. Left out: unchecked. */
   health?: AccountHealth | undefined;
+  /** Set when `status` is `unavailable`. */
+  unavailable?: AccountUnavailable | null | undefined;
 }
 
 /** What the last health check of an account found. */
@@ -144,6 +152,9 @@ export interface ConnectorField {
   pattern: string | null;
   help: string;
   placeholder: string;
+  /** The choices of a `select`, and the one used when nothing is chosen. */
+  options?: string[] | undefined;
+  default?: string | null | undefined;
 }
 
 export interface ConnectorForm {
@@ -221,10 +232,13 @@ export interface AccountFill {
   symbol: string;
   side: "BUY" | "SELL";
   qty: Decimal;
-  price: Decimal;
-  fee: Decimal;
+  /** Null when the venue gave no price or no fee for this fill. */
+  price: Decimal | null;
+  fee: Decimal | null;
   fee_currency: string;
   at: IsoTime;
+  /** `order`: the venue lists no executions, so the fill was taken from the order itself. */
+  source?: string | null | undefined;
 }
 
 export interface DoctorCheck {

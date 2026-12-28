@@ -11,9 +11,7 @@ import {
   AddButton,
   AlertBell,
   AppPage,
-  BotAvatar,
   BottomSheet,
-  ContextChip,
   CopyButton,
   DaySeparator,
   DeviceProvider,
@@ -32,12 +30,10 @@ import {
   PopoverList,
   PopoverNote,
   PopoverRow,
-  ReplyMessage,
   Screen,
   SectionLinks,
   Section,
   SplitPanel,
-  UserMessage,
   WideButton, WindowFrame,
   Badge,
   BareField,
@@ -142,13 +138,11 @@ const CONTROLS: Record<string, () => ReactElement> = {
   AddButton: () => <AddButton label="Add" onPress={noop} />,
   AlertBell: () => <AlertBell unread={2} worst="warning" onPress={noop} />,
   AppPage: () => <AppPage>page</AppPage>,
-  BotAvatar: () => <BotAvatar name="Ada" />,
   BottomSheet: () => (
     <BottomSheet title="Sheet" onClose={noop}>
       body
     </BottomSheet>
   ),
-  ContextChip: () => <ContextChip address="/research/runs" onRemove={noop} />,
   CopyButton: () => <CopyButton text="x" />,
   DaySeparator: () => <DaySeparator label="Today" />,
   DeviceProvider: () => (
@@ -179,12 +173,10 @@ const CONTROLS: Record<string, () => ReactElement> = {
       <PopoverNote>note</PopoverNote>
     </Popover>
   ),
-  ReplyMessage: () => <ReplyMessage label="Reply">text</ReplyMessage>,
   Screen: () => <Screen title="Runs">text</Screen>,
   SectionLinks: () => <SectionLinks label="Sections" items={[{ id: "a", label: "A" }]} current="a" onPick={noop} />,
   Section: () => <Section label="Recent">text</Section>,
   SplitPanel: () => <SplitPanel main={<span>main</span>} side={<span>side</span>} />,
-  UserMessage: () => <UserMessage label="You">hello</UserMessage>,
   WideButton: () => <WideButton label="Add" icon="plus" onPress={noop} />,
   WindowFrame: () => <WindowFrame width={400}>text</WindowFrame>,
   Adaptive: () => <Adaptive pc={<span>pc</span>} app={<span>app</span>} />,
@@ -310,7 +302,7 @@ const CONTROLS: Record<string, () => ReactElement> = {
 // and the chat over draw them inside it (the popover's rows are drawn inside Popover above). Every other export is a
 // control drawn here.
 const PARTS = new Set([
-  "AppShell", "BarCopy", "BarGroup", "BarGroupText", "BarLink", "BarNote", "BarToggle", "ChatLayout", "ChoiceSheet", "Composer",
+  "AppShell", "BarCopy", "BarGroup", "BarGroupText", "BarLink", "BarNote", "BarToggle", "ChatLayout", "ChoiceSheet",
   "DockFrame", "FloatingBar", "ListDetail", "MainChip", "MainLinkProvider", "MainOnlyNote", "PopoverList", "PopoverNote", "PopoverRow", "ReplyBar", "RunLegend", "SideBySide",
   "Sidebar", "SidebarAgent", "SidebarAgents", "SidebarBlock", "SidebarLink", "SidebarMore", "SidebarNote",
   "SidebarPlugins", "TopBar", "Workspace",

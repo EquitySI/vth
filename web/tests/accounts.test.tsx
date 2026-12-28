@@ -167,6 +167,9 @@ const transport: Transport = {
         return ok({ audit_found: true, alert: { state: "ok" }, summary: { orders: 4, sent: 4, arrival_slippage_bps: { weighted_bps: 3.2 } }, fills: { fill_rate: 1, reasons: {} }, notes: [] });
       case "connectors halt":
         return pc.halt();
+      case "connectors remove":
+        pc.accounts = pc.accounts.filter((row) => row.key !== argv[2]);
+        return ok({ action: "remove", key: argv[2], removed: true });
       case "connectors resume":
         return ok({ action: "resume", key: argv[2], account: account(String(argv[2]), "SANDBOX") });
       case "connectors instruments":
@@ -349,7 +352,9 @@ describe("the account center", () => {
     render(
       <I18nProvider>
         <I18nBridge>
-          <RouterProvider router={router} />
+          <QueryClientProvider client={new QueryClient()}>
+            <RouterProvider router={router} />
+          </QueryClientProvider>
         </I18nBridge>
       </I18nProvider>,
     );
@@ -365,13 +370,13 @@ describe("the account center", () => {
     await waitFor(() => expect(screen.getByTestId("address")).toHaveTextContent("/live/accounts?add=dnse"));
     press("Add account");
     await waitFor(() => expect(screen.getByTestId("address")).toHaveTextContent(/^\/live\/accounts\?add=$/));
-    expect(await screen.findByRole("dialog", { name: "Add connection" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Add account" })).toBeInTheDocument();
     expect(count("connectors add")).toBe(0);
   });
 
   it("adds an account in that dialog: Save with `--verify`, then the new account is listed", async () => {
     open("/live/accounts?add=fake");
-    const dialog = await screen.findByRole("dialog", { name: "Add a connection to Fake connector" });
+    const dialog = await screen.findByRole("dialog", { name: "Add account" });
     await waitFor(() => expect(within(dialog).getByLabelText("Account name")).toHaveValue("main-2"));
     fireEvent.change(within(dialog).getByLabelText("API key"), { target: { value: "key-1" } });
     fireEvent.change(within(dialog).getByLabelText("API secret"), { target: { value: "s3cr3t" } });
@@ -412,6 +417,37 @@ describe("the account center", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(pc.calls.flat().join(" ")).not.toContain("123456");
     expect(pc.stdin.filter((text) => text !== undefined && text.includes("otp"))).toHaveLength(2);
+  });
+
+  it("an account whose connector was removed says why, and offers Remove only: no Connect, health check or order", async () => {
+    const gone = { reason: "no installed connector 'gone'", plugin: "acme-connector" };
+    open("/live/accounts", { accounts: [FAKE_MAIN, account("gone:x", "LIVE", { session: { present: false, expires_at: null }, unavailable: gone })] });
+    await screen.findByRole("table", { name: "Accounts" });
+    fireEvent.click(await screen.findByRole("button", { name: "Not available. Why" }));
+    expect(await screen.findByText("no installed connector 'gone'. Install acme-connector to use the account again, or remove the account.")).toBeInTheDocument();
+    // Its venue is none of the table's, and it is not a test connector.
+    expect(within(table("Venues")).getByText("Other connectors")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Actions of gone:x" }));
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).queryByText("Connect")).toBeNull();
+    expect(within(menu).queryByText("Run health check")).toBeNull();
+    fireEvent.click(within(menu).getByText("Remove"));
+    const dialog = await screen.findByRole("dialog", { name: "Remove gone:x?" });
+    expect(count("connectors remove")).toBe(0);
+    const remove = within(dialog).getByRole("button", { name: "Remove account" });
+    fireEvent.click(remove);
+    fireEvent.click(remove);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Open account gone:x" })).toBeNull());
+    expect(pc.calls.filter((argv) => words(argv) === "connectors remove")).toEqual([["connectors", "remove", "gone:x", "--yes"]]);
+  });
+
+  it("says why a venue is not connected with the step that installs it, and offers no Add account there", async () => {
+    open("/live/accounts");
+    await screen.findByRole("table", { name: "Venues" });
+    fireEvent.click(await screen.findByRole("button", { name: "Actions of ssi" }));
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).queryByText("Add account")).toBeNull();
+    expect(within(table("Venues")).getAllByText("Not installed")[0]?.closest("[title]")).toHaveAttribute("title");
   });
 
   it("runs the health check from an account's row: `connectors doctor KEY` again, each check OK or Not OK in words", async () => {
@@ -458,6 +494,8 @@ describe("the account page", () => {
     open("/live/accounts?account=fake:main", { checks: [check("fields"), check("session"), check("venue")], hold: { "doctor steps": gate.held } });
     fireEvent.click(await screen.findByRole("button", { name: "Run health check" }));
     expect(await screen.findByRole("progressbar", { name: "Health check, 1 of 3 done" })).toBeInTheDocument();
+    const steps = within(screen.getByRole("list", { name: "The checks that run" })).getAllByRole("listitem");
+    expect(steps.map((step) => step.getAttribute("data-state"))).toEqual(["done", "running", "waiting"]);
     await act(async () => gate.release());
     expect(await screen.findByText("All OK")).toBeInTheDocument();
     expect(screen.queryByRole("progressbar", { name: /^Health check/ })).not.toBeInTheDocument();
@@ -486,6 +524,27 @@ describe("the account page", () => {
     const fills = await screen.findByRole("table", { name: "Fills" });
     expect(within(fills).getAllByText("New")).toHaveLength(1);
     expect(within(within(fills).getByText("New").closest("tr") as HTMLElement).getByText("ETHUSDT")).toBeInTheDocument();
+  });
+
+  it("a portfolio in the slot is marked not available yet, and nothing can be rolled back or stopped", async () => {
+    open("/live/accounts?account=fake:main", { slot: { ...RUNNING("2026-12-10T00:00:00Z"), later: true, can_roll_back: true } });
+    expect(await screen.findByText("A portfolio is not available yet")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop fake:main" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Roll back fake:main" })).toBeDisabled();
+  });
+
+  it("Stop asks first, with the first action focused", async () => {
+    open("/live/accounts?account=fake:main", { slot: RUNNING("2026-12-10T00:00:00Z") });
+    fireEvent.click(await screen.findByRole("button", { name: "Stop fake:main" }));
+    const dialog = await screen.findByRole("dialog", { name: "Stop what runs on fake:main?" });
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+  });
+
+  it("the time of an open order and of a fill stays on one line", async () => {
+    open("/live/accounts?account=fake:main");
+    const orders = await screen.findByRole("table", { name: "Open orders" });
+    expect(orders.querySelectorAll("[data-nowrap]").length).toBeGreaterThan(0);
+    expect((await screen.findByRole("table", { name: "Fills" })).querySelectorAll("[data-nowrap]").length).toBeGreaterThan(0);
   });
 
   it("reads the Run card again when the account changes, and says a new last signal", async () => {
@@ -602,6 +661,79 @@ describe("an account's detail", () => {
     expect(screen.getAllByRole("button", { name: "Connect fake:main" })).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Sign in step by step fake:main" })).toBeInTheDocument();
     expect(count("connectors auth")).toBe(0);
+  });
+
+  it("an account that already waits for its code opens the code dialog on Connect, with no login sent", async () => {
+    const waiting = account("fake-otp:desk", "SANDBOX", { session: { present: false, expires_at: null }, authenticated_at: null, pending: { step_id: "otp", started_at: "2026-12-10T08:00:00Z", expires_at: new Date(Date.now() + 90_000).toISOString() } });
+    open("/live/accounts?account=fake-otp:desk", { accounts: [waiting], auth: (fields) => (fields?.otp === "123456" ? ok({ key: "fake-otp:desk", authenticated: true, step: null, account: account("fake-otp:desk", "SANDBOX") }) : fail("CONNECTOR_AUTH_REQUIRED", "run `vth connectors auth fake-otp:desk` with the code")) });
+    fireEvent.click((await screen.findAllByRole("button", { name: "Connect fake-otp:desk" }))[0] as HTMLElement);
+    const dialog = await screen.findByRole("dialog", { name: "Connect fake-otp:desk" });
+    expect(count("connectors auth")).toBe(0);
+    expect(within(dialog).getByText(/^The code expires in/)).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("Code"), { target: { value: "123456" } });
+    // Ctrl and Enter verifies, once every digit is there.
+    fireEvent.keyDown(within(dialog).getByLabelText("Code"), { key: "Enter", ctrlKey: true });
+    expect(await screen.findByText("fake-otp:desk is connected")).toBeInTheDocument();
+    expect(count("connectors auth")).toBe(1);
+  });
+
+  it("a login that ended is not taken for a waiting code: Connect logs in again", async () => {
+    const ended = account("fake-otp:desk", "SANDBOX", { session: { present: false, expires_at: null }, pending: { step_id: "otp", started_at: "2020-01-01T00:00:00Z", expires_at: "2020-01-01T00:02:00Z" } });
+    open("/live/accounts?account=fake-otp:desk", { accounts: [ended] });
+    fireEvent.click((await screen.findAllByRole("button", { name: "Connect fake-otp:desk" }))[0] as HTMLElement);
+    await waitFor(() => expect(count("connectors auth")).toBe(1));
+  });
+
+  it("the sign-in offers a declared select as a choice with its options, and a wrong code keeps the choice", async () => {
+    const WAY = { name: "otp_type", label: "Send the code by", kind: "select", required: true, secret: false, pattern: null, help: "", placeholder: "", default: "email_otp", options: ["email_otp", "smart_otp"] };
+    const step = { ...OTP_STEP, fields: [WAY, ...OTP_STEP.fields] };
+    const sent: (Record<string, string> | null)[] = [];
+    open("/live/accounts?account=fake:main", {
+      accounts: [account("fake:main", "SANDBOX", { session: { present: false, expires_at: null }, authenticated_at: null })],
+      auth: (fields) => {
+        sent.push(fields);
+        return fields === null ? ok({ key: "fake:main", authenticated: false, step, account: account("fake:main", "SANDBOX") }) : fail("CONNECTOR_AUTH_FAILED", "the one-time code was rejected");
+      },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in step by step fake:main" }));
+    const way = await screen.findByRole("combobox", { name: "Send the code by" });
+    expect(way).toHaveTextContent("Email");
+    fireEvent.click(way);
+    fireEvent.click(await screen.findByRole("option", { name: "Smart OTP" }));
+    fireEvent.change(screen.getByLabelText("One-time code"), { target: { value: "000000" } });
+    press("Verify");
+    expect(await screen.findByText("The sign-in was not completed")).toBeInTheDocument();
+    expect(sent.at(-1)).toEqual({ otp_type: "smart_otp", otp: "000000" });
+    expect(screen.getByRole("combobox", { name: "Send the code by" })).toHaveTextContent("Smart OTP");
+    expect(screen.getByLabelText("One-time code")).toHaveValue("");
+  });
+
+  it("an account whose connector was removed shows the reason and Remove, with no sign-in and no order action", async () => {
+    open("/live/accounts?account=gone:x", { accounts: [account("gone:x", "SANDBOX", { session: { present: false, expires_at: null }, unavailable: { reason: "no installed connector 'gone'", plugin: "acme-connector" } })] });
+    expect(await screen.findByText("No installed connector serves this account")).toBeInTheDocument();
+    expect(screen.getByText(/^no installed connector 'gone'\. Install acme-connector/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^(Connect|Sign in|New order|Run health check)/ })).toBeNull();
+    press("Remove");
+    fireEvent.click(await screen.findByRole("button", { name: "Remove account" }));
+    await waitFor(() => expect(screen.getByTestId("address")).toHaveTextContent(/^\/live\/accounts$/));
+    expect(count("connectors remove")).toBe(1);
+  });
+
+  it("the halt sheet names the version that stops and counts the open orders", async () => {
+    open("/live/accounts?account=fake:main", { accounts: [account("fake:main", "SANDBOX", { strategy: { active: { name: "crypto_core", version: 2, since: "2026-12-04T00:00:00Z", members: 1, due: false }, pending: null } })] });
+    await screen.findByRole("table", { name: "Open orders" });
+    press("Halt account fake:main");
+    const sheet = await screen.findByRole("dialog", { name: "Halt fake:main?" });
+    expect(within(sheet).getByText("The version it runs, crypto_core@2, stops too.")).toBeInTheDocument();
+    expect(within(sheet).getByText("1 open order stays on the book. Cancelling it at the PC still works. This is a sandbox account: test money.")).toBeInTheDocument();
+  });
+
+  it("a fill with no price or fee says unknown, and that it was taken from the order", async () => {
+    open("/live/accounts?account=fake:main", { fills: [{ ...FILL, price: null, fee: null, source: "order" }] });
+    const fills = await screen.findByRole("table", { name: "Fills" });
+    expect(within(fills).getAllByText("unknown")).toHaveLength(2);
+    expect(screen.getByText(/^From the order: the venue lists no executions/)).toBeInTheDocument();
+    expect(screen.getByText("Price unknown: the venue gave no price for that fill.")).toBeInTheDocument();
   });
 
   it("says a code that expired and asks again for a new one once it has", async () => {

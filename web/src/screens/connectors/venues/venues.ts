@@ -19,12 +19,14 @@ export const KIND_WORD: Record<VenueKind, string> = {
   stock: "Stocks",
   crypto_spot: "Crypto spot",
   test: "Test (no network, no money)",
+  unknown: "Not known",
 };
 
 export const STATUS_WORD: Record<VenueReadiness, string> = {
   ready: "Ready",
   not_installed: "Package not installed",
   needs_setup: "Needs setup",
+  not_loaded: "Could not be loaded",
 };
 
 export const SOURCE_WORD: Record<VenueSource, string> = { official: "Official", community: "Community" };
@@ -35,8 +37,11 @@ export const firstMissing = (venue: ConnectorVenue): MissingPlugin | null => ven
 /** A plugin of the venue is missing and the catalog lists none of them yet: there is no install to offer. */
 export const notInCatalog = (venue: ConnectorVenue): boolean => venue.missing.length > 0 && firstMissing(venue) === null;
 
-const STATUS_ORDER: Record<VenueReadiness, number> = { ready: 0, needs_setup: 1, not_installed: 2 };
-const KIND_ORDER: Record<VenueKind, number> = { stock: 0, crypto_spot: 1, test: 2 };
+const STATUS_ORDER: Record<VenueReadiness, number> = { ready: 0, needs_setup: 1, not_installed: 2, not_loaded: 3 };
+const KIND_ORDER: Record<VenueKind, number> = { stock: 0, crypto_spot: 1, test: 2, unknown: 3 };
+
+/** Below the venues: the bundled test connectors, then the plugins that could not be loaded. */
+const LAST: Record<VenueKind, number> = { stock: 0, crypto_spot: 0, test: 1, unknown: 2 };
 
 const same = <T extends string>(wanted: readonly T[], value: T) => wanted.length === 0 || wanted.includes(value);
 
@@ -62,7 +67,7 @@ export function visibleVenues(venues: readonly ConnectorVenue[], ui: VenuesUi): 
       case "kind":
         return sign * (KIND_ORDER[a.kind] - KIND_ORDER[b.kind]) || byName(a, b);
       case "name":
-        return (a.kind === "test" ? 1 : 0) - (b.kind === "test" ? 1 : 0) || sign * byName(a, b);
+        return LAST[a.kind] - LAST[b.kind] || sign * byName(a, b);
     }
   });
 }

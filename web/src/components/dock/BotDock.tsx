@@ -2,7 +2,6 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import type { DockState } from "../../api/dock-types";
 import { UpdatingMark } from "../../design/primitives";
-import { useI18n } from "../../lib/i18n";
 import { createDockApi } from "../../screens/dock/client";
 import { DockView } from "../../screens/dock/DockView";
 import { useDock } from "../../screens/dock/useDock";
@@ -30,7 +29,6 @@ const nowIso = (): string => new Date().toISOString();
  * workspace draws in its body, or null while the dock is closed. The frame (the edge, the sheet below 900 px, Maximize and
  * the focus) is the workspace's. The header's settings open the agent's page (`/agents/<id>`). */
 export function useBotDock({ state, patch, page, onBusyChange, maximized = false, onMaximize }: BotDockProps): ReactNode {
-  const { t } = useI18n();
   const navigate = useNavigate();
   const clock = useClock();
   const api = useMemo(createDockApi, []);
@@ -45,7 +43,6 @@ export function useBotDock({ state, patch, page, onBusyChange, maximized = false
           void _gone;
           return { sessionByBot: id === null ? rest : { ...rest, [bot]: id } };
         }),
-      confirmRenew: (name) => window.confirm(t("dock.renewConfirm", { name })),
     },
     nowIso,
   );
@@ -81,7 +78,9 @@ export function useBotDock({ state, patch, page, onBusyChange, maximized = false
           onSendContext={(on) => patch({ sendContext: on })}
           onSession={dock.chooseSession}
           onNewSession={dock.newSession}
-          onRenew={dock.renew}
+          onUpload={dock.upload}
+          onDefaultHarness={dock.useAsDefault}
+          sent={dock.sent}
           onNavigate={navigate}
           engine={dock.engine}
           onEngine={dock.setEngine}

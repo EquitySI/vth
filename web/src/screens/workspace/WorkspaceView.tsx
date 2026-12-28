@@ -56,7 +56,7 @@ import {
 } from "./sidebar";
 import { systemMenu, systemPick, type ReviewAid, type ThemeChoice } from "./systemMenu";
 import { moreLine } from "./toasts";
-import { jobsButton, paperState, trading, viewCount } from "./topbar";
+import { jobsButton, paperState, trading, tradingText, viewCount } from "./topbar";
 
 // S-01: the workspace shell (Spec 16 section 14, as UX-08c, UX11-16 and UX11-17 changed it): the left bar with Home,
 // Research, Live, Schedules and Agents (the list of agents), the installed plugins and the system menu at its foot; a top
@@ -434,7 +434,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
         <BarLink icon="zap" text="Accounts -" short="-" tone="warning" title={`Accounts -, not available: ${failures.live}`} {...plain("/live/accounts")} />
       ) : live.length > 0 ? (
         <BarGroup label="Live trading">
-          <BarGroupText>{live.length === 1 ? `${live[0]?.key} live` : `${live.length} live`}</BarGroupText>
+          <BarGroupText>{tradingText(live)}</BarGroupText>
           {live.length === 1 && live[0] ? (
             <Button variant="danger" icon="halt" label="Halt" context={live[0].key} popup="dialog" onPress={() => props.onHaltAsk(live[0]?.key ?? "")} />
           ) : (

@@ -1,13 +1,17 @@
 import type { ChatBotChoice, PageContextChoice } from "../../design/contract/chat";
+import type { SentFile } from "../../design/primitives";
 
 // What the composer of Chat does with what the person does (UX11-39, design chat-composer): files attached within the
 // PC's caps (Spec 29 section 6.4), the words that point at them ("Image #1"), the follow-ups queued while the agent
 // answers, the `@` menu, and the context-usage ring. Pure: the composer keeps the state and does the uploads.
 
-/** What the composer sends: without `text` the draft goes; a queued follow-up brings its own. `files` are stored names. */
+/** What the composer sends: without `text` the draft goes; a queued follow-up brings its own. The id of a file is the name
+ * the PC stored it under. */
 export interface OutgoingMessage {
   text?: string | undefined;
-  files?: readonly string[] | undefined;
+  files?: readonly SentFile[] | undefined;
+  /** The run or dataset the follow-up was queued with. */
+  ref?: PageContextChoice | null | undefined;
 }
 
 /** The PC's caps (Spec 29 section 6.4): files a message, and MiB a file. */
@@ -213,10 +217,15 @@ export function retryFile(files: readonly ComposerFile[], draft: string, id: str
   return { files: patchFile(files, id, { state: "uploading", progress: 0, error: null, retryable: false }), draft: text, started: true };
 }
 
-/** The names `chat send --file` takes: the files that are stored. */
-export function storedNames(files: readonly ComposerFile[]): string[] {
-  return files.flatMap((file) => (file.state === "ready" && file.stored !== null ? [file.stored] : []));
+/** The files that are stored, as the message shows them: the id is the name `chat send --file` takes. */
+export function sentFiles(files: readonly ComposerFile[]): SentFile[] {
+  return files.flatMap((file) => (file.state === "ready" && file.stored !== null ? [{ id: file.stored, name: file.name, kind: file.kind, size: bytesText(file.bytes) }] : []));
 }
+
+/** What the tile and the message say of a run or a dataset that goes along. */
+export const refSize = (kind: PageContextChoice["kind"]): string => (kind === "run" ? "Run of this app" : "Dataset of this app");
+
+export const refFile = (ref: PageContextChoice): SentFile => ({ id: ref.url, name: ref.label, kind: ref.kind, size: refSize(ref.kind) });
 
 /** There is something to send: text, and no file still on its way. */
 export function canSend(draft: string, files: readonly ComposerFile[]): boolean {
@@ -228,8 +237,8 @@ export function canSend(draft: string, files: readonly ComposerFile[]): boolean 
 export interface QueuedMessage {
   id: string;
   text: string;
-  /** The stored names of its files. */
-  files: string[];
+  files: SentFile[];
+  ref: PageContextChoice | null;
 }
 
 /** Why the follow-ups wait: Stop was pressed, or the turn failed; they go again with Send now or Resume. */

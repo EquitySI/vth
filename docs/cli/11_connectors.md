@@ -158,7 +158,12 @@ used by every later command and by the server until it expires; `accounts` shows
 `session.expires_at`. While it is live, `auth` with no input changes nothing and exits 0. After it
 expires a call fails with `CONNECTOR_AUTH_REQUIRED`: sign in again. `connectors remove` deletes the
 token with the account, and sending the credentials again (`auth --fields-file`) replaces it. A one-time
-code is never stored and never filled in.
+code is never stored and never filled in. On the web, Connect while a code step waits opens the box for
+that code and asks the venue for nothing new.
+
+**An account whose plugin was removed.** `accounts` still lists it, with the reason and the plugin to
+install in `unavailable`, and every other call on it names that plugin. The Accounts page shows it as
+not available, with the reason and Remove (`connectors remove`), and offers no sign-in and no order.
 
 ### 3.1 A daily sign-in on a schedule
 

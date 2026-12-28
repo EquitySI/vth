@@ -27,7 +27,7 @@ export function AlertDetailPane({ api, now, id, onNavigate }: AlertDetailPanePro
       state={resource.state}
       onRetry={resource.retry}
       onOpen={(alert) => {
-        const address = addressOf(alert.link, "pc");
+        const address = addressOf(alert.link);
         // Opening reads it; a refusal or a gone alert changes nothing here, the list shows it on its next refresh.
         void api.read(alert.id, { through: false }).catch(() => undefined);
         if (address) {

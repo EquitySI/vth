@@ -45,9 +45,8 @@ export interface VersionBlocks {
 
 export type AccountAction = "halt" | "resume";
 
-/** Fills a page: 100 on the PC, fewer on the app, where every row is a card. */
+/** Fills a page. */
 export const FILLS_PAGE = 100;
-export const APP_FILLS_PAGE = 25;
 
 /** Logging in with the stored credentials: on its way, waiting for a code the venue asked for, or refused. */
 export type ConnectUi = { phase: "connecting" } | { phase: "code"; entry: CodeEntry } | { phase: "failed"; error: ErrorView };

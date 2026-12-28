@@ -5,10 +5,10 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cancelJob, dismissJob, startJob } from "../src/api/jobs";
 import { type Envelope, setTransport, type Transport } from "../src/api/transport";
-import { idError } from "../src/components/bots/idError";
 import { JobsTray } from "../src/components/JobsTray";
+import { DeviceProvider } from "../src/design/primitives";
 import { I18nBridge } from "../src/i18n";
-import { I18nProvider, LOCALE_KEY, translate, type Locale, type MessageKey, type Translate } from "../src/lib/i18n";
+import { I18nProvider, LOCALE_KEY, type Locale, type MessageKey } from "../src/lib/i18n";
 import { en } from "../src/locales/en";
 import { TERMS } from "../src/i18n/terms";
 import { traceTranslations, translate as translateWords } from "../src/i18n/translate";
@@ -188,7 +188,6 @@ describe("operations dictionaries", () => {
       ["connectors.problemLimitPrice", "limit order"],
       ["connectors.instrumentLimits", "min notional"],
       ["bots.title", "Bots"],
-      ["bots.chiefOfStaff", "Chief of staff"],
       ["chat.title", "Agent Chat"],
       ["schedules.title", "Schedules"],
       ["schedules.noScheduler", "vth serve"],
@@ -206,13 +205,6 @@ describe("operations dictionaries", () => {
     for (const key of operationKeys()) {
       for (const bad of TRANSLATED) expect(viMessages[key].toLowerCase(), key).not.toContain(bad);
     }
-  });
-
-  it("translates the problems that the API layer reports in English", () => {
-    const t: Translate = (key, vars) => translate("vi", key, vars);
-    expect(idError(t, "ID is required")).toBe("ID là bắt buộc");
-    expect(idError(t, "ID 'father' is reserved")).toBe("ID 'father' đã được dành riêng");
-    expect(idError(t, "something new")).toBe("something new");
   });
 });
 
@@ -420,6 +412,30 @@ describe("operations pages", () => {
     fireEvent.keyDown(document.body, { key: "Escape" });
     unmount();
     expect(wordsMissing(seen.filter((text) => !/Morning check|Morning report|workstation|analyst|Analyst|^\d|bytes to claude|^claude · m1$|^M1$/i.test(text)))).toEqual([]);
+  });
+
+  it("every text of the agents and their page below 1024 px has a Vietnamese entry", async () => {
+    const phone = { platform: "app", widthClass: "phone" } as const;
+    const seen: string[] = [];
+    const list = renderIn("en", <DeviceProvider value={phone}><Bots /></DeviceProvider>, "/agents", true);
+    await screen.findByRole("button", { name: /^Analyst/ });
+    seen.push(...textsOf(document.body));
+    list.unmount();
+    for (const tab of ["home", "sessions", "skills"]) {
+      const page = renderIn(
+        "en",
+        <DeviceProvider value={phone}>
+          <Routes><Route path="/agents/:id" element={<BotWorkspace />} /></Routes>
+        </DeviceProvider>,
+        `/agents/helper?tab=${tab}`,
+        true,
+      );
+      await screen.findByRole("tab", { name: /^Skills/ });
+      seen.push(...textsOf(document.body));
+      page.unmount();
+    }
+    const names = [...FIXTURE_BOTS_LIST.items.flatMap((bot) => [bot.name, bot.description, bot.name[0] ?? ""]), "Research", "Chief of staff", "flash", "offline", "weekly-fee-check"];
+    expect(wordsMissing(seen.filter((text) => !names.includes(text)))).toEqual([]);
   });
 
   it("every text of the Bot Dock has a Vietnamese entry", async () => {

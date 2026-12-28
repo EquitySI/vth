@@ -1,5 +1,5 @@
 import type { ScreenState } from "../../design/contract/common";
-import type { LogEntry, LogRowKind } from "../../design/contract/trading";
+import type { LogEntry } from "../../design/contract/trading";
 import {
   Button,
   CellLink,
@@ -22,7 +22,7 @@ import { formatDateTime, plural } from "../shared/format";
 import { withCurrency } from "../trading-shared/words";
 import { LogsPage } from "./Page";
 import type { LogAccount, LogBook } from "./useLogs";
-import { KIND_WORD, LOG_KINDS, PRICE_WORD, lineOf, whoOf } from "./words";
+import { KIND_WORD, LOG_KINDS, PRICE_WORD, lineOf, shownKind, whoOf, type ShownKind } from "./words";
 
 // The trail of every account, newest first (Spec 16 section 18.43), in the list pattern: the toolbar with the Account and
 // Kind filters, the count and the columns, then the table. A line opens in the Audit line dialog. The view only reads: it
@@ -30,7 +30,7 @@ import { KIND_WORD, LOG_KINDS, PRICE_WORD, lineOf, whoOf } from "./words";
 
 export interface LogFilters {
   account: string;
-  kind: LogRowKind | "";
+  kind: ShownKind | "";
 }
 
 export const NO_LOG_FILTERS: LogFilters = { account: "", kind: "" };
@@ -38,9 +38,9 @@ export const NO_LOG_FILTERS: LogFilters = { account: "", kind: "" };
 export { LOG_PAGE };
 
 export const filterLogs = (rows: readonly LogEntry[], { account, kind }: LogFilters): LogEntry[] =>
-  rows.filter((row) => (account === "" || row.account === account) && (kind === "" || row.kind === kind));
+  rows.filter((row) => (account === "" || row.account === account) && (kind === "" || shownKind(row) === kind));
 
-const TONE: Partial<Record<LogRowKind, StatusTone>> = { sent: "info", refused: "warning", halt: "danger", resume: "success" };
+const TONE: Partial<Record<ShownKind, StatusTone>> = { sent: "info", refused: "warning", halt: "danger", resume: "success" };
 
 /** The account whose trail has more rows than the limit reads, when the filter leaves it in. */
 const deeper = (accounts: readonly LogAccount[], { account }: LogFilters, limit: number): LogAccount[] =>
@@ -68,7 +68,7 @@ const logColumns = (names: LogBook["names"], open: (id: string) => void): DataCo
     ),
   },
   { id: "account", label: "Account", priority: 2, width: 170, title: (l) => l.account, render: (l) => <CellText mono>{l.account}</CellText> },
-  { id: "kind", label: "Kind", priority: 1, width: 130, render: (l) => <StatusChip label={KIND_WORD[l.kind]} tone={TONE[l.kind] ?? "muted"} /> },
+  { id: "kind", label: "Kind", priority: 1, width: 130, render: (l) => <StatusChip label={KIND_WORD[shownKind(l)]} tone={TONE[shownKind(l)] ?? "muted"} /> },
   { id: "who", label: "Who", priority: 3, width: 130, title: (l) => whoOf(l.actor, names), render: (l) => <CellText tone="muted">{whoOf(l.actor, names)}</CellText> },
   {
     id: "text",
@@ -99,11 +99,10 @@ export interface TradingLogsViewProps {
   onOpenAccount: (key: string) => void;
 }
 
-/** The accounts whose trail is not on the list: failed (each with its own error and Retry), still being read, or needing a sign-in. */
+/** The accounts whose trail is not on the list: failed (each with its own error and Retry), or still being read. */
 function Unread({ accounts, onRetryAccount }: { accounts: readonly LogAccount[]; onRetryAccount: (key: string) => void }) {
   const failed = accounts.filter((item) => item.read === "failed");
   const reading = accounts.filter((item) => item.read === "reading");
-  const signIn = accounts.filter((item) => item.read === "not_read");
   return (
     <>
       {failed.map((item) => (
@@ -112,7 +111,6 @@ function Unread({ accounts, onRetryAccount }: { accounts: readonly LogAccount[];
         </Notice>
       ))}
       {reading.length > 0 ? <Text size="sm" tone="muted">{`Reading ${reading.map((item) => item.head.key).join(", ")}...`}</Text> : null}
-      {signIn.length > 0 ? <Text size="sm" tone="muted">{`Not read, needs sign-in: ${signIn.map((item) => item.head.key).join(", ")}`}</Text> : null}
     </>
   );
 }
@@ -122,7 +120,7 @@ function Detail({ row, book, onOpenAccount }: { row: LogEntry; book: LogBook; on
   const items = [
     { label: "Time", value: `${formatDateTime(row.at)} UTC` },
     { label: "Account", value: row.account, mono: true },
-    { label: "Kind", value: KIND_WORD[row.kind] },
+    { label: "Kind", value: KIND_WORD[shownKind(row)] },
     { label: "Who", value: whoOf(row.actor, book.names) },
     { label: "What", value: lineOf(row) },
     ...(row.client_order_id ? [{ label: "Client order id", value: row.client_order_id, mono: true }] : []),

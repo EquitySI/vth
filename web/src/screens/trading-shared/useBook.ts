@@ -8,7 +8,7 @@ import { NO_CHANGES, changesOf, mergeChanges, type Changes } from "./changes";
 
 // The rows of live trading, kept up while a view is open. `connectors accounts` is read once for every account, then each
 // account is read on its own: a slow venue holds back only its own row, and a failed read empties only that row. An
-// account in status `needs_auth` is never read. A re-read keeps what is drawn until the new answer is in, and the rows
+// account that needs a sign-in, or whose connector is gone, is never read. A re-read keeps what is drawn until the new answer is in, and the rows
 // it moved (an order that filled more, a position that grew) stay marked until that account is read again.
 
 /** The accounts' own list is read again this often, as the shell does (Spec 16 section 18.40). */
@@ -20,6 +20,9 @@ type Entry =
   | { phase: "reading"; answer: AccountAnswer | null; changes: Changes }
   | { phase: "done"; answer: AccountAnswer; changes: Changes }
   | { phase: "failed"; error: ErrorView };
+
+/** A venue answers only for an account with a session and an installed connector. */
+const canRead = (head: AccountHead): boolean => head.status !== "needs_auth" && head.status !== "unavailable";
 
 /** The entry of an account that is being read again: what it last answered, and the rows that moved, stay until the new answer is in. */
 const reading = (entry: Entry | undefined): Entry =>
@@ -36,7 +39,7 @@ const count = (list: readonly unknown[] | null): number | null => (list === null
 
 export function accountOf(head: AccountHead, entry: Entry | undefined): TradingAccount {
   const empty = { currency: null, equity: null, open_orders: null, positions: null, last_order: null };
-  if (head.status === "needs_auth") {
+  if (!canRead(head)) {
     return { ...head, ...empty, read: "not_read", error: null };
   }
   if (entry?.phase === "failed") {
@@ -61,7 +64,7 @@ export function accountOf(head: AccountHead, entry: Entry | undefined): TradingA
 export function rowsOf(heads: readonly AccountHead[], entries: Readonly<Record<string, Entry>>): TradingRows {
   const answers = heads.flatMap((head) => {
     const entry = entries[head.key];
-    return head.status !== "needs_auth" && entry && entry.phase !== "failed" && entry.answer ? [entry.answer] : [];
+    return canRead(head) && entry && entry.phase !== "failed" && entry.answer ? [entry.answer] : [];
   });
   return {
     accounts: heads.map((head) => accountOf(head, entries[head.key])),
@@ -111,7 +114,7 @@ export function useBook(api: TradingApi, now: () => string, parts: ReadParts): B
     }
     const controller = new AbortController();
     const stop = round.quiet ? null : startUpdating();
-    const wanted = heads_.filter((head) => head.status !== "needs_auth");
+    const wanted = heads_.filter(canRead);
     const set = (key: string, next: (entry: Entry | undefined) => Entry) => {
       if (!controller.signal.aborted) {
         setEntries((current) => ({ ...current, [key]: next(current[key]) }));
@@ -141,7 +144,7 @@ export function useBook(api: TradingApi, now: () => string, parts: ReadParts): B
       return undefined;
     }
     const head = latest.current?.find((row) => row.key === only.key);
-    if (!head || head.status === "needs_auth") {
+    if (!head || !canRead(head)) {
       return undefined;
     }
     const controller = new AbortController();

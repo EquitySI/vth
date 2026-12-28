@@ -15,7 +15,8 @@ import {
   SKILLS_PAGE,
   type SkillsListData,
 } from "../src/screens/bot-detail/skills";
-import { botAddressOf, botPlaceOf, mainTabOf } from "../src/screens/bot-detail/botDetail";
+import { botAddressOf, botPlaceOf, advancedTabOf } from "../src/screens/bot-detail/botDetail";
+import { agentChatAddress } from "../src/screens/bot-detail/agentChat";
 import { currentAddress } from "../src/screens/bot-detail/legacy";
 
 // The pure parts of UX-08j: the dock's width (360/560/960, 16 or 64 px a key, the page keeps 640 px, a sheet under 900 px),
@@ -262,26 +263,37 @@ describe("the Skills tab", () => {
 });
 
 describe("the agent page's addresses", () => {
-  it("has Home, Sessions, Schedules, Skills and Settings, with Settings' Advanced parts", () => {
+  it("has Home, Sessions, Schedules, Skills and Settings, and the tabs of the Advanced page", () => {
     expect(botPlaceOf(new URLSearchParams("")).tab).toBe("home");
-    for (const tab of ["sessions", "schedules", "skills", "settings", "profile", "memory", "files"]) {
+    for (const tab of ["sessions", "schedules", "skills", "settings", "overview", "profile", "memory", "files"]) {
       expect(botPlaceOf(new URLSearchParams(`tab=${tab}`)).tab).toBe(tab);
     }
-    expect(mainTabOf("memory")).toBe("settings");
-    expect(mainTabOf("skills")).toBe("skills");
-    expect(botAddressOf("ada", { tab: "home", memoryFile: null, folder: "" })).toBe("/agents/ada");
-    expect(botAddressOf("ada", { tab: "schedules", memoryFile: null, folder: "" })).toBe("/agents/ada?tab=schedules");
+    expect(advancedTabOf("memory")).toBe("memory");
+    expect(advancedTabOf("skills")).toBeNull();
+    expect(botPlaceOf(new URLSearchParams("tab=sessions&session=s1")).session).toBe("s1");
+    expect(botPlaceOf(new URLSearchParams("tab=memory&session=s1")).session).toBeNull();
+    expect(botAddressOf("ada", { tab: "sessions", session: "s1", memoryFile: null, folder: "" })).toBe("/agents/ada?tab=sessions&session=s1");
+    expect(botAddressOf("ada", { tab: "home", session: null, memoryFile: null, folder: "" })).toBe("/agents/ada");
+    expect(botAddressOf("ada", { tab: "schedules", session: null, memoryFile: null, folder: "" })).toBe("/agents/ada?tab=schedules");
   });
 
   it("sends the old tabs to the ones that took their place", () => {
     const of = (query: string) => currentAddress("ada", new URLSearchParams(query));
-    expect(of("tab=overview")).toBe("/agents/ada");
+    expect(of("tab=overview")).toBeNull();
     expect(of("tab=chat")).toBe("/agents/ada?tab=sessions");
     expect(of("tab=activity")).toBe("/agents/ada");
     expect(of("tab=instructions")).toBe("/agents/ada?tab=profile");
     expect(of("tab=settings")).toBeNull();
     expect(of("tab=schedules")).toBeNull();
-    expect(of("tab=sessions&session=s1")).toBe("/chat?session=s1");
-    expect(of("tab=chat&session=s1")).toBe("/chat?session=s1");
+    expect(of("tab=sessions&session=s1")).toBeNull();
+    expect(of("tab=chat&session=s1")).toBe("/agents/ada?tab=sessions&session=s1");
+    expect(of("session=s1")).toBe("/agents/ada?session=s1&tab=sessions");
+  });
+
+  it("keeps the addresses of the chat in the Sessions tab", () => {
+    expect(agentChatAddress("/chat?session=s1&context=%2Fresearch%2Fruns", "ada")).toBe("/agents/ada?tab=sessions&session=s1");
+    expect(agentChatAddress("/chat", "ada")).toBe("/agents/ada?tab=sessions");
+    expect(agentChatAddress("/agents/ada?tab=skills", "ada")).toBe("/agents/ada?tab=skills");
+    expect(agentChatAddress("/schedules", "ada")).toBe("/schedules");
   });
 });

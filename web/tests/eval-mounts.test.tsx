@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { EvalRecord } from "../src/api/evals";
@@ -82,15 +82,6 @@ function renderAt(node: React.ReactNode, entry = "/") {
   );
 }
 
-/** The card follows the reply it evaluates and comes before the next message. */
-function expectUnderReply(card: HTMLElement) {
-  const reply = screen.getByText("probe edited");
-  expect(reply.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  const first = screen.getByText("first answer");
-  expect(card.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
-  expect(screen.queryByTestId("eval-card-m_a1")).toBeNull();
-}
-
 beforeEach(() => {
   localStorage.clear();
 });
@@ -100,23 +91,13 @@ afterEach(() => {
   setTransport(null);
 });
 
-describe("Eval Delta card mounts", () => {
-  it("Chat shows the card under the reply with the same message_id", async () => {
+describe("the evaluation of an alpha an AI changed", () => {
+  it("Chat shows no evaluation under a reply and asks for none", async () => {
     backend();
     renderAt(<Chat />);
     await screen.findByText("probe edited");
-    const card = await screen.findByTestId("eval-card-m_a2");
-    expectUnderReply(card);
-    expect(within(card).getByTestId("eval-causal")).toHaveTextContent("PASS");
-    expect(runs).toContainEqual(["alphas", "evals", "--session", "s_1"]);
-  });
-
-  it("a session without records shows no card", async () => {
-    backend((argv) => (argv[0] === "alphas" ? ok({ enabled: false, evals: [] }) : undefined));
-    renderAt(<Chat />);
-    await screen.findByText("probe edited");
-    await waitFor(() => expect(runs).toContainEqual(["alphas", "evals", "--session", "s_1"]));
     expect(screen.queryByTestId("eval-card-m_a2")).toBeNull();
+    expect(runs.some((argv) => argv[0] === "alphas" && argv[1] === "evals")).toBe(false);
   });
 
   // The switch sits under View in the toolbar of the list; the menu closes after a choice.

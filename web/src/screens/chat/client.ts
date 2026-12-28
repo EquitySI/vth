@@ -1,5 +1,5 @@
 import { ApiError as CliApiError, opt, run, stream } from "../../api/cli";
-import { botsList } from "../../api/bots";
+import { botEdit, botsList } from "../../api/bots";
 import {
   chatHarnessesList,
   chatModels,
@@ -16,7 +16,7 @@ import {
 import { datasetsList } from "../../api/datasets";
 import type { DockContextEvent, DockMessage, DockSession } from "../../api/dock-types";
 import { runsList } from "../../api/runs";
-import { schedulesList } from "../../api/schedules";
+import { scheduleRuns, schedulesList } from "../../api/schedules";
 import { readRemote } from "../../api/shell";
 import { sessionRenew } from "../../api/dock";
 import type {
@@ -28,15 +28,19 @@ import type {
   ChatSession,
   ChatView,
   HarnessChoice,
+  ModelDetail,
   NewChatInput,
   PageContextChoice,
   SendResult,
+  StoredItem,
   TurnUsage,
 } from "../../design/contract/chat";
 import { IDLE_TURN } from "../../design/contract/chat";
 import { apiError } from "../../design/contract/common";
+import { facesOf } from "../bots/agentsClient";
+import { artOf, type AgentFace } from "../bots/agentsData";
 import { NBSP } from "./format";
-import { itemOfEvent, storedItems, type StoredItem } from "./items";
+import { itemOfEvent, storedItems } from "./items";
 
 // The design's `ChatApi` over the commands of Chat (Spec 16 section 18.24, Spec 29): `chat sessions list|show|new|
 // rename|delete|renew`, `chat search`, `chat harnesses` with `chat models`, and the streamed `chat send` with the rows of
@@ -48,6 +52,9 @@ import { itemOfEvent, storedItems, type StoredItem } from "./items";
 export const ATTACH_ROWS = 5;
 /** The sessions the list shows (Spec 16 section 18.24). */
 export const SESSION_LIMIT = 100;
+
+/** Three questions an empty chat offers; one fills the composer. No command lists any. */
+export const SUGGESTIONS: readonly string[] = ["How did paper do overnight?", "Explain the drawdown of my last run", "What should I look at first today?"];
 
 /** The error of a call as the screens show it: the CLI's code and message stay. */
 export function asChatError(error: unknown): unknown {
@@ -68,8 +75,14 @@ async function guard<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
+/** The schedule that opened a session, and whether it ran on its time or by hand. */
+export interface ScheduleOpened {
+  name: string;
+  trigger: "schedule" | "manual";
+}
+
 /** A session of the CLI as the design's `ChatSession`. A session list item carries `home` of the Home change. */
-export function sessionOf(item: CliSession | DockSession, schedule?: { name: string } | null): ChatSession {
+export function sessionOf(item: CliSession | DockSession, schedule?: ScheduleOpened | null): ChatSession {
   const home = "home" in item ? item.home === true : false;
   return {
     id: item.id,
@@ -81,7 +94,7 @@ export function sessionOf(item: CliSession | DockSession, schedule?: { name: str
     message_count: item.message_count,
     home,
     schedule_id: item.schedule_id,
-    ...(item.schedule_id && schedule ? { schedule_run: { schedule_name: schedule.name, started_at: item.created_at, trigger: "schedule" as const } } : {}),
+    ...(item.schedule_id && schedule ? { schedule_run: { schedule_name: schedule.name, started_at: item.created_at, trigger: schedule.trigger } } : {}),
   };
 }
 
@@ -111,6 +124,7 @@ export function messageOf(message: ChatMessage | DockMessage): ChatMessageRow {
     harness: stored.harness ?? null,
     model: stored.model ?? null,
     context: contextOf(stored.context),
+    usage: usageOf((message as { usage?: unknown }).usage),
   };
 }
 
@@ -141,23 +155,9 @@ function reasonOf(harness: HarnessInfo): string | null {
   return harness.login_hint ? "Sign-in needed" : "Not ready";
 }
 
-/** What `chat models` says of a model, for the composer's model popover and its usage ring. */
-export interface ModelDetail {
-  id: string;
-  name: string;
-  note: string;
-  /** The model the harness picks when none is asked for. */
-  default: boolean;
-  /** The tokens the model's context holds; null when the harness does not tell. */
-  context_window: number | null;
-}
-
-/** A harness with what `chat models` says of each of its models. */
-export type HarnessDetails = HarnessChoice & { model_details?: ModelDetail[] | undefined };
-
 /** The model details of a harness the view read; none when it has none. */
 export function modelDetailsOf(harness: HarnessChoice | undefined): ModelDetail[] {
-  return (harness as HarnessDetails | undefined)?.model_details ?? [];
+  return harness?.model_details ?? [];
 }
 
 function detailOf(model: { id: string; name?: string; description?: string; is_default?: boolean }): ModelDetail {
@@ -172,10 +172,10 @@ function detailOf(model: { id: string; name?: string; description?: string; is_d
 }
 
 /** The harnesses with their models: "default" first, then the ids of `chat models` for a harness that can answer. */
-export async function harnessChoices(): Promise<HarnessDetails[]> {
+export async function harnessChoices(): Promise<HarnessChoice[]> {
   const harnesses = await chatHarnessesList();
   return Promise.all(
-    harnesses.map(async (harness): Promise<HarnessDetails> => {
+    harnesses.map(async (harness): Promise<HarnessChoice> => {
       const details = isReady(harness)
         ? await chatModels(harness.name).then(
             (found) => found.items.map(detailOf),
@@ -216,47 +216,82 @@ async function pageContexts(): Promise<PageContextChoice[]> {
   ];
 }
 
-async function botChoices(): Promise<ChatBotChoice[]> {
-  const found = await botsList();
-  return found.items.map((bot) => ({ id: bot.id, name: bot.name, enabled: bot.enabled }));
+/** What one page keeps between its reads: the agent of each chat the list has shown (a hit of a search does not name it),
+ * the agents' pictures, and how each scheduled chat was started. None of them changes while the page is open. */
+interface Known {
+  owners: Map<string, string | null>;
+  faces: Map<string, AgentFace | null>;
+  triggers: Map<string, ScheduleOpened["trigger"]>;
 }
 
-/** The schedule a session was opened by, by the name `bots schedules list` has; the id while the schedule is deleted. */
-async function scheduleOf(session: CliSession): Promise<{ name: string } | null> {
+const nothingKnown = (): Known => ({ owners: new Map(), faces: new Map(), triggers: new Map() });
+
+/** The agents with their pictures; `bots avatar` is asked once for each. */
+export async function botChoices(faces: Known["faces"], only?: string): Promise<ChatBotChoice[]> {
+  const found = await botsList();
+  const shown = found.items.filter((bot) => only === undefined || bot.id === only);
+  const missing = shown.filter((bot) => !faces.has(bot.id)).map((bot) => bot.id);
+  if (missing.length > 0) {
+    const read = await facesOf(missing);
+    for (const id of missing) {
+      faces.set(id, read.get(id) ?? null);
+    }
+  }
+  return shown.map((bot) => {
+    const face = faces.get(bot.id) ?? null;
+    return { id: bot.id, name: bot.name, enabled: bot.enabled, ...(face ? { avatar: artOf(bot.name, face), picture: face.src } : {}) };
+  });
+}
+
+/** The schedule a session was opened by, by the name `bots schedules list` has (the id while the schedule is deleted), and
+ * whether its run was started by hand. */
+async function scheduleOf(session: CliSession, triggers: Known["triggers"]): Promise<ScheduleOpened | null> {
   if (!session.schedule_id || !session.bot_id) {
     return null;
   }
   const id = session.schedule_id;
-  const found = await schedulesList({ bot: session.bot_id }).then(
-    (list) => list.items.find((item) => item.id === id) ?? null,
-    () => null,
-  );
-  return { name: found?.name ?? id };
+  const bot = session.bot_id;
+  const [found, run] = await Promise.all([
+    schedulesList({ bot }).then((list) => list.items.find((item) => item.id === id) ?? null, () => null),
+    triggers.has(session.id) ? null : scheduleRuns(bot, id).then((list) => list.items.find((item) => item.session_id === session.id) ?? null, () => null),
+  ]);
+  if (run) {
+    triggers.set(session.id, run.trigger);
+  }
+  return { name: found?.name ?? id, trigger: triggers.get(session.id) ?? "schedule" };
 }
 
-/** The chats and the open one. `sessionId` null opens the newest; an id past the newest 100 is read on its own. */
-async function view(sessionId: string | null, owners: Map<string, string | null>): Promise<ChatView> {
+/** The chats, and with the chat of one agent the session of another agent that was asked for and is not shown. */
+export type ScopedView = ChatView & { instead_of?: string | null | undefined };
+
+/** The chats and the open one. `asked` null opens the newest; an id past the newest 100 is read on its own. `only` narrows
+ * it to the chats of one agent. */
+async function view(asked: string | null, known: Known, only?: string): Promise<ScopedView> {
   const [listed, harnesses, bots, remote, contexts] = await Promise.all([
-    chatSessionsList(SESSION_LIMIT),
+    chatSessionsList(SESSION_LIMIT, only),
     harnessChoices().catch(() => [] as HarnessChoice[]),
-    botChoices().catch(() => [] as ChatBotChoice[]),
+    botChoices(known.faces, only).catch(() => [] as ChatBotChoice[]),
     readRemote().then((found) => found.server?.name ?? null, () => null),
     pageContexts().catch(() => [] as PageContextChoice[]),
   ]);
-  const openId = sessionId ?? listed[0]?.id ?? null;
-  const shown = openId === null ? null : await chatSessionShow(openId);
-  const schedule = shown ? await scheduleOf(shown.session) : null;
+  // The chat of one agent opens its Home, and never the session of another agent that an address names.
+  const first = (only === undefined ? undefined : listed.find((item) => sessionOf(item).home)) ?? listed[0];
+  const read = asked === null ? null : await chatSessionShow(asked);
+  const mine = read !== null && (only === undefined || read.session.bot_id === only);
+  const shown = mine ? read : first === undefined ? null : await chatSessionShow(first.id);
+  const schedule = shown ? await scheduleOf(shown.session, known.triggers) : null;
   const sessions = listed.map((item) => sessionOf(item));
   for (const item of sessions) {
-    owners.set(item.id, item.bot_id);
+    known.owners.set(item.id, item.bot_id);
   }
   // `items` are the rows of the turns (reasoning, tool calls, messages to other agents, notices), each with its question.
-  const active: ActiveChat | null = shown
+  const active: ChatView["active"] = shown
     ? { session: sessionOf(shown.session, schedule), messages: shown.messages.map(messageOf), items: storedItems((shown as { items?: unknown }).items) }
     : null;
   const own = active ? harnesses.find((harness) => harness.name === active.session.harness) : undefined;
   const sessionsShown = active && !sessions.some((item) => item.id === active.session.id) ? [active.session, ...sessions] : sessions;
   return {
+    ...(read !== null && !mine ? { instead_of: asked } : {}),
     sessions: sessionsShown,
     active,
     turn: IDLE_TURN,
@@ -266,15 +301,8 @@ async function view(sessionId: string | null, owners: Map<string, string | null>
     harnesses,
     page_contexts: contexts,
     server_name: remote,
+    suggestions: [...SUGGESTIONS],
   };
-}
-
-/** The open chat with the rows of its turns. */
-export type ActiveChat = NonNullable<ChatView["active"]> & { items?: StoredItem[] | undefined };
-
-/** The rows of the open chat's turns; none when the read had none. */
-export function itemsOf(active: ChatView["active"]): StoredItem[] {
-  return (active as ActiveChat | null)?.items ?? [];
 }
 
 /** What goes with a message: the harness, model and level picked, the page, and the files attached to the chat. */
@@ -327,6 +355,8 @@ export function sendMessage(
   return new Promise<SendResult>((resolve, reject) => {
     let soFar = "";
     let notices = 0;
+    // How long a call took: from the event that started it to the one that ended it. The PC tells neither.
+    const started = new Map<string, number>();
     stream(argv, (event) => {
       if (event.event === "delta" && typeof event.text === "string") {
         soFar += event.text;
@@ -336,7 +366,11 @@ export function sendMessage(
       const item = onItem ? itemOfEvent(event, notices + 1, new Date().toISOString()) : null;
       if (item) {
         notices += item.kind === "notice" && item.id.startsWith("notice-") ? 1 : 0;
-        onItem?.(item);
+        if (item.kind === "tool" && item.state === "running") {
+          started.set(item.id, started.get(item.id) ?? performance.now());
+        }
+        const since = item.kind === "tool" && item.state !== "running" ? started.get(item.id) : undefined;
+        onItem?.(since === undefined ? item : { ...item, ms: performance.now() - since });
       }
     }).then((handle) => {
       const stop = () => handle.cancel();
@@ -375,6 +409,11 @@ export function hitsOf(found: readonly { session_id: string; session_title: stri
   return [...hits.values()];
 }
 
+/** `bots edit --harness H`: the agent answers with it from now on. The model and the level it had were the old harness's. */
+export async function useAsDefault(bot: string, harness: string, model: string): Promise<void> {
+  await botEdit(bot, { harness, clearReasoning: true, ...(model === "default" ? { clearModel: true } : { model }) });
+}
+
 /** The Chat page's API: the design's, with the rows of a turn as it streams and Renew Home. */
 export interface ChatPageApi extends ChatApi {
   send(
@@ -389,14 +428,16 @@ export interface ChatPageApi extends ChatApi {
   addFile?: ((sessionId: string, name: string, base64: string) => Promise<AddedFile>) | undefined;
   /** `chat sessions renew --bot B --if-home H`: the agent's new Home. Left out, the page offers no Renew Home. */
   renew?: ((bot: string, home: string) => Promise<ChatSession>) | undefined;
+  /** "Use as the agent's default". Left out, the row of a switched harness offers no default. */
+  useAsDefault?: ((bot: string, harness: string, model: string) => Promise<void>) | undefined;
 }
 
-export function createChatApi(): ChatPageApi {
-  // The bot of each chat the list has shown, for the hits of a search (a hit does not name its bot).
-  const owners = new Map<string, string | null>();
+/** The chats of the PC, or with `only` those of one agent. */
+export function createChatApi(only?: string): ChatPageApi {
+  const known = nothingKnown();
   return {
-    view: (sessionId) => guard(() => view(sessionId, owners)),
-    search: (query) => guard(async () => hitsOf(await chatSearch(query), owners)),
+    view: (sessionId) => guard(() => view(sessionId, known, only)),
+    search: (query) => guard(async () => hitsOf(await chatSearch(query), known.owners).filter((hit) => only === undefined || hit.bot_id === only)),
     harnesses: () => guard(harnessChoices),
     newSession: (input: NewChatInput) =>
       guard(async () => sessionOf(await chatSessionNew({ ...(input.bot_id ? { bot: input.bot_id } : {}), ...(input.harness ? { harness: input.harness } : {}) }))),
@@ -405,6 +446,8 @@ export function createChatApi(): ChatPageApi {
     send: sendMessage,
     addFile: (sessionId, name, base64) => guard(() => addChatFile(sessionId, name, base64)),
     renew: (bot, home) => guard(async () => sessionOf((await sessionRenew(bot, home)).home)),
+    useAsDefault: (bot, harness, model) =>
+      guard(() => useAsDefault(bot, harness, model)),
     subscribe: () => () => undefined,
   };
 }

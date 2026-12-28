@@ -6,11 +6,10 @@ import { useBook } from "../trading-shared/useBook";
 import type { PositionFilters } from "./model";
 import { TradingPositionsView } from "./TradingPositionsView";
 
-// Positions (Spec 16 section 18.42). By account reads the snapshot of each account; by symbol asks the server for the
-// sums (`connectors positions --by symbol`), which reads every snapshot itself, so the accounts are not read twice.
+// Positions (Spec 16 section 18.42). Both views read the snapshot of each account: by account it is the table, by symbol it is
+// what each account holds under a symbol, whose sums the server makes (`connectors positions --by symbol`).
 
 const SNAPSHOT = { snapshot: true, orders: false, fills: false };
-const HEADS_ONLY = { snapshot: false, orders: false, fills: false };
 
 /** By symbol is read again this often while it is open, as the accounts are. */
 export const SYMBOLS_MS = 60_000;
@@ -31,7 +30,7 @@ function SymbolsRead({ load, now, children }: { load: () => Promise<PositionsByS
 }
 
 export function TradingPositions({ api, now, navigate, filters, onFilters, bySymbol = positionsBySymbol }: TradingPositionsProps) {
-  const book = useBook(api, now, filters.by === "account" ? SNAPSHOT : HEADS_ONLY);
+  const book = useBook(api, now, SNAPSHOT);
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
   const toggle = (key: string) =>
     setToggled((current) => {

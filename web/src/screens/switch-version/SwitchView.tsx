@@ -1,6 +1,6 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { AssignPreview, AssignTarget, Gate, SwitchTrade } from "../../design/contract/strategies";
-import { Badge, Button, Dialog, Heading, Notice, Skeleton, Stack, Table, Text, TextField, useDevice } from "../../design/primitives";
+import { Badge, Button, Dialog, Heading, Notice, Skeleton, Stack, Table, Text, TextField } from "../../design/primitives";
 import { ModeBadge } from "../connectors/badges";
 import { formatDecimalString, plural } from "../shared/format";
 import { MetricBlocks } from "../strategy-shared/MetricBlocks";
@@ -189,20 +189,8 @@ function Footnote({ preview, ui, onType, onPreviewAgain }: { preview: AssignPrev
 export function SwitchView(props: SwitchViewProps) {
   const { accountKey, target, preview: state, ui, halted = false, onClose, onConfirm, onPreviewAgain } = props;
   const title = switchTitle(accountKey, target);
-  const { platform } = useDevice();
   const preview = state.data;
   const close = <Button variant="secondary" label={ui.done ? "Done" : "Cancel"} disabled={ui.confirming} onPress={onClose} />;
-
-  // The switch is the PC's (S-42): the tablet and the phone never get a Confirm, wherever the dialog is asked for.
-  if (platform === "app") {
-    return (
-      <Dialog title={title} onClose={onClose} actions={<Button variant="secondary" label="Close" onPress={onClose} />}>
-        <Notice tone="info" icon="monitor" title="Switch versions on the PC">
-          {`Open ${accountKey} in the PC app to switch, roll back or unassign its version.`}
-        </Notice>
-      </Dialog>
-    );
-  }
 
   if (!preview) {
     return (

@@ -422,37 +422,6 @@ describe("the bots screens' client", () => {
     stats: { skills: 0, memory_files: 1, memory_bytes: 9, files: 0, files_bytes: 0, over_limit: false },
     ...over,
   });
-  const dept = (id: string, members: string[], position: number, head: string | null = null) => ({
-    id,
-    name: id,
-    description: "",
-    head,
-    members,
-    position,
-    created_at: "2026-11-22T05:00:00Z",
-    updated_at: "2026-11-22T05:00:00Z",
-  });
-  const session = (id: string, bot: string | null, at: string) =>
-    ({ id, title: id, bot_id: bot, updated_at: at, created_at: at, message_count: 1, schedule_id: null, home: false, home_until: null, harness: "claude", model: "", reasoning: null, conversation_id: null }) as never;
-
-  it("orders the bots as the page shows them: the chief, each department's members in order, then the rest", async () => {
-    const { viewOf } = await import("../src/screens/bots/client");
-    const bots = [info("loose"), info("b", { department: "two" }), info("father", { kind: "father" }), info("a", { department: "one", is_head: true }), info("c", { department: "one" })] as never[];
-    const view = viewOf(bots, [dept("two", ["b"], 1), dept("one", ["c", "a"], 0, "a")] as never[], []);
-    expect(view.items.map((bot) => bot.id)).toEqual(["father", "c", "a", "b", "loose"]);
-    expect(view.departments).toEqual([
-      { id: "one", name: "one", head: "a" },
-      { id: "two", name: "two", head: null },
-    ]);
-  });
-
-  it("gives each bot its newest conversation and none when it has none", async () => {
-    const { viewOf } = await import("../src/screens/bots/client");
-    const view = viewOf([info("a"), info("b")] as never[], [], [session("s2", "a", "2026-11-23T02:00:00Z"), session("s1", "a", "2026-11-22T02:00:00Z"), session("plain", null, "2026-11-23T03:00:00Z")]);
-    expect(view.items.find((bot) => bot.id === "a")?.latest_session).toEqual({ id: "s2", title: "s2", updated_at: "2026-11-23T02:00:00Z" });
-    expect(view.items.find((bot) => bot.id === "b")?.latest_session).toBeNull();
-  });
-
   it("adds the own skills that do not parse to the skills the profile lists", async () => {
     const { skillRowsOf } = await import("../src/screens/bots/client");
     const rows = skillRowsOf(
@@ -469,15 +438,12 @@ describe("the bots screens' client", () => {
     expect(rows[1]?.path).toBe(".agents/skills/broken/SKILL.md");
   });
 
-  it("refuses to clear a harness before it writes anything, and sends no id from a new bot", async () => {
+  it("refuses to clear a harness before it writes anything", async () => {
     const { createBotsApi } = await import("../src/screens/bots/client");
     setTransport(fakeTransport(() => ({ ok: true, schema: "vt.ok.v1", data: info("x") })));
     const api = createBotsApi();
     await expect(api.saveProfile("x", { general: { harness: null }, files: { "SOUL.md": { text: "t", sha256: "s" } } })).rejects.toMatchObject({ view: { code: "USAGE" } });
     expect(seen).toHaveLength(0);
-
-    await api.create({ template: "quant-researcher", name: "", department: null, harness: null });
-    expect(seen[0]?.argv).toEqual(["bots", "create", "--template", "quant-researcher"]);
   });
 
   it("keeps the code of a refusal, so a screen can tell a missing bot from a busy one", async () => {

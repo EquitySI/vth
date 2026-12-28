@@ -1,10 +1,10 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { AccountHead, DoctorCheck } from "../../design/contract/connectors";
-import { Badge, Button, Notice, ProgressBar, Stack, Table, Text } from "../../design/primitives";
+import { Badge, Button, Notice, ProgressBar, Stack, Steps, Table, Text, type StepItem } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import { formatAgo } from "../shared/format";
 import { Block } from "./Block";
-import { checkLabel, failedChecks } from "./format";
+import { CHECK_NAMES, checkLabel, failedChecks } from "./format";
 import type { HealthUi } from "./screen";
 
 // The Health block of an account: what the last `connectors doctor KEY` found, a button that runs it again, and the
@@ -15,7 +15,7 @@ export interface HealthBlockProps {
   account: AccountHead | null;
   state: ScreenState<DoctorCheck[]>;
   ui: HealthUi;
-  /** Left out (the tablet and the phone), the checks are shown and not run from here. */
+  /** Left out (its connector is not installed), the checks are shown and not run from here. */
   onRun?: (() => void) | undefined;
   onRetry: () => void;
 }
@@ -66,6 +66,18 @@ function Checks({ checks }: { checks: readonly DoctorCheck[] }) {
   );
 }
 
+/** The checks as they run: a bar, and each check waiting, running or done. The names are those of the last run, else the
+ * ones every connector has, so a run that has more of them says so in the count only. */
+function Running({ names, done, total }: { names: readonly string[]; done: number; total: number }) {
+  const steps: StepItem[] = names.map((name, at) => ({ id: name, label: checkLabel({ name }), state: at < done ? "done" : at === done ? "running" : "waiting" }));
+  return (
+    <Stack gap={3}>
+      {total > 0 ? <ProgressBar label={`Health check, ${done} of ${total} done`} value={done / total} /> : <Text tone="muted">Running the health checks of this account.</Text>}
+      <Steps label="The checks that run" steps={steps} dense />
+    </Stack>
+  );
+}
+
 export function HealthBlock({ account, state, ui, onRun, onRetry }: HealthBlockProps) {
   const now = useNow();
   const checking = ui.phase === "checking";
@@ -97,13 +109,8 @@ export function HealthBlock({ account, state, ui, onRun, onRetry }: HealthBlockP
             </Notice>
           ) : null}
           {ui.phase === "checking" ? (
-            ui.total > 0 ? (
-              <ProgressBar label={`Health check, ${ui.done} of ${ui.total} done`} value={ui.done / ui.total} />
-            ) : (
-              <Text tone="muted">Running the health checks of this account.</Text>
-            )
-          ) : null}
-          {checks.length === 0 ? (
+            <Running names={checks.length > 0 ? checks.map((check) => check.name) : CHECK_NAMES} done={ui.done} total={ui.total} />
+          ) : checks.length === 0 ? (
             <Text tone="muted">No checks yet. Run a health check to see whether this account can sign in, reach the venue and trade.</Text>
           ) : (
             <>

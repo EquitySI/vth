@@ -4,8 +4,7 @@ import { useAddressSync } from "../shared/addressSync";
 import { toErrorView, useResource } from "../shared/resource";
 import { diffFresh, NO_FRESH, type Fresh } from "./format";
 import { PaperSessionView } from "./PaperSessionView";
-import { useDevice } from "../../design/primitives";
-import { APP_ROWS_PAGE, initialPaperUi, paperAddressOf, paperReducer, paperTabOf, queryOf, ROWS_PAGE, type PaperTab } from "./screen";
+import { initialPaperUi, paperAddressOf, paperReducer, paperTabOf, queryOf, ROWS_PAGE, type PaperTab } from "./screen";
 
 // The container of S-17: loads the status, polls it, and sends the controls once they are confirmed.
 // It gets the API and the clock as props, so the screen never imports a mock.
@@ -21,8 +20,7 @@ export interface PaperProps {
 }
 
 export function Paper({ api, now, navigate, pollMs = 5000, tab }: PaperProps) {
-  const { platform } = useDevice();
-  const [ui, dispatch] = useReducer(paperReducer, undefined, () => initialPaperUi(platform === "app" ? APP_ROWS_PAGE : ROWS_PAGE, tab));
+  const [ui, dispatch] = useReducer(paperReducer, undefined, () => initialPaperUi(ROWS_PAGE, tab));
   const resource = useResource((signal) => api.view(queryOf(ui), signal), {
     now,
     isEmpty: (view: PaperView) => view.status.session === null,

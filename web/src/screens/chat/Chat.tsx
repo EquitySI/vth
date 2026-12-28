@@ -1,18 +1,18 @@
 import { useEffect, useEffectEvent, useReducer, useRef } from "react";
-import type { ChatApi, ChatMessageRow, ChatSession } from "../../design/contract/chat";
-import { ListDetail, PaneProvider, copyText, useDevice } from "../../design/primitives";
+import type { ChatApi, ChatMessageRow, ChatSession, PageContextChoice, StoredItem } from "../../design/contract/chat";
+import { copyText, useDevice, type SentFile } from "../../design/primitives";
+import { harnessSwitched } from "../../components/chat/harness";
 import { toErrorView, useResource } from "../shared/resource";
-import { ChatDialogs, type ChatDialogHandlers } from "./ChatDialogs";
-import { ChatSessions } from "./ChatSessions";
-import type { ConversationProps } from "./Conversation";
+import type { ChatDialogHandlers } from "./ChatDialogs";
 import { ChatView, type ChatHandlers } from "./ChatView";
-import type { ChatPageApi } from "./client";
-import type { StoredItem } from "./items";
+import type { ChatPageApi, ScopedView } from "./client";
+import type { NewNotice } from "./items";
+import { refFile } from "./composerModel";
 import { chatAddress, contextOf } from "./context";
 import { scheduleAddress } from "../schedules/addresses";
 import { authorName, failedReply } from "./format";
 import { engineOf, engineValue } from "./pickers";
-import { ranText, type SlashName } from "./slash";
+import { lineOf, ranText, switchedText, type SlashName } from "./slash";
 import {
   SEARCH_DELAY_MS,
   chatReducer,
@@ -24,6 +24,7 @@ import {
   withMessage,
   withSession,
   withTurn,
+  withTurnItem,
   withoutSession,
   type ChatMemory,
 } from "./chat";
@@ -47,16 +48,23 @@ export interface ChatProps {
   memory?: { read: () => ChatMemory | undefined; write: (memory: ChatMemory) => void } | undefined;
   /** A turn of a bot streams in this window; the answer is called when it ends. */
   onStream?: ((bot: string) => () => void) | undefined;
-  /** What each bot answers with, for the phone's New chat sheet. */
-  engines?: Readonly<Record<string, string>> | undefined;
-  /** What the PC adds under a message of the open chat. */
-  after?: ConversationProps["after"];
+  /** The text the address asks for in the composer (`draft`): the person reads it and presses Send. */
+  draft?: string | undefined;
   /** How often the chats are read again while the page is open, with no mark: the PC pushes no event. Not while a reply streams. */
   refreshMs?: number | undefined;
+  /** The Sessions tab of an agent's page: a part of that page, not a page. */
+  embedded?: boolean | undefined;
 }
 
-export function Chat({ api, now, navigate, selected, context: asked, memory, onStream, engines, refreshMs, after }: ChatProps) {
-  const { platform, widthClass } = useDevice();
+/** What goes with a message: its files, the run or dataset picked for it, and the open page while its switch is on. */
+interface SentAlong {
+  files?: readonly SentFile[] | undefined;
+  ref?: PageContextChoice | null | undefined;
+  page?: string | null | undefined;
+}
+
+export function Chat({ api, now, navigate, selected, context: asked, memory, onStream, draft: askedDraft, refreshMs, embedded }: ChatProps) {
+  const { platform } = useDevice();
   const [ui, dispatch] = useReducer(chatReducer, undefined, () => rememberedUi(memory?.read()));
   const open = selected ?? null;
   const context = contextOf(asked);
@@ -71,8 +79,8 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
   const active = data?.active ?? null;
   const running = useRef<AbortController | null>(null);
   const sent = useRef(0);
-  // The files of the turn this window sent, so Retry sends them again.
-  const sentFiles = useRef<readonly string[]>([]);
+  // What went with the turn this window sent, so Retry sends it again.
+  const sentWith = useRef<SentAlong>({});
 
   // Another chat opened: load it, keeping the list on screen.
   const first = useRef(true);
@@ -84,6 +92,30 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     refresh();
   }, [open, refresh]);
 
+  // The chat of one agent was asked for another agent's session: the address takes the one that is shown.
+  const insteadOf = (data as ScopedView | null)?.instead_of ?? null;
+  const shownId = active?.session.id ?? null;
+  const correct = useEffectEvent(() => navigate(chatAddress(shownId, null)));
+  useEffect(() => {
+    if (insteadOf !== null && insteadOf === open) {
+      correct();
+    }
+  }, [insteadOf, open]);
+
+  // The address brought a text for the composer: it goes in once, over nothing that is being typed, and leaves the address.
+  const fill = useEffectEvent((session: string) => {
+    if (askedDraft && !ui.drafts[session]) {
+      dispatch({ type: "draft", session, value: askedDraft });
+    }
+    navigate(chatAddress(session, context));
+  });
+  const wantsDraft = askedDraft !== undefined && askedDraft !== "";
+  useEffect(() => {
+    if (wantsDraft && shownId !== null) {
+      fill(shownId);
+    }
+  }, [wantsDraft, shownId]);
+
   // What another client does: a message, a turn that streams in, a chat that changed.
   const onEvent = useEffectEvent((event: Parameters<Parameters<ChatApi["subscribe"]>[0]>[0]) => {
     if (event.type === "message") {
@@ -92,6 +124,8 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
       if (ui.local?.session !== event.session_id) {
         patch((view) => withTurn(view, event.session_id, event.turn));
       }
+    } else if (event.type === "item") {
+      patch((view) => withTurnItem(view, event.session_id, event.item));
     } else {
       patch((view) => withSession(view, event.session));
     }
@@ -122,8 +156,8 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
   }, [api, ui.query]);
 
   useEffect(
-    () => memory?.write({ drafts: ui.drafts, engines: ui.engines, reasonings: ui.reasonings, receipts: ui.receipts }),
-    [memory, ui.drafts, ui.engines, ui.reasonings, ui.receipts],
+    () => memory?.write({ drafts: ui.drafts, engines: ui.engines, reasonings: ui.reasonings, receipts: ui.receipts, refs: ui.refs, pageOn: ui.pageOn, sent: ui.sent }),
+    [memory, ui.drafts, ui.engines, ui.reasonings, ui.receipts, ui.refs, ui.pageOn, ui.sent],
   );
 
   // The client counts a turn's time from its start (Spec 16 section 18.24).
@@ -138,17 +172,21 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
   // Leaving the page stops the reply it is waiting for.
   useEffect(() => () => running.current?.abort(), []);
 
-  const send = (sessionId: string, text: string, files: readonly string[] = []) => {
+  // A row of this window in the open chat: a command that ran, a harness that was switched.
+  const say = (session: string, notice: Omit<NewNotice, "at">) => dispatch({ type: "notice", session, count: active?.messages.length ?? 0, notice: { ...notice, at: now() } });
+
+  const send = (sessionId: string, text: string, along: SentAlong) => {
     if (!active || sendProblem(text) !== null) {
       return;
     }
-    sentFiles.current = files;
+    sentWith.current = along;
+    const files = along.files ?? [];
     const controller = new AbortController();
     running.current = controller;
     sent.current += 1;
     const engine = engineOf(active.session, ui.engines);
-    // Only the PC sends a page (Spec 16 section 12.2); until the server answers, the message shows its address.
-    const page = platform === "pc" ? context : null;
+    // Only the PC sends a page (Spec 16 section 12.2), and one goes with a message: the run picked for it, else the open page.
+    const page = platform === "pc" ? (along.ref?.url ?? along.page ?? null) : null;
     const message: ChatMessageRow = {
       id: `m_local_${String(sent.current).padStart(3, "0")}`,
       role: "user",
@@ -158,14 +196,14 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
       model: engine.model,
       context: page ? { url: page, kind: "page", summary: [], bytes: 0, truncated: false, redacted: 0, sent_to: engine.harness } : null,
     };
-    dispatch({ type: "sending", session: sessionId, text, at: message.created_at });
-    patch((view) => withMessage(view, sessionId, message));
     const level = ui.reasonings[sessionId];
+    dispatch({ type: "sending", session: sessionId, text, at: message.created_at, level, count: active.messages.length, files: [...(along.ref ? [refFile(along.ref)] : []), ...files] });
+    patch((view) => withMessage(view, sessionId, message));
     const options = {
       context_url: page,
       ...(ui.engines[sessionId] ? { harness: engine.harness, model: engine.model } : {}),
       ...(level ? { reasoning: level } : {}),
-      ...(files.length > 0 ? { files } : {}),
+      ...(files.length > 0 ? { files: files.map((file) => file.id) } : {}),
     };
     const bot = active.session.bot_id;
     const finished = bot ? onStream?.(bot) : undefined;
@@ -186,7 +224,8 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
   };
 
   const openNew = () => {
-    const bot = active?.session.bot_id ?? "";
+    const only = data?.bots.length === 1 ? data.bots[0]?.id : undefined;
+    const bot = active?.session.bot_id ?? only ?? "";
     const enabled = data?.bots.find((entry) => entry.id === bot)?.enabled === true;
     dispatch({ type: "openNew", bot: enabled ? bot : "" });
     api.harnesses().then(
@@ -232,7 +271,7 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
       renew(form.bot, form.home).then((session) => {
         patch((view) => withSession(withSession(view, session), { ...(view.sessions.find((entry) => entry.id === form.home) ?? session), home: false }));
         dispatch({ type: "closeDialog" });
-        dispatch({ type: "ran", session: session.id, text: "Home was renewed. The Home it replaces is kept in All chats." });
+        dispatch({ type: "notice", session: session.id, count: 0, notice: { at: now(), text: "Home renewed" } });
         navigate(chatAddress(session.id, context));
       }, refused);
     } else {
@@ -249,7 +288,11 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     }
   };
 
-  // An app command of the `/` menu: the line it says goes under the composer, then it does what it names.
+  const harnessName = (name: string) => data?.harnesses.find((entry) => entry.name === name)?.display_name || name;
+  // Only an agent has a default, and only where the PC takes it from here.
+  const asDefault = (harness: string) => (api.useAsDefault && active?.session.bot_id ? { makeDefault: { harness, model: "default" } } : {});
+
+  // An app command of the `/` menu: its line and what it did are a row of the transcript, then it does what it names.
   const command = (name: SlashName, arg: string) => {
     if (!active) {
       return;
@@ -257,15 +300,16 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     const id = active.session.id;
     const bot = active.session.bot_id;
     const engine = engineOf(active.session, ui.engines);
-    dispatch({ type: "ran", session: id, text: ranText(name, arg, authorName(data?.bots ?? [], active.session)) });
+    if (name === "clear") {
+      dispatch({ type: "clear", session: id, count: active.messages.length });
+    }
+    say(id, { text: name === "harness" ? switchedText(harnessName(arg), harnessSwitched(active.messages, arg, active.session.harness)) : ranText(name, arg, authorName(data?.bots ?? [], active.session)), command: lineOf(name, arg), ...(name === "harness" ? asDefault(arg) : {}) });
     if (name === "harness") {
       dispatch({ type: "engine", session: id, value: engineValue({ harness: arg, model: "default" }) });
     } else if (name === "model") {
       dispatch({ type: "engine", session: id, value: engineValue({ harness: engine.harness, model: arg }) });
     } else if (name === "effort") {
       dispatch({ type: "reasoning", session: id, value: arg });
-    } else if (name === "clear") {
-      dispatch({ type: "clear", session: id, count: active.messages.length });
     } else if (name === "skills" && bot !== null) {
       navigate(`/agents/${encodeURIComponent(bot)}?tab=skills`);
     } else if (name === "new") {
@@ -274,23 +318,23 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
           patch((view) => withSession(view, session));
           navigate(chatAddress(session.id, context));
         },
-        (error: unknown) => dispatch({ type: "ran", session: id, text: refusalText(toErrorView(error)) }),
+        (error: unknown) => say(id, { text: refusalText(toErrorView(error)) }),
       );
     }
   };
 
   // A session of the open agent (or a plain chat) with the harness picked in New session.
-  const newSession = (harness: string) => {
+  const newSession = (harness: string): Promise<void> => {
     if (!active) {
-      return;
+      return Promise.resolve();
     }
     const id = active.session.id;
-    api.newSession({ bot_id: active.session.bot_id, harness }).then(
+    return api.newSession({ bot_id: active.session.bot_id, harness }).then(
       (session: ChatSession) => {
         patch((view) => withSession(view, session));
         navigate(chatAddress(session.id, context));
       },
-      (error: unknown) => dispatch({ type: "ran", session: id, text: refusalText(toErrorView(error)) }),
+      (error: unknown) => say(id, { text: refusalText(toErrorView(error)) }),
     );
   };
 
@@ -303,11 +347,11 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     const next = data.harnesses.find((harness) => harness.ready && harness.name !== current);
     const id = active.session.id;
     if (!next) {
-      dispatch({ type: "ran", session: id, text: "No other harness is ready on this computer." });
+      say(id, { text: "No other harness is ready on this computer." });
       return;
     }
     dispatch({ type: "engine", session: id, value: engineValue({ harness: next.name, model: "default" }) });
-    dispatch({ type: "ran", session: id, text: `Harness switched to ${next.display_name}. Send the message again with it.` });
+    say(id, { text: `Harness switched to ${next.display_name}. Send the message again with it.`, ...asDefault(next.name) });
   };
 
   const addFile = api.addFile;
@@ -322,7 +366,7 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
       const id = active?.session.id;
       void copyText(new URL(address, window.location.origin).href).then((copied) => {
         if (id) {
-          dispatch({ type: "ran", session: id, text: copied ? "The chat's address was copied." : "This browser does not allow copying here." });
+          say(id, { text: copied ? "The chat's address was copied." : "This browser does not allow copying here." });
         }
       });
     },
@@ -331,9 +375,31 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     onNew: openNew,
     onOpen: (id) => navigate(chatAddress(id, context)),
     onNavigate: navigate,
-    onContext: (address) => navigate(chatAddress(active?.session.id ?? open, address)),
+    onPageOn: (on) => active && dispatch({ type: "pageOn", session: active.session.id, on }),
+    onPicked: (ref) => active && dispatch({ type: "ref", session: active.session.id, ref }),
+    onDefaultHarness: (harness, model) => {
+      const bot = active?.session.bot_id;
+      if (!active || !bot || !api.useAsDefault) {
+        return;
+      }
+      const id = active.session.id;
+      api.useAsDefault(bot, harness, model).then(
+        () => say(id, { text: `${harnessName(harness)} is now the default of this agent` }),
+        (error: unknown) => say(id, { text: refusalText(toErrorView(error)) }),
+      );
+    },
     onDraft: (value) => active && dispatch({ type: "draft", session: active.session.id, value }),
-    onEngine: (value) => active && dispatch({ type: "engine", session: active.session.id, value }),
+    onEngine: (value) => {
+      if (!active) {
+        return;
+      }
+      const harness = value.slice(0, value.indexOf(":"));
+      const switched = harness !== engineOf(active.session, ui.engines).harness;
+      dispatch({ type: "engine", session: active.session.id, value });
+      if (switched) {
+        say(active.session.id, { text: switchedText(harnessName(harness), harnessSwitched(active.messages, harness, active.session.harness)), ...asDefault(harness) });
+      }
+    },
     onReasoning: (value) => active && dispatch({ type: "reasoning", session: active.session.id, value }),
     // A queued follow-up comes with its text: what is being typed stays in the box.
     onSend: (message) => {
@@ -342,7 +408,7 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
       }
       const id = active.session.id;
       const draft = ui.drafts[id] ?? "";
-      send(id, (message?.text ?? draft).trim(), message?.files);
+      send(id, (message?.text ?? draft).trim(), { files: message?.files, ref: message?.ref === undefined ? ui.refs[id] : message.ref, page: ui.pageOn[id] ? context : null });
       if (message?.text !== undefined && draft !== "") {
         dispatch({ type: "draft", session: id, value: draft });
       }
@@ -352,11 +418,11 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     // A turn of this window sends its text again; after a reload there is only the stored marker, and the message before it is sent.
     onSendAgain: () => {
       if (ui.local) {
-        send(ui.local.session, ui.local.text, sentFiles.current);
+        send(ui.local.session, ui.local.text, sentWith.current);
       } else if (active) {
-        const asked = failedReply(active.messages)?.asked;
-        if (asked) {
-          send(active.session.id, asked);
+        const ended = failedReply(active.messages);
+        if (ended?.asked) {
+          send(active.session.id, ended.asked, { page: ended.page });
         }
       }
     },
@@ -369,51 +435,7 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     onHarness: (harness) => dispatch({ type: "newHarness", harness }),
     onTitle: (title) => dispatch({ type: "renameTitle", title }),
     onConfirm: confirm,
-    onStart: (bot) => {
-      if (ui.dialog?.kind === "new") {
-        dispatch({ type: "newBot", bot });
-        start(bot, ui.dialog.harness);
-      }
-    },
     onClose: () => dispatch({ type: "closeDialog" }),
   };
-  const conversation = (
-    <ChatView
-      state={list.state}
-      ui={ui}
-      selected={open}
-      context={context}
-      engines={engines}
-      after={after}
-      onBack={platform === "app" && widthClass === "phone" ? () => navigate("/chat") : undefined}
-      handlers={handlers}
-      dialog={dialog}
-    />
-  );
-  if (platform !== "app") {
-    return conversation;
-  }
-  const sessions = (
-    <ChatSessions
-      state={list.state}
-      ui={ui}
-      current={widthClass === "phone" ? undefined : (open ?? active?.session.id)}
-      onRetry={handlers.onRetry}
-      onSearch={handlers.onSearch}
-      onNew={handlers.onNew}
-      onOpen={handlers.onOpen}
-    />
-  );
-  // A phone shows the list, then the chat that was picked; a tablet shows them side by side.
-  if (widthClass === "phone") {
-    return open !== null ? (
-      conversation
-    ) : (
-      <>
-        {sessions}
-        <ChatDialogs dialog={ui.dialog} bots={data?.bots ?? []} engines={engines} handlers={dialog} />
-      </>
-    );
-  }
-  return <ListDetail widthClass={widthClass} list={<PaneProvider focused={false}>{sessions}</PaneProvider>} detail={conversation} />;
+  return <ChatView state={list.state} ui={ui} selected={open} context={context} embedded={embedded} handlers={handlers} dialog={dialog} />;
 }

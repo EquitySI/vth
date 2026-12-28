@@ -7,9 +7,10 @@ import { setTransport, type CliEvent, type Envelope, type Transport } from "../s
 import { Layout } from "../src/components/Layout";
 import { contextUrlOf } from "../src/components/dock/usePageContext";
 import { DOCK_KEY, readDockState, useDockState } from "../src/components/dock/useDockState";
-import { openOptions, pickValue, selectControl } from "../src/design/primitives/testing";
+import { openOptions, selectControl } from "../src/design/primitives/testing";
 import { I18nProvider } from "../src/lib/i18n";
 import { FIXTURE_BOTS_LIST } from "./fixtures/bots";
+import { effortLevels, modelChip, openModels, pickEngine, switchHarness } from "./chat-pickers";
 
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
@@ -190,6 +191,9 @@ const ready = async () => {
   await waitFor(() => expect(prompt()).toBeEnabled());
 };
 
+/** The switch of the composer that sends the open page: its title names the page. */
+const pageSwitch = () => screen.getByRole("switch", { name: "Page context" });
+
 describe("Bot Dock on every page", () => {
   it("shows on an alpha page and a run page, and not on /setup", async () => {
     const view = renderApp("/research/alphas/x");
@@ -197,7 +201,7 @@ describe("Bot Dock on every page", () => {
     view.unmount();
     renderApp("/research/runs/y");
     expect(await dock()).toBeInTheDocument();
-    expect(await screen.findByText("/research/runs/y", { selector: "[class*=chip] *" })).toBeInTheDocument();
+    await waitFor(() => expect(pageSwitch()).toHaveAttribute("title", "Page context: /research/runs/y"));
   });
 
   it("is hidden on /setup", async () => {
@@ -270,7 +274,7 @@ describe("Bot Dock on every page", () => {
     await waitFor(() => expect(screen.queryByText("Updating")).toBeNull());
   });
 
-  it("sends the page as context, and nothing once its chip is removed", async () => {
+  it("sends the page as context, and nothing once the switch is off", async () => {
     renderApp("/research/alphas/x?run=r");
     await ready();
     type("Why is Sharpe negative?");
@@ -279,7 +283,9 @@ describe("Bot Dock on every page", () => {
     expect(sendArgv()).toEqual(["chat", "send", "--context-url", "/research/alphas/x?run=r", "--", "home-father", "Why is Sharpe negative?"]);
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeDisabled());
-    fireEvent.click(screen.getByRole("button", { name: /Remove/ }));
+    expect(pageSwitch()).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText("The open page is sent in the background, not shown here.")).toBeInTheDocument();
+    fireEvent.click(pageSwitch());
     expect(JSON.parse(localStorage.getItem(DOCK_KEY) ?? "{}").sendContext).toBe(false);
     type("again");
     await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
@@ -291,7 +297,7 @@ describe("Bot Dock on every page", () => {
   it("shows the address of the main view as its context line, without the account key", async () => {
     renderApp("/research/alphas/x?run=r&account=binance%3Amain");
     await ready();
-    expect(screen.getByText("/research/alphas/x?run=r", { selector: "[class*=chip] *" })).toBeInTheDocument();
+    expect(pageSwitch()).toHaveAttribute("title", "Page context: /research/alphas/x?run=r");
     expect((await dock()).textContent).not.toContain("binance");
     type("hi");
     sendClick();
@@ -319,22 +325,44 @@ describe("Bot Dock on every page", () => {
     expect(screen.getByText("History")).toBeInTheDocument();
   });
 
-  it("renews Home with --if-home after the person confirms", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+  it("has no Renew Home: the agent's page renews it", async () => {
     renderApp("/");
     await ready();
-    fireEvent.click(await screen.findByRole("button", { name: "Renew Home" }));
-    await waitFor(() => expect(runs).toContainEqual(["chat", "sessions", "renew", "--bot", "father", "--if-home", "home-father"]));
-    // the old Home is now in History, and the new one is open
-    await waitFor(() => expect(openOptions("Session").map((option) => option.getAttribute("data-value"))).toEqual(["home2-father", "home-father"]));
+    expect(screen.queryByRole("button", { name: "Renew Home" })).toBeNull();
   });
 
-  it("does not renew when the person declines", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
+  it("takes text while the first read runs, and Send waits for it", async () => {
+    let open: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const inner = fakeTransport();
+    setTransport({
+      ...inner,
+      async run(argv, stdin) {
+        if (argv[0] === "chat" && argv[1] === "sessions" && argv[2] === "home") {
+          await held;
+        }
+        return inner.run(argv, stdin);
+      },
+    });
+    renderApp("/");
+    await dock();
+    const field = prompt();
+    expect(field).toBeEnabled();
+    type("typed early");
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    open();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    // The same field, with its text and its focus.
+    expect(prompt() === field).toBe(true);
+    expect(field).toHaveValue("typed early");
+  });
+
+  it("an empty session is ready to chat", async () => {
     renderApp("/");
     await ready();
-    fireEvent.click(await screen.findByRole("button", { name: "Renew Home" }));
-    expect(runs.some((r) => r[2] === "renew")).toBe(false);
+    expect(await screen.findByText(/^Ready to chat with /)).toBeInTheDocument();
   });
 
   it("starts a session with New session and opens it", async () => {
@@ -348,20 +376,20 @@ describe("Bot Dock on every page", () => {
   it("sends with the harness and model picked under the composer", async () => {
     renderApp("/");
     await ready();
-    expect(openOptions("Harness and model").map((option) => option.getAttribute("data-value"))).toEqual(expect.arrayContaining(["claude:default", "codex:default", "codex:m1"]));
-    pickValue("Harness and model", "codex:m1");
+    pickEngine("codex", "M1");
     type("hello");
     sendClick();
     await waitFor(() => expect(streams).toHaveLength(1));
     expect(sendArgv()).toEqual(["chat", "send", "--harness", "codex", "--model", "m1", "--context-url", "/", "--", "home-father", "hello"]);
   });
 
-  it("has the reasoning picker of Chat: the levels of the harness, sent with every turn, forgotten with the harness", async () => {
+  it("has the model popover of Chat: the levels of the harness, sent with every turn, forgotten with the harness", async () => {
     levels = { claude: ["low", "high"], codex: ["minimal"] };
     renderApp("/");
     await ready();
-    await waitFor(() => expect(openOptions("Reasoning").map((option) => option.getAttribute("data-value"))).toEqual(["", "low", "high"]));
-    pickValue("Reasoning", "high");
+    await within(openModels()).findByRole("radio", { name: "High" });
+    expect(effortLevels()).toEqual(["Default", "Low", "High"]);
+    fireEvent.click(within(openModels()).getByRole("radio", { name: "High" }));
     type("hello");
     sendClick();
     await waitFor(() => expect(streams).toHaveLength(1));
@@ -374,59 +402,38 @@ describe("Bot Dock on every page", () => {
     expect(sendArgv()).toEqual(["chat", "send", "--reasoning", "high", "--context-url", "/", "--", "home-father", "again"]);
     await waitFor(() => expect(prompt()).toBeEnabled());
 
-    pickValue("Harness and model", "codex:m1");
-    await waitFor(() => expect(openOptions("Reasoning").map((option) => option.getAttribute("data-value"))).toEqual(["", "minimal"]));
-    expect(selectControl("Reasoning")).toHaveTextContent(/^Reasoning$/);
+    pickEngine("codex", "M1");
+    await within(openModels()).findByRole("radio", { name: "Minimal" });
+    expect(effortLevels()).toEqual(["Default", "Minimal"]);
+    expect(modelChip()).toHaveTextContent(/^M1$/);
     type("other");
     sendClick();
     await waitFor(() => expect(streams).toHaveLength(3));
     expect(sendArgv()).toEqual(["chat", "send", "--harness", "codex", "--model", "m1", "--context-url", "/", "--", "home-father", "other"]);
   });
 
-  it("has no reasoning picker for a harness with no levels", async () => {
+  it("has no levels for a harness with no levels", async () => {
     renderApp("/");
     await ready();
     await waitFor(() => expect(runs.some((argv) => argv[1] === "reasoning")).toBe(true));
-    expect(screen.queryByRole("button", { name: "Reasoning" })).toBeNull();
+    expect(effortLevels()).toEqual([]);
   });
 
-  it("says that a new harness does not see the earlier messages, until the next turn", async () => {
-    const stored = (harness: string) => [
-      { id: "m_1", session_id: "home-father", role: "user", content: "an earlier question", created_at: NOW, harness },
-      { id: "m_2", session_id: "home-father", role: "assistant", content: "an earlier answer", created_at: NOW, harness },
-    ];
-    messages = { "home-father": stored("claude") };
+  it("the row of a switched harness says that it does not see the earlier messages, and makes it the default", async () => {
+    messages = {
+      "home-father": [
+        { id: "m_1", session_id: "home-father", role: "user", content: "an earlier question", created_at: NOW, harness: "claude" },
+        { id: "m_2", session_id: "home-father", role: "assistant", content: "an earlier answer", created_at: NOW, harness: "claude" },
+      ],
+    };
     sessions = [session("home-father", { home: true, title: "Home", message_count: 2 })];
     renderApp("/");
     await ready();
     await screen.findByText("an earlier answer");
-    const notice = "codex does not see the earlier messages of this chat.";
-    expect(screen.queryByText(notice)).toBeNull();
-    pickValue("Harness and model", "codex:m1");
-    expect(await screen.findByText(notice)).toBeInTheDocument();
-    pickValue("Harness and model", "claude:default");
-    await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
-
-    pickValue("Harness and model", "codex:m1");
-    await screen.findByText(notice);
-    hold = true;
-    type("and now?");
-    sendClick();
-    await waitFor(() => expect(streams).toHaveLength(1));
-    await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
-    // what the PC stores names the new harness, so the notice stays away after the turn
-    messages = { "home-father": [...stored("claude"), { id: "m_3", session_id: "home-father", role: "user", content: "and now?", created_at: NOW, harness: "codex" }] };
-    await act(async () => release?.());
-    await waitFor(() => expect(prompt()).toBeEnabled());
-    expect(screen.queryByText(notice)).toBeNull();
-  });
-
-  it("shows no such notice in a session with no messages", async () => {
-    renderApp("/");
-    await ready();
-    pickValue("Harness and model", "codex:m1");
-    await waitFor(() => expect(selectControl("Harness and model")).toHaveTextContent("codex"));
-    expect(screen.queryByText(/does not see the earlier messages/)).toBeNull();
+    switchHarness("codex");
+    expect(await screen.findByText(/^Harness switched to codex\. It does not see the earlier messages of this chat\.$/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Use as the agent's default" }));
+    await waitFor(() => expect(runs).toContainEqual(["bots", "edit", "--harness", "codex", "--clear-model", "--clear-reasoning", "--", "father"]));
   });
 
   it("a harness that is not ready shows its reason and keeps Send closed", async () => {
@@ -548,15 +555,14 @@ describe("Bot Dock on every page", () => {
     expect(JSON.parse(localStorage.getItem(DOCK_KEY) ?? "{}").bot).toBe("analyst");
   });
 
-  it("shows what was sent with a stored message", async () => {
+  it("never prints the page that went with a message", async () => {
     messages["home-father"] = [
       { id: "m1", session_id: "home-father", role: "user", content: "What does this do?", created_at: NOW, harness: "claude", context: contextRecord },
     ];
     renderApp("/research/alphas/x");
-    fireEvent.click(await screen.findByText("What was sent"));
-    expect(screen.getByText("alpha: x · lookback 20")).toBeInTheDocument();
-    expect(screen.getByText("run: r · sharpe 1.2")).toBeInTheDocument();
-    expect(screen.getByText(/321.*bytes to claude · nothing redacted/)).toBeInTheDocument();
+    expect(await screen.findByText("What does this do?")).toBeInTheDocument();
+    expect(screen.queryByText("What was sent")).toBeNull();
+    expect(screen.queryByText(/bytes to claude/)).toBeNull();
   });
 
   it("Open in Chat opens the session with the page attached", async () => {

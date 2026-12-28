@@ -20,7 +20,6 @@ const KEPT: Record<string, string> = {
   "design/primitives/testing.ts": "test helper: the tests of the primitives, the dock and the chat import it; the app never does",
   "screens/plugins/testing.ts": "test helper: the catalog, the offers and the fake API the tests of the Plugins screens share; the app never imports it",
   "design/tokens/css.ts": "test oracle: tokensCss() is the token sheet that tokens.test.ts and design-kit.test.tsx check the stylesheets against",
-  "api/hooks.ts": "the old react-query reads: the venue download form was their last user , which is gone (FINAL-22); a change that owns web/src/api deletes it",
   "i18n/terms.ts": "test data: the quant and trading words that the completeness tests of every screen leave in English",
   "plugins/view/specimens.ts": "test data: the view specimens and leak trees the renderer tests and the worker e2e harness share; the app never imports it",
   "design/contract/alphaPage.ts": "design contract copied with the design system (UX-08c): UX-08h (the alpha page) builds the screen that reads it",
@@ -35,7 +34,6 @@ const KEPT: Record<string, string> = {
   "design/contract/orderIntent.ts": "design contract copied with the design system (UX-08c): UX-08m (a design sketch held for the owner) builds the screen that reads it",
   "design/contract/runSlot.ts": "design contract copied with the design system (UX-08c): UX-08l (the Run slot) builds the screen that reads it",
   "design/contract/viewTree.ts": "design contract copied with the design system (UX-08c): UX-08m (the worker plugin view) builds the screen that reads it",
-  "components/paper/DriftCard.tsx": PAPER,
   "design/contract/paper.ts": PAPER,
   "pages/Paper.tsx": PAPER,
   "screens/paper/Paper.tsx": PAPER,
@@ -43,6 +41,7 @@ const KEPT: Record<string, string> = {
   "screens/paper/client.ts": PAPER,
   "screens/paper/format.ts": PAPER,
   "screens/paper/screen.ts": PAPER,
+  "screens/trading-live/TradingLive.tsx": "gallery screen kept by decision: /live is the Live summary, which shares the parts of TradingLiveView.tsx (tests/trading-views.test.tsx draws it)",
   "i18n/jsx-dev-runtime.ts": "the development JSX runtime: Vite and Vitest load `@lang/jsx-dev-runtime` by name (jsxImportSource in vite.config.ts), which no import shows",
 };
 

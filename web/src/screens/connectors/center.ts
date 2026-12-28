@@ -13,20 +13,22 @@ import type {
 // `connectors accounts`: no new command is sent, so the tablet and the phone read it too. The rules
 // are the spec's; the tests in center.test.ts walk each one.
 
-/** The two groups of the venue table, and the third that holds the accounts of the bundled test connectors (`fake`,
- * `fake-otp`): it exists only while such an account does. */
-export type GroupKey = VenueGroup | "test_connectors";
+/** The two groups of the venue table, and two that exist only while such an account does: the accounts of connectors the
+ * table has no venue for (a plugin's own venue, or one that was removed), and of the bundled test connectors (`fake`,
+ * `fake-otp`). */
+export type GroupKey = VenueGroup | "other_connectors" | "test_connectors";
 
 export const GROUP_LABEL: Record<GroupKey, string> = {
   stock_brokers: "Stock brokers",
   crypto_exchanges: "Crypto exchanges",
+  other_connectors: "Other connectors",
   test_connectors: "Test connectors",
 };
 
 /** An account as its card lists it: with the connector it sits under (see `placedUnder`). */
 export type PlacedAccount = VenueCard["accounts"][number] & { connector: string };
 
-/** A venue card, its accounts placed by their own environment. `test`: a bundled test connector, which has no venue row. */
+/** A venue card, its accounts placed by their own environment. `test`: a bundled test connector. */
 export type PlacedCard = Omit<VenueCard, "accounts"> & { accounts: PlacedAccount[]; test: boolean };
 
 export interface PlacedGroup {
@@ -58,7 +60,7 @@ function slotOf(id: string | null, environment: Environment, built: boolean, con
 
 /** The venue an account belongs to: the `venue` of its connector. */
 function venueOf(account: AccountRow, connectors: readonly ConnectorInfo[]): string {
-  return connectors.find((item) => item.id === account.connector)?.venue ?? account.connector.replace(/-sandbox$/, "");
+  return connectors.find((item) => item.id === account.connector)?.venue ?? account.connector.replace(/-(sandbox|demo)$/, "");
 }
 
 /** The connector an account is listed under. An account made before the split (Spec 34 section 12.4) has a venue id such as
@@ -72,15 +74,16 @@ function cardOf(row: VenueRow, view: ConnectorsView): PlacedCard {
   const built = row.state === "built";
   const accounts = view.accounts.filter((account) => venueOf(account, view.connectors) === row.venue);
   const sandbox = slotOf(row.sandbox, "SANDBOX", built, view.connectors);
+  const gone = accounts.some((account) => account.status === "unavailable");
   const live = slotOf(row.live, "LIVE", built, view.connectors) ?? { id: row.live, environment: "LIVE" as const, built, installed: false, install: null };
   const connected = accounts.some(connects);
   let reason: VenueCard["reason"] = null;
   if (!connected) {
     if (!built) {
       reason = "planned";
-    } else if (accounts.length > 0) {
+    } else if (accounts.some((account) => account.status === "needs_auth")) {
       reason = "needs_auth";
-    } else if (!(sandbox?.installed ?? false) && !live.installed) {
+    } else if (gone || (!(sandbox?.installed ?? false) && !live.installed)) {
       reason = "not_installed";
     } else {
       reason = "no_account";
@@ -110,8 +113,9 @@ function cardOf(row: VenueRow, view: ConnectorsView): PlacedCard {
   };
 }
 
-/** One card for a bundled test connector that holds accounts: no venue row, no capabilities, nothing to install. */
-function testCardOf(venue: string, view: ConnectorsView): PlacedCard {
+/** One card for connectors that hold accounts and have no venue row: a bundled test connector, a venue only a plugin has, or
+ * one whose plugin was removed. */
+function ownCardOf(venue: string, view: ConnectorsView, test: boolean): PlacedCard {
   const accounts = view.accounts.filter((account) => venueOf(account, view.connectors) === venue);
   const connected = accounts.some(connects);
   const environments: Environment[] = ["SANDBOX", "LIVE"];
@@ -119,16 +123,16 @@ function testCardOf(venue: string, view: ConnectorsView): PlacedCard {
   return {
     venue,
     name: view.connectors.find((item) => item.venue === venue)?.name ?? venue,
-    region: "No network, no money",
+    region: test ? "No network, no money" : "",
     state: connected ? "connected" : "not_connected",
-    reason: connected ? null : "needs_auth",
+    reason: connected ? null : accounts.some((account) => account.status === "needs_auth") ? "needs_auth" : "not_installed",
     connected_env: environments.filter((environment) => accounts.some((account) => connects(account) && account.environment === environment)),
     sandbox: slot("SANDBOX"),
     live: slot("LIVE"),
     capabilities: { spot: "no", perpetual: "no", margin: "no", short: "no" },
     market_data: { source: null, public: false },
     accounts: accounts.map((account) => ({ key: account.key, account: account.account, environment: account.environment, status: account.status, strategy: account.strategy, connector: account.connector })),
-    test: true,
+    test,
   };
 }
 
@@ -146,10 +150,14 @@ export function buildAccountCenter(view: ConnectorsView): PlacedCenter {
     return { group, label: GROUP_LABEL[group], connected: venues.filter((card) => card.state === "connected").length, venues };
   });
   const listed = new Set(view.venues.map((row) => row.venue));
-  const tests = [...new Set(view.accounts.map((account) => venueOf(account, view.connectors)).filter((venue) => !listed.has(venue)))].sort();
-  if (tests.length > 0) {
-    const venues = tests.map((venue) => testCardOf(venue, view));
-    groups.push({ group: "test_connectors", label: GROUP_LABEL.test_connectors, connected: venues.filter((card) => card.state === "connected").length, venues });
+  const isTest = (venue: string) => view.connectors.some((item) => item.venue === venue && item.kind === "test");
+  const own = [...new Set(view.accounts.map((account) => venueOf(account, view.connectors)).filter((venue) => !listed.has(venue)))].sort();
+  for (const group of ["other_connectors", "test_connectors"] as const) {
+    const test = group === "test_connectors";
+    const venues = own.filter((venue) => isTest(venue) === test).map((venue) => ownCardOf(venue, view, test));
+    if (venues.length > 0) {
+      groups.push({ group, label: GROUP_LABEL[group], connected: venues.filter((card) => card.state === "connected").length, venues });
+    }
   }
   return { groups, accounts: view.accounts.length };
 }

@@ -226,11 +226,11 @@ async function statusOf(key: string): Promise<AccountStatus> {
   return accountStatus(account);
 }
 
-/** The venue reads of one account, each part only when asked for. An account in status `needs_auth` is never read: no
- * command goes out for it. The status is the caller's, or read from the PC's own `connectors accounts`. */
+/** The venue reads of one account, each part only when asked for. An account in status `needs_auth` or `unavailable` is
+ * never read: no command goes out for it. The status is the caller's, or read from the PC's own `connectors accounts`. */
 export async function accountReads(key: string, parts: ReadParts = ALL_PARTS, status?: AccountStatus): Promise<AccountReads> {
   const known = status ?? (await statusOf(key));
-  if (known === "needs_auth") {
+  if (known === "needs_auth" || known === "unavailable") {
     return NOT_READ(key, known);
   }
   const [snapshot, orders, fills] = await Promise.all([
@@ -306,6 +306,7 @@ function headOf(view: AccountView): AccountHead {
     authenticated_at: view.authenticated_at ?? null,
     updated_at: view.updated_at,
     strategy: view.strategy ?? null,
+    unavailable: view.unavailable ?? null,
     can_halt: !view.halted,
     connector_name: view.connector,
   };
@@ -458,15 +459,9 @@ export function mergeEntries(logs: readonly (readonly LogEntry[])[]): LogEntry[]
   return logs.flat().sort((a, b) => instant(b.at) - instant(a.at));
 }
 
-const NO_PARTS: ReadParts = { snapshot: false, orders: false, fills: false };
-
-/** The trail of one account: its two reads, side by side. An account in status `needs_auth` is never read (the rule of
- * `accountReads`): no command goes out for it. Both reads are the PC's own files; nothing reaches a venue. */
+/** The trail of one account: its two reads, side by side. Both are the PC's own files and nothing reaches a venue, so an
+ * account that needs a sign-in is read as well. */
 export async function accountLog(head: AccountHead, limit: number): Promise<AccountLog> {
-  const gate = await accountReads(head.key, NO_PARTS, head.status);
-  if (gate.status === "needs_auth") {
-    return { entries: [], total: 0, read: 0 };
-  }
   const [log, history] = await Promise.all([
     viewed(() => run<{ key: string; items: LogItem[]; total: number }>(logArgv(head.key, limit)), "connectors log"),
     viewed(() => run<{ account: string; items: AssignmentItem[] }>(historyArgv(head.key)), "strategies history"),

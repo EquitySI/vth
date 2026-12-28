@@ -24,6 +24,8 @@ export function ConnectDialog({ accountKey, entry, onWay, onCode, onResend, onVe
       icon="shield"
       onClose={onClose}
       dismissible={entry.busy === null}
+      // Ctrl or Cmd and Enter verifies, once every digit is there.
+      onCommit={ready ? onVerify : undefined}
       actions={
         <>
           <Button variant="secondary" label="Cancel" disabled={entry.busy !== null} onPress={onClose} />

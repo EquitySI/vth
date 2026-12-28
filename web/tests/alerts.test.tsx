@@ -126,10 +126,10 @@ function client() {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } });
 }
 
-async function openAlerts(state: Pc, address = "/alerts") {
+async function openAlerts(state: Pc, address = "/alerts", queries = client()) {
   install(state);
   render(
-    <QueryClientProvider client={client()}>
+    <QueryClientProvider client={queries}>
       <MemoryRouter initialEntries={[address]}>
         <Where />
         <Routes>
@@ -596,13 +596,27 @@ describe("the Vietnamese words", () => {
   });
 });
 
+describe("while the connection to the PC is down", () => {
+  it("shows the last list and marks nothing read, and does again once the PC answers", async () => {
+    const queries = client();
+    await queries.fetchQuery({ queryKey: ["health"], queryFn: () => Promise.reject(new Error("the PC does not answer")) }).catch(() => undefined);
+    await openAlerts(pc(), "/alerts", queries);
+    await pass(100);
+    expect(screen.getByRole("table", { name: "Alerts" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mark all read" })).toBeDisabled();
+    act(() => queries.setQueryData(["health"], { ok: true, version: "1.0.0" }));
+    await pass(10);
+    expect(screen.getByRole("button", { name: "Mark all read" })).toBeEnabled();
+  });
+});
+
 describe("where an alert's link goes", () => {
   it("opens the PC's own addresses only", async () => {
     const { addressOf } = await import("../src/screens/alerts/addresses");
-    expect(addressOf("/paper", "pc")).toBe("/paper");
-    expect(addressOf("/live/accounts?account=binance:main", "pc")).toBe("/live/accounts?account=binance:main");
-    expect(addressOf("https://example.test/x", "pc")).toBeNull();
-    expect(addressOf("//example.test/x", "pc")).toBeNull();
-    expect(addressOf("", "pc")).toBeNull();
+    expect(addressOf("/paper")).toBe("/paper");
+    expect(addressOf("/live/accounts?account=binance:main")).toBe("/live/accounts?account=binance:main");
+    expect(addressOf("https://example.test/x")).toBeNull();
+    expect(addressOf("//example.test/x")).toBeNull();
+    expect(addressOf("")).toBeNull();
   });
 });

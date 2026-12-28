@@ -30,6 +30,9 @@ from test_plugin_ui_session import (
 )
 from test_plugin_versions_python import EXEC, World, _exec_line, world  # noqa: F401
 
+from vector_trading.connectors.errors import ConnectorConfigError
+from vector_trading.connectors.service import ConnectorService
+from vector_trading.services import plugin_review_facts
 from vector_trading.services.settings import load_settings
 
 PIN = "/api/v1/plugins/pin"
@@ -115,9 +118,58 @@ def test_the_paired_page_pins_and_removes_a_python_package(
         removal = post(ui, PREPARE, {"kind": "python", "action": "remove", "name": EXEC})
         assert removal.status_code == 200, removal.text
         assert removal.json()["review"]["from_version"] == "1.1.0"
+        assert removal.json()["review"]["accounts"] == [], "an execution package has no account"
+        assert removal.json()["review"]["accounts_error"] is None
         job = _job(ui, post(ui, APPLY, {"confirm_id": removal.json()["confirm_id"]}))
     assert job["state"] == "succeeded", job
     assert _version(world) is None
+
+
+class _Entry:
+    """The connector entry point of the installed distribution ``name``."""
+
+    def __init__(self, name: str) -> None:
+        self.dist = type("Dist", (), {"name": name})()
+
+
+def test_the_review_of_a_removal_names_the_accounts_it_makes_unavailable(
+    python_page: Page,
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """As ``vth plugins remove`` does, and only for a removal: an install has neither field. A
+    package that does not load cannot name its accounts, and can still be removed."""
+    asked: list[str] = []
+    unloaded: list[str] = []
+
+    def accounts(_self: ConnectorService, plugin: str) -> list[str]:
+        asked.append(plugin)
+        if unloaded:
+            raise ConnectorConfigError(unloaded[0])
+        return ["binance-demo:try", "binance:main"]
+
+    monkeypatch.setattr(ConnectorService, "accounts_of_plugin", accounts)
+    removal = {"kind": "python", "action": "remove", "name": EXEC}
+    with python_page.client() as ui:
+        pair(ui, python_page.terminal)
+        answer = post(ui, PREPARE, {"kind": "python", "action": "install", "name": EXEC})
+        assert not {"accounts", "accounts_error"} & set(answer.json()["review"])
+        _job(ui, post(ui, APPLY, {"confirm_id": answer.json()["confirm_id"]}))
+        monkeypatch.setattr(
+            plugin_review_facts.metadata, "entry_points", lambda **_kw: [_Entry(EXEC)]
+        )
+        named = post(ui, PREPARE, removal).json()["review"]
+        unloaded.append(f"the plugin '{EXEC}' does not load: no module")
+        unknown = post(ui, PREPARE, removal)
+    assert asked == [EXEC, EXEC]
+    assert (named["accounts"], named["accounts_error"]) == (
+        ["binance-demo:try", "binance:main"],
+        None,
+    )
+    assert unknown.status_code == 200, "the removal is the way out"
+    assert unknown.json()["review"]["accounts"] == []
+    assert "does not load" in unknown.json()["review"]["accounts_error"]
+    assert _version(world) == "1.1.0", "a review removes nothing"
 
 
 @pytest.fixture

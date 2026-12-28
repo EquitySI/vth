@@ -44,12 +44,14 @@ export interface PaperSummary {
   last_bar: IsoTime | null;
   /** `session.alpha` of `paper status`. */
   alpha: string | null;
+  /** The equity of the newest bars, oldest first; left out where no line is drawn. */
+  curve?: readonly (number | null)[] | undefined;
 }
 
 export interface LiveAccount {
   key: string;
   environment: "SANDBOX" | "LIVE";
-  status: "needs_auth" | "ready" | "halted" | "live";
+  status: "needs_auth" | "ready" | "halted" | "live" | "unavailable";
 }
 
 /** The whole answer of Spec 16 section 18.3 for the PC: the figures, the live accounts and the latest runs. The screen

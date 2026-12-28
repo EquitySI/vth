@@ -29,7 +29,7 @@ export type SignInAction =
 export function signInReducer(ui: SignInUi, action: SignInAction): SignInUi {
   switch (action.type) {
     case "step":
-      return { phase: "asking", step: action.step, values: {}, problems: [], refusal: null };
+      return { phase: "asking", step: action.step, values: chosen(action.step, {}), problems: [], refusal: null };
     case "value":
       return ui.phase === "asking"
         ? { ...ui, values: { ...ui.values, [action.name]: action.value }, problems: ui.problems.filter((problem) => problem.field !== action.name), refusal: null }
@@ -39,11 +39,17 @@ export function signInReducer(ui: SignInUi, action: SignInAction): SignInUi {
     case "sending":
       return ui.phase === "asking" ? { ...ui, phase: "sending", problems: [], refusal: null } : ui;
     case "refused":
-      // The typed values are cleared: a refused one-time code or secret is typed again.
-      return { ...ui, phase: ui.step ? "asking" : "reading", values: {}, problems: action.error.problems, refusal: action.error.message };
+      // A refused one-time code or secret is typed again; what was chosen from a list stays chosen.
+      return { ...ui, phase: ui.step ? "asking" : "reading", values: ui.step ? chosen(ui.step, ui.values) : {}, problems: action.error.problems, refusal: action.error.message };
     case "done":
       return { ...ui, phase: "done", values: {}, problems: [], refusal: null };
   }
+}
+
+/** What stays of the values when a step is asked (again): the choice of each list, its default when none was made. */
+function chosen(step: SignInStep, values: Record<string, string>): Record<string, string> {
+  const lists = step.fields.filter((field) => field.kind === "select" && !field.secret);
+  return Object.fromEntries(lists.map((field) => [field.name, values[field.name] ?? field.default ?? ""] as const).filter(([, value]) => value !== ""));
 }
 
 /** The checks made before anything is sent: a required value is there and a pattern is matched (the service checks again). */

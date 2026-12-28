@@ -334,12 +334,6 @@ describe("Paper", () => {
     expect(pc.calls.filter((argv) => argv[1] === "start")).toEqual([]);
   });
 
-  it("keeps the drift card under the design's view", async () => {
-    open();
-    await loaded();
-    expect(await screen.findByRole("region", { name: "Drift & slippage" })).toBeInTheDocument();
-  });
-
   it("keeps the session and the open table in the address", async () => {
     open("/paper");
     await loaded();
