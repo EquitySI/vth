@@ -31,6 +31,7 @@ from vector_trading.connectors.demo_guard import (
     DemoTransport,
     HostTransport,
     demo_client,
+    only_reads,
     require_demo_endpoint,
     require_demo_stream_url,
 )
@@ -1147,3 +1148,53 @@ def test_dg23_exec_run_live_is_refused_through_the_service(
     assert body["error"]["code"] == "CONNECTOR_HALTED"
     assert body["error"]["details"]["reason"] == "demo_only"
     assert LiveBinance.built == [] and LiveBinance.requests == []
+
+
+# -- while a check of the connector runs (Spec 33 section 5.6) -----------------------------------------
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE", "HEAD"])
+@sync
+async def test_a_check_reads_and_writes_nothing_even_on_a_demo_account(method: str) -> None:
+    network = Recording()
+    async with demo_client("dnse-sandbox", network) as client:
+        with only_reads("dnse-sandbox", client) as refused:
+            await client.get(f"{DNSE}/account")
+            with pytest.raises(AccountHalted) as caught:
+                await client.request(method, f"{DNSE}/orders")
+            assert refused == [caught.value]
+        details = caught.value.details
+        assert (details["reason"], details["guard"]) == ("check_only_reads", "venue_rules")
+        assert network.urls == [f"{DNSE}/account"]
+        await client.post(f"{DNSE}/orders")  # the check is over
+    assert network.urls == [f"{DNSE}/account", f"{DNSE}/orders"]
+
+
+@sync
+async def test_two_accounts_do_not_share_a_check() -> None:
+    """Another account sends while the check of the first one waits."""
+    first, second = Recording(), Recording()
+    async with (
+        demo_client("dnse-sandbox", first) as one,
+        demo_client("dnse-sandbox", second) as two,
+    ):
+        waits, goes = asyncio.Event(), asyncio.Event()
+
+        async def check() -> None:
+            with only_reads("dnse-sandbox", one):
+                waits.set()
+                await goes.wait()
+
+        checking = asyncio.create_task(check())
+        await waits.wait()
+        await two.post(f"{DNSE}/orders")
+        goes.set()
+        await checking
+    assert (first.urls, second.urls) == ([], [f"{DNSE}/orders"])
+
+
+@sync
+async def test_no_check_runs_on_a_client_that_the_core_did_not_make() -> None:
+    async with httpx.AsyncClient(transport=Recording()) as client:
+        with pytest.raises(AccountHalted), only_reads("dnse-sandbox", client):
+            raise AssertionError("the check ran")

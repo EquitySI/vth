@@ -82,7 +82,8 @@ class LoggedVenue(venue_class("dnse-sandbox")):  # type: ignore[misc]
 
     ``kill_at`` makes the process kill itself with ``SIGKILL``: ``before_send`` when the
     service hands the order over, ``during_send`` once the venue has the request and before it
-    answers, ``after_ack`` once the connector has the acknowledgement.
+    answers, ``after_ack`` once the connector has the acknowledgement. ``during_check`` is
+    before all of them: the service has asked for the check and written no line.
     """
 
     book: ClassVar[Path]
@@ -110,6 +111,13 @@ class LoggedVenue(venue_class("dnse-sandbox")):  # type: ignore[misc]
 
         client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         super().__init__(config, http=client, clock=clock)
+
+    async def check_order(self, order: OrderRequest) -> None:
+        if self.kill_at == "during_check":
+            os.kill(os.getpid(), signal.SIGKILL)
+
+    async def check_cancel(self, client_order_id: str) -> None:
+        await self._to_cancel(client_order_id)
 
     async def submit(self, order: OrderRequest) -> OrderAck:
         if self.kill_at == "before_send":
@@ -296,6 +304,15 @@ def test_a_killed_sender_leaves_its_id_unsendable_and_counted(tmp_path: Path, ki
         "ORDER_CONSTRAINT"
     )
     assert len(received(book)) == venue_before
+
+
+def test_a_sender_killed_during_its_check_leaves_its_id_free(tmp_path: Path) -> None:
+    home, book = tmp_path / "home", tmp_path / "venue"
+    asyncio.run(ready(home, book))
+    killed_instance(home, book, ORDER, "during_check")
+    assert received(book) == []
+    assert asyncio.run(submit_once(home, book, ORDER)) == "sent"
+    assert len(received(book)) == 1
 
 
 # -- in one process, over the in-memory fake venue ------------------------------------------------

@@ -32,6 +32,7 @@ from vector_trading.connectors.errors import (
     AuthRequired,
     ChallengeExpired,
     ConnectorConfigError,
+    ConstraintViolation,
     DuplicateOrder,
     OrderRejected,
     RateLimited,
@@ -730,6 +731,11 @@ class KeyedVenue(_Venue):
 
     async def cancel(self, client_order_id: str) -> None:
         """Look for the open order first, then cancel it."""
+        name = await self._to_cancel(client_order_id)
+        await self._ask("DELETE", "/order", {"client_order_id": name}, client_order_id)
+
+    async def _to_cancel(self, client_order_id: str) -> str:
+        """What the venue calls the open order, or the refusal of its cancel."""
         self.require_authenticated()
         name = self.sent_as(client_order_id)
         rows = await self._rows()
@@ -738,7 +744,7 @@ class KeyedVenue(_Venue):
                 f"the venue has no open order '{client_order_id}'.",
                 client_order_id=client_order_id,
             )
-        await self._ask("DELETE", "/order", {"client_order_id": name}, client_order_id)
+        return name
 
 
 class OrderFill(Fill):
@@ -890,6 +896,10 @@ class CodedVenue(_Venue):
         return ack
 
     async def cancel(self, client_order_id: str) -> None:
+        number = await self._to_cancel(client_order_id)
+        await self._ask("DELETE", f"/order/{number}", order=client_order_id)
+
+    async def _to_cancel(self, client_order_id: str) -> str:
         self.require_order_session()
         number = self._numbers.get(client_order_id)
         if number is None or self._sent[number][0] != client_order_id:
@@ -903,7 +913,7 @@ class CodedVenue(_Venue):
                 "was cancelled.",
                 client_order_id=client_order_id,
             )
-        await self._ask("DELETE", f"/order/{number}", order=client_order_id)
+        return number
 
     async def find_order(self, order: OrderRequest, sent_at: datetime) -> OrderState | None:
         """The order by its content, or ``ORDER_UNKNOWN`` when two could be it."""
@@ -923,6 +933,31 @@ class CodedVenue(_Venue):
         return replace(found[0], client_order_id=order.client_order_id) if found else None
 
 
+class ChecksFirst:
+    """Before a venue: it takes no reduce-only order, and says so before the order counts as sent."""
+
+    REASON = "reduce_only is not available here"
+
+    def _takes(self, order: OrderRequest) -> None:
+        if order.reduce_only:
+            problem = {"field": "reduce_only", "message": self.REASON}
+            raise ConstraintViolation(self.REASON, field="reduce_only", problems=[problem])
+
+    async def check_order(self: Any, order: OrderRequest) -> None:
+        self._ready()
+        self._takes(order)
+        check_constraints(await self.instrument(order.symbol), order)
+        await self._ask("GET", "/account")
+
+    async def check_cancel(self: Any, client_order_id: str) -> None:
+        await self._to_cancel(client_order_id)
+
+    async def submit(self, order: OrderRequest) -> OrderAck:
+        self._takes(order)
+        ack: OrderAck = await super().submit(order)  # type: ignore[misc]
+        return ack
+
+
 # ------------------------------------------------------------------------------ under a table's id
 
 
@@ -930,8 +965,11 @@ def is_coded(connector_id: str) -> bool:
     return connector_id.startswith("dnse")
 
 
-def venue_class(connector_id: str, **attributes: Any) -> Any:
-    """A new class for one id of the order table, with its one environment and its host."""
+def venue_class(connector_id: str, *, checks: bool = False, **attributes: Any) -> Any:
+    """A new class for one id of the order table, with its one environment and its host.
+
+    ``checks``: with the two optional checks before a send (Spec 33 section 5.6).
+    """
     row = ORDER_ROWS.get(connector_id)
     environment = (row.environment if row is not None else None) or Environment.SANDBOX
     base = CodedVenue if is_coded(connector_id) else KeyedVenue
@@ -947,7 +985,7 @@ def venue_class(connector_id: str, **attributes: Any) -> Any:
         "capabilities": replace(base.capabilities, environments=(environment,)),
         **attributes,
     }
-    return type("VenueDouble", (base,), values)
+    return type("VenueDouble", (ChecksFirst, base) if checks else (base,), values)
 
 
 #: One class for each sandbox id of the table, for tests that do not change it.
@@ -987,11 +1025,12 @@ def serve(patch: Any, *classes: Any) -> None:
     patch.setattr(install_proof, "problem", proof)
 
 
-def serve_all(*connector_ids: str) -> None:
+def serve_all(*connector_ids: str, checks: bool = False) -> None:
     """Serve the classes of these ids, or of every sandbox id, to the end of this process: for the
-    program of a test, never for the test itself."""
+    program of a test, never for the test itself. ``checks`` as in ``venue_class``."""
     names = connector_ids or tuple(CLASSES)
-    serve(SimpleNamespace(setattr=setattr), *(CLASSES[name] for name in names))
+    classes = (venue_class(name, checks=True) if checks else CLASSES[name] for name in names)
+    serve(SimpleNamespace(setattr=setattr), *classes)
 
 
 def on_the_wire(patch: Any, exchange: Exchange) -> None:
@@ -1041,7 +1080,7 @@ async def answer(self, request):
 def serve(module):
     import venue_double
 
-    venue_double.serve_all(*@IDS@)
+    venue_double.serve_all(*@IDS@, checks=@CHECKS@)
 
 
 def pass_on(module):
@@ -1075,12 +1114,20 @@ httpx.AsyncHTTPTransport.handle_async_request = answer
 """
 
 
-def write_site(site: Path, book: Path, wire: Path, *connector_ids: str, fills: bool = False) -> str:
+def write_site(
+    site: Path,
+    book: Path,
+    wire: Path,
+    *connector_ids: str,
+    fills: bool = False,
+    checks: bool = False,
+) -> str:
     """Make ``site`` the folder of a stand-in venue; the ``PYTHONPATH`` of a process that uses it.
 
     ``book`` holds the venue's orders between the processes and ``wire`` has one line for each
     request: its method, its host and its path. ``fills``: an open order whose price reaches the
-    venue's is filled when somebody next reads the account or its lists.
+    venue's is filled when somebody next reads the account or its lists. ``checks`` as in
+    ``venue_class``.
     """
     site.mkdir(parents=True, exist_ok=True)
     text = _SITE
@@ -1090,6 +1137,7 @@ def write_site(site: Path, book: Path, wire: Path, *connector_ids: str, fills: b
         "CODED": any(is_coded(name) for name in connector_ids),
         "IDS": connector_ids,
         "FILLS": fills,
+        "CHECKS": checks,
     }
     for name, value in given.items():
         text = text.replace(f"@{name}@", repr(value))

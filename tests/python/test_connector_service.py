@@ -2135,3 +2135,250 @@ def test_a_monotonic_clock_that_does_not_move_still_ends_the_wait(
     finally:
         holder.release()
     assert time.monotonic() - started < 2.0
+
+
+# -- the connector's own check before the journal line (Spec 33 section 5.6) --------------------------
+
+
+class Desk(FakeConnector):
+    """A venue without a reduce-only order. ``calls`` is what the core asked of it, in order."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.calls: list[tuple[str, str]] = []
+        self.during: Callable[[], Any] = lambda: None
+
+    def remember_orders(self, orders: Any) -> None:
+        self.calls.append(("remember_orders", " ".join(orders)))
+
+    def _takes(self, order: OrderRequest) -> None:
+        if order.reduce_only:
+            raise ConstraintViolation("no reduce_only here", field="reduce_only")
+
+    async def submit(self, order: OrderRequest) -> OrderAck:
+        self.calls.append(("submit", order.client_order_id))
+        self._takes(order)
+        return await super().submit(order)
+
+    async def cancel(self, client_order_id: str) -> None:
+        self.calls.append(("cancel", client_order_id))
+        await super().cancel(client_order_id)
+
+
+class CheckingDesk(Desk):
+    """The same venue, and it says so before the order counts as sent."""
+
+    async def check_order(self, order: OrderRequest) -> None:
+        self.calls.append(("check_order", order.client_order_id))
+        found = self.during()
+        if asyncio.iscoroutine(found):
+            await found
+        self._takes(order)
+
+    async def check_cancel(self, client_order_id: str) -> None:
+        self.calls.append(("check_cancel", client_order_id))
+        found = self.during()
+        if asyncio.iscoroutine(found):
+            await found
+        if client_order_id not in [row.client_order_id for row in await self.open_orders()]:
+            raise UnknownOrderState("no such open order", client_order_id=client_order_id)
+
+
+LIMIT = {**BUY, "client_order_id": "l1", "type": "LIMIT", "limit_price": "20000"}
+REDUCE = {**LIMIT, "client_order_id": "r-1", "reduce_only": True}
+
+
+async def desk(
+    tmp_path: Path, store: MemoryStore, clock: Clock, cls: type[Desk], **limits: Any
+) -> tuple[ConnectorService, Any]:
+    svc = make(tmp_path, store, clock, {"fake": cls})
+    await ready(svc, **{"max_order_value": "1000", **limits})
+    venue(svc).calls.clear()
+    return svc, venue(svc)
+
+
+def failed(result: dict[str, Any]) -> dict[str, str]:
+    return {row["name"]: row["detail"] for row in result["risk"]["checks"] if not row["ok"]}
+
+
+@sync
+async def test_a_connector_without_the_methods_is_called_as_before(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    """The calls, the answers and the audit of today: what it refuses in ``submit`` is sent."""
+    svc, asked = await desk(tmp_path, store, clock, Desk, max_orders_per_day=2)
+    dry = await svc.submit("fake:main", REDUCE)
+    assert (dry["would_submit"], failed(dry)) == (True, {})
+    assert "venue_rules" not in [row["name"] for row in dry["risk"]["checks"]]
+    assert asked.calls == []
+    with pytest.raises(ConstraintViolation, match="no reduce_only here"):
+        await svc.submit("fake:main", REDUCE, dry_run=False)
+    with pytest.raises(UnknownOrderState):
+        await svc.submit("fake:main", REDUCE, dry_run=False)
+    sent = await svc.submit("fake:main", LIMIT, dry_run=False)
+    assert "venue_rules" not in [row["name"] for row in sent["risk"]["checks"]]
+    with pytest.raises(ConstraintViolation, match="max_orders_per_day"):  # both count
+        await svc.submit("fake:main", {**LIMIT, "client_order_id": "l2"}, dry_run=False)
+    await svc.cancel("fake:main", "l1")
+    with pytest.raises(UnknownOrderState):
+        await svc.cancel("fake:main", "l1")
+    names = ("remember_orders", "l1")
+    assert asked.calls == [
+        ("submit", "r-1"),
+        ("submit", "l1"),
+        names,
+        ("cancel", "l1"),
+        names,
+        ("cancel", "l1"),
+    ]
+    assert [(row["action"], row["client_order_id"], row["sent"]) for row in audit_rows(svc)] == [
+        ("submit", "r-1", False),
+        ("submit", "r-1", True),
+        ("submit", "r-1", False),
+        ("submit", "l1", True),
+        ("submit", "l2", False),
+        ("cancel", "l1", True),
+        ("cancel", "l1", True),
+    ]
+
+
+@sync
+async def test_an_order_that_the_check_refuses_is_not_sent_and_its_id_stays_free(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc, asked = await desk(tmp_path, store, clock, CheckingDesk, max_orders_per_day=1)
+    for _ in range(2):
+        with pytest.raises(ConstraintViolation, match="no reduce_only here"):
+            await svc.submit("fake:main", REDUCE, dry_run=False)
+    assert asked.calls == [("check_order", "r-1")] * 2
+    assert [row["sent"] for row in audit_rows(svc)] == [False, False]
+    assert not svc.send_journal("fake:main").path.exists()
+    good = await svc.submit("fake:main", {**LIMIT, "client_order_id": "r-1"}, dry_run=False)
+    assert {"name": "venue_rules", "ok": True} in [
+        {"name": row["name"], "ok": row["ok"]} for row in good["risk"]["checks"]
+    ]
+    assert asked.calls[2:] == [("check_order", "r-1"), ("submit", "r-1")]
+    assert audit_rows(svc)[-1]["sent"] is True
+
+
+@sync
+async def test_an_order_over_a_cap_is_not_checked(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc, asked = await desk(tmp_path, store, clock, CheckingDesk, max_order_value="100")
+    with pytest.raises(ConstraintViolation):
+        await svc.submit("fake:main", LIMIT, dry_run=False)
+    assert asked.calls == []
+
+
+@pytest.mark.parametrize("action", ["submit", "cancel"])
+def test_a_halt_set_while_the_check_runs_stops_the_order(
+    tmp_path: Path, store: MemoryStore, clock: Clock, action: str
+) -> None:
+    """A submit stops. A cancel does not: a halted account may take its orders back (C7)."""
+
+    async def run() -> None:
+        svc, asked = await desk(tmp_path, store, clock, CheckingDesk)
+        if action == "cancel":
+            await svc.submit("fake:main", LIMIT, dry_run=False)
+        # As another process writes it: this one holds the lock of the account.
+        asked.during = svc.halt_path(service_module.AccountRef.parse("fake:main")).touch
+        if action == "cancel":
+            await svc.cancel("fake:main", "l1")
+            assert audit_rows(svc)[-1]["sent"] is True
+            return
+        with pytest.raises(AccountHalted):
+            await svc.submit("fake:main", LIMIT, dry_run=False)
+        assert asked.calls == [("check_order", "l1")]
+        (row,) = audit_rows(svc)
+        assert (row["sent"], row["error"]["code"]) == (False, "CONNECTOR_HALTED")
+        assert not svc.send_journal("fake:main").path.exists()
+
+    asyncio.run(run())
+
+
+@sync
+async def test_a_repeat_gets_the_first_answer_and_runs_no_check(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc, asked = await desk(tmp_path, store, clock, CheckingDesk)
+    first = await svc.submit("fake:main", LIMIT, dry_run=False)
+    asked.calls.clear()
+    again = await svc.submit("fake:main", LIMIT, dry_run=False)
+    assert again["ack"] == {**first["ack"], "duplicate": True}
+    dry = await svc.submit("fake:main", LIMIT)
+    assert dry["ack"] == again["ack"]
+    assert (dry["would_submit"], list(failed(dry))) == (False, ["order_id"])
+    other = await svc.submit("fake:main", {**LIMIT, "qty": "0.02"})
+    assert (other["would_submit"], list(failed(other))) == (False, ["order_id"])
+    assert failed(other)["order_id"].startswith("ORDER_DUPLICATE")
+    assert "ack" not in other
+    assert asked.calls == []
+    assert await writes(svc) == 1
+
+
+@sync
+async def test_a_dry_run_says_what_the_check_refuses(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc, asked = await desk(tmp_path, store, clock, CheckingDesk)
+    dry = await svc.submit("fake:main", REDUCE)
+    assert (dry["would_submit"], failed(dry)) == (False, {"venue_rules": "no reduce_only here"})
+    assert (await svc.submit("fake:main", LIMIT))["would_submit"] is True
+    assert asked.calls == [("check_order", "r-1"), ("check_order", "l1")]
+
+    def lost() -> None:
+        raise VenueUnavailable("no answer")
+
+    asked.during = lost
+    with pytest.raises(VenueUnavailable):  # as the reads of a dry run
+        await svc.submit("fake:main", LIMIT)
+    assert [row["sent"] for row in audit_rows(svc)] == [False] * 3
+
+
+@sync
+async def test_the_check_of_a_cancel_runs_after_the_names_and_before_the_cancel(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc, asked = await desk(tmp_path, store, clock, CheckingDesk)
+    await svc.submit("fake:main", LIMIT, dry_run=False)
+    asked.calls.clear()
+    await svc.cancel("fake:main", "l1")
+    with pytest.raises(UnknownOrderState, match="no such open order"):
+        await svc.cancel("fake:main", "l1")
+    names = ("remember_orders", "l1")
+    check = ("check_cancel", "l1")
+    assert asked.calls == [names, check, ("cancel", "l1"), names, check]
+    assert [row["sent"] for row in audit_rows(svc)] == [True, True, False]
+
+
+@pytest.mark.parametrize("action", ["submit", "cancel"])
+def test_an_interruption_of_the_check_says_that_nothing_was_sent(
+    tmp_path: Path, store: MemoryStore, clock: Clock, action: str
+) -> None:
+    async def run() -> None:
+        svc, asked = await desk(tmp_path, store, clock, CheckingDesk)
+        if action == "cancel":
+            await svc.submit("fake:main", LIMIT, dry_run=False)
+        entered = asyncio.Event()
+
+        async def stuck() -> None:
+            entered.set()
+            await asyncio.Event().wait()
+
+        asked.during = stuck
+        call = (
+            svc.submit("fake:main", LIMIT, dry_run=False)
+            if action == "submit"
+            else svc.cancel("fake:main", "l1")
+        )
+        await _cancel_when(asyncio.create_task(call), entered.is_set)
+        row = audit_rows(svc)[-1]
+        assert (row["action"], row["sent"], row["error"]["code"]) == (
+            action,
+            False,
+            "ORDER_UNKNOWN",
+        )
+        assert "before anything left. Nothing was sent." in row["error"]["message"]
+
+    asyncio.run(run())
