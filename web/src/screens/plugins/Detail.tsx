@@ -11,7 +11,7 @@ import { permissionText, stripText, type Job } from "./change";
 import { entryLines, InstallMethod, type InstallLines } from "./InstallMethod";
 import type { PluginsAddress } from "./address";
 import { CardActions } from "./Market";
-import { actionFor, compareVersions, familyOf, hasYanked, isClickable, newestFirst, ownerOf, shortCommit, slugOf, statusOf, versionChoices, type ItemStatus, type Offer, type VersionChoice } from "./model";
+import { actionFor, compareVersions, familyOf, hasYanked, isClickable, newestFirst, NO_TERMINAL, ownerOf, shortCommit, slugOf, statusOf, versionChoices, type ItemStatus, type Offer, type VersionChoice } from "./model";
 import { addedTo, addsText } from "./news";
 import { PAIR_FIRST } from "./pairing";
 import type { PluginsContext } from "./Plugins";
@@ -131,7 +131,7 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
         <Columns
           ratio="2:1"
           // Another version is another README: the key asks for it again and drops an answer that comes late.
-          main={<About key={row.version} {...props} name={name} version={row.version} lines={entryLines(item, row.version, offer)} clickable={clickable} />}
+          main={<About key={row.version} {...props} name={name} version={row.version} lines={entryLines(item, row.version, offer)} clickable={clickable} why={market && offer.state === "command" && offer.reason === NO_TERMINAL ? offer.reason : null} />}
           side={
             market ? (
               <Stack gap={4}>
@@ -152,7 +152,7 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
 }
 
 /** The left column: what one version of the item is, in the words and the pictures of its author. */
-function About({ item, context, api, now, name, version, lines, clickable, market }: Omit<DetailProps, "version"> & { item: CatalogItem; name: string; version: string; lines: InstallLines; clickable: boolean }) {
+function About({ item, context, api, now, name, version, lines, clickable, why, market }: Omit<DetailProps, "version"> & { item: CatalogItem; name: string; version: string; lines: InstallLines; clickable: boolean; why: string | null }) {
   const entry = useResource((signal) => api.entry(item.id, { version, signal }), { now });
   const [shot, setShot] = useState(0);
   const [open, setOpen] = useState(false);
@@ -197,7 +197,7 @@ function About({ item, context, api, now, name, version, lines, clickable, marke
       {pluginKindOf(item) === "profile" ? <ProfileFacts item={item} read={api.profiles} now={now} /> : null}
       <Stack gap={2}>
         <Heading level={2}>How to install</Heading>
-        <InstallMethod lines={lines} clickable={clickable} copied={context.copied} onCopy={context.onCopy} />
+        <InstallMethod lines={lines} clickable={clickable} why={why} copied={context.copied} onCopy={context.onCopy} />
       </Stack>
       {logged ? (
         <Stack gap={2}>

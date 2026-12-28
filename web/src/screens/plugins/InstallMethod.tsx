@@ -85,11 +85,13 @@ export interface InstallMethodProps {
   lines: InstallLines;
   /** The page's Install button runs the same command; false: only a terminal does. */
   clickable: boolean;
+  /** Why only a terminal runs it, where nothing beside this says so. */
+  why?: string | null | undefined;
   copied: string | null;
   onCopy: (text: string) => void;
 }
 
-export function InstallMethod({ lines, clickable, copied, onCopy }: InstallMethodProps) {
+export function InstallMethod({ lines, clickable, why, copied, onCopy }: InstallMethodProps) {
   return (
     <section className={css.method} aria-label="How to install">
       {lines.refusal ? (
@@ -100,7 +102,7 @@ export function InstallMethod({ lines, clickable, copied, onCopy }: InstallMetho
       ) : null}
       <div className={css.part}>
         <h3 className={css.heading}>Command line</h3>
-        <p className={css.note}>{clickable ? "The Install button runs this same command." : "Run it in a terminal on the PC that runs vth."}</p>
+        <p className={css.note}>{clickable ? "The Install button runs this same command." : (why ?? "Run it in a terminal on the PC that runs vth.")}</p>
         <CopyCode label="Install command" value={lines.cli} wrap copied={copied === lines.cli} onCopy={() => onCopy(lines.cli)} />
       </div>
       {lines.manual.length > 0 ? (
