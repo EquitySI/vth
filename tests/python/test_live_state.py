@@ -11,6 +11,7 @@ import itertools
 import json
 import os
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -89,7 +90,7 @@ TABLE: list[tuple[tuple[Any, ...], tuple[str, str | None, bool]]] = [
     ((("stopped", "ended"), _ANY, True, _ANY, _ANY), ("stopping", None, False)),
     # Nobody holds the lock.
     ((("running",), _ANY, False, _ANY, True), ("waiting", "RESTART", False)),
-    ((("running",), _ANY, False, _ANY, False), ("stopped", None, True)),
+    ((("running",), _ANY, False, _ANY, False), ("waiting", "RESTART", True)),
     ((("stopped", "ended"), _ANY, False, _ANY, _ANY), ("stopped", None, False)),
     ((("none",), ("none",), False, _ANY, _ANY), ("none", None, False)),
     ((("none",), ("stopped",), False, _ANY, _ANY), ("stopped", None, False)),
@@ -196,6 +197,61 @@ def test_a_wait_and_an_end_reach_the_view(home: Path, held: bool) -> None:
     assert want.crashed(1, NOW + timedelta(minutes=3))
     wait = base.status(config, KEY, supervised=True)["wait"]
     assert (wait["reason"], wait["since"]) == ("RESTART", "2026-01-01T10:03:00Z")
+
+
+def test_a_session_without_a_process_says_what_brings_it_back(home: Path) -> None:
+    """With a server that supervises the home, and without one: then the words hold the command
+    that starts the same session. ``status`` finds the server by its lock."""
+    config = load_settings({"VT_HOME": str(home)})
+    options = replace(OPTIONS, max_order_value=1500.5, max_orders_per_bar=7, dataset="my feed")
+    want_of(home).ask_running(options, PLAN, "user")
+    alone = base.status(config, KEY, clock=lambda: NOW)
+    assert alone["wait"] == {
+        "reason": "RESTART",
+        "since": AT,
+        "next_try": None,
+        "message": "The process of the session is gone. It comes back when vth serve runs. Start "
+        "vth serve, or run: vth live start binance-demo:main --alpha steady --dataset 'my feed' "
+        "--max-order-value 1500.5 --max-orders-per-bar 7",
+    }
+    assert (alone["state"], alone["needs_restart"], alone["stop"]) == ("waiting", True, None)
+    server = FileLock(home / "connectors" / "live-supervisor.lock")
+    assert server.try_acquire()
+    seen = base.status(config, KEY, clock=lambda: NOW)
+    server.release()
+    assert (seen["state"], seen["needs_restart"]) == ("waiting", False)
+    assert seen["wait"]["message"] == (
+        "The process of the session is gone. It is started again by itself."
+    )
+    state = {**_stored("running"), "bar": {"at": AT, "state": "deciding", "reason": None}}
+    files_of(home).write(state)
+    cut = base.status(config, KEY, clock=lambda: NOW)["wait"]["message"]
+    assert cut.endswith(f"It was deciding bar {AT}: that bar is not decided again. "
+                        f"Check 'vth connectors orders {KEY}'.")  # fmt: skip
+
+
+@pytest.mark.parametrize("supervised", [False, True])
+def test_a_session_in_front_does_not_wait_for_a_comeback(home: Path, supervised: bool) -> None:
+    config = load_settings({"VT_HOME": str(home)})
+    want = want_of(home)
+    made = want.ask_running(OPTIONS, PLAN, "user", foreground=True)
+    assert made.get("foreground") is True and want.read() == made
+    assert "foreground" not in want.ask_running(
+        OPTIONS, PLAN, "user"
+    )  # a later one is not in front
+    want.ask_running(OPTIONS, PLAN, "user", foreground=True)
+    seen = base.status(config, KEY, supervised=supervised, clock=lambda: NOW)
+    assert (seen["state"], seen["wait"], seen["needs_restart"]) == ("stopped", None, True)
+    assert seen["stop"]["code"] == "LIVE_SESSION_INTERRUPTED"
+    assert "start it again" in seen["stop"]["message"]
+
+
+@pytest.mark.parametrize("value", [False, None, 1, "yes"])
+def test_a_request_with_another_mark_is_not_read(home: Path, value: Any) -> None:
+    want = want_of(home)
+    made = want.ask_running(OPTIONS, PLAN, "user")
+    want.path.write_text(json.dumps({**made, "foreground": value}))
+    assert refused(want.read) == "LIVE_SESSION_STATE"
 
 
 def test_a_state_file_from_before_this_change_reads_with_the_new_keys_empty(home: Path) -> None:

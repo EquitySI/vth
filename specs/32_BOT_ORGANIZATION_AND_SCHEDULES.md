@@ -1628,7 +1628,10 @@ class Child(Protocol):
 `repair()`: for each runs file whose last line for a run id is `running` while
 `locks/run-<bot>.lock` is free (checked by `try_acquire` then `release`), append a final line
 `failed` with `{"code": "SCHEDULE_INTERRUPTED", "message": "the run stopped before it finished
-(the scheduler or the computer stopped)"}` and `finished_at = now`. A run with a `job_id` is
+(the scheduler or the computer stopped)"}` and `finished_at = now`. When `vth serve` starts again and
+finds such a run, it raises one alert `run_failed` for it, with the subject "<bot>: a scheduled run did
+not finish" ([Spec 30](30_MOBILE_REMOTE.md) section 14.5); a run whose due time was not moved on yet
+never began and raises none. The run is not started again. A run with a `job_id` is
 skipped: its worker may still run it, and the recovery of dispatched jobs ends it (8.12).
 
 ### 8.8 What a scheduled turn may do
@@ -1722,6 +1725,12 @@ the outcome into the final line. Steps:
    the `secret_out` names held before the run are replaced by `[secret]`, longest first. Mode
    `0600`; each bot keeps the logs of its newest 200 runs (`run_logs.prune`, by modification
    time).
+10. **The alert of a command run**, here or on a worker (8.12). A run that ends `failed` or `timeout`, or in
+    which an order command was refused or failed, raises one alert `run_failed` with the bot, the schedule
+    and the error code, also when the command itself ended well after the refusal. The subject is
+    "<bot>: a scheduled command failed" or "<bot>: a scheduled order was refused"
+    ([Spec 30](30_MOBILE_REMOTE.md) section 14.5). A cancelled or skipped run raises none, and neither does
+    a sign-in that waits for a code: its `needs_sign_in` tells it.
 
 ### 8.12 A command run on a worker (`services/dispatch/command_run.py`, D-144)
 

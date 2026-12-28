@@ -126,6 +126,15 @@ def exits(code: int) -> Callable[[str], list[str]]:
     return lambda key: [sys.executable, "-c", f"raise SystemExit({code})"]
 
 
+class Gone:
+    """A process that ended before anybody looked."""
+
+    pid = 4711
+
+    def wait(self) -> int:
+        return 0
+
+
 def processes(home: Path) -> list[psutil.Process]:
     """The living processes that run in ``home``: only a session's process does."""
     found = []
@@ -261,7 +270,7 @@ def test_liv_r6_only_a_person_or_a_final_end_clears_the_request(events: list[str
             after = want_of(world)
             if event in ("signal", "crash"):
                 assert after == before and before["wanted"] == "running"
-                assert world.status()["stop"]["code"] == "LIVE_SESSION_INTERRUPTED"
+                assert world.status()["wait"]["reason"] == "RESTART"
                 assert world.status()["needs_restart"] is True
             else:
                 code = {"halt": "LIVE_SESSION_HALTED", "error": "LIVE_SESSION_ERROR"}.get(
@@ -440,8 +449,8 @@ def test_the_real_command_line_starts_a_process_that_a_signal_ends(
     until(lambda: not world.files.locked())
     assert want_of(world) == before and before["wanted"] == "running"
     code, out = vth("live", "status", KEY)
-    assert (out["data"]["state"], out["data"]["needs_restart"]) == ("stopped", True)
-    assert out["data"]["stop"]["code"] == "LIVE_SESSION_INTERRUPTED"
+    assert (out["data"]["state"], out["data"]["needs_restart"]) == ("waiting", True)
+    assert out["data"]["wait"]["reason"] == "RESTART" and out["data"]["stop"] is None
     code, out = vth("live", "stop", KEY)
     assert (code, out["data"]["wanted"], out["data"]["needs_restart"]) == (0, False, False)
     log = live_process.log_path(world.home, REF)
@@ -595,6 +604,7 @@ def test_a_session_in_front_ends_as_before_and_clears_its_request(
     thread.start()
     world.until(lambda: bool(world.events) or bool(found))
     assert (world.status()["state"], world.status()["wanted"]) == ("running", True)
+    assert want_of(world).get("foreground") is True
     world.tick(1)
     world.until(lambda: world.events[-1][1]["bar"] is not None and world.orders() == 1)
     world.until(lambda: world.events[-1][1]["bar"]["state"] == "done")
@@ -680,6 +690,13 @@ def test_the_packaged_app_runs_the_process_through_its_own_command(
     assert words == [sys.executable, "live", "start", KEY, "--foreground"]
     assert env[live_process.MARK] == "1"
     assert live_process.MARK not in live_process.child_env(world.settings)
+    # A comeback has a mark of its own, which is one for the packaged app too.
+    spawned: list[Any] = []
+    monkeypatch.setattr(live_process, "_spawn", lambda *args: spawned.append(args) or Gone())
+    assert live_process.come_back(world.settings, KEY) == 4711
+    (command, _, more) = spawned[0]
+    assert command == live_process.child_command(KEY)
+    assert more == {live_process.MARK: live_process.COMEBACK} and live_process.COMEBACK != "1"
     done = subprocess.run(
         [sys.executable, "-m", "vector_trading.cli.main", *words[1:]],
         env=env, cwd=ROOT, capture_output=True, timeout=100, check=False,

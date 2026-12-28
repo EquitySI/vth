@@ -11,6 +11,9 @@ chat turn, the terminal or the server that started it is gone.
   that started it.
 - LIV-R20: each wait, return and stop of a session tells the person once (``live_alerts``).
 
+``live_supervisor`` starts the same process again when it is gone (:func:`come_back`): it then goes
+on with the standing request as it is.
+
 A runner asks before every bar and every send whether its own request still says ``running``, so
 a stop also holds for a runner that is only just starting.
 """
@@ -57,12 +60,14 @@ from vector_trading.services.live_session_base import (
 from vector_trading.services.live_want import OPTIONS, Want
 from vector_trading.services.settings import Settings, load_settings
 
-__all__ = ["child_env", "foreground", "main", "no_feed", "run", "start", "stop"]
+__all__ = ["child_env", "come_back", "foreground", "main", "no_feed", "run", "start", "stop"]
 
 #: How long ``live start`` waits until the process runs the session, in seconds.
 START_WAIT: Final = 15.0
 #: The packaged app has no ``python -m``: it runs ``live start`` itself, with this name set.
 MARK: Final = "VT_LIVE_PROCESS"
+#: The value of that name when the process goes on with a session whose process is gone.
+COMEBACK: Final = "comeback"
 #: The exit code of a process that found another runner of the account.
 _EXIT_RUNNING: Final = 3
 _LOCK_WAIT: Final = 1.0
@@ -100,7 +105,9 @@ def child_command(key: str) -> list[str]:
     return [sys.executable, "-P", "-m", "vector_trading.services.live_process", key]
 
 
-def _spawn(command: Sequence[str], settings: Settings) -> subprocess.Popen[bytes]:
+def _spawn(
+    command: Sequence[str], settings: Settings, more: Mapping[str, str] | None = None
+) -> subprocess.Popen[bytes]:
     """Start the process in a session of its own, without a terminal."""
     options: dict[str, Any] = {}
     if sys.platform == "win32":
@@ -113,11 +120,27 @@ def _spawn(command: Sequence[str], settings: Settings) -> subprocess.Popen[bytes
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        env=child_env(settings),
+        env={**child_env(settings), **(more or {})},
         cwd=settings.home,
         close_fds=True,
         **options,
     )
+
+
+def _reap(child: subprocess.Popen[bytes]) -> None:
+    """A server that started it lives on: somebody must take the exit code of the process."""
+    threading.Thread(target=child.wait, name="vt-live-reap", daemon=True).start()
+
+
+def come_back(settings: Settings, key: str) -> int:
+    """Start the process of a session whose process is gone; its process id.
+
+    It checks everything again, runs exactly what the request holds and sends no order again. It
+    leaves when the request does not say ``running`` once it holds the runner lock (LIV-R18).
+    """
+    child = _spawn(child_command(key), settings, {MARK: COMEBACK})
+    _reap(child)
+    return child.pid
 
 
 class _LogFile(RotatingFileHandler):
@@ -197,10 +220,12 @@ def run(
     *,
     cancel: Any,
     clock: Callable[[], datetime] = utc_now,
+    comeback: bool = False,
 ) -> int:
     """Run the session of the standing request until it ends; return the exit code.
 
     ``cancel`` is what a signal sets. It ends the runner and leaves the request (LIV-R6).
+    ``comeback``: its process is gone, and this one goes on with it.
     """
     ref = AccountRef.parse(key)
     want, files = Want(settings.home, ref, clock=clock), Files(settings.home, ref)
@@ -245,6 +270,7 @@ def run(
                 actor=request["by"],
                 gone=lambda: not _wanted(want, rev),
                 clock=clock,
+                comeback=comeback,
                 on_change=_alerts(settings, ref, clock, lambda: _stop_wanted(want, files, rev)),
             )
         except VectorTradingError as exc:
@@ -280,7 +306,8 @@ def main(
         from vector_trading.cli.commands.live import demo_service  # it reads VT_CONNECTORS_*
 
         connect = demo_service(settings)
-    return run(settings, key, connect, cancel=cancel, clock=clock)
+    comeback = os.environ.get(MARK) == COMEBACK
+    return run(settings, key, connect, cancel=cancel, clock=clock, comeback=comeback)
 
 
 # -- the start -------------------------------------------------------------------------------------
@@ -344,6 +371,7 @@ class _Request:
         actor: str,
         cancel: Any,
         clock: Callable[[], datetime],
+        foreground: bool = False,
     ) -> None:
         self.settings, self.options, self.actor, self.clock = settings, options, actor, clock
         _check_options(settings, options, cancel)
@@ -366,7 +394,8 @@ class _Request:
             before = self.want.read()
             plan = check.plan()
             self.session = (self.files.read() or {}).get("session")
-            self.rev = self.want.ask_running(options, plan, actor)["rev"]
+            asked = self.want.ask_running(options, plan, actor, foreground=foreground)
+            self.rev = asked["rev"]
             if self.rev != (0 if before is None else before["rev"]) + 1:
                 # Somebody asked for a stop while the checks ran, and a stop wins.
                 self.want.ask_stopped(self.rev, actor)
@@ -406,11 +435,10 @@ def start(
             raise request.withdraw(
                 ERROR, f"the process of the session could not be started ({type(exc).__name__})."
             ) from exc
-        # A server that started it lives on: somebody must take the exit code of the process.
         try:
             _until_it_runs(request, child, cancel, wait)
         finally:
-            threading.Thread(target=child.wait, name="vt-live-reap", daemon=True).start()
+            _reap(child)
     except BaseException:
         request.withdraw(ERROR, _BROKEN_OFF)
         raise
@@ -476,8 +504,9 @@ def foreground(
     clock: Callable[[], datetime] = utc_now,
 ) -> dict[str, Any]:
     """Run the session in this process. Its end is the end of the command a person looks at, so
-    each end that the process lives to see clears the request, also ``Ctrl-C``."""
-    request = _Request(settings, options, connect, actor, cancel, clock)
+    each end that the process lives to see clears the request, also ``Ctrl-C``. The request says
+    that it runs in front: a session whose terminal is gone does not come back by itself."""
+    request = _Request(settings, options, connect, actor, cancel, clock, foreground=True)
 
     def told(name: str, payload: dict[str, Any]) -> None:
         if name == "session":

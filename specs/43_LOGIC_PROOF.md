@@ -20,9 +20,9 @@ look for the case nobody thought of.
 | Lean 4 proof | a model of the code keeps the rule for **every** input | `proofs/lean/Exec/`, `Caps/` |
 | Shared cases | the model and the real code give the same answer to 200,000 fresh cases, so the proof is about this code | `tests/logic/exec_cases.py`, `exec_adapter.py`, `caps_cases.py`, `proofs/lean/Main.lean` |
 | Saved answers | 500 cases of each kind with the answers of the proved model, compared with the code in every `pytest` run, without Lean | `tests/logic/saved/exec.jsonl`, `caps.jsonl` |
-| TLA+ model | a model of the run keeps the rule in **every** order of its steps, crashes, refusals and reruns, in a small and a larger world | `proofs/tla/Exec.tla`, `ExecRules.tla`; `LiveSession.tla`; `Send.tla` |
-| Recorded runs | the model accepts what the real code did, 49 runs of the execution runtime, 37 of the live session and 40 of the send of an order, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla`; `tests/logic/live_world.py`, `proofs/tla/LiveSessionRun.tla`; `tests/logic/send_record.py`, `proofs/tla/SendRun.tla` |
-| Saved runs | these runs, compared with the code in every `pytest` run, without a TLA+ checker | `tests/logic/saved/exec_run/`, `live_session/`, `send/` |
+| TLA+ model | a model of the run keeps the rule in **every** order of its steps, crashes, refusals and reruns, in a small and a larger world | `proofs/tla/Exec.tla`, `ExecRules.tla`; `LiveSession.tla`; `LiveComeback.tla`; `Send.tla` |
+| Recorded runs | the model accepts what the real code did, 49 runs of the execution runtime, 37 of the live session, 31 of its comeback and 40 of the send of an order, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla`; `tests/logic/live_world.py`, `proofs/tla/LiveSessionRun.tla`; `tests/logic/comeback_world.py`, `proofs/tla/LiveComebackRun.tla`; `tests/logic/send_record.py`, `proofs/tla/SendRun.tla` |
+| Saved runs | these runs, compared with the code in every `pytest` run, without a TLA+ checker | `tests/logic/saved/exec_run/`, `live_session/`, `live_comeback/`, `send/` |
 | Property test in Rust | the same for the money rules of the core, over the numbers of one file | `crates/vt-core/tests/logic_*.rs`, `vector_trading/extensions/logic/ranges.json` |
 | Planted faults | a deliberate mistake in the code is noticed, at least one per rule that holds | `faults` in both manifests |
 
@@ -279,12 +279,14 @@ weight to 0; fills at another price than that of the decision; infinite weights 
 | `LIV-R14` | A `client_order_id` is handed to the venue at most once, over every wait, crash and comeback. |
 | `LIV-R15` | Only reads are repeated, and only before the bar is claimed. After a wait a bar is decided only when it is the newest and at most two intervals old. |
 | `LIV-R16` | One account has one runner, however it was started, and the runner outlives the process that started it. |
+| `LIV-R17` | A session comes back only while its request says `running` and it crashed fewer than 5 times in 60 minutes. |
+| `LIV-R18` | After `live stop` has answered, no runner of that request sends anything, also when a comeback was under way. |
 | `LIV-R19` | Without a live sign-in nothing is sent. The session waits, and goes on after the person signed in. |
 | `LIV-R20` | Each change to waiting, back or stopped tells the person once. |
 
 The code is that of [Spec 33](33_LIVE_CONNECTORS.md) sections 14.8 and 14.9. The tests of LIV-R6 and LIV-R16 are in
-`tests/cli/test_live_process.py`, that of LIV-R20 in `tests/python/test_live_alerts.py`, the others in
-`tests/logic/test_live_session_rules.py`.
+`tests/cli/test_live_process.py`, those of LIV-R17 and LIV-R18 in `tests/logic/test_live_comeback_rules.py`, that of
+LIV-R20 in `tests/python/test_live_alerts.py`, the others in `tests/logic/test_live_session_rules.py`.
 
 LIV-R20 draws the story of one session: waits of every reason and length, returns, restarts and an end, asked for or
 not, with a look at the clock at any moment between them. The real alert store then holds exactly the alerts that the
@@ -310,7 +312,27 @@ one 3 of each. The sign-in, the feed and the age of a bar are not part of it.
 - LIV-R6 runs real sessions in threads, with real time: a case takes about 0.4 s, so the gate draws 500 cases for it
   and not 100,000. LIV-R16 is one story with real processes.
 
-Not covered: a real venue; a wait of hours in real time; a power cut, after which a disk can lack what was synced; a
+**The comeback.** `tests/logic/comeback_world.py` runs the real supervisor for LIV-R17 and LIV-R18 with the real
+request, its note of the last start, the locks and the alert store. A case of LIV-R17 is a long history: processes
+that die, hang or come up late, servers that are killed at any write and followed by another one, stops, starts,
+final ends and damaged files. After each step the starts are compared with the deaths that really happened, and at
+the end a session that is still wanted must be back. A case of LIV-R18 puts the real process of a session on the
+world above: it dies, the supervisor starts it again, and a person asks for a stop at a drawn call of a port. One
+more test puts that stop before every line of code that a comeback runs. An order whose last look came before the
+stop is on its way, as in LIV-R2, and is the only one allowed after it.
+
+`proofs/tla/LiveComeback.tla` holds both rules over every order of the steps of a server, the processes and a
+person, with deaths of both: 6 processes and 3 bad things, then 7 and 4. It found that a server killed between
+the start of a process and the note of it left that process out of the count; the next server now writes the note.
+The pauses are not in the model: there a start may come at any moment after its crash, and the property test
+checks the time.
+
+- `LOGIC_CASES` is 20,000 for these two, not 100,000: a case is a whole history on real files.
+- Real processes that are killed, and a real server, are in `tests/api/test_live_supervisor.py`, outside the gate.
+
+Not covered: a runner that holds its lock and hangs, which nobody kills; a server killed between a start and its
+note while that process and the next one both take longer than a pause to come up, where one death is not
+counted; a real venue; a wait of hours in real time; a power cut, after which a disk can lack what was synced; a
 PC that sleeps in the middle of a request; and a change of the account file between the last look and the send.
 
 ### 3.12 The limits of a live account
@@ -478,7 +500,7 @@ reference, which needs Java.
    worker, and the gate would call the rule broken. The time limits of the gate stay as they are.
 8. The gate runs up to six suites at once, and a suite ends with its slowest worker. A pytest-xdist worker
    holds the test it runs and the next one, and no other worker takes that one over. So the suites of
-   `ORD`, `SEND` and `LIV-R10` to `LIV-R19`, where a few tests take nearly all the time, have
+   `ORD`, `SEND` and `LIV-R10` to `LIV-R19`, those of the comeback too, where a few tests take nearly all the time, have
    `--maxschedchunk=1`, which hands out one test at a time, and their files keep short tests between two
    long ones.
    A test that writes a home for each case keeps it in memory (`/dev/shm`), because the store waits for
@@ -486,7 +508,7 @@ reference, which needs Java.
    temporary folder gets that from its command: `TMPDIR=/dev/shm` for `tests/cli/test_live_process.py`.
    Where there is no `/dev/shm`, Python takes its usual temporary folder.
 9. A test that is too long for one worker runs in parts (`@every(..., parts=2)`), as those of LIV-R10,
-   LIV-R14, LIV-R15 and LIV-R19 do. Each part draws from a seed of its own, and together they are all the
+   LIV-R14, LIV-R15 and LIV-R17 to LIV-R19 do. Each part draws from a seed of its own, and together they are all the
    cases of the rule. A part that fails prints the command that repeats it, with its `LOGIC_SEED`. A part that
    holds passes only when every other part is in the run too; else it is skipped, and the gate says that the
    rule is not proved.

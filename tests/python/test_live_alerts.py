@@ -788,4 +788,4 @@ def test_a_signal_that_ends_a_process_is_told_and_a_dead_store_does_not_hold_it(
         process.send_signal(signal.SIGTERM)
         until(lambda: not processes.processes(shared.home), 40)
         conn.execute("ROLLBACK")
-    assert shared.status()["state"] == "stopped" and unread(shared.home) == [item]
+    assert shared.status()["state"] == "waiting" and unread(shared.home) == [item]

@@ -4,6 +4,9 @@
 runs. It outlives the process of the session, a crash and a reboot. ``live start``, ``live stop``
 and a final end change ``wanted``; nothing else does. ``rev`` rises by one with each start or stop,
 so a runner or a supervisor that still holds an earlier request changes nothing.
+
+``foreground`` is there, and true, when the session runs in a terminal that a person holds
+(``live start --foreground``). Such a session never comes back by itself.
 """
 
 from __future__ import annotations
@@ -76,7 +79,9 @@ class Want:
             f"sent. Move the file away, then run 'vth live start {self._key}' again.",
         )
 
-    def ask_running(self, options: Options, plan: Plan, by: str) -> dict[str, Any]:
+    def ask_running(
+        self, options: Options, plan: Plan, by: str, *, foreground: bool = False
+    ) -> dict[str, Any]:
         """A start: a new request with this plan. Earlier crashes and ends do not count for it."""
         with self._held():
             before = self.read()
@@ -91,6 +96,7 @@ class Want:
                     "at": _iso(self._clock()),
                     "crashes": [],
                     "ended": None,
+                    **({"foreground": True} if foreground else {}),
                 }
             )
 
@@ -179,7 +185,8 @@ class Want:
 def _check(want: Any) -> None:
     """Raise unless ``want`` is a whole request. A session that runs has every limit."""
     crashes, ended = want["crashes"], want["ended"]
-    _need(set(want) == _KEYS and type(want["v"]) is int and want["v"] == 1)
+    _need(set(want) - {"foreground"} == _KEYS and type(want["v"]) is int and want["v"] == 1)
+    _need(want.get("foreground", True) is True)
     _need(want["wanted"] in ("running", "stopped"))
     _need(type(want["rev"]) is int and want["rev"] >= 1)
     _need(isinstance(want["by"], str) and isinstance(crashes, list))

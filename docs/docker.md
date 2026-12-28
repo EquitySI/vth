@@ -70,6 +70,14 @@ docker exec vth vth examples generate --force # run it again (the same inputs re
 VT_EXAMPLES=0 docker compose up -d            # no example at all (add it to compose.override.yaml to keep it off)
 ```
 
+## Live sessions
+
+A live session on a demo account ([docs/cli/15_live_session.md](cli/15_live_session.md)) is a process inside the
+container. When the container stops, its sessions stop with it. When it starts again, `vth serve` brings back each
+session that you did not stop: it settles the orders without an answer first, and sends no order a second time.
+Set `VT_CONNECTORS_KEY`, if you use it, for the container and not only in a `docker exec`: a session that comes back
+gets its variables from the server.
+
 ## Plugins in the image
 
 `scripts/bundled_plugins.json` names the plugins the image includes, one row for each: its `id`, its

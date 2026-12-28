@@ -186,6 +186,11 @@ at the shifted time; an ambiguous time in a fall-back gap fires once, at the ear
   to 2 more times within the same run, a few seconds apart. A turn that began is never started again.
   A try that did not start leaves no chat session.
 - A scheduled turn that could not start ends `failed` and raises one alert.
+- A run of a registered command that ends `failed` or `timeout`, or in which an order was refused or failed,
+  raises one alert, also when the command itself ended well. A cancelled or skipped run raises none. A sign-in
+  that waits for a code has its own alert.
+- A run that was cut off, because `vth serve` or the PC stopped, raises one alert when `vth serve` starts
+  again. vth does not run it again: look at what it did before you run it yourself.
 - Statuses: `active`, `paused`, `done` (a one-time schedule that fired), `bot-disabled` and
   `scheduler-paused` (the home's kill switch is on). Run statuses: `running`, `ok`, `failed`,
   `timeout`, `skipped`.

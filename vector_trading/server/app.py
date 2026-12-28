@@ -67,6 +67,7 @@ from vector_trading.services.export.sources import default_sources
 from vector_trading.services.export_keys import export_dir
 from vector_trading.services.follows import FollowSupervisor
 from vector_trading.services.jobs import JobManager
+from vector_trading.services.live_supervisor import LiveSupervisor
 from vector_trading.services.origins import (
     OAUTH_DISCOVERY_PREFIXES,
     CallerRules,
@@ -227,6 +228,7 @@ def create_app(
         replay: recovery.Replay | None = None
         watch: NodeWatch | None = None
         follows: FollowSupervisor | None = None
+        lives: LiveSupervisor | None = None
         if start_scheduler:
             scheduler_thread = SchedulerThread(cfg.home, host="serve")
             scheduler_thread.start()
@@ -239,6 +241,9 @@ def create_app(
                 # Every follow is off until a person turns it on: a fresh home starts no feed.
                 follows = FollowSupervisor(cfg, lambda name: sources.start_feed(ctx, name))
                 follows.start()
+                # A live session whose process is gone comes back; only one a person started.
+                lives = LiveSupervisor(cfg)
+                lives.start()
             # The 60 s check of Spec 30 section 14.5 runs with or without the scheduler.
             alert_check = AlertCheckThread(cfg.home, AlertStore(cfg.db_path, utc_now))
             alert_check.start()
@@ -257,6 +262,8 @@ def create_app(
             feed.stop()
             if follows is not None:  # before the jobs end: a feed it stops keeps its follow
                 await run_in_threadpool(follows.stop)
+            if lives is not None:  # the sessions themselves go on
+                await run_in_threadpool(lives.stop)
             if alert_check is not None:
                 alert_check.stop()
             if node_jobs is not None:

@@ -327,7 +327,8 @@ class World:
                     self._fork()
                 else:
                     try:
-                        self.stop = self.attempt()["stop"]
+                        self.attempt()
+                        self.stop = {}  # it ended; the state on disk says how
                     except Died:
                         self.dead = False
                 assert not self.spins, f"the session goes round, no time passes: {self.story}"
@@ -345,7 +346,7 @@ class World:
         if child == 0:
             code = 1
             try:
-                self.stop = self.attempt()["stop"]
+                self.attempt()
                 kept.write_bytes(pickle.dumps(self.book))
                 code = 0
             finally:

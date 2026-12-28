@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import sqlite3
 import time
 from collections.abc import Callable, Mapping
@@ -70,10 +71,12 @@ TIMEOUT: Final = "LIVE_SESSION_TIMEOUT"
 CLOCK: Final = "LIVE_SESSION_CLOCK"
 FAILING: Final = "LIVE_SESSION_FAILING"
 ERROR: Final = "LIVE_SESSION_ERROR"
-#: The session crashed too often to come back, and an order could not be settled (14.9). No
-#: command gives these two yet.
+#: The session crashed too often to come back, and an order could not be settled (14.9).
 CRASHING: Final = "LIVE_SESSION_CRASHING"
 UNSETTLED: Final = "LIVE_SESSION_UNSETTLED"
+
+#: Held by the one server that starts the sessions of a home again (``live_supervisor``).
+SUPERVISOR_LOCK: Final = "live-supervisor.lock"
 
 #: Why a session waits: ``wait.reason``.
 WAITS: Final = ("VENUE", "SIGN_IN", "SETTLING", "FEED", "RESTART")
@@ -99,7 +102,7 @@ _OWN_REASON: Final = re.compile(
     r"|DNSE (?:timed out|could not be reached|is unavailable|rate limit reached|rejected the order)"
     r"|DNSE returned no (?:stock balance|buying power)"
     r"|the venue call failed \(\w+\)"
-    r"|another process is sending or cancelling",
+    r"|another (?:process|call) is sending or cancelling",
     re.ASCII,
 )
 
@@ -288,17 +291,22 @@ class Files:
         return True
 
     def locked(self) -> bool:
-        """Whether a runner holds the lock. Two looks, so another reader's look is not one."""
-        for last in (False, True):
-            if not self.lock.exists():
-                return False
-            probe = FileLock(self.lock)
-            if probe.try_acquire():
-                probe.release()
-                return False
-            if not last:
-                time.sleep(0.05)
-        return True
+        """Whether a runner holds the lock."""
+        return is_held(self.lock)
+
+
+def is_held(lock: Path) -> bool:
+    """Whether somebody holds the lock. Two looks, so another reader's look is not one."""
+    for last in (False, True):
+        if not lock.exists():
+            return False
+        probe = FileLock(lock)
+        if probe.try_acquire():
+            probe.release()
+            return False
+        if not last:
+            time.sleep(0.05)
+    return True
 
 
 _WAIT: Final = frozenset({"reason", "since", "next_try", "message"})
@@ -332,13 +340,14 @@ def shown_state(
     locked: bool,
     stop_asked: bool,
     waits: bool,
-    supervised: bool,
+    in_front: bool,
 ) -> str:
     """The one state a person sees, for every combination of what is on disk (LIV-R7).
 
     ``wanted`` is the standing request and ``stored`` the state the runner wrote, each
-    ``running``, ``stopped`` or ``None``; ``waits`` whether that state holds a ``wait``. Whoever
-    holds the lock is alive, so a free lock never shows as ``running``.
+    ``running``, ``stopped`` or ``None``; ``waits`` whether that state holds a ``wait``, and
+    ``in_front`` whether the request is that of a session in front, which does not come back.
+    Whoever holds the lock is alive, so a free lock never shows as ``running``.
     """
     if locked:
         if wanted == "stopped" or (stored == "running" and stop_asked):
@@ -346,7 +355,7 @@ def shown_state(
         if stored != "running":
             return "starting"
         return "waiting" if waits else "running"
-    if wanted == "running" and supervised:
+    if wanted == "running" and not in_front:
         return "waiting"
     return "none" if wanted is None and stored is None else "stopped"
 
@@ -355,12 +364,12 @@ def status(
     settings: Settings,
     target: str,
     *,
-    supervised: bool = False,
+    supervised: bool | None = None,
     clock: Callable[[], datetime] = utc_now,
 ) -> dict[str, Any]:
     """The session of one account as ``vt.live.session.v1``; a local read, no venue call.
 
-    ``supervised``: something runs that starts the session again. Nothing does so yet.
+    ``supervised``: a server runs that starts the session again; ``None``: look for one.
     """
     from vector_trading.services.live_want import Want  # it needs this module
 
@@ -376,7 +385,7 @@ def status(
         locked=locked,
         stop_asked=files.stop_asked(),
         waits=bool(stored and stored["wait"]),
-        supervised=supervised,
+        in_front=bool((want or {}).get("foreground")),
     )
     # What the file says of the session before this one is not shown while a runner starts.
     source = EMPTY if stored is None or (locked and kept != "running") else stored
@@ -385,11 +394,10 @@ def status(
         "state": state,
         "needs_restart": False,
         **{key: source[key] for key in EMPTY},
+        "wait": source["wait"] if state == "waiting" else None,
         "wanted": wanted == "running",
         "at": _iso(clock()),
     }
-    if state != "waiting":
-        view["wait"] = None
     if locked or state == "none":
         return view
     if want is not None and want["ended"] is not None:
@@ -397,32 +405,42 @@ def status(
         if (view["stop"] or {}).get("code") != ended["code"]:  # else the state knows the cause too
             view["stop"] = {"code": ended["code"], "message": ended["message"], "cause": None}
     elif kept == "running" or wanted == "running":
-        view["needs_restart"] = wanted != "stopped" and state == "stopped"
-        view["stop"] = _interrupted(ref, source, view["needs_restart"])
-    if state == "waiting" and want is not None:
-        since = (want["crashes"] or [source["checked_at"] or want["at"]])[-1]
-        message = f"{view['stop']['message']} It is started again by itself."
-        view["wait"] = dict(reason="RESTART", since=since, next_try=None, message=message)
-        view["stop"] = None
+        if supervised is None:
+            supervised = is_held(files.state.parent / SUPERVISOR_LOCK)
+        by_itself = state == "waiting" and supervised
+        view["needs_restart"] = wanted != "stopped" and not by_itself
+        bar = source["bar"] or {}
+        orders = f"vth connectors orders {ref.key}"
+        cut = _CUT.format(at=bar["at"], orders=orders) if bar.get("state") == "deciding" else ""
+        if state == "waiting" and want is not None:
+            since = (want["crashes"] or [source["checked_at"] or want["at"]])[-1]
+            message = _gone(ref, want["options"], by_itself) + cut
+            view["wait"] = dict(reason="RESTART", since=since, next_try=None, message=message)
+            view["stop"] = None
+        else:
+            again = " Nothing runs now; start it again." if view["needs_restart"] else ""
+            message = f"{_ENDED}restarted).{again}{cut}"
+            view["stop"] = dict(code=INTERRUPTED, message=message, cause=None)
     return view
 
 
-def _interrupted(ref: AccountRef, stored: Mapping[str, Any], restart: bool) -> dict[str, Any]:
-    """The ``stop`` of a session whose process is gone, with the bar that was cut, if any."""
-    bar = stored["bar"] or {}
-    return {
-        "code": INTERRUPTED,
-        "message": "the process that ran the session ended without stopping it (vth or the "
-        "PC was restarted)."
-        + (" Nothing runs now; start it again." if restart else "")
-        + (
-            f" It was deciding bar {bar['at']}: that bar is not decided again. "
-            f"Check 'vth connectors orders {ref.key}'."
-            if bar.get("state") == "deciding"
-            else ""
-        ),
-        "cause": None,
-    }
+_ENDED: Final = "the process that ran the session ended without stopping it (vth or the PC was "
+_CUT: Final = " It was deciding bar {at}: that bar is not decided again. Check '{orders}'."
+
+
+def _gone(ref: AccountRef, options: Mapping[str, Any], by_itself: bool) -> str:
+    """The words of the wait ``RESTART``, with the command that starts the same session."""
+    if by_itself:
+        return "The process of the session is gone. It is started again by itself."
+    words = ["vth", "live", "start", ref.key]
+    for name, value in sorted(options.items()):
+        if value != getattr(Options, name, None):  # the ones that a start gives by itself stay out
+            text = f"{value:.15g}" if isinstance(value, float) else str(value)
+            words += [f"--{name.replace('_', '-')}", text]
+    return (
+        "The process of the session is gone. It comes back when vth serve runs. Start vth serve, "
+        f"or run: {shlex.join(words)}"
+    )
 
 
 def stop(

@@ -57,7 +57,7 @@ from vector_trading.connectors.errors import (
 )
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import Environment, OrderRequest, OrderType, Side
-from vector_trading.connectors.service import ConnectorService
+from vector_trading.connectors.service import ConnectorService, _busy
 from vector_trading.errors import ConfigError
 from vector_trading.services import data as data_service
 from vector_trading.services import (
@@ -1298,6 +1298,8 @@ def test_a_wait_for_a_clock_that_could_not_be_measured_says_so(
          "DNSE rejected the order"),
         (VenueUnavailable("the venue call failed (KeyError). Retry later."),
          "the venue call failed (KeyError)"),
+        (_busy("call", "binance-demo:main"), "another call is sending or cancelling"),
+        (_busy("process", "binance-demo:main"), "another process is sending or cancelling"),
         (VenueUnavailable("DNSE's holdings of account 'x' cannot be read: '0001' is no number."),
          None),
         (VenueUnavailable("the venue says: account 0001 is closed"), None),
@@ -2481,6 +2483,20 @@ def test_live_status_prints_the_keys_of_a_session_that_runs_around_the_clock(
     assert (data["state"], data["wait"], data["back"]["count"]) == ("waiting", wait, 2)
     data = shown()
     assert (data["state"], data["wait"], data["needs_restart"]) == ("stopped", None, True)
+
+
+def test_live_status_says_in_plain_text_why_a_session_waits(
+    pbt: Callable[..., Any], home: Path
+) -> None:
+    """The process is gone and no server runs: the line ``reason`` has the words of the wait."""
+    want = Want(home, live_session.AccountRef.parse(KEY))
+    options = live_session.Options(KEY, 1000.0, alpha="steady", dataset="feed")
+    want.ask_running(options, live_session_base.Plan("feed", "100 bars", "steady"), "user")
+    data = pbt("live", "status", KEY, "--json").json()["data"]
+    words = " ".join(pbt("live", "status", KEY).stdout.split())
+    assert "state waiting (needs a restart)" in words
+    assert f"reason {data['wait']['message']}" in words and "code" not in words
+    assert "or run: vth live start binance-demo:main --alpha steady" in words
 
 
 def test_the_commands_refuse_an_account_that_is_not_a_demo_one(pbt: Callable[..., Any]) -> None:

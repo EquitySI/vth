@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). Section 14 is planned, not built: what is missing for live trading and the order of work ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)); it changes no contract. Its section 14.6, the account trail, is built (CCR-33-7), and so is its section 14.8, the live session runner, for demo accounts only (CCR-33-10); of its section 14.9, the session that runs around the clock, the state (CCR-33-12) and the settling of an order without an answer (CCR-33-14) are built; its section 14.10, agents that trade demo accounts, is built (CCR-33-11), and so are its section 14.11, who may order (CCR-33-13), and its section 14.12, the event stream of an account (CCR-33-17). Section 15 is planned, not built: Alpaca Markets, Interactive Brokers, Bitget, Gate.io and HTX, and Bybit's derivatives ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its venue table of the account center (15.5) is built. |
+| **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). Section 14 is planned, not built: what is missing for live trading and the order of work ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)); it changes no contract. Its section 14.6, the account trail, is built (CCR-33-7), and so is its section 14.8, the live session runner, for demo accounts only (CCR-33-10); its section 14.9, the session that runs around the clock (CCR-33-12, CCR-33-14), is built but for the orders of a venue without MARKET orders (`LIV-R21` to `LIV-R23`); its section 14.10, agents that trade demo accounts, is built (CCR-33-11), and so are its section 14.11, who may order (CCR-33-13), and its section 14.12, the event stream of an account (CCR-33-17). Section 15 is planned, not built: Alpaca Markets, Interactive Brokers, Bitget, Gate.io and HTX, and Bybit's derivatives ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its venue table of the account center (15.5) is built. |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/connectors/` (`models.py`, `errors.py`, `base.py`, `registry.py`, `fake.py`, `contract.py`, `stream.py`), `vector_trading/connectors/venues/` (the id rule, the host fence and the venue table), `tests/python/test_connector_contract.py`, `tests/python/test_venue_halves.py` |
 | **Amends** | [Spec 15](15_PAPER_TRADING.md) section 10 (the "custom broker" is this `Connector`), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (one Python carve-out) |
@@ -1225,9 +1225,10 @@ process). The dataset is kept current by `vth data follow`; the runner opens no 
   A failed bar says why beside its code (`bar.message`), and the stop after three of them says why the last one
   failed: only the part of the text that `own_reason` knows as the words of vth's own connectors, or the
   names of the limits that an order did not pass. Any other text leaves the code alone.
-- **Restart.** When vth or the PC restarts, the session is over and does not come back by itself:
-  `live status` says `stopped` with `needs_restart: true` and code `LIVE_SESSION_INTERRUPTED`, and names
-  the bar it was deciding, if any.
+- **Restart.** When the process of a session is gone, after a crash or a restart of the PC, `vth serve` starts it
+  again (14.9). Until then `live status` says `waiting` with the reason `RESTART`, and names the bar it was
+  deciding, if any. A session with `--foreground` does not come back: `live status` says `stopped` with
+  `needs_restart: true` and code `LIVE_SESSION_INTERRUPTED`.
 - **Sign-in.** A start needs a live sign-in, else it is refused with `LIVE_SESSION_SIGN_IN`. When the sign-in of
   an account that needs a person ends later (DNSE's 8-hour trading token), nothing is sent and the session
   waits, without a limit of time and without a request to the venue. It reads the account file at every poll
@@ -1240,8 +1241,8 @@ process). The dataset is kept current by `vth data follow`; the runner opens no 
 | Key | Value |
 |---|---|
 | `account` | `<connector>:<account>` |
-| `state` | `none`, `starting`, `running`, `stopping` or `stopped` |
-| `needs_restart` | true when the process ended without stopping the session |
+| `state` | `none`, `starting`, `running`, `waiting` (14.9), `stopping` or `stopped` |
+| `needs_restart` | true when the process ended without stopping the session and nothing that runs now starts it again |
 | `session`, `started_at`, `started_by`, `stopped_at` | the session's id, times and actor; null when there is none |
 | `stop` | null, or `{code, message, cause}`; `cause` is the code or the kind of the error behind it |
 | `alpha`, `strategy`, `dataset`, `profile`, `max_order_value`, `max_orders_per_bar`, `evidence` | what runs, and its paper evidence in words |
@@ -1276,11 +1277,12 @@ refuses; one runner; stop on the unknown) are named in `services/live_session.py
 
 > Built: the files, the error table, the pauses and what `live status` shows (FINAL-5701, #1205), the
 > settling of an order without an answer (FINAL-5702, #1206, CCR-33-14), the process of its own and its
-> standing request (FINAL-5703, #1207), the waiting and the comeback of the runner (FINAL-5704, #1208).
-> Nothing starts a session again by itself yet; the rules below name the packages that are missing. Demo
-> accounts only, as in 14.8; no limit is loosened ([D-146](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+> standing request (FINAL-5703, #1207), the waiting and the comeback of the runner (FINAL-5704, #1208), the
+> alerts (FINAL-5705, #1209) and the supervisor that starts a session again (FINAL-5706, #1210). `LIV-R21` to
+> `LIV-R23` are planned. Demo accounts only, as in 14.8; no limit is loosened
+> ([D-146](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
-Once all of it is built, a session that a person started once keeps trading through the end of a chat, a crash, a
+A session that a person started once keeps trading through the end of a chat, a crash, a
 restart and a network fault. It never sends an order twice, and it tells the person when it waits,
 returns or stops.
 
@@ -1291,6 +1293,8 @@ returns or stops.
 | `<stem>.live.want.json` | a start, a stop, a final end, the supervisor; under `locks/<stem>.live.want.lock` | the standing request (`services/live_want.py`) |
 | `<stem>.live.json` | the runner | the state of 14.8, with `wait` and `back` |
 | `<stem>.live.jsonl` | the process that holds the runner lock | the session journal (`services/live_journal.py`) |
+| `<stem>.live.comeback.json` | the supervisor | `{rev, crash, process}`: its last start, the crash that start followed, and `[pid, start time]` of the process, or null |
+| `live-supervisor.lock` | nobody; it is only locked | which server supervises this home |
 
 The request and the state are written to a temporary file, synced and renamed, and then the folder is
 synced: after a power cut the file cannot go back to the one before.
@@ -1307,6 +1311,7 @@ synced: after a power cut the file cannot go back to the one before.
 | `by`, `at` | actor and time of the last start or stop |
 | `crashes` | the times of the crashes of the last 60 minutes |
 | `ended` | null, or `{code, message, at}` of a final end |
+| `foreground` | true for a session with `--foreground`, which does not come back; else the key is absent |
 
 - A final end or a crash that names an old `rev`, or a request that is stopped already, changes nothing.
 - A stop always wins, also when it names an old `rev`. When the file is gone, the stop writes one with a
@@ -1402,7 +1407,28 @@ runner lock, removes an old stop file, and only then reads the request; it leave
 `running`. It runs the stored plan and options, not those of its caller, and checks the demo account, the caps,
 the halt file and the paper evidence again. The bar on disk and every bar that exists stay history. The
 session keeps its id, its start and its counts, and `back.count` rises. A sign-in may be missing: it then
-waits for it. No command uses the comeback yet.
+waits for it.
+
+**The supervisor** (`services/live_supervisor.py`) runs in `vth serve`, not on a worker. One server supervises a
+home: it holds `live-supervisor.lock`, and another one takes over when it is gone. Every 5 s it reads the standing
+requests. For one that says `running` while the runner lock is free it starts the process of 14.8, which makes the
+comeback above. It decides no bar, asks no venue and sends nothing.
+
+- **Crashes.** Each end of the process that nobody asked for counts, also a signal and a restart of the PC. After
+  the first, second, third and fourth crash of the last 60 minutes it waits 15, 30, 60 and 120 s. The fifth ends
+  the session with `LIVE_SESSION_CRASHING`. The count is on disk, so it holds over a restart of the server.
+- **One start at a time.** It holds `locks/<stem>.live.start.lock` while its process comes up, as `live start`
+  does. A process that does not hold the runner lock after 60 s is killed, and counts as a crash. One whose
+  start time the system does not tell is left alone.
+- **What does not come back.** A session that a person, a halt or a final end stopped; one whose stop file is
+  there; and one with `--foreground`, whose request it ends with `LIVE_SESSION_INTERRUPTED`.
+- **A file it cannot read.** It starts nothing. For the state, the session journal or the send journal it ends
+  the request with `LIVE_SESSION_STATE`. A request that cannot be read stays as it is, `live status` refuses it,
+  and the server logs one line. The other sessions come back all the same.
+- **Alerts.** `LIVE_SESSION_CRASHING`, and the ends above with `LIVE_SESSION_INTERRUPTED` and
+  `LIVE_SESSION_STATE`, raise `live_session_stopped` once.
+- **A server that stops** leaves the processes alone. A container that stops takes them along; they come back
+  with the next one.
 
 **What `live status` shows.** `vt.live.session.v1` has three more keys and one more state:
 
@@ -1413,19 +1439,23 @@ waits for it. No command uses the comeback yet.
 | `back` | `{count, last_at}`: how often the session came back by itself, and when it last did |
 
 A state file from before this section reads with `wait` null and `back` `{count: 0, last_at: null}`. The
-state is worked out from the files, the lock and whether a supervisor is alive:
+state is worked out from the files and the lock:
 
 | Runner lock | Request | State in the file | Shown |
 |---|---|---|---|
 | held | `stopped` | any | `stopping` |
 | held | `running` or none | none or `stopped` | `starting` |
 | held | `running` or none | `running` | `stopping` after a stop was asked for; else `waiting` with a `wait`; else `running` |
-| free | `running` | any | `waiting`, reason `RESTART`, with a supervisor; else `stopped` with `needs_restart` |
+| free | `running` | any | `waiting`, reason `RESTART`; with `foreground` `stopped` and `needs_restart` |
 | free | `stopped` | any | `stopped` |
 | free | none | none, `running`, `stopped` | `none`, `stopped` with `needs_restart`, `stopped` |
 
-There is no supervisor yet, so no session shows the reason `RESTART`. There are two more codes. Nothing
-gives the first one yet:
+`wait.message` of `RESTART` depends on whether a server holds `live-supervisor.lock`. With one: "The process of the
+session is gone. It is started again by itself." Without one `needs_restart` is true and the message is: "The
+process of the session is gone. It comes back when vth serve runs. Start vth serve, or run: vth live start
+binance-demo:main ...", with the options of the request. The plain text shows it as `reason`.
+
+There are two more codes:
 
 | Code | When |
 |---|---|
@@ -1442,8 +1472,9 @@ once ([Spec 30](30_MOBILE_REMOTE.md) section 14).
 one over drawn cases, their number from `LOGIC_CASES`. The tests of `LIV-R7` to `LIV-R9` are in
 `tests/python/test_live_state.py`, those of `LIV-R6` and `LIV-R16` in `tests/cli/test_live_process.py`, those of
 `LIV-R11` and `LIV-R12` in `tests/logic/test_live_settle_rules.py`, and those of `LIV-R10`, `LIV-R14`, `LIV-R15` and
-`LIV-R19` in `tests/logic/test_live_session_rules.py`, and that of `LIV-R20` in
-`tests/python/test_live_alerts.py` ([Spec 43](43_LOGIC_PROOF.md) sections 3.8 and 3.11).
+`LIV-R19` in `tests/logic/test_live_session_rules.py`, those of `LIV-R17` and `LIV-R18` in
+`tests/logic/test_live_comeback_rules.py`, and that of `LIV-R20` in `tests/python/test_live_alerts.py`
+([Spec 43](43_LOGIC_PROOF.md) sections 3.8 and 3.11).
 
 | ID | Rule | Allowed | Refused | Check | State |
 |---|---|---|---|---|---|
@@ -1457,8 +1488,8 @@ one over drawn cases, their number from `LOGIC_CASES`. The tests of `LIV-R7` to 
 | `LIV-R14` | A `client_order_id` is handed to the venue at most once, over every wait, crash and comeback. | crash after order 3 of 5, comeback: ids 1 to 3 once each, ids 4 and 5 never, the next bar gets new ids | id 3 or id 4 is sent by the comeback | property with crashes, TLA+: `test_liv_r14_an_id_goes_out_once` | built, FINAL-5704 (#1208) |
 | `LIV-R15` | Only reads are repeated, and only before the bar is claimed. After a wait a bar is decided only when it is the newest and at most two intervals old. | bars of 1 h, bar 10:00, venue back at 10:25: decided once | venue back at 11:01 with bar 11:00 there: bar 10:00 decided; or a claimed bar decided again | property: `test_liv_r15_a_wait_never_decides_a_bar_late` | built, FINAL-5704 (#1208) |
 | `LIV-R16` | One account has one runner, however it was started, and the runner outlives the process that started it. | the starter's process group is killed: the runner decides the next bar | two starts at once: 2 runners; or the runner dies with the starter | two processes: `test_liv_r16_the_runner_outlives_its_starter` | built, FINAL-5703 (#1207) |
-| `LIV-R17` | A session comes back only while its request says `running` and it crashed fewer than 5 times in 60 minutes. | 4 crashes in 60 min: it comes back | the 5th crash in 60 min: it comes back; or a request `stopped`: it comes back | property: `test_liv_r17_when_a_session_comes_back` | planned, FINAL-5706 (#1210) |
-| `LIV-R18` | After `live stop` has answered, no runner of that request sends anything, also when a comeback was under way. | stop at 10:00:00.000, comeback begins at 10:00:00.001: 0 orders | the comeback takes the lock and decides a bar | property with crashes: `test_liv_r18_stop_wins_over_a_comeback` | planned, FINAL-5706 (#1210) |
+| `LIV-R17` | A session comes back only while its request says `running` and it crashed fewer than 5 times in 60 minutes. | 4 crashes in 60 min: it comes back | the 5th crash in 60 min: it comes back; or a request `stopped`: it comes back | property with crashes, TLA+: `test_liv_r17_when_a_session_comes_back` | built, FINAL-5706 (#1210) |
+| `LIV-R18` | After `live stop` has answered, no runner of that request sends anything, also when a comeback was under way. | stop at 10:00:00.000, comeback begins at 10:00:00.001: 0 orders | the comeback takes the lock and decides a bar | property with crashes, TLA+: `test_liv_r18_stop_wins_over_a_comeback` | built, FINAL-5706 (#1210) |
 | `LIV-R19` | Without a live sign-in nothing is sent. The session waits, and goes on after the person signed in. | token ends 16:30, code entered 16:45: waiting 15 min, 0 orders, then the next bar is decided | an order at 16:31; or the session is over at 16:30 | property: `test_liv_r19_no_sign_in_no_order` | built, FINAL-5704 (#1208) |
 | `LIV-R20` | Each change to waiting, back or stopped tells the person once. | venue away 10:00 to 10:12: one waiting alert at 10:05, one back alert | 12 minutes with 8 failed reads: 8 alerts; or a stop without an alert | property: `test_liv_r20_one_alert_for_each_change` | built, FINAL-5705 (#1209) |
 | `LIV-R21` | On a venue without MARKET orders the session sends LIMIT at the bar's close, a BUY rounded up to the tick and a SELL down. The value at that price is within every cap. | close 25,040, tick 100, qty 100, cap 2,510,000: BUY LIMIT 25,100, value 2,510,000: sent | the same with cap 2,509,999: sent; or BUY at 25,000 | property: `test_liv_r21_the_price_and_the_cap` | planned, FINAL-5708 (#1212) |

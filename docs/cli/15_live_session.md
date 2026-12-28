@@ -89,8 +89,8 @@ vth live start binance-demo:main --alpha steady --dataset btc_1h   # exit 1: --m
 **The session runs in a process of its own.** The command makes every check, writes down that the
 session is wanted and starts the process. It returns with the status once the session runs, after at most
 about 15 s. Then the session goes on without the command: a closed terminal, a chat that ends or a server
-that stops does not end it. A crash of its process or a restart of the PC does (section 7). One account has
-one session, however it was started.
+that stops does not end it. After a crash of its process or a restart of the PC it comes back by itself while
+`vth serve` runs (section 7). One account has one session, however it was started.
 
 When nothing follows the dataset, the command says so: `No feed keeps 'btc_1h' current. Run: vth data
 follow btc_1h`. The session runs and waits for bars.
@@ -101,8 +101,8 @@ follow btc_1h`. The session runs and waits for bars.
 - An order is never sent a second time.
 
 **With `--foreground`** the command is the session: it streams what happens until the session ends, and
-`Ctrl-C` or a closed terminal ends it. Use it to watch a session or under a service manager of your own. A
-bot cannot use it.
+`Ctrl-C` or a closed terminal ends it. Such a session never comes back by itself. Use it to watch a session or
+under a service manager of your own. A bot cannot use it.
 
 **The log.** A session in a process of its own writes `<connector>.<account>.live.log` in the `connectors`
 folder of the vth home, readable by you only: when it started, its bars, and why it ended. It is at most 1 MB,
@@ -137,9 +137,9 @@ vth live status binance-demo:main --json   # exit 0: vt.live.session.v1
 | `none` | The account never had a session, and nobody asked to stop one. |
 | `starting` | A start checks the account and the evidence. |
 | `running` | It waits for a bar or decides one. |
-| `waiting` | It lives but decides nothing; `wait` says why (section 6). |
+| `waiting` | It is wanted but decides nothing now; `wait` says why (section 6). |
 | `stopping` | A stop was asked for, and a call that is on its way finishes. |
-| `stopped` | It is over; `stop` says why. With `needs_restart` its process died: nothing runs and nothing starts it again. |
+| `stopped` | It is over; `stop` says why. |
 
 ## 4. `vth live stop`
 
@@ -162,7 +162,7 @@ The three commands answer with `vt.live.session.v1` ([07_json_schemas.md](07_jso
 |---|---|
 | `account` | `<connector>:<account>` |
 | `state` | one of the states of section 3 |
-| `needs_restart` | true when the process of the session died |
+| `needs_restart` | true when the process of the session is gone and nothing that runs now starts it again |
 | `session` | the id of the session |
 | `started_at`, `started_by`, `stopped_at` | when, and by whom: `user` or `bot:<id>` |
 | `stop` | null, or `{code, message, cause}`; `cause` is the code of the error behind it |
@@ -175,7 +175,7 @@ The three commands answer with `vt.live.session.v1` ([07_json_schemas.md](07_jso
 | `checked_at` | the last look at the dataset, up to about 30 s old |
 | `wanted` | whether the session is asked to run. `live start` sets it; `live stop` and an end that is not a crash clear it |
 | `wait` | null, or `{reason, since, next_try, message}` while the state is `waiting` |
-| `back` | `{count, last_at}`: how often the session came back after its process died. No command of this version does that, so 0 and null |
+| `back` | `{count, last_at}`: how often the session came back after its process was gone, and when it last did |
 | `at` | the time of this answer |
 
 | `bar.state` | Meaning |
@@ -188,8 +188,8 @@ The three commands answer with `vt.live.session.v1` ([07_json_schemas.md](07_jso
 
 ## 6. When a session waits
 
-A session that lost the venue or its sign-in stays alive and goes on by itself. Meanwhile it sends nothing.
-`live status --json` shows the state `waiting` and, in `wait`, the reason:
+A session that lost the venue, its sign-in or its process goes on by itself. Meanwhile it sends nothing.
+`live status` shows the state `waiting` and says why; with `--json` the reason is in `wait`:
 
 | `wait.reason` | What happened | What you do |
 |---|---|---|
@@ -197,6 +197,7 @@ A session that lost the venue or its sign-in stays alive and goes on by itself. 
 | `SIGN_IN` | The sign-in ended, or the venue refused it. The venue is not asked for anything. | Run `vth connectors auth`. The session sees the new sign-in and goes on. It waits as long as it takes. |
 | `SETTLING` | An order has no known result: the venue gave no answer, or the bar was cut off. The session asks the venue what became of it, by reading only. | Nothing. It takes about 100 s when the venue answers. |
 | `FEED` | No bar came for three intervals, and nothing follows the dataset. | Run `vth data follow` and keep `vth serve` running. |
+| `RESTART` | The process of the session is gone, after a crash or a restart of the PC. | Keep `vth serve` running: it starts the session again (section 7). The message says when no server runs, and names the command that starts the session by hand. |
 
 - Only reads are repeated, and only before a bar is decided. **An order is never sent a second time.**
 - After a wait only the newest bar is decided, and only when it is at most two intervals old. The bars before it
@@ -205,9 +206,27 @@ A session that lost the venue or its sign-in stays alive and goes on by itself. 
   that the account really has.
 - A night or a weekend without bars is no wait while the dataset is followed.
 
-## 7. What ends a session
+## 7. After a crash or a restart, and what ends a session
 
-Each of these ends it, and nothing starts it again by itself:
+**`vth serve` brings a session back** when its process is gone. It looks every 5 s, and waits 15, 30, 60 and
+120 s after the first, second, third and fourth crash within 60 minutes. The fifth ends the session with
+`LIVE_SESSION_CRASHING`: read its log, check the orders, then start it again. A restart of the PC counts as one
+crash. vth adds nothing to the start of your PC: start `vth serve` there yourself. The followed dataset needs it too.
+
+- It is the same session: the same account, alpha, parameters and limits. Every check of a start is made again.
+- An order without an answer is settled first (section 6). It is **never sent a second time**, and the rest of
+  that bar's orders is dropped.
+- A bar that closed meanwhile is not decided. The next one is.
+- `live stop` holds: a session that you stopped, that was halted or that ended for one of the reasons below
+  does not come back. Neither does one with `--foreground`.
+- Stopping `vth serve` leaves the sessions running.
+- The process takes its variables, such as `VT_CONNECTORS_KEY`, from `vth serve`. Start the server with the ones
+  that you start a session with.
+
+**You are told** by an alert when a session waited for 5 minutes (at once for a sign-in), when it is back, and when it ended without
+your asking, also after the fifth crash. Read them on the Alerts page or on a paired phone.
+
+Each of these ends a session, and nothing starts it again by itself:
 
 - `live stop`, `vth connectors halt`, or `Ctrl-C` in the terminal of a session with `--foreground`;
 - an error it cannot classify;
@@ -215,8 +234,9 @@ Each of these ends it, and nothing starts it again by itself:
 - three failed bars in a row. A bar counts when an order of it was refused or when it took too long, not when
   the venue could not be reached;
 - 24 hours without a good answer of the venue;
-- the end of its process: a crash, a signal or a restart of the PC. The status then says `stopped` with
-  `needs_restart` and `LIVE_SESSION_INTERRUPTED`, and `wanted` stays true: nobody asked for this end.
+- the fifth crash of its process within 60 minutes;
+- a file of the session that cannot be read after a crash (`LIVE_SESSION_STATE`);
+- with `--foreground`, the end of its process (`LIVE_SESSION_INTERRUPTED`).
 
 **`LIVE_SESSION_UNSETTLED`** says that the venue's answer about an order is not clear, for example because two
 equal orders are there. Nothing more is sent, and a new start ends the same way until you have looked. Compare what
@@ -246,13 +266,11 @@ The code is in `error.code` when the start was refused and in `stop.code` when a
 | `LIVE_SESSION_SIGN_IN` | The account had no live sign-in at the start. | `vth connectors auth`, then start again. |
 | `LIVE_SESSION_HALTED` | The account is halted. | `vth connectors resume` when you are sure, then start again. |
 | `LIVE_SESSION_STOPPED` | Somebody asked for a stop. | Nothing. |
-| `LIVE_SESSION_INTERRUPTED` | The process ended without stopping the session. | Check the orders when the message names a bar, then start again. |
+| `LIVE_SESSION_INTERRUPTED` | The process of a session with `--foreground` ended without stopping it. | Check the orders when the message names a bar, then start again. |
 | `LIVE_SESSION_TIMEOUT` | The process of a start did not run the session within 15 s. As `cause` or `bar.reason`: a bar took more than 300 s. | Start again. |
 | `LIVE_SESSION_CLOCK` | The clock of the PC went back, or a bar does not fit it. | Set the clock, then start again. |
 | `LIVE_SESSION_FAILING` | Three bars in a row failed, or the venue gave no good answer for 24 hours; `cause` is the last code, and the message says which. | Remove the cause, then start again. |
 | `LIVE_SESSION_ERROR` | An error the session does not go on after; `cause` names it, and the message says whether an order was sent. | Remove the cause; after an order also check the orders. Then start again. |
-
-One more code is reserved, and no command of this version gives it: `LIVE_SESSION_CRASHING`.
 
 ## 8. DNSE
 
