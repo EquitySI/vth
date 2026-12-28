@@ -112,7 +112,7 @@ export function Figures({
 
 // --- Paper and live accounts ------------------------------------------------------------------
 
-const PAPER_STATE = {
+export const PAPER_STATE = {
   running: { label: "Running", tone: "success" },
   paused: { label: "Paused", tone: "warning" },
   stopped: { label: "Stopped", tone: "muted" },
@@ -124,6 +124,7 @@ export const ACCOUNT_STATUS = {
   ready: { label: "Ready", tone: "info", dot: true },
   halted: { label: "Halted", tone: "danger", dot: false },
   needs_auth: { label: "Needs authorization", tone: "warning", dot: false },
+  unavailable: { label: "Not available", tone: "warning", dot: false },
 } as const;
 
 /** The live accounts with their status and their Sandbox or Live money badge, and Halt on each one not halted yet
@@ -169,7 +170,7 @@ export function LiveCard({
                       label={status.label}
                       tone={status.tone}
                       dot={status.dot}
-                      icon={account.status === "halted" ? "halt" : account.status === "needs_auth" ? "key" : undefined}
+                      icon={account.status === "halted" ? "halt" : account.status === "needs_auth" ? "key" : account.status === "unavailable" ? "alert" : undefined}
                     />
                   </>
                 ),

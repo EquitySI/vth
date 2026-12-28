@@ -1,5 +1,5 @@
 import type { Alert, AlertsList, Severity } from "../../design/contract/alerts";
-import type { Decimal, ScreenState } from "../../design/contract/common";
+import type { Decimal, ErrorView, ScreenState } from "../../design/contract/common";
 import type { TradingAccount, TradingOrder, TradingPosition, TradingRows } from "../../design/contract/trading";
 import { ATTENTION_LIMIT, criticalAlerts, criticalItem, haltedItem, signInItem, type AttentionItem } from "../overview/attention";
 import { formatAgo, formatCount } from "../shared/format";
@@ -145,14 +145,32 @@ export function liveAttention(rows: TradingRows | null, alerts: LiveAlerts | nul
 
 // --- the cards' own states --------------------------------------------------------------------------------------------
 
-/** A card made from the book: the book's own state, with the card's data, empty when it has no rows. A refresh that
- * failed is said once, on the Accounts card, not again on each card the book feeds. */
+/** The accounts a card asks a venue about: one that needs a sign-in, or whose connector is gone, is never read. */
+const asked = (rows: TradingRows): TradingAccount[] => rows.accounts.filter((account) => account.read !== "not_read");
+
+/** Why a card made from the accounts' own reads has nothing to show: every account asked failed. */
+function failureOf(rows: TradingRows): ErrorView | null {
+  const accounts = asked(rows);
+  return accounts.length > 0 && accounts.every((account) => account.read === "failed") ? (accounts[0]?.error ?? null) : null;
+}
+
+/** A card made from the book, in its own state: its data; empty when the accounts that answered have no rows; still loading
+ * while an account with no answer yet may have some; and failed on its own, with its own Try again, when no account
+ * answered. An account that failed among others says so on its row of the Accounts card, with its Retry. */
 export function cardOf<T>(book: ScreenState<TradingRows>, read: (rows: TradingRows) => T, isEmpty: (data: T) => boolean): ScreenState<T> {
   if (book.data === null) {
     return { ...book, data: null };
   }
+  const failure = failureOf(book.data);
+  if (failure) {
+    return { ...book, status: "error", data: null, error: failure, stale: false };
+  }
   const data = read(book.data);
-  return { ...book, data, status: isEmpty(data) ? "empty" : "full", error: null, stale: false };
+  if (!isEmpty(data)) {
+    return { ...book, data, status: "full", error: null, stale: false };
+  }
+  const waiting = asked(book.data).some((account) => account.read === "reading" && account.positions === null && account.open_orders === null);
+  return waiting ? { ...book, data: null, status: "loading", error: null, stale: false } : { ...book, data, status: "empty", error: null, stale: false };
 }
 
 export type LiveMode = "loading" | "error" | "empty" | "cards";

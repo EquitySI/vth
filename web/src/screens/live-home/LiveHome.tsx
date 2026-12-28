@@ -1,6 +1,7 @@
 import { useEffect, useReducer, useState } from "react";
 import { HaltSheet } from "../../components/halt/HaltSheet";
 import type { AccountHead } from "../../design/contract/connectors";
+import type { PaperSummary } from "../../design/contract/overview";
 import type { TradingApi, TradingRows } from "../../design/contract/trading";
 import { useResource } from "../shared/resource";
 import { useBook } from "../trading-shared/useBook";
@@ -8,13 +9,15 @@ import { LiveHomeView, type LiveCard } from "./LiveHomeView";
 import { fingerprint, largestPositions, latestOrders, newestAlerts, ordersToday, type LiveAlerts } from "./liveHome";
 
 // The Live summary: the per-account reads of the trading views (`connectors accounts`, then each account's snapshot,
-// orders and fills, never for an account that needs a sign-in) and one `alerts list`, each card on its own state. A
+// orders and fills, never for an account that needs a sign-in), one `alerts list` and `paper status`, each card on its own state. A
 // re-read that changes a card marks it Updated until Mark as seen; a halt answered here changes the row and marks nothing.
 
 export interface LiveHomeProps {
   api: TradingApi;
   /** `alerts list --limit 50`, with the unread counted by severity. */
   alerts: (signal: AbortSignal) => Promise<LiveAlerts>;
+  /** `paper status`, with the equity of the newest bars. */
+  paper: () => Promise<PaperSummary>;
   now: () => string;
   navigate: (address: string) => void;
   /** The halt was answered: the top bar and Home learn it without a read of their own. */
@@ -25,6 +28,8 @@ export interface LiveHomeProps {
 const PARTS = { snapshot: true, orders: true, fills: true };
 /** The alerts are read again as often as the shell reads their counts. */
 export const ALERTS_MS = 15_000;
+/** The paper session is read again this often: a bar it closed shows without a press. */
+export const PAPER_MS = 15_000;
 
 interface Marks {
   /** What each card showed when it was last seen settled. */
@@ -63,24 +68,29 @@ function printsOf(rows: TradingRows | null, now: Date): Partial<Record<LiveCard,
   };
 }
 
-export function LiveHome({ api, alerts: readAlerts, now, navigate, onHalted }: LiveHomeProps) {
+export function LiveHome({ api, alerts: readAlerts, paper: readPaper, now, navigate, onHalted }: LiveHomeProps) {
   const book = useBook(api, now, PARTS);
   const alerts = useResource(readAlerts, { now, refreshMs: ALERTS_MS, isEmpty: (data) => data.list.items.length === 0 });
+  const paper = useResource(() => readPaper(), { now, refreshMs: PAPER_MS, isEmpty: (data) => data.state === "none" });
   const [asking, setAsking] = useState<string | null>(null);
   const [marks, mark] = useReducer(marksReducer, { shown: {}, updated: [] });
 
   const rows = book.state.data;
   const prints = printsOf(rows, new Date(now()));
   const alertsPrint = alerts.state.data ? fingerprint([alerts.state.data.list.unread, newestAlerts(alerts.state.data).map((a) => [a.id, a.read, a.count])]) : undefined;
-  const signature = JSON.stringify([prints, alertsPrint]);
+  const paperPrint = paper.state.data ? fingerprint([paper.state.data.session_id, paper.state.data.state, paper.state.data.last_bar, paper.state.data.equity]) : undefined;
+  const signature = JSON.stringify([prints, alertsPrint, paperPrint]);
   useEffect(() => {
-    // JSON has no undefined: alerts not read yet come back as null.
-    const [cards, alert] = JSON.parse(signature) as [Partial<Record<LiveCard, string>>, string | null];
+    // JSON has no undefined: alerts or paper not read yet come back as null.
+    const [cards, alert, session] = JSON.parse(signature) as [Partial<Record<LiveCard, string>>, string | null, string | null];
     for (const [card, print] of Object.entries(cards) as [LiveCard, string][]) {
       mark({ type: "read", card, print });
     }
     if (alert !== null) {
       mark({ type: "read", card: "alerts", print: alert });
+    }
+    if (session !== null) {
+      mark({ type: "read", card: "paper", print: session });
     }
   }, [signature]);
 
@@ -90,14 +100,17 @@ export function LiveHome({ api, alerts: readAlerts, now, navigate, onHalted }: L
       <LiveHomeView
         book={book.state}
         alerts={alerts.state}
+        paper={paper.state}
         updated={marks.updated}
         fills={book.changes.fills}
         onRetry={book.retry}
         onRetryAccount={book.reread}
         onRetryAlerts={alerts.retry}
+        onRetryPaper={paper.retry}
         onRefresh={() => {
           book.refresh();
           alerts.refresh();
+          paper.refresh();
         }}
         onSeen={() => mark({ type: "seen" })}
         onHalt={setAsking}

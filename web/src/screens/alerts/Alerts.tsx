@@ -1,6 +1,5 @@
 import { useEffect, useEffectEvent, useReducer, useRef } from "react";
 import type { AlertsApi } from "../../design/contract/alerts";
-import { useDevice } from "../../design/primitives";
 import { toErrorView, useResource } from "../shared/resource";
 import { addressOf, detailAddress } from "./addresses";
 import { alertsReducer, initialLocal } from "./alertsLocal";
@@ -28,8 +27,6 @@ export interface AlertsProps {
   now: () => string;
   /** Go to an address of this app: "/research/runs/r_5a0b9c12", "/live/accounts?account=binance:main", or the detail pane. */
   onNavigate: (address: string) => void;
-  /** The way back to Home (a phone). */
-  onBack?: (() => void) | undefined;
   /** The filter of the address (`/alerts?filter=unread`): the list opens with it, and follows it when Back or Forward changes it. */
   initialFilter?: AlertFilter | undefined;
   /** The person chose a filter: the address follows (Spec 16 section 13.2). */
@@ -41,8 +38,7 @@ export interface AlertsProps {
 /** The list reloads this often while the screen is open (Spec 30 section 14.9). */
 export const REFRESH_MS = 30_000;
 
-export function Alerts({ api, now, onNavigate, onBack, initialFilter, onFilter, dimmed }: AlertsProps) {
-  const { platform } = useDevice();
+export function Alerts({ api, now, onNavigate, initialFilter, onFilter, dimmed }: AlertsProps) {
   const [local, dispatch] = useReducer(alertsReducer, initialFilter, (filter) => initialLocal(filter));
   const latest = useRef<AlertsModel | null>(null);
   const resource = useResource<AlertsModel>(
@@ -110,7 +106,7 @@ export function Alerts({ api, now, onNavigate, onBack, initialFilter, onFilter, 
     });
   };
 
-  // A tap or Open reads the alert and opens its link at once: the link opens even when the read is refused, and an
+  // Open reads the alert and opens its link at once: the link opens even when the read is refused, and an
   // alert that was replaced still opens the object it was about.
   const open = (id: string) => {
     const alert = listed()?.items.find((candidate) => candidate.id === id);
@@ -118,19 +114,17 @@ export function Alerts({ api, now, onNavigate, onBack, initialFilter, onFilter, 
       return;
     }
     readOne(id);
-    const address = addressOf(alert.link, platform);
+    const address = addressOf(alert.link);
     if (address) {
       onNavigate(address);
     }
   };
 
-  // A tablet's tap or a PC's subject shows the detail and reads the alert; the PC shows it in the other pane.
+  // A press on the subject shows the detail in the other pane and reads the alert.
   const select = (id: string) => {
     patch((model) => ({ ...model, selected: id }));
     readOne(id);
-    if (platform === "pc") {
-      onNavigate(detailAddress(id));
-    }
+    onNavigate(detailAddress(id));
   };
 
   const markAll = () => {
@@ -200,10 +194,8 @@ export function Alerts({ api, now, onNavigate, onBack, initialFilter, onFilter, 
       loadingMore={local.loadingMore}
       moreFailed={local.moreFailed}
       dimmed={dimmed === true}
-      onBack={onBack}
       onFilter={choose}
       onMarkAll={markAll}
-      onPress={open}
       onOpen={open}
       onSelect={select}
       onMore={showMore}

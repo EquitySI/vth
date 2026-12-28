@@ -57,14 +57,17 @@ const COLUMNS = [
   { id: "action", label: "Action", locked: true },
 ];
 
-const STATUS_TONE: Record<VenueReadiness, StatusTone> = { ready: "success", not_installed: "warning", needs_setup: "warning" };
-const STATUS_ICON: Record<VenueReadiness, IconName> = { ready: "check", not_installed: "download", needs_setup: "settings" };
+const STATUS_TONE: Record<VenueReadiness, StatusTone> = { ready: "success", not_installed: "warning", needs_setup: "warning", not_loaded: "danger" };
+const STATUS_ICON: Record<VenueReadiness, IconName> = { ready: "check", not_installed: "download", needs_setup: "settings", not_loaded: "alert" };
+
+/** Nothing to install here: the catalog has no plugin for it, or its plugin is installed and does not load. */
+const toManager = (venue: ConnectorVenue): boolean => notInCatalog(venue) || venue.readiness === "not_loaded";
 
 /** What a press on a venue does, in words. */
 const openWords = (venue: ConnectorVenue): string =>
-  canAdd(venue) ? `Add a connection to ${venue.name}` : notInCatalog(venue) ? "Open the plugin manager" : `Install the package of ${venue.name}`;
+  canAdd(venue) ? `Add a connection to ${venue.name}` : toManager(venue) ? "Open the plugin manager" : `Install the package of ${venue.name}`;
 
-const opener = (props: ConnectorVenuesViewProps) => (venue: ConnectorVenue) => (canAdd(venue) ? props.onAdd(venue.id) : props.onInstall(notInCatalog(venue) ? null : venue));
+const opener = (props: ConnectorVenuesViewProps) => (venue: ConnectorVenue) => (canAdd(venue) ? props.onAdd(venue.id) : props.onInstall(toManager(venue) ? null : venue));
 
 function columnsOf(props: ConnectorVenuesViewProps): DataColumn<ConnectorVenue>[] {
   const openOf = opener(props);
@@ -76,7 +79,7 @@ function columnsOf(props: ConnectorVenuesViewProps): DataColumn<ConnectorVenue>[
       minWidth: 190,
       primary: true,
       sortable: true,
-      title: (venue) => `${venue.name}, ${venue.region}`,
+      title: (venue) => (venue.region ? `${venue.name}, ${venue.region}` : venue.name),
       render: (venue, cell) => (
         <CellLink tab={cell.tab} label={openWords(venue)} onPress={() => openOf(venue)}>
           {venue.name}
@@ -111,7 +114,7 @@ function columnsOf(props: ConnectorVenuesViewProps): DataColumn<ConnectorVenue>[
             tone={STATUS_TONE[venue.readiness]}
             icon={STATUS_ICON[venue.readiness]}
             reason={venue.detail ?? undefined}
-            reasonTitle={venue.readiness === "not_installed" ? "What is missing" : "What to do"}
+            reasonTitle={venue.readiness === "not_loaded" ? "Why it could not be loaded" : venue.readiness === "not_installed" ? "What is missing" : "What to do"}
             tab={cell.tab}
           />
           {venue.readsOnly.length > 0 ? <Badge label="Read only" tone="muted" icon="lock" /> : null}
@@ -131,6 +134,13 @@ function columnsOf(props: ConnectorVenuesViewProps): DataColumn<ConnectorVenue>[
             <CellLine>
               <CellButton label="Add connection" context={venue.name} icon="plus" tab={cell.tab} onPress={() => props.onAdd(venue.id)} />
               {missing ? install : null}
+            </CellLine>
+          );
+        }
+        if (venue.readiness === "not_loaded") {
+          return (
+            <CellLine>
+              <CellButton label="Open the plugin manager" context={venue.name} icon="plug" tab={cell.tab} onPress={() => props.onInstall(null)} />
             </CellLine>
           );
         }
@@ -199,7 +209,7 @@ export function ConnectorVenuesView(props: ConnectorVenuesViewProps) {
           filters={{
             fields: [
               { id: "source", label: "Source", multi: true, options: FILTER_OF<VenueSource>(SOURCE_WORD, ["official", "community"]), values: ui.source },
-              { id: "status", label: "Status", multi: true, options: FILTER_OF<VenueReadiness>(STATUS_WORD, ["ready", "needs_setup", "not_installed"]), values: ui.status },
+              { id: "status", label: "Status", multi: true, options: FILTER_OF<VenueReadiness>(STATUS_WORD, ["ready", "needs_setup", "not_installed", "not_loaded"]), values: ui.status },
               { id: "kind", label: "Kind", multi: true, options: FILTER_OF<VenueKind>(KIND_WORD, ["stock", "crypto_spot", "test"]), values: ui.kind },
             ],
             onChange: (field, values) => {

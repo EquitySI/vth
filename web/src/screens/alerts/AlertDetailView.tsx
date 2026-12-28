@@ -42,5 +42,5 @@ export function AlertDetailView({ state, onOpen, onRetry }: AlertDetailViewProps
     );
   }
   const alert = state.data;
-  return <AlertDetail alert={alert} platform="pc" onOpen={() => onOpen(alert)} />;
+  return <AlertDetail alert={alert} onOpen={() => onOpen(alert)} />;
 }

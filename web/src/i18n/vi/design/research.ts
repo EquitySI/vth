@@ -114,7 +114,7 @@ export const research: Readonly<Record<string, string>> = {
   "Run one in Studio. Its metrics and equity curve show here.": "Chạy một backtest trong Studio. Chỉ số và đường vốn sẽ hiện ở đây.",
   "Runs of this alpha": "Lượt chạy của alpha này",
   "Runs of {}": "Lượt chạy của {}",
-  "Source": "Mã nguồn",
+  "Source": "Nguồn",
   "Source of {}": "Mã nguồn của {}",
   "The latest {n} of {n} runs, newest first.": "{} trong {} lượt chạy gần nhất, mới nhất trước.",
   "{n} run, newest first.": "{} lượt chạy, mới nhất trước.",

@@ -1,7 +1,7 @@
 import type { SlotChoice } from "../../api/liveSlot";
 import type { ScreenState } from "../../design/contract/common";
 import type { AssignPreview } from "../../design/contract/strategies";
-import { Button, Dialog, Notice, Stack, StepLine, Text, useDevice, type StepLineItem } from "../../design/primitives";
+import { Button, Dialog, Notice, Stack, StepLine, Text, type StepLineItem } from "../../design/primitives";
 import { Assigned, Assigning, ModeStep, PickStep, Refused, ReviewStep, SourceStep, TargetStep } from "./ChangeSteps";
 import {
   CHANGE_STEPS,
@@ -66,18 +66,7 @@ function stepLine(ui: ChangeUi, choice: SlotChoice | null, account: RunAccount):
 
 export function ChangeView(props: ChangeViewProps) {
   const { account, ui, onClose, onGo, onAssign } = props;
-  const { platform } = useDevice();
   const title = `Change what runs on ${account.key}`;
-
-  if (platform === "app") {
-    return (
-      <Dialog title={title} onClose={onClose} actions={<Button variant="secondary" label="Close" onPress={onClose} />}>
-        <Notice tone="info" icon="monitor" title="Change what runs on the PC">
-          {`Open ${account.key} in the PC app to choose what it runs.`}
-        </Notice>
-      </Dialog>
-    );
-  }
 
   const choice = props.picked;
   const previewOk = props.preview.data?.ok === true;

@@ -1,32 +1,38 @@
 import type { PositionsBySymbol } from "../../api/trading";
 import type { ScreenState } from "../../design/contract/common";
-import type { TradingAccount, TradingRows } from "../../design/contract/trading";
+import type { TradingPosition, TradingRows } from "../../design/contract/trading";
 import { CellIndent, CellLine, CellLink, CellText, CellToggle, DataTable, EmptyState, ListToolbar, Notice, Segmented, Skeleton, Stack, Text, useColumnChoice, type DataColumn } from "../../design/primitives";
 import { plural } from "../shared/format";
 import { TradingPage } from "../trading-shared/Page";
 import { positionRowKey } from "../trading-shared/changes";
+import { NothingRead, Unread, coverage, waitingFor } from "../trading-shared/Unread";
 import { NOT_YET, NOT_YET_WHY, amount, withCurrency } from "../trading-shared/words";
 import {
   NO_POSITION_FILTERS,
   accountRows,
   filterPositions,
   filterSymbols,
-  mixedSymbols,
+  isMixed,
   nextSort,
   sideOf,
   sortAsc,
   sortKey,
   symbolRows,
+  symbolsOf,
+  valueTotals,
   type PositionFilters,
   type PositionRow,
   type PositionsBy,
+  type SymbolRow,
+  type Total,
 } from "./model";
 
-// The positions of every account, by account (an account a group, read from its own snapshot) or by symbol (one row for
-// a symbol and currency, its quantity summed over the accounts that hold it by `connectors positions --by symbol`).
-// Money of two currencies is never added, and a position's own prices carry no currency label: the instrument's quote
-// currency is named nowhere (Spec 16 section 13.4). Unrealized P&L and the mark of a symbol over its accounts read "Not
-// available yet": no command gives them. A position whose quantity or mark moved since its account was last read is marked.
+// The positions of every account, by account (an account a group with its value, read from its own snapshot) or by symbol
+// (one row for a symbol, its quantity summed over the accounts that hold it by `connectors positions --by symbol`, each
+// account's own position under it). Money of two currencies is never added: a total is one for each currency, and a symbol
+// held in two says "mixed currencies" and has no value. A value is in the currency of its account; a position's own prices
+// carry no label. Unrealized P&L and the mark of a symbol over its accounts read "Not available yet": no command gives them.
+// A position whose quantity or mark moved since its account was last read is marked.
 
 export { NO_POSITION_FILTERS, type PositionFilters, type PositionsBy };
 
@@ -59,8 +65,8 @@ const COLUMNS = [
   { id: "qty", label: "Net quantity" },
   { id: "avg", label: "Average price" },
   { id: "mark", label: "Mark price" },
-  { id: "value", label: "Value" },
   { id: "pnl", label: "Unrealized P&L" },
+  { id: "value", label: "Value" },
   { id: "accounts", label: "Accounts" },
 ];
 
@@ -70,6 +76,8 @@ const SORTS: { value: string; label: string }[] = [
   { value: "-symbol", label: "Symbol, Z to A" },
   { value: "-qty", label: "Net quantity, high to low" },
   { value: "qty", label: "Net quantity, low to high" },
+  { value: "-mark", label: "Mark price, high to low" },
+  { value: "mark", label: "Mark price, low to high" },
   { value: "-value", label: "Value, high to low" },
   { value: "value", label: "Value, low to high" },
 ];
@@ -80,6 +88,15 @@ const SIDE_FILTER = [
 ];
 
 const sideWord = (qty: string): string => (sideOf(qty) === "long" ? "Long" : "Short");
+
+const MIXED = "mixed currencies";
+const mixedWhy = (row: SymbolRow): string | undefined =>
+  isMixed(row) ? `${row.symbol} is held in ${row.currencies.join(" and ")}. Money of two currencies is not added.` : undefined;
+
+const totalText = (totals: readonly Total[]): string => (totals.length === 0 ? "-" : totals.map(({ total, currency }) => withCurrency(total, currency)).join(" · "));
+
+/** The account's own position of a row, when it has one. */
+const ownOf = (row: PositionRow): TradingPosition | null => (row.kind === "position" || row.kind === "child" ? row.position : null);
 
 function columnsOf(by: PositionsBy, props: Pick<TradingPositionsViewProps, "onToggle" | "onOpenAccount">): DataColumn<PositionRow>[] {
   const lead = (row: PositionRow, tab: 0 | -1) => {
@@ -113,9 +130,20 @@ function columnsOf(by: PositionsBy, props: Pick<TradingPositionsViewProps, "onTo
         );
     }
   };
-  const figure = (row: PositionRow, read: (p: Extract<PositionRow, { kind: "position" }>["position"]) => string | null, sum: (r: Extract<PositionRow, { kind: "symbol" }>["row"]) => string | null) =>
-    row.kind === "position" ? <CellText number>{amount(read(row.position))}</CellText> : row.kind === "symbol" ? <CellText number>{amount(sum(row.row))}</CellText> : null;
-  const qtyOf = (row: PositionRow): string | null => (row.kind === "position" ? row.position.qty : row.kind === "symbol" ? row.row.qty : null);
+  const figure = (row: PositionRow, read: (p: TradingPosition) => string | null, sum: (r: SymbolRow) => string | null) => {
+    if (row.kind === "group") {
+      return null;
+    }
+    const own = ownOf(row);
+    return <CellText number>{amount(row.kind === "symbol" ? sum(row.row) : own ? read(own) : null)}</CellText>;
+  };
+  const sideText = (row: PositionRow): string | null => {
+    if (row.kind === "symbol") {
+      return new Set(row.positions.map((position) => sideOf(position.qty))).size > 1 ? "Net" : sideWord(row.row.qty);
+    }
+    const own = ownOf(row);
+    return own ? sideWord(own.qty) : null;
+  };
   const columns: DataColumn<PositionRow>[] = [
     {
       id: "symbol",
@@ -133,8 +161,8 @@ function columnsOf(by: PositionsBy, props: Pick<TradingPositionsViewProps, "onTo
       priority: 2,
       width: 80,
       render: (row) => {
-        const qty = qtyOf(row);
-        return qty === null ? null : <CellText>{sideWord(qty)}</CellText>;
+        const side = sideText(row);
+        return side === null ? null : <CellText>{side}</CellText>;
       },
     },
     { id: "qty", label: "Net quantity", hint: "Negative is short", align: "end", priority: 1, width: 120, sortable: true, render: (row) => figure(row, (p) => p.qty, (r) => r.qty) },
@@ -147,25 +175,8 @@ function columnsOf(by: PositionsBy, props: Pick<TradingPositionsViewProps, "onTo
     align: "end",
     priority: 2,
     width: 132,
-    render: (row) =>
-      row.kind === "position" ? <CellText number>{amount(row.position.market_price)}</CellText> : row.kind === "symbol" ? <CellText tone="muted">{NOT_YET}</CellText> : null,
-  });
-  columns.push({
-    id: "value",
-    label: "Value",
-    hint: by === "symbol" ? "Summed over the accounts, in their currency" : "Quantity times mark price, as the venue gives it",
-    align: "end",
-    priority: 1,
-    width: 150,
-    sortable: true,
-    render: (row) =>
-      row.kind === "position" ? (
-        <CellText number>{amount(row.position.market_value)}</CellText>
-      ) : row.kind === "symbol" ? (
-        <CellText number>{withCurrency(row.row.market_value, row.row.currency)}</CellText>
-      ) : row.kind === "group" ? (
-        <CellText tone="muted">{row.account.equity === null ? "" : `Equity ${withCurrency(row.account.equity, row.account.currency)}`}</CellText>
-      ) : null,
+    sortable: by === "account",
+    render: (row) => (row.kind === "symbol" ? <CellText tone="muted">{NOT_YET}</CellText> : figure(row, (p) => p.market_price, () => null)),
   });
   columns.push({
     id: "pnl",
@@ -174,7 +185,29 @@ function columnsOf(by: PositionsBy, props: Pick<TradingPositionsViewProps, "onTo
     align: "end",
     priority: 2,
     width: 140,
-    render: (row) => (row.kind === "position" || row.kind === "symbol" ? <CellText tone="muted">{NOT_YET}</CellText> : null),
+    render: () => <CellText tone="muted">{NOT_YET}</CellText>,
+  });
+  columns.push({
+    id: "value",
+    label: "Value",
+    hint: "Quantity times mark price, in the account's currency",
+    align: "end",
+    priority: 1,
+    width: 150,
+    sortable: true,
+    title: (row) => (row.kind === "symbol" ? mixedWhy(row.row) : undefined),
+    render: (row) => {
+      switch (row.kind) {
+        case "group":
+          return <CellText number strong>{totalText(row.value)}</CellText>;
+        case "symbol":
+          return isMixed(row.row) ? <CellText tone="muted">{MIXED}</CellText> : <CellText number>{withCurrency(row.row.market_value, row.row.currency)}</CellText>;
+        case "child":
+          return <CellText number>{withCurrency(row.position?.market_value ?? null, row.currency)}</CellText>;
+        case "position":
+          return <CellText number>{amount(row.position.market_value)}</CellText>;
+      }
+    },
   });
   if (by === "symbol") {
     columns.push({
@@ -195,24 +228,6 @@ function columnsOf(by: PositionsBy, props: Pick<TradingPositionsViewProps, "onTo
   return columns;
 }
 
-/** The accounts whose positions are not in the table: still being read, failed (with their own Retry), or needing a sign-in. */
-function Unread({ accounts, onRetryAccount }: { accounts: readonly TradingAccount[]; onRetryAccount: (key: string) => void }) {
-  const failed = accounts.filter((account) => account.read === "failed");
-  const reading = accounts.filter((account) => account.read === "reading" && account.positions === null);
-  const signIn = accounts.filter((account) => account.read === "not_read");
-  return (
-    <>
-      {failed.map((account) => (
-        <Notice key={account.key} tone="warning" title={`${account.key} could not be read`} action={{ label: "Retry", onPress: () => onRetryAccount(account.key) }}>
-          {account.error?.message ?? "The read failed."}
-        </Notice>
-      ))}
-      {reading.length > 0 ? <Text size="sm" tone="muted">{`Reading ${reading.map((account) => account.key).join(", ")}...`}</Text> : null}
-      {signIn.length > 0 ? <Text size="sm" tone="muted">{`Not read, needs sign-in: ${signIn.map((account) => account.key).join(", ")}`}</Text> : null}
-    </>
-  );
-}
-
 export function TradingPositionsView(props: TradingPositionsViewProps) {
   const { state, filters, onFilters, symbols } = props;
   const by = filters.by;
@@ -221,26 +236,38 @@ export function TradingPositionsView(props: TradingPositionsViewProps) {
     <TradingPage title="Positions" state={state} onRetry={props.onRetry} onAccounts={props.onAccounts}>
       {(book) => {
         const none = (value: string) => (value === "" ? [] : [value]);
-        const summed = symbols?.data?.positions ?? [];
+        const summed = symbolsOf(symbols?.data?.positions ?? []);
         const held = by === "symbol" ? summed.length : book.positions.length;
         const accounts = by === "symbol" ? [...new Set(summed.flatMap((row) => row.accounts))].sort() : [...new Set(book.positions.map((p) => p.account))];
-        const byAccount = filterPositions(book.positions, filters);
-        const bySymbol = filterSymbols(symbols?.data?.positions ?? [], filters);
-        const rows = by === "account" ? accountRows(book.accounts, byAccount, filters.sort, props.toggled) : symbolRows(bySymbol, filters.sort, props.toggled);
-        const count = by === "account" ? byAccount.length : bySymbol.length;
+        const bySymbol = filterSymbols(summed, filters);
+        const shown = new Set(bySymbol.map((row) => row.symbol));
+        // By symbol a row stands for every account that holds it, so its positions follow the symbol and not their own side.
+        const matching =
+          by === "account" ? filterPositions(book.positions, filters) : book.positions.filter((position) => shown.has(position.symbol) && (filters.account === "" || position.account === filters.account));
+        const rows = by === "account" ? accountRows(book.accounts, matching, filters.sort, props.toggled) : symbolRows(bySymbol, book.positions, book.accounts, filters.sort, props.toggled);
+        const holders = by === "account" ? matching.map((position) => position.account) : bySymbol.flatMap((row) => row.accounts);
+        const totals = valueTotals(matching, book.accounts);
+        const flat = book.accounts.filter((account) => account.read === "read" && account.positions === 0);
+        // An account that has not answered yet may hold something: with nothing to show, the list is still loading.
+        const waiting = by === "account" && held === 0 && waitingFor(book.accounts, "positions").length > 0;
+        const read = coverage(book.accounts);
         const nothing =
-          held === 0 ? (
+          held === 0 && read === "none" ? (
+            <NothingRead part="positions" onAccounts={props.onAccounts} />
+          ) : held === 0 ? (
             <EmptyState icon="layers" title="No positions">
-              <Text tone="muted">Every account that was read is flat.</Text>
+              <Text tone="muted">{read === "all" ? "Every account is flat." : "Every account that was read is flat."}</Text>
             </EmptyState>
           ) : (
             <EmptyState icon="search" title="No position matches" action={{ label: "Clear filters", onPress: () => onFilters({ ...NO_POSITION_FILTERS, by, sort: filters.sort }), variant: "secondary" }}>
               <Text tone="muted">Change the search or a filter, or clear them to see every position.</Text>
             </EmptyState>
           );
-        const mixed = by === "symbol" && symbols?.data ? mixedSymbols(symbols.data) : [];
+        const moved = (position: TradingPosition): boolean => props.fresh?.has(positionRowKey(position)) ?? false;
         const table =
-          by === "symbol" && symbols && !symbols.data ? (
+          waiting ? (
+            <Skeleton label="Loading positions" shape="table" rows={8} slow={state.slow} />
+          ) : by === "symbol" && symbols && !symbols.data ? (
             symbols.status === "error" ? (
               <Notice tone="danger" title="The positions by symbol did not load" action={{ label: "Try again", onPress: props.onRetrySymbols }}>
                 {symbols.error?.message ?? "The PC did not answer."}
@@ -257,7 +284,7 @@ export function TradingPositionsView(props: TradingPositionsViewProps) {
               choice={choice}
               sort={{ key: filters.sort === "" ? null : sortKey(filters.sort), asc: sortAsc(filters.sort), onSort: (column) => onFilters({ ...filters, sort: nextSort(filters.sort, column) }) }}
               heading={(row) => row.kind === "group"}
-              fresh={(row) => row.kind === "position" && (props.fresh?.has(positionRowKey(row.position)) ?? false)}
+              fresh={(row) => (row.kind === "symbol" ? row.positions.some(moved) : row.kind === "group" ? false : row.position !== null && moved(row.position))}
               empty={nothing}
               onOpen={(row) => (row.kind === "group" || row.kind === "symbol" ? props.onToggle(row.key) : props.onOpenAccount(row.kind === "child" ? row.account : row.position.account))}
               openLabel={(row) =>
@@ -267,12 +294,31 @@ export function TradingPositionsView(props: TradingPositionsViewProps) {
                     ? `${row.open ? "Close" : "Open"} ${row.row.symbol}`
                     : `Open ${row.kind === "child" ? row.account : row.position.account}`
               }
-              footer={{ total: count, noun: "positions" }}
+              rowMenu={(row) => [
+                {
+                  id: "verbs",
+                  items: [
+                    ...(row.kind === "group" || row.kind === "symbol"
+                      ? [{ id: "toggle", label: row.open ? "Close the rows" : "Open the rows", icon: row.open ? ("chevronDown" as const) : ("chevronRight" as const) }]
+                      : []),
+                    ...(row.kind === "symbol" ? [] : [{ id: "account", label: "Open its account", icon: "plug" as const }]),
+                  ],
+                },
+              ]}
+              onRowAction={(row, action) => {
+                if (action === "toggle") {
+                  props.onToggle(row.key);
+                } else if (row.kind !== "symbol") {
+                  props.onOpenAccount(row.kind === "group" ? row.account.key : row.kind === "child" ? row.account : row.position.account);
+                }
+              }}
+              footer={{ total: holders.length, noun: "positions" }}
             />
           );
         return (
           <Stack gap={2}>
-            {by === "account" ? <Unread accounts={book.accounts} onRetryAccount={props.onRetryAccount} /> : null}
+            {/* By symbol the server says which accounts it could not read, below. */}
+            <Unread accounts={by === "account" ? book.accounts : book.accounts.filter((account) => account.read !== "failed")} part="positions" onRetryAccount={props.onRetryAccount} />
             {by === "symbol" && symbols?.data
               ? symbols.data.errors.map((error) => (
                   <Notice key={error.key} tone="warning" title={`${error.key} could not be read`} action={{ label: "Retry", onPress: props.onRetrySymbols }}>
@@ -293,7 +339,7 @@ export function TradingPositionsView(props: TradingPositionsViewProps) {
                 onClear: () => onFilters({ ...NO_POSITION_FILTERS, by, symbol: filters.symbol, sort: filters.sort }),
               }}
               sort={{ value: filters.sort, options: SORTS, onChange: (sort) => onFilters({ ...filters, sort }) }}
-              count={plural(count, "position")}
+              count={`${plural(holders.length, "position")}, ${plural(new Set(holders).size, "account")}`}
               columns={{
                 items: COLUMNS.filter((column) => by === "symbol" || column.id !== "accounts"),
                 visible: choice.wanted ?? COLUMNS.map((column) => column.id),
@@ -302,8 +348,11 @@ export function TradingPositionsView(props: TradingPositionsViewProps) {
                 onReset: choice.reset,
               }}
             />
-            {mixed.length > 0 ? <Text size="sm" tone="muted">{`Held in more than one currency, one row each: ${mixed.join(", ")}. Money of two currencies is not added.`}</Text> : null}
+            {totals.length > 0 ? (
+              <Text size="sm" tone="muted">{`Value ${totalText(totals)}${totals.length > 1 ? ". Each currency has its own total; they are never added." : ""}`}</Text>
+            ) : null}
             {table}
+            {flat.length > 0 ? <Text size="sm" tone="muted">{`No position: ${flat.map((account) => account.key).join(", ")}`}</Text> : null}
           </Stack>
         );
       }}

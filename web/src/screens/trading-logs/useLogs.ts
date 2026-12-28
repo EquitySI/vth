@@ -9,11 +9,12 @@ import { toErrorView, useResource } from "../shared/resource";
 import { ACCOUNTS_MS, READS_MS } from "../trading-shared/useBook";
 
 // The rows of the Logs view, kept up while it is open. `connectors accounts` is read once, then each account's trail on its own:
-// a slow account holds back only its own rows, and a failed read puts its error on its own line. An account in status
-// `needs_auth` is never read. A second read (Show 100 more, a retry) keeps the rows until the new answer is in.
+// a slow account holds back only its own rows, and a failed read puts its error on its own line. The trail is the PC's own
+// files, so an account that needs a sign-in has its rows too. A second read (Show 100 more, a retry) keeps the rows until
+// the new answer is in.
 
 /** Where an account's own read stands. */
-export type LogRead = "reading" | "read" | "failed" | "not_read";
+export type LogRead = "reading" | "read" | "failed";
 
 export interface LogAccount {
   head: AccountHead;
@@ -43,9 +44,6 @@ const isUnread = (entry: Entry | undefined): boolean => entry === undefined || (
 const NO_NAMES: LogNames = { bots: {}, devices: {} };
 
 function accountOf(head: AccountHead, entry: Entry | undefined): LogAccount {
-  if (head.status === "needs_auth") {
-    return { head, read: "not_read", error: null, total: null };
-  }
   if (entry?.phase === "failed") {
     return { head, read: "failed", error: entry.error, total: null };
   }
@@ -55,7 +53,7 @@ function accountOf(head: AccountHead, entry: Entry | undefined): LogAccount {
 export function bookOf(heads: readonly AccountHead[], entries: Readonly<Record<string, Entry>>, names: LogNames, limit: number): LogBook {
   const logs = heads.flatMap((head) => {
     const entry = entries[head.key];
-    return head.status !== "needs_auth" && entry && entry.phase !== "failed" && entry.log ? [entry.log.entries] : [];
+    return entry && entry.phase !== "failed" && entry.log ? [entry.log.entries] : [];
   });
   return { accounts: heads.map((head) => accountOf(head, entries[head.key])), entries: mergeEntries(logs), names, limit };
 }
@@ -108,14 +106,13 @@ export function useLogs(api: LogsApi, now: () => string): Logs {
     }
     const controller = new AbortController();
     const stop = round.quiet ? null : startUpdating();
-    const wanted = heads_.filter((head) => head.status !== "needs_auth");
     const set = (key: string, entry: Entry) => {
       if (!controller.signal.aborted) {
         setEntries((current) => ({ ...current, [key]: entry }));
       }
     };
     void Promise.allSettled(
-      wanted.map(async (head) => {
+      heads_.map(async (head) => {
         setEntries((current) => ({ ...current, [head.key]: reading(current[head.key]) }));
         try {
           set(head.key, { phase: "done", log: await api.log(head, limit, controller.signal) });
@@ -157,7 +154,7 @@ export function useLogs(api: LogsApi, now: () => string): Logs {
       return undefined;
     }
     const head = latest.current?.find((row) => row.key === only.key);
-    if (!head || head.status === "needs_auth") {
+    if (!head) {
       return undefined;
     }
     const controller = new AbortController();
@@ -191,9 +188,8 @@ export function useLogs(api: LogsApi, now: () => string): Logs {
     if (heads.state.data === null) {
       return { ...heads.state, data: null };
     }
-    const wanted = heads.state.data.filter((head) => head.status !== "needs_auth");
     // Nothing is read yet: the loading parts stay, as on the first read of any screen.
-    const first = wanted.length > 0 && wanted.every((head) => isUnread(entries[head.key]));
+    const first = heads.state.data.length > 0 && heads.state.data.every((head) => isUnread(entries[head.key]));
     if (first) {
       return { ...loadingState<LogBook>(), slow: heads.state.slow };
     }

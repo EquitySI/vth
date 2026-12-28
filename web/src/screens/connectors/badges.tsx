@@ -21,6 +21,7 @@ export const STATUS_WORD: Record<AccountStatus, string> = {
   ready: "Ready",
   halted: "Halted",
   needs_auth: "Needs sign-in",
+  unavailable: "Not available",
 };
 
 export function StatusBadge({ status, announce = false }: { status: AccountStatus; announce?: boolean }) {
@@ -31,6 +32,8 @@ export function StatusBadge({ status, announce = false }: { status: AccountStatu
       return <Badge label={STATUS_WORD.halted} tone="danger" icon="halt" announce={announce} />;
     case "needs_auth":
       return <Badge label={STATUS_WORD.needs_auth} tone="warning" icon="lock" announce={announce} />;
+    case "unavailable":
+      return <Badge label={STATUS_WORD.unavailable} tone="warning" icon="alert" announce={announce} />;
     case "ready":
       return <Badge label={STATUS_WORD.ready} tone="muted" icon="check" announce={announce} />;
   }

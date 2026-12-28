@@ -1,15 +1,16 @@
 import type { Alert } from "../../design/contract/alerts";
 import type { ScreenState } from "../../design/contract/common";
+import type { PaperSummary } from "../../design/contract/overview";
 import type { TradingAccount, TradingOrder, TradingPosition, TradingRows } from "../../design/contract/trading";
-import { Badge, DenseTable, RowList, Stack, StatusChip, Text, type BarStat, type DenseColumn, type StatusTone } from "../../design/primitives";
+import { Badge, Button, DenseTable, RowList, Stack, StatusChip, Text, ViewSpark, type BarStat, type DenseColumn, type StatusTone } from "../../design/primitives";
 import { orderStatusWords } from "../account-detail/format";
 import { SEVERITY_ICON, SEVERITY_TONE, SEVERITY_WORD } from "../alerts/format";
 import { ModeBadge, StatusBadge } from "../connectors/badges";
 import { CardFrame } from "../overview/CardFrame";
+import { PAPER_STATE } from "../overview/Cards";
 import { OpenLink, Strip, figure, opens } from "../research-home/parts";
 import { useNow } from "../shared/clock";
-import { formatAgo, formatCount } from "../shared/format";
-import { Actions, gap } from "../trading-live/TradingLiveView";
+import { formatAgo, formatCount, formatMoney, formatPercent } from "../shared/format";
 import { NOT_YET, NOT_YET_WHY, amount, sideWord, withCurrency } from "../trading-shared/words";
 import { accountCounts, accountsNote, newestAlerts, ordersToday, ordersTotal, severityNote, type LiveAlerts } from "./liveHome";
 
@@ -23,12 +24,15 @@ interface CardProps<T> {
   updated?: boolean | undefined;
 }
 
+/** Where a paper session is: the runs of the research area, narrowed to paper. */
+export const PAPER_ADDRESS = "/research/runs?kind=paper";
+
 const accountAddress = (key: string) => `/live/accounts?account=${encodeURIComponent(key)}`;
 
 // --- the strip --------------------------------------------------------------------------------------------------------
 
-/** Four figures that each open the view with the rest. A source that failed shows "-"; its card says why. */
-export function LiveStrip({ book, alerts, now, onOpen }: { book: ScreenState<TradingRows>; alerts: ScreenState<LiveAlerts>; now: Date; onOpen: (address: string) => void }) {
+/** Five figures that each open the view with the rest. A source that failed shows "-"; its card says why. */
+export function LiveStrip({ book, paper, alerts, now, onOpen }: { book: ScreenState<TradingRows>; paper: ScreenState<PaperSummary>; alerts: ScreenState<LiveAlerts>; now: Date; onOpen: (address: string) => void }) {
   const items: BarStat[] = [
     opens(
       figure("Accounts", book, (rows) => {
@@ -38,6 +42,15 @@ export function LiveStrip({ book, alerts, now, onOpen }: { book: ScreenState<Tra
       onOpen,
       "/live/accounts",
       "Open Accounts",
+    ),
+    opens(
+      figure("Paper", paper, (session) => ({
+        value: PAPER_STATE[session.state].label,
+        ...(session.state === "none" ? {} : { note: `equity ${formatMoney(session.equity)}, drawdown ${formatPercent(session.drawdown)}` }),
+      })),
+      onOpen,
+      PAPER_ADDRESS,
+      "Open Paper",
     ),
     opens(
       figure("Open positions", book, (rows) => ({ value: formatCount(rows.positions.length), note: `Notional total: ${NOT_YET}` })),
@@ -69,6 +82,36 @@ export function LiveStrip({ book, alerts, now, onOpen }: { book: ScreenState<Tra
     ),
   ];
   return <Strip label="Live now" items={items} />;
+}
+
+// --- what an account's row says -------------------------------------------------------------------------------------
+
+/** What stands in a figure's place when the account has none: why it has none. */
+function gap(account: TradingAccount): string | null {
+  if (account.status === "unavailable") {
+    return "Its connector is not installed";
+  }
+  if (account.read === "not_read") {
+    return "Sign in on the PC";
+  }
+  if (account.read === "failed") {
+    return account.error?.message ?? "The read failed.";
+  }
+  return account.read === "reading" ? "Reading..." : null;
+}
+
+/** Halt on an account that is not halted yet, and Retry where its read failed. */
+function Actions({ account, onHaltAsk, onRetryAccount }: { account: TradingAccount; onHaltAsk: (key: string) => void; onRetryAccount: (key: string) => void }) {
+  return (
+    <Stack direction="row">
+      {account.read === "failed" ? <Button variant="secondary" size="sm" label="Retry" context={account.key} onPress={() => onRetryAccount(account.key)} /> : null}
+      {account.status === "halted" ? (
+        <Text size="sm" tone="muted">Resume in the account, on the PC</Text>
+      ) : (
+        <Button variant="danger" size="sm" icon="halt" label="Halt" context={account.key} popup="dialog" onPress={() => onHaltAsk(account.key)} />
+      )}
+    </Stack>
+  );
 }
 
 // --- accounts ---------------------------------------------------------------------------------------------------------
@@ -241,6 +284,35 @@ export function AlertsCard({ state, onRetry, onOpen, updated }: CardProps<LiveAl
             openLabel: `Open alert ${alert.subject}`,
           }))}
         />
+      )}
+    </CardFrame>
+  );
+}
+
+// --- paper ------------------------------------------------------------------------------------------------------------
+
+/** The paper session: its state, its equity line (a pointer or the arrow keys read one bar) and how far it is below its peak. */
+export function PaperCard({ state, onRetry, onOpen, updated }: CardProps<PaperSummary>) {
+  return (
+    <CardFrame
+      title="Paper"
+      state={state}
+      onRetry={onRetry}
+      updated={updated}
+      skeleton={{ shape: "rows", rows: 3 }}
+      actions={<OpenLink context="Paper" address={PAPER_ADDRESS} onOpen={onOpen} />}
+      empty={<Text tone="muted">No paper session. Start one from a strategy or an alpha.</Text>}
+    >
+      {(paper) => (
+        <Stack gap={2}>
+          <Stack direction="row" gap={2} align="center" wrap>
+            <Badge label={PAPER_STATE[paper.state].label} tone={PAPER_STATE[paper.state].tone} dot />
+            <Text variant="mono">{paper.session_id ?? ""}</Text>
+            {paper.alpha ? <Text tone="muted">{paper.alpha}</Text> : null}
+          </Stack>
+          {paper.curve && paper.curve.length > 1 ? <ViewSpark label="Equity" values={paper.curve} format={{ as: "money" }} tone="accent" /> : <Text>{`Equity ${formatMoney(paper.equity)}`}</Text>}
+          <Text tone="muted" size="sm">{`Drawdown ${formatPercent(paper.drawdown)}`}</Text>
+        </Stack>
       )}
     </CardFrame>
   );

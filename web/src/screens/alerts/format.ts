@@ -12,11 +12,6 @@ export const SEVERITY_ICON: Record<Severity, IconName> = { info: "info", warning
 
 export const SEVERITY_TONE: Record<Severity, Tone> = { info: "info", warning: "warning", critical: "danger" };
 
-/** A critical alert nobody has read yet: the one the phone's list tints. */
-export function needsYou(alert: Alert): boolean {
-  return alert.severity === "critical" && !alert.read;
-}
-
 /** `x2` when the alert stands for more than one event. */
 export function countMark(alert: Alert): string | null {
   return alert.count > 1 ? `x${alert.count}` : null;

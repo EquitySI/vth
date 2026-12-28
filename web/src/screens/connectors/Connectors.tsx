@@ -5,6 +5,7 @@ import { useResource } from "../shared/resource";
 import type { ConnectorVenuesApi } from "./venues/api";
 import { firstMissing } from "./venues/venues";
 import { AddConnectionFlow } from "./venues/AddConnectionFlow";
+import { RemoveAccount } from "./RemoveAccount";
 import { ConnectorsView } from "./ConnectorsView";
 import { connectorsReducer, initialConnectorsUi, type StatusChange } from "./screen";
 
@@ -17,9 +18,6 @@ export interface ConnectorsProps {
   now: () => string;
   /** Go to an address of this app. */
   navigate: (address: string, options?: { replace?: boolean }) => void;
-  /** The account open beside the list (tablet). */
-  selected?: string | undefined;
-  compact?: boolean | undefined;
   /** The venue that starts open. */
   initialOpen?: string | undefined;
   /** The venue the address asks to add an account on (`?add=`): "" for none chosen yet, null for no dialog. */
@@ -27,6 +25,8 @@ export interface ConnectorsProps {
   /** The venues and the add flow's calls; left out, Add account goes to the Connectors page. */
   venuesApi?: ConnectorVenuesApi | undefined;
   installs?: PluginInstallApi | undefined;
+  /** An account was added or removed here: what counts the accounts elsewhere reads them again. */
+  onChanged?: (() => void) | undefined;
 }
 
 /** An account's page; `&connect=1` or `&health=1` runs Connect or the health check once as it opens. */
@@ -44,11 +44,12 @@ export function accountsAddAddress(venue: string | null): string {
   return venue === null ? "/live/accounts" : `/live/accounts?add=${encodeURIComponent(venue)}`;
 }
 
-export function Connectors({ api, now, navigate, selected, compact, initialOpen, adding = null, venuesApi, installs }: ConnectorsProps) {
+export function Connectors({ api, now, navigate, initialOpen, adding = null, venuesApi, installs, onChanged }: ConnectorsProps) {
   const list = useResource((signal) => api.list(signal), { now });
   const accounts = useResource((signal) => api.accounts(signal), { now, isEmpty: (rows) => rows.length === 0 });
   const { patch } = accounts;
   const [ui, dispatch] = useReducer(connectorsReducer, { ...initialConnectorsUi, open: initialOpen ?? null });
+  const [removing, setRemoving] = useState<string | null>(null);
   const [changes, setChanges] = useState<StatusChange[]>([]);
 
   useEffect(
@@ -71,8 +72,6 @@ export function Connectors({ api, now, navigate, selected, compact, initialOpen,
         accounts={accounts.state}
         ui={ui}
         changes={changes}
-        selected={selected}
-        compact={compact}
         onRetry={() => {
           if (list.state.data === null) {
             list.retry();
@@ -85,10 +84,32 @@ export function Connectors({ api, now, navigate, selected, compact, initialOpen,
         onOpenAccount={(key) => navigate(accountAddress(key))}
         onConnect={(key) => navigate(accountAddress(key, "connect"))}
         onHealth={(key) => navigate(accountAddress(key, "health"))}
+        onRemove={setRemoving}
         onAdd={(venue) => navigate(venuesApi ? accountsAddAddress(venue ?? "") : addAddress(venue))}
       />
+      {removing !== null ? (
+        <RemoveAccount
+          account={removing}
+          onRemoved={() => {
+            patch((rows) => rows.filter((account) => account.key !== removing));
+            setRemoving(null);
+            onChanged?.();
+          }}
+          onClose={() => setRemoving(null)}
+        />
+      ) : null}
       {venuesApi && adding !== null ? (
-        <AccountsAdd api={venuesApi} now={now} adding={adding} navigate={navigate} installs={installs} onMade={accounts.refresh} />
+        <AccountsAdd
+          api={venuesApi}
+          now={now}
+          adding={adding}
+          navigate={navigate}
+          installs={installs}
+          onMade={() => {
+            accounts.refresh();
+            onChanged?.();
+          }}
+        />
       ) : null}
     </>
   );
@@ -114,6 +135,7 @@ function AccountsAdd({
   const rows = useMemo(() => venues.state.data ?? [], [venues.state.data]);
   return (
     <AddConnectionFlow
+      title="Add account"
       api={api}
       now={now}
       rows={rows}

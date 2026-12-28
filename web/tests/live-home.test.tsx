@@ -70,12 +70,18 @@ const ALERTS: AlertsList = {
   items: [alert("al_4", "critical", "fake:b session died"), alert("al_3", "warning", "Run r_1 failed"), alert("al_2", "info", "Examples are ready"), alert("al_1", "info", "Run r_0 finished", true)],
 };
 
+const paperStatus = (over: Record<string, unknown> = {}) => ({
+  session: { id: "p_406287ca", alpha: "mom_demo" }, control_state: "running", last_bar: ago(1), equity: 10120.25, drawdown: -0.0127, ...over,
+});
+
 interface Pc {
   calls: string[][];
   accounts: ReturnType<typeof account>[];
   snapshots: Record<string, () => Envelope>;
   orders: Record<string, () => Envelope>;
   alerts: () => Envelope;
+  paper: () => Envelope;
+  equity: () => Envelope;
   /** `connectors accounts` failing, when set. */
   heads?: (() => Envelope) | undefined;
 }
@@ -99,6 +105,8 @@ const freshPc = (over: Partial<Pc> = {}): Pc => ({
     "fake:a": () => ok({ key: "fake:a", open_orders: [openOrder("0.5")], history: HISTORY }),
   },
   alerts: () => ok(ALERTS),
+  paper: () => ok(paperStatus()),
+  equity: () => ok({ name: "equity", columns: { datetime: [ago(120), ago(60), ago(1)], equity: [10000, 10250.5, 10120.25], drawdown: [0, 0, -0.0127] } }),
   ...over,
 });
 
@@ -125,6 +133,10 @@ const transport: Transport = {
         return ok({ action: "halt", key, account: account(key, "LIVE", { halted: true }) });
       case "alerts list":
         return pc.alerts();
+      case "paper status":
+        return pc.paper();
+      case "paper table":
+        return pc.equity();
       default:
         return fail("UNEXPECTED", argv.join(" "));
     }
@@ -145,7 +157,6 @@ function Probe() {
 }
 
 const PC: Device = { platform: "pc", widthClass: "tabletWide" };
-const PHONE: Device = { platform: "app", widthClass: "phone" };
 
 function open(partial: Partial<Pc> = {}, { device = PC, blocked = null }: { device?: Device; blocked?: string | null } = {}) {
   pc = freshPc(partial);
@@ -384,11 +395,68 @@ describe("the Live summary", () => {
     await settled();
   });
 
-  it("is the PC's: the phone keeps one card an account with the totals", async () => {
-    open({}, { device: PHONE });
-    expect(await screen.findByText("Real money")).toBeInTheDocument();
-    expect(screen.queryByRole("list", { name: "Live now" })).toBeNull();
-    expect(pc.calls.some((argv) => argv[0] === "alerts")).toBe(false);
+  it("shows the paper session: its state, its id, the equity line that a key reads bar by bar, the drawdown and Open", async () => {
+    open();
+    await settled();
+    expect(within(figureOf("Paper")).getByText("Running")).toBeInTheDocument();
+    expect(within(figureOf("Paper")).getByText("equity 10,120.25, drawdown -1.27 %")).toBeInTheDocument();
+    expect(screen.getByText("p_406287ca")).toBeInTheDocument();
+    expect(screen.getByText("Drawdown -1.27 %")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /^Equity\. 3 values/ })).toBeInTheDocument();
+    expect(pc.calls.filter((argv) => argv[0] === "paper").map((argv) => argv.map(String))).toEqual([["paper", "status"], ["paper", "table", "--limit", "120", "--", "equity"]]);
+    fireEvent.click(screen.getByRole("button", { name: /^Open Paper$/ }));
+    expect(screen.getByTestId("address")).toHaveTextContent("/research/runs?kind=paper");
+  });
+
+  it("offers Start paper, and says when there is no session, with no equity read", async () => {
+    open({ paper: () => fail("PAPER_STORE", "no paper state in this home") });
+    await settled();
+    expect(await screen.findByText("No paper session. Start one from a strategy or an alpha.")).toBeInTheDocument();
+    expect(within(figureOf("Paper")).getByText("None")).toBeInTheDocument();
+    expect(pc.calls.filter((argv) => argv[1] === "table")).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Start paper" }));
+    expect(screen.getByTestId("address")).toHaveTextContent("/research/runs?kind=paper");
+  });
+
+  it("keeps the session's figures when its equity line does not read, and fails alone with its own Try again", async () => {
+    open({ equity: () => fail("PAPER_STORE", "busy") });
+    await settled();
+    expect(screen.getByText("Equity 10,120.25")).toBeInTheDocument();
+    cleanup();
+    open({ paper: () => fail("NETWORK", "The paper store is busy.") });
+    await settled();
+    expect(await screen.findByText("Paper did not load")).toBeInTheDocument();
+    expect(within(figureOf("Paper")).getByText("-")).toBeInTheDocument();
+    pc.paper = () => ok(paperStatus());
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("p_406287ca")).toBeInTheDocument();
+  });
+
+  it("marks Paper Updated when a bar closed since the last read", async () => {
+    open();
+    await settled();
+    pc.paper = () => ok(paperStatus({ equity: 10200, last_bar: ago(0) }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("Updated: Paper")).toBeInTheDocument();
+  });
+
+  it("fails the Positions and the Latest orders cards on their own, each with its Try again, when no account answered", async () => {
+    open({ snapshots: {} });
+    expect(await screen.findByText("Positions did not load")).toBeInTheDocument();
+    expect(screen.getByText("Latest orders did not load")).toBeInTheDocument();
+    expect(screen.queryByText(/No open positions/)).toBeNull();
+    expect(await screen.findByRole("list", { name: "Newest alerts" })).toBeInTheDocument();
+    pc.snapshots = freshPc().snapshots;
+    fireEvent.click(screen.getAllByRole("button", { name: "Try again" })[0] as HTMLElement);
+    await settled();
+    expect(screen.queryByText("Positions did not load")).toBeNull();
+  });
+
+  it("never reads an account whose connector was removed, and says so on its row", async () => {
+    open({ accounts: [A, account("gone:x", "LIVE", { unavailable: { reason: "no installed connector 'gone'", plugin: "vth-gone" } })] });
+    await waitFor(() => expect(within(rowOf("gone:x")).getByText("Not available")).toBeInTheDocument());
+    expect(within(rowOf("gone:x")).getByText("Its connector is not installed")).toBeInTheDocument();
+    expect(pc.calls.filter((argv) => argv[2] === "gone:x")).toEqual([]);
   });
 });
 
@@ -423,7 +491,7 @@ const missing = (texts: readonly string[]) => texts.filter((text) => !exempt(tex
 describe("every text of the Live summary has a Vietnamese entry", () => {
   // The data of the PC (account keys, symbols, ids, the PC's own messages and alert subjects) is shown as it is.
   const own = (texts: string[]) =>
-    texts.filter((text) => !/^(fake|fake-otp)[:-]|^[A-Z]{2,}(USDT?)?( · fake:a)?$|^(open|past|refused|old)-|^\/|^Run r_|^Examples are ready|^fake:b session died/.test(text));
+    texts.filter((text) => !/^p_|^mom_demo$|^Equity\. |^(fake|fake-otp)[:-]|^[A-Z]{2,}(USDT?)?( · fake:a)?$|^(open|past|refused|old)-|^\/|^Run r_|^Examples are ready|^fake:b session died/.test(text));
 
   it("with the strip, every card, Needs attention, a fill and an Updated mark", async () => {
     open();

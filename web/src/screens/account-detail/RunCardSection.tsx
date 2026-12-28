@@ -41,8 +41,11 @@ export function runAccountOf(head: AccountHead, snapshot: AccountSnapshot | null
   };
 }
 
+/** How often the slot is read again while the page is open: a signal of the last bar shows without a press. */
+export const SLOT_MS = 30_000;
+
 export function RunCardSection({ api, head, snapshot, now, changing, onChanging, onRollBack, onChanged, switched = 0 }: RunCardSectionProps) {
-  const slot = useResource<LiveSlot>((signal) => api.slot(head.key, signal), { now });
+  const slot = useResource<LiveSlot>((signal) => api.slot(head.key, signal), { now, refreshMs: SLOT_MS });
   const { refresh } = slot;
   const seen = useRef(switched);
   useEffect(() => {
@@ -112,6 +115,7 @@ export function RunCardSection({ api, head, snapshot, now, changing, onChanging,
           title={`Stop what runs on ${head.key}?`}
           icon="halt"
           tone="danger"
+          focusFirstAction
           onClose={() => setAsking(false)}
           actions={
             <>

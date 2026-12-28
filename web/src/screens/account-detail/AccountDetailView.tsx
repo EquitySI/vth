@@ -25,14 +25,12 @@ import {
   Stat,
   Table,
   Text,
-  useDevice,
-  type DotTone,
 } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import { formatAgo, formatClock, formatDateTime, plural } from "../shared/format";
-import { ModeBadge, StatusBadge, modeWords, STATUS_WORD } from "../connectors/badges";
+import { ModeBadge, StatusBadge, modeWords } from "../connectors/badges";
 import { limitLines } from "../connectors/format";
-import { versionSentence } from "../switch-version/versions";
+import { unavailableText } from "../connectors/RemoveAccount";
 import { Block } from "./Block";
 import { ConnectDialog } from "./ConnectDialog";
 import { HealthBlock } from "./HealthBlock";
@@ -43,37 +41,41 @@ import {
   amount,
   bps,
   feeText,
+  fillNotes,
   fillRate,
   filledOf,
   hasGap,
   marketValue,
   orderStatusWords,
+  priceText,
   sentOf,
   sideWord,
 } from "./format";
 import { hasMoreFills, needsConnect, type AccountAction, type AccountBlocks, type AccountUi, type BlockName, type Live, type VersionBlocks } from "./screen";
 
 // S-19: Account detail with halt (Spec 16 section 18.19). A pure view of six ScreenStates, one for the
-// account and one for each block that loads on its own. Every platform can halt (D-111); resume is the
-// PC's, and enabling trading and the limits are the PC's too and not part of this screen's calls.
+// account and one for each block that loads on its own. Enabling trading and the limits are set at the
+// PC's terminal and are not part of this screen's calls.
 
 export interface AccountDetailViewProps {
   accountKey: string;
   blocks: AccountBlocks;
   ui: AccountUi;
   live: Live;
-  /** The way back to the list, when the list is not beside the account. */
+  /** The way back to the list. */
   onBack?: (() => void) | undefined;
   onRetry: (block: BlockName | "head") => void;
   onMoreFills: () => void;
   onAsk: (action: AccountAction) => void;
   onCancel: () => void;
   onConfirm: () => void;
-  /** Opens the order ticket (S-20) beside the account. PC only: left out, no button is drawn. */
+  /** Opens the order ticket (S-20) beside the account; left out, no button is drawn. */
   onNewOrder?: (() => void) | undefined;
-  /** Opens the sign-in dialog, the venue's own steps typed there; PC only: left out, the page says where to sign in. */
+  /** Opens the sign-in dialog, the venue's own steps typed there; left out, the page says where to sign in. */
   onSignIn?: (() => void) | undefined;
-  /** Connect (PC only: left out, no button is drawn): logs in with the stored credentials; the code it asks for; the
+  /** Removes the account; offered only when no installed connector serves it. */
+  onRemove?: (() => void) | undefined;
+  /** Connect (left out, no button is drawn): logs in with the stored credentials; the code it asks for; the
    * health check. */
   onConnect?: (() => void) | undefined;
   onWay?: ((way: string) => void) | undefined;
@@ -82,23 +84,16 @@ export interface AccountDetailViewProps {
   onVerify?: (() => void) | undefined;
   onCloseConnect?: (() => void) | undefined;
   onRunHealth?: (() => void) | undefined;
-  /** The version's history, members and choices: the PC's Strategy blocks are drawn with them and `onSwitch`. */
+  /** The version's history, members and choices: the Strategy blocks are drawn with them and `onSwitch`. */
   versions?: VersionBlocks | undefined;
-  /** Opens the switch dialog for a target: "NAME@V", "rollback" or "none". PC only. */
+  /** Opens the switch dialog for a target: "NAME@V", "rollback" or "none". */
   onSwitch?: ((target: AssignTarget) => void) | undefined;
   onOpenStrategy?: ((name: string, version: number) => void) | undefined;
-  /** The address asks for a switch and this device has none: it says where to do it. */
-  switchElsewhere?: boolean | undefined;
   /** The Halt sheet over the account (`components/halt`), drawn while a halt is asked. */
   dialog?: ReactNode | undefined;
-  /** The Run section (what the account runs, `live slot`). PC only: given, it takes the Strategy block's place. */
+  /** The Run section (what the account runs, `live slot`): given, it takes the Strategy block's place. */
   run?: ReactNode | undefined;
 }
-
-/** The account's state as the app's dot, under the large title. */
-const DOT: Record<AccountHead["status"], DotTone> = { live: "success", ready: "info", halted: "danger", needs_auth: "warning" };
-
-const ACTION_WORD: Record<AccountAction, string> = { halt: "Halt", resume: "Resume" };
 
 function Positions({ snapshot }: { snapshot: AccountSnapshot }) {
   if (snapshot.positions.length === 0) {
@@ -171,7 +166,7 @@ function OpenOrders({ orders }: { orders: OpenOrder[] }) {
           ),
         },
         { key: "order", header: "Client order id", cell: (order) => <Text variant="mono" tone="muted">{order.client_order_id}</Text> },
-        { key: "updated", header: "Updated", optional: true, cell: (order) => <Text size="sm" tone="muted">{formatClock(order.updated_at)}</Text> },
+        { key: "updated", header: "Updated", optional: true, cell: (order) => <Text size="sm" tone="muted" nowrap>{formatClock(order.updated_at)}</Text> },
       ]}
     />
   );
@@ -202,7 +197,7 @@ function Fills({ fills, fresh }: { fills: AccountFill[]; fresh: readonly string[
           ),
         },
         { key: "qty", header: "Quantity", align: "end", cell: (fill) => <Text variant="number">{amount(fill.qty)}</Text> },
-        { key: "price", header: "Price", align: "end", cell: (fill) => <Text variant="number">{amount(fill.price)}</Text> },
+        { key: "price", header: "Price", align: "end", cell: (fill) => <Text variant="number">{priceText(fill)}</Text> },
         { key: "fee", header: "Fee", align: "end", cell: (fill) => <Text tone="muted">{feeText(fill)}</Text> },
         { key: "at", header: "Time (UTC)", cell: (fill) => <Text size="sm" tone="muted" nowrap>{formatDateTime(fill.at)}</Text> },
         { key: "order", header: "Client order id", cell: (fill) => <Text variant="mono" tone="muted">{fill.client_order_id}</Text> },
@@ -251,33 +246,27 @@ function Controls({
   onAsk: (action: AccountAction) => void;
   onNewOrder?: (() => void) | undefined;
 }) {
-  const { platform } = useDevice();
-  const pc = platform === "pc";
   const halting = ui.sending === "halt";
   const resuming = ui.sending === "resume";
   const version = activeVersion(account);
-  if (account.status === "halted") {
+  if (account.halted) {
     return (
       <Stack gap={3}>
         <Text weight="medium">New orders on this account are refused until someone resumes it on the PC.</Text>
         {version ? <Text size="sm">{`Its version ${version} is stopped with it.`}</Text> : null}
         <Text tone="muted" size="sm">Orders that were already open stay on the book. Cancelling them at the PC still works.</Text>
-        {pc ? (
-          <Stack direction="row" gap={2} wrap>
-            <Button
-              variant="secondary"
-              icon="play"
-              label={resuming ? "Resuming..." : "Resume"}
-              context={account.key}
-              busy={resuming}
-              disabled={resuming}
-              popup="dialog"
-              onPress={() => onAsk("resume")}
-            />
-          </Stack>
-        ) : (
-          <Text tone="muted" size="sm">{`To resume it, open Accounts at the PC, choose ${account.key} and press Resume.`}</Text>
-        )}
+        <Stack direction="row" gap={2} wrap>
+          <Button
+            variant="secondary"
+            icon="play"
+            label={resuming ? "Resuming..." : "Resume"}
+            context={account.key}
+            busy={resuming}
+            disabled={resuming}
+            popup="dialog"
+            onPress={() => onAsk("resume")}
+          />
+        </Stack>
       </Stack>
     );
   }
@@ -289,7 +278,7 @@ function Controls({
           : "Halt stops new orders from this sandbox account, which trades test money, until someone resumes it on the PC."}
         {version ? ` It stops its version ${version} too.` : ""}
       </Text>
-      {account.session.present ? null : (
+      {account.session.present || account.unavailable ? null : (
         <Text size="sm" tone="muted">It has no session, so it sends no orders now. A halt still holds after the next sign-in.</Text>
       )}
       <Stack direction="row" gap={2} align="center" wrap>
@@ -301,12 +290,10 @@ function Controls({
           busy={halting}
           disabled={halting || !account.can_halt}
           popup="dialog"
-          fill={!pc}
           onPress={() => onAsk("halt")}
         />
-        {pc && onNewOrder && account.session.present ? <Button variant="secondary" icon="plus" label="New order" context={account.key} popup="dialog" onPress={onNewOrder} /> : null}
+        {onNewOrder && account.session.present && !account.unavailable ? <Button variant="secondary" icon="plus" label="New order" context={account.key} popup="dialog" onPress={onNewOrder} /> : null}
       </Stack>
-      {pc ? null : <Text tone="muted" size="sm">Resuming, enabling trading and changing the limits are done at the PC.</Text>}
     </Stack>
   );
 }
@@ -316,30 +303,35 @@ function AccountCard({
   ui,
   onAsk,
   onNewOrder,
+  onRemove,
 }: {
   account: AccountHead;
   ui: AccountUi;
   onAsk: (action: AccountAction) => void;
   onNewOrder?: (() => void) | undefined;
+  onRemove?: (() => void) | undefined;
 }) {
   const now = useNow();
-  const { platform } = useDevice();
   return (
-    <Card title="Account" tone={account.status === "halted" ? "danger" : "default"}>
+    <Card title="Account" tone={account.halted ? "danger" : "default"}>
       <Stack gap={4}>
         <Stack direction="row" gap={2} align="center" wrap>
           <ModeBadge environment={account.environment} />
-          {platform === "pc" ? <StatusBadge status={account.status} announce /> : null}
+          <StatusBadge status={account.status} announce />
         </Stack>
+        {account.unavailable ? (
+          <Notice tone="warning" title="No installed connector serves this account" action={onRemove ? { label: "Remove", onPress: onRemove, variant: "secondary" } : undefined}>
+            {unavailableText(account.unavailable)}
+          </Notice>
+        ) : null}
         <KeyValue
+          columns="fit"
           items={[
             { label: "Connector", value: account.connector_name },
             { label: "Mode", value: modeWords(account.environment) },
             { label: "Limits", value: limitLines(account).join(", ") },
             { label: "Signed in", value: account.session.present ? formatAgo(account.authenticated_at, now) : "Never" },
             { label: "Status changed", value: formatAgo(account.updated_at, now) },
-            // The PC has the Strategy card; the tablet and the phone show the version line only.
-            ...(platform === "pc" ? [] : [{ label: "Strategy", value: versionSentence(account.strategy) }]),
           ]}
         />
         <Divider />
@@ -357,31 +349,18 @@ function HeadSkeleton({ slow }: { slow: boolean }) {
   );
 }
 
-function ConfirmDialog({
-  action,
-  account,
-  openOrders,
-  onCancel,
-  onConfirm,
-}: {
-  action: AccountAction;
-  account: AccountHead | null;
-  openOrders: number | null;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
+/** The question before Resume. Halt has its own sheet (`components/halt`), the same on every page. */
+function ResumeDialog({ account, onCancel, onConfirm }: { account: AccountHead | null; onCancel: () => void; onConfirm: () => void }) {
   const key = account?.key ?? "";
-  const halt = action === "halt";
   return (
     <Dialog
-      title={`${ACTION_WORD[action]} ${key}?`}
-      icon={halt ? "halt" : "play"}
-      tone={halt ? "danger" : "default"}
+      title={`Resume ${key}?`}
+      icon="play"
       onClose={onCancel}
       actions={
         <>
           <Button variant="secondary" label="Cancel" onPress={onCancel} />
-          <Button variant={halt ? "danger" : "primary"} icon={halt ? "halt" : "play"} label={halt ? "Halt account" : "Resume account"} onPress={onConfirm} />
+          <Button variant="primary" icon="play" label="Resume account" onPress={onConfirm} />
         </>
       }
     >
@@ -390,16 +369,9 @@ function ConfirmDialog({
           <Text variant="mono" weight="medium">{key}</Text>
           {account ? <ModeBadge environment={account.environment} /> : null}
         </Stack>
-        <Text>
-          {halt
-            ? "New orders stop until someone resumes it on the PC."
-            : "It can send new orders again, within its limits."}
-        </Text>
-        {halt && account && activeVersion(account) ? <Text>{`The version it runs, ${activeVersion(account)}, stops too.`}</Text> : null}
+        <Text>It can send new orders again, within its limits.</Text>
         <Text tone="muted" size="sm">
-          {halt
-            ? `${openOrders ? `${plural(openOrders, "open order")} stay on the book. ` : "Orders already open stay on the book. "}Cancelling them at the PC still works.${account?.environment === "LIVE" ? " This is a live account: real money." : " This is a sandbox account: test money."}`
-            : `${account?.environment === "LIVE" ? "This is a live account: real money. " : "This is a sandbox account: test money. "}Limits: ${account ? limitLines(account).join(", ") : ""}.`}
+          {`${account?.environment === "LIVE" ? "This is a live account: real money. " : "This is a sandbox account: test money. "}Limits: ${account ? limitLines(account).join(", ") : ""}.`}
         </Text>
       </Stack>
     </Dialog>
@@ -409,7 +381,6 @@ function ConfirmDialog({
 export function AccountDetailView(props: AccountDetailViewProps) {
   const { accountKey, blocks, ui, live, onBack, onRetry, onMoreFills, onAsk, onCancel, onConfirm, onNewOrder } = props;
   const { head } = blocks;
-  const { platform } = useDevice();
   const now = useNow();
   const back = onBack ? { label: "Accounts", onPress: onBack } : undefined;
   if (head.status === "error" || (head.status !== "loading" && head.data === null)) {
@@ -423,12 +394,12 @@ export function AccountDetailView(props: AccountDetailViewProps) {
     );
   }
   const account = head.data;
-  const needsAuth = account !== null && !account.session.present;
-  const pc = platform === "pc";
+  const unavailable = account?.unavailable ?? null;
+  const needsAuth = account !== null && unavailable === null && !account.session.present;
   const connecting = ui.connect?.phase === "connecting";
-  const connect = pc && account !== null && props.onConnect !== undefined && needsConnect(account, now);
+  const connect = account !== null && unavailable === null && props.onConnect !== undefined && needsConnect(account, now);
   const aside =
-    pc && (head.fetched_at || connect) ? (
+    head.fetched_at || connect ? (
       <>
         {head.fetched_at ? <Text size="sm" tone="muted">{`Updated ${formatClock(head.fetched_at)} UTC`}</Text> : null}
         {connect && props.onConnect ? (
@@ -442,10 +413,8 @@ export function AccountDetailView(props: AccountDetailViewProps) {
       subtitle={account ? `${account.connector_name}, ${modeWords(account.environment)}` : undefined}
       back={back}
       large
-      status={account && !pc ? { tone: DOT[account.status], label: STATUS_WORD[account.status], announce: true } : undefined}
       aside={aside}
     >
-      {!pc && head.fetched_at ? <Text size="sm" tone="muted">{`Updated ${formatClock(head.fetched_at)} UTC`}</Text> : null}
       {head.stale && head.error ? (
         <Notice tone="warning" title="The account could not be refreshed" action={{ label: "Try again", onPress: () => onRetry("head") }}>
           {head.error.message}
@@ -471,30 +440,26 @@ export function AccountDetailView(props: AccountDetailViewProps) {
         </Notice>
       ) : null}
       {live.notes.map((note) => (
-        <Notice key={note.fill.fill_id} tone="info" title={`${sideWord(note.fill.side)} order on ${note.fill.symbol} filled at ${amount(note.fill.price)}`}>
+        <Notice key={note.fill.fill_id} tone="info" title={`${sideWord(note.fill.side)} order on ${note.fill.symbol} filled${note.fill.price === null ? "" : ` at ${amount(note.fill.price)}`}`}>
           {`${amount(note.fill.qty)} ${note.fill.symbol} filled. The order left the open orders, and the balances and the drift were updated.`}
         </Notice>
       ))}
-      {props.switchElsewhere ? (
-        <Notice tone="info" icon="monitor" title="Switch versions on the PC">
-          {`Open ${accountKey} in the PC app to switch, roll back or unassign its version. Halt works from here.`}
-        </Notice>
-      ) : null}
-      {account ? <AccountCard account={account} ui={ui} onAsk={onAsk} onNewOrder={onNewOrder} /> : <HeadSkeleton slow={head.slow} />}
-      {pc ? props.run : null}
-      {pc && account && props.versions && props.run ? (
-        // The Run section says what runs and changes it: the Strategy block would say the same twice.
+      {account ? <AccountCard account={account} ui={ui} onAsk={onAsk} onNewOrder={onNewOrder} onRemove={props.onRemove} /> : <HeadSkeleton slow={head.slow} />}
+      {props.run}
+      {account && props.versions && (props.run || unavailable) ? (
+        // The Run section says what runs and changes it: the Strategy block would say the same twice. An account that no
+        // connector serves can change nothing: only what it ran is listed.
         <HistoryCard versions={props.versions} onRetry={onRetry} />
-      ) : pc && account && props.versions && props.onSwitch ? (
+      ) : account && props.versions && props.onSwitch ? (
         <Columns
           ratio="1:2"
           main={<StrategyCard account={account} versions={props.versions} onRetry={onRetry} onSwitch={props.onSwitch} onOpenStrategy={props.onOpenStrategy} />}
           side={<HistoryCard versions={props.versions} onRetry={onRetry} />}
         />
       ) : null}
-      {needsAuth && account ? (
+      {unavailable ? null : needsAuth && account ? (
         <Card title="Balances, orders and fills">
-          <SignInOnPc account={account} onConnect={pc ? props.onConnect : undefined} onSignIn={props.onSignIn} />
+          <SignInOnPc account={account} onConnect={props.onConnect} onSignIn={props.onSignIn} />
         </Card>
       ) : (
         <>
@@ -537,6 +502,9 @@ export function AccountDetailView(props: AccountDetailViewProps) {
             {(fills) => (
               <Stack gap={3}>
                 <Fills fills={fills} fresh={live.fresh} />
+                {fillNotes(fills).map((note) => (
+                  <Text key={note} size="sm" tone="muted">{note}</Text>
+                ))}
                 {hasMoreFills(fills, ui.fillRows) ? (
                   <Stack direction="row" gap={2} wrap>
                     <Button variant="secondary" label={`Show ${ui.page} more`} onPress={onMoreFills} />
@@ -547,23 +515,17 @@ export function AccountDetailView(props: AccountDetailViewProps) {
           </Block>
         </>
       )}
-      <Grid min={420} gap={4}>
-        <HealthBlock account={account} state={blocks.doctor} ui={ui.health} onRun={pc ? props.onRunHealth : undefined} onRetry={() => onRetry("doctor")} />
-        {needsAuth ? null : (
-          <Block title="Drift" noun="the drift" state={blocks.drift} shape="rows" rows={3} onRetry={() => onRetry("drift")}>
-            {(drift) => <Drift drift={drift} />}
-          </Block>
-        )}
-      </Grid>
-      {ui.confirming === "resume" ? (
-        <ConfirmDialog
-          action={ui.confirming}
-          account={account}
-          openOrders={blocks.orders.data ? blocks.orders.data.length : null}
-          onCancel={onCancel}
-          onConfirm={onConfirm}
-        />
-      ) : null}
+      {unavailable ? null : (
+        <Grid min={420} gap={4}>
+          <HealthBlock account={account} state={blocks.doctor} ui={ui.health} onRun={props.onRunHealth} onRetry={() => onRetry("doctor")} />
+          {needsAuth ? null : (
+            <Block title="Drift" noun="the drift" state={blocks.drift} shape="rows" rows={3} onRetry={() => onRetry("drift")}>
+              {(drift) => <Drift drift={drift} />}
+            </Block>
+          )}
+        </Grid>
+      )}
+      {ui.confirming === "resume" ? <ResumeDialog account={account} onCancel={onCancel} onConfirm={onConfirm} /> : null}
       {ui.connect?.phase === "code" && props.onWay && props.onCode && props.onResend && props.onVerify && props.onCloseConnect ? (
         <ConnectDialog
           accountKey={accountKey}
