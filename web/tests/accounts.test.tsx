@@ -526,6 +526,27 @@ describe("the account page", () => {
     expect(within(within(fills).getByText("New").closest("tr") as HTMLElement).getByText("ETHUSDT")).toBeInTheDocument();
   });
 
+  it("a portfolio in the slot is marked not available yet, and nothing can be rolled back or stopped", async () => {
+    open("/live/accounts?account=fake:main", { slot: { ...RUNNING("2026-12-10T00:00:00Z"), later: true, can_roll_back: true } });
+    expect(await screen.findByText("A portfolio is not available yet")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop fake:main" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Roll back fake:main" })).toBeDisabled();
+  });
+
+  it("Stop asks first, with the first action focused", async () => {
+    open("/live/accounts?account=fake:main", { slot: RUNNING("2026-12-10T00:00:00Z") });
+    fireEvent.click(await screen.findByRole("button", { name: "Stop fake:main" }));
+    const dialog = await screen.findByRole("dialog", { name: "Stop what runs on fake:main?" });
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+  });
+
+  it("the time of an open order and of a fill stays on one line", async () => {
+    open("/live/accounts?account=fake:main");
+    const orders = await screen.findByRole("table", { name: "Open orders" });
+    expect(orders.querySelectorAll("[data-nowrap]").length).toBeGreaterThan(0);
+    expect((await screen.findByRole("table", { name: "Fills" })).querySelectorAll("[data-nowrap]").length).toBeGreaterThan(0);
+  });
+
   it("reads the Run card again when the account changes, and says a new last signal", async () => {
     open("/live/accounts?account=fake:main", {
       accounts: [account("fake:main", "SANDBOX", NO_SESSION)],

@@ -408,6 +408,15 @@ describe("the Live summary", () => {
     expect(screen.getByTestId("address")).toHaveTextContent("/research/runs?kind=paper");
   });
 
+  it("has the paper session in the strip, between the accounts and the positions, and it opens the paper runs", async () => {
+    open();
+    await settled();
+    expect(strip().getAllByRole("button").map((button) => /^(Accounts|Paper|Open positions|Orders today|Alerts)/.exec(button.textContent ?? "")?.[0])).toEqual(["Accounts", "Paper", "Open positions", "Orders today", "Alerts"]);
+    expect(figureOf("Paper")).toHaveTextContent(/equity .*, drawdown /);
+    fireEvent.click(figureOf("Paper"));
+    expect(screen.getByTestId("address")).toHaveTextContent("/research/runs?kind=paper");
+  });
+
   it("offers Start paper, and says when there is no session, with no equity read", async () => {
     open({ paper: () => fail("PAPER_STORE", "no paper state in this home") });
     await settled();
