@@ -689,6 +689,8 @@ def state(rng: Drawn) -> State:
 class Desk:
     """One account for many states: the files and the document are put back before each run."""
 
+    CASES = 500  # then a new one: the fake venue keeps its orders in memory
+
     def __init__(self, folder: Path, number: int) -> None:
         self.account = Account(folder, **ACCOUNTS[number])
         assert self.account.submit("acked").code == ""
@@ -768,11 +770,13 @@ def _desks() -> Iterator[None]:
 
 
 def desk_of(number: int) -> Desk:
-    if number not in DESKS:
-        folder = FOLDERS[0] / str(number)
-        folder.mkdir()
-        DESKS[number] = Desk(folder, number)
-    return DESKS[number]
+    """The desk of an account, ready for one more case."""
+    desk = DESKS.get(number)
+    if desk is None or desk.number == Desk.CASES:
+        folder = Path(tempfile.mkdtemp(prefix=f"{number}-", dir=FOLDERS[0]))
+        desk = DESKS[number] = Desk(folder, number)
+    desk.number += 1
+    return desk
 
 
 PLAIN = State(0, "new", False, "good", "no", "none", "whole", "", "", False, "live", False)
@@ -798,7 +802,6 @@ def test_send_r6_the_dry_run_tells_what_live_does(case: State) -> None:
     """A dry run and a real run from the same state. The dry run says yes exactly when the real one
     hands the order to the connector; what the connector then makes of it is SEND-R5."""
     desk = desk_of(case.account)
-    desk.number += 1
     dry, dry_calls, dry_writes = desk.ask(case, dry_run=True)
     lines, row = desk.account.lines, desk.account.row
     assert (row["dry_run"], row["sent"], dry_writes) == (True, False, 0), case
@@ -861,7 +864,6 @@ def test_send_r7_the_cancel_of_a_filled_order_is_unknown_and_not_sent() -> None:
 def test_send_r7_a_refused_cancel_is_not_sent(case: Cancel) -> None:
     desk = desk_of(0)
     desk.set(PLAIN)
-    desk.number += 1
     account, order_id = desk.account, f"cancel-{desk.number}"
     venue: Any = account.service._open[account.target]
     account.shop.during.clear()
