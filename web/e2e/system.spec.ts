@@ -178,12 +178,13 @@ test.describe("Settings", () => {
 test.describe("Plugins", () => {
   test("/plugins is the page of JS plugins, with the create-plugin panel in the address", async ({ page }) => {
     const sent = record(page);
-    await page.goto("/plugins");
+    // Nothing is installed here, so the plain address opens the marketplace; one that asks for more keeps the list.
+    await page.goto("/plugins?show=yanked");
     await expect(page.getByRole("heading", { level: 1, name: "Plugins" })).toBeVisible();
     await expect(page.getByText("The plugins did not load").or(page.getByRole("region", { name: "Plugins" })).first()).toBeVisible({ timeout: 30_000 });
     await page.screenshot({ path: `${SHOTS}/plugins-list.png` });
     await page.getByRole("button", { name: "New plugin" }).click();
-    await expect(page).toHaveURL(/\/plugins\?create=1$/);
+    await expect(page).toHaveURL(/\/plugins\?create=1&show=yanked$/);
     const panel = page.getByRole("heading", { level: 2, name: "Create a plugin" });
     await expect(panel).toBeVisible();
     await expect(page.getByText("npm run build", { exact: true })).toBeVisible();
@@ -191,26 +192,26 @@ test.describe("Plugins", () => {
     await expect(page.getByText("No dynamic import", { exact: true })).toBeVisible();
     await page.screenshot({ path: `${SHOTS}/plugins-create.png`, fullPage: true });
     await page.getByRole("button", { name: "Close", exact: true }).click();
-    await expect(page).toHaveURL(/\/plugins$/);
+    await expect(page).toHaveURL(/\/plugins\?show=yanked$/);
     await expect(panel).toHaveCount(0);
     // The page reads what it read before UX-08m: the catalog and the offers through its own API, nothing elsewhere.
     expect(sent.filter((line) => line.includes("://"))).toEqual([]);
   });
 
-  test("the marketplace shows every entry, or why it did not load, and goes back to Plugins", async ({ page }) => {
-    await page.goto("/plugins");
+  test("the marketplace shows every entry, or why it did not load, and opens in place of an empty Plugins", async ({ page }) => {
+    await page.goto("/plugins?show=yanked");
     await page.getByRole("button", { name: "Marketplace" }).click();
     await expect(page).toHaveURL(/\/plugins\/marketplace$/);
     await expect(page.getByRole("heading", { level: 1, name: "Marketplace" })).toBeVisible();
     await expect(page.getByText("The marketplace did not load").or(page.getByRole("list", { name: "Marketplace" })).or(page.getByText("The repository lists no entries")).first()).toBeVisible({ timeout: 30_000 });
     await page.screenshot({ path: `${SHOTS}/marketplace.png` });
-    await page.getByRole("button", { name: "Plugins" }).first().click();
-    await expect(page).toHaveURL(/\/plugins$/);
+    await page.goto("/plugins");
+    await expect(page).toHaveURL(/\/plugins\/marketplace$/);
   });
 
   test("the old tab addresses open the plugins page or the marketplace", async ({ page }) => {
     for (const [from, to] of [
-      ["/plugins?tab=js", /\/plugins$/],
+      ["/plugins?tab=js", /\/plugins\/marketplace$/],
       ["/plugins?tab=python", /\/plugins\/marketplace\?kind=connector,dataset,execution$/],
       ["/plugins?tab=profile", /\/plugins\/marketplace\?kind=profile$/],
       ["/plugins?tab=all&tier=community", /\/plugins\/marketplace\?source=community$/],
@@ -227,7 +228,7 @@ test.describe("Plugins", () => {
     await expect(page.locator("iframe")).toHaveCount(0);
     await page.screenshot({ path: `${SHOTS}/plugin-tab-not-installed.png` });
     await page.getByRole("button", { name: "Open Plugins" }).click();
-    await expect(page).toHaveURL(/\/plugins$/);
+    await expect(page).toHaveURL(/\/plugins\/marketplace$/);
   });
 });
 

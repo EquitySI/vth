@@ -231,7 +231,8 @@ test("schedules: add a command schedule with a fake command, run it, read its ex
   await expect(rows).toHaveCount(1, { timeout: 30_000 });
   await expect(rows.first().getByText("OK", { exact: true })).toBeVisible();
   await expect(rows.first().getByText("0", { exact: true })).toBeVisible();
-  await expect(rows.first().getByText("This main", { exact: true })).toBeVisible();
+  // The node of the run stays in view beside the settings: the main, by its name.
+  await expect(rows.first().getByTitle(/ \(main\)$/)).toBeVisible();
   await expect(rows.first().getByRole("button", { name: /^Open chat/ })).toHaveCount(0);
   await rows.first().getByRole("button", { name: /^Log of/ }).click();
   const viewer = page.getByRole("dialog", { name: `Log of ${COMMAND_SCHEDULE}` });

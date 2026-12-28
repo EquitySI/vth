@@ -117,7 +117,8 @@ test("install at the latest: the review shows the hosts, what it sends and the c
   // Where the plugins come from, and when the catalog was checked.
   await expect(page.getByText(/^Checked (just now|\d+ (min|h|days) ago) from$/)).toBeVisible();
   await expect(page.getByText("https://github.com/test/community", { exact: true }).first()).toBeVisible();
-  await expect(page.getByText("at commit", { exact: true })).toBeVisible();
+  // The server gives the hash of the index file and no commit, so none is named.
+  await expect(page.getByText("at commit", { exact: true })).toHaveCount(0);
   await row(page, "Yahoo chart").getByRole("button", { name: "Install yahoo-chart" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Install yahoo-chart 1.1.0" })).toBeVisible();
