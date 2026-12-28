@@ -53,6 +53,11 @@ profile or dataset, `manifest` is the dry run's (`[tool.vth]`, the profile's `ma
 dataset's `hosts`), `widened` lists every host and credential of the new version, and `files` and
 `size_bytes` are 0.
 
+The review of a package's `remove` also has `accounts`: the connector accounts (`<connector>:<account>`)
+that become unavailable, the ones `vth plugins remove` names. Their stored credentials stay until
+`vth connectors remove <account>`. A connector package that does not load cannot say which accounts it
+serves: `accounts` is then empty and `accounts_error` says why. Any other review has neither field.
+
 `apply` takes the `confirm_id` that `prepare` answered to the same session. Before the job starts it
 reads the catalog again and refuses when the catalog line of the version (its commit, its folder and
 its yank flag) is not the reviewed one (`commit_moved`), when the version became yanked and was not

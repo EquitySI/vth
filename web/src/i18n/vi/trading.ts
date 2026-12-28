@@ -209,4 +209,9 @@ export const trading: Readonly<Record<string, string>> = {
   "{n} of {n} filled on {}. The order left the open orders.": "Đã khớp {} trên {} ở {}. Lệnh đã rời danh sách lệnh đang mở.",
   "{n} of {n} filled on {}. The rest stays on the book.": "Đã khớp {} trên {} ở {}. Phần còn lại vẫn nằm trên sổ lệnh.",
   ...tradingUx11,
+  "This makes {n} account unavailable": "{} tài khoản sẽ không dùng được nữa",
+  "This makes {n} accounts unavailable": "{} tài khoản sẽ không dùng được nữa",
+  "Their stored credentials stay on this computer until you remove the account on the Accounts page.":
+    "Thông tin đăng nhập đã lưu vẫn ở trên máy này cho đến khi bạn xóa tài khoản ở trang Tài khoản.",
+  "The accounts that use this plugin are not known": "Không biết tài khoản nào đang dùng plugin này",
 };

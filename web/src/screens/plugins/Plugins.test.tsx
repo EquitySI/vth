@@ -234,6 +234,35 @@ describe("the review", () => {
     expect(main).toBeEnabled();
   });
 
+  it("names the accounts a removal makes unavailable before its button, and asks with today's request", async () => {
+    const installed = item({ installed: true, current: "1.1.0" });
+    const lost = { accounts: ["binance:main", "binance-demo:try"], accounts_error: null };
+    const api = fakeApi({ catalog: listing([installed]), review: (request) => prepared(request, lost) });
+    view(api, "/plugins?change=remove:equitysi/yahoo-chart");
+    const modal = await dialog();
+    expect(await within(modal).findByText("This makes 2 accounts unavailable")).toBeInTheDocument();
+    expect(within(modal).getByText("binance:main")).toBeInTheDocument();
+    expect(within(modal).getByText("binance-demo:try")).toBeInTheDocument();
+    expect(within(modal).getByRole("button", { name: "Remove yahoo-chart" })).toBeEnabled();
+    expect(api.prepare).toHaveBeenCalledWith({ kind: "js", action: "remove", name: "equitysi/yahoo-chart" }, expect.anything());
+    expect(api.apply).not.toHaveBeenCalled();
+  });
+
+  it("says when the accounts of a plugin are not known, and names none for a plugin without one", async () => {
+    const installed = item({ installed: true, current: "1.1.0" });
+    let error: string | null = "the plugin 'equitysi.x' does not load: no module";
+    const api = fakeApi({ catalog: listing([installed]), review: (request) => prepared(request, { accounts: [], accounts_error: error }) });
+    view(api, "/plugins?change=remove:equitysi/yahoo-chart");
+    expect(await screen.findByText("The accounts that use this plugin are not known")).toBeInTheDocument();
+    expect(screen.getByText(/does not load/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Remove yahoo-chart" })).toBeEnabled();
+    cleanup();
+    error = null;
+    view(api, "/plugins?change=remove:equitysi/yahoo-chart");
+    expect(await screen.findByText("What stops working")).toBeInTheDocument();
+    expect(screen.queryByText(/unavailable$/)).toBeNull();
+  });
+
   it("removes only after its own button, and follows the job to its end", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

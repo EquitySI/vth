@@ -250,6 +250,22 @@ def test_readiness_follows_the_package_and_the_accounts() -> None:
     assert all(set(KEYS) <= set(row) for row in found.values())
 
 
+def test_a_venue_counts_the_accounts_of_every_connector_it_has() -> None:
+    """``binance-demo`` is a second test connector of ``binance``, installed or removed since; a
+    plugin's connector says its venue in its row."""
+    from vector_trading.services.connector_venues import venue_list
+
+    accounts = [{"key": "binance-sandbox:t"}, {"key": "binance-demo:d"}, {"key": "binance-demo:e"}]
+    without = {row["venue"]: row for row in venue_list([_connector("binance")], accounts)}
+    assert without["binance"]["accounts"] == 3
+    assert without["binance"]["readiness"] == "ready"
+    assert {row["accounts"] for venue, row in without.items() if venue != "binance"} == {0}
+
+    rows = [_connector("okx"), {**_connector("okx-desk"), "venue": "okx"}]
+    found = {row["venue"]: row for row in venue_list(rows, [{"key": "okx-desk:a"}])}
+    assert (found["okx"]["accounts"], found["okx"]["readiness"]) == (1, "ready")
+
+
 class _Dist:
     """An installed distribution that pip built from the git address ``url``."""
 

@@ -3,6 +3,7 @@
 ``review_facts`` gives the three fields the review of ``prepare`` gains: ``distribution`` (the pip
 name), ``imports_as`` (the module the package loads as) and ``contract_revision`` (of its
 ``[tool.vth]`` manifest); all three are null for a JS plugin, a profile and a dataset.
+``accounts_of_removal`` names the connector accounts a removal makes unavailable (CCR-41-28).
 ``restart_pending`` says whether a package changed on disk after the process that answers started,
 so that process loads the change only after a restart (Spec 37: a package loads at start).
 
@@ -23,6 +24,7 @@ from vector_trading.extensions import ids
 
 __all__ = [
     "PACKAGE_KINDS",
+    "accounts_of_removal",
     "distribution_of",
     "imports_as",
     "process_started",
@@ -79,6 +81,28 @@ def review_facts(kind: str, plugin_id: str, manifest: Mapping[str, Any] | None) 
         "imports_as": imports_as(distribution),
         "contract_revision": revision if isinstance(revision, int) else None,
     }
+
+
+def accounts_of_removal(home: Path, plugin_id: str) -> dict[str, Any]:
+    """``{accounts, accounts_error}`` of the review of a removal of the package ``plugin_id``:
+    the ``<connector>:<account>`` keys it makes unavailable, as ``vth plugins remove`` names them.
+    ``accounts_error`` says why they are not known: a connector package that does not load cannot
+    say which accounts it serves. The removal goes on then, because it is the way out."""
+    from vector_trading.connectors.errors import ConnectorError
+    from vector_trading.connectors.registry import ENTRY_POINT_GROUP
+    from vector_trading.connectors.service import ConnectorService
+    from vector_trading.services.plugin_sources import _clean
+
+    wanted = ids.pip_key(distribution_of(plugin_id))
+    shipped = {e.dist.name for e in metadata.entry_points(group=ENTRY_POINT_GROUP) if e.dist}
+    plugin = next((name for name in sorted(shipped) if ids.pip_key(name) == wanted), None)
+    if plugin is None:
+        return {"accounts": [], "accounts_error": None}
+    try:
+        found = ConnectorService(home).accounts_of_plugin(plugin)
+    except ConnectorError as error:
+        return {"accounts": [], "accounts_error": _clean(str(error), 300)}
+    return {"accounts": found, "accounts_error": None}
 
 
 def process_started() -> float:

@@ -198,6 +198,8 @@ vth plugins remove <name>
 * An editable install, an install by hand or from a package index, and a package that is not installed are
   refused.
 * `remove` runs `pip uninstall` for a package and checks that a new Python process no longer finds it.
+  Before a connector package goes it names the accounts it makes unavailable and asks; the Plugins page
+  names the same accounts in its question.
   Removing what is not installed is `unchanged`.
 
 ## 4. Who may change plugins, and restart

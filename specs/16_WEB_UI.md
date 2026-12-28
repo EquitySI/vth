@@ -488,12 +488,12 @@ The dataset addresses (Research, S-12 to S-14):
 | `/datasets/<id>` | the Table view (18.13); query: `symbols`, `from`, `to`, `columns`, `filter`, `sort`, `page` |
 | `/datasets/<id>?view=chart` | the Chart view; query: `symbol`, `from`, `to` |
 | `/datasets/<id>?view=sql` | the SQL view; query: `sql`, `page` |
-| `/datasets/download` | the download form (S-14), for a venue that is no broker market; query: `source`, `market`, `interval` |
+| `/datasets/download` | the download form of a dataset with a symbol list (S-14); query: `dataset` |
 | `/datasets/lists/<market>` | a broker market's symbol list (S-48, 18.44); query: `q` (a search of the list) |
 
 For example, `/datasets/majors_60m?view=sql&sql=SELECT%20symbol%2C%20count(*)%20FROM%20data%20GROUP%20BY%20symbol`.
 `/ohlcv` redirects to `/datasets?state=downloaded` ([D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A row
-not downloaded is downloaded by its id from the list (18.12), not through the form.
+not downloaded is downloaded by its id, from the list (18.12) or through the form.
 
 The live trading addresses ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md), S-43 to S-46):
 
@@ -1664,7 +1664,7 @@ and then "in-sample only" is visible (section 9).
 ### 18.12 Datasets (S-12)
 
 Source: `["data", "list"]` (`vt.data.list.v1`); the app: [Spec 30](30_MOBILE_REMOTE.md) section
-6.10.7. The PC adds Refresh (when `refreshable`) and "Download new data".
+6.10.7. The PC adds Refresh (when `refreshable`) and one **Download data** button.
 
 **One list, downloaded or not** ([D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md) and
 [D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the PC sends `["data", "list", "--all"]` and shows every
@@ -1704,9 +1704,8 @@ null, `symbols` empty and `valid` true. Its actions: **Download**, which runs
 `["data", "download", "--id", ID, "--start", DAY]` as a job after a dialog that asks for the start
 (Spec 27 section 15.4), and Symbols. A `downloaded` row: Open, Refresh (when `refreshable`; a market
 dataset refreshes by its list), Symbols for a market dataset, Export and Delete. A `downloading` row:
-its progress and Cancel. A `failed` row: the error and Download again. The **Memory** column shows
-`memory_bytes` in MB, with a dot when `cached`. **Download new data** opens S-14 for a venue that is
-no broker market.
+its progress and Cancel. A `failed` row: the error and Download again. **Download data** opens S-14.
+The list has no Memory and no Venue column.
 
 **The header, Combine and Delete** ([D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md) and
 [D-127](24_DECISIONS_AND_OPEN_QUESTIONS.md)). The header shows how many datasets are downloaded and how
@@ -1926,34 +1925,34 @@ opens on "Not downloaded yet" with Download and no views.
 
 ### 18.14 Download data (S-14, PC)
 
-As built (section 7.5 here, [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md)). Sources:
-`["sources", "list"]`, `["sources", "symbols", ...]`, the streamed `data download` (`vt.data.download.v1`).
+The form of a dataset with a symbol list (`web/src/screens/download-data/`,
+[Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 15.4); the web has no other. Sources:
+`["data", "list", "--all"]`, `["data", "markets", "list"]`, and the streamed
+`["data", "download", "--id", ID, "--start", DAY]` with `--end DAY`, `--missing-only` and `--check`.
 
 ```ts
 interface DownloadView {
-  source: string; market: string | null; symbols: string[]; interval: string;
-  from: string; to: string; name: string;
+  dataset: string;                   // the address's `dataset`, else the first one with a symbol list
+  scope: "missing" | "all";          // the symbols of its list it does not hold, or all of the list
+  start: string; end: string;        // YYYY-MM-DD; an empty end is today
+  live: boolean;                     // keep it live once it is downloaded
+  check: DownloadPlan | null;        // `data download --check`: rows, size, range and refusals
   job: { id: string; state: "running" | "succeeded" | "failed" | "cancelled"; percent: number;
-         symbol: string | null; message: string | null } | null;
+         message: string | null } | null;
 }
 ```
 
 ```json
-{"source": "binance", "market": "spot-usdt", "symbols": ["BTCUSDT", "ETHUSDT"], "interval": "60m",
- "from": "2024-01-01", "to": "2024-06-30", "name": "majors_60m",
- "job": {"id": "j_4c2d", "state": "running", "percent": 37, "symbol": "ETHUSDT", "message": null}}
+{"dataset": "crypto_perp_1h", "scope": "missing", "start": "2024-01-01", "end": "", "live": false,
+ "check": null, "job": {"id": "j_4c2d", "state": "running", "percent": 37, "message": null}}
 ```
 
-States: the form validates with the rules of section 5.1 before it sends; a cancelled download leaves
-the dataset as it was and says so.
+States: Start is off until **Check**, which reads this computer only, says what the download would do;
+a change of the form needs a new Check. A date that cannot be right, or that Check refused, is said
+under its field. A cancelled download leaves the dataset as it was and says so.
 
-Opened from a row not downloaded (18.12), the form starts from its `download` and names the
-dataset `<source>_<market>_<bar size>` (`okx_spot-usdt_1m`), which the person may change; its address is
-`/datasets/download?source=okx&market=spot-usdt&interval=1m`.
-
-The import form of the Datasets page ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section
-10.4) gains two optional fields, **Source** and **Market**, sent as `--source` and `--market`; left
-empty, the dataset is listed with "Unknown venue".
+Opened from a row (18.12), the form starts from its dataset: `/datasets/download?dataset=ID`. Data of
+a venue without a symbol list is downloaded at the terminal, `vth data download`.
 
 ### 18.15 OHLCV store (S-15, PC)
 
@@ -2120,7 +2119,9 @@ never re-rounded.
 connector row gains `kind: "sandbox" | "live" | "test"`, `venue: string`, `installed: boolean` and
 `install: string | null`. The Add account dialog (PC) has two groups, **Sandbox (test money)** and
 **Live (real money)**; a live connector that is not installed is shown disabled with "Install the
-connector package at the PC's terminal". Every account row and the account detail carry a **Sandbox**
+connector package at the PC's terminal". The dialog offers every connector the server lists for the
+venue, also a second test connector and one a plugin adds: the web holds no venue id of its own. A
+plugin that could not be loaded has a row with its `error`. Every account row and the account detail carry a **Sandbox**
 or **Live** badge, in words, never by colour alone. The add form has no environment choice: the
 connector decides it. States: the dialog's list loads with the connectors; a failed `connectors add`
 shows its `problems` under the fields.
@@ -2193,6 +2194,12 @@ words ("Spot", "Perpetuals later"; a `no` is left out), never by colour alone. I
 names the vth source ("Market data: bitget") or says "No public market data in vth". A card with no
 sandbox says "No test environment: live only". Opening a card lists its accounts; opening an account
 opens S-19.
+
+An account whose plugin was removed has `unavailable: {reason, plugin}`
+([Spec 33](33_LIVE_CONNECTORS.md) section 9). Its row and its page show **Not available**, the reason
+and **Remove** (`["connectors", "remove", KEY, "--yes"]` after a question), and offer no sign-in, order
+or health check. The question before a plugin is removed names the accounts it makes unavailable
+([Spec 41](41_EXTENSION_INTERFACES.md) section 16.1, `accounts`).
 
 A full example (one card per reason; the screen lists all ten venues of Spec 33 section 15.1):
 
@@ -2279,7 +2286,7 @@ because they already read `connectors accounts`.
 
 Source: `["connectors", "account", KEY]` (`vt.connectors.account.v1`: balances and positions),
 `["connectors", "orders", KEY, "--open"]`, `["connectors", "fills", KEY]`, `["connectors", "doctor",
-KEY]`, `["live", "drift", KEY]` (`vt.live.drift.v1`), and the action `["connectors", "halt", KEY]`
+KEY]`, `["live", "drift", KEY]` (`vt.live.drift.v1`; the app only), and the action `["connectors", "halt", KEY]`
 (PC, tablet and phone; [D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Resume, enable and caps are PC
 only.
 
@@ -2321,6 +2328,13 @@ calls the venue or a journal separately. `needs_auth` shows "Sign in on the PC" 
 blocks. Halt: a confirmation sheet "Halt `binance:main`? New orders stop until someone resumes it on
 the PC."; while sent, the button shows "Halting..."; after it, the status badge is `halted`. A drift
 `null` value is shown as `-` with its reason, never as 0 (Spec 33 section 10.2).
+
+**Sign-in.** Connect sends `connectors auth KEY`, except while a code step waits (`pending`, not
+expired): it then opens the code dialog and sends nothing. A field with `options` is a choice with the
+connector's default; a refused code clears the code and keeps the choice. The halt question names the
+version the account runs and how many orders are open. The balances, positions, orders and fills are
+read again every 30 s while the page is open. A fill whose price or fee the venue does not give says so
+and is never shown as 0.
 
 **On the app** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) an account is a page of Live, `/live?account=KEY`: over the list on a phone and on a
 tablet held upright, beside it from 1,100 points. Balances, orders and fills are read again every 30 s while the page is
@@ -3379,12 +3393,14 @@ The dialog shows, from top to bottom:
 
 ### 18.40 Live (S-43, PC)
 
-Built ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md), `web/src/screens/trading-live/`). Sources: `["connectors", "accounts"]` (every
+Built ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md), `web/src/screens/live-home/`). Sources: `["connectors", "accounts"]` (every
 account with its key, environment, status and `strategy`, 18.18; read every 30 s, as the shell does),
 then, for each account on its own and never for one in status `needs_auth`, `["connectors", "account",
 KEY]` (the snapshot's `currency`, `equity` and positions) and `["connectors", "orders", KEY]`
 (`open_orders` and the order audit's `history`). The action is `["connectors", "halt", KEY]` after the
-sheet of 18.19. No read covers every account at once: a slow venue holds back only its own row.
+sheet of 18.19. No read covers every account at once: a slow venue holds back only its own row. The
+**Paper** card reads `["paper", "status"]`, with the equity of its newest bars from `["paper",
+"table"]`, every 15 s; the Alerts card reads `["alerts", "list"]`.
 
 ```ts
 interface LiveView {
@@ -3461,12 +3477,23 @@ cancelled" with the error, and the row stays.
 
 ### 18.42 Positions (S-45, PC)
 
-Built (D-128, `web/src/screens/trading-positions/`). Source: `["connectors", "account", KEY]` for each account on its own, never for one in
-status `needs_auth`. The positions are grouped by account: a header with the account, its money badge
-and status, then Symbol, Quantity, Average price, Price and Value, as the venue gives `qty`,
-`avg_price`, `market_price` and `market_value`. No profit and no weight (13.4): a position's prices are
-in the instrument's quote currency, which nothing names or converts, so the values carry no currency
-label. An account with none: "No open positions." Each account loads and fails on its own.
+Built (D-128, `web/src/screens/trading-positions/`). Two views, **By account** and **By symbol**; a
+total is one figure for each currency and is never added across currencies.
+
+- **By account**: `["connectors", "account", KEY]` for each account on its own, never for one in status
+  `needs_auth`. A header with the account, its money badge, status and value, then Symbol, Side, Net
+  quantity, Average price, Mark price and Value, as the venue gives `qty`, `avg_price`, `market_price`
+  and `market_value`. A value is in the currency of its account; a position's own prices are in the
+  instrument's quote currency, which nothing names, so they carry no label. Each account loads and
+  fails on its own.
+- **By symbol**: `["connectors", "positions", "--by", "symbol"]`, one row a symbol with its quantity
+  over the accounts that hold it, and each account's own position under it. A symbol held in two
+  currencies says "mixed currencies" and has no value.
+
+**Unrealized P&L**, and the mark of a symbol over its accounts, read "Not available yet" with the
+reason: no command gives them. An account that was not read (it needs a sign-in, or its read failed) is
+named, and the page never says that there are no positions while an account is unread. Empty, with
+every account read: "No open positions."
 
 ### 18.43 Logs (S-46, PC)
 
@@ -3490,12 +3517,15 @@ interface LogRow {
 }
 ```
 
-Columns: Time (UTC), Account, Kind in words (Order sent, Dry run, Refused, Cancel, Halt, Resume,
-Enabled, Disabled, Sign-in, Version switch), Who ("You" for `user`, the bot's name, the device's name
+Columns: Time (UTC), Account, Kind in words (Order sent, Dry run, Refused, Repeated, Cancel, Halt,
+Resume, Enabled, Disabled, Sign-in, Version switch), Who ("You" for `user`, the bot's name, the device's name
 from Devices, "Live session", "Export", or "-") and What, the line in words made from the fields
 ("Buy BTCUSDT, 116.82 USDT at the ask"; "Halted: drift alert"). A row opens its details under it: the
 client order id, the order value with its currency, the price source, and the error or the reason. No
-file name or line number is shown. Filters, in the address: account and kind.
+file name or line number is shown. Filters, in the address: account and kind. A cancel that came back
+with an error is **Refused**, with its reason; an order "refused" with no error is **Repeated**, an
+order id sent a second time that was answered with the first order. A sandbox account is never called
+live. The trail is kept on this computer, so an account that needs a sign-in still shows its rows.
 
 ### 18.44 A market's symbol list (S-48, PC)
 

@@ -384,16 +384,19 @@ def test_one_decision_that_differs_from_the_backtest_fails_the_paper_gate(home: 
 # -- the sandbox stage, the shadow stage and the holdout look ---------------------------------------
 
 
-def seeded_sandbox(settings: Any, ref: str, *, days: int, fills: int, errors: int = 0) -> Quiet:
-    """A live account of ``binance`` and a sandbox account that ran ``ref``."""
+def seeded_sandbox(
+    settings: Any, ref: str, *, days: int, fills: int, errors: int = 0,
+    connector: str = "binance-sandbox",
+) -> Quiet:  # fmt: skip
+    """A live account of ``binance`` and an account of ``connector`` that ran ``ref``."""
     service = fake(settings, environment="LIVE", connector="binance")
-    sandbox = {**service.view(), "key": "binance-sandbox:t", "connector": "binance-sandbox",
-               "environment": "SANDBOX"}  # fmt: skip
+    key = f"{connector}:t"
+    sandbox = {**service.view(), "key": key, "connector": connector, "environment": "SANDBOX"}
     service.others = [sandbox]
     since = NOW - timedelta(days=days)
-    assigned(settings, "binance-sandbox:t", ref, since)
-    decisions(settings, "binance-sandbox:t", ref, 3, dry_run=False, errors=errors)
-    service.fills["binance-sandbox:t"] = [
+    assigned(settings, key, ref, since)
+    decisions(settings, key, ref, 3, dry_run=False, errors=errors)
+    service.fills[key] = [
         {"fill_id": f"f{i}", "at": db.stamp(since + timedelta(hours=i + 1))} for i in range(fills)
     ]
     return service
@@ -416,6 +419,20 @@ def test_the_sandbox_gate_passes_with_days_and_fills_and_no_error(home: Any) -> 
 
     assert good["ok"] is True
     assert "9 days and 12 fills on binance-sandbox:t" in good["detail"]
+
+
+def test_the_sandbox_gate_counts_the_second_test_system_of_its_venue_only(home: Any) -> None:
+    """``binance-demo`` is Binance's second test system: its fills count for ``binance`` once each,
+    and a test account of another venue counts for nothing."""
+    demo = seeded_sandbox(home, "blend@1", days=9, fills=12, connector="binance-demo")
+    other = seeded_sandbox(home, "blend@1", days=9, fills=12, connector="okx-sandbox")
+
+    good = gate(preview(home, demo, to("blend@1")), "sandbox_stage")
+    bad = gate(preview(home, other, to("blend@1")), "sandbox_stage")
+
+    assert good["ok"] is True
+    assert "9 days and 12 fills on binance-demo:t" in good["detail"]
+    assert bad["ok"] is False
 
 
 def test_one_decision_that_ended_in_an_error_fails_the_sandbox_gate(home: Any) -> None:
