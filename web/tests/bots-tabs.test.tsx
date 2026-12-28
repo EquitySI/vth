@@ -6,6 +6,7 @@ import type { DockSession } from "../src/api/dock-types";
 import { type Envelope, setTransport, type Transport } from "../src/api/transport";
 import { DeviceProvider } from "../src/design/primitives";
 import { BotWorkspace } from "../src/pages/BotWorkspace";
+import { NewChats } from "../src/screens/bot-detail/NewChats";
 import {
   FIXTURE_BOT_ANALYST,
   FIXTURE_BOT_HELPER,
@@ -185,6 +186,14 @@ afterEach(() => {
   setTransport(null);
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+describe("a chat added while the page is open", () => {
+  it("is named with its agent", () => {
+    render(<NewChats changes={[{ name: "Analyst", title: "Fees of May", at: "s_9" }]} />);
+    expect(screen.getByText("Analyst has a new chat")).toBeInTheDocument();
+    expect(screen.getByText(/^Fees of May\./)).toBeInTheDocument();
+  });
 });
 
 describe("the workspace's first read", () => {

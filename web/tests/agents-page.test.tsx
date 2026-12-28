@@ -303,6 +303,12 @@ describe("the agent's page", () => {
     expect(callsOf("bots", "edit")).toEqual([["bots", "edit", "--description", "Writes the weekly note.", "--", "analyst"]]);
   });
 
+  it("Settings: Who it is has the avatar with its pencil", async () => {
+    show("/agents/analyst?tab=settings");
+    const who = (await screen.findByRole("heading", { name: "Who it is" })).closest("section") as HTMLElement;
+    expect(within(who).getByRole("button", { name: /^Change the avatar/ })).toBeInTheDocument();
+  });
+
   it("Settings: a model of the harness picked, and a refused save says why", async () => {
     show("/agents/analyst?tab=settings", (argv) => (starts(argv, "bots", "edit") ? fail("BOT_FORBIDDEN", "This bot is managed elsewhere.") : undefined));
     await screen.findByRole("textbox", { name: "Name" });
@@ -310,6 +316,7 @@ describe("the agent's page", () => {
     fireEvent.click(await screen.findByRole("option", { name: "Opus 5.5" }));
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByText("This bot is managed elsewhere.")).toBeInTheDocument();
+    expect(screen.getByText("That did not work")).toBeInTheDocument();
     expect(callsOf("bots", "edit")[0]).toEqual(["bots", "edit", "--model", "claude-opus-5-5", "--", "analyst"]);
   });
 
@@ -339,6 +346,23 @@ describe("the agent's page", () => {
     expect(await screen.findByRole("region", { name: "Schedule runs" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Analyst" }));
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/agents/analyst?tab=settings"));
+  });
+});
+
+describe("the agent's words", () => {
+  it.each([
+    ["profile", "How the agent sounds: its manner, not its tasks."],
+    ["memory", "This agent has no memory files yet."],
+    ["files", "The agent puts files it makes here."],
+  ])("the %s tab says agent", async (tab, words) => {
+    show(`/agents/analyst?tab=${tab}`, (argv) => {
+      const file = { text: "", bytes: 0, limit: 1024, sha256: "", default: true, warnings: [] };
+      if (starts(argv, "bots", "profile", "show")) return ok({ bot: "analyst", template: null, files: { "AGENTS.md": file, "SOUL.md": file, "MEMORY.md": file }, skills: [] });
+      if (starts(argv, "bots", "memory", "list")) return ok({ ...FIXTURE_MEMORY_LIST, items: [], total: 0 });
+      if (starts(argv, "bots", "files", "list")) return ok({ ...FIXTURE_FILES_LIST, items: [], total: 0 });
+      return undefined;
+    });
+    expect(await screen.findByText(words)).toBeInTheDocument();
   });
 });
 

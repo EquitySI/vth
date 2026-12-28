@@ -144,6 +144,23 @@ describe("the Skills tab", () => {
     stop();
   });
 
+  it("the prompt is copied with Copy prompt, a note says who writes skills, and a row's menu shows its file", async () => {
+    show();
+    const list = await screen.findByRole("list", { name: "Skills" });
+    expect(screen.getByRole("button", { name: /Copy prompt/ })).toBeInTheDocument();
+    expect(screen.getByText(/^Skills are written by the agent itself/)).toBeInTheDocument();
+    expect(within(list).getAllByRole("listitem").every((row) => row.querySelector("svg") !== null)).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Actions of weekly-report" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Show SKILL\.md/ }));
+    expect(await screen.findByText(/Do it\./)).toBeInTheDocument();
+  });
+
+  it("a skill the agent has just written is New, and the badge is read aloud", async () => {
+    show((argv) => (starts(argv, "bots", "skills", "list") ? ok({ bot_id: "analyst", items: [skill("fresh-one", "own", { new: true })], hidden: [] }) : undefined));
+    const badge = await screen.findByText("New");
+    expect(badge.closest("[role=status],[aria-live]")).not.toBeNull();
+  });
+
   it("file open: the SKILL.md is read when it is opened", async () => {
     show();
     await screen.findByRole("list", { name: "Skills" });
@@ -194,6 +211,7 @@ describe("the Skills tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Actions of weekly-report" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /^Delete$/ }));
     const dialog = await screen.findByRole("dialog", { name: "Delete weekly-report?" });
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(callsOf("bots", "skills", "delete")[0]?.argv).toEqual(["bots", "skills", "delete", "--", "analyst", "weekly-report"]));
     fireEvent.click(screen.getByRole("button", { name: "Actions of schedules" }));

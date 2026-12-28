@@ -286,6 +286,17 @@ describe("New agent", () => {
     expect(within(dialog).getByRole("textbox", { name: "What it does" })).toHaveValue("Does the Quant Researcher work.");
   });
 
+  it("the form has the avatar with its pencil and the harness with its mark", async () => {
+    renderList();
+    const dialog = await openNew();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Blank" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    await within(dialog).findByRole("textbox", { name: "Name" });
+    expect(within(dialog).getByRole("button", { name: /^Change the avatar/ })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Harness/ }));
+    await waitFor(() => expect(document.querySelectorAll("[role=menu] [data-harness], [role=listbox] [data-harness]").length).toBeGreaterThan(0));
+  });
+
   it("says a name another agent has before anything is sent, and an empty one once Create is tried", async () => {
     renderList();
     const dialog = await openNew();
