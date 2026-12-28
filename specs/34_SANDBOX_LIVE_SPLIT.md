@@ -58,8 +58,8 @@ host tables and sandbox markers are unchanged.
   `cls.capabilities.environments`, which only a test connector (`fake`, `fake-*` on the fakes' base)
   has two of; registering the same class again is a no-op.
 - **Order.** Built-ins, then entry points of group `vector_trading.connectors` sorted by name, then
-  `VT_CONNECTORS`. Order never picks a winner between classes; it only fixes which module an error names
-  first.
+  `VT_CONNECTORS`, which takes no id of the order table (section 13.2). Order never picks a winner
+  between classes; it only fixes which module an error names first.
 - **Overlap** (two classes on one key): `discover()` raises `CONNECTOR_CONFIG` naming both modules,
   the key and the fix ("upgrade the package"). Silence would leave a dead copy inside one process, so
   the failure is loud on purpose. An older package that registers a venue id for `SANDBOX` is refused
@@ -136,7 +136,7 @@ checklist asks for the venue's host table to be quoted from its documentation.
 | Function | Rule |
 |---|---|
 | `register(cls)` | Validates the class, the id rule of section 12.2 included, then writes one key `(cls.id, env)` per entry of `cls.capabilities.environments`. The same class on a key it already owns is a no-op. A different class on any of those keys is `CONNECTOR_CONFIG` naming both modules, the key and the fix. |
-| `discover()` | Built-ins, then entry points of group `vector_trading.connectors` sorted by name, then `VT_CONNECTORS`; returns `dict[tuple[str, Environment], type[Connector]]`. Idempotent. A plugin that cannot load is left out and listed with its error ([Spec 33](33_LIVE_CONNECTORS.md) section 7). |
+| `discover()` | Built-ins, then entry points of group `vector_trading.connectors` sorted by name, then `VT_CONNECTORS`, whose entry with an id of the order table is `CONNECTOR_CONFIG` (section 13.2); returns `dict[tuple[str, Environment], type[Connector]]`. Idempotent. A plugin that cannot load is left out and listed with its error ([Spec 33](33_LIVE_CONNECTORS.md) section 7). |
 | `resolve(id, environment)` | The class on that key; a missing key raises `ConnectorEnvironmentUnavailable` (C16) when the id is a venue's (`KNOWN_LIVE`) or is known in another environment, and `ConnectorNotFound` listing the known ids otherwise. The returned class is guaranteed to advertise `environment` in `capabilities.environments`. It never follows the alias. `resolve_in` is the same over a given class map. |
 | `resolve_account(id, environment)` | The class of a **stored account document**, and the only place the alias of section 12.4 applies: a venue id with `SANDBOX` gets the class of the venue's sandbox connector under its old id, when the plugin of that connector is installed. Anything else resolves as `resolve` does. |
 | `default_environment(id)` | The environment a connector gives a new account: the one it serves (`SANDBOX` for a fake), `LIVE` for a venue id that is not installed, else `ConnectorNotFound`. |
@@ -376,7 +376,7 @@ and that `quote()` returns `None`; the runtime's `EXEC_NO_QUOTE` is the refusal 
 | CCR-34-3 | [D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 12: a venue's sandbox connector is `<venue>-sandbox` and serves `SANDBOX` only; the venue id is the live connector. Registration enforces the id rule; `KNOWN_HALVES` becomes `KNOWN_LIVE`; connector rows gain `kind`, `venue`, `installed` and `install`; old accounts resolve through `LEGACY_SANDBOX`; a sandbox base refuses any other host before a socket opens; a `LIVE` account is refused over a sandbox's records. | Sections 2, 4, 5, 9 and 12; [Spec 33](33_LIVE_CONNECTORS.md) sections 1, 6, 13 |
 | CCR-34-4 | [D-143](24_DECISIONS_AND_OPEN_QUESTIONS.md): Binance has a second sandbox connector, `binance-demo`, for Demo Trading. The id rule of 12.2 gains this one fixed id; `VENUE_OF` maps it to `binance`; nothing else of the split changes. | Section 12.8; [Spec 33](33_LIVE_CONNECTORS.md) sections 4, 13, 14 and 15.1 |
 | CCR-34-5 | [D-148](24_DECISIONS_AND_OPEN_QUESTIONS.md) (#1189): the package that the order table names for a sandbox connector takes the place of the core's class; behaviour 27 also reads an external connector's own folder; `dnse-lightspeed-api-v2-sandbox` follows the fill rules of `dnse`. | Sections 4, 10 and 12.5; [Spec 33](33_LIVE_CONNECTORS.md) section 14.11 |
-| CCR-34-6 | [D-153](24_DECISIONS_AND_OPEN_QUESTIONS.md) (#1192), section 13: core ships no connector of a venue. The sandbox connectors are plugins; their ids, the order table, the demo hosts, the venue table and `LEGACY_SANDBOX` stay as they are; the template writes a plugin. The contract, the registry's rules and every stored file do not change; no contract revision bump. | Sections 2, 4, 6, 7, 10, 12 and 13; [Spec 33](33_LIVE_CONNECTORS.md) CCR-33-18 |
+| CCR-34-6 | [D-153](24_DECISIONS_AND_OPEN_QUESTIONS.md) (#1192), section 13: core ships no connector of a venue. The sandbox connectors are plugins; their ids, the order table, the demo hosts, the venue table and `LEGACY_SANDBOX` stay as they are; the template writes a plugin. `VT_CONNECTORS` takes no id of the order table (13.2). The contract, the other rules of the registry and every stored file do not change; no contract revision bump. | Sections 2, 4, 6, 7, 10, 12 and 13; [Spec 33](33_LIVE_CONNECTORS.md) CCR-33-18 |
 
 Checklist:
 
@@ -599,7 +599,8 @@ an account, and of the names of environment variables (`fill_journal.py`, `drift
 ### 13.2 Which plugin serves which id
 
 The package of the id's row in `ORDER_ROWS`, proved by its install, or nobody. A class with such an id in a
-module of core, or in another package, is not served. `binance-sandbox` and `binance-demo` are both in
+module of core, or in another package, is not served. `VT_CONNECTORS` registers no such id, with or without
+the plugin: the entry is `CONNECTOR_CONFIG`, which names the id and the package to install. `binance-sandbox` and `binance-demo` are both in
 `equitysi/binance-demo`; `okx-sandbox`, `bybit-sandbox` and `dnse-sandbox` are each in the plugin of that name.
 
 ### 13.3 An account whose plugin is not installed

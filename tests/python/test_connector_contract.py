@@ -415,8 +415,8 @@ class TestRegistry:
         assert "ConnectorConfigError" in row["error"]
 
     def test_vt_connectors_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("VT_CONNECTORS", "vector_trading.connectors.fake:FakeConnector")
-        assert "fake" in {key[0] for key in registry.discover()}
+        monkeypatch.setenv("VT_CONNECTORS", "vector_trading.connectors.fake:FakeNoIdEchoConnector")
+        assert "fake-no-echo" in {key[0] for key in registry.discover()}
         monkeypatch.setenv("VT_CONNECTORS", "no_such_module_xyz:Thing")
         with pytest.raises(ConnectorConfigError):
             registry.discover()

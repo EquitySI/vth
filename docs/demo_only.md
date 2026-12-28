@@ -51,8 +51,8 @@ Every refusal is `CONNECTOR_HALTED` (exit code 1, HTTP 422 from the API) with
 - **Any other URL**, even for those connectors: `http://`, a port other than 443, a user name in
   the URL, a trailing dot, an IP address, `localhost`, a longer or look-alike name, and a redirect to
   another host.
-- **A connector class that is not the one of the plugin in the table**, proved by its install, for
-  example one loaded through `VT_CONNECTORS`.
+- **A connector class that is not the one of the plugin in the table**, proved by its install.
+  `VT_CONNECTORS` cannot name a class with an id of the table at all: that is `CONNECTOR_CONFIG`.
 - **`vth connectors add` of a `LIVE` account** (`CONNECTOR_CONFIG`, field `environment`) or of
   another connector (field `connector`).
 - **`vth connectors enable ... --live`** on a `LIVE` account.

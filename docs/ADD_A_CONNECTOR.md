@@ -94,7 +94,7 @@ host is distinct. A LIVE-only class declares `environments=(LIVE,)`, a non-empty
 ## 5. Register and prove it
 
 - The core finds the connector through the entry point of the package, group
-  `vector_trading.connectors` (or tests use `VT_CONNECTORS=module:Class`).
+  `vector_trading.connectors` (or tests use `VT_CONNECTORS=module:Class`, with an id that is not in the order table).
 - **A new connector reads, and places no order.** The core decides who may order: the table
   `ORDER_ROWS` in `vector_trading/connectors/demo_guard.py` names each connector id that may submit or
   cancel and the one package that may serve it ([Spec 33](../specs/33_LIVE_CONNECTORS.md) section

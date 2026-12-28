@@ -9,20 +9,22 @@ decides what is served from what is returned here.
 
 from __future__ import annotations
 
+import importlib
 import logging
-from collections.abc import Callable, MutableMapping, Sequence
+from collections.abc import Callable, Iterable, MutableMapping, Sequence
 from dataclasses import dataclass
 from importlib import metadata
 from typing import TYPE_CHECKING, Any
 
 from vector_trading.connectors import demo_guard, install_proof
+from vector_trading.connectors.errors import ConnectorConfigError
 from vector_trading.connectors.models import Environment
 from vector_trading.connectors.venues import split
 
 if TYPE_CHECKING:
     from vector_trading.connectors.base import Connector
 
-__all__ = ["Broken", "Plugin", "broken_row", "load"]
+__all__ = ["Broken", "Plugin", "broken_row", "load", "named_object", "refuse_table_ids"]
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +79,51 @@ def _claim_problem(plugin: Plugin, others: Sequence[Plugin]) -> str | None:
                     f"'{other.package}', so neither serves it. Remove one of them"
                 )
     return None
+
+
+def named_object(setting: str, entry: str) -> Callable[[], Any]:
+    """The import of a ``module:Class`` entry of ``setting``, to be run by the caller."""
+    module_name, separator, class_name = (part.strip() for part in entry.partition(":"))
+    if not separator or not module_name or not class_name:
+        raise ConnectorConfigError(
+            f"{setting} entry '{entry}' must be module:Class. "
+            "Use a dotted module path and a class name."
+        )
+
+    def run() -> Any:
+        try:
+            module = importlib.import_module(module_name)
+        except Exception as exc:
+            raise ConnectorConfigError(
+                f"it cannot import module '{module_name}': {exc}. "
+                "Fix the module path or remove the entry."
+            ) from exc
+        found = getattr(module, class_name, None)
+        if found is None:
+            raise ConnectorConfigError(
+                f"it names class '{class_name}' which module '{module_name}' does not define. "
+                "Fix the entry or remove it."
+            )
+        return found
+
+    return run
+
+
+def refuse_table_ids(ids: Iterable[str]) -> None:
+    """``ConnectorConfigError`` for an id of the order table: only an installed package, or the core
+    for a fake, may serve one."""
+    for connector_id in sorted(ids):
+        row = demo_guard.ORDER_ROWS.get(connector_id)
+        if row is None:
+            continue
+        if row.package is None:
+            fix = "vector-trading itself serves it"
+        else:
+            fix = f"only the package '{row.package}' serves it. Install that package"
+        raise ConnectorConfigError(
+            f"the connector id '{connector_id}' is in the order table: {fix}, or give the class "
+            "an id of its own."
+        )
 
 
 def load(

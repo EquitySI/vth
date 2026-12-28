@@ -22,7 +22,7 @@ from typer.testing import CliRunner
 from venue_double import ANSWER, CLASSES, CREDENTIALS, Exchange, serve
 
 from vector_trading.cli.main import app as cli_app
-from vector_trading.connectors import install_proof, registry
+from vector_trading.connectors import registry
 from vector_trading.connectors.base import Connector
 from vector_trading.connectors.credentials import AccountDocument, FileStore, MemoryStore
 from vector_trading.connectors.demo_guard import (
@@ -106,7 +106,7 @@ class LiveDnse(LiveBinance):
 
 
 class LookAlike(BinanceSandbox):  # type: ignore[misc, valid-type]
-    """A class with a demo id that no package ships (the ``VT_CONNECTORS`` hook)."""
+    """A class with a demo id that no package ships."""
 
     built: ClassVar[list[str]] = []
 
@@ -745,22 +745,26 @@ def test_dg13_a_look_alike_class_is_refused(
 
 @pytest.mark.parametrize("name", ["LookAlike", "Spoofed"])
 @sync
-async def test_dg13_a_class_registered_through_vt_connectors_is_refused(
+async def test_dg13_a_class_that_is_not_the_one_of_the_package_is_refused(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
 ) -> None:
-    """Without the row's package the ``VT_CONNECTORS`` class owns the demo id."""
+    """``VT_CONNECTORS`` does not register it, and a service that is given it refuses it."""
     others = [cls for cls in CLASSES.values() if cls is not BinanceSandbox]
     monkeypatch.setattr(registry, "_REGISTRY", {})
     serve(monkeypatch, *others)
-    monkeypatch.setenv("VT_CONNECTORS", f"{__name__}:{name}")
-    assert registry.discover()[("binance-sandbox", Environment.SANDBOX)].__name__ == name
+    with monkeypatch.context() as setting:
+        setting.setenv("VT_CONNECTORS", f"{__name__}:{name}")
+        with pytest.raises(ConnectorConfigError, match="'binance-sandbox' is in the order table"):
+            registry.discover()
+    assert ("binance-sandbox", Environment.SANDBOX) not in registry.discover()
 
     store = MemoryStore()
     store.save(live_document("binance-sandbox", environment=Environment.SANDBOX))
     network = Recording()
     service = ConnectorService(
-        tmp_path, store=store, clock=lambda: T0, demo_only=True, demo_transport=network
-    )
+        tmp_path, store=store, clock=lambda: T0, demo_only=True, demo_transport=network,
+        connectors={"binance-sandbox": globals()[name]},
+    )  # fmt: skip
     with pytest.raises(ConnectorConfigError) as added:
         service.add_account("binance-sandbox:other", fields=CREDS)
     assert added.value.details["reason"] == "demo_only"
@@ -1043,11 +1047,10 @@ def test_vt_demo_only_values(value: str | None, on: bool) -> None:
 
 @pytest.fixture
 def live_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A home with a stored LIVE ``binance:main`` served by the LIVE double (``VT_CONNECTORS``),
-    which counts as the class of its package."""
-    monkeypatch.setattr(install_proof, "problem", lambda cls, package: None)
+    """A home with a stored LIVE ``binance:main`` served by the LIVE double, which
+    counts as the class of its package."""
     monkeypatch.setattr(registry, "_REGISTRY", {})
-    monkeypatch.setenv("VT_CONNECTORS", f"{__name__}:LiveBinance")
+    serve(monkeypatch, LiveBinance)
     (tmp_path / "alphas").mkdir()
     store = FileStore(tmp_path / "connectors")
     store.save(live_document("binance"))

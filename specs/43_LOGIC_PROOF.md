@@ -432,7 +432,7 @@ rules are tested in `tests/logic/test_stream_rules.py`.
 `tests/logic/test_connector_move_rules.py` with the real service, journals and halt file, and a made-up
 venue whose requests are counted. Before the change its class is served as the core's, after it as the
 plugin's. REM-R3, REM-R5 and REM-R7 draw their orders, fills, times and limits; REM-R6 is a table of every id
-of the order table and every kind of owner of a class. A home that the last version with venue code really
+of the order table and every kind of owner of a class, one named by `VT_CONNECTORS` included. A home that the last version with venue code really
 wrote is opened by `tests/python/test_core_without_venues.py`. Not covered: a real venue, and what a plugin
 itself does with an order.
 

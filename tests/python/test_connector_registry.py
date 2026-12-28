@@ -23,6 +23,7 @@ from order_double import InstalledPackage, install_official
 
 from vector_trading.connectors import registry, venues
 from vector_trading.connectors.base import CONTRACT_REVISION, MIN_CONTRACT_REVISION, Connector
+from vector_trading.connectors.demo_guard import ORDER_ROWS
 from vector_trading.connectors.errors import (
     ConnectorConfigError,
     ConnectorEnvironmentUnavailable,
@@ -615,7 +616,8 @@ def test_doctor_names_the_module_that_serves_each_environment(tmp_path: Path) ->
 
 def _base(connector_id: str) -> str:
     """A fake with the one environment that the id names."""
-    return "order_double:" + ("DemoVenue" if connector_id.endswith("-sandbox") else "LiveVenue")
+    demo = connector_id.endswith("-sandbox") or connector_id == "binance-demo"
+    return "order_double:" + ("DemoVenue" if demo else "LiveVenue")
 
 
 def _install(
@@ -760,3 +762,70 @@ def test_a_plugin_serves_only_what_its_entry_point_names(
     )
     (package,) = _install(monkeypatch, tmp_path, ("a.one", "one", body))
     assert _served() == {"one": package.module}
+
+
+# --------------------------------------------------------------- ``VT_CONNECTORS`` and the table
+
+
+def _setting(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, body: str) -> None:
+    """``VT_CONNECTORS`` names ``Venue`` of a module of this test."""
+    (tmp_path / f"{name}.py").write_text(body, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setenv("VT_CONNECTORS", f"{name}:Venue")
+
+
+def _venue_text(connector_id: str) -> str:
+    module, _, base = _base(connector_id).partition(":")
+    return (
+        f"from {module} import {base} as _Venue\n"
+        f"Venue = type('Venue', (_Venue,), {{'id': '{connector_id}', '__module__': __name__}})\n"
+    )
+
+
+def test_the_setting_registers_a_class_with_an_id_of_its_own(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _setting(monkeypatch, tmp_path, "setting_own_id", _venue_text("my-venue"))
+    assert _served() == {"my-venue": "setting_own_id"}
+
+
+@pytest.mark.parametrize("installed", [False, True])
+@pytest.mark.parametrize(
+    "connector_id", [name for name, row in ORDER_ROWS.items() if row.package is not None]
+)
+def test_the_setting_registers_no_id_of_the_order_table(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, connector_id: str, installed: bool
+) -> None:
+    package = str(ORDER_ROWS[connector_id].package)
+    plugins = _install(monkeypatch, tmp_path, *([(package, connector_id, "")] * installed))
+    name = "setting_" + connector_id.replace("-", "_")
+    _setting(monkeypatch, tmp_path, name, _venue_text(connector_id))
+    for _ in range(2):
+        with pytest.raises(ConnectorConfigError) as caught:
+            registry.discover()
+        assert f"'{connector_id}'" in str(caught.value)
+        assert f"only the package '{package}' serves it. Install that package" in str(caught.value)
+    monkeypatch.delenv("VT_CONNECTORS")
+    served = [(connector_id, plugin.module) for plugin in plugins]
+    assert list(_served().items()) == served
+
+
+def test_the_setting_registers_no_id_that_the_core_serves(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VT_CONNECTORS", "vector_trading.connectors.fake:FakeConnector")
+    with pytest.raises(ConnectorConfigError, match="'fake' is in the order table: vector-trading"):
+        registry.discover()
+
+
+@pytest.mark.parametrize("fails", ["", "raise RuntimeError('stop')\n"])
+def test_a_module_of_the_setting_that_registers_a_table_id_by_itself_leaves_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fails: str
+) -> None:
+    body = (
+        _venue_text("my-venue") + "from vector_trading.connectors import registry\n"
+        "registry.register(type('Extra', (Venue,), {'id': 'okx'}))\n" + fails
+    )
+    _setting(monkeypatch, tmp_path, f"setting_extra_{len(fails)}", body)
+    with pytest.raises(ConnectorConfigError):
+        registry.discover()
+    monkeypatch.delenv("VT_CONNECTORS")
+    assert _served() == {}

@@ -15,7 +15,6 @@ An account document written before the split names the venue id with ``SANDBOX``
 
 from __future__ import annotations
 
-import importlib
 import importlib.metadata as metadata
 import inspect
 import logging
@@ -282,7 +281,11 @@ def _too_old(entry: metadata.EntryPoint) -> discovery.Broken | None:
 
 
 def _load_env_connectors() -> None:
-    """Register ``VT_CONNECTORS=module:Class,...`` entries for tests and agents."""
+    """Register ``VT_CONNECTORS=module:Class,...`` entries for tests and agents.
+
+    An entry that names or registers an id of the order table is refused and leaves nothing behind:
+    the package of its row serves that id, or nobody.
+    """
     raw = os.environ.get(ENV_VAR, "").strip()
     if not raw:
         return
@@ -290,30 +293,18 @@ def _load_env_connectors() -> None:
         entry = item.strip()
         if not entry:
             continue
-        module_name, separator, class_name = entry.partition(":")
-        if not separator or not module_name.strip() or not class_name.strip():
-            raise ConnectorConfigError(
-                f"{ENV_VAR} entry '{entry}' must be module:Class. "
-                "Use a dotted module path and a class name."
-            )
-        module_name = module_name.strip()
-        class_name = class_name.strip()
+        named = discovery.named_object(ENV_VAR, entry)
+        before = dict(_REGISTRY)
         try:
-            module = importlib.import_module(module_name)
-        except Exception as exc:
-            raise ConnectorConfigError(
-                f"{ENV_VAR} entry '{entry}' cannot import module '{module_name}': {exc}. "
-                "Fix the module path or remove the entry."
-            ) from exc
-        cls = getattr(module, class_name, None)
-        if cls is None:
-            raise ConnectorConfigError(
-                f"{ENV_VAR} entry '{entry}' names class '{class_name}' which module "
-                f"'{module_name}' does not define. Fix the entry or remove it."
-            )
-        try:
-            register_all(cls)
-        except ConnectorConfigError as exc:
+            classes = classes_of(named())
+            by_itself = {connector_id for connector_id, _ in _REGISTRY.keys() - before.keys()}
+            discovery.refuse_table_ids(by_itself | {cls.id for cls in classes})
+            register_all(classes)
+        except BaseException as exc:
+            _REGISTRY.clear()
+            _REGISTRY.update(before)
+            if not isinstance(exc, ConnectorConfigError):
+                raise
             raise ConnectorConfigError(f"{ENV_VAR} entry '{entry}' is invalid: {exc}") from exc
 
 
@@ -323,7 +314,7 @@ def discover() -> dict[tuple[str, Environment], type[Connector]]:
     The installed plugins (``discovery``), the fakes, then ``VT_CONNECTORS``. A plugin that cannot
     be loaded, or that claims an id it may not serve, is left out and kept in ``broken()``; every
     other connector loads. Two classes on one key are a ``ConnectorConfigError``, and so is a bad
-    ``VT_CONNECTORS`` entry. The call is idempotent.
+    ``VT_CONNECTORS`` entry, one with an id of the order table included. The call is idempotent.
     """
     with _LOCK:
         found = [(entry, _too_old(entry)) for entry in _entry_points()]

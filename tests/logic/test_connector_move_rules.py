@@ -32,6 +32,7 @@ from vector_trading.connectors import install_proof, registry
 from vector_trading.connectors.credentials import AccountDocument, FileStore, MemoryStore
 from vector_trading.connectors.demo_guard import ORDER_ROWS, Right
 from vector_trading.connectors.errors import ConnectorError
+from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import Environment
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.services import plugin_starter
@@ -400,6 +401,83 @@ def test_rem_r6_the_package_of_the_row_serves_an_id_or_nobody(
         assert refused.code == "CONNECTOR_HALTED"
         assert refused.details["reason"] == "orders_refused"
         assert wire == []
+
+
+#: Every class that ``Given`` built, with the fields it was handed.
+HANDED: list[Any] = []
+
+
+@pytest.mark.parametrize("installed", [False, True])
+@pytest.mark.parametrize("name", list(ORDER_ROWS))
+def test_rem_r6_the_setting_for_tests_serves_no_id_of_the_table(
+    name: str, installed: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = ORDER_ROWS[name]
+    environment = row.environment or Environment.SANDBOX
+    base = venue_class(name) if row.package is not None else FakeConnector
+
+    class Given(base):  # type: ignore[misc]
+        def __init__(self, config: Any, *args: Any, **kwargs: Any) -> None:
+            HANDED.append(config)
+            super().__init__(config, *args, **kwargs)
+
+    Given.id = name
+    HANDED.clear()
+    monkeypatch.setattr(registry, "_REGISTRY", {})
+    monkeypatch.setattr(registry, "_FROM_PLUGINS", set())
+    entries = []
+    if installed and row.package is not None:
+        package = InstalledPackage(tmp_path / "site", str(row.package), name)
+        package.load(monkeypatch)
+        entries.append(package.entry())
+    monkeypatch.setattr(registry, "_entry_points", lambda: entries)
+    monkeypatch.setitem(globals(), "Given", Given)
+    monkeypatch.setenv("VT_CONNECTORS", f"{__name__}:Given")
+    wire: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        wire.append(request.method)
+        return httpx.Response(200, json={})
+
+    now = MORNING
+    store = MemoryStore()
+    store.save(
+        AccountDocument(
+            name, "desk", environment, now, now,
+            fields={"api_key": "public-key-1234", "api_secret": "secret-placeholder-0000"},
+            live_enabled=True, max_order_value=Decimal(100), caps_currency="USDT",
+            authenticated_at=now,
+        )
+    )  # fmt: skip
+
+    async def run() -> list[Any]:
+        target = f"{name}:desk"
+        codes: list[Any] = []
+        for call in (
+            lambda service: service.account_snapshot(target),
+            lambda service: service.open_orders(target),
+            lambda service: service.cancel(target, "a-1"),
+            lambda service: service.submit(target, order("binance-demo", "a-1"), dry_run=False),
+        ):
+            async with ConnectorService(
+                tmp_path / "home",
+                store=store,
+                clock=lambda: now,
+                monotonic=lambda: 0.0,
+                demo_transport=httpx.MockTransport(answer),
+            ) as service:
+                try:
+                    await call(service)
+                except ConnectorError as error:
+                    codes.append((error.code, f"'{name}' is in the order table" in str(error)))
+                else:
+                    codes.append("answered")
+        return codes
+
+    assert asyncio.run(run()) == [("CONNECTOR_CONFIG", True)] * 4
+    assert Given not in registry._REGISTRY.values()
+    assert HANDED == []
+    assert wire == []
 
 
 # ----------------------------------------------------------------------------------------- REM-R7

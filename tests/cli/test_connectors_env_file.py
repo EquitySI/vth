@@ -29,7 +29,7 @@ from python.venue_double import (
 from tests.cli.conftest import Out
 from vector_trading.cli import runner
 from vector_trading.cli.commands import connectors as cli
-from vector_trading.connectors import registry
+from vector_trading.connectors import install_proof, registry
 from vector_trading.connectors.credentials import FileStore
 from vector_trading.connectors.env_aliases import SANDBOX_ENV_ALIASES, fields_from_env_text
 from vector_trading.connectors.errors import ConnectorConfigError
@@ -269,7 +269,7 @@ def test_a_program_or_a_bot_cannot_name_the_file(pbt: Pbt, tmp_path: Path) -> No
 
 
 class LookAlike(CLASSES["binance-sandbox"]):  # type: ignore[misc]
-    """A class under the demo id that its row's package does not serve (``VT_CONNECTORS``)."""
+    """A class under the demo id that is not proved to be the one of its row's package."""
 
     built: ClassVar[list[str]] = []
 
@@ -280,10 +280,11 @@ class LookAlike(CLASSES["binance-sandbox"]):  # type: ignore[misc]
 
 @pytest.fixture
 def look_alike(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """``binance-sandbox`` served by ``LookAlike`` instead of the class of its plugin."""
-    serve(monkeypatch, *(cls for cls in SERVED if cls.id != "binance-sandbox"))
+    """``binance-sandbox`` served by ``LookAlike``, whose install is not proved."""
+    problem = install_proof.problem
+    serve(monkeypatch, *(cls for cls in SERVED if cls.id != "binance-sandbox"), LookAlike)
+    monkeypatch.setattr(install_proof, "problem", problem)
     registry.clear()
-    monkeypatch.setenv("VT_CONNECTORS", f"{__name__}:LookAlike")
     LookAlike.built.clear()
     yield
     LookAlike.built.clear()
@@ -299,6 +300,31 @@ def test_the_option_refuses_a_class_that_its_plugin_does_not_serve(
     assert "testnet.binance.vision" in error["message"]
     assert not enc(home, "binance-sandbox").exists()
     assert LookAlike.built == []
+
+
+def test_the_setting_for_tests_takes_no_id_of_the_order_table(
+    pbt: Pbt, home: Path, tmp_path: Path, typed: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ok(pbt(*ADD, "--fields-env-file", str(binance_file(tmp_path)), "--json"))
+    stored = enc(home, "binance-sandbox").read_bytes()
+    monkeypatch.setenv("VT_CONNECTORS", f"{__name__}:LookAlike")
+    LookAlike.built.clear()
+    commands = (
+        ("connectors", "doctor", "binance-sandbox:demo"),
+        ("connectors", "account", "binance-sandbox:demo"),
+        (*ADD[:4], "other", *ADD[5:], "--fields-env-file", str(binance_file(tmp_path))),
+    )
+    for command in commands:
+        registry.clear()
+        out = pbt(*command, "--json")
+        error = document(out)["error"]
+        assert out.code == 1 and error["code"] == "CONNECTOR_CONFIG", error
+        assert "'binance-sandbox'" in error["message"]
+        assert "Install that package" in error["message"]
+        assert_no_value(out.stdout, out.stderr)
+    assert LookAlike.built == []
+    assert enc(home, "binance-sandbox").read_bytes() == stored
+    assert not enc(home, "binance-sandbox", "other").exists()
 
 
 def test_demo_only_still_refuses_an_account_added_this_way_off_its_sandbox(
