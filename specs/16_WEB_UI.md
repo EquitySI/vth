@@ -686,9 +686,9 @@ lacks is not served until a spec adds it. The rounds of 2026-12-07 (datasets) an
 | Schedules (D-129) | `TriggerInput` with `weekdays` | the options `--repeat`, `--time`, `--days`, `--month-day` and `--tz`; `days` in place of `weekdays` | renamed | 18.23, Spec 32 section 10.6 |
 | Schedules (D-130) | `ScheduleInput.id` | none: `add` makes the id from the name | rejected | 18.23 |
 | Schedules (D-133) | no expression on the screens | a `cron` trigger is shown read only, with its words; the form offers once, every and repeats | holds | 18.23 |
-| Chat (D-129) | `schedule_run` on a session | the session's `schedule_id` and `created_at`, and the schedule's name from `bots schedules list` | renamed | 18.24 |
-| Chat (D-129) | the run's `trigger` on that line | none | rejected | 18.24 |
-| Bot page (D-129) | the bot's runs | `bots schedules board --bot ID --range 7d`: the latest 10 runs that opened a session | added | 18.22 |
+| Chat (D-129) | `schedule_run` on a session | the session's `schedule_id`, the schedule's name from `bots schedules list`, and the start of its run from `bots schedules runs`, else the session's `created_at` | renamed | 18.24 |
+| Chat (D-129) | the run's `trigger` on that line | the `trigger` of the run in `bots schedules runs` whose `session_id` is the session: "run by hand" or "run" | holds | 18.24 |
+| Bot page (D-129) | the bot's runs | `bots schedules board --bot ID --range 7d`: the latest 10 runs, of a prompt (its session) or of a command (its log) | added | 18.22 |
 | Bots (D-130) | an id made in the browser (`botIdOf`), and `BOT_EXISTS` on a name | none: `bots create` makes the id from the name, and names may repeat | rejected | 18.21 |
 | Datasets (D-131) | the kind `broker` | `market` | renamed | 18.12, Spec 27 section 10.4 |
 | Datasets (D-131) | `market_id`, `broker`, `broker_name`, `type`, `listed` on a row | the same, on `data list` and `data show` | added | 18.12, Spec 27 section 15.5 |
@@ -2410,6 +2410,15 @@ interface BotsView {
 
 Empty: never on the PC (the chief always exists). A disabled bot is muted and cannot be chatted with.
 
+The screens say "agent" for a bot. **Delete** asks first and says what goes: "Quant, with its memory and files, moves
+to the trash of this computer. Its chats are kept. Its schedules stop." It sends `["bots", "delete", "--", ID]`; the
+screen has no way to delete for good. With only the chief of staff the page is "Build your team", the templates to hire.
+
+**Below 1024 px** the web draws the agents as cards, by department: the mark, the name, what the agent does, its harness
+and model, and its state. "Hire a template" stands on top; a search, "Find an agent", and New agent float at the
+bottom. A card opens the agent (18.22), which a tablet shows beside the list. Deleting an agent and the departments need
+a wider window.
+
 **New bot** ([D-130](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the dialog of
 [Spec 39](39_BOT_DOCK.md) section 8.2 asks for an optional name, what the bot does (the template) and,
 under More, the department and the harness; it never asks for an id. `["bots", "create", "--template",
@@ -2457,15 +2466,23 @@ interface BotView {
  "memory": [{"name": "MEMORY.md", "bytes": 1840, "updated_at": "2026-12-05T18:00:00Z"}]}
 ```
 
-States: the PC opens the editors of Spec 39 section 8.
+**The PC's page** (`/bots/<id>`) has the agent's picture, harness, model and state, New session, Renew Home and the tabs
+Home (what needs the person, its automations, its latest sessions), Sessions (its chat), Schedules, Skills and
+Settings, each in the address (`?tab=`). Settings edits the name, what it does, the harness, the model and the
+reasoning level (`bots edit`), and opens **Advanced**: Overview, Profile (`AGENTS.md`, `SOUL.md`, `MEMORY.md`), Memory and
+Files, whose editors are those of Spec 39 section 8.
+
+**Below 1024 px** the web's page of an agent has its picture, its harness and its state, New session (a session with a
+harness, or Renew Home, which asks), Turn on when it is off, and the tabs Home, Sessions and Skills. A session opens in
+Chat. Settings, the picture, Advanced and Delete need a wider window.
 
 **Its chats and its runs** ([D-129](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the PC's bot page
 lists the bot's chats (its Home chat first, then the newest) and its latest runs:
 `["bots", "schedules", "board", "--bot", ID, "--range", "7d"]`
-([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.15), the newest 10 runs whose
-`session_id` is not null, each with its schedule's name, its status, its start and its duration, and a
-link to its chat session (`/chat?session=<session_id>`); a failed or timed-out run shows its error's
-message. With none: "No scheduled runs in the last 7 days." The part loads and fails on its own.
+([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.15), the newest 10 runs, each with its
+schedule's name, its status, its start and its duration. A run of a prompt links to its chat session
+(`/chat?session=<session_id>`); a run of a command opens no session and shows its exit code and its log
+(`bots schedules log`). A failed or timed-out run shows its error's message. With none: "No scheduled runs in the last 7 days." The part loads and fails on its own.
 
 **The app: an agent's page** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)), `/agents/<id>`, and `?tab=` for a page of it. It reads
 `bots show`, `bots list`, `departments list`, the agent's chats, its schedules and `["activity", "list", "--agent", ID]`
@@ -2641,11 +2658,22 @@ has the harness and model pickers, a bot's included: `chat send --harness --mode
 ([Spec 29](29_CHAT_HARNESSES.md) section 5.3; a bot's new session takes the bot's own when none is
 given, [Spec 31](31_BOT_MODE.md)); so has the open chat of the app. **Attach** lists the newest rows of
 `runs list` and `data list`, and the one picked goes with the message as its page context: its
-address, sent with `--context-url`, one a message, on the PC only (Spec 29 section 6.3). While a turn
-streams, the client counts its time from `start` and shows the result's `usage` at the end. What a turn does
+address, sent with `--context-url`, one a message, on the PC only (Spec 29 section 6.3). The **Page context** switch sends
+the page the chat was opened from instead; it is off until it is turned on in Chat, on in the dock, and nothing in the
+transcript repeats what was sent. While a turn streams, the client counts its time from `start`; an answered turn says
+its time of day, its harness, model and level, and the tokens of its `usage`.
+
+**The harness menu** switches the chat's harness for the next messages. A row of the transcript says so, with "It does
+not see the earlier messages of this chat." when there are any, and offers "Use as the agent's default"
+(`["bots", "edit", "--harness", H, "--clear-model", "--clear-reasoning", "--", ID]`). These rows and the results of the
+`/` commands belong to this window: they are not stored. What a turn does
 is on its session, `work`, for every client; one without it (an older vth) shows no state (13.4).
 
-**On the tablet and the phone** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Chats is a place of its own. Its list shows the chats of every
+**The web below 1024 px** shows the conversation alone, with a composer for text. Its header names the agent and the
+open session; pressing the session opens one sheet with every chat by agent and a search, and New session: Renew Home,
+or a session with a harness that is ready. The menu has Rename, Copy address, Delete and New chat with another agent.
+
+**On the tablet and the phone, the app** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Chats is a place of its own. Its list shows the chats of every
 agent by what they do; a phone opens a chat from it, and from 1 100 points it stands beside the open chat.
 New chat takes the agent, the harness, the model and the reasoning level. The open chat has:
 
@@ -2669,9 +2697,9 @@ An agent that is off or a harness that is not ready says so above the composer a
 and no voice button: nothing on the PC serves them to the phone. Loading: `chat` for the messages (17.6).
 
 **A scheduled chat** ([D-129](24_DECISIONS_AND_OPEN_QUESTIONS.md)): every run of a schedule
-opens a new session, so a session whose `schedule_id` is set shows one line above its messages: "Run of
-<schedule name>, <created_at>", the name from `bots schedules list` (the id while the schedule is
-deleted), linking to the schedule (`/bots/schedules?schedule=<bot>/<id>`). The chat opens a session from
+opens a new session, so a session whose `schedule_id` is set shows one line above its messages: "Opened by the
+schedule "<name>", run on <start>.", or "run by hand on" for Run now, the name from `bots schedules list` (the id while
+the schedule is deleted). Open schedule in the header goes to it (`/bots/schedules?schedule=<bot>/<id>`). The chat opens a session from
 its address, `/chat?session=<id>`, which is how a run's link reaches it.
 
 ### 18.25 Jobs list (S-26, PC)

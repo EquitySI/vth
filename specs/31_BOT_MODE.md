@@ -1196,8 +1196,8 @@ the last positional. Example: `skillSet("analyst", "weekly", text, sha)` runs
   and "No department").
 - Dialogs (`ui.tsx` `Modal`): New bot (id with the live id rule and the reserved list, name prefilled
   from the id, description, department, harness, model), New/Edit department (id on create, name,
-  description, head select of the members), Delete bot (text "The bot directory moves to
-  bots/.trash. Its chats stay." and a checkbox "Delete for good" which adds `--purge`), Delete
+  description, head select of the members), Delete bot (its directory moves to
+  `bots/.trash` and its chats stay; `--purge` is the terminal's, [Spec 16](16_WEB_UI.md) section 18.21), Delete
   department (when not empty, a choice: "Move the bots to" a department, or "Leave them without a
   department").
 - States: loading (`Loading` "Loading bots..."), error (`errorText` verbatim and a Retry button),

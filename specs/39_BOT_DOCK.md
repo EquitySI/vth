@@ -665,15 +665,15 @@ harness as a file in the bot's working directory, the way an own skill does.
 
 ## 8. The settings popup and new bot from a template (web and desktop)
 
-The popup and the template dialog are views over the commands of sections 5 to 7. They add no command, no
-HTTP route and no error code. The code is `web/src/components/dock/` (`BotConfigDialog.tsx`,
-`ProfileFileEditor.tsx`, `SkillsPanel.tsx`, `SharedSkillsDialog.tsx`, `NewBotFromTemplateDialog.tsx`,
-`DockNavBots.tsx`) and `web/src/api/dock.ts`. Desktop uses the same build and the allow-listed commands.
+The editors and the template dialog are views over the commands of sections 5 to 7. They add no command, no
+HTTP route and no error code. The code is `web/src/screens/bot-detail/` (`BotSettings.tsx`, `AgentSettingsTab.tsx`,
+`AgentSkillsTab.tsx`), `web/src/screens/bots/` (`NewAgentDialog.tsx`) and `web/src/api/dock.ts`. Desktop uses the same build and the allow-listed commands.
 
 ### 8.1 The settings popup
 
-The gear in the header of the Bot Dock opens `BotConfigDialog` for the bot the dock shows. It loads
-`bots profile show <id>` once and has six tabs:
+The gear in the header of the Bot Dock opens the Settings of the bot's page ([Spec 16](16_WEB_UI.md) section 18.22).
+The profile files, under Advanced there, open in a popup that loads `bots profile show <id>` once. What can be edited,
+and where:
 
 | Tab | What it edits | Commands on Save |
 |---|---|---|
@@ -681,8 +681,8 @@ The gear in the header of the Bot Dock opens `BotConfigDialog` for the bot the d
 | `AGENTS.md` | the user part (Section 2.1), at most 65 536 bytes | `bots agent set <id> - --if-match <sha>` |
 | `SOUL.md` | the soul, at most 16 384 bytes; "Reset SOUL.md to default" runs `bots soul reset` at once | `bots soul set <id> - --if-match <sha>` |
 | `MEMORY.md` | the memory index, at most 65 536 bytes | `bots memory set <id> MEMORY.md - --if-match <sha>` |
-| Skills | own skills: add, edit, delete. Shared and built-in skills are read-only and carry a source chip (`own`, `shared`, `built in`); "Edit shared skills" opens the shared list (Section 8.3) | `bots skills set` / `bots skills delete` |
-| Sessions | Home is marked "always kept · renew only" and has no delete or rename; every other session can be renamed and deleted | `chat sessions rename`, `chat sessions delete` (at once) |
+| Skills (a tab of the page) | each skill on or off, its text, share an own one with every bot, delete, and the answer to a bot's request to share. Every row carries its source (`own`, `shared`, `built in`) | `bots skills enable` / `disable` / `delete`, `bots shared-skills set` / `delete` / `approve` / `deny` (at once) |
+| Sessions (a tab of the page) | Home is marked "always kept · renew only" and has no delete or rename; every other session can be renamed and deleted | `chat sessions rename`, `chat sessions delete` (at once) |
 
 **Save sends only what changed.** A file whose text equals the text loaded is not written, and a bot whose
 General fields are unchanged gets no `bots edit`. Each file is written with the digest loaded with it
@@ -714,26 +714,20 @@ of the same Save are still written.
 
 ### 8.3 Shared skills
 
-`SharedSkillsDialog` lists `bots shared-skills list`, shows a skill with `bots shared-skills show` and writes
-with `bots shared-skills set <skill> - --if-match <sha>` or `bots shared-skills delete <skill>` (after a
-confirmation). A conflict shows the same banner as 8.1. Only the person writes shared skills: a bot that tries
-is refused (Section 7.4). After each change the bot profiles and lists are loaded again, because every bot
-sees the change.
+The Skills tab lists the shared skills (`bots shared-skills list`) with the bot's own, shows one with `bots
+shared-skills show`, copies an own skill to them with `bots shared-skills set` and removes one with `bots shared-skills
+delete`, both after a confirmation. A new text for a shared skill is written at the terminal (`bots shared-skills set
+<skill> - --if-match <sha>`). A bot cannot write them (Section 7.4): it asks, and the tab shows the request with Allow
+and Deny.
 
-### 8.4 The older Bots page
+### 8.4 Tests
 
-`InstructionsTab` keeps the `AGENTS.md` editor and gains a `SOUL.md` editor below it. `SkillsTab` shows the
-`source` chip of each skill from `bots skills list` and makes shared and built-in skills read-only (an answer
-without `source` means `own`).
-
-### 8.5 Tests
-
-- Unit: `web/tests/bot-config.test.tsx` (profile load, changed files only with `--if-match`, the conflict banner,
-  own-skill argv, read-only shared skills) and `web/tests/bot-templates.test.tsx` (cards, the first one
+- Unit: `web/tests/bots-tabs.test.tsx` (profile load, changed files only with `--if-match`, the conflict banner),
+  `web/tests/agents-skills.test.tsx` (the Skills tab) and `web/tests/bot-templates.test.tsx` (cards, the first one
   picked, More, the argv without an id).
 - End to end (`make web-e2e`): `web/e2e/bot-profile.spec.ts`, "create bot from template" and "edit in popup".
 
-### 8.6 Outbound data
+### 8.5 Outbound data
 
 None. The popup and the dialog call only the commands above on the local gateway or the desktop spawn. They send
 no text to a harness and no telemetry.
@@ -753,9 +747,9 @@ The Bot Dock layout is the base of the workspace on every device. What the works
   the dock on the right. Nothing in the workspace moves it, docks it elsewhere or floats it.
 - One bot at a time. The header holds the bot, the session picker (Home first, the other sessions
   newest first, then History), the settings gear (section 8.1) and Close.
-- The toolbar holds the harness, model and reasoning pills, New session and Renew Home.
-- The transcript shows a context card on each user message sent with page context; the composer shows
-  the context line and the Send page context switch, on by default.
+- The composer is Chat's ([Spec 16](16_WEB_UI.md) section 18.24): the harness menu, the model and its level, Attach, and
+  the Page context switch, on by default here. The transcript does not repeat what was sent with it.
+- New session is in the header; Renew Home is on the bot's page and in Chat.
 - The width is dragged at the left edge, or moved with the arrow keys on it (16 px, 64 px with
   Shift), from 360 to 960 px, 560 by default; the page beside it keeps at least 640 px
   (`web/src/screens/dock/size.ts`). Below 900 px the dock is a full-width sheet.
@@ -831,12 +825,12 @@ interface DockView {
 |---|---|---|
 | closed | `open` is false | the "Open Bot Dock" button at the bottom right |
 | loading | the Home or the session loads | "Loading messages..." in the transcript |
-| empty | the session has no message | "Ready to chat with `<bot>`" |
+| empty | the session has no message | "Ready to chat with `<bot>`"; the field takes text while the session still opens |
 | disabled | the bot is disabled | "This bot is disabled on the PC."; the composer is off |
 | harness not ready | the session's harness is not ready | "The harness `<name>` is not ready. Pick another one above."; Send is off |
 | error | a command failed | the notice line (`role="alert"`) with the CLI message; the transcript stays |
-| busy | a turn streams | the streaming text; the other bot rows, the session picker, New session and Renew Home are disabled |
-| full | messages to show | the transcript with its context cards |
+| busy | a turn streams | the streaming text; the other bot rows, the session picker and New session are disabled |
+| full | messages to show | the transcript |
 
 ### 9.5 Tests
 
