@@ -493,12 +493,12 @@ runtime's reconciles, `vth connectors fills`, the HTTP route, the web panel). No
 is sent anywhere, and nothing reads it to decide an order.
 
 - **Files**, in `<home>/connectors/`, mode 0600, folders 0700:
-  - `<stem>.fills.jsonl`, append-only, one line per `fill_id`:
+  - `<stem>.fills.jsonl`, append-only, one line per fill (**The key of a fill**, below):
     `{"v": 1, "fill_id", "client_order_id", "symbol", "side", "qty", "price", "fee",
     "fee_currency", "at", "read_at"}`. The line is built from these named fields of `Fill.to_dict()`,
     so money is the venue page's decimal string (never a float), `at` is the venue's fill time and
     `read_at` the service clock as `YYYY-MM-DDTHH:MM:SS.mmmZ`. A page's new fills are appended with
-    one write and one `fsync` (and the folder's `fsync` when the file is new). A fill id already in
+    one write and one `fsync` (and the folder's `fsync` when the file is new). A fill already in
     the file is not written again: the first line is kept. A journal that is a symbolic link or not
     a regular file is not written. So a fill that an earlier release stored under the venue's shortened
     id keeps that line when it is read again under the core's id (section 5.3): it is not booked twice,
@@ -513,6 +513,26 @@ is sent anywhere, and nothing reads it to decide an order.
     before an append (a write cut by a crash).
   - `locks/<stem>.fills-lock`, apart from the account lock (section 5.6), so a read
     never waits for a submit. Its suffix is not `.lock`, so no account name can share it.
+- **The key of a fill** (CCR-33-19). A fill is known by its `fill_id`. For `dnse`, `dnse-sandbox`,
+  `dnse-lightspeed-api-v2` and `dnse-lightspeed-api-v2-sandbox` it is known by its `fill_id` and the DNSE
+  day of its `at`, which starts at 00:00 UTC+7: a DNSE fill id is `<order number>-<cumulative quantity>`,
+  and an order number may come again on another day. The page, the file and every reader use the same key
+  (`_key`). No file changes for it: each line has its `at`, so a journal written before gives the same
+  fills, and no line is rewritten. A fill of a second day that an earlier release left out, because it knew
+  the id, is stored when a read lists it again. The key is no claim: what an account may claim comes from
+  `registry.fill_venue` alone, and `dnse-lightspeed-api-v2` claims nothing. Assumed: DNSE does not move the
+  time of a fill to another DNSE day.
+- **A known DNSE fill with other content.** For the same four ids a known fill that comes again is
+  compared with its first line: symbol, side, quantity and price, the amounts as decimals (25,000.0 is
+  25,000). `client_order_id`, the fee and `read_at` are not compared: a fill may be read under two names of
+  its order (`LIV-R24`). When the content differs, the first line stays and that read moves no state:
+  `cursor`, `since`, `read_through` and `anchor` stay as they were. The read writes one warning to the
+  local log, `event=known_fill_other_content connector=<connector id> fills=<count>`, and nothing else
+  about the account or the fill.
+- **A page that names an order.** A connector with one of the same four ids may give a page the field
+  `incomplete`: the ids of the orders whose fills are not all there yet. When it is not empty, the fills of
+  the page are stored and that read moves no state, as above. The names are not stored. A page without the
+  field, or with an empty one, is handled by the chain rule alone.
 - **Reader.** A line that is not complete JSON of this shape (a cut last line, another version,
   a float, an unknown side) is skipped and counted as unreadable. Its fill is not known, so the next
   page that holds it stores it again. A cut last line gets a newline before the next append.
@@ -521,7 +541,10 @@ is sent anywhere, and nothing reads it to decide an order.
   `anchor` fill: the last fill of the page that set `cursor`. These four order a page's fills in one
   total order strictly after its input (the fake's count, okx `(ts, billId)`, bybit
   `(execTime, execId)`, dnse `(at, fill id)`), so a page holding the anchor holds every fill from the
-  stored position to its own cursor. A page that does not hold it moves nothing. `binance`, whose
+  stored position to its own cursor. For an account with the claim rules of `dnse` the anchor counts only
+  while `since` is the start of the DNSE day of the read, because a later day may use its fill id again. A
+  fill that the page brings for the first time is not the anchor: the anchor is a fill that the journal
+  already holds. A read from the stored `cursor` is a link on every day. A page that does not hold it moves nothing. `binance`, whose
   cursor is one position per symbol, and every other connector keep the first condition only. A link
   with fills moves `cursor` to the page's cursor and `anchor` to its last fill. Any other read stores
   its new fills and leaves the state alone.
@@ -577,6 +600,9 @@ is sent anywhere, and nothing reads it to decide an order.
   5.6. Not covered: fills no caller read (an account used only by `vth live run` has none); fills
   the venue no longer lists (older than the reaches above, a dnse day nobody read, a binance symbol
   the read does not poll); a venue that rewrites a fill under the same id (the first line stays);
+  a DNSE fill whose time moves to another DNSE day (it is a second fill); a claim that a later read makes
+  after a DNSE read that moved no state: each read is judged by its own page; on DNSE, a fill with the
+  anchor's id from a later day that another reader stored first, while `since` has moved to that day;
   two venue accounts that reuse one fill id under one account name; a fill whose line was edited
   into another valid line keeps the edited line (its id is known, so it is not stored again), and
   the claim ends for good as above; a line damaged while a process runs is not stored again by
@@ -931,6 +957,7 @@ output.
 | CCR-33-16 | Section 5.7 (#1216): `vt.connectors.orders.v1` gains the keys `unknown`, the orders with a line in the send journal and no row of their send in the order audit, and `notes`. The other keys, `submit`, `cancel`, the audit, the caps, the duplicate check and both journals do not change; no new request and no contract revision bump. | Spec 33 |
 | CCR-33-17 | Sections 1, 3, 4, 8, 9, 14.7 and the new 14.12 ([D-152](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1190): the event stream of an account. `supports_stream` gets its meaning: the four methods of `StreamsEvents`; `Connector.stream_hosts`; `StreamAnswer`, four events and `TradingRules`; `ConnectorService.watch`; contract behaviour 32. An event starts a read that exists today and books nothing. `submit`, `cancel`, `enable`, the caps, the send journal and both other journals do not change; a connector without a stream works as before and no contract revision bump. | Spec 33 |
 | CCR-33-18 | Sections 1, 7, 13, 14.1, 14.7, 14.11 and 15.6 ([D-153](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1192): the sandbox connectors leave the core. An id of the order table is served by the package of its row or by nobody, and `VT_CONNECTORS` takes none; core's own classes are the fakes. The order table, the demo hosts, the protocol, `submit`, `cancel`, the caps, the halt file, the three journals and every account file do not change; no contract revision bump. | Spec 33 |
+| CCR-33-19 | Section 5.7 (#1322): a DNSE fill is identified by its `fill_id` and the DNSE day of its `at`, for the four connector ids of DNSE; every other connector keeps `fill_id`. A known DNSE fill that comes with another symbol, side, quantity or price keeps its first line, gives one warning and moves no state; so does a page that names an order in its optional field `incomplete`, without a warning. The anchor of a DNSE chain counts on the DNSE day of `since` only, and only when the journal held its fill before the page. The line and the state keep their format and version, no line is rewritten, and what an account may claim (`registry.fill_venue`) does not change; no new request and no contract revision bump. | Spec 33 |
 
 ## 13. Checklist
 
