@@ -102,8 +102,8 @@ describe("the Skills tab", () => {
 
   it("empty: no skill yet asks the agent to write one", async () => {
     show((argv) => (starts(argv, "bots", "skills", "list") ? ok({ bot_id: "analyst", items: [], hidden: [] }) : undefined));
-    expect(await screen.findByText("No skills yet")).toBeInTheDocument();
-    expect(screen.getByText("Ask Analyst to write one with the prompt above.")).toBeInTheDocument();
+    expect(await screen.findByText("This agent has only built-in skills. Ask it to write one of its own with the prompt above.")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Skills" })).toBeNull();
   });
 
   it("filtered: a source chip and the search narrow the list", async () => {

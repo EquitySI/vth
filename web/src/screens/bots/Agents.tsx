@@ -5,8 +5,7 @@ import type { AgentTemplate, TemplatesView } from "../../design/contract/agentTe
 import type { HarnessId } from "../../design/contract/chatStream";
 import type { ScreenState } from "../../design/contract/common";
 import { providerOf, type ProviderInfo } from "../../design/contract/providers";
-import { Notice, Text } from "../../design/primitives";
-import { base64Of } from "../../components/bots/avatarImage";
+import { Notice, Text, base64Of } from "../../design/primitives";
 import { availabilityOf, availabilityText, canAnswer, type HarnessRow } from "../chat/providers";
 import { useHarnessRows } from "../chat/useSlash";
 import { formatDate } from "../shared/format";
@@ -67,7 +66,7 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
   const [ui, dispatch] = useReducer(agentsReducer, initialAgentsUi);
   const [team, dispatchTeam] = useReducer(teamReducer, initialTeamUi);
   const [form, setForm] = useState<CreateForm | null>(null);
-  const [note, setNote] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
+  const [note, setNote] = useState<{ tone: "success" | "danger"; text: string; detail?: string | undefined } | null>(null);
   const [turning, setTurning] = useState<string[]>([]);
   const data = list.state.data;
 
@@ -196,7 +195,7 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
       () => {
         dispatch({ type: "closeRenew" });
         const name = data?.items.find((agent) => agent.id === target.id)?.name ?? target.id;
-        setNote({ tone: "success", text: `The Home session of ${name} is renewed.` });
+        setNote({ tone: "success", text: "Home renewed", detail: `${name} starts fresh. The old Home is kept as "Home until ${formatDate(now())}".` });
         changed();
       },
       (error: unknown) => dispatch({ type: "renewFailed", message: toErrorView(error).message }),
@@ -210,6 +209,9 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
   });
   const notReady = rows.filter((row) => !canAnswer(row)).map((row) => row.name);
   const hireUi = team.hire;
+  // The ones still to come: a retry hires the ones that failed.
+  const batch = hireUi && hireUi.failed.length > 0 ? hireUi.failed : (hireUi?.ids ?? []);
+  const hiring = hireUi?.phase === "hiring" ? batch.slice(Math.max(0, hireUi.done - (hireUi.ids.length - batch.length))) : [];
 
   return (
     <AgentsView
@@ -222,7 +224,7 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
         <>
           {note ? (
             <Notice tone={note.tone} title={note.tone === "danger" ? "That did not work" : note.text} action={{ label: "Dismiss", onPress: () => setNote(null), variant: "secondary" }}>
-              {note.tone === "danger" ? note.text : null}
+              {note.tone === "danger" ? note.text : note.detail}
             </Notice>
           ) : null}
           {data && data.items.some((agent) => agent.status === "replying") ? <Text tone="muted" announce>{`${data.items.filter((agent) => agent.status === "replying").map((agent) => agent.name).join(", ")} replying now.`}</Text> : null}
@@ -256,6 +258,7 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
       team={{
         state: templateState,
         ui: team,
+        hiring,
         handlers: {
           onQuery: (value) => dispatchTeam({ type: "query", value }),
           onPick: (on) => dispatchTeam({ type: "pick", on }),

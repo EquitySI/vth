@@ -360,9 +360,9 @@ describe("the Chat and Bot Dock clients", () => {
   const raw = { id: "s_1", harness: "claude", model: "m1", reasoning: null, conversation_id: null, title: "T", created_at: "2026-11-30T09:00:00Z", updated_at: "2026-11-30T09:30:00Z", message_count: 2, bot_id: "analyst", schedule_id: "morning-report", home: false, home_until: null };
 
   it("sessionOf adds the schedule run only for a scheduled session", () => {
-    expect(sessionOf(raw, { name: "Morning report" }).schedule_run).toEqual({ schedule_name: "Morning report", started_at: "2026-11-30T09:00:00Z", trigger: "schedule" });
+    expect(sessionOf(raw, { name: "Morning report", trigger: "schedule" }).schedule_run).toEqual({ schedule_name: "Morning report", started_at: "2026-11-30T09:00:00Z", trigger: "schedule" });
     expect(sessionOf(raw).schedule_run).toBeUndefined();
-    expect(sessionOf({ ...raw, schedule_id: null }, { name: "x" }).schedule_run).toBeUndefined();
+    expect(sessionOf({ ...raw, schedule_id: null }, { name: "x", trigger: "manual" }).schedule_run).toBeUndefined();
     expect(sessionOf({ ...raw, home: true }).home).toBe(true);
   });
 
@@ -427,7 +427,7 @@ describe("the Chat and Bot Dock clients", () => {
 describe("composeDock", () => {
   const bot = { id: "father", name: "Father", enabled: true, harness: "claude" };
   const stored = { bot, sessions: [], active_session: "s_1", messages: [{ id: "m_1", role: "user" as const, content: "earlier", created_at: "2026-11-30T09:00:00Z", harness: "claude", context: null }], harness_ready: true };
-  const load: DockLoad = { view: stored, harnesses: [{ name: "claude", display_name: "Claude", ready: true, models: ["default"] }] as never, server_name: null };
+  const load: DockLoad = { view: stored, bots: [], harnesses: [{ name: "claude", display_name: "Claude", ready: true, models: ["default"] }] as never, server_name: null };
   const turn = (change: Partial<Record<string, unknown>> = {}) => ({ id: 1, bot: "father", session: "s_1", text: "hi", base: 1, page: "/paper", at: "2026-11-30T09:01:00Z", state: "streaming", streamed: "ec", error: null, seconds: 0, reply: null, ...change }) as never;
 
   it("shows nothing while the dock is hidden", () => {

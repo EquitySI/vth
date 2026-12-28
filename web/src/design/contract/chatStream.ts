@@ -159,7 +159,7 @@ export interface NoticeItem extends ItemBase {
   kind: "notice";
   text: string;
   /** "Use as the agent's default": set on the "Harness switched to" notice of an agent's chat. */
-  makeDefault?: { harness: HarnessId; model: string };
+  makeDefault?: { harness: string; model: string };
   /** An app command the person ran (`/harness codex`): drawn with a small "command" chip before the text. */
   command?: string;
 }

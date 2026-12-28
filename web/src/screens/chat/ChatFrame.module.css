@@ -12,6 +12,14 @@
   width: 100%;
 }
 
+/* The Sessions tab of an agent: the page around it scrolls, so the chat has a height of its own. */
+.page[data-embedded] {
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  height: max(calc(var(--space-8) * 8), 72dvh);
+  overflow: hidden;
+}
+
 .bar {
   align-items: center;
   border-block-end: var(--border-width-thin) solid var(--color-border-default);

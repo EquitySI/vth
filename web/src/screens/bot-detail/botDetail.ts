@@ -17,15 +17,16 @@ import { FILE_LIMITS, utf8Length } from "./format";
 /** The rows shown first, and added by each "Show more" (Spec 16 section 17.4). */
 export const PAGE = 50;
 
-/** The agent's page (UX-08j): Home, Sessions, Schedules, Skills and Settings, and Settings' Advanced parts (the profile
+/** The agent's page (UX-08j): Home, Sessions, Schedules, Skills and Settings; and its Advanced page (Overview, the profile
  * files, the memory and the files), each its own address so a link opens it. */
-export type BotTab = "home" | "sessions" | "schedules" | "skills" | "settings" | "profile" | "memory" | "files";
-/** The tabs of the strip; an Advanced part shows under Settings. */
+export type BotTab = "home" | "sessions" | "schedules" | "skills" | "settings" | "overview" | "profile" | "memory" | "files";
+/** The tabs of the agent's page. */
 export const MAIN_TABS = ["home", "sessions", "schedules", "skills", "settings"] as const;
 export type MainTab = (typeof MAIN_TABS)[number];
-export const ADVANCED_TABS = ["profile", "memory", "files"] as const;
-/** The tab of the strip that a tab sits in. */
-export const mainTabOf = (tab: BotTab): MainTab => (MAIN_TABS.find((one) => one === tab) ?? "settings");
+/** The tabs of the Advanced page, a page of its own. */
+export const ADVANCED_TABS = ["overview", "profile", "memory", "files"] as const;
+export type AdvancedTab = (typeof ADVANCED_TABS)[number];
+export const advancedTabOf = (tab: BotTab): AdvancedTab | null => ADVANCED_TABS.find((one) => one === tab) ?? null;
 export type Listing = "sessions" | "skills" | "memory" | "files";
 
 export const SETTINGS_TABS = ["general", "AGENTS.md", "SOUL.md", "MEMORY.md", "skills"] as const;
@@ -65,6 +66,8 @@ export interface SettingsUi {
 
 export interface BotDetailUi {
   tab: BotTab;
+  /** The session open in the Sessions tab; null is the agent's Home. */
+  session: string | null;
   limits: Record<Listing, number>;
   /** The memory file that is open; null is the first. */
   memoryFile: string | null;
@@ -75,6 +78,7 @@ export interface BotDetailUi {
 
 export const initialBotDetailUi: BotDetailUi = {
   tab: "home",
+  session: null,
   limits: { sessions: PAGE, skills: PAGE, memory: PAGE, files: PAGE },
   memoryFile: null,
   folder: "",
@@ -141,7 +145,7 @@ export interface SettingsProblem {
 export function settingsProblems(settings: SettingsUi): SettingsProblem[] {
   const problems: SettingsProblem[] = [];
   if (!settings.father && settings.general.name.trim() === "") {
-    problems.push({ tab: "general", message: "Give the bot a name." });
+    problems.push({ tab: "general", message: "Give the agent a name." });
   }
   for (const file of FILES) {
     const bytes = utf8Length(textOf(settings, file));
@@ -245,7 +249,7 @@ export function settingsReducer(settings: SettingsUi, action: SettingsAction): S
 export function botDetailReducer(ui: BotDetailUi, action: BotDetailAction): BotDetailUi {
   switch (action.type) {
     case "tab":
-      return { ...ui, tab: action.tab };
+      return { ...ui, tab: action.tab, session: null };
     case "place":
       return { ...ui, ...action.place };
     case "more":
@@ -265,22 +269,26 @@ export function botDetailReducer(ui: BotDetailUi, action: BotDetailAction): BotD
 
 const BOT_TABS: readonly BotTab[] = [...MAIN_TABS, ...ADVANCED_TABS];
 
-/** The view of a bot's page in its address: /bots/trader?tab=memory&file=notes.md. */
-export type BotPlace = Pick<BotDetailUi, "tab" | "memoryFile" | "folder">;
+/** The view of an agent's page in its address: /agents/trader?tab=memory&file=notes.md. */
+export type BotPlace = Pick<BotDetailUi, "tab" | "session" | "memoryFile" | "folder">;
 
 export function botPlaceOf(query: URLSearchParams): BotPlace {
   const tab = BOT_TABS.find((one) => one === query.get("tab")) ?? "home";
   return {
     tab,
+    session: tab === "sessions" ? query.get("session") : null,
     memoryFile: tab === "memory" ? query.get("file") : null,
     folder: tab === "files" ? (query.get("folder") ?? "") : "",
   };
 }
 
-export function botAddressOf(id: string, { tab, memoryFile, folder }: BotPlace): string {
+export function botAddressOf(id: string, { tab, session, memoryFile, folder }: BotPlace): string {
   const query = new URLSearchParams();
   if (tab !== "home") {
     query.set("tab", tab);
+  }
+  if (tab === "sessions" && session) {
+    query.set("session", session);
   }
   if (tab === "memory" && memoryFile) {
     query.set("file", memoryFile);

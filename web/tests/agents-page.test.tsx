@@ -88,6 +88,11 @@ function transport(answer: (argv: string[]) => Envelope | undefined = () => unde
       if (starts(argv, "chat", "harnesses")) return ok({ items: HARNESSES });
       if (starts(argv, "chat", "sessions", "new")) return ok({ id: "s_new", title: "New chat", harness: "devin", model: "", bot_id: "analyst" });
       if (starts(argv, "chat", "sessions", "list")) return ok({ items: SESSIONS, total: SESSIONS.length });
+      if (starts(argv, "chat", "sessions", "show")) {
+        const id = argv.at(-1);
+        const session = SESSIONS.find((item) => item.id === id) ?? { ...SESSIONS[0], id, bot_id: id === "s_other" ? "scout" : "analyst", home: false };
+        return ok({ session, messages: [], items: [] });
+      }
       if (starts(argv, "chat", "sessions", "renew")) return ok({ old: SESSIONS[0], home: { ...SESSIONS[0], id: "s_home2" } });
       if (starts(argv, "bots", "needs")) return ok(NEEDS);
       if (starts(argv, "bots", "schedules", "list")) return ok({ items: [FIXTURE_SCHEDULE_MORNING], total: 1, scheduler: { enabled: true, running: true } });
@@ -174,16 +179,22 @@ describe("the agent's page", () => {
     expect(screen.getByRole("img", { name: "Answers with devin" })).toHaveAttribute("data-harness", "devin");
   });
 
-  it("the avatar: Change opens the marks, and Save writes the one picked with `bots avatar`", async () => {
+  it("the avatar: Change opens the marks, and the one picked is written at once with `bots avatar`", async () => {
     show("/agents/analyst");
     await tabs();
     fireEvent.click(screen.getByRole("button", { name: "Change the avatar of Analyst" }));
-    const dialog = await screen.findByRole("dialog", { name: "Avatar of Analyst" });
+    const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("radio", { name: "Bars" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(callsOf("bots", "avatar", "--style")).toHaveLength(1));
     expect(callsOf("bots", "avatar", "--style")[0]).toEqual(["bots", "avatar", "--style", "2", "--", "analyst"]);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("says who it works for and who owns it, and goes back to the list", async () => {
+    show("/agents/analyst");
+    await tabs();
+    expect(await screen.findByText(/Works for .* · Owner: You$/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Agents" }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/agents$/));
   });
 
   it("says the agent was just made, and a picture `bots avatar` refused", async () => {
@@ -211,7 +222,7 @@ describe("the agent's page", () => {
     show("/agents/analyst");
     const needs = await screen.findByRole("list", { name: "What needs you" });
     fireEvent.click(within(needs).getByRole("button", { name: /Morning report failed/ }));
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/chat?session=s_fees"));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/agents/analyst?tab=sessions&session=s_fees"));
   });
 
   it("Home: Automations lists its schedules; Run now runs one and says it is running until it ends", async () => {
@@ -225,26 +236,44 @@ describe("the agent's page", () => {
     await waitFor(() => expect(within(list).queryByLabelText("Morning report is running")).toBeNull());
   });
 
-  it("Sessions: the search narrows them, and Renew Home asks first, then renews", async () => {
+  it("Sessions: the chat of the agent alone, its Home open, and another session opens in the tab", async () => {
     show("/agents/analyst?tab=sessions");
-    const list = await screen.findByRole("list", { name: "Sessions of Analyst" });
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search sessions" }), { target: { value: "fee" } });
-    await waitFor(() => expect(within(list).queryByText("Home")).toBeNull());
-    expect(within(list).getByText("Fee check")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Renew Home" }));
+    const strip = await screen.findByRole("tablist", { name: "Chats with Analyst" });
+    expect(callsOf("chat", "sessions", "list").some((argv) => argv.join(" ").endsWith("--bot analyst"))).toBe(true);
+    expect(callsOf("chat", "sessions", "show")[0]).toEqual(["chat", "sessions", "show", "s_home"]);
+    expect(screen.getByRole("region", { name: "Chat" })).toContainElement(strip);
+    // The page keeps its one h1, the agent's name.
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    fireEvent.click(within(strip).getByRole("tab", { name: /Fee check/ }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/agents/analyst?tab=sessions&session=s_fees"));
+    await waitFor(() => expect(callsOf("chat", "sessions", "show").at(-1)).toEqual(["chat", "sessions", "show", "s_fees"]));
+  });
+
+  it("Sessions: a session of another agent in the address opens this agent's Home", async () => {
+    show("/agents/analyst?tab=sessions&session=s_other");
+    await screen.findByRole("tablist", { name: "Chats with Analyst" });
+    expect(callsOf("chat", "sessions", "show").slice(0, 2).map((argv) => argv.at(-1))).toEqual(["s_other", "s_home"]);
+    expect(screen.getByTestId("where")).toHaveTextContent("/agents/analyst?tab=sessions&session=s_home");
+  });
+
+  it("Renew Home asks first, then renews", async () => {
+    show("/agents/analyst");
+    await tabs();
+    fireEvent.click(await screen.findByRole("button", { name: "New session" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Renew Home session/ }));
     const ask = await screen.findByRole("dialog", { name: "Renew the Home session of Analyst?" });
     expect(callsOf("chat", "sessions", "renew")).toHaveLength(0);
     fireEvent.click(within(ask).getByRole("button", { name: "Renew Home" }));
-    expect(await screen.findByText("The Home session of Analyst is renewed.")).toBeInTheDocument();
+    expect(await screen.findByText("Home renewed")).toBeInTheDocument();
     expect(callsOf("chat", "sessions", "renew")[0]).toEqual(["chat", "sessions", "renew", "--bot", "analyst"]);
   });
 
   it("New session: the harnesses that can answer, and Claude starts one", async () => {
-    show("/agents/analyst?tab=sessions");
+    show("/agents/analyst");
     fireEvent.click(await screen.findByRole("button", { name: "New session" }));
     expect(await screen.findByRole("menuitem", { name: /codex/i })).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(screen.getByRole("menuitem", { name: /claude/i }));
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/chat?session=s_new"));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/agents/analyst?tab=sessions&session=s_new"));
     expect(callsOf("chat", "sessions", "new")[0]).toEqual(["chat", "sessions", "new", "--bot", "analyst", "--harness", "claude"]);
   });
 
@@ -291,18 +320,24 @@ describe("the agent's page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete agent" }));
     const ask = await screen.findByRole("dialog", { name: "Delete Analyst?" });
     expect(callsOf("bots", "delete")).toHaveLength(0);
-    fireEvent.click(within(ask).getByRole("button", { name: "Delete bot" }));
+    fireEvent.click(within(ask).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/agents$/));
     expect(callsOf("bots", "delete")[0]).toEqual(["bots", "delete", "--", "analyst"]);
   });
 
-  it("settings' Advanced parts keep the Settings tab and their own address", async () => {
-    show("/agents/analyst?tab=memory");
+  it("Settings opens the Advanced page, with its own tabs and address and the way back to Settings", async () => {
+    show("/agents/analyst?tab=settings");
+    fireEvent.click(await screen.findByRole("button", { name: /Open.*Memory/ }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/agents/analyst?tab=memory"));
     const strip = await tabs();
-    expect(within(strip).getByRole("tab", { name: "Settings" })).toHaveAttribute("aria-selected", "true");
-    fireEvent.click(screen.getByRole("radio", { name: "Files" }));
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/agents/analyst?tab=files"));
-    fireEvent.click(screen.getByRole("radio", { name: "General" }));
+    expect(within(strip).getAllByRole("tab").map((tab) => tab.textContent?.replace(/\d+$/, "").trim())).toEqual(["Overview", "Profile", "Skills", "Memory", "Files"]);
+    expect(within(strip).getByRole("tab", { name: /Memory/ })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(within(strip).getByRole("tab", { name: "Overview" }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/agents/analyst?tab=overview"));
+    expect(await screen.findByText("always kept · renew only")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "About" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Schedule runs" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Analyst" }));
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/agents/analyst?tab=settings"));
   });
 });

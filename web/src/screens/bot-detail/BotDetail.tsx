@@ -1,15 +1,13 @@
 import { useEffect, useEffectEvent, useReducer, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
-import type { BotFilesView, BotProfile, BotsApi, BotsEvent, BotView, MemoryText } from "../../design/contract/bots";
-import { useDevice } from "../../design/primitives";
+import type { BotFilesView, BotProfile, BotsApi, BotsEvent, MemoryText } from "../../design/contract/bots";
+import { base64Of, useDevice, type AvatarValue } from "../../design/primitives";
 import type { RunsBoard, SchedulesApi } from "../../design/contract/schedules";
 import { chatSessionNew } from "../../api/chat";
 import { askInDock } from "../../components/dock/dockAsk";
 import { useHarnessRows } from "../chat/useSlash";
 import { guard } from "../runs/client";
 import { runsAddress, scheduleAddress } from "../schedules/addresses";
-import { base64Of } from "../../components/bots/avatarImage";
-import type { AvatarValue } from "../../components/bots/AvatarField";
 import { artOf, harnessIdOf, statusOf } from "../bots/agentsData";
 import type { RenewUi } from "../bots/agents";
 import { providerRowsOf } from "../bots/Agents";
@@ -22,7 +20,9 @@ import type { AgentPcProps } from "./AgentPageView";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAddressSync } from "../shared/addressSync";
 import { toErrorView, useResource } from "../shared/resource";
-import { BotDetailView, type BotChange } from "./BotDetailView";
+import { agentChatAddress } from "./agentChat";
+import type { BotChange } from "./NewChats";
+import { BotDetailView } from "./BotDetailView";
 import {
   botAddressOf,
   botDetailReducer,
@@ -59,12 +59,11 @@ export interface BotDetailProps {
   onEnable: (id: string, enabled: boolean) => Promise<unknown>;
   /** How often the bot is read again while its page is open, with no mark: the PC pushes no event. */
   refreshMs?: number | undefined;
-  /** The settings dialog of the host, in place of the popup of this screen: the PC's page shares the dock's. It is drawn
-   * while it is open; the page reads the bot and its profile again when `onClose` is called. */
-  renderSettings?: ((open: { bot: BotView["bot"]; tab: SettingsTab | undefined; onClose: () => void }) => ReactNode) | undefined;
+  /** The chat of the agent with this session open (null: its Home), for the Sessions tab. Its addresses go to `navigate`. */
+  renderChat?: ((session: string | null, navigate: (address: string) => void) => ReactNode) | undefined;
 }
 
-export function BotDetail({ api, schedules, now, navigate, id, onBack, place, onEnable, refreshMs, renderSettings }: BotDetailProps) {
+export function BotDetail({ api, schedules, now, navigate, id, onBack, place, onEnable, refreshMs, renderChat }: BotDetailProps) {
   const { platform } = useDevice();
   const pc = platform === "pc";
   const [ui, dispatch] = useReducer(botDetailReducer, undefined, () => ({ ...initialBotDetailUi, ...place }));
@@ -101,7 +100,6 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveRefusal, setSaveRefusal] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
   const [renew, setRenew] = useState<RenewUi | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -122,31 +120,34 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
   }, [folder, files]);
 
   const onEvent = useEffectEvent((event: BotsEvent) => {
-    if (event.id !== id) {
-      return;
+    if (event.id === id) {
+      patch((data) => ({ ...data, sessions: [event.session, ...data.sessions.filter((session) => session.id !== event.session.id)] }));
     }
-    patch((data) => ({
-      ...data,
-      sessions: [event.session, ...data.sessions.filter((session) => session.id !== event.session.id)],
-    }));
-    setChanges((earlier) => [...earlier, { name: view?.bot.name ?? id, title: event.session.title, at: event.session.updated_at }]);
   });
   useEffect(() => api.subscribe(onEvent), [api]);
 
-  // The host's dialog, when it has one: null while it is closed, else the tab it opens on.
-  const [hosted, setHosted] = useState<{ tab: SettingsTab | undefined } | null>(null);
-  const closeHosted = () => {
-    setHosted(null);
-    show.refresh();
-    profile.refresh();
+  // A chat that somebody else added while the page is open is named once: an event brings it, or the next read does.
+  const known = useRef<Set<string> | null>(null);
+  const sessions = view?.sessions;
+  const name = view?.bot.name ?? id;
+  useEffect(() => {
+    if (!sessions) {
+      return;
+    }
+    const earlier = known.current;
+    known.current = new Set([...(earlier ?? []), ...sessions.map((session) => session.id)]);
+    const added = earlier === null ? [] : sessions.filter((session) => !earlier.has(session.id));
+    if (added.length > 0) {
+      setChanges((all) => [...all, ...added.map((session) => ({ name, title: session.title, at: `${session.id} ${session.updated_at}` }))]);
+    }
+  }, [sessions, name]);
+  const openSession = (session: string) => {
+    known.current?.add(session);
+    navigate(agentChatAddress(`/chat?session=${encodeURIComponent(session)}`, id));
   };
 
   const openSettings = (tab?: SettingsTab) => {
     if (!view || !profile.state.data) {
-      return;
-    }
-    if (renderSettings) {
-      setHosted({ tab });
       return;
     }
     dispatch({ type: "openSettings", bot: view.bot, profile: profile.state.data, ...(tab ? { tab } : {}) });
@@ -199,7 +200,10 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
   const newSession = (harness: string) => {
     setRefusal(null);
     return guard(() => chatSessionNew({ bot: id, harness }), "chat sessions new").then(
-      (session) => navigate(`/chat?session=${encodeURIComponent(session.id)}`),
+      (session) => {
+        openSession(session.id);
+        show.refresh();
+      },
       (error: unknown) => setRefusal({ what: "session", message: toErrorView(error).message }),
     );
   };
@@ -261,8 +265,6 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
             setSaved(false);
             setSaveRefusal(null);
           },
-          query,
-          onQuery: setQuery,
           renew,
           until: formatDate(now()),
           onAskRenew: () => setRenew({ id, phase: "confirm", message: null }),
@@ -271,7 +273,7 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
             page.renewHome().then(
               () => {
                 setRenew(null);
-                page.setNotice(`The Home session of ${bot.name} is renewed.`);
+                page.setNotice("Home renewed");
                 show.refresh();
               },
               (error: unknown) => setRenew({ id, phase: "failed", message: toErrorView(error).message }),
@@ -293,7 +295,7 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
           onHarness: (harness) => void useHarness(harness),
           onNewSession: (harness) => void newSession(harness),
           onChat: () => navigate(`/chat?${home ? "session" : "bot"}=${encodeURIComponent(home ? home.id : id)}`),
-          onOpenSession: (sessionId) => navigate(`/chat?session=${encodeURIComponent(sessionId)}`),
+          onOpenSession: openSession,
           onOpenSchedule: (schedule) => navigate(scheduleAddress(id, schedule)),
           onAllSchedules: () => navigate("/schedules"),
           onTurn: (on) => void enable(on).then(() => page.refreshExtras()),
@@ -318,7 +320,7 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
       enableFailed={enableFailed}
       onEnable={enable}
       onChat={() => navigate(`/chat?${home ? "session" : "bot"}=${encodeURIComponent(home ? home.id : id)}`)}
-      onOpenSession={(sessionId) => navigate(`/chat?session=${encodeURIComponent(sessionId)}`)}
+      onOpenSession={pc ? openSession : (sessionId) => navigate(`/chat?session=${encodeURIComponent(sessionId)}`)}
       runs={runs.state}
       onRetryRuns={runs.retry}
       onAllRuns={() => navigate(runsAddress({ range: "7d", bot: id, state: "all" }))}
@@ -343,7 +345,7 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
           ),
         onOverwrite: (file) => (settings ? write(overwriteChanges(settings, file), false) : undefined),
       }}
-      hosted={renderSettings && hosted && view ? renderSettings({ bot: view.bot, tab: hosted.tab, onClose: closeHosted }) : null}
+      sessions={ui.tab === "sessions" ? renderChat?.(ui.session, (address) => navigate(agentChatAddress(address, id))) : null}
       refusal={refusal}
       onAskNow={(prompt) => askInDock({ bot: id, draft: prompt })}
       agent={agent}

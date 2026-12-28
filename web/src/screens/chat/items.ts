@@ -1,6 +1,9 @@
-import type { ChatBotChoice, ChatContext } from "../../design/contract/chat";
+import type { ChatBotChoice, StoredItem, TurnUsage } from "../../design/contract/chat";
 import type { AgentItem, AgentRef, ToolItem, ToolKind, TranscriptItem } from "../../design/contract/chatStream";
-import { clockText, failedReply } from "./format";
+import type { SentFile } from "../../design/primitives";
+import { clockText, failedReply, tokensOf, tokensText, type TurnReceipt } from "./format";
+
+export type { StoredItem } from "../../design/contract/chat";
 
 // The rows of a chat turn (UX11-22) over what the PC keeps of it. `chat send` streams a turn's reasoning, tool calls,
 // messages to other agents and notices as it runs; `chat sessions show` returns them as `items` once the turn has
@@ -11,29 +14,36 @@ import { clockText, failedReply } from "./format";
 /** The notice the PC stores at the end of a turn the person stopped. */
 export const STOPPED = "Stopped by you";
 
-/** Three questions an empty chat offers; one fills the composer. */
-export const SUGGESTIONS: readonly string[] = ["How did paper do overnight?", "Explain the drawdown of my last run", "What should I look at first today?"];
-
-/** One row of a turn as `chat send` streams it and `chat sessions show` returns it. The id is the row's place in its
- * turn ("1", "2"...), so a session's rows are told apart by `message_id` too. */
-export interface StoredItem {
+/** A row this window adds to a chat: a command that ran, a harness that was switched. It is kept in no place, so a reload
+ * leaves it out. `count` is how many messages the chat had then: the row stays after them. */
+export interface LocalNotice {
   id: string;
-  kind: "reasoning" | "tool" | "agent" | "notice";
+  count: number;
   at: string;
-  /** The question of the turn; absent while the turn streams. */
-  message_id?: string | undefined;
-  text?: string | undefined;
-  name?: string | undefined;
-  input?: string | undefined;
-  output?: string | undefined;
-  reply?: string | undefined;
-  state?: string | undefined;
+  text: string;
+  /** The line of the command: "/harness codex". */
+  command?: string | undefined;
+  /** "Use as the agent's default": the harness the chat was switched to. */
+  makeDefault?: { harness: string; model: string } | undefined;
 }
 
-/** A row of the transcript with what the Chat page draws beside it: the page sent with a question, a reply that
+export type NewNotice = Omit<LocalNotice, "id" | "count">;
+
+export function withNotice(notices: readonly LocalNotice[], notice: NewNotice, count: number): LocalNotice[] {
+  return [...notices, { ...notice, id: `local-${notices.length + 1}`, count }];
+}
+
+/** What went with a message this window sent: `at` is its place in the chat. The PC names no file in a stored message. */
+export interface SentWith {
+  at: number;
+  text: string;
+  files: SentFile[];
+}
+
+/** A row of the transcript with what the Chat page draws beside it: the files sent with a question, a reply that
  * stopped (greyed), the line under a reply. */
 export type ChatItem = TranscriptItem & {
-  context?: ChatContext | null | undefined;
+  files?: readonly SentFile[] | undefined;
   muted?: boolean | undefined;
   line?: string | undefined;
 };
@@ -46,7 +56,7 @@ export interface ItemMessage {
   created_at: string;
   harness?: string | null | undefined;
   model?: string | null | undefined;
-  context: ChatContext | null;
+  usage?: TurnUsage | null | undefined;
 }
 
 /** The turn this window runs or ran last: what it streamed so far. */
@@ -141,7 +151,7 @@ function toolRow(item: StoredItem, id: string): ToolItem {
     tool: toolKindOf(name),
     title: toolTitle(name, item.input ?? ""),
     status,
-    ms: null,
+    ms: item.ms ?? null,
     input: item.input ?? "",
     output,
     error: status === "failed" ? firstLine(output).trim() || "The tool call failed." : null,
@@ -196,11 +206,19 @@ export function rowsOfItem(item: StoredItem, id: string, author: AgentRef, bots:
   }
 }
 
-/** "07:56 · claude · sonnet": when a reply was written and what wrote it; `extra` (what the turn took) goes last. */
-export function replyLine(message: Pick<ItemMessage, "created_at" | "harness" | "model">, extra?: string | undefined): string {
+/** "07:56 · claude · Sonnet 5.5 · high · 1.4k tokens": when a reply was written, what wrote it, and what it took. The PC
+ * keeps no level, so it is named for the turns of this window. */
+export function replyLine(message: Pick<ItemMessage, "created_at" | "harness" | "model" | "usage">, receipt?: Pick<TurnReceipt, "usage" | "level"> | undefined, nameOf?: ModelName | undefined): string {
+  const harness = message.harness ?? null;
   const model = message.model && message.model !== "default" ? message.model : null;
-  return [clockText(message.created_at), message.harness ?? null, model, extra ?? null].filter((part) => part !== null && part !== "").join(" · ");
+  const tokens = tokensOf(message.usage) ?? tokensOf(receipt?.usage);
+  return [clockText(message.created_at), harness === "pi" ? "pi agent" : harness, model === null ? null : (nameOf?.(harness ?? "", model) ?? model), receipt?.level || null, tokens === null ? null : tokensText(tokens)]
+    .filter((part) => part !== null && part !== "")
+    .join(" · ");
 }
+
+/** The name of a model as the picker says it. */
+export type ModelName = (harness: string, model: string) => string;
 
 export interface TranscriptInput {
   messages: readonly ItemMessage[];
@@ -213,12 +231,27 @@ export interface TranscriptInput {
   /** Who answers. */
   author: AgentRef;
   bots: readonly ChatBotChoice[];
-  /** The line under a reply this window streamed: what it took. */
-  receipt?: ((replyId: string) => string | undefined) | undefined;
+  /** What a turn this window streamed took, by the reply's id. */
+  receipt?: ((replyId: string) => TurnReceipt | undefined) | undefined;
+  modelName?: ModelName | undefined;
+  /** The rows this window added, oldest first. */
+  notices?: readonly LocalNotice[] | undefined;
+  /** What went with the messages this window sent. */
+  sent?: readonly SentWith[] | undefined;
 }
 
 function assistantRow(id: string, at: string, body: string, streaming: boolean, extra: Partial<ChatItem> = {}): ChatItem {
   return { id, kind: "assistant", at, text: body, streaming, meta: null, ...extra } as ChatItem;
+}
+
+/** The stored rows of a turn with the time each call took, where this window saw the turn run. */
+function timed(items: readonly StoredItem[], seen: readonly StoredItem[]): readonly StoredItem[] {
+  return seen.length === 0
+    ? items
+    : items.map((item) => {
+        const ms = item.ms ?? seen.find((entry) => entry.id === item.id && entry.kind === item.kind)?.ms;
+        return ms === undefined ? item : { ...item, ms };
+      });
 }
 
 /** The transcript of a chat: each question, the rows of its turn, then its answer. A turn that failed ends with the
@@ -234,15 +267,24 @@ export function transcriptOf(input: TranscriptInput): ChatItem[] {
     }
   }
   const rows: ChatItem[] = [];
+  const notices = [...(input.notices ?? [])];
+  const addNotices = (before: number) => {
+    for (let notice = notices[0]; notice !== undefined && notice.count <= before; notice = notices[0]) {
+      notices.shift();
+      rows.push({ id: notice.id, kind: "notice", at: notice.at, text: notice.text, ...(notice.command ? { command: notice.command } : {}), ...(notice.makeDefault ? { makeDefault: notice.makeDefault } : {}) });
+    }
+  };
   const add = (items: readonly StoredItem[], prefix: string, streaming = false) => {
     items.forEach((item, at) => rows.push(...rowsOfItem(item, `${prefix}:${item.id}`, author, bots, streaming && at === items.length - 1 && item.kind === "reasoning")));
   };
   let question: string | null = null;
-  for (const message of list) {
+  for (const [at, message] of list.entries()) {
+    addNotices(at);
     if (message.role === "user") {
       question = message.id;
-      rows.push({ id: message.id, kind: "user", at: message.created_at, text: message.content, attachments: [], queued: false, context: message.context });
-      add(byQuestion.get(message.id) ?? [], message.id);
+      const files = input.sent?.find((entry) => entry.at === at && entry.text === message.content)?.files;
+      rows.push({ id: message.id, kind: "user", at: message.created_at, text: message.content, attachments: [], queued: false, ...(files ? { files } : {}) });
+      add(timed(byQuestion.get(message.id) ?? [], kept[list[at + 1]?.id ?? ""] ?? []), message.id);
       continue;
     }
     const saved = question !== null && (byQuestion.get(question)?.length ?? 0) > 0;
@@ -250,7 +292,7 @@ export function transcriptOf(input: TranscriptInput): ChatItem[] {
       add(kept[message.id] ?? [], `kept-${message.id}`);
     }
     question = null;
-    rows.push(assistantRow(message.id, message.created_at, message.content, false, { line: replyLine(message, input.receipt?.(message.id)) }));
+    rows.push(assistantRow(message.id, message.created_at, message.content, false, { line: replyLine(message, input.receipt?.(message.id), input.modelName) }));
   }
   if (overlay) {
     // The PC has stored the rows of this turn once a read after it came back: they are drawn from there.
@@ -275,5 +317,6 @@ export function transcriptOf(input: TranscriptInput): ChatItem[] {
     const at = messages.at(-1)?.created_at ?? "";
     rows.push({ id: messages.at(-1)?.id ?? "failed", kind: "error", at, reason: marker.reason, retryable: marker.asked !== null, switchable: true });
   }
+  addNotices(Number.POSITIVE_INFINITY);
   return rows;
 }

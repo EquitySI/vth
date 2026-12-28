@@ -26,20 +26,26 @@ export interface ChatFrameProps {
   footer?: ReactNode;
   /** A phone's way back to the list of chats. */
   back?: { label: string; onPress: () => void } | undefined;
+  /** Inside a page of its own (the Sessions tab of an agent): a region with an h2, and the page keeps its title. */
+  embedded?: boolean | undefined;
 }
 
-export function ChatFrame({ title, lead, subtitle, badges, actions, tabs, banner, children, bare = false, footer, back }: ChatFrameProps) {
+export function ChatFrame({ title, lead, subtitle, badges, actions, tabs, banner, children, bare = false, footer, back, embedded = false }: ChatFrameProps) {
   const { platform } = useDevice();
   useEffect(() => {
-    document.title = "Chat - Vector Trading";
-  }, []);
+    if (!embedded) {
+      document.title = "Chat - Vector Trading";
+    }
+  }, [embedded]);
+  const Name = embedded ? "h2" : "h1";
+  const Frame = embedded ? "section" : "main";
   const name = (
-    <h1 className={css.name} dir="auto">
+    <Name className={css.name} dir="auto">
       {title}
-    </h1>
+    </Name>
   );
   return (
-    <main className={css.page} data-platform={platform}>
+    <Frame className={css.page} data-platform={platform} {...(embedded ? { "data-embedded": "", "aria-label": "Chat" } : {})}>
       <header className={css.bar}>
         {back ? (
           <button type="button" className={css.back} aria-label={back.label} onClick={back.onPress}>
@@ -74,6 +80,6 @@ export function ChatFrame({ title, lead, subtitle, badges, actions, tabs, banner
           <div className={css.footColumn}>{footer}</div>
         </div>
       ) : null}
-    </main>
+    </Frame>
   );
 }

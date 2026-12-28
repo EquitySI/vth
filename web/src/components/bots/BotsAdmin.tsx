@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { botDelete, defaultName, departmentCreate, departmentDelete, departmentEdit, departmentShow, departmentsList, validateDepartmentId } from "../../api/bots";
 import type { Department } from "../../api/bots-types";
 import type { BotListItem } from "../../design/contract/bots";
-import { Button, Checkbox, Dialog, Menu, Notice, Select, Skeleton, Stack, Text, TextField } from "../../design/primitives";
+import { Button, Dialog, Menu, Notice, Select, Skeleton, Stack, Text, TextField } from "../../design/primitives";
 import type { BotGroup } from "../../screens/bots/bots";
 import type { BotsManage } from "../../screens/bots/manage";
 
@@ -45,7 +45,7 @@ export function useBotsAdmin(onChanged: () => void): { manage: BotsManage; dialo
             iconOnly
             look="ghost"
             align="end"
-            groups={[{ id: "bot", items: [{ id: "delete", label: "Delete bot", icon: "trash", danger: true }] }]}
+            groups={[{ id: "bot", items: [{ id: "delete", label: "Delete", icon: "trash", danger: true }] }]}
             onPick={() => setOpen({ kind: "deleteBot", bot })}
           />
         ),
@@ -91,16 +91,14 @@ interface DialogProps {
   onDone: () => void;
 }
 
-/** Delete bot: the folder moves to `bots/.trash` and the chats stay; "Delete for good" adds `--purge`. The text under the title says
- * what the box ticked or not does. */
+/** Delete an agent: its folder moves to the trash and its chats stay (D-129). */
 export function DeleteBotDialog({ bot, onClose, onDone }: DialogProps & { bot: Pick<BotListItem, "id" | "name"> }) {
-  const [purge, setPurge] = useState(false);
   const [sending, setSending] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const send = () => {
     setSending(true);
     setRefusal(null);
-    botDelete(bot.id, purge).then(onDone, (error: unknown) => {
+    botDelete(bot.id, false).then(onDone, (error: unknown) => {
       setRefusal(errorText(error));
       setSending(false);
     });
@@ -111,28 +109,22 @@ export function DeleteBotDialog({ bot, onClose, onDone }: DialogProps & { bot: P
       tone="danger"
       icon="trash"
       dismissible={!sending}
+      focusFirstAction
       onClose={onClose}
       actions={
         <>
           <Button variant="ghost" label="Cancel" disabled={sending} onPress={onClose} />
-          <Button label={purge ? "Delete for good" : "Delete bot"} icon="trash" variant="danger" busy={sending} disabled={sending} onPress={send} />
+          <Button label={refusal ? "Try again" : "Delete"} icon="trash" variant="danger" busy={sending} disabled={sending} onPress={send} />
         </>
       }
     >
       <Stack gap={3}>
         {refusal ? (
-          <Notice tone="danger" title="The bot was not deleted">
+          <Notice tone="danger" title="The agent was not deleted">
             {refusal}
           </Notice>
         ) : null}
-        <Text>{purge ? "The bot directory is removed from the disk. Its chats stay." : "The bot directory moves to bots/.trash. Its chats stay."}</Text>
-        <Checkbox
-          label="Delete for good"
-          hint="The directory is removed from the disk and cannot be brought back. The chats still stay."
-          checked={purge}
-          onChange={setPurge}
-          disabled={sending}
-        />
+        <Text>{`${bot.name}, with its memory and files, moves to the trash of this computer. Its chats are kept. Its schedules stop.`}</Text>
       </Stack>
     </Dialog>
   );

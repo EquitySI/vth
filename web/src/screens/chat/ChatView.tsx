@@ -32,11 +32,10 @@ export interface ChatHandlers extends ConversationHandlers {
   onCopy?: ((address: string) => void) | undefined;
 }
 
-/** What is drawn open from the start: All chats, the Attach menu, what a message sent; the transcript away from its end. */
+/** What is drawn open from the start: All chats, the Attach menu; the transcript away from its end. */
 export interface ChatOpen {
   sessions?: boolean | undefined;
   add?: boolean | undefined;
-  sent?: string | undefined;
   away?: boolean | undefined;
 }
 
@@ -45,7 +44,7 @@ export interface ChatViewProps {
   ui: ChatUi;
   /** The chat in the address; null shows the newest. */
   selected: string | null;
-  /** The page in the address, attached to the next message. */
+  /** The page in the address: what the Page context switch of the composer is about. */
   context: string | null;
   handlers: ChatHandlers;
   dialog: ChatDialogHandlers;
@@ -53,8 +52,8 @@ export interface ChatViewProps {
   engines?: Readonly<Record<string, string>> | undefined;
   /** A phone's way back to the list of chats. */
   onBack?: (() => void) | undefined;
-  /** What the PC adds under a message of the open chat. */
-  after?: ConversationProps["after"];
+  /** The Sessions tab of an agent's page. */
+  embedded?: boolean | undefined;
 }
 
 /** The New session menu: Renew Home (an agent's chat only), then a session with each harness, one that cannot answer off. */
@@ -74,7 +73,7 @@ export function newSessionGroups(data: Pick<ChatData, "harnesses">, home: ChatSe
   ];
 }
 
-export function ChatView({ state, ui, selected, context, handlers, dialog, open, engines, onBack, after }: ChatViewProps) {
+export function ChatView({ state, ui, selected, context, handlers, dialog, open, engines, onBack, embedded }: ChatViewProps) {
   const { platform } = useDevice();
   const now = useNow();
   const data = state.data;
@@ -83,14 +82,14 @@ export function ChatView({ state, ui, selected, context, handlers, dialog, open,
 
   if (state.status === "loading") {
     return (
-      <ChatFrame title="Chat" back={back}>
+      <ChatFrame title="Chat" back={back} embedded={embedded}>
         <Skeleton label="Loading the chats" rows={6} slow={state.slow} />
       </ChatFrame>
     );
   }
   if (data === null) {
     return (
-      <ChatFrame title="Chat" back={back}>
+      <ChatFrame title="Chat" back={back} embedded={embedded}>
         <Notice tone="danger" title="The chats did not load" action={{ label: "Try again", onPress: handlers.onRetry }}>
           {state.error?.message ?? "The PC did not answer."}
         </Notice>
@@ -100,7 +99,7 @@ export function ChatView({ state, ui, selected, context, handlers, dialog, open,
   if (state.status === "empty") {
     return (
       <>
-        <ChatFrame title="Chat" back={back}>
+        <ChatFrame title="Chat" back={back} embedded={embedded}>
           <EmptyState icon="message" title="No conversations yet" headingLevel={2} action={{ label: "New chat", onPress: handlers.onNew }}>
             Ask anything. A chat can be with an agent or with the harness alone.
           </EmptyState>
@@ -134,7 +133,7 @@ export function ChatView({ state, ui, selected, context, handlers, dialog, open,
   const running = turn !== null && isRunning(turn);
   const conversation: ConversationProps | null =
     active && turn
-      ? { ...handlers, data, active, ui, turn, elsewhere: runningElsewhere(data, ui.local), context, open, after }
+      ? { ...handlers, data, active, ui, turn, elsewhere: runningElsewhere(data, ui.local), context, open }
       : null;
   const bot = data.bots.find((entry) => entry.id === shown?.bot_id);
   const name = shown ? botName(data.bots, shown.bot_id) : "Chat";
@@ -226,8 +225,9 @@ export function ChatView({ state, ui, selected, context, handlers, dialog, open,
     <>
       <ChatFrame
         back={back}
+        embedded={embedded}
         title={name}
-        lead={shown ? <Avatar name={name} size={28} status={running ? "replying" : bot && !bot.enabled ? "off" : undefined} /> : undefined}
+        lead={shown ? <Avatar name={name} size={28} art={bot?.avatar} src={bot?.picture ?? undefined} status={running ? "replying" : bot && !bot.enabled ? "off" : undefined} /> : undefined}
         subtitle={app ? shown?.title : undefined}
         badges={badges}
         actions={actions}

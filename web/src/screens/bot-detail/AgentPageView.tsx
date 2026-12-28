@@ -4,18 +4,18 @@ import type { BotView } from "../../design/contract/bots";
 import type { HarnessId } from "../../design/contract/chatStream";
 import type { ScreenState } from "../../design/contract/common";
 import type { ProviderInfo } from "../../design/contract/providers";
-import { Notice, Screen, Stack, Tabs, type SessionHarness, type TabOption } from "../../design/primitives";
+import { Notice, Screen, Stack, Tabs, type AvatarValue, type SessionHarness, type TabOption } from "../../design/primitives";
 import { DeleteBotDialog } from "../../components/bots/BotsAdmin";
-import type { AvatarValue } from "../../components/bots/AvatarField";
 import type { RenewUi } from "../bots/agents";
 import { RenewDialog } from "../bots/RenewDialog";
 import { AgentAside, AgentIdentity } from "./AgentHeader";
 import { AgentHome } from "./AgentHome";
-import { AgentSchedules, AgentSessions } from "./AgentLists";
+import { AgentSchedules } from "./AgentLists";
 import { AgentSettingsTab } from "./AgentSettingsTab";
 import type { Draft } from "./agentPage";
-import { mainTabOf, type BotTab } from "./botDetail";
+import type { BotTab, MainTab } from "./botDetail";
 import { subtitleOf } from "./format";
+import { NewChats, type BotChange } from "./NewChats";
 import type { AgentPageData } from "./useAgentPage";
 
 // The agent's page on the PC (UX11-35, design agent-page): the header (avatar, harness, model, status; New session, the
@@ -35,8 +35,6 @@ export interface AgentPcProps {
   onDraft: (change: Partial<Draft>) => void;
   onSave: () => void;
   onRevert: () => void;
-  query: string;
-  onQuery: (value: string) => void;
   renew: RenewUi | null;
   /** The date the old Home is kept under. */
   until: string;
@@ -52,7 +50,7 @@ export interface AgentPcProps {
   avatarProblem: boolean;
   onDismissCreated: () => void;
   onAvatar: (value: AvatarValue) => Promise<unknown>;
-  onHarness: (harness: HarnessId) => void;
+  onHarness: (harness: string) => void;
   onNewSession: (harness: HarnessId) => void;
   onChat: () => void;
   onOpenSession: (id: string) => void;
@@ -64,20 +62,20 @@ export interface AgentPcProps {
 export interface AgentPageViewProps extends AgentPcProps {
   view: BotView;
   state: ScreenState<BotView>;
-  tab: BotTab;
+  tab: MainTab;
   onTab: (tab: BotTab) => void;
+  /** Back to the list of the agents. */
+  onBack: () => void;
   onRetry: () => void;
-  /** The row of the Settings parts (General, Profile, Memory, Files). */
-  advanced: ReactNode;
-  /** The Profile, Memory or Files part when one is open. */
-  part: ReactNode;
+  /** The chat of the agent, narrowed to its sessions: the Sessions tab. */
+  sessions: ReactNode;
   skills: ReactNode;
   /** The runs of its schedules, under the Schedules table. */
   runs: ReactNode;
   /** What a change of the page refused (New session, the harness, on or off), word for word. */
   problems: readonly string[];
-  /** The host's settings dialog while it is open. */
-  hosted: ReactNode;
+  /** The chats that were added while the page was open. */
+  changes: readonly BotChange[];
 }
 
 export function AgentPageView(props: AgentPageViewProps) {
@@ -114,7 +112,7 @@ export function AgentPageView(props: AgentPageViewProps) {
           />
         );
       case "sessions":
-        return <AgentSessions name={bot.name} sessions={view.sessions} query={props.query} onQuery={props.onQuery} onOpenSession={props.onOpenSession} onRenew={props.onAskRenew} enabled={bot.enabled} />;
+        return props.sessions;
       case "schedules":
         return (
           <AgentSchedules
@@ -135,6 +133,8 @@ export function AgentPageView(props: AgentPageViewProps) {
         return (
           <AgentSettingsTab
             bot={bot}
+            avatar={props.avatar}
+            onAvatar={props.onAvatar}
             draft={props.draft}
             taken={page.extras?.taken ?? []}
             providers={props.providers}
@@ -146,15 +146,8 @@ export function AgentPageView(props: AgentPageViewProps) {
             onRevert={props.onRevert}
             onTurn={props.onTurn}
             onAskDelete={props.onAskDelete}
-            advanced={props.advanced}
+            onAdvanced={props.onTab}
           />
-        );
-      default:
-        return (
-          <Stack gap={3}>
-            {props.advanced}
-            {props.part}
-          </Stack>
         );
     }
   })();
@@ -174,7 +167,7 @@ export function AgentPageView(props: AgentPageViewProps) {
   );
   return (
     <>
-      <Screen title={bot.name} subtitle={subtitleOf(bot)} aside={aside}>
+      <Screen title={bot.name} subtitle={subtitleOf(bot, page.extras?.team ?? null)} back={{ label: "Agents", onPress: props.onBack }} aside={aside} own>
         <Stack gap={4}>
           {props.created ? (
             <Notice tone="success" title={`${bot.name} is ready`} action={{ label: "Dismiss", onPress: props.onDismissCreated, variant: "secondary" }}>
@@ -206,13 +199,18 @@ export function AgentPageView(props: AgentPageViewProps) {
               {props.state.error.message}
             </Notice>
           ) : null}
+          <NewChats changes={props.changes} />
+          {props.state.status === "empty" ? (
+            <Notice tone="info" title="This agent is new">
+              It has no chats, skills of its own or files yet. Start a chat with it to begin.
+            </Notice>
+          ) : null}
           <AgentIdentity bot={bot} status={props.status} avatar={props.avatar} harnesses={props.harnesses} onAvatar={props.onAvatar} onHarness={props.onHarness} />
-          <Tabs label="Agent" tabs={tabs} active={mainTabOf(props.tab)} onSelect={(id) => props.onTab(id as BotTab)}>
+          <Tabs label="Agent" tabs={tabs} active={props.tab} onSelect={(id) => props.onTab(id as BotTab)}>
             {body}
           </Tabs>
         </Stack>
       </Screen>
-      {props.hosted}
       {props.renew ? <RenewDialog agent={bot.name} until={props.until} phase={props.renew.phase} message={props.renew.message} onConfirm={props.onConfirmRenew} onClose={props.onCloseRenew} /> : null}
       {props.deleting ? <DeleteBotDialog bot={bot} onClose={props.onCloseDelete} onDone={props.onDeleted} /> : null}
     </>

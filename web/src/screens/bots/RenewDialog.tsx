@@ -21,6 +21,7 @@ export function RenewDialog({ agent, until, phase, message, onConfirm, onClose }
       icon="refresh"
       onClose={onClose}
       dismissible={!busy}
+      focusFirstAction
       actions={
         <>
           <Button variant="ghost" label="Cancel" disabled={busy} onPress={onClose} />

@@ -13,8 +13,8 @@ export interface ProfileTabProps {
 }
 
 const FILES: { name: ProfileFileName; about: string }[] = [
-  { name: "AGENTS.md", about: "What the bot is for and the rules it follows. The platform adds its own text below this." },
-  { name: "SOUL.md", about: "How the bot sounds: its manner, not its tasks." },
+  { name: "AGENTS.md", about: "What the agent is for and the rules it follows. The platform adds its own text below this." },
+  { name: "SOUL.md", about: "How the agent sounds: its manner, not its tasks." },
 ];
 
 export function ProfileTab({ profile, onRetry, onEdit }: ProfileTabProps) {

@@ -157,19 +157,16 @@ function renderWorkspace(initial = "/agents/analyst", options: Options = {}, pla
 
 const loaded = () => screen.findByRole("heading", { name: "Analyst", level: 1 });
 
-// Settings is the dock's dialog, shared with the page (one dialog for both): it reads the profile itself. The page opens
-// it from Settings, Profile, Edit; `general` moves to its General tab.
-async function openSettings(name = "Analyst", title = name, general = false) {
+// The settings popup of the Advanced page: opened from Profile, Edit; `general` moves to its General tab.
+async function openSettings(name = "Analyst", general = false) {
   await screen.findByRole("heading", { name, level: 1 });
-  fireEvent.click(await screen.findByRole("tab", { name: /^Settings/ }));
-  fireEvent.click(await screen.findByRole("radio", { name: "Profile" }));
   const edit = (await screen.findAllByRole("button", { name: /^Edit/ }))[0]!;
   fireEvent.click(edit);
   const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).getByRole("heading", { name: /^Bot settings: / })).toHaveTextContent(title);
+  expect(within(dialog).getByRole("heading", { name: `Settings of ${name}` })).toBeInTheDocument();
   if (general) {
     fireEvent.click(await within(dialog).findByRole("tab", { name: "General" }));
-    await within(dialog).findByTestId("config-template");
+    await within(dialog).findByLabelText("Description");
   } else {
     await within(dialog).findByRole("textbox", { name: /AGENTS\.md|SOUL\.md|MEMORY\.md/ });
   }
@@ -193,11 +190,11 @@ afterEach(() => {
 describe("the workspace's first read", () => {
   it("draws the bot as a detail part with its name, then the page", async () => {
     renderWorkspace("/agents/analyst", { answer: (argv) => (starts(argv, "bots", "show") ? new Promise<Envelope>((resolve) => setTimeout(() => resolve(fixtureAnswer(argv, {})), 50)) : undefined) });
-    const part = screen.getByLabelText("Loading the bot");
+    const part = screen.getByLabelText("Loading the agent");
     expect(part).toHaveAttribute("role", "status");
     expect(part).toHaveAttribute("data-shape", "detail");
     await loaded();
-    expect(screen.queryByLabelText("Loading the bot")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Loading the agent")).not.toBeInTheDocument();
   });
 
   it("draws the profile and a memory file as text parts, and the files as a table part", async () => {
@@ -224,7 +221,7 @@ describe("the workspace's first read", () => {
   it("shows the refusal with Try again when the bot does not load", async () => {
     let failing = true;
     renderWorkspace("/agents/ghost", { answer: (argv) => (starts(argv, "bots", "show") && failing ? fail("CONFIG_ERROR", "bot 'ghost' does not exist") : undefined) });
-    expect(await screen.findByText("The bot did not load")).toBeInTheDocument();
+    expect(await screen.findByText("The agent did not load")).toBeInTheDocument();
     expect(screen.getByText("bot 'ghost' does not exist")).toBeInTheDocument();
     failing = false;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -233,7 +230,7 @@ describe("the workspace's first read", () => {
 });
 
 describe("Home and the runs", () => {
-  it("lists the latest sessions, the newest first, and opens one in Chat", async () => {
+  it("lists the latest sessions, the newest first, and opens one in the Sessions tab", async () => {
     renderWorkspace();
     await loaded();
     const latest = await screen.findByRole("list", { name: "Latest sessions" });
@@ -243,7 +240,7 @@ describe("Home and the runs", () => {
     expect(callsOf("chat", "sessions", "list")[0]?.argv).toEqual(["chat", "sessions", "list", "--bot", "analyst", "--limit", "100"]);
 
     fireEvent.click(within(latest).getByRole("button", { name: /Weekly digest run/ }));
-    expect(screen.getByTestId("location")).toHaveTextContent("/chat?session=s_new");
+    expect(screen.getByTestId("location")).toHaveTextContent("/agents/analyst?tab=sessions&session=s_new");
   });
 
   it("lists the bot's latest runs under its schedules, from the board of the last 7 days, each opening its chat", async () => {
@@ -256,7 +253,7 @@ describe("Home and the runs", () => {
 
     // A run opens the chat it started.
     fireEvent.click(within(table).getAllByRole("button", { name: /^Open chat of Weekly digest/ })[0]!);
-    expect(screen.getByTestId("location")).toHaveTextContent("/chat?session=s_5d6e7f80");
+    expect(screen.getByTestId("location")).toHaveTextContent("/agents/analyst?tab=sessions&session=s_5d6e7f80");
   });
 
   it("links to every run and schedule of the bot", async () => {
@@ -275,7 +272,7 @@ describe("Home and the runs", () => {
   it("says who the bot is: its department and its harness and model, with no id in the title", async () => {
     renderWorkspace();
     await loaded();
-    expect(screen.getByText("Research (head)")).toBeInTheDocument();
+    expect(await screen.findByText(/^Research \(head\) · Works for .* · Owner: You$/)).toBeInTheDocument();
     expect(await screen.findByText("sonnet")).toBeInTheDocument();
     expect(screen.queryByText("@analyst")).not.toBeInTheDocument();
   });
@@ -287,15 +284,14 @@ describe("Home and the runs", () => {
 });
 
 describe("the addresses of today", () => {
-  it("opens a chat of the bot in Chat from ?tab=chat&session=", async () => {
+  it("opens a chat of the agent in its Sessions tab from ?tab=chat&session=", async () => {
     renderWorkspace("/agents/analyst?tab=chat&session=s_old");
-    await waitFor(() => expect(screen.getByText("elsewhere")).toBeInTheDocument());
-    expect(screen.getByTestId("location")).toHaveTextContent("/chat?session=s_old");
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/agents/analyst?tab=sessions&session=s_old"));
   });
 
   it.each([
     ["/agents/analyst?tab=chat", "/agents/analyst?tab=sessions"],
-    ["/agents/analyst?tab=overview", "/agents/analyst"],
+    ["/agents/analyst?tab=overview", "/agents/analyst?tab=overview"],
     ["/agents/analyst?tab=instructions", "/agents/analyst?tab=profile"],
     ["/agents/analyst?tab=settings", "/agents/analyst?tab=settings"],
     ["/agents/analyst?tab=schedules", "/agents/analyst?tab=schedules"],
@@ -333,8 +329,9 @@ describe("the profile, skills, memory and files tabs", () => {
     const list = await screen.findByRole("list", { name: "Skills" });
     expect(within(list).getByText("weekly-report")).toBeInTheDocument();
     expect(within(list).getAllByText("Own")).toHaveLength(2);
-    expect(within(list).getByText("Cannot be read")).toBeInTheDocument();
-    expect(within(list).getByText("name is missing")).toBeInTheDocument();
+    expect(within(list).getByText("Invalid")).toBeInTheDocument();
+    expect(within(list).getByText("Not used: name is missing")).toBeInTheDocument();
+    expect(screen.getByText("One skill is not valid")).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Own 2" })).toBeInTheDocument();
   });
 
@@ -349,16 +346,16 @@ describe("the profile, skills, memory and files tabs", () => {
   });
 });
 
-describe("the settings dialog (the dock's, shared): each editor loads and saves through its command", () => {
+describe("the settings popup: each editor loads and saves through its command", () => {
   it("sends nothing for an untouched form: Save stays off", async () => {
-    renderWorkspace();
+    renderWorkspace("/agents/analyst?tab=profile");
     const dialog = await openSettings();
     expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
     expect(callsOf("bots", "agent", "set")).toHaveLength(0);
   });
 
   it("writes AGENTS.md with `bots agent set --if-match` and the typed text, and nothing else", async () => {
-    const { invalidate } = renderWorkspace();
+    const { invalidate } = renderWorkspace("/agents/analyst?tab=profile");
     const dialog = await openSettings();
     fireEvent.click(within(dialog).getByRole("tab", { name: "AGENTS.md" }));
     fireEvent.change(within(dialog).getByRole("textbox", { name: "AGENTS.md" }), { target: { value: "# Analyst\nReads the runs.\nAnswer in one paragraph." } });
@@ -371,13 +368,13 @@ describe("the settings dialog (the dock's, shared): each editor loads and saves 
     expect(callsOf("bots", "soul", "set")).toHaveLength(0);
     expect(callsOf("bots", "memory", "set")).toHaveLength(0);
     expect(callsOf("bots", "edit")).toHaveLength(0);
-    // The dialog says it saved, and the other lists of bots read again.
-    await waitFor(() => expect(within(dialog).getByRole("status")).toHaveTextContent("Saved"));
+    // The popup closes, and the other lists of bots read again.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["bots"] });
   });
 
   it("writes SOUL.md and MEMORY.md with their own commands, each with the digest it was loaded with", async () => {
-    renderWorkspace();
+    renderWorkspace("/agents/analyst?tab=profile");
     const dialog = await openSettings();
     fireEvent.click(within(dialog).getByRole("tab", { name: "SOUL.md" }));
     fireEvent.change(within(dialog).getByRole("textbox", { name: "SOUL.md" }), { target: { value: "Warm and brief." } });
@@ -396,12 +393,10 @@ describe("the settings dialog (the dock's, shared): each editor loads and saves 
   });
 
   it("edits the general fields with `bots edit`, only the ones that changed, and names no id", async () => {
-    renderWorkspace();
-    const dialog = await openSettings("Analyst", "Analyst", true);
+    renderWorkspace("/agents/analyst?tab=profile");
+    const dialog = await openSettings("Analyst", true);
     expect(within(dialog).getByLabelText("Name")).toHaveValue("Analyst");
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Senior analyst" } });
-    // The fake harness lists no model, so the model is typed; a harness that lists them is picked from the list.
-    await waitFor(() => expect(within(dialog).getByLabelText("Model").tagName).toBe("INPUT"));
     fireEvent.change(within(dialog).getByLabelText("Model"), { target: { value: "opus" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
@@ -411,24 +406,24 @@ describe("the settings dialog (the dock's, shared): each editor loads and saves 
   });
 
   it("writes once for a double press on Save, and the button says it is saving", async () => {
-    renderWorkspace("/agents/analyst", { answer: (argv) => (starts(argv, "bots", "soul", "set") ? new Promise<Envelope>((resolve) => setTimeout(() => resolve(fixtureAnswer(argv, {})), 120)) : undefined) });
+    renderWorkspace("/agents/analyst?tab=profile", { answer: (argv) => (starts(argv, "bots", "soul", "set") ? new Promise<Envelope>((resolve) => setTimeout(() => resolve(fixtureAnswer(argv, {})), 120)) : undefined) });
     const dialog = await openSettings();
     fireEvent.click(within(dialog).getByRole("tab", { name: "SOUL.md" }));
     fireEvent.change(within(dialog).getByRole("textbox", { name: "SOUL.md" }), { target: { value: "Short." } });
     const save = within(dialog).getByRole("button", { name: "Save" });
 
     fireEvent.click(save);
-    expect(await within(dialog).findByRole("button", { name: "Saving…" })).toBeDisabled();
+    await waitFor(() => expect(save).toHaveAttribute("aria-busy", "true"));
     fireEvent.click(save);
     fireEvent.click(save);
 
-    await waitFor(() => expect(within(dialog).getByRole("status")).toHaveTextContent("Saved"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(callsOf("bots", "soul", "set")).toHaveLength(1);
   });
 
   it("shows a conflict on its tab, writes the other files, and overwrites only on a click", async () => {
     let conflict = true;
-    renderWorkspace("/agents/analyst", {
+    renderWorkspace("/agents/analyst?tab=profile", {
       answer: (argv) => {
         if (starts(argv, "bots", "agent", "set") && conflict && argv.includes("--if-match")) return fail("BOT_CONFLICT", "AGENTS.md changed");
         return undefined;
@@ -454,7 +449,7 @@ describe("the settings dialog (the dock's, shared): each editor loads and saves 
   });
 
   it("shows what the command refused and keeps what was typed", async () => {
-    renderWorkspace("/agents/analyst", { answer: (argv) => (starts(argv, "bots", "soul", "set") ? fail("BOT_FORBIDDEN", "SOUL.md is a link") : undefined) });
+    renderWorkspace("/agents/analyst?tab=profile", { answer: (argv) => (starts(argv, "bots", "soul", "set") ? fail("BOT_FORBIDDEN", "SOUL.md is a link") : undefined) });
     const dialog = await openSettings();
     fireEvent.click(within(dialog).getByRole("tab", { name: "SOUL.md" }));
     fireEvent.change(within(dialog).getByRole("textbox", { name: "SOUL.md" }), { target: { value: "Typed." } });
@@ -465,41 +460,27 @@ describe("the settings dialog (the dock's, shared): each editor loads and saves 
   });
 
   it("holds the chief's general fields fixed and offers it no Turn off or Delete", async () => {
-    renderWorkspace("/agents/father", { bot: FIXTURE_FATHER as typeof FIXTURE_BOT_ANALYST });
+    renderWorkspace("/agents/father?tab=profile", { bot: FIXTURE_FATHER as typeof FIXTURE_BOT_ANALYST });
     await screen.findByRole("heading", { name: "Father", level: 1 });
     expect(screen.queryByRole("button", { name: "More" })).not.toBeInTheDocument();
-    const dialog = await openSettings("Father", "Chief of staff", true);
+    const dialog = await openSettings("Father", true);
     expect(screen.queryByRole("button", { name: /^Turn off/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Delete agent" })).not.toBeInTheDocument();
-    expect(within(dialog).getByLabelText("Name")).toBeDisabled();
-    expect(within(dialog).getByLabelText("Description")).toBeDisabled();
+    expect(within(dialog).getByLabelText("Name")).toHaveAttribute("readonly");
+    expect(within(dialog).getByLabelText("Description")).toHaveAttribute("readonly");
   });
 
-  it("has one button named Close, the footer's: the X in the corner is Close dialog (QA-05 N-06)", async () => {
+  it("opens on the file the Profile tab was asked to edit", async () => {
     renderWorkspace("/agents/analyst?tab=profile");
     await loaded();
     await screen.findByText("Dry and exact.");
     fireEvent.click(screen.getAllByRole("button", { name: /^Edit/ })[0]!);
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getAllByRole("button", { name: "Close" })).toHaveLength(1);
-    expect(within(dialog).getByRole("button", { name: "Close dialog" })).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Close dialog" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  });
-
-  it("opens on the file the Profile tab was asked to edit, and reads the page again when it closes", async () => {
-    renderWorkspace("/agents/analyst?tab=profile");
-    await loaded();
-    await screen.findByText("Dry and exact.");
-    const showsBefore = callsOf("bots", "show").length;
-    fireEvent.click(screen.getAllByRole("button", { name: /^Edit/ })[0]!);
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("heading", { name: "Bot settings: Analyst" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("heading", { name: "Settings of Analyst" })).toBeInTheDocument();
     expect(within(dialog).getByRole("tab", { name: /AGENTS|SOUL|MEMORY/, selected: true })).toBeInTheDocument();
 
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!);
+    fireEvent.click(within(dialog).getByText("Close"));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await waitFor(() => expect(callsOf("bots", "show").length).toBeGreaterThan(showsBefore));
   });
 });
 
@@ -561,7 +542,7 @@ describe("reading again", () => {
     // The old page stays while the answer is on the way: no loading part replaces it.
     await waitFor(() => expect(callsOf("bots", "show")).toHaveLength(2));
     expect(screen.getByRole("heading", { name: "Analyst", level: 1 })).toBeInTheDocument();
-    expect(screen.queryByLabelText("Loading the bot")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Loading the agent")).not.toBeInTheDocument();
     expect(await screen.findByText("Updating", {}, { timeout: 1500 })).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText("Updating")).not.toBeInTheDocument(), { timeout: 2000 });
   });

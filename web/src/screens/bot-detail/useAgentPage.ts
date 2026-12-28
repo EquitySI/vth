@@ -1,24 +1,26 @@
 import { useState } from "react";
-import { botsList } from "../../api/bots";
+import { botsList, departmentsList } from "../../api/bots";
 import { run } from "../../api/cli";
 import { sessionRenew } from "../../api/dock";
 import type { BotInfo } from "../../api/bots-types";
 import type { SchedulesApi } from "../../design/contract/schedules";
 import { agentsClient, facesOf, type AvatarChoice } from "../bots/agentsClient";
-import type { AgentFace } from "../bots/agentsData";
+import { agentsOf, type AgentFace, type TemplateRow } from "../bots/agentsData";
 import { guard } from "../runs/client";
 import { toErrorView, useResource } from "../shared/resource";
 import { automationsOf, type Automation, type NeedsView } from "./agentPage";
 
 // What the agent's page on the PC reads beside `bots show` (UX11-35): what needs the person (`bots needs`), its schedules
-// (`bots schedules list --bot`), its picture (`bots avatar`), and its row of `bots list` (Replying, Paused, and the names
-// the Settings form may not take). And what it does from the page: Run now, Renew Home and the avatar.
+// (`bots schedules list --bot`), its picture (`bots avatar`), its row of `bots list` (Replying, Paused, and the names the
+// Settings form may not take), and who it works for (`departments list`, `bots templates list`). And what it does from the page: Run now, Renew Home and the avatar.
 
 export interface AgentExtras {
   bot: BotInfo | null;
   /** The names of the other agents. */
   taken: string[];
   face: AgentFace | null;
+  /** Its role and who it works for; null when the team could not be read. */
+  team: { role: string; lead: string | null } | null;
 }
 
 const EMPTY_NEEDS: NeedsView = { bot_id: "", items: [], total: 0, closed: 0 };
@@ -36,14 +38,21 @@ export function useAgentPage(id: string, schedules: SchedulesApi, now: () => str
   const extras = useResource<AgentExtras>(
     async () => {
       if (!on) {
-        return { bot: null, taken: [], face: null };
+        return { bot: null, taken: [], face: null, team: null };
       }
-      const [list, faces] = await Promise.all([botsList().catch(() => null), facesOf([id])]);
+      const [list, faces, departments, templates] = await Promise.all([
+        botsList().catch(() => null),
+        facesOf([id]),
+        departmentsList().then((answer) => answer.items ?? [], () => []),
+        run<{ items?: TemplateRow[] }>(["bots", "templates", "list"]).then((answer) => answer.items ?? [], () => []),
+      ]);
       const items = list?.items ?? [];
+      const agent = agentsOf({ bots: items, departments, sessions: [], templates, faces }).items.find((item) => item.id === id);
       return {
         bot: items.find((item) => item.id === id) ?? null,
         taken: items.filter((item) => item.id !== id).map((item) => item.name),
         face: faces.get(id) ?? null,
+        team: agent ? { role: agent.role, lead: agent.lead } : null,
       };
     },
     { now, ...timed },

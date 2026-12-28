@@ -7,6 +7,7 @@ import {
   Dialog,
   EmptyState,
   Heading,
+  Icon,
   Notice,
   RowList,
   RowMenu,
@@ -74,6 +75,8 @@ export interface AgentSkillsTabProps {
   switching?: readonly string[] | undefined;
 }
 
+/** The icon before a skill's name: a skill has none of its own, so it tells the app's from a written one. */
+const ROW_ICON: Record<SkillSource, IconName> = { own: "file", shared: "file", builtin: "sparkles" };
 const SOURCE_ICON: Record<SkillSource, IconName> = { own: "user", shared: "layers", builtin: "puzzle" };
 
 function Install({ agent, ui, handlers }: Pick<AgentSkillsTabProps, "agent" | "ui" | "handlers">) {
@@ -87,6 +90,7 @@ function Install({ agent, ui, handlers }: Pick<AgentSkillsTabProps, "agent" | "u
       <CopyCode
         label="Prompt to send"
         value={prompt}
+        copyLabel="Copy prompt"
         wrap
         copied={ui.copied}
         onCopy={() => {
@@ -98,6 +102,7 @@ function Install({ agent, ui, handlers }: Pick<AgentSkillsTabProps, "agent" | "u
         <Button label={`Ask ${agent} now`} icon="message" disabled={nameProblem(ui.name) !== null} onPress={() => handlers.onAskNow(prompt)} />
         <Text size="sm" tone="muted">{`The description is at most ${SKILL_LIMITS.description} characters and the file at most 64 KiB.`}</Text>
       </Stack>
+      <Text size="sm" tone="muted">Skills are written by the agent itself: the app has no install-from-address. When it has written one, it shows in the list marked New.</Text>
     </Stack>
   );
 }
@@ -112,16 +117,15 @@ function rowOf(row: SkillRow, props: AgentSkillsTabProps) {
     id: row.id,
     primary: (
       <Stack direction="row" gap={2} align="center" wrap>
-        <Text weight="medium">
-          {row.name}
-        </Text>
+        <Icon name={ROW_ICON[row.source]} size={16} />
+        <Text weight="medium">{row.name}</Text>
         <Badge label={SOURCE_WORD[row.source]} icon={SOURCE_ICON[row.source]} quiet />
-        {row.isNew ? <Badge label="New" tone="info" icon="sparkles" /> : null}
+        {row.isNew ? <Badge label="New" tone="info" icon="sparkles" announce /> : null}
         {by ? <Badge label={`Overridden by ${SOURCE_WORD[by].toLowerCase()}`} tone="warning" icon="merge" quiet /> : null}
-        {row.problem ? <Badge label="Cannot be read" tone="danger" icon="alert" quiet /> : null}
+        {row.problem ? <Badge label="Invalid" tone="danger" /> : null}
       </Stack>
     ),
-    secondary: row.problem ?? row.blocked ?? row.description,
+    secondary: row.problem ? <Text size="sm" tone="danger">{`Not used: ${row.problem}`}</Text> : (row.blocked ?? row.description),
     actionAt: "end" as const,
     action: (
       <Stack direction="row" gap={1} align="center">
@@ -135,12 +139,14 @@ function rowOf(row: SkillRow, props: AgentSkillsTabProps) {
         <RowMenu
           label={`Actions of ${row.name}${by ? `, ${SOURCE_WORD[row.source].toLowerCase()}` : ""}`}
           groups={[
-            { id: "read", items: [{ id: "copy", label: "Copy name", icon: "copy" }] },
+            { id: "read", items: [{ id: "file", label: "Show SKILL.md", icon: "file" }, { id: "copy", label: "Copy name", icon: "copy" }] },
             ...(actions.share ? [{ id: "share", items: [{ id: "share", label: "Share with all agents", icon: "layers" as const }] }] : []),
             ...(actions.delete ? [{ id: "danger", items: [{ id: "delete", label: row.source === "shared" ? "Delete for all agents" : "Delete", icon: "trash" as const, danger: true }] }] : []),
           ]}
           onPick={(id) => {
-            if (id === "copy") {
+            if (id === "file") {
+              handlers.onUi({ type: "file", id: row.id });
+            } else if (id === "copy") {
               handlers.onCopy(row.name);
             } else {
               handlers.onUi({ type: "ask", question: { kind: id === "share" ? "share" : "delete", id: row.id } });
@@ -207,6 +213,7 @@ function DeleteQuestion({ row, props }: { row: SkillRow; props: AgentSkillsTabPr
       title={shared ? `Delete the shared skill ${row.name}?` : `Delete ${row.name}?`}
       tone="danger"
       icon="trash"
+      focusFirstAction
       onClose={close}
       dismissible={!ui.sending}
       note={ui.refusal ? <Text tone="danger">{ui.refusal}</Text> : undefined}
@@ -238,6 +245,8 @@ export function AgentSkillsTab(props: AgentSkillsTabProps) {
   const counts = skillCounts(rows);
   const found = visibleSkills(rows, ui);
   const shown = found.slice(0, ui.shown);
+  const invalid = rows.filter((row) => row.problem !== null).length;
+  const onlyBuiltIn = counts.own === 0 && counts.shared === 0;
   const asked = ui.question ? rows.find((row) => row.id === ui.question?.id) : undefined;
   return (
     <Stack gap={4}>
@@ -275,11 +284,14 @@ export function AgentSkillsTab(props: AgentSkillsTabProps) {
             {PRECEDENCE_LINE}
           </Text>
         </Stack>
-        {rows.length === 0 ? (
-          <EmptyState icon="puzzle" title="No skills yet" headingLevel={3}>
-            <Text tone="muted">{`Ask ${agent} to write one with the prompt above.`}</Text>
-          </EmptyState>
-        ) : found.length === 0 ? (
+        {invalid > 0 ? (
+          <Notice tone="warning" title={invalid === 1 ? "One skill is not valid" : `${invalid} skills are not valid`}>
+            A skill whose SKILL.md does not parse is listed with its problem and is not given to the agent.
+          </Notice>
+        ) : null}
+        {counts.on === 0 && !onlyBuiltIn ? <Text tone="muted">No skill is on. Switch one on to let this agent use it.</Text> : null}
+        {onlyBuiltIn ? <Text tone="muted">This agent has only built-in skills. Ask it to write one of its own with the prompt above.</Text> : null}
+        {rows.length === 0 ? null : found.length === 0 ? (
           <EmptyState icon="search" title="No skill matches" headingLevel={3}>
             <Text tone="muted">Change the search or the source.</Text>
           </EmptyState>

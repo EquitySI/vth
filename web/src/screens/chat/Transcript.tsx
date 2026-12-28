@@ -1,34 +1,29 @@
 import { useState, type ReactNode } from "react";
-import type { ChatContext } from "../../design/contract/chat";
+import type { ChatBotChoice } from "../../design/contract/chat";
 import {
   AgentMessage,
   Button,
-  ContextChip,
   DaySeparator,
-  Disclosure,
   ErrorRow,
   NoticeLine,
   OutputMessage,
   ReasoningRow,
   RichText,
   Stack,
-  Text,
   ToolCall,
   ToolFold,
   Transcript,
   UserBubble,
-  UserMessage,
   WINDOW_SIZE,
   windowOf,
   type TranscriptRowData,
 } from "../../design/primitives";
-import { formatCount, plural } from "../shared/format";
-import { NBSP, clockText } from "./format";
+import { clockText, durationText } from "./format";
 import type { ChatItem } from "./items";
 import { announceOf, followOf, rowsOf, type Row } from "./rows";
 
 // The transcript of a chat (UX11-22), for the Chat page and the Agent Dock: every kind of row of a conversation in
-// one log. The person's question in a bubble with the page that went with it; the reasoning, closed; tool calls, two
+// one log. The person's question in a bubble with its files (the open page is sent in the background and never printed); the reasoning, closed; tool calls, two
 // or more in a row folded in one; a message to another agent as a card; a notice; the answer as Markdown with Copy
 // and its line; a failure with Retry and Switch harness.
 
@@ -41,6 +36,8 @@ export interface ChatTranscriptProps {
   onNavigate?: ((address: string) => void) | undefined;
   onRetry?: (() => void) | undefined;
   onSwitchHarness?: (() => void) | undefined;
+  /** "Use as the agent's default" on the row of a harness that was switched. */
+  onDefaultHarness?: ((harness: string, model: string) => void) | undefined;
   /** An answer is streaming. */
   busy?: boolean | undefined;
   head?: ReactNode;
@@ -48,92 +45,46 @@ export interface ChatTranscriptProps {
   empty?: ReactNode;
   label?: string | undefined;
   openAway?: boolean | undefined;
-  /** The question whose sent context is drawn open. */
-  openSent?: string | undefined;
-  /** What the PC adds under an answer (the Eval Delta card); the screen itself draws nothing here. */
-  after?: ((message: { id: string; role: "user" | "assistant" }) => ReactNode) | undefined;
-}
-
-/** "420 bytes to claude · nothing redacted": what left the computer with the message. */
-export function sentLine(context: ChatContext): string {
-  const redacted = context.redacted === 0 ? "nothing redacted" : `${plural(context.redacted, "value")} redacted`;
-  const cut = context.truncated ? " · cut short to fit" : "";
-  return `${formatCount(context.bytes)}${NBSP}bytes to ${context.sent_to ?? "the agent"} · ${redacted}${cut}`;
-}
-
-function Sent({ context, onNavigate, open }: { context: ChatContext; onNavigate: ChatTranscriptProps["onNavigate"]; open: boolean }) {
-  return (
-    <Stack direction="row" gap={3} align="start" justify="end" wrap>
-      {context.bytes > 0 ? (
-        <Disclosure label="What was sent" defaultOpen={open}>
-          <Text size="sm" tone="muted">
-            {sentLine(context)}
-          </Text>
-          {context.summary.map((line) => (
-            <Text key={line} size="sm" tone="muted">
-              {line}
-            </Text>
-          ))}
-        </Disclosure>
-      ) : null}
-      <ContextChip address={context.url} prefix="Sent with this message:" onOpen={onNavigate} />
-    </Stack>
-  );
+  /** The agents, for their pictures on the two ends of a message between them. */
+  bots?: readonly ChatBotChoice[] | undefined;
 }
 
 function Call({ item }: { item: Extract<ChatItem, { kind: "tool" }> }) {
-  return <ToolCall kind={item.tool} title={item.title} status={item.status} input={item.input} output={item.output} error={item.error} />;
+  return <ToolCall kind={item.tool} title={item.title} status={item.status} duration={item.ms === null ? undefined : durationText(item.ms)} input={item.input} output={item.output} error={item.error} />;
 }
 
 function Item({ item, props }: { item: ChatItem; props: ChatTranscriptProps }) {
   const { author, onNavigate } = props;
   switch (item.kind) {
-    case "user": {
-      const bubble = (
-        <UserBubble label={`You, ${clockText(item.at)}`} queued={item.queued}>
+    case "user":
+      return (
+        <UserBubble label={`You, ${clockText(item.at)}`} queued={item.queued} files={item.files}>
           {item.text}
         </UserBubble>
       );
-      if (!item.context) return bubble;
-      const sent = <Sent context={item.context} onNavigate={onNavigate} open={props.openSent === item.id} />;
-      // What went with the message belongs to it; a queued one keeps its Queued chip and shows it just above.
-      return item.queued ? (
-        <Stack gap={2}>
-          {sent}
-          {bubble}
-        </Stack>
-      ) : (
-        <UserMessage label={`You, ${clockText(item.at)}`} above={sent}>
-          {item.text}
-        </UserMessage>
-      );
-    }
     case "assistant": {
       const done = !item.streaming && !item.muted;
-      const output = (
+      return (
         <OutputMessage label={item.streaming ? `${author}, now` : item.muted ? `${author}, stopped` : author} streaming={item.streaming} copy={done ? item.text : undefined} meta={done ? item.line : undefined}>
           <RichText text={item.text} onOpen={onNavigate} muted={item.muted} />
         </OutputMessage>
-      );
-      const below = done ? (props.after?.({ id: item.id, role: "assistant" }) ?? null) : null;
-      return below ? (
-        <Stack gap={3}>
-          {output}
-          {below}
-        </Stack>
-      ) : (
-        output
       );
     }
     case "reasoning":
       return <ReasoningRow streaming={item.state === "streaming"} seconds={item.seconds} text={item.text} />;
     case "tool":
       return <Call item={item} />;
-    case "agent":
+    case "agent": {
+      const from = props.bots?.find((bot) => bot.id === item.from.id);
+      const to = props.bots?.find((bot) => bot.id === item.to.id);
       return (
         <AgentMessage
           from={item.from.name}
           to={item.to.name}
+          fromArt={from?.avatar}
+          toArt={to?.avatar}
+          fromSrc={from?.picture ?? undefined}
+          toSrc={to?.picture ?? undefined}
           incoming={item.direction === "incoming"}
           text={item.text}
           status={item.state}
@@ -142,8 +93,16 @@ function Item({ item, props }: { item: ChatItem; props: ChatTranscriptProps }) {
           onOpen={onNavigate}
         />
       );
-    case "notice":
-      return <NoticeLine command={item.command}>{item.text}</NoticeLine>;
+    }
+    case "notice": {
+      const pick = item.makeDefault;
+      const choose = props.onDefaultHarness;
+      return (
+        <NoticeLine command={item.command} action={pick && choose ? { label: "Use as the agent's default", onPress: () => choose(pick.harness, pick.model) } : undefined}>
+          {item.text}
+        </NoticeLine>
+      );
+    }
     case "error":
       return <ErrorRow reason={item.reason} onRetry={item.retryable ? props.onRetry : undefined} onSwitch={item.switchable ? props.onSwitchHarness : undefined} />;
   }

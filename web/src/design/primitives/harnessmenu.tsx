@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useState, type KeyboardEvent } from "react";
-import type { HarnessId } from "../contract/chatStream";
 import { useDevice } from "./device";
-import { HarnessIcon, HARNESS_LABELS } from "./harnessicon";
+import { HarnessBadge } from "./harnessbadge";
+import { HarnessIcon, harnessLabel, isDrawnHarness } from "./harnessicon";
 import { Icon } from "./icons";
 import { Portal, usePopup } from "./menu";
 import menu from "./menu.module.css";
@@ -9,10 +9,15 @@ import css from "./harnessmenu.module.css";
 
 // The harness menu (UX-05): opened from the brand icon beside the model chip and from the New session menu. Four rows,
 // each the brand icon, the name and a state (Ready, or the reason it cannot be picked: "Sign in on the PC"), and a
-// check on the current one. It has the look and the keys of every menu of the app (menu.module.css).
+// check on the current one. A harness beyond the four that have a mark is drawn with its badge. It has the look and the keys of every menu of the app (menu.module.css).
+
+function Mark({ harness }: { harness: string }) {
+  return isDrawnHarness(harness) ? <HarnessIcon harness={harness} size={16} decorative /> : <HarnessBadge harness={harness} size={16} />;
+}
 
 export interface HarnessRow {
-  id: HarnessId;
+  /** The name `chat harnesses list` has. */
+  id: string;
   name: string;
   ready: boolean;
   /** Why it cannot be picked; null when it is ready. */
@@ -20,9 +25,9 @@ export interface HarnessRow {
 }
 
 export interface HarnessMenuProps {
-  current: HarnessId;
+  current: string;
   rows: readonly HarnessRow[];
-  onPick: (id: HarnessId) => void;
+  onPick: (id: string) => void;
   /** The popup's heading and name: "Switch harness for this chat". */
   title: string;
   disabled?: boolean | undefined;
@@ -83,7 +88,7 @@ export function HarnessMenu({ current, rows, onPick, title, disabled, defaultOpe
         type="button"
         className={css.trigger}
         data-touch={platform === "app" || undefined}
-        aria-label={`Harness: ${HARNESS_LABELS[current]}. ${title}`}
+        aria-label={`Harness: ${harnessLabel(current)}. ${title}`}
         title={title}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -100,7 +105,7 @@ export function HarnessMenu({ current, rows, onPick, title, disabled, defaultOpe
           }
         }}
       >
-        <HarnessIcon harness={current} size={16} decorative />
+        <Mark harness={current} />
       </button>
       {open ? (
         <Portal anchor={trigger}>
@@ -123,7 +128,7 @@ export function HarnessMenu({ current, rows, onPick, title, disabled, defaultOpe
                   onKeyDown={onKey}
                   onPointerMove={() => (row.ready ? setActive(at) : undefined)}
                 >
-                  <HarnessIcon harness={row.id} size={16} decorative />
+                  <Mark harness={row.id} />
                   <span className={menu.itemText}>
                     <span className={menu.itemLabel}>{row.name}</span>
                     {row.ready ? null : <span className={menu.itemDetail}>{row.reason ?? "Not set up"}</span>}

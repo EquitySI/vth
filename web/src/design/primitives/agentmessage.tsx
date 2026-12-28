@@ -20,6 +20,9 @@ export interface AgentMessageProps {
   /** The two agents' own pictures; the default of the name when left out. */
   fromArt?: AvatarArt | undefined;
   toArt?: AvatarArt | undefined;
+  /** The pictures their owner gave them, as addresses; each takes the place of its mark. */
+  fromSrc?: string | undefined;
+  toSrc?: string | undefined;
   /** Sent by this chat's agent, or received by it. */
   incoming: boolean;
   text: string;
@@ -31,18 +34,18 @@ export interface AgentMessageProps {
   onOpen?: ((address: string) => void) | undefined;
 }
 
-export function AgentMessage({ from, to, fromArt, toArt, incoming, text, status, address, other, onOpen }: AgentMessageProps) {
+export function AgentMessage({ from, to, fromArt, toArt, fromSrc, toSrc, incoming, text, status, address, other, onOpen }: AgentMessageProps) {
   const { platform } = useDevice();
   return (
     <article className={css.card} data-direction={incoming ? "incoming" : "outgoing"} aria-label={`${from} to ${to}, ${STATE_WORD[status].toLowerCase()}`}>
       <div className={css.head}>
         <span className={css.names}>
-          <Avatar name={from} size={24} art={fromArt} />
+          <Avatar name={from} size={24} art={fromArt} src={fromSrc} />
           <span className={css.name}>{from}</span>
           <span className={css.arrow} aria-hidden="true">
             <Icon name="arrowRight" size={14} />
           </span>
-          <Avatar name={to} size={24} art={toArt} />
+          <Avatar name={to} size={24} art={toArt} src={toSrc} />
           <span className={css.name}>{to}</span>
         </span>
         <span className={css.state} data-state={status}>

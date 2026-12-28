@@ -1,7 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { sessionHome } from "../api/dock";
-import { EvalDeltaCard } from "../components/evals/EvalDeltaCard";
 import { Notice, Screen, Skeleton, UpdatingMark } from "../design/primitives";
 import { createChatApi } from "../screens/chat/client";
 import { Chat as ChatScreen } from "../screens/chat/Chat";
@@ -93,7 +92,6 @@ function ChatPage() {
           context={params.get("context") ?? undefined}
           memory={memory}
           refreshMs={CHAT_REREAD_MS}
-          after={(sessionId, message) => (message.role === "assistant" ? <EvalDeltaCard sessionId={sessionId} messageId={message.id} /> : null)}
         />
       </NowProvider>
     </div>

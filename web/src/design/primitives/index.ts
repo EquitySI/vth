@@ -9,27 +9,21 @@ export { AppShell, ListDetail, type AppShellProps, type BadgeTone, type Destinat
 export { AttachTile, type AttachTileProps, type TileKind } from "./attachtile";
 export { Avatar, AVATAR_TINTS, initialsOf, tintOf, type AvatarProps, type AvatarSize, type AvatarStatus } from "./avatar";
 export { ART_STYLE_NAMES, ArtMark, PictureMock, artTint } from "./avatarart";
-export { AvatarCrop, type AvatarCropProps, type CropValue } from "./avatarcrop";
-export { AvatarPicker, MAX_PICTURE_BYTES, generatedArt, pictureProblem, withPicture, type AvatarPickerProps, type FileMeta as PictureMeta, type PickerStart, type PickerView } from "./avatarpicker";
+export { AvatarCrop, type AvatarCropProps } from "./avatarcrop";
+export { base64Of } from "./avatarimage";
+export { AvatarPicker, type AvatarPickerProps, type AvatarValue } from "./avatarpicker";
 export { BlockTable, type BlockColumn, type BlockRow, type BlockTableProps } from "./blocktable";
 export { BUSY_SLOW_WORDS, BUSY_WORDS, SLOW_PRESS_MS, startReading, useBusy, type Busy, type BusyKind } from "./busy";
 export { CandleChart, type CandleChartProps } from "./candlechart";
 export { MAX_DRAWN, MIN_VISIBLE, type Window as CandleWindow } from "./candles";
 export { ChartBlock, chartRows, type ChartBlockProps } from "./chartblock";
 export {
-  BotAvatar,
   ChatLayout,
-  Composer,
-  ContextChip,
   CopyButton,
   DaySeparator,
   DockFrame,
   ReplyBar,
-  ReplyMessage,
-  UserMessage,
   type ChatLayoutProps,
-  type ComposerProps,
-  type ContextChipProps,
   type DockFrameProps,
 } from "./chat";
 export { FilterChips, type Chip, type FilterChipsProps } from "./chips";
@@ -356,11 +350,13 @@ export {
   BarLink,
   BarNote,
   BarToggle,
+  DockSize,
   SideBySide,
   TopBar,
   Workspace,
   type BarLinkProps,
   type BarToggleProps,
+  type DockSizeProps,
   type TopBarProps,
   type ViewLink,
   type WorkspaceProps,

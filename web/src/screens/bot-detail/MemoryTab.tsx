@@ -26,7 +26,7 @@ export interface MemoryTabProps {
 function Reader({ text, open, onRetry }: Pick<MemoryTabProps, "text" | "open" | "onRetry">) {
   const now = useNow();
   if (open === null) {
-    return <Text tone="muted">This bot has no memory files yet.</Text>;
+    return <Text tone="muted">This agent has no memory files yet.</Text>;
   }
   const data = text.data;
   if (text.error && (data === null || data.file !== open)) {
@@ -74,7 +74,7 @@ export function MemoryTab(props: MemoryTabProps) {
       </Stack>
       {bot.stats.over_limit ? (
         <Notice tone="warning" title="Memory is over its limit">
-          {`The bot holds ${bytesText(bot.stats.memory_bytes)}; the most is ${bytesText(MEMORY_LIMIT_BYTES)}. It cannot add notes until its memory is trimmed: ask it to merge or delete old notes.`}
+          {`The agent holds ${bytesText(bot.stats.memory_bytes)}; the most is ${bytesText(MEMORY_LIMIT_BYTES)}. It cannot add notes until its memory is trimmed: ask it to merge or delete old notes.`}
         </Notice>
       ) : null}
       <Columns
