@@ -248,11 +248,10 @@ class History:
             assert home.runner() is not None, "LIV-R17: expected the session back, got nothing"
         else:
             assert not home.alive(), "LIV-R17: expected no process of a request that is over"
-        for item in (request,):
-            if item is None or item["ended"] is None:
-                continue
-            code, dead = item["ended"]["code"], home.deaths.get(item["rev"], [])
-            if code == "LIVE_SESSION_CRASHING" and item["rev"] not in home.unsure:
+        for rev, code in (words.split() for words in home.told):
+            # A stop after the end keeps the end and raises the number of the request.
+            dead = home.deaths.get(int(rev), [])
+            if code == "LIVE_SESSION_CRASHING" and int(rev) not in home.unsure:
                 assert len(dead) >= CRASHES, (
                     f"LIV-R17: expected {CRASHES} crashes before the end, got {len(dead)}: {dead}"
                 )
@@ -268,6 +267,9 @@ class History:
     drawn(history_of, 96),
     # 4 deaths in an hour: it comes back; the fifth ends it, with one alert.
     (("server",), ("start", (2.0, 40.0)), *[("dies", (2.0, 40.0)), ("wait", 130.0)] * 6),
+    # and a stop after that end changes nothing of it
+    (("server",), ("start", (2.0, None)), ("dies", (2.0, None)), ("wait", 40.0),
+     *[("dies", (None, 1.0))] * 4, ("wait", 3700.0), ("stop",)),
     # a server that is killed at each write counts each death once
     *(
         (("server",), ("start", (2.0, None)), ("dies", (2.0, None)), ("wait", 40.0),
