@@ -155,7 +155,7 @@ test("schedules: add a repeating schedule, run it now, open its session, see it 
   // The chat the run opened, with the line that says which schedule opened it.
   await page.getByRole("button", { name: /^Open chat/ }).first().click();
   await expect(page).toHaveURL(/\/chat\?session=s_/);
-  await expect(page.getByText(`Run of ${SCHEDULE_NAME}`, { exact: false }).first()).toBeVisible();
+  await expect(page.getByText(`Opened by the schedule "${SCHEDULE_NAME}"`, { exact: false }).first()).toBeVisible();
   await expect(page.getByText("echo:", { exact: false }).first()).toBeVisible();
 
   // The list: the schedule in words with the strip of its latest runs. The strip is a column the table leaves out when it

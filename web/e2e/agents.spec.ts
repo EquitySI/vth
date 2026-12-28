@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import { cli } from "./cli";
 
 // The agents screens (UX-08j, UX11-34, UX11-35): the agent's page and its tabs in the address, the harness in its header,
-// Settings' inline form, New session with a harness, Sessions' search and Renew Home, the Skills tab's switch, Install box
+// Settings' inline form, New session with a harness, its search and Renew Home, the Skills tab's switch, Install box
 // and the confirm card of a shared skill, the Agents list, hiring and the avatar, the chat composer's slash menu, and the
 // Agent Dock's width on the sidebar's separator. Everything runs on the real server;
 // `make web-e2e` turns every harness off except a fake `claude`.
@@ -68,25 +68,28 @@ test.describe("the agent's page", () => {
     await page.getByRole("main").getByRole("button", { name: "New session" }).click();
     await expect(page.getByRole("menuitem", { name: /codex/i })).toHaveAttribute("aria-disabled", "true");
     await page.getByRole("menuitem", { name: /claude/i }).click();
-    await expect(page).toHaveURL(/\/chat\?session=/);
+    // It opens in the Sessions tab, the chat of this agent.
+    await expect(page).toHaveURL(new RegExp(`/agents/${AGENT}\\?tab=sessions&session=`));
     const id = new URL(page.url()).searchParams.get("session")!;
     const made = await data<{ session: { bot_id: string; harness: string } }>(request, ["chat", "sessions", "show", "--", id]);
     expect(made.session).toMatchObject({ bot_id: AGENT, harness: "claude" });
   });
 
-  test("agents: Sessions searches the sessions and Renew Home starts a new Home after asking", async ({ page, request }) => {
+  test("agents: the New session menu searches the sessions and renews Home after asking; the Sessions tab is the agent's chat", async ({ page, request }) => {
     const before = await data<{ session: { id: string } }>(request, ["chat", "sessions", "home", "--bot", AGENT]);
     await page.goto(`/agents/${AGENT}?tab=sessions`);
-    const list = page.getByRole("list", { name: `Sessions of ${AGENT_NAME}` });
-    await expect(list.getByText("Home", { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole("tablist", { name: `Chats with ${AGENT_NAME}` }).getByRole("tab", { name: "Home" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("main").getByLabel("Message", { exact: true })).toBeEnabled();
+
+    await page.goto(`/agents/${AGENT}`);
+    await page.getByRole("main").getByRole("button", { name: "New session" }).click();
     await page.getByRole("searchbox", { name: "Search sessions" }).fill("nothing like it");
     await expect(page.getByText("No session matches")).toBeVisible();
     await page.getByRole("searchbox", { name: "Search sessions" }).fill("");
-
-    await page.getByRole("main").getByRole("button", { name: "Renew Home" }).click();
+    await page.getByRole("menuitem", { name: /Renew Home session/ }).click();
     const ask = page.getByRole("dialog", { name: `Renew the Home session of ${AGENT_NAME}?` });
     await ask.getByRole("button", { name: "Renew Home" }).click();
-    await expect(page.getByText(`The Home session of ${AGENT_NAME} is renewed.`)).toBeVisible();
+    await expect(page.getByText(`Home renewed`, { exact: true })).toBeVisible();
     const after = await data<{ session: { id: string } }>(request, ["chat", "sessions", "home", "--bot", AGENT]);
     expect(after.session.id).not.toBe(before.session.id);
   });
@@ -214,9 +217,13 @@ test.describe("the agents list", () => {
     await name.fill("Picture E2E");
 
     await dialog.getByRole("button", { name: "Change the avatar of Picture E2E" }).click();
-    await dialog.getByLabel("Picture file").setInputFiles({ name: "red.png", mimeType: "image/png", buffer: RED_PNG });
-    await expect(dialog.getByRole("group", { name: "Crop the picture" })).toBeVisible();
-    await dialog.getByRole("button", { name: "Use this picture" }).click();
+    await page.getByLabel("Picture file").setInputFiles({ name: "red.png", mimeType: "image/png", buffer: RED_PNG });
+    const picker = page.getByRole("dialog", { name: "Avatar" });
+    await picker.getByRole("button", { name: "Save", exact: true }).click();
+    // Save applies the picture; the picker stays open on its marks until Escape.
+    await expect(picker.getByRole("group", { name: "Crop the picture" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(picker).toHaveCount(0);
     await name.press("Control+Enter");
 
     await expect(page).toHaveURL(new RegExp(`/agents/${PICTURED}\\?created=1$`));

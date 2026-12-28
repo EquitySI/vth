@@ -700,8 +700,8 @@ of the same Save are still written.
 > Built by D-130 (2026-12-08, [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) ORG-18): the dialog asks for
 > no id; `bots create --template` makes it from the name.
 
-"+ New bot" (the last row of the "Bots" section of the left menu, and a button on the Bots page) opens
-`NewBotFromTemplateDialog`, titled "New bot":
+"New agent" (in the left menu and on the Agents page) opens
+`NewAgentDialog` (`web/src/screens/bots/NewAgentDialog.tsx`), titled "New agent":
 
 1. Name (optional; empty keeps the manifest name) and "What it does": a card for each item of
    `bots templates list` (name, description, skills), the first one picked.

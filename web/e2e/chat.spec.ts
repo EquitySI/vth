@@ -43,9 +43,9 @@ test("Chat lists the conversations and shows the one in the address", async ({ p
   const id = await newChat(request, "Overnight check");
   await page.goto(`/chat?session=${id}`);
   await expect(chat(page).getByRole("tab", { name: "Overnight check" })).toHaveAttribute("aria-selected", "true");
-  await expect(chat(page).getByText(/^Ask Analyst e2e$/)).toBeVisible();
-  // the line under the composer names the harness and the model that answer
-  await expect(chat(page).getByRole("combobox", { name: "Harness", exact: true })).toContainText(/claude/i);
+  await expect(chat(page).getByPlaceholder("Ask Analyst e2e, @ to mention agents or files")).toBeVisible();
+  // the mark in the composer names the harness that answers
+  await expect(chat(page).getByRole("button", { name: /^Harness: Claude/i })).toBeVisible();
 });
 
 test("the Bot Dock sends and streams, hides with Ctrl+Shift+D and opens its session in Chat", async ({ page, request }) => {
@@ -282,8 +282,8 @@ async function withOtherHarness(request: APIRequestContext, run: () => Promise<v
 
 /** Picks the harness, then (by its name) a model in the model popover; Escape puts away the Effort row it leaves open. */
 async function pickEngine(page: Page, harness: string, model?: string) {
-  await chat(page).getByRole("combobox", { name: "Harness", exact: true }).click();
-  await page.getByRole("listbox", { name: "Harness", exact: true }).locator(`[data-value="${harness}"]`).click();
+  await chat(page).getByRole("button", { name: /^Harness: / }).click();
+  await page.getByRole("menu", { name: "Switch harness for this chat" }).getByRole("menuitemradio", { name: new RegExp(harness, "i") }).click();
   if (model) {
     await chat(page).getByTitle("Model and reasoning level").click();
     await page.getByRole("dialog", { name: "Model and reasoning level" }).getByRole("option").filter({ hasText: model }).click();
@@ -292,7 +292,7 @@ async function pickEngine(page: Page, harness: string, model?: string) {
 }
 
 test("switching the harness of a chat with messages says the new one does not see them; a new chat says nothing", async ({ page, request }) => {
-  const notice = chat(page).getByText(`${OTHER} does not see the earlier messages of this chat.`);
+  const notice = chat(page).getByText(new RegExp(`Harness switched to ${OTHER}\\. It does not see the earlier messages of this chat\\.`, "i"));
   await withOtherHarness(request, async () => {
     const id = await newChat(request, "Switch");
     await page.goto(`/chat?session=${id}`);
@@ -310,18 +310,17 @@ test("switching the harness of a chat with messages says the new one does not se
     await chat(page).getByTitle("Model and reasoning level").click();
     await expect(page.getByRole("dialog", { name: "Model and reasoning level" }).getByRole("radio")).toHaveCount(0);
     await page.keyboard.press("Escape");
-    // back to the harness of the last turn: no line
+    // back to the harness of the last turn: its row says only that it switched
     await pickEngine(page, "claude", await modelName(request, "haiku"));
-    await expect(notice).toHaveCount(0);
-    await pickEngine(page, OTHER);
-    await expect(notice).toBeVisible();
+    await expect(chat(page).getByText(/^Harness switched to Claude[^.]*$/i)).toBeVisible();
+    await expect(notice).toHaveCount(1);
 
     // a new chat has no messages to hide
     const fresh = await newChat(request, "Fresh");
     await page.goto(`/chat?session=${fresh}`);
     await expect(chat(page).getByLabel("Message", { exact: true })).toBeEnabled();
     await pickEngine(page, OTHER);
-    await expect(chat(page).getByRole("combobox", { name: "Harness", exact: true })).toContainText(new RegExp(OTHER, "i"));
+    await expect(chat(page).getByRole("button", { name: new RegExp(`^Harness: ${OTHER}`, "i") })).toBeVisible();
     await expect(notice).toHaveCount(0);
   });
 });
@@ -421,7 +420,7 @@ test("an agent's sessions are tabs with Home pinned; New session starts one with
     const dialog = page.getByRole("dialog", { name: "Renew Tabs E2E's Home?" });
     await dialog.getByRole("button", { name: "Renew Home" }).click();
     await expect(dialog).toBeHidden();
-    await expect(chat(page).getByText("Home was renewed. The Home it replaces is kept in All chats.")).toBeVisible();
+    await expect(chat(page).getByText("Home renewed", { exact: true }).first()).toBeVisible();
     const renewed = (await data<{ session: { id: string } }>(request, ["chat", "sessions", "home", "--bot", bot])).session.id;
     expect(renewed).not.toBe(home);
     await expect(page).toHaveURL(new RegExp(`session=${renewed}$`));
@@ -490,13 +489,15 @@ test("the composer: @ mentions an agent, the model popover searches, Page contex
   await page.keyboard.press("Escape");
   await expect(popup).toHaveCount(0);
 
+  // The page of the address is offered, and goes along only after the switch is turned on.
   const context = chat(page).getByRole("switch", { name: "Page context" });
-  await expect(context).toHaveAttribute("aria-checked", "true");
-  await context.click();
-  await expect(page).toHaveURL(new RegExp(`/chat\\?session=${id}$`));
+  await expect(context).toHaveAttribute("title", `Page context: ${page_}`);
   await expect(context).toHaveAttribute("aria-checked", "false");
   await context.click();
-  await expect(page).toHaveURL(/context=/);
+  await expect(context).toHaveAttribute("aria-checked", "true");
+  await expect(chat(page).getByText("The open page is sent in the background, not shown here.")).toBeVisible();
+  await context.click();
+  await expect(context).toHaveAttribute("aria-checked", "false");
 
   await box.fill("/clear");
   await box.press("Enter");

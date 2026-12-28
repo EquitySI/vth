@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { cli } from "./cli";
 
 // `make web-e2e` seeds this bot with the fake claude harness; the fake answers with the prompt word it got.
@@ -31,6 +31,18 @@ async function openBot(page: Page, stay = false) {
   return dock;
 }
 
+/** Whether the open page goes with the next message, in the dock's composer. */
+const pageSwitch = (dock: Locator) => dock.getByRole("switch", { name: "Page context" });
+
+/** "high" as the Effort row writes it: "High". */
+const capital = (word: string) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
+
+/** Picks a harness in the dock's harness menu. */
+async function switchHarness(page: Page, harness: string) {
+  await page.getByTestId("bot-dock").getByRole("button", { name: /^Harness: / }).click();
+  await page.getByRole("menu", { name: "Switch harness for this chat" }).getByRole("menuitemradio", { name: new RegExp(harness, "i") }).click();
+}
+
 test("renew Home: the old Home goes to History, Home cannot be deleted", async ({ page, request }) => {
   await page.goto("/");
   const dock = await openBot(page);
@@ -40,8 +52,11 @@ test("renew Home: the old Home goes to History, Home cannot be deleted", async (
   await expect(dock.getByText("echo:", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
   await expect(dock.getByRole("button", { name: "Send" })).toBeVisible();
 
-  page.once("dialog", (d) => void d.accept());
-  await dock.getByRole("button", { name: "Renew Home" }).click();
+  // Home is renewed from the agent's page (its New session menu), after asking; the dock follows.
+  await page.getByRole("main").getByRole("button", { name: "New session" }).click();
+  await page.getByRole("menuitem", { name: /Renew Home session/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Renew Home" }).click();
+  await expect(page.getByText("Home renewed", { exact: true })).toBeVisible();
 
   // the feed is empty, and the old Home is listed under History with its message
   await expect(dock.getByText("echo:", { exact: false })).toHaveCount(0);
@@ -75,21 +90,18 @@ test("ask from an alpha page: the page goes as context, the typed text stays as 
   await expect(page.getByRole("button", { name: "Copy address" })).toBeVisible();
   const dock = await openBot(page, true);
   await expect(page).toHaveURL(url);
-  await expect(dock.getByRole("link", { name: `Sends the page ${url}` })).toBeVisible();
+  await expect(pageSwitch(dock)).toHaveAttribute("title", `Page context: ${url}`);
+  await expect(pageSwitch(dock)).toHaveAttribute("aria-checked", "true");
 
   const question = "What does this alpha do?";
   await dock.getByLabel("Message", { exact: true }).fill(question);
   await dock.getByRole("button", { name: "Send" }).click();
 
-  // the message says what went with it: the page, and the lines that describe it
+  // the message shows the typed text; the page went in the background and is not printed in it
   const mine = dock.getByRole("article", { name: /^You,/ }).filter({ hasText: question });
-  const toggle = mine.getByRole("button", { name: "What was sent" });
-  await expect(toggle).toBeVisible({ timeout: 30_000 });
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
-  await expect(mine.getByRole("link", { name: `Sent with this message: ${url}` })).toBeVisible();
-  await expect(mine.getByText(/alpha: sample_momentum/)).toBeVisible();
-  await expect(mine.getByText(/run: /)).toBeVisible();
-  await expect(dock.getByText(question).first()).toBeVisible();
+  await expect(mine).toBeVisible();
+  await expect(mine.getByText(url, { exact: false })).toHaveCount(0);
+  await expect(dock.getByRole("button", { name: "Send" })).toBeVisible({ timeout: 30_000 });
 
   // what is stored: the typed text, the block beside it, and a reply that echoes the prompt word
   const home = await data<{ session: { id: string } }>(request, ["chat", "sessions", "home", "--bot", BOT]);
@@ -97,6 +109,8 @@ test("ask from an alpha page: the page goes as context, the typed text stays as 
   const user = shown.messages.find((m) => m.role === "user" && m.content === question);
   expect(user, "the user message is the typed text").toBeTruthy();
   expect(user!.context?.text).toContain(`url: ${url}`);
+  expect(user!.context?.text).toContain("alpha: sample_momentum");
+  expect(user!.context?.text).toMatch(/run: /);
   const reply = shown.messages.filter((m) => m.role === "assistant").at(-1)!;
   expect(reply.content).toContain("<vth-page-context>");
   expect(reply.content).toContain(`url: ${url}`);
@@ -105,34 +119,30 @@ test("ask from an alpha page: the page goes as context, the typed text stays as 
 test("the switch sends no page context", async ({ page, request }) => {
   await page.goto("/research/alphas/sample_momentum");
   const dock = await openBot(page);
-  await dock.getByRole("button", { name: /^Remove \// }).click();
-  await expect(dock.getByRole("link", { name: /^Sends the page/ })).toHaveCount(0);
-  // Home is shared with the other scenarios, so count the messages that already say what they sent.
-  const before = await dock.getByText("What was sent").count();
+  await pageSwitch(dock).click();
+  await expect(pageSwitch(dock)).toHaveAttribute("aria-checked", "false");
   await dock.getByLabel("Message", { exact: true }).fill("no context please");
   await dock.getByRole("button", { name: "Send" }).click();
   await expect(dock.getByText("no context please").first()).toBeVisible();
   await expect(dock.getByRole("button", { name: "Send" })).toBeVisible({ timeout: 30_000 });
-  await expect(dock.getByText("What was sent")).toHaveCount(before);
   const home = await data<{ session: { id: string } }>(request, ["chat", "sessions", "home", "--bot", BOT]);
   const shown = await data<{ messages: { role: string; content: string }[] }>(request, ["chat", "sessions", "show", home.session.id]);
   const reply = shown.messages.filter((m) => m.role === "assistant").at(-1)!;
   expect(reply.content).not.toContain("<vth-page-context>");
 });
 
-test("the Agent Dock has the reasoning picker too, and its turn carries the level picked", async ({ page, request }) => {
+test("the Agent Dock has the model popover too, and its turn carries the level picked", async ({ page, request }) => {
   const levels = (await data<{ items: string[] }>(request, ["chat", "reasoning", "claude"])).items;
   const level = levels[1]!;
   await page.goto("/");
   const dock = await openBot(page);
-  const picker = dock.getByRole("combobox", { name: "Reasoning" });
-  await expect(picker).toBeVisible();
-  await picker.click();
-  const list = page.getByRole("listbox", { name: "Reasoning" });
-  await expect(list.getByRole("option")).toHaveCount(levels.length + 1);
-  for (const l of levels) await expect(list.locator(`[data-value="${l}"]`)).toHaveText(`Reasoning ${l}`);
-  await list.locator(`[data-value="${level}"]`).click();
-  await expect(picker).toHaveText(`Reasoning ${level}`);
+  const chip = dock.getByTitle("Model and reasoning level");
+  await chip.click();
+  const popup = page.getByRole("dialog", { name: "Model and reasoning level" });
+  await expect(popup.getByRole("radio")).toHaveCount(levels.length + 1);
+  for (const l of levels) await expect(popup.getByRole("radio", { name: capital(l), exact: true })).toBeVisible();
+  await popup.getByRole("radio", { name: capital(level), exact: true }).click();
+  await expect(chip).toContainText(capital(level));
 
   await dock.getByLabel("Message", { exact: true }).fill("dock with a level");
   const [sent] = await Promise.all([
@@ -157,15 +167,18 @@ test("the Agent Dock says that a new harness does not see the earlier messages",
     await expect(dock.getByText("echo:", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
     await expect(dock.getByRole("button", { name: "Send" })).toBeVisible({ timeout: 30_000 });
 
-    const notice = dock.getByText(`${other} does not see the earlier messages of this chat.`);
+    const notice = dock.getByText(/does not see the earlier messages of this chat\./);
     await expect(notice).toHaveCount(0);
-    await dock.getByRole("combobox", { name: "Harness and model" }).click();
-    await page.getByRole("listbox", { name: "Harness and model" }).locator(`[data-value="${other}:default"]`).click();
-    await expect(notice).toBeVisible();
-    await expect(dock.getByRole("combobox", { name: "Reasoning" })).toHaveCount(0);
-    await dock.getByRole("combobox", { name: "Harness and model" }).click();
-    await page.getByRole("listbox", { name: "Harness and model" }).locator('[data-value="claude:haiku"]').click();
-    await expect(notice).toHaveCount(0);
+    await switchHarness(page, other);
+    await expect(notice).toHaveText(new RegExp(`^Harness switched to ${other}\\. It does not see`, "i"));
+    // this harness has no levels to pick
+    await dock.getByTitle("Model and reasoning level").click();
+    await expect(page.getByRole("dialog", { name: "Model and reasoning level" }).getByRole("radio")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    // back to the harness of the last turn: its row says only that it switched
+    await switchHarness(page, "claude");
+    await expect(dock.getByText(/^Harness switched to Claude[^.]*$/i)).toBeVisible();
+    await expect(notice).toHaveCount(1);
   } finally {
     await data(request, ["chat", "harnesses", "set", other, "--disable"]);
   }
