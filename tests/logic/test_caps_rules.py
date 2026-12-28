@@ -448,6 +448,8 @@ class Shop(Desk):
             said = refusal(error) if "guard" in error.details else error.code
         else:
             said = "again" if done["ack"]["duplicate"] else "answered"
+        finally:  # the fate is of this order: the patches of ``_shop`` serve the whole module
+            self.fate, self.dead = "answered", False
         return said, len(self.seen) - before
 
     def write_by_hand(self, at: int) -> None:
@@ -595,6 +597,33 @@ def test_cap_r1_the_accepted_cases() -> None:
     shop = SHOP[0]
     shop.play("CAP-R1", {"caps": caps, "steps": steps})
     assert len(shop.seen) == 4  # three of the day, the fourth refused, one of the next day
+
+
+@pytest.mark.parametrize("fate", FATES)
+def test_the_fate_of_an_order_ends_with_it(desk: Desk, fate: str) -> None:
+    """Also for an account of its own, as the tests of one order have it."""
+    shop = SHOP[0]
+    caps = {"max_order_value": 10_000, "max_orders_per_day": 1, "max_notional_per_day": None}
+    shop.play("CAP-R1", {"caps": caps, "steps": [plain(fate=fate)]})
+    desk.caps(max_order_value=Decimal(1000))
+    order = {"side": "BUY", "type": "LIMIT", "limit_price": "600.00"}
+    assert ask_desk(desk, **order) == "sent 600.00 limit"
+
+
+def test_the_fate_of_an_order_ends_when_the_order_raises(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*args: Any, **words: Any) -> Any:
+        raise RuntimeError("no answer of the service")
+
+    shop, order = SHOP[0], {"id": "raises", "side": "BUY", "type": "LIMIT"}
+    with monkeypatch.context() as patch:
+        patch.setattr(shop.service, "submit", broken)
+        with pytest.raises(RuntimeError, match="no answer of the service"):
+            shop.give(order | {"qty": 1, "price": 1, "bid": 1}, "dies before the line")
+    desk.caps(max_order_value=Decimal(1000))
+    order = {"side": "BUY", "type": "LIMIT", "limit_price": "600.00"}
+    assert ask_desk(desk, **order) == "sent 600.00 limit"
 
 
 def test_cap_r2_the_accepted_cases(desk: Desk) -> None:
