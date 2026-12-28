@@ -24,6 +24,8 @@ from vector_trading.services.settings import Settings, load_settings
 
 BARS = 1500
 SYMBOLS = 2
+#: The bars of the full form where each case runs it twice: it starts one process for every bar.
+FULL_BARS = 200
 
 HEADER = "from vector_trading import DataFrame, Series, register_alpha, ta\n\n"
 
@@ -604,21 +606,29 @@ def test_the_datetimes_at_the_ends_of_the_nanosecond_range_are_read() -> None:
         panel.slice_time(start=last)
 
 
+@pytest.mark.parametrize(
+    "check",
+    [{"samples": 5, "lookback": False}, {"samples": 40}, {"full": True}],
+    ids=["few", "lookback", "full"],
+)
 @pytest.mark.parametrize(("source", "alpha"), [(SMA, "sma_ratio"), (LEAKY, "leaky")])
 def test_a_check_on_a_given_panel_reports_as_one_that_loads_it(
-    settings: Settings, source: str, alpha: str
+    settings: Settings, source: str, alpha: str, check: dict[str, Any]
 ) -> None:
-    request = {"alpha": alpha, "source": source, "dataset": "sample_panel"}
-    for check in ({"samples": 5, "lookback": False}, {"samples": 40}, {"full": True}):
-        loaded = check_service.run_check(settings, {**request, "check": check}).to_dict()
-        panel, _ = window_service.load_window(settings, "sample_panel", request)
-        fingerprint = data_service.dataset_info(settings, "sample_panel")["fingerprint"]
-        with check_service.loaded_window(panel, fingerprint):
-            given = check_service.run_check(settings, {**request, "check": check}).to_dict()
-        for report in (loaded, given):
-            report.pop("alpha_eval_seconds")
-        assert given == loaded
-        assert loaded["prefix_status"] == ("PASS" if alpha == "sma_ratio" else "FAIL")
+    request = {"alpha": alpha, "source": source, "dataset": "sample_panel", "check": check}
+    if check.get("full"):
+        request["range"] = {"to": stamp(bar_times(settings)[FULL_BARS - 1])}
+    loaded = check_service.run_check(settings, request).to_dict()
+    panel, _ = window_service.load_window(settings, "sample_panel", request)
+    fingerprint = data_service.dataset_info(settings, "sample_panel")["fingerprint"]
+    with check_service.loaded_window(panel, fingerprint):
+        given = check_service.run_check(settings, request).to_dict()
+    for report in (loaded, given):
+        report.pop("alpha_eval_seconds")
+    assert given == loaded
+    bars = FULL_BARS if check.get("full") else check["samples"] + 1  # and the last bar
+    assert loaded["prefix_bars_tested"] == bars
+    assert loaded["prefix_status"] == ("PASS" if alpha == "sma_ratio" else "FAIL")
 
 
 def test_a_given_window_is_used_only_inside_its_block(settings: Settings) -> None:
