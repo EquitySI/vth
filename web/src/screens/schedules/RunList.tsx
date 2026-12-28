@@ -7,7 +7,7 @@ import { EMPTY } from "../shared/format";
 import { useResource } from "../shared/resource";
 import { NodeName } from "../workers/parts";
 import { durationText, exitOf, problemCode, triggerKindText, utcText } from "./format";
-import { isLost, isPlacementSkip, runNode, runProblem, runStateText, type ScheduleNodes } from "./node";
+import { isLost, isPlacementSkip, runNode, runProblem, runStateText, type NodeView, type ScheduleNodes } from "./node";
 
 // Runs as a table: when each was due and started, how long it took, how it ended, what started it, what went wrong,
 // and the chat it opened. A command run opens no chat: it has its exit code, its log, the node it ran on and, when a
@@ -156,13 +156,16 @@ function outputCell(run: BoardRun, tab: 0 | -1, { onOpenSession, onOpenJob }: Ru
   );
 }
 
+/** The whole name of a node on hover, and that it is the main: the column has room for the name alone. */
+const nodeTitle = (node: NodeView | null) => (node === null || node.name === "" ? undefined : node.main ? `${node.name} (main)` : node.name);
+
 function nodeCell(run: BoardRun, tab: 0 | -1, { nodes, onOpenNode }: RunListProps) {
   const node = runNode(run, nodes ?? null);
   if (node === null) {
     return none;
   }
   if (node.main) {
-    return node.name === "" ? <CellText tone="muted">This main</CellText> : <NodeName name={node.name} state="main" />;
+    return node.name === "" ? <CellText tone="muted">This main</CellText> : <NodeName name={node.name} />;
   }
   return <NodeName name={node.name} tab={tab} onPress={onOpenNode ? () => onOpenNode(node.id) : undefined} />;
 }
@@ -174,9 +177,9 @@ function columns(props: RunListProps, onOpenLog: ((run: BoardRun) => void) | und
   const placed = runs.some((run) => isPlacementSkip(run) || isLost(run));
   const commands: DataColumn<BoardRun>[] = output.exit
     ? [
-        { id: "exit", label: "Exit", priority: 1, width: 92, render: (run) => <ExitChip run={run} /> },
-        // A schedule's own page says its node in its settings: there the column goes first.
-        { id: "node", label: "Node", priority: onOpenSchedule ? 2 : 3, width: 136, title: (run) => runNode(run, props.nodes ?? null)?.name || undefined, render: (run, cell) => nodeCell(run, cell.tab, props) },
+        { id: "exit", label: "Exit", priority: 1, width: 72, render: (run) => <ExitChip run={run} /> },
+        // Beside the settings of a schedule there is less room: the node stays, the error is cut or goes first.
+        { id: "node", label: "Node", priority: 2, width: 120, title: (run) => nodeTitle(runNode(run, props.nodes ?? null)), render: (run, cell) => nodeCell(run, cell.tab, props) },
       ]
     : [];
   const named: DataColumn<BoardRun>[] = onOpenSchedule
@@ -209,11 +212,11 @@ function columns(props: RunListProps, onOpenLog: ((run: BoardRun) => void) | und
       id: "error",
       label: "Error",
       priority: placed ? 1 : output.exit ? 2 : 3,
-      minWidth: placed ? 160 : 200,
+      minWidth: placed ? 160 : output.exit ? 120 : 200,
       title: (run) => runProblem(run) ?? undefined,
       render: (run) => <RunProblem run={run} />,
     },
-    { id: "output", label: output.header, priority: 1, width: 120, render: (run, cell) => outputCell(run, cell.tab, props, onOpenLog) },
+    { id: "output", label: output.header, priority: 1, width: output.exit ? 100 : 120, render: (run, cell) => outputCell(run, cell.tab, props, onOpenLog) },
   ];
 }
 

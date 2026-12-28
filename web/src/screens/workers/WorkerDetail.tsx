@@ -5,7 +5,7 @@ import { MAIN_TARGET, type WorkersApi } from "../../design/contract/workers";
 import { toErrorView, useResource } from "../shared/resource";
 import { askReducer } from "./ask";
 import { useMainLink } from "./mainLink";
-import { jobsKey, type WorkerDetailData } from "./detail";
+import { isMain, jobsKey, type WorkerDetailData } from "./detail";
 import { WorkerDetailView } from "./WorkerDetailView";
 
 // The page of one worker as a container: reads `nodes list`, `nodes ready <id>` and `jobs list --worker <id>`
@@ -25,7 +25,7 @@ export interface WorkerDetailProps {
 
 export async function loadDetail(api: WorkersApi, id: string, signal?: AbortSignal): Promise<WorkerDetailData> {
   const list = await api.list(signal);
-  const main = id === list.main.id || id === list.main.name;
+  const main = isMain(id, list);
   const worker = main ? null : (list.workers.find((one) => one.id === id || one.name === id) ?? null);
   if (!main && !worker) {
     // `status` answers the server's own words for an id it does not know.

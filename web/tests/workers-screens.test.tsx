@@ -64,8 +64,8 @@ describe("Schedules placed here", () => {
     expect(`${router.state.location.pathname}${decodeURIComponent(router.state.location.search)}`).toBe("/schedules?schedule=analyst:daily-login");
   });
 
-  it("lists every agent task on the main's own page", async () => {
-    open(main({ schedules: [LOGIN, FIXTURE_SCHEDULE_MORNING] }), "/workers/workstation");
+  it.each(["/workers/workstation", "/workers/main"])("lists every agent task on the main's own page, %s", async (address) => {
+    open(main({ schedules: [LOGIN, FIXTURE_SCHEDULE_MORNING] }), address);
     const table = await screen.findByRole("table", { name: "Schedules placed on workstation" });
     expect(within(table).getByText("Morning report")).toBeInTheDocument();
     expect(within(table).getByText("Agent task")).toBeInTheDocument();
