@@ -275,11 +275,11 @@ describe("the Setup page", () => {
     expect(await screen.findByText("This program answers")).toBeInTheDocument();
   });
 
-  it("keeps the update check under the choice", async () => {
+  it("holds the choice only: the update check is in Settings", async () => {
     status = found;
     page();
     await screen.findByText("This program answers");
-    expect(screen.getByRole("button", { name: "Check for updates" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
   });
 
   it("in a browser says where Setup is, and calls the desktop app for nothing", async () => {

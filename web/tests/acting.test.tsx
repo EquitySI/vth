@@ -287,8 +287,10 @@ describe("the Acting tab", () => {
     const history = within(screen.getByRole("table", { name: "Earlier proposals" }));
     expect(history.getByText("Failed")).toBeInTheDocument();
     expect(history.getByText("CONNECTOR_REJECTED: the venue said no")).toBeInTheDocument();
-    expect(history.getByText("vth connectors orders fake:other --open")).toBeInTheDocument();
-    expect(history.getByText("vth connectors fills fake:other")).toBeInTheDocument();
+    fireEvent.click(history.getByRole("button", { name: `Open proposal ${SENT}` }));
+    const opened = within(await dialogOf(`Proposal ${SENT}`));
+    expect(opened.getByText("vth connectors orders fake:other --open")).toBeInTheDocument();
+    expect(opened.getByText("vth connectors fills fake:other")).toBeInTheDocument();
     expect(screen.queryByText(/Waiting for you$/, { selector: "span" })).toBeNull();
   });
 
@@ -297,8 +299,10 @@ describe("the Acting tab", () => {
     setup();
     await loaded();
     const history = within(screen.getByRole("table", { name: "Earlier proposals" }));
-    expect(history.getAllByText("No command: the account is not in the expected form.")).toHaveLength(2);
-    expect(history.queryByText(/vth connectors/)).toBeNull();
+    fireEvent.click(history.getByRole("button", { name: `Open proposal ${SENT}` }));
+    const opened = within(await dialogOf(`Proposal ${SENT}`));
+    expect(opened.getAllByText("No command: the account is not in the expected form.")).toHaveLength(2);
+    expect(screen.queryByText(/vth connectors/)).toBeNull();
   });
 
   it("Deny sends export actions deny <id> --json, then lists the proposal as denied", async () => {

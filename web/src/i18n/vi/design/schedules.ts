@@ -381,7 +381,6 @@ export const schedules: Readonly<Record<string, string>> = {
   "A schedule run has one attempt: the main never starts it again. The schedule runs at its next time.":
     "Lượt chạy theo lịch chỉ có một lần thử: máy chính không bao giờ khởi chạy lại nó. Lịch chạy sẽ chạy vào lượt tới.",
   "Open job {} of {}, {}": "Mở tác vụ {} của {}, {}",
-  "Runs on": "Chạy trên",
   "Node": "Node",
   "The worker was not ready": "Worker chưa sẵn sàng",
   "Stays on this main: it pins {n} files; the limit is {n}.": "Ở lại máy chính này: nó ghim {} tệp; giới hạn là {}.",

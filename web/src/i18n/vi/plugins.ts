@@ -35,8 +35,6 @@ export const plugins: Readonly<Record<string, string>> = {
     "Khung plugin trong sandbox: đọc dữ liệu thị trường và tài khoản qua vth, chỉ đọc, không gì rời khỏi máy tính này",
   "The plugin's connection to {} is down; it tries again by itself. What it drew stays, in grey.":
     "Kết nối của plugin tới {} bị mất; nó tự thử lại. Những gì nó đã vẽ vẫn còn, màu xám.",
-  "The plugin tried to reach {}, which its manifest does not list. The sandbox stopped it. Nothing was sent.":
-    "Plugin đã cố truy cập {}, nơi manifest của nó không liệt kê. Sandbox đã chặn lại. Không có gì được gửi đi.",
   "No plugin of that name is installed on this PC. The marketplace lists the ones you can install.":
     "Máy tính này chưa cài plugin nào có tên đó. Marketplace liệt kê các plugin bạn có thể cài.",
   "The script is over 1 MB.": "Script lớn hơn 1 MB.",
@@ -135,7 +133,6 @@ export const plugins: Readonly<Record<string, string>> = {
   "A connector: the code that reaches one venue, offered where a connection is added.": "Một connector: phần code kết nối tới một sàn, chọn được ở nơi thêm kết nối.",
   "A page: a plugin with a page of its own.": "Một trang: plugin có trang riêng.",
   "Plugins come from the default repository": "Plugin lấy từ kho mặc định",
-  "and a click changes one after you review it.": "và một cú bấm chỉ đổi plugin sau khi bạn xem lại.",
   "The package did not say what it sends, or to whom.": "Gói không nói nó gửi gì, hay gửi cho ai.",
   "The package's own words, from its manifest": "Lời của chính gói, trích từ manifest của nó",
   "in your profiles folder": "trong thư mục hồ sơ của bạn",
