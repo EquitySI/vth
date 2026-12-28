@@ -107,7 +107,7 @@ async function remove(page: Page, dialog: Locator, title: string, id: string, do
   await page.getByRole("button", { name: `Remove ${id}`, exact: true }).click();
   await expect(dialog.getByText("What stops working")).toBeVisible({ timeout: 60_000 });
   await confirm(dialog, new RegExp(`^Remove ${id.replace(/[/.]/g, "\\$&")}$`), done);
-  await page.getByRole("button", { name: "Back to the list" }).first().click();
+  await page.getByRole("button", { name: "Marketplace", exact: true }).first().click();
   await expect(page.getByRole("heading", { level: 1, name: "Marketplace" })).toBeVisible();
 }
 

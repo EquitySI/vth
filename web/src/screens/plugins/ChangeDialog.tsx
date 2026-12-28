@@ -6,10 +6,13 @@ import { ErrorNotice } from "../overview/ErrorNotice";
 import { useNow } from "../shared/clock";
 import { plural } from "../shared/format";
 import {
+  BROKER_NOTE,
   NEED_TEXT,
   OWNER_NOTE,
+  REMOVES_NOTE,
   RUNS_CODE_BANNER,
   WAITING_NOTE,
+  WRITES_NOTE,
   addedText,
   canApply,
   cannotDoOf,
@@ -20,6 +23,7 @@ import {
   mainLabel,
   needsOf,
   permissionText,
+  refusedTitle,
   reviewTitle,
   secondsLeft,
   sizeText,
@@ -35,7 +39,8 @@ import {
   type Ticks,
 } from "./change";
 import { JobProgress } from "./JobProgress";
-import { ownerOf, slugOf } from "./model";
+import { familyOf, ownerOf, slugOf } from "./model";
+import { addsFact, RESTART_TEXT } from "./news";
 import { PairingBox } from "./PairingBox";
 import { pairingAt } from "./pairing";
 import { OwnerBadge } from "./parts/Badges";
@@ -58,8 +63,6 @@ export interface ChangeDialogProps {
   onTick: (need: Need, on: boolean) => void;
   onApply: () => void;
   onReviewAgain: () => void;
-  /** Open the plugin's own tab. */
-  onOpen: (id: string) => void;
   /** The command line of the change: the way when the server cannot show a pairing code. */
   cli: string;
   copied: string | null;
@@ -71,8 +74,8 @@ export interface ChangeDialogProps {
   /** When this page's pairing ends, for a package, a profile or a dataset; null for a JS plugin. */
   pairedUntil: string | null;
   /** The catalog item, for where an installed profile or dataset is listed. */
-  item?: (Pick<CatalogItem, "kind" | "id" | "tier"> & Partial<Pick<CatalogItem, "plugin_kind">>) | null | undefined;
-  /** Go to another page of the app (Open Datasets). */
+  item?: (Pick<CatalogItem, "kind" | "id" | "tier"> & Partial<Pick<CatalogItem, "plugin_kind" | "title" | "adds">>) | null | undefined;
+  /** Go to another page of the app (Open its tab, Open Datasets). */
   onGo?: ((address: string) => void) | undefined;
   /** Stop the running job; refused as too late once it installs. */
   onCancelJob?: (() => void) | undefined;
@@ -83,14 +86,14 @@ export function ChangeDialog(props: ChangeDialogProps) {
   const now = useNow();
   const { phase } = flow;
   const review = "review" in phase ? phase.review : null;
-  const title = review ? reviewTitle(review, tier) : titleOf({ action: address.action, id: address.id, tier, from: props.current, version: address.version });
+  const title = review ? reviewTitle(review, tier) : titleOf({ action: address.action, id: address.id, kind: props.item ? familyOf(props.item.kind) : null, tier, from: props.current, version: address.version });
   const tone = address.action === "remove" ? "danger" : "default";
   const expired = phase.step === "review" && isExpired(phase.review, now);
   return (
     <Dialog
       title={title}
       tone={tone}
-      size="wide"
+      size="medium"
       onClose={props.onClose}
       dismissible={isDismissible(flow)}
       note={phase.step === "review" ? <ReviewNote review={phase.review} ticks={phase.ticks} expired={expired} pairedUntil={props.pairedUntil} /> : undefined}
@@ -117,12 +120,24 @@ function Step(props: ChangeDialogProps) {
       return <PairingBox pairing={phase.pairing} cli={props.cli} copied={props.copied} onCopy={props.onCopy} onConfirm={props.onConfirmCode} />;
     case "preparing":
       return <Skeleton label="Reading the plugin from the repository" shape="detail" rows={5} slow={flow.slow} />;
-    case "error":
+    case "error": {
+      const title = refusedTitle(phase.error, props.item ? familyOf(props.item.kind) : "js");
+      if (title !== null) {
+        return (
+          <Notice tone="danger" title={title}>
+            <Stack gap={1}>
+              <Text>{phase.error.message}</Text>
+              <Text weight="medium">Nothing was changed.</Text>
+            </Stack>
+          </Notice>
+        );
+      }
       return <ErrorNotice title="The review could not be read" error={phase.error} onRetry={props.onReviewAgain} retryLabel="Review again" />;
+    }
     case "refused":
       return <Refused refusal={phase.refusal} />;
     case "job":
-      return <JobProgress review={phase.review} job={phase.job} item={props.item ?? null} tier={tier} onOpen={props.onOpen} onGo={props.onGo ?? (() => undefined)} />;
+      return <JobProgress review={phase.review} job={phase.job} item={props.item ?? null} tier={tier} onGo={props.onGo ?? (() => undefined)} />;
     default:
       return <ReviewBody review={phase.review} ticks={phase.ticks} tier={tier} item={props.item ?? null} busy={phase.step === "applying"} onTick={props.onTick} />;
   }
@@ -262,17 +277,19 @@ function ReviewBody({ review, ticks, tier, item, busy, onTick }: { review: Revie
           {OWNER_NOTE}
         </Text>
       </Stack>
-      {review.action === "remove" ? <Stops kind={review.kind} /> : <Access review={review} tier={tier} />}
+      {review.action === "remove" ? <Stops review={review} item={item} /> : <Access review={review} tier={tier} />}
     </Stack>
   );
 }
 
 function Facts({ review, tier, item }: { review: Review; tier: CatalogTier | null; item: ChangeDialogProps["item"] }) {
+  const adds = item ? addsFact(item) : null;
   return (
     <KeyValue
       columns={1}
       items={[
         { label: "Kind", value: kindText(review.kind, item) },
+        ...(adds === null || review.action === "remove" ? [] : [{ label: "Adds", value: adds }]),
         { label: "Name", value: slugOf(review.id), mono: true },
         {
           label: "Owner",
@@ -306,6 +323,13 @@ function Access({ review, tier }: { review: Review; tier: CatalogTier | null }) 
         <Stack gap={2}>
           <Heading level={3}>What it changes</Heading>
           <Text>{`The market rules your backtests read for ${review.market ?? "its market"}: sessions, lot size, fees and shorting.`}</Text>
+          {review.file === null ? null : (
+            <>
+              <Heading level={3}>It writes</Heading>
+              <ProfileFile file={review.file} />
+              <Text tone="muted">{WRITES_NOTE}</Text>
+            </>
+          )}
         </Stack>
       ) : null}
       {review.kind === "js" ? (
@@ -331,6 +355,11 @@ function Access({ review, tier }: { review: Review; tier: CatalogTier | null }) 
                 {line}
               </IconLine>
             ))}
+            {review.permissions.includes("broker.read") ? (
+              <Text size="sm" tone="muted">
+                {BROKER_NOTE}
+              </Text>
+            ) : null}
           </>
         ) : null}
       </Stack>
@@ -339,15 +368,20 @@ function Access({ review, tier }: { review: Review; tier: CatalogTier | null }) 
         <Heading level={3}>Connects to</Heading>
         {review.connect.length === 0 ? <Text>Nothing: it cannot reach the internet.</Text> : <HostChips label={`${shownName(review.id, tier)} connects to`} origins={review.connect} stacked />}
       </Stack>
-      {review.kind === "js" || review.kind === "dataset" ? (
+      {review.kind === "profile" ? null : (
         <Stack gap={2}>
           <Heading level={3}>Sends</Heading>
-          {review.sends.trim() === "" ? <Text tone="danger">The plugin did not say what it sends, or to whom.</Text> : <Quote by="The plugin's own words, from its manifest">{review.sends}</Quote>}
+          {review.sends.trim() === "" ? (
+            <Text tone="danger">{review.kind === "js" || review.kind === "dataset" ? "The plugin did not say what it sends, or to whom." : "The package did not say what it sends, or to whom."}</Text>
+          ) : (
+            <Quote by={review.kind === "js" ? "The plugin's own words, from its manifest" : review.kind === "dataset" ? "The recipe's own words, from its entry" : "The package's own words, from its manifest"}>{review.sends}</Quote>
+          )}
         </Stack>
-      ) : null}
-      {review.credentials.length > 0 ? (
+      )}
+      {review.runs_code || review.credentials.length > 0 ? (
         <Stack gap={2}>
           <Heading level={3}>Credentials it can read</Heading>
+          {review.credentials.length === 0 ? <Text>None.</Text> : null}
           {review.credentials.map((line) => (
             <IconLine key={line} icon="key" tone="muted">
               {line}
@@ -383,15 +417,36 @@ function Widened({ review, tier, tick }: { review: Review; tier: CatalogTier | n
   );
 }
 
-function Stops({ kind }: { kind: string }) {
+/** A file of the profiles folder. */
+function ProfileFile({ file }: { file: string }) {
+  return (
+    <Stack direction="row" gap={2} align="baseline" wrap>
+      <Text variant="mono" verbatim>
+        {file}
+      </Text>
+      <Text tone="muted">in your profiles folder</Text>
+    </Stack>
+  );
+}
+
+function Stops({ review, item }: { review: Review; item: ChangeDialogProps["item"] }) {
+  const file = review.kind === "profile" && item?.adds ? `${item.adds}.yaml` : null;
   return (
     <Stack gap={2}>
       <Heading level={3}>What stops working</Heading>
-      {stopsOf(kind).map((line) => (
+      {stopsOf(review.kind).map((line) => (
         <IconLine key={line} icon="close" tone="danger">
           {line}
         </IconLine>
       ))}
+      {file === null ? null : (
+        <>
+          <Heading level={3}>It deletes</Heading>
+          <ProfileFile file={file} />
+          <Text tone="muted">{REMOVES_NOTE}</Text>
+        </>
+      )}
+      {["js", "profile", "dataset"].includes(review.kind) ? null : <Text tone="muted">{RESTART_TEXT}</Text>}
     </Stack>
   );
 }

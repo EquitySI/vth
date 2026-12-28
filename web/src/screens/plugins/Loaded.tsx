@@ -122,7 +122,7 @@ export function Loaded(props: LoadedProps) {
           <Text tone="muted">{market ? "Press Refresh to read the repository again." : "Press Check for updates to read the repository again."}</Text>
         </EmptyState>
       ) : market ? (
-        <MarketBody items={all} address={address} context={context} navigate={props.navigate} onToggleYanked={props.onToggleYanked} onOpen={props.onOpen} />
+        <MarketBody items={all} address={address} context={context} fresh={props.news} navigate={props.navigate} onToggleYanked={props.onToggleYanked} onOpen={props.onOpen} />
       ) : (
         <PluginList
           label="Plugins"
@@ -154,9 +154,19 @@ function RepoLine({ listing }: { listing: CatalogListing }) {
   const checked = checkedOf(listing, useNow());
   return (
     <Stack gap={1}>
-      <Text size="sm" tone="muted">
-        Plugins come from the default repository, and a click changes one only after you review it.
-      </Text>
+      <Stack direction="row" gap={1} wrap align="baseline">
+        <Text size="sm" tone="muted">
+          Plugins come from the default repository
+        </Text>
+        {checked.repo === null ? null : (
+          <Text size="sm" variant="mono">
+            <Address address={checked.repo} />
+          </Text>
+        )}
+        <Text size="sm" tone="muted">
+          and a click changes one after you review it.
+        </Text>
+      </Stack>
       <Stack direction="row" gap={1} wrap align="baseline">
         {checked.when === null ? (
           <Text size="sm" tone="muted">

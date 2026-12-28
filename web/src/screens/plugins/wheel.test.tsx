@@ -73,6 +73,7 @@ function Harness({ api }: { api: PluginsApi }) {
       copy={() => undefined}
       address={address}
       navigate={go}
+      installed={async () => []}
       detail={
         id === null
           ? undefined

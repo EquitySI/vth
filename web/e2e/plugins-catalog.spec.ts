@@ -134,7 +134,7 @@ test("the filters are the address, and a title opens the detail with them kept",
   await row(page, "DNSE data").getByRole("link", { name: "DNSE data", exact: true }).click();
   await expect(page).toHaveURL(`${base}/plugins/marketplace?item=kimnt93/dnse-data&q=dnse&source=community`);
   await expect(page.getByRole("heading", { level: 1, name: "kimnt93/dnse-data", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Back to the list" }).first().click();
+  await page.getByRole("button", { name: "Marketplace", exact: true }).first().click();
   await expect(page).toHaveURL(`${base}/plugins/marketplace?q=dnse&source=community`);
   await page.reload();
   await expect(page.getByText("1 of 6")).toBeVisible({ timeout: 30_000 });

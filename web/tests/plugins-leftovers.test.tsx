@@ -43,6 +43,17 @@ function Harness({ api, copy }: { api: PluginsApi; copy: (text: string) => void 
 let started = Date.now();
 const where = () => screen.getByTestId("where").textContent;
 const flush = () => act(() => vi.advanceTimersByTimeAsync(0));
+/** What `query` finds once the answers that are on their way came: the clock stands still, so a slow machine changes nothing. */
+async function find(query: () => HTMLElement): Promise<HTMLElement> {
+  for (let turn = 0; turn < 50; turn += 1) {
+    try {
+      return query();
+    } catch {
+      await flush();
+    }
+  }
+  return query();
+}
 const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 function view(api: PluginsApi, at = "/plugins") {
@@ -75,7 +86,7 @@ const broken = (over: Partial<JsPluginItem> = {}): JsPluginItem => ({
 });
 
 beforeEach(() => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.useFakeTimers();
   started = Date.now();
 });
 
@@ -90,10 +101,10 @@ describe("what the page says around its list", () => {
     expect(checkedOf({ ...listing([]), checked_at: "" }, new Date(NOW))).toEqual({ when: null, repo: null, commit: "3f9a7c1" });
   });
 
-  it("says where an installed profile or dataset went, and nothing for any other kind", () => {
+  it("says where an installed profile or dataset went, and a page its own tab, and nothing for a package", () => {
     expect(addedTo(VN30)).toEqual({ text: "Added to Datasets: vn30-1d is in the list as a dataset.", address: "/research/datasets", open: "Open Datasets" });
     expect(addedTo(TIGHT)?.text).toBe("Added to Profiles: kimnt93/vn-tight is in the list as a community profile.");
-    expect(addedTo(YAHOO)).toBeNull();
+    expect(addedTo(YAHOO)).toEqual({ text: "Yahoo chart has its own tab in the left bar.", address: "/plugins/equitysi/yahoo-chart", open: "Open its tab" });
     expect(addedTo(EXEC)).toBeNull();
   });
 
@@ -104,15 +115,15 @@ describe("what the page says around its list", () => {
 
   it("shows the repository line with Checked N ago, the URL and the commit", async () => {
     view(fakeApi());
-    expect(await screen.findByText("Checked 2 h ago from")).toBeInTheDocument();
-    expect(screen.getByText("https://github.com/EquitySI/vth-community")).toBeInTheDocument();
+    expect(await find(() => screen.getByText("Checked 2 h ago from"))).toBeInTheDocument();
+    expect(screen.getAllByText("https://github.com/EquitySI/vth-community")).toHaveLength(2);
     expect(screen.getByText("at commit")).toBeInTheDocument();
     expect(screen.getByText("3f9a7c1")).toBeInTheDocument();
   });
 
   it("gives `git --version` to copy when this PC has no git", async () => {
     const { copy } = view(fakeApi({ offers: NO_GIT }));
-    const notice = (await screen.findByText(/Page plugins need git 2.43 or newer, and no git was found/)).closest("[role=status], [role=alert], section, div") as HTMLElement;
+    const notice = (await find(() => screen.getByText(/Page plugins need git 2.43 or newer, and no git was found/))).closest("[role=status], [role=alert], section, div") as HTMLElement;
     expect(notice).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Copy.*Command that shows the git version|Command that shows the git version/ }));
     expect(copy).toHaveBeenCalledExactlyOnceWith("git --version");
@@ -124,7 +135,7 @@ describe("a JS plugin that does not load", () => {
     const api = fakeApi({ catalog: listing([item({ installed: true, current: "1.1.0" }), VN30]) });
     api.installedJs.mockResolvedValue([broken()]);
     view(api);
-    const row = (await screen.findByText("Does not load")).closest("tr") as HTMLElement;
+    const row = (await find(() => screen.getByText("Does not load"))).closest("tr") as HTMLElement;
     expect(within(row).getByText("vth-plugin.json is missing")).toBeInTheDocument();
     expect(within(row).queryByText("Up to date")).toBeNull();
     fireEvent.click(within(row).getByRole("button", { name: "Install again yahoo-chart" }));
@@ -135,7 +146,7 @@ describe("a JS plugin that does not load", () => {
     const api = fakeApi({ catalog: listing([item({ installed: true, current: "1.1.0" })]) });
     api.installedJs.mockResolvedValue([broken({ status: "ok", error: null })]);
     view(api);
-    expect(await screen.findByText("Up to date")).toBeInTheDocument();
+    expect(await find(() => screen.getByText("Up to date"))).toBeInTheDocument();
     expect(screen.queryByText("Does not load")).toBeNull();
   });
 });
@@ -144,13 +155,13 @@ describe("a new version while the page is open", () => {
   it("reads the catalog again every few minutes and says which version came out, until dismissed", async () => {
     const api = fakeApi();
     view(api);
-    await screen.findByText("Yahoo chart");
+    await find(() => screen.getByText("Yahoo chart"));
     expect(api.catalog).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("A new version came out")).toBeNull();
     api.catalog.mockResolvedValue(listing([item({ latest: "1.2.0" }), VN30]));
     await tick(NEWS_POLL_MS);
     expect(api.catalog).toHaveBeenCalledTimes(2);
-    expect(await screen.findByText("A new version came out")).toBeInTheDocument();
+    expect(await find(() => screen.getByText("A new version came out"))).toBeInTheDocument();
     expect(screen.getByText("yahoo-chart 1.2.0")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText("A new version came out")).toBeNull();
@@ -160,8 +171,8 @@ describe("a new version while the page is open", () => {
 describe("the change modal on the install machine", () => {
   async function applyPackage(api: ReturnType<typeof fakeApi>) {
     view(api, `/plugins/marketplace?change=install:${EXEC.id}@0.1.0`);
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /runs code on this computer/ }));
+    const dialog = await find(() => screen.getByRole("dialog"));
+    fireEvent.click(await find(() => within(dialog).getByRole("checkbox", { name: /runs code on this computer/ })));
     fireEvent.click(within(dialog).getByRole("button", { name: /^Install exec 0\.1\.0/ }));
     await flush();
     return dialog;
@@ -173,8 +184,8 @@ describe("the change modal on the install machine", () => {
       review: (request) => prepared(request, { kind: "execution", runs_code: true, distribution: "vector-trading-exec", imports_as: "vth.community_equitysi.exec", contract_revision: 3 }),
     });
     view(api, `/plugins/marketplace?change=install:${EXEC.id}@0.1.0`);
-    const dialog = await screen.findByRole("dialog");
-    expect(await within(dialog).findByText("Distribution")).toBeInTheDocument();
+    const dialog = await find(() => screen.getByRole("dialog"));
+    expect(await find(() => within(dialog).getByText("Distribution"))).toBeInTheDocument();
     expect(within(dialog).getByText("vector-trading-exec")).toBeInTheDocument();
     expect(within(dialog).getByText("Imports as")).toBeInTheDocument();
     expect(within(dialog).getByText("vth.community_equitysi.exec")).toBeInTheDocument();
@@ -242,10 +253,11 @@ describe("the change modal on the install machine", () => {
   it("says Added to Datasets with Open Datasets once a dataset is installed", async () => {
     const api = fakeApi({ offers: ALL_CLICK, review: (request) => prepared(request, { kind: "dataset" }) });
     view(api, `/plugins/marketplace?change=install:${VN30.id}@1.0.0`);
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.click(await within(dialog).findByRole("button", { name: /^Install vn30-1d 1\.0\.0/ }));
+    const dialog = await find(() => screen.getByRole("dialog"));
+    fireEvent.click(await find(() => within(dialog).getByRole("button", { name: /^Download vn30-1d 1\.0\.0/ })));
     await flush();
     await tick(1_000);
+    expect(within(dialog).getByText("Downloaded vn30-1d 1.0.0")).toBeInTheDocument();
     expect(within(dialog).getByText("Added to Datasets: vn30-1d is in the list as a dataset.")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Open Datasets" }));
     expect(where()).toBe("/research/datasets");
@@ -255,7 +267,7 @@ describe("the change modal on the install machine", () => {
 describe("words", () => {
   it("every text of the new states has a Vietnamese entry", async () => {
     // Data of the fixtures (titles, summaries, the commit, the error the host gave, the address probe): not words.
-    const data = new Set([...listing().entries.flatMap((one) => [one.title, one.summary]), "vth-plugin.json is missing", "yahoo-chart 1.2.0"]);
+    const data = new Set([...listing().entries.flatMap((one) => [one.title, one.summary]), "vth-plugin.json is missing", "yahoo-chart 1.2.0", SHA, YAHOO.repo_url, "x-y", "x.y"]);
     const found = new Set<string>();
     const collect = () => {
       for (const text of missing(textsOf(document.body))) {
@@ -266,18 +278,18 @@ describe("words", () => {
     const api = fakeApi({ offers: NO_GIT, catalog: listing([item({ installed: true, current: "1.1.0" }), VN30]) });
     api.installedJs.mockResolvedValue([broken()]);
     view(api);
-    await screen.findByText("Does not load");
+    await find(() => screen.getByText("Does not load"));
     api.catalog.mockResolvedValue(listing([item({ installed: true, current: "1.1.0", latest: "1.2.0" }), VN30]));
     await tick(NEWS_POLL_MS);
-    await screen.findByText("A new version came out");
+    await find(() => screen.getByText("A new version came out"));
     collect();
     cleanup();
     // The modal: running, too late, the restart; a cancel; Added to Profiles.
     const pkg = fakeApi({ offers: ALL_CLICK, review: (request) => prepared(request, { kind: "execution", runs_code: true, distribution: "x-y", imports_as: "x.y", contract_revision: 1 }) });
     view(pkg, `/plugins/marketplace?change=install:${EXEC.id}@0.1.0`);
-    let dialog = await screen.findByRole("dialog");
+    let dialog = await find(() => screen.getByRole("dialog"));
     collect();
-    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /runs code on this computer/ }));
+    fireEvent.click(await find(() => within(dialog).getByRole("checkbox", { name: /runs code on this computer/ })));
     pkg.job.mockResolvedValue(running({ stage: "install", percent: 70, log: ["install: installing"] }));
     pkg.cancel.mockRejectedValue(refused("BUSY", "too_late", "x"));
     fireEvent.click(within(dialog).getByRole("button", { name: /^Install exec 0\.1\.0/ }));
@@ -293,8 +305,8 @@ describe("words", () => {
     const profile = fakeApi({ offers: ALL_CLICK, review: (request) => prepared(request, { kind: "profile" }) });
     profile.job.mockResolvedValue({ state: "cancelled", stage: "inspect", percent: 15, log: [], cancel: "closed", result: null, error: "x" });
     view(profile, `/plugins/marketplace?change=install:${TIGHT.id}@1.0.0`);
-    dialog = await screen.findByRole("dialog");
-    fireEvent.click(await within(dialog).findByRole("button", { name: /^Install kimnt93\/vn-tight 1\.0\.0/ }));
+    dialog = await find(() => screen.getByRole("dialog"));
+    fireEvent.click(await find(() => within(dialog).getByRole("button", { name: /^Install kimnt93\/vn-tight 1\.0\.0/ })));
     await flush();
     await tick(1_000);
     collect();

@@ -180,7 +180,7 @@ function dialogTexts(flow: ChangeFlow): string[] {
           onTick={() => undefined}
           onApply={() => undefined}
           onReviewAgain={() => undefined}
-          onOpen={() => undefined}
+         
           cli="vth plugins install equitysi/yahoo-chart --version 1.1.0"
           copied={null}
           onCopy={() => undefined}

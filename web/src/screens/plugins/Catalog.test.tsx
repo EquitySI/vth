@@ -161,6 +161,7 @@ function Harness({ api }: { api: PluginsApi }) {
         api={api}
         now={() => new Date().toISOString()}
         copy={() => undefined}
+        installed={async () => []}
         address={address}
         navigate={go}
         detail={

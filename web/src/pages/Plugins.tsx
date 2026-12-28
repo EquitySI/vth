@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Navigate, useLocation, useNavigate, useOutlet } from "react-router-dom";
-import { pluginsApi } from "../api/plugins";
+import { jsPluginAddress, pluginsApi } from "../api/plugins";
 import { UpdatingMark } from "../design/primitives";
 import { JsPluginsPanel } from "../plugins/JsPluginsPanel";
 import { jsPluginKeys } from "../plugins/useJsPlugins";
@@ -69,6 +69,16 @@ function PluginsPage({ pathname, search, navigate, onChanged }: { pathname: stri
                   version={address.version}
                   now={now}
                   onBack={() => navigate(pluginsAddress({ ...address, item: null, version: null, change: null }))}
+                  market={
+                    address.page === "market"
+                      ? {
+                          address,
+                          navigate,
+                          onToggleYanked: () => navigate(pluginsAddress({ ...address, yanked: !address.yanked }), { replace: true }),
+                          onOpen: (one) => navigate(jsPluginAddress(one.id)),
+                        }
+                      : undefined
+                  }
                   onVersion={(version) => navigate(pluginsAddress({ ...address, version, change: null }), { replace: true })}
                 />
               )

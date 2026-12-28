@@ -1,4 +1,4 @@
-import type { CatalogItem, CatalogListing, ChangeJobState } from "../../api/plugins";
+import { jsPluginAddress, type CatalogItem, type CatalogKind, type CatalogListing, type ChangeJobState } from "../../api/plugins";
 import { shownName } from "../../design/contract/pluginIds";
 import { formatAgo } from "../shared/format";
 import { isCommit, shortCommit } from "./model";
@@ -40,7 +40,7 @@ export function checkedOf(listing: CatalogListing, now: Date): Checked {
   };
 }
 
-/** Where an installed profile or dataset is listed, and the words that say so. */
+/** What an installed item put in the app, and the words that say so. */
 export interface AddedTo {
   text: string;
   address: string;
@@ -53,15 +53,35 @@ const PLACES = {
   profile: { place: "Profiles", address: "/research/profiles", open: "Open Profiles" },
 } as const;
 
-/** "Added to Datasets: kimnt93/vn30 is in the list as a community dataset.", and where its button goes; null for any
- * other kind. */
-export function addedTo(item: Pick<CatalogItem, "kind" | "id" | "tier"> | null): AddedTo | null {
-  if (item === null || (item.kind !== "dataset" && item.kind !== "profile")) {
+const placeOf = (kind: CatalogKind) => (kind === "dataset" || kind === "profile" ? PLACES[kind] : null);
+
+/** "Market board has its own tab in the left bar.", or "Added to Datasets: kimnt93/vn30 is in the list as a community
+ * dataset.", and where its button goes; null for a package, which has no place of its own. */
+export function addedTo(item: (Pick<CatalogItem, "kind" | "id" | "tier"> & Partial<Pick<CatalogItem, "title">>) | null): AddedTo | null {
+  if (item === null) {
     return null;
   }
-  const { place, address, open } = PLACES[item.kind];
+  if (item.kind === "js") {
+    return { text: `${item.title ?? shownName(item.id, item.tier)} has its own tab in the left bar.`, address: jsPluginAddress(item.id), open: "Open its tab" };
+  }
+  const place = placeOf(item.kind);
+  if (place === null) {
+    return null;
+  }
   const community = item.tier === "official" ? "" : "community ";
-  return { text: `Added to ${place}: ${shownName(item.id, item.tier)} is in the list as a ${community}${item.kind}.`, address, open };
+  return { text: `Added to ${place.place}: ${shownName(item.id, item.tier)} is in the list as a ${community}${item.kind}.`, address: place.address, open: place.open };
+}
+
+/** The line of a card: what installing it puts in the app; null for a package. */
+export function addsText(kind: CatalogKind): string | null {
+  const place = placeOf(kind);
+  return kind === "js" ? "Adds its own tab to the left bar" : place ? `Adds an item to ${place.place}` : null;
+}
+
+/** The same as a fact of the review, with the id the catalog says it gets there. */
+export function addsFact(item: Pick<CatalogItem, "kind"> & Partial<Pick<CatalogItem, "adds">>): string | null {
+  const place = placeOf(item.kind);
+  return item.kind === "js" ? "Its own tab in the left bar" : place ? `An item in ${place.place}${item.adds ? `: ${item.adds}` : ""}` : null;
 }
 
 /** A package change that ended asks for a restart when its result says so. */

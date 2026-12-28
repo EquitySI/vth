@@ -10,7 +10,8 @@ import { KindChip, OwnerBadge, PluginId } from "./parts/Badges";
 // repository. A row says what it is (title, shown name, the tier badge and the kind chip, the summary), what is installed, the
 // latest, how it stands, and what a click does. A plugin that changes by click has Install or Update, the version menu
 // (an older version is the roll back, Show yanked reveals the withdrawn ones) and Open, Pin and Remove; nothing changes
-// before the review's own button. A kind that does not change by click here shows its command with Copy instead.
+// before the review's own button. A kind that does not change by click here shows its command with Copy instead, and only
+// what still works (Open). A press on the row, not on one of its buttons, opens the detail as its title does.
 
 export interface PluginListProps {
   label: string;
@@ -42,6 +43,7 @@ export function PluginList(props: PluginListProps) {
     {
       key: "installed",
       header: "Installed",
+      share: 9,
       cell: (item) =>
         isBuiltIn(item) ? (
           <Text tone="muted" nowrap>
@@ -61,6 +63,7 @@ export function PluginList(props: PluginListProps) {
     {
       key: "latest",
       header: "Latest",
+      share: 10,
       cell: (item) =>
         isBuiltIn(item) ? null : (
           <Stack direction="row" gap={2} align="center" wrap>
@@ -69,10 +72,10 @@ export function PluginList(props: PluginListProps) {
           </Stack>
         ),
     },
-    { key: "status", header: "Status", cell: (item) => <Status item={item} broken={props.broken} /> },
-    { key: "actions", header: "Actions", wide: true, cell: (item) => <Actions {...props} item={item} /> },
+    { key: "status", header: "Status", share: 18, cell: (item) => <Status item={item} broken={props.broken} /> },
+    { key: "actions", header: "Actions", share: 24, cell: (item) => <Actions {...props} item={item} /> },
   ];
-  return <Table label={props.label} columns={columns} rows={props.items} rowKey={(item) => item.id} dense />;
+  return <Table label={props.label} columns={columns} rows={props.items} rowKey={(item) => item.id} dense onRowPress={props.onDetail} />;
 }
 
 function Entry({ item, cover, onDetail }: { item: CatalogItem; cover: PluginListProps["cover"]; onDetail: PluginListProps["onDetail"] }) {
@@ -124,6 +127,7 @@ function Status({ item, broken }: { item: CatalogItem; broken: PluginListProps["
 function Actions(props: PluginListProps & { item: CatalogItem }) {
   const { item } = props;
   const job = props.jobs[item.id];
+  const broken = props.broken?.has(item.id) ?? false;
   if (isBuiltIn(item)) {
     return (
       <Text size="sm" tone="muted">
@@ -136,11 +140,22 @@ function Actions(props: PluginListProps & { item: CatalogItem }) {
   }
   const offer = props.offerOf(item);
   if (!isClickable(offer)) {
-    // No change control: the command a person types, with Copy. The page says why once, above the list.
-    const line = cliLine(item, item.latest);
-    return <CopyCode label={`Install command for ${shownName(item.id, item.tier)}`} value={line} wrap copied={props.copied === line} onCopy={() => props.onCopy(line)} />;
+    // No change control: the command a person types, with Copy, when there is something to install, and Open, which still
+    // works. The page says why once, above the list.
+    const todo = primaryOf(item, broken);
+    const line = todo ? cliLine(item, todo.version) : null;
+    return (
+      <Stack gap={1}>
+        {line ? <CopyCode label={`Install command for ${shownName(item.id, item.tier)}`} value={line} wrap copied={props.copied === line} onCopy={() => props.onCopy(line)} /> : null}
+        {opens(item, broken) ? (
+          <Stack direction="row" justify="end">
+            <RowMenu {...props} changes={false} />
+          </Stack>
+        ) : null}
+      </Stack>
+    );
   }
-  const primary = primaryOf(item, props.broken?.has(item.id) ?? false);
+  const primary = primaryOf(item, broken);
   return (
     <Stack gap={1} align="start">
       <Stack direction="row" gap={2} align="center" wrap>
@@ -155,7 +170,7 @@ function Actions(props: PluginListProps & { item: CatalogItem }) {
           />
         ) : null}
         <VersionMenu {...props} />
-        {item.installed ? <RowMenu {...props} /> : null}
+        {item.installed ? <RowMenu {...props} changes /> : null}
       </Stack>
       {primary?.off ? (
         <Text size="sm" tone="muted">
@@ -176,6 +191,7 @@ function VersionMenu({ item, showYanked, onChange, onToggleYanked }: PluginListP
         id: choice.version,
         label: choice.version,
         hint: choice.hint ?? undefined,
+        struck: choice.yanked,
         checked: choice.action === null ? true : undefined,
         disabled: choice.action === null,
         detail: choice.action === "use" ? "No download" : undefined,
@@ -202,22 +218,28 @@ function VersionMenu({ item, showYanked, onChange, onToggleYanked }: PluginListP
   );
 }
 
-/** Open (a JS plugin's own tab), Pin or Unpin (one click, no review; a package, a profile or a dataset only on a
- * paired page) and Remove. */
-function RowMenu({ item, pinning, offerOf, onChange, onPin, onOpen }: PluginListProps & { item: CatalogItem }) {
-  const js = familyOf(item.kind) === "js";
+/** Whether it has a tab of its own that loads. */
+const opens = (item: CatalogItem, broken: boolean): boolean => item.installed && !broken && familyOf(item.kind) === "js";
+
+/** Open (a JS plugin's own tab, when it loads), Pin or Unpin (one click, no review; a package, a profile or a dataset only on a
+ * paired page) and Remove. A page that changes nothing by click (`changes`) keeps only Open. */
+function RowMenu({ item, broken, pinning, offerOf, changes, onChange, onPin, onOpen }: PluginListProps & { item: CatalogItem; changes: boolean }) {
   const pin = offerOf(item).state === "click";
   const groups: MenuGroup[] = [
-    ...(js ? [{ id: "open", items: [{ id: "open", label: "Open", icon: "external" as const, detail: "Its own tab" }] }] : []),
-    {
-      id: "row",
-      items: [
-        ...(pin
-          ? [{ id: "pin", label: item.pinned ? "Unpin" : "Pin", icon: "pin" as const, detail: item.pinned ? "Let it update again" : `Keep it at ${item.current ?? ""}`, disabled: pinning === item.id }]
-          : []),
-        { id: "remove", label: "Remove", icon: "trash" as const, danger: true },
-      ],
-    },
+    ...(opens(item, broken?.has(item.id) ?? false) ? [{ id: "open", items: [{ id: "open", label: "Open", icon: "external" as const, detail: "Its own tab" }] }] : []),
+    ...(changes
+      ? [
+          {
+            id: "row",
+            items: [
+              ...(pin
+                ? [{ id: "pin", label: item.pinned ? "Unpin" : "Pin", icon: "pin" as const, detail: item.pinned ? "Let it update again" : `Keep it at ${item.current ?? ""}`, disabled: pinning === item.id }]
+                : []),
+              { id: "remove", label: "Remove", icon: "trash" as const, danger: true },
+            ],
+          },
+        ]
+      : []),
   ];
   return (
     <Menu
@@ -268,7 +290,7 @@ export function Strip({ item, job, onChange, onDismissJob }: Pick<PluginListProp
     return (
       <Stack direction="row" gap={2} align="center" wrap>
         <Text tone="success" announce>
-          {doneTitle({ action: job.request.action, id: item.id, tier: item.tier, version: job.request.version })}
+          {doneTitle({ action: job.request.action, id: item.id, kind: job.kind, tier: item.tier, version: job.request.version })}
         </Text>
         <Button variant="ghost" size="sm" label="Dismiss" context={name} onPress={() => onDismissJob(item.id)} />
       </Stack>

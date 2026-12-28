@@ -386,7 +386,7 @@ describe("the dialog of a change", () => {
     const flow: ChangeFlow = { key: "k", slow: false, phase };
     const props: ChangeDialogProps = {
       flow, tier, address: { action: "install", id: ID, version: "1.1.0" }, current: null, cli: `vth plugins install ${ID} --version 1.1.0`, copied: null, pairedUntil: null,
-      item: tier ? item({ tier }) : null, onClose: none, onTick: none, onApply: none, onReviewAgain: none, onOpen: none, onCopy: none, onConfirmCode: none, onAskCode: none,
+      item: tier ? item({ tier }) : null, onClose: none, onTick: none, onApply: none, onReviewAgain: none, onCopy: none, onConfirmCode: none, onAskCode: none,
     };
     render(<LanguageProvider initial={lang}><ChangeDialog {...props} /></LanguageProvider>);
     return screen.getByRole("dialog");

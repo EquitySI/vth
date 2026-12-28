@@ -92,8 +92,24 @@ describe("the plugins page (JS plugins only)", () => {
     expect(api.catalog).toHaveBeenCalledTimes(2);
   });
 
+  it("opens the marketplace in its place while nothing is installed, and only from the plain address", async () => {
+    view(fakeApi());
+    expect(await screen.findByRole("heading", { level: 1, name: "Marketplace" })).toBeInTheDocument();
+    expect(where()).toBe("/plugins/marketplace");
+    for (const at of ["/plugins?create=1", "/plugins?show=yanked"]) {
+      cleanup();
+      view(fakeApi(), at);
+      expect(await screen.findByText("Nothing is installed yet")).toBeInTheDocument();
+      expect(where()).toBe(at);
+    }
+    cleanup();
+    view(fakeApi({ catalog: listing([{ ...YAHOO, installed: true, current: "1.1.0" }]) }));
+    expect(await screen.findByText("1 installed")).toBeInTheDocument();
+    expect(where()).toBe("/plugins");
+  });
+
   it("says nothing is installed and the repository lists no plugins on an empty catalog", async () => {
-    view(fakeApi({ catalog: listing([]) }));
+    view(fakeApi({ catalog: listing([]) }), "/plugins?create=1");
     expect(await screen.findByText("The repository lists no plugins")).toBeInTheDocument();
     expect(await screen.findByText("Nothing is installed yet")).toBeInTheDocument();
     expect(screen.getByText("Press Check for updates to read the repository again.")).toBeInTheDocument();
@@ -200,7 +216,8 @@ describe("the first line of the plugins page", () => {
   it("leaves the words and the value out without a commit, and never shows the hash of the file", async () => {
     const catalog = { ...listing(), revision: FILE_HASH };
     view(fakeApi({ catalog }));
-    expect(await screen.findByText("https://github.com/EquitySI/vth-community")).toBeInTheDocument();
+    // The sentence that says where plugins come from names it, and so does the line of the last check.
+    expect(await screen.findAllByText("https://github.com/EquitySI/vth-community")).toHaveLength(2);
     expect(screen.queryByText("at commit")).toBeNull();
     expect(document.body.textContent).not.toContain(FILE_HASH.slice(0, 7));
     expect(checkedOf(catalog, new Date()).commit).toBeNull();
@@ -209,7 +226,7 @@ describe("the first line of the plugins page", () => {
 
 describe("the create-plugin panel", () => {
   it("opens on New plugin into the address, and closes the same way", async () => {
-    view(fakeApi());
+    view(fakeApi({ catalog: listing([{ ...YAHOO, installed: true, current: "1.1.0" }]) }));
     await screen.findByText("Yahoo chart");
     expect(screen.queryByRole("heading", { name: "Create a plugin" })).toBeNull();
     const button = screen.getByRole("button", { name: "New plugin" });

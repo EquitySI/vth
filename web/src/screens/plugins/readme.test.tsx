@@ -57,6 +57,7 @@ function open(answer: (version: string) => Promise<CatalogEntryText> | CatalogEn
           api={api}
           now={() => "2026-12-15T09:00:00Z"}
           copy={() => undefined}
+          installed={async () => []}
           address={readPluginsAddress(new URLSearchParams(`item=${item.id}&version=${of}`), "/plugins")}
           navigate={() => undefined}
           detail={(context) => <Detail context={context} api={api} id={item.id} version={of} now={() => "2026-12-15T09:00:00Z"} onBack={() => undefined} onVersion={() => undefined} />}

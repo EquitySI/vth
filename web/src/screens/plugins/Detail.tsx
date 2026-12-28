@@ -4,12 +4,15 @@ import { pluginKindOf, type CatalogItem, type CatalogVersion, type PluginsApi } 
 import type { ProfileSource } from "../../api/profiles";
 import type { ProfileRow } from "../../design/contract/profiles";
 import { shownName } from "../../design/contract/pluginIds";
-import { Badge, Button, Card, Columns, EmptyState, Heading, KeyValue, Notice, Screen, Select, Skeleton, Stack, Text } from "../../design/primitives";
+import { Badge, Button, Card, Columns, EmptyState, Heading, Icon, KeyValue, Notice, ProgressBar, Screen, Select, Skeleton, Stack, Table, Text, type Column, type IconName } from "../../design/primitives";
 import { ErrorNotice } from "../overview/ErrorNotice";
 import { useResource } from "../shared/resource";
-import { permissionText } from "./change";
+import { permissionText, stripText, type Job } from "./change";
 import { entryLines, InstallMethod, type InstallLines } from "./InstallMethod";
-import { actionFor, compareVersions, familyOf, isClickable, newestFirst, ownerOf, shortCommit, slugOf, statusOf, type ItemStatus } from "./model";
+import type { PluginsAddress } from "./address";
+import { CardActions } from "./Market";
+import { actionFor, compareVersions, familyOf, hasYanked, isClickable, newestFirst, ownerOf, shortCommit, slugOf, statusOf, versionChoices, type ItemStatus, type Offer, type VersionChoice } from "./model";
+import { addedTo, addsText } from "./news";
 import { PAIR_FIRST } from "./pairing";
 import type { PluginsContext } from "./Plugins";
 import { KindChip, OwnerBadge } from "./parts/Badges";
@@ -18,6 +21,7 @@ import { Cover, ShotViewer, type ShotItem } from "./parts/Pictures";
 import { parseReadme } from "./parts/readme";
 import { placedPictures, Readme } from "./parts/Readme";
 import { ExtLink, PlainText } from "./parts/Words";
+import { Strip } from "./PluginList";
 
 // The detail of one catalog item (PLG-30, the PLG-29 design; `/plugins?item=<id>&version=<v>`). The heading is the
 // shown name with the author's title under it. The left column says what it is: the owner's badge, the kind, how it stands
@@ -25,7 +29,8 @@ import { ExtLink, PlainText } from "./parts/Words";
 // the README does not place itself; a profile's fields; how it is installed, as the command the click runs and the same
 // thing by hand; the changelog as plain text, and what it needs. The right column is the install card (one primary action
 // by state and the version) and the facts. A kind that does not change by click here says why and keeps its command;
-// nothing is a dead button.
+// nothing is a dead button. Opened from the marketplace the same page is one level (the UX-06 design): the button split
+// from its version menu in the header, the versions in a short table, and beside them what it adds to the app.
 
 export const CHANGELOG_LIMIT = 20_000;
 
@@ -41,6 +46,15 @@ export interface DetailProps {
   now: () => string;
   onBack: () => void;
   onVersion: (version: string) => void;
+  /** Opened from the marketplace: its address and where a press goes. Left out: the detail of the list. */
+  market?: MarketPlace | undefined;
+}
+
+export interface MarketPlace {
+  address: PluginsAddress;
+  navigate: (address: string, options?: { replace?: boolean }) => void;
+  onToggleYanked: () => void;
+  onOpen: (item: CatalogItem) => void;
 }
 
 /** The version the page shows: the address's, else the latest. One the item does not have shows the latest and says so. */
@@ -64,11 +78,13 @@ const LABEL = { install: "Install", update: "Update to", use: "Use", remove: "Re
 
 export function Detail(props: DetailProps) {
   const { context, id } = props;
-  const back = { label: BACK, onPress: props.onBack };
+  const label = props.market ? "Marketplace" : BACK;
+  const back = { label, onPress: props.onBack };
   if (context.catalog === null) {
+    const { error, slow, retry } = context.reading;
     return (
       <Screen title="Plugin" back={back}>
-        <Skeleton label="Loading the entry" shape="detail" rows={6} />
+        {error ? <ErrorNotice title="The entry did not load" error={error} onRetry={retry} /> : <Skeleton label="Loading the entry" shape="detail" rows={6} slow={slow} />}
       </Screen>
     );
   }
@@ -76,7 +92,7 @@ export function Detail(props: DetailProps) {
   if (item === null) {
     return (
       <Screen title="Plugin" back={back}>
-        <EmptyState title="This item is not in the catalog" icon="search" headingLevel={2} action={{ label: BACK, onPress: props.onBack }}>
+        <EmptyState title="This item is not in the catalog" icon="search" headingLevel={2} action={{ label, onPress: props.onBack }}>
           <Text tone="muted">The repository does not list it. It may have been renamed or removed.</Text>
         </EmptyState>
       </Screen>
@@ -90,7 +106,7 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
   const picked = chosenOf(item, props.version);
   const offer = context.offerOf(item);
   const name = shownName(item.id, item.tier);
-  const back = { label: BACK, onPress: props.onBack };
+  const back = { label: props.market ? "Marketplace" : BACK, onPress: props.onBack };
   if (!picked) {
     return (
       <Screen title={name} subtitle={item.title} back={back}>
@@ -102,19 +118,32 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
   }
   const { row, missing } = picked;
   const clickable = isClickable(offer);
+  const { market } = props;
   return (
-    <Screen title={name} subtitle={item.title} back={back}>
+    <Screen title={name} subtitle={item.title} back={back} aside={market ? <MarketAside context={context} item={item} offer={offer} market={market} /> : undefined}>
       <Stack gap={4}>
         {missing ? (
           <Notice tone="warning" title={`Version ${missing} is not in the catalog`}>
             {`${name} has no such version, so the latest, ${item.latest}, is shown.`}
           </Notice>
         ) : null}
+        {market && context.jobs[item.id] ? <JobStrip item={item} job={context.jobs[item.id]!} context={context} /> : null}
         <Columns
           ratio="2:1"
           // Another version is another README: the key asks for it again and drops an answer that comes late.
           main={<About key={row.version} {...props} name={name} version={row.version} lines={entryLines(item, row.version, offer)} clickable={clickable} />}
-          side={<Side {...props} row={row} clickable={clickable} pair={offer.state === "pair"} pin={offer.state === "click"} reason={"reason" in offer ? offer.reason : null} />}
+          side={
+            market ? (
+              <Stack gap={4}>
+                <Card title="What it adds" headingLevel={2}>
+                  <Adds item={item} onOpen={(to) => market.navigate(to)} />
+                </Card>
+                <Facts item={item} row={row} source />
+              </Stack>
+            ) : (
+              <Side {...props} row={row} clickable={clickable} pair={offer.state === "pair"} pin={offer.state === "click"} reason={"reason" in offer ? offer.reason : null} />
+            )
+          }
         />
       </Stack>
       {context.dialog}
@@ -123,7 +152,7 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
 }
 
 /** The left column: what one version of the item is, in the words and the pictures of its author. */
-function About({ item, context, api, now, name, version, lines, clickable }: Omit<DetailProps, "version"> & { item: CatalogItem; name: string; version: string; lines: InstallLines; clickable: boolean }) {
+function About({ item, context, api, now, name, version, lines, clickable, market }: Omit<DetailProps, "version"> & { item: CatalogItem; name: string; version: string; lines: InstallLines; clickable: boolean }) {
   const entry = useResource((signal) => api.entry(item.id, { version, signal }), { now });
   const [shot, setShot] = useState(0);
   const [open, setOpen] = useState(false);
@@ -181,24 +210,25 @@ function About({ item, context, api, now, name, version, lines, clickable }: Omi
           )}
         </Stack>
       ) : null}
+      {market ? <Versions item={item} context={context} market={market} clickable={clickable} /> : null}
       <Needs item={item} />
     </Stack>
   );
 }
 
-const STANDING_TEXT = (item: CatalogItem): Record<ItemStatus, { label: string; tone: "success" | "info" | "default" | "warning" | "danger" | "muted" }> => ({
-  built_in: { label: "Built in", tone: "default" },
+const STANDING_TEXT = (item: CatalogItem): Record<ItemStatus, { label: string; tone: "success" | "info" | "default" | "warning" | "danger" | "muted"; icon?: IconName; dot?: true }> => ({
+  built_in: { label: "Built in", tone: "muted", icon: "layers" },
   not_installed: { label: "Not installed", tone: "muted" },
-  broken: { label: "Does not load", tone: "danger" },
-  current: { label: `Installed ${item.current ?? ""}`, tone: "success" },
-  update: { label: `Update available (to ${item.latest})`, tone: "info" },
-  pinned: { label: `Pinned (at ${item.current ?? ""})`, tone: "default" },
-  yanked: { label: "Withdrawn", tone: "warning" },
+  broken: { label: "Does not load", tone: "danger", icon: "alert" },
+  current: { label: `Installed ${item.current ?? ""}`, tone: "success", dot: true },
+  update: { label: `Update available (to ${item.latest})`, tone: "info", icon: "arrowUp" },
+  pinned: { label: `Pinned (at ${item.current ?? ""})`, tone: "default", icon: "pin" },
+  yanked: { label: "Withdrawn", tone: "warning", icon: "alert" },
 });
 
 function Standing({ item, broken }: { item: CatalogItem; broken: boolean }) {
-  const { label, tone } = STANDING_TEXT(item)[statusOf(item, broken)];
-  return <Badge label={label} tone={tone} />;
+  const { label, tone, icon, dot } = STANDING_TEXT(item)[statusOf(item, broken)];
+  return <Badge label={label} tone={tone} icon={icon} dot={dot} />;
 }
 
 /** What it needs, as the catalog line copies it from the latest manifest. The copy is optional, so an empty list is
@@ -262,10 +292,7 @@ function Side(props: DetailProps & { item: CatalogItem; row: CatalogVersion; cli
                   {props.reason ?? ""}
                 </Text>
               ) : job ? (
-                <Stack gap={2} align="start">
-                  <Text announce>{job.state === "running" ? "A change of this item is running." : job.state === "succeeded" ? "The change is done." : job.state === "cancelled" ? "The change was cancelled: nothing was changed." : `The change failed: ${job.error ?? ""}`}</Text>
-                  {job.state === "running" ? null : <Button variant="ghost" size="sm" label="Dismiss" context={name} onPress={() => context.onDismissJob(item.id)} />}
-                </Stack>
+                <JobStrip item={item} job={job} context={context} />
               ) : (
                 <Stack gap={2}>
                   {action ? (
@@ -298,42 +325,174 @@ function Side(props: DetailProps & { item: CatalogItem; row: CatalogVersion; cli
           )}
         </Stack>
       </Card>
-      <Card title="Facts" headingLevel={2}>
-        <KeyValue
-          columns={1}
-          items={[
-            {
-              label: "Owner",
-              value: (
-                <Stack direction="row" gap={2} align="center" wrap>
-                  <Text variant="mono">{ownerOf(item.id) ?? ""}</Text>
-                  <OwnerBadge tier={item.tier} />
-                </Stack>
-              ),
-            },
-            { label: "License", value: item.license ?? "" },
-            { label: "Latest", value: item.latest, mono: true },
-            { label: "Installed", value: item.current ?? "Not installed", mono: item.current !== null },
-            ...(row.commit === null ? [] : [{ label: "Commit", value: shortCommit(row.commit), mono: true }]),
-            ...(item.support_url ? [{ label: "Support", value: <ExtLink address={item.support_url} label="Support" /> }] : []),
-            ...(item.tags.length > 0
-              ? [
-                  {
-                    label: "Tags",
-                    value: (
-                      <Stack direction="row" gap={1} wrap>
-                        {item.tags.map((tag) => (
-                          <Badge key={tag} label={tag} tone="muted" quiet />
-                        ))}
-                      </Stack>
-                    ),
-                  },
-                ]
-              : []),
-          ]}
-        />
-      </Card>
+      <Facts item={item} row={row} />
     </Stack>
+  );
+}
+
+/** A change of this item that runs (its step, its bar and the last line of its log, so a download says how far it is)
+ * or ended after its modal was closed. */
+function JobStrip({ item, job, context }: { item: CatalogItem; job: Job; context: PluginsContext }) {
+  if (job.state !== "running") {
+    return <Strip item={item} job={job} onChange={context.onChange} onDismissJob={context.onDismissJob} />;
+  }
+  const last = job.log?.at(-1);
+  return (
+    <Stack gap={1}>
+      <Text weight="medium" announce>
+        {stripText(job)}
+      </Text>
+      <ProgressBar label={`Progress of ${shownName(item.id, item.tier)}`} value={(job.percent ?? 0) / 100} />
+      {last ? (
+        <Text size="sm" tone="muted" verbatim>
+          {last}
+        </Text>
+      ) : null}
+    </Stack>
+  );
+}
+
+/** The one button split from the version menu, and Pin and Remove once it is installed. */
+function MarketAside({ context, item, offer, market }: { context: PluginsContext; item: CatalogItem; offer: Offer; market: MarketPlace }) {
+  const name = shownName(item.id, item.tier);
+  if (context.jobs[item.id]?.state === "running") {
+    return null;
+  }
+  return (
+    <Stack direction="row" gap={2} align="center">
+      <CardActions item={item} address={market.address} context={context} navigate={market.navigate} onToggleYanked={market.onToggleYanked} onOpen={market.onOpen} />
+      {item.installed && offer.state === "click" ? (
+        <Button variant="ghost" size="sm" label={item.pinned ? "Unpin" : "Pin"} context={name} busy={context.pinning === item.id} onPress={() => context.onPin(item, !item.pinned)} />
+      ) : null}
+      {item.installed && isClickable(offer) ? <Button variant="ghost" size="sm" label="Remove" context={name} onPress={() => context.onChange("remove", item, null)} /> : null}
+    </Stack>
+  );
+}
+
+/** What installing it puts in the app: a page's own address, or the list it is added to. */
+function Adds({ item, onOpen }: { item: CatalogItem; onOpen: (address: string) => void }) {
+  const landing = addedTo(item);
+  const line = addsText(item.kind);
+  if (item.kind === "js" && landing) {
+    return (
+      <Stack gap={2} align="start">
+        <Stack direction="row" gap={2} align="center">
+          <Icon name="monitor" size={16} />
+          <Text>{`${line ?? ""}: ${item.title}.`}</Text>
+        </Stack>
+        <Text variant="mono" size="sm" tone="muted" verbatim>
+          {landing.address}
+        </Text>
+        {item.installed ? <Button variant="secondary" size="sm" label={landing.open} context={item.title} onPress={() => onOpen(landing.address)} /> : null}
+      </Stack>
+    );
+  }
+  const text = {
+    profile: "A profile: the trading rules of a market. It is added to Profiles.",
+    dataset: "A dataset: bars you can use in a backtest. It is added to Datasets.",
+    execution: "An execution algorithm: a way to place a parent order, offered on an order and on a strategy.",
+    connector: "A connector: the code that reaches one venue, offered where a connection is added.",
+    page: "A page: a plugin with a page of its own.",
+  }[pluginKindOf(item)];
+  return (
+    <Stack gap={2} align="start">
+      <Text>{text}</Text>
+      {landing && item.installed ? <Button variant="secondary" size="sm" label={landing.open} context={item.title} onPress={() => onOpen(landing.address)} /> : null}
+    </Stack>
+  );
+}
+
+const ROW_BUTTON = { install: "Install", update: "Update", use: "Roll back", remove: "Remove" } as const;
+
+/** The word on a version's button: an older version than the installed one is a roll back. */
+export function rowButton(item: CatalogItem, choice: VersionChoice): string | null {
+  if (choice.action === null) {
+    return null;
+  }
+  const older = item.installed && item.current !== null && compareVersions(choice.version, item.current) < 0;
+  return older ? "Roll back" : ROW_BUTTON[choice.action];
+}
+
+/** The versions, newest first, each with what a click does; the withdrawn ones only when asked. */
+function Versions({ item, context, market, clickable }: { item: CatalogItem; context: PluginsContext; market: MarketPlace; clickable: boolean }) {
+  const name = shownName(item.id, item.tier);
+  const { yanked } = market.address;
+  const busy = context.jobs[item.id]?.state === "running";
+  const columns: Column<VersionChoice>[] = [
+    {
+      key: "version",
+      header: "Version",
+      primary: true,
+      cell: (row) => (
+        <Text variant="number" tone={row.yanked ? "muted" : undefined}>
+          {row.version}
+        </Text>
+      ),
+    },
+    {
+      key: "state",
+      header: "State",
+      cell: (row) => (row.hint === null ? null : <Badge label={row.hint} tone={row.yanked ? "warning" : row.version === item.current ? "success" : "default"} dot={row.version === item.current} />),
+    },
+    {
+      key: "action",
+      header: "Action",
+      cell: (row) => {
+        const label = clickable && !busy ? rowButton(item, row) : null;
+        return label && row.action ? <Button variant="secondary" size="sm" label={label} context={`${name} ${row.version}`} onPress={() => context.onChange(row.action!, item, row.version)} /> : null;
+      },
+    },
+  ];
+  return (
+    <Stack gap={2}>
+      <Stack direction="row" gap={3} align="center" justify="between">
+        <Heading level={2}>Versions</Heading>
+        {hasYanked(item) ? <Button variant="ghost" size="sm" label={yanked ? "Hide yanked" : "Show yanked"} pressed={yanked} onPress={market.onToggleYanked} /> : null}
+      </Stack>
+      <Table label={`Versions of ${name}`} columns={columns} rows={versionChoices(item, yanked)} rowKey={(row) => row.version} dense />
+    </Stack>
+  );
+}
+
+/** `source`: say who stands behind it, as the marketplace does. */
+function Facts({ item, row, source = false }: { item: CatalogItem; row: CatalogVersion; source?: boolean }) {
+  return (
+    <Card title="Facts" headingLevel={2}>
+      <KeyValue
+        columns={1}
+        items={[
+          ...(source ? [{ label: "Source", value: item.tier === "official" ? "Official - EquitySI" : `Community, by ${ownerOf(item.id) ?? ""}` }] : []),
+          {
+            label: "Owner",
+            value: (
+              <Stack direction="row" gap={2} align="center" wrap>
+                <Text variant="mono">{ownerOf(item.id) ?? ""}</Text>
+                <OwnerBadge tier={item.tier} />
+              </Stack>
+            ),
+          },
+          { label: "License", value: item.license ?? "" },
+          { label: "Latest", value: item.latest, mono: true },
+          { label: "Installed", value: item.current ?? "Not installed", mono: item.current !== null },
+          ...(row.commit === null ? [] : [{ label: "Commit", value: shortCommit(row.commit), mono: true }]),
+          ...(item.support_url ? [{ label: "Support", value: <ExtLink address={item.support_url} label="Support" /> }] : []),
+          ...(item.tags.length > 0
+            ? [
+                {
+                  label: "Tags",
+                  value: (
+                    <Stack direction="row" gap={1} wrap>
+                      {item.tags.map((tag) => (
+                        <Badge key={tag} label={tag} tone="muted" quiet />
+                      ))}
+                    </Stack>
+                  ),
+                },
+              ]
+            : []),
+        ]}
+      />
+    </Card>
   );
 }
 

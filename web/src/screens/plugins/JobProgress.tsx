@@ -7,17 +7,16 @@ import { addedTo, RESTART_TEXT } from "./news";
 
 // The job of the change modal on the install machine (UX11-20): the bar with its percent and stage, the six stages and
 // the log, as every install in place shows them. A cancel stops the job until it installs; from there it is too late.
-// Then the result: Open for a JS plugin, "Added to Datasets" or "Added to Profiles" with its button, the restart a
-// package needs, the failure with the last five lines, or the cancel that changed nothing.
+// Then the result: what it put in the app ("Yahoo chart has its own tab in the left bar.", "Added to Datasets: ...")
+// with the button that goes there, the restart a package needs, the failure with the last five lines, or the cancel that changed nothing.
 
 export interface JobProgressProps {
   review: Review;
   job: Job;
   /** The catalog item, for where an installed profile or dataset is listed. */
-  item: Pick<CatalogItem, "kind" | "id" | "tier"> | null;
+  item: (Pick<CatalogItem, "kind" | "id" | "tier"> & Partial<Pick<CatalogItem, "title">>) | null;
   /** The tier the dialog's mark shows: it names the plugin. */
   tier: CatalogTier | null;
-  onOpen: (id: string) => void;
   /** Go to another page of the app. */
   onGo: (address: string) => void;
 }
@@ -28,22 +27,22 @@ function viewOf(job: Job) {
   return job.state === "failed" ? { ...view, log: view.log.slice(-5) } : view;
 }
 
-export function JobProgress({ review, job, item, tier, onOpen, onGo }: JobProgressProps) {
+export function JobProgress({ review, job, item, tier, onGo }: JobProgressProps) {
   const { request } = job;
   const name = shownName(request.id, tier);
   const tone = job.state === "running" ? "running" : job.state === "succeeded" ? "done" : "failed";
-  const added = job.state === "succeeded" && request.action !== "remove" ? addedTo(item) : null;
+  const known = item ?? (job.kind === "js" ? { kind: "js" as const, id: request.id, tier: tier ?? ("community" as const) } : null);
+  const added = job.state === "succeeded" && request.action !== "remove" ? addedTo(known) : null;
   return (
     <Stack gap={4}>
       {job.state === "succeeded" ? (
         <Notice
           tone="success"
-          title={doneTitle({ action: request.action, id: request.id, tier, version: review.to })}
-          action={request.action === "remove" || job.kind !== "js" ? undefined : { label: "Open", onPress: () => onOpen(request.id), variant: "secondary" }}
-        />
-      ) : null}
-      {added ? (
-        <Notice tone="info" icon="check" title={added.text} action={{ label: added.open, onPress: () => onGo(added.address), variant: "secondary" }} />
+          title={doneTitle({ action: request.action, id: request.id, kind: job.kind, tier, version: review.to })}
+          action={added ? { label: added.open, onPress: () => onGo(added.address), variant: "secondary" } : undefined}
+        >
+          {added?.text}
+        </Notice>
       ) : null}
       {job.state === "succeeded" && job.restart ? (
         <Notice tone="warning" icon="refresh" title="Restart needed">
@@ -51,7 +50,7 @@ export function JobProgress({ review, job, item, tier, onOpen, onGo }: JobProgre
         </Notice>
       ) : null}
       {job.state === "failed" ? (
-        <Notice tone="danger" title={job.stage ? `Failed at: ${STAGE_TEXT[job.stage]}` : "The change failed"}>
+        <Notice tone="danger" title={job.kind === "dataset" && job.stage === "install" ? "The download failed" : job.stage ? `Failed at: ${STAGE_TEXT[job.stage]}` : "The change failed"}>
           <Stack gap={1}>
             {job.error ? <Text>{job.error}</Text> : null}
             <Text weight="medium">Nothing was changed.</Text>
