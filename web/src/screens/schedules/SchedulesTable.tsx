@@ -29,8 +29,6 @@ export interface SchedulesTableProps {
   ui: SchedulesUi;
   /** The main and its workers, for the names in Runs on; null until read, or when no schedule names a worker. */
   nodes: ScheduleNodes | null;
-  /** The list pane of a tablet: no Edit. */
-  compact: boolean;
   /** Drawn when no row is left: no schedule yet, or none that matches. */
   empty: ReactNode;
   onFilter: (change: Partial<SchedulesFilters>) => void;
@@ -82,8 +80,8 @@ function columns(props: SchedulesTableProps): DataColumn<ScheduleItem>[] {
       label: "On",
       priority: 1,
       width: 64,
-      render: (item) => (
-        <RowSwitch label={`${item.name} is on`} checked={item.enabled && item.status !== "done"} disabled={item.status === "done"} onChange={(on) => props.onToggle(item, on)} />
+      render: (item, cell) => (
+        <RowSwitch label={`${item.name} is on`} checked={item.enabled && item.status !== "done"} disabled={item.status === "done"} tab={cell.tab} onChange={(on) => props.onToggle(item, on)} />
       ),
     },
     {
@@ -169,7 +167,7 @@ export function SchedulesTable(props: SchedulesTableProps) {
             id: "verbs",
             items: [
               { id: "run", label: ui.running === scheduleKey(item) ? "Running..." : "Run now", icon: "zap", disabled: ui.running !== null || item.status === "bot-disabled" },
-              ...(props.compact ? [] : [{ id: "edit", label: "Edit", icon: "edit" as const }]),
+              { id: "edit", label: "Edit", icon: "edit" },
             ],
           },
         ]}

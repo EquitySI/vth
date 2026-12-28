@@ -1,14 +1,15 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { PluginInstalls, type PluginInstallApi } from "../../shared/PluginInstalls";
 import { useResource } from "../../shared/resource";
 import type { ConnectorVenue, ConnectorVenuesApi } from "./api";
 import { AddConnectionFlow } from "./AddConnectionFlow";
 import type { ConnectorsPart } from "./ConnectorsSwitch";
 import { ConnectorVenuesView } from "./ConnectorVenuesView";
-import { firstMissing, initialVenuesUi, type VenuesUi } from "./venues";
+import { changesOf, firstMissing, initialVenuesUi, type VenueChange, type VenuesUi } from "./venues";
 
 // The container of /live/connectors (the venues): loads them and runs the Add connection flow. The address holds the venue
 // that is being added (`?add=<venue>`; `?add=` with none chosen yet). It gets the API and the clock as props.
+// The PC sends no message when a venue changes, so the page reads the venues again while it is open and says what changed.
 // The flow itself is AddConnectionFlow, which the accounts page opens too.
 
 export interface ConnectorVenuesProps {
@@ -31,8 +32,27 @@ export const addAddress = (venue: string | null): string => (venue === null ? "/
 /** `/live/connectors?install=<plugin or venue>`: install a connector in place. */
 export const installAddress = (wanted: string): string => `/live/connectors?install=${encodeURIComponent(wanted)}`;
 
+/** How often the venues are read again while the page is open. */
+export const VENUES_REFRESH_MS = 30_000;
+
 export function ConnectorVenues({ api, now, adding, onPart, navigate, installs, installing = null }: ConnectorVenuesProps) {
-  const venues = useResource((signal) => api.venues(signal), { now, isEmpty: (rows) => rows.length === 0 });
+  const [changes, setChanges] = useState<VenueChange[]>([]);
+  /** The venues as last read, with what this page did itself: only what somebody else changed is told. */
+  const last = useRef<ConnectorVenue[]>([]);
+  const venues = useResource(
+    async (signal) => {
+      const next = await api.venues(signal);
+      if (!signal.aborted) {
+        const found = changesOf(last.current, next);
+        last.current = next;
+        if (found.length > 0) {
+          setChanges((earlier) => [...earlier.filter((change) => !found.some((one) => one.id === change.id)), ...found]);
+        }
+      }
+      return next;
+    },
+    { now, isEmpty: (rows) => rows.length === 0, refreshMs: VENUES_REFRESH_MS },
+  );
   const [ui, setUi] = useState<VenuesUi>(initialVenuesUi);
   const rows = useMemo(() => venues.state.data ?? [], [venues.state.data]);
 
@@ -50,6 +70,7 @@ export function ConnectorVenues({ api, now, adding, onPart, navigate, installs, 
   return (
     <ConnectorVenuesView
       venues={venues.state}
+      changes={changes}
       ui={ui}
       onUi={setUi}
       onPart={onPart}
@@ -78,11 +99,12 @@ export function ConnectorVenues({ api, now, adding, onPart, navigate, installs, 
           rows={rows}
           adding={adding}
           onAdding={(id) => navigate(addAddress(id), { replace: true })}
-          onMade={(_key, id) =>
-            venues.patch((list) =>
-              list.map((row) => (row.id === id ? { ...row, accounts: row.accounts + 1, readiness: row.readiness === "needs_setup" ? "ready" : row.readiness } : row)),
-            )
-          }
+          onMade={(_key, id) => {
+            const made = (list: ConnectorVenue[]): ConnectorVenue[] =>
+              list.map((row) => (row.id === id ? { ...row, accounts: row.accounts + 1, readiness: row.readiness === "needs_setup" ? "ready" : row.readiness } : row));
+            last.current = made(last.current);
+            venues.patch(made);
+          }}
           onOpenAccount={(key) => navigate(`/live/accounts?account=${encodeURIComponent(key).replaceAll("%3A", ":")}`)}
           onInstall={install}
           onInstalled={installed}

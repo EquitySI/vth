@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { NOT_PAIRED, desktopRemote, devicesApi, type DesktopRemote } from "../api/devices";
 import { isDesktop } from "../api/desktop";
-import { Notice, Screen, Stack, UpdatingMark } from "../design/primitives";
+import { Notice, Screen, Stack, UpdatingMark, useOnRemote } from "../design/primitives";
 import { DesktopRemoteCard } from "../screens/devices/DesktopRemote";
 import { Devices as DevicesScreen } from "../screens/devices/Devices";
+import { ONLY_AT_MAIN } from "../screens/devices/devices";
 import { copyText } from "../screens/workers/clipboard";
 
 const now = () => new Date().toISOString();
@@ -11,9 +12,11 @@ const now = () => new Date().toISOString();
 /** Devices (S-29, Spec 30 section 12.7): the remote server, a short link and a typed code to pair a laptop, a phone or
  * the desktop app, and the paired devices with Revoke. It reads `remote status` and `remote devices`, and runs `remote
  * pair` and `remote revoke`. In the desktop app it starts with this app's own pairing with a main (DIST-07); paired,
- * the app is a remote of that main, whose devices are managed at its own console. */
+ * the app is a remote of that main, whose devices are managed at its own console. A laptop's browser is told the same: the
+ * main refuses `remote devices` from a remote, so nothing is asked. */
 export function Devices() {
   const desktop = isDesktop();
+  const onRemote = useOnRemote();
   const [remote, setRemote] = useState<DesktopRemote | null>(null);
   useEffect(() => {
     if (desktop) {
@@ -35,6 +38,15 @@ export function Devices() {
             {`Pairing and revoking laptops, phones and desktop apps is done at ${remote.main_name ?? "the main"} itself, never from a remote.`}
           </Notice>
         </Stack>
+      </Screen>
+    );
+  }
+  if (!desktop && onRemote) {
+    return (
+      <Screen title="Devices" subtitle="Seen from a remote">
+        <Notice tone="info" icon="lock" title={ONLY_AT_MAIN}>
+          Pairing, renaming and revoking devices is done in the main's web UI on the main itself, never from a remote. The main does not send its list of devices to a remote either.
+        </Notice>
       </Screen>
     );
   }

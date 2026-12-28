@@ -1,6 +1,6 @@
 /** The reads of the workspace shell (Spec 16 section 18.1): the PC's state for the top bar, and the bots of the
  *  sidebar with their chats and schedules. Each is one `vth` command through `run`, so the browser and the desktop
- *  app share them; the shell reads nothing else, and what leaves the PC is the update check of `UpdateDialog`. */
+ *  app share them; the shell reads nothing else, and what leaves the PC is the update check (`screens/settings/updateCheck.ts`). */
 import type { Severity } from "../design/contract/alerts";
 import type { LiveAccount } from "../design/contract/overview";
 import type { ShellView, SidebarBot } from "../design/contract/workspace";

@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
 import type { PairCodeResult, RemoteDevice, RemoteStatus } from "../src/design/contract/devices";
+import { MainLinkProvider } from "../src/design/primitives";
 import { translate } from "../src/i18n/translate";
 import { vi as CATALOG } from "../src/i18n/vi";
 import { Devices } from "../src/pages/Devices";
@@ -126,6 +127,23 @@ afterEach(() => {
   cleanup();
   setTransport(null);
   vi.useRealTimers();
+});
+
+describe("Devices in a laptop's browser", () => {
+  it("says that devices are managed at the main, and asks the main nothing it refuses to a remote", async () => {
+    const state = main();
+    install(state);
+    render(
+      <MainLinkProvider why={null} remote>
+        <Devices />
+      </MainLinkProvider>,
+    );
+    await pass(50);
+    expect(screen.getByText("Only at the main's own console.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pair a new device" })).toBeNull();
+    expect(state.sent).toEqual([]);
+    expect(untranslated(document.body)).toEqual([]);
+  });
 });
 
 describe("Pair a laptop", () => {

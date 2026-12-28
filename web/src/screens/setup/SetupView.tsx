@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import type { SetupView as SetupData } from "../../design/contract/setup";
 import {
@@ -32,8 +31,6 @@ export interface SetupViewProps {
   /** The system dialogs that pick the vth file and the home folder (the desktop app opens them). */
   onBrowseCli: () => void;
   onBrowseHome: () => void;
-  /** More cards under the choice: the update check. */
-  extra?: ReactNode;
   /** Leave Setup for the workspace. */
   onOpen: () => void;
   onRetry: () => void;
@@ -63,10 +60,7 @@ export function SetupView(props: SetupViewProps) {
           onRetry={props.onRetry}
         />
       ) : (
-        <Stack gap={4}>
-          <Columns main={<Choose {...props} data={state.data} />} side={<Help />} ratio="3:2" />
-          {props.extra}
-        </Stack>
+        <Columns main={<Choose {...props} data={state.data} />} side={<Help />} ratio="3:2" />
       )}
     </Screen>
   );

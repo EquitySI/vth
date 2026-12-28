@@ -5,7 +5,7 @@ import { Badge, Button, Card, Columns, CopyCode, DenseTable, KeyValue, Menu, Not
 import { JobStateChip, LogPanel } from "../parts";
 import { useNow } from "../../shared/clock";
 import { formatAgo, formatClock, formatDateTime } from "../../shared/format";
-import { canCancel, canCheckStop, canRetry, startsText, stoppedAfterStarts, timelineOf, MAX_STARTS } from "./machine";
+import { canCancel, canCheckStop, canMarkLost, canRetry, startsText, stoppedAfterStarts, timelineOf, MAX_STARTS } from "./machine";
 import { KIND_WORD, LOST_TEXT, RAN_ON_MAIN, RETRY_WHY, chipOf, durationOf, heartbeatText, namesOf } from "./jobs";
 import { NotRetried, ScheduleOrigin, ScheduleResult, type OpenSchedule } from "./ScheduleJob";
 import { FailureNotices, ImportFailedResult, MarkLostDialog } from "./JobFailures";
@@ -116,6 +116,7 @@ function Page(props: JobDetailViewProps & { detail: JobDetail }) {
   const last = job.attempts.at(-1) ?? null;
   const cancel = canCancel(job);
   const check = canCheckStop(job);
+  const markLost = canMarkLost(job);
   const retry = canRetry(job, detail.retryable);
   const remote = detail.viewed_from.from === "remote";
   // `jobs retry` and `jobs import` run at the main's own console only: a remote is not offered them (UX11-25).
@@ -124,6 +125,7 @@ function Page(props: JobDetailViewProps & { detail: JobDetail }) {
     <Stack direction="row" gap={2}>
       {cancel ? <Button label="Cancel job" icon="stop" variant="danger" busy={props.cancelling} onPress={props.onCancel} /> : null}
       {check ? <Button label="Check again" icon="refresh" variant="secondary" mainOnly busy={props.checking} onPress={props.onCheckStop} /> : null}
+      {markLost ? <Button label="Mark as lost anyway" icon="wifiOff" variant="secondary" popup="dialog" onPress={() => props.onMarkLost?.()} /> : null}
       {retry && !onRemote ? (
         <Menu
           label="Retry"
@@ -190,7 +192,7 @@ function Page(props: JobDetailViewProps & { detail: JobDetail }) {
         {detail.schedule ? <ScheduleOrigin schedule={detail.schedule} onOpen={props.onOpenSchedule} /> : null}
         <CopyCode label="Command" value={`vth ${job.command}`} copied={local.copied === `vth ${job.command}`} onCopy={() => props.onCopy(`vth ${job.command}`)} />
         {local.failure ? <Notice tone="danger" title={local.failure} /> : null}
-        <FailureNotices detail={detail} whereName={whereName} now={now} onMarkLost={() => props.onMarkLost?.()} />
+        <FailureNotices detail={detail} whereName={whereName} now={now} />
         {local.answer === "cancelled" && job.state === "cancelled" ? <Notice tone="success" title={`Cancelled: ${whereName} confirmed the stop.`} /> : null}
         {stoppedAfterStarts(job, detail.starts) ? (
           <Notice tone="danger" title={`Started ${detail.starts?.max ?? MAX_STARTS} times and failed: stopped`}>

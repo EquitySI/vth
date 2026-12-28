@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetInstall } from "../src/api/settings";
 import { type CliEvent, type Envelope, type Transport, setTransport } from "../src/api/transport";
-import { UPDATE_KEY, type UpdateInfo as ShellUpdate } from "../src/components/UpdateDialog";
+import { UPDATE_KEY, type UpdateInfo as ShellUpdate } from "../src/screens/settings/updateCheck";
 import { pickValue } from "../src/design/primitives/testing";
 import { I18nBridge } from "../src/i18n";
 import { I18nProvider } from "../src/lib/i18n";

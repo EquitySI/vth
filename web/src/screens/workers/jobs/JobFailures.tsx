@@ -3,10 +3,10 @@ import { Button, Card, Dialog, KeyValue, Notice, Stack, Text } from "../../../de
 import { formatBytes } from "../../datasets/format";
 import { formatAgo, formatDateTime } from "../../shared/format";
 import { IMPORT_FAILED_TEXT, MARK_LOST_WHAT, SPOOLED_TEXT, STOP_SENT, STOP_UNKNOWN_TEXT, UNVERIFIABLE_NEXT, UNVERIFIABLE_TEXT } from "./jobs";
-import { canMarkLost, canRetryImport } from "./machine";
+import { canRetryImport } from "./machine";
 
 // What the main cannot confirm about a job on a worker (UX-10 W4, DIST-08): a stop sent and not confirmed (Check again
-// beside Cancel, Mark as lost anyway with its confirm), a worker that does not answer (unverifiable, then lost after the window and a
+// and Mark as lost anyway beside Cancel, the second with its confirm), a worker that does not answer (unverifiable, then lost after the window and a
 // failed stop check), a result waiting in the worker's spool, and a result that failed its hash check (Retry import).
 // Offline is never proof of stopped: nothing here says a job stopped because its worker is silent. Pure views.
 
@@ -14,10 +14,9 @@ export interface FailureNoticesProps {
   detail: JobDetail;
   whereName: string;
   now: Date;
-  onMarkLost: () => void;
 }
 
-export function FailureNotices({ detail, whereName, now, onMarkLost }: FailureNoticesProps) {
+export function FailureNotices({ detail, whereName, now }: FailureNoticesProps) {
   const { job } = detail;
   const unverifiable = job.state === "running" && Boolean(job.unverifiable_since) && job.stop === null;
   const heartbeat = detail.heartbeat_at ? new Date(detail.heartbeat_at).getTime() : null;
@@ -25,11 +24,7 @@ export function FailureNotices({ detail, whereName, now, onMarkLost }: FailureNo
   return (
     <>
       {job.stop === "stop_unknown" ? (
-        <Notice
-          tone="warning"
-          title={STOP_SENT}
-          action={canMarkLost(job) ? { label: "Mark as lost anyway", onPress: onMarkLost, variant: "secondary" } : undefined}
-        >
+        <Notice tone="warning" title={STOP_SENT}>
           {STOP_UNKNOWN_TEXT(whereName)}
         </Notice>
       ) : null}

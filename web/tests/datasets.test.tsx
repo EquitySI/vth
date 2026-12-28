@@ -280,11 +280,11 @@ describe("the four states of a row and its row menu", () => {
     expect(rowMenuOf(COMMUNITY)).toEqual(["refresh", "plugin", "export", "delete"]);
   });
 
-  it("opens the plugin of a community dataset in the marketplace", async () => {
+  it("opens the page of the plugin of a community dataset", async () => {
     open("/research/datasets", [MAJORS, COMMUNITY]);
     await menuOf("acme.vn_stock_1d");
     pick("Open its plugin");
-    await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe("/plugins/marketplace?item=acme/vn-stock"));
+    await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe("/plugins/acme/vn-stock"));
   });
 });
 

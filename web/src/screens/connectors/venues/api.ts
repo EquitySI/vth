@@ -58,6 +58,8 @@ export interface ConnectorVenue {
   missing: MissingPlugin[];
   /** The modes whose connector has no right to order: it reads the account only. */
   readsOnly: ConnectionMode[];
+  /** Its package was installed after vth started: nothing to install, and no connector until a restart. */
+  restart?: boolean | undefined;
 }
 
 /** A row of `connectors venues` (`services/connector_venues.py`). */
@@ -81,6 +83,7 @@ interface VenueWire {
   /** An older server leaves these two out. */
   missing?: { connector: string; environment: Environment; plugin: string; listed: boolean; message: string }[];
   reads_only?: Environment[];
+  restart_pending?: boolean;
 }
 
 const modeOfEnvironment = (environment: Environment): ConnectionMode => (environment === "LIVE" ? "live" : "test");
@@ -88,7 +91,9 @@ const modeOfEnvironment = (environment: Environment): ConnectionMode => (environ
 const catalogId = (plugin: string): string => plugin.replace("/", ".");
 
 const asks = (steps: readonly AuthStep[]): boolean => steps.some((step) => step.kind === "challenge");
-const NO_ACCOUNT = "No account yet: add one.";
+/** The words of a venue that needs nothing but its first connection, as the server says them. */
+export const NO_ACCOUNT = "No account yet: add one.";
+const RESTART = "Installed. Restart vth to load it.";
 const connectorOf = (connector: string, mode: ConnectionMode, fields: FieldSpec[], steps: readonly AuthStep[]): VenueConnector => ({ connector, mode, fields, asks: asks(steps) });
 const ofDescriptor = (d: Descriptor): VenueConnector => connectorOf(d.id, d.kind === "live" ? "live" : "test", d.fields, d.auth_steps);
 const testFirst = (rows: VenueConnector[]): VenueConnector[] => [...rows.filter((row) => row.mode === "test"), ...rows.filter((row) => row.mode === "live")];
@@ -107,7 +112,9 @@ export function venueOf(row: VenueWire, others: readonly Descriptor[] = []): Con
   // The row's word is about its live connector: a venue whose test connector is installed can be used, so it is not
   // "not installed" beside a working connection. What is missing is still said, and offered to install.
   const usable = row.readiness === "not_installed" && connectors.length > 0;
-  const readiness = usable ? (row.accounts > 0 ? "ready" : "needs_setup") : row.readiness;
+  // Its package was installed after vth started: there is nothing to install, and vth has to be started again.
+  const restart = row.restart_pending === true && row.readiness === "not_installed" && !usable;
+  const readiness = restart ? "needs_setup" : usable ? (row.accounts > 0 ? "ready" : "needs_setup") : row.readiness;
   return {
     id: row.venue,
     name: row.name,
@@ -116,12 +123,13 @@ export function venueOf(row: VenueWire, others: readonly Descriptor[] = []): Con
     plugin: row.tier === "community" ? row.owner : null,
     region: row.region,
     readiness,
-    detail: usable ? (readiness === "ready" ? null : NO_ACCOUNT) : row.detail,
+    detail: restart ? RESTART : usable ? (readiness === "ready" ? null : NO_ACCOUNT) : row.detail,
     package: row.package,
     accounts: row.accounts,
     connectors: testFirst(connectors),
     missing: (row.missing ?? []).map(({ connector, environment, plugin, listed, message }) => ({ mode: modeOfEnvironment(environment), connector, plugin: catalogId(plugin), listed, message })),
     readsOnly: (row.reads_only ?? []).map(modeOfEnvironment),
+    restart,
   };
 }
 

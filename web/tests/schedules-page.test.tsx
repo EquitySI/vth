@@ -248,6 +248,15 @@ describe("the schedules page", () => {
     await waitFor(() => expect(callsOf("bots", "schedules", "resume").map((call) => call.argv)).toContainEqual(["bots", "schedules", "resume", "--", "scout", "hourly-scan"]));
   });
 
+  it("is one stop of the Tab key: a switch of a row that is not current is reached with the arrow keys", async () => {
+    renderPage();
+    await screen.findByRole("table", { name: "Schedules" });
+    const stops = screen.getAllByRole("switch").map((one) => one.tabIndex);
+    expect(stops.length).toBeGreaterThan(1);
+    expect(stops.filter((tab) => tab === 0).length).toBeLessThanOrEqual(1);
+    expect(stops).toContain(-1);
+  });
+
   it("asks before it pauses every schedule and before it resumes them", async () => {
     const view = renderPage();
     await screen.findByRole("table", { name: "Schedules" });

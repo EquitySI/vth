@@ -9,7 +9,7 @@ import type { ShellFailures, ShellView, SidebarBot } from "../../design/contract
 import { useThemePref } from "../../lib/theme";
 import { useI18n } from "../../lib/i18n";
 import { SLOW_AFTER_MS, emptyState, errorState, fullState, loadingState } from "../../screens/shared/state";
-import { useUpdateCheck } from "../UpdateDialog";
+import { useUpdateCheck } from "../../screens/settings/updateCheck";
 
 // What the shell shows of the PC (Spec 16 section 18.1), each source on its own: a source that fails is `-` in the top
 // bar with the reason, and the shell never blocks on it. The reads repeat as the spec gives: the version, the paper

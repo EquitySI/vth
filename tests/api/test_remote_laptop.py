@@ -75,6 +75,12 @@ def _pair_phone(client: TestClient, app: Any) -> str:
     return str(resp.json()["token"])
 
 
+def _english(page: str) -> str:
+    """The pairing page as its English choice shows it: both languages are in the page."""
+    page = re.sub(r'<span class="vi" lang="vi">.*?</span>', "", page, flags=re.DOTALL)
+    return re.sub(r'<span class="en">(.*?)</span>', r"\1", page, flags=re.DOTALL)
+
+
 def _cookie(token: str) -> dict[str, str]:
     return {"Cookie": f"{COOKIE_NAME}={token}"}
 
@@ -167,7 +173,7 @@ def test_a_laptop_pairs_on_the_sign_in_page_and_gets_the_ui(tmp_path: Path) -> N
         assert "location" not in resp.headers
         assert "This laptop is paired with main" in resp.text
         assert "as Kim&#x27;s laptop" in resp.text
-        assert '<a class="button" href="/">Open main</a>' in resp.text
+        assert '<a class="button" href="/">Open main</a>' in _english(resp.text)
         assert token not in resp.text and "<script" not in resp.text
         attributes = [part.strip() for part in resp.headers["set-cookie"].split(";")]
         assert attributes[0] == f"{COOKIE_NAME}={token}"
@@ -516,7 +522,7 @@ def test_the_shown_fingerprint_is_the_served_certificates(tmp_path: Path) -> Non
     digest = hashlib.sha256(served or b"").hexdigest().upper()
     assert _shown_fingerprint(page) == ":".join(digest[at : at + 2] for at in range(0, 64, 2))
     assert f"https://127.0.0.1:{port}" in page
-    assert "Network</dt><dd>This computer, encrypted (TLS)" in page
+    assert "Network</dt><dd>This computer, encrypted (TLS)" in _english(page)
 
 
 def test_they_differ_sends_nothing_and_only_they_match_opens_the_form(tmp_path: Path) -> None:
@@ -524,7 +530,7 @@ def test_they_differ_sends_nothing_and_only_they_match_opens_the_form(tmp_path: 
 
     with TestClient(_app(tmp_path)) as client:
         resp = client.get("/runs", headers=PAGE)
-    page = resp.text
+    page = _english(resp.text)
     assert resp.status_code == 401
     assert [(k, resp.headers[k]) for k, _ in LAPTOP_PAGE_HEADERS] == list(LAPTOP_PAGE_HEADERS)
     assert "<script" not in page and 'src="' not in page and 'href="http' not in page
@@ -560,18 +566,20 @@ def test_pair_is_off_until_retry_after_then_a_code_pairs(tmp_path: Path) -> None
         now[0] += 61
         after = client.get("/", headers=PAGE)
         token, paired = _pair_laptop(client, app)
-    assert "1 try left" in answers[3].text and '<button type="submit">Pair' in answers[3].text
+    assert "1 try left" in answers[3].text and '<button type="submit">Pair' in _english(
+        answers[3].text
+    )
     last = answers[4]
     assert (last.status_code, last.headers["retry-after"]) == (401, "60")
     assert "Too many tries: wait 60 s" in last.text and "Pair is off for 60 s." in last.text
-    assert '<button type="submit" disabled>Pair</button>' in last.text
+    assert '<button type="submit" disabled>Pair</button>' in _english(last.text)
     assert '<meta http-equiv="refresh" content="60; url=/pair/laptop#match">' in last.text
     assert 'value="Desk &lt;b&gt;"' in last.text  # the typed name, escaped
     assert "#differ, #compare { display: none; }" in last.text  # opens on the code step
-    assert reload.status_code == 401 and "disabled>Pair</button>" in reload.text
+    assert reload.status_code == 401 and "disabled>Pair</button>" in _english(reload.text)
     assert '<meta http-equiv="refresh" content="60; url=/pair/laptop">' in reload.text
-    assert refused.status_code == 429 and "disabled>Pair</button>" in refused.text
-    assert "disabled>Pair" not in after.text and "http-equiv" not in after.text
+    assert refused.status_code == 429 and "disabled>Pair</button>" in _english(refused.text)
+    assert "disabled>Pair" not in _english(after.text) and "http-equiv" not in after.text
     assert paired.status_code == 200 and token
 
 
@@ -589,3 +597,94 @@ def test_the_pages_escape_the_main_name(tmp_path: Path) -> None:
     for text in (page, paired):
         assert "<script" not in text and "&lt;script&gt;&quot;x&quot;&lt;/script&gt;" in text
     assert "http://[fd7a:115c:a1e0::1]:8765" in page and "VPN, not encrypted" in page
+
+
+# -- the pairing page: two languages, the empty code and the wait, without a script -----------------
+
+
+def _page_texts(page: str) -> list[tuple[str, str]]:
+    """Every text of the page's body as ``(language, text)``: ``both`` is outside a language."""
+    from html.parser import HTMLParser
+
+    class Reader(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__()
+            self.stack: list[str] = []
+            self.found: list[tuple[str, str]] = []
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            if tag not in ("input", "meta"):
+                self.stack.append(dict(attrs).get("class") or tag)
+
+        def handle_endtag(self, tag: str) -> None:
+            self.stack.pop()
+
+        def handle_data(self, data: str) -> None:
+            if data.strip() and not {"style", "title"} & set(self.stack):
+                kind = next((name for name in ("en", "vi") if name in self.stack), "both")
+                self.found.append((kind, data.strip()))
+
+    reader = Reader()
+    reader.feed(page)
+    return reader.found
+
+
+def test_the_laptop_page_holds_every_text_in_vietnamese() -> None:
+    from vector_trading.server import laptop_page as page
+    from vector_trading.server import remote_access
+
+    facts = page.MainFacts("desk", "1.2.3", "https://10.0.0.2:8765", "VPN", "4f" * 32)
+    plain = page.MainFacts("desk", "1.2.3", "http://10.0.0.2:8765", "VPN", None)
+    notices = [
+        remote_access.lock_notice(42, "desk"),
+        *(
+            remote_access.refusal_notice({"kind": kind, "tries_left": left}, "desk")
+            for kind, left in (
+                ("PAIR_CODE_USED", 3),
+                ("PAIR_CODE_EXPIRED", 3),
+                ("PAIR_CODE_WRONG", 1),
+                ("PAIR_CODE_WRONG", 4),
+            )
+        ),
+    ]
+    pages = [
+        page.render_laptop_page(facts),
+        page.render_laptop_page(plain),
+        page.render_paired_page(facts, "My laptop"),
+        *(page.render_laptop_page(facts, notice=one, matched=True, locked=42) for one in notices),
+    ]
+    for text in (raw.decode("utf-8") for raw in pages):
+        assert "<script" not in text
+        assert text.count('<span class="en">') == text.count('<span class="vi" lang="vi">') > 10
+        # What is outside the two languages is a name, an address, a number or the choice itself.
+        rest = {found for kind, found in _page_texts(text) if kind == "both"}
+        rest -= {"desk", "1.2.3", facts.address, plain.address, "VPN", "operator"}
+        rest -= {"English", "Tiếng Việt", "1.", "2."}
+        assert not {found for found in rest if not re.fullmatch(r"[0-9A-F:]+", found)}, rest
+    # A notice nobody translated is shown as it is, in both languages.
+    odd = page.render_laptop_page(facts, notice=page.PageNotice("New <words>", "Never seen."))
+    assert b"<strong>New &lt;words&gt;</strong>Never seen." in odd
+
+
+def test_the_laptop_page_names_an_empty_code_and_counts_the_wait_down() -> None:
+    from vector_trading.server import laptop_page as page
+
+    facts = page.MainFacts("desk", "1.2.3", "https://10.0.0.2:8765", "VPN", "4f" * 32)
+    text = page.render_laptop_page(facts, matched=True).decode("utf-8")
+    assert "Type the 8-character code shown on the main." in text
+    assert "input:user-invalid ~ .problem { display: block; }" in text
+    assert "--wait" not in text.split("</style>")[1]
+    locked = page.render_laptop_page(facts, matched=True, locked=42).decode("utf-8")
+    assert 'style="--left: 42; --wait: 42s"' in locked
+    assert ".left::after { content: counter(left); }" in locked
+
+
+def test_the_laptop_page_uses_the_colours_of_the_web_ui() -> None:
+    from vector_trading.server import laptop_page as page
+
+    tokens = Path(__file__).parents[2] / "web" / "src" / "design" / "tokens" / "tokens.ts"
+    known = set(re.findall(r"#[0-9a-f]{6}", tokens.read_text(encoding="utf-8")))
+    facts = page.MainFacts("desk", "1.2.3", "https://10.0.0.2:8765", "VPN", None)
+    style = page.render_laptop_page(facts).decode("utf-8").split("</style>")[0]
+    used = set(re.findall(r"#[0-9a-f]{3,6}\b", style))
+    assert used and used <= known, used - known

@@ -3,6 +3,7 @@ import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createArgv, parseCreated, parseOrigins } from "../src/api/exportKeys";
 import { type Envelope, setTransport, type Transport } from "../src/api/transport";
+import type { ActingCall, ProposalRow } from "../src/design/contract/connections";
 import { I18nBridge } from "../src/i18n";
 import { TERMS } from "../src/i18n/terms";
 import { translate } from "../src/i18n/translate";
@@ -64,6 +65,8 @@ let onCreate: () => Envelope | Promise<Envelope> = () => ok(created(), "vt.expor
 let onShow: () => Envelope | Promise<Envelope> = () => showAnswer();
 let onRevoke: (argv: string[]) => Envelope | Promise<Envelope> = () => ok({ revoked: 1, ids: [ROW.id] }, "vt.export.revoke.v1");
 let listed = [ROW, OLD];
+let proposals: ProposalRow[] = [];
+let calls: ActingCall[] = [];
 let hold: Promise<void> = Promise.resolve();
 let failList = false;
 
@@ -78,8 +81,8 @@ async function answer(argv: string[]): Promise<Envelope> {
   if (path === "export keys show") return onShow();
   if (path === "export keys revoke") return onRevoke(argv);
   if (path === "export act list") return ok({ grants: [] }, "vt.export.act.grants.v1");
-  if (path === "export actions list") return ok({ proposals: [] }, "vt.export.actions.v1");
-  if (path === "export actions log") return ok({ calls: [] }, "vt.export.actions.log.v1");
+  if (path === "export actions list") return ok({ proposals }, "vt.export.actions.v1");
+  if (path === "export actions log") return ok({ calls }, "vt.export.actions.log.v1");
   return fail("USAGE", "unknown");
 }
 
@@ -135,6 +138,8 @@ beforeEach(() => {
   onShow = () => showAnswer();
   onRevoke = () => ok({ revoked: 1, ids: [ROW.id] }, "vt.export.revoke.v1");
   listed = [ROW, OLD];
+  proposals = [];
+  calls = [];
   hold = Promise.resolve();
   failList = false;
   localStorage.clear();
@@ -545,6 +550,45 @@ function missing(texts: readonly string[]): string[] {
   };
   return texts.filter((text) => !exempt(text) && translate(text, "vi") === text).sort();
 }
+
+const PROPOSAL: ProposalRow = {
+  id: "p_5a6b7c8d9e", key_id: ROW.id, key_name: "dashboard", grant_id: "g_1", account: "fake:main", action: "order", symbol: "BTC", qty: "0.01", limit_price: "50000", tif: "GTC",
+  order_value: "500", quote: "USDT", target: null, state: "SENT", created_at: "2026-11-30T08:00:00Z", expires_at: "2026-11-30T08:05:00Z", decided_at: "2026-11-30T08:01:00Z", decided_by: "terminal", outcome: null,
+};
+const REFUSED: ProposalRow = { ...PROPOSAL, id: "p_0f1e2d3c4b", state: "FAILED", outcome: { code: "REJECTED", message: "the balance is too small" } };
+const CALL: ActingCall = { seq: 1, at: "2026-11-30T08:00:00Z", key_id: ROW.id, key_name: "dashboard", tool: "propose_order", proposal_id: PROPOSAL.id, result: "ok", peer: "127.0.0.1" };
+
+describe("the tables of what the keys did", () => {
+  it("counts the earlier proposals, lets a person choose the columns, and opens one with all its facts", async () => {
+    proposals = [PROPOSAL, REFUSED];
+    setup("en", "/connections?view=export&tab=acting");
+    const table = await screen.findByRole("table", { name: "Earlier proposals" });
+    expect(screen.getAllByText("2 proposals").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: /Columns/ })).toBeInTheDocument();
+    fireEvent.click(within(table).getAllByRole("button", { name: `Open proposal ${REFUSED.id}` })[0]!);
+    const dialog = await dialogOf(`Proposal ${REFUSED.id}`);
+    expect(dialog).toHaveTextContent("the balance is too small");
+    expect(missing(textsOf(document.body)).filter((text) => !ACTING_DATA.test(text))).toEqual([]);
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("draws the log as a table with its count below", async () => {
+    calls = [CALL, { ...CALL, seq: 2, result: "GRANT_LIMIT" }];
+    setup("en", "/connections?view=export&tab=activity");
+    expect(await screen.findByText("2 rows")).toBeInTheDocument();
+    expect(missing(textsOf(document.body)).filter((text) => !ACTING_DATA.test(text))).toEqual([]);
+  });
+
+  it("draws the clients of a key as a table with their count below", async () => {
+    setup();
+    fireEvent.click(await screen.findByRole("button", { name: /Clients of dashboard/ }));
+    expect(await screen.findByText("1 row")).toBeInTheDocument();
+  });
+});
+
+/** The PC's own data in the acting tabs: an account, an order, a tool, an error code and its words. */
+const ACTING_DATA = /fake:main|p_[0-9a-f]{10}$|^propose_order$|^GRANT_LIMIT$|^REJECTED|the balance is too small/;
 
 describe("words", () => {
   it("every text of the keys tab and its dialogs has a Vietnamese entry", async () => {

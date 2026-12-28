@@ -8,7 +8,6 @@ import {
   type SchedulesFilters,
   type TriggerInput,
 } from "../../design/contract/schedules";
-import { ListDetail, PaneProvider, useDevice } from "../../design/primitives";
 import { toErrorView, useResource } from "../shared/resource";
 import { RunsView, DEFAULT_RUNS_FILTERS, type RunsFilters } from "./RunsView";
 import { ScheduleDetail } from "./ScheduleDetail";
@@ -95,7 +94,6 @@ export function Runs({ api, nodes, now, navigate, filters = DEFAULT_RUNS_FILTERS
 }
 
 export function Schedules({ api, nodes, now, navigate, selected, filters = NO_SCHEDULE_FILTERS, onFilter, timezone = "UTC" }: SchedulesProps) {
-  const { platform, widthClass } = useDevice();
   const [state, dispatch] = useReducer(schedulesReducer, initialSchedulesUi);
   // The filters are the address's, not the reducer's.
   const ui = { ...state, filters };
@@ -281,73 +279,62 @@ export function Schedules({ api, nodes, now, navigate, selected, filters = NO_SC
     onClose: () => dispatch({ type: "closeForm" }),
   };
 
-  const view = (compact: boolean) => (
-    <SchedulesView
-      state={list.state}
-      ui={ui}
-      changes={changes}
-      compact={compact}
-      active={openKey}
-      harnesses={harnesses}
-      nodes={known}
-      onRetry={list.retry}
-      onFilter={(change) => {
-        dispatch({ type: "filter", change: {} });
-        onFilter?.(change);
+  if (!open) {
+    return (
+      <SchedulesView
+        state={list.state}
+        ui={ui}
+        changes={changes}
+        harnesses={harnesses}
+        nodes={known}
+        onRetry={list.retry}
+        onFilter={(change) => {
+          dispatch({ type: "filter", change: {} });
+          onFilter?.(change);
+        }}
+        onClearFilters={() => {
+          dispatch({ type: "filter", change: {} });
+          onFilter?.(NO_SCHEDULE_FILTERS);
+        }}
+        onOpen={(item) => navigate(scheduleAddress(item.bot_id, item.id))}
+        onView={(next) => navigate(next === "runs" ? runsAddress(DEFAULT_RUNS_FILTERS) : LIST)}
+        onToggle={toggle}
+        onRun={runNow}
+        onEdit={(item) => api.show(item.bot_id, item.id).then(edit, (error: unknown) => dispatch({ type: "refused", error: toErrorView(error) }))}
+        onAskPauseAll={() => dispatch({ type: "ask", confirm: { kind: "pause-all" } })}
+        onAskResumeAll={() => dispatch({ type: "ask", confirm: { kind: "resume-all" } })}
+        onConfirm={() => pauseAll(ui.confirm?.kind === "pause-all" ? "pause" : "resume")}
+        onCancel={() => dispatch({ type: "cancel" })}
+        onDismiss={() => dispatch({ type: "dismiss" })}
+        onNew={() => {
+          loadHarnesses();
+          dispatch({ type: "openForm", form: emptyForm(filters.bot ?? "", timezone) });
+        }}
+        form={form}
+      />
+    );
+  }
+
+  return (
+    <ScheduleDetail
+      key={`${openKey}:${saved}`}
+      api={api}
+      nodes={nodes}
+      now={now}
+      bot={open.bot}
+      id={open.id}
+      form={ui.form ? <ScheduleForm form={ui.form} bots={list.state.data?.bots ?? []} harnesses={harnesses} {...form} /> : null}
+      refreshToken={seen}
+      onBack={() => navigate(LIST)}
+      onChanged={upsert}
+      onDeleted={() => {
+        refresh();
+        navigate(LIST);
       }}
-      onClearFilters={() => {
-        dispatch({ type: "filter", change: {} });
-        onFilter?.(NO_SCHEDULE_FILTERS);
-      }}
-      onMore={() => dispatch({ type: "more" })}
-      onOpen={(item) => navigate(scheduleAddress(item.bot_id, item.id))}
-      onView={(next) => navigate(next === "runs" ? runsAddress(DEFAULT_RUNS_FILTERS) : LIST)}
-      onToggle={toggle}
-      onRun={runNow}
-      onEdit={(item) => api.show(item.bot_id, item.id).then(edit, (error: unknown) => dispatch({ type: "refused", error: toErrorView(error) }))}
-      onAskPauseAll={() => dispatch({ type: "ask", confirm: { kind: "pause-all" } })}
-      onAskResumeAll={() => dispatch({ type: "ask", confirm: { kind: "resume-all" } })}
-      onConfirm={() => pauseAll(ui.confirm?.kind === "pause-all" ? "pause" : "resume")}
-      onCancel={() => dispatch({ type: "cancel" })}
-      onDismiss={() => dispatch({ type: "dismiss" })}
-      onNew={() => {
-        loadHarnesses();
-        dispatch({ type: "openForm", form: emptyForm(filters.bot ?? "", timezone) });
-      }}
-      form={form}
+      onEdit={edit}
+      onOpenSession={(sessionId) => navigate(chatAddress(sessionId))}
+      onOpenNode={(node) => navigate(workerAddress(node))}
+      onOpenJob={(job) => navigate(jobPage(job))}
     />
   );
-
-  const detail = (back: boolean) =>
-    open ? (
-      <ScheduleDetail
-        key={`${openKey}:${saved}`}
-        api={api}
-        nodes={nodes}
-        now={now}
-        bot={open.bot}
-        id={open.id}
-        form={ui.form && platform === "pc" ? <ScheduleForm form={ui.form} bots={list.state.data?.bots ?? []} harnesses={harnesses} {...form} /> : null}
-        confirmRun={platform === "app"}
-        refreshToken={seen}
-        onBack={back ? () => navigate(LIST) : undefined}
-        onChanged={upsert}
-        onDeleted={() => {
-          refresh();
-          navigate(LIST);
-        }}
-        onEdit={edit}
-        onOpenSession={(sessionId) => navigate(chatAddress(sessionId))}
-        onOpenNode={(node) => navigate(workerAddress(node))}
-        onOpenJob={(job) => navigate(jobPage(job))}
-      />
-    ) : undefined;
-
-  if (!open) {
-    return view(false);
-  }
-  if (platform === "pc" || widthClass === "phone") {
-    return detail(true);
-  }
-  return <ListDetail widthClass={widthClass} list={<PaneProvider focused={false}>{view(true)}</PaneProvider>} detail={detail(false)} />;
 }

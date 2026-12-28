@@ -1,33 +1,21 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import type { RunStatus, ScheduleItem, SchedulesFilters, SchedulesView as SchedulesData } from "../../design/contract/schedules";
 import {
-  Badge,
   Button,
-  ChoiceSheet,
   Dialog,
-  Dot,
   EmptyState,
-  FloatingBar,
-  GroupList,
   Notice,
-  Parts,
-  RowSwitch,
   Screen,
   Skeleton,
-  Stack,
   Text,
-  useDevice,
-  type DotTone,
-  type GroupRow,
 } from "../../design/primitives";
-import { formatCount } from "../shared/format";
-import { RUN_LABEL, STATUS_LABEL, nextText, zoneOf } from "./format";
+import { RUN_LABEL } from "./format";
 import type { ScheduleNodes } from "./node";
 import { ScheduleViews } from "./RunsView";
 import { ScheduleForm, type ScheduleFormProps } from "./ScheduleForm";
-import { SchedulesTable, scheduleKey as keyOf } from "./SchedulesTable";
-import { PAGE, countsText, isFiltered, type SchedulesUi } from "./schedules";
+import { SchedulesTable } from "./SchedulesTable";
+import { countsText, isFiltered, type SchedulesUi } from "./schedules";
 
 // S-23: the schedules of every bot (Spec 16 section 18.23, Spec 32 section 12.5): when each runs, whether it is on,
 // what it did lately. A schedule is a trigger for a chat: each run opens a new one. Anyone can look, pause, resume
@@ -47,17 +35,12 @@ export interface SchedulesViewProps {
   ui: SchedulesUi;
   /** Runs that started or ended while the page was open: said in words above the list and announced. */
   changes?: readonly ScheduleChange[] | undefined;
-  /** The list pane of a tablet: no actions in the header. */
-  compact?: boolean | undefined;
-  /** The key (`<bot>:<id>`) of the open schedule: its row says Open. */
-  active?: string | undefined;
   harnesses: readonly string[];
   /** The main and its workers; null until read, or when no schedule names a worker. */
   nodes: ScheduleNodes | null;
   onRetry: () => void;
   onFilter: (change: Partial<SchedulesFilters>) => void;
   onClearFilters: () => void;
-  onMore: () => void;
   onOpen: (item: ScheduleItem) => void;
   onAskPauseAll: () => void;
   onAskResumeAll: () => void;
@@ -72,96 +55,33 @@ export interface SchedulesViewProps {
   form: Pick<ScheduleFormProps, "onField" | "onSave" | "onClose">;
 }
 
-const STATUS_FILTERS: { value: SchedulesFilters["status"]; label: string }[] = [
-  { value: "all", label: "All states" },
-  { value: "active", label: STATUS_LABEL.active },
-  { value: "paused", label: STATUS_LABEL.paused },
-  { value: "done", label: STATUS_LABEL.done },
-  { value: "bot-disabled", label: STATUS_LABEL["bot-disabled"] },
-  { value: "scheduler-paused", label: STATUS_LABEL["scheduler-paused"] },
-];
-
-const DOT: Record<ScheduleItem["status"], DotTone> = { active: "success", paused: "warning", done: "muted", "bot-disabled": "muted", "scheduler-paused": "warning" };
-
-/** The app lists a schedule as a grouped row: its state, who runs it and when, and a switch that pauses and resumes
- * it, as the PC's row has. */
-function rowOf(item: ScheduleItem, props: SchedulesViewProps): GroupRow {
-  const key = keyOf(item);
-  const zone = zoneOf(item.trigger);
-  return {
-    id: key,
-    title: item.name,
-    muted: item.status === "paused" || item.status === "done",
-    wrap: true,
-    second: <Parts items={[<Dot key="state" tone={DOT[item.status]} label={STATUS_LABEL[item.status]} />, item.bot_name, `${item.trigger_text}${zone ? ` (${zone})` : ""}`]} />,
-    meta: (
-      <Parts
-        items={[
-          key === props.active ? <Badge key="open" label="Open" tone="info" /> : null,
-          item.last_run ? `Last: ${RUN_LABEL[item.last_run.status]}` : null,
-          <Parts key="next" separator=" " items={["Next:", nextText(item)]} />,
-        ]}
-      />
-    ),
-    current: key === props.active,
-    onPress: () => props.onOpen(item),
-    openLabel: `Open ${item.name}`,
-    action: <RowSwitch label={`${item.name} is on`} checked={item.enabled && item.status !== "done"} disabled={item.status === "done"} onChange={(on) => props.onToggle(item, on)} />,
-  };
-}
-
-function Banner({ data, pc, onAskResumeAll }: { data: SchedulesData; pc: boolean; onAskResumeAll: () => void }) {
+function Banner({ data, onAskResumeAll }: { data: SchedulesData; onAskResumeAll: () => void }) {
   if (!data.scheduler.enabled) {
     return (
       <Notice
         tone="warning"
-        title={pc ? "All schedules are paused." : "All schedules are paused on the PC."}
-        action={pc ? { label: "Resume all", onPress: onAskResumeAll } : undefined}
+        title="All schedules are paused."
+        action={{ label: "Resume all", onPress: onAskResumeAll }}
       >
-        {pc ? "Nothing fires until you resume." : "Resume them on the PC. Nothing fires until then."}
+        Nothing fires until you resume.
       </Notice>
     );
   }
   if (!data.scheduler.running) {
     return (
-      <Notice tone="warning" title={pc ? "No scheduler is running, so schedules do not fire." : "No scheduler is running on the PC, so schedules do not fire."}>
-        {pc ? "Start vth serve or run vth bots schedules daemon on this computer." : "Start it on the PC."}
+      <Notice tone="warning" title="No scheduler is running, so schedules do not fire.">
+        Start vth serve or run vth bots schedules daemon on this computer.
       </Notice>
     );
   }
   return null;
 }
 
-/** The app's filters, in a sheet. */
-function FilterSheet({ data, ui, onFilter, onClear, onClose }: { data: SchedulesData; ui: SchedulesUi; onFilter: SchedulesViewProps["onFilter"]; onClear: () => void; onClose: () => void }) {
-  const { filters } = ui;
-  return (
-    <ChoiceSheet
-      title="Filter the schedules"
-      onClose={onClose}
-      clear={isFiltered(filters) ? onClear : undefined}
-      fields={[
-        {
-          id: "bot",
-          label: "Agent",
-          value: filters.bot ?? "",
-          options: [{ value: "", label: "All agents" }, ...data.bots.map((bot) => ({ value: bot.id, label: bot.name }))],
-          onChange: (value) => onFilter({ bot: value === "" ? null : value }),
-        },
-        { id: "status", label: "State", value: filters.status, options: STATUS_FILTERS, onChange: (value) => onFilter({ status: value as SchedulesFilters["status"] }) },
-      ]}
-    />
-  );
-}
-
 export function SchedulesView(props: SchedulesViewProps) {
-  const { state, ui, changes = [], compact = false, onRetry } = props;
-  const { platform } = useDevice();
-  const pc = platform === "pc";
-  const [filtering, setFiltering] = useState(false);
+  const { state, ui, changes = [], onRetry } = props;
   const data = state.data;
-  const tabbed = (children: ReactNode) => (compact ? children : <ScheduleViews view="list" onView={props.onView}>{children}</ScheduleViews>);
-  const aside = compact ? undefined : pc ? (
+  const tabbed = (children: ReactNode) => <ScheduleViews view="list" onView={props.onView}>{children}</ScheduleViews>;
+  const aside = (
     <>
       {data ? (
         data.scheduler.enabled ? (
@@ -172,7 +92,7 @@ export function SchedulesView(props: SchedulesViewProps) {
       ) : null}
       <Button icon="plus" variant="primary" label="New schedule" popup="dialog" onPress={props.onNew} />
     </>
-  ) : undefined;
+  );
   if (state.status === "loading") {
     return (
       <Screen title="Schedules" large views aside={aside}>
@@ -191,24 +111,22 @@ export function SchedulesView(props: SchedulesViewProps) {
       </Screen>
     );
   }
-  const shown = data.items.slice(0, ui.limit);
   const filtered = isFiltered(ui.filters);
   const nothing =
     data.items.length === 0 && !filtered ? (
       <EmptyState icon="calendar" title="No schedules yet">
-        {pc ? "Create one with New schedule, or ask the chief of staff in chat." : "Create schedules on the PC, or ask the chief of staff in chat."}
+        Create one with New schedule, or ask the chief of staff in chat.
       </EmptyState>
     ) : (
       <EmptyState icon="filter" title="No schedule matches the filters" action={{ label: "Clear filters", onPress: props.onClearFilters, variant: "secondary" }}>
         <Text tone="muted">Change the agent or the state.</Text>
       </EmptyState>
     );
-  const list = pc ? (
+  const list = (
     <SchedulesTable
       data={data}
       ui={ui}
       nodes={props.nodes}
-      compact={compact}
       empty={nothing}
       onFilter={props.onFilter}
       onClearFilters={props.onClearFilters}
@@ -217,29 +135,15 @@ export function SchedulesView(props: SchedulesViewProps) {
       onRun={props.onRun}
       onEdit={props.onEdit}
     />
-  ) : (
-    <Stack gap={4}>
-      {data.items.length === 0 ? nothing : <GroupList label="Schedules" rows={shown.map((item) => rowOf(item, props))} />}
-      {data.items.length > shown.length ? (
-        <Stack direction="row" gap={3} align="center" wrap>
-          <Text tone="muted" announce>{`Showing ${formatCount(shown.length)} of ${formatCount(data.items.length)} schedules`}</Text>
-          <Button variant="secondary" label={`Show ${Math.min(PAGE, data.items.length - shown.length)} more`} onPress={props.onMore} />
-        </Stack>
-      ) : null}
-    </Stack>
   );
-  const dock =
-    !pc && (data.items.length > 0 || filtered) ? (
-      <FloatingBar filter={{ label: "Filter the schedules", on: filtered, onPress: () => setFiltering(true) }} />
-    ) : undefined;
   return (
-    <Screen title="Schedules" large views subtitle={countsText(data.items)} aside={aside} dock={dock}>
+    <Screen title="Schedules" large views subtitle={countsText(data.items)} aside={aside}>
       {state.stale && state.error ? (
         <Notice tone="warning" title="The schedules could not be refreshed" action={{ label: "Try again", onPress: onRetry }}>
           {state.error.message}
         </Notice>
       ) : null}
-      <Banner data={data} pc={pc} onAskResumeAll={props.onAskResumeAll} />
+      <Banner data={data} onAskResumeAll={props.onAskResumeAll} />
       {ui.refusal ? (
         <Notice tone="danger" title="The PC refused" action={{ label: "Dismiss", onPress: props.onDismiss }}>
           {ui.refusal.message}
@@ -256,11 +160,6 @@ export function SchedulesView(props: SchedulesViewProps) {
         </Notice>
       ))}
       {tabbed(list)}
-      {pc ? null : (
-        <Text size="sm" tone="muted">
-          Add, edit and delete schedules on the PC.
-        </Text>
-      )}
       {ui.confirm?.kind === "pause-all" ? (
         <Dialog
           title="Pause every schedule?"
@@ -291,8 +190,7 @@ export function SchedulesView(props: SchedulesViewProps) {
           <Text>Fire times missed while paused follow each schedule's missed-run rule.</Text>
         </Dialog>
       ) : null}
-      {filtering && !pc ? <FilterSheet data={data} ui={ui} onFilter={props.onFilter} onClear={props.onClearFilters} onClose={() => setFiltering(false)} /> : null}
-      {ui.form && pc ? (
+      {ui.form ? (
         <ScheduleForm
           form={ui.form}
           bots={data.bots}

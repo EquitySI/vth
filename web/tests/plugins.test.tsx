@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -111,6 +111,53 @@ describe("the Plugins page", () => {
     expect(prepare?.[1]?.headers).toMatchObject({ "X-Requested-By": "vth-ui", "Content-Type": "application/json" });
     expect(prepare?.[1]?.credentials).toBe("same-origin");
     expect(server.calls.some((call) => call.includes("/changes/apply"))).toBe(false);
+  });
+});
+
+describe("a plugin's own address", () => {
+  function plugin(at: string) {
+    const router = createMemoryRouter(systemRoutes, { initialEntries: [at] });
+    render(
+      <I18nProvider>
+        <I18nBridge>
+          <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+            <RouterProvider router={router} />
+          </QueryClientProvider>
+        </I18nBridge>
+      </I18nProvider>,
+    );
+    return router;
+  }
+
+  it("shows a dataset plugin's detail there", async () => {
+    const router = plugin("/plugins/equitysi/vn30-1d");
+    expect(await screen.findByRole("heading", { name: "vn30-1d" })).toBeInTheDocument();
+    expect(server.calls).toContain("GET /api/v1/plugins/catalog?kind=all");
+    expect(router.state.location.pathname).toBe("/plugins/equitysi/vn30-1d");
+    expect(screen.queryByText(/is not installed/)).toBeNull();
+  });
+
+  it("keeps a change on the plugin's own address", async () => {
+    serve({ offers: PAIRED });
+    const router = plugin("/plugins/equitysi/vn30-1d?change=install:equitysi/vn30-1d@1.0.0");
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getAllByRole("button", { name: /^(Close|Cancel)$/ })[0]!);
+    await flush();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(router.state.location.pathname + router.state.location.search).toBe("/plugins/equitysi/vn30-1d");
+  });
+
+  it("finds a package by its owner and name, whose id in the catalog has a dot", async () => {
+    plugin("/plugins/equitysi/exec");
+    expect(await screen.findByRole("heading", { name: "exec" })).toBeInTheDocument();
+  });
+
+  it("says a page plugin that is not here is not installed, and the same of an id nobody knows", async () => {
+    plugin("/plugins/equitysi/yahoo-chart");
+    expect(await screen.findByText(/not installed/i)).toBeInTheDocument();
+    cleanup();
+    plugin("/plugins/nobody/nothing");
+    expect(await screen.findByText(/not installed/i)).toBeInTheDocument();
   });
 });
 

@@ -6,7 +6,7 @@ import { initialDetailUi } from "./ScheduleDetailView";
 // request waits, and the answer that refused. Pure, so the gallery draws a state with it and a test checks it.
 
 export type DetailAction =
-  | { type: "ask"; confirm: "delete" | "run" }
+  | { type: "ask"; confirm: "delete" }
   | { type: "range"; range: RunRange }
   | { type: "more" }
   | { type: "cancel" }

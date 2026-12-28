@@ -1,4 +1,4 @@
-import type { ConnectionsView, CreatedKey, ExportKeyRow } from "../../design/contract/connections";
+import type { ConnectionsView, CreatedKey, ExportKeyRow, KeyUse } from "../../design/contract/connections";
 import {
   Badge,
   Button,
@@ -10,7 +10,9 @@ import {
   Select,
   Skeleton,
   Stack,
-  Table,
+  CellText,
+  DataTable,
+  type DataColumn,
   Text,
   TextField,
 } from "../../design/primitives";
@@ -372,6 +374,17 @@ function RevokeGrantsDialog({ data, busy, actions }: { data: ConnectionsView; bu
 
 // -------------------------------------------------------------------------------------------- the clients
 
+function usesColumns(now: Date): DataColumn<KeyUse>[] {
+  return [
+    { id: "address", label: "Address", priority: 1, width: 140, primary: true, render: (use) => <CellText mono>{use.ip}</CellText> },
+    { id: "origin", label: "Origin", priority: 1, minWidth: 160, render: (use) => <CellText>{use.origin === "" ? "None" : use.origin}</CellText> },
+    { id: "agent", label: "Program", priority: 3, minWidth: 160, render: (use) => <CellText>{use.user_agent}</CellText> },
+    { id: "route", label: "Route", priority: 3, width: 160, render: (use) => <CellText mono>{use.route}</CellText> },
+    { id: "last", label: "Last seen", priority: 1, width: 120, render: (use) => <CellText>{formatAgo(use.last_seen, now)}</CellText> },
+    { id: "count", label: "Uses", align: "end", priority: 1, width: 80, render: (use) => <CellText number>{formatCount(use.count)}</CellText> },
+  ];
+}
+
 function ClientsDialog({
   data,
   keyRow,
@@ -411,19 +424,12 @@ function ClientsDialog({
         ) : keyRow.uses.length === 0 ? (
           <Text tone="muted">Nothing has used this key yet.</Text>
         ) : (
-          <Table
+          <DataTable
             label={`Clients that used ${keyRow.name}`}
-            dense
+            columns={usesColumns(now)}
             rows={keyRow.uses}
             rowKey={(use) => `${use.ip}|${use.origin}|${use.user_agent}|${use.route}`}
-            columns={[
-              { key: "address", header: "Address", primary: true, cell: (use) => <Text variant="mono">{use.ip}</Text> },
-              { key: "origin", header: "Origin", cell: (use) => (use.origin === "" ? "None" : use.origin) },
-              { key: "agent", header: "Program", optional: true, cell: (use) => use.user_agent },
-              { key: "route", header: "Route", optional: true, cell: (use) => <Text variant="mono">{use.route}</Text> },
-              { key: "last", header: "Last seen", cell: (use) => formatAgo(use.last_seen, now) },
-              { key: "count", header: "Uses", align: "end", cell: (use) => formatCount(use.count) },
-            ]}
+            footer={{ total: keyRow.uses.length, noun: "clients" }}
           />
         )}
         <Text size="sm" tone="muted">

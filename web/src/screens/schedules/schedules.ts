@@ -14,12 +14,11 @@ import { localInZone } from "./format";
 import { ON_MAIN, lockedToMain } from "./node";
 import { NO_NODES, type NodesState } from "./RunsOnField";
 
-// The state of the Schedules page that is not data: the filters, how many rows are shown, the confirmations, and
+// The state of the Schedules page that is not data: the filters, the confirmations, and
 // the New and Edit form. The form asks for no id (the command makes it from the name, D-130), the trigger is Once,
 // Every or Repeats (a cron trigger is shown read only, D-133), and the next runs are previewed before Save is allowed
 // (Spec 16 section 18.23).
 
-export const PAGE = 50;
 export const PROMPT_LIMIT = 8000;
 /** The shortest interval (Spec 32 section 7). */
 export const MIN_INTERVAL_MINUTES = 5;
@@ -283,7 +282,6 @@ export type Confirm = { kind: "pause-all" } | { kind: "resume-all" };
 
 export interface SchedulesUi {
   filters: SchedulesFilters;
-  limit: number;
   confirm: Confirm | null;
   form: ScheduleFormState | null;
   /** A request of the page runs (Pause all, Resume all). */
@@ -294,11 +292,10 @@ export interface SchedulesUi {
   refusal: ErrorView | null;
 }
 
-export const initialSchedulesUi: SchedulesUi = { filters: NO_SCHEDULE_FILTERS, limit: PAGE, confirm: null, form: null, busy: false, running: null, refusal: null };
+export const initialSchedulesUi: SchedulesUi = { filters: NO_SCHEDULE_FILTERS, confirm: null, form: null, busy: false, running: null, refusal: null };
 
 export type SchedulesAction =
   | { type: "filter"; change: Partial<SchedulesFilters> }
-  | { type: "more" }
   | { type: "ask"; confirm: Confirm }
   | { type: "cancel" }
   | { type: "busy" }
@@ -323,10 +320,8 @@ function editForm(ui: SchedulesUi, change: (form: ScheduleFormState) => Schedule
 export function schedulesReducer(ui: SchedulesUi, action: SchedulesAction): SchedulesUi {
   switch (action.type) {
     case "filter": {
-      return { ...ui, filters: { ...ui.filters, ...action.change }, limit: PAGE };
+      return { ...ui, filters: { ...ui.filters, ...action.change } };
     }
-    case "more":
-      return { ...ui, limit: ui.limit + PAGE };
     case "ask":
       return { ...ui, confirm: action.confirm, refusal: null };
     case "cancel":
