@@ -1,9 +1,14 @@
-"""The recorded day of fill pages replays to its golden journal, also when pages repeat (DRIFT-03).
+"""The recorded days of fill pages replay to their golden journal, also when pages repeat (DRIFT-03).
 
 The runtime's reads are run alone, with every page delivered twice, and with the reads of two
 other readers (the web panel's page 1 and a command from another cursor) interleaved. Each must
 give the golden fills (every key but ``read_at``) and the golden state, one line per fill, and a
 ``read_through`` equal to the clock of the last empty page read at the stored cursor.
+
+``dnse_days`` are 28 and 29 December of a made-up ``dnse-sandbox`` account (FINAL-7001). DNSE uses its
+order numbers again, so 1001-100, 1001-300 and 1002-100 are fills of both days: 3 and 4 fills, 1,300
+shares in 7 lines. The reads are those of the runtime, from the start to the end each time, two fills a
+page. The end state is worked out from the pages: ``since`` is 00:00 UTC+7 of 29 December.
 """
 
 from __future__ import annotations
@@ -22,8 +27,8 @@ GOLDEN_NAME = "fill_journal/day.golden.json"
 ENTRYPOINT = Path(__file__).resolve().with_name("fill_journal_replay.py")
 
 
-def _pages() -> list[str]:
-    text = (FOLDER / "day.pages.jsonl").read_text(encoding="utf-8")
+def _pages(name: str = "day") -> list[str]:
+    text = (FOLDER / f"{name}.pages.jsonl").read_text(encoding="utf-8")
     return [line for line in text.splitlines() if line.strip()]
 
 
@@ -31,9 +36,9 @@ def _runtime() -> list[str]:
     return [line for line in _pages() if json.loads(line)["reader"] == "runtime"]
 
 
-def _replay(pages: list[str]) -> Any:
+def _replay(pages: list[str], *options: str) -> Any:
     run = subprocess.run(
-        [sys.executable, str(ENTRYPOINT)],
+        [sys.executable, str(ENTRYPOINT), *options],
         input="\n".join(pages) + "\n",
         capture_output=True,
         text=True,
@@ -80,3 +85,59 @@ def test_the_recorded_day_has_three_symbols_partial_fills_and_a_base_asset_fee()
     orders = [row["client_order_id"] for row in unique.values()]
     assert any(orders.count(order) > 1 for order in orders)
     assert any(row["symbol"].startswith(row["fee_currency"]) for row in unique.values())
+
+
+DNSE = ("--connector", "dnse-sandbox")
+
+
+def _with_the_day_before(pages: list[str]) -> list[str]:
+    """The same reads when each page of 29 December from the start lists 28 December's fills, too."""
+    events = [json.loads(line) for line in pages]
+    before = {
+        fill["fill_id"]: fill
+        for event in events
+        for fill in event["page"]["fills"]
+        if fill["at"] < "2026-12-28T17:00:00Z"
+    }
+    changed = 0
+    for event in events:
+        if event["at"] > "2026-12-28T17:00:00Z" and event["cursor"] is None:
+            page = event["page"]
+            page["fills"] = [*before.values(), *page["fills"]]
+            last = page["fills"][-1]
+            page["cursor"] = f"dnse1|{last['at'][:-1]}.000000Z|{last['fill_id']}"
+            changed += 1
+    assert (len(before), changed) == (3, 5)
+    return [json.dumps(event) for event in events]
+
+
+@pytest.mark.golden
+@pytest.mark.parametrize(
+    "delivery", ["once", "twice", "a new process for each page", "with the day before"]
+)
+def test_two_dnse_days_replay_to_the_golden_journal(
+    delivery: str, golden: Any, tmp_path: Path
+) -> None:
+    pages = _pages("dnse_days")
+    if delivery == "a new process for each page":
+        states = [_replay([page], *DNSE, "--home", str(tmp_path)) for page in pages]
+        assert [state["mismatches"] for state in states] == [[]] * len(pages)
+        state = states[-1]
+    elif delivery == "twice":
+        state = _replay([page for page in pages for _ in range(2)], *DNSE)
+    else:
+        state = _replay(_with_the_day_before(pages) if "before" in delivery else pages, *DNSE)
+    golden.check_json("fill_journal/dnse_days.golden.json", state)
+    assert state["mismatches"] == []
+    assert state["lines"] == len(state["fills"]) == 7
+    assert sum(int(fill["qty"]) for fill in state["fills"]) == 1_300
+    assert state["state"]["read_through"] == _last_empty_read_at(pages, state["state"]["cursor"])
+
+
+def test_the_two_dnse_days_use_the_same_fill_ids() -> None:
+    days: dict[str, set[str]] = {}
+    for event in map(json.loads, _pages("dnse_days")):
+        for fill in event["page"]["fills"]:
+            days.setdefault(fill["at"][:10], set()).add(fill["fill_id"])
+    assert sorted(days) == ["2026-12-28", "2026-12-29"]
+    assert days["2026-12-28"] & days["2026-12-29"] == {"1001-100", "1001-300", "1002-100"}
