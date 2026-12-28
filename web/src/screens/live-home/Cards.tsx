@@ -2,7 +2,7 @@ import type { Alert } from "../../design/contract/alerts";
 import type { ScreenState } from "../../design/contract/common";
 import type { PaperSummary } from "../../design/contract/overview";
 import type { TradingAccount, TradingOrder, TradingPosition, TradingRows } from "../../design/contract/trading";
-import { Badge, Button, DenseTable, RowList, Stack, StatusChip, Text, ViewSpark, type BarStat, type DenseColumn, type StatusTone } from "../../design/primitives";
+import { Badge, DenseTable, RowList, Stack, StatusChip, Text, ViewSpark, type BarStat, type DenseColumn, type StatusTone } from "../../design/primitives";
 import { orderStatusWords } from "../account-detail/format";
 import { SEVERITY_ICON, SEVERITY_TONE, SEVERITY_WORD } from "../alerts/format";
 import { ModeBadge, StatusBadge } from "../connectors/badges";
@@ -11,6 +11,7 @@ import { PAPER_STATE } from "../overview/Cards";
 import { OpenLink, Strip, figure, opens } from "../research-home/parts";
 import { useNow } from "../shared/clock";
 import { formatAgo, formatCount, formatMoney, formatPercent } from "../shared/format";
+import { Actions, gap } from "../trading-live/TradingLiveView";
 import { NOT_YET, NOT_YET_WHY, amount, sideWord, withCurrency } from "../trading-shared/words";
 import { accountCounts, accountsNote, newestAlerts, ordersToday, ordersTotal, severityNote, type LiveAlerts } from "./liveHome";
 
@@ -82,36 +83,6 @@ export function LiveStrip({ book, paper, alerts, now, onOpen }: { book: ScreenSt
     ),
   ];
   return <Strip label="Live now" items={items} />;
-}
-
-// --- what an account's row says -------------------------------------------------------------------------------------
-
-/** What stands in a figure's place when the account has none: why it has none. */
-function gap(account: TradingAccount): string | null {
-  if (account.status === "unavailable") {
-    return "Its connector is not installed";
-  }
-  if (account.read === "not_read") {
-    return "Sign in on the PC";
-  }
-  if (account.read === "failed") {
-    return account.error?.message ?? "The read failed.";
-  }
-  return account.read === "reading" ? "Reading..." : null;
-}
-
-/** Halt on an account that is not halted yet, and Retry where its read failed. */
-function Actions({ account, onHaltAsk, onRetryAccount }: { account: TradingAccount; onHaltAsk: (key: string) => void; onRetryAccount: (key: string) => void }) {
-  return (
-    <Stack direction="row">
-      {account.read === "failed" ? <Button variant="secondary" size="sm" label="Retry" context={account.key} onPress={() => onRetryAccount(account.key)} /> : null}
-      {account.status === "halted" ? (
-        <Text size="sm" tone="muted">Resume in the account, on the PC</Text>
-      ) : (
-        <Button variant="danger" size="sm" icon="halt" label="Halt" context={account.key} popup="dialog" onPress={() => onHaltAsk(account.key)} />
-      )}
-    </Stack>
-  );
 }
 
 // --- accounts ---------------------------------------------------------------------------------------------------------

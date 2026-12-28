@@ -13,6 +13,8 @@ import { translate, traceTranslations } from "../src/i18n/translate";
 import { I18nProvider } from "../src/lib/i18n";
 import { areaRoutes } from "../src/routes";
 import { tradingRoutes } from "../src/routes/trading";
+import { tradingApi } from "../src/api/trading";
+import { TradingLive } from "../src/screens/trading-live/TradingLive";
 import { CommandPalette } from "../src/screens/command-palette/CommandPalette";
 import { HaltAccountsContext } from "../src/screens/command-palette/haltAccounts";
 import { haltItems } from "../src/screens/command-palette/palette";
@@ -251,6 +253,18 @@ describe("Live", () => {
     for (const header of ["Account", "Money", "State", "Equity", "Action"]) {
       expect(accounts.getByRole("columnheader", { name: new RegExp(`^${header}`) })).toBeInTheDocument();
     }
+  });
+
+  it("the kept gallery screen has one Real money figure for each currency, summed exactly over the live accounts, and Halt asks first", async () => {
+    pc = freshPc();
+    render(shell(<DeviceProvider value={PC}><TradingLive api={tradingApi} now={() => "2026-12-10T10:00:00Z"} navigate={() => undefined} onHalted={() => undefined} /></DeviceProvider>));
+    const money = (await screen.findByText("Real money")).parentElement as HTMLElement;
+    // 0.1 and 0.2 are 0.3, and the sandbox account (999 USD) is test money: it is not in the sum.
+    await waitFor(() => expect(within(money).getByText("0.3 USD · 120,000,000 VND")).toBeInTheDocument());
+    expect(within(money).queryByText(/999/)).toBeNull();
+    fireEvent.click(within(rowOf("fake:a")).getByRole("button", { name: /^Halt/ }));
+    expect(await screen.findByText("Halt fake:a?")).toBeInTheDocument();
+    expect(count("connectors halt")).toBe(0);
   });
 
   it("shows no profit figure: Day P&L reads Not available yet on every account, and nothing sums across currencies", async () => {

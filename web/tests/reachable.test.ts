@@ -41,6 +41,7 @@ const KEPT: Record<string, string> = {
   "screens/paper/client.ts": PAPER,
   "screens/paper/format.ts": PAPER,
   "screens/paper/screen.ts": PAPER,
+  "screens/trading-live/TradingLive.tsx": "gallery screen kept by decision: /live is the Live summary, which shares the parts of TradingLiveView.tsx (tests/trading-views.test.tsx draws it)",
   "i18n/jsx-dev-runtime.ts": "the development JSX runtime: Vite and Vitest load `@lang/jsx-dev-runtime` by name (jsxImportSource in vite.config.ts), which no import shows",
 };
 
