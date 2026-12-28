@@ -151,6 +151,16 @@ describe("the first line of the plugins page", () => {
     expect(screen.queryByText("Nothing is installed yet")).toBeNull();
   });
 
+  it("counts the connectors that were installed from the catalog, with no page among them", async () => {
+    const connectors = ["dnse", "binance"].map((name) => ({ ...item({ id: `equitysi/${name}`, name, title: name, cover: null }), kind: "connector" as const, installed: true, current: "1.0.0" }));
+    const api = fakeApi({ catalog: listing([YAHOO, ...connectors]) });
+    view(api, "/plugins", async () => [row({ name: "equitysi/dnse" }), row({ name: "equitysi/binance" })]);
+    expect(await screen.findByText("2 installed")).toBeInTheDocument();
+    expect(screen.queryByText("Nothing is installed yet")).toBeNull();
+    // The list of vth may not name them yet: the catalog alone is enough.
+    expect(installedCount(connectors, [], [])).toBe(2);
+  });
+
   it("counts a plugin once that the catalog, the host and the list of vth all have", async () => {
     const api = fakeApi({ catalog: listing([INSTALLED_YAHOO, { ...TIGHT, installed: true, current: "1.0.0" }, { ...EXEC, installed: true, current: "0.1.0" }]) });
     api.installedJs.mockResolvedValue([hostedPage(YAHOO.id)]);
