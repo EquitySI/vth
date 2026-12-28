@@ -8,10 +8,12 @@ from __future__ import annotations
 import hashlib
 import io
 import itertools
+import os
 import re
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, BinaryIO, cast
 
 from vector_trading import _core
 from vector_trading.errors import ConfigError, DataError
@@ -48,15 +50,30 @@ def _path(settings: Settings, dataset_id: str) -> Path:
     raise data_errors.not_found(dataset_id, settings.data_dir)
 
 
-def _read(path: Path, shown: Path | None = None) -> pl.DataFrame:
-    """Read ``path`` as the dataset file ``shown`` (its type and the name in errors)."""
+def scanned(path: Path, handle: BinaryIO) -> pl.LazyFrame:
+    """A scan of the Parquet file ``path``, open as ``handle``: of this one file, also when a live
+    feed or a download replaces it before the rows are read.
+
+    Polars opens a path twice, for the footer and for the data, and a rename in between mixes two
+    files. Of an open file it keeps a descriptor of its own, so the caller may close ``handle``,
+    and it reads only what the query needs. On Windows it would read an open file whole into
+    memory, so there the scan still gets the path.
+    """
+    source: Any = path if os.name == "nt" else handle
+    return pl.scan_parquet(source, glob=False, hive_partitioning=False)
+
+
+def _read(path: Path, shown: Path | None = None, handle: BinaryIO | None = None) -> pl.DataFrame:
+    """Read ``path`` as the dataset file ``shown`` (its type and the name in errors); ``handle`` is
+    the file when it is open already."""
     shown = shown or path
     try:
-        if shown.suffix == ".parquet":
-            # One read of the whole file: Polars opens a path twice (footer, then data), and a
-            # live feed may replace the file in between.
-            return pl.read_parquet(io.BytesIO(path.read_bytes()))
-        frame = pl.read_csv(path)
+        # The file is opened once: see ``scanned``.
+        with path.open("rb") if handle is None else nullcontext(handle) as source:
+            source.seek(0)
+            if shown.suffix == ".parquet":
+                return pl.read_parquet(io.BytesIO(source.read()))
+            frame = pl.read_csv(source)
     except Exception as exc:
         raise data_errors.unreadable(shown, path, exc, "Check that it is a valid file.") from exc
     return with_utc_times(frame)
@@ -107,12 +124,13 @@ WHOLE_FILE_LIMIT = 256 << 20
 END_BYTES = 64 << 20
 
 
-def fingerprint_file(path: Path) -> str:
+def fingerprint_file(path: Path, handle: BinaryIO | None = None) -> str:
     """``"vt1:" + sha256`` of the file, or of its size and its first and last 64 MiB when it
     is over 256 MiB (Spec 14 section 5). The size enters as 8 big-endian bytes.
 
     A folder is the files ``load_data`` reads in it, its ``.parquet`` files (links and subfolders
-    left out): the sha256 of one ``name NUL fingerprint LF`` line per file, in name order."""
+    left out): the sha256 of one ``name NUL fingerprint LF`` line per file, in name order.
+    ``handle`` is the file when it is open already."""
     digest = hashlib.sha256()
     if path.is_dir():
         files = sorted(
@@ -123,16 +141,17 @@ def fingerprint_file(path: Path) -> str:
         for name in files:
             digest.update(f"{name}\0{fingerprint_file(path / name)}\n".encode())
         return "vt1:" + digest.hexdigest()
-    size = path.stat().st_size
-    with path.open("rb") as handle:
+    with path.open("rb") if handle is None else nullcontext(handle) as source:
+        size = os.fstat(source.fileno()).st_size
+        source.seek(0)
         if size <= WHOLE_FILE_LIMIT:
-            for chunk in iter(lambda: handle.read(1 << 20), b""):
+            for chunk in iter(lambda: source.read(1 << 20), b""):
                 digest.update(chunk)
         else:
             digest.update(size.to_bytes(8, "big"))
-            digest.update(handle.read(END_BYTES))
-            handle.seek(size - END_BYTES)
-            digest.update(handle.read(END_BYTES))
+            digest.update(source.read(END_BYTES))
+            source.seek(size - END_BYTES)
+            digest.update(source.read(END_BYTES))
     return "vt1:" + digest.hexdigest()
 
 
@@ -167,10 +186,10 @@ def dataset_info(settings: Settings, dataset_id: str) -> dict[str, Any]:
     return _facts(dataset_id, path, path)
 
 
-def _footer_agrees(path: Path, meta: dict[str, Any]) -> bool:
+def _footer_agrees(path: Path, handle: BinaryIO, meta: dict[str, Any]) -> bool:
     """Whether the footer of a Parquet file has the rows and columns its sidecar records."""
     try:
-        scan = pl.scan_parquet(path, glob=False, hive_partitioning=False)
+        scan = scanned(path, handle)
         names = scan.collect_schema().names()
         rows = scan.select(pl.len()).collect().item()
     except Exception:
@@ -183,22 +202,29 @@ def _facts(
     dataset_id: str, path: Path, shown: Path, described: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     """``dataset_info`` of ``path`` as the dataset file ``shown``; ``described`` is a sidecar not
-    yet written. A Parquet file with a current sidecar has no row read (Spec 27 section 11.6)."""
+    yet written. A Parquet file with a current sidecar has no row read (Spec 27 section 11.6).
+    The file is opened once, so every fact is of the same file."""
     from vector_trading.services import dataset_meta
 
-    status = path.stat()
-    recorded = dataset_meta.current(path, status) if path == shown else None
-    quick = recorded if path.suffix == ".parquet" else None
-    if quick and not _footer_agrees(path, quick):
-        recorded = quick = None
-    frame = None if quick else _read(path, shown)
+    try:
+        opened = path.open("rb")
+    except OSError as exc:
+        raise data_errors.unreadable(shown, path, exc, "Check that it is a valid file.") from exc
+    with opened as handle:
+        status = os.fstat(handle.fileno())
+        recorded = dataset_meta.current(path, status) if path == shown else None
+        quick = recorded if path.suffix == ".parquet" else None
+        if quick and not _footer_agrees(path, handle, quick):
+            recorded = quick = None
+        frame = None if quick else _read(path, shown, handle)
+        fingerprint = recorded["fingerprint"] if recorded else fingerprint_file(path, handle)
     missing = [c for c in REQUIRED if frame is not None and c not in frame.columns]
     info: dict[str, Any] = {
         "id": dataset_id,
         "file": shown.name,
         "size_bytes": status.st_size,
         "modified": _iso(status.st_mtime_ns),
-        "fingerprint": recorded["fingerprint"] if recorded else fingerprint_file(path),
+        "fingerprint": fingerprint,
         "rows": quick["rows"] if quick else cast(pl.DataFrame, frame).height,
         "valid": not missing,
         "problems": [f"missing column '{c}'" for c in missing],
@@ -414,19 +440,22 @@ def inspect_file(file: Path) -> dict[str, Any]:
     A Parquet file is read from its footer (Spec 14 section 6): the rows, the types, the null
     counts and the first and last time come from its metadata and statistics. Only the symbol
     count reads a column, ``symbol``, as a footer keeps no count of distinct values; a column
-    whose statistics are missing is read alone. Any other file is read whole as CSV.
+    whose statistics are missing is read alone. Any other file is read whole as CSV. The file is
+    opened once, so the footer and the columns are of the same file.
     """
     if file.suffix != ".parquet":
-        frame = pl.read_csv(file)
+        with file.open("rb") as handle:
+            frame = pl.read_csv(handle)
         out = _inspected(file, frame.height, frame.schema, frame.null_count().row(0, named=True))
         if "symbol" in frame.columns:
             out["symbols"] = frame["symbol"].n_unique()
         if "datetime" in frame.columns:
             out["start"], out["end"] = iso_range(with_utc_times(frame)["datetime"])
         return out
-    scan = pl.scan_parquet(file, glob=False, hive_partitioning=False)
-    schema = scan.collect_schema()
-    footer = _footer(file)
+    with file.open("rb") as handle:
+        scan = scanned(file, handle)
+        schema = scan.collect_schema()
+        footer = _footer(handle)
     nulls = {n: sum(g[0] for g in footer[n]) for n in schema.names() if _stated(footer, n, 0)}
     unstated = [n for n in schema.names() if n not in nulls]
     if unstated:
@@ -483,12 +512,12 @@ _INTEGERS = (1, 2)
 _FOOTER_LIMIT = 64 << 20
 
 
-def _footer(file: Path) -> dict[str, list[tuple[Any, ...]]]:
+def _footer(file: Path | BinaryIO) -> dict[str, list[tuple[Any, ...]]]:
     """Per top-level column, ``(null count, least, greatest, physical type)`` of each row group
     as the footer of ``file`` states them (the least and greatest as stored bytes); empty when
     the footer cannot be read here, and the caller then reads the columns."""
     try:
-        with file.open("rb") as handle:
+        with file.open("rb") if isinstance(file, Path) else nullcontext(file) as handle:
             handle.seek(-8, 2)
             tail = handle.read(8)
             size = int.from_bytes(tail[:4], "little")

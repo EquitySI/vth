@@ -347,10 +347,19 @@ def _answer(duckdb: Any, con: Any, request: dict[str, Any]) -> dict[str, Any]:
     except (duckdb.OutOfMemoryException, MemoryError):
         return {"error": "memory"}
     except duckdb.Error as exc:
-        return _refusal(duckdb, exc, request["data"]["folder"])
+        return _refusal(duckdb, exc, request["data"])
 
 
-def _refusal(duckdb: Any, exc: BaseException, folder: str) -> dict[str, Any]:
+def _shown_paths(data: dict[str, str]) -> list[tuple[str, str]]:
+    """What a message shows for the paths of the dataset: names without a folder."""
+    shown = [(data["folder"] + os.sep, "")]
+    if "opened" in data:
+        folder = os.path.dirname(data["real"]) + os.sep
+        shown += [(folder, ""), (data["opened"], data["file"])]
+    return shown
+
+
+def _refusal(duckdb: Any, exc: BaseException, data: dict[str, str]) -> dict[str, Any]:
     """The reason of an error DuckDB raised for the query's text."""
     text = str(exc)
     if "Expected a single SELECT statement" in text:
@@ -362,7 +371,9 @@ def _refusal(duckdb: Any, exc: BaseException, folder: str) -> dict[str, Any]:
     ):
         return {"error": "forbidden"}
     # a query can put its own dataset's path into a message
-    first = (text.splitlines() or [""])[0].replace(folder + os.sep, "")
+    first = (text.splitlines() or [""])[0]
+    for path, shown in _shown_paths(data):
+        first = first.replace(path, shown)
     return {"error": "syntax", "message": first[:500]}
 
 
@@ -398,25 +409,36 @@ def _open_box(con: Any, data: dict[str, str]) -> None:
     # pattern.
     os.chdir(data["folder"])
     if "file" in data:
-        _view_of_file(con, data["file"])
+        _view_of_file(con, data)
     else:
         _table_of_venue(con, data["source"], data["market"])
     con.execute("SET enable_external_access = false")
     con.execute("SET lock_configuration = true")
 
 
-def _view_of_file(con: Any, name: str) -> None:
-    con.execute(f"SET allowed_paths = [{_quoted(name)}]")
-    if name.endswith(".parquet"):
-        read = f"read_parquet({_quoted(name)}, hive_partitioning = false)"
+def _view_of_file(con: Any, data: dict[str, str]) -> None:
+    """The view ``data`` of the dataset's file. DuckDB opens a path for the columns and again for
+    the rows, and a live feed or a download may replace the file in between. So this process opens
+    the file once, for as long as it lives, and DuckDB gets the path Linux gives an open file.
+
+    DuckDB compares ``allowed_paths`` with the real path of what it opens. That is the dataset's,
+    and Linux adds `` (deleted)`` to it once the file was replaced."""
+    opened = f"/proc/self/fd/{os.open(data['file'], os.O_RDONLY)}"
+    gone = " (deleted)"
+    real = os.readlink(opened).removesuffix(gone)
+    data.update(opened=opened, real=real)
+    allowed = ", ".join(_quoted(path) for path in (opened, real, real + gone))
+    con.execute(f"SET allowed_paths = [{allowed}]")
+    if data["file"].endswith(".parquet"):
+        read = f"read_parquet({_quoted(opened)}, hive_partitioning = false)"
     else:
-        with open(name, "rb") as handle:
+        with open(opened, "rb") as handle:
             header = handle.readline(1 << 16).decode("utf-8-sig", "replace")
         options = "header = true, sample_size = -1, hive_partitioning = false"
         if "symbol" in (column.strip().strip('"') for column in header.split(",")):
             options += ", types = {'symbol': 'VARCHAR'}"
-        read = f"read_csv({_quoted(name)}, {options})"
-    shape = con.sql(f"SELECT * FROM {read}")  # noqa: S608 (the name is quoted; it is a dataset's)
+        read = f"read_csv({_quoted(opened)}, {options})"
+    shape = con.sql(f"SELECT * FROM {read}")  # noqa: S608 (the path is quoted; it is a dataset's)
     kinds = dict(zip(shape.columns, (str(kind) for kind in shape.types), strict=True))
     if not set(data_service.REQUIRED) <= set(kinds):
         raise ValueError("not a dataset")
