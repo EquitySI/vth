@@ -399,7 +399,7 @@ Not covered:
 | `SEND-R8` | While a check runs, only `GET` leaves the PC |
 
 The code is `_hold`, `_account_lock`, `_recheck_at_send`, `_check_venue_rules`, `_foresee_line`, `_reserve` and
-`cancel` of `service.py`, `only_reads` and the transports of `demo_guard.py`, `send_journal.py` and the
+`cancel` of `service.py`, `check_reads.py`, the transports of `demo_guard.py`, `send_journal.py` and the
 file lock (`document_lock.py`, `services/bots/_lock.py`). What becomes of an id that answers `ORDER_UNKNOWN` is
 LIV-R11 and LIV-R12 (section 3.8); that a session hands an id over once is LIV-R14 (section 3.11).
 
