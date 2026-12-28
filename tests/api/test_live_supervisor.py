@@ -212,6 +212,13 @@ def ends(desk: Desk) -> None:
     until(lambda: not processes(desk.home))
 
 
+def dead(desk: Desk) -> None:
+    """No process of the session is left, and the lock of its runner is free. A killed process looks
+    dead a few milliseconds before its last thread lets go of the lock, and so long the session is
+    still told as ``running``."""
+    until(lambda: not processes(desk.home) and not desk.files.locked())
+
+
 def alerts(desk: Desk) -> list[tuple[str, str | None]]:
     found = AlertStore(desk.settings.db_path, utc_now).list()["items"]
     return sorted((item["kind"], item["details"].get("code")) for item in found)
@@ -242,10 +249,10 @@ def test_a_new_server_brings_a_session_back_whose_server_died_with_it(desk: Any)
     first = started(desk)
     server.kill()
     first.kill()
-    until(lambda: not processes(desk.home))
+    dead(desk)
     gone = desk.status()
-    assert (gone["state"], gone["wait"]["reason"]) == ("waiting", "RESTART")
-    assert gone["needs_restart"] and "Start vth serve" in gone["wait"]["message"]
+    assert (gone["state"], (gone["wait"] or {}).get("reason")) == ("waiting", "RESTART"), gone
+    assert gone["needs_restart"] and "Start vth serve" in gone["wait"]["message"], gone
     desk.tick(1)  # a bar closes while nobody is there: it is not traded
     desk.serve()
     back(desk, first.pid)
