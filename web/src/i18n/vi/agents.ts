@@ -99,8 +99,6 @@ export const agents: Readonly<Record<string, string>> = {
   "reasoning {}": "suy luận {}",
   " (head)": " (trưởng)",
   " · changed": " · đã đổi",
-  "Link": "Liên kết",
-  "File": "Tệp",
   "{} across {}": "{1} trong {2}",
   // the Skills tab
   ", not available": ", không dùng được",
