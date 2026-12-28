@@ -3,7 +3,7 @@ import { Badge, Button, ChoiceGroups, Dialog, Grid, KeyValue, Notice, Select, St
 import { ModeBadge } from "../badges";
 import { OtpStep, useSecond } from "../OtpStep";
 import { canVerify } from "../otp";
-import { connectorFor, type ConnectionMode, type ConnectorVenue } from "./api";
+import { NO_ACCOUNT, connectorFor, type ConnectionMode, type ConnectorVenue } from "./api";
 import { canAdd, fieldsOf, INSTALL_STEP, patternProblem, type AddConnection } from "./addConnection";
 import { FieldInput } from "./FieldInput";
 import { KIND_WORD, SOURCE_WORD } from "./venues";
@@ -176,7 +176,7 @@ export function AddConnectionDialog(props: AddConnectionDialogProps) {
             value: item.id,
             label: item.name,
             group: item.kind === "test" ? "Test connectors" : SOURCE_WORD[item.source],
-            ...(canAdd(item) ? {} : { detail: "Install the package first" }),
+            ...(canAdd(item) ? {} : { detail: item.restart ? "Installed, restart needed" : "Install the package first" }),
           }))}
         />
         {venue ? (
@@ -186,15 +186,26 @@ export function AddConnectionDialog(props: AddConnectionDialogProps) {
             <Text size="sm" tone="muted">{KIND_WORD[venue.kind]}</Text>
           </Stack>
         ) : null}
-        {venue && installable && !props.installs ? (
+        {venue?.restart ? (
+          <Notice tone="warning" title="Installed, restart needed">
+            {`${venue.detail ?? ""} It lists no fields until then.`}
+          </Notice>
+        ) : null}
+        {venue && installable && !venue.restart && !props.installs ? (
           <Notice tone="warning" title="Install the package first" action={{ label: "Install", onPress: () => props.onInstall(venue), variant: "secondary" }}>
             {`${venue.detail ?? `${venue.name} is not installed.`} It lists no fields until it is.`}
           </Notice>
         ) : null}
-        {venue && installable && props.installs ? <Text tone="muted">{`${venue.detail ?? `${venue.name} is not installed.`} It lists no fields until it is.`}</Text> : null}
+        {venue && installable && !venue.restart && props.installs ? <Text tone="muted">{`${venue.detail ?? `${venue.name} is not installed.`} It lists no fields until it is.`}</Text> : null}
         {!venue || installable ? props.installs : null}
         {venue && !installable ? (
           <>
+            {/* The first connection is what this dialog makes: only what else is missing on the PC is said. */}
+            {venue.readiness === "needs_setup" && venue.detail && venue.detail !== NO_ACCOUNT ? (
+              <Notice tone="warning" title="Needs setup">
+                {venue.detail}
+              </Notice>
+            ) : null}
             <ChoiceGroups label="Connector" value={add.connector} onChange={props.onConnector} groups={connectorGroups(venue)} />
             {chosen ? (
               <Stack direction="row" gap={2} align="center" wrap>

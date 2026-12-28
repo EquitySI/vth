@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it } from "vitest";
 import { bucketCandles, ViewCandles } from "./viewcandles";
 import { ViewBars } from "./viewbars";
-import { decimate, formatAxis, formatSigned, formatValue, summarize } from "./viewformat";
+import { decimate, formatAxis, formatSigned, formatValue, summarize } from "../../../design/primitives/viewformat";
 import { ViewLines } from "./viewlines";
 import { ViewGauge, ViewMetric, ViewProgress } from "./viewmetric";
 import { ViewSpark } from "./viewspark";

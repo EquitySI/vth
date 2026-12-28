@@ -76,3 +76,23 @@ export function visibleVenues(venues: readonly ConnectorVenue[], ui: VenuesUi): 
 export function sortedBy(ui: VenuesUi, key: VenueSortKey): VenuesUi {
   return { ...ui, sort: ui.sort.key === key ? { key, asc: !ui.sort.asc } : { key, asc: key !== "accounts" } };
 }
+
+/** A venue that changed while the page was open: said in words above the list, and its row is tinted. */
+export interface VenueChange {
+  id: string;
+  name: string;
+  readiness: VenueReadiness;
+  /** Its package was installed: a connection can be added now. */
+  installed: boolean;
+}
+
+/** What two reads of the venues say changed: another status of a venue both have. */
+export function changesOf(before: readonly ConnectorVenue[], after: readonly ConnectorVenue[]): VenueChange[] {
+  const was = new Map(before.map((venue) => [venue.id, venue]));
+  return after.flatMap((venue) => {
+    const old = was.get(venue.id);
+    return old && old.readiness !== venue.readiness
+      ? [{ id: venue.id, name: venue.name, readiness: venue.readiness, installed: old.connectors.length === 0 && venue.connectors.length > 0 }]
+      : [];
+  });
+}

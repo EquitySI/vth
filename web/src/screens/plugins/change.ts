@@ -52,6 +52,13 @@ export const CANNOT_DO_BROKER: readonly string[] = ["Place, cancel or change ord
 
 export const cannotDoOf = (permissions: readonly string[]): readonly string[] => (permissions.includes("broker.read") ? CANNOT_DO_BROKER : CANNOT_DO);
 
+/** Under what a page with `broker.read` cannot do. */
+export const BROKER_NOTE = "The account is read through vth, read only. The plugin has no way out: connects to nothing.";
+
+/** A profile: the one file its install writes, and its removal deletes. */
+export const WRITES_NOTE = "This is the only file that is written. Nothing else on this computer changes.";
+export const REMOVES_NOTE = "Remove deletes only this file. A file you made yourself, or one from another source, is never touched.";
+
 /** The label of a worker plugin's review (Spec 41 section 8.8): it runs in a worker with no page, so it can hold
  *  `system.read` and `usage.read` whatever its owner, and with no `connect` it has no way out. A worker that lists
  *  `connect` may hold neither permission, so it gets no label. Account data is named only when the manifest grants
@@ -125,8 +132,9 @@ export interface Review {
   sends: string;
   credentials: string[];
   widened: { permissions: string[]; hosts: string[] } | null;
-  /** A profile: the market it holds the rules of. */
+  /** A profile: the market it holds the rules of, and the file it is in the profiles folder. */
   market: string | null;
+  file: string | null;
   /** A package: the name pip knows it by, the module it imports as, and the contract revision it was built for. */
   distribution: string | null;
   imports_as: string | null;
@@ -138,7 +146,7 @@ export interface Review {
 
 export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: string): Review {
   const { review } = prepared;
-  const manifest: NonNullable<ChangePrepared["review"]["manifest"]> & { market_id?: unknown; runtime?: unknown } = review.manifest ?? {};
+  const manifest: NonNullable<ChangePrepared["review"]["manifest"]> & { market_id?: unknown; file?: unknown; runtime?: unknown } = review.manifest ?? {};
   const widened = review.widened;
   const added = widened ? { permissions: [...widened.permissions], hosts: [...widened.hosts] } : null;
   return {
@@ -164,6 +172,7 @@ export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: str
     // What an update adds over the installed version; a first install has nothing to widen.
     widened: review.from_version !== null && added && (added.permissions.length > 0 || added.hosts.length > 0) ? added : null,
     market: typeof manifest.market_id === "string" ? manifest.market_id : null,
+    file: typeof manifest.file === "string" ? manifest.file : null,
     distribution: review.distribution ?? null,
     imports_as: review.imports_as ?? null,
     contract_revision: review.contract_revision ?? null,
@@ -189,13 +198,13 @@ export function versionText(review: Review): string {
 }
 
 /** `tier` names the plugin (`shownName`): the catalog item's, or null while the item is not known. */
-type Subject = { action: ChangeAction; id: string; tier: CatalogTier | null; from?: string | null | undefined; version?: string | null | undefined };
+type Subject = { action: ChangeAction; id: string; /** A dataset is downloaded, not installed. */ kind?: string | null | undefined; tier: CatalogTier | null; from?: string | null | undefined; version?: string | null | undefined };
 
-export function titleOf({ action, id, tier, from, version }: Subject): string {
+export function titleOf({ action, id, kind, tier, from, version }: Subject): string {
   const name = shownName(id, tier);
   switch (action) {
     case "install":
-      return `Install ${name} ${version ?? ""}`.trim();
+      return `${kind === "dataset" ? "Download" : "Install"} ${name} ${version ?? ""}`.trim();
     case "update":
       return from ? `Update ${name} ${from} to ${version ?? ""}`.trim() : `Update ${name} to ${version ?? ""}`.trim();
     case "use":
@@ -206,7 +215,7 @@ export function titleOf({ action, id, tier, from, version }: Subject): string {
 }
 
 export const reviewTitle = (review: Review, tier: CatalogTier | null): string =>
-  titleOf({ action: review.action, id: review.id, tier, from: review.from, version: review.to });
+  titleOf({ action: review.action, id: review.id, kind: review.kind, tier, from: review.from, version: review.to });
 
 /** The main button: `Install system-monitor 1.0.0 (3f9a7c1)`. A remove names no commit. */
 export function mainLabel(review: Review, tier: CatalogTier | null): string {
@@ -214,7 +223,7 @@ export function mainLabel(review: Review, tier: CatalogTier | null): string {
   const commit = review.commit === null ? "" : ` (${shortCommit(review.commit)})`;
   switch (review.action) {
     case "install":
-      return `Install ${name} ${review.to ?? ""}${commit}`;
+      return `${review.kind === "dataset" ? "Download" : "Install"} ${name} ${review.to ?? ""}${commit}`;
     case "update":
       return `Update ${name} to ${review.to ?? ""}${commit}`;
     case "use":
@@ -224,11 +233,11 @@ export function mainLabel(review: Review, tier: CatalogTier | null): string {
   }
 }
 
-export function doneTitle({ action, id, tier, version }: Subject): string {
+export function doneTitle({ action, id, kind, tier, version }: Subject): string {
   const name = shownName(id, tier);
   switch (action) {
     case "install":
-      return `Installed ${name} ${version ?? ""}`.trim();
+      return `${kind === "dataset" ? "Downloaded" : "Installed"} ${name} ${version ?? ""}`.trim();
     case "update":
       return `Updated ${name} to ${version ?? ""}`.trim();
     case "use":
@@ -352,7 +361,7 @@ export function stripText(job: Job): string {
   const to = job.request.version ?? "";
   switch (job.request.action) {
     case "install":
-      return `Installing ${to}, ${step}`;
+      return `${job.kind === "dataset" ? "Downloading" : "Installing"} ${to}, ${step}`;
     case "update":
       return `Updating to ${to}, ${step}`;
     case "use":
@@ -383,6 +392,22 @@ export function refusalOf(error: ErrorView): Refusal | null {
   const kind: RefusalKind =
     reason === "confirm_expired" ? "expired" : reason === "not_ui_session" ? "unpaired" : reason !== null && STALE.includes(reason) ? "stale" : "forbidden";
   return { kind, message: error.message };
+}
+
+/** Why `prepare` will not make this change, however often it is asked (`check_failed`): a title of its own, and only
+ * Cancel. Null for a call that failed and may work the next time. */
+export function refusedTitle(error: ErrorView, kind: string): string | null {
+  if (error.code !== "INVALID" || refusalReason(error) !== "check_failed") {
+    return null;
+  }
+  const word = kind === "js" ? "page" : kind === "profile" ? "profile" : kind === "dataset" ? "dataset" : "package";
+  if (kind === "profile" && error.message.includes("is the id of a built-in profile")) {
+    return "This profile cannot be installed: its id is a built-in one";
+  }
+  if (kind === "profile" && error.message.includes("the profiles folder already holds")) {
+    return "This profile cannot be installed: a file with its id is there already";
+  }
+  return `This ${word} cannot be changed`;
 }
 
 // ---- the modal's state ----

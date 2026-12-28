@@ -12,11 +12,11 @@ const BUTTON_VARIANT = { default: "secondary", accent: "primary", danger: "dange
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
 /** What follows a control after a press: nothing, a spinner and Sending, or No answer and Retry. */
-function Status({ keyOf, ctx, retry }: { keyOf: string; ctx: RenderCtx; retry: () => void }) {
+function Status({ keyOf, ctx, label, retry }: { keyOf: string; ctx: RenderCtx; label: string; retry: () => void }) {
   if (ctx.noAnswer?.has(keyOf)) {
-    return <ControlStatus state="noanswer" onRetry={retry} />;
+    return <ControlStatus state="noanswer" onRetry={retry} context={label} />;
   }
-  return ctx.pending.has(keyOf) ? <ControlStatus state="pending" /> : null;
+  return ctx.pending.has(keyOf) ? <ControlStatus state="pending" context={label} /> : null;
 }
 
 export const CONTROL_RENDERERS: Pick<Registry, "Button" | "Select" | "Toggle"> = {
@@ -33,7 +33,7 @@ export const CONTROL_RENDERERS: Pick<Registry, "Button" | "Select" | "Toggle"> =
           busy={busy === true || ctx.pending.has(key)}
           onPress={press}
         />
-        <Status keyOf={key} ctx={ctx} retry={press} />
+        <Status keyOf={key} ctx={ctx} label={text(node.props.label)} retry={press} />
       </Stack>
     );
   },
@@ -45,7 +45,7 @@ export const CONTROL_RENDERERS: Pick<Registry, "Button" | "Select" | "Toggle"> =
     return (
       <Stack gap={1}>
         <Switch label={text(node.props.label)} checked={value} disabled={node.props.disabled === true} onChange={change} />
-        <Status keyOf={key} ctx={ctx} retry={() => change(!value)} />
+        <Status keyOf={key} ctx={ctx} label={text(node.props.label)} retry={() => change(!value)} />
       </Stack>
     );
   },
@@ -66,8 +66,9 @@ function ViewSelect({ node, ctx, path }: { node: Parameters<Registry["Select"]>[
         disabled={node.props.disabled === true || empty}
         placeholder={empty ? t("No options") : undefined}
         onChange={(next) => ctx.send({ key, value: next })}
+        fit
       />
-      <Status keyOf={key} ctx={ctx} retry={() => ctx.send({ key, value })} />
+      <Status keyOf={key} ctx={ctx} label={text(node.props.label)} retry={() => ctx.send({ key, value })} />
     </Stack>
   );
 }

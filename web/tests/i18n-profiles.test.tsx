@@ -255,7 +255,7 @@ describe("the list", () => {
     const sheet = screen.getByRole("region", { name: "Rules of acme_spot" });
     expect(within(sheet).getByText("Community profile from the plugin acme/acme-profiles")).toBeInTheDocument();
     fireEvent.click(within(sheet).getByRole("button", { name: "Open its plugin" }));
-    expect(where).toBe("/plugins/marketplace?item=acme/acme-profiles");
+    expect(where).toBe("/plugins/acme/acme-profiles");
     cleanup();
     await open(pc({ items: [SPOT, COMMUNITY] }), "/research/profiles?profile=binance_spot");
     expect(screen.queryByText(/^Community profile from the plugin/)).toBeNull();

@@ -107,7 +107,7 @@ async function remove(page: Page, dialog: Locator, title: string, id: string, do
   await page.getByRole("button", { name: `Remove ${id}`, exact: true }).click();
   await expect(dialog.getByText("What stops working")).toBeVisible({ timeout: 60_000 });
   await confirm(dialog, new RegExp(`^Remove ${id.replace(/[/.]/g, "\\$&")}$`), done);
-  await page.getByRole("button", { name: "Back to the list" }).first().click();
+  await page.getByRole("button", { name: "Marketplace", exact: true }).first().click();
   await expect(page.getByRole("heading", { level: 1, name: "Marketplace" })).toBeVisible();
 }
 
@@ -259,7 +259,7 @@ test("a profile and a dataset: one pairing, install each by click through the re
   await row(page, "VN30 daily").getByRole("button", { name: "Install kimnt93/vn30" }).click();
   await expect(dialog.getByText("api.dnse.com.vn").first()).toBeVisible({ timeout: 60_000 });
   await expect(dialog.getByText("The symbols, the interval and the date range.")).toBeVisible();
-  await confirm(dialog, /^Install kimnt93\/vn30 1\.0\.0 \([0-9a-f]{7}\)$/, "Installed kimnt93/vn30 1.0.0");
+  await confirm(dialog, /^Download kimnt93\/vn30 1\.0\.0 \([0-9a-f]{7}\)$/, "Downloaded kimnt93/vn30 1.0.0");
   await expect(row(page, "VN30 daily").getByText("Installed 1.0.0")).toBeVisible({ timeout: 30_000 });
 
   await remove(page, dialog, "VN30 daily", "kimnt93/vn30", "Removed kimnt93/vn30");

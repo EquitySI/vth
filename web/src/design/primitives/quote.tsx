@@ -11,7 +11,7 @@ export interface QuoteProps {
 export function Quote({ children, by }: QuoteProps) {
   return (
     <figure className={css.figure}>
-      <blockquote className={css.quote}>{children}</blockquote>
+      <blockquote className={css.quote} translate="no">{children}</blockquote>
       <figcaption className={css.by}>{by}</figcaption>
     </figure>
   );

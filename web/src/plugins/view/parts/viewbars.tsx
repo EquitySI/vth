@@ -1,9 +1,9 @@
 import { useT } from "../i18n";
 import { NOTHING_PICKED, ScrubControl } from "../../../design/primitives/data";
 import { useScrub } from "../../../design/primitives/scrub";
-import css from "./viewplot.module.css";
+import css from "../../../design/primitives/viewplot.module.css";
 import { HEIGHTS, Legend, SeriesMark, Stat, seriesLook, useHidden, type ChartHeight } from "./viewchartkit";
-import { formatAxis, formatValue, NO_VALUE, summarize, type ViewFormatSpec, type ViewToneName } from "./viewformat";
+import { formatAxis, formatValue, NO_VALUE, summarize, type ViewFormatSpec, type ViewToneName } from "../../../design/primitives/viewformat";
 
 // BarChart of a plugin's view (PLG-49): one group of bars for each category, one bar for each series (side by side, or piled when
 // `stacked`), upright or `horizontal`. Bars are boxes, so a hatch can mark the series that share a colour: a series is told apart by

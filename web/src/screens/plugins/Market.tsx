@@ -1,9 +1,10 @@
 import { pluginKindOf, type CatalogItem, type PluginKind } from "../../api/plugins";
 import { shownName, shownParts } from "../../design/contract/pluginIds";
-import { Badge, Button, Checkbox, CopyCode, MarketCard, MarketCell, MarketGrid, Menu, Segmented, Stack, Text, ToolbarSearch, type MenuGroup } from "../../design/primitives";
+import { Badge, Button, Checkbox, CopyCode, Icon, MarketCard, MarketCell, MarketGrid, Menu, Segmented, Stack, Text, ToolbarSearch, type MenuGroup } from "../../design/primitives";
 import { isFiltered, marketAddress, MARKET_SORTS, NO_FILTERS, TIER_FILTERS, type ListFilters, type MarketSort, type PluginsAddress, type TierFilter } from "./address";
 import { filterCatalog, NoMatch } from "./Catalog";
 import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, KINDS, primaryOf, statusOf, versionChoices } from "./model";
+import { addsText } from "./news";
 import { KindChip, KindFilter, OwnerBadge, PluginId } from "./parts/Badges";
 import { Cover } from "./parts/Pictures";
 import { Strip } from "./PluginList";
@@ -38,12 +39,14 @@ export interface MarketBodyProps {
   items: CatalogItem[];
   address: PluginsAddress;
   context: PluginsContext;
+  /** The entries a new version came out for while the page was open: marked. */
+  fresh?: readonly string[] | undefined;
   navigate: (address: string, options?: { replace?: boolean }) => void;
   onToggleYanked: () => void;
   onOpen: (item: CatalogItem) => void;
 }
 
-export function MarketBody({ items, address, context, navigate, onToggleYanked, onOpen }: MarketBodyProps) {
+export function MarketBody({ items, address, context, fresh, navigate, onToggleYanked, onOpen }: MarketBodyProps) {
   const { filters, sort } = address;
   const kept = sortItems(filterCatalog(items, filters), sort);
   const page = pageOf(kept, address.pageNo);
@@ -85,7 +88,7 @@ export function MarketBody({ items, address, context, navigate, onToggleYanked, 
           <MarketGrid label="Marketplace">
             {page.rows.map((item) => (
               <MarketCell key={item.id}>
-                <EntryCard item={item} address={address} context={context} navigate={navigate} onToggleYanked={onToggleYanked} onOpen={onOpen} />
+                <EntryCard item={item} address={address} context={context} fresh={fresh} navigate={navigate} onToggleYanked={onToggleYanked} onOpen={onOpen} />
               </MarketCell>
             ))}
           </MarketGrid>
@@ -107,13 +110,23 @@ export function MarketBody({ items, address, context, navigate, onToggleYanked, 
 
 type CardProps = Omit<MarketBodyProps, "items"> & { item: CatalogItem };
 
-function EntryCard({ item, address, context, navigate, onToggleYanked, onOpen }: CardProps) {
+type ActionsProps = Omit<CardProps, "fresh">;
+
+function EntryCard({ item, address, context, fresh, navigate, onToggleYanked, onOpen }: CardProps) {
   const job = context.jobs[item.id];
   const detail = marketAddress({ ...address, change: null, item: item.id, version: null });
   // A kind that does not change by click here: its command, on the card's whole width (the button column is narrow).
   const line = !isBuiltIn(item) && !isClickable(context.offerOf(item)) ? cliLine(item, item.latest) : null;
+  const text = addsText(item.kind);
   const adds = [
-    item.kind === "js" ? <Text key="tab" size="sm" tone="muted">Adds its own tab to the left bar</Text> : null,
+    text ? (
+      <Stack key="adds" direction="row" gap={1} align="center">
+        <Icon name="monitor" size={14} />
+        <Text size="sm" tone="muted">
+          {text}
+        </Text>
+      </Stack>
+    ) : null,
     line ? <CopyCode key="line" label={`Install command for ${shownName(item.id, item.tier)}`} value={line} wrap copied={context.copied === line} onCopy={() => context.onCopy(line)} /> : null,
   ].filter((part) => part !== null);
   return (
@@ -133,17 +146,18 @@ function EntryCard({ item, address, context, navigate, onToggleYanked, onOpen }:
       }
       summary={item.summary}
       adds={adds.length > 0 ? <Stack gap={2}>{adds}</Stack> : undefined}
-      status={<CardStatus item={item} />}
+      status={<CardStatus item={item} broken={context.broken.has(item.id)} />}
       strip={job ? <Strip item={item} job={job} onChange={context.onChange} onDismissJob={context.onDismissJob} /> : undefined}
       action={job?.state === "running" ? null : <CardActions item={item} address={address} context={context} navigate={navigate} onToggleYanked={onToggleYanked} onOpen={onOpen} />}
       href={detail}
       onOpen={() => navigate(detail)}
+      fresh={fresh?.includes(item.id)}
     />
   );
 }
 
 /** How the entry stands on this PC, in words and a shape. */
-function CardStatus({ item }: { item: CatalogItem }) {
+export function CardStatus({ item, broken }: { item: CatalogItem; broken: boolean }) {
   const status = statusOf(item);
   if (status === "built_in") {
     return <Badge label="Built in" tone="muted" icon="layers" />;
@@ -159,6 +173,7 @@ function CardStatus({ item }: { item: CatalogItem }) {
     <Stack direction="row" gap={1} align="center" wrap>
       <Text size="sm">{`Installed ${item.current ?? ""}`}</Text>
       {item.included ? <Badge label="Included" tone="muted" quiet /> : null}
+      {broken ? <Badge label="Does not load" tone="danger" icon="alert" /> : null}
       {status === "update" ? <Badge label="Update available" tone="info" icon="arrowUp" /> : null}
       {status === "pinned" ? <Badge label={`Pinned (at ${item.current ?? ""})`} tone="default" icon="pin" /> : null}
       {status === "yanked" ? <Badge label="Withdrawn" tone="warning" icon="alert" /> : null}
@@ -170,7 +185,7 @@ const SHOW_YANKED = "show-yanked";
 
 /** The one button and the version menu beside it. Open goes to a JS plugin's own tab, or to the detail of what is
  * installed. A kind that does not change by click here shows its command to copy instead. */
-function CardActions({ item, address, context, navigate, onToggleYanked, onOpen }: CardProps) {
+export function CardActions({ item, address, context, navigate, onToggleYanked, onOpen }: ActionsProps) {
   if (isBuiltIn(item)) {
     return (
       <Text size="sm" tone="muted">

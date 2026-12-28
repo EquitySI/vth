@@ -87,7 +87,7 @@ const OLD: [string, string][] = [
   ["/settings?section=data", "/research/datasets?panel=storage"],
   ["/research/boards/movers", "/plugins"],
   ["/live/boards/movers", "/plugins"],
-  ["/plugins/js/nothing?view=x", "/plugins/equitysi/nothing?view=x"],
+  ["/plugins/js/nothing?view=x", "/plugins/js/nothing?view=x"],
 ];
 
 const sidebar = (page: Page) => page.getByRole("navigation", { name: "Main navigation" });

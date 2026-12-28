@@ -17,7 +17,8 @@ export const RELAY_MAX_BYTES = 1_000_000;
 
 /** The frame's one script. It tells its parent it is ready (`{"vth":"ready"}`, which holds nothing else); the first
  *  message of the parent, `{vthStart: <text>}`, starts the worker from a blob of the text; later messages from the
- *  parent, and every message of the worker, are relayed when they pass `ok`. The origin of the start message is the only
+ *  parent, and every message of the worker, are relayed when they pass `ok`. An uncaught error of the worker is
+ *  `{"vth":"crashed","message"}`, with the first 300 characters of what the browser says of it. The origin of the start message is the only
  *  one the frame answers to. Its hash is `BRIDGE_SCRIPT_HASH` (a test checks it). */
 export const BRIDGE_SCRIPT =
   "(function(){" +
@@ -30,13 +31,13 @@ export const BRIDGE_SCRIPT =
   "to=e.origin;w=new Worker(URL.createObjectURL(new Blob([s.vthStart],{type:'text/javascript'})));" +
   "w.onmessage=function(m){if(ok(m))parent.postMessage(m.data,to)};" +
   "w.onmessageerror=function(){};" +
-  "w.onerror=function(x){x.preventDefault();parent.postMessage('{\"vth\":\"crashed\"}',to)};return}" +
+  "w.onerror=function(x){x.preventDefault();parent.postMessage(JSON.stringify({vth:'crashed',message:String(x.message||'').slice(0,300)}),to)};return}" +
   "if(e.origin===to&&ok(e))w.postMessage(e.data)});" +
   "parent.postMessage('{\"vth\":\"ready\"}','*')" +
   "})();";
 
 /** `'sha256-<base64>'` of `BRIDGE_SCRIPT`. */
-export const BRIDGE_SCRIPT_HASH = "sha256-HSSk7FuWQUVeWYnqSnDF5LRghpedfMsP5tRMMkHvjxk=";
+export const BRIDGE_SCRIPT_HASH = "sha256-Yns6dNPFgIJkQABxp+BOhPQFHubWCRtQBp7/ojMELf0=";
 
 /** The frame's sandbox: scripts and nothing more. */
 export const BRIDGE_SANDBOX = "allow-scripts";

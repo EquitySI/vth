@@ -127,13 +127,33 @@ test("Home has the quick actions, the agents, jobs and research cards, and a run
   await cli(page, ["backtest", "-a", source.alpha, "-d", source.dataset]);
   const newest = (await cli(page, ["runs", "list", "--page-size", "1"])).items[0].id as string;
 
+  // The runs and the research pulse are read from one timer. Here the pulse answers after the runs, so its name joins the
+  // Updated line while a person may already press the button beside it: the button keeps its place (CI-13).
+  let letIn = () => undefined as void;
+  const released = new Promise<void>((done) => (letIn = done));
+  let held = 0;
+  await page.route("**/api/v1/cli", async (route) => {
+    const argv = (route.request().postDataJSON() as { argv?: string[] } | null)?.argv ?? [];
+    if (argv[0] === "research" && argv[1] === "summary") {
+      held += 1;
+      await released;
+    }
+    await route.continue();
+  });
   await page.clock.fastForward(31_000);
   const line = page.getByText(/^Updated: .*Latest runs/);
+  const seen = page.getByRole("button", { name: "Mark as seen" });
   await expect(line).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => held).toBeGreaterThan(0);
+  await expect(line).not.toContainText("Research pulse");
+  const before = await seen.boundingBox();
+  letIn();
+  await expect(line).toContainText("Research pulse");
+  expect(await seen.boundingBox()).toEqual(before);
   const row = page.getByRole("list", { name: "Latest runs" }).getByRole("listitem").filter({ hasText: newest });
   await expect(row.getByText("New", { exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Mark as seen" }).click();
+  await seen.click();
   await expect(line).toHaveCount(0);
   await expect(row.getByText("New", { exact: true })).toHaveCount(0);
 

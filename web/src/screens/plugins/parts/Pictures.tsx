@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { readAsset } from "../../../api/plugins";
 import { Icon } from "../../../design/primitives";
 import css from "./cover.module.css";
-import viewer from "./shotviewer.module.css";
+
+export { ShotViewer, type ShotItem } from "../../../design/primitives";
 
 // The pictures of a catalog item (PLG-30, the PLG-29 design). An image is only ever read from the core's asset route
 // (`/api/v1/plugins/assets/<source>/<revision>/<path>`): the core serves a file the cached catalog lists, after its
@@ -128,78 +129,5 @@ export function Cover({ url, alt, size = "row" }: CoverProps) {
         />
       )}
     </span>
-  );
-}
-
-export interface ShotItem {
-  id: string;
-  /** What the picture shows, in words: the caption and the strip button's title. */
-  alt: string;
-  /** The strip button's short name: `Cover`, `Screenshot 2`. */
-  name: string;
-}
-
-export interface ShotViewerProps {
-  label: string;
-  items: readonly ShotItem[];
-  active: number;
-  onSelect: (index: number) => void;
-  main: ReactNode;
-  thumb: (item: ShotItem, index: number) => ReactNode;
-}
-
-/** One main picture and a strip of small ones: a press or the arrow keys switch it, Home and End go to the ends. */
-export function ShotViewer({ label, items, active, onSelect, main, thumb }: ShotViewerProps) {
-  const prefix = useId();
-  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
-  const move = (to: number) => {
-    const index = Math.min(items.length - 1, Math.max(0, to));
-    onSelect(index);
-    buttons.current[index]?.focus();
-  };
-  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
-    const keys: Record<string, number> = { ArrowRight: index + 1, ArrowDown: index + 1, ArrowLeft: index - 1, ArrowUp: index - 1, Home: 0, End: items.length - 1 };
-    const to = keys[event.key];
-    if (to !== undefined) {
-      event.preventDefault();
-      move(to);
-    }
-  };
-  const shown = items[active] ?? items[0];
-  return (
-    <figure className={viewer.viewer} aria-label={label}>
-      <div id={`${prefix}-main`} role="tabpanel" aria-labelledby={`${prefix}-${shown?.id ?? ""}`} className={viewer.main}>
-        {main}
-      </div>
-      <figcaption className={viewer.caption} aria-live="polite">
-        <span className={viewer.count}>{`${active + 1} / ${items.length}`}</span>
-        <span>{shown?.alt ?? ""}</span>
-      </figcaption>
-      {items.length > 1 ? (
-        <div role="tablist" aria-label={`${label}: choose a picture`} aria-orientation="horizontal" className={viewer.strip}>
-          {items.map((item, index) => (
-            <button
-              key={item.id}
-              ref={(element) => {
-                buttons.current[index] = element;
-              }}
-              id={`${prefix}-${item.id}`}
-              type="button"
-              role="tab"
-              aria-selected={index === active}
-              aria-controls={`${prefix}-main`}
-              aria-label={item.name}
-              title={item.alt}
-              tabIndex={index === active ? 0 : -1}
-              className={viewer.thumb}
-              onClick={() => onSelect(index)}
-              onKeyDown={(event) => onKeyDown(event, index)}
-            >
-              {thumb(item, index)}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </figure>
   );
 }

@@ -477,4 +477,7 @@ export const settings: Readonly<Record<string, string>> = {
   "Step {n} failed: {}": "Bước {} thất bại: {}",
   "The setup was stopped before its end": "Việc thiết lập đã bị dừng trước khi xong",
   "Start with what exists": "Bắt đầu với những gì đã có",
+  "Installed. Restart vth to load it.": "Đã cài. Khởi động lại vth để nạp nó.",
+  "Installed. Restart vth to load it. It lists no fields until then.": "Đã cài. Khởi động lại vth để nạp nó. Trước đó nó chưa có trường nào.",
+  "It changed while this page was open.": "Nó đã thay đổi trong khi trang này đang mở.",
 };

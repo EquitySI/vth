@@ -1,18 +1,25 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { ConnectionsView, GrantRow, GrantsRevoked, ProposalRow } from "../../design/contract/connections";
 import {
   Badge,
   Button,
   Card,
+  CellLink,
+  CellText,
   CopyCode,
+  DataTable,
+  Dialog,
   Grid,
   Heading,
   KeyValue,
+  ListToolbar,
   Notice,
   ProgressBar,
   Stack,
-  Table,
+  StatusChip,
   Text,
+  useColumnChoice,
+  type DataColumn,
 } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import { formatAgo, formatCount, formatDate, plural } from "../shared/format";
@@ -360,35 +367,73 @@ function WaitingCard({ proposal, ui, actions }: { proposal: ProposalRow; ui: Con
   );
 }
 
+const HISTORY_CHOICES = [
+  { id: "when", label: "When", locked: true },
+  { id: "what", label: "What" },
+  { id: "key", label: "Key" },
+  { id: "state", label: "State" },
+  { id: "outcome", label: "Outcome" },
+  { id: "id", label: "Proposal" },
+];
+
+const outcomeLine = (row: ProposalRow): string => {
+  const message = row.outcome?.message ?? null;
+  const code = row.outcome?.code ?? null;
+  if (row.state === "UNKNOWN") {
+    return message ?? "The send may have reached the venue.";
+  }
+  return !message && !code ? "-" : code && message ? `${code}: ${message}` : (message ?? code ?? "");
+};
+
+function historyColumns(now: Date, open: (row: ProposalRow) => void): DataColumn<ProposalRow>[] {
+  return [
+    { id: "when", label: "When", priority: 1, width: 130, primary: true, render: (row, cell) => <CellLink tab={cell.tab} label={`Open proposal ${row.id}`} onPress={() => open(row)}>{formatAgo(row.created_at, now)}</CellLink> },
+    {
+      id: "what",
+      label: "What",
+      priority: 1,
+      minWidth: 260,
+      title: (row) => `${orderSummary(row)}, ${valueText(row)} on ${row.account}`,
+      render: (row) => <CellText>{`${orderSummary(row)}, ${valueText(row)} on ${row.account}`}</CellText>,
+    },
+    { id: "key", label: "Key", priority: 2, width: 150, render: (row) => <CellText>{row.key_name}</CellText> },
+    { id: "state", label: "State", priority: 1, width: 130, render: (row) => <StatusChip label={PROPOSAL_STATE[row.state].label} tone={PROPOSAL_STATE[row.state].tone} /> },
+    { id: "outcome", label: "Outcome", priority: 3, minWidth: 220, title: outcomeLine, render: (row) => <CellText tone="muted">{outcomeLine(row)}</CellText> },
+    { id: "id", label: "Proposal", priority: 3, width: 150, render: (row) => <CellText mono tone="muted">{row.id}</CellText> },
+  ];
+}
+
 function History({ proposals, ui, actions }: { proposals: ProposalRow[]; ui: ConnectionsUi; actions: ConnectionsActions }) {
   const now = useNow();
+  const choice = useColumnChoice("connections-history");
+  const [open, setOpen] = useState<ProposalRow | null>(null);
   if (proposals.length === 0) {
     return <Text tone="muted">No proposal has been decided yet.</Text>;
   }
   const visible = proposals.slice(0, ui.shown.history);
   return (
     <Stack gap={3}>
-      <Table
+      <ListToolbar
         label="Earlier proposals"
+        count={`${formatCount(proposals.length)} proposals`}
+        columns={{
+          items: HISTORY_CHOICES,
+          visible: choice.wanted ?? HISTORY_CHOICES.map((column) => column.id),
+          noRoom: choice.noRoom,
+          onToggle: (id) => choice.toggle(id, HISTORY_CHOICES.map((column) => column.id)),
+          onReset: choice.reset,
+        }}
+      />
+      <DataTable
+        label="Earlier proposals"
+        columns={historyColumns(now, setOpen)}
         rows={visible}
         rowKey={(row) => row.id}
-        columns={[
-          { key: "when", header: "When", primary: true, cell: (row: ProposalRow) => formatAgo(row.created_at, now) },
-          {
-            key: "what",
-            header: "What",
-            cell: (row: ProposalRow) => (
-              <Stack gap={1}>
-                <Text>{orderSummary(row)}</Text>
-                <Text size="sm" tone="muted">{`${valueText(row)} on ${row.account}`}</Text>
-              </Stack>
-            ),
-          },
-          { key: "key", header: "Key", optional: true, cell: (row: ProposalRow) => row.key_name },
-          { key: "state", header: "State", cell: (row: ProposalRow) => <StateBadge state={row.state} /> },
-          { key: "outcome", header: "Outcome", optional: true, cell: (row: ProposalRow) => <Outcome row={row} /> },
-          { key: "id", header: "Proposal", optional: true, cell: (row: ProposalRow) => <Text variant="mono">{row.id}</Text> },
-        ]}
+        choice={choice}
+        onOpen={setOpen}
+        openLabel={(row) => `Open proposal ${row.id}`}
+        copyId={(row) => row.id}
+        footer={{ total: proposals.length, noun: "proposals" }}
       />
       {proposals.length > visible.length ? (
         <Stack direction="row" gap={3} align="center" wrap>
@@ -400,13 +445,23 @@ function History({ proposals, ui, actions }: { proposals: ProposalRow[]; ui: Con
           <Text size="sm" tone="muted">{`Showing ${formatCount(visible.length)} of ${formatCount(proposals.length)} proposals`}</Text>
         </Stack>
       ) : null}
+      {open ? (
+        <Dialog title={`Proposal ${open.id}`} icon="clock" onClose={() => setOpen(null)} actions={<Button variant="primary" label="Close" onPress={() => setOpen(null)} />}>
+          <Stack gap={3}>
+            <KeyValue
+              items={[
+                { label: "What", value: `${orderSummary(open)}, ${valueText(open)} on ${open.account}` },
+                { label: "Key", value: open.key_name },
+                { label: "State", value: PROPOSAL_STATE[open.state].label },
+                { label: "When", value: formatAgo(open.created_at, now) },
+              ]}
+            />
+            <Outcome row={open} />
+          </Stack>
+        </Dialog>
+      ) : null}
     </Stack>
   );
-}
-
-function StateBadge({ state }: { state: ProposalRow["state"] }) {
-  const word = PROPOSAL_STATE[state];
-  return <Badge label={word.label} tone={word.tone} />;
 }
 
 function Outcome({ row }: { row: ProposalRow }) {

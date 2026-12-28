@@ -1,7 +1,8 @@
 import type { BoardRun, SchedulesApi } from "../../design/contract/schedules";
 import { Badge, Button, Card, DenseTable, Notice, Skeleton, Stack, Text } from "../../design/primitives";
 import { useResource } from "../shared/resource";
-import { RUN_LABEL, RUN_TONE, durationText, problemText, utcText } from "./format";
+import { RUN_TONE, durationText, utcText } from "./format";
+import { runProblem, runStateText } from "./node";
 import { ExitChip, RunOutput, RunProblem, outputOf, useRunLog } from "./RunList";
 
 // A bot's latest runs on its page (Spec 16 sections 18.22 and 18.23): `bots schedules board --bot ID --range 7d`, the newest
@@ -44,14 +45,14 @@ export function BotRuns({ api, now, bot, onOpenSession, onAllRuns }: BotRunsProp
               columns={[
                 { key: "schedule", header: "Schedule", primary: true, clip: true, full: (run) => run.schedule_name, cell: (run) => run.schedule_name },
                 { key: "started", header: "Started (UTC)", cell: (run) => <Text size="sm" variant="number">{utcText(run.started_at).replace(" UTC", "")}</Text> },
-                { key: "state", header: "Status", cell: (run) => <Badge label={RUN_LABEL[run.status]} tone={RUN_TONE[run.status]} dot={run.status === "running"} /> },
+                { key: "state", header: "Status", cell: (run) => <Badge label={runStateText(run)} tone={RUN_TONE[run.status]} dot={run.status === "running"} /> },
                 ...(output.exit ? [{ key: "exit", header: "Exit", cell: (run: BoardRun) => <ExitChip run={run} /> }] : []),
                 { key: "duration", header: "Duration", align: "end", cell: (run) => <Text size="sm" variant="number">{durationText(run)}</Text> },
                 {
                   key: "error",
                   header: "Error",
                   clip: true,
-                  full: (run) => problemText(run) ?? "",
+                  full: (run) => runProblem(run) ?? "",
                   cell: (run) => <RunProblem run={run} />,
                 },
                 { key: "output", header: output.header, control: true, cell: (run) => <RunOutput run={run} onOpenSession={onOpenSession} onOpenLog={log.open} /> },

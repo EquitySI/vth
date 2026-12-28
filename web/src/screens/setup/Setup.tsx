@@ -1,4 +1,4 @@
-import { useReducer, type ReactNode } from "react";
+import { useReducer } from "react";
 import type { SetupApi, SetupView as SetupData } from "../../design/contract/setup";
 import { toErrorView, useResource } from "../shared/resource";
 import { SetupView } from "./SetupView";
@@ -13,13 +13,11 @@ export interface SetupProps {
   now: () => string;
   /** Leave Setup for the workspace. */
   onOpen: () => void;
-  /** What the app shows under the choice, besides the choice: the update check. */
-  extra?: ReactNode;
   /** After a save the app reads the status again: the other screens read theirs again too. */
   onSaved?: (() => void) | undefined;
 }
 
-export function Setup({ api, now, onOpen, extra, onSaved }: SetupProps) {
+export function Setup({ api, now, onOpen, onSaved }: SetupProps) {
   const [form, dispatch] = useReducer(setupForm, null, () => formOf(null));
   const resource = useResource<SetupData>(
     async (signal) => {
@@ -67,7 +65,6 @@ export function Setup({ api, now, onOpen, extra, onSaved }: SetupProps) {
       onBrowseCli={() => browse(api.pickFile(), "cli")}
       onBrowseHome={() => browse(api.pickFolder(), "home")}
       onOpen={onOpen}
-      extra={extra}
       onRetry={resource.retry}
     />
   );

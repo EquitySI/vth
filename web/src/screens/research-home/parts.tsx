@@ -67,14 +67,15 @@ export function TwoColumns({ left, right }: { left: ReactNode; right: ReactNode 
   return <Columns ratio="1:1" main={<Stack gap={3}>{left}</Stack>} side={<Stack gap={3}>{right}</Stack>} />;
 }
 
-/** One line, read out once, for every card that changed: the cards themselves carry the Updated badge. */
+/** One line, read out once, for every card that changed: the cards themselves carry the Updated badge. The button is
+ * first and on the text's first baseline: a name that joins the line, or a second line of it, never moves the button. */
 export function UpdatedLine({ names, onSeen }: { names: readonly string[]; onSeen: () => void }) {
   return (
-    <Stack direction="row" gap={2} align="center" wrap>
+    <Stack direction="row" gap={2} align="baseline">
+      <Button label="Mark as seen" variant="ghost" size="sm" onPress={onSeen} />
       <Text announce tone="info" weight="medium">
         {`Updated: ${names.join(", ")}`}
       </Text>
-      <Button label="Mark as seen" variant="ghost" size="sm" onPress={onSeen} />
     </Stack>
   );
 }

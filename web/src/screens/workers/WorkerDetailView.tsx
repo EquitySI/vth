@@ -1,6 +1,6 @@
 import type { ScreenState } from "../../design/contract/common";
 import { shownParts } from "../../design/contract/pluginIds";
-import type { Job, MainLink, MainNode, ReadyDataset, ReadyPlugin, Worker, WorkerReady } from "../../design/contract/workers";
+import type { Job, MainLink, MainNode, PlacedSchedule, ReadyDataset, ReadyPlugin, Worker, WorkerReady } from "../../design/contract/workers";
 import { Badge, Button, Card, CopyCode, DenseTable, EmptyState, KeyValue, Meter, Notice, OwnerBadge, PluginId, Screen, Skeleton, Stack, StatusChip, Text, type DenseColumn } from "../../design/primitives";
 import { JobStateChip, WorkerStateChip } from "./parts";
 import { formatBytes } from "../datasets/format";
@@ -8,6 +8,7 @@ import { useNow } from "../shared/clock";
 import { formatAgo, formatDateTime, plural } from "../shared/format";
 import type { WorkerAsk } from "./ask";
 import { DATASET_MATCH, PLUGIN_MATCH, attemptText, datasetNote, installsOf, jobDuration, readyCounts, shortHash, type WorkerDetailData } from "./detail";
+import { PlacedSchedules } from "./PlacedSchedules";
 import { WorkerAskDialog } from "./WorkerAskDialog";
 import {
   MAIN_IS,
@@ -50,6 +51,7 @@ export interface WorkerDetailViewProps {
   onAskConfirm: () => unknown;
   onAskClose: () => void;
   onOpenJob: (id: string) => void;
+  onOpenSchedule: (bot: string, id: string) => void;
   onAdd: () => void;
   onWorkers: () => void;
   onRetry: () => void;
@@ -83,7 +85,7 @@ export function WorkerDetailView(props: WorkerDetailViewProps) {
     );
   }
   if (!data.worker) {
-    return <MainPage {...props} main={data.list.main} jobs={data.jobs} remote={data.list.viewed_from.from === "remote"} />;
+    return <MainPage {...props} main={data.list.main} jobs={data.jobs} schedules={data.schedules} remote={data.list.viewed_from.from === "remote"} />;
   }
   return <WorkerPage {...props} data={data} worker={data.worker} />;
 }
@@ -172,6 +174,7 @@ function WorkerPage(props: WorkerDetailViewProps & { data: WorkerDetailData; wor
           ) : null}
         </Card>
         <Readiness ready={data.ready} worker={worker} copied={props.copied} onCopy={props.onCopy} />
+        {revoked ? null : <PlacedSchedules schedules={data.schedules} name={worker.name} worker={worker} onOpen={props.onOpenSchedule} />}
         <Jobs jobs={data.jobs} name={worker.name} onOpen={props.onOpenJob} />
       </Stack>
       <WorkerAskDialog
@@ -313,7 +316,7 @@ function Jobs({ jobs, name, onOpen }: { jobs: readonly Job[]; name: string; onOp
   );
 }
 
-function MainPage(props: WorkerDetailViewProps & { main: MainNode; jobs: Job[]; remote: boolean }) {
+function MainPage(props: WorkerDetailViewProps & { main: MainNode; jobs: Job[]; schedules: PlacedSchedule[] | null; remote: boolean }) {
   const { main } = props;
   return (
     <Screen title={main.name} subtitle={`The main at ${main.url}`} back={{ label: "Workers", onPress: props.onWorkers }}>
@@ -339,6 +342,7 @@ function MainPage(props: WorkerDetailViewProps & { main: MainNode; jobs: Job[]; 
             ]}
           />
         </Card>
+        <PlacedSchedules schedules={props.schedules} name={main.name} worker={null} onOpen={props.onOpenSchedule} />
         <Jobs jobs={props.jobs} name={main.name} onOpen={props.onOpenJob} />
       </Stack>
     </Screen>

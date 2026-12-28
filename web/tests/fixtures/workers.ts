@@ -1,6 +1,8 @@
 import type { CliEvent } from "../../src/api/cli";
 import type { JobFacts, JobRow, NodeRow, ReadyReport } from "../../src/api/nodes-types";
+import type { RunInfo, ScheduleInfo } from "../../src/api/schedules-types";
 import { type Envelope, type Transport, setTransport } from "../../src/api/transport";
+import { FIXTURE_BOTS_LIST } from "./bots";
 
 // A main with its workers and jobs, as `vth nodes` and `vth jobs` answer (DIST-01, DIST-04, DIST-05): the fixtures of
 // the workers and jobs tests, and a fake transport that answers those commands and records what it was sent.
@@ -109,6 +111,9 @@ export interface Main {
   silent?: string[];
   /** A command refused with an error code: its first two words, the code and the CLI's message. */
   refusing?: Record<string, { code: string; message: string }>;
+  /** The schedules of every agent, and their runs (`bots schedules list` and `runs`). */
+  schedules?: ScheduleInfo[];
+  scheduleRuns?: RunInfo[];
   /** The page was opened from a paired laptop: the gateway refuses `nodes` commands with 403. */
   remote?: boolean;
 }
@@ -170,6 +175,10 @@ function answer(state: Main, argv: string[]): Envelope {
     case "nodes revoke":
       state.nodes = state.nodes.map((node) => (node.id === id ? { ...node, revoked: true, state: "revoked", revoked_at: NOW.toISOString() } : node));
       return ok({ node_id: id, revoked: true, worker_confirmed: true, jobs_cancelled: 0 });
+    case "bots list":
+      return ok(FIXTURE_BOTS_LIST);
+    case "bots schedules":
+      return argv[2] === "list" ? ok({ items: state.schedules ?? [], total: state.schedules?.length ?? 0, scheduler: { enabled: true, running: true } }) : ok({ bot_id: argv.at(-1), schedule_id: null, items: state.scheduleRuns ?? [], total: state.scheduleRuns?.length ?? 0 });
     case "jobs list":
       return ok({ items: state.jobs });
     case "jobs show": {

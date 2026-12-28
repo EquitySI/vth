@@ -12,7 +12,7 @@ import { copyText } from "../screens/connections/copyText";
 import { ExamplesTab } from "../screens/settings/ExamplesTab";
 import { type SettingsCalls, Settings as SettingsScreen } from "../screens/settings/Settings";
 import { movedAddress, readSettingsAddress, writeSettingsAddress, type ShellCheck } from "../screens/settings/settings";
-import { UPDATE_KEY, type UpdateInfo as ShellUpdate, checkForUpdate } from "../components/UpdateDialog";
+import { UPDATE_KEY, type UpdateInfo as ShellUpdate, checkForUpdate } from "../screens/settings/updateCheck";
 import { useI18n } from "../lib/i18n";
 import { useThemePref } from "../lib/theme";
 
@@ -94,7 +94,7 @@ export function Settings() {
       },
       checkUpdate: async () => {
         const info = await viewed(() => checkForUpdate(true), "update check");
-        // The system menu and the update dialog read the same answer.
+        // The system menu reads the same answer.
         queries.setQueryData(UPDATE_KEY, info);
         return viewOf(info);
       },

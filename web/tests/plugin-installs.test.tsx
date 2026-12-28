@@ -8,7 +8,7 @@ import { vi as CATALOG } from "../src/i18n/vi";
 import { I18nProvider } from "../src/lib/i18n";
 import { NOT_LOCAL } from "../src/screens/plugins/model";
 import { listing, offers, pairable, prepared, refused, TIGHT, VN30 } from "../src/screens/plugins/testing";
-import { INSTALL_POLL_MS, OFFERS_WAIT_MS, OptimizerMethods, PluginInstalls, type PluginInstallApi, type PluginInstallsProps } from "../src/screens/shared/PluginInstalls";
+import { INSTALL_POLL_MS, OFFERS_WAIT_MS, offlineTitle, OptimizerMethods, PluginInstalls, type PluginInstallApi, type PluginInstallsProps } from "../src/screens/shared/PluginInstalls";
 
 // The install section of a place (UX11-19) against a fake change API: it reads the catalog of its kind and what this
 // machine offers, pairs the page with the terminal's code, shows the confirm block from `prepare`, applies only from its
@@ -259,6 +259,7 @@ describe("the install section", () => {
     const offline = fake({ catalog: { ...listing([TIGHT]), reason: "as of 2026-12-19 08:00, offline" } });
     draw(offline);
     await flush();
+    expect(screen.getByText("As of 2026-12-19 08:00, offline")).toBeInTheDocument();
     expect(screen.getByText("The catalog could not be read just now. This is the last copy kept on this PC.")).toBeInTheDocument();
     cleanup();
     const failing = fake();
@@ -269,6 +270,18 @@ describe("the install section", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await flush();
     expect(screen.getByRole("button", { name: "Install VN tight" })).toBeInTheDocument();
+  });
+
+  it("names what must restart: the desktop app where vth runs inside it, else vth serve", async () => {
+    const waiting = { ...HELD, restart_pending: true };
+    for (const [mode, words] of [["pip_wheel", "Restart vth serve to load it."], ["frozen_sidecar", "Restart the desktop app to load it."]] as const) {
+      draw(fake({ catalog: listing([waiting]), offers: pairable({ install_mode: mode }) }));
+      await flush();
+      expect(within(rowOf("Held profile")).getByText(words)).toBeInTheDocument();
+      cleanup();
+    }
+    expect(offlineTitle("as of 2026-12-19T08:00:00Z, offline")).toBe("As of 2026-12-19 08:00, offline");
+    expect(offlineTitle("the catalog is broken")).toBe("the catalog is broken");
   });
 
   it("lists only what the place asks for, and keeps a row whose install is open", async () => {
@@ -402,14 +415,17 @@ describe("a press before the offers are read", () => {
 });
 
 describe("Optimize", () => {
-  it("lists the built-in methods as installed, and says optimizer plugins are not available yet", () => {
+  it("lists the built-in methods as installed, and two examples of optimizer plugins with Install off", () => {
     render(<OptimizerMethods />);
     const section = screen.getByRole("region", { name: "Optimizer methods" });
     expect(within(section).getByText("Grid search")).toBeInTheDocument();
     expect(within(section).getByText("Walk-forward")).toBeInTheDocument();
     expect(within(section).getAllByText("Installed")).toHaveLength(2);
-    expect(within(section).queryByRole("button", { name: /Install/ })).toBeNull();
-    expect(within(section).getByText("Optimizer plugins: Not available yet")).toBeInTheDocument();
+    const installs = within(section).getAllByRole("button", { name: /^Install/ });
+    expect(installs.map((button) => button.getAttribute("aria-label"))).toEqual(["Install Bayesian search", "Install Genetic search"]);
+    for (const button of installs) expect(button).toBeDisabled();
+    expect(within(section).getAllByText("Example")).toHaveLength(2);
+    expect(within(section).getAllByText("There is no optimizer plugin kind yet: this row is an example of what the catalog will offer.")).toHaveLength(2);
   });
 });
 

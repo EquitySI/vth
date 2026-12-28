@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { scheduleNodes } from "../api/nodes";
 import { UpdatingMark } from "../design/primitives";
 import { NowProvider } from "../screens/shared/clock";
 import { createSchedulesApi } from "../screens/schedules/client";
@@ -19,7 +20,7 @@ export function ScheduleRuns() {
   return (
     <NowProvider now={clock}>
       <UpdatingMark />
-      <Runs api={api} now={nowIso} navigate={(to) => navigate(to)} filters={runsFiltersOf(new URLSearchParams(location.search))} />
+      <Runs api={api} nodes={scheduleNodes} now={nowIso} navigate={(to) => navigate(to)} filters={runsFiltersOf(new URLSearchParams(location.search))} />
     </NowProvider>
   );
 }

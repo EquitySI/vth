@@ -10,6 +10,8 @@ import type {
   JobsListAnswer,
   JobsPagesApi,
   JobsServerFilter,
+  JobSchedule,
+  PlacedSchedule,
   PlacementApi,
   PlacementOptions,
   RetryTarget,
@@ -23,11 +25,13 @@ import type {
   WorkersList,
 } from "../design/contract/workers";
 import { AddWorkerError, MAIN_TARGET, NOT_AVAILABLE } from "../design/contract/workers";
+import { botsList } from "./bots";
 import { ApiError, opt, run, stream } from "./cli";
+import { scheduleRuns, schedulesList } from "./schedules";
 import { NotPairedError } from "./transport";
 import { desktopRemote } from "./devices";
 import { viewed } from "./settings";
-import { chainOf, colonGroups, detailOf, jobKindOf, jobOf, mainOf, readyOf, workerOf } from "./nodes-map";
+import { COMMAND_JOB, chainOf, colonGroups, detailOf, jobKindOf, jobOf, mainOf, readyOf, workerOf } from "./nodes-map";
 import type { JobCancelData, JobImportData, JobRow, NodeProbeData, NodeRevokeData, NodeRow, NodeSelfData, NodesListData, ReadyReport } from "./nodes-types";
 
 export * from "./nodes-types";
@@ -241,6 +245,25 @@ async function workerJobs(id: string): Promise<Job[]> {
   return mine.map((row) => jobOf(row, chainOf(row, rows)));
 }
 
+/** The schedules whose runs go to `id`: a command schedule names its node, every agent schedule runs on the main. */
+export async function placedSchedules(id: string): Promise<PlacedSchedule[]> {
+  const [list, bots] = await Promise.all([schedulesList(), botsList()]);
+  const names = new Map(bots.items.map((bot) => [bot.id, bot.name]));
+  return list.items
+    .filter((item) => (item.on ?? MAIN_TARGET) === id)
+    .map((item) => ({
+      bot_id: item.bot_id,
+      bot_name: names.get(item.bot_id) ?? item.bot_id,
+      id: item.id,
+      name: item.name,
+      command: item.command ?? null,
+      trigger_text: item.trigger_text,
+      status: item.status,
+      next_run_at: item.next_run_at,
+      last_run: item.last_run,
+    }));
+}
+
 async function revokeWorker(id: string): Promise<RevokeWorkerResult> {
   const before = await jobRows();
   const answer = await nodesRevoke(id);
@@ -277,6 +300,7 @@ export const workersApi: WorkersApi = {
   status: (id) => viewed(() => workerStatus(id), "nodes status"),
   ready: (id) => viewed(() => workerReady(id), "nodes ready"),
   jobs: (id) => viewed(() => workerJobs(id), "jobs list"),
+  schedules: (id) => viewed(() => placedSchedules(id), "bots schedules list"),
   rename: (id, name) => viewed(async () => workerOf(await nodesRename(id, name), await jobRows()), "nodes rename"),
   revoke: (id) => viewed(() => revokeWorker(id), "nodes revoke"),
   // Check and Add fail with the design's kinds (AddWorkerError), which the flow draws one by one.
@@ -311,6 +335,54 @@ async function nodeRows(): Promise<NodeRow[]> {
   return (await nodesList().catch(() => null))?.items ?? [];
 }
 
+/** The nodes a schedule may name: this main, and its workers. */
+export interface ScheduleNodes {
+  main: { id: string; name: string };
+  workers: Worker[];
+  /** False when this device may not list the workers (a remote): a worker is then known by its id only. */
+  listed: boolean;
+}
+
+/** The main and its workers for the schedules. `ask` names the workers asked now whether they take a command: all of
+ * them for the form, one for its schedule's page, none where only the names are drawn. */
+export async function scheduleNodes(ask: "all" | "none" | { id: string } = "none"): Promise<ScheduleNodes> {
+  const [seen, name] = await Promise.all([viewer(), mainName()]);
+  if (seen.from === "remote") {
+    return { main: { id: MAIN_TARGET, name }, workers: [], listed: false };
+  }
+  const list = await nodesList();
+  const workers = await Promise.all(
+    list.items.map(async (node) => {
+      const asked = !node.revoked && ask !== "none" && (ask === "all" || ask.id === node.id);
+      const report = asked ? await nodesReady(node.id).catch(() => null) : null;
+      return workerOf({ ...node, state: report?.state ?? node.state }, [], report);
+    }),
+  );
+  return { main: { id: list.node_id, name }, workers, listed: true };
+}
+
+/** The run a `schedule` job is of, from the schedule's runs: its argv names the bot and the run, never the schedule. */
+async function scheduleOfJob(row: JobRow): Promise<JobSchedule | null> {
+  if (row.command !== COMMAND_JOB || row.argv?.length !== 5) {
+    return null;
+  }
+  const [bot, runId] = [row.argv[2] ?? "", row.argv[4] ?? ""];
+  const [runs, list] = await Promise.all([scheduleRuns(bot, undefined, { limit: 200 }), schedulesList({ bot })]);
+  const found = runs.items.find((one) => one.run_id === runId);
+  return found
+    ? {
+        bot_id: bot,
+        schedule_id: found.schedule_id,
+        schedule_name: list.items.find((one) => one.id === found.schedule_id)?.name ?? found.schedule_id,
+        run_id: runId,
+        exit_code: found.exit_code ?? null,
+        duration_ms: found.duration_ms,
+        has_log: Boolean(found.log),
+        ended: found.status !== "running",
+      }
+    : null;
+}
+
 export async function jobsAnswer(filter: JobsServerFilter = {}): Promise<JobsListAnswer> {
   const [rows, nodes, name, viewed] = await Promise.all([jobsList(200, filter).then((answer) => answer.items), nodeRows(), mainName(), viewer()]);
   const machines = [{ id: MAIN_TARGET, name }, ...nodes.map((node) => ({ id: node.id, name: node.name }))];
@@ -321,7 +393,8 @@ export async function jobDetail(id: string): Promise<JobDetail> {
   const [row, rows, nodes, name, viewed] = await Promise.all([jobsShow(id, true), jobsList(500).then((answer) => answer.items).catch(() => [] as JobRow[]), nodeRows(), mainName(), viewer()]);
   const node = row.worker_id ? nodes.find((one) => one.id === row.worker_id) : undefined;
   const names = Object.fromEntries([[MAIN_TARGET, name], ...nodes.map((one) => [one.id, one.name])]);
-  return detailOf(row, chainOf(row, rows), node ? workerOf(node, rows) : null, name, viewed, names);
+  const schedule = await scheduleOfJob(row).catch(() => null);
+  return { ...detailOf(row, chainOf(row, rows), node ? workerOf(node, rows) : null, name, viewed, names), schedule };
 }
 
 const answerOf = (detail: JobDetail): CancelAnswer => (detail.job.state === "cancelled" ? "cancelled" : "stop_unknown");

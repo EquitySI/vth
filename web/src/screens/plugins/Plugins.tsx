@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useReducer, useRef, useState, type ReactNode } from "react";
 import { jsPluginAddress, reasonOf, type CatalogItem, type CatalogListing, type ChangeAction, type ChangeOffers, type JsPluginItem, type PluginsApi } from "../../api/plugins";
+import type { ErrorView } from "../../design/contract/common";
 import { shownName } from "../../design/contract/pluginIds";
 import { Button, Screen, Skeleton, Stack } from "../../design/primitives";
 import { ErrorNotice } from "../overview/ErrorNotice";
@@ -12,11 +13,11 @@ import { Loaded, marketLine } from "./Loaded";
 import { INITIAL, pluginsUi, withPairing } from "./pageState";
 import { ChangeDialog } from "./ChangeDialog";
 import { changeText, refusalOf, reviewOf, type ChangeAddress, type Job } from "./change";
-import { changeLine, familyOf, isClickable, itemsOfTab, offerOf, type Offer } from "./model";
+import { changeLine, familyOf, installedCount, isClickable, offerOf, type InstalledRow, type Offer } from "./model";
 import { latestOf, needsRestart, newVersions, NEWS_POLL_MS } from "./news";
 import { type PairingAction } from "./pairing";
 import { type PluginListProps } from "./PluginList";
-import { markIncluded, readIncluded, readStarters, useIncluded, StarterMenu, StarterNotice, useStarter, type StarterRow } from "./starter";
+import { markIncluded, readIncluded, readInstalled, readStarters, useIncluded, StarterMenu, StarterNotice, useStarter, type StarterRow } from "./starter";
 
 // S-27: Plugins (PLG-15; Spec 41 sections 15 and 16; the PLG-05, PLG-29 and UX-07e designs). Two pages over one
 // catalog: `/plugins` lists the JS plugins only, each with its own tab in the left bar, with the Create a plugin
@@ -46,6 +47,8 @@ export interface PluginsProps {
   starters?: (() => Promise<StarterRow[]>) | undefined;
   /** What came with the desktop app; `vth plugins list` unless a test gives it. Read in the desktop app only. */
   included?: (() => Promise<string[]>) | undefined;
+  /** Every package, profile and dataset installed here; `vth plugins list` unless a test gives it. */
+  installed?: (() => Promise<InstalledRow[]>) | undefined;
   /** Drawn in place of the page: the detail of one item (PLG-30). */
   detail?: ((context: PluginsContext) => ReactNode) | undefined;
 }
@@ -65,7 +68,12 @@ export interface PluginsContext {
   /** The installed JS plugins the host cannot load, by id, with why. */
   broken: ReadonlyMap<string, string | null>;
   dialog: ReactNode;
+  /** How the catalog's own read stands, for a detail opened before it came. */
+  reading: { error: ErrorView | null; slow: boolean; retry: () => void };
 }
+
+/** The longest a timer waits: a delay past 32 bits fires at once. */
+export const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /** How often a running change is looked at. */
 export const JOB_POLL_MS = 1_000;
@@ -83,6 +91,8 @@ export function Plugins(props: PluginsProps) {
   const offersData = offers.state.data;
   // The JS plugins of this PC as the host reads them: one that does not load says so in its row.
   const hosted = useResource<JsPluginItem[]>(() => api.installedJs(), { now: props.now });
+  // The packages, profiles and datasets of this PC, for the number in the first line: the catalog does not have them all.
+  const held = useResource<InstalledRow[]>(() => (props.installed ?? readInstalled)(), { now: props.now });
   const broken = new Map((hosted.state.data ?? []).filter((one) => one.status === "broken").map((one) => [one.id, one.error]));
   const fromApp = useIncluded(offersData?.install_mode === "frozen_sidecar", props.included ?? readIncluded);
   const items = markIncluded(catalog.state.data?.entries ?? [], fromApp);
@@ -236,13 +246,16 @@ export function Plugins(props: PluginsProps) {
   // ---- the end of the 15 minutes: the server forgets the pairing, and so does the page ----
   const pairedUntil = offersData?.ui_session?.paired ? offersData.ui_session.expires_at : null;
   const ended = useEffectEvent(() => forgetPairing());
+  // An end further away than one timer can wait is waited for in rounds.
+  const [round, setRound] = useState(0);
   useEffect(() => {
     if (pairedUntil === null) {
       return undefined;
     }
-    const timer = setTimeout(() => ended(), Math.max(0, new Date(pairedUntil).getTime() - Date.parse(props.now())));
+    const left = Math.max(0, new Date(pairedUntil).getTime() - Date.parse(props.now()));
+    const timer = setTimeout(() => (left > MAX_TIMER_MS ? setRound((count) => count + 1) : ended()), Math.min(left, MAX_TIMER_MS));
     return () => clearTimeout(timer);
-  }, [pairedUntil]);
+  }, [pairedUntil, round]);
 
   const apply = () => {
     const phase = ui.flow?.phase;
@@ -280,6 +293,7 @@ export function Plugins(props: PluginsProps) {
         if (next.state !== "running") {
           catalog.refresh();
           hosted.refresh();
+          held.refresh();
           props.onChanged?.();
         }
       } catch {
@@ -365,7 +379,6 @@ export function Plugins(props: PluginsProps) {
         onTick={(need, on) => dispatch({ type: "flow", action: { type: "tick", need, on } })}
         onApply={apply}
         onReviewAgain={() => setAgain((count) => count + 1)}
-        onOpen={onOpen}
         cli={changeLine(target, change)}
         copied={ui.copied}
         onCopy={onCopy}
@@ -394,7 +407,19 @@ export function Plugins(props: PluginsProps) {
     onDismissJob,
     broken,
     dialog,
+    reading: { error: catalog.state.error, slow: catalog.state.slow, retry: catalog.retry },
   };
+  // ---- with nothing installed the marketplace is where Plugins opens ----
+  // Only the plain address: a detail, a change, the withdrawn versions or the Create section stay where they were asked
+  // for, and so does a change that runs or ended here.
+  const count = installedCount(listing?.entries ?? null, hosted.state.data, held.state.data);
+  const plain = address.page === "list" && !address.create && !address.yanked && change === null && address.item === null && Object.keys(ui.jobs).length === 0;
+  const leave = useEffectEvent(() => navigate(marketAddress(), { replace: true }));
+  useEffect(() => {
+    if (plain && count === 0) {
+      leave();
+    }
+  }, [plain, count]);
   if (props.detail) {
     return <NowProvider now={clock}>{props.detail(context)}</NowProvider>;
   }
@@ -405,6 +430,7 @@ export function Plugins(props: PluginsProps) {
     catalog.refresh();
     offers.refresh();
     hosted.refresh();
+    held.refresh();
   };
   const check = () => {
     dispatch({ type: "checking", on: true });
@@ -425,14 +451,14 @@ export function Plugins(props: PluginsProps) {
       ) : null}
     </Stack>
   );
-  const installedCount = itemsOfTab(items, "js").filter((item) => item.installed).length;
+  const countLine = count === null ? undefined : count === 0 ? "Nothing is installed yet" : `${count} installed`;
   return (
     <NowProvider now={clock}>
       <Screen
         title={market ? "Marketplace" : "Plugins"}
         large
         back={market ? { label: "Plugins", onPress: () => navigate(pluginsAddress()) } : undefined}
-        subtitle={catalog.state.data ? (market ? marketLine(items) : installedCount === 0 ? "Nothing is installed yet" : `${installedCount} installed`) : undefined}
+        subtitle={catalog.state.data ? (market ? marketLine(items) : countLine) : undefined}
         aside={aside}
       >
         <Stack gap={4}>

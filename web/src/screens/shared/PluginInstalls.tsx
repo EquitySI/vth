@@ -38,6 +38,7 @@ import {
 import { isIconName } from "../../design/primitives/icons";
 import { CODE_TRIES } from "../plugins/pairing";
 import { KIND_ICON, NO_TERMINAL, cliLine, familyOf, offerOf, type Offer } from "../plugins/model";
+import { formatDateTime } from "./format";
 import { toErrorView, useResource } from "./resource";
 
 // Install in place (UX11-19): the install section of a place that uses a plugin (Datasets, Profiles, Add account, the
@@ -83,12 +84,23 @@ export const INSTALL_POLL_MS = 1_000;
 /** How long a press waits for what this machine offers before its row says that no answer came. */
 export const OFFERS_WAIT_MS = 30_000;
 
-/** What must restart before an installed package loads. */
+/** What must restart before an installed package loads: the server gives only that something must, and how this copy of
+ * vth runs says what. */
 export const RESTART_TEXT = "Restart vth serve to load it.";
+export const RESTART_DESKTOP_TEXT = "Restart the desktop app to load it.";
+
+type InstallMode = ChangeOffers["install_mode"] | undefined;
+const restartText = (mode: InstallMode): string => (mode === "frozen_sidecar" ? RESTART_DESKTOP_TEXT : RESTART_TEXT);
+
+/** "as of 2026-12-19 08:00, offline" of the server as the notice's title; a time in ISO form is shown as the app shows times. */
+export function offlineTitle(reason: string): string {
+  const when = /^as of (.+), offline$/i.exec(reason)?.[1];
+  return when === undefined ? reason : `As of ${/^\d{4}-\d{2}-\d{2}T/.test(when) ? formatDateTime(when) : when}, offline`;
+}
 
 // ---- what the section makes of the catalog and the job ----
 
-export function itemView(item: CatalogItem): InstallItemView {
+export function itemView(item: CatalogItem, mode?: InstallMode): InstallItemView {
   const icon: IconName = item.icon && isIconName(item.icon) ? item.icon : KIND_ICON[pluginKindOf(item)];
   return {
     id: item.id,
@@ -99,7 +111,7 @@ export function itemView(item: CatalogItem): InstallItemView {
     tier: item.tier,
     version: item.current ?? item.latest,
     installed: item.installed,
-    restart: item.installed && item.restart_pending ? RESTART_TEXT : "",
+    restart: item.installed && item.restart_pending ? restartText(mode) : "",
     unavailable: null,
   };
 }
@@ -127,18 +139,18 @@ export function progressView(job: ChangeJobState): InstallProgressView {
   };
 }
 
-const restartOf = (job: ChangeJobState): string => {
+const restartOf = (job: ChangeJobState, mode: InstallMode): string => {
   const result = job.result as { restart_required?: unknown } | null;
-  return result?.restart_required === true ? RESTART_TEXT : "";
+  return result?.restart_required === true ? restartText(mode) : "";
 };
 
 /** The event a job's answer is for the row. */
-export function jobEvent(job: ChangeJobState): InstallEvent {
+export function jobEvent(job: ChangeJobState, mode?: InstallMode): InstallEvent {
   switch (job.state) {
     case "running":
       return { type: "progress", progress: progressView(job) };
     case "succeeded":
-      return { type: "succeeded", progress: progressView(job), restart: restartOf(job) };
+      return { type: "succeeded", progress: progressView(job), restart: restartOf(job, mode) };
     case "cancelled":
       return { type: "cancelled", progress: progressView(job) };
     case "failed":
@@ -221,8 +233,13 @@ export function PluginInstalls({ api = pluginInstallApi, kind, now, title, subti
       for (const { limit } of waiting.values()) clearTimeout(limit);
     };
   }, []);
+  const latestMode = useRef<InstallMode>(undefined);
+  useEffect(() => {
+    latestMode.current = offers.state.data?.install_mode;
+  }, [offers.state.data]);
   const send = (item: CatalogItem, event: InstallEvent) => dispatch({ id: item.id, event });
   const offerFor = (item: CatalogItem): Offer => offerOf(offers.state.data, familyOf(item.kind));
+  const mode = offers.state.data?.install_mode;
   const command = (item: CatalogItem) => cliLine(item, item.latest);
 
   const askCode = (item: CatalogItem) =>
@@ -338,7 +355,7 @@ export function PluginInstalls({ api = pluginInstallApi, kind, now, title, subti
   const look = (item: CatalogItem, jobId: string) =>
     api.job(jobId).then(
       (job) => {
-        send(item, jobEvent(job));
+        send(item, jobEvent(job, latestMode.current));
         if (job.state === "running") return;
         stopWatching(item);
         jobs.current.delete(item.id);
@@ -376,7 +393,7 @@ export function PluginInstalls({ api = pluginInstallApi, kind, now, title, subti
     if (jobId === undefined) return undefined;
     send(item, { type: "cancelJob" });
     return api.cancel(jobId).then(
-      (job) => send(item, jobEvent(job)),
+      (job) => send(item, jobEvent(job, latestMode.current)),
       (error: unknown) => {
         const reason = reasonOf(toErrorView(error));
         // `job_done`: it ended meanwhile, and the next look shows how.
@@ -431,7 +448,7 @@ export function PluginInstalls({ api = pluginInstallApi, kind, now, title, subti
       aside={shown.length > 0 ? <Text tone="muted">{`${held} installed, ${shown.length - held} to install`}</Text> : undefined}
       notice={
         listing.reason ? (
-          <Notice tone="warning" icon="wifiOff" title={listing.reason}>
+          <Notice tone="warning" icon="wifiOff" title={offlineTitle(listing.reason)}>
             The catalog could not be read just now. This is the last copy kept on this PC.
           </Notice>
         ) : undefined
@@ -441,7 +458,7 @@ export function PluginInstalls({ api = pluginInstallApi, kind, now, title, subti
       {shown.map((item) => (
         <InstallRow
           key={item.id}
-          item={itemView(item)}
+          item={itemView(item, mode)}
           state={stateOf(states, item.id)}
           doneNote={doneNote?.(item)}
           copied={copied}
@@ -474,6 +491,17 @@ export function PluginInstalls({ api = pluginInstallApi, kind, now, title, subti
 
 const noop = () => undefined;
 
+/** Why an optimizer plugin cannot be installed yet. */
+export const NOT_AVAILABLE_TEXT = "There is no optimizer plugin kind yet: this row is an example of what the catalog will offer.";
+
+const EXAMPLE = { icon: "optimize", tier: "community", installed: false, restart: "", unavailable: NOT_AVAILABLE_TEXT, example: true } as const;
+
+/** What the catalog may offer once there is an optimizer plugin kind: examples, never read from it. */
+const EXAMPLE_METHODS: readonly InstallItemView[] = [
+  { ...EXAMPLE, id: "ocean-labs.bayes-opt", title: "Bayesian search", owner: "ocean-labs", name: "bayes-opt", summary: "Fewer trials: picks the next values from the earlier ones", version: "0.2.0" },
+  { ...EXAMPLE, id: "ocean-labs.genetic-search", title: "Genetic search", owner: "ocean-labs", name: "genetic-search", summary: "Breeds parameter sets over generations", version: "0.1.0" },
+];
+
 const BUILT_IN_METHODS: readonly InstallItemView[] = [
   { id: "grid", title: "Grid search", owner: null, name: "grid", summary: "Every combination of the parameter values", icon: "optimize", tier: "built_in", version: "", installed: true, restart: "", unavailable: null },
   {
@@ -493,19 +521,14 @@ const BUILT_IN_METHODS: readonly InstallItemView[] = [
 
 export const OPTIMIZER_SUBTITLE = "Grid search is built in, with walk-forward to check its best values. Other search methods will come as plugins.";
 
-/** The methods Optimize runs, and the line that optimizer plugins are not available yet. */
+/** The methods Optimize runs, and two examples of the plugins that will come: their Install is off. */
 export function OptimizerMethods() {
   return (
     <InstallList
       title="Optimizer methods"
       subtitle={OPTIMIZER_SUBTITLE}
-      notice={
-        <Notice tone="info" icon="info" title="Optimizer plugins: Not available yet">
-          There is no optimizer plugin kind yet, so the catalog offers none to install here.
-        </Notice>
-      }
     >
-      {BUILT_IN_METHODS.map((item) => (
+      {[...BUILT_IN_METHODS, ...EXAMPLE_METHODS].map((item) => (
         <InstallRow
           key={item.id}
           item={item}

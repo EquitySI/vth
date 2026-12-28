@@ -20,7 +20,6 @@ import { AppShellView, appAddressOf, connectionOf } from "../screens/app-shell/A
 import { useMainLinkWatch } from "../screens/workspace/mainLink";
 import { usePluginsAvailable } from "../plugins/available";
 import { useJobRows, useRefreshWhenJobsFinish } from "./JobsTray";
-import { UpdateDialog } from "./UpdateDialog";
 import { HaltSheet } from "./halt/HaltSheet";
 import { useAlertsBar } from "./alerts/useAlertsBar";
 import { useBotDock } from "./dock/BotDock";
@@ -69,7 +68,6 @@ function Workspace() {
   const [busyBot, setBusyBot] = useState<string | null>(null);
   const [jobsOpen, setJobsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [updateOpen, setUpdateOpen] = useState(false);
   // Maximized lasts until Restore, Escape or the dock closes.
   const [dockMaximized, setDockMaximized] = useState(false);
   // Halt from the top bar (Spec 16 section 18.19): the one sheet asks first; the answer tells the views that show the account.
@@ -101,10 +99,7 @@ function Workspace() {
   const open = (to: string) => {
     setJobsOpen(false);
     startAnew();
-    // The update runs from Settings; until its screen exists the update dialog is where it runs.
-    if (to === "/settings" && !hasScreen(table, "/settings")) {
-      setUpdateOpen(true);
-    } else if (to !== address) {
+    if (to !== address) {
       navigate(to);
     }
   };
@@ -248,7 +243,6 @@ function Workspace() {
           }}
         />
       ) : null}
-      {updateOpen ? <UpdateDialog onClose={() => setUpdateOpen(false)} /> : null}
     </div>
   );
 }

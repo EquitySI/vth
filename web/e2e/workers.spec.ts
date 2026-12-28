@@ -77,6 +77,11 @@ test("a main with no worker shows its own row and Add worker", async ({ page, re
   await expect(page.getByRole("button", { name: "Add worker" }).first()).toBeEnabled();
   expect(sent.filter((argv) => argv[0] === "nodes" && ["add", "revoke"].includes(argv[1] ?? ""))).toEqual([]);
   await page.screenshot({ path: `${SHOTS}/workers-empty.png` });
+  // The main's own page has the schedules placed on it (FINAL-10): every agent task, and each command that names it.
+  await page.goto("/workers/main");
+  await expect(page.getByRole("heading", { name: "Schedules placed here" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("The schedules placed here could not be read.")).toHaveCount(0);
+  await page.goto("/workers");
   await page.getByRole("button", { name: "Add worker" }).first().click();
   await expect(page).toHaveURL(/\/workers\/add$/);
 });

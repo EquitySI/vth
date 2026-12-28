@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { jsDatasets, jsHistory, jsPluginBase, readPluginText, type JsPluginItem } from "../../api/plugins";
 import { useResolvedTheme } from "../../lib/theme";
+import { SLOW_AFTER_MS } from "../../screens/shared/state";
 import { createHost, queryParams, type Host, type HostReads, type Run, type ViewRefusal } from "../host";
 import { VIEW_TIMING_MS } from "../viewSchema";
 import { PluginViewFrame } from "../view/PluginViewFrame";
@@ -37,6 +38,12 @@ export interface WorkerPluginFrameProps {
   /** Starts the worker again (a new frame): Retry of a crashed or silent worker. */
   onRestart: () => void;
   onLive?: () => void;
+  /** What the tab knows of the worker and its view, for the tab's badge. */
+  onFrame?: (frame: FrameState, hidden: boolean) => void;
+  /** The plugin's script could not be read: nothing was started. */
+  onFailed?: (message: string) => void;
+  /** The plugin says its connection is down: what it drew stays, in grey. */
+  dimmed?: boolean;
   /** The host's reads; the page's gateway reads when not given. */
   reads?: HostReads;
   /** How the script is read; `fetch` of the plugin's entry when not given. */
@@ -44,6 +51,9 @@ export interface WorkerPluginFrameProps {
   /** How the bridge is mounted; `mountBridge` when not given (a test gives a fake one: jsdom runs no worker). */
   mount?: typeof mountBridge;
 }
+
+/** The most characters of a worker's own error that the tab shows. */
+const CRASH_WORDS = 300;
 
 const pageHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
 
@@ -61,7 +71,7 @@ export function WorkerPluginFrame(props: WorkerPluginFrameProps) {
   themeNow.current = theme;
   const latest = useRef(props);
   latest.current = props;
-  const [script, setScript] = useState<{ text: string } | { error: string } | null>(null);
+  const [script, setScript] = useState<{ text: string } | null>(null);
   const [tree, setTree] = useState<unknown>(null);
   const [refusal, setRefusal] = useState<ViewRefusal | null>(null);
   const [hello, setHello] = useState(false);
@@ -79,10 +89,10 @@ export function WorkerPluginFrame(props: WorkerPluginFrameProps) {
     read(`${jsPluginBase({ id, commit })}${entry}`).then(
       (text) => {
         if (!current) return;
-        if (new TextEncoder().encode(text).length > WORKER_SCRIPT_MAX_BYTES) setScript({ error: "the script is over 1 MB" });
+        if (new TextEncoder().encode(text).length > WORKER_SCRIPT_MAX_BYTES) latest.current.onFailed?.("The script is over 1 MB.");
         else setScript({ text });
       },
-      (error: unknown) => current && setScript({ error: error instanceof Error ? error.message : "the plugin could not be read" }),
+      (error: unknown) => current && latest.current.onFailed?.(error instanceof Error ? error.message : "The plugin could not be read."),
     );
     return () => {
       current = false;
@@ -92,7 +102,7 @@ export function WorkerPluginFrame(props: WorkerPluginFrameProps) {
   // One worker per mount: the host, the bridge and the watchdog live and end together.
   useEffect(() => {
     const element = frame.current;
-    if (script === null || !("text" in script) || element === null) return;
+    if (script === null || element === null) return;
     const [owner = "", name = ""] = id.split("/");
     let bridge: Bridge | null = null;
     let watchdog: Watchdog | null = null;
@@ -138,9 +148,9 @@ export function WorkerPluginFrame(props: WorkerPluginFrameProps) {
     host.current = made;
     const onMessage = (message: object) => {
       if (ended) return;
-      const vth = (message as { vth?: unknown }).vth;
+      const { vth, message: said } = message as { vth?: unknown; message?: unknown };
       if (vth === "pong") watchdog?.pong((message as { n?: unknown }).n);
-      else if (vth === "crashed") end({ state: "crashed", detail: null });
+      else if (vth === "crashed") end({ state: "crashed", detail: typeof said === "string" && said.trim() !== "" ? said.slice(0, CRASH_WORDS) : null });
       else made.handle(message);
     };
     bridge = (latest.current.mount ?? mountBridge)(element, `${WORKER_SHIM}${script.text}`, onMessage);
@@ -184,9 +194,6 @@ export function WorkerPluginFrame(props: WorkerPluginFrameProps) {
   }, []);
   const session = useViewSession(tree, deliver);
 
-  if (script !== null && "error" in script) {
-    return <p role="alert">{`The plugin did not load: ${script.error}`}</p>;
-  }
   let state: FrameState;
   let seconds = 0;
   if (stopped) {
@@ -205,6 +212,7 @@ export function WorkerPluginFrame(props: WorkerPluginFrameProps) {
   } else {
     state = "ready";
   }
+  useEffect(() => latest.current.onFrame?.(state, hidden), [state, hidden]);
   return (
     <>
       {stopped || script === null ? null : (
@@ -217,6 +225,8 @@ export function WorkerPluginFrame(props: WorkerPluginFrameProps) {
         error={stopped?.detail ?? null}
         seconds={seconds}
         hidden={hidden}
+        slow={!hello && now - startedAt >= SLOW_AFTER_MS}
+        dimmed={props.dimmed}
         permissions={item.permissions}
         send={session.send}
         pending={session.pending}

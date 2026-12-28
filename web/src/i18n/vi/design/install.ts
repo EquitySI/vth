@@ -47,7 +47,6 @@ export const install: Readonly<Record<string, string>> = {
   "Nothing was installed: this PC is as it was. The last lines of the output are in the log.":
     "Không có gì được cài: PC này vẫn như cũ. Những dòng output cuối cùng nằm trong nhật ký.",
   "Optimizer methods": "Phương pháp tối ưu hóa",
-  "Optimizer plugins: Not available yet": "Plugin tối ưu hóa: Chưa có",
   "Package": "Gói",
   "Pair below": "Ghép nối bên dưới",
   "Pair this page first": "Hãy ghép nối trang này trước",
@@ -69,7 +68,6 @@ export const install: Readonly<Record<string, string>> = {
   "The install of {} failed": "Cài {} thất bại",
   "The install of {} was cancelled": "Việc cài {} đã bị hủy",
   "The plugin catalog could not be read": "Không đọc được danh mục plugin",
-  "There is no optimizer plugin kind yet, so the catalog offers none to install here.": "Chưa có loại plugin tối ưu hóa, nên danh mục chưa có gì để cài ở đây.",
   "Too late to cancel: it is installing": "Quá muộn để hủy: đang cài",
   "Too many wrong codes": "Nhập sai mã quá nhiều lần",
   "Walk-forward": "Walk-forward",

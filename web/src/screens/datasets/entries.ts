@@ -96,8 +96,8 @@ export function menuLabel(row: DatasetRow, action: RowAction): string {
   }
 }
 
-/** The detail of the plugin that installed a dataset (`owner/name`), in the marketplace. */
-export const pluginAddress = (plugin: string): string => `/plugins/marketplace?item=${plugin.split("/").map(encodeURIComponent).join("/")}`;
+/** The page of the plugin that installed a dataset (`owner/name`). */
+export const pluginAddress = (plugin: string): string => `/plugins/${plugin.split("/").map(encodeURIComponent).join("/")}`;
 
 /** The download form with a dataset picked (S-14, `?dataset=`). */
 export const downloadAddress = (id: string | null): string => (id ? `${DOWNLOAD_ADDRESS}?dataset=${encodeURIComponent(id)}` : DOWNLOAD_ADDRESS);

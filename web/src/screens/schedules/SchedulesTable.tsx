@@ -16,6 +16,8 @@ import {
 } from "../../design/primitives";
 import { plural } from "../shared/format";
 import { RUN_LABEL, STATUS_LABEL, nextText, utcText, zoneOf } from "./format";
+import { NodeName } from "../workers/parts";
+import { nodeOf, type ScheduleNodes } from "./node";
 import type { SchedulesUi } from "./schedules";
 
 // The PC's list of schedules (UX11-16), the list pattern of every PC list: one toolbar with the Agent and State
@@ -25,8 +27,8 @@ import type { SchedulesUi } from "./schedules";
 export interface SchedulesTableProps {
   data: SchedulesData;
   ui: SchedulesUi;
-  /** The list pane of a tablet: no Edit. */
-  compact: boolean;
+  /** The main and its workers, for the names in Runs on; null until read, or when no schedule names a worker. */
+  nodes: ScheduleNodes | null;
   /** Drawn when no row is left: no schedule yet, or none that matches. */
   empty: ReactNode;
   onFilter: (change: Partial<SchedulesFilters>) => void;
@@ -64,6 +66,7 @@ const COLUMN_CHOICES = [
   { id: "name", label: "Name", locked: true },
   { id: "state", label: "State" },
   { id: "bot", label: "Agent" },
+  { id: "runs-on", label: "Runs on" },
   { id: "when", label: "When" },
   { id: "next", label: "Next run" },
   { id: "last", label: "Last run" },
@@ -77,8 +80,8 @@ function columns(props: SchedulesTableProps): DataColumn<ScheduleItem>[] {
       label: "On",
       priority: 1,
       width: 64,
-      render: (item) => (
-        <RowSwitch label={`${item.name} is on`} checked={item.enabled && item.status !== "done"} disabled={item.status === "done"} onChange={(on) => props.onToggle(item, on)} />
+      render: (item, cell) => (
+        <RowSwitch label={`${item.name} is on`} checked={item.enabled && item.status !== "done"} disabled={item.status === "done"} tab={cell.tab} onChange={(on) => props.onToggle(item, on)} />
       ),
     },
     {
@@ -96,6 +99,17 @@ function columns(props: SchedulesTableProps): DataColumn<ScheduleItem>[] {
     },
     { id: "state", label: "State", priority: 1, width: 140, render: (item) => <StatusChip label={STATUS_LABEL[item.status]} tone={CHIP[item.status]} /> },
     { id: "bot", label: "Agent", priority: 2, width: 130, title: (item) => item.bot_name, render: (item) => <CellText>{item.bot_name}</CellText> },
+    {
+      id: "runs-on",
+      label: "Runs on",
+      priority: 3,
+      width: 170,
+      title: (item) => nodeOf(item.on, props.nodes).name || undefined,
+      render: (item) => {
+        const node = nodeOf(item.on, props.nodes);
+        return node.name === "" ? <CellText tone="muted">This main</CellText> : <NodeName name={node.name} state={node.main ? "main" : node.state} />;
+      },
+    },
     { id: "when", label: "When", priority: 2, width: 220, title: whenText, render: (item) => <CellLine>{whenText(item)}</CellLine> },
     {
       id: "next",
@@ -153,7 +167,7 @@ export function SchedulesTable(props: SchedulesTableProps) {
             id: "verbs",
             items: [
               { id: "run", label: ui.running === scheduleKey(item) ? "Running..." : "Run now", icon: "zap", disabled: ui.running !== null || item.status === "bot-disabled" },
-              ...(props.compact ? [] : [{ id: "edit", label: "Edit", icon: "edit" as const }]),
+              { id: "edit", label: "Edit", icon: "edit" },
             ],
           },
         ]}

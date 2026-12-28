@@ -19,6 +19,8 @@ export interface PlaceChoice {
 }
 
 export interface PlacementFieldProps {
+  /** "Run on" for a job; a schedule says "Runs on". */
+  label?: string | undefined;
   value: string;
   choices: readonly PlaceChoice[];
   onChange: (value: string) => void;
@@ -30,7 +32,7 @@ export interface PlacementFieldProps {
   defaultOpen?: boolean | undefined;
 }
 
-export function PlacementField({ value, choices, onChange, inline, disabled, busy, defaultOpen }: PlacementFieldProps) {
+export function PlacementField({ label = "Run on", value, choices, onChange, inline, disabled, busy, defaultOpen }: PlacementFieldProps) {
   const options: Option[] = choices.map((choice) => ({
     value: choice.value,
     label: choice.label,
@@ -39,7 +41,7 @@ export function PlacementField({ value, choices, onChange, inline, disabled, bus
     group: choice.chip ? "Workers" : undefined,
     ...(choice.chip ? { chip: choice.chip } : {}),
   }));
-  return <Select label="Run on" inline={inline} value={value} options={options} onChange={onChange} disabled={disabled} busy={busy} defaultOpen={defaultOpen} />;
+  return <Select label={label} inline={inline} value={value} options={options} onChange={onChange} disabled={disabled} busy={busy} defaultOpen={defaultOpen} />;
 }
 
 export type PlacementTone = "info" | "success" | "warning" | "danger" | "muted";

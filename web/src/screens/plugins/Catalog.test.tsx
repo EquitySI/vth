@@ -161,6 +161,7 @@ function Harness({ api }: { api: PluginsApi }) {
         api={api}
         now={() => new Date().toISOString()}
         copy={() => undefined}
+        installed={async () => []}
         address={address}
         navigate={go}
         detail={
@@ -284,8 +285,8 @@ describe("the detail", () => {
     expect(chosenOf(YAHOO, "9.9.9")).toEqual({ row: YAHOO.versions[1], missing: "9.9.9" });
   });
 
-  it("gives a package its command and why, and no button", async () => {
-    detail(`/plugins?item=${EXEC.id}`, text({ id: EXEC.id, kind: "execution", description: "Algorithms.", changelog: null, cover: null, screenshots: [] }));
+  it.each(["/plugins", "/plugins/marketplace"])("gives a package its command and why, once, and no button on %s", async (page) => {
+    detail(`${page}?item=${EXEC.id}`, text({ id: EXEC.id, kind: "execution", description: "Algorithms.", changelog: null, cover: null, screenshots: [] }));
     const method = await screen.findByRole("region", { name: "How to install" });
     expect(within(method).getByText("vth plugins install equitysi/exec --version 0.1.0")).toBeInTheDocument();
     expect(screen.getByText(NO_TERMINAL)).toBeInTheDocument();

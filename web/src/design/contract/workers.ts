@@ -1,4 +1,5 @@
 import type { IsoTime } from "./common";
+import type { LastRun, ScheduleStatus } from "./schedules";
 
 // The data of the distributed mode (UX-10): the main, its compute workers, the jobs it places on them and the
 // remotes paired to it. The plan is the architect's DIST-00 (vth issue 869): `vth nodes add|list|status|revoke|ready`,
@@ -20,9 +21,10 @@ export type JobState = (typeof JOB_STATES)[number];
  * stopped). */
 export type CancelAnswer = "cancelled" | "stop_unknown";
 
-/** The compute kinds a worker may run (the allow-list of dispatchable commands). Everything else is main only: the
+/** The compute kinds a worker may run (the allow-list of dispatchable commands), and `schedule`: the run of a command
+ * schedule placed on a worker, which is never retried. Everything else is main only: the
  * job registry also keeps the main's other streamed calls (a chat, a paper start), which are of the kind `other`. */
-export const JOB_KINDS = ["backtest", "optimize", "data_download", "alpha_check", "other"] as const;
+export const JOB_KINDS = ["backtest", "optimize", "data_download", "alpha_check", "schedule", "other"] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
 /** Which side of a link must be updated when their versions do not overlap. */
@@ -94,6 +96,10 @@ export interface Worker {
   unverifiable_jobs?: number | undefined;
   /** Cancels sent to it that it did not confirm (`stop_unknown`). */
   unconfirmed_stops?: number | undefined;
+  /** Whether it runs command schedules (`vth serve --node --accept-commands`); null while it was not asked. */
+  accepts_commands?: boolean | null | undefined;
+  /** Why it answered that it takes no job, in its own words; empty when it takes them or was not asked. */
+  not_ready?: readonly string[] | undefined;
   /** When the worker gave the facts shown: its last good ready report (`last_ready_at`); null when it never did. */
   facts_at?: IsoTime | null | undefined;
   /** Reconnecting: the try the main's check is at, of how many before the worker is offline. */
@@ -328,6 +334,8 @@ export interface WorkersApi {
   ready(id: string, signal?: AbortSignal): Promise<WorkerReady>;
   /** ["jobs", "list", "--worker", ID]: running and recent. */
   jobs(id: string, signal?: AbortSignal): Promise<Job[]>;
+  /** ["bots", "schedules", "list"], those that run on this node: a worker's id, or `main`. */
+  schedules(id: string, signal?: AbortSignal): Promise<PlacedSchedule[]>;
   /** ["nodes", "rename", ID, "--name", NAME]: refused with `NAME_TAKEN` when another active worker has it. */
   rename(id: string, name: string, signal?: AbortSignal): Promise<Worker>;
   /** ["nodes", "revoke", ID]: only at the main's own console. */
@@ -427,8 +435,36 @@ export interface JobLogLine {
   error?: boolean | undefined;
 }
 
+/** The schedule run a `schedule` job is of, and how it ended there: the run keeps the exit code and the log. */
+export interface JobSchedule {
+  bot_id: string;
+  schedule_id: string;
+  schedule_name: string;
+  run_id: string;
+  exit_code: number | null;
+  duration_ms: number;
+  has_log: boolean;
+  ended: boolean;
+}
+
+/** A schedule whose runs go to one node, as the node's page lists it. */
+export interface PlacedSchedule {
+  bot_id: string;
+  bot_name: string;
+  id: string;
+  name: string;
+  /** The registered command; null for an agent task. */
+  command: string | null;
+  trigger_text: string;
+  status: ScheduleStatus;
+  next_run_at: IsoTime | null;
+  last_run: LastRun | null;
+}
+
 export interface JobDetail {
   job: Job;
+  /** A `schedule` job only; null when its run could not be read. */
+  schedule?: JobSchedule | null | undefined;
   /** The worker it runs on now, as the main last saw it; null on the main or while queued. */
   worker: Worker | null;
   /** The main's name, for the main target. */

@@ -1056,7 +1056,9 @@ currency?}` with `as` one of `number`, `percent` (percent points: 24 is 24 %), `
 `duration`, `money`; `decimals` 0 to 8, `unit` at most 12 characters, `currency` three capital
 letters. The props of each component, the times of the frame (`x-vth-timing-ms`: ping 5 s,
 watchdog 10 s, slow start 6 s, stale 40 s, no answer 3 s) and the caps (`x-vth-caps`) are in the
-schema file; this section does not repeat them.
+schema file; this section does not repeat them. The watchdog's 10 s count only from a ping
+that was really sent: in a hidden tab, whose timers a browser runs late, it sends a ping and waits
+for its answer once before it ends the worker.
 
 ## 9. The JSON of `vth plugins`
 

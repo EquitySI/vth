@@ -227,8 +227,16 @@ describe("the controls", () => {
     expect(screen.queryByText("No answer")).toBeNull();
     act(() => vi.advanceTimersByTime(1));
     expect(screen.getByText("No answer")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry Press me" }));
     expect(deliver).toHaveBeenCalledTimes(2);
+  });
+
+  it("cuts a long option after two lines and never translates one", () => {
+    render(<Session tree={SPECIMENS.find((specimen) => specimen.name === "Select")?.tree} deliver={vi.fn()} />);
+    fireEvent.click(screen.getByRole("combobox"));
+    const list = screen.getByRole("listbox");
+    expect(list).toHaveAttribute("data-fit", "true");
+    expect(list).toHaveAttribute("translate", "no");
   });
 
   it("a new tree clears what was pending", () => {

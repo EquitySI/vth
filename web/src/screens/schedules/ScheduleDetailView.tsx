@@ -18,13 +18,12 @@ import {
   Stack,
   StatusChip,
   Text,
-  useDevice,
-  GroupList,
-  RowSwitch,
 } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import { formatCount } from "../shared/format";
 import { STATUS_LABEL, STATUS_TONE, WHAT_RUNS, harnessText, lastRunText, limitText, misfireText, nextText, utcText, zoneOf } from "./format";
+import { nodeOf, type ScheduleNodes } from "./node";
+import { NodeFact, NodeNotice } from "./NodeParts";
 import { RunList, type RunListProps } from "./RunList";
 import { TerminalLine } from "./ScheduleForm";
 import { RANGES, boardOfOne, nowPlace, ticksOf, timelineRows } from "./timeline";
@@ -35,9 +34,9 @@ import { RANGES, boardOfOne, nowPlace, ticksOf, timelineRows } from "./timeline"
 // are the PC's.
 
 export interface DetailUi {
-  /** What a dialog asks: Delete, or Run now (the app asks before it runs). */
-  confirm: "delete" | "run" | null;
-  /** Run now is running: the badge says Running and Stop is offered. */
+  /** What a dialog asks. */
+  confirm: "delete" | null;
+  /** Run now is running: the badge says Running. */
   running: boolean;
   /** Pause, Resume or Delete is waiting for its answer. */
   busy: boolean;
@@ -63,7 +62,6 @@ export interface ScheduleDetailViewProps {
   onPause: () => void;
   onResume: () => void;
   onRun: () => void;
-  onStop: () => void;
   onEdit: () => void;
   onAskDelete: () => void;
   onConfirm: () => void;
@@ -74,6 +72,10 @@ export interface ScheduleDetailViewProps {
   onOpenSession: (sessionId: string) => void;
   /** Reads a command run's log. */
   onLog?: RunListProps["onLog"];
+  /** The main and its workers; null until read, and for an agent task. */
+  nodes: ScheduleNodes | null;
+  onOpenNode: (id: string) => void;
+  onOpenJob: (id: string) => void;
 }
 
 /** Runs shown first, and added by "Show more". */
@@ -108,7 +110,7 @@ function History({ detail, props }: { detail: ScheduleDetail; props: ScheduleDet
         <RunLegend states={["ok", "running", "failed", "timeout", "skipped", "upcoming"]} />
         <Text size="xs" tone="muted">Times are UTC.</Text>
       </Stack>
-      <RunList label="Runs" runs={shown} onOpenSession={props.onOpenSession} onLog={props.onLog} />
+      <RunList label="Runs" runs={shown} onOpenSession={props.onOpenSession} onLog={props.onLog} nodes={props.nodes} onOpenNode={props.onOpenNode} onOpenJob={props.onOpenJob} />
       {all.length > shown.length ? (
         <Stack direction="row" gap={3} align="center" wrap>
           <Text tone="muted" announce>{`Showing ${formatCount(shown.length)} of ${formatCount(all.length)} runs`}</Text>
@@ -210,13 +212,12 @@ function CommandCard({ detail }: { detail: ScheduleDetail }) {
 
 function Body({ detail, props }: { detail: ScheduleDetail; props: ScheduleDetailViewProps }) {
   const { ui } = props;
-  const { platform } = useDevice();
-  const pc = platform === "pc";
   const zone = zoneOf(detail.trigger);
   const command = detail.kind === "command";
   return (
     <Stack gap={4}>
       {detail.problem ? <ProblemNotice problem={detail.problem} /> : null}
+      <NodeNotice item={detail} nodes={props.nodes} />
       {detail.status === "bot-disabled" ? (
         <Notice tone="warning" title={`${detail.bot_name} is off`}>
           Its schedules do not fire until the agent is turned on. Missed runs follow the rule below.
@@ -228,24 +229,10 @@ function Body({ detail, props }: { detail: ScheduleDetail; props: ScheduleDetail
         </Notice>
       ) : null}
       {ui.running ? (
-        <Notice tone="info" title="Running now" action={platform === "app" ? { label: "Stop", onPress: props.onStop } : undefined}>
+        <Notice tone="info" title="Running now">
           Keep this page open until the run finishes; leaving stops it.
         </Notice>
       ) : null}
-      {pc || detail.status === "done" ? null : (
-        <GroupList
-          label="On"
-          rows={[
-            {
-              id: "on",
-              title: "On",
-              action: (
-                <RowSwitch label={`${detail.name} is on`} checked={detail.status !== "paused"} disabled={ui.busy} onChange={(on) => (on ? props.onResume() : props.onPause())} />
-              ),
-            },
-          ]}
-        />
-      )}
       <Columns
         ratio="2:1"
         main={
@@ -261,6 +248,7 @@ function Body({ detail, props }: { detail: ScheduleDetail; props: ScheduleDetail
                 items={[
                   { label: "Agent", value: detail.bot_name },
                   { label: "What runs", value: WHAT_RUNS[detail.kind] },
+                  { label: "Runs on", value: <NodeFact node={nodeOf(detail.on, props.nodes)} onOpen={props.onOpenNode} /> },
                   { label: "When", value: zone && !detail.trigger_text.includes(`(${zone})`) ? `${detail.trigger_text} (${zone})` : detail.trigger_text },
                   { label: "Next run", value: nextText(detail) },
                   { label: "Last run", value: lastRunText(detail.last_run) },
@@ -297,11 +285,6 @@ function Body({ detail, props }: { detail: ScheduleDetail; props: ScheduleDetail
           </Stack>
         }
       />
-      {pc ? null : (
-        <Text size="sm" tone="muted">
-          Add, edit and delete schedules on the PC.
-        </Text>
-      )}
       {ui.confirm === "delete" ? (
         <Dialog
           title={`Delete schedule ${detail.name}?`}
@@ -318,48 +301,24 @@ function Body({ detail, props }: { detail: ScheduleDetail; props: ScheduleDetail
           <Text>Its run history stays.</Text>
         </Dialog>
       ) : null}
-      {ui.confirm === "run" ? (
-        <Dialog
-          title={`Run ${detail.name} now?`}
-          icon="zap"
-          onClose={props.onCancel}
-          actions={
-            <>
-              <Button variant="ghost" label="Cancel" onPress={props.onCancel} />
-              <Button icon="zap" label="Run" onPress={props.onConfirm} />
-            </>
-          }
-        >
-          {command ? (
-            <Text>{`It runs ${detail.command ?? ""} now, as well as at its times. Its log is kept with the run.`}</Text>
-          ) : (
-            <Text>It opens a new chat with {detail.bot_name} and runs the task now, as well as at its times.</Text>
-          )}
-        </Dialog>
-      ) : null}
     </Stack>
   );
 }
 
 function Actions({ detail, props }: { detail: ScheduleDetail; props: ScheduleDetailViewProps }) {
   const { ui } = props;
-  const { platform } = useDevice();
   return (
     <>
-      {platform === "pc" ? <Badge label={STATUS_LABEL[detail.status]} tone={STATUS_TONE[detail.status]} /> : null}
+      <Badge label={STATUS_LABEL[detail.status]} tone={STATUS_TONE[detail.status]} />
       {ui.running ? <Badge label="Running" tone="info" dot announce /> : null}
-      {platform === "app" ? null : detail.status === "paused" ? (
+      {detail.status === "paused" ? (
         <Button variant="secondary" icon="play" label="Resume" busy={ui.busy} disabled={ui.busy} onPress={props.onResume} />
       ) : detail.status === "done" ? null : (
         <Button variant="secondary" icon="pause" label="Pause" busy={ui.busy} disabled={ui.busy} onPress={props.onPause} />
       )}
       <Button variant="primary" icon="zap" label="Run now" busy={ui.running} disabled={ui.running || ui.busy || detail.status === "bot-disabled"} onPress={props.onRun} />
-      {platform === "pc" ? (
-        <>
-          <Button variant="secondary" icon="edit" label="Edit" disabled={ui.running} onPress={props.onEdit} />
-          <Button variant="ghost" icon="trash" label="Delete" disabled={ui.running || ui.busy} onPress={props.onAskDelete} />
-        </>
-      ) : null}
+      <Button variant="secondary" icon="edit" label="Edit" disabled={ui.running} onPress={props.onEdit} />
+      <Button variant="ghost" icon="trash" label="Delete" disabled={ui.running || ui.busy} onPress={props.onAskDelete} />
     </>
   );
 }
@@ -367,7 +326,6 @@ function Actions({ detail, props }: { detail: ScheduleDetail; props: ScheduleDet
 export function ScheduleDetailView(props: ScheduleDetailViewProps) {
   const { detail, onBack, onRetry } = props;
   const data = detail.data;
-  const app = useDevice().platform === "app";
   return (
     <>
       <Screen
@@ -375,7 +333,6 @@ export function ScheduleDetailView(props: ScheduleDetailViewProps) {
         subtitle={data ? `${data.bot_name} · ${data.trigger_text}` : undefined}
         back={onBack ? { label: "Schedules", onPress: onBack } : undefined}
         large
-        status={data && app ? { tone: data.status === "active" ? "success" : data.status === "done" || data.status === "bot-disabled" ? "muted" : "warning", label: STATUS_LABEL[data.status] } : undefined}
         aside={data ? <Actions detail={data} props={props} /> : undefined}
       >
         {detail.status === "loading" ? (

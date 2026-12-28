@@ -8,12 +8,16 @@ import {
   type SchedulesFilters,
   type TriggerInput,
 } from "../../design/contract/schedules";
-import { ListDetail, PaneProvider, useDevice } from "../../design/primitives";
 import { toErrorView, useResource } from "../shared/resource";
 import { RunsView, DEFAULT_RUNS_FILTERS, type RunsFilters } from "./RunsView";
 import { ScheduleDetail } from "./ScheduleDetail";
 import { ScheduleForm } from "./ScheduleForm";
 import { SchedulesView, type ScheduleChange } from "./SchedulesView";
+import { NO_NODES } from "./RunsOnField";
+import { ON_MAIN } from "./node";
+import { useScheduleNodes, type NodesRead } from "./useNodes";
+import { jobPage } from "../workers/jobs/jobs";
+import { workerAddress } from "../workers/workers";
 import { NO_COMMANDS, NO_PREVIEW, emptyForm, formOf, formProblems, initialSchedulesUi, inputOfForm, isFiltered, previewOk, schedulesReducer, triggerOfForm } from "./schedules";
 import { runsAddress, scheduleAddress, splitSchedule, SCHEDULES_ADDRESS as LIST } from "./addresses";
 
@@ -24,6 +28,8 @@ import { runsAddress, scheduleAddress, splitSchedule, SCHEDULES_ADDRESS as LIST 
 
 export interface SchedulesProps {
   api: SchedulesApi;
+  /** Reads the main and its workers. */
+  nodes: NodesRead;
   now: () => string;
   /** Go to an address of this app. */
   navigate: (address: string) => void;
@@ -38,6 +44,7 @@ export interface SchedulesProps {
 
 export interface RunsProps {
   api: SchedulesApi;
+  nodes: NodesRead;
   now: () => string;
   navigate: (address: string) => void;
   /** What the address asks for: range, bot and state. */
@@ -50,7 +57,7 @@ const chatAddress = (session: string): string => `/chat?session=${encodeURICompo
 const REREAD_MS = 30_000;
 
 /** The Runs view: the board of the range and bot; the state filter works on what is loaded. */
-export function Runs({ api, now, navigate, filters = DEFAULT_RUNS_FILTERS }: RunsProps) {
+export function Runs({ api, nodes, now, navigate, filters = DEFAULT_RUNS_FILTERS }: RunsProps) {
   const board = useResource((signal) => api.board(filters.range, filters.bot, filters.state === "all" ? null : filters.state, signal), { now, refreshMs: REREAD_MS });
   const [pages, setPages] = useState({ rows: 0, runs: 0 });
   const { refresh } = board;
@@ -63,6 +70,7 @@ export function Runs({ api, now, navigate, filters = DEFAULT_RUNS_FILTERS }: Run
     }
   }, [key, refresh]);
   useEffect(() => api.subscribe(() => refresh()), [api, refresh]);
+  const known = useScheduleNodes(nodes, board.state.data?.runs.some((run) => run.node_id !== null) ? "none" : null);
   return (
     <RunsView
       state={board.state}
@@ -75,6 +83,9 @@ export function Runs({ api, now, navigate, filters = DEFAULT_RUNS_FILTERS }: Run
       onMore={(what) => setPages((earlier) => ({ ...earlier, [what]: earlier[what] + 1 }))}
       onRetry={board.retry}
       onLog={api.log}
+      nodes={known}
+      onOpenNode={(node) => navigate(workerAddress(node))}
+      onOpenJob={(job) => navigate(jobPage(job))}
       onView={(view) => navigate(view === "runs" ? runsAddress(filters) : LIST)}
       onOpenSession={(session) => navigate(chatAddress(session))}
       onOpenSchedule={(bot, id) => navigate(scheduleAddress(bot, id))}
@@ -82,8 +93,7 @@ export function Runs({ api, now, navigate, filters = DEFAULT_RUNS_FILTERS }: Run
   );
 }
 
-export function Schedules({ api, now, navigate, selected, filters = NO_SCHEDULE_FILTERS, onFilter, timezone = "UTC" }: SchedulesProps) {
-  const { platform, widthClass } = useDevice();
+export function Schedules({ api, nodes, now, navigate, selected, filters = NO_SCHEDULE_FILTERS, onFilter, timezone = "UTC" }: SchedulesProps) {
   const [state, dispatch] = useReducer(schedulesReducer, initialSchedulesUi);
   // The filters are the address's, not the reducer's.
   const ui = { ...state, filters };
@@ -93,6 +103,7 @@ export function Schedules({ api, now, navigate, selected, filters = NO_SCHEDULE_
     refreshMs: REREAD_MS,
   });
   const { patch, refresh } = list;
+  const known = useScheduleNodes(nodes, list.state.data?.items.some((item) => item.on !== ON_MAIN) ? "none" : null, list.state.fetched_at);
   const [changes, setChanges] = useState<ScheduleChange[]>([]);
   const [harnesses, setHarnesses] = useState<string[]>([]);
   const [seen, setSeen] = useState(0);
@@ -173,6 +184,23 @@ export function Schedules({ api, now, navigate, selected, filters = NO_SCHEDULE_
     return () => controller.abort();
   }, [api, commandsBot, commandReads]);
 
+  // The main and its workers for Runs on, each worker asked now whether it takes a command, when What runs is Command.
+  const commandForm = ui.form?.scheduleKind === "command";
+  useEffect(() => {
+    if (!commandForm) {
+      return undefined;
+    }
+    let open = true;
+    dispatch({ type: "nodes", nodes: { ...NO_NODES, status: "loading" } });
+    nodes("all").then(
+      (answer) => open && dispatch({ type: "nodes", nodes: { status: "ok", nodes: answer, message: "" } }),
+      (error: unknown) => open && dispatch({ type: "nodes", nodes: { status: "error", nodes: null, message: error instanceof Error ? error.message : "The main did not answer." } }),
+    );
+    return () => {
+      open = false;
+    };
+  }, [nodes, commandForm]);
+
   const loadHarnesses = () => {
     if (harnesses.length === 0) {
       api.harnesses().then(setHarnesses, () => undefined);
@@ -251,69 +279,62 @@ export function Schedules({ api, now, navigate, selected, filters = NO_SCHEDULE_
     onClose: () => dispatch({ type: "closeForm" }),
   };
 
-  const view = (compact: boolean) => (
-    <SchedulesView
-      state={list.state}
-      ui={ui}
-      changes={changes}
-      compact={compact}
-      active={openKey}
-      harnesses={harnesses}
-      onRetry={list.retry}
-      onFilter={(change) => {
-        dispatch({ type: "filter", change: {} });
-        onFilter?.(change);
+  if (!open) {
+    return (
+      <SchedulesView
+        state={list.state}
+        ui={ui}
+        changes={changes}
+        harnesses={harnesses}
+        nodes={known}
+        onRetry={list.retry}
+        onFilter={(change) => {
+          dispatch({ type: "filter", change: {} });
+          onFilter?.(change);
+        }}
+        onClearFilters={() => {
+          dispatch({ type: "filter", change: {} });
+          onFilter?.(NO_SCHEDULE_FILTERS);
+        }}
+        onOpen={(item) => navigate(scheduleAddress(item.bot_id, item.id))}
+        onView={(next) => navigate(next === "runs" ? runsAddress(DEFAULT_RUNS_FILTERS) : LIST)}
+        onToggle={toggle}
+        onRun={runNow}
+        onEdit={(item) => api.show(item.bot_id, item.id).then(edit, (error: unknown) => dispatch({ type: "refused", error: toErrorView(error) }))}
+        onAskPauseAll={() => dispatch({ type: "ask", confirm: { kind: "pause-all" } })}
+        onAskResumeAll={() => dispatch({ type: "ask", confirm: { kind: "resume-all" } })}
+        onConfirm={() => pauseAll(ui.confirm?.kind === "pause-all" ? "pause" : "resume")}
+        onCancel={() => dispatch({ type: "cancel" })}
+        onDismiss={() => dispatch({ type: "dismiss" })}
+        onNew={() => {
+          loadHarnesses();
+          dispatch({ type: "openForm", form: emptyForm(filters.bot ?? "", timezone) });
+        }}
+        form={form}
+      />
+    );
+  }
+
+  return (
+    <ScheduleDetail
+      key={`${openKey}:${saved}`}
+      api={api}
+      nodes={nodes}
+      now={now}
+      bot={open.bot}
+      id={open.id}
+      form={ui.form ? <ScheduleForm form={ui.form} bots={list.state.data?.bots ?? []} harnesses={harnesses} {...form} /> : null}
+      refreshToken={seen}
+      onBack={() => navigate(LIST)}
+      onChanged={upsert}
+      onDeleted={() => {
+        refresh();
+        navigate(LIST);
       }}
-      onClearFilters={() => {
-        dispatch({ type: "filter", change: {} });
-        onFilter?.(NO_SCHEDULE_FILTERS);
-      }}
-      onMore={() => dispatch({ type: "more" })}
-      onOpen={(item) => navigate(scheduleAddress(item.bot_id, item.id))}
-      onView={(next) => navigate(next === "runs" ? runsAddress(DEFAULT_RUNS_FILTERS) : LIST)}
-      onToggle={toggle}
-      onRun={runNow}
-      onEdit={(item) => api.show(item.bot_id, item.id).then(edit, (error: unknown) => dispatch({ type: "refused", error: toErrorView(error) }))}
-      onAskPauseAll={() => dispatch({ type: "ask", confirm: { kind: "pause-all" } })}
-      onAskResumeAll={() => dispatch({ type: "ask", confirm: { kind: "resume-all" } })}
-      onConfirm={() => pauseAll(ui.confirm?.kind === "pause-all" ? "pause" : "resume")}
-      onCancel={() => dispatch({ type: "cancel" })}
-      onDismiss={() => dispatch({ type: "dismiss" })}
-      onNew={() => {
-        loadHarnesses();
-        dispatch({ type: "openForm", form: emptyForm(filters.bot ?? "", timezone) });
-      }}
-      form={form}
+      onEdit={edit}
+      onOpenSession={(sessionId) => navigate(chatAddress(sessionId))}
+      onOpenNode={(node) => navigate(workerAddress(node))}
+      onOpenJob={(job) => navigate(jobPage(job))}
     />
   );
-
-  const detail = (back: boolean) =>
-    open ? (
-      <ScheduleDetail
-        key={`${openKey}:${saved}`}
-        api={api}
-        now={now}
-        bot={open.bot}
-        id={open.id}
-        form={ui.form && platform === "pc" ? <ScheduleForm form={ui.form} bots={list.state.data?.bots ?? []} harnesses={harnesses} {...form} /> : null}
-        confirmRun={platform === "app"}
-        refreshToken={seen}
-        onBack={back ? () => navigate(LIST) : undefined}
-        onChanged={upsert}
-        onDeleted={() => {
-          refresh();
-          navigate(LIST);
-        }}
-        onEdit={edit}
-        onOpenSession={(sessionId) => navigate(chatAddress(sessionId))}
-      />
-    ) : undefined;
-
-  if (!open) {
-    return view(false);
-  }
-  if (platform === "pc" || widthClass === "phone") {
-    return detail(true);
-  }
-  return <ListDetail widthClass={widthClass} list={<PaneProvider focused={false}>{view(true)}</PaneProvider>} detail={detail(false)} />;
 }

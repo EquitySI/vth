@@ -64,16 +64,19 @@ export function triggerKindText(run: Pick<RunInfo, "trigger">): string {
 /** What went wrong, or why it did not run. */
 export function problemText(run: Pick<RunInfo, "status" | "reason" | "error">): string | null {
   if (run.status === "skipped") {
+    if (run.reason === "placement") {
+      return run.error?.message ?? "The worker was not ready";
+    }
     return run.reason === "overlap" ? "The one before was still running" : "Missed while the PC was off";
   }
   return run.error?.message ?? null;
 }
 
-/** The codes of a command run whose program never started: the run says the code beside its message. */
-const NOT_STARTED = ["COMMAND_CHANGED", "COMMAND_NOT_FOUND", "COMMAND_INVALID", "SECRET_MISSING"];
+/** The codes a run says beside its message: its program never started, or its worker went silent. */
+const CODED = ["LOST", "COMMAND_CHANGED", "COMMAND_NOT_FOUND", "COMMAND_INVALID", "SECRET_MISSING"];
 
 export function problemCode(run: Pick<RunInfo, "error">): string | null {
-  return run.error && NOT_STARTED.includes(run.error.code) ? run.error.code : null;
+  return run.error && CODED.includes(run.error.code) ? run.error.code : null;
 }
 
 /** How a command run ended: its exit code, `killed` at its time limit, null for an agent run and one with no exit. */

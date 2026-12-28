@@ -1,4 +1,4 @@
-import { PLUGIN_KINDS, pluginKindOf, pluginKindOfCatalog, type CatalogItem, type CatalogKind, type CatalogVersion, type ChangeAction, type ChangeOffers, type KindOffer, type PluginKind } from "../../api/plugins";
+import { PLUGIN_KINDS, pluginKindOf, pluginKindOfCatalog, type CatalogItem, type CatalogKind, type CatalogVersion, type ChangeAction, type ChangeOffers, type JsPluginItem, type KindOffer, type PluginKind } from "../../api/plugins";
 import { displayId } from "../../design/contract/pluginIds";
 
 export { displayId, ownerOf, slugOf } from "../../design/contract/pluginIds";
@@ -59,6 +59,35 @@ export const PLUGINS_TABS: readonly PluginsTab[] = ["all", "js", "python", "prof
 
 export const itemsOfTab = (items: readonly CatalogItem[], tab: PluginsTab): CatalogItem[] =>
   tab === "all" ? [...items] : items.filter((item) => familyOf(item.kind) === tab);
+
+// ---- what is installed ----
+
+/** One spelling for the two an id has: `owner/name`, and `owner.name` for a package. */
+export const spelled = (id: string): string => id.replace("/", ".").toLowerCase();
+
+/** A row of `vth plugins list`. */
+export interface InstalledRow {
+  name: string;
+  installed: boolean;
+  owner?: string | null;
+  slug?: string | null;
+}
+
+/** How many plugins this machine has, of all five kinds and however they were installed: the installed entries of the
+ * catalog, the pages the host reads and the rows of `vth plugins list`, each plugin once. Null while one of the three
+ * is not known: a part of the number would be a wrong number. */
+export function installedCount(entries: readonly CatalogItem[] | null, pages: readonly Pick<JsPluginItem, "id">[] | null, rows: readonly InstalledRow[] | null): number | null {
+  if (entries === null || pages === null || rows === null) {
+    return null;
+  }
+  const ids = [
+    ...entries.filter((item) => item.installed).map((item) => item.id),
+    ...pages.map((page) => page.id),
+    // An old package keeps its pip name in `name`; its owner and slug are the id the catalog has.
+    ...rows.filter((row) => row.installed).map((row) => (row.owner && row.slug ? `${row.owner}/${row.slug}` : row.name)),
+  ];
+  return new Set(ids.map(spelled)).size;
+}
 
 // ---- what this machine offers ----
 
@@ -258,3 +287,6 @@ export function changeLine(item: CatalogItem, change: { action: ChangeAction; ve
 
 /** The first seven characters of a commit, as git shows them. */
 export const shortCommit = (commit: string): string => commit.slice(0, 7);
+
+/** Whether a text is a whole commit: a SHA-256, such as the hash of a file, has 64 characters. */
+export const isCommit = (text: string): boolean => /^[0-9a-f]{40}$/.test(text);

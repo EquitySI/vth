@@ -32,6 +32,7 @@ export const workers: Readonly<Record<string, string>> = {
   "Reading the workers…": "Đang đọc các worker…",
   "The workers did not load": "Không tải được các worker",
   "The workers could not be read again": "Không đọc lại được các worker",
+  "did not answer at the last check: unverifiable": "không trả lời ở lần kiểm tra gần nhất: chưa xác minh được",
   "The main did not answer.": "Máy chính không trả lời.",
   "Search and filter the workers": "Tìm và lọc worker",
   "Search workers": "Tìm worker",
@@ -370,8 +371,8 @@ export const workers: Readonly<Record<string, string>> = {
     "Backtest, tối ưu, kiểm tra alpha hoặc tải dữ liệu khởi chạy từ máy chính này hiện ở đây, cùng worker đã chạy nó.",
   "Start one from an alpha's Setup or Optimize tab, or from Download data. Live trading never runs as a job.":
     "Hãy khởi chạy từ tab Thiết lập hoặc Tối ưu của một alpha, hoặc từ Tải dữ liệu. Giao dịch live không bao giờ chạy như một tác vụ.",
-  "The main keeps every job it placed: where it ran, why it was placed there and each attempt. Live trading, accounts and schedules never run as jobs.":
-    "Máy chính giữ mọi tác vụ nó đã xếp: chạy ở đâu, vì sao xếp ở đó và từng lần thử. Giao dịch live, tài khoản và lịch chạy không bao giờ chạy như tác vụ.",
+  "The main keeps every job it placed: where it ran, why it was placed there and each attempt. Live trading and accounts never run as jobs; a command schedule's run placed on a worker is a job of kind Schedule.":
+    "Máy chính giữ mọi tác vụ nó đã xếp chỗ: chạy ở đâu, vì sao xếp ở đó và từng lần thử. Giao dịch thật và tài khoản không bao giờ chạy thành tác vụ; lượt chạy của lịch chạy câu lệnh được xếp lên worker là tác vụ loại Lịch chạy.",
 
   // the page of one job
   "Job {}": "Tác vụ {}",

@@ -369,7 +369,8 @@ describe("pages follow the locale", () => {
     renderApp("/setup");
     expect(h1()).toBe("Setup");
     expect(await screen.findByText("Setup is in the desktop app")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Check for updates" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Back to Overview" })).toBeInTheDocument();
     expect(designCatalog["Setup is in the desktop app"]).toBeTruthy();
   });
 

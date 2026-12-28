@@ -26,7 +26,7 @@ import { formatCount, plural } from "../../shared/format";
 import type { ConnectorVenue, VenueKind, VenueReadiness, VenueSource } from "./api";
 import { canAdd } from "./addConnection";
 import { ConnectorsSwitch, type ConnectorsPart } from "./ConnectorsSwitch";
-import { firstMissing, KIND_WORD, notInCatalog, SOURCE_WORD, STATUS_WORD, sortedBy, visibleVenues, type VenueSortKey, type VenuesUi } from "./venues";
+import { firstMissing, KIND_WORD, notInCatalog, SOURCE_WORD, STATUS_WORD, sortedBy, visibleVenues, type VenueChange, type VenueSortKey, type VenuesUi } from "./venues";
 
 // Connectors, the part that lists the venues: who offers each connector (official, or a community one from an installed
 // plugin), what it trades, how many connections are on it, whether it is ready, and the action that adds a connection or
@@ -34,6 +34,8 @@ import { firstMissing, KIND_WORD, notInCatalog, SOURCE_WORD, STATUS_WORD, sorted
 
 export interface ConnectorVenuesViewProps {
   venues: ScreenState<ConnectorVenue[]>;
+  /** What changed while the page was open: a line above the list, and the row is tinted. */
+  changes?: readonly VenueChange[] | undefined;
   ui: VenuesUi;
   onUi: (ui: VenuesUi) => void;
   onPart: (part: ConnectorsPart) => void;
@@ -60,8 +62,8 @@ const COLUMNS = [
 const STATUS_TONE: Record<VenueReadiness, StatusTone> = { ready: "success", not_installed: "warning", needs_setup: "warning", not_loaded: "danger" };
 const STATUS_ICON: Record<VenueReadiness, IconName> = { ready: "check", not_installed: "download", needs_setup: "settings", not_loaded: "alert" };
 
-/** Nothing to install here: the catalog has no plugin for it, or its plugin is installed and does not load. */
-const toManager = (venue: ConnectorVenue): boolean => notInCatalog(venue) || venue.readiness === "not_loaded";
+/** Nothing to install here: the catalog has no plugin for it, or its plugin is installed and is not loaded. */
+const toManager = (venue: ConnectorVenue): boolean => notInCatalog(venue) || venue.readiness === "not_loaded" || venue.restart === true;
 
 /** What a press on a venue does, in words. */
 const openWords = (venue: ConnectorVenue): string =>
@@ -69,7 +71,7 @@ const openWords = (venue: ConnectorVenue): string =>
 
 const opener = (props: ConnectorVenuesViewProps) => (venue: ConnectorVenue) => (canAdd(venue) ? props.onAdd(venue.id) : props.onInstall(toManager(venue) ? null : venue));
 
-function columnsOf(props: ConnectorVenuesViewProps): DataColumn<ConnectorVenue>[] {
+function columnsOf(props: ConnectorVenuesViewProps, changed: readonly string[]): DataColumn<ConnectorVenue>[] {
   const openOf = opener(props);
   return [
     {
@@ -107,6 +109,7 @@ function columnsOf(props: ConnectorVenuesViewProps): DataColumn<ConnectorVenue>[
       priority: 1,
       width: 200,
       sortable: true,
+      title: (venue) => (changed.includes(venue.id) ? "Changed while this page was open" : undefined),
       render: (venue, cell) => (
         <CellLine>
           <StatusChip
@@ -144,6 +147,9 @@ function columnsOf(props: ConnectorVenuesViewProps): DataColumn<ConnectorVenue>[
             </CellLine>
           );
         }
+        if (venue.restart) {
+          return <CellText tone="muted">Installed, restart needed</CellText>;
+        }
         return (
           <CellLine>
             <CellText tone="muted">{notInCatalog(venue) ? "Not in the catalog yet" : "Install the package first"}</CellText>
@@ -159,7 +165,8 @@ const FILTER_OF = <T extends string>(words: Record<T, string>, order: readonly T
 const SUBTITLE = "Venues, official and community";
 
 export function ConnectorVenuesView(props: ConnectorVenuesViewProps) {
-  const { venues, ui, onUi } = props;
+  const { venues, ui, onUi, changes = [] } = props;
+  const changed = changes.map((change) => change.id);
   const choice = useColumnChoice("connector-venues");
   const aside = (
     <>
@@ -202,6 +209,11 @@ export function ConnectorVenuesView(props: ConnectorVenuesViewProps) {
           {venues.error.message}
         </Notice>
       ) : null}
+      {changes.map((change) => (
+        <Notice key={change.id} tone="info" title={`${change.name} is now ${STATUS_WORD[change.readiness]}`}>
+          {change.installed ? "Its package installed while this page was open. You can add a connection to it." : "It changed while this page was open."}
+        </Notice>
+      ))}
       <Stack gap={2}>
         <ListToolbar
           label="The venues"
@@ -234,7 +246,8 @@ export function ConnectorVenuesView(props: ConnectorVenuesViewProps) {
         />
         <DataTable
           label="Venues"
-          columns={columnsOf(props)}
+          columns={columnsOf(props, changed)}
+          fresh={(venue) => changed.includes(venue.id)}
           rows={shown}
           rowKey={(venue) => venue.id}
           choice={choice}

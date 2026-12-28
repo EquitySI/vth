@@ -1026,7 +1026,7 @@ for (const browser of ["chromium", "firefox"] as const) {
         }
         if (one.name === "view-refused-href") {
           expect(read.refused).toBe(true);
-          expect(read.text).toContain("url-prop /props/href");
+          expect(read.text).toContain("`href`: no key carries a URL, a style or a class - /props/href");
           expect(read.text).toContain("the view before");
           expect(read.text).not.toContain("the refused view");
         }

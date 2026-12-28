@@ -182,7 +182,7 @@ export function JobsView(props: JobsViewProps) {
               footer={{ total: rows.length, noun: "jobs" }}
             />
             <Text size="sm" tone="muted">
-              The main keeps every job it placed: where it ran, why it was placed there and each attempt. Live trading, accounts and schedules never run as jobs.
+              The main keeps every job it placed: where it ran, why it was placed there and each attempt. Live trading and accounts never run as jobs; a command schedule's run placed on a worker is a job of kind Schedule.
             </Text>
           </Stack>
         )}

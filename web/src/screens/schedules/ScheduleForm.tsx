@@ -3,6 +3,7 @@ import type { BotCommand, Repeat, ScheduleKind } from "../../design/contract/sch
 import { Badge, Button, Card, Checkbox, CopyCode, Dialog, KeyValue, Notice, RowList, Segmented, Select, Skeleton, Stack, Switch, Text, TextArea, TextField } from "../../design/primitives";
 import { copyText } from "../../design/primitives/clipboard";
 import { WHAT_RUNS, exampleRegisterLine, limitText, programLine, registerLine, secretLine, utcText } from "./format";
+import { RunsOnField } from "./RunsOnField";
 import { PROMPT_LIMIT, formProblems, type EveryUnit, type ScheduleFormState, type TriggerKind } from "./schedules";
 
 // The New and Edit form (PC, Spec 16 section 18.23): what runs (an agent task, or a command registered for the bot), the
@@ -282,6 +283,13 @@ export function ScheduleForm({ form, bots, harnesses, onField, onSave, onClose }
             error={remaining < 0 ? `Use at most ${PROMPT_LIMIT.toLocaleString("en-US")} characters.` : problemOf(form, "prompt")}
           />
         )}
+        <RunsOnField
+          scheduleKind={form.scheduleKind}
+          on={form.on}
+          command={form.commands.items.find((one) => one.name === form.command) ?? null}
+          nodes={form.nodes}
+          onChange={(on) => onField({ on })}
+        />
         <TriggerFields form={form} onField={onField} />
         {form.kind === "cron" ? null : <NextRuns form={form} />}
         <Button

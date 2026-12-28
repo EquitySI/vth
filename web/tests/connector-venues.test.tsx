@@ -9,9 +9,10 @@ import { translate, traceTranslations } from "../src/i18n/translate";
 import { I18nProvider } from "../src/lib/i18n";
 import { tradingRoutes } from "../src/routes/trading";
 import { challengeOf, codeReducer, startCode, secondsLeft, canResend, canVerify } from "../src/screens/connectors/otp";
-import { connectorVenuesApi } from "../src/screens/connectors/venues/api";
+import { connectorVenuesApi, NO_ACCOUNT } from "../src/screens/connectors/venues/api";
 import { addReducer, defaultName, startAdd, validateAdd } from "../src/screens/connectors/venues/addConnection";
-import { visibleVenues, initialVenuesUi } from "../src/screens/connectors/venues/venues";
+import { VENUES_REFRESH_MS } from "../src/screens/connectors/venues/ConnectorVenues";
+import { changesOf, visibleVenues, initialVenuesUi } from "../src/screens/connectors/venues/venues";
 
 // The Connectors page (/live/connectors): the venues, Add connection with Test before Save, and the code a venue asks for,
 // on a fake PC that answers the `connectors` commands. Only the bundled `fake` and `fake-otp` connectors sign in; nothing
@@ -428,6 +429,65 @@ describe("the venues", () => {
     expect(await screen.findByText("fake-otp:main is connected")).toBeInTheDocument();
     expect(pc.accounts).toEqual(["fake:main", "fake-otp:main"]);
     expect(pc.calls.flat().join(" ")).not.toContain("123456");
+  });
+});
+
+// -- what changes while the page is open, and a restart ---------------------------------------------------------------------
+
+const RESTARTING = venue("acme", "Acme Exchange", "crypto_exchanges", "not_installed", { tier: "community", owner: "acme-labs", sandbox: null, sandbox_fields: [], restart_pending: true });
+
+describe("a venue that changes while the page is open", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("is told above the list and its row is marked, after the page read the venues again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    open("/live/connectors");
+    const table = await screen.findByRole("table", { name: "Venues" });
+    expect(screen.queryByText(/ is now /)).toBeNull();
+    pc.venues = VENUES.map((row) => (row.venue === "binance" ? { ...row, readiness: "ready", detail: null, accounts: 1 } : row));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(VENUES_REFRESH_MS + 100);
+    });
+    expect(await screen.findByText("Binance is now Ready")).toBeInTheDocument();
+    expect(within(table).getByTitle("Changed while this page was open").closest("tr")).toHaveTextContent("Binance");
+    expect(missing(textsOf(document.body))).toEqual([]);
+  });
+
+  it("names only another status of a venue both reads have, and an install by its connectors", () => {
+    const row = (id: string, readiness: "ready" | "needs_setup" | "not_installed", connectors: number) =>
+      ({ id, name: id, readiness, connectors: Array.from({ length: connectors }, () => ({ connector: id })) }) as unknown as Parameters<typeof changesOf>[0][number];
+    const before = [row("a", "ready", 1), row("b", "not_installed", 0), row("c", "needs_setup", 1)];
+    const after = [row("a", "ready", 1), row("b", "needs_setup", 1), row("c", "ready", 1), row("new", "ready", 1)];
+    expect(changesOf(before, after)).toEqual([
+      { id: "b", name: "b", readiness: "needs_setup", installed: true },
+      { id: "c", name: "c", readiness: "ready", installed: false },
+    ]);
+    expect(changesOf([], after)).toEqual([]);
+  });
+});
+
+describe("a venue that is not ready to connect", () => {
+  it("whose package waits for a restart offers no Install, in the list and in the dialog", async () => {
+    open("/live/connectors?add=acme", { venues: [RESTARTING] });
+    const dialog = await screen.findByRole("dialog", { name: /^Add a connection/ });
+    expect(within(dialog).getByText("Installed, restart needed")).toBeInTheDocument();
+    expect(within(dialog).getByText("Installed. Restart vth to load it. It lists no fields until then.")).toBeInTheDocument();
+    const row = within((await screen.findByRole("table", { name: "Venues", hidden: true })).querySelector("tbody tr") as HTMLElement);
+    expect(row.getByText("Installed, restart needed")).toBeInTheDocument();
+    expect(row.queryByRole("button", { name: /^Install/, hidden: true })).toBeNull();
+    expect(missing(textsOf(document.body))).toEqual([]);
+  });
+
+  it("says what else is missing on the PC, and not that it has no connection yet", async () => {
+    const needs = (detail: string) => ({ venues: [venue("binance", "Binance", "crypto_exchanges", "needs_setup", { missing: [], detail })] });
+    const form = async () => within(await screen.findByRole("dialog", { name: /^Add a connection/ }));
+    open("/live/connectors?add=binance", needs("Set the proxy of this venue first."));
+    expect((await form()).getByText("Needs setup")).toBeInTheDocument();
+    expect((await form()).getByText("Set the proxy of this venue first.")).toBeInTheDocument();
+    cleanup();
+    open("/live/connectors?add=binance", needs(NO_ACCOUNT));
+    expect((await form()).getByLabelText("API key")).toBeInTheDocument();
+    expect((await form()).queryByText("Needs setup")).toBeNull();
   });
 });
 

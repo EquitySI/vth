@@ -231,4 +231,6 @@ export const devices: Readonly<Record<string, string>> = {
   "Write a name: the main lists this computer by it.": "Nhập tên: máy chính liệt kê máy này theo tên đó.",
   "At most 64 characters.": "Tối đa 64 ký tự.",
   "Main": "Máy chính",
+  "Pairing, renaming and revoking devices is done in the main's web UI on the main itself, never from a remote. The main does not send its list of devices to a remote either.":
+    "Việc ghép, đổi tên và thu hồi thiết bị làm trong giao diện web ngay trên máy chính, không bao giờ từ thiết bị từ xa. Máy chính cũng không gửi danh sách thiết bị cho thiết bị từ xa.",
 };

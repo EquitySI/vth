@@ -16,6 +16,7 @@ export const KIND_WORD: Readonly<Record<JobKind, string>> = {
   optimize: "Optimize",
   alpha_check: "Alpha check",
   data_download: "Data download",
+  schedule: "Schedule",
   other: "Other",
 };
 

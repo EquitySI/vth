@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { run } from "../../api/cli";
 import type { CatalogItem } from "../../api/plugins";
 import { Menu, Notice } from "../../design/primitives";
-import { isBuiltIn } from "./model";
+import { isBuiltIn, spelled, type InstalledRow } from "./model";
 
 // The starter groups of the Plugins page (Spec 37 section 16): one button picks a group, and the review of today opens
 // for each of its plugins that is not installed, one after the other. Each review is its own yes; closing one before
@@ -28,6 +28,9 @@ export const readStarters = async (): Promise<StarterRow[]> => (await run<{ star
 export const readIncluded = async (): Promise<string[]> =>
   ((await run<{ items: { name: string; included?: boolean }[] }>(["plugins", "list", "--json"])).items ?? []).filter((item) => item.included).map((item) => item.name);
 
+/** Every plugin `vth plugins list` knows on this machine: the packages, the profiles and the datasets. It has no page. */
+export const readInstalled = async (): Promise<InstalledRow[]> => (await run<{ items?: InstalledRow[] }>(["plugins", "list", "--json"])).items ?? [];
+
 /** The names of `readIncluded` in the desktop app, and none elsewhere. A list that does not load marks nothing. */
 export function useIncluded(inApp: boolean, read: () => Promise<string[]>): string[] {
   const [names, setNames] = useState<string[]>([]);
@@ -45,9 +48,6 @@ export function markIncluded(items: readonly CatalogItem[], names: readonly stri
   const known = new Set(names.map(spelled));
   return items.map((item) => (known.has(spelled(item.id)) ? { ...item, included: true } : item));
 }
-
-/** One spelling for the two an id has: `owner/name`, and `owner.name` for a package. */
-const spelled = (id: string): string => id.replace("/", ".").toLowerCase();
 
 /** The plugins of a group: the catalog items to install, and how many the catalog does not list yet. */
 export function groupPlan(rows: readonly StarterRow[], items: readonly CatalogItem[], group: string): { items: CatalogItem[]; unlisted: number } {

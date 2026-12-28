@@ -1,4 +1,4 @@
-import type { DatasetMatch, Job, PluginMatch, Worker, WorkerReady, WorkersList } from "../../design/contract/workers";
+import type { DatasetMatch, Job, PlacedSchedule, PluginMatch, Worker, WorkerReady, WorkersList } from "../../design/contract/workers";
 import { MAIN_TARGET } from "../../design/contract/workers";
 import type { StatusTone } from "../../design/primitives";
 import { formatBytes } from "../datasets/format";
@@ -13,6 +13,8 @@ export interface WorkerDetailData {
   worker: Worker | null;
   ready: WorkerReady | null;
   jobs: Job[];
+  /** The schedules whose runs go here; null when they could not be read. */
+  schedules: PlacedSchedule[] | null;
 }
 
 export const DATASET_MATCH: Readonly<Record<DatasetMatch, { label: string; tone: StatusTone }>> = {
@@ -89,7 +91,10 @@ export function attemptText(job: Job): string {
   return job.state === "failed" && count >= 3 ? `${count} of 3, stopped` : String(count);
 }
 
+/** The main's own page: by its id, by its name, or as `main`, the word every command takes for it (`--on main`). */
+export const isMain = (id: string, list: WorkersList): boolean => id === MAIN_TARGET || id === list.main.id || id === list.main.name;
+
 /** The id the jobs of the main are kept under. */
 export function jobsKey(id: string, list: WorkersList): string {
-  return id === list.main.id || id === list.main.name ? MAIN_TARGET : id;
+  return isMain(id, list) ? MAIN_TARGET : id;
 }

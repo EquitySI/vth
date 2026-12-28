@@ -84,6 +84,10 @@ const STATE_REASON: Readonly<Record<WorkerState, string>> = {
   revoked: "revoked at the main's own console",
 };
 
+/** The job kind of a command schedule's run (`bots command BOT COMMAND RUN`); a worker's `accepts` lists it only when its
+ * owner lets it run commands. */
+export const COMMAND_JOB = "bots command";
+
 export function jobKindOf(command: string): JobKind {
   switch (command) {
     case "backtest":
@@ -94,6 +98,8 @@ export function jobKindOf(command: string): JobKind {
       return "data_download";
     case "check":
       return "alpha_check";
+    case COMMAND_JOB:
+      return "schedule";
     default:
       return "other";
   }
@@ -172,6 +178,8 @@ export function workerOf(node: NodeRow, jobs: readonly JobRow[], report: ReadyRe
     spool: answered ? spoolOf(answered) : keptSpoolOf(node.spool),
     missed: Math.max(0, ...silent.map((job) => job.dispatch?.missed ?? 0)),
     unverifiable_jobs: silent.length,
+    accepts_commands: answered?.accepts ? answered.accepts.includes(COMMAND_JOB) : null,
+    not_ready: answered && !answered.ready ? answered.reasons : [],
     unconfirmed_stops: open.filter((job) => job.dispatch?.stop === "stop_unknown").length,
   };
 }

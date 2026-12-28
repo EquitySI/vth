@@ -153,6 +153,9 @@ describe("a stop the worker did not confirm", () => {
     const state = failing();
     open(state, `/jobs/${UNCONFIRMED_JOB.id}`);
     expect(await screen.findByText("Stop sent, not confirmed")).toBeInTheDocument();
+    // Both answers stand beside the job's name, once each.
+    const header = screen.getByRole("button", { name: "Check again" }).parentElement as HTMLElement;
+    expect(within(header).getByRole("button", { name: "Mark as lost anyway" })).toBeInTheDocument();
     press("Check again");
     await screen.findByText("Stop sent, not confirmed");
     expect(sentOf(state, `jobs import ${UNCONFIRMED_JOB.id}`).length).toBeGreaterThan(0);

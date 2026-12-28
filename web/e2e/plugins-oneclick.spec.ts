@@ -76,10 +76,10 @@ function watch(page: Page) {
   };
 }
 
-async function plugins(browser: Browser) {
+async function plugins(browser: Browser, at = "/plugins") {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   const seen = watch(page);
-  await page.goto(`${base}/plugins`);
+  await page.goto(`${base}${at}`);
   await expect(page.getByRole("heading", { level: 1, name: "Plugins" })).toBeVisible();
   // The left bar lists the installed plugin by its title too: the catalog is in the page.
   await expect(page.getByRole("main").getByText("Yahoo chart", { exact: true })).toBeVisible({ timeout: 30_000 });
@@ -108,11 +108,17 @@ async function confirm(page: Page, main: RegExp, done: string) {
 }
 
 test("install at the latest: the review shows the hosts, what it sends and the commit, and only its button applies", async ({ browser }) => {
-  const { page, seen } = await plugins(browser);
+  // Nothing is installed yet, so the plain address opens the marketplace; one that asks for more keeps the list.
+  const first = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  await first.goto(`${base}/plugins`);
+  await expect(first).toHaveURL(/\/plugins\/marketplace$/, { timeout: 30_000 });
+  await first.close();
+  const { page, seen } = await plugins(browser, "/plugins?show=yanked");
   // Where the plugins come from, and when the catalog was checked.
   await expect(page.getByText(/^Checked (just now|\d+ (min|h|days) ago) from$/)).toBeVisible();
-  await expect(page.getByText("https://github.com/test/community", { exact: true })).toBeVisible();
-  await expect(page.getByText("at commit", { exact: true })).toBeVisible();
+  await expect(page.getByText("https://github.com/test/community", { exact: true }).first()).toBeVisible();
+  // The server gives the hash of the index file and no commit, so none is named.
+  await expect(page.getByText("at commit", { exact: true })).toHaveCount(0);
   await row(page, "Yahoo chart").getByRole("button", { name: "Install yahoo-chart" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Install yahoo-chart 1.1.0" })).toBeVisible();

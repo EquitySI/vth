@@ -33,6 +33,9 @@ vi.mock("./JsPluginFrame", async () => {
         // A plugin of host API 3 that read a LIVE account: the host calls onLive.
         if (item.permissions.includes("broker.read")) onLive?.();
       }, []);
+      useEffect(() => {
+        frames.push("frame");
+      }, []);
       return <div>frame</div>;
     },
   };
@@ -42,8 +45,11 @@ vi.mock("./worker/WorkerPluginFrame", () => ({
   WorkerPluginFrame: ({ item }: { item: { entry: string } }) => <div>{`worker frame of ${item.entry}`}</div>,
 }));
 
+/** The iframe frames that were started: a crashed one is taken off the page. */
+const frames: string[] = [];
 let items: unknown[] = [ITEM];
 beforeEach(() => {
+  frames.length = 0;
   items = [ITEM];
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items }), { status: 200 })));
 });
@@ -126,14 +132,15 @@ describe("the runtime of a plugin, from its entry", () => {
   });
   it("runs a .html entry in the iframe frame, never in the worker host", async () => {
     view(<JsPluginPage />);
-    expect(await screen.findByText("frame")).toBeInTheDocument();
+    expect(await screen.findByText(/boom/)).toBeInTheDocument();
+    expect(frames).toEqual(["frame"]);
     expect(screen.queryByText(/worker frame/)).toBeNull();
   });
   it("runs nothing for an entry that is neither", async () => {
     items = [{ ...ITEM, entry: "main.JS" }];
     view(<JsPluginPage />);
     expect(await screen.findByText("This plugin does not load")).toBeInTheDocument();
-    expect(screen.queryByText("frame")).toBeNull();
+    expect(frames).toEqual([]);
     expect(screen.queryByText(/worker frame/)).toBeNull();
   });
 });
@@ -161,10 +168,25 @@ describe("the address before the owner", () => {
     view(<JsPluginPage />, "/plugins/js/demo");
     expect(await screen.findByTestId("where")).toHaveTextContent("REPLACE /plugins/kimnt93/demo");
   });
-  it("prefers the official owner, and names it when no plugin or several match", () => {
+  it("says at the old address that no plugin of that name is installed, with the way to the marketplace and no command", async () => {
+    items = [row("kimnt93/chart")];
+    view(<JsPluginPage />, "/plugins/js/demo");
+    expect(await screen.findByText("demo is not installed")).toBeInTheDocument();
+    expect(screen.getByText("No plugin of that name is installed on this PC. The marketplace lists the ones you can install.")).toBeInTheDocument();
+    expect(screen.queryByText(/js-install/)).toBeNull();
+    expect(screen.queryByTestId("where")).toBeNull();
+  });
+  it("says at the old address that the plugins could not be read, never that this one is not installed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { kind: "INTERNAL", message: "The store is locked." } }), { status: 500 })));
+    view(<JsPluginPage />, "/plugins/js/demo");
+    expect(await screen.findByText("The plugin did not open")).toBeInTheDocument();
+    expect(screen.getByText("The store is locked.")).toBeInTheDocument();
+    expect(screen.queryByText(/is not installed/)).toBeNull();
+  });
+  it("prefers the official owner, names it when several match, and nothing when none does", () => {
     expect(legacyTarget([row("kimnt93/demo"), row("equitysi/demo")], "demo")).toBe("equitysi/demo");
     expect(legacyTarget([row("kimnt93/demo"), row("other/demo")], "demo")).toBe("equitysi/demo");
-    expect(legacyTarget([row("kimnt93/chart")], "demo")).toBe("equitysi/demo");
+    expect(legacyTarget([row("kimnt93/chart")], "demo")).toBeNull();
   });
 });
 
