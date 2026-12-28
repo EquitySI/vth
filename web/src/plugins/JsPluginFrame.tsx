@@ -16,12 +16,16 @@ export interface JsPluginFrameProps {
   retryToken: number;
   /** The plugin read a LIVE broker account (host API 3): the tab shows the banner. */
   onLive?: () => void;
+  /** The frame has loaded its page: there is something to see, whether or not the plugin says hello. */
+  onShown?: () => void;
+  /** The plugin's files could not be read: nothing was started. */
+  onFailed?: (message: string) => void;
 }
 
 /** The sandboxed iframe of one JS plugin (Spec 41 section 8.3). `sandbox="allow-scripts"` and nothing more: no
  *  `allow-same-origin`, so the plugin has an opaque origin and cannot reach this app's `localStorage`, cookies, token
  *  or `/api/v1`. Its one door is `postMessage`, and the host drops a message whose `source` is not this frame. */
-export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken, onLive }: JsPluginFrameProps) {
+export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken, onLive, onShown, onFailed }: JsPluginFrameProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const host = useRef<Host | null>(null);
   const theme = useResolvedTheme();
@@ -35,6 +39,8 @@ export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken
   setQuery.current = onQuery;
   const live = useRef(onLive);
   live.current = onLive;
+  const failed = useRef(onFailed);
+  failed.current = onFailed;
   const { id, version, host_api: hostApi } = item;
   const granted = item.permissions.join(",");
 
@@ -77,7 +83,7 @@ export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken
     if (retryToken !== first.current) host.current?.retry();
   }, [retryToken]);
 
-  const [page, setPage] = useState<{ html: string } | { error: string } | null>(null);
+  const [page, setPage] = useState<{ html: string } | null>(null);
   const { entry, commit, connect } = item;
   const wanted = connect.join(" ");
   useEffect(() => {
@@ -92,15 +98,14 @@ export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken
       data: readPluginData,
     }).then(
       (html) => current && setPage({ html }),
-      (error: unknown) => current && setPage({ error: error instanceof Error ? error.message : "the plugin could not be read" }),
+      (error: unknown) => current && failed.current?.(error instanceof Error ? error.message : "The plugin could not be read."),
     );
     return () => {
       current = false;
     };
   }, [id, commit, entry, wanted, query]);
 
-  if (page === null) return <p role="status">Loading the plugin</p>;
-  if ("error" in page) return <p role="alert">{`The plugin did not load: ${page.error}`}</p>;
+  if (page === null) return null;
   return (
     <iframe
       ref={frame}
@@ -108,6 +113,7 @@ export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
       srcDoc={page.html}
+      onLoad={onShown}
       style={{ border: 0, width: "100%", height: "100%", minHeight: 480, background: "var(--bg, transparent)" }}
     />
   );

@@ -1,6 +1,6 @@
 import { useT } from "../i18n";
-import { PriceChart, type PriceBar } from "./pricechart";
-import { formatAxis, formatValue, type ViewFormatSpec } from "./viewformat";
+import { PriceChart, type PriceBar } from "../../../design/primitives/pricechart";
+import { formatAxis, formatValue, type ViewFormatSpec } from "../../../design/primitives/viewformat";
 import { axisTime, HEIGHTS, type ChartHeight } from "./viewchartkit";
 
 // CandleChart of a plugin's view (PLG-49): the host's price chart (hollow candle: closed at or above its open; filled: closed below it;

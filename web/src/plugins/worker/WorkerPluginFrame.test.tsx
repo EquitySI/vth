@@ -66,7 +66,7 @@ const reads = (): HostReads & { local: { system: ReturnType<typeof vi.fn>; usage
 });
 
 /** The page around the frame: Retry starts it again with a new key, as `JsPluginPage` does. */
-function Tab({ item = ITEM, given = reads(), onRun = vi.fn(), script = "self.vth.hello();" }: { item?: JsPluginItem; given?: HostReads; onRun?: (run: unknown) => void; script?: string }) {
+function Tab({ item = ITEM, given = reads(), onRun = vi.fn(), script = "self.vth.hello();", onFrame, onFailed }: { item?: JsPluginItem; given?: HostReads; onRun?: (run: unknown) => void; script?: string; onFrame?: (state: string, hidden: boolean) => void; onFailed?: (message: string) => void }) {
   const [key, setKey] = useState(0);
   return (
     <WorkerPluginFrame
@@ -81,6 +81,8 @@ function Tab({ item = ITEM, given = reads(), onRun = vi.fn(), script = "self.vth
       reads={given}
       readScript={async () => script}
       mount={mount}
+      {...(onFrame ? { onFrame } : {})}
+      {...(onFailed ? { onFailed } : {})}
     />
   );
 }
@@ -117,7 +119,7 @@ describe("a worker plugin's tab", () => {
   it("an acme worker plugin with system.read draws a Metric and a LineChart from the host's answer", async () => {
     const given = reads();
     const plugin = await started(<Tab given={given} />);
-    expect(screen.getByText("Starting")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Starting the plugin" })).toBeInTheDocument();
     plugin.request(1, "hello");
     plugin.request(2, "system.sample", { metrics: ["cpu"] });
     await settle();
@@ -167,7 +169,7 @@ describe("a worker plugin's tab", () => {
     await settle();
     expect(answer(plugin, 3)?.error.code).toBe("INVALID");
     expect(screen.getByText("The last view was refused. The view before it stays.")).toBeInTheDocument();
-    expect(screen.getByText(/url-prop \/props\/href/)).toBeInTheDocument();
+    expect(screen.getByText("`href`: no key carries a URL, a style or a class - /props/href")).toBeInTheDocument();
     expect(screen.getByText("the good one")).toBeInTheDocument();
     expect(screen.queryByText("the bad one")).toBeNull();
     expect(document.querySelector("a, [href]")).toBeNull();
@@ -181,7 +183,7 @@ describe("a worker plugin's tab", () => {
     await settle();
     expect(answer(plugin, 12)?.error.code).toBe("RATE_LIMITED");
     expect(screen.getByText("view 11")).toBeInTheDocument();
-    expect(screen.getByText(/rate \//)).toBeInTheDocument();
+    expect(screen.getByText("at most 10 views per second - /")).toBeInTheDocument();
   });
 
   it("sends a control's event to the plugin, and drops an event of a key that is not in the tree", async () => {
@@ -233,8 +235,49 @@ describe("a worker plugin's tab", () => {
     plugin.request(1, "hello");
     plugin.say({ vth: "crashed" });
     expect(screen.getByText("The plugin crashed")).toBeInTheDocument();
+    expect(screen.getByText("The worker threw an error and the host stopped it.")).toBeInTheDocument();
     expect(plugin.closed).toBe(true);
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("shows the plugin's own error line, as text", async () => {
+    const plugin = await started();
+    plugin.request(1, "hello");
+    plugin.say({ vth: "crashed", message: "Uncaught TypeError: <b>x</b> is undefined" });
+    expect(screen.getByText("The worker threw an error and the host stopped it: Uncaught TypeError: <b>x</b> is undefined")).toBeInTheDocument();
+  });
+
+  it("tells the tab what its view is at, and greys the frame when it is stale, hidden or stopped", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const onFrame = vi.fn();
+    const plugin = await started(<Tab onFrame={onFrame} />);
+    const dimmed = () => document.querySelector("[data-dimmed]") !== null;
+    expect(onFrame).toHaveBeenLastCalledWith("starting", false);
+    plugin.request(1, "hello");
+    expect(onFrame).toHaveBeenLastCalledWith("waiting", false);
+    plugin.request(2, "view.render", { tree: { t: "Text", props: { text: "good" } } });
+    await settle();
+    expect(onFrame).toHaveBeenLastCalledWith("ready", false);
+    expect(dimmed()).toBe(false);
+    expect(screen.getAllByText("The host draws what this plugin sends: no page, no styles, no links")).toHaveLength(1);
+    // The line about what it reads stands above the frame, not inside it.
+    expect(screen.getByRole("group", { name: "Plugin frame" })).not.toHaveTextContent("Runs without a page");
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    expect(onFrame).toHaveBeenLastCalledWith("ready", true);
+    expect(dimmed()).toBe(true);
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    expect(dimmed()).toBe(false);
+    for (let round = 1; round <= 9; round += 1) {
+      act(() => vi.advanceTimersByTime(5000));
+      plugin.say({ vth: "pong", n: round });
+    }
+    expect(onFrame).toHaveBeenLastCalledWith("stale", false);
+    expect(dimmed()).toBe(true);
+    plugin.say({ vth: "crashed" });
+    expect(onFrame).toHaveBeenLastCalledWith("crashed", false);
+    expect(dimmed()).toBe(true);
   });
 
   it("is crashed by a message of another shape, and by a flood", async () => {
@@ -255,6 +298,10 @@ describe("a worker plugin's tab", () => {
     const plugin = await started();
     act(() => vi.advanceTimersByTime(6000));
     expect(screen.getByText("Still starting")).toBeInTheDocument();
+    expect(screen.queryByText("Still working...")).toBeNull();
+    plugin.say({ vth: "pong", n: 1 });
+    act(() => vi.advanceTimersByTime(4000));
+    expect(screen.getByText("Still working...")).toBeInTheDocument();
     plugin.say({ vth: "pong", n: 1 });
     plugin.request(1, "hello");
     plugin.request(2, "view.render", { tree: { t: "Text", props: { text: "old" } } });
@@ -289,8 +336,9 @@ describe("a worker plugin's tab", () => {
   });
 
   it("refuses a script over 1 MB and starts nothing", async () => {
-    render(<Tab script={"x".repeat(1_000_001)} />);
-    expect(await screen.findByText("The plugin did not load: the script is over 1 MB")).toBeInTheDocument();
+    const onFailed = vi.fn();
+    render(<Tab script={"x".repeat(1_000_001)} onFailed={onFailed} />);
+    await waitFor(() => expect(onFailed).toHaveBeenCalledExactlyOnceWith("The script is over 1 MB."));
     expect(plugins).toEqual([]);
   });
 });

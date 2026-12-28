@@ -130,7 +130,10 @@ describe("BRIDGE_SCRIPT", () => {
     const preventDefault = vi.fn();
     (frame.workers[0] as unknown as { onerror: (event: object) => void }).onerror({ preventDefault });
     expect(preventDefault).toHaveBeenCalled();
-    expect(frame.parent.posted).toEqual([['{"vth":"crashed"}', "http://127.0.0.1:8123"]]);
+    expect(frame.parent.posted).toEqual([['{"vth":"crashed","message":""}', "http://127.0.0.1:8123"]]);
+    // What the browser says of the error goes with it, at most 300 characters of it.
+    (frame.workers[0] as unknown as { onerror: (event: object) => void }).onerror({ preventDefault, message: `Uncaught 1${"x".repeat(400)}` });
+    expect(JSON.parse(frame.parent.posted[1]?.[0] as string)).toEqual({ vth: "crashed", message: `Uncaught 1${"x".repeat(290)}` });
   });
 });
 

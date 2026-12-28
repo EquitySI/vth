@@ -1,13 +1,14 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { missing, textsOf } from "../../tests/i18n-words";
+import { ApiError } from "../api/cli";
 import { installedTier, type JsItemSource } from "../api/plugins";
 import { LanguageProvider, type Lang } from "../i18n";
 import type { RunState } from "./host";
 import { JsPluginPage } from "./JsPluginPage";
-import { captionOf, installCheckCommand, removeCommand } from "./TabChrome";
+import { captionOf, iconOf, installCheckCommand, removeCommand } from "./TabChrome";
 
 // The chrome of a JS plugin's tab, state by state as the design draws it: starting, did not open, not installed (with
 // the command that checks it and installs nothing), broken, running (id, owner, version, origins, what it sends, the
@@ -31,16 +32,20 @@ const ITEM = {
 };
 
 /** What the fake frame reports once it starts. */
-let reported: { state: RunState; detail: string | null } = { state: "running", detail: null };
+let reported: { state: RunState; detail: string | null; origin?: string } = { state: "running", detail: null };
 const starts = vi.fn();
+/** What the fake frame does in place of reporting a run: nothing yet, its page shown, or its files not read. */
+let does: "run" | "wait" | "show" | "fail" = "run";
 
 vi.mock("./JsPluginFrame", async () => {
   const { useEffect } = await import("react");
   return {
-    JsPluginFrame: ({ onRun }: { onRun: (run: { state: RunState; detail: string | null }) => void }) => {
+    JsPluginFrame: ({ onRun, onShown, onFailed }: { onRun: (run: typeof reported) => void; onShown?: () => void; onFailed?: (message: string) => void }) => {
       useEffect(() => {
         starts();
-        onRun(reported);
+        if (does === "run") onRun(reported);
+        if (does === "show") onShown?.();
+        if (does === "fail") onFailed?.("The plugin could not be read.");
       }, []);
       return <div>what the plugin draws</div>;
     },
@@ -52,6 +57,7 @@ let answer: () => Promise<Response>;
 beforeEach(() => {
   items = [ITEM];
   reported = { state: "running", detail: null };
+  does = "run";
   starts.mockClear();
   answer = async () => new Response(JSON.stringify({ items }), { status: 200 });
   vi.stubGlobal("fetch", vi.fn(async () => answer()));
@@ -60,6 +66,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 function Where() {
@@ -115,7 +122,7 @@ describe("the tab of a plugin", () => {
     expect(within(line).getByText("Running")).toBeInTheDocument();
     expect(within(line).getByText("wss://stream.example.com")).toBeInTheDocument();
     expect(within(line).getByText("The symbols you chart, to the stream.")).toBeInTheDocument();
-    expect(screen.getByText(captionOf(ITEM, false))).toBeInTheDocument();
+    expect(screen.getByText(captionOf(ITEM))).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry now" })).toBeNull();
   });
 
@@ -125,15 +132,14 @@ describe("the tab of a plugin", () => {
     await screen.findByText("what the plugin draws");
     expect(within(bar()).getByText("Community")).toBeInTheDocument();
     expect(within(bar()).getByText("No network")).toBeInTheDocument();
-    expect(screen.getByText("Sandboxed plugin frame: it connects nowhere, nothing leaves this computer")).toBeInTheDocument();
+    expect(screen.getByText("Sandboxed plugin frame: reads market data through vth, nothing leaves this computer")).toBeInTheDocument();
   });
 
   it("shows an official plugin by its name alone beside the mark, also in Vietnamese, and keeps the full id in its command", async () => {
     reported = { state: "crashed", detail: null };
     for (const [lang, mark, reload] of [["en", "Official - EquitySI", "Reload demo"], ["vi", "Chính thức - EquitySI", "Tải lại demo"]] as const) {
       view(undefined, lang);
-      await screen.findByText("what the plugin draws");
-      expect(document.querySelector("[translate=no][dir=ltr]")).toHaveTextContent(/^demo$/);
+      await waitFor(() => expect(document.querySelector("[translate=no][dir=ltr]")).toHaveTextContent(/^demo$/));
       expect(screen.getByText(mark)).toBeInTheDocument();
       expect(screen.getByRole("button", { name: reload })).toBeInTheDocument();
       expect(screen.getByText("vth plugins js-remove equitysi/demo")).toBeInTheDocument();
@@ -167,7 +173,7 @@ describe("the tab of a plugin", () => {
     view();
     await screen.findByText("what the plugin draws");
     expect(within(bar()).getByText("Disconnected")).toBeInTheDocument();
-    expect(screen.getByText(/its connection is down/)).toBeInTheDocument();
+    expect(screen.getByText("The plugin's connection to wss://stream.example.com is down; it tries again by itself. What it drew stays, in grey.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry now" })).toBeInTheDocument();
     expect(document.querySelector("[data-dimmed]")).not.toBeNull();
   });
@@ -182,10 +188,70 @@ describe("the tab of a plugin", () => {
     await waitFor(() => expect(starts).toHaveBeenCalledTimes(2));
   });
 
+  it("names the origin that the sandbox stopped a request to", async () => {
+    reported = { state: "blocked", detail: null, origin: "https://evil.example.com" };
+    view();
+    expect(await screen.findByText("The plugin tried to reach https://evil.example.com, which its manifest does not list. The sandbox stopped it. Nothing was sent.")).toBeInTheDocument();
+  });
+
+  it("covers a starting frame with a skeleton that is slow after ten seconds, until its page is shown", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    does = "wait";
+    view();
+    const drawn = await screen.findByText("what the plugin draws");
+    expect(drawn).not.toBeVisible();
+    expect(screen.getByRole("status", { name: "Starting the plugin" })).toBeInTheDocument();
+    expect(screen.queryByText("Still working...")).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(screen.getByText("Still working...")).toBeInTheDocument();
+    cleanup();
+    // A plugin that never says hello is still seen once its page has loaded.
+    does = "show";
+    view();
+    await waitFor(() => expect(screen.getByText("what the plugin draws")).toBeVisible());
+    expect(screen.queryByRole("status", { name: "Starting the plugin" })).toBeNull();
+  });
+
+  it("says the plugin did not open when its files could not be read, and Try again starts it again", async () => {
+    does = "fail";
+    view();
+    expect(await screen.findByText("The plugin did not open")).toBeInTheDocument();
+    expect(screen.getByText("The plugin could not be read.")).toBeInTheDocument();
+    expect(screen.getByText("The frame was not started.")).toBeInTheDocument();
+    does = "run";
+    fireEvent.click(screen.getByRole("button", { name: /^Try again/ }));
+    expect(await screen.findByText("what the plugin draws")).toBeVisible();
+    expect(screen.queryByText("The plugin did not open")).toBeNull();
+  });
+
+  it("shows the problems of the server when the installed plugins cannot be read", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new ApiError("INVALID", "The list is broken", ["plugins.json: line 3"]))));
+    view();
+    expect(await screen.findByText("The list is broken. plugins.json: line 3.")).toBeInTheDocument();
+  });
+
+  it("has the icon the manifest names, and a puzzle piece for any other", () => {
+    expect(iconOf({ icon: "wallet" })).toBe("wallet");
+    expect(iconOf({ icon: "constructor" })).toBe("puzzle");
+  });
+
+  it.each([
+    [["market.read"], "reads market data through vth, nothing leaves this computer"],
+    [["broker.read"], "reads the account through vth, read only, nothing leaves this computer"],
+    [["market.read", "broker.read"], "reads market data and the account through vth, read only, nothing leaves this computer"],
+    [["system.read"], "reads the numbers of this server, nothing leaves this computer"],
+    [["usage.read"], "reads token and cost totals only, nothing leaves this computer"],
+    [[], "it connects nowhere, nothing leaves this computer"],
+  ])("says in the caption what a page with %j reads", (permissions, words) => {
+    expect(captionOf({ permissions, connect: [] })).toBe(`Sandboxed plugin frame: ${words}`);
+  });
+
   it("says the plugin crashed, makes Reload the main button and shows the command that removes it", async () => {
     reported = { state: "crashed", detail: "TypeError: x is undefined" };
     view();
-    await screen.findByText("what the plugin draws");
+    // What the plugin drew is gone: a sentence stands in its place.
+    expect(await screen.findByText("The frame stopped. Nothing is drawn until it is reloaded.")).toBeInTheDocument();
+    expect(screen.queryByText("what the plugin draws")).toBeNull();
     expect(within(bar()).getByText("Crashed")).toBeInTheDocument();
     expect(screen.getByText("The plugin crashed")).toBeInTheDocument();
     expect(screen.getByText(/TypeError: x is undefined/)).toBeInTheDocument();
@@ -214,7 +280,7 @@ describe("the tab of a plugin", () => {
   it("shows a broken plugin with its error, no frame, and the command that removes it", async () => {
     items = [{ ...ITEM, status: "broken", error: "vth-plugin.json is missing" }];
     view();
-    expect(await screen.findByText("This plugin does not load")).toBeInTheDocument();
+    expect(await screen.findByText("Installed, and its files cannot be read")).toBeInTheDocument();
     expect(within(bar()).getByText("Broken")).toBeInTheDocument();
     expect(screen.getByText("vth-plugin.json is missing")).toBeInTheDocument();
     expect(screen.getByText("The frame was not started.")).toBeInTheDocument();

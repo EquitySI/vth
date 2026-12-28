@@ -1,8 +1,8 @@
 import { useT } from "../i18n";
 import { Icon } from "../../../design/primitives/icons";
 import { pick } from "../tones";
-import css from "./viewmetric.module.css";
-import { formatSigned, formatValue, NO_VALUE, wayOf, type ViewFormatSpec, type ViewToneName } from "./viewformat";
+import css from "../../../design/primitives/viewmetric.module.css";
+import { formatSigned, formatValue, NO_VALUE, wayOf, type ViewFormatSpec, type ViewToneName } from "../../../design/primitives/viewformat";
 
 // Metric, Progress and Gauge of a plugin's view (PLG-49): single numbers, written by the host. A tone is never only a colour:
 // up and down carry a sign and an arrow, a warning carries its icon, a gauge says the name of its zone, and a figure that is out of

@@ -10,13 +10,15 @@ export interface ExtLinkProps {
   address: string;
   /** What the link is: read before its address, and the name of the link. */
   label: string;
+  /** Words shown in place of the address: the name still says where it goes. */
+  text?: string | undefined;
 }
 
 /** An address a link may open: https, a host and an optional path, no spaces. */
 export const isHttps = (address: string): boolean => /^https:\/\/[^\s/?#]+([/?#]\S*)?$/.test(address);
 
-export function ExtLink({ address, label }: ExtLinkProps) {
-  const shown = address.replace(/^https:\/\//, "");
+export function ExtLink({ address, label, text }: ExtLinkProps) {
+  const shown = text ?? address.replace(/^https:\/\//, "");
   if (!isHttps(address)) {
     return (
       <span className={css.plain} translate="no" dir="ltr">

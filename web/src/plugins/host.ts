@@ -55,7 +55,12 @@ export type RunState = "loading" | "running" | "disconnected" | "blocked" | "cra
 export interface Run {
   state: RunState;
   detail: string | null;
+  /** `blocked`: the origin the plugin tried to reach, when the browser names one. */
+  origin?: string | undefined;
 }
+
+/** `https://x.example/y` as its origin; undefined for anything else the browser names (`inline`, `eval`, `data`). */
+const originOf = (text: string): string | undefined => /^(?:https?|wss?):\/\/[^\s/?#@]+/i.exec(text)?.[0];
 
 /** The silence after which an iframe plugin is `crashed`: the shim says `alive` every 10 s. A worker plugin has no shim
  *  of its own that says it: its tab pings it (`worker/watchdog.ts`). */
@@ -178,9 +183,9 @@ export function createHost(options: HostOptions): Host {
   let stuck: Run | null = null;
   let lastSeen = now();
   const publish = () => options.onRun?.(stuck ?? reported);
-  const stick = (state: "blocked" | "crashed", detail: string) => {
+  const stick = (state: "blocked" | "crashed", detail: string, origin?: string) => {
     if (stuck?.state === "crashed" || (stuck && state === "blocked")) return;
-    stuck = { state, detail: detail.slice(0, 300) };
+    stuck = { state, detail: detail.slice(0, 300), ...(origin === undefined ? {} : { origin }) };
     publish();
   };
   const watchdog =
@@ -472,7 +477,7 @@ export function createHost(options: HostOptions): Host {
       }
       const seen = checkPluginEvent(data);
       if (seen) {
-        if (seen.event === "violation") stick("blocked", `The policy of the frame stopped ${seen.data || "a load"}.`);
+        if (seen.event === "violation") stick("blocked", `The policy of the frame stopped ${seen.data || "a load"}.`, originOf(seen.data));
         else if (seen.event === "error") stick("crashed", seen.data || "The plugin threw an error.");
         return;
       }

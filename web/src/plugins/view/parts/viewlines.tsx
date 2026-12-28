@@ -3,9 +3,9 @@ import { useT } from "../i18n";
 import { NOTHING_PICKED, ScrubControl } from "../../../design/primitives/data";
 import { pointerTime } from "../../../design/primitives/pointer";
 import { nearestIndex, useScrub } from "../../../design/primitives/scrub";
-import css from "./viewplot.module.css";
+import css from "../../../design/primitives/viewplot.module.css";
 import { axisTime, HEIGHTS, Legend, SeriesMark, Stat, seriesLook, useHidden, type ChartHeight } from "./viewchartkit";
-import { decimate, formatAxis, formatValue, NO_VALUE, summarize, type ViewFormatSpec, type ViewToneName } from "./viewformat";
+import { decimate, formatAxis, formatValue, NO_VALUE, summarize, type ViewFormatSpec, type ViewToneName } from "../../../design/primitives/viewformat";
 
 // LineChart and AreaChart of a plugin's view (PLG-49): up to 16 series on one axis, a time axis from the ISO `times` (or the place of
 // the value), a gap where a value is null, at most about 600 points drawn however many were sent (the lowest and the highest of

@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { useT } from "../i18n";
-import css from "./viewchartkit.module.css";
+import css from "../../../design/primitives/viewchartkit.module.css";
 import { LOCAL_ZONE } from "../../../design/primitives/pointer";
-import type { ViewToneName } from "./viewformat";
+import type { ViewToneName } from "../../../design/primitives/viewformat";
 import { pick } from "../tones";
 
 // What the charts of a plugin's view (PLG-49) have in common: the look of the nth series (a colour from the fixed list, a dash and a

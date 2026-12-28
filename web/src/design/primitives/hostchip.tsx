@@ -6,8 +6,8 @@ import css from "./hostchip.module.css";
 // sandbox would refuse (a wildcard, a path, another scheme) says so in words.
 
 export interface HostOrigin {
-  /** The scheme the sandbox allows, or null for an origin it refuses. */
-  scheme: "wss" | "https" | null;
+  /** The scheme the sandbox allows, `host` for the bare host name of a package or a dataset, or null for an origin it refuses. */
+  scheme: "wss" | "https" | "host" | null;
   /** What follows the scheme, or the whole text of an origin that has no allowed scheme. */
   host: string;
   /** The origin is exact and allowed. */
@@ -22,7 +22,7 @@ export interface HostChipsProps {
   stacked?: boolean | undefined;
 }
 
-const SCHEME_ICON = { wss: "zap", https: "lock" } as const;
+const SCHEME_ICON = { wss: "zap", https: "lock", host: "globe" } as const;
 
 export function HostChips({ label, origins, stacked = false }: HostChipsProps) {
   return (

@@ -1,4 +1,4 @@
-import { EmptyState, Icon, Notice, Stack, Text } from "../../design/primitives";
+import { EmptyState, Icon, Notice, PluginFrame, Skeleton, Stack, Text } from "../../design/primitives";
 import type { ViewRefusal } from "../host";
 import { useT } from "./i18n";
 import { nodeCount, OWN_SCROLL_NODES } from "./measure";
@@ -6,7 +6,7 @@ import { ScrollBox } from "./parts/viewparts";
 import type { FrameState, ViewEvent } from "./types";
 import { ViewRenderer } from "./ViewRenderer";
 
-// The frame around a worker plugin's view (the design of PLG-49): the body of the plugin's tab. It says what the host knows that the
+// The frame around a worker plugin's view (the design of PLG-49): the body of the plugin's tab. Above the frame it says what the host knows that the
 // view does not: the worker is starting, has sent nothing yet, crashed, stopped answering, sent a view the host refused (the last good
 // one stays, the strip names the rule and the place), or has gone quiet. Props in and no timers inside: the tab decides the state from
 // its clocks (6 s to be slow, 10 s of silence to stop, 40 s to be stale). The tab's title, its badges, the plugin's own sentence and the
@@ -29,6 +29,10 @@ export interface PluginViewFrameProps {
   seconds?: number | undefined;
   /** The browser tab is hidden: the host has paused the worker's subscriptions. */
   hidden?: boolean | undefined;
+  /** starting, slow: it has taken so long that the skeleton says it still works. */
+  slow?: boolean | undefined;
+  /** The plugin says its connection is down. */
+  dimmed?: boolean | undefined;
   permissions: readonly string[];
   send: (event: ViewEvent) => void;
   pending?: ReadonlySet<string> | undefined;
@@ -41,6 +45,7 @@ export function PluginViewFrame(props: PluginViewFrameProps) {
   const { frame, tree, hidden = false } = props;
   const t = useT();
   const stopped = frame === "crashed" || frame === "unresponsive";
+  const starting = frame === "starting" || frame === "slow";
   const holds = props.permissions.some((permission) => LOCAL_DATA.includes(permission));
   const drawn = (frame === "ready" || frame === "rejected" || frame === "stale") && tree !== null;
   const seconds = props.seconds ?? 0;
@@ -56,9 +61,6 @@ export function PluginViewFrame(props: PluginViewFrameProps) {
             </Text>
           </Stack>
         ) : null}
-        <Text size="sm" tone="muted">
-          {t(CAPTION)}
-        </Text>
         {hidden && !stopped ? (
           <Notice tone="info" icon="pause" title={t("Paused: this tab is hidden")}>
             {t("The host pauses the plugin's data while a tab is hidden. The view below is the last one, and moves again when the tab is shown.")}
@@ -81,7 +83,7 @@ export function PluginViewFrame(props: PluginViewFrameProps) {
         ) : null}
         {frame === "rejected" && props.refusal ? (
           <Notice tone="warning" title={t("The last view was refused. The view before it stays.")}>
-            {`${props.refusal.rule} ${props.refusal.path}: ${props.refusal.message}`}
+            {`${t(props.refusal.message)} - ${props.refusal.path}`}
           </Notice>
         ) : null}
         {frame === "stale" ? (
@@ -94,25 +96,25 @@ export function PluginViewFrame(props: PluginViewFrameProps) {
           </Notice>
         ) : null}
       </Stack>
-      {view !== null ? (
-        nodeCount(tree) > OWN_SCROLL_NODES ? (
-          <ScrollBox label={t("The plugin's view")} height={520}>
-            {view}
-          </ScrollBox>
-        ) : (
-          view
-        )
-      ) : stopped ? (
-        <Text tone="muted">{t("The worker stopped. Nothing is drawn until it starts again.")}</Text>
-      ) : frame === "waiting" ? (
-        <EmptyState icon="clock" title={t("Waiting for the first view")} headingLevel={2}>
-          {t("The plugin has started and has not sent a view yet.")}
-        </EmptyState>
-      ) : frame === "starting" || frame === "slow" ? (
-        <Text tone="muted" announce>
-          {t("Starting")}
-        </Text>
-      ) : null}
+      <PluginFrame label="Plugin frame" caption={t(CAPTION)} dimmed={stopped || frame === "stale" || hidden || props.dimmed === true} busy={starting}>
+        {view !== null ? (
+          nodeCount(tree) > OWN_SCROLL_NODES ? (
+            <ScrollBox label={t("The plugin's view")} height={520}>
+              {view}
+            </ScrollBox>
+          ) : (
+            view
+          )
+        ) : stopped ? (
+          <Text tone="muted">{t("The worker stopped. Nothing is drawn until it starts again.")}</Text>
+        ) : frame === "waiting" ? (
+          <EmptyState icon="clock" title={t("Waiting for the first view")} headingLevel={2}>
+            {t("The plugin has started and has not sent a view yet.")}
+          </EmptyState>
+        ) : starting ? (
+          <Skeleton label="Starting the plugin" shape="chart" slow={props.slow} />
+        ) : null}
+      </PluginFrame>
     </Stack>
   );
 }

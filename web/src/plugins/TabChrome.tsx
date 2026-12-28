@@ -1,10 +1,15 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
+import { ApiError } from "../api/cli";
 import { installedTier, type JsPluginItem } from "../api/plugins";
+import type { ErrorView } from "../design/contract/common";
 import { shownName, shownParts } from "../design/contract/pluginIds";
-import { Badge, Button, CopyCode, EmptyState, Notice, OwnerBadge, PluginBar, PluginFrame, PluginId, Screen, Skeleton, Stack, Text } from "../design/primitives";
+import { Badge, Button, CopyCode, EmptyState, Notice, OwnerBadge, PluginBar, PluginFrame, PluginId, Screen, Skeleton, Stack, Text, type IconName } from "../design/primitives";
 import { copyText } from "../design/primitives/clipboard";
+import { ErrorNotice } from "../screens/overview/ErrorNotice";
+import { SLOW_AFTER_MS } from "../screens/shared/state";
 import type { RunState } from "./host";
+import type { FrameState } from "./view/types";
 
 // The chrome every JS plugin's tab shares (UX-08m, the design's plugin tab): the back link to Plugins, the title bar with
 // the plugin's name, owner's mark, version, state, the origins it may reach and Reload, the quiet sandbox frame with its caption,
@@ -22,13 +27,31 @@ export const isJsId = (id: string): boolean => JS_ID.test(id);
 export const installCheckCommand = (id: string): string => `${CLI} plugins js-install ${id} --dry-run`;
 export const removeCommand = (id: string): string => `${CLI} plugins js-remove ${id}`;
 
-/** The caption of the frame: what the sandbox lets the plugin reach. */
-export function captionOf(item: Pick<JsPluginItem, "connect">, worker: boolean): string {
-  if (worker) {
-    return "Sandboxed worker: it has no page, the host draws what it sends";
+/** The icons a manifest may name; any other name is a puzzle piece. */
+const ICONS: readonly IconName[] = ["chart", "layers", "globe", "database", "zap", "bell", "clock", "grid", "server", "optimize", "puzzle", "monitor", "wallet"];
+export const iconOf = (item: Pick<JsPluginItem, "icon"> | null): IconName => ICONS.find((name) => name === item?.icon) ?? "puzzle";
+
+/** What a sandboxed page that connects nowhere reads through vth, by the permissions of its manifest. */
+const READS: Readonly<Record<string, string>> = {
+  "": "it connects nowhere, nothing leaves this computer",
+  "market.read": "reads market data through vth, nothing leaves this computer",
+  "broker.read": "reads the account through vth, read only, nothing leaves this computer",
+  "broker.read market.read": "reads market data and the account through vth, read only, nothing leaves this computer",
+  "system.read": "reads the numbers of this server, nothing leaves this computer",
+  "usage.read": "reads token and cost totals only, nothing leaves this computer",
+};
+
+/** The caption of a page's frame: what the sandbox lets the plugin read and reach. A worker's frame has its own
+ *  (`CAPTION` of the view). */
+export function captionOf(item: Pick<JsPluginItem, "connect" | "permissions">): string {
+  if (item.connect.length > 0) {
+    const reads = item.permissions.includes("market.read") ? "reads market data only, connects to the origins above" : "connects to the origins above only";
+    return `Sandboxed plugin frame: ${reads}`;
   }
-  return item.connect.length === 0 ? "Sandboxed plugin frame: it connects nowhere, nothing leaves this computer" : "Sandboxed plugin frame: connects to the origins above only";
+  return `Sandboxed plugin frame: ${READS[[...item.permissions].sort().join(" ")] ?? READS[""]}`;
 }
+
+const BROKEN = <Badge label="Broken" tone="danger" icon="alert" announce />;
 
 const STATUS: Record<RunState, ReactNode> = {
   loading: <Badge label="Loading" tone="info" icon="refresh" announce />,
@@ -38,8 +61,47 @@ const STATUS: Record<RunState, ReactNode> = {
   crashed: <Badge label="Crashed" tone="danger" icon="alert" announce />,
 };
 
-export function Status({ state }: { state: RunState }) {
+/** What a worker's own tab knows and the run does not say. */
+const WORKER_STATUS: Partial<Record<FrameState, ReactNode>> = {
+  waiting: <Badge label="Waiting" tone="info" icon="clock" announce />,
+  unresponsive: <Badge label="Not answering" tone="danger" icon="alert" announce />,
+  rejected: <Badge label="View refused" tone="warning" icon="alert" announce />,
+  stale: <Badge label="No new view" tone="warning" icon="clock" announce />,
+};
+
+/** What a worker plugin's frame is at: its state and whether the browser tab is hidden. */
+export interface WorkerFrame {
+  state: FrameState;
+  hidden: boolean;
+}
+
+/** The state of the plugin: the run, or, for a worker that runs, what its view is at. */
+export function Status({ state, worker = null, failed = false }: { state: RunState; worker?: WorkerFrame | null; failed?: boolean }) {
+  if (failed) return BROKEN;
+  if (worker?.state === "unresponsive") return <>{WORKER_STATUS.unresponsive}</>;
+  if (worker && state === "running") {
+    return <>{WORKER_STATUS[worker.state] ?? (worker.hidden ? <Badge label="Paused" tone="info" icon="pause" announce /> : STATUS.running)}</>;
+  }
   return <>{STATUS[state]}</>;
+}
+
+/** True once `active` has lasted ten seconds: a skeleton then says that it still works. */
+export function useSlow(active: boolean): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setSlow(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => setSlow(true), SLOW_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [active]);
+  return slow;
+}
+
+/** The skeleton of a frame that is starting, "Still working..." after ten seconds. */
+export function Starting() {
+  return <Skeleton label="Starting the plugin" shape="chart" slow={useSlow(true)} />;
 }
 
 /** Back to the Plugins page. */
@@ -80,7 +142,7 @@ export interface TabBarProps {
 export function TabBar({ item, status, urgent = false, busy = false, onReload }: TabBarProps) {
   return (
     <PluginBar
-      icon="puzzle"
+      icon={iconOf(item)}
       identity={<Identity item={item} />}
       version={item.version}
       status={status}
@@ -108,25 +170,30 @@ export function ChromeLoading({ id }: { id: string }) {
     <TabScreen title={id}>
       <PluginBar icon="puzzle" version={null} status={STATUS.loading} originsLabel="May connect to" origins={[]} noOrigins="Reading the manifest" />
       <PluginFrame label="Plugin frame" caption="Sandboxed plugin frame" busy>
-        <Skeleton label="Starting the plugin" shape="chart" />
+        <Starting />
       </PluginFrame>
     </TabScreen>
   );
 }
 
+/** A failed read of the installed plugins, in the server's own words with its problems. */
+function readErrorOf(error: unknown): ErrorView {
+  const problems = error instanceof ApiError ? error.problems.map((message) => ({ field: "", message })) : [];
+  return { code: "ERROR", message: error instanceof Error ? error.message : String(error), problems, retryable: true, command: null };
+}
+
 /** The host could not read the installed plugins. */
-export function ChromeFailed({ id, error, onRetry }: { id: string; error: string; onRetry: () => void }) {
+export function ChromeFailed({ id, error, onRetry }: { id: string; error: unknown; onRetry: () => void }) {
   return (
     <TabScreen title={id}>
-      <Notice tone="danger" title="The plugin did not open" action={{ label: "Try again", onPress: onRetry }}>
-        {error}
-      </Notice>
+      <ErrorNotice title="The plugin did not open" error={readErrorOf(error)} onRetry={onRetry} />
     </TabScreen>
   );
 }
 
-/** No plugin of that id is installed: how to check one from a terminal, and the way back. */
-export function ChromeNotInstalled({ id }: { id: string }) {
+/** No plugin of that id is installed: how to check one from a terminal, and the way back. `id` is a bare name at an
+ *  address from before the owner (`old`): no command can name such a plugin. */
+export function ChromeNotInstalled({ id, old = false }: { id: string; old?: boolean }) {
   const navigate = useNavigate();
   return (
     <TabScreen title={id}>
@@ -140,6 +207,8 @@ export function ChromeNotInstalled({ id }: { id: string }) {
               </Text>
               <Command label="Install check command" value={installCheckCommand(id)} />
             </>
+          ) : old ? (
+            <Text tone="muted">No plugin of that name is installed on this PC. The marketplace lists the ones you can install.</Text>
           ) : (
             <Text tone="muted">This address names no plugin: an id is an owner and a name, in lower-case letters, digits and dashes.</Text>
           )}
@@ -153,12 +222,12 @@ export function ChromeNotInstalled({ id }: { id: string }) {
   );
 }
 
-/** Installed, and its files cannot be read or its entry cannot run: the frame is not started. */
-export function ChromeBroken({ item, error, onReload }: { item: JsPluginItem; error: string; onReload: () => void }) {
+/** Installed, and its files cannot be read, or its entry is of no kind that runs (`title`): the frame is not started. */
+export function ChromeBroken({ item, error, title = "Installed, and its files cannot be read", onReload }: { item: JsPluginItem; error: string; title?: string; onReload: () => void }) {
   return (
     <TabScreen title={item.title}>
-      <TabBar item={item} status={<Badge label="Broken" tone="danger" icon="alert" announce />} onReload={onReload} />
-      <Notice tone="danger" title="This plugin does not load">
+      <TabBar item={item} status={BROKEN} onReload={onReload} />
+      <Notice tone="danger" title={title}>
         {error}
       </Notice>
       <Text tone="muted">The frame was not started.</Text>

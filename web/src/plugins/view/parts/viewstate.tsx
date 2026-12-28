@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useT } from "../i18n";
-import css from "./viewstate.module.css";
+import css from "../../../design/primitives/viewstate.module.css";
 import { Icon } from "../../../design/primitives/icons";
 
 // The states every data and chart component of a plugin's view can be in (PLG-49): ready, loading, empty, error and stale.

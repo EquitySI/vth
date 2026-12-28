@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { useT } from "../i18n";
 import { Icon } from "../../../design/primitives/icons";
-import css from "./viewtable.module.css";
-import { formatSigned, formatValue, NO_VALUE, wayOf, type ViewFormatSpec, type ViewToneName } from "./viewformat";
+import css from "../../../design/primitives/viewtable.module.css";
+import { formatSigned, formatValue, NO_VALUE, wayOf, type ViewFormatSpec, type ViewToneName } from "../../../design/primitives/viewformat";
 
 // Table of a plugin's view (PLG-49). A cell is text: a string that looks like a link is only characters, and a long one is cut to
 // one line while the whole text stays in the page for a screen reader and in the tooltip. The host sorts on a header press (the plugin is not

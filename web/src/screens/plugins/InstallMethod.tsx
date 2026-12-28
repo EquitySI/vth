@@ -1,6 +1,6 @@
 import type { CatalogItem } from "../../api/plugins";
 import { CopyCode, Icon } from "../../design/primitives";
-import css from "./installmethod.module.css";
+import css from "../../design/primitives/installmethod.module.css";
 import { cliLine, familyOf, NO_TERMINAL, ownerOf, shortCommit, slugOf, type Offer } from "./model";
 
 // How an item is installed (PLG-30, the PLG-29 design), always under what it is. Two parts, both built by the page

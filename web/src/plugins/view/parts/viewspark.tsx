@@ -1,10 +1,10 @@
 import { useT } from "../i18n";
 import { NOTHING_PICKED, ScrubControl } from "../../../design/primitives/data";
 import { indexAtShare, useScrub } from "../../../design/primitives/scrub";
-import css from "./viewspark.module.css";
+import css from "../../../design/primitives/viewspark.module.css";
 import { pick } from "../tones";
 import { TONE_COLOR } from "./viewchartkit";
-import { decimate, formatValue, NO_VALUE, summarize, type ViewFormatSpec, type ViewToneName } from "./viewformat";
+import { decimate, formatValue, NO_VALUE, summarize, type ViewFormatSpec, type ViewToneName } from "../../../design/primitives/viewformat";
 
 // Sparkline of a plugin's view (PLG-49): a line with no axes, its name and its last value. A null breaks the line. Up to 5000 values
 // are sent and about 240 are drawn (the lowest and the highest of each bucket stay). A pointer or the arrow keys read one value,

@@ -31,7 +31,50 @@ export const plugins: Readonly<Record<string, string>> = {
   "Sandboxed plugin frame": "Khung plugin trong sandbox",
   "Sandboxed plugin frame: connects to the origins above only": "Khung plugin trong sandbox: chỉ kết nối tới các origin ở trên",
   "Sandboxed plugin frame: it connects nowhere, nothing leaves this computer": "Khung plugin trong sandbox: không kết nối đi đâu, không gì rời khỏi máy tính này",
-  "Sandboxed worker: it has no page, the host draws what it sends": "Worker trong sandbox: không có trang, host vẽ những gì nó gửi",
+  "Sandboxed plugin frame: reads market data and the account through vth, read only, nothing leaves this computer":
+    "Khung plugin trong sandbox: đọc dữ liệu thị trường và tài khoản qua vth, chỉ đọc, không gì rời khỏi máy tính này",
+  "The plugin's connection to {} is down; it tries again by itself. What it drew stays, in grey.":
+    "Kết nối của plugin tới {} bị mất; nó tự thử lại. Những gì nó đã vẽ vẫn còn, màu xám.",
+  "The plugin tried to reach {}, which its manifest does not list. The sandbox stopped it. Nothing was sent.":
+    "Plugin đã cố truy cập {}, nơi manifest của nó không liệt kê. Sandbox đã chặn lại. Không có gì được gửi đi.",
+  "No plugin of that name is installed on this PC. The marketplace lists the ones you can install.":
+    "Máy tính này chưa cài plugin nào có tên đó. Marketplace liệt kê các plugin bạn có thể cài.",
+  "The script is over 1 MB.": "Script lớn hơn 1 MB.",
+  "The plugin could not be read.": "Không đọc được plugin.",
+  // Why the host did not draw a worker plugin's view: the rules of the view, then the place.
+  "at most {n} views per second": "nhiều nhất {} giao diện mỗi giây",
+  "`{}`: no key carries a URL, a style or a class": "`{}`: không khóa nào được mang URL, kiểu hay class",
+  "`{}`: no identifier names a URL, a style or a class": "`{}`: không định danh nào được gọi tên URL, kiểu hay class",
+  "`{}` is required": "thiếu `{}`",
+  "`{}` is not a field here": "`{}` không phải là trường ở đây",
+  "`{}` is none of the names it must be": "`{}` không phải là một trong các tên cho phép",
+  "`{}` repeats": "`{}` bị lặp",
+  "two controls have the key `{}`": "hai điều khiển có cùng khóa `{}`",
+  "more than {n} nodes": "nhiều hơn {} nút",
+  "deeper than {n} nodes": "sâu hơn {} nút",
+  "must be one of {}": "phải là một trong: {}",
+  "must be {}": "phải là {}",
+  "at most {n} characters": "nhiều nhất {} ký tự",
+  "at most {n} items": "nhiều nhất {} mục",
+  "at least {n} items": "ít nhất {} mục",
+  "has {n} items and must have {n}": "có {} mục và phải có {}",
+  "does not have the form this field takes": "không đúng dạng của trường này",
+  "is not a calendar date": "không phải là ngày có thật",
+  "is out of range": "nằm ngoài khoảng cho phép",
+  "the text is not well-formed Unicode": "văn bản không phải là Unicode hợp lệ",
+  "the key is not well-formed Unicode": "khóa không phải là Unicode hợp lệ",
+  "lists and objects nest deeper than {n}": "danh sách và đối tượng lồng sâu hơn {}",
+  "the tree is not plain JSON": "cây giao diện không phải là JSON thuần",
+  "{n} bytes; a view is at most {n}": "{} byte; một giao diện nhiều nhất {}",
+  // Install in place: the offline copy, the desktop app, and the examples of Optimize.
+  "As of {}, offline": "Tính đến {}, ngoại tuyến",
+  "Restart the desktop app to load it.": "Hãy khởi động lại ứng dụng desktop để nạp nó.",
+  "Bayesian search": "Tìm kiếm Bayes",
+  "Fewer trials: picks the next values from the earlier ones": "Ít lượt thử hơn: chọn giá trị tiếp theo từ các giá trị trước",
+  "Genetic search": "Tìm kiếm di truyền",
+  "Breeds parameter sets over generations": "Lai các bộ tham số qua nhiều thế hệ",
+  "There is no optimizer plugin kind yet: this row is an example of what the catalog will offer.":
+    "Chưa có loại plugin tối ưu hóa: dòng này là ví dụ về những gì danh mục sẽ có.",
   "The plugin says its connection is down; it tries again by itself. What it drew stays, in grey.":
     "Plugin báo kết nối của nó bị mất; nó tự thử lại. Những gì nó đã vẽ vẫn còn, màu xám.",
   "The plugin tried to reach a place its manifest does not list, and the sandbox stopped it. Nothing was sent.":

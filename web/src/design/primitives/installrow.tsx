@@ -30,6 +30,8 @@ export interface InstallItemView {
   restart: string;
   /** This place cannot install it yet: one sentence why. Null when it can. */
   unavailable: string | null;
+  /** Drawn as an example, the catalog has no such entry: the chip Example beside the tier. */
+  example?: boolean | undefined;
 }
 
 export interface InstallRowProps {
@@ -396,6 +398,7 @@ export function InstallRow(props: InstallRowProps) {
         </span>
         <span className={css.tier}>
           <OwnerBadge tier={item.tier} />
+          {item.example ? <Badge label="Example" tone="warning" icon="info" quiet /> : null}
         </span>
         <span className={css.version} translate="no">
           {item.version || "-"}
