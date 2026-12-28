@@ -1429,14 +1429,6 @@ export const en = {
   "schedules.colDuration": "Duration",
   "schedules.colError": "Error",
 
-  // evaluation of the alphas a chat turn changed (Spec 29 section 9); quant terms stay English
-  "evals.state.queued": "queued",
-  "evals.state.running": "running",
-  "evals.state.done": "done",
-  "evals.state.failed": "failed",
-  "evals.state.timeout": "timeout",
-  "evals.state.skipped": "skipped",
-  "evals.col": "Eval",
   "schedules.openChat": "Open chat",
   "schedules.durationRunning": "running",
 

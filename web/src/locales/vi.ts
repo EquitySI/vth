@@ -1431,13 +1431,6 @@ export const vi: Messages = {
   "schedules.colError": "Lỗi",
 
   // đánh giá các alpha một lượt chat đã đổi (Spec 29 mục 9); thuật ngữ quant giữ tiếng Anh
-  "evals.state.queued": "đang chờ",
-  "evals.state.running": "đang chạy",
-  "evals.state.done": "xong",
-  "evals.state.failed": "lỗi",
-  "evals.state.timeout": "hết giờ",
-  "evals.state.skipped": "bỏ qua",
-  "evals.col": "Eval",
   "schedules.openChat": "Mở chat",
   "schedules.durationRunning": "đang chạy",
 
