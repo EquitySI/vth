@@ -75,8 +75,8 @@ FieldsEnvFile = Annotated[
         "--fields-env-file",
         help="An env file (0600, on your own terminal only) holding BINANCE_API_KEY and "
         "BINANCE_API_SECRET for binance-demo or binance-sandbox, or DNSE_API_KEY and "
-        "DNSE_API_SECRET for dnse-sandbox. Only those names are read; every other connector is "
-        "refused.",
+        "DNSE_API_SECRET for dnse-sandbox or dnse-lightspeed-api-v2-sandbox. Only those names are "
+        "read; every other connector is refused.",
     ),
 ]
 

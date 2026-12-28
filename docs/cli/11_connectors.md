@@ -75,7 +75,7 @@ vector-trading-connectors 0.1.1 needs 0.2.0 or later with this vth. Run: vth plu
 |---|---|---|
 | `--fields-file PATH` | Secrets | A JSON object of strings, `{"api_key": "...", "api_secret": "..."}`. The file must be `0600`; a file other users can read is refused. |
 | `--fields-file -` | Secrets from a program | The same object on stdin. |
-| `--fields-env-file PATH` | The demo connectors' keys from an env file | `binance-demo`, `binance-sandbox` and `dnse-sandbox` only; see [2.1](#21-the-sandbox-keys-from-an-env-file). |
+| `--fields-env-file PATH` | The demo connectors' keys from an env file | `binance-demo`, `binance-sandbox`, `dnse-sandbox` and `dnse-lightspeed-api-v2-sandbox` only; see [2.1](#21-the-sandbox-keys-from-an-env-file). |
 | `VT_CONNECTORS_<ID>_<FIELD>` | Secrets from the environment | `fake-otp` field `api_key` is `VT_CONNECTORS_FAKE_OTP_API_KEY`. Used, never stored; shown as `source: "env"`. |
 | `--field name=value` | Tests and non-secret values | Visible in the process list and shell history; a secret field passed this way prints a notice on stderr. `--field name=@-` is not supported. |
 | A prompt | A person at a terminal | Only when stdin is a terminal. Secret fields are read without echo; a `select` field accepts only its `options` and a `pattern` is enforced. |
@@ -102,11 +102,13 @@ It reads fixed names from the file and nothing else:
 | `binance-demo` | `BINANCE_API_KEY` | `BINANCE_API_SECRET` |
 | `binance-sandbox` | `BINANCE_API_KEY` | `BINANCE_API_SECRET` |
 | `dnse-sandbox` | `DNSE_API_KEY` | `DNSE_API_SECRET` |
+| `dnse-lightspeed-api-v2-sandbox` | `DNSE_API_KEY` | `DNSE_API_SECRET` |
 
 ```sh
 chmod 600 sandbox.env
 vth connectors add binance-demo --account demo --env sandbox --fields-env-file sandbox.env
 vth connectors add dnse-sandbox --account demo --env sandbox --fields-env-file sandbox.env
+vth connectors add dnse-lightspeed-api-v2-sandbox --account demo --env sandbox --fields-env-file sandbox.env
 vth connectors auth dnse-sandbox:demo        # type the OTP method and the code at the prompt
 ```
 
@@ -115,7 +117,8 @@ vth connectors auth dnse-sandbox:demo        # type the OTP method and the code 
   `binance-sandbox` for a key of the [Spot Testnet](https://testnet.binance.vision). A key of the other
   system fails to sign in (`CONNECTOR_AUTH_FAILED`, Binance's `-2015`).
 - Every other connector is refused (`CONNECTOR_CONFIG`, `details.field: "fields_env_file"`) before the
-  file is opened: those generic names may hold a live key.
+  file is opened: those generic names may hold a live key. `dnse-lightspeed-api-v2`, the live account, is
+  one of them.
 - The id must be served by the plugin of its row ([1.1](#11-the-plugin-of-a-connector)) at its sandbox host (`demo-api.binance.com`,
   `testnet.binance.vision`, `sb-openapi.dnse.com.vn`), the same proof demo-only mode uses ([demo_only.md](../demo_only.md));
   otherwise the option is refused with `details.reason: "sandbox_endpoint"` and nothing is read.
@@ -129,7 +132,8 @@ vth connectors auth dnse-sandbox:demo        # type the OTP method and the code 
   `--fields-file`; `connectors accounts` shows them as `present`, never their value.
 - It does not combine with `--fields-file`; `--field` values still replace its values.
 - The DNSE one-time code is never read from a file: `auth` refuses the option while the account waits
-  for the `otp` step, and `connectors auth dnse-sandbox:demo` prompts for the code at the terminal.
+  for the `otp` step, and `connectors auth <id>:demo` prompts for the code at the terminal. This holds for
+  both DNSE connectors.
 
 ## 3. Authentication steps
 

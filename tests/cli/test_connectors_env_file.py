@@ -4,12 +4,15 @@ Every value is fake and no test reaches a venue: the connectors and the venue of
 the ones of ``venue_double``. The one-time code is that venue's own, typed at the prompt.
 """
 
+import builtins
+import io
 import json
 import logging
 import os
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar
@@ -23,6 +26,7 @@ from python.venue_double import (
     Exchange,
     on_the_wire,
     serve,
+    venue_class,
     write_site,
 )
 
@@ -51,6 +55,9 @@ DECOYS = {
 }
 VALUES = (BINANCE_KEY, BINANCE_SECRET, *DECOYS.values())
 ADD = ("connectors", "add", "binance-sandbox", "--account", "demo", "--env", "sandbox")
+LIGHTSPEED = "dnse-lightspeed-api-v2-sandbox"
+LIGHTSPEED_LIVE = "dnse-lightspeed-api-v2"
+LIGHTSPEED_ADD = ("connectors", "add", LIGHTSPEED, "--account", "demo", "--env", "sandbox")
 
 
 @pytest.fixture(autouse=True)
@@ -60,12 +67,15 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(name)
 
 
-SERVED = [CLASSES[name] for name in ("binance-demo", "binance-sandbox", "dnse-sandbox")]
+SERVED = [
+    *(CLASSES[name] for name in ("binance-demo", "binance-sandbox", "dnse-sandbox")),
+    venue_class(LIGHTSPEED),
+]
 
 
 @pytest.fixture(autouse=True)
 def plugins(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """The plugins of the three connectors are installed."""
+    """The plugins of the four connectors are installed."""
     serve(monkeypatch, *SERVED)
     registry.clear()
     yield
@@ -96,6 +106,21 @@ def binance_file(tmp_path: Path, mode: int = 0o600) -> Path:
         f"DNSE_API_KEY={DECOYS['API_KEY']}\n"
     )
     return env_file(tmp_path, text, mode)
+
+
+@pytest.fixture
+def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The path of every file this process opens; a test clears it once its own file is written."""
+    paths: list[str] = []
+    real = builtins.open
+
+    def spy(file: Any, *args: Any, **kwargs: Any) -> Any:
+        paths.append(str(file))
+        return real(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", spy)
+    monkeypatch.setattr(io, "open", spy)
+    return paths
 
 
 def document(out: Out) -> dict[str, Any]:
@@ -152,6 +177,10 @@ def test_the_alias_map_is_the_demo_connectors_and_their_four_names() -> None:
     assert {key: dict(value) for key, value in SANDBOX_ENV_ALIASES.items()} == {
         "binance-demo": {"api_key": "BINANCE_API_KEY", "api_secret": "BINANCE_API_SECRET"},
         "binance-sandbox": {"api_key": "BINANCE_API_KEY", "api_secret": "BINANCE_API_SECRET"},
+        "dnse-lightspeed-api-v2-sandbox": {
+            "api_key": "DNSE_API_KEY",
+            "api_secret": "DNSE_API_SECRET",
+        },
         "dnse-sandbox": {"api_key": "DNSE_API_KEY", "api_secret": "DNSE_API_SECRET"},
     }
 
@@ -163,10 +192,17 @@ def test_only_the_connectors_two_names_are_read(tmp_path: Path) -> None:
         "api_secret": BINANCE_SECRET,
     }
     text = "DNSE_API_KEY=k # note\nDNSE_API_SECRET=s1\nDNSE_API_SECRET=s2\nBINANCE_API_KEY=x\n"
-    assert fields_from_env_text("dnse-sandbox", text) == {"api_key": "k", "api_secret": "s2"}
+    for connector in ("dnse-sandbox", LIGHTSPEED):
+        assert fields_from_env_text(connector, text) == {"api_key": "k", "api_secret": "s2"}
 
 
-@pytest.mark.parametrize("connector", ["binance", "dnse", "fake", "okx-sandbox", "bybit-sandbox"])
+@pytest.mark.parametrize(
+    "connector",
+    [
+        "binance", "dnse", "fake", "okx-sandbox", "bybit-sandbox", LIGHTSPEED_LIVE,
+        f"{LIGHTSPEED}-2", "dnse-lightspeed-api-v3-sandbox", LIGHTSPEED.upper(), "",
+    ],
+)  # fmt: skip
 def test_the_parser_refuses_every_other_connector(connector: str) -> None:
     with pytest.raises(ConnectorConfigError) as caught:
         fields_from_env_text(connector, "API_KEY=fake-generic-key-9903\n")
@@ -220,7 +256,14 @@ def test_a_file_other_users_can_read_is_refused(
 
 @pytest.mark.parametrize(
     ("connector", "environment"),
-    [("binance", "live"), ("dnse", "live"), ("fake", "sandbox"), ("okx-sandbox", "sandbox")],
+    [
+        ("binance", "live"),
+        ("dnse", "live"),
+        ("fake", "sandbox"),
+        ("okx-sandbox", "sandbox"),
+        (LIGHTSPEED_LIVE, "live"),
+        ("no-such-sandbox", "sandbox"),
+    ],
 )
 def test_every_other_connector_is_refused_before_the_file_is_read(
     pbt: Pbt, home: Path, tmp_path: Path, typed: None, connector: str, environment: str
@@ -356,6 +399,163 @@ def test_demo_only_still_refuses_an_account_added_this_way_off_its_sandbox(
     assert body["error"]["details"]["reason"] == "orders_refused"
     assert LookAlike.built == []
     assert_no_value(out.stdout, out.stderr)
+
+
+# -- the DNSE LightSpeed sandbox ------------------------------------------------------------------
+
+
+def test_the_lightspeed_sandbox_takes_its_key_from_the_file(
+    pbt: Pbt,
+    home: Path,
+    tmp_path: Path,
+    typed: None,
+    opened: list[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    path = str(dnse_file(tmp_path))
+    opened.clear()
+    out = pbt(*LIGHTSPEED_ADD, "--fields-env-file", path, "--json")
+    assert ok(out)["key"] == f"{LIGHTSPEED}:demo"
+    assert opened.count(path) == 1  # the spy of the refusals below sees the one read
+    assert stored_fields(home, LIGHTSPEED) == {"api_key": API_KEY, "api_secret": API_SECRET}
+    raw = enc(home, LIGHTSPEED).read_bytes()
+    assert API_KEY.encode() not in raw and API_SECRET.encode() not in raw
+    shown = pbt("connectors", "accounts", "--json")
+    texts = (out.stdout, out.stderr, shown.stdout, shown.stderr, caplog.text)
+    assert_no_value(*texts)
+    assert all(value not in text for text in texts for value in (API_KEY, API_SECRET))
+
+
+def live_lightspeed() -> Any:
+    """The live connector of the same plugin."""
+    host = "openapi.dnse.com.vn"
+    capabilities = CLASSES["dnse-sandbox"].capabilities
+    return venue_class(
+        LIGHTSPEED_LIVE,
+        hosts={Environment.LIVE: (host,)},
+        base_urls={Environment.LIVE: f"https://{host}"},
+        capabilities=replace(capabilities, environments=(Environment.LIVE,)),
+    )
+
+
+def test_the_live_lightspeed_connector_is_refused_and_the_file_is_not_opened(
+    pbt: Pbt,
+    home: Path,
+    tmp_path: Path,
+    typed: None,
+    opened: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    serve(monkeypatch, *SERVED, live_lightspeed())
+    registry.clear()
+    path = str(dnse_file(tmp_path))
+    opened.clear()
+    add = ("connectors", "add", LIGHTSPEED_LIVE, "--account", "main", "--env", "live")
+    keys = json.dumps({"api_key": "fake-old-key", "api_secret": "fake-old-secret"})
+    ok(pbt(*add, "--fields-file", "-", "--json", input=keys))
+    stored = enc(home, LIGHTSPEED_LIVE, "main").read_bytes()
+    for command in (
+        (*add[:4], "other", *add[5:]),
+        ("connectors", "auth", f"{LIGHTSPEED_LIVE}:main"),
+        ("connectors", "test", LIGHTSPEED_LIVE),
+    ):
+        out = pbt(*command, "--fields-env-file", path, "--json")
+        assert "may hold a live key" in refused(out)["message"]
+        assert API_KEY not in out.stdout + out.stderr
+    assert path not in opened
+    assert enc(home, LIGHTSPEED_LIVE, "main").read_bytes() == stored
+    assert not enc(home, LIGHTSPEED_LIVE, "other").exists()
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://openapi.dnse.com.vn",
+        "https://sb-openapi.dnse.com.vn.example.com",
+        "http://sb-openapi.dnse.com.vn",
+        "https://sb-openapi.dnse.com.vn:8443",
+    ],
+)
+def test_the_lightspeed_sandbox_at_another_address_is_refused_before_the_file_is_opened(
+    pbt: Pbt,
+    home: Path,
+    tmp_path: Path,
+    typed: None,
+    opened: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    address: str,
+) -> None:
+    serve(monkeypatch, venue_class(LIGHTSPEED, base_urls={Environment.SANDBOX: address}))
+    registry.clear()
+    path = str(dnse_file(tmp_path))
+    opened.clear()
+    out = pbt(*LIGHTSPEED_ADD, "--fields-env-file", path, "--json")
+    error = refused(out)
+    assert error["details"]["reason"] == "sandbox_endpoint"
+    assert "https://sb-openapi.dnse.com.vn," in error["message"]
+    assert path not in opened
+    assert not enc(home, LIGHTSPEED).exists()
+
+
+def test_another_class_under_the_lightspeed_id_is_refused_before_the_file_is_opened(
+    pbt: Pbt,
+    home: Path,
+    tmp_path: Path,
+    typed: None,
+    opened: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    problem = install_proof.problem
+    other = venue_class(LIGHTSPEED)
+    serve(monkeypatch, other)
+    monkeypatch.setattr(install_proof, "problem", problem)  # its install is not proved
+    registry.clear()
+    assert registry.discover()[(LIGHTSPEED, Environment.SANDBOX)] is other
+    path = str(dnse_file(tmp_path))
+    opened.clear()
+    out = pbt(*LIGHTSPEED_ADD, "--fields-env-file", path, "--json")
+    assert refused(out)["details"]["reason"] == "sandbox_endpoint"
+    assert path not in opened
+    assert not enc(home, LIGHTSPEED).exists()
+
+
+def test_a_lightspeed_file_that_others_can_read_is_refused(
+    pbt: Pbt, home: Path, tmp_path: Path, typed: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    path = dnse_file(tmp_path)
+    path.chmod(0o640)
+    out = pbt(*LIGHTSPEED_ADD, "--fields-env-file", str(path), "--json")
+    assert "chmod 600" in refused(out)["message"]
+    for value in (API_KEY, API_SECRET):
+        assert value not in out.stdout + out.stderr + caplog.text
+    assert not enc(home, LIGHTSPEED).exists()
+
+
+def test_test_and_auth_give_the_file_to_the_lightspeed_sandbox(
+    pbt: Pbt, home: Path, tmp_path: Path, typed: None, dnse_venue: Exchange
+) -> None:
+    path = str(dnse_file(tmp_path))
+    tested = pbt("connectors", "test", LIGHTSPEED, "--fields-env-file", path, "--json")
+    assert (ok(tested)["accepted"], ok(tested)["kept"]) == (True, False)
+    assert not enc(home, LIGHTSPEED, "test").exists()
+
+    old = json.dumps({"api_key": "fake-old-key", "api_secret": "fake-old-secret"})
+    ok(pbt(*LIGHTSPEED_ADD, "--fields-file", "-", "--json", input=old))
+    auth = ("connectors", "auth", f"{LIGHTSPEED}:demo", "--fields-env-file", path, "--json")
+    signed = pbt(*auth)
+    assert waiting_step(signed) == "otp"
+    assert stored_fields(home, LIGHTSPEED) == {"api_key": API_KEY, "api_secret": API_SECRET}
+    # The one-time code never comes from the file.
+    again = pbt(*auth)
+    assert "type the code at the prompt" in refused(again)["message"]
+    assert (dnse_venue.codes_sent, len(dnse_venue.sessions)) == (0, 0)
+    assert dnse_venue.hosts == {"sb-openapi.dnse.com.vn"}
+    for out in (tested, signed, again):
+        assert_no_value(out.stdout, out.stderr)
+        assert API_KEY not in out.stdout + out.stderr
+        assert API_SECRET not in out.stdout + out.stderr
 
 
 # -- auth and test against the venue mocks ---------------------------------------------------------
@@ -586,13 +786,28 @@ sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
 """
 
 
+# ``venue_double.CLASSES`` has no class for this id: the process makes it before it serves the ids.
+ALSO_SERVED = f"""
+def serve_also(module, then=After.does["vector_trading.connectors.registry"]):
+    import venue_double
+
+    venue_double.CLASSES["{LIGHTSPEED}"] = venue_double.venue_class("{LIGHTSPEED}")
+    then(module)
+
+
+After.does["vector_trading.connectors.registry"] = serve_also
+"""
+
+
 def vth(home: Path, *args: str, extra: dict[str, str] | None = None) -> Out:
     """``vth ARGS --home HOME`` typed at a new terminal, with ``extra`` in its environment.
 
-    Its connectors are the three of ``plugins``; it needs no answer of a venue."""
+    Its connectors are the four of ``plugins``; it needs no answer of a venue."""
     environ = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
     site = home.with_name("site")
     paths = write_site(site, site / "book", site / "wire", *(cls.id for cls in SERVED))
+    with (site / "sitecustomize.py").open("a", encoding="utf-8") as handle:
+        handle.write(ALSO_SERVED)
     environ.update({"PYTHONPATH": paths, **(extra or {})})
     program = str(Path(sys.executable).parent / "vth")
     done = subprocess.run(
@@ -612,6 +827,7 @@ def vth(home: Path, *args: str, extra: dict[str, str] | None = None) -> Out:
         ("binance-demo", ("BINANCE_API_KEY", "BINANCE_API_SECRET")),
         ("binance-sandbox", ("BINANCE_API_KEY", "BINANCE_API_SECRET")),
         ("dnse-sandbox", ("DNSE_API_KEY", "DNSE_API_SECRET")),
+        (LIGHTSPEED, ("DNSE_API_KEY", "DNSE_API_SECRET")),
     ],
 )
 def test_terminal_add_stores_encrypted_and_lists_masked(

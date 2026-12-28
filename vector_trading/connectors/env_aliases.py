@@ -2,9 +2,9 @@
 
 Only the demo connectors have names here: ``binance-demo`` and ``binance-sandbox`` read
 ``BINANCE_API_KEY`` and ``BINANCE_API_SECRET`` (the person names the connector the key was made
-for), ``dnse-sandbox`` reads ``DNSE_API_KEY`` and ``DNSE_API_SECRET``. Every other connector is
-refused, because those generic names may hold a live key. The map is a constant: no option, field
-or environment variable adds to it.
+for), ``dnse-sandbox`` and ``dnse-lightspeed-api-v2-sandbox`` read ``DNSE_API_KEY`` and
+``DNSE_API_SECRET``. Every other connector is refused, because those generic names may hold a live
+key. The map is a constant: no option, field or environment variable adds to it.
 
 ``fields_from_env_text`` takes the text of an env file (``NAME=value`` lines, ``export NAME=value``
 and quoted values allowed) and returns the connector's fields. A line whose name is not one of the
@@ -24,15 +24,17 @@ __all__ = ["SANDBOX_ENV_ALIASES", "env_aliases", "fields_from_env_text"]
 _BINANCE: Final[Mapping[str, str]] = MappingProxyType(
     {"api_key": "BINANCE_API_KEY", "api_secret": "BINANCE_API_SECRET"}
 )
+_DNSE: Final[Mapping[str, str]] = MappingProxyType(
+    {"api_key": "DNSE_API_KEY", "api_secret": "DNSE_API_SECRET"}
+)
 
 #: Connector id -> field name -> the variable of the env file that holds it. Fixed in code.
 SANDBOX_ENV_ALIASES: Final[Mapping[str, Mapping[str, str]]] = MappingProxyType(
     {
         "binance-demo": _BINANCE,
         "binance-sandbox": _BINANCE,
-        "dnse-sandbox": MappingProxyType(
-            {"api_key": "DNSE_API_KEY", "api_secret": "DNSE_API_SECRET"}
-        ),
+        "dnse-lightspeed-api-v2-sandbox": _DNSE,
+        "dnse-sandbox": _DNSE,
     }
 )
 

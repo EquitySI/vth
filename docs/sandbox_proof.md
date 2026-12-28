@@ -7,8 +7,9 @@ in the folder of `equitysi/binance-demo`, `equitysi/okx-sandbox`, `equitysi/bybi
 `docs/SANDBOX_PROOF.md` of its own. It runs offline on recorded answers in every test run of the plugin.
 Only a person runs it against a sandbox. This page says what every one of them does.
 
-`binance-demo` (Binance Demo Trading, `demo-api.binance.com`) has no scenario. A person checks it by hand,
-as [the end of this page](#binance-demo-trading) shows.
+`binance-demo` (Binance Demo Trading, `demo-api.binance.com`) and `dnse-lightspeed-api-v2-sandbox` (DNSE
+LightSpeed, `sb-openapi.dnse.com.vn`) have no scenario. A person checks them by hand, as the end of this page
+shows for [the first](#binance-demo-trading) and [the second](#dnse-lightspeed-sandbox).
 
 ## What a sandbox run does
 
@@ -131,3 +132,26 @@ vth connectors cancel binance-demo:demo --client-order-id ID
 
 `order.json` holds a BUY LIMIT about 20 % below the bid, so it rests until the cancel. Every request goes
 to `https://demo-api.binance.com`. The rules of [What to record](#what-to-record) hold here too.
+
+## DNSE LightSpeed sandbox
+
+`dnse-lightspeed-api-v2-sandbox` is not part of the proof either. A person checks it by hand, on their own
+terminal, with a key of the [DNSE sandbox](https://developers.dnse.com.vn/docs/guide/sandbox/) in a `0600` file
+that sets `DNSE_API_KEY` and `DNSE_API_SECRET`:
+
+```bash
+vth plugins install kimnt93/dnse-lightspeed-api-v2
+export VT_DEMO_ONLY=1
+vth connectors add dnse-lightspeed-api-v2-sandbox --account demo --env sandbox --fields-env-file sandbox.env
+vth connectors auth dnse-lightspeed-api-v2-sandbox:demo      # type the OTP method and the code at the prompt
+vth connectors doctor dnse-lightspeed-api-v2-sandbox:demo
+vth connectors enable dnse-lightspeed-api-v2-sandbox:demo --max-order-value 20000000 --caps-currency VND
+vth connectors submit dnse-lightspeed-api-v2-sandbox:demo --order order.json          # the plan; nothing is sent
+vth connectors submit dnse-lightspeed-api-v2-sandbox:demo --order order.json --live   # a test order
+vth connectors cancel dnse-lightspeed-api-v2-sandbox:demo --client-order-id ID
+```
+
+The live connector `dnse-lightspeed-api-v2` refuses `--fields-env-file` and does not open the file. The one-time
+code is never read from the file; the sandbox guide says which code to type. Every request goes to
+`https://sb-openapi.dnse.com.vn`. An order there fills by itself, so a cancel may come too late, as
+[DNSE](#dnse) above says. The rules of [What to record](#what-to-record) hold here too.
