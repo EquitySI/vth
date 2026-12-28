@@ -676,6 +676,26 @@ def test_a_stop_as_the_crash_is_counted_starts_nothing(before: bool, earlier: in
         assert len(home.spawned) == earlier and home.told == []
 
 
+def test_only_a_counted_crash_forgets_the_start_before_it() -> None:
+    """A stop came while the crash was counted: nothing was counted, so no file changes."""
+    with a_home() as home:
+        history = scene(home)
+        ticks(home, 20)
+        history.dies((2.0, None))
+        note, crashed = history.path("note"), live_want.Want.crashed
+        held, seen = note.read_bytes(), []
+
+        def stopped_first(self: live_want.Want, rev: int, now: Any) -> bool:
+            history.stop()
+            seen.append(crashed(self, rev, now))
+            return seen[-1]
+
+        with comeback_world.patched((live_want.Want, "crashed", stopped_first)):
+            ticks(home, 130)
+        assert (seen, len(home.spawned), crashes(home)) == ([False], 1, 1)
+        assert note.exists() and note.read_bytes() == held
+
+
 def test_a_stop_that_could_not_write_the_request_holds() -> None:
     """``live stop`` leaves its stop file. A process that comes up would remove it as an old one."""
     with a_home() as home:
