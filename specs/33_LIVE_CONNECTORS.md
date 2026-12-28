@@ -211,6 +211,14 @@ opens the account ([Spec 30](30_MOBILE_REMOTE.md) section 14.5).
 sent. A first submit returns `duplicate: false` and echoes `client_order_id`. A connector still
 answers repeats this way; through the service a repeat never reaches it (section 5.6).
 
+**The checks before a send (`ChecksBeforeSending`, CCR-33-20).** Two optional methods of a connector, a
+protocol of `service.py`: `async check_order(order)` and `async check_cancel(client_order_id)`. They return
+when the connector would send, and raise the refusal of `submit` or `cancel` when it would not. A connector has
+both or neither, and they send `GET` only. The service holds them to it: while one runs, the HTTP client of the
+account refuses every other request before it leaves (`CONNECTOR_HALTED`, reason `check_only_reads`),
+whatever the order right is, also in a task that the check started. A check that asked for more than `GET` is
+refused even when it hides that. When they run is section 5.6.
+
 ### 5.3 Cancel and open orders
 
 `cancel` of an open order removes it from `open_orders()`. A cancel of a terminal or unknown id is
@@ -223,6 +231,11 @@ A venue that keeps no client id knows an order only by its own id. Before `cance
 read from the order audit: `client_order_id`, the venue's order id of the acknowledgement, and the
 order. That id and an unchanged symbol, side, quantity and price are the proof of D9; when a venue id
 was acknowledged twice, the last order owns it.
+
+A cancel is audited with `sent: true` from the moment it is given to `connector.cancel`, whatever comes of
+it. Before that the service gives the connector the order names, runs its `check_cancel` when it has one, and
+reads the account and its order right again. What ends there is audited with `sent: false`: for example a
+cancel of a filled order, which `check_cancel` refuses with `ORDER_UNKNOWN`.
 
 **A shortened id (CCR-33-15).** Binance takes at most 36 characters and OKX 32 letters and digits, so an
 id such as `binance-demo-main-1796774400-BTCUSDT-1` reaches them as another, shorter one, which does not
@@ -305,6 +318,27 @@ files of no account carry its earlier name. Every other command keeps the refusa
 exits 0 with a warning that the move is pending, naming the refusal; the halt is recorded in the
 account trail and raises its alert when the account document can be read, and a second warning
 says when it cannot. `resume` keeps the refusal.
+
+**The line is the point (CCR-33-20).** The line of the send journal is the one point at which an order counts
+as sent. What ends before it is not sent: the audit row says `sent: false`, no request that writes has left,
+no daily cap is used and the id stays free, so the same command gives the same answer. What ends after it
+counts as sent, whatever `connector.submit` raises: a refusal, an error of an unknown class, a time limit or
+an interruption. Where it is not certain on which side something happened, it counts as sent: a line that
+was written in part, or whose sync failed. Nothing sets an order back to "not sent" after its line, and no
+line is ever rewritten.
+
+A connector that can say before the line that it would refuse the order has the two checks of section 5.2.
+`check_order` runs after the caps and before the last look at the halt file and the limits, only for an id
+that this home has not used. Its refusal is the failed check `venue_rules`; any error of it ends the submit
+before the line. From the last look to `connector.submit` nothing waits. A connector without the checks
+is called as before: what it refuses inside `submit` counts as sent.
+
+**A dry run** says `would_submit: true` only when the same command with `--live` would, at that moment, give the
+order to the connector. So it runs `check_order` too when the account is signed in, takes the last look and
+asks whether the journal can take a line. A refusal is a failed check. A connection error ends the dry run,
+as an error of its other reads does. A used id is the failed check `order_id` with the answer of `--live`: the
+first acknowledgement (the result then has `duplicate: true`), `ORDER_DUPLICATE` or `ORDER_UNKNOWN`. A disk
+that fails only while the line is written cannot be seen before.
 
 `ConnectorService.submit` holds the account lock (D8) for the whole call. After every guard check
 and the check right before the send, it reads `<home>/connectors/<stem>.sends.jsonl`
@@ -398,7 +432,9 @@ without waiting.
   complete entry of this shape (an `at` that is not a real time in that format, a negative
   `order_value`), a version other than 1, or a last line without its newline stops
   every real submit of the account with `CONNECTOR_CONFIG`, `details.field = "send_journal"`, and
-  nothing is sent; a dry run shows check `send_journal` false.
+  nothing is sent; a dry run shows check `send_journal` false. When a byte of the new line may be in the
+  file (a write that was cut, a sync that failed), the order never leaves and still counts as sent: its
+  row says `sent: true`, and the message says that its id is never sent again.
 - **Missing journal.** A journal is started only on an account whose audit shows no send. When the
   journal is missing or empty and the order audit of the same account holds a `submit` row with
   `sent: true`, a real submit is `CONNECTOR_SEND_JOURNAL_MISSING` (`SendJournalMissing`, a
@@ -766,7 +802,7 @@ Every fake has the words of an event stream too (section 14.12), at `stream.sand
 
 An override of any other member would replace a check: the check of a connector package refuses it
 ([Spec 43](43_LOGIC_PROOF.md) section 5.6, `PKG-CON-R1`). A suite may add fixtures and tests under names of its
-own. It asserts 32 behaviours:
+own. It asserts 33 behaviours:
 
 1. Descriptor completeness (id pattern, names, tuples, first step `credentials`, capabilities).
 2. A `select` field has options; a `pattern` compiles; every field has a label and kind.
@@ -850,6 +886,11 @@ Behaviour 32 (CCR-33-17) runs for a connector whose `supports_stream` is true: i
 section 14.12, its `stream_url` is one the core accepts, `stream_hello` differs from one call to the next,
 every message is a string, a text of no venue signs nobody in and is no event, and none of the four sends a
 request.
+
+Behaviour 33 (CCR-33-20) runs for a connector that has `check_order` or `check_cancel`: it has both. What
+`check_order` refuses, `submit` refuses with the same code and zero venue writes; what it lets through reaches
+the venue. `check_cancel` and `cancel` agree on an open order, a cancelled one and an unknown one. Neither check
+counts a venue write. `CONTRACT_REVISION` stays 2.
 
 ## 10. CLI and API surfaces (built)
 
@@ -958,6 +999,7 @@ output.
 | CCR-33-17 | Sections 1, 3, 4, 8, 9, 14.7 and the new 14.12 ([D-152](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1190): the event stream of an account. `supports_stream` gets its meaning: the four methods of `StreamsEvents`; `Connector.stream_hosts`; `StreamAnswer`, four events and `TradingRules`; `ConnectorService.watch`; contract behaviour 32. An event starts a read that exists today and books nothing. `submit`, `cancel`, `enable`, the caps, the send journal and both other journals do not change; a connector without a stream works as before and no contract revision bump. | Spec 33 |
 | CCR-33-18 | Sections 1, 7, 13, 14.1, 14.7, 14.11 and 15.6 ([D-153](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1192): the sandbox connectors leave the core. An id of the order table is served by the package of its row or by nobody, and `VT_CONNECTORS` takes none; core's own classes are the fakes. The order table, the demo hosts, the protocol, `submit`, `cancel`, the caps, the halt file, the three journals and every account file do not change; no contract revision bump. | Spec 33 |
 | CCR-33-19 | Section 5.7 (#1322): a DNSE fill is identified by its `fill_id` and the DNSE day of its `at`, for the four connector ids of DNSE; every other connector keeps `fill_id`. A known DNSE fill that comes with another symbol, side, quantity or price keeps its first line, gives one warning and moves no state; so does a page that names an order in its optional field `incomplete`, without a warning. The anchor of a DNSE chain counts on the DNSE day of `since` only, and only when the journal held its fill before the page. The line and the state keep their format and version, no line is rewritten, and what an account may claim (`registry.fill_venue`) does not change; no new request and no contract revision bump. | Spec 33 |
+| CCR-33-20 | Sections 5.2, 5.3, 5.6 and 9 (#1326): the line of the send journal is the one point at which an order counts as sent. A connector may say before the line that it would refuse an order or a cancel: the optional protocol `ChecksBeforeSending` (`check_order`, `check_cancel`), which only reads. New checks `venue_rules` and `order_id`; a dry run says what `--live` would do; contract behaviour 33. A line whose write ended in doubt is audited with `sent: true`. A connector without the methods works as before; the send journal, the caps, the halt file and the order right do not change, no stored line is rewritten, and no contract revision bump. | Spec 33 |
 
 ## 13. Checklist
 

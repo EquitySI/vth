@@ -10,6 +10,7 @@ drawn story, never by the code that is tested.
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import os
 import shutil
@@ -24,11 +25,11 @@ from typing import Any, ClassVar, NamedTuple
 
 import httpx
 import pytest
-from hypothesis import Phase, given, settings
+from hypothesis import Phase, given, seed, settings
 from python.order_double import LIMIT_BUY, T0, OrderDouble, Recording, order_double, stored_account
 
 from logic.caps_cases import MEMORY, RUN
-from logic.every import AT_ONCE, CASES, Drawn, drawn, every
+from logic.every import AT_ONCE, CASES, SEED, Drawn, drawn, every, in_parts
 from vector_trading.connectors import demo_guard, errors, install_proof, registry
 from vector_trading.connectors.credentials import MemoryStore
 from vector_trading.connectors.demo_guard import DEMO_ENDPOINTS
@@ -269,6 +270,14 @@ class Account:
         return self.audit.read()
 
     @property
+    def row(self) -> dict[str, Any]:
+        """The newest row of the audit, without a read of the others."""
+        with self.audit.path.open("rb") as file:
+            file.seek(max(0, file.seek(0, os.SEEK_END) - 16_384))
+            found: dict[str, Any] = json.loads(file.read().rstrip(b"\n").rpartition(b"\n")[2])
+        return found
+
+    @property
     def lines(self) -> bytes:
         return self.journal.read_bytes() if self.journal.exists() else b""
 
@@ -350,7 +359,8 @@ Step = tuple[str, int, str]
 def stories(
     kinds: dict[str, int],
 ) -> Callable[[Callable[[tuple[int, list[Step]]], None]], Callable]:
-    """``every`` for stories of ``AT_ONCE`` orders, each one a case, under a drawn cap."""
+    """``every`` for stories of ``AT_ONCE`` orders, each one a case, under a drawn cap. Two workers
+    share them, and one story runs between the two parts, as in ``every``."""
     often = [kind for kind, times in kinds.items() for _ in range(times)]
     names = list(TROUBLES)
 
@@ -361,13 +371,16 @@ def stories(
         ]
 
     def decorate(test: Callable[[tuple[int, list[Step]]], None]) -> Callable:
-        run = given(drawn(story, 96))(test)
-        return settings(
-            max_examples=math.ceil(CASES / AT_ONCE),
-            deadline=None,
-            database=None,
-            phases=(Phase.generate,),
-        )(run)
+        def part(name: str, count: int) -> Callable[[], None]:
+            run = given(drawn(story, 96))(test)
+            run = settings(
+                max_examples=count, deadline=None, database=None, phases=(Phase.generate,)
+            )(run)
+            return seed(f"{SEED} {test.__name__} {name}")(run)
+
+        half = math.ceil(CASES / AT_ONCE / 2) + 1  # each part begins with the simplest story
+        counts = {"part-1-of-2": half, "between": 2, "part-2-of-2": half}
+        return in_parts(test, {name: part(name, count) for name, count in counts.items()})
 
     return decorate
 
@@ -394,7 +407,7 @@ class Book:
         reached and it says so."""
         order_id, writes = self.new(), len(self.account.network.writes)
         said = self.account.submit(order_id)
-        row, count = self.account.rows[-1], len(self.sent) + 1
+        row, count = self.account.row, len(self.sent) + 1
         assert limit_of(row, "max_orders_per_day") == f"{count} of {self.cap} orders today"
         if self.full:
             assert (said.code, row["sent"]) == ("ORDER_CONSTRAINT", False)
@@ -408,7 +421,7 @@ class Book:
     def again(self, order_id: str) -> None:
         """An id that counts as sent is answered from the files: no check, no request."""
         requests, calls = len(self.account.network.requests), len(self.account.shop.calls)
-        said, row = self.account.submit(order_id), self.account.rows[-1]
+        said, row = self.account.submit(order_id), self.account.row
         assert len(self.sent) <= self.cap, "more orders than the cap"
         if order_id in self.acked:
             assert said.done["ack"]["duplicate"] is True, said
@@ -458,7 +471,7 @@ def ends_before(book: Book, place: str, trouble: str) -> None:
         if place in ("post", "halt"):
             account.shop.during.append(posts if place == "post" else halts)
         with journal_fails(account, place if place in FIRST_BYTE else ""):
-            said, row = account.submit(order_id), account.rows[-1]
+            said, row = account.submit(order_id), account.row
         text = f"{place}, {trouble}: {said}, {row}"
         account.shop.during.clear()
         account.halt(False)
@@ -477,7 +490,7 @@ def ends_before(book: Book, place: str, trouble: str) -> None:
     account.shop.rules.pop(order_id, None)
     if not book.full:  # the id is free: the order goes out once nothing is in its way
         assert account.submit(order_id).code == "", "the id is not free"
-        assert limit_of(account.rows[-1], "max_orders_per_day") == (
+        assert limit_of(account.row, "max_orders_per_day") == (
             f"{len(book.sent) + 1} of {book.cap} orders today"
         )
         assert len(account.network.writes) == writes + 1
@@ -511,9 +524,9 @@ def test_send_r4_a_refused_order_twice_and_the_next_one_is_the_fourth_of_five() 
         book.account.shop.rules["r-1"] = "ConstraintViolation"
         for _ in range(2):
             assert book.account.submit("r-1", reduce_only=True).code == "ORDER_CONSTRAINT"
-            assert book.account.rows[-1]["sent"] is False
+            assert book.account.row["sent"] is False
         book.good()
-        assert limit_of(book.account.rows[-1], "max_orders_per_day") == "4 of 5 orders today"
+        assert limit_of(book.account.row, "max_orders_per_day") == "4 of 5 orders today"
 
 
 # -- SEND-R5: after the line ---------------------------------------------------------------------------
@@ -530,10 +543,10 @@ def ends_after(book: Book, place: str, trouble: str) -> None:
         account.shop.late[order_id] = (trouble, left)
     if book.full:
         assert account.submit(order_id).code == "ORDER_CONSTRAINT"
-        assert account.rows[-1]["sent"] is False
+        assert account.row["sent"] is False
         return
     with journal_fails(account, where):
-        said, row = account.submit(order_id), account.rows[-1]
+        said, row = account.submit(order_id), account.row
     text = f"{place}, {trouble}: {said}, {row}"
     book.sent.append(order_id)
     assert (row["client_order_id"], row["sent"]) == (order_id, True), text
@@ -596,7 +609,7 @@ def test_send_r5_a_write_of_the_line_that_ends_in_doubt_counts_as_sent(
         whole = account.lines
         with journal_fails(account, where, make):
             account.submit("doubt")
-        row, counts = account.rows[-1], where in LATER_BYTE
+        row, counts = account.row, where in LATER_BYTE
         assert (row["client_order_id"], row["sent"]) == ("doubt", counts), row
         assert ("counts as sent" in row["error"]["message"]) is (counts and error == "the disk")
         assert len(account.network.writes) == 1
@@ -607,7 +620,7 @@ def test_send_r5_a_write_of_the_line_that_ends_in_doubt_counts_as_sent(
         assert again.code == ("ORDER_UNKNOWN" if counts else ""), again
         assert len(account.network.writes) == 1 + (not counts)
         account.submit("next")
-        assert limit_of(account.rows[-1], "max_orders_per_day") == "3 of 5 orders today"
+        assert limit_of(account.row, "max_orders_per_day") == "3 of 5 orders today"
 
 
 # -- SEND-R6: the dry run ------------------------------------------------------------------------------
@@ -779,6 +792,7 @@ ANOTHER = PLAIN._replace(order_id="acked", other=True)
     PLAIN._replace(halted="meanwhile"),
     PLAIN._replace(session="over after the check"),
     PLAIN._replace(unproved=True),
+    parts=2,
 )
 def test_send_r6_the_dry_run_tells_what_live_does(case: State) -> None:
     """A dry run and a real run from the same state. The dry run says yes exactly when the real one
@@ -786,7 +800,7 @@ def test_send_r6_the_dry_run_tells_what_live_does(case: State) -> None:
     desk = desk_of(case.account)
     desk.number += 1
     dry, dry_calls, dry_writes = desk.ask(case, dry_run=True)
-    lines, row = desk.account.lines, desk.account.rows[-1]
+    lines, row = desk.account.lines, desk.account.row
     assert (row["dry_run"], row["sent"], dry_writes) == (True, False, 0), case
     assert "submit" not in dry_calls, case
     live, live_calls, live_writes = desk.ask(case, dry_run=False)
@@ -830,7 +844,20 @@ def cancel(rng: Drawn) -> Cancel:
     )
 
 
-@every(drawn(cancel), Cancel("filled", "", "rules", ""), Cancel("open", "", "rules", ""))
+def test_send_r7_the_cancel_of_a_filled_order_is_unknown_and_not_sent() -> None:
+    """The case of the rule. It also stands between the parts of two long tests (``every``)."""
+    with home() as folder:
+        account = Account(folder)
+        assert account.submit("c-1").code == ""
+        venue: Any = account.service._open[account.target]
+        venue.transport.fill_one(["c-1"])
+        writes = len(account.network.writes)
+        assert account.cancel("c-1").code == "ORDER_UNKNOWN"
+        assert (account.row["action"], account.row["sent"]) == ("cancel", False)
+        assert len(account.network.writes) == writes
+
+
+@every(drawn(cancel), Cancel("filled", "", "rules", ""), Cancel("open", "", "rules", ""), parts=2)
 def test_send_r7_a_refused_cancel_is_not_sent(case: Cancel) -> None:
     desk = desk_of(0)
     desk.set(PLAIN)
@@ -860,7 +887,7 @@ def test_send_r7_a_refused_cancel_is_not_sent(case: Cancel) -> None:
         account.shop.late[order_id] = (case.trouble, case.place == "left")
     account.shop.calls.clear()
     writes = len(account.network.writes)
-    said, row = account.cancel(order_id), account.rows[-1]
+    said, row = account.cancel(order_id), account.row
     done = len(account.network.writes) - writes
     text = f"{case}: {said}, {row}, {done} requests"
 
@@ -957,7 +984,7 @@ def test_send_r8_a_check_that_sends_is_refused(
 
         account.shop.during.append(asks)
         said = account.submit("c-1") if call == "submit" else account.cancel("c-1")
-        row = account.rows[-1]
+        row = account.row
         if method == "GET":
             sent = "POST" if call == "submit" else "DELETE"
             assert (said.code, row["sent"]) == ("", True), said
@@ -989,7 +1016,7 @@ def test_send_r8_a_task_that_a_check_left_behind_sends_nothing_either() -> None:
         assert account.submit("c-1").code == "CONNECTOR_HALTED"
         with pytest.raises(AccountHalted):
             RUN(tasks[0])
-        assert account.network.writes == [] and account.rows[-1]["sent"] is False
+        assert account.network.writes == [] and account.row["sent"] is False
 
 
 def test_send_r8_without_a_client_of_the_core_no_check_runs() -> None:

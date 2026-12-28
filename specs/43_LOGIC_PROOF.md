@@ -392,8 +392,14 @@ Not covered:
 | `SEND-R1` | An id the send journal holds is never handed to the connector again. The same order gets the first ack with `duplicate: true`; with no ack it is `ORDER_UNKNOWN`. A torn journal, or a missing one while the audit shows a send, sends nothing |
 | `SEND-R2` | A submit whose last halt read, right before the send, finds the halt file sends nothing (`CONNECTOR_HALTED`). Because `halt` does not wait for the lock, at most the one submit already past that read reaches the venue after `halt` returns |
 | `SEND-R3` | `submit` holds the per-account file lock across processes for the whole call; a lock wait over 30 s sends nothing |
+| `SEND-R4` | What ends before the journal line is not sent: audit `sent: false`, 0 requests that write, 0 of the daily caps, the id stays free |
+| `SEND-R5` | What ends after the journal line counts as sent, whatever the connector raises, and the id is not sent again |
+| `SEND-R6` | A dry run says `would_submit: true` only when the same command with `--live` would, at that moment, give the order to the connector |
+| `SEND-R7` | A cancel counts as sent only after its check has passed; from there on always |
+| `SEND-R8` | While a check runs, only `GET` leaves the PC |
 
-The code is `_hold`, `_account_lock`, `_recheck_at_send` and `_reserve` of `service.py`, `send_journal.py` and the
+The code is `_hold`, `_account_lock`, `_recheck_at_send`, `_check_venue_rules`, `_foresee_line`, `_reserve` and
+`cancel` of `service.py`, `only_reads` and the transports of `demo_guard.py`, `send_journal.py` and the
 file lock (`document_lock.py`, `services/bots/_lock.py`). What becomes of an id that answers `ORDER_UNKNOWN` is
 LIV-R11 and LIV-R12 (section 3.8); that a session hands an id over once is LIV-R14 (section 3.11).
 
@@ -404,6 +410,17 @@ What the rules mean here:
   left open is the riskier side.
 - A new id leaves only when its journal line, the file and the name of the file are on disk: `fsync` of the file and
   then of its folder, before every send.
+
+- The "journal line" of SEND-R4 and SEND-R5 begins with its first byte. A write that ends with no byte of it in the
+  file is before the line. A cut line, a failed sync or an interruption of the write is after it, although
+  that order never leaves.
+- SEND-R6 speaks of the moment of the dry run. A disk that fails only while the line is written is not foreseen.
+
+**Before and after the line.** `tests/logic/test_before_send_rules.py` holds SEND-R4 to SEND-R8, on the real service
+over a connector that has both checks. The connector raises every class of the error table, one that the core does
+not know, plain Python errors, time limits and interruptions: in its check, and in `submit` and `cancel`, before and
+after their request. The write of the line ends at each of its steps. SEND-R4 and SEND-R5 are stories of 25 orders
+under a drawn cap. SEND-R6 plays a dry run and a real run from the same files and compares them.
 
 **The world.** `tests/logic/send_world.py` runs the real `submit` in two processes on one home, with the real journal,
 audit, halt file and lock. A process stops before each step that others can see: the lock, each look at the halt file,
@@ -429,6 +446,10 @@ Not covered:
   the send then, so nothing tells a missing journal from a new account. Spec 33 section 5.6 forbids to delete it.
 - A line of the audit that is damaged. The code refuses new ids then; the model has no such line.
 - A disk that loses what it reported as synced, and a folder on Windows, which is not synced.
+- The steps before the line are not in the model, which starts there: SEND-R4 to SEND-R8 are held by the tests alone. A
+  failed sync leaves an audit row in the code and none in the model, so the recorded runs leave that row out.
+- A connector whose check says yes and whose `submit` then refuses. The order counts as sent; contract behaviour 33 asks
+  the connector's own suite to agree.
 - A real venue. That one submit call of a connector is one venue write at most (A-CON-1) is an assumption with a guard
   on the core's fake.
 
