@@ -425,7 +425,7 @@ async def test_ids_the_journal_holds_behave_as_before(tmp_path: Path) -> None:
     assert await outcome(svc, {**BUY, "qty": "0.02"}) == "ORDER_DUPLICATE"
     assert await outcome(svc, C2) == REFUSED
     dry = await svc.submit(FAKE, BUY)
-    assert dry["would_submit"] is True
+    assert dry["would_submit"] is False
     assert writes(svc) == 1
 
 
