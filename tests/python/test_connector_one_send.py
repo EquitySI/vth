@@ -1,9 +1,8 @@
 """One ``client_order_id`` reaches the venue at most once, across processes, restarts and kills.
 
-The venue is the repository's DNSE mock behind ``httpx.MockTransport``, one per process, with
-obviously fake credentials. DNSE takes no client order id, so the mock cannot refuse a repeat:
-only the service can. Every order request the mock receives is one line of ``venue.log`` in a
-shared folder, and the tests count those lines, never the audit.
+The venue is ``venue_double.Exchange`` behind ``httpx.MockTransport``, one per process, with
+made-up credentials. It takes no client order id, as DNSE does, so it cannot refuse a repeat: only
+the service can. Every order request it receives is one line of ``venue.log`` in a shared folder, and the tests count those lines, never the audit.
 """
 
 from __future__ import annotations
@@ -26,6 +25,17 @@ from typing import Any, ClassVar
 
 import httpx
 import pytest
+from venue_double import (
+    ANSWER,
+    CLASSES,
+    CREDENTIALS,
+    START,
+    Clock,
+    CodedVenue,
+    Exchange,
+    serve,
+    venue_class,
+)
 
 from vector_trading.connectors.credentials import MemoryStore
 from vector_trading.connectors.errors import AuthRequired, ConnectorError, ConstraintViolation
@@ -42,15 +52,6 @@ from vector_trading.connectors.models import (
     Side,
 )
 from vector_trading.connectors.service import ConnectorService
-from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
-from vector_trading.connectors.venues.dnse.testing import (
-    API_KEY,
-    API_SECRET,
-    OTP_CODE,
-    DnseMock,
-    MockClock,
-)
-from vector_trading.connectors.venues.dnse.wire import SANDBOX_HOST
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.execution import (
     ExecutionRuntime,
@@ -60,7 +61,7 @@ from vector_trading.services.execution import (
     Window,
 )
 
-T0 = MockClock()()
+T0 = START
 TARGET = "dnse-sandbox:main"
 ORDER = {
     "client_order_id": "c1",
@@ -76,18 +77,8 @@ PROCESS_TIMEOUT = 60.0
 KILL_POINTS = ("before_send", "during_send", "after_ack")
 
 
-class _Following(MockClock):
-    """The mock venue's clock: the service's own, so a clock move is seen on both sides."""
-
-    def __init__(self, source: Callable[[], datetime]) -> None:
-        self._source = source
-
-    def __call__(self) -> datetime:
-        return self._source()
-
-
-class LoggedDnse(DnseSandbox):
-    """``DnseSandbox`` over its own ``DnseMock``; each order request is a ``venue.log`` line.
+class LoggedVenue(venue_class("dnse-sandbox")):  # type: ignore[misc]
+    """The venue double over its own ``Exchange``; each order request is a ``venue.log`` line.
 
     ``kill_at`` makes the process kill itself with ``SIGKILL``: ``before_send`` when the
     service hands the order over, ``during_send`` once the venue has the request and before it
@@ -103,23 +94,21 @@ class LoggedDnse(DnseSandbox):
         http: httpx.AsyncClient | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
-        mock = DnseMock(_Following(clock or MockClock()))
+        mock = Exchange(clock, coded=True)
+        mock.any_session = True
 
         def handler(request: httpx.Request) -> httpx.Response:
-            parts = [part for part in request.url.path.split("/") if part]
             if request.method == "POST":
                 with (self.book / "posts.log").open("a", encoding="utf-8") as handle:
                     handle.write(request.url.path + "\n")
-            if request.method == "POST" and parts[-1:] == ["orders"]:
+            if request.method == "POST" and request.url.path == "/order":
                 with (self.book / "venue.log").open("a", encoding="utf-8") as handle:
                     handle.write(request.content.decode("utf-8") + "\n")
                 if self.kill_at == "during_send":
                     os.kill(os.getpid(), signal.SIGKILL)
             return mock.handler(request)
 
-        client = httpx.AsyncClient(
-            base_url=f"https://{SANDBOX_HOST}", transport=httpx.MockTransport(handler)
-        )
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         super().__init__(config, http=client, clock=clock)
 
     async def submit(self, order: OrderRequest) -> OrderAck:
@@ -131,9 +120,9 @@ class LoggedDnse(DnseSandbox):
         return ack
 
 
-def venue_class(book: Path, kill_at: str | None = None) -> type[LoggedDnse]:
+def booked_class(book: Path, kill_at: str | None = None) -> type[LoggedVenue]:
     book.mkdir(parents=True, exist_ok=True)
-    return type("BookedDnse", (LoggedDnse,), {"book": book, "kill_at": kill_at})
+    return type("Booked", (LoggedVenue,), {"book": book, "kill_at": kill_at})
 
 
 def service(
@@ -146,7 +135,7 @@ def service(
     return ConnectorService(
         home,
         clock=clock,
-        connectors={"dnse-sandbox": venue_class(book, kill_at)},
+        connectors={"dnse-sandbox": booked_class(book, kill_at)},
         order_proof=lambda connector_id, cls: None,
         lock_wait=20.0,
     )
@@ -165,7 +154,7 @@ async def sign_in(svc: ConnectorService, target: str = TARGET) -> None:
     first = await svc.auth(target)
     if first["authenticated"]:
         return
-    done = await svc.auth(target, {"otp_type": "email_otp", "passcode": OTP_CODE})
+    done = await svc.auth(target, ANSWER)
     assert done["authenticated"], done
 
 
@@ -174,7 +163,7 @@ async def ready(home: Path, book: Path, **limits: Any) -> None:
         svc.add_account(
             TARGET,
             environment="sandbox",
-            fields={"api_key": API_KEY, "api_secret": API_SECRET},
+            fields=CREDENTIALS,
             **(limits or LIMITS),
         )
 
@@ -292,7 +281,7 @@ def test_the_same_id_with_another_order_is_refused_and_not_sent(tmp_path: Path) 
         home, book, [ORDER, {**ORDER, "limit_price": "900000"}], together=False
     )
     assert outcomes == ["sent", "ORDER_DUPLICATE"]
-    assert [item["price"] for item in received(book)] == [1000000]
+    assert [item["limit_price"] for item in received(book)] == ["1000000"]
 
 
 @pytest.mark.parametrize("kill_at", KILL_POINTS)
@@ -322,14 +311,6 @@ BUY = {
     "qty": "0.01",
     "limit_price": "30000",
 }
-
-
-class Clock:
-    def __init__(self, now: datetime) -> None:
-        self.now = now
-
-    def __call__(self) -> datetime:
-        return self.now
 
 
 class MemoryFake(FakeConnector):
@@ -768,7 +749,7 @@ async def test_the_journal_is_private_and_holds_no_secret(tmp_path: Path) -> Non
     }
 
 
-# -- DNSE in one long-lived process ---------------------------------------------------------------
+# -- a session in one long-lived process ---------------------------------------------------------------
 
 
 def posts(book: Path) -> list[str]:
@@ -777,12 +758,12 @@ def posts(book: Path) -> list[str]:
 
 
 @sync
-async def test_an_expired_dnse_token_reserves_no_id_and_the_id_sends_after_the_otp_step(
+async def test_an_expired_session_reserves_no_id_and_the_id_sends_after_the_otp_step(
     tmp_path: Path,
 ) -> None:
-    """A normal DNSE flow: the 8-hour trading token expires inside a long-lived process.
+    """A normal flow of DNSE: the 8-hour session expires inside a long-lived process.
 
-    The guard checks the token before the reservation: the refusal asks for the otp step, the
+    The guard checks the session before the reservation: the refusal asks for the otp step, the
     id is neither reserved nor counted and nothing leaves. After the otp step the same id is
     sent once and counts once.
     """
@@ -799,8 +780,8 @@ async def test_an_expired_dnse_token_reserves_no_id_and_the_id_sends_after_the_o
         assert caught.value.details["step"]["id"] == "otp"
         assert posts(book) == signed_in  # no order POST, no OTP email request
         assert journal_ids(svc, TARGET) == []
-        # The refusal set the otp step pending: the otp step alone mints a new token.
-        await svc.auth(TARGET, {"otp_type": "email_otp", "passcode": OTP_CODE})
+        # The refusal set the otp step pending: the otp step alone makes a new session.
+        await svc.auth(TARGET, ANSWER)
         result = await svc.submit(TARGET, ORDER, dry_run=False)
         assert result["ack"]["duplicate"] is False
         with pytest.raises(ConstraintViolation):
@@ -822,7 +803,7 @@ async def test_two_account_names_on_one_venue_account_are_held_apart(tmp_path: P
         svc.add_account(
             "dnse-sandbox:alt",
             environment="sandbox",
-            fields={"api_key": API_KEY, "api_secret": API_SECRET},
+            fields=CREDENTIALS,
             **LIMITS,
         )
         await sign_in(svc)
@@ -952,24 +933,22 @@ async def test_an_exec_run_stopped_by_an_expired_token_never_sends_that_child(
     assert writes(svc) == 0
 
 
-# -- one order, several processes: the names DNSE does not keep
+# -- one order, several processes: the names a venue does not keep
 
 
 class _SharedVenue:
-    """One DNSE stand-in that several services of one home reach, each with its own memory."""
+    """One venue that several services of one home reach, each with its own memory."""
 
     def __init__(self, home: Path) -> None:
         self.home = home
-        self.mock = DnseMock(as_seen=True)
+        self.mock = Exchange(coded=True)
 
     def process(self) -> ConnectorService:
         mock = self.mock
 
-        class OnShared(DnseSandbox):
+        class OnShared(venue_class("dnse-sandbox")):  # type: ignore[misc]
             def __init__(self, config: Any, http: Any = None, clock: Any = None) -> None:
-                client = httpx.AsyncClient(
-                    base_url=f"https://{SANDBOX_HOST}", transport=httpx.MockTransport(mock.handler)
-                )
+                client = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
                 super().__init__(config, http=client, clock=clock)
 
         return ConnectorService(
@@ -984,7 +963,7 @@ class _SharedVenue:
         async with self.process() as svc:
             svc.add_account(
                 TARGET,
-                fields={"api_key": API_KEY, "api_secret": API_SECRET},
+                fields=CREDENTIALS,
                 max_order_value="100000000",
                 caps_currency="VND",
             )
@@ -1008,34 +987,34 @@ def test_an_order_is_cancelled_and_named_by_another_process(tmp_path: Path) -> N
             assert (await second.cancel(TARGET, "c1"))["canceled"] is True
         async with venue.process() as third:
             assert [row["client_order_id"] for row in await third.open_orders(TARGET)] == ["c2"]
-            with pytest.raises(ConnectorError, match="not cancelable"):
+            with pytest.raises(ConnectorError, match="is not the open order 'c1'"):
                 await third.cancel(TARGET, "c1")
-            with pytest.raises(ConnectorError, match="no DNSE order id here"):
+            with pytest.raises(ConnectorError, match="has no number here"):
                 await third.cancel(TARGET, "never-sent")
 
     asyncio.run(scenario())
     assert venue.cancels() == 1
 
 
-def test_a_reused_dnse_order_id_never_cancels_the_other_order(tmp_path: Path) -> None:
-    """DNSE may reset sandbox data: the same order id can come back for another order."""
+def test_a_reused_venue_order_id_never_cancels_the_other_order(tmp_path: Path) -> None:
+    """A venue may reset its test data: the same order id can come back for another order."""
     venue = _SharedVenue(tmp_path)
 
     async def scenario() -> None:
         await venue.ready()
         async with venue.process() as svc:
             await svc.submit(TARGET, ORDER, dry_run=False)
-        venue.mock._orders["1001"].update(quantity=700)  # somebody else's order by now
+        venue.mock.orders["1001"].update(qty="700")  # somebody else's order by now
         async with venue.process() as svc:
-            assert (await svc.open_orders(TARGET))[0]["client_order_id"] == "dnse-1001"
-            with pytest.raises(ConnectorError, match="is not the order 'c1'"):
+            assert (await svc.open_orders(TARGET))[0]["client_order_id"] == "desk-1001"
+            with pytest.raises(ConnectorError, match="is not the open order 'c1'"):
                 await svc.cancel(TARGET, "c1")
-        venue.mock._orders.clear()
-        venue.mock._next_order = 1001
+        venue.mock.orders.clear()
+        venue.mock.next_order = 1001
         async with venue.process() as svc:
             await svc.submit(TARGET, {**ORDER, "client_order_id": "c2"}, dry_run=False)
         async with venue.process() as svc:
-            with pytest.raises(ConnectorError, match="no DNSE order id here"):
+            with pytest.raises(ConnectorError, match="has no number here"):
                 await svc.cancel(TARGET, "c1")
             assert (await svc.open_orders(TARGET))[0]["client_order_id"] == "c2"
 
@@ -1049,8 +1028,8 @@ def _sign_in_process(home: str, start: Barrier, results: Queue[str]) -> None:
             start.wait(PROCESS_TIMEOUT)
             for _ in range(5):
                 try:
-                    await svc.auth(TARGET, {"api_key": API_KEY, "api_secret": API_SECRET})
-                    done = await svc.auth(TARGET, {"otp_type": "email_otp", "passcode": OTP_CODE})
+                    await svc.auth(TARGET, CREDENTIALS)
+                    done = await svc.auth(TARGET, ANSWER)
                 except ConnectorError:
                     continue  # the other process moved the plan on between the two steps
                 if done["authenticated"]:
@@ -1060,7 +1039,7 @@ def _sign_in_process(home: str, start: Barrier, results: Queue[str]) -> None:
     results.put(asyncio.run(run()))
 
 
-def test_two_processes_that_store_the_token_at_once_leave_one_usable_session(
+def test_two_processes_that_store_the_session_at_once_leave_one_usable_session(
     tmp_path: Path,
 ) -> None:
     home = tmp_path / "home"
@@ -1090,9 +1069,12 @@ def test_two_processes_that_store_the_token_at_once_leave_one_usable_session(
 
 
 @sync
-async def test_an_agents_refused_order_leaves_the_id_free_for_a_person(tmp_path: Path) -> None:
+async def test_an_agents_refused_order_leaves_the_id_free_for_a_person(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The last checks of an agent's order come before the send journal: the package of the
     account's connector is replaced after the first checks, while the order's rules are read."""
+    serve(monkeypatch, CLASSES["dnse-sandbox"])
     home, book = tmp_path / "home", tmp_path / "book"
     await ready(home, book)
     async with service(home, book) as person:
@@ -1101,9 +1083,9 @@ async def test_an_agents_refused_order_leaves_the_id_free_for_a_person(tmp_path:
 
         async def constraints(self: Any, symbol: str) -> Any:
             replaced.append(True)
-            return await DnseSandbox.constraints(self, symbol)
+            return await CodedVenue.constraints(self, symbol)
 
-        kinds = {"dnse-sandbox": type("Later", (venue_class(book),), {"constraints": constraints})}
+        kinds = {"dnse-sandbox": type("Later", (booked_class(book),), {"constraints": constraints})}
         async with ConnectorService(
             home,
             clock=lambda: T0,

@@ -713,6 +713,7 @@ def halting(world: World) -> None:
 def program(name: str, *args: str) -> list[str]:
     code = (
         f"import sys; sys.path.insert(0, {str(ROOT)!r}); "
+        f"from tests.python import venue_double; venue_double.serve_all(); "
         f"from tests.python import test_live_alerts as t; sys.exit(t.{name}(*sys.argv[1:]))"
     )
     return [sys.executable, "-c", code, *args]

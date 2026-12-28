@@ -202,7 +202,7 @@ def waiting_steps(manifest: Mapping[str, Any], kind: str = "setup") -> list[dict
 
 
 def sandbox_class(venue: str) -> type[Connector]:
-    """The class of a sandbox venue, proved to be core's own at the allowlisted demo host.
+    """The class of a sandbox venue, proved to be its row's at the allowlisted demo host.
 
     The proof runs whether or not demo-only mode is on, so the example adds no other endpoint.
     """

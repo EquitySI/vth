@@ -1,13 +1,14 @@
 # The sandbox proof
 
 Step 1 of Spec 33 section 14.3 (D-110): a venue is proven against its sandbox before any
-supervised live order. `tests/python/test_sandbox_proof.py` holds one scenario for each of
-`binance-sandbox`, `okx-sandbox`, `bybit-sandbox` and `dnse-sandbox`. It runs offline on recorded
-answers in every test run. Only a person runs it against a sandbox.
+supervised live order. The proof belongs to the plugin of the connector: `tests/test_sandbox_proof.py`
+in the folder of `equitysi/binance-demo`, `equitysi/okx-sandbox`, `equitysi/bybit-sandbox` and
+`equitysi/dnse-sandbox`, each with one scenario for its `<venue>-sandbox` connector and a page
+`docs/SANDBOX_PROOF.md` of its own. It runs offline on recorded answers in every test run of the plugin.
+Only a person runs it against a sandbox. This page says what every one of them does.
 
-`binance-demo` (Binance Demo Trading, `demo-api.binance.com`) has no scenario here. Its offline tests
-are `tests/python/test_binance_demo.py`, and the same steps against Demo Trading are
-[at the end of this page](#binance-demo-trading).
+`binance-demo` (Binance Demo Trading, `demo-api.binance.com`) has no scenario. A person checks it by hand,
+as [the end of this page](#binance-demo-trading) shows.
 
 ## What a sandbox run does
 
@@ -59,16 +60,16 @@ Set them in the one terminal you run the proof in, without putting a value into 
 
 ## Running it
 
-From the repository root, one venue at a time:
+In the folder of the plugin, `connector/equitysi/<plugin>` of the community repository, with `vth`
+installed in the environment:
 
 ```bash
-pytest -m "network and live" tests/python/test_sandbox_proof.py -k <venue> -rs -s
+pytest -m "network and live" tests/test_sandbox_proof.py -rs -s
 ```
 
-`<venue>` is `binance`, `okx`, `bybit` or `dnse`. Without every variable of the venue its
-scenario is skipped with `no sandbox keys`. No other marker selection runs it, and it is skipped
-when `CI` is set, so `make check` and CI never reach a sandbox. Do not add `-n`, `-l` or
-`--full-trace`.
+Without every variable of the venue its scenario is skipped with `no sandbox keys`. No other marker
+selection runs it, and it is skipped when `CI` is set, so no automatic run reaches a sandbox. Do not add
+`-n`, `-l` or `--full-trace`.
 
 | Optional variable | Meaning | Default |
 |---|---|---|
@@ -102,8 +103,8 @@ which order is its own and touches none.
 
 In the pull request or issue: the venue, the date, the commit, and `passed` or the failing step
 with its error code and the printed request lines. For a difference from the recorded answers,
-add a sanitized answer under `vector_trading/connectors/venues/<venue>/fixtures/` and the fix in
-the sandbox half or `wire.py`.
+add a sanitized answer to the recorded ones of the plugin (`_<venue>/fixtures/`) and the fix in its
+connector class or `wire.py`.
 
 **Never record a key, a secret, a passphrase, a one-time code, a trading token, an account number
 or an order id of the venue**: not in a fixture, a log, a screenshot, the pull request or a chat
@@ -117,6 +118,7 @@ made on the [Demo Trading API page](https://demo.binance.com/en/my/settings/api-
 file that sets `BINANCE_API_KEY` and `BINANCE_API_SECRET`:
 
 ```bash
+vth plugins install equitysi/binance-demo
 export VT_DEMO_ONLY=1
 vth connectors add binance-demo --account demo --env sandbox --fields-env-file sandbox.env
 vth connectors auth binance-demo:demo

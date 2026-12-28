@@ -14,12 +14,12 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from python.venue_double import CLASSES, serve
 
 from tests.cli.conftest import Out
 from vector_trading.cli import runner
 from vector_trading.cli.commands import export_act
 from vector_trading.cli.main import root_command
-from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
 from vector_trading.server.app import create_app
 from vector_trading.services.bots.errors import BotForbidden
 from vector_trading.services.bots.scopes import BOT, FATHER_DENY, HEAD, check_father
@@ -626,9 +626,12 @@ def test_the_gateway_lists_denies_and_revokes(
 
 
 @pytest.mark.parametrize("connector", ["binance", "binance-sandbox"])
-def test_the_tifs_of_an_old_and_a_new_sandbox_account_are_the_venues(connector: str) -> None:
+def test_the_tifs_of_an_old_and_a_new_sandbox_account_are_the_venues(
+    connector: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """An account made before the sandbox connectors keeps its venue id (Spec 34, 12.4)."""
-    expected = [item.value for item in BinanceSandbox.capabilities.tifs]
+    serve(monkeypatch, CLASSES["binance-sandbox"])
+    expected = [item.value for item in CLASSES["binance-sandbox"].capabilities.tifs]
     assert export_act._tifs({"connector": connector, "environment": "SANDBOX"}) == expected
 
 

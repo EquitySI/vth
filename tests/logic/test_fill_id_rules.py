@@ -4,21 +4,23 @@
 does. A process that knows the order reads its fills under the core's id, one that does not under the
 venue's. Whoever reads, in whatever order, the fill journal has each fill once and misses none.
 
-The connectors and the journal are the real ones. Only ``_send``, the call that would reach the venue,
-answers from a list of trades: it repeats rows and turns pages round as the case says.
+The journal is the real one, with the rules it has for each connector id. The connectors are stand-ins
+that shorten an id as their venues do. Only ``_ask``, the call that would reach the venue, answers from
+a list of trades: it repeats rows and turns pages round as the case says.
 """
 
 from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Coroutine, Mapping
+from collections.abc import Coroutine
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
+from python.venue_double import CLASSES as DOUBLES
 
 from logic.every import Drawn, drawn, every
 from vector_trading.connectors import fill_journal
@@ -31,21 +33,10 @@ from vector_trading.connectors.models import (
     OrderType,
     Side,
 )
-from vector_trading.connectors.venues.binance.demo import BinanceDemo
-from vector_trading.connectors.venues.binance.wire import (
-    venue_client_order_id as binance_id,
-)
-from vector_trading.connectors.venues.bybit.links import order_link_id
-from vector_trading.connectors.venues.bybit.sandbox import BybitSandbox
-from vector_trading.connectors.venues.okx.sandbox import OkxSandbox
-from vector_trading.connectors.venues.okx.wire import venue_client_order_id as okx_id
 
 NOW = datetime(2026, 12, 20, 9, tzinfo=UTC)
-MS = int(NOW.timestamp() * 1000)
 CLASSES: dict[str, Any] = {
-    "binance-demo": BinanceDemo,
-    "okx-sandbox": OkxSandbox,
-    "bybit-sandbox": BybitSandbox,
+    name: DOUBLES[name] for name in ("binance-demo", "okx-sandbox", "bybit-sandbox")
 }
 #: What another program calls its orders. The first looks like an id that was shortened.
 FOREIGN = ("MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U", "web-7f31", "")
@@ -95,13 +86,7 @@ def an_order(connector: str, number: int, length: int) -> Order:
 
 
 def sent_as(connector: str, core_id: str) -> str:
-    if connector == "binance-demo":
-        return binance_id(core_id)
-    if connector == "okx-sandbox":
-        return okx_id(core_id)
-    link = order_link_id(connector, core_id)
-    assert link is not None
-    return link
+    return str(CLASSES[connector].sent_as(core_id))
 
 
 def a_case(draw: Drawn) -> Case:
@@ -138,15 +123,15 @@ def a_case(draw: Drawn) -> Case:
 
 
 class Shop:
-    """The trades of one account as its venue lists them, and the core's connector in front."""
+    """The trades of one account as its venue lists them, and a connector in front."""
 
     def __init__(self, case: Case) -> None:
         self.case = case
         self.there = 0
         self.read = case.reads[0]
-        at, self.times = MS - 3_600_000, []
+        at, self.times = NOW - timedelta(hours=1), []
         for trade in case.trades:
-            at += trade.after
+            at += timedelta(milliseconds=trade.after)
             self.times.append(at)
 
     def connector(self) -> Any:
@@ -156,99 +141,42 @@ class Shop:
                 connector_id=case.connector,
                 account="main",
                 environment=Environment.SANDBOX,
-                options={"fills_page_size": str(case.page), "symbols": "BTCUSDT"},
+                options={"fills_page_size": str(case.page)},
             ),
             clock=lambda: NOW,
         )
         made._mark_connected()
         made._mark_authenticated()
-        made._secret = "s"  # noqa: S105 - signs the cursor of a fake account
-        made._send = self.send
+        made._ask = self.ask
         return made
 
-    async def send(
-        self, method: str, path: str, params: Mapping[str, str] | None = None, **given: Any
-    ) -> Any:
-        assert method == "GET"
-        asked = params or {}
-        if path == "/api/v3/account":
-            return {"balances": []}
-        if path == "/api/v3/exchangeInfo":
-            return {"symbols": []}
-        if path == "/api/v3/order":
-            order = self.case.orders[int(asked["orderId"])]
-            return {"orderId": int(asked["orderId"]), "clientOrderId": order.venue_id}
-        if path == "/api/v3/myTrades":
-            start, limit = int(asked["fromId"]), int(asked["limit"])
-            rows = [self.binance(n) for n in range(self.there) if n >= start][:limit]
-            return self.listed(rows)
-        if path == "/api/v5/trade/fills-history":
-            return {"data": self.listed([self.okx(n) for n in reversed(range(self.there))])}
-        assert path == "/v5/execution/list"
-        low, high = int(asked.get("startTime", 0)), int(asked.get("endTime", MS))
-        rows = [self.bybit(n) for n in reversed(range(self.there)) if low <= self.times[n] <= high]
-        return {"result": {"list": self.listed(rows)}}
-
-    def listed(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    async def ask(self, method: str, path: str, body: Any = None, order: str = "") -> Any:
+        assert (method, path) == ("GET", "/fills")
+        after, size = int(body["after"]), int(body["size"])
+        rows = [self.row(number) for number in range(self.there) if number + 1 > after][:size]
         rows = rows + rows if self.read.twice else rows
-        return rows[::-1] if self.read.turned else rows
+        return {"fills": rows[::-1] if self.read.turned else rows}
 
-    def binance(self, number: int) -> dict[str, Any]:
+    def row(self, number: int) -> dict[str, Any]:
         trade = self.case.trades[number]
         return {
+            "number": number + 1,
+            "order": str(trade.order),
+            "client_order_id": self.case.orders[trade.order].venue_id,
             "symbol": "BTCUSDT",
-            "id": number,
-            "orderId": trade.order,
-            "price": trade.price,
+            "side": "BUY",
             "qty": trade.qty,
-            "commission": "0.1",
-            "commissionAsset": "BNB",
-            "time": self.times[number],
-            "isBuyer": True,
-        }
-
-    def okx(self, number: int) -> dict[str, Any]:
-        trade = self.case.trades[number]
-        return {
-            "instType": "SPOT",
-            "instId": "BTC-USDT",
-            "billId": str(number + 1),
-            "ordId": str(trade.order),
-            "clOrdId": self.case.orders[trade.order].venue_id,
-            "fillPx": trade.price,
-            "fillSz": trade.qty,
-            "side": "buy",
-            "fee": "-0.1",
-            "feeCcy": "USDT",
-            "ts": str(self.times[number]),
-            "fillTime": str(self.times[number]),
-        }
-
-    def bybit(self, number: int) -> dict[str, Any]:
-        trade = self.case.trades[number]
-        return {
-            "symbol": "BTCUSDT",
-            "execId": f"e-{number}",
-            "orderId": str(trade.order),
-            "orderLinkId": self.case.orders[trade.order].venue_id,
-            "execPrice": trade.price,
-            "execQty": trade.qty,
-            "side": "Buy",
-            "execFee": "0.1",
-            "feeCurrency": "USDT",
-            "execTime": str(self.times[number]),
+            "price": trade.price,
+            "fee": "0.1",
+            "at": self.times[number].isoformat(),
         }
 
     def fill_id(self, number: int) -> str:
-        return {
-            "binance-demo": f"BTCUSDT:{number}",
-            "okx-sandbox": f"BTC-USDT:{number + 1}",
-            "bybit-sandbox": f"e-{number}",
-        }[self.case.connector]
+        return f"BTCUSDT:{number + 1}"
 
 
 def done(call: Coroutine[Any, Any, FillsPage]) -> FillsPage:
-    """The page of a read that waits for nothing: ``Shop.send`` answers at once."""
+    """The page of a read that waits for nothing: ``Shop.ask`` answers at once."""
     try:
         call.send(None)
     except StopIteration as finished:
@@ -271,8 +199,8 @@ def given(orders: tuple[Order, ...]) -> dict[str, tuple[str, OrderRequest]]:
 def named(case: Case, number: int, told: bool) -> str:
     """The id that a read must give the trade ``number``."""
     order = case.orders[case.trades[number].order]
-    if order.core_id is not None and (told or case.connector == "bybit-sandbox"):
-        return order.core_id  # Bybit's link holds the whole id: a process need not be told
+    if order.core_id is not None and told:
+        return order.core_id
     return order.venue_id or str(case.trades[number].order)
 
 
@@ -333,8 +261,7 @@ def test_liv_r24_a_fill_is_booked_once_whatever_id_it_is_read_under(case: Case) 
                 known, told = shop.connector(), False
                 fill_journal._TAILS.clear()  # what the earlier process had read of the journal
             if step.told:
-                if hasattr(known, "remember_orders"):
-                    known.remember_orders(given(case.orders))
+                known.remember_orders(given(case.orders))
                 told = True
             cursor = cursors[-step.start] if step.start else None
             cursors.append(read(cursor, at).cursor)

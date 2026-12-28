@@ -64,8 +64,9 @@ sends = "Signed order, cancel, balance and fill requests (symbols, sizes, prices
 credentials = ["API_KEY", "API_SECRET"]
 ```
 
-A community connector is the LIVE half of a venue, registered under its own id; the core ships the
-`<venue>-sandbox` halves ([Spec 34](../../specs/34_SANDBOX_LIVE_SPLIT.md) section 12). `hosts` is
+A connector serves one environment, under its own id: `<venue>` for real money, `<venue>-sandbox` for
+the venue's test system ([Spec 34](../../specs/34_SANDBOX_LIVE_SPLIT.md) section 12). The core ships
+neither: every venue connector is a plugin. `hosts` is
 a declaration the reader reviews, not a wall: the connector class declares the same host (`hosts`,
 `base_urls`) and the constructor refuses a base URL outside it, which stops honest mistakes, but a
 package is arbitrary code that can open a socket itself. The build is setuptools alone
@@ -204,8 +205,7 @@ Open a pull request on the community repository with your folder `connector/<you
 else: a pull request touches only folders of its author's login, and never `index.json`. This is a
 money path: the reviewer reads the connector line by line. `hosts` and `sends` must say what the
 code does, `credentials` must list every field it asks for, no key is in a file, every contract
-behaviour passes offline, and the connector has been tried against the venue's own test environment,
-with the core's sandbox half beside it.
+behaviour passes offline, and the connector has been tried against the venue's own test environment.
 
 ## 10. How others install it
 

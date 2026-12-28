@@ -1,21 +1,30 @@
 import { expect, test, type Page } from "@playwright/test";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 
 // The first run on a home with nothing in it: `/` shows the welcome, one click sets up the example fund, a reload in the
 // middle follows the same job, the bar reaches 15 of 15, and Undo in Settings clears it. `make web-e2e` seeds its own
 // server, so this spec starts a second `vth serve` on an empty temporary home and a free port, and removes both at the
-// end. That server gets no demo credential, so the sandbox accounts need a secret.
+// end. That server gets no demo credential, so the sandbox accounts need a secret. The plugins of the two venue accounts
+// are installed: the made-up venue of the Python tests stands in for them, in the folder `site`, and no request leaves.
 
 const ROOT = resolve(process.cwd(), "..");
 const NO_NETWORK = "http://127.0.0.1:9";
+const PLUGINS = `
+import sys
+from pathlib import Path
+from venue_double import write_site
+root = Path(sys.argv[1])
+print(write_site(root / "site", root / "book", root / "wire", "binance-demo", "dnse-sandbox"))
+`;
 /** A page that opens reads its data first (Settings looks for every harness), which takes seconds on a busy computer. */
 const OPENS = { timeout: 30_000 };
 
 let home = "";
+let site = "";
 let server: ChildProcess | null = null;
 let base = "";
 
@@ -49,9 +58,12 @@ test.beforeAll(async () => {
   home = mkdtempSync(join(tmpdir(), "vth-examples-e2e-"));
   const venv = join(ROOT, ".venv", "bin", "python");
   const python = existsSync(venv) ? venv : "python3";
+  site = mkdtempSync(join(tmpdir(), "vth-examples-site-"));
+  const doubles = [join(ROOT, "tests", "python"), ROOT].join(delimiter);
+  const path = execFileSync(python, ["-c", PLUGINS, site], { cwd: ROOT, env: { ...process.env, PYTHONPATH: doubles }, encoding: "utf-8" }).trim();
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
-  const env: NodeJS.ProcessEnv = { ...process.env, PYTHONPATH: ROOT, http_proxy: NO_NETWORK, https_proxy: NO_NETWORK, all_proxy: NO_NETWORK, no_proxy: "127.0.0.1,localhost" };
+  const env: NodeJS.ProcessEnv = { ...process.env, PYTHONPATH: path, http_proxy: NO_NETWORK, https_proxy: NO_NETWORK, all_proxy: NO_NETWORK, no_proxy: "127.0.0.1,localhost" };
   for (const name of Object.keys(env)) {
     if (["VT_HOME", "VT_ALPHAS_DIR", "VT_DEMO_ONLY"].includes(name) || name.startsWith("VT_CONNECTORS")) delete env[name];
   }
@@ -66,7 +78,7 @@ test.afterAll(async () => {
     server.kill("SIGTERM");
     await stopped;
   }
-  if (home) rmSync(home, { recursive: true, force: true });
+  for (const folder of [home, site]) if (folder) rmSync(folder, { recursive: true, force: true });
 });
 
 /** `vth ARGV` on the spec's own server; the answer's data. */

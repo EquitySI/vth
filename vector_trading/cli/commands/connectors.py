@@ -386,9 +386,9 @@ def _env_file_fields(
     except AccountHalted:
         host = demo_guard.DEMO_ENDPOINTS[connector_id]
         raise _config_error(
-            f"--fields-env-file gives keys only to core's {connector_id} connector in sandbox "
-            f"at https://{host}, and '{connector_id}' {chosen.value} does not resolve to it. "
-            "Nothing was read.",
+            f"--fields-env-file gives keys only to the {connector_id} connector of its plugin in "
+            f"sandbox at https://{host}, and '{connector_id}' {chosen.value} does not resolve to "
+            "it. Nothing was read.",
             "fields_env_file",
             reason="sandbox_endpoint",
         ) from None

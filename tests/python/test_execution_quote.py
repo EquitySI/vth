@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
+from venue_double import KeyedVenue
 
 from vector_trading.connectors.contract import ConnectorContract
 from vector_trading.connectors.credentials import MemoryStore
@@ -27,7 +28,6 @@ from vector_trading.connectors.models import (
     TimeInForce,
 )
 from vector_trading.connectors.service import ConnectorService
-from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
 from vector_trading.services.execution import (
     CoreSource,
     ExecutionRuntime,
@@ -202,18 +202,18 @@ async def test_a_connector_without_the_flag_is_never_asked(tmp_path: Path) -> No
 
 
 @sync
-async def test_a_live_shaped_core_half_without_the_flag_is_never_asked(tmp_path: Path) -> None:
+async def test_a_live_half_without_the_flag_is_never_asked(tmp_path: Path) -> None:
     """Spec 35 §9: the flag is per half; a LIVE half without it is refused, even for binance.
 
-    The external LIVE half inherits the core flow but declares no ``supports_quote``. The service
-    must answer ``None`` without asking it, so best-bid-ask refuses ``EXEC_NO_QUOTE``; the core
-    SANDBOX half's touch does not leak across the environment fence.
+    The LIVE half has the flow of the test half but declares no ``supports_quote``. The service
+    must answer ``None`` without asking it, so best-bid-ask refuses ``EXEC_NO_QUOTE``; the touch of
+    the test half does not leak across the environment fence.
     """
 
-    class BinanceLiveShape(BinanceSandbox):
+    class BinanceLiveShape(KeyedVenue):
         id = "binance"
         capabilities = replace(
-            BinanceSandbox.capabilities,
+            KeyedVenue.capabilities,
             environments=(Environment.LIVE,),
             supports_quote=False,
         )

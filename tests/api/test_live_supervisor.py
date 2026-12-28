@@ -9,8 +9,8 @@ the next process finds them. No test reaches a real venue.
 
 from __future__ import annotations
 
+import json
 import os
-import pickle
 import signal
 import subprocess
 import sys
@@ -20,16 +20,16 @@ from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.cli.test_live_process import (
+from tests.cli.test_live_process import (  # noqa: F401 - _clean is a fixture of this module too
     KEY,
     ROOT,
     Shared,
+    _clean,
     in_front,
     launch,
     processes,
@@ -59,18 +59,19 @@ class Desk(Shared):
         return super().clock() + timedelta(seconds=max(0.0, time.time() - written))
 
     def handler(self, request: httpx.Request) -> httpx.Response:
-        kept = self.home / "venue"
+        kept = self.home / "venue.json"
         if request.method == "POST":  # on its arrival: whoever dies now has sent it
-            body = request.content.decode() or request.url.query.decode()
-            order = dict(parse_qsl(body)).get("newClientOrderId", "")
+            order = json.loads(request.content)["client_order_id"]
             with (self.home / "arrived.txt").open("a") as file:
                 file.write(f"{request.url.path} {order}\n")
-            (self.home / "last").write_bytes(pickle.dumps((str(request.url), request.content)))
+            last = {"url": str(request.url), "headers": dict(request.headers)}
+            text = json.dumps({**last, "content": request.content.decode()})
+            (self.home / "last.json").write_text(text)
         if kept.exists():
-            self.mock._orders = pickle.loads(kept.read_bytes())  # noqa: S301 - written below
+            self.mock.load(kept)
         answer = super().handler(request)
         part = self.home / "venue.part"
-        part.write_bytes(pickle.dumps(self.mock._orders))
+        self.mock.save(part)
         part.replace(kept)
         if request.method == "POST":
             self.die_if(UNANSWERED)
@@ -95,6 +96,7 @@ class Desk(Shared):
 def program(name: str, *args: str) -> list[str]:
     code = (
         f"import sys; sys.path.insert(0, {str(ROOT)!r}); "
+        f"from tests.python import venue_double; venue_double.serve_all(); "
         f"from tests.api import test_live_supervisor as t; sys.exit(t.{name}(*sys.argv[1:]))"
     )
     return [sys.executable, "-c", code, *args]
@@ -113,8 +115,7 @@ def runner(key: str) -> int:
     ConnectorService.submit = submitted  # type: ignore[method-assign]
     comeback = os.environ.get(live_process.MARK) == live_process.COMEBACK
     if comeback and (desk.home / REPEATS).exists():  # the planted mistake
-        url, content = pickle.loads((desk.home / "last").read_bytes())  # noqa: S301
-        desk.handler(httpx.Request("POST", url, content=content))
+        desk.handler(httpx.Request("POST", **json.loads((desk.home / "last.json").read_text())))
     return live_process.main([key], connect=desk.service, clock=desk.clock)
 
 

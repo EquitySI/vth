@@ -2,10 +2,9 @@
 
 This module is **data and one abstract base**: it imports nothing from a venue distribution, so
 the ``install`` hint of ``CONNECTOR_ENVIRONMENT_UNAVAILABLE`` still names the package that is not
-installed (Spec 34, section 5). A venue's own modules live under this package
-(``<venue>/wire.py``, ``<venue>/base.py``, ``<venue>/sandbox.py``). ``<venue>/sandbox.py`` is the
-connector ``<venue>-sandbox``; the live connector ``<venue>`` lives in the external distribution
-and imports only the public connector API (section 12.1).
+installed (Spec 34, section 5). Core holds no wire code of a venue: every venue connector, the
+sandbox ones and the live ones, is a plugin that imports only the public connector API, which this
+module is part of (section 12.1).
 """
 
 from __future__ import annotations
@@ -31,7 +30,7 @@ __all__ = [
 #:
 #: A lookup, never an import: ``details.install`` and the ``connectors list`` row of a live
 #: connector name a package that need not be installed. The values are fixed in core so a review
-#: can read them in one place. A venue's sandbox connector ships in core.
+#: can read them in one place. The package of a sandbox connector is in ``demo_guard.ORDER_ROWS``.
 KNOWN_LIVE: dict[str, str] = {
     "binance": "vector-trading-connectors",
     "okx": "vector-trading-connectors",
@@ -69,11 +68,15 @@ SEALED_PREFIXES: tuple[str, ...] = ("parse_",)
 def install_for(connector_id: str, environment: Environment | str) -> str | None:
     """The distribution that ships ``(connector_id, environment)``, or ``None``.
 
-    Only a live connector has one: every sandbox connector ships with core.
+    A live connector has the one of ``KNOWN_LIVE``, a sandbox connector the one of its row in the
+    order table. The import is deferred because ``demo_guard`` is a layer above this data.
     """
-    if str(environment) != str(Environment.LIVE):
-        return None
-    return KNOWN_LIVE.get(connector_id)
+    if str(environment) == str(Environment.LIVE):
+        return KNOWN_LIVE.get(connector_id)
+    from vector_trading.connectors.demo_guard import ORDER_ROWS
+
+    row = ORDER_ROWS.get(connector_id)
+    return row.package if row is not None and row.environment is Environment.SANDBOX else None
 
 
 class VenueBase(Connector):

@@ -744,6 +744,7 @@ def test_a_killed_session_leaves_an_order_that_the_list_shows(
     """The process of a session dies while the venue holds its third order: two have a row in the
     audit. ``vth connectors orders`` then names the third, and a comeback settles it."""
     monkeypatch.delenv("VT_HOME", raising=False)
+    sessions.venue_double.serve(monkeypatch, *sessions.VENUES.values())
     world = sessions.World(tmp_path / "home")
     sessions.want(world)
     child = multiprocessing.get_context("spawn").Process(
@@ -753,7 +754,7 @@ def test_a_killed_session_leaves_an_order_that_the_list_shows(
     child.join(60)
     assert child.exitcode == -signal.SIGKILL
     kept = pickle.loads((world.home / "venue").read_bytes())  # noqa: S301 - this test wrote it
-    world.mock._orders, world.mock.requests, world.bars, world.now = kept
+    world.mock.orders, world.mock.requests, world.bars, world.now = kept
     world.on_request = lambda request: asked.append(request.method)
     asked: list[str] = []
     line = sessions.the_command_line(world, monkeypatch)

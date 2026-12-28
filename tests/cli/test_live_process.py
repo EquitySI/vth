@@ -35,6 +35,7 @@ from tests.cli.test_live_session import (  # noqa: F401 - _clean is a fixture of
     _clean,
     a_world,
 )
+from tests.python.venue_double import write_site
 from vector_trading import _core
 from vector_trading.connectors.service import AccountRef
 from vector_trading.errors import CancelledError, ConfigError
@@ -86,6 +87,7 @@ class Shared(World):
 def program(name: str, *args: str) -> list[str]:
     code = (
         f"import sys; sys.path.insert(0, {str(ROOT)!r}); "
+        f"from tests.python import venue_double; venue_double.serve_all(); "
         f"from tests.cli import test_live_process as t; sys.exit(t.{name}(*sys.argv[1:]))"
     )
     return [sys.executable, "-c", code, *args]
@@ -417,9 +419,14 @@ def test_two_starts_at_once_give_one_session(world: Shared) -> None:
 
 
 @posix
-def test_the_real_command_line_starts_a_process_that_a_signal_ends(world: Shared) -> None:
+def test_the_real_command_line_starts_a_process_that_a_signal_ends(
+    world: Shared, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """``vth live start`` as a person types it: nothing is injected. No bar comes, so no venue is
     called. SIGTERM ends the runner and leaves the request; ``live status`` says so."""
+    wire = tmp_path / "wire.txt"
+    path = write_site(tmp_path / "site", tmp_path / "book", wire, "binance-demo")
+    monkeypatch.setenv("PYTHONPATH", path)
 
     def vth(*args: str) -> Any:
         env = {**os.environ, "VT_HOME": str(world.home), "VT_BOT_ID": ""}
@@ -449,6 +456,7 @@ def test_the_real_command_line_starts_a_process_that_a_signal_ends(world: Shared
     log = live_process.log_path(world.home, REF)
     assert stat.S_IMODE(log.stat().st_mode) == 0o600
     assert "a signal ended the process; the request stays" in log.read_text()
+    assert not wire.exists()
 
 
 # -- a start that fails ----------------------------------------------------------------------------

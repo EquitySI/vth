@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of a used-up DNSE limit (FINAL-53), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506) |
 | **Code** | `logic.json`, `crates/vt-core/logic.json`, `crates/vt-core/tests/logic_*.rs`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [33 Live connectors](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -163,14 +163,8 @@ while the write is on its way, and a change between the scope's check and a read
 
 ### 3.5 A used-up limit of DNSE
 
-| ID | Rule |
-|---|---|
-| `DNS-R1` | An order or a cancel that DNSE refuses for a limit (HTTP 429, or HTTP 403 with code `OA-401`) is requested exactly once: neither the connector nor the service sends it again, and a further submit of the same id sends nothing |
-| `DNS-R2` | The trading token is kept after every answer of a limit and is used by the next order without a new OTP. An order or a cancel that DNSE refuses with HTTP 401, or with HTTP 403 and another code or none, drops it, and nothing is sent until the `otp` step is done again |
-| `DNS-R3` | A failed answer of DNSE is the rate-limit error exactly for HTTP 429 and for HTTP 403 with code `OA-401`, whatever the request was. HTTP 401, and HTTP 403 with another code or none, stay a refused key |
-
-The tests are in `tests/logic/test_dnse_limit_rules.py`, on the repository's DNSE mock. Not covered: what
-DNSE itself does with an order it refuses for a limit.
+`DNS-R1` to `DNS-R3` were rules of the DNSE connector. It is a plugin
+([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 13), so core holds neither the code nor the rules.
 
 ### 3.6 Who may order
 
@@ -214,16 +208,15 @@ then the saved answers or runs fail, on purpose. Cases marked `xfail` lose their
 |---|---|
 | `LIV-R11` | `not_at_venue` needs two answers "no such order", the first at least 90 s after the send journal line and the second at least 10 s after the first. An error is not an answer. |
 | `LIV-R12` | Settling sends GET requests only. |
-| `LIV-R13` | A venue that keeps no client id is asked by content (symbol, side, quantity, price, not older than the send): 1 match is the order, 0 is "no such order", 2 or more is `unclear`. |
 
 The code is that of [Spec 33](33_LIVE_CONNECTORS.md) sections 5.3 and 14.9; the tests are in
 `tests/logic/test_live_settle_rules.py`. LIV-R11 runs drawn stories: orders of any age, answers and errors
 in any order, reads that take time, and a clock that jumps ahead or back, over up to three calls. The
 time that really passed is kept beside the clock, and the 10 s must hold for both. LIV-R12 runs the real
-service and the real connector of each demo venue over the repository's mocks, with every request
-recorded: each kind of wrong answer, for an order that is there and one that is not. LIV-R13 is a table,
-in every order of the book. Not covered: a real venue, whether 90 s are enough for DNSE, and equal orders
-of another program, which the rule takes for ours.
+service and the a connector of a made-up venue over its mock, with every request
+recorded: each kind of wrong answer, for an order that is there and one that is not. How a connector finds
+an order at a venue that keeps no client id is the matter of its plugin. Not covered: a real venue, and
+whether 90 s are enough for one.
 
 ### 3.9 A fill and the id of its order
 
@@ -381,7 +374,7 @@ Not covered:
 
 The code is `_hold`, `_account_lock`, `_recheck_at_send` and `_reserve` of `service.py`, `send_journal.py` and the
 file lock (`document_lock.py`, `services/bots/_lock.py`). What becomes of an id that answers `ORDER_UNKNOWN` is
-LIV-R11 to LIV-R13 (section 3.8); that a session hands an id over once is LIV-R14 (section 3.11).
+LIV-R11 and LIV-R12 (section 3.8); that a session hands an id over once is LIV-R14 (section 3.11).
 
 What the rules mean here:
 
@@ -443,6 +436,27 @@ The code is `_claim_problem`, `_read_group` and `needs_login` of `services/sourc
 
 The code is `connectors/stream.py` and the reads it asks for ([Spec 33](33_LIVE_CONNECTORS.md) section 14.12). The
 rules are tested in `tests/logic/test_stream_rules.py`.
+
+### 3.16 A home whose connectors became plugins
+
+| ID | Rule |
+|---|---|
+| `REM-R1` | Without its plugin a connector sends nothing |
+| `REM-R2` | The change writes nothing into an existing home |
+| `REM-R3` | A `client_order_id` that was sent before the change is not sent after it |
+| `REM-R4` | A halted account stays halted |
+| `REM-R5` | A fill that was read before the change is counted once after it |
+| `REM-R6` | An id of the order table is served by the package of its row or by nobody |
+| `REM-R7` | The limits of a day count the orders sent before the change on the same day |
+
+"The change" is the version in which the venue connectors left the core
+([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 13). The rules are tested in
+`tests/logic/test_connector_move_rules.py` with the real service, journals and halt file, and a made-up
+venue whose requests are counted. Before the change its class is served as the core's, after it as the
+plugin's. REM-R3, REM-R5 and REM-R7 draw their orders, fills, times and limits; REM-R6 is a table of every id
+of the order table and every kind of owner of a class, one named by `VT_CONNECTORS` included. A home that the last version with venue code really
+wrote is opened by `tests/python/test_core_without_venues.py`. Not covered: a real venue, and what a plugin
+itself does with an order.
 
 ## 4. The gate
 

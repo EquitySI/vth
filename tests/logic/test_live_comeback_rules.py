@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from python.venue_double import CLASSES, serve
 
 from logic import comeback_world, live_world
 from logic.comeback_world import Comeback, Home, Line, Tale, a_home, told_tale
@@ -34,6 +35,13 @@ Step = tuple[Any, ...]
 MINUTES = 60.0
 #: The numbers of Spec 33 section 14.9, in seconds. They are written here and not read from the code.
 TICK, PAUSES, CRASHES, COME_UP = 5.0, (15.0, 30.0, 60.0, 120.0), 5, 60.0
+
+
+@pytest.fixture(autouse=True)
+def installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The connectors of the demo hosts, as their installed packages."""
+    serve(monkeypatch, *CLASSES.values())
+
 
 # -- LIV-R17: when a session comes back ------------------------------------------------------------
 

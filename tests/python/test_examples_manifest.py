@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+import venue_double
 
 from vector_trading.connectors.demo_guard import DEMO_ENDPOINTS
 from vector_trading.connectors.models import SECRET_MASK
@@ -139,12 +140,15 @@ def test_the_runs_of_the_manifest_pass(document: dict[str, Any]) -> None:
             manifests.check_args(run["args"])
 
 
-#: The demo connectors that the core ships: a plugin brings the other one, with its fields.
-SHIPPED = sorted(set(DEMO_ENDPOINTS) - {"dnse-lightspeed-api-v2-sandbox"})
+#: The demo connectors with a stand-in for their plugin.
+DEMO = sorted(set(DEMO_ENDPOINTS) & set(venue_double.CLASSES))
 
 
-@pytest.mark.parametrize("venue", SHIPPED)
-def test_a_field_says_whether_it_is_set_and_never_its_value(venue: str) -> None:
+@pytest.mark.parametrize("venue", DEMO)
+def test_a_field_says_whether_it_is_set_and_never_its_value(
+    venue: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    venue_double.serve(monkeypatch, venue_double.CLASSES[venue])
     fields = manifests.account_fields(venue, {})
     assert fields
     assert all(field["set"] is False and field["value"] == SECRET_MASK for field in fields)

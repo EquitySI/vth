@@ -41,6 +41,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NamedTuple, NoReturn
 
+from python.venue_double import serve_all
+
 from vector_trading.connectors import demo_guard, registry
 from vector_trading.connectors.credentials import AccountDocument
 from vector_trading.connectors.errors import (
@@ -632,4 +634,5 @@ def main(folder: Path) -> None:
 
 
 if __name__ == "__main__":
+    serve_all()
     main(Path(sys.argv[1]))

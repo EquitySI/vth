@@ -19,6 +19,7 @@ from typing import Any, ClassVar
 
 import httpx
 import pytest
+import venue_double
 
 from vector_trading.connectors import account_files, trail
 from vector_trading.connectors.credentials import AccountDocument, FileStore
@@ -641,7 +642,10 @@ async def test_files_of_no_account_stay_and_block_adding_that_name(tmp_path: Pat
     assert svc.store.load("fake", "main") is not None
 
 
-def test_a_sandbox_account_stays_halted_after_the_move(tmp_path: Path) -> None:
+def test_a_sandbox_account_stays_halted_after_the_move(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    venue_double.serve(monkeypatch, venue_double.CLASSES["bybit-sandbox"])
     home = tmp_path / "home"
     root = home / "connectors"
     target = "bybit-sandbox:Desk-1"

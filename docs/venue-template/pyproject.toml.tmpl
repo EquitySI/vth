@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+# The id is <owner>.<slug>: your GitHub login, lower case, and the plugin's slug (Spec 41 section 5).
+[project]
+name = "{{owner}}.{{connector_id}}"
+version = "{{version}}"
+description = {{description}}
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
+
+[project.entry-points."vector_trading.connectors"]
+{{connector_id}} = "{{module}}.connector:{{half_class}}"
+
+# The manifest `vth plugins install` shows before it installs (Spec 41 section 5).
+[tool.vth]
+kind = "connector"
+contract_revision = 2
+hosts = [{{plugin_hosts}}]
+sends = "Signed order, cancel, balance and fill requests with the account's API key (symbols, sizes, prices, order ids) to {{name}}."
+credentials = ["API_KEY", "API_SECRET"]
+
+# vth/ and vth/community_<owner>/ are implicit namespace packages: no __init__.py in them.
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["{{module}}*"]
+
+[tool.setuptools.package-data]
+"*" = ["fixtures/*.json", "NOTES.md"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra --strict-markers"

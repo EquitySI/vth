@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Render a venue skeleton from ``docs/venue-template`` for one of the three modes.
+"""Render the plugin folders of a new venue from ``docs/venue-template``.
 
-Spec 34, section 7. One input (``venue.toml``) describes what both halves share; the mode is a
-render flag, never a second copy:
+Spec 34, section 7. vth holds no connector of a venue: each one is a plugin, and the output has the
+layout of the community repository, ``connector/<owner>/<connector id>/`` with ``pyproject.toml``,
+``src/`` and ``tests/``. One input (``venue.toml``) describes the venue; the mode is a render flag:
 
-- ``sandbox``: the core half — ``wire.py``, ``base.py``, ``sandbox.py``, ``testing.py``.
-- ``live``: the external, LIVE-only half as one self-contained ``client.py`` that imports only
-  the public ``vector_trading.connectors`` API (the SSI shape).
-- ``both``: the core half under ``core/`` and the external live half under ``external/``.
+- ``sandbox``: the plugin of ``<venue>-sandbox``, which serves ``SANDBOX``.
+- ``live``: the plugin of ``<venue>``, which serves ``LIVE``.
+- ``both``: the two folders, each with the same ``_<venue>/`` folder: the signing, the parsers, the
+  flow and the stand-in for the tests.
 
-The output is deterministic: a second render of the same input is byte-identical (files are
-written in sorted order, with no timestamps or absolute paths).
+``--out`` is the root of a checkout of that repository. Its own ``make new`` writes the other files of
+a plugin (the README, the licence, the Makefile); run it first. The renderer refuses to write inside
+the ``vector_trading`` package. The output is deterministic: a second render of the same input is
+byte-identical (files are written in sorted order, with no timestamps or absolute paths).
 """
 
 from __future__ import annotations
@@ -25,15 +28,21 @@ from typing import Any
 MODES = ("sandbox", "live", "both")
 DEFAULT_TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "docs" / "venue-template"
 PLACEHOLDER = re.compile(r"\{\{([a-z0-9_]+)\}\}")
-CORE = frozenset({"core"})
-LIVE = frozenset({"live"})
-WHOLE = LIVE | {"whole"}
-EXTERN = LIVE | {"extern"}
-FEATURES = frozenset({"core", "live", "whole", "extern"})
+FEATURES = frozenset({"sandbox", "live"})
+DEFAULT_OWNER = "your-login"
 _ID = re.compile(r"^[a-z0-9-]+$")
-_FUTURE = "from __future__ import annotations\n"
 
-TEMPLATES = ("wire.py.tmpl", "base.py.tmpl", "half.py.tmpl", "testing.py.tmpl", "NOTES.md.tmpl")
+#: Where each template goes in the plugin's folder; ``{package}`` is its Python package and
+#: ``{venue}`` the folder with the code that both connectors of the venue share.
+LAYOUT = {
+    "pyproject.toml.tmpl": "pyproject.toml",
+    "half.py.tmpl": "{package}/connector.py",
+    "wire.py.tmpl": "{package}/{venue}/wire.py",
+    "base.py.tmpl": "{package}/{venue}/base.py",
+    "testing.py.tmpl": "{package}/{venue}/testing.py",
+    "NOTES.md.tmpl": "{package}/{venue}/NOTES.md",
+    "test_contract.py.tmpl": "tests/test_contract.py",
+}
 
 
 class RenderError(Exception):
@@ -113,14 +122,13 @@ def _validate(manifest: dict[str, Any], mode: str) -> None:
         raise RenderError(f'--mode {mode} needs "SANDBOX" in venue.toml environments.')
     if mode == "both" and not live_hosts:
         raise RenderError(
-            "--mode both needs a non-empty hosts.LIVE: the external live half resolves a host. "
+            "--mode both needs a non-empty hosts.LIVE: the live connector resolves a host. "
             "Quote the table from the venue's documentation."
         )
-    if mode == "live":
-        if not live_hosts:
-            raise RenderError("--mode live needs a non-empty hosts.LIVE.")
-        if not isinstance(manifest["base_urls"].get("LIVE"), str):
-            raise RenderError("--mode live needs base_urls.LIVE.")
+    if mode == "live" and not live_hosts:
+        raise RenderError("--mode live needs a non-empty hosts.LIVE.")
+    if mode in ("live", "both") and not isinstance(manifest["base_urls"].get("LIVE"), str):
+        raise RenderError(f"--mode {mode} needs base_urls.LIVE.")
     if mode in ("sandbox", "both"):
         if not sandbox_hosts:
             raise RenderError("--mode sandbox needs a non-empty hosts.SANDBOX.")
@@ -139,31 +147,29 @@ def _validate(manifest: dict[str, Any], mode: str) -> None:
             )
 
 
-def _values(manifest: dict[str, Any], mode: str, half: str) -> dict[str, str]:
-    """Every placeholder for one rendered file; ``half`` is ``sandbox``, ``live`` or ``both``."""
+def _values(manifest: dict[str, Any], owner: str, environment: str) -> dict[str, str]:
+    """Every placeholder of the plugin that serves ``environment``."""
     venue_id = str(manifest["id"])
     cls = class_name(venue_id)
-    environment = "LIVE" if half == "live" else "SANDBOX"
+    connector_id = f"{venue_id}-sandbox" if environment == "SANDBOX" else venue_id
     capabilities = manifest["capabilities"]
     for key in ("markets", "order_types", "tifs"):
         if not isinstance(capabilities.get(key), list) or not capabilities[key]:
             raise RenderError(f"venue.toml: capabilities.{key} must be a non-empty list.")
     return {
-        "id": venue_id,
-        "class": cls,
+        "connector_id": connector_id,
+        "owner": owner,
+        "package": _package(venue_id),
+        "module": f"vth.community_{_package(owner)}.{_package(connector_id)}",
         "flow_class": f"{cls}Base",
         "half_class": f"{cls}{'Live' if environment == 'LIVE' else 'Sandbox'}",
         "name": str(manifest["name"]),
         "version": str(manifest.get("version", "0.1.0")),
         "description": _py_str(str(manifest.get("description", ""))),
-        "mode": mode,
         "environment": environment,
-        "config_environment": environment,
-        "test_suffix": "Live" if environment == "LIVE" else "Sandbox",
-        "half_module": "client" if environment == "LIVE" else "sandbox",
-        "mapping_target": _package(venue_id) + (".client" if environment == "LIVE" else ".wire"),
         "hosts_sandbox": _tuple(_hosts(manifest, "SANDBOX")),
         "hosts_live": _tuple(_hosts(manifest, "LIVE")),
+        "plugin_hosts": ", ".join(f'"{host}"' for host in _hosts(manifest, environment)),
         "markers": _markers({str(k): str(v) for k, v in manifest["markers"].items()}),
         "base_url": str(manifest["base_urls"].get(environment, "")),
         "markets": ", ".join(f'"{item}"' for item in capabilities["markets"]),
@@ -177,7 +183,6 @@ def _values(manifest: dict[str, Any], mode: str, half: str) -> dict[str, str]:
         "supports_quote": _bool(capabilities.get("supports_quote", False), "supports_quote"),
         "instrument_source": str(capabilities.get("instrument_source", "venue")),
         "capability_notes": str(capabilities.get("notes", "")).replace('"', "'"),
-        "wire_path": str(manifest.get("wire", {}).get("path", f"{venue_id}/wire.py")),
     }
 
 
@@ -193,8 +198,8 @@ def _bool(value: Any, key: str) -> str:
 def _conditionals(text: str, features: frozenset[str]) -> str:
     """Drop the lines of a ``# IF:<feature>`` / ``# ELSE:`` / ``# ENDIF`` block that do not apply.
 
-    Blocks may nest; the feature is the render context (``core`` or ``live``), not the mode, so a
-    template has one source for both sides.
+    Blocks may nest; the feature is the connector's environment (``sandbox`` or ``live``), not the
+    mode, so one template serves both.
     """
     output: list[str] = []
     stack: list[bool] = []
@@ -237,144 +242,54 @@ def _substitute(text: str, values: dict[str, str]) -> str:
     return PLACEHOLDER.sub(replace, text)
 
 
-def _render(
-    template_dir: Path,
-    name: str,
-    values: dict[str, str],
-    features: frozenset[str] = frozenset(),
-    *,
-    drop_future: bool = False,
-) -> str:
+def _render(template_dir: Path, name: str, values: dict[str, str]) -> str:
     path = template_dir / name
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as error:
         raise RenderError(f"cannot read template {path}: {error}") from None
-    rendered = _substitute(_conditionals(text, features), values)
-    if drop_future:
-        rendered = rendered.replace(_FUTURE, "")
-    return rendered
+    return _substitute(_conditionals(text, frozenset({values["environment"].lower()})), values)
 
 
-def _package(venue_id: str) -> str:
-    return venue_id.replace("-", "_")
+def _package(name: str) -> str:
+    return name.replace("-", "_")
 
 
-def _init_text(venue_id: str, mode: str) -> str:
-    """A package marker with no eager import: a broken module must not defeat the mutation test."""
-    return (
-        f'"""The rendered {venue_id} {mode} skeleton; see NOTES.md next to this file and '
-        f"venue.toml in the render root.\n\nEvery module is imported explicitly by the code "
-        f'that needs it.\n"""\n'
-    )
-
-
-def _file_list(files: list[str]) -> str:
-    return "\n".join(sorted(files))
-
-
-def _core_files(
-    template_dir: Path,
-    manifest: dict[str, Any],
-    mode: str,
-    prefix: str,
+def _plugin_files(
+    template_dir: Path, manifest: dict[str, Any], owner: str, environment: str
 ) -> dict[str, str]:
-    """The core half: wire, base, sandbox declaration, contract case and notes."""
-    values = _values(manifest, mode, "sandbox")
-    cls = values["class"]
-    values["half_base_import"] = f"from .base import {cls}Base"
-    base_values = {**values, "base_parent": "VenueBase", "base_markers": "MARKERS"}
-    values["mapping_target"] = f"{_package(str(manifest['id']))}.wire"
-    base_values["mapping_target"] = values["mapping_target"]
+    """The files of one plugin folder, relative to the repository's root.
+
+    A package marker holds no import: a broken module must fail the test that names the rule."""
+    values = _values(manifest, owner, environment)
+    root = f"connector/{owner}/{values['connector_id']}"
+    package = "src/" + values["module"].replace(".", "/")
+    venue = f"_{values['package']}"
     rendered = {
-        f"{prefix}wire.py": _render(template_dir, "wire.py.tmpl", values),
-        f"{prefix}base.py": _render(template_dir, "base.py.tmpl", base_values, CORE),
-        f"{prefix}sandbox.py": _render(template_dir, "half.py.tmpl", values),
-        f"{prefix}testing.py": _render(template_dir, "testing.py.tmpl", values, CORE),
+        f"{root}/{place.format(package=package, venue=venue)}": _render(template_dir, name, values)
+        for name, place in LAYOUT.items()
     }
-    notes_values = {
-        **values,
-        "file_list": _file_list(
-            ["__init__.py", "wire.py", "base.py", "sandbox.py", "testing.py", "NOTES.md"]
-        ),
-    }
-    rendered[f"{prefix}NOTES.md"] = _render(template_dir, "NOTES.md.tmpl", notes_values, CORE)
-    return rendered
-
-
-def _live_values(manifest: dict[str, Any], mode: str) -> dict[str, str]:
-    values = _values(manifest, mode, "live")
-    cls = values["class"]
-    values["half_base_import"] = (
-        f"from vector_trading.connectors.venues.{_package(values['id'])}.base import {cls}Base"
+    rendered[f"{root}/{package}/__init__.py"] = (
+        f'"""The connector ``{values["connector_id"]}``; its class is in ``connector.py``."""\n'
     )
-    return values
-
-
-def _live_package(
-    template_dir: Path,
-    manifest: dict[str, Any],
-    mode: str,
-) -> dict[str, str]:
-    """The external live half as one module importing the core base it inherits."""
-    values = _live_values(manifest, mode)
-    package = f"{_package(str(manifest['id']))}_live"
-    values["mapping_target"] = (
-        f"vector_trading.connectors.venues.{_package(str(manifest['id']))}.wire"
+    rendered[f"{root}/{package}/{venue}/__init__.py"] = (
+        f'"""What every connector of {values["name"]} shares; see ``NOTES.md``."""\n'
     )
-    rendered = {
-        f"external/{package}/client.py": _render(template_dir, "half.py.tmpl", values),
-        f"external/{package}/testing.py": _render(template_dir, "testing.py.tmpl", values, EXTERN),
-    }
-    notes_values = {
-        **values,
-        "file_list": _file_list(["__init__.py", "client.py", "testing.py", "NOTES.md"]),
-    }
-    rendered[f"external/{package}/NOTES.md"] = _render(
-        template_dir, "NOTES.md.tmpl", notes_values, EXTERN
-    )
-    rendered[f"external/{package}/__init__.py"] = _init_text(str(manifest["id"]), mode)
-    return rendered
-
-
-def _live_only_files(
-    template_dir: Path,
-    manifest: dict[str, Any],
-    mode: str,
-) -> dict[str, str]:
-    """One self-contained ``client.py``: wire mapping + flow + LIVE declaration (the SSI shape)."""
-    values = _live_values(manifest, mode)
-    package = _package(str(manifest["id"]))
-    values["half_base_import"] = ""
-    values["mapping_target"] = f"{package}.client"
-    base_values = {**values, "base_parent": "Connector", "base_markers": "{}"}
-    client = (
-        _render(template_dir, "wire.py.tmpl", values)
-        + "\n"
-        + _render(template_dir, "base.py.tmpl", base_values, frozenset(), drop_future=True)
-        + "\n"
-        + _render(template_dir, "half.py.tmpl", values, frozenset(), drop_future=True)
-    )
-    package = _package(str(manifest["id"]))
-    rendered = {
-        f"{package}/__init__.py": _init_text(str(manifest["id"]), mode),
-        f"{package}/client.py": client,
-        f"{package}/testing.py": _render(template_dir, "testing.py.tmpl", values, WHOLE),
-    }
-    notes_values = {
-        **values,
-        "file_list": _file_list(["__init__.py", "client.py", "testing.py", "NOTES.md"]),
-    }
-    rendered[f"{package}/NOTES.md"] = _render(template_dir, "NOTES.md.tmpl", notes_values, WHOLE)
     return rendered
 
 
 def _manifest_text(raw: str, source_id: str, venue_id: str) -> str:
     """The venue's own manifest in the output, with the rendered id (the one input, copied)."""
-    if source_id == venue_id:
-        return raw
-    text = raw.replace(f'id = "{source_id}"', f'id = "{venue_id}"', 1)
-    return text.replace(f'"{source_id}/', f'"{venue_id}/')
+    return raw.replace(f'id = "{source_id}"', f'id = "{venue_id}"', 1)
+
+
+def _in_core(out: Path) -> bool:
+    """Whether ``out`` is in a folder of the ``vector_trading`` package: no venue code goes there."""
+    folder = out.resolve()
+    return any(
+        path.name == "vector_trading" and (path / "connectors" / "registry.py").is_file()
+        for path in (folder, *folder.parents)
+    )
 
 
 def render(
@@ -382,6 +297,7 @@ def render(
     venue_id: str,
     out: Path,
     template_dir: Path = DEFAULT_TEMPLATE_DIR,
+    owner: str = DEFAULT_OWNER,
 ) -> dict[str, str]:
     """Render ``mode`` for ``venue_id`` into ``out``; return ``{relative path: text}``."""
     if mode not in MODES:
@@ -391,21 +307,27 @@ def render(
             f"venue id must be lowercase [a-z0-9-]+ starting with a letter (it becomes a class "
             f"name), got {venue_id!r}."
         )
+    if venue_id.endswith("-sandbox"):
+        raise RenderError("--venue takes the venue's own id; the mode adds '-sandbox'.")
+    if not _ID.match(owner) or not owner[0].isalnum():
+        raise RenderError(f"--owner must be a GitHub login in lower case, got {owner!r}.")
+    if _in_core(out):
+        raise RenderError(
+            "a venue's code is a plugin, never a part of vector_trading. Point --out at a checkout "
+            "of the community repository, or at an empty folder."
+        )
     manifest_path = template_dir / "venue.toml"
     manifest, raw = _manifest(manifest_path, venue_id)
     source_id = str(tomllib.loads(raw)["id"])
     _validate(manifest, mode)
-    package = _package(venue_id)
-    if mode == "sandbox":
-        files = _core_files(template_dir, manifest, mode, f"{package}/")
-        files[f"{package}/__init__.py"] = _init_text(venue_id, mode)
-    elif mode == "both":
-        files = _core_files(template_dir, manifest, mode, f"core/{package}/")
-        files[f"core/{package}/__init__.py"] = _init_text(venue_id, mode)
-        files.update(_live_package(template_dir, manifest, mode))
-    else:
-        files = _live_only_files(template_dir, manifest, mode)
-    files["venue.toml"] = _manifest_text(raw, source_id, venue_id)
+    served = {"sandbox": ("SANDBOX",), "live": ("LIVE",), "both": ("LIVE", "SANDBOX")}[mode]
+    text = _manifest_text(raw, source_id, venue_id)
+    files: dict[str, str] = {}
+    for environment in served:
+        found = _plugin_files(template_dir, manifest, owner, environment)
+        files |= found
+        root = next(iter(found)).rpartition("/")[0]  # the first file is the plugin's pyproject.toml
+        files[f"{root}/docs/venue.toml"] = text
     out.mkdir(parents=True, exist_ok=True)
     for name in sorted(files):
         target = out / name
@@ -417,8 +339,18 @@ def render(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--mode", required=True, choices=MODES)
-    parser.add_argument("--venue", required=True, help="the connector id to render")
-    parser.add_argument("--out", required=True, type=Path, help="the output directory")
+    parser.add_argument(
+        "--venue", required=True, help="the venue's id, which its live connector has"
+    )
+    parser.add_argument(
+        "--owner", default=DEFAULT_OWNER, help="your GitHub login, lower case: the plugin's owner"
+    )
+    parser.add_argument(
+        "--out",
+        required=True,
+        type=Path,
+        help="a checkout of the community repository, or an empty folder",
+    )
     parser.add_argument(
         "--template-dir",
         type=Path,
@@ -427,7 +359,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        files = render(args.mode, args.venue, args.out, args.template_dir)
+        files = render(args.mode, args.venue, args.out, args.template_dir, args.owner)
     except RenderError as error:
         print(f"render_venue_template: {error}", file=sys.stderr)
         return 2

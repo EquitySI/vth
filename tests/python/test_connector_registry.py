@@ -19,10 +19,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import pytest
-from order_double import InstalledPackage
+from order_double import InstalledPackage, install_official
 
 from vector_trading.connectors import registry, venues
 from vector_trading.connectors.base import CONTRACT_REVISION, MIN_CONTRACT_REVISION, Connector
+from vector_trading.connectors.demo_guard import ORDER_ROWS
 from vector_trading.connectors.errors import (
     ConnectorConfigError,
     ConnectorEnvironmentUnavailable,
@@ -46,9 +47,19 @@ VENUES = Path(venues.__file__).resolve()
 #: ``pip install``.
 LIVE_DISTRIBUTION = "vector-trading-connectors"
 
-#: Every distribution this project publishes: this repository's wheel (the core sandbox halves)
-#: and the connector wheel (the live halves). Literal on purpose, for the same reason.
+#: Every distribution this project publishes: this repository's wheel and the connector wheel (the
+#: live halves). Literal on purpose, for the same reason.
 PUBLISHED_DISTRIBUTIONS = frozenset({"vector-trading", "vector-trading-connectors"})
+
+
+#: The package that ships each sandbox connector, written out for the same reason.
+PACKAGE_OF = {
+    "binance-demo": "equitysi.binance-demo",
+    "binance-sandbox": "equitysi.binance-demo",
+    "bybit-sandbox": "equitysi.bybit-sandbox",
+    "dnse-sandbox": "equitysi.dnse-sandbox",
+    "okx-sandbox": "equitysi.okx-sandbox",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -229,14 +240,9 @@ def test_an_id_served_nowhere_is_not_found_not_environment_unavailable() -> None
         registry.resolve("nowhere", Environment.LIVE)
     assert caught.value.code == "CONNECTOR_NOT_FOUND"
     assert caught.value.details["known"] == [
-        "binance-demo",
-        "binance-sandbox",
-        "bybit-sandbox",
-        "dnse-sandbox",
         "fake",
         "fake-otp",
         "fake-shared",
-        "okx-sandbox",
     ]
     with pytest.raises(ConnectorNotFound):
         registry.get("nowhere")
@@ -349,7 +355,7 @@ def test_registration_accepts_an_id_that_says_its_environment(
 # ---------------------------------------------------------------------- accounts before the split
 
 
-def test_legacy_sandbox_is_a_fixed_table_of_the_four_core_venues() -> None:
+def test_legacy_sandbox_is_a_fixed_table_of_the_four_venues_core_had() -> None:
     assert dict(registry.LEGACY_SANDBOX) == {
         venue: f"{venue}-sandbox" for venue in ("binance", "bybit", "dnse", "okx")
     }
@@ -358,7 +364,13 @@ def test_legacy_sandbox_is_a_fixed_table_of_the_four_core_venues() -> None:
 
 
 @pytest.mark.parametrize("venue", ["binance", "bybit", "dnse", "okx"])
-def test_only_a_stored_sandbox_document_follows_the_alias(venue: str) -> None:
+def test_only_a_stored_sandbox_document_follows_the_alias(
+    venue: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    with pytest.raises(ConnectorEnvironmentUnavailable) as missing:
+        registry.resolve_account(venue, Environment.SANDBOX)
+    assert missing.value.details["install"] == PACKAGE_OF[f"{venue}-sandbox"]
+    install_official(monkeypatch, tmp_path, f"{venue}-sandbox")
     sandbox = registry.resolve(f"{venue}-sandbox", Environment.SANDBOX)
     old = registry.resolve_account(venue, Environment.SANDBOX)
     assert old.id == venue
@@ -401,21 +413,16 @@ def test_fill_rules_follow_the_venue_and_nothing_else() -> None:
 # ---------------------------------------------------------------------- halves
 
 
-def test_describe_all_keeps_the_three_fakes_and_adds_core_halves() -> None:
+def test_describe_all_lists_the_three_fakes_and_the_live_connectors_to_install() -> None:
     rows = registry.describe_all()
     assert [row["id"] for row in rows] == [
         "binance",
-        "binance-demo",
-        "binance-sandbox",
         "bybit",
-        "bybit-sandbox",
         "dnse",
-        "dnse-sandbox",
         "fake",
         "fake-otp",
         "fake-shared",
         "okx",
-        "okx-sandbox",
         "ssi",
     ]
     assert len({tuple(sorted(item)) for item in rows}) == 1, "every row has the same keys"
@@ -557,6 +564,9 @@ def test_known_live_is_data_and_the_install_hint_imports_nothing() -> None:
     assert venues.install_for("ssi", Environment.LIVE) == LIVE_DISTRIBUTION
     if importlib.util.find_spec("vector_trading_connectors") is None:
         assert LIVE_DISTRIBUTION in str(error)
+    for connector_id, package in PACKAGE_OF.items():
+        assert venues.install_for(connector_id, Environment.SANDBOX) == package
+        assert venues.install_for(connector_id, Environment.LIVE) is None
 
 
 def test_known_live_names_only_published_distributions() -> None:
@@ -606,7 +616,8 @@ def test_doctor_names_the_module_that_serves_each_environment(tmp_path: Path) ->
 
 def _base(connector_id: str) -> str:
     """A fake with the one environment that the id names."""
-    return "order_double:" + ("DemoVenue" if connector_id.endswith("-sandbox") else "LiveVenue")
+    demo = connector_id.endswith("-sandbox") or connector_id == "binance-demo"
+    return "order_double:" + ("DemoVenue" if demo else "LiveVenue")
 
 
 def _install(
@@ -655,7 +666,7 @@ def test_a_plugin_that_cannot_load_is_listed_and_the_others_serve(
     assert _served() == {"one": one.module, "three": three.module}
     assert list(_lost()) == ["a.two"]
     rows = {row["id"]: row for row in registry.describe_all()}
-    assert {"one", "three", "fake", "binance-demo"} <= set(rows) and "two" not in rows
+    assert {"one", "three", "fake"} <= set(rows) and "two" not in rows
     lost = rows["a.two:two"]
     assert (lost["installed"], lost["install"]) == (False, "a.two")
     assert lost["error"].startswith(("ImportError", "SystemExit", "RuntimeError"))
@@ -687,20 +698,57 @@ def test_an_id_of_the_order_table_belongs_to_the_package_of_its_row(
     assert after == before
 
 
-def test_the_package_of_the_row_takes_the_place_of_the_cores_class(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("connector_id", sorted(PACKAGE_OF))
+def test_an_id_of_the_table_is_served_by_the_package_of_its_row_or_by_nobody(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, connector_id: str
 ) -> None:
-    key = ("dnse-sandbox", Environment.SANDBOX)
-    shipped = registry.discover()[key]
-    assert shipped.__module__.startswith("vector_trading.")
-    package = InstalledPackage(tmp_path / "site")
-    monkeypatch.syspath_prepend(str(package.site))
-    monkeypatch.setattr(registry, "_entry_points", lambda: [package.entry()])
+    key = (connector_id, Environment.SANDBOX)
+    assert key not in registry.discover()
+    with pytest.raises(ConnectorEnvironmentUnavailable) as missing:
+        registry.resolve(*key)
+    assert missing.value.details["install"] == PACKAGE_OF[connector_id]
+    assert PACKAGE_OF[connector_id] in str(missing.value)
+    assert registry.default_environment(connector_id) is Environment.SANDBOX
+
+    package = install_official(monkeypatch, tmp_path, connector_id)[connector_id]
     assert registry.discover()[key].__module__ == package.module
     assert registry.discover()[key].__module__ == package.module  # and again
     assert registry.broken() == []
     monkeypatch.setattr(registry, "_entry_points", lambda: [])
-    assert registry.discover()[key] is shipped
+    assert key not in registry.discover()
+
+
+@pytest.mark.parametrize(
+    ("version", "served"),
+    [("0.1.0", False), ("0.1.2", False), ("0.0.9", False), ("0.2.0", True), ("0.10.0", True),
+     ("1.0.0", True)],
+)  # fmt: skip
+def test_the_live_package_from_before_the_plugins_is_named_with_its_update(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str, served: bool
+) -> None:
+    """It imports venue code that core no longer has: it is never imported, and the other plugins
+    load."""
+    body = "" if served else "raise SystemExit('imported')"
+    live, other = _install(
+        monkeypatch, tmp_path, (LIVE_DISTRIBUTION, "binance", body), ("a.one", "one", "")
+    )
+    text = (live.info / "METADATA").read_text(encoding="utf-8")
+    (live.info / "METADATA").write_text(
+        text.replace("Version: 1.0.0", f"Version: {version}"), encoding="utf-8"
+    )
+    entries = [live.entry(), other.entry()]
+    monkeypatch.setattr(registry, "_entry_points", lambda: entries)
+    if served:
+        assert _served() == {"binance": live.module, "one": other.module}
+        assert _lost() == {}
+        return
+    assert _served() == {"one": other.module}
+    assert _lost() == {
+        LIVE_DISTRIBUTION: f"{LIVE_DISTRIBUTION} {version} needs 0.2.0 or later with this vth. "
+        "Run: vth plugins update equitysi/connectors"
+    }
+    rows = {row["id"]: row for row in registry.describe_all()}
+    assert (rows["binance"]["installed"], rows["binance"]["install"]) == (False, LIVE_DISTRIBUTION)
 
 
 def test_a_plugin_serves_only_what_its_entry_point_names(
@@ -714,3 +762,70 @@ def test_a_plugin_serves_only_what_its_entry_point_names(
     )
     (package,) = _install(monkeypatch, tmp_path, ("a.one", "one", body))
     assert _served() == {"one": package.module}
+
+
+# --------------------------------------------------------------- ``VT_CONNECTORS`` and the table
+
+
+def _setting(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, body: str) -> None:
+    """``VT_CONNECTORS`` names ``Venue`` of a module of this test."""
+    (tmp_path / f"{name}.py").write_text(body, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setenv("VT_CONNECTORS", f"{name}:Venue")
+
+
+def _venue_text(connector_id: str) -> str:
+    module, _, base = _base(connector_id).partition(":")
+    return (
+        f"from {module} import {base} as _Venue\n"
+        f"Venue = type('Venue', (_Venue,), {{'id': '{connector_id}', '__module__': __name__}})\n"
+    )
+
+
+def test_the_setting_registers_a_class_with_an_id_of_its_own(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _setting(monkeypatch, tmp_path, "setting_own_id", _venue_text("my-venue"))
+    assert _served() == {"my-venue": "setting_own_id"}
+
+
+@pytest.mark.parametrize("installed", [False, True])
+@pytest.mark.parametrize(
+    "connector_id", [name for name, row in ORDER_ROWS.items() if row.package is not None]
+)
+def test_the_setting_registers_no_id_of_the_order_table(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, connector_id: str, installed: bool
+) -> None:
+    package = str(ORDER_ROWS[connector_id].package)
+    plugins = _install(monkeypatch, tmp_path, *([(package, connector_id, "")] * installed))
+    name = "setting_" + connector_id.replace("-", "_")
+    _setting(monkeypatch, tmp_path, name, _venue_text(connector_id))
+    for _ in range(2):
+        with pytest.raises(ConnectorConfigError) as caught:
+            registry.discover()
+        assert f"'{connector_id}'" in str(caught.value)
+        assert f"only the package '{package}' serves it. Install that package" in str(caught.value)
+    monkeypatch.delenv("VT_CONNECTORS")
+    served = [(connector_id, plugin.module) for plugin in plugins]
+    assert list(_served().items()) == served
+
+
+def test_the_setting_registers_no_id_that_the_core_serves(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VT_CONNECTORS", "vector_trading.connectors.fake:FakeConnector")
+    with pytest.raises(ConnectorConfigError, match="'fake' is in the order table: vector-trading"):
+        registry.discover()
+
+
+@pytest.mark.parametrize("fails", ["", "raise RuntimeError('stop')\n"])
+def test_a_module_of_the_setting_that_registers_a_table_id_by_itself_leaves_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fails: str
+) -> None:
+    body = (
+        _venue_text("my-venue") + "from vector_trading.connectors import registry\n"
+        "registry.register(type('Extra', (Venue,), {'id': 'okx'}))\n" + fails
+    )
+    _setting(monkeypatch, tmp_path, f"setting_extra_{len(fails)}", body)
+    with pytest.raises(ConnectorConfigError):
+        registry.discover()
+    monkeypatch.delenv("VT_CONNECTORS")
+    assert _served() == {}

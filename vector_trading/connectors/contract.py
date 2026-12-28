@@ -20,7 +20,6 @@ import asyncio
 import contextlib
 import functools
 import importlib
-import importlib.util
 import inspect
 import json
 import logging
@@ -323,47 +322,11 @@ def _imported_modules(module_name: str, path: Path) -> set[str]:
     return names
 
 
-def _venue_files() -> dict[str, Path]:
-    """Every source file under ``vector_trading/connectors/venues``, imported or not."""
-    spec = importlib.util.find_spec("vector_trading.connectors.venues")
-    if spec is None or not spec.submodule_search_locations:
-        return {}
-    root = Path(next(iter(spec.submodule_search_locations)))
-    files: dict[str, Path] = {}
-    for path in sorted(root.rglob("*.py")):
-        parts = list(path.relative_to(root).with_suffix("").parts)
-        if parts and parts[-1] == "__init__":
-            parts.pop()
-        module = ".".join(["vector_trading", "connectors", "venues", *parts])
-        files[module] = path
-    return files
-
-
-_CORE_VENUES = "vector_trading.connectors.venues."
-
-
-def _venue_prefix(cls: type[Connector]) -> str | None:
-    """The core venue package of ``cls``, from its MRO (``...venues.binance``).
-
-    A sandbox half's own module names it; an external live half reaches it through the core base
-    it inherits. A whole connector with no core base (the fakes, a standalone package) has none.
-    """
-    for base in cls.__mro__:
-        module = getattr(base, "__module__", "") or ""
-        if not module.startswith(_CORE_VENUES):
-            continue
-        venue = module[len(_CORE_VENUES) :].partition(".")[0]
-        if venue:
-            return f"{_CORE_VENUES}{venue}"
-    return None
-
-
 def _own_files(cls: type[Connector]) -> dict[str, Path]:
     """Every source file of the folder an external connector's own package lives in.
 
-    A plugin with its own wire code is read there as a core venue is read in its folder: each
-    file, imported or not, but the module of another venue's connector. A class of core, or of a
-    single module, has no folder of its own.
+    Each file is read, imported or not, but the module of another venue's connector. A class of
+    core, or of a single module, has no folder of its own.
     """
     module = cls.__module__
     path = _module_source(module)
@@ -389,34 +352,18 @@ def _own_files(cls: type[Connector]) -> dict[str, Path]:
     return files
 
 
-def _in_venue(module: str, prefix: str) -> bool:
-    return module == prefix or module.startswith(prefix + ".")
-
-
 def _sources_for(cls: type[Connector]) -> dict[str, Path]:
-    """Module name -> source file: the class's import graph, its venue and its own halves.
+    """Module name -> source file: the class's import graph and the files of its own folder.
 
-    Only the class's **own** venue package and registered halves of that same venue are merged
-    in. Merging every venue made the same ``sign``/``HOSTS``/``map_status`` in two unrelated
-    venues look like a duplicate; two venues never share a mapping, so the scan is per venue. An
-    external connector also scans every file of its own folder (``_own_files``); one with no core
-    base reads nothing of a core venue, so two unrelated venues cannot collide either.
+    The scan is per class, never over every venue: the same ``sign``/``HOSTS``/``map_status`` in
+    two unrelated venues is two mappings, not a duplicate.
     """
     packages = {cls.__module__.partition(".")[0], "vector_trading"}
-    prefix = _venue_prefix(cls)
-    names = {base.__module__ for base in cls.__mro__}
-    if prefix is not None:
-        for candidate in registry.discover().values():
-            if _in_venue(candidate.__module__, prefix):
-                names.add(candidate.__module__)
     sources: dict[str, Path] = {}
-    for name in sorted(names):
+    for name in sorted({base.__module__ for base in cls.__mro__}):
         path = _module_source(name)
         if path is not None:
             sources[name] = path
-    for name, path in _venue_files().items():
-        if prefix is not None and _in_venue(name, prefix):
-            sources.setdefault(name, path)
     for name, path in _own_files(cls).items():
         sources.setdefault(name, path)
     pending = list(sources)
@@ -424,12 +371,6 @@ def _sources_for(cls: type[Connector]) -> dict[str, Path]:
         name = pending.pop()
         for imported in sorted(_imported_modules(name, sources[name])):
             if imported in sources or not _in_scope(imported, packages):
-                continue
-            # ``registry`` imports every built-in half inside ``_builtins``; following those
-            # edges would pull another venue's mapping back into the scan.
-            if imported.startswith(_CORE_VENUES) and (
-                prefix is None or not _in_venue(imported, prefix)
-            ):
                 continue
             path = _module_source(imported)
             if path is not None:
@@ -441,9 +382,8 @@ def _sources_for(cls: type[Connector]) -> dict[str, Path]:
 def assert_single_source(cls: type[Connector]) -> None:
     """Behaviour 27: every sealed name is defined in one module of the class's import graph.
 
-    The scan covers the class's import graph, every file of the class's own venue package (the
-    core's, and a plugin's own folder) and every installed half of that same venue, so a second
-    copy is found whether it sits in a subclass, a sibling module or an installed distribution.
+    The scan covers the class's import graph and every file of its plugin's own folder, so a second
+    copy is found whether it sits in a subclass or a sibling module.
     Another venue's ``wire.py`` is a different mapping, not a copy, and is not scanned. A
     connector with no mapping (the fakes) defines none of the sealed names and passes: the rule
     forbids a second copy, not a missing one. ``sign``, every ``parse_*``, ``map_status``,

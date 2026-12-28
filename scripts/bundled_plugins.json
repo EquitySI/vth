@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "id": "equitysi/dnse-sandbox",
+    "version": "2.0.1",
+    "commit": "1a7beaf0854e250c1b0e9ebd97f52f432b71e88e"
+  },
+  {
+    "id": "equitysi/binance-demo",
+    "version": "0.1.0",
+    "commit": "effd4b284edb5ffa1bf4111c0af71c97a664c4d0"
+  }
+]

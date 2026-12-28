@@ -465,8 +465,13 @@ def test_a_process_that_dies_at_any_step_keeps_every_rule(base: str) -> None:
 # -- the world is like the real one ----------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    real.venue_double.serve(monkeypatch, *real.VENUES.values())
+
+
 def _real(what: str, home: Path) -> tuple[ConnectorError | None, int, int]:
-    """One order through the real connector service on the repository's mock of a venue."""
+    """One order through the real connector service on the stand-in venue."""
     world = real.World(home)
     handler = world.handler
 
@@ -477,7 +482,7 @@ def _real(what: str, home: Path) -> tuple[ConnectorError | None, int, int]:
             handler(request)
         if what in ("no answer", "lost"):
             raise httpx.ReadTimeout("no answer")
-        return httpx.Response(401, json={"code": -2015, "msg": "Invalid API-key"})
+        return httpx.Response(401, json={"code": "BAD_KEY"})
 
     world.handler = venue  # type: ignore[method-assign]
     if what == "rejected":
@@ -542,10 +547,6 @@ def test_the_real_decision_drops_the_rest_of_its_bar(
         live_world.data_service.write_parquet_atomic(frame, path)
 
     def venue(request: httpx.Request) -> httpx.Response:
-        if "ticker" in request.url.path:  # the mock has a price of the first symbol only
-            name = request.url.params["symbol"]
-            first = httpx.Request("GET", request.url.copy_set_param("symbol", TWO[0]))
-            return httpx.Response(200, json={**handler(first).json(), "symbol": name})
         answer = handler(request)
         if request.method == "POST" and len(world.sends()) == 1:
             raise httpx.ReadTimeout("no answer")

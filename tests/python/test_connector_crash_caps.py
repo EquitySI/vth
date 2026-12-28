@@ -120,7 +120,7 @@ def test_a_booked_order_without_an_audit_row_counts_its_value_in_max_notional_pe
     assert submit_at(home, book, order("c2")) == "ORDER_CONSTRAINT"
     cheaper = {**order("c3"), "limit_price": "800000"}
     assert submit_at(home, book, cheaper) == "sent"
-    assert [item["price"] for item in received(book)] == [1000000, 800000]
+    assert [item["limit_price"] for item in received(book)] == ["1000000", "800000"]
 
 
 @pytest.mark.parametrize("kill_at", AFTER_BOOKING)

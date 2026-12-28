@@ -63,7 +63,7 @@ def _provides(dist: metadata.Distribution, tops: frozenset[str]) -> set[str]:
 
 def _packages_of(rows: Iterable[Mapping[str, Any]]) -> dict[str, list[str]]:
     """``metadata.packages_distributions()`` for the top-level packages of the connectors in
-    ``rows``. Core needs none, so no package is read while every connector is core's; the answer
+    ``rows``. Core needs none, so no package is read while no plugin serves one; the answer
     is read anew each time, so an install or a removal shows at once."""
     tops = frozenset(m.split(".", 1)[0] for row in rows for m in _modules(row) if m) - {_CORE}
     found: dict[str, list[str]] = {}

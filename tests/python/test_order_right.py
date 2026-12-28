@@ -6,7 +6,6 @@ Every test uses fake values and a recording transport; an opened socket fails th
 from __future__ import annotations
 
 import ast
-import importlib
 import json
 from dataclasses import replace
 from decimal import Decimal
@@ -20,6 +19,7 @@ from order_double import (
     T0,
     OrderDouble,
     Recording,
+    install_official,
     no_sockets,
     order,
     order_double,
@@ -29,11 +29,10 @@ from order_double import (
 
 from vector_trading.connectors import demo_guard, install_proof, registry, trail
 from vector_trading.connectors.credentials import AccountDocument, MemoryStore
-from vector_trading.connectors.errors import AccountHalted, ConnectorConfigError, ConnectorError
+from vector_trading.connectors.errors import AccountHalted, ConnectorError
 from vector_trading.connectors.fake import FakeConnector
-from vector_trading.connectors.models import ConnectorConfig, Environment
+from vector_trading.connectors.models import Environment
 from vector_trading.connectors.service import ConnectorService, _order_request
-from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
 
 
 @pytest.fixture(autouse=True)
@@ -508,8 +507,11 @@ async def test_a_live_class_without_its_own_refusal_is_refused_under_another_id(
 async def test_an_official_sandbox_class_at_another_url_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, call: str, url: str
 ) -> None:
-    """The core's own class, proved by identity: its URL is still compared."""
-    monkeypatch.setattr(DnseSandbox, "base_urls", {SANDBOX: url})
+    """The class of the row's package, proved by its install: its URL is still compared."""
+    install_official(monkeypatch, tmp_path, "dnse-sandbox")
+    official = registry.discover()[("dnse-sandbox", SANDBOX)]
+    assert demo_guard.proof_problem("dnse-sandbox", official) is None
+    monkeypatch.setattr(official, "base_urls", {SANDBOX: url})
     network = Recording()
     store = MemoryStore()
     store.save(row_account("dnse-sandbox"))
@@ -517,7 +519,7 @@ async def test_an_official_sandbox_class_at_another_url_is_refused(
         tmp_path,
         store=store,
         clock=lambda: T0,
-        connectors={"dnse-sandbox": DnseSandbox},
+        connectors={"dnse-sandbox": official},
         demo_transport=network,
     ) as service:
         error = await refusal_of(make(service, call, "dnse-sandbox:main"))
@@ -599,22 +601,6 @@ async def test_an_account_that_gains_the_right_gets_a_client_that_may_send(tmp_p
         await _sign_in(service, target)
         await make(service, "submit", target)
     assert [method for method, _ in cls.network.writes] == ["POST"]
-
-
-@pytest.mark.parametrize(
-    "path",
-    ["binance.demo:BinanceDemo", "binance.sandbox:BinanceSandbox", "okx.sandbox:OkxSandbox",
-     "bybit.sandbox:BybitSandbox", "dnse.sandbox:DnseSandbox"],
-)  # fmt: skip
-@sync
-async def test_a_core_venue_opens_no_client_of_its_own(path: str) -> None:
-    module, _, name = path.partition(":")
-    cls = getattr(importlib.import_module(f"vector_trading.connectors.venues.{module}"), name)
-    fields = {spec.name: "placeholder" for spec in cls.fields}
-    config = ConnectorConfig(cls.id, "main", SANDBOX, fields=fields)
-    connector = cls(config, clock=lambda: T0)
-    with pytest.raises(ConnectorConfigError, match="HTTP client"):
-        await connector.connect()
 
 
 # ------------------------------------------------------------------------------- the test's seam

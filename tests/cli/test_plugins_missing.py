@@ -309,7 +309,7 @@ def example(shelf: packages.World, monkeypatch: pytest.MonkeyPatch) -> list[bool
     that notes whether the plugin was there when it began."""
     from vector_trading.services import examples_fund, examples_state
 
-    _missing_connector(monkeypatch, "binance-demo")
+    _no_plugins(monkeypatch)
     began: list[bool] = []
 
     def setup(settings: Any, _store: Any, **_options: Any) -> dict[str, Any]:
@@ -347,9 +347,8 @@ def test_an_example_setup_nobody_typed_installs_nothing_and_goes_on(
 # --------------------------------------------------------------------------- the message
 
 
-def _missing_connector(monkeypatch: pytest.MonkeyPatch, *gone: str) -> None:
-    kept = tuple(cls for cls in registry._builtins() if cls.id not in gone)
-    monkeypatch.setattr(registry, "_builtins", lambda: kept)
+def _no_plugins(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No connector package of this machine is installed."""
     monkeypatch.setattr(registry, "_entry_points", list)
     monkeypatch.setattr(registry, "_REGISTRY", {})
 
@@ -363,7 +362,7 @@ def _account(home: Path, connector: str, environment: Environment) -> None:
 def test_the_command_line_and_the_api_name_the_plugin_of_a_connector(
     vth: Vth, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _missing_connector(monkeypatch, "dnse-sandbox")
+    _no_plugins(monkeypatch)
     no_sockets(monkeypatch)
     home = tmp_path / "home"
     settings = load_settings({"VT_HOME": str(home)}).ensure()
@@ -430,7 +429,7 @@ def test_doctor_names_the_missing_plugins_and_changes_nothing(
         return row
 
     assert check()["status"] == "ok"
-    _missing_connector(monkeypatch, "dnse-sandbox")
+    _no_plugins(monkeypatch)
     no_sockets(monkeypatch)
     _account(home, "dnse-sandbox", Environment.SANDBOX)
     _account(home, "ssi", Environment.LIVE)
@@ -452,7 +451,7 @@ def test_a_run_with_a_missing_algorithm_sends_nothing(
 ) -> None:
     network = Recording()
     double = order_double("double", Environment.SANDBOX, host="demo.example.com", network=network)
-    _missing_connector(monkeypatch)
+    _no_plugins(monkeypatch)
     monkeypatch.setitem(registry._REGISTRY, "double", double)
     monkeypatch.setattr(plugin_starter, "listed", lambda plugin: True)
     from vector_trading.services.execution.algos import BUILTIN_ALGOS

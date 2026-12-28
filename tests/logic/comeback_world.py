@@ -29,6 +29,8 @@ from pathlib import Path
 from types import FrameType, SimpleNamespace
 from typing import Any, NamedTuple
 
+from python.venue_double import serve_all
+
 from logic import live_world
 from logic.live_world import KEY, MEMORY, PLAN, REF, START, Died, Story, moment
 from vector_trading.connectors import account_files
@@ -638,4 +640,5 @@ def main(folder: Path) -> None:
 
 
 if __name__ == "__main__":
+    serve_all()
     main(Path(sys.argv[1]))
