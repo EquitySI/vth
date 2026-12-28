@@ -275,6 +275,12 @@ class History:
          *[("dies", (2.0, None)), ("wait", 130.0)] * 3)
         for n in range(1, 10)
     ),
+    # another server goes on in the middle of the pause of 30 s, and waits only for what is left
+    *(
+        (("server",), ("start", (2.0, None)), ("dies", (2.0, None)), ("wait", 40.0),
+         ("dies", (2.0, None)), ("wait", gone), ("server dies",), ("server",), ("wait", 40.0))
+        for gone in (12.0, 20.0)
+    ),
     (("server",), ("start", (2.0, None)), ("dies", (None, None)), ("wait", 130.0)),
     (("server",), ("start", (2.0, None)), ("stop",), ("wait", 130.0)),
     (("server",), ("in front", (2.0, None)), ("dies", (2.0, None)), ("wait", 40.0)),

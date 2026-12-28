@@ -74,13 +74,13 @@
         {"run": "dies_and_comes_back", "do": "drop", "at": {"event": "crash"}},
         {"run": "dies_and_comes_back", "do": "drop", "at": {"event": "count"}},
         {"run": "dies_and_comes_back", "do": "drop", "at": {"event": "lock", "process": 2}},
-        {"run": "dies_twice", "do": "swap", "at": {"event": "count"}},
+        {"run": "dies_twice", "do": "swap", "at": {"event": "try"}},
         {"run": "dies_and_comes_back", "do": "double", "at": {"event": "spawn"}},
-        {"run": "crashes_too_often", "do": "drop", "at": {"event": "end"}},
+        {"run": "crashes_too_often", "do": "drop", "at": {"event": "crash", "process": 5}},
         {"run": "crashes_too_often", "do": "double", "at": {"event": "end"}},
         {"run": "calm", "do": "double", "at": {"event": "submit"}},
-        {"run": "stopped_as_it_starts", "do": "drop", "at": {"event": "stop"}},
-        {"run": "stopped_as_it_starts", "do": "change", "at": {"event": "ask"}, "set": {"good": true}},
+        {"run": "stopped_as_it_begins", "do": "drop", "at": {"event": "stop"}},
+        {"run": "stopped_as_it_begins", "do": "change", "at": {"event": "ask", "process": 2}, "set": {"good": true}},
         {"run": "server_dies_after_the_start", "do": "drop", "at": {"event": "server_down"}}
       ],
       "saved": {"dir": "tests/logic/saved/live_comeback", "test": "test_saved_live_comeback_runs"}

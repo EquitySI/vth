@@ -603,6 +603,7 @@ TALES: dict[str, Tale] = {
     **{f"stopped_at_call_{call}": Tale(DIES, call=call) for call in range(6, 75, 4)},
     "stopped_as_it_starts": Tale(DIES, cut="stop"),
     "stopped_as_it_looks": Tale(DIES, cut="stop seen"),
+    "stopped_as_it_begins": Tale(DIES, cut="stop begins"),
 }
 
 
