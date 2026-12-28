@@ -1,25 +1,27 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import type { AvatarArt } from "../contract/agents";
 import { AVATAR_STYLES } from "../contract/agents";
 import { Avatar } from "./avatar";
 import { ART_STYLE_NAMES } from "./avatarart";
-import { AvatarPicker, MAX_PICTURE_BYTES, generatedArt, pictureProblem } from "./avatarpicker";
+import { MAX_SOURCE_BYTES, sourceProblem } from "./avatarimage";
+import { AvatarPicker, generatedArt, type AvatarValue } from "./avatarpicker";
 
 afterEach(() => {
   cleanup();
-  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const art = (over: Partial<AvatarArt> = {}): AvatarArt => ({ style: 2, seed: "Researcher", tint: null, custom: null, picture: null, ...over });
 
-function Harness({ start = art(), onChange }: { start?: AvatarArt; onChange?: (next: AvatarArt) => void }) {
-  const [value, setValue] = useState(start);
+function Harness({ start = art(), onChange }: { start?: AvatarArt; onChange?: (next: AvatarValue) => void }) {
+  const [value, setValue] = useState<AvatarValue>({ art: start, picture: null });
   return (
     <>
       <AvatarPicker
         name="Researcher"
-        art={value}
+        value={value}
         onChange={(next) => {
           setValue(next);
           onChange?.(next);
@@ -34,9 +36,9 @@ const trigger = () => screen.getByRole("button", { name: "Change the avatar of R
 
 describe("what an avatar may be", () => {
   it("says in words when a file is not an image or is over 2 MB", () => {
-    expect(pictureProblem({ name: "a.pdf", type: "application/pdf", bytes: 10 })).toMatch(/not an image/);
-    expect(pictureProblem({ name: "a.png", type: "image/png", bytes: MAX_PICTURE_BYTES + 1 })).toMatch(/over 2 MB/);
-    expect(pictureProblem({ name: "a.png", type: "image/png", bytes: MAX_PICTURE_BYTES })).toBeNull();
+    expect(sourceProblem({ type: "application/pdf", size: 10 })).toMatch(/not an image/);
+    expect(sourceProblem({ type: "image/png", size: MAX_SOURCE_BYTES + 1 })).toMatch(/over 2 MB/);
+    expect(sourceProblem({ type: "image/png", size: MAX_SOURCE_BYTES })).toBeNull();
   });
 
   it("goes back to the generated default and keeps the seed", () => {
@@ -64,7 +66,7 @@ describe("the avatar picker", () => {
 
   it("steps through the eight styles with the arrows and wraps", () => {
     const seen: number[] = [];
-    render(<Harness start={art({ style: AVATAR_STYLES - 1 })} onChange={(next) => seen.push(next.style)} />);
+    render(<Harness start={art({ style: AVATAR_STYLES - 1 })} onChange={(next) => seen.push(next.art.style)} />);
     fireEvent.click(trigger());
     fireEvent.click(screen.getByRole("button", { name: "Next mark" }));
     fireEvent.click(screen.getByRole("button", { name: "Previous mark" }));
@@ -73,7 +75,7 @@ describe("the avatar picker", () => {
 
   it("picks a background and goes back to Auto", () => {
     const seen: AvatarArt[] = [];
-    render(<Harness onChange={(next) => seen.push(next)} />);
+    render(<Harness onChange={(next) => seen.push(next.art)} />);
     fireEvent.click(trigger());
     fireEvent.click(screen.getByRole("radio", { name: "Tint 3" }));
     expect(seen.at(-1)?.tint).toBe(2);
@@ -105,19 +107,62 @@ describe("the avatar picker", () => {
     expect(screen.getByText(/not an image/)).toBeInTheDocument();
   });
 
-  it("takes a pasted picture through uploading to the crop step, and Save keeps a mock picture of that name", async () => {
-    vi.useFakeTimers();
-    const seen: AvatarArt[] = [];
+  /** A browser that decodes every picture as 400 by 200, and a canvas whose PNG is `png`. */
+  function decodes(png = "data:image/png;base64,QUJD") {
+    vi.stubGlobal(
+      "Image",
+      class {
+        naturalWidth = 400;
+        naturalHeight = 200;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        set src(value: string) {
+          queueMicrotask(() => (value.includes("YnJva2Vu") ? this.onerror?.() : this.onload?.()));
+        }
+      },
+    );
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as null);
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(png);
+    return drawImage;
+  }
+  const paste = (file: File) => fireEvent.paste(screen.getByRole("dialog", { name: "Avatar" }), { clipboardData: { files: [file] } });
+
+  it("reads a pasted picture with its name and a bar, and Save keeps the PNG of the square in the frame", async () => {
+    const drawImage = decodes();
+    const seen: AvatarValue[] = [];
     render(<Harness onChange={(next) => seen.push(next)} />);
     fireEvent.click(trigger());
-    const file = new File(["x"], "face.png", { type: "image/png" });
-    fireEvent.paste(screen.getByRole("dialog", { name: "Avatar" }), { clipboardData: { files: [file] } });
-    expect(screen.getByRole("status")).toBeInTheDocument();
-    await act(async () => {
-      vi.advanceTimersByTime(1200);
-    });
-    expect(screen.getByRole("slider", { name: "Zoom" })).toBeInTheDocument();
+    paste(new File(["x"], "face.png", { type: "image/png" }));
+    expect(screen.getByRole("status")).toHaveTextContent("face.png");
+    fireEvent.change(await screen.findByRole("slider", { name: "Zoom" }), { target: { value: "2" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(seen.at(-1)?.picture).toMatchObject({ name: "face.png" });
+    expect(seen.at(-1)?.picture).toBe("data:image/png;base64,QUJD");
+    // The short side is 200: at two times the square is 100 wide, in the middle.
+    expect(drawImage.mock.calls[0]?.slice(1, 5)).toEqual([150, 50, 100, 100]);
+    expect(screen.getByRole("group", { name: "Marks" })).toBeInTheDocument();
+  });
+
+  it("goes back to the marks on Cancel, while the file is read and in the crop step, and keeps nothing", async () => {
+    decodes();
+    const seen: AvatarValue[] = [];
+    render(<Harness onChange={(next) => seen.push(next)} />);
+    fireEvent.click(trigger());
+    paste(new File(["x"], "face.png", { type: "image/png" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("group", { name: "Marks" })).toBeInTheDocument();
+    paste(new File(["x"], "face.png", { type: "image/png" }));
+    await screen.findByRole("slider", { name: "Zoom" });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("group", { name: "Marks" })).toBeInTheDocument();
+    expect(seen).toEqual([]);
+  });
+
+  it("says in words that a picture the browser cannot decode could not be read", async () => {
+    decodes();
+    render(<Harness />);
+    fireEvent.click(trigger());
+    paste(new File(["broken"], "face.png", { type: "image/png" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("This picture could not be read. Pick another one.");
   });
 });

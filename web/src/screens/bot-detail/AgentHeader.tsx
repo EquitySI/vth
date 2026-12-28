@@ -1,7 +1,7 @@
 import type { BotSession, BotView } from "../../design/contract/bots";
 import type { HarnessId } from "../../design/contract/chatStream";
-import { Button, HarnessBadge, HarnessMenu, Menu, NewSessionMenu, Stack, StatusChip, Text, type SessionHarness } from "../../design/primitives";
-import { AvatarField, type AvatarValue } from "../../components/bots/AvatarField";
+import { Button, HarnessBadge, HarnessMenu, Menu, NewSessionMenu, Stack, StatusChip, Text, type AvatarValue, type SessionHarness } from "../../design/primitives";
+import { AvatarField } from "../../components/bots/AvatarField";
 import { STATUS_ICON, STATUS_TONE, STATUS_WORD } from "../bots/agents";
 import type { AgentStatus } from "../../design/contract/agents";
 import { harnessIdOf } from "../bots/agentsData";
@@ -18,7 +18,7 @@ export interface AgentIdentityProps {
   avatar: AvatarValue;
   harnesses: readonly SessionHarness[];
   onAvatar: (value: AvatarValue) => Promise<unknown>;
-  onHarness: (harness: HarnessId) => void;
+  onHarness: (harness: string) => void;
 }
 
 const modelLine = (bot: BotView["bot"]): string => [bot.harness.model ?? "Harness default", bot.harness.reasoning].filter(Boolean).join(" · ");

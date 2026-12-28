@@ -70,10 +70,12 @@ export function dayLabel(iso: string, now: Date): string {
   return year === now.getUTCFullYear() ? formatDay(iso) : `${formatDay(iso)} ${year}`;
 }
 
-/** What this window knows of a turn it streamed: the seconds it counted from `start` to `result`, and the usage. */
+/** What this window knows of a turn it streamed: the seconds it counted from `start` to `result`, the usage, and the
+ * reasoning level asked for ("" is the harness's own; no message stores it). */
 export interface TurnReceipt {
   seconds: number;
   usage: TurnUsage | null;
+  level?: string | undefined;
 }
 
 /** "12 s", "1 min 4 s". */
@@ -81,18 +83,25 @@ export function elapsedText(seconds: number): string {
   return seconds < 60 ? `${seconds}${NBSP}s` : `${Math.floor(seconds / 60)}${NBSP}min ${seconds % 60}${NBSP}s`;
 }
 
-/** "12 s · 1,204 tokens in, 86 out · $0.0049": a part the harness did not report is left out. */
-export function receiptText({ seconds, usage }: TurnReceipt): string {
-  const tokens = [
-    usage?.input_tokens === undefined ? null : `${formatCount(usage.input_tokens)}${NBSP}tokens in`,
-    usage?.output_tokens === undefined ? null : `${formatCount(usage.output_tokens)}${NBSP}out`,
-  ].filter((part) => part !== null);
-  const parts = [
-    seconds < 1 ? `under 1${NBSP}s` : elapsedText(seconds),
-    tokens.length > 0 ? tokens.join(", ") : null,
-    usage?.total_cost_usd === undefined ? null : `$${usage.total_cost_usd.toFixed(4)}`,
-  ];
-  return parts.filter((part) => part !== null).join(DOT);
+/** "320 ms", "1.9 s", "1 min 4 s": how long a tool call took. */
+export function durationText(ms: number): string {
+  if (ms < 1_000) {
+    return `${Math.round(ms)}${NBSP}ms`;
+  }
+  return ms < 60_000 ? `${(ms / 1_000).toFixed(1)}${NBSP}s` : elapsedText(Math.round(ms / 1_000));
+}
+
+/** "1.4k tokens". */
+export function tokensText(tokens: number): string {
+  return tokens < 1_000 ? `${tokens}${NBSP}tokens` : `${(tokens / 1_000).toFixed(1)}k${NBSP}tokens`;
+}
+
+/** What a turn read and wrote; null when the harness did not say. */
+export function tokensOf(usage: TurnUsage | null | undefined): number | null {
+  if (!usage || (usage.input_tokens === undefined && usage.output_tokens === undefined)) {
+    return null;
+  }
+  return (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0);
 }
 
 /** The line under the composer: the PC (not named while null), the harness and the model. */

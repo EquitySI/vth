@@ -13,19 +13,27 @@
 }
 
 .stage {
-  aspect-ratio: 1;
   background: var(--color-bg-highlight);
   border: var(--border-width-thin) solid var(--color-border-default);
   border-radius: var(--radius-md);
   margin-inline: auto;
   overflow: hidden;
   position: relative;
-  width: 168px;
 }
 
-.stage > svg {
+.picture {
+  display: block;
   height: 100%;
+  user-select: none;
   width: 100%;
+}
+
+.error {
+  align-items: flex-start;
+  color: var(--color-status-danger);
+  display: flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-2);
 }
 
 /* The frame is the square that stays; what is outside it is dimmed by the shadow. */

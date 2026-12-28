@@ -1,6 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAlertCounts, useAlertsApi } from "../api/alerts";
+import { readVersion } from "../api/shell";
 import { useAddressState } from "../components/workspace/useAddressState";
 import { SideBySide, UpdatingMark } from "../design/primitives";
 import { AlertDetailPane } from "../screens/alerts/AlertDetailPane";
@@ -19,6 +21,9 @@ export function Alerts() {
   const clock = useClock();
   const counts = useAlertCounts();
   const api = useAlertsApi(counts.counts);
+  // The shell asks the server how it is every 15 s; this only looks at the answer: while it does not come, the last list
+  // is shown quiet and nothing is marked read.
+  const down = useQuery({ queryKey: ["health"], queryFn: readVersion, enabled: false }).isError;
   const [address, set] = useAddressState({ filter: "all", alert: "" });
   const filter: AlertFilter = address.filter === "unread" ? "unread" : "all";
 
@@ -43,8 +48,8 @@ export function Alerts() {
             api={api}
             now={nowIso}
             onNavigate={go}
-            onBack={() => navigate("/")}
             initialFilter={filter}
+            dimmed={down}
             onFilter={(next) => set({ filter: next, alert: "" })}
           />
         }

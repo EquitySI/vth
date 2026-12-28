@@ -19,11 +19,15 @@ export interface HaltSheetProps {
   onError?: ((error: ErrorView) => void) | undefined;
   /** The account's mode when the caller knows it; left out, the sheet reads it from the PC. */
   environment?: Environment | undefined;
+  /** "NAME@V" that runs on the account and stops with it, when the caller knows it. */
+  version?: string | null | undefined;
+  /** How many orders are open on the account, when the caller read them. */
+  openOrders?: number | null | undefined;
   /** The call that halts; the app's own unless a test gives another. */
   halt?: ((key: string) => Promise<AccountHead>) | undefined;
 }
 
-export function HaltSheet({ account: key, onDone, onError, environment, halt = haltApi.halt }: HaltSheetProps) {
+export function HaltSheet({ account: key, onDone, onError, environment, version, openOrders, halt = haltApi.halt }: HaltSheetProps) {
   const [model, dispatch] = useReducer(haltReducer, { phase: "asking", key, error: null } satisfies HaltModel);
   const [known, setKnown] = useState<HaltedAccount | null>(environment ? { environment, status: "ready" } : null);
   // A press is taken once: the handler of the render a second press lands in still holds the same state.
@@ -72,5 +76,5 @@ export function HaltSheet({ account: key, onDone, onError, environment, halt = h
     onDone(null);
   };
 
-  return <HaltSheetView model={model} account={known} onCancel={cancel} onConfirm={confirm} />;
+  return <HaltSheetView model={model} account={known} version={version} openOrders={openOrders} onCancel={cancel} onConfirm={confirm} />;
 }

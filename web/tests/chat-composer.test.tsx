@@ -20,6 +20,8 @@ const runs: { argv: string[]; stdin?: string | undefined }[] = [];
 const streams: PendingStream[] = [];
 /** What `chat files add` answers for a name, by name; unset stores it. */
 let refuse: Record<string, { code: string; message: string }> = {};
+/** What `chat harnesses list` has. */
+let harnesses: object[] = [];
 /** The messages `chat sessions show` has. */
 let stored: object[] = [];
 
@@ -48,7 +50,7 @@ function transport(): Transport {
       if (a === "remote" && b === "status") return { ok: true, schema: "vt.remote.status.v1", data: { running: false, server: null } };
       if (a === "runs" && b === "list") return { ok: true, schema: "vt.runs.list.v1", data: { total: 1, page: 1, page_size: 5, items: [{ id: "r_67341871", alpha: "mom_demo", dataset: "sample_panel", kind: "backtest" }] } };
       if (a === "data" && b === "list") return { ok: true, schema: "vt.data.list.v1", data: { items: [] } };
-      if (a === "chat" && b === "harnesses") return { ok: true, schema: "vt.chat.harnesses.v1", data: { items: [HARNESS] } };
+      if (a === "chat" && b === "harnesses") return { ok: true, schema: "vt.chat.harnesses.v1", data: { items: harnesses } };
       if (a === "chat" && b === "models") {
         const items = [
           { id: "m1", name: "Sonnet", description: "Balanced", is_default: true, context_window: 200_000 },
@@ -131,6 +133,7 @@ beforeEach(() => {
   forgetChatMemory();
   refuse = {};
   stored = [];
+  harnesses = [HARNESS, { ...HARNESS, name: "devin", display_name: "Devin", status: "detected", login_hint: "devin login" }];
   setTransport(transport());
 });
 
@@ -294,7 +297,7 @@ describe("the follow-ups that wait", () => {
 });
 
 describe("the @ menu", () => {
-  it("lists the agents and the runs; an agent goes in the text, a run goes as the page", async () => {
+  it("lists the agents and the runs; an agent goes in the text, a run goes with the message", async () => {
     renderChat();
     await typeText("Please ask @re");
     const list = await screen.findByRole("listbox", { name: "Mention" });
@@ -303,7 +306,7 @@ describe("the @ menu", () => {
     await typeText("Look at @r_6");
     fireEvent.click(within(await screen.findByRole("listbox", { name: "Mention" })).getByText("r_67341871"));
     expect(await box()).toHaveValue("Look at ");
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("context=%2Fresearch%2Fruns%2Fr_67341871"));
+    expect(await screen.findByRole("group", { name: "File 1: r_67341871" })).toBeInTheDocument();
   });
 
   it("says when nothing matches", async () => {
@@ -347,27 +350,75 @@ describe("the usage ring and the page context", () => {
     expect((await screen.findAllByRole("button", { name: "Context used: 54.5k of 200k tokens used" })).length).toBeGreaterThan(0);
   });
 
-  it("turns the page off and on again with the switch", async () => {
+  it("sends the open page only once its switch is on, and never prints it", async () => {
     renderChat("/chat?session=s_1&context=%2Fresearch%2Fruns%2Fr_67341871");
     await box();
-    const toggle = screen.getByRole("switch", { name: "Page context" });
-    expect(toggle).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(toggle);
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/chat\?session=s_1$/));
-    expect(screen.getByRole("switch", { name: "Page context" })).toHaveAttribute("aria-checked", "false");
+    const toggle = () => screen.getByRole("switch", { name: "Page context" });
+    expect(toggle()).toHaveAttribute("aria-checked", "false");
+    await typeText("without it");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(streams).toHaveLength(1));
+    expect(streams[0]!.argv).toEqual(["chat", "send", "--", "s_1", "without it"]);
+    await act(async () => streams[0]!.finish(reply("m_p1")));
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText("The open page is sent in the background, not shown here.")).toBeInTheDocument();
+    await typeText("with it");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(streams).toHaveLength(2));
+    expect(streams[1]!.argv).toEqual(["chat", "send", "--context-url", "/research/runs/r_67341871", "--", "s_1", "with it"]);
+    expect(within(screen.getByRole("log")).queryByText(/r_67341871/)).toBeNull();
+  });
+
+  it("has a switch that waits where there is no page", async () => {
+    renderChat();
+    await box();
+    expect(screen.getByRole("switch", { name: "Page context" })).toBeDisabled();
+  });
+
+  it("a run picked for the message takes the place of the open page", async () => {
+    renderChat("/chat?session=s_1&context=%2Fpaper");
+    await box();
     fireEvent.click(screen.getByRole("switch", { name: "Page context" }));
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("context=%2Fresearch%2Fruns%2Fr_67341871"));
+    fireEvent.click(screen.getByRole("button", { name: "Attach" }));
+    fireEvent.click(await screen.findByText("r_67341871"));
+    expect(screen.getByRole("switch", { name: "Page context" })).toHaveAttribute("aria-checked", "false");
+    await typeText("this one");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(streams).toHaveLength(1));
+    expect(streams[0]!.argv).toEqual(["chat", "send", "--context-url", "/research/runs/r_67341871", "--", "s_1", "this one"]);
+  });
+});
+
+describe("the harness menu", () => {
+  it("is titled for this chat, and one that cannot be picked says why", async () => {
+    renderChat();
+    await box();
+    fireEvent.click(await screen.findByRole("button", { name: "Harness: claude. Switch harness for this chat" }));
+    const menu = await screen.findByRole("menu", { name: "Switch harness for this chat" });
+    expect(within(menu).getByRole("menuitemradio", { name: /Claude/ })).toHaveAttribute("aria-checked", "true");
+    expect(within(menu).getByRole("menuitemradio", { name: /Devin/ })).toHaveAttribute("aria-disabled", "true");
+    expect(within(menu).getByText("Sign-in needed")).toBeInTheDocument();
+  });
+
+  it("the model chip waits while no harness is known", async () => {
+    harnesses = [];
+    renderChat();
+    await box();
+    const chip = await screen.findByTitle("Model and reasoning level");
+    expect(chip).toHaveTextContent("Loading models");
+    expect(chip).toBeDisabled();
   });
 });
 
 describe("a command of the / menu", () => {
-  it("answers with a chip of the line it ran beside what it did", async () => {
+  it("is a row of the transcript: a chip of the line it ran beside what it did", async () => {
     renderChat();
     await typeText("/clear");
     // the `/` menu is open: the text is its combobox
     const field = screen.getByLabelText("Message");
     fireEvent.keyDown(field, { key: "Enter" });
-    const said = await screen.findByText("View cleared. The history is kept: the rows are only hidden here.");
+    const said = await within(await screen.findByRole("log")).findByText("View cleared. The history is kept: the rows are only hidden here.");
     expect(within(said.parentElement as HTMLElement).getByText("/clear")).toBeInTheDocument();
     expect(field).toHaveValue("");
   });

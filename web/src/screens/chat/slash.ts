@@ -187,7 +187,15 @@ export function pickOf(id: string): SlashPick | null {
   return { type: "run", name: command.name, arg: command.name === "effort" && arg === "default" ? "" : arg };
 }
 
-/** What the chat shows under a command that ran: "Harness switched to codex". */
+/** "/harness codex": the line of a command as its row shows it. */
+export const lineOf = (name: SlashName, arg: string): string => (arg === "" ? `/${name}` : `/${name} ${arg}`);
+
+/** A harness starts a conversation of its own (Spec 26 section 9.2.2): where it did not write the last turn of a chat
+ * (`harnessSwitched`), the row says that it does not see the earlier messages. */
+export const switchedText = (name: string, isNew: boolean): string =>
+  isNew ? `Harness switched to ${name}. It does not see the earlier messages of this chat.` : `Harness switched to ${name}`;
+
+/** What the row of a command says it did: "Model switched to opus". */
 export function ranText(name: SlashName, arg: string, author: string): string {
   switch (name) {
     case "harness":

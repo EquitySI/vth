@@ -71,7 +71,7 @@ const creates = () => seen.filter((argv) => starts(argv, "bots", "create"));
 
 interface Script {
   bots?: () => BotInfo[];
-  create?: (argv: string[]) => Envelope | undefined;
+  create?: (argv: string[]) => Envelope | Promise<Envelope> | undefined;
 }
 
 function transport(script: Script): Transport {
@@ -88,7 +88,7 @@ function transport(script: Script): Transport {
       if (starts(argv, "bots", "templates", "list")) return ok({ items: TEMPLATES, total: TEMPLATES.length });
       if (starts(argv, "bots", "avatar")) return ok({ bot_id: argv.at(-1), style: 1, tint: null, picture: null });
       if (starts(argv, "bots", "create")) {
-        const own = script.create?.(argv);
+        const own = await script.create?.(argv);
         if (own) return own;
         const id = argv[argv.indexOf("--template") + 1] ?? "agent";
         return ok({ ...FIXTURE_BOT_ANALYST, id, name: id, template: id });
@@ -171,6 +171,18 @@ describe("Build your team", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open the team" }));
     expect(await screen.findByRole("table", { name: "Agents" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Build your team" })).toBeNull();
+  });
+
+  it("says Hiring... on the cards of the roles that are still being hired", async () => {
+    let finish: (answer: Envelope) => void = () => undefined;
+    renderTeam({ create: (argv) => (argv.includes("quant-researcher") ? new Promise<Envelope>((resolve) => (finish = resolve)) : undefined) });
+    fireEvent.click(await screen.findByRole("button", { name: "Hire the whole team" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Hire 3 agents" })).getByRole("button", { name: "Hire 3 agents" }));
+    await waitFor(() => expect(creates()).toHaveLength(2));
+    // The CIO is hired; the researcher and the risk manager are not yet.
+    await waitFor(() => expect(screen.getAllByText("Hiring...").length).toBe(2));
+    finish(fail("BOT_INVALID", "The template store is busy."));
+    await waitFor(() => expect(screen.queryByText("Hiring...")).toBeNull());
   });
 
   it("Pick one: the picked cards are hired with Hire 2", async () => {

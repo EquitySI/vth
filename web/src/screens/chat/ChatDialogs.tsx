@@ -1,7 +1,6 @@
 import type { ChatBotChoice } from "../../design/contract/chat";
-import { Button, Dialog, Notice, Select, Skeleton, Stack, Text, TextField, useDevice } from "../../design/primitives";
+import { Button, Dialog, Notice, Select, Skeleton, Stack, Text, TextField } from "../../design/primitives";
 import { plural } from "../shared/format";
-import { NewChatSheet } from "./NewChatSheet";
 import { TITLE_LIMIT, titleProblem, type ChatDialog, type DeleteForm, type NewChatForm, type RenameForm, type RenewForm } from "./chat";
 
 // The questions of Chat: New chat (an agent, or a plain chat with a harness), Rename, Delete and Renew Home. A refusal
@@ -13,8 +12,6 @@ export interface ChatDialogHandlers {
   onTitle: (title: string) => void;
   /** Start, Save or Delete: the dialog's main action. */
   onConfirm: () => void;
-  /** The phone and tablet's New chat: start with this agent, or "" for a plain chat. */
-  onStart: (bot: string) => void;
   onClose: () => void;
 }
 
@@ -145,15 +142,13 @@ function Renew({ form, handlers }: { form: RenewForm; handlers: ChatDialogHandle
   );
 }
 
-export function ChatDialogs({ dialog, bots, handlers, engines }: { dialog: ChatDialog | null; bots: readonly ChatBotChoice[]; handlers: ChatDialogHandlers; engines?: Readonly<Record<string, string>> | undefined }) {
-  const { platform } = useDevice();
+export function ChatDialogs({ dialog, bots, handlers }: { dialog: ChatDialog | null; bots: readonly ChatBotChoice[]; handlers: ChatDialogHandlers }) {
   if (!dialog) {
     return null;
   }
   switch (dialog.kind) {
     case "new":
-      // The phone and the tablet choose from a sheet and have no harness picker.
-      return platform === "app" ? <NewChatSheet form={dialog} bots={bots} engines={engines} handlers={handlers} /> : <NewChat form={dialog} bots={bots} handlers={handlers} />;
+      return <NewChat form={dialog} bots={bots} handlers={handlers} />;
     case "rename":
       return <Rename form={dialog} handlers={handlers} />;
     case "delete":

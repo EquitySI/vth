@@ -86,8 +86,14 @@ const freshPc = (over: Partial<Pc> = {}): Pc => ({
   calls: [],
   accounts: [A, B, NEEDS],
   accountsFail: false,
-  logs: { "fake:a": (limit) => page(A_LOG, limit, "fake:a"), "fake:b": (limit) => page(B_LOG, limit, "fake:b") },
-  history: { "fake:a": () => none("fake:a"), "fake:b": () => ok({ account: "fake:b", items: B_HISTORY }) },
+  logs: {
+    "fake:a": (limit) => page(A_LOG, limit, "fake:a"),
+    "fake:b": (limit) => page(B_LOG, limit, "fake:b"),
+    "fake-otp:desk": (limit) => page([], limit, "fake-otp:desk"),
+  },
+  history: {
+    "fake-otp:desk": () => none("fake-otp:desk"),
+    "fake:a": () => none("fake:a"), "fake:b": () => ok({ account: "fake:b", items: B_HISTORY }) },
   devices: () => ok({ items: DEVICES }),
   bots: () => ok(FIXTURE_BOTS_LIST),
   hold: {},
@@ -238,9 +244,9 @@ describe("Logs", () => {
     expect(byTime["09:45"]).toEqual(["Sign-in", "You", "Signed in to the venue"]);
     expect(byTime["09:30"]).toEqual(["Order sent", "Analyst", "Buy BTCUSDT, 116.82 USDT at the ask"]);
     expect(byTime["09:20"]).toEqual(["Version switch", "You", "crypto_core@3 from 2026-12-11 00:00 UTC"]);
-    expect(byTime["09:15"]).toEqual(["Enabled", "You", "Live trading turned on"]);
+    expect(byTime["09:15"]).toEqual(["Enabled", "You", "Trading turned on"]);
     expect(byTime["09:00"]).toEqual(["Refused", "Kim's phone", "Sell ETHUSDT, 20 USDT at the limit price (ORDER_VALUE_CAP)"]);
-    expect(byTime["08:45"]).toEqual(["Disabled", "Export", "Live trading turned off"]);
+    expect(byTime["08:45"]).toEqual(["Disabled", "Export", "Trading turned off"]);
     expect(byTime["08:30"]).toEqual(["Dry run", "-", "Buy VIC, 1,000,000 VND at the reference price"]);
     expect(byTime["08:15"]).toEqual(["Resume", "Live session", "Resumed"]);
     expect(byTime["08:00"]).toEqual(["Cancel", "You", "Cancelled order ord-0"]);
@@ -319,7 +325,7 @@ describe("Logs", () => {
   });
 
   it("says nothing has happened yet when no account has a line", async () => {
-    open("/trading/logs", { logs: { "fake:a": (limit) => page([], limit, "fake:a"), "fake:b": (limit) => page([], limit, "fake:b") }, history: { "fake:a": () => none("fake:a"), "fake:b": () => none("fake:b") } });
+    open("/trading/logs", { accounts: [A, B], logs: { "fake:a": (limit) => page([], limit, "fake:a"), "fake:b": (limit) => page([], limit, "fake:b") }, history: { "fake:a": () => none("fake:a"), "fake:b": () => none("fake:b") } });
     expect(await screen.findByText("Nothing has happened yet")).toBeInTheDocument();
   });
 
@@ -349,12 +355,45 @@ describe("Logs", () => {
     await waitFor(() => expect(lines().every((cells) => cells[1] === "fake:b")).toBe(true));
   });
 
-  it("never reads an account in status needs_auth, and says to sign in", async () => {
-    open("/trading/logs");
+  it("shows the PC's own rows of an account that needs a sign-in", async () => {
+    open("/trading/logs", { accounts: [NEEDS], logs: { "fake-otp:desk": (limit) => page([item("2026-12-10T09:45:00Z", "sign_in", "user")], limit, "fake-otp:desk") } });
     await loaded();
-    await waitFor(() => expect(lines()).toHaveLength(13));
-    expect(pc.calls.filter((argv) => argv[2] === "fake-otp:desk")).toEqual([]);
-    expect(screen.getByText("Not read, needs sign-in: fake-otp:desk")).toBeInTheDocument();
+    await waitFor(() => expect(lines()).toHaveLength(1));
+    expect(lines()[0]?.[1]).toBe("fake-otp:desk");
+    expect(screen.queryByText("Nothing has happened yet")).toBeNull();
+    // The two reads of the trail, and no read of a venue.
+    expect(pc.calls.filter((argv) => argv[2] === "fake-otp:desk").map(words)).toEqual(["connectors log", "strategies history"]);
+  });
+
+  it("shows a refused cancel as refused with why, and an order id sent twice as repeated, under their own filters", async () => {
+    const rows = [
+      item("2026-12-10T10:00:00Z", "cancel", "user", { client_order_id: "ord-7", error: "ORDER_REJECTED" }),
+      item("2026-12-10T09:00:00Z", "refused", "user", { client_order_id: "ord-7", symbol: "FPT", side: "BUY", order_value: "100", currency: "VND" }),
+      item("2026-12-10T08:00:00Z", "cancel", "user", { client_order_id: "ord-6", error: "VENUE_UNAVAILABLE" }),
+    ];
+    const only = { accounts: [A], logs: { "fake:a": (limit: number) => page(rows, limit, "fake:a") } };
+    open("/trading/logs", only);
+    await loaded();
+    await waitFor(() => expect(lines()).toHaveLength(3));
+    expect(lines().map((cells) => [cells[2], cells[4]])).toEqual([
+      ["Refused", "Order ord-7 was not cancelled: the venue refused, as it does for an order that has filled or ended (ORDER_REJECTED)"],
+      ["Repeated", "Buy FPT, already sent: not sent again"],
+      ["Refused", "Order ord-6 was not cancelled (VENUE_UNAVAILABLE)"],
+    ]);
+    cleanup();
+    open("/trading/logs?kind=repeat", only);
+    await loaded();
+    await waitFor(() => expect(lines()).toHaveLength(1));
+    cleanup();
+    open("/trading/logs?kind=refused", only);
+    await loaded();
+    await waitFor(() => expect(lines()).toHaveLength(2));
+  });
+
+  it("offers Open Accounts as the way on when there is no account", async () => {
+    open("/trading/logs", { accounts: [] });
+    fireEvent.click(await screen.findByRole("button", { name: "Open Accounts" }));
+    expect(screen.getByTestId("address")).toHaveTextContent("/live/accounts");
   });
 
   it("sends only the reads: every argv is one of the reads, and nothing else goes out", async () => {
@@ -368,8 +407,8 @@ describe("Logs", () => {
     const sent = [...pc.calls];
     const allowed = [
       /^connectors accounts( --json)?$/,
-      /^connectors log fake:(a|b) --limit \d+$/,
-      /^strategies history fake:(a|b) --limit 100$/,
+      /^connectors log (fake:(a|b)|fake-otp:desk) --limit \d+$/,
+      /^strategies history (fake:(a|b)|fake-otp:desk) --limit 100$/,
       /^remote devices$/,
       /^bots list$/,
     ];

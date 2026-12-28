@@ -3,17 +3,16 @@ import {
   botEdit,
   botSetEnabled,
   botShow,
-  botsList,
   departmentsList,
   filesList,
   memoryList,
   memoryShow,
   memorySet,
 } from "../../api/bots";
-import type { BotInfo, Department } from "../../api/bots-types";
+import type { BotInfo } from "../../api/bots-types";
 import { ApiError as CliApiError } from "../../api/cli";
 import { chatHarnessesList } from "../../api/chat";
-import { botCreateFromTemplate, profileShow, sessionsForBots, sessionsOfBot, skillsOfBot, soulSet, templatesList } from "../../api/dock";
+import { profileShow, sessionsOfBot, skillsOfBot, soulSet } from "../../api/dock";
 import type { DockSession } from "../../api/dock-types";
 import { isReady } from "../../components/chat/harness";
 import { apiError } from "../../design/contract/common";
@@ -24,11 +23,9 @@ import type {
   BotProfile,
   BotSession,
   BotsApi,
-  BotsView,
   BotView,
   HarnessOption,
   MemoryText,
-  NewBotInput,
   ProfileFileName,
   SaveResult,
   SkillRow,
@@ -57,17 +54,6 @@ async function guard<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
-/** The newest session of each bot, from the list of every session (newest first). */
-function latestOf(sessions: readonly DockSession[]): Map<string, BotListItem["latest_session"]> {
-  const latest = new Map<string, BotListItem["latest_session"]>();
-  for (const session of sessions) {
-    if (session.bot_id !== null && !latest.has(session.bot_id)) {
-      latest.set(session.bot_id, { id: session.id, title: session.title, updated_at: session.updated_at });
-    }
-  }
-  return latest;
-}
-
 /** The list item of a bot the command answered, with no conversation yet unless `latest` has one. */
 export function itemOf(bot: BotInfo, latest: BotListItem["latest_session"] = null): BotListItem {
   return {
@@ -80,32 +66,6 @@ export function itemOf(bot: BotInfo, latest: BotListItem["latest_session"] = nul
     is_head: bot.is_head,
     harness: { name: bot.harness.name, model: bot.harness.model },
     latest_session: latest,
-  };
-}
-
-/** Items in display order: the chief, each department's members in their order, then the rest. */
-export function viewOf(bots: readonly BotInfo[], departments: readonly Department[], sessions: readonly DockSession[]): BotsView {
-  const latest = latestOf(sessions);
-  const byId = new Map(bots.map((bot) => [bot.id, bot]));
-  const ordered: BotInfo[] = bots.filter((bot) => bot.kind === "father");
-  const placed = new Set(ordered.map((bot) => bot.id));
-  for (const department of [...departments].sort((a, b) => a.position - b.position)) {
-    for (const id of department.members) {
-      const bot = byId.get(id);
-      if (bot !== undefined && !placed.has(id)) {
-        ordered.push(bot);
-        placed.add(id);
-      }
-    }
-  }
-  for (const bot of bots) {
-    if (!placed.has(bot.id)) {
-      ordered.push(bot);
-    }
-  }
-  return {
-    items: ordered.map((bot) => itemOf(bot, latest.get(bot.id) ?? null)),
-    departments: [...departments].sort((a, b) => a.position - b.position).map((department) => ({ id: department.id, name: department.name, head: department.head })),
   };
 }
 
@@ -148,13 +108,6 @@ const FILE_ORDER: readonly ProfileFileName[] = ["AGENTS.md", "SOUL.md", "MEMORY.
 
 export function createBotsApi(): BotsApi {
   return {
-    list: (signal) =>
-      guard(async (): Promise<BotsView> => {
-        signal?.throwIfAborted();
-        const [bots, departments, sessions] = await Promise.all([botsList(), departmentsList(), sessionsForBots().catch(() => [] as DockSession[])]);
-        return viewOf(bots.items, departments.items, sessions);
-      }),
-
     show: (id, signal) =>
       guard(async (): Promise<BotView> => {
         signal?.throwIfAborted();
@@ -206,22 +159,8 @@ export function createBotsApi(): BotsApi {
         return { bot_id: view.bot_id, path, items: view.items, total_bytes: view.total_bytes, limit_bytes: view.limit_bytes };
       }),
 
-    templates: () => guard(() => templatesList()),
-
     harnesses: () =>
       guard(async (): Promise<HarnessOption[]> => (await chatHarnessesList()).map((harness) => ({ name: harness.name, ready: isReady(harness) }))),
-
-    // No id goes out: the command makes it from the name (D-130, Spec 39 section 8.2). Only what was filled in is sent.
-    create: (input: NewBotInput) =>
-      guard(async (): Promise<BotListItem> => {
-        const bot = await botCreateFromTemplate({
-          template: input.template,
-          ...(input.name !== "" ? { name: input.name } : {}),
-          ...(input.department !== null ? { department: input.department } : {}),
-          ...(input.harness !== null ? { harness: input.harness } : {}),
-        });
-        return itemOf(bot);
-      }),
 
     saveProfile: (id, changes: BotChanges) =>
       guard(async (): Promise<SaveResult> => {

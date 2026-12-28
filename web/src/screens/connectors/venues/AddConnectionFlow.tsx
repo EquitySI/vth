@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { PluginInstalls, type PluginInstallApi } from "../../shared/PluginInstalls";
 import { toErrorView, useResource } from "../../shared/resource";
-import { modeFor, type ConnectorVenue, type ConnectorVenuesApi } from "./api";
+import type { ConnectorVenue, ConnectorVenuesApi } from "./api";
 import { AddConnectionDialog } from "./AddConnectionDialog";
-import { addReducer, defaultName, modesOf, requestOf, startAdd, validateAdd } from "./addConnection";
+import { addReducer, defaultConnector, defaultName, requestOf, startAdd, validateAdd } from "./addConnection";
 
 // The Add connection flow, as the venues page and the accounts page open it: the venue, the form its connector declares,
 // Test (`connectors test`: signs in once and keeps nothing), Save (`connectors add --verify`: kept only once the venue
@@ -27,9 +27,11 @@ export interface AddConnectionFlowProps {
   /** A connector was installed in place: the page reads its venues again. */
   onInstalled: () => void;
   installs?: PluginInstallApi | undefined;
+  /** The page's own word for what is made, as its button says it. */
+  title?: string | undefined;
 }
 
-export function AddConnectionFlow({ api, now, rows, adding, onAdding, onMade, onOpenAccount, onInstall, onInstalled, installs }: AddConnectionFlowProps) {
+export function AddConnectionFlow({ api, now, rows, adding, onAdding, onMade, onOpenAccount, onInstall, onInstalled, installs, title }: AddConnectionFlowProps) {
   const names = useResource((signal) => api.taken(signal), { now });
   const [add, dispatch] = useReducer(addReducer, startAdd("", ""));
   const venue = rows.find((row) => row.id === add.venue);
@@ -52,9 +54,8 @@ export function AddConnectionFlow({ api, now, rows, adding, onAdding, onMade, on
       return;
     }
     if ((found?.id ?? "") !== add.venue || adding === null) {
-      const mode = modesOf(found)[0] ?? "test";
-      const connector = modeFor(found, mode)?.connector ?? "";
-      dispatch({ type: "venue", venue: found?.id ?? "", name: found ? defaultName(connector, taken) : "", mode });
+      const connector = defaultConnector(found);
+      dispatch({ type: "venue", venue: found?.id ?? "", name: found ? defaultName(connector, taken) : "", connector });
     }
   }, [adding, rows, taken, add.venue, namesRead]);
 
@@ -146,16 +147,11 @@ export function AddConnectionFlow({ api, now, rows, adding, onAdding, onMade, on
   return (
     <AddConnectionDialog
       add={add}
-      venues={rows}
+      title={title}
+      venues={rows.filter((row) => row.readiness !== "not_loaded")}
       onVenue={(id) => onAdding(id)}
       onName={(value) => dispatch({ type: "name", value })}
-      onMode={(value) => {
-        dispatch({ type: "mode", value });
-        const connector = modeFor(venue, value)?.connector;
-        if (connector) {
-          dispatch({ type: "name", value: defaultName(connector, taken) });
-        }
-      }}
+      onConnector={(value) => dispatch({ type: "connector", value, name: defaultName(value, taken) })}
       onValue={(field, value) => dispatch({ type: "value", field, value })}
       onTest={test}
       onSave={save}

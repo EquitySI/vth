@@ -102,8 +102,8 @@ describe("the Skills tab", () => {
 
   it("empty: no skill yet asks the agent to write one", async () => {
     show((argv) => (starts(argv, "bots", "skills", "list") ? ok({ bot_id: "analyst", items: [], hidden: [] }) : undefined));
-    expect(await screen.findByText("No skills yet")).toBeInTheDocument();
-    expect(screen.getByText("Ask Analyst to write one with the prompt above.")).toBeInTheDocument();
+    expect(await screen.findByText("This agent has only built-in skills. Ask it to write one of its own with the prompt above.")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Skills" })).toBeNull();
   });
 
   it("filtered: a source chip and the search narrow the list", async () => {
@@ -142,6 +142,23 @@ describe("the Skills tab", () => {
     expect(asked).toHaveLength(1);
     expect(asked[0]?.draft.split("\n")[0]).toBe("Install a skill named weekly-fee-check with this SKILL.md:");
     stop();
+  });
+
+  it("the prompt is copied with Copy prompt, a note says who writes skills, and a row's menu shows its file", async () => {
+    show();
+    const list = await screen.findByRole("list", { name: "Skills" });
+    expect(screen.getByRole("button", { name: /Copy prompt/ })).toBeInTheDocument();
+    expect(screen.getByText(/^Skills are written by the agent itself/)).toBeInTheDocument();
+    expect(within(list).getAllByRole("listitem").every((row) => row.querySelector("svg") !== null)).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Actions of weekly-report" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Show SKILL\.md/ }));
+    expect(await screen.findByText(/Do it\./)).toBeInTheDocument();
+  });
+
+  it("a skill the agent has just written is New, and the badge is read aloud", async () => {
+    show((argv) => (starts(argv, "bots", "skills", "list") ? ok({ bot_id: "analyst", items: [skill("fresh-one", "own", { new: true })], hidden: [] }) : undefined));
+    const badge = await screen.findByText("New");
+    expect(badge.closest("[role=status],[aria-live]")).not.toBeNull();
   });
 
   it("file open: the SKILL.md is read when it is opened", async () => {
@@ -194,6 +211,7 @@ describe("the Skills tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Actions of weekly-report" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /^Delete$/ }));
     const dialog = await screen.findByRole("dialog", { name: "Delete weekly-report?" });
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(callsOf("bots", "skills", "delete")[0]?.argv).toEqual(["bots", "skills", "delete", "--", "analyst", "weekly-report"]));
     fireEvent.click(screen.getByRole("button", { name: "Actions of schedules" }));

@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from "react";
-import { Icon, useDevice } from "../../design/primitives";
+import { useDevice } from "../../design/primitives";
 import css from "./ChatFrame.module.css";
 
 // The frame of the Chat page (UX11-22): a one-line header (the agent's avatar and name, the badges, the actions), the
@@ -11,8 +11,8 @@ export interface ChatFrameProps {
   title: string;
   /** Before the title: the agent's avatar. */
   lead?: ReactNode;
-  /** Under the title, where there are no tabs to show it: the chat's own title. */
-  subtitle?: string | undefined;
+  /** Under the title, where there are no tabs to show it: the button that names the open session. */
+  subtitle?: ReactNode;
   /** Scheduled, Agent off, the harness and model label: on a narrow header they take a line of their own. */
   badges?: ReactNode;
   actions?: ReactNode;
@@ -24,35 +24,32 @@ export interface ChatFrameProps {
   /** The children scroll by themselves (a `Transcript`): no scroller is drawn around them. */
   bare?: boolean | undefined;
   footer?: ReactNode;
-  /** A phone's way back to the list of chats. */
-  back?: { label: string; onPress: () => void } | undefined;
+  /** Inside a page of its own (the Sessions tab of an agent): a region with an h2, and the page keeps its title. */
+  embedded?: boolean | undefined;
 }
 
-export function ChatFrame({ title, lead, subtitle, badges, actions, tabs, banner, children, bare = false, footer, back }: ChatFrameProps) {
+export function ChatFrame({ title, lead, subtitle, badges, actions, tabs, banner, children, bare = false, footer, embedded = false }: ChatFrameProps) {
   const { platform } = useDevice();
   useEffect(() => {
-    document.title = "Chat - Vector Trading";
-  }, []);
+    if (!embedded) {
+      document.title = "Chat - Vector Trading";
+    }
+  }, [embedded]);
+  const Name = embedded ? "h2" : "h1";
+  const Frame = embedded ? "section" : "main";
   const name = (
-    <h1 className={css.name} dir="auto">
+    <Name className={css.name} dir="auto">
       {title}
-    </h1>
+    </Name>
   );
   return (
-    <main className={css.page} data-platform={platform}>
+    <Frame className={css.page} data-platform={platform} {...(embedded ? { "data-embedded": "", "aria-label": "Chat" } : {})}>
       <header className={css.bar}>
-        {back ? (
-          <button type="button" className={css.back} aria-label={back.label} onClick={back.onPress}>
-            <Icon name="chevronLeft" size={22} />
-          </button>
-        ) : null}
         {lead ? <span className={css.lead}>{lead}</span> : null}
         {subtitle ? (
           <div className={css.titles}>
             {name}
-            <span className={css.subtitle} dir="auto">
-              {subtitle}
-            </span>
+            {subtitle}
           </div>
         ) : (
           name
@@ -74,6 +71,6 @@ export function ChatFrame({ title, lead, subtitle, badges, actions, tabs, banner
           <div className={css.footColumn}>{footer}</div>
         </div>
       ) : null}
-    </main>
+    </Frame>
   );
 }

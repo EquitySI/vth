@@ -1,10 +1,11 @@
-import { commandCall, fieldsBody, type AccountView, type AuthResult } from "../../api/connectors";
+import { commandCall, fieldsBody, pendingStep, type AccountView, type AuthResult } from "../../api/connectors";
 import { ApiError, type ErrorView } from "../../design/contract/common";
 import { challengeOf, codeInputs, isExpired, type Challenge, type CodeEntry } from "./otp";
 
 // Connect, as the account page and the Add connection dialog run it: `connectors auth KEY` with no input logs in with the
 // stored credentials (the service falls back on them, `connectors/auth.py`); a venue that asks for a code answers with its
-// challenge step, and the code goes back on stdin, never in the arguments. Nothing here keeps a code or a secret.
+// challenge step, and the code goes back on stdin, never in the arguments. An account that already waits for its code gets
+// the code dialog at once: a login without the code is refused while that step is open. Nothing here keeps a code or a secret.
 
 export type ConnectOutcome = { kind: "connected"; account: AccountView } | { kind: "challenge"; challenge: Challenge };
 
@@ -42,6 +43,17 @@ export interface ConnectApi {
   resend: (key: string, entry: CodeEntry) => Promise<Challenge>;
 }
 
+/** The code the account waits for since an earlier login, still alive; null when none is. A read that fails says nothing:
+ * the login then answers for itself. */
+async function waitingCode(key: string): Promise<Challenge | null> {
+  const step = await pendingStep(key).catch(() => null);
+  if (step?.kind !== "challenge") {
+    return null;
+  }
+  const ends = step.expires_at ? Date.parse(step.expires_at) : null;
+  return ends !== null && ends <= Date.now() ? null : challengeOf(step);
+}
+
 async function restart(key: string): Promise<ConnectOutcome> {
   try {
     return outcomeOf(key, await auth(key));
@@ -55,7 +67,10 @@ async function restart(key: string): Promise<ConnectOutcome> {
 }
 
 export const connectApi: ConnectApi = {
-  connect: async (key) => outcomeOf(key, await auth(key)),
+  async connect(key) {
+    const challenge = await waitingCode(key);
+    return challenge ? { kind: "challenge", challenge } : outcomeOf(key, await auth(key));
+  },
   verify: async (key, entry) => outcomeOf(key, await auth(key, codeInputs(entry.challenge, entry.code, entry.way))),
   async resend(key, entry) {
     const { challenge } = entry;

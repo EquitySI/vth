@@ -9,6 +9,11 @@ import css from "./harnessicon.module.css";
 /** What a screen reader hears for each harness. */
 export const HARNESS_LABELS: Record<HarnessId, string> = { claude: "claude", codex: "codex", antigravity: "antigravity", pi: "pi agent" };
 
+/** Whether a harness is one of the four with a mark of its own. */
+export const isDrawnHarness = (name: string): name is HarnessId => Object.hasOwn(HARNESS_LABELS, name);
+
+export const harnessLabel = (name: string): string => (isDrawnHarness(name) ? HARNESS_LABELS[name] : name);
+
 // A brand name is the same in every language; the typings of an SVG element lack the attribute.
 const NO_TRANSLATE: Record<string, string> = { translate: "no" };
 

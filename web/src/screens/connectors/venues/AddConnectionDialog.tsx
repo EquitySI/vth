@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
-import { Badge, Button, Dialog, Grid, KeyValue, Notice, Segmented, Select, Stack, Stepper, Text, TextField, type StepperStep } from "../../../design/primitives";
+import { Badge, Button, ChoiceGroups, Dialog, Grid, KeyValue, Notice, Select, Stack, Stepper, Text, TextField, type ChoiceGroup, type StepperStep } from "../../../design/primitives";
+import { ModeBadge } from "../badges";
 import { OtpStep, useSecond } from "../OtpStep";
 import { canVerify } from "../otp";
-import { modeFor, type ConnectionMode, type ConnectorVenue } from "./api";
-import { canAdd, fieldsOf, modesOf, patternProblem, type AddConnection } from "./addConnection";
+import { connectorFor, type ConnectionMode, type ConnectorVenue } from "./api";
+import { canAdd, fieldsOf, INSTALL_STEP, patternProblem, type AddConnection } from "./addConnection";
 import { FieldInput } from "./FieldInput";
 import { KIND_WORD, SOURCE_WORD } from "./venues";
 
@@ -13,10 +14,13 @@ import { KIND_WORD, SOURCE_WORD } from "./venues";
 
 export interface AddConnectionDialogProps {
   add: AddConnection;
+  /** "Add account" on the accounts page; the connection's own words when left out. */
+  title?: string | undefined;
   venues: readonly ConnectorVenue[];
   onVenue: (venue: string) => void;
   onName: (value: string) => void;
-  onMode: (mode: ConnectionMode) => void;
+  /** Another connector of the venue: it decides between test money and real money. */
+  onConnector: (connector: string) => void;
   onValue: (field: string, value: string) => void;
   onTest: () => void;
   onSave: () => void;
@@ -37,6 +41,21 @@ function stepsOf(add: AddConnection, asks: boolean): StepperStep[] {
     { id: "credentials", label: "Credentials", state: at === "credentials" ? "current" : "done" },
     { id: "challenge", label: "Confirm", state: !asks ? "skipped" : at === "credentials" ? "todo" : at === "challenge" ? "current" : "done" },
     { id: "complete", label: "Done", state: at === "complete" ? "done" : "todo" },
+  ];
+}
+
+/** The connectors of a venue in two groups, Sandbox and Live: the installed ones, then the ones to install, off with the
+ * step that installs them. */
+function connectorGroups(venue: ConnectorVenue): ChoiceGroup[] {
+  const optionsOf = (mode: ConnectionMode, word: string) => [
+    ...venue.connectors.filter((item) => item.mode === mode).map((item) => ({ value: item.connector, label: `${word}: ${item.connector}` })),
+    ...venue.missing.filter((item) => item.mode === mode).map((item) => ({ value: item.connector, label: `${word}: ${item.connector}`, detail: item.message || INSTALL_STEP, disabled: true })),
+  ];
+  const test = optionsOf("test", venue.kind === "test" ? "Test connector" : "Sandbox connector");
+  const live = optionsOf("live", "Live connector");
+  return [
+    { label: "Sandbox (test money)", hint: test.length === 0 ? "No test environment: live only" : undefined, options: test },
+    ...(live.length > 0 ? [{ label: "Live (real money)", options: live }] : []),
   ];
 }
 
@@ -80,8 +99,8 @@ export function AddConnectionDialog(props: AddConnectionDialogProps) {
   const { add, venues, onClose } = props;
   const now = useSecond();
   const venue = venues.find((item) => item.id === add.venue);
-  const mode = modeFor(venue, add.mode);
-  const asks = mode?.asks ?? false;
+  const chosen = connectorFor(venue, add.connector);
+  const asks = chosen?.asks ?? false;
   const stepper = <Stepper label="Steps of a new connection" steps={stepsOf(add, asks)} />;
 
   if (add.step === "complete" && add.account) {
@@ -113,16 +132,15 @@ export function AddConnectionDialog(props: AddConnectionDialogProps) {
   }
 
   const problem = (field: string) => add.problems.find((item) => item.field === field)?.message;
-  const fields = fieldsOf(venue, add.mode);
+  const fields = fieldsOf(venue, add.connector);
   const known = new Set(["name", ...fields.map((item) => item.name)]);
   const unplaced = add.problems.filter((item) => !known.has(item.field));
   const disabled = add.busy !== null;
   const installable = venue !== undefined && !canAdd(venue);
-  const modes = modesOf(venue);
-  const ready = venue !== undefined && mode !== null;
+  const ready = venue !== undefined && chosen !== null;
   return (
     <Dialog
-      title={venue ? `Add a connection to ${venue.name}` : "Add connection"}
+      title={props.title ?? (venue ? `Add a connection to ${venue.name}` : "Add connection")}
       icon="plug"
       onClose={onClose}
       // A test can be left: it keeps nothing. A save on its way cannot be taken back.
@@ -177,39 +195,34 @@ export function AddConnectionDialog(props: AddConnectionDialogProps) {
         {!venue || installable ? props.installs : null}
         {venue && !installable ? (
           <>
-            <Grid min={240} gap={3}>
-              <TextField label="Account name" value={add.name} onChange={props.onName} mono disabled={disabled} error={problem("name")} hint="Letters, digits, . - and _." />
-              <Stack gap={1}>
-                <Text weight="medium">Account kind</Text>
-                {modes.length > 1 ? (
-                  <Segmented
-                    label="Account kind"
-                    value={add.mode}
-                    onChange={(value) => props.onMode(value === "live" ? "live" : "test")}
-                    options={[
-                      { value: "test", label: venue.test_mode ?? "Sandbox" },
-                      { value: "live", label: "Live" },
-                    ]}
-                  />
-                ) : null}
+            <ChoiceGroups label="Connector" value={add.connector} onChange={props.onConnector} groups={connectorGroups(venue)} />
+            {chosen ? (
+              <Stack direction="row" gap={2} align="center" wrap>
+                <Text size="sm" tone="muted">This account will be</Text>
+                <ModeBadge environment={chosen.mode === "live" ? "LIVE" : "SANDBOX"} />
                 <Text size="sm" tone="muted">
-                  {add.mode === "live"
-                    ? modes.length > 1
-                      ? "Real money. Trading starts off; enable it on the account page."
-                      : "Live only: this venue has no test environment. Real money; trading starts off."
+                  {chosen.mode === "live"
+                    ? "Real money. The connector decides it. Trading starts off; enable it on the account page."
                     : venue.kind === "test"
                       ? "Test money, and no network. The connector decides it."
-                      : modes.length > 1
-                        ? "Test money, on the venue's test environment."
-                        : `Test money only: the live package is not installed. ${venue.detail ?? ""}`.trim()}
+                      : "Test money. The connector decides it."}
                 </Text>
               </Stack>
-            </Grid>
+            ) : null}
+            <TextField
+              label="Account name"
+              value={add.name}
+              onChange={props.onName}
+              mono
+              disabled={disabled}
+              error={problem("name")}
+              hint={`Letters, digits, . - and _. The account's key is ${add.connector}:${add.name.trim() || "name"}.`}
+            />
             {fields.length > 0 ? (
               <Grid min={240} gap={3}>
                 {fields.map((item) => (
                   <FieldInput
-                    key={`${venue.id}-${add.mode}-${item.name}`}
+                    key={`${add.connector}-${item.name}`}
                     field={item}
                     value={add.values[item.name] ?? ""}
                     error={problem(item.name) ?? patternProblem(item, add.values[item.name] ?? "")}

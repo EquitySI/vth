@@ -8,7 +8,7 @@ import type { ChatSession } from "../src/design/contract/chat";
 import { Chat, forgetChatMemory } from "../src/pages/Chat";
 import { DockView } from "../src/screens/dock/DockView";
 import type { DockData } from "../src/screens/dock/useDock";
-import { STOPPED, itemOfEvent, storedItems, toolKindOf, transcriptOf, withItem, type ChatItem, type ItemMessage, type StoredItem } from "../src/screens/chat/items";
+import { STOPPED, itemOfEvent, replyLine, storedItems, toolKindOf, transcriptOf, withItem, type ChatItem, type ItemMessage, type StoredItem } from "../src/screens/chat/items";
 import { FOLD_FROM, announceOf, rowsOf } from "../src/screens/chat/rows";
 import { TAB_LIMIT, tabsOf } from "../src/screens/chat/tabs";
 
@@ -23,8 +23,8 @@ const BOTS = [
   { id: "researcher", name: "Researcher", enabled: true },
 ];
 
-const question = (id: string, content: string): ItemMessage => ({ id, role: "user", content, created_at: AT, context: null });
-const answer = (id: string, content: string): ItemMessage => ({ id, role: "assistant", content, created_at: AT, harness: "claude", model: "sonnet", context: null });
+const question = (id: string, content: string): ItemMessage => ({ id, role: "user", content, created_at: AT });
+const answer = (id: string, content: string): ItemMessage => ({ id, role: "assistant", content, created_at: AT, harness: "claude", model: "sonnet" });
 const item = (id: string, kind: StoredItem["kind"], fields: Partial<StoredItem> = {}): StoredItem => ({ id, kind, at: AT, ...fields });
 const kinds = (rows: readonly ChatItem[]) => rows.map((row) => row.kind);
 
@@ -93,6 +93,39 @@ describe("the rows of a turn", () => {
       bots: BOTS,
     });
     expect(kinds(after)).toEqual(["user", "reasoning", "assistant"]);
+  });
+
+  it("keep the time each call took from the turn this window saw, once the PC has the rows", () => {
+    const rows = transcriptOf({
+      messages: [question("m1", "hi"), answer("m2", "hello")],
+      stored: [item("1", "tool", { name: "Bash", input: "vth runs list", state: "done", message_id: "m1" }), item("2", "tool", { name: "Read", input: "a.py", state: "done", message_id: "m1" })],
+      kept: { m2: [item("1", "tool", { name: "Bash", input: "vth runs list", state: "done", ms: 1_400 })] },
+      author: AUTHOR,
+      bots: BOTS,
+    });
+    expect(rows.slice(1, 3)).toEqual([expect.objectContaining({ ms: 1_400 }), expect.objectContaining({ ms: null })]);
+  });
+
+  it("a row of this window stays where it was added: after the messages there were, and after a failure", () => {
+    const notices = [{ id: "local-1", count: 2, at: AT, text: "Model switched to opus", command: "/model opus" }];
+    const later = transcriptOf({ messages: [question("m1", "a"), answer("m2", "b"), question("m3", "c")], stored: [], notices, author: AUTHOR, bots: BOTS });
+    expect(kinds(later)).toEqual(["user", "assistant", "notice", "user"]);
+    expect(later[2]).toMatchObject({ command: "/model opus" });
+    const failed = transcriptOf({ messages: [question("m1", "a"), answer("m2", "The reply failed. No.")], stored: [], notices, author: AUTHOR, bots: BOTS });
+    expect(kinds(failed)).toEqual(["user", "error", "notice"]);
+  });
+
+  it("shows the files a message of this window went with, and none on another message", () => {
+    const files = [{ id: "s-chart.png", name: "chart.png", kind: "image" as const, size: "4 B" }];
+    const rows = transcriptOf({ messages: [question("m1", "look"), answer("m2", "b"), question("m3", "look")], stored: [], sent: [{ at: 0, text: "look", files }], author: AUTHOR, bots: BOTS });
+    expect(rows[0]).toMatchObject({ files });
+    expect(rows[2]).not.toHaveProperty("files");
+  });
+
+  it("the line under a reply: the time, the harness, the model's name, the level and the tokens", () => {
+    const told = { ...answer("m2", "b"), usage: { input_tokens: 1_300, output_tokens: 100 } };
+    expect(replyLine(told, { usage: null, level: "high" }, () => "Sonnet 5.5")).toBe("07:00 · claude · Sonnet 5.5 · high · 1.4k\u00a0tokens");
+    expect(replyLine({ ...answer("m2", "b"), model: "default", harness: "pi" })).toBe("07:00 · pi agent");
   });
 
   it("a running turn shows its rows, the last thought as Thinking, and the answer as it streams", () => {
@@ -366,7 +399,7 @@ describe("the Chat page", () => {
     await act(async () => streams[0]!.finish({ ok: false, schema: "vt.error.v1", error: { code: "HARNESS", message: "claude exited with code 1" } }));
     const row = await screen.findByRole("group", { name: "The reply failed" });
     fireEvent.click(within(row).getByRole("button", { name: "Switch harness" }));
-    expect(await screen.findByText("Harness switched to CODEX. Send the message again with it.")).toBeInTheDocument();
+    expect(await within(screen.getByRole("log")).findByText("Harness switched to CODEX. Send the message again with it.")).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole("group", { name: "The reply failed" })).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(streams).toHaveLength(2));
     expect(streams[1]!.argv).toEqual(["chat", "send", "--harness", "codex", "--", "s_home", "go"]);
@@ -439,7 +472,7 @@ describe("the Chat page", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Renew Home" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/chat?session=s_home2"));
-    expect(await screen.findByText("Home was renewed. The Home it replaces is kept in All chats.")).toBeInTheDocument();
+    expect((await screen.findAllByText("Home renewed"))[0]).toBeInTheDocument();
   });
 
   it("says agent, not bot: an agent that is off", async () => {
@@ -466,6 +499,7 @@ describe("the Agent Dock", () => {
     bot: { id: "analyst", name: "Analyst", enabled: true, harness: "claude" },
     sessions: [{ id: "s_home", title: "Home", home: true, home_until: null, updated_at: AT, message_count: 2 }],
     active_session: "s_home",
+    bots: BOTS,
     messages: [
       { id: "m1", role: "user", content: "Rank them", created_at: AT, harness: "claude", context: null },
       { id: "m2", role: "assistant", content: "Done.", created_at: AT, harness: "claude", context: null },
@@ -501,12 +535,12 @@ describe("the Agent Dock", () => {
     expect(screen.getByText("half")).toBeInTheDocument();
   });
 
-  it("an agent that is off says so, and an empty session offers the questions", () => {
+  it("an agent that is off says so, and an empty session is ready to chat, with no questions", () => {
     const { unmount } = dock(data({ bot: { id: "analyst", name: "Analyst", enabled: false, harness: "claude" }, messages: [], items: [] }));
     expect(screen.getByText("This agent is off on the PC.")).toBeInTheDocument();
     unmount();
     dock(data({ messages: [], items: [] }));
-    expect(screen.getByText("Ask Analyst")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "What should I look at first today?" })).toBeInTheDocument();
+    expect(screen.getByText("Ready to chat with Analyst")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "What should I look at first today?" })).toBeNull();
   });
 });

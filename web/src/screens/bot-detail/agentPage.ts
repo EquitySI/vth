@@ -1,9 +1,9 @@
-import type { BotChanges, BotSession, BotView } from "../../design/contract/bots";
+import type { BotChanges, BotView } from "../../design/contract/bots";
 import type { ScheduleItem } from "../../design/contract/schedules";
 
 // The agent's page on the PC (UX11-35, design agent-page) as data: what needs the person (`bots needs`), the agent's
-// schedules as the Home tab and the Schedules tab list them, the Sessions tab's search, and the draft of the Settings
-// tab with what Save sends (`bots edit`, only what changed). Pure: a test checks it.
+// schedules as the Home tab and the Schedules tab list them, and the draft of the Settings tab with what Save sends
+// (`bots edit`, only what changed). Pure: a test checks it.
 
 /** One row of `bots needs`: a failed run, a confirmation the agent waits for, or a request to share a skill. */
 export interface NeedRow {
@@ -65,14 +65,6 @@ export function formatUntil(iso: string | null | undefined, now: Date): string {
   }
   const hours = Math.round(minutes / 60);
   return hours < 48 ? `in ${hours} h` : `in ${Math.round(hours / 24)} days`;
-}
-
-/** The sessions the Sessions tab's search leaves: Home first, then the newest. */
-export function sessionsFound(sessions: readonly BotSession[], query: string): BotSession[] {
-  const words = query.trim().toLowerCase();
-  return [...sessions]
-    .filter((session) => words === "" || session.title.toLowerCase().includes(words))
-    .sort((a, b) => Number(b.home) - Number(a.home) || b.updated_at.localeCompare(a.updated_at));
 }
 
 /** The Settings tab's form: what the person typed and picked, not yet saved. */

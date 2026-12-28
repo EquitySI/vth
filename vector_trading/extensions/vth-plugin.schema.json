@@ -2070,9 +2070,23 @@
         "contract_revision": {
           "type": ["integer", "null"],
           "minimum": 1
+        },
+        "accounts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "accounts_error": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 300
         }
       },
-      "description": "What the person reads before anything is installed. commit is the 40-hex commit the install is pinned to (a JS plugin: the catalog revision it is read at); manifest is JsPluginManifest.to_dict() for js and PackageManifest.to_dict() for python, null for a remove; runs_code is true for python, which runs on this computer with the person's rights; yanked is true when the chosen version is yanked (allow_yanked was needed). CCR-41-14: distribution (the pip name), imports_as (the module it loads as) and contract_revision (of its [tool.vth]) are set for a package and null otherwise.",
+      "description": "What the person reads before anything is installed. commit is the 40-hex commit the install is pinned to (a JS plugin: the catalog revision it is read at); manifest is JsPluginManifest.to_dict() for js and PackageManifest.to_dict() for python, null for a remove; runs_code is true for python, which runs on this computer with the person's rights; yanked is true when the chosen version is yanked (allow_yanked was needed). CCR-41-14: distribution (the pip name), imports_as (the module it loads as) and contract_revision (of its [tool.vth]) are set for a package and null otherwise. CCR-41-28: the remove of a package also has accounts, the <connector>:<account> keys it makes unavailable, and accounts_error, why they are not known (a package that does not load), else null.",
       "allOf": [
         {
           "if": {

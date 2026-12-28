@@ -43,10 +43,10 @@ test("accounts: add one, open it, dry run an order, go back from the confirmatio
   // address; Save signs in first (`connectors add --verify`).
   await page.getByRole("button", { name: "Add account", exact: true }).first().click();
   await expect(page).toHaveURL(/\/live\/accounts\?add=$/);
-  await expect(page.getByRole("dialog", { name: "Add connection" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Add account" })).toBeVisible();
   // The venue picker is tested in venues.spec.ts; the form of one venue has its address.
   await page.goto("/live/accounts?add=fake");
-  const dialog = page.getByRole("dialog", { name: "Add a connection to Fake connector" });
+  const dialog = page.getByRole("dialog", { name: "Add account" });
   await dialog.getByLabel("Account name").fill("e2e-one");
   await dialog.getByLabel("API key").fill("fake-value");
   await dialog.getByLabel("API secret").fill("fake-value");

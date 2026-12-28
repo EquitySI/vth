@@ -58,7 +58,7 @@ function OrdersTable({ orders, rows, sending, quote, onAskCancel, onMore }: Omit
             ),
           },
           { key: "order", header: "Client order id", cell: (order) => <Text variant="mono" tone="muted">{order.client_order_id}</Text> },
-          { key: "updated", header: "Updated", optional: true, cell: (order) => <Text size="sm" tone="muted">{formatClock(order.updated_at)}</Text> },
+          { key: "updated", header: "Updated", optional: true, cell: (order) => <Text size="sm" tone="muted" nowrap>{formatClock(order.updated_at)}</Text> },
           {
             key: "cancel",
             header: "Action",

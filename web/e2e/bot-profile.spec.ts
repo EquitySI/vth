@@ -22,7 +22,7 @@ async function openConfig(page: Page, id: string) {
   // the footer (Save, Close) sits beside the test id of the body, so the dialog is found by its role
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("tab", { name: "General" }).click();
-  await expect(dialog.getByTestId("config-template")).toBeVisible();
+  await expect(dialog.getByText("Template", { exact: true })).toBeVisible();
   return dialog;
 }
 
@@ -56,7 +56,7 @@ test("create an agent from a template: New agent opens the Agents page's dialog,
   }
 });
 
-test("edit in popup: AGENTS.md, SOUL.md and a skill are saved; a second tab's edit shows the conflict banner", async ({ page, context, request }) => {
+test("edit in popup: AGENTS.md and SOUL.md are saved, the skills are read only; a second tab's edit shows the conflict banner", async ({ page, context, request }) => {
   const id = "cfg-e2e";
   await purge(request, id);
   await data(request, ["bots", "create", id, "--name", "Config E2E"]);
@@ -70,19 +70,17 @@ test("edit in popup: AGENTS.md, SOUL.md and a skill are saved; a second tab's ed
     await dialog.getByRole("tab", { name: "SOUL.md" }).click();
     await dialog.getByRole("textbox", { name: "SOUL.md" }).fill("Dry and exact.");
     await dialog.getByRole("tab", { name: "Skills" }).click();
-    await dialog.getByRole("textbox", { name: "Skill name" }).fill("e2e-skill");
-    await dialog.getByRole("button", { name: "Add skill" }).click();
+    await expect(dialog.getByText("Shared and built-in skills are read-only here.", { exact: false })).toBeVisible();
+    await expect(dialog.getByRole("textbox")).toHaveCount(0);
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(dialog.getByRole("status")).toHaveText("Saved");
+    // Everything was written, so the popup closes.
+    await expect(dialog).toBeHidden();
 
     const saved = await data<Profile>(request, ["bots", "profile", "show", "--", id]);
     expect(saved.files["AGENTS.md"].text).toContain("Rule: answer in one paragraph.");
     expect(saved.files["SOUL.md"].text).toBe("Dry and exact.");
-    expect(saved.skills.some((s) => s.name === "e2e-skill" && s.source === "own")).toBe(true);
 
     // reopening shows the edits
-    await page.keyboard.press("Escape");
-    await expect(dialog).toBeHidden();
     dialog = await openConfig(page, id);
     await dialog.getByRole("tab", { name: "SOUL.md" }).click();
     await expect(dialog.getByRole("textbox", { name: "SOUL.md" })).toHaveValue("Dry and exact.");
@@ -97,11 +95,11 @@ test("edit in popup: AGENTS.md, SOUL.md and a skill are saved; a second tab's ed
     await otherDialog.getByRole("tab", { name: "AGENTS.md" }).click();
     await otherDialog.getByRole("textbox", { name: "AGENTS.md" }).fill("Text from the second tab.");
     await otherDialog.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(otherDialog.getByRole("status")).toHaveText("Saved");
+    await expect(otherDialog).toBeHidden();
     await other.close();
 
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(dialog.getByRole("alert").filter({ hasText: "changed on disk" })).toBeVisible();
+    await expect(dialog.getByText("AGENTS.md changed on disk since you opened it", { exact: true })).toBeVisible();
     const after = await data<Profile>(request, ["bots", "profile", "show", "--", id]);
     expect(after.files["AGENTS.md"].text).toContain("Text from the second tab.");
     expect(after.files["AGENTS.md"].text).not.toContain("My text from the first tab.");
@@ -110,19 +108,7 @@ test("edit in popup: AGENTS.md, SOUL.md and a skill are saved; a second tab's ed
   }
 });
 
-/** What the General tab offers for the engine: the kind of control the model is, its options, and the reasoning levels. */
-async function engineLists(page: Page, dialog: ReturnType<Page["getByRole"]>) {
-  const model = dialog.getByLabel("Model");
-  await expect(model).toBeEnabled();
-  await page.waitForLoadState("networkidle");
-  const modelKind = await model.evaluate((node) => node.tagName.toLowerCase());
-  const models = modelKind === "select" ? await model.locator("option").allTextContents() : [];
-  const reasoning = dialog.getByLabel("Reasoning");
-  const levels = (await reasoning.count()) === 0 ? [] : await reasoning.locator("option").allTextContents();
-  return { title: await dialog.getByRole("heading", { level: 2 }).textContent(), modelKind, models, levels };
-}
-
-test("the dock's gear opens the agent's page, whose Settings dialog has the model and reasoning lists", async ({ page, request }) => {
+test("the dock's gear opens the agent's page, whose Settings tab has the model and effort lists", async ({ page, request }) => {
   const id = "cfg-same-e2e";
   await purge(request, id);
   await data(request, ["bots", "create", id, "--name", "Same Dialog E2E", "--harness", "claude"]);
@@ -136,12 +122,15 @@ test("the dock's gear opens the agent's page, whose Settings dialog has the mode
     await expect(page).toHaveURL(new RegExp(`/agents/${id}`));
     await expect(page.getByRole("dialog")).toHaveCount(0);
 
-    // The agent's page: Settings, Profile, Edit opens the dialog; its General tab holds the lists.
-    const fromPage = await engineLists(page, await openConfig(page, id));
-
-    // Model is a list unless the harness cannot name its models; a fixed low, medium, high is never the reasoning list.
-    if (fromPage.modelKind === "select") expect(fromPage.models.length).toBeGreaterThan(1);
-    expect(fromPage.levels).not.toEqual(["Platform default", "low", "medium", "high"]);
+    // The Settings tab holds the lists of the harness: every level it has after the harness's own, never a fixed three.
+    const levels = (await data<{ items: string[] }>(request, ["chat", "reasoning", "claude"])).items;
+    await page.goto(`/agents/${id}?tab=settings`);
+    const main = page.getByRole("main");
+    await main.getByRole("combobox", { name: "Effort" }).click();
+    await expect(page.getByRole("option")).toHaveText(["Harness default", ...levels]);
+    await page.keyboard.press("Escape");
+    await main.getByRole("combobox", { name: "Model" }).click();
+    expect(await page.getByRole("option").count()).toBeGreaterThan(1);
   } finally {
     await purge(request, id);
   }

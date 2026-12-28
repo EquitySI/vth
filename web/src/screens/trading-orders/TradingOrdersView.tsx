@@ -1,12 +1,13 @@
 import type { ErrorView, ScreenState } from "../../design/contract/common";
-import type { TradingAccount, TradingOrder, TradingRows } from "../../design/contract/trading";
-import { CellFill, CellLink, CellText, DataTable, EmptyState, ListToolbar, Menu, Notice, SideChip, Stack, StatusChip, Text, TypeChip, useColumnChoice, type DataColumn, type StatusTone } from "../../design/primitives";
+import type { TradingOrder, TradingRows } from "../../design/contract/trading";
+import { CellFill, CellLink, CellText, DataTable, EmptyState, ListToolbar, Menu, Notice, SideChip, Skeleton, Stack, StatusChip, Text, TypeChip, useColumnChoice, type DataColumn, type StatusTone } from "../../design/primitives";
 import { orderStatusWords } from "../account-detail/format";
 import { CancelDialog } from "../order-ticket/Confirm";
 import { formatDateTime, plural } from "../shared/format";
 import type { FillNote } from "../trading-shared/changes";
 import { FillNotices } from "../trading-shared/FillNotices";
 import { TradingPage } from "../trading-shared/Page";
+import { NothingRead, Unread, coverage, waitingFor } from "../trading-shared/Unread";
 import { amount } from "../trading-shared/words";
 import { NO_ORDER_FILTERS, ORDER_TYPES, filterOrders, filledShare, nextSort, orderKey, sortAsc, sortKey, sortOrders, type OrderFilters, type OrderStateFilter } from "./model";
 
@@ -90,8 +91,8 @@ function toneOf(order: TradingOrder): StatusTone {
 
 function orderColumns(open: (account: string) => void): DataColumn<TradingOrder>[] {
   return [
-    { id: "time", label: "Time", hint: "When the order last changed, UTC", priority: 2, width: 160, sortable: true, render: (o) => <CellText tone="muted">{formatDateTime(o.updated_at)}</CellText> },
-    { id: "account", label: "Account", priority: 2, width: 170, title: (o) => o.account, render: (o) => <CellText mono>{o.account}</CellText> },
+    { id: "time", label: "Time", hint: "When the order last changed, UTC", priority: 2, width: 144, sortable: true, title: (o) => o.updated_at, render: (o) => <CellText tone="muted">{formatDateTime(o.updated_at)}</CellText> },
+    { id: "account", label: "Account", priority: 2, width: 164, title: (o) => o.account, render: (o) => <CellText mono>{o.account}</CellText> },
     {
       id: "symbol",
       label: "Symbol",
@@ -113,24 +114,6 @@ function orderColumns(open: (account: string) => void): DataColumn<TradingOrder>
     { id: "status", label: "Status", priority: 1, width: 124, render: (o) => <StatusChip label={orderStatusWords(o.status)} tone={toneOf(o)} /> },
     { id: "id", label: "Client order id", priority: 3, width: 220, title: (o) => o.client_order_id, render: (o) => <CellText mono tone="muted">{o.client_order_id}</CellText> },
   ];
-}
-
-/** The accounts whose orders are not on the list: still being read, failed (with their own Retry), or needing a sign-in. */
-function Unread({ accounts, onRetryAccount }: { accounts: readonly TradingAccount[]; onRetryAccount: (key: string) => void }) {
-  const failed = accounts.filter((account) => account.read === "failed");
-  const reading = accounts.filter((account) => account.read === "reading");
-  const signIn = accounts.filter((account) => account.read === "not_read");
-  return (
-    <>
-      {failed.map((account) => (
-        <Notice key={account.key} tone="warning" title={`${account.key} could not be read`} action={{ label: "Retry", onPress: () => onRetryAccount(account.key) }}>
-          {account.error?.message ?? "The read failed."}
-        </Notice>
-      ))}
-      {reading.length > 0 ? <Text size="sm" tone="muted">{`Reading ${reading.map((account) => account.key).join(", ")}...`}</Text> : null}
-      {signIn.length > 0 ? <Text size="sm" tone="muted">{`Not read, needs sign-in: ${signIn.map((account) => account.key).join(", ")}`}</Text> : null}
-    </>
-  );
 }
 
 export function TradingOrdersView(props: TradingOrdersViewProps) {
@@ -162,9 +145,14 @@ export function TradingOrdersView(props: TradingOrdersViewProps) {
         const matching = sortOrders(filterOrders(book.orders, filters), filters.sort);
         const open = matching.filter((order) => order.open).length;
         const one = (value: string) => (value === "" || value === "all" ? [] : [value]);
+        // An account that has not answered yet may have orders: with none to show, the list is still loading.
+        const waiting = book.orders.length === 0 && waitingFor(book.accounts, "orders").length > 0;
+        const read = coverage(book.accounts);
         const nothing =
-          book.orders.length === 0 ? (
-            <EmptyState icon="send" title="No orders yet">
+          book.orders.length === 0 && read === "none" ? (
+            <NothingRead part="orders" onAccounts={props.onAccounts} />
+          ) : book.orders.length === 0 ? (
+            <EmptyState icon="send" title={read === "all" ? "No orders yet" : "No orders in the accounts that were read"}>
               <Text tone="muted">An order sent from an account's ticket appears here.</Text>
             </EmptyState>
           ) : (
@@ -176,7 +164,7 @@ export function TradingOrdersView(props: TradingOrdersViewProps) {
           <Stack gap={2}>
             {props.failure ? <Notice tone="danger" title="The order was not cancelled">{props.failure.message}</Notice> : null}
             <FillNotices fills={props.fills ?? []} />
-            <Unread accounts={book.accounts} onRetryAccount={props.onRetryAccount} />
+            <Unread accounts={book.accounts} part="orders" onRetryAccount={props.onRetryAccount} />
             <ListToolbar
               label="Search and filter the orders"
               search={{ label: "Search orders", placeholder: "Search symbol or client order id", value: filters.symbol, onChange: (symbol) => onFilters({ ...filters, symbol }) }}
@@ -208,33 +196,37 @@ export function TradingOrdersView(props: TradingOrdersViewProps) {
                 onReset: choice.reset,
               }}
             />
-            <DataTable
-              label="Orders"
-              columns={orderColumns(props.onOpenAccount)}
-              rows={matching}
-              rowKey={orderKey}
-              choice={choice}
-              sort={{ key: filters.sort === "" ? null : sortKey(filters.sort), asc: sortAsc(filters.sort), onSort: (column) => onFilters({ ...filters, sort: nextSort(filters.sort, column) }) }}
-              empty={nothing}
-              onOpen={(o) => props.onOpenAccount(o.account)}
-              openLabel={(o) => `Open ${o.account}`}
-              busyRow={(o) => props.cancelling === orderKey(o)}
-              fresh={(o) => props.fresh?.has(orderKey(o)) ?? false}
-              rowMenu={(o) => [
-                {
-                  id: "verbs",
-                  items: [
-                    { id: "account", label: "Open its account", icon: "plug" },
-                    ...(o.open
-                      ? [{ id: "cancel", label: props.cancelling === orderKey(o) ? "Cancelling..." : "Cancel order", icon: "close" as const, danger: true, disabled: props.cancelling !== null }]
-                      : []),
-                  ],
-                },
-              ]}
-              onRowAction={(o, action) => (action === "cancel" ? props.onAskCancel(orderKey(o)) : props.onOpenAccount(o.account))}
-              copyId={(o) => o.client_order_id}
-              footer={{ total: matching.length, noun: "orders" }}
-            />
+            {waiting ? (
+              <Skeleton label="Loading orders" shape="table" rows={8} slow={state.slow} />
+            ) : (
+              <DataTable
+                label="Orders"
+                columns={orderColumns(props.onOpenAccount)}
+                rows={matching}
+                rowKey={orderKey}
+                choice={choice}
+                sort={{ key: filters.sort === "" ? null : sortKey(filters.sort), asc: sortAsc(filters.sort), onSort: (column) => onFilters({ ...filters, sort: nextSort(filters.sort, column) }) }}
+                empty={nothing}
+                onOpen={(o) => props.onOpenAccount(o.account)}
+                openLabel={(o) => `Open ${o.account}`}
+                busyRow={(o) => props.cancelling === orderKey(o)}
+                fresh={(o) => props.fresh?.has(orderKey(o)) ?? false}
+                rowMenu={(o) => [
+                  {
+                    id: "verbs",
+                    items: [
+                      { id: "account", label: "Open its account", icon: "plug" },
+                      ...(o.open
+                        ? [{ id: "cancel", label: props.cancelling === orderKey(o) ? "Cancelling..." : "Cancel order", icon: "close" as const, danger: true, disabled: props.cancelling !== null }]
+                        : []),
+                    ],
+                  },
+                ]}
+                onRowAction={(o, action) => (action === "cancel" ? props.onAskCancel(orderKey(o)) : props.onOpenAccount(o.account))}
+                copyId={(o) => o.client_order_id}
+                footer={{ total: matching.length, noun: "orders" }}
+              />
+            )}
             {asked && account ? (
               <CancelDialog account={account} order={{ ...asked, venue_order_id: null }} quote={account.currency} onDismiss={() => props.onAskCancel(null)} onConfirm={props.onConfirmCancel} />
             ) : null}

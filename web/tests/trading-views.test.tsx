@@ -13,11 +13,14 @@ import { translate, traceTranslations } from "../src/i18n/translate";
 import { I18nProvider } from "../src/lib/i18n";
 import { areaRoutes } from "../src/routes";
 import { tradingRoutes } from "../src/routes/trading";
+import { tradingApi } from "../src/api/trading";
+import { TradingLive } from "../src/screens/trading-live/TradingLive";
 import { CommandPalette } from "../src/screens/command-palette/CommandPalette";
 import { HaltAccountsContext } from "../src/screens/command-palette/haltAccounts";
 import { haltItems } from "../src/screens/command-palette/palette";
 import { LiveCard } from "../src/screens/overview/Cards";
 import { orderKey } from "../src/screens/trading-orders/model";
+import { plainDecimal } from "../src/screens/trading-positions/model";
 import { FIXTURE_BOTS_LIST } from "./fixtures/bots";
 
 // Live, Orders and Positions (S-43 to S-45) and Halt in the top bar, on Home and in the palette, on a fake PC that answers
@@ -164,6 +167,8 @@ const transport: Transport = {
         return pc.cancel();
       case "connectors positions":
         return pc.positions();
+      case "paper status":
+        return fail("PAPER_STORE", "no paper state in this home");
       case "alerts list":
         return ok({ unread: 0, worst: null, newest: null, total: 0, next: null, items: [] });
       case "version":
@@ -202,7 +207,6 @@ const shell = (children: React.ReactNode) => (
 );
 
 const PC: Device = { platform: "pc", widthClass: "tabletWide" };
-const PHONE: Device = { platform: "app", widthClass: "phone" };
 
 function open(address: string, partial: Partial<Pc> = {}, device: Device = PC) {
   pc = freshPc(partial);
@@ -230,12 +234,11 @@ const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("butto
 // A row's header is its name and what pressing it opens: "fake:a. Open fake:a".
 const headerOf = (key: string) => ({ name: new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`) });
 const rowOf = (key: string) => screen.getByRole("rowheader", headerOf(key)).closest("tr") as HTMLElement;
-const tile = (label: string) => screen.getByText(label).parentElement as HTMLElement;
 
 // -- Live --------------------------------------------------------------------------------------------------------------
 
 // On the PC `/live` is the Live summary: its Accounts card is the table of every account with its figures and Halt
-// (web/tests/live-home.test.tsx has the strip and the other cards). The phone keeps one card an account, with the totals.
+// (web/tests/live-home.test.tsx has the strip and the other cards).
 describe("Live", () => {
   it("draws the loading part with its name on the first read, then every account with its figures", async () => {
     const gate = gateOf();
@@ -252,11 +255,16 @@ describe("Live", () => {
     }
   });
 
-  it("shows one Real money figure for each currency on the phone, summed exactly over the live accounts: 0.1 and 0.2 are 0.3", async () => {
-    open("/live", {}, PHONE);
-    await waitFor(() => expect(within(tile("Real money")).getByText("0.3 USD · 120,000,000 VND")).toBeInTheDocument());
-    // The sandbox account (999 USD) is test money: it is not in the sum.
-    expect(within(tile("Real money")).queryByText(/999/)).toBeNull();
+  it("the kept gallery screen has one Real money figure for each currency, summed exactly over the live accounts, and Halt asks first", async () => {
+    pc = freshPc();
+    render(shell(<DeviceProvider value={PC}><TradingLive api={tradingApi} now={() => "2026-12-10T10:00:00Z"} navigate={() => undefined} onHalted={() => undefined} /></DeviceProvider>));
+    const money = (await screen.findByText("Real money")).parentElement as HTMLElement;
+    // 0.1 and 0.2 are 0.3, and the sandbox account (999 USD) is test money: it is not in the sum.
+    await waitFor(() => expect(within(money).getByText("0.3 USD · 120,000,000 VND")).toBeInTheDocument());
+    expect(within(money).queryByText(/999/)).toBeNull();
+    fireEvent.click(within(rowOf("fake:a")).getByRole("button", { name: /^Halt/ }));
+    expect(await screen.findByText("Halt fake:a?")).toBeInTheDocument();
+    expect(count("connectors halt")).toBe(0);
   });
 
   it("shows no profit figure: Day P&L reads Not available yet on every account, and nothing sums across currencies", async () => {
@@ -416,10 +424,48 @@ describe("Orders", () => {
     expect(await screen.findByText("open-1")).toBeInTheDocument();
   });
 
-  it("says No orders yet when no account has an order", async () => {
-    const empty = () => ok({ open_orders: [], history: [] });
-    open("/trading/orders", { orders: { "fake:a": empty, "fake:b": empty, "fake:c": empty, "fake:sb": empty, "fake:stopped": empty } });
+  const empty = () => ok({ open_orders: [], history: [] });
+  const NO_ORDERS = { "fake:a": empty, "fake:b": empty, "fake:c": empty, "fake:sb": empty, "fake:stopped": empty };
+
+  it("says No orders yet only when every account was read, and otherwise that the ones read have none", async () => {
+    open("/trading/orders", { accounts: [A, B], orders: NO_ORDERS });
     expect(await screen.findByText("No orders yet")).toBeInTheDocument();
+    cleanup();
+    open("/trading/orders", { orders: NO_ORDERS });
+    expect(await screen.findByText("No orders in the accounts that were read")).toBeInTheDocument();
+    expect(screen.queryByText("No orders yet")).toBeNull();
+  });
+
+  it("shows that it is loading, and never No orders yet, while an account is still being read", async () => {
+    const gate = gateOf();
+    open("/trading/orders", { accounts: [A], orders: NO_ORDERS, hold: { "connectors orders": gate.held } });
+    expect(await screen.findByText("Reading fake:a...")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Loading orders" })).toBeInTheDocument();
+    expect(screen.queryByText("No orders yet")).toBeNull();
+    gate.release();
+    expect(await screen.findByText("No orders yet")).toBeInTheDocument();
+  });
+
+  it("says that no account was read when the only one needs a sign-in, with the way to it", async () => {
+    open("/trading/orders", { accounts: [NEEDS] });
+    expect(await screen.findByText("No account was read")).toBeInTheDocument();
+    expect(screen.getByText("Not read, needs sign-in: fake-otp:desk")).toBeInTheDocument();
+    expect(screen.queryByText("No orders yet")).toBeNull();
+    press("Open Accounts");
+    expect(screen.getByTestId("address")).toHaveTextContent("/live/accounts");
+  });
+
+  it("never reads an account whose connector was removed, and names it apart", async () => {
+    open("/trading/orders", { accounts: [A, account("gone:x", "LIVE", { unavailable: { reason: "no installed connector 'gone'", plugin: "vth-gone" } })] });
+    await screen.findByText("open-1");
+    expect(screen.getByText("Not read, its connector is not installed: gone:x")).toBeInTheDocument();
+    expect(callsOn("gone:x")).toEqual([]);
+  });
+
+  it("gives the full time of an order on hover", async () => {
+    open("/trading/orders");
+    await screen.findByText("open-1");
+    expect(screen.getByText("open-1").closest("tr")?.querySelector('[title="2026-12-10T09:30:00Z"]')).not.toBeNull();
   });
 
   it("never reads an account that needs a sign-in, and names it", async () => {
@@ -530,8 +576,13 @@ describe("Positions", () => {
       expect(byAccount.queryByRole("columnheader", { name: header })).toBeNull();
     }
     expect(byAccount.getByRole("columnheader", { name: /^Unrealized P&L/ })).toBeInTheDocument();
-    expect(byAccount.getAllByText("Not available yet")).toHaveLength(3);
+    // Three positions and two account rows.
+    expect(byAccount.getAllByText("Not available yet")).toHaveLength(5);
     expect(byAccount.getAllByText("116.82")).toHaveLength(2);
+    // The account's own row has its value, in its currency.
+    expect(byAccount.getByText("276.49 USD")).toBeInTheDocument();
+    expect(byAccount.getByText("116.82 VND")).toBeInTheDocument();
+    expect(byAccount.queryByText(/^Equity/)).toBeNull();
     expect(byAccount.getByText("VIC")).toBeInTheDocument();
     expect(byAccount.getByRole("button", { name: "fake:a, 2 positions" })).toHaveAttribute("aria-expanded", "true");
     // fake:b is flat: it has no group.
@@ -569,28 +620,71 @@ describe("Positions", () => {
     await waitFor(() => expect(screen.queryByText("fake:b could not be read")).toBeNull());
   });
 
-  it("by symbol asks the server for the sums, reads no snapshot itself, and keeps two currencies apart", async () => {
+  it("adds the value up for each currency, counts the positions and accounts, and names the flat accounts", async () => {
+    open("/trading/positions");
+    await screen.findAllByText("0.00120");
+    expect(await screen.findByText("Value 276.49 USD · 116.82 VND. Each currency has its own total; they are never added.")).toBeInTheDocument();
+    expect(screen.getByText("3 positions, 2 accounts")).toBeInTheDocument();
+    expect(await screen.findByText("No position: fake:b, fake:sb, fake:stopped")).toBeInTheDocument();
+    cleanup();
+    open("/trading/positions?account=fake:a");
+    expect(await screen.findByText("Value 276.49 USD")).toBeInTheDocument();
+    expect(screen.getByText("2 positions, 1 account")).toBeInTheDocument();
+  });
+
+  it("has a row menu: close and open the rows of an account, and open its account", async () => {
+    open("/trading/positions");
+    await screen.findAllByText("0.00120");
+    fireEvent.click(screen.getByRole("button", { name: /^Actions of g:fake:a/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Close the rows" }));
+    await waitFor(() => expect(screen.queryByText("ETHUSDT")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: /^Actions of g:fake:a/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Open its account" }));
+    expect(screen.getByTestId("address")).toHaveTextContent("/live/accounts?account=fake%3Aa");
+  });
+
+  it("shows that it is loading, and never No positions, while an account is still being read", async () => {
+    const gate = gateOf();
+    open("/trading/positions", { accounts: [B], hold: { "connectors account": gate.held } });
+    expect(await screen.findByText("Reading fake:b...")).toBeInTheDocument();
+    expect(screen.queryByText("No positions")).toBeNull();
+    gate.release();
+    expect(await screen.findByText("No positions")).toBeInTheDocument();
+    expect(screen.getByText("Every account is flat.")).toBeInTheDocument();
+  });
+
+  it("by symbol asks the server for the sums and has one row for a symbol; two currencies are never added", async () => {
     open("/trading/positions?by=symbol");
     const bySymbol = await screen.findByRole("table", { name: "Positions by symbol" });
     expect(pc.calls.find((argv) => argv[1] === "positions")).toEqual(["connectors", "positions", "--by", "symbol"]);
-    expect(count("connectors account")).toBe(0);
     expect(within(bySymbol).getByRole("columnheader", { name: /^Accounts/ })).toBeInTheDocument();
     // No command gives a mark or a profit of a symbol over its accounts.
-    expect(within(bySymbol).getByRole("columnheader", { name: /^Mark price/ })).toBeInTheDocument();
-    expect(within(bySymbol).getByRole("columnheader", { name: /^Unrealized P&L/ })).toBeInTheDocument();
-    expect(within(bySymbol).getAllByText("Not available yet")).toHaveLength(6);
-    expect(within(bySymbol).getByText("0.00360")).toBeInTheDocument();
-    expect(within(bySymbol).getByText("350.46 USD")).toBeInTheDocument();
-    expect(screen.getByText("Held in more than one currency, one row each: BTCUSDT. Money of two currencies is not added.")).toBeInTheDocument();
-    expect(within(bySymbol).getAllByText("BTCUSDT")).toHaveLength(2);
+    expect(within(bySymbol).getAllByText("Not available yet")).toHaveLength(4);
+    expect(within(bySymbol).getAllByText("BTCUSDT")).toHaveLength(1);
+    expect(within(bySymbol).getByText("1.00360")).toBeInTheDocument();
+    const mixed = within(bySymbol).getByText("mixed currencies");
+    expect(mixed.closest("[title]")).toHaveAttribute("title", "BTCUSDT is held in USD and VND. Money of two currencies is not added.");
+    expect(within(bySymbol).queryByText(/350\.46/)).toBeNull();
+    expect(within(bySymbol).getByText("159.67 USD")).toBeInTheDocument();
+    expect(screen.getByText("4 positions, 3 accounts")).toBeInTheDocument();
   });
 
-  it("by symbol opens a symbol's accounts, and an account opens its page", async () => {
+  it("by symbol opens a symbol's accounts, each with its own figures, and an account opens its page", async () => {
     open("/trading/positions?by=symbol");
-    await screen.findByRole("table", { name: "Positions by symbol" });
-    fireEvent.click(screen.getByRole("button", { name: "2 accounts of BTCUSDT" }));
-    fireEvent.click(await screen.findByRole("button", { name: "fake:c, open its account" }));
+    const bySymbol = await screen.findByRole("table", { name: "Positions by symbol" });
+    fireEvent.click(screen.getByRole("button", { name: "3 accounts of BTCUSDT" }));
+    const own = (await screen.findByRole("button", { name: "fake:a, open its account" })).closest("tr") as HTMLElement;
+    await waitFor(() => expect(within(own).getByText("0.00120")).toBeInTheDocument());
+    expect(within(own).getByText("97,100.00")).toBeInTheDocument();
+    expect(within(own).getByText("97,350.10")).toBeInTheDocument();
+    expect(within(own).getByText("116.82 USD")).toBeInTheDocument();
+    expect(within(bySymbol).getByRole("button", { name: "fake:stopped, open its account" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "fake:c, open its account" }));
     expect(screen.getByTestId("address")).toHaveTextContent("/live/accounts?account=fake%3Ac");
+  });
+
+  it("writes a decimal with an exponent out, exactly", () => {
+    expect(["0E-8", "1.5E+3", "-12E-3", "7", "-0.10"].map(plainDecimal)).toEqual(["0.00000000", "1500", "-0.012", "7", "-0.10"]);
   });
 
   it("by symbol names the accounts the server could not read, and a failed read offers Try again", async () => {
@@ -603,6 +697,14 @@ describe("Positions", () => {
     pc.positions = () => ok(BY_SYMBOL);
     press("Try again");
     expect(await screen.findByRole("table", { name: "Positions by symbol" })).toBeInTheDocument();
+  });
+
+  it("by symbol names a signed-out account once, though the server lists it as unread too", async () => {
+    const desk = { key: "fake-otp:desk", code: "CONNECTOR_AUTH_REQUIRED", message: "fake-otp:desk needs sign-in" };
+    open("/trading/positions?by=symbol", { positions: () => ok({ ...BY_SYMBOL, errors: [...BY_SYMBOL.errors, desk] }) });
+    expect(await screen.findByText("fake:b could not be read")).toBeInTheDocument();
+    expect(screen.getByText("Not read, needs sign-in: fake-otp:desk")).toBeInTheDocument();
+    expect(screen.queryByText("fake-otp:desk could not be read")).not.toBeInTheDocument();
   });
 
   it("switches between By account and By symbol in the address", async () => {
@@ -843,7 +945,7 @@ const missing = (texts: readonly string[]) => texts.filter((text) => !exempt(tex
 
 describe("every text of Live, Orders and Positions has a Vietnamese entry", () => {
   // The data of the PC (account keys, symbols, ids, the PC's own messages) is shown as it is.
-  const own = (texts: string[]) => texts.filter((text) => !/^(fake|fake-otp)[:-]|^[A-Z]{2,}(USDT?)?$|^(open|past|dry|bulk)-|^\//.test(text));
+  const own = (texts: string[]) => texts.filter((text) => !/^(fake|fake-otp)[:-]|^\d{4}-\d\d-\d\dT|^[A-Z]{2,}(USDT?)?$|^(open|past|dry|bulk)-|^\//.test(text));
 
   it("Live, with a failed read and a halted account", async () => {
     open("/live", { snapshots: { ...freshPc().snapshots, "fake:b": () => fail("CONNECTOR_UNAVAILABLE", "the venue did not answer") } });
@@ -877,7 +979,7 @@ describe("every text of Live, Orders and Positions has a Vietnamese entry", () =
   it("Positions by symbol, with an account the server could not read", async () => {
     open("/trading/positions?by=symbol");
     await screen.findByRole("table", { name: "Positions by symbol" });
-    fireEvent.click(screen.getByRole("button", { name: "2 accounts of BTCUSDT" }));
+    fireEvent.click(screen.getByRole("button", { name: "3 accounts of BTCUSDT" }));
     await screen.findByRole("button", { name: "fake:c, open its account" });
     expect(own(missing(textsOf(document.body))).filter((text) => text !== "fake:b did not answer")).toEqual([]);
   });

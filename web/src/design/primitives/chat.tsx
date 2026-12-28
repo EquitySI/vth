@@ -1,12 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import css from "./chat.module.css";
 import { useDevice } from "./device";
 import { Icon } from "./icons";
-import { isAppAddress } from "./richparse";
-import { openInApp } from "./richtext";
 
-// The pieces of a bot conversation: the Chat page and the Bot Dock (the PC's, and the chat panel of a wide tablet)
-// are built from the same transcript, composer and context chips.
+// The frame of an agent's conversation: the Chat page and the Agent Dock share the header, the day separator, the bar over
+// the composer while a reply is written, and Copy.
 
 // The transcript scrolls, so a keyboard has to reach it (WCAG 2.1.1; axe: scrollable-region-focusable).
 const scrollable = { tabIndex: 0 } as const;
@@ -118,31 +116,11 @@ export function DockFrame({ header, children, footer, label, follow }: DockFrame
   );
 }
 
-export function BotAvatar({ name, busy = false }: { name: string; busy?: boolean | undefined }) {
-  return (
-    <span className={css.avatar} data-busy={busy || undefined} aria-hidden="true">
-      {name.slice(0, 1).toUpperCase()}
-    </span>
-  );
-}
-
 export function DaySeparator({ label }: { label: string }) {
   return (
     <div className={css.day} role="separator" aria-label={label}>
       <span>{label}</span>
     </div>
-  );
-}
-
-/** What the person wrote: a quiet bubble at the end side, with what was sent along above it. */
-export function UserMessage({ label, above, children }: { label: string; above?: ReactNode | undefined; children: string }) {
-  return (
-    <article className={css.user} aria-label={label}>
-      {above}
-      <div className={css.bubble} dir="auto" translate="no">
-        {children}
-      </div>
-    </article>
   );
 }
 
@@ -178,72 +156,6 @@ export function CopyButton({ text, label = "Copy reply" }: { text: string; label
   );
 }
 
-export interface ReplyMessageProps {
-  /** Who answered and when, for a screen reader. */
-  label: string;
-  children: ReactNode;
-  /** Under the reply; left out while it is being written. */
-  time?: string | undefined;
-  /** What Copy puts on the clipboard. */
-  copy?: string | undefined;
-}
-
-/** What the bot wrote: full width, no bubble. */
-export function ReplyMessage({ label, children, time, copy }: ReplyMessageProps) {
-  return (
-    <article className={css.reply} aria-label={label}>
-      {children}
-      {time || copy ? (
-        <div className={css.replyFoot}>
-          {copy ? <CopyButton text={copy} /> : null}
-          {time ? <span>{time}</span> : null}
-        </div>
-      ) : null}
-    </article>
-  );
-}
-
-export interface ContextChipProps {
-  /** The page's path and query string. */
-  address: string;
-  /** Read before the address: what the chip says about it. */
-  prefix?: string | undefined;
-  /** Go there through the app's router; without it the link is an ordinary one. */
-  onOpen?: ((address: string) => void) | undefined;
-  onRemove?: (() => void) | undefined;
-}
-
-/** A page as context: its address, which goes there when pressed, and in the composer a button that drops it. */
-export function ContextChip({ address, prefix, onOpen, onRemove }: ContextChipProps) {
-  const { platform } = useDevice();
-  const body = (
-    <>
-      <Icon name="link" size={14} />
-      <span className={css.chipAddress} dir="ltr">
-        {prefix ? <span className={css.hidden}>{prefix}</span> : null}
-        {prefix ? " " : null}
-        {address}
-      </span>
-    </>
-  );
-  return (
-    <span className={css.chip} data-touch={platform === "app" || undefined}>
-      {isAppAddress(address) ? (
-        <a className={css.chipLink} href={address} title={address} onClick={openInApp(address, onOpen)}>
-          {body}
-        </a>
-      ) : (
-        <span className={css.chipLink}>{body}</span>
-      )}
-      {onRemove ? (
-        <button type="button" className={css.chipRemove} aria-label={`Remove ${address}`} title="Remove" onClick={onRemove}>
-          <Icon name="close" size={14} />
-        </button>
-      ) : null}
-    </span>
-  );
-}
-
 /** The slim bar above the composer while a reply is written. `elapsed` counts beside the words and is not read out
  * every second. */
 export function ReplyBar({ children, action, elapsed }: { children: string; action?: ReactNode | undefined; elapsed?: string | undefined }) {
@@ -255,92 +167,6 @@ export function ReplyBar({ children, action, elapsed }: { children: string; acti
       </span>
       {elapsed ? <span className={css.elapsed}>{elapsed}</span> : null}
       {action}
-    </div>
-  );
-}
-
-export interface ComposerProps {
-  value: string;
-  onChange: (value: string) => void;
-  onSend: () => void;
-  placeholder: string;
-  disabled?: boolean | undefined;
-  sendDisabled?: boolean | undefined;
-  /** A reply is being written: with `onStop` the round button stops it, without it the button waits. */
-  running?: boolean | undefined;
-  onStop?: (() => void) | undefined;
-  /** The context chips, above the text. */
-  chips?: ReactNode | undefined;
-  /** The start of the bottom row: the + menu and the harness and model dropdown. */
-  tools?: ReactNode | undefined;
-  /** A line over the bottom row: the length counter. */
-  note?: ReactNode | undefined;
-  /** The muted line under the box: the computer, the harness and the model. */
-  footnote?: string | undefined;
-}
-
-/** One rounded box: the context, a text area that grows to about eight lines, and a row of tools with Send. On the
- * PC Enter sends and Shift+Enter starts a line; a phone's Enter is a new line. */
-export function Composer(props: ComposerProps) {
-  const { value, onChange, onSend, placeholder, disabled, sendDisabled, running, onStop, chips, tools, note, footnote } = props;
-  const { platform } = useDevice();
-  const field = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => {
-    const area = field.current;
-    if (area) {
-      area.style.height = "auto";
-      area.style.height = `${area.scrollHeight}px`;
-    }
-  }, [value]);
-  const ready = !disabled && !sendDisabled && !running && value.trim() !== "";
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (platform === "pc" && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      if (ready) {
-        onSend();
-      }
-    }
-  };
-  const stop = running && onStop;
-  return (
-    <div className={css.composer}>
-      <div className={css.box} data-disabled={disabled || undefined}>
-        {chips ? <div className={css.chips}>{chips}</div> : null}
-        <textarea
-          ref={field}
-          className={css.field}
-          aria-label="Message"
-          dir="auto"
-          rows={1}
-          value={value}
-          placeholder={placeholder}
-          disabled={disabled}
-          onChange={(event) => onChange(event.target.value)}
-          onKeyDown={onKeyDown}
-        />
-        {note ? <div className={css.note}>{note}</div> : null}
-        <div className={css.tools}>
-          <div className={css.toolsStart}>{tools}</div>
-          <button
-            type="button"
-            className={css.send}
-            data-touch={platform === "app" || undefined}
-            aria-label={stop ? "Stop" : running ? "Sending" : "Send"}
-            title={stop ? "Stop" : running ? "Sending" : "Send"}
-            aria-busy={(running && !stop) || undefined}
-            disabled={stop ? false : !ready}
-            onClick={stop ? onStop : onSend}
-          >
-            {running && !stop ? <span className={css.spinner} aria-hidden="true" /> : <Icon name={stop ? "stop" : "arrowUp"} size={16} />}
-          </button>
-        </div>
-      </div>
-      {footnote ? (
-        <p className={css.footnote}>
-          <Icon name="server" size={14} />
-          <span>{footnote}</span>
-        </p>
-      ) : null}
     </div>
   );
 }

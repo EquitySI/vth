@@ -15,6 +15,8 @@ import { Screen } from "../src/design/primitives";
 import { I18nProvider } from "../src/lib/i18n";
 import { areaRoutes } from "../src/routes";
 import { FIXTURE_BOTS_LIST } from "./fixtures/bots";
+import { tradingText } from "../src/screens/workspace/topbar";
+import { translate } from "../src/i18n/translate";
 
 // The workspace shell (Spec 16 sections 13.1, 14.2, 14.7 and 18.1, as UX-08c and UX11 changed it): a left bar of five entries
 // whose views, taken from the routes' handles, are the tabs of the pages; a System menu, a top bar, and one address per view.
@@ -329,6 +331,15 @@ describe("the top bar and one address per view", () => {
     renderShell();
     const halt = await screen.findByRole("button", { name: /^Halt/ });
     expect(halt).toHaveAttribute("data-size", "md");
+  });
+
+  it("never calls a sandbox account live: it says what trades, and with which money", () => {
+    const row = (key: string, environment: "LIVE" | "SANDBOX") => ({ key, environment, status: "live" as const });
+    expect(tradingText([row("binance:main", "LIVE")])).toBe("binance:main live");
+    expect(tradingText([row("dnse-sandbox:demo", "SANDBOX")])).toBe("dnse-sandbox:demo trading, sandbox");
+    expect(tradingText([row("a:x", "LIVE"), row("b:y", "LIVE")])).toBe("2 live");
+    expect(tradingText([row("a:x", "LIVE"), row("b:y", "SANDBOX")])).toBe("2 trading");
+    expect(translate("dnse-sandbox:demo trading, sandbox", "vi")).toBe("dnse-sandbox:demo đang giao dịch, sandbox");
   });
 
   it("has no status bar and no bottom panel, and no language switch", () => {

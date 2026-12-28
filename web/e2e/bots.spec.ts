@@ -62,35 +62,31 @@ test("bots: New agent asks no id, the agent's page edits the profile and a memor
   expect(made).toMatchObject({ name: "Scout E2E" });
   await data(request, ["bots", "move", "--department", DEPARTMENT, "--", BOT]);
 
-  // Settings, Profile, Edit: the profile and the memory index, each written with its own command.
+  // Settings, Advanced, Profile, Edit: the profile and the memory index, each written with its own command.
   await page.getByRole("tab", { name: "Settings", exact: true }).click();
-  await page.getByRole("radio", { name: "Profile" }).click();
+  await page.getByRole("button", { name: /^Open.*Profile/ }).click();
   await page.getByRole("button", { name: /^Edit/ }).first().click();
-  // The dock's dialog: one Settings dialog for the page and the dock.
   const popup = page.getByRole("dialog");
-  await expect(popup.getByRole("heading", { name: "Bot settings: Scout E2E" })).toBeVisible();
+  await expect(popup.getByRole("heading", { name: "Settings of Scout E2E" })).toBeVisible();
   await popup.getByRole("tab", { name: "General" }).click();
-  await expect(popup.getByTestId("config-template")).toBeVisible();
+  await expect(popup.getByText("Template", { exact: true })).toBeVisible();
   await popup.getByRole("tab", { name: "AGENTS.md" }).click();
   const agents = popup.getByRole("textbox", { name: "AGENTS.md" });
   await agents.fill(`${await agents.inputValue()}\nRule: answer in one paragraph.\n`);
   await popup.getByRole("tab", { name: "MEMORY.md" }).click();
   await popup.getByRole("textbox", { name: "MEMORY.md" }).fill("# Memory\n- 2026-12-08: the owner reads short answers\n");
   await popup.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(popup.getByRole("status")).toHaveText("Saved");
-  await page.keyboard.press("Escape");
+  // Everything was written, so the popup closes.
   await expect(popup).toHaveCount(0);
 
   const profile = await data<Profile>(request, ["bots", "profile", "show", "--", BOT]);
   expect(profile.files["AGENTS.md"].text).toContain("Rule: answer in one paragraph.");
   expect(profile.files["MEMORY.md"].text).toContain("the owner reads short answers");
 
-  // Settings' Profile and Memory parts read the same text back, and the part is in the address.
-  await page.getByRole("tab", { name: "Settings", exact: true }).click();
-  await page.getByRole("radio", { name: "Profile" }).click();
+  // The Advanced page's Profile and Memory tabs read the same text back, and the tab is in the address.
   await expect(page).toHaveURL(/tab=profile/);
   await expect(page.getByText("Rule: answer in one paragraph.")).toBeVisible();
-  await page.getByRole("radio", { name: "Memory" }).click();
+  await page.getByRole("tab", { name: /^Memory/ }).click();
   await expect(page).toHaveURL(/tab=memory/);
   await expect(page.getByText("the owner reads short answers")).toBeVisible();
 
@@ -99,6 +95,7 @@ test("bots: New agent asks no id, the agent's page edits the profile and a memor
   await expect(page).toHaveURL(new RegExp(`/agents/${BOT}\\?tab=profile$`));
 
   // "..." Turn off, and the notice's Turn on, turn the agent off and on from its page.
+  await page.goto(`/agents/${BOT}`);
   await page.getByRole("button", { name: "More" }).click();
   await page.getByRole("menuitem", { name: /Turn off/ }).click();
   await expect(page.getByText("Scout E2E is off")).toBeVisible();
@@ -134,22 +131,22 @@ test("bots: Chat on a new bot opens that bot's own Home chat, never the chat of 
   await page.goto(`/agents/${BOT}`);
   await expect(page.getByText("No session yet. Its Home session starts when you first talk to it.")).toBeVisible();
 
-  await page.getByRole("button", { name: "Chat with Scout E2E" }).click();
+  await page.getByRole("button", { name: "Chat with Scout E2E", exact: true }).click();
 
   // The chat is the bot's Home, and its composer names the bot.
   await expect(page).toHaveURL(/\/chat\?session=/);
-  await expect(page.getByRole("main").getByPlaceholder("Ask Scout E2E")).toBeVisible();
+  await expect(page.getByRole("main").getByPlaceholder("Ask Scout E2E, @ to mention agents or files")).toBeVisible();
   const home = await data<{ session: { bot_id: string; home: boolean } }>(request, ["chat", "sessions", "home", "--bot", BOT]);
   expect(home.session).toMatchObject({ bot_id: BOT, home: true });
 });
 
-test("bots: /bots/<unknown> shows a not-found screen with a way back to the bots, not a failure to retry", async ({ page }) => {
+test("bots: /bots/<unknown> shows a not-found screen with a way back to the agents, not a failure to retry", async ({ page }) => {
   await page.goto("/agents/nope");
-  await expect(page.getByRole("heading", { name: "This bot does not exist" })).toBeVisible();
-  await expect(page.getByText("The bot did not load")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "This agent does not exist" })).toBeVisible();
+  await expect(page.getByText("The agent did not load")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Open Bots" }).click();
+  await page.getByRole("button", { name: "Open Agents" }).click();
   await expect(page).toHaveURL(/\/agents$/);
   await expect(page.getByRole("heading", { name: "Agents", level: 1 })).toBeVisible();
 });
@@ -177,10 +174,10 @@ test("bots: a row's menu deletes a bot after asking: it leaves the list and its 
   await page.getByRole("button", { name: `Actions of ${GONE}` }).click();
   await page.getByRole("menuitem", { name: /^Delete/ }).click();
   const dialog = page.getByRole("dialog", { name: "Delete Gone E2E?" });
-  await expect(dialog).toContainText("The bot directory moves to bots/.trash. Its chats stay.");
+  await expect(dialog).toContainText("Gone E2E, with its memory and files, moves to the trash of this computer. Its chats are kept. Its schedules stop.");
   // Asked, not yet done.
   expect((await data<{ id: string }>(request, ["bots", "show", "--", GONE])).id).toBe(GONE);
-  await dialog.getByRole("button", { name: "Delete bot" }).click();
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
 
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Open Gone E2E/ })).toHaveCount(0);
@@ -190,12 +187,12 @@ test("bots: a row's menu deletes a bot after asking: it leaves the list and its 
   expect(after.length).toBe(before.length + 1);
 });
 
-// QA-05 N-05: the Delete bot dialog says what the box ticked or not does, in both languages, and the action is the one of the button.
-for (const { locale, bin, gone, box } of [
-  { locale: "en", bin: "The bot directory moves to bots/.trash. Its chats stay.", gone: "The bot directory is removed from the disk. Its chats stay.", box: /Delete for good/, delete: "Delete bot" },
-  { locale: "vi", bin: "Thư mục của bot được chuyển vào bots/.trash. Các chat của nó vẫn còn.", gone: "Thư mục của bot bị xóa khỏi ổ đĩa. Các chat của nó vẫn còn.", box: /Xóa hẳn/, delete: "Xóa bot" },
+// QA-05 N-05: the dialog says what Delete does, in both languages, and offers no other way: the page never removes for good.
+for (const { locale, says, cancel } of [
+  { locale: "en", says: "moves to the trash of this computer. Its chats are kept.", cancel: "Cancel" },
+  { locale: "vi", says: "được chuyển vào thùng rác của máy này.", cancel: "Hủy" },
 ] as const) {
-  test(`bots: the Delete bot dialog text follows the Delete for good box (${locale})`, async ({ page, request }) => {
+  test(`bots: the delete dialog says that the agent moves to the trash, with no way to delete for good (${locale})`, async ({ page, request }) => {
     await data(request, ["bots", "create", "--name", "Gone E2E", "--department", DEPARTMENT]);
     await page.addInitScript((value) => localStorage.setItem("vt-locale", value), locale);
     await page.goto("/agents");
@@ -203,52 +200,32 @@ for (const { locale, bin, gone, box } of [
     await page.getByRole("button", { name: new RegExp(GONE) }).click();
     await page.getByRole("menuitem", { name: locale === "en" ? /^Delete/ : /^Xóa/ }).click();
     const dialog = page.getByRole("dialog", { name: /Gone E2E/ });
-    await expect(dialog).toContainText(bin);
-    await dialog.getByRole("checkbox", { name: box }).check();
-    await expect(dialog).toContainText(gone);
-    await expect(dialog).not.toContainText("bots/.trash");
-    await dialog.getByRole("checkbox", { name: box }).uncheck();
-    await expect(dialog).toContainText(bin);
-    await expect(dialog).not.toContainText(gone);
-    // The action is unchanged: Cancel keeps the bot.
-    await dialog.getByRole("button", { name: locale === "en" ? "Cancel" : "Hủy" }).click();
+    await expect(dialog).toContainText(says);
+    await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+    // Cancel keeps the agent.
+    await dialog.getByRole("button", { name: cancel }).click();
     expect((await data<{ id: string }>(request, ["bots", "show", "--", GONE])).id).toBe(GONE);
   });
 }
 
-// QA-05 N-06: the bot Settings dialog has one button named Close (the footer's); the X in the corner is Close dialog.
-for (const { locale, close, dialogClose } of [
-  { locale: "en", close: "Close", dialogClose: "Close dialog" },
-  { locale: "vi", close: "Đóng", dialogClose: "Đóng hộp thoại" },
+// The agent's Settings popup has two ways out while nothing is changed: Close of its footer, and the X in its corner.
+for (const { locale, close } of [
+  { locale: "en", close: "Close" },
+  { locale: "vi", close: "Đóng" },
 ] as const) {
-  test(`bots: the Settings dialog has one button named Close (${locale})`, async ({ page, request }) => {
+  test(`bots: the Settings popup closes from its footer and from its corner (${locale})`, async ({ page, request }) => {
     await data(request, ["bots", "create", "--name", "Scout E2E", "--department", DEPARTMENT]);
     await page.addInitScript((value) => localStorage.setItem("vt-locale", value), locale);
     await page.goto(`/agents/${BOT}?tab=profile`);
-    await page.getByRole("button", { name: locale === "en" ? /^Edit/ : /^Sửa/ }).first().click();
     const popup = page.getByRole("dialog");
-    await expect(popup.getByRole("textbox").first()).toBeVisible();
-    await expect(popup.getByRole("button", { name: close, exact: true })).toHaveCount(1);
-    await expect(popup.getByRole("button", { name: dialogClose, exact: true })).toHaveCount(1);
-    await popup.getByRole("button", { name: dialogClose, exact: true }).click();
-    await expect(popup).toHaveCount(0);
+    for (const at of [0, 1]) {
+      await page.getByRole("button", { name: locale === "en" ? /^Edit/ : /^Sửa/ }).first().click();
+      await expect(popup.getByRole("textbox").first()).toBeVisible();
+      await popup.getByRole("button", { name: close, exact: true }).nth(at).click();
+      await expect(popup).toHaveCount(0);
+    }
   });
 }
-
-test("bots: Delete for good removes the folder and keeps nothing in bots/.trash", async ({ page, request }) => {
-  await data(request, ["bots", "create", "--name", "Gone E2E", "--department", DEPARTMENT]);
-  const before = await trashed(request, GONE);
-  await page.goto("/agents");
-  await page.getByRole("button", { name: `Actions of ${GONE}` }).click();
-  await page.getByRole("menuitem", { name: /^Delete/ }).click();
-  const dialog = page.getByRole("dialog", { name: "Delete Gone E2E?" });
-  await dialog.getByRole("checkbox", { name: /Delete for good/ }).check();
-  await dialog.getByRole("button", { name: "Delete for good" }).click();
-  await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /Open Gone E2E/ })).toHaveCount(0);
-  expect((await (await cli(request, ["bots", "show", "--", GONE])).json()).ok).toBe(false);
-  expect((await trashed(request, GONE)).length).toBe(before.length);
-});
 
 test("bots: a department is made, renamed and removed from the Agents page", async ({ page, request }) => {
   await page.goto("/agents");

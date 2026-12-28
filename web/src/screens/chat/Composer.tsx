@@ -5,15 +5,11 @@ import type { ChatBotChoice, ChatTurnState, HarnessChoice, PageContextChoice } f
 import {
   AttachMenu,
   AttachTile,
-  Badge,
-  ContextChip,
   ContextSwitch,
-  HarnessBadge,
+  HarnessMenu,
   ModelPicker,
   QueueList,
-  Select,
   Stack,
-  Text,
   UsageRing,
   type FileMeta,
   type MentionGroup,
@@ -35,11 +31,12 @@ import {
   mentionQuery,
   nextName,
   patchFile,
+  refSize,
   refusalOf,
   removeFile,
   retryFile,
+  sentFiles,
   storedName,
-  storedNames,
   stripMention,
   usageOf,
   type ComposerFile,
@@ -50,11 +47,12 @@ import {
 import { SlashComposer } from "./SlashComposer";
 import type { SlashContext, SlashName } from "./slash";
 
-// The composer of Chat (UX11-39, design chat-composer): the `/` menu of SlashComposer with, on the PC, Attach (Upload a
-// file, a run or a dataset), files dropped or pasted, each a tile that uploads with `chat files add`, the `@` menu,
-// the follow-ups queued while the agent answers (edit, remove, Send now, paused by Stop), the harness, the model popover
-// with search and Effort, the Page context switch and the context-usage ring. A command of the `/` menu answers with a
-// chip of the line it ran. A file goes only to `chat files add`; the message names it with `chat send --file`.
+// The composer of Chat and of the Agent Dock (UX11-39, design chat-composer): the `/` menu of SlashComposer with, on the PC,
+// Attach (Upload a file, a run or a dataset), files dropped or pasted, each a tile that uploads with `chat files add`, the
+// `@` menu, the follow-ups queued while the agent answers (edit, remove, Send now, paused by Stop), the harness menu, the
+// model popover with search and Effort, the Page context switch and the context-usage ring. Under the box a hint says why
+// it waits, or that the open page goes along. A file goes only to `chat files add`; the message names it with
+// `chat send --file`.
 
 /** The harness's own model and level. */
 const DEFAULT = "default";
@@ -86,22 +84,28 @@ export interface ComposerProps {
   onReasoning: (value: string) => void;
   bots: readonly ChatBotChoice[];
   pageContexts: readonly PageContextChoice[];
-  /** The page attached to the next message. */
-  context: string | null;
-  onContext: (address: string | null) => void;
-  onNavigate: (address: string) => void;
+  /** The open page the Page context switch is about; null: there is none, and the switch waits. */
+  page: string | null;
+  /** The open page goes with the next message. */
+  pageOn: boolean;
+  onPageOn: (on: boolean) => void;
+  /** The run or dataset that goes with the next message, in place of the page. */
+  picked: PageContextChoice | null;
+  onPicked: (ref: PageContextChoice | null) => void;
   /** Tokens the chat's last turn used, for the ring; null when the harness did not tell. */
   usedTokens: number | null;
   slash: SlashContext | null;
   onCommand: (name: SlashName, arg: string) => void;
-  /** What the last app command said. */
-  ran: string | null;
   placeholder: string;
   disabled: boolean;
   sendDisabled: boolean;
-  /** The length counter and the other lines above the box. */
-  notes: readonly ReactNode[];
-  footnote: string;
+  /** Why nothing can be sent now, in words: "Sign in to send"; null when it can. */
+  reason: string | null;
+  /** The length counter. */
+  notes?: readonly ReactNode[] | undefined;
+  footnote?: string | undefined;
+  /** The session it writes to: the files and the follow-ups of another one are not carried over. Null while it loads. */
+  session: string | null;
   /** Drawn open from the start: the Attach menu. */
   openAttach?: boolean | undefined;
 }
@@ -147,6 +151,17 @@ export function mentionGroups(draft: string, bots: readonly ChatBotChoice[], ref
 
 const capital = (word: string): string => (word === "" ? word : `${word.charAt(0).toUpperCase()}${word.slice(1)}`);
 
+/** The harness menu of the composer: the one that answers checked, one that cannot be picked with why. */
+function HarnessPicker(props: { harnesses: readonly HarnessChoice[]; harness: string; onPick: (name: string) => void; disabled: boolean }) {
+  const { harnesses, harness } = props;
+  const known = harness === "" || harnesses.some((entry) => entry.name === harness);
+  const rows = [
+    ...harnesses.map((entry) => ({ id: entry.name, name: entry.display_name || entry.name, ready: entry.ready, reason: entry.ready ? null : (entry.reason ?? "Not ready") })),
+    ...(known ? [] : [{ id: harness, name: harness, ready: true, reason: null }]),
+  ];
+  return <HarnessMenu current={harness} rows={rows} title="Switch harness for this chat" onPick={props.onPick} disabled={props.disabled || harnesses.length === 0} />;
+}
+
 function ModelChip(props: { harness: HarnessChoice | undefined; engine: { harness: string; model: string }; level: string; onEngine: (value: string) => void; onReasoning: (value: string) => void; disabled: boolean }) {
   const { engine, level } = props;
   const asked = engine.model === DEFAULT ? "" : engine.model;
@@ -157,8 +172,12 @@ function ModelChip(props: { harness: HarnessChoice | undefined; engine: { harnes
     staleTime: 60_000,
   });
   const items = levels.data?.items ?? [];
+  // The harnesses have not come yet: the chip waits.
+  if (props.harness === undefined) {
+    return <ModelPicker modelText="Loading models" levelText={null} models={[]} model="" levels={[]} level="" onModel={() => undefined} onLevel={() => undefined} disabled />;
+  }
   const details = modelDetailsOf(props.harness);
-  const ids = props.harness?.models.includes(engine.model) ? props.harness.models : [...(props.harness?.models ?? [DEFAULT]), engine.model];
+  const ids = props.harness.models.includes(engine.model) ? props.harness.models : [...props.harness.models, engine.model];
   const rows = ids.map((id) => {
     const detail = details.find((entry) => entry.id === id);
     return { id, name: id === DEFAULT ? "Default" : (detail?.name ?? id), note: id === DEFAULT ? "The harness picks" : (detail?.note ?? ""), hasLevels: items.length > 0 };
@@ -187,32 +206,28 @@ export function Composer(props: ComposerProps) {
   const [now, setNow] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [active, setActive] = useState(0);
-  const [command, setCommand] = useState<{ line: string; text: string } | null>(null);
-  // The page the Page context switch turns on again: the last one this chat had.
-  const [page, setPage] = useState<string | null>(props.context);
   const ids = useRef(0);
   const sources = useRef(new Map<string, File>());
   // The files of a paste, a drop or the file chooser, caught before the composer box reduces them to their names.
   const pending = useRef<File[]>([]);
   const root = useRef<HTMLDivElement>(null);
-  const line = useRef<string | null>(null);
   const wasLive = useRef(live);
   const upload = props.onUpload;
   const takesFiles = pc && upload !== undefined && !props.off;
 
+  // Another session: its files and follow-ups are not this one's.
+  const session = useRef(props.session);
   useEffect(() => {
-    if (props.context !== null) {
-      setPage(props.context);
+    if (props.session === null || props.session === session.current) {
+      return;
     }
-  }, [props.context]);
-
-  // The line a `/` command ran, beside what it said.
-  useEffect(() => {
-    if (line.current !== null && props.ran !== null) {
-      setCommand({ line: line.current, text: props.ran });
+    if (session.current !== null) {
+      setFiles([]);
+      setQueue([]);
+      setHold(null);
     }
-    line.current = null;
-  }, [props.ran]);
+    session.current = props.session;
+  }, [props.session]);
 
   // The turn this window sent ended: the next follow-up goes, or they wait (Stop, a failure).
   useEffect(() => {
@@ -223,7 +238,7 @@ export function Composer(props: ComposerProps) {
       setHold(next.hold);
       setNow(null);
       if (next.send) {
-        props.onSend({ text: next.send.text, files: next.send.files });
+        props.onSend({ text: next.send.text, files: next.send.files, ref: next.send.ref });
       }
     }
     wasLive.current = live;
@@ -310,20 +325,30 @@ export function Composer(props: ComposerProps) {
   const sendQueued = (entry: QueuedMessage) => {
     setQueue((all) => all.filter((item) => item.id !== entry.id));
     setHold(null);
-    props.onSend({ text: entry.text, files: entry.files });
+    props.onSend({ text: entry.text, files: entry.files, ref: entry.ref });
+  };
+
+  const pickRef = (url: string) => {
+    const ref = props.pageContexts.find((entry) => entry.url === url);
+    if (ref) {
+      props.onPicked(ref);
+    }
   };
 
   const submit = () => {
     if (!canSend(draft, files)) {
       return;
     }
-    const names = storedNames(files);
+    const going = sentFiles(files);
     if (live) {
       ids.current += 1;
-      setQueue((all) => [...all, { id: `q${ids.current}`, text: draft.trim(), files: names }]);
+      setQueue((all) => [...all, { id: `q${ids.current}`, text: draft.trim(), files: going, ref: props.picked }]);
       onDraft("");
-    } else if (names.length > 0) {
-      props.onSend({ files: names });
+      if (props.picked) {
+        props.onPicked(null);
+      }
+    } else if (going.length > 0) {
+      props.onSend({ files: going });
     } else {
       props.onSend();
     }
@@ -347,7 +372,7 @@ export function Composer(props: ComposerProps) {
               onDraft(insertMention(draft, id.slice("agent:".length)));
             } else {
               onDraft(stripMention(draft));
-              props.onContext(id.slice("ref:".length));
+              pickRef(id.slice("ref:".length));
             }
           },
           onClose: () => setDismissed(draft),
@@ -357,40 +382,9 @@ export function Composer(props: ComposerProps) {
   const harness = props.harnesses.find((entry) => entry.name === props.engine.harness);
   const window = modelDetailsOf(harness).find((entry) => (props.engine.model === DEFAULT ? entry.default : entry.id === props.engine.model))?.context_window ?? null;
   const usage = pc ? usageOf(props.usedTokens, window) : null;
-  const known = props.harnesses.some((entry) => entry.name === props.engine.harness);
-  const harnessOptions = [
-    ...props.harnesses.map((entry) => ({ value: entry.name, label: entry.display_name || entry.name, disabled: !entry.ready, detail: entry.ready ? undefined : (entry.reason ?? "Not ready") })),
-    ...(known || props.engine.harness === "" ? [] : [{ value: props.engine.harness, label: props.engine.harness }]),
-  ];
-  const ran = props.ran ? (
-    command && command.text === props.ran ? (
-      <Stack key="ran" direction="row" gap={2} align="center" wrap>
-        <Badge label={command.line} icon="terminal" quiet />
-        <Text size="sm" tone="muted" announce>
-          {props.ran}
-        </Text>
-      </Stack>
-    ) : (
-      <Text key="ran" size="sm" tone="muted" announce>
-        {props.ran}
-      </Text>
-    )
-  ) : null;
-  const notes = ran ? [...props.notes, ran] : props.notes;
   const tiles =
-    files.length > 0 || (pc && props.context) ? (
+    files.length > 0 || (pc && props.picked) ? (
       <>
-        {pc && props.context ? (
-          <ContextChip
-            address={props.context}
-            prefix="Sends the page"
-            onOpen={props.onNavigate}
-            onRemove={() => {
-              setPage(null);
-              props.onContext(null);
-            }}
-          />
-        ) : null}
         {files.map((file, at) => (
           <AttachTile
             key={file.id}
@@ -420,6 +414,9 @@ export function Composer(props: ComposerProps) {
             }}
           />
         ))}
+        {pc && props.picked ? (
+          <AttachTile index={files.length + 1} name={props.picked.label} size={refSize(props.picked.kind)} kind={props.picked.kind} state="ready" progress={1} error={null} retryable={false} fix={null} onRemove={() => props.onPicked(null)} onRetry={() => undefined} />
+        ) : null}
       </>
     ) : null;
   return (
@@ -431,10 +428,7 @@ export function Composer(props: ComposerProps) {
         running={props.running}
         onStop={props.onStop}
         slash={props.slash}
-        onCommand={(name, arg) => {
-          line.current = arg === "" ? `/${name}` : `/${name} ${arg}`;
-          props.onCommand(name, arg);
-        }}
+        onCommand={props.onCommand}
         placeholder={props.placeholder}
         disabled={props.disabled}
         sendDisabled={props.sendDisabled}
@@ -476,20 +470,20 @@ export function Composer(props: ComposerProps) {
         words={chipsOf(files, props.bots.filter((bot) => bot.enabled).map((bot) => bot.id))}
         mention={mention}
         onFiles={takesFiles ? attach : undefined}
-        note={notes.length > 0 ? <Stack gap={1}>{notes}</Stack> : null}
+        note={props.notes && props.notes.length > 0 ? <Stack gap={1}>{props.notes}</Stack> : null}
         usage={usage ? <UsageRing value={usage.value} text={usage.text} /> : undefined}
-        tools={pc ? <AttachMenu groups={attachMenuGroups(props.pageContexts, props.context, takesFiles)} onPick={props.onContext} onFiles={attach} disabled={props.off} defaultOpen={props.openAttach} /> : null}
+        tools={pc ? <AttachMenu groups={attachMenuGroups(props.pageContexts, props.picked?.url ?? null, takesFiles)} onPick={pickRef} onFiles={attach} disabled={props.off} defaultOpen={props.openAttach} /> : null}
         toolsEnd={
           pc ? (
             <>
-              {props.engine.harness ? <HarnessBadge harness={props.engine.harness} size={20} /> : null}
-              <Select bare look="ghost" label="Harness" value={props.engine.harness} options={harnessOptions} onChange={(value) => props.onEngine(`${value}:${DEFAULT}`)} disabled={props.off || props.running} />
+              <HarnessPicker harnesses={props.harnesses} harness={props.engine.harness} onPick={(name) => props.onEngine(`${name}:${DEFAULT}`)} disabled={props.off || props.running} />
               <ModelChip harness={harness} engine={props.engine} level={props.level} onEngine={props.onEngine} onReasoning={props.onReasoning} disabled={props.off || props.running} />
-              {page ? <ContextSwitch on={props.context !== null} page={page} onChange={(on) => props.onContext(on ? page : null)} disabled={props.off} /> : null}
+              <ContextSwitch on={props.pageOn && props.page !== null} page={props.page} onChange={props.onPageOn} disabled={props.off || props.page === null} />
             </>
           ) : null
         }
         footnote={props.footnote}
+        hint={props.reason ?? (pc && props.pageOn && props.page !== null ? "The open page is sent in the background, not shown here." : undefined)}
       />
     </div>
   );

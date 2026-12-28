@@ -1,15 +1,18 @@
-import type { ReactNode } from "react";
 import type { BotView } from "../../design/contract/bots";
 import { PROVIDER_STATE_WORD, harnessNameOf, providerOf, type ProviderInfo } from "../../design/contract/providers";
-import { Button, Grid, HarnessBadge, Notice, ProviderSelect, Select, SettingList, SettingRow, SettingSection, Stack, StatusChip, Text, TextArea, TextField } from "../../design/primitives";
+import { AvatarField } from "../../components/bots/AvatarField";
+import { Button, Grid, HarnessBadge, Notice, ProviderSelect, Select, SettingList, SettingRow, SettingSection, Stack, StatusChip, Text, TextArea, TextField, type AvatarValue } from "../../design/primitives";
 import { draftOf, draftProblem, isDirty, type Draft } from "./agentPage";
 
 // The Settings tab of an agent (UX11-35, design agent-page): an inline form (the name, what it does, the harness, the
-// model and the effort) with Save changes and Revert, On or off, the Advanced parts (the profile files, the memory and the
-// files) and Delete. Save sends only what changed (`bots edit`).
+// model and the effort) with Save changes and Revert, On or off, the ways to the Advanced page (the profile files, the
+// memory and the files) and Delete. Save sends only what changed (`bots edit`).
 
 export interface AgentSettingsTabProps {
   bot: BotView["bot"];
+  avatar: AvatarValue;
+  /** `bots avatar`: a choice is written at once. */
+  onAvatar: (value: AvatarValue) => Promise<unknown>;
   draft: Draft | null;
   /** The names of the other agents: the form refuses one of them. */
   taken: readonly string[];
@@ -24,8 +27,8 @@ export interface AgentSettingsTabProps {
   onRevert: () => void;
   onTurn: (on: boolean) => void;
   onAskDelete: () => void;
-  /** The row of the Advanced parts: General, Profile, Memory, Files. */
-  advanced: ReactNode;
+  /** The Advanced page: the profile files, the memory or the files. */
+  onAdvanced: (tab: "profile" | "memory" | "files") => void;
 }
 
 export function AgentSettingsTab(props: AgentSettingsTabProps) {
@@ -40,10 +43,14 @@ export function AgentSettingsTab(props: AgentSettingsTabProps) {
   const unready = provider !== null && provider.state !== "ready";
   return (
     <Stack gap={5}>
-      {props.advanced}
       <SettingSection id="who" title="Who it is">
         <Stack gap={4}>
-          <TextField label="Name" value={draft.name} onChange={(name) => props.onDraft({ name })} {...(problem ? { error: problem } : {})} />
+          <Stack direction="row" gap={4} align="start">
+            <AvatarField name={bot.name} value={props.avatar} size={56} onSave={props.onAvatar} />
+            <Stack gap={1} grow>
+              <TextField label="Name" value={draft.name} onChange={(name) => props.onDraft({ name })} {...(problem ? { error: problem } : {})} />
+            </Stack>
+          </Stack>
           <TextArea label="What it does" rows={2} value={draft.description} placeholder="Who it is and what it does" onChange={(description) => props.onDraft({ description })} />
         </Stack>
       </SettingSection>
@@ -93,7 +100,7 @@ export function AgentSettingsTab(props: AgentSettingsTabProps) {
         </Stack>
       </SettingSection>
       {props.refusal ? (
-        <Notice tone="danger" title="The settings were not saved">
+        <Notice tone="danger" title="That did not work">
           {props.refusal}
         </Notice>
       ) : null}
@@ -111,10 +118,23 @@ export function AgentSettingsTab(props: AgentSettingsTabProps) {
           </SettingList>
         </SettingSection>
       )}
+      <SettingSection id="advanced" title="Advanced" note="The profile files, the memory and the files of this agent.">
+        <SettingList>
+          <SettingRow label="Profile" hint="AGENTS.md, SOUL.md and MEMORY.md.">
+            <Button label="Open" context="Profile" variant="secondary" onPress={() => props.onAdvanced("profile")} />
+          </SettingRow>
+          <SettingRow label="Memory" hint="What it remembers between sessions.">
+            <Button label="Open" context="Memory" variant="secondary" onPress={() => props.onAdvanced("memory")} />
+          </SettingRow>
+          <SettingRow label="Files" hint="Its own folder of files.">
+            <Button label="Open" context="Files" variant="secondary" onPress={() => props.onAdvanced("files")} />
+          </SettingRow>
+        </SettingList>
+      </SettingSection>
       {chief ? null : (
         <SettingSection id="delete" title="Delete">
           <SettingList>
-            <SettingRow label="Delete this agent" hint="Its folder moves to bots/.trash, or is removed for good. Its chats stay.">
+            <SettingRow label="Delete this agent" hint="Its memory and files move to the trash of this computer. Its chats are kept.">
               <Button label="Delete agent" variant="danger" icon="trash" onPress={props.onAskDelete} />
             </SettingRow>
           </SettingList>

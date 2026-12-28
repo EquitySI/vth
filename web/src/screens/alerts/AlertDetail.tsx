@@ -6,22 +6,17 @@ import { SEVERITY_TONE, SEVERITY_WORD, countMark, detailLines, localTime } from 
 import { formatAgo } from "../shared/format";
 
 // One alert in full (Spec 30 section 14.9, Spec 16 section 18.34): its message, its time, its `details` as label and
-// value lines, and Open for its link. A tablet shows it beside the list; the PC shows it in the other pane.
+// value lines, and Open for its link. It is shown in the other pane, beside the list.
 
 export interface AlertDetailProps {
   alert: Alert;
-  /** The alert's link opens on this platform: PC (any address) or app (the four routes). */
-  platform: "pc" | "app";
-  /** The last alert of a connection that is down: the text is quiet. */
-  dimmed?: boolean | undefined;
   onOpen: () => void;
 }
 
-export function AlertDetail({ alert, platform, dimmed = false, onOpen }: AlertDetailProps) {
+export function AlertDetail({ alert, onOpen }: AlertDetailProps) {
   const now = useNow();
   const mark = countMark(alert);
-  const opens = addressOf(alert.link, platform) !== null;
-  const tone = dimmed ? "muted" : "default";
+  const opens = addressOf(alert.link) !== null;
   return (
     <Screen title={alert.subject} large subtitle={`${SEVERITY_WORD[alert.severity]} alert ${alert.id}`}>
       <Stack gap={4}>
@@ -30,7 +25,7 @@ export function AlertDetail({ alert, platform, dimmed = false, onOpen }: AlertDe
           {mark ? <Badge label={mark} tone="muted" quiet /> : null}
           {alert.read ? <Badge label="Read" tone="muted" quiet /> : <Badge label="Unread" tone="info" dot quiet />}
         </Stack>
-        <Text tone={tone}>{alert.message}</Text>
+        <Text>{alert.message}</Text>
         <KeyValue
           columns={1}
           items={[

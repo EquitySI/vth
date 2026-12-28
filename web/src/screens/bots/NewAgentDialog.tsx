@@ -1,8 +1,7 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { AgentTemplate, TemplatesView } from "../../design/contract/agentTemplates";
 import { harnessNameOf, type ProviderInfo } from "../../design/contract/providers";
-import { AgentCard, Button, Dialog, Kbd, Notice, ProviderSelect, Segmented, Skeleton, Stack, Text, TextArea, TextField } from "../../design/primitives";
-import { AvatarField, type AvatarValue } from "../../components/bots/AvatarField";
+import { AgentCard, AvatarPicker, Button, Dialog, Kbd, Notice, ProviderSelect, Segmented, Skeleton, Stack, Text, TextArea, TextField, type AvatarValue } from "../../design/primitives";
 import { skillWords } from "./agentsData";
 import { NAME_MAX, nameProblem, type CreateForm } from "./agents";
 
@@ -146,7 +145,7 @@ export function NewAgentDialog({ form, templates, providers, taken, handlers }: 
           </Notice>
         ) : null}
         <Stack direction="row" gap={4} align="start" wrap>
-          <AvatarField name={form.name} value={{ art: form.art, picture: form.picture }} onChange={handlers.onAvatar} size={56} disabled={creating} />
+          <AvatarPicker name={form.name} value={{ art: form.art, picture: form.picture }} onChange={handlers.onAvatar} size={56} disabled={creating} />
           <Stack gap={1}>
             <TextField label="Name" large value={form.name} onChange={handlers.onName} placeholder="Name the agent" {...(shown ? { error: shown } : {})} disabled={creating} maxLength={NAME_MAX} />
           </Stack>

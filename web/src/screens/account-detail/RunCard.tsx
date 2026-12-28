@@ -17,7 +17,7 @@ import {
 } from "../switch-version/run";
 
 // The Run section of an account (`live slot`): ONE slot, with a source of Alpha or Strategy (a portfolio is for later). A
-// pure view of a ScreenState, drawn on the PC only: what runs now, in which mode, since when, the change waiting for its
+// pure view of a ScreenState: what runs now, in which mode, since when, the change waiting for its
 // bar, and each gate as numbers. Change opens the five-step flow; Roll back and Stop preview first, then confirm.
 
 /** Names of a strategy's members listed before the rest is counted. */
@@ -43,7 +43,7 @@ function Members({ slot }: { slot: SlotRun }) {
   const rest = slot.members - shown.length;
   return (
     <Stack gap={1}>
-      <Text size="sm" tone="muted">{plural(slot.members, "alpha")}</Text>
+      <Text size="sm" tone="muted">{slot.source === "portfolio" ? plural(slot.members, "strategy", "strategies") : plural(slot.members, "alpha")}</Text>
       <Text size="sm" variant="mono">{shown.join(", ")}</Text>
       {rest > 0 ? <Text size="sm" tone="muted">{`And ${rest} more, on the strategy's page.`}</Text> : null}
     </Stack>
@@ -57,6 +57,8 @@ function Running({ slot, environment, fresh }: { slot: SlotRun; environment: Liv
         <Badge label={SOURCE_WORD[slot.source]} tone="info" />
         <Text variant="mono" weight="bold">{slotName(slot)}</Text>
         <Badge label={environment === "LIVE" ? "Live" : "Sandbox"} tone={environment === "LIVE" ? "danger" : "info"} dot />
+        {slot.later ? <Badge label="Not available yet" tone="warning" icon="clock" /> : null}
+        {slot.later ? <Badge label="Example" tone="muted" quiet /> : null}
       </Stack>
       <KeyValue
         columns="auto"
@@ -78,7 +80,12 @@ function Running({ slot, environment, fresh }: { slot: SlotRun; environment: Liv
           },
         ]}
       />
-      {slot.source === "strategy" ? <Members slot={slot} /> : null}
+      {slot.source === "alpha" ? null : <Members slot={slot} />}
+      {slot.later ? (
+        <Notice tone="info" icon="clock" title="A portfolio is not available yet">
+          The engine has no portfolio to run: this is how the slot will look. It cannot be assigned today.
+        </Notice>
+      ) : null}
       <Stack gap={1}>
         <Stack direction="row" gap={2} align="baseline" wrap>
           <Text weight="medium">Gates</Text>
@@ -130,8 +137,8 @@ export function RunCard({ account, slot: state, fresh = false, stopping = false,
         slot ? (
           <Stack direction="row" gap={2} align="center" wrap>
             <Button variant="secondary" label="Change" context={account} popup="dialog" disabled={stopping} onPress={onChange} />
-            <Button variant="secondary" label="Roll back" context={account} popup="dialog" disabled={!slot.can_roll_back || found.pending !== null || stopping} onPress={onRollBack} />
-            <Button variant="secondary" label={stopping ? "Stopping..." : "Stop"} context={account} busy={stopping} disabled={stopping} popup="dialog" onPress={onStop} />
+            <Button variant="secondary" label="Roll back" context={account} popup="dialog" disabled={!slot.can_roll_back || slot.later || found.pending !== null || stopping} onPress={onRollBack} />
+            <Button variant="secondary" label={stopping ? "Stopping..." : "Stop"} context={account} busy={stopping} disabled={slot.later || stopping} popup="dialog" onPress={onStop} />
           </Stack>
         ) : undefined
       }

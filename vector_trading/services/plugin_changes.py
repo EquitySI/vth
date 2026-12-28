@@ -60,7 +60,7 @@ from vector_trading.services.plugin_change_rules import (
     stamp,
     widened,
 )
-from vector_trading.services.plugin_review_facts import review_facts
+from vector_trading.services.plugin_review_facts import accounts_of_removal, review_facts
 from vector_trading.services.plugin_sources import lookup, registry
 from vector_trading.services.plugin_sources.base import (
     CatalogUnavailable,
@@ -198,6 +198,8 @@ class ChangeService:
         if kind != "js":
             fields = items.prepare(request, settings, list(self._sources()))
             plan = self._plan(session, fields.pop("plugin_id"), request, **fields)
+            if action == "remove" and plan.kind in PYTHON_KINDS:
+                plan.review.update(accounts_of_removal(Path(settings.home), plan.plugin_id))
             return self._keep(plan)
         have = git_version()
         if action in ("install", "update") and (have is None or have < rules.MIN_GIT):

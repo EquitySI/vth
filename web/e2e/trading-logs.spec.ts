@@ -77,7 +77,7 @@ test("logs: a halt and a resume of an account, who did each, the reason, and the
   expect(at("Resume")).toBeGreaterThanOrEqual(0);
   expect(at("Resume")).toBeLessThan(at("Halt"));
   // Who did each: a command at the PC is "You". A narrow table leaves Who out, so it is read in the line's dialog.
-  for (const what of [`Halted: ${REASON}`, "Resumed", "Live trading turned on", "Signed in to the venue"]) {
+  for (const what of [`Halted: ${REASON}`, "Resumed", "Trading turned on", "Signed in to the venue"]) {
     expect(await whoOf(page, page.getByRole("row").filter({ hasText: KEY }).filter({ hasText: what }))).toBe("You");
   }
   await page.screenshot({ path: `${SHOTS}/logs.png` });

@@ -183,9 +183,8 @@ localhost.
   the top; "Backtest this" link.
 - Alphas also holds the auto-eval switch ([Spec 29](29_CHAT_HARNESSES.md) section 9), off by
   default, with the text "Evaluating runs the alpha code an AI changed, as you, on this
-  computer." It sends `vth alphas auto-eval on` or `off` and shows the answer. The chat pages,
-  the bot chat pane and a schedule's run history show the evaluation of each turn as an Eval
-  Delta card or column (`vth alphas evals --session ID`).
+  computer." It sends `vth alphas auto-eval on` or `off` and shows the answer. No page shows the
+  evaluation of a turn: it is read at the terminal (`vth alphas evals --session ID`).
 - Profiles: cards with the rules in plain words (for example "Orders below 5 USDT are dropped"); a validator panel where YAML is pasted and problems are listed by field.
 
 ### 7.5 Datasets (`/datasets`, `/datasets/[name]`)
@@ -488,12 +487,12 @@ The dataset addresses (Research, S-12 to S-14):
 | `/datasets/<id>` | the Table view (18.13); query: `symbols`, `from`, `to`, `columns`, `filter`, `sort`, `page` |
 | `/datasets/<id>?view=chart` | the Chart view; query: `symbol`, `from`, `to` |
 | `/datasets/<id>?view=sql` | the SQL view; query: `sql`, `page` |
-| `/datasets/download` | the download form (S-14), for a venue that is no broker market; query: `source`, `market`, `interval` |
+| `/datasets/download` | the download form of a dataset with a symbol list (S-14); query: `dataset` |
 | `/datasets/lists/<market>` | a broker market's symbol list (S-48, 18.44); query: `q` (a search of the list) |
 
 For example, `/datasets/majors_60m?view=sql&sql=SELECT%20symbol%2C%20count(*)%20FROM%20data%20GROUP%20BY%20symbol`.
 `/ohlcv` redirects to `/datasets?state=downloaded` ([D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A row
-not downloaded is downloaded by its id from the list (18.12), not through the form.
+not downloaded is downloaded by its id, from the list (18.12) or through the form.
 
 The live trading addresses ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md), S-43 to S-46):
 
@@ -686,9 +685,9 @@ lacks is not served until a spec adds it. The rounds of 2026-12-07 (datasets) an
 | Schedules (D-129) | `TriggerInput` with `weekdays` | the options `--repeat`, `--time`, `--days`, `--month-day` and `--tz`; `days` in place of `weekdays` | renamed | 18.23, Spec 32 section 10.6 |
 | Schedules (D-130) | `ScheduleInput.id` | none: `add` makes the id from the name | rejected | 18.23 |
 | Schedules (D-133) | no expression on the screens | a `cron` trigger is shown read only, with its words; the form offers once, every and repeats | holds | 18.23 |
-| Chat (D-129) | `schedule_run` on a session | the session's `schedule_id` and `created_at`, and the schedule's name from `bots schedules list` | renamed | 18.24 |
-| Chat (D-129) | the run's `trigger` on that line | none | rejected | 18.24 |
-| Bot page (D-129) | the bot's runs | `bots schedules board --bot ID --range 7d`: the latest 10 runs that opened a session | added | 18.22 |
+| Chat (D-129) | `schedule_run` on a session | the session's `schedule_id`, the schedule's name from `bots schedules list`, and the start of its run from `bots schedules runs`, else the session's `created_at` | renamed | 18.24 |
+| Chat (D-129) | the run's `trigger` on that line | the `trigger` of the run in `bots schedules runs` whose `session_id` is the session: "run by hand" or "run" | holds | 18.24 |
+| Bot page (D-129) | the bot's runs | `bots schedules board --bot ID --range 7d`: the latest 10 runs, of a prompt (its session) or of a command (its log) | added | 18.22 |
 | Bots (D-130) | an id made in the browser (`botIdOf`), and `BOT_EXISTS` on a name | none: `bots create` makes the id from the name, and names may repeat | rejected | 18.21 |
 | Datasets (D-131) | the kind `broker` | `market` | renamed | 18.12, Spec 27 section 10.4 |
 | Datasets (D-131) | `market_id`, `broker`, `broker_name`, `type`, `listed` on a row | the same, on `data list` and `data show` | added | 18.12, Spec 27 section 15.5 |
@@ -1664,7 +1663,7 @@ and then "in-sample only" is visible (section 9).
 ### 18.12 Datasets (S-12)
 
 Source: `["data", "list"]` (`vt.data.list.v1`); the app: [Spec 30](30_MOBILE_REMOTE.md) section
-6.10.7. The PC adds Refresh (when `refreshable`) and "Download new data".
+6.10.7. The PC adds Refresh (when `refreshable`) and one **Download data** button.
 
 **One list, downloaded or not** ([D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md) and
 [D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the PC sends `["data", "list", "--all"]` and shows every
@@ -1704,9 +1703,8 @@ null, `symbols` empty and `valid` true. Its actions: **Download**, which runs
 `["data", "download", "--id", ID, "--start", DAY]` as a job after a dialog that asks for the start
 (Spec 27 section 15.4), and Symbols. A `downloaded` row: Open, Refresh (when `refreshable`; a market
 dataset refreshes by its list), Symbols for a market dataset, Export and Delete. A `downloading` row:
-its progress and Cancel. A `failed` row: the error and Download again. The **Memory** column shows
-`memory_bytes` in MB, with a dot when `cached`. **Download new data** opens S-14 for a venue that is
-no broker market.
+its progress and Cancel. A `failed` row: the error and Download again. **Download data** opens S-14.
+The list has no Memory and no Venue column.
 
 **The header, Combine and Delete** ([D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md) and
 [D-127](24_DECISIONS_AND_OPEN_QUESTIONS.md)). The header shows how many datasets are downloaded and how
@@ -1926,34 +1924,34 @@ opens on "Not downloaded yet" with Download and no views.
 
 ### 18.14 Download data (S-14, PC)
 
-As built (section 7.5 here, [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md)). Sources:
-`["sources", "list"]`, `["sources", "symbols", ...]`, the streamed `data download` (`vt.data.download.v1`).
+The form of a dataset with a symbol list (`web/src/screens/download-data/`,
+[Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 15.4); the web has no other. Sources:
+`["data", "list", "--all"]`, `["data", "markets", "list"]`, and the streamed
+`["data", "download", "--id", ID, "--start", DAY]` with `--end DAY`, `--missing-only` and `--check`.
 
 ```ts
 interface DownloadView {
-  source: string; market: string | null; symbols: string[]; interval: string;
-  from: string; to: string; name: string;
+  dataset: string;                   // the address's `dataset`, else the first one with a symbol list
+  scope: "missing" | "all";          // the symbols of its list it does not hold, or all of the list
+  start: string; end: string;        // YYYY-MM-DD; an empty end is today
+  live: boolean;                     // keep it live once it is downloaded
+  check: DownloadPlan | null;        // `data download --check`: rows, size, range and refusals
   job: { id: string; state: "running" | "succeeded" | "failed" | "cancelled"; percent: number;
-         symbol: string | null; message: string | null } | null;
+         message: string | null } | null;
 }
 ```
 
 ```json
-{"source": "binance", "market": "spot-usdt", "symbols": ["BTCUSDT", "ETHUSDT"], "interval": "60m",
- "from": "2024-01-01", "to": "2024-06-30", "name": "majors_60m",
- "job": {"id": "j_4c2d", "state": "running", "percent": 37, "symbol": "ETHUSDT", "message": null}}
+{"dataset": "crypto_perp_1h", "scope": "missing", "start": "2024-01-01", "end": "", "live": false,
+ "check": null, "job": {"id": "j_4c2d", "state": "running", "percent": 37, "message": null}}
 ```
 
-States: the form validates with the rules of section 5.1 before it sends; a cancelled download leaves
-the dataset as it was and says so.
+States: Start is off until **Check**, which reads this computer only, says what the download would do;
+a change of the form needs a new Check. A date that cannot be right, or that Check refused, is said
+under its field. A cancelled download leaves the dataset as it was and says so.
 
-Opened from a row not downloaded (18.12), the form starts from its `download` and names the
-dataset `<source>_<market>_<bar size>` (`okx_spot-usdt_1m`), which the person may change; its address is
-`/datasets/download?source=okx&market=spot-usdt&interval=1m`.
-
-The import form of the Datasets page ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section
-10.4) gains two optional fields, **Source** and **Market**, sent as `--source` and `--market`; left
-empty, the dataset is listed with "Unknown venue".
+Opened from a row (18.12), the form starts from its dataset: `/datasets/download?dataset=ID`. Data of
+a venue without a symbol list is downloaded at the terminal, `vth data download`.
 
 ### 18.15 OHLCV store (S-15, PC)
 
@@ -2120,7 +2118,9 @@ never re-rounded.
 connector row gains `kind: "sandbox" | "live" | "test"`, `venue: string`, `installed: boolean` and
 `install: string | null`. The Add account dialog (PC) has two groups, **Sandbox (test money)** and
 **Live (real money)**; a live connector that is not installed is shown disabled with "Install the
-connector package at the PC's terminal". Every account row and the account detail carry a **Sandbox**
+connector package at the PC's terminal". The dialog offers every connector the server lists for the
+venue, also a second test connector and one a plugin adds: the web holds no venue id of its own. A
+plugin that could not be loaded has a row with its `error`. Every account row and the account detail carry a **Sandbox**
 or **Live** badge, in words, never by colour alone. The add form has no environment choice: the
 connector decides it. States: the dialog's list loads with the connectors; a failed `connectors add`
 shows its `problems` under the fields.
@@ -2193,6 +2193,12 @@ words ("Spot", "Perpetuals later"; a `no` is left out), never by colour alone. I
 names the vth source ("Market data: bitget") or says "No public market data in vth". A card with no
 sandbox says "No test environment: live only". Opening a card lists its accounts; opening an account
 opens S-19.
+
+An account whose plugin was removed has `unavailable: {reason, plugin}`
+([Spec 33](33_LIVE_CONNECTORS.md) section 9). Its row and its page show **Not available**, the reason
+and **Remove** (`["connectors", "remove", KEY, "--yes"]` after a question), and offer no sign-in, order
+or health check. The question before a plugin is removed names the accounts it makes unavailable
+([Spec 41](41_EXTENSION_INTERFACES.md) section 16.1, `accounts`).
 
 A full example (one card per reason; the screen lists all ten venues of Spec 33 section 15.1):
 
@@ -2279,7 +2285,7 @@ because they already read `connectors accounts`.
 
 Source: `["connectors", "account", KEY]` (`vt.connectors.account.v1`: balances and positions),
 `["connectors", "orders", KEY, "--open"]`, `["connectors", "fills", KEY]`, `["connectors", "doctor",
-KEY]`, `["live", "drift", KEY]` (`vt.live.drift.v1`), and the action `["connectors", "halt", KEY]`
+KEY]`, `["live", "drift", KEY]` (`vt.live.drift.v1`; the app only), and the action `["connectors", "halt", KEY]`
 (PC, tablet and phone; [D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Resume, enable and caps are PC
 only.
 
@@ -2321,6 +2327,13 @@ calls the venue or a journal separately. `needs_auth` shows "Sign in on the PC" 
 blocks. Halt: a confirmation sheet "Halt `binance:main`? New orders stop until someone resumes it on
 the PC."; while sent, the button shows "Halting..."; after it, the status badge is `halted`. A drift
 `null` value is shown as `-` with its reason, never as 0 (Spec 33 section 10.2).
+
+**Sign-in.** Connect sends `connectors auth KEY`, except while a code step waits (`pending`, not
+expired): it then opens the code dialog and sends nothing. A field with `options` is a choice with the
+connector's default; a refused code clears the code and keeps the choice. The halt question names the
+version the account runs and how many orders are open. The balances, positions, orders and fills are
+read again every 30 s while the page is open. A fill whose price or fee the venue does not give says so
+and is never shown as 0.
 
 **On the app** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) an account is a page of Live, `/live?account=KEY`: over the list on a phone and on a
 tablet held upright, beside it from 1,100 points. Balances, orders and fills are read again every 30 s while the page is
@@ -2396,6 +2409,15 @@ interface BotsView {
 
 Empty: never on the PC (the chief always exists). A disabled bot is muted and cannot be chatted with.
 
+The screens say "agent" for a bot. **Delete** asks first and says what goes: "Quant, with its memory and files, moves
+to the trash of this computer. Its chats are kept. Its schedules stop." It sends `["bots", "delete", "--", ID]`; the
+screen has no way to delete for good. With only the chief of staff the page is "Build your team", the templates to hire.
+
+**Below 1024 px** the web draws the agents as cards, by department: the mark, the name, what the agent does, its harness
+and model, and its state. "Hire a template" stands on top; a search, "Find an agent", and New agent float at the
+bottom. A card opens the agent (18.22), which a tablet shows beside the list. Deleting an agent and the departments need
+a wider window.
+
 **New bot** ([D-130](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the dialog of
 [Spec 39](39_BOT_DOCK.md) section 8.2 asks for an optional name, what the bot does (the template) and,
 under More, the department and the harness; it never asks for an id. `["bots", "create", "--template",
@@ -2443,15 +2465,23 @@ interface BotView {
  "memory": [{"name": "MEMORY.md", "bytes": 1840, "updated_at": "2026-12-05T18:00:00Z"}]}
 ```
 
-States: the PC opens the editors of Spec 39 section 8.
+**The PC's page** (`/bots/<id>`) has the agent's picture, harness, model and state, New session, Renew Home and the tabs
+Home (what needs the person, its automations, its latest sessions), Sessions (its chat), Schedules, Skills and
+Settings, each in the address (`?tab=`). Settings edits the name, what it does, the harness, the model and the
+reasoning level (`bots edit`), and opens **Advanced**: Overview, Profile (`AGENTS.md`, `SOUL.md`, `MEMORY.md`), Memory and
+Files, whose editors are those of Spec 39 section 8.
+
+**Below 1024 px** the web's page of an agent has its picture, its harness and its state, New session (a session with a
+harness, or Renew Home, which asks), Turn on when it is off, and the tabs Home, Sessions and Skills. A session opens in
+Chat. Settings, the picture, Advanced and Delete need a wider window.
 
 **Its chats and its runs** ([D-129](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the PC's bot page
 lists the bot's chats (its Home chat first, then the newest) and its latest runs:
 `["bots", "schedules", "board", "--bot", ID, "--range", "7d"]`
-([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.15), the newest 10 runs whose
-`session_id` is not null, each with its schedule's name, its status, its start and its duration, and a
-link to its chat session (`/chat?session=<session_id>`); a failed or timed-out run shows its error's
-message. With none: "No scheduled runs in the last 7 days." The part loads and fails on its own.
+([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.15), the newest 10 runs, each with its
+schedule's name, its status, its start and its duration. A run of a prompt links to its chat session
+(`/chat?session=<session_id>`); a run of a command opens no session and shows its exit code and its log
+(`bots schedules log`). A failed or timed-out run shows its error's message. With none: "No scheduled runs in the last 7 days." The part loads and fails on its own.
 
 **The app: an agent's page** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)), `/agents/<id>`, and `?tab=` for a page of it. It reads
 `bots show`, `bots list`, `departments list`, the agent's chats, its schedules and `["activity", "list", "--agent", ID]`
@@ -2627,11 +2657,22 @@ has the harness and model pickers, a bot's included: `chat send --harness --mode
 ([Spec 29](29_CHAT_HARNESSES.md) section 5.3; a bot's new session takes the bot's own when none is
 given, [Spec 31](31_BOT_MODE.md)); so has the open chat of the app. **Attach** lists the newest rows of
 `runs list` and `data list`, and the one picked goes with the message as its page context: its
-address, sent with `--context-url`, one a message, on the PC only (Spec 29 section 6.3). While a turn
-streams, the client counts its time from `start` and shows the result's `usage` at the end. What a turn does
+address, sent with `--context-url`, one a message, on the PC only (Spec 29 section 6.3). The **Page context** switch sends
+the page the chat was opened from instead; it is off until it is turned on in Chat, on in the dock, and nothing in the
+transcript repeats what was sent. While a turn streams, the client counts its time from `start`; an answered turn says
+its time of day, its harness, model and level, and the tokens of its `usage`.
+
+**The harness menu** switches the chat's harness for the next messages. A row of the transcript says so, with "It does
+not see the earlier messages of this chat." when there are any, and offers "Use as the agent's default"
+(`["bots", "edit", "--harness", H, "--clear-model", "--clear-reasoning", "--", ID]`). These rows and the results of the
+`/` commands belong to this window: they are not stored. What a turn does
 is on its session, `work`, for every client; one without it (an older vth) shows no state (13.4).
 
-**On the tablet and the phone** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Chats is a place of its own. Its list shows the chats of every
+**The web below 1024 px** shows the conversation alone, with a composer for text. Its header names the agent and the
+open session; pressing the session opens one sheet with every chat by agent and a search, and New session: Renew Home,
+or a session with a harness that is ready. The menu has Rename, Copy address, Delete and New chat with another agent.
+
+**On the tablet and the phone, the app** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Chats is a place of its own. Its list shows the chats of every
 agent by what they do; a phone opens a chat from it, and from 1 100 points it stands beside the open chat.
 New chat takes the agent, the harness, the model and the reasoning level. The open chat has:
 
@@ -2655,9 +2696,9 @@ An agent that is off or a harness that is not ready says so above the composer a
 and no voice button: nothing on the PC serves them to the phone. Loading: `chat` for the messages (17.6).
 
 **A scheduled chat** ([D-129](24_DECISIONS_AND_OPEN_QUESTIONS.md)): every run of a schedule
-opens a new session, so a session whose `schedule_id` is set shows one line above its messages: "Run of
-<schedule name>, <created_at>", the name from `bots schedules list` (the id while the schedule is
-deleted), linking to the schedule (`/bots/schedules?schedule=<bot>/<id>`). The chat opens a session from
+opens a new session, so a session whose `schedule_id` is set shows one line above its messages: "Opened by the
+schedule "<name>", run on <start>.", or "run by hand on" for Run now, the name from `bots schedules list` (the id while
+the schedule is deleted). Open schedule in the header goes to it (`/bots/schedules?schedule=<bot>/<id>`). The chat opens a session from
 its address, `/chat?session=<id>`, which is how a run's link reaches it.
 
 ### 18.25 Jobs list (S-26, PC)
@@ -3379,12 +3420,14 @@ The dialog shows, from top to bottom:
 
 ### 18.40 Live (S-43, PC)
 
-Built ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md), `web/src/screens/trading-live/`). Sources: `["connectors", "accounts"]` (every
+Built ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md), `web/src/screens/live-home/`). Sources: `["connectors", "accounts"]` (every
 account with its key, environment, status and `strategy`, 18.18; read every 30 s, as the shell does),
 then, for each account on its own and never for one in status `needs_auth`, `["connectors", "account",
 KEY]` (the snapshot's `currency`, `equity` and positions) and `["connectors", "orders", KEY]`
 (`open_orders` and the order audit's `history`). The action is `["connectors", "halt", KEY]` after the
-sheet of 18.19. No read covers every account at once: a slow venue holds back only its own row.
+sheet of 18.19. No read covers every account at once: a slow venue holds back only its own row. The
+**Paper** card reads `["paper", "status"]`, with the equity of its newest bars from `["paper",
+"table"]`, every 15 s; the Alerts card reads `["alerts", "list"]`.
 
 ```ts
 interface LiveView {
@@ -3461,12 +3504,23 @@ cancelled" with the error, and the row stays.
 
 ### 18.42 Positions (S-45, PC)
 
-Built (D-128, `web/src/screens/trading-positions/`). Source: `["connectors", "account", KEY]` for each account on its own, never for one in
-status `needs_auth`. The positions are grouped by account: a header with the account, its money badge
-and status, then Symbol, Quantity, Average price, Price and Value, as the venue gives `qty`,
-`avg_price`, `market_price` and `market_value`. No profit and no weight (13.4): a position's prices are
-in the instrument's quote currency, which nothing names or converts, so the values carry no currency
-label. An account with none: "No open positions." Each account loads and fails on its own.
+Built (D-128, `web/src/screens/trading-positions/`). Two views, **By account** and **By symbol**; a
+total is one figure for each currency and is never added across currencies.
+
+- **By account**: `["connectors", "account", KEY]` for each account on its own, never for one in status
+  `needs_auth`. A header with the account, its money badge, status and value, then Symbol, Side, Net
+  quantity, Average price, Mark price and Value, as the venue gives `qty`, `avg_price`, `market_price`
+  and `market_value`. A value is in the currency of its account; a position's own prices are in the
+  instrument's quote currency, which nothing names, so they carry no label. Each account loads and
+  fails on its own.
+- **By symbol**: `["connectors", "positions", "--by", "symbol"]`, one row a symbol with its quantity
+  over the accounts that hold it, and each account's own position under it. A symbol held in two
+  currencies says "mixed currencies" and has no value.
+
+**Unrealized P&L**, and the mark of a symbol over its accounts, read "Not available yet" with the
+reason: no command gives them. An account that was not read (it needs a sign-in, or its read failed) is
+named, and the page never says that there are no positions while an account is unread. Empty, with
+every account read: "No open positions."
 
 ### 18.43 Logs (S-46, PC)
 
@@ -3490,12 +3544,15 @@ interface LogRow {
 }
 ```
 
-Columns: Time (UTC), Account, Kind in words (Order sent, Dry run, Refused, Cancel, Halt, Resume,
-Enabled, Disabled, Sign-in, Version switch), Who ("You" for `user`, the bot's name, the device's name
+Columns: Time (UTC), Account, Kind in words (Order sent, Dry run, Refused, Repeated, Cancel, Halt,
+Resume, Enabled, Disabled, Sign-in, Version switch), Who ("You" for `user`, the bot's name, the device's name
 from Devices, "Live session", "Export", or "-") and What, the line in words made from the fields
 ("Buy BTCUSDT, 116.82 USDT at the ask"; "Halted: drift alert"). A row opens its details under it: the
 client order id, the order value with its currency, the price source, and the error or the reason. No
-file name or line number is shown. Filters, in the address: account and kind.
+file name or line number is shown. Filters, in the address: account and kind. A cancel that came back
+with an error is **Refused**, with its reason; an order "refused" with no error is **Repeated**, an
+order id sent a second time that was answered with the first order. A sandbox account is never called
+live. The trail is kept on this computer, so an account that needs a sign-in still shows its rows.
 
 ### 18.44 A market's symbol list (S-48, PC)
 
@@ -3556,7 +3613,7 @@ folders, and a test in each tree (`web/tests/reachable.test.ts`,
 | Shell | `web/src/components/Layout.tsx` (the sidebar with the five sections and the bots, the system menu with the language, the top bar with the jobs list, Halt and the bell), new `web/src/components/workspace/` (palette, `useWorkspace` with version 3, `vt-sidebar` with `sections`, the address state of each view) | 13, 14, 18.1, 18.31 |
 | Home | `web/src/pages/Overview.tsx` (the four figures, the live accounts with Halt, the latest runs, Go to; the best runs, venues, alerts card and equity line removed) | 18.3 |
 | Live trading | `web/src/pages/Trading.tsx`, `web/src/pages/TradingOrders.tsx`, `web/src/pages/TradingPositions.tsx`, `web/src/pages/TradingLogs.tsx` (new), the `/trading` routes in `web/src/routes/trading.tsx`, the reads in `web/src/api/trading.ts` | 18.40 to 18.43 |
-| Schedules | `web/src/pages/Schedules.tsx` and `web/src/screens/schedules/` (the list with the last runs, one schedule, `ScheduleForm.tsx` with repeats and a cron trigger read only, `RunsView.tsx` and `timeline.ts` for the runs board, `BotRuns.tsx` for a bot's latest runs), `web/src/pages/ScheduleRuns.tsx` (the runs board's route), `web/src/api/schedules.ts`, the bot's runs on `web/src/pages/BotWorkspace.tsx`, the scheduled line in `web/src/pages/Chat.tsx`, `web/src/screens/bots/NewBotDialog.tsx` and `web/src/components/dock/NewBotFromTemplateDialog.tsx` without an id; `apps/mobile/src/screens/schedules/` (the list and one schedule with its runs, with the pause and resume switch and Run now) | 18.21 to 18.24, [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 12 |
+| Schedules | `web/src/pages/Schedules.tsx` and `web/src/screens/schedules/` (the list with the last runs, one schedule, `ScheduleForm.tsx` with repeats and a cron trigger read only, `RunsView.tsx` and `timeline.ts` for the runs board, `BotRuns.tsx` for a bot's latest runs), `web/src/pages/ScheduleRuns.tsx` (the runs board's route), `web/src/api/schedules.ts`, the bot's runs on `web/src/pages/BotWorkspace.tsx`, the scheduled line in `web/src/pages/Chat.tsx`, `web/src/screens/bots/NewAgentDialog.tsx` without an id; `apps/mobile/src/screens/schedules/` (the list and one schedule with its runs, with the pause and resume switch and Run now) | 18.21 to 18.24, [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 12 |
 | Datasets by broker market, universe | `web/src/pages/Datasets.tsx` (market rows, Download by id, Symbols), `web/src/pages/SymbolList.tsx` (new), the universe picker in `web/src/screens/universe-shared/` (new) used by `web/src/pages/NewAlpha.tsx` and `web/src/pages/Studio.tsx` | 18.7, 18.12, 18.44 |
 | Language | `web/src/i18n/` (new): the design's catalogs, where the English text is the key, one Vietnamese catalog per area and the quant terms kept in English, with their lookup in the JSX factory, used by every screen taken from the design; the pages not taken over yet keep `web/src/locales/en.ts` and `web/src/locales/vi.ts`; both follow `vt-locale` as built (`web/src/lib/i18n.tsx`); the choice moves from the top bar to the system menu in `web/src/components/Layout.tsx` and stays in Settings | 13.1, row 34 |
 | New PC screens | `web/src/pages/Devices.tsx`, `web/src/pages/Settings.tsx`, routes in `web/src/routes/system.tsx` | 13.3, 18.28, Spec 30 section 12.7 |

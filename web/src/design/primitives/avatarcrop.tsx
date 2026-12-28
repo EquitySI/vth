@@ -1,51 +1,54 @@
 import { useId, useRef, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Button } from "./controls";
-import { PictureMock } from "./avatarart";
+import { Icon } from "./icons";
+import { ZOOM_MAX, ZOOM_MIN, clampCrop, cropBox, type Crop } from "./avatarimage";
 import css from "./avatarcrop.module.css";
 
-// The crop step of the avatar picker (UX-05 A1): the picture (a mock: no file is read, the name of the file decides what
-// is drawn), a square frame that is dragged or moved with the arrow keys, a zoom slider, Save and Cancel.
-
-export interface CropValue {
-  zoom: number;
-  x: number;
-  y: number;
-}
+// The crop step of the avatar picker (UX-05 A1): the chosen picture, a square frame that is dragged or moved with the arrow
+// keys, a zoom slider, Save and Cancel. The frame is what is kept (`cropBox`).
 
 export interface AvatarCropProps {
   /** The name of the chosen file. */
   name: string;
-  value: CropValue;
-  onChange: (value: CropValue) => void;
+  /** The picture as an address the page may draw (`data:`), and its size in pixels. */
+  src: string;
+  width: number;
+  height: number;
+  value: Crop;
+  onChange: (value: Crop) => void;
   onSave: () => void;
   onCancel: () => void;
+  /** Why the picture cannot be kept, in words. */
+  error?: string | null | undefined;
 }
 
-const ZOOM_MIN = 1;
-const ZOOM_MAX = 3;
 const STEP = 0.1;
+/** The longer side of the picture as it is drawn, in pixels. */
+const STAGE = 168;
 
-const clamp = (value: number, low: number, high: number): number => Math.max(low, Math.min(high, value));
+const percent = (part: number, whole: number): string => `${(100 * part) / Math.max(1, whole)}%`;
 
-export function AvatarCrop({ name, value, onChange, onSave, onCancel }: AvatarCropProps) {
+export function AvatarCrop({ name, src, width, height, value, onChange, onSave, onCancel, error }: AvatarCropProps) {
   const id = useId();
   const stage = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ x: number; y: number; from: CropValue } | null>(null);
-  // The frame is 1/zoom of the picture, so it can move over the rest of it by (1 - 1/zoom) of the width, each way.
-  const room = 1 - 1 / value.zoom;
-  const move = (x: number, y: number) => onChange({ ...value, x: clamp(x, -1, 1), y: clamp(y, -1, 1) });
+  const drag = useRef<{ x: number; y: number; from: Crop } | null>(null);
+  const box = cropBox(width, height, value);
+  const move = (x: number, y: number) => onChange(clampCrop({ ...value, x, y }));
   const onDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     event.currentTarget.setPointerCapture?.(event.pointerId);
     drag.current = { x: event.clientX, y: event.clientY, from: value };
   };
   const onMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
     const start = drag.current;
-    const box = stage.current?.getBoundingClientRect();
-    if (!start || !box || room <= 0) {
+    const shown = stage.current?.getBoundingClientRect();
+    if (!start || !shown || shown.width === 0) {
       return;
     }
-    const width = box.width * room;
-    move(start.from.x + (event.clientX - start.x) / (width / 2), start.from.y + (event.clientY - start.y) / (width / 2));
+    // The frame's centre moves over what is left of the picture beside it, half of it each way.
+    const scale = width / shown.width;
+    const room = (width - box.side) / 2;
+    const roomY = (height - box.side) / 2;
+    move(room > 0 ? start.from.x + ((event.clientX - start.x) * scale) / room : 0, roomY > 0 ? start.from.y + ((event.clientY - start.y) * scale) / roomY : 0);
   };
   const onKey = (event: KeyboardEvent<HTMLButtonElement>) => {
     const by = event.shiftKey ? 0.4 : 0.1;
@@ -56,24 +59,18 @@ export function AvatarCrop({ name, value, onChange, onSave, onCancel }: AvatarCr
       move(value.x + delta[0], value.y + delta[1]);
     }
   };
-  const size = `${100 / value.zoom}%`;
   return (
     <div className={css.crop} role="group" aria-label="Crop the picture">
       <div className={css.file} translate="no">
         {name}
       </div>
-      <div ref={stage} className={css.stage}>
-        <PictureMock name={name} />
+      <div ref={stage} className={css.stage} style={{ aspectRatio: `${width} / ${height}`, width: STAGE * Math.min(1, width / height) }}>
+        <img className={css.picture} src={src} alt="" draggable={false} />
         <button
           type="button"
           className={css.frame}
           aria-label="Crop frame. Drag it, or use the arrow keys."
-          style={{
-            width: size,
-            height: size,
-            left: `${50 + (value.x * room * 100) / 2 - 50 / value.zoom}%`,
-            top: `${50 + (value.y * room * 100) / 2 - 50 / value.zoom}%`,
-          }}
+          style={{ width: percent(box.side, width), height: percent(box.side, height), left: percent(box.sx, width), top: percent(box.sy, height) }}
           onPointerDown={onDown}
           onPointerMove={onMove}
           onPointerUp={() => (drag.current = null)}
@@ -93,12 +90,16 @@ export function AvatarCrop({ name, value, onChange, onSave, onCancel }: AvatarCr
           value={value.zoom}
           aria-valuetext={`${value.zoom.toFixed(1)} times`}
           onChange={(event) => {
-            const zoom = clamp(Number(event.target.value), ZOOM_MIN, ZOOM_MAX);
-            const next = 1 - 1 / zoom;
-            onChange({ zoom, x: next === 0 ? 0 : value.x, y: next === 0 ? 0 : value.y });
+            onChange(clampCrop({ ...value, zoom: Number(event.target.value) }));
           }}
         />
       </label>
+      {error ? (
+        <div className={css.error} role="alert">
+          <Icon name="alert" size={14} />
+          <span>{error}</span>
+        </div>
+      ) : null}
       <div className={css.actions}>
         <Button variant="ghost" label="Cancel" onPress={onCancel} />
         <Button label="Save" onPress={onSave} />

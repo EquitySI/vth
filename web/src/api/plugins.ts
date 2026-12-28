@@ -206,6 +206,9 @@ export interface ChangeReview {
   distribution?: string | null | undefined;
   imports_as?: string | null | undefined;
   contract_revision?: number | null | undefined;
+  /** The removal of a package: the accounts (`<connector>:<account>`) it makes unavailable, and why they are not known. */
+  accounts?: string[] | undefined;
+  accounts_error?: string | null | undefined;
 }
 
 export interface ChangePrepared {

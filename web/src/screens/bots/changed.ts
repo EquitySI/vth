@@ -14,11 +14,6 @@ export function botsChanged(queryClient: Invalidating): void {
 export function appChanged(api: BotsApi, queryClient: Invalidating): BotsApi {
   return {
     ...api,
-    create: async (input, signal) => {
-      const bot = await api.create(input, signal);
-      botsChanged(queryClient);
-      return bot;
-    },
     saveProfile: async (id, changes, signal) => {
       const result = await api.saveProfile(id, changes, signal);
       botsChanged(queryClient);

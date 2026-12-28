@@ -32,6 +32,9 @@ export interface Challenge {
 /** The venue's way words are its own data; the two DNSE ones read better as words. */
 const WAY_WORD: Record<string, string> = { email_otp: "Email", smart_otp: "Smart OTP", sms_otp: "SMS" };
 
+/** A way of sending a code in words; one the page does not know is shown as the venue names it. */
+export const wayWord = (value: string): string => WAY_WORD[value] ?? value;
+
 export function challengeOf(step: AuthStep): Challenge {
   const code = step.fields.find((field) => field.kind === "otp") ?? step.fields.find((field) => field.secret) ?? step.fields[0];
   const way = step.fields.find((field) => field.kind === "select" && field.name !== code?.name);
@@ -42,7 +45,7 @@ export function challengeOf(step: AuthStep): Challenge {
     codeField: code?.name ?? "otp",
     wayField: way?.name ?? null,
     way: way?.default ?? options[0] ?? "",
-    ways: options.map((value) => ({ value, label: WAY_WORD[value] ?? value })),
+    ways: options.map((value) => ({ value, label: wayWord(value) })),
     digits: Number.isFinite(digits) && digits > 0 ? digits : 6,
     expires_at: step.expires_at ?? null,
     sendable: code !== undefined && !code.required,

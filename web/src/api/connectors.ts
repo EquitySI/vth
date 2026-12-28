@@ -64,6 +64,11 @@ export interface Descriptor {
   venue?: string;
   installed?: boolean;
   install?: string | null;
+  /** Who made it; an older server leaves these out. */
+  owner?: string | null;
+  tier?: "official" | "community";
+  /** Why its plugin could not be loaded: the row stands for the plugin, not for a connector. */
+  error?: string | null;
 }
 
 export interface AccountView {
@@ -87,14 +92,17 @@ export interface AccountView {
   halted: boolean;
   /** The version the account runs (Spec 16 section 18.18); absent on an older server. */
   strategy?: AccountStrategy | null;
+  /** Why no installed connector serves it, and the plugin that would; null (or absent on an older server) when one does. */
+  unavailable?: Design.AccountUnavailable | null;
   /** What its last `connectors doctor` found (`connectors accounts`); absent on an older server. */
   health?: { state: Design.AccountHealth; at: string | null; ok: boolean | null; failed: string[] } | null;
 }
 
-export type AccountStatus = "needs_auth" | "ready" | "halted" | "live";
+export type AccountStatus = Design.AccountStatus;
 
-/** The one badge of an account: halted wins, then a missing session, then live, else ready. */
+/** The one badge of an account: a connector that is gone wins, then halted, then a missing session, then live, else ready. */
 export function accountStatus(a: AccountView): AccountStatus {
+  if (a.unavailable) return "unavailable";
   if (a.halted) return "halted";
   if (!a.session.present) return "needs_auth";
   return a.live_enabled ? "live" : "ready";
@@ -102,6 +110,7 @@ export function accountStatus(a: AccountView): AccountStatus {
 
 /** The badge tone of each status; one mapping for the list and the detail pane. */
 export const STATUS_KIND: Record<AccountStatus, "down" | "warn" | "accent" | "up"> = {
+  unavailable: "warn",
   halted: "down",
   needs_auth: "warn",
   live: "accent",
@@ -131,8 +140,12 @@ export interface OrderState {
   status: string; updated_at: string; reject_reason?: string | null;
 }
 export interface Fill {
-  fill_id: string; client_order_id: string; symbol: string; side: Side; qty: string; price: string;
-  fee: string; fee_currency: string; at: string;
+  fill_id: string; client_order_id: string; symbol: string; side: Side; qty: string;
+  /** `null`: the venue gave none for this fill. */
+  price: string | null; fee: string | null;
+  fee_currency: string; at: string;
+  /** `order`: the venue lists no executions, so the fill was taken from the order itself; absent for an execution. */
+  source?: string | null;
 }
 export type PriceSource = "limit" | "bid" | "ask" | "reference_price";
 /** The service's own valuation (Spec 33 D8). Decimals stay strings exactly as the service wrote them;
@@ -207,7 +220,6 @@ export const disableAccount = (key: string) => run<ChangeResult>([C, "disable", 
 /** The reason goes as one `--reason=text` argument, so typed text cannot become a flag. */
 export const haltAccount = (key: string, reason?: string) => run<ChangeResult>([C, "halt", key, ...(reason ? [`--reason=${reason}`] : []), "--json"]);
 export const resumeAccount = (key: string) => run<ChangeResult>([C, "resume", key, "--json"]);
-export const removeAccount = (key: string) => run<ChangeResult>([C, "remove", key, "--yes", "--json"]);
 
 export const accountSnapshot = (key: string) => run<Snapshot>([C, "account", key, "--json"]);
 export const listInstruments = async (key: string) => (await run<{ instruments: Instrument[] }>([C, "instruments", key, "--json"])).instruments;
@@ -338,6 +350,7 @@ export const accountRow = (a: AccountView): Design.AccountRow => ({
   updated_at: a.updated_at,
   strategy: a.strategy ?? null,
   health: a.health?.state ?? "unchecked",
+  unavailable: a.unavailable ?? null,
 });
 
 const accountHead = (row: Design.AccountRow, connectors: readonly Design.ConnectorInfo[]): Design.AccountHead => ({
@@ -400,7 +413,7 @@ export const connectorsApi: Design.ConnectorsApi = {
   async form(connector) {
     const d = await commandCall<Descriptor>([C, "show", connector]);
     return {
-      fields: d.fields.map((f) => ({ name: f.name, label: f.label, kind: f.kind, required: f.required, secret: f.secret, pattern: f.pattern ?? null, help: f.help, placeholder: f.placeholder })),
+      fields: d.fields.map((f) => ({ name: f.name, label: f.label, kind: f.kind, required: f.required, secret: f.secret, pattern: f.pattern ?? null, help: f.help, placeholder: f.placeholder, options: f.options, default: f.default ?? null })),
       note: null,
     };
   },
@@ -490,6 +503,13 @@ async function haltedHead(key: string, action: "halt" | "resume"): Promise<Desig
 /** The halt sheet's one call: `["connectors", "halt", KEY]`. It never resumes. */
 export const haltApi = { halt: (key: string) => haltedHead(key, "halt") };
 
+/** `connectors remove KEY --yes`: the page asked first. The account and its stored credentials go; the venue hears nothing. */
+export const removeApi = {
+  async remove(key: string): Promise<void> {
+    await commandCall<ChangeResult>([C, "remove", key, "--yes"]);
+  },
+};
+
 // -- sign-in: the venue's own steps, one `connectors auth` per step ---------------------------------------------------
 
 export interface SignInStep {
@@ -506,7 +526,7 @@ export interface SignInAnswer {
   step: SignInStep | null;
 }
 
-const fieldOf = (f: FieldSpec): Design.ConnectorField => ({ name: f.name, label: f.label, kind: f.kind, required: f.required, secret: f.secret || f.kind === "password" || f.kind === "secret", pattern: f.pattern ?? (f.kind === "otp" ? "^[0-9]{6}$" : null), help: f.help, placeholder: f.placeholder });
+const fieldOf = (f: FieldSpec): Design.ConnectorField => ({ name: f.name, label: f.label, kind: f.kind, required: f.required, secret: f.secret || f.kind === "password" || f.kind === "secret", pattern: f.pattern ?? (f.kind === "otp" ? "^[0-9]{6}$" : null), help: f.help, placeholder: f.placeholder, options: f.options ?? [], default: f.default ?? null });
 const stepOf = (s: AuthStep): SignInStep => ({ id: s.id, kind: s.kind, title: s.title, description: s.description, fields: s.fields.map(fieldOf), hint: s.hint ?? null });
 
 export interface SignInApi {
@@ -516,13 +536,20 @@ export interface SignInApi {
   step: (key: string, fields?: Record<string, string>) => Promise<SignInAnswer>;
 }
 
+/** The step of its sign-in an account waits at, as its connector declares it with the end of this one; null when none is
+ * pending. It only reads: nothing is sent to the venue. */
+export async function pendingStep(key: string): Promise<AuthStep | null> {
+  const [accounts, list] = await Promise.all([commandCall<{ accounts: AccountView[] }>([C, "accounts"]), commandCall<{ connectors: Descriptor[] }>([C, "list"])]);
+  const account = accounts.accounts.find((a) => a.key === key);
+  const waiting = account?.pending?.step_id;
+  const step = waiting ? list.connectors.find((d) => d.id === account?.connector)?.auth_steps.find((s) => s.id === waiting) : undefined;
+  return step ? { ...step, expires_at: account?.pending?.expires_at ?? step.expires_at ?? null } : null;
+}
+
 export const signInApi: SignInApi = {
   async pending(key) {
-    const [accounts, list] = await Promise.all([commandCall<{ accounts: AccountView[] }>([C, "accounts"]), commandCall<{ connectors: Descriptor[] }>([C, "list"])]);
-    const account = accounts.accounts.find((a) => a.key === key);
-    const waiting = account?.pending?.step_id;
-    const step = waiting ? list.connectors.find((d) => d.id === account?.connector)?.auth_steps.find((s) => s.id === waiting) : undefined;
-    return step ? stepOf({ ...step, expires_at: account?.pending?.expires_at ?? step.expires_at }) : null;
+    const step = await pendingStep(key);
+    return step ? stepOf(step) : null;
   },
   async step(key, fields) {
     const body = fieldsBody(fields);

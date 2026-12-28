@@ -104,14 +104,14 @@ describe("Chat on a bot page", () => {
     await screen.findByRole("heading", { name: FIXTURE_BOT_SCOUT.name });
     fireEvent.click(await screen.findByRole("button", { name: `Chat with ${FIXTURE_BOT_SCOUT.name}` }));
 
-    expect(await screen.findByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", `Ask ${FIXTURE_BOT_SCOUT.name}`);
+    expect(await screen.findByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", `Ask ${FIXTURE_BOT_SCOUT.name}, @ to mention agents or files`);
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/chat?session=s_scout_home"));
     expect(seen).toContainEqual(["chat", "sessions", "home", "--bot", "scout"]);
   });
 
   it("opens /chat?bot= on that bot's Home chat, never on the chat of the bot that was open last", async () => {
     renderAt("/chat?bot=scout");
-    expect(await screen.findByPlaceholderText("Ask Scout")).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText("Ask Scout, @ to mention agents or files")).toBeInTheDocument();
     expect(screen.queryByPlaceholderText("Ask Analyst")).not.toBeInTheDocument();
     expect(screen.getByTestId("location")).toHaveTextContent("/chat?session=s_scout_home");
   });

@@ -37,14 +37,14 @@ export interface BotSettingsProps {
 const REASONING = ["low", "medium", "high"];
 
 const ABOUT: Record<ProfileFileName, string> = {
-  "AGENTS.md": "The instructions of the bot: what it is for and the rules it follows. The platform adds its own text below.",
-  "SOUL.md": "The manner of the bot. Short and plain works best.",
-  "MEMORY.md": "The index of the bot's memory: one line for each thing it keeps, as - YYYY-MM-DD: text.",
+  "AGENTS.md": "The instructions of the agent: what it is for and the rules it follows. The platform adds its own text below.",
+  "SOUL.md": "The manner of the agent. Short and plain works best.",
+  "MEMORY.md": "The index of the agent's memory: one line for each thing it keeps, as - YYYY-MM-DD: text.",
 };
 
 function General({ settings, bot, profile, onGeneral }: Pick<BotSettingsProps, "settings" | "bot" | "profile" | "onGeneral">) {
   const { general, father } = settings;
-  const nameProblem = !father && general.name.trim() === "" ? "Give the bot a name." : undefined;
+  const nameProblem = !father && general.name.trim() === "" ? "Give the agent a name." : undefined;
   return (
     <Stack gap={4}>
       {father ? (
@@ -53,7 +53,7 @@ function General({ settings, bot, profile, onGeneral }: Pick<BotSettingsProps, "
         </Notice>
       ) : null}
       <TextField label="Name" value={general.name} onChange={(name) => onGeneral({ name })} readOnly={father} error={nameProblem} />
-      <TextArea label="Description" value={general.description} onChange={(description) => onGeneral({ description })} rows={3} readOnly={father} hint="What the bot is for, in a line." />
+      <TextArea label="Description" value={general.description} onChange={(description) => onGeneral({ description })} rows={3} readOnly={father} hint="What the agent is for, in a line." />
       <Select
         label="Harness"
         value={general.harness}
@@ -139,7 +139,7 @@ export function BotSettings(props: BotSettingsProps) {
       case "skills":
         return (
           <Stack gap={3}>
-            <Text tone="muted">Own skills are written by the bot, or with vth bots skills set. Shared and built-in skills are read-only here.</Text>
+            <Text tone="muted">Own skills are written by the agent, or with vth bots skills set. Shared and built-in skills are read-only here.</Text>
             <SkillList skills={profile.skills} limit={ui.limits.skills} onMore={props.onMoreSkills} />
           </Stack>
         );
@@ -167,7 +167,7 @@ export function BotSettings(props: BotSettingsProps) {
         ) : null}
         {settings.saved.length > 0 ? (
           <Notice tone="success" title={`Saved: ${settings.saved.join(", ")}`}>
-            {settings.conflicts.length > 0 ? `${settings.conflicts.join(", ")} was not written: it changed on disk. Pick Reload or Overwrite on its tab.` : "The bot uses them from its next turn."}
+            {settings.conflicts.length > 0 ? `${settings.conflicts.join(", ")} was not written: it changed on disk. Pick Reload or Overwrite on its tab.` : "The agent uses them from its next turn."}
           </Notice>
         ) : null}
         {problems.length > 0 ? (

@@ -131,6 +131,9 @@ export interface Review {
   distribution: string | null;
   imports_as: string | null;
   contract_revision: number | null;
+  /** A removal: the accounts it makes unavailable, or why the server cannot name them. */
+  accounts: string[];
+  accounts_error: string | null;
 }
 
 export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: string): Review {
@@ -164,6 +167,8 @@ export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: str
     distribution: review.distribution ?? null,
     imports_as: review.imports_as ?? null,
     contract_revision: review.contract_revision ?? null,
+    accounts: review.accounts ?? [],
+    accounts_error: review.accounts_error ?? null,
   };
 }
 

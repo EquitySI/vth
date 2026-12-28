@@ -1,8 +1,9 @@
 import { useEffect, useReducer, useRef } from "react";
 import type { SignInAnswer, SignInApi } from "../../api/connectors";
 import type { ConnectorField } from "../../design/contract/connectors";
-import { Button, Dialog, Notice, SecretField, Skeleton, Stack, Text, TextField } from "../../design/primitives";
+import { Button, Dialog, Notice, SecretField, Select, Skeleton, Stack, Text, TextField } from "../../design/primitives";
 import { toErrorView } from "../shared/resource";
+import { wayWord } from "./otp";
 import { checkStep, initialSignIn, signInReducer } from "./signin";
 
 // Sign-in (PC): the venue's own steps, one `connectors auth` for each. The first call sends nothing typed (the account
@@ -19,6 +20,20 @@ export interface SignInDialogProps {
 function Input({ field, value, error, disabled, onChange }: { field: ConnectorField; value: string; error: string | undefined; disabled: boolean; onChange: (value: string) => void }) {
   if (field.kind === "otp") {
     return <TextField label={field.label} value={value} onChange={(text) => onChange(text.replace(/\D/g, ""))} hint={field.help || undefined} error={error} disabled={disabled} placeholder={field.placeholder || undefined} inputMode="numeric" autoComplete="one-time-code" maxLength={6} mono large />;
+  }
+  if (field.kind === "select" && !field.secret) {
+    return (
+      <Select
+        label={field.label}
+        value={value}
+        onChange={onChange}
+        hint={field.help || undefined}
+        error={error}
+        disabled={disabled}
+        placeholder={field.placeholder || undefined}
+        options={(field.options ?? []).map((option) => ({ value: option, label: wayWord(option) }))}
+      />
+    );
   }
   return field.secret ? (
     <SecretField label={field.label} value={value} onChange={onChange} hint={field.help || undefined} error={error} disabled={disabled} placeholder={field.placeholder || undefined} />

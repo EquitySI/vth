@@ -7,7 +7,7 @@ export const COPIED: ReadonlySet<string> = new Set([
   "CellText", "CellToggle", "ChartBlock", "ChipFilter", "ComposerBox", "ContextSwitch", "ControlStatus", "Cover",
   "DataTable", "DetailsPopover", "DocBody", "DocCallout", "DocCode", "DocContents", "DocHeader", "DocHeading",
   "DocJump", "DocLetter", "DocList", "DocMarked", "DocNext", "DocOutline", "DocPage", "DocParagraph", "DocResult",
-  "DocResults", "DocSearch", "DocTable", "DocTermLink", "DocTermRow", "DocTerms", "DocUsed", "ErrorRow", "ExtLink",
+  "DocResults", "DocSearch", "DocTable", "DocTermLink", "DocTermRow", "DocTerms", "DocUsed", "DockSize", "ErrorRow", "ExtLink",
   "Figure", "FigureStrip", "FigureViewer", "FocusFirst", "HarnessBadge", "HarnessBadgeSheet", "HarnessIcon",
   "HarnessIconSheet", "HarnessMenu", "HarnessSelect", "HostChips", "InstallList", "InstallMethod", "InstallProgress",
   "InstallRow", "KindChip", "KindFilter", "ListToolbar", "LiveMark", "LiveTable", "LogPanel", "MarkdownReply",

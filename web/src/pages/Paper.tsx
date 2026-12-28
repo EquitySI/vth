@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { DriftCard } from "../components/paper/DriftCard";
 import { UpdatingMark } from "../design/primitives";
 import { createPaperApi } from "../screens/paper/client";
 import { Paper as PaperScreen } from "../screens/paper/Paper";
@@ -9,8 +8,7 @@ import { appAddress, pathOf, queryOf } from "../screens/runs/links";
 
 const nowIso = () => new Date().toISOString();
 
-/** Paper (S-17, `/paper`): the design's session screen over `paper status`, `paper table` and the four controls, with the
- * drift card of the live accounts as built under it. The session the screen shows is in the address (`?session=`, so the
+/** Paper (S-17, `/paper`): the design's session screen over `paper status`, `paper table` and the four controls. The session the screen shows is in the address (`?session=`, so the
  * Bot Dock can send it as context) and so is the open table (`?table=decisions`; the fills are the default), so reload, Back
  * and a copied link bring the same view (Spec 16 section 13.2). */
 export function Paper() {
@@ -62,9 +60,6 @@ export function Paper() {
     <>
       <UpdatingMark />
       <PaperScreen api={named} now={nowIso} navigate={onNavigate} tab={paperTabOf(params)} />
-      <div style={{ marginInline: "auto", maxWidth: "var(--layout-content)", padding: "0 var(--space-5) var(--space-5)" }}>
-        <DriftCard />
-      </div>
     </>
   );
 }

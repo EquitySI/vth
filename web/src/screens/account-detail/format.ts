@@ -34,8 +34,25 @@ export function filledOf(order: Pick<OpenOrder, "filled_qty" | "qty">): string {
   return `${formatDecimalString(order.filled_qty)} of ${formatDecimalString(order.qty)}`;
 }
 
+/** A price or a fee the venue gave none of says so; a dash would read as "nothing to pay". */
+export const UNKNOWN = "unknown";
+
+export function priceText(fill: Pick<AccountFill, "price">): string {
+  return fill.price === null ? UNKNOWN : amount(fill.price);
+}
+
 export function feeText(fill: Pick<AccountFill, "fee" | "fee_currency">): string {
-  return `${formatDecimalString(fill.fee)} ${fill.fee_currency}`;
+  return fill.fee === null ? UNKNOWN : `${formatDecimalString(fill.fee)} ${fill.fee_currency}`;
+}
+
+/** Under the fills, as the command line says it: some were taken from the order, and some have no price. */
+export function fillNotes(fills: readonly Pick<AccountFill, "price" | "source">[]): string[] {
+  return [
+    ...(fills.some((fill) => fill.source === "order")
+      ? ["From the order: the venue lists no executions, so the fill was taken from the order itself: its filled quantity at its average price."]
+      : []),
+    ...(fills.some((fill) => fill.price === null) ? ["Price unknown: the venue gave no price for that fill."] : []),
+  ];
 }
 
 const CHECK_LABEL: Record<string, string> = {
@@ -45,6 +62,9 @@ const CHECK_LABEL: Record<string, string> = {
   halt_file: "Halt file",
   venue: "Venue connection",
 };
+
+/** The checks a health check runs, in their order, before the PC has named them. */
+export const CHECK_NAMES: readonly string[] = Object.keys(CHECK_LABEL);
 
 export function checkLabel(check: Pick<DoctorCheck, "name">): string {
   return CHECK_LABEL[check.name] ?? check.name;

@@ -189,7 +189,6 @@ describe("the commands in Chat", () => {
     renderChat();
     await command("/clear");
     await waitFor(() => expect(screen.queryByText("first answer")).toBeNull());
-    expect(screen.getByText("2 earlier messages are hidden in this view. The history is kept.")).toBeInTheDocument();
     expect(screen.getByText("View cleared. The history is kept: the rows are only hidden here.")).toBeInTheDocument();
   });
 
@@ -200,7 +199,7 @@ describe("the commands in Chat", () => {
     type("/harness dev");
     const option = await screen.findByRole("option", { name: /devin/ });
     fireEvent.click(option);
-    expect(await screen.findByText("Harness switched to devin")).toBeInTheDocument();
+    expect(await screen.findByText(/^Harness switched to devin\. It does not see the earlier messages/)).toBeInTheDocument();
     expect(document.querySelector('[data-harness="devin"]')).not.toBeNull();
   });
 
@@ -214,7 +213,7 @@ describe("the commands in Chat", () => {
   it("/help lists the commands", async () => {
     renderChat();
     await command("/help");
-    expect(await screen.findByText(/^App commands: \/skills, \/harness \[harness\]/)).toBeInTheDocument();
+    expect(await within(await screen.findByRole("log")).findByText(/^App commands: \/skills, \/harness \[harness\]/)).toBeInTheDocument();
   });
 
   it("/skills goes to the agent's Skills tab", async () => {

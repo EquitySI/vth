@@ -42,6 +42,16 @@ export function paperState(data: ShellView | null, failed: string | undefined): 
 
 export const trading = (accounts: readonly LiveAccount[]): LiveAccount[] => accounts.filter((account) => account.status === "live");
 
+/** What trades, in words. Only an account with real money is called live: a sandbox account trades test money. */
+export function tradingText(accounts: readonly LiveAccount[]): string {
+  const [only, ...rest] = accounts;
+  const live = accounts.every((account) => account.environment === "LIVE");
+  if (only && rest.length === 0) {
+    return live ? `${only.key} live` : `${only.key} trading, sandbox`;
+  }
+  return live ? `${accounts.length} live` : `${accounts.length} trading`;
+}
+
 /** The count beside a view of the top bar: unread alerts, accounts to sign in to, a pairing code on show. */
 export function viewCount(view: string, data: ShellView | null): ViewLink["count"] {
   if (!data) {

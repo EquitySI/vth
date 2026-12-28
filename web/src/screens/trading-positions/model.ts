@@ -1,10 +1,11 @@
-import type { PositionsBySymbol, SymbolPosition } from "../../api/trading";
+import { sumByCurrency, sumDecimals, type SymbolPosition } from "../../api/trading";
 import type { TradingAccount, TradingPosition } from "../../design/contract/trading";
 
 // The Positions table: what its filters keep, the rows grouped by account or summed by symbol, and how its columns
-// sort. The address holds the filters. By account reads each account's snapshot; by symbol is `connectors positions
-// --by symbol`, which sums by symbol and currency on the server and never adds two currencies. Pure, so the table is
-// tested without a screen.
+// sort. The address holds the filters. By account is each account's snapshot; by symbol is `connectors positions --by
+// symbol`, which sums by symbol and currency on the server, with each account's own position under it from the
+// snapshots. Money of two currencies is never added: a symbol held in two is one row that says so and has no value.
+// Pure, so the table is tested without a screen.
 
 export type PositionsBy = "account" | "symbol";
 
@@ -30,8 +31,79 @@ export function filterPositions(positions: readonly TradingPosition[], filters: 
   return positions.filter((position) => (filters.account === "" || position.account === filters.account) && kept(position.symbol, position.qty, filters));
 }
 
-export function filterSymbols(rows: readonly SymbolPosition[], filters: PositionFilters): SymbolPosition[] {
+export function filterSymbols(rows: readonly SymbolRow[], filters: PositionFilters): SymbolRow[] {
   return rows.filter((row) => (filters.account === "" || row.accounts.includes(filters.account)) && kept(row.symbol, row.qty, filters));
+}
+
+// ---------------------------------------------------------------------------------------------------------- by symbol
+
+/** One symbol over every account that holds it. */
+export interface SymbolRow {
+  symbol: string;
+  /** The currencies it is held in; more than one has no average price and no value. */
+  currencies: string[];
+  /** The currency of the value, when there is one. */
+  currency: string | null;
+  qty: string;
+  avg_price: string | null;
+  market_value: string | null;
+  accounts: string[];
+}
+
+/** A decimal without an exponent, exact: the PC writes a zero of eight places as "0E-8". */
+export function plainDecimal(text: string): string {
+  const match = /^(-?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(text.trim());
+  if (!match) {
+    return text.trim();
+  }
+  const [, sign = "", whole = "", fraction = "", exponent = "0"] = match;
+  const digits = `${whole}${fraction}`;
+  const point = whole.length + Number(exponent);
+  const padded = point <= 0 ? `${"0".repeat(1 - point)}${digits}` : digits.padEnd(point, "0");
+  const at = Math.max(point, 1);
+  return `${sign}${padded.slice(0, at)}${padded.length > at ? `.${padded.slice(at)}` : ""}`;
+}
+
+/** The server's rows, which are one for each symbol and currency, as one row for each symbol. */
+export function symbolsOf(rows: readonly SymbolPosition[]): SymbolRow[] {
+  const groups = new Map<string, SymbolPosition[]>();
+  for (const row of rows) {
+    groups.set(row.symbol, [...(groups.get(row.symbol) ?? []), row]);
+  }
+  return [...groups].map(([symbol, held]) => {
+    const [first] = held;
+    const one = held.length === 1 && first ? first : null;
+    return {
+      symbol,
+      currencies: held.map((row) => row.currency ?? "").filter(Boolean),
+      currency: one?.currency ?? null,
+      qty: one ? one.qty : sumDecimals(held.map((row) => plainDecimal(row.qty))),
+      avg_price: one?.avg_price ?? null,
+      market_value: one?.market_value ?? null,
+      accounts: [...new Set(held.flatMap((row) => row.accounts))].sort(),
+    };
+  });
+}
+
+export const isMixed = (row: Pick<SymbolRow, "currencies">): boolean => row.currencies.length > 1;
+
+export interface Total {
+  currency: string;
+  total: string;
+}
+
+/** The value of the positions, one total for each currency, in the currency of the account that holds each. None when a
+ * venue gave a value that is no decimal: a partial sum would read as the whole. */
+export function valueTotals(positions: readonly TradingPosition[], accounts: readonly TradingAccount[]): Total[] {
+  if (positions.some((position) => !/^-?\d+(\.\d+)?$/.test(plainDecimal(position.market_value)))) {
+    return [];
+  }
+  const currencyOf = new Map(accounts.map((account) => [account.key, account.currency]));
+  return sumByCurrency(
+    positions,
+    (position) => plainDecimal(position.market_value),
+    (position) => currencyOf.get(position.account) ?? null,
+  );
 }
 
 // ---------------------------------------------------------------------------------------------------------- sorting
@@ -97,22 +169,22 @@ function sorted<T>(rows: readonly T[], figures: (row: T) => Figures, sort: strin
 }
 
 const ofPosition = (p: TradingPosition): Figures => ({ symbol: p.symbol, qty: p.qty, avg: p.avg_price, mark: p.market_price, value: p.market_value, accounts: 1 });
-const ofSymbol = (row: SymbolPosition): Figures => ({ symbol: row.symbol, qty: row.qty, avg: row.avg_price, mark: null, value: row.market_value, accounts: row.accounts.length });
+const ofSymbol = (row: SymbolRow): Figures => ({ symbol: row.symbol, qty: row.qty, avg: row.avg_price, mark: null, value: row.market_value, accounts: row.accounts.length });
 
 export const sortPositions = (positions: readonly TradingPosition[], sort: string): TradingPosition[] => sorted(positions, ofPosition, sort);
-export const sortSymbols = (rows: readonly SymbolPosition[], sort: string): SymbolPosition[] => sorted(rows, ofSymbol, sort);
+export const sortSymbols = (rows: readonly SymbolRow[], sort: string): SymbolRow[] => sorted(rows, ofSymbol, sort);
 
 // ---------------------------------------------------------------------------------------------------------- the rows
 
 export type PositionRow =
-  | { kind: "group"; key: string; account: TradingAccount; positions: TradingPosition[]; open: boolean }
+  | { kind: "group"; key: string; account: TradingAccount; positions: TradingPosition[]; value: Total[]; open: boolean }
   | { kind: "position"; key: string; position: TradingPosition }
-  | { kind: "symbol"; key: string; row: SymbolPosition; open: boolean }
-  | { kind: "child"; key: string; account: string; symbol: string };
+  | { kind: "symbol"; key: string; row: SymbolRow; positions: TradingPosition[]; open: boolean }
+  /** `position` is null while the account's own snapshot is not read. */
+  | { kind: "child"; key: string; account: string; currency: string | null; symbol: string; position: TradingPosition | null };
 
 export const groupKey = (account: string): string => `g:${account}`;
-/** A symbol in two currencies is two rows: the currency is part of the key. */
-export const symbolKey = (row: Pick<SymbolPosition, "symbol" | "currency">): string => `s:${row.symbol}/${row.currency ?? ""}`;
+export const symbolKey = (row: Pick<SymbolRow, "symbol">): string => `s:${row.symbol}`;
 
 /** One group for each account that holds a position, open until the person closes it (`toggled` holds the keys pressed). */
 export function accountRows(accounts: readonly TradingAccount[], positions: readonly TradingPosition[], sort: string, toggled: ReadonlySet<string>): PositionRow[] {
@@ -126,30 +198,34 @@ export function accountRows(accounts: readonly TradingAccount[], positions: read
     }
     const open = !toggled.has(groupKey(account.key));
     return [
-      { kind: "group", key: groupKey(account.key), account, positions: own, open },
+      { kind: "group", key: groupKey(account.key), account, positions: own, value: valueTotals(own, accounts), open },
       ...(open ? own.map((position): PositionRow => ({ kind: "position", key: `p:${position.account}/${position.symbol}`, position })) : []),
     ];
   });
 }
 
-/** One row for each symbol and currency, A to Z by default; its accounts are closed until the person opens them. */
-export function symbolRows(rows: readonly SymbolPosition[], sort: string, toggled: ReadonlySet<string>): PositionRow[] {
-  const ordered = sort === "" ? [...rows].sort((a, b) => a.symbol.localeCompare(b.symbol) || (a.currency ?? "").localeCompare(b.currency ?? "")) : sortSymbols(rows, sort);
+/** One row for each symbol, A to Z by default; its accounts are closed until the person opens them, each with its own
+ * position. */
+export function symbolRows(
+  rows: readonly SymbolRow[],
+  positions: readonly TradingPosition[],
+  accounts: readonly TradingAccount[],
+  sort: string,
+  toggled: ReadonlySet<string>,
+): PositionRow[] {
+  const ordered = sort === "" ? [...rows].sort((a, b) => a.symbol.localeCompare(b.symbol)) : sortSymbols(rows, sort);
   return ordered.flatMap((row): PositionRow[] => {
     const key = symbolKey(row);
     const open = toggled.has(key);
-    return [
-      { kind: "symbol", key, row, open },
-      ...(open ? row.accounts.map((account): PositionRow => ({ kind: "child", key: `c:${key}/${account}`, account, symbol: row.symbol })) : []),
-    ];
+    const held = positions.filter((position) => position.symbol === row.symbol && row.accounts.includes(position.account));
+    const childOf = (account: string): PositionRow => ({
+      kind: "child",
+      key: `c:${key}/${account}`,
+      account,
+      currency: accounts.find((item) => item.key === account)?.currency ?? null,
+      symbol: row.symbol,
+      position: held.find((position) => position.account === account) ?? null,
+    });
+    return [{ kind: "symbol", key, row, positions: held, open }, ...(open ? row.accounts.map(childOf) : [])];
   });
-}
-
-/** The symbols held in more than one currency: each currency is its own row, said once above the table. */
-export function mixedSymbols(data: PositionsBySymbol): string[] {
-  const seen = new Map<string, number>();
-  for (const row of data.positions) {
-    seen.set(row.symbol, (seen.get(row.symbol) ?? 0) + 1);
-  }
-  return [...seen].filter(([, count]) => count > 1).map(([symbol]) => symbol);
 }

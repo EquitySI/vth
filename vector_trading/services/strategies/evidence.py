@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import vector_trading
+from vector_trading.connectors.venues.split import SANDBOX_SUFFIX, SECOND_SANDBOX
 from vector_trading.services import alpha_sources, paper, strategy_run
 from vector_trading.services.settings import Settings
 from vector_trading.services.strategies import db, decide, versions
@@ -33,9 +34,6 @@ DEFAULTS: dict[str, float] = {
     "shadow_decisions": 5,
     "match_tolerance": 0.001,
 }
-
-#: A venue's sandbox connector id ends with this (Spec 34 section 12.2).
-SANDBOX_SUFFIX = "-sandbox"
 
 Fills = Callable[[str], list[dict[str, Any]]]
 
@@ -326,6 +324,12 @@ def _windows(
     return out
 
 
+def _venue(connector: str) -> str:
+    """The venue a sandbox connector is a test system of (Spec 34 sections 12.2 and 12.8):
+    ``binance-sandbox`` and ``binance-demo`` are both of ``binance``."""
+    return SECOND_SANDBOX.get(connector, connector.removesuffix(SANDBOX_SUFFIX))
+
+
 def sandbox_progress(
     ctx: Context, conn: sqlite3.Connection, name: str, number: int, connector: str
 ) -> dict[str, Any]:
@@ -339,8 +343,7 @@ def sandbox_progress(
     sandbox = [
         view
         for view in ctx.accounts
-        if view["environment"] == "SANDBOX"
-        and str(view["connector"]).removesuffix(SANDBOX_SUFFIX) == connector
+        if view["environment"] == "SANDBOX" and _venue(str(view["connector"])) == connector
     ]
     best: dict[str, Any] | None = None
     for view in sorted(sandbox, key=lambda v: v["key"]):

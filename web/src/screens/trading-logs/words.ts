@@ -5,13 +5,25 @@ import { withCurrency } from "../trading-shared/words";
 // The words of the Logs view (Spec 16 section 18.43): the kind, who did it and the line, made from the fields of a row. A
 // row shows no file name and no line number: the PC's files are not on the screen.
 
-/** The kinds in the order of the filter. */
-export const LOG_KINDS: readonly LogRowKind[] = ["sent", "dry_run", "refused", "cancel", "halt", "resume", "enable", "disable", "sign_in", "switch"];
+/** What a row is shown as. Two rows read other than the PC's own kind: a cancel that came back with an error was refused,
+ * and an order "refused" with no error is an order id sent a second time, which the PC answered with the first order. */
+export type ShownKind = LogRowKind | "repeat";
 
-export const KIND_WORD: Record<LogRowKind, string> = {
+export function shownKind(row: Pick<LogEntry, "kind" | "error">): ShownKind {
+  if (row.kind === "cancel" && row.error !== null) {
+    return "refused";
+  }
+  return row.kind === "refused" && row.error === null ? "repeat" : row.kind;
+}
+
+/** The kinds in the order of the filter. */
+export const LOG_KINDS: readonly ShownKind[] = ["sent", "dry_run", "refused", "repeat", "cancel", "halt", "resume", "enable", "disable", "sign_in", "switch"];
+
+export const KIND_WORD: Record<ShownKind, string> = {
   sent: "Order sent",
   dry_run: "Dry run",
   refused: "Refused",
+  repeat: "Repeated",
   cancel: "Cancel",
   halt: "Halt",
   resume: "Resume",
@@ -65,14 +77,18 @@ export function whoOf(actor: string | null, names: LogNames): string {
 /** The line in words: "Buy BTCUSDT, 116.82 USDT at the ask", "Halted: drift alert". The error code of a refused row
  * is not in it (the row shows it beside the line). */
 export function lineOf(row: LogEntry): string {
+  const shown = shownKind(row);
   switch (row.kind) {
     case "sent":
     case "dry_run":
     case "refused": {
       if (!row.side || !row.symbol) {
-        return row.kind === "sent" ? "Order sent" : row.kind === "dry_run" ? "Dry run" : "Order refused";
+        return shown === "sent" ? "Order sent" : shown === "dry_run" ? "Dry run" : shown === "repeat" ? "Already sent: not sent again" : "Order refused";
       }
       const head = `${row.side === "BUY" ? "Buy" : "Sell"} ${row.symbol}`;
+      if (shown === "repeat") {
+        return `${head}, already sent: not sent again`;
+      }
       if (!row.order_value) {
         return head;
       }
@@ -80,15 +96,19 @@ export function lineOf(row: LogEntry): string {
       return row.price_source ? `${value} at the ${SOURCE_WORD[row.price_source]}` : value;
     }
     case "cancel":
+      if (shown === "refused") {
+        const what = row.client_order_id ? `Order ${row.client_order_id} was not cancelled` : "The order was not cancelled";
+        return row.error === "ORDER_REJECTED" ? `${what}: the venue refused, as it does for an order that has filled or ended` : what;
+      }
       return row.client_order_id ? `Cancelled order ${row.client_order_id}` : "Cancelled an order";
     case "halt":
       return row.reason ? `Halted: ${row.reason}` : "Halted";
     case "resume":
       return "Resumed";
     case "enable":
-      return "Live trading turned on";
+      return "Trading turned on";
     case "disable":
-      return "Live trading turned off";
+      return "Trading turned off";
     case "sign_in":
       return "Signed in to the venue";
     case "switch": {

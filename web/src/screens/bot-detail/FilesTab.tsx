@@ -87,7 +87,7 @@ export function FilesTab({ state, ui, folder, onOpenFolder, onMore, onRetry }: F
       {bar}
       {data.items.length === 0 ? (
         <EmptyState icon="file" title="This folder is empty" headingLevel={2}>
-          The bot puts files it makes here.
+          The agent puts files it makes here.
         </EmptyState>
       ) : (
         <Stack gap={3}>
@@ -102,7 +102,7 @@ export function FilesTab({ state, ui, folder, onOpenFolder, onMore, onRetry }: F
       )}
       <Stack gap={1}>
         <ProgressBar label="Files used" value={share} tone={share >= 0.8 ? "warning" : "accent"} />
-        <Text size="sm" tone="muted">{`${bytesText(data.total_bytes)} of ${bytesText(data.limit_bytes)} used by every file the bot keeps`}</Text>
+        <Text size="sm" tone="muted">{`${bytesText(data.total_bytes)} of ${bytesText(data.limit_bytes)} used by every file the agent keeps`}</Text>
       </Stack>
     </Stack>
   );

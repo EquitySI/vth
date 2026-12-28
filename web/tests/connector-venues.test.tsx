@@ -75,6 +75,8 @@ interface Pc {
   calls: string[][];
   stdin: (string | undefined)[];
   accounts: string[];
+  venues: unknown[];
+  connectors: unknown[];
   /** `connectors auth KEY` with what came on stdin (null: none); `connectors test` and `add --verify` sign in with it too. */
   auth: (key: string, inputs: Record<string, string> | null) => Envelope;
   /** Held before the answer of a command, by its first two words. */
@@ -92,9 +94,9 @@ const transport: Transport = {
     await pc.hold[words(argv)]?.();
     switch (words(argv)) {
       case "connectors venues":
-        return ok({ venues: VENUES });
+        return ok({ venues: pc.venues });
       case "connectors list":
-        return ok({ connectors: CONNECTORS, venues: [] });
+        return ok({ connectors: pc.connectors, venues: [] });
       case "connectors accounts":
         return ok({ accounts: pc.accounts.map((key) => account(key, true)) });
       case "connectors test": {
@@ -139,7 +141,7 @@ function fakeAuth(key: string, inputs: Record<string, string> | null): Envelope 
 }
 
 function freshPc(partial: Partial<Pc> = {}): Pc {
-  return { calls: [], stdin: [], accounts: ["fake:main"], auth: fakeAuth, hold: {}, ...partial };
+  return { calls: [], stdin: [], venues: VENUES, connectors: CONNECTORS, accounts: ["fake:main"], auth: fakeAuth, hold: {}, ...partial };
 }
 
 function Probe() {
@@ -273,8 +275,8 @@ describe("the form", () => {
   it("names a new connection main, then main-2, and refuses a name in use", () => {
     expect(defaultName("fake", ["fake:main"])).toBe("main-2");
     expect(defaultName("fake-otp", ["fake:main"])).toBe("main");
-    const fake = { id: "fake", name: "Fake connector", kind: "test" as const, source: "official" as const, plugin: null, region: "", readiness: "ready" as const, detail: null, package: null, accounts: 1, test_mode: "Test", modes: { live: null, test: { connector: "fake", fields: KEY_FIELDS as never, asks: false } }, missing: [], readsOnly: [] };
-    const add = { ...startAdd("fake", "main"), values: { api_key: "k", api_secret: "s" } };
+    const fake = { id: "fake", name: "Fake connector", kind: "test" as const, source: "official" as const, plugin: null, region: "", readiness: "ready" as const, detail: null, package: null, accounts: 1, connectors: [{ connector: "fake", mode: "test" as const, fields: KEY_FIELDS as never, asks: false }], missing: [], readsOnly: [] };
+    const add = { ...startAdd("fake", "main", "fake"), values: { api_key: "k", api_secret: "s" } };
     expect(validateAdd(add, fake, ["fake:main"]).map((problem) => problem.field)).toEqual(["name"]);
     expect(validateAdd({ ...add, name: "desk", values: {} }, fake, ["fake:main"]).map((problem) => problem.field)).toEqual(["api_key", "api_secret"]);
   });
@@ -290,7 +292,7 @@ describe("the form", () => {
     const rows = [
       { id: "fake", name: "Fake connector", kind: "test" as const },
       { id: "binance", name: "Binance", kind: "crypto_spot" as const },
-    ].map((row) => ({ source: "official" as const, plugin: null, region: "", readiness: "ready" as const, detail: null, package: null, accounts: 0, test_mode: null, modes: { live: null, test: null }, missing: [], readsOnly: [], ...row }));
+    ].map((row) => ({ source: "official" as const, plugin: null, region: "", readiness: "ready" as const, detail: null, package: null, accounts: 0, connectors: [], missing: [], readsOnly: [], ...row }));
     expect(visibleVenues(rows, initialVenuesUi).map((row) => row.id)).toEqual(["binance", "fake"]);
   });
 });
@@ -324,6 +326,52 @@ describe("the venues", () => {
     // The address starts the review of that plugin in the install section below (plugin-installs.test.tsx).
     fireEvent.click(row("DNSE").getByRole("button", { name: "Install DNSE" }));
     expect(at()).toContain("install=equitysi.connectors");
+  });
+
+  it("a venue whose sandbox works is not called not installed because its live package is missing", async () => {
+    open("/live/connectors", { venues: VENUES.map((row) => (row.venue === "dnse" ? { ...row, accounts: 1 } : row)) });
+    const table = await screen.findByRole("table", { name: "Venues" });
+    const row = within(within(table).getByText("DNSE").closest("tr") as HTMLElement);
+    expect(row.getByText("Ready")).toBeInTheDocument();
+    expect(row.queryByText("Package not installed")).toBeNull();
+    expect(row.getByRole("button", { name: "Install DNSE" })).toBeInTheDocument();
+  });
+
+  it("offers every connector the server lists for a venue, the one to install off with its step, and says test or real money", async () => {
+    const second = { ...descriptor("binance-demo", "Binance demo", []), kind: "sandbox", venue: "binance" };
+    open("/live/connectors?add=binance", { connectors: [...CONNECTORS, second] });
+    const dialog = await screen.findByRole("dialog", { name: "Add a connection to Binance" });
+    const test = within(within(dialog).getByRole("group", { name: "Sandbox (test money)" }));
+    expect(test.getAllByRole("radio").map((radio) => radio.getAttribute("value"))).toEqual(["binance-sandbox", "binance-demo"]);
+    expect(within(dialog).getByRole("radio", { name: /binance-sandbox/ })).toBeChecked();
+    expect(within(dialog).getByText("Test money. The connector decides it.")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("radio", { name: /binance-demo/ }));
+    expect(within(dialog).getByText(/The account's key is binance-demo:main\./)).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("API key"), { target: { value: "key-1" } });
+    fireEvent.change(within(dialog).getByLabelText("API secret"), { target: { value: "s3cr3t" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await screen.findByText("binance-demo:main is connected");
+    expect(callsOf("connectors add")).toEqual([["connectors", "add", "binance-demo", "--account", "main", "--verify", "--fields-file", "-"]]);
+  });
+
+  it("a live connector that is missing is off, with the server's own step", async () => {
+    open("/live/connectors?add=dnse");
+    const dialog = await screen.findByRole("dialog", { name: "Add a connection to DNSE" });
+    const live = within(dialog).getByRole("radio", { name: /Live connector: dnse/ });
+    expect(live).toBeDisabled();
+    expect(within(dialog).getByText(/vth plugins install equitysi\/connectors/)).toBeInTheDocument();
+  });
+
+  it("a plugin's own venue is listed from the server's rows, and a plugin that cannot be loaded has a row with its error", async () => {
+    const own = { ...descriptor("acme-one", "Acme One", []), kind: "live", venue: "acme-one", tier: "community", owner: "acme-labs", capabilities: { ...descriptor("x", "x", []).capabilities, markets: ["crypto_spot"] } };
+    const broken = { ...descriptor("bad-connector:venue", "bad-connector", []), kind: "live", installed: false, error: "ImportError: no module named 'bad'", tier: "community", owner: "bad" };
+    open("/live/connectors", { connectors: [...CONNECTORS, own, broken] });
+    const table = await screen.findByRole("table", { name: "Venues" });
+    const row = (name: string) => within(within(table).getAllByText(name)[0]?.closest("tr") as HTMLElement);
+    expect(row("Acme One").getByRole("button", { name: "Add connection Acme One" })).toBeInTheDocument();
+    fireEvent.click(row("bad-connector").getByRole("button", { name: "Could not be loaded. Why" }));
+    expect(await screen.findByText("ImportError: no module named 'bad'")).toBeInTheDocument();
+    expect(row("bad-connector").queryByRole("button", { name: /^(Install|Add connection)/ })).toBeNull();
   });
 
   it("draws the add form from the venue's fields, and tests with `connectors test`", async () => {

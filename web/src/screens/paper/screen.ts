@@ -4,9 +4,8 @@ import type { PaperControl, PaperQuery } from "../../design/contract/paper";
 // What the Paper screen holds besides its data: the open table tab, how many rows and events are
 // shown, and the control flow (ask, confirm, send, fail). Every control asks first (Spec 16 section 12.2).
 
-/** Rows of a table per page: 50 on the PC, fewer on the app, where every row is a card. */
+/** Rows of a table per page. */
 export const ROWS_PAGE = 50;
-export const APP_ROWS_PAGE = 20;
 export const EVENTS_PAGE = 8;
 
 export type PaperTab = PaperQuery["table"];

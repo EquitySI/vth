@@ -2,8 +2,8 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import { HaltSheet } from "../../components/halt/HaltSheet";
 import type { AccountDetailApi } from "../../design/contract/connectors";
 import type { AssignTarget } from "../../design/contract/strategies";
-import { useDevice } from "../../design/primitives";
 import { connectApi, type ConnectApi, type ConnectOutcome } from "../connectors/connect";
+import { RemoveAccount } from "../connectors/RemoveAccount";
 import { toErrorView, useResource } from "../shared/resource";
 import { versionName } from "../strategy-shared/words";
 import type { SwitchClient } from "../switch-version/client";
@@ -13,7 +13,6 @@ import { AccountDetailView } from "./AccountDetailView";
 import { doctorSteps as streamDoctor, type DoctorSteps } from "./doctorSteps";
 import { RunCardSection } from "./RunCardSection";
 import {
-  APP_FILLS_PAGE,
   FILLS_PAGE,
   HISTORY_ROWS,
   NO_LIVE,
@@ -36,12 +35,16 @@ export interface AccountDetailProps {
   api: AccountDetailApi;
   accountKey: string;
   now: () => string;
-  /** Back to the list; left out when the list is beside the account (a tablet). */
+  /** Back to the list. */
   onBack?: (() => void) | undefined;
-  /** Opens the order ticket (S-20) beside the account; given on the PC only. */
+  /** Opens the order ticket (S-20) beside the account. */
   onNewOrder?: (() => void) | undefined;
-  /** Opens the sign-in dialog of this account (PC only): the venue's own steps, typed there. */
+  /** Opens the sign-in dialog of this account: the venue's own steps, typed there. */
   onSignIn?: (() => void) | undefined;
+  /** The account signed in, was halted, resumed or removed here: what counts the accounts elsewhere reads them again. */
+  onChanged?: (() => void) | undefined;
+  /** The account was removed (offered only once its connector is gone): the page goes back to the list. */
+  onRemoved?: (() => void) | undefined;
   /** The strategy commands: the version's members, the history and the switch. */
   strategies: SwitchClient;
   /** The `assign` of the address: the switch dialog is open over the account. */
@@ -53,12 +56,12 @@ export interface AccountDetailProps {
   connect?: ConnectApi | undefined;
   /** The health check with its steps ("k of n done"): `connectors doctor KEY` as a stream. */
   doctorSteps?: DoctorSteps | undefined;
-  /** The address asks to start Connect or a health check as the page opens (`&connect=1`, `&health=1`): it runs once, on
-   * the PC. */
+  /** The address asks to start Connect or a health check as the page opens (`&connect=1`, `&health=1`): it runs
+   * once. */
   start?: "connect" | "health" | null | undefined;
   /** The start was run: the address drops it, so a reload does not run it again. */
   onStarted?: (() => void) | undefined;
-  /** What the account runs (the Run slot, `live slot`); left out, the Strategy block is drawn instead. PC only. */
+  /** What the account runs (the Run slot, `live slot`); left out, the Strategy block is drawn instead. */
   runApi?: RunSlotClient | undefined;
   /** The `run=change` of the address: the change flow is open over the account. */
   changing?: boolean | undefined;
@@ -66,9 +69,9 @@ export interface AccountDetailProps {
 }
 
 export function AccountDetail(props: AccountDetailProps) {
-  const { api, accountKey, now, onBack, onNewOrder, onSignIn, strategies, assign, onAssign, onOpenStrategy, connect = connectApi, start, onStarted, runApi, changing = false, onChanging, doctorSteps = streamDoctor } = props;
-  const { platform } = useDevice();
-  const [ui, dispatch] = useReducer(accountReducer, platform === "app" ? APP_FILLS_PAGE : FILLS_PAGE, initialAccountUi);
+  const { api, accountKey, now, onBack, onNewOrder, onSignIn, onChanged, onRemoved, strategies, assign, onAssign, onOpenStrategy, connect = connectApi, start, onStarted, runApi, changing = false, onChanging, doctorSteps = streamDoctor } = props;
+  const [ui, dispatch] = useReducer(accountReducer, FILLS_PAGE, initialAccountUi);
+  const [removing, setRemoving] = useState(false);
   const [live, setLive] = useState(NO_LIVE);
   /** Counts what changes the account (a switch, a status the PC reported, a sign-in, a halt): the Run card reads its slot
    * again on each. */
@@ -81,18 +84,13 @@ export function AccountDetail(props: AccountDetailProps) {
   const fills = useResource((signal) => api.fills(accountKey, ui.fillRows, signal), { now, isEmpty: (list) => list.length === 0 });
   const doctor = useResource((signal) => api.doctor(accountKey, signal), { now });
   const drift = useResource((signal) => api.drift(accountKey, signal), { now });
-  // The version's history, members and choices are the PC's: the app shows the line the account row carries.
-  const pc = platform === "pc";
-  const history = useResource(
-    (signal) => (pc ? strategies.history(accountKey, HISTORY_ROWS, signal).then((answer) => answer.items) : Promise.resolve([])),
-    { now, isEmpty: (list) => list.length === 0 },
-  );
-  const choices = useResource((signal) => (pc ? strategies.list(signal).then((view) => view.items) : Promise.resolve([])), { now });
+  const history = useResource((signal) => strategies.history(accountKey, HISTORY_ROWS, signal).then((answer) => answer.items), { now, isEmpty: (list) => list.length === 0 });
+  const choices = useResource((signal) => strategies.list(signal).then((view) => view.items), { now });
   const active = head.state.data?.strategy?.active ?? null;
   const ref = active ? versionName(active.name, active.version) : null;
   const members = useResource<RunningMembers>(
     (signal) =>
-      pc && active
+      active
         ? strategies.show(active.name, active.version, signal).then((show) => ({ ref: ref ?? "", members: show.version.members }))
         : Promise.resolve({ ref: "", members: [] }),
     { now },
@@ -159,6 +157,7 @@ export function AccountDetail(props: AccountDetailProps) {
   /** Signed in: the account and what hangs on its session are read again. */
   const connected = () => {
     dispatch({ type: "connected" });
+    onChanged?.();
     head.refresh();
     readRunAgain();
     snapshot.retry();
@@ -212,7 +211,7 @@ export function AccountDetail(props: AccountDetailProps) {
   const started = useRef(false);
   const loaded = head.state.data !== null;
   useEffect(() => {
-    if (!pc || !start || !loaded || started.current) {
+    if (!start || !loaded || started.current) {
       return;
     }
     started.current = true;
@@ -265,6 +264,7 @@ export function AccountDetail(props: AccountDetailProps) {
     api.resume(accountKey).then(
       (account) => {
         patchHead(() => account);
+        onChanged?.();
         refreshDoctor();
         readRunAgain();
         dispatch({ type: "sent" });
@@ -289,20 +289,20 @@ export function AccountDetail(props: AccountDetailProps) {
       onCancel={() => dispatch({ type: "cancel" })}
       onConfirm={send}
       onNewOrder={onNewOrder}
-      onSignIn={pc ? onSignIn : undefined}
-      onConnect={pc ? startConnect : undefined}
+      onSignIn={onSignIn}
+      onConnect={startConnect}
+      onRemove={() => setRemoving(true)}
       onWay={(way) => dispatch({ type: "code", action: { type: "way", way } })}
       onCode={(value) => dispatch({ type: "code", action: { type: "code", value } })}
       onResend={resend}
       onVerify={verify}
       onCloseConnect={() => dispatch({ type: "closeConnect" })}
-      onRunHealth={pc ? runHealth : undefined}
+      onRunHealth={runHealth}
       versions={{ history: history.state, members: members.state, choices: choices.state }}
-      onSwitch={pc ? onAssign : undefined}
-      onOpenStrategy={pc ? onOpenStrategy : undefined}
-      switchElsewhere={!pc && Boolean(assign)}
+      onSwitch={onAssign}
+      onOpenStrategy={onOpenStrategy}
       run={
-        pc && runApi && head.state.data ? (
+        runApi && head.state.data && !head.state.data.unavailable ? (
           <RunCardSection
             api={runApi}
             head={head.state.data}
@@ -320,7 +320,12 @@ export function AccountDetail(props: AccountDetailProps) {
         ) : undefined
       }
       dialog={
-        pc && assign ? (
+        removing ? (
+          <RemoveAccount account={accountKey} onRemoved={() => {
+              onChanged?.();
+              (onRemoved ?? onBack)?.();
+            }} onClose={() => setRemoving(false)} />
+        ) : assign ? (
           <SwitchDialog
             api={strategies}
             accountKey={accountKey}
@@ -337,9 +342,12 @@ export function AccountDetail(props: AccountDetailProps) {
           <HaltSheet
             account={accountKey}
             environment={head.state.data?.environment}
+            version={ref}
+            openOrders={orders.state.data?.length}
             onDone={(answer) => {
               if (answer) {
                 patchHead(() => answer);
+                onChanged?.();
                 refreshDoctor();
                 readRunAgain();
               }

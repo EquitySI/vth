@@ -1,17 +1,17 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useEffectEvent, useMemo, useReducer, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useReducer, useState, type ComponentType } from "react";
 import { chatSessionNew } from "../../api/chat";
 import type { AgentTemplate, TemplatesView } from "../../design/contract/agentTemplates";
 import type { HarnessId } from "../../design/contract/chatStream";
 import type { ScreenState } from "../../design/contract/common";
 import { providerOf, type ProviderInfo } from "../../design/contract/providers";
-import { Notice, Text } from "../../design/primitives";
-import { base64Of } from "../../components/bots/avatarImage";
+import { Notice, Text, base64Of, useDevice } from "../../design/primitives";
 import { availabilityOf, availabilityText, canAnswer, type HarnessRow } from "../chat/providers";
 import { useHarnessRows } from "../chat/useSlash";
 import { formatDate } from "../shared/format";
 import { toErrorView, useResource } from "../shared/resource";
 import { AgentsView } from "./AgentsView";
+import { AppAgentsView, type AppAgentsViewProps } from "./AppAgentsView";
 import { agentsClient, modelIdOf, type AgentsClient } from "./agentsClient";
 import { harnessIdOf, hiredTemplates, templateOf, type AgentsData } from "./agentsData";
 import { agentsReducer, createReducer, emptyCreate, initialAgentsUi, nameProblem, teamSize, type CreateForm } from "./agents";
@@ -34,6 +34,8 @@ export interface AgentsProps {
   version?: number | undefined;
   refreshMs?: number | undefined;
   client?: AgentsClient | undefined;
+  /** The agent whose page is open beside the list (a tablet). */
+  active?: string | undefined;
 }
 
 export const agentAddress = (id: string, query = ""): string => `/agents/${encodeURIComponent(id)}${query}`;
@@ -59,7 +61,8 @@ export function providerRowsOf(rows: readonly HarnessRow[]): ProviderInfo[] {
   });
 }
 
-export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0, refreshMs, client = agentsClient }: AgentsProps) {
+export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0, refreshMs, client = agentsClient, active }: AgentsProps) {
+  const app = useDevice().platform === "app";
   const queryClient = useQueryClient();
   const list = useResource<AgentsData>((signal) => client.list(signal), { now, isEmpty: (view) => teamSize(view) === 0, ...(refreshMs === undefined ? {} : { refreshMs }) });
   const templates = useResource((signal) => client.templates(signal), { now });
@@ -67,7 +70,7 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
   const [ui, dispatch] = useReducer(agentsReducer, initialAgentsUi);
   const [team, dispatchTeam] = useReducer(teamReducer, initialTeamUi);
   const [form, setForm] = useState<CreateForm | null>(null);
-  const [note, setNote] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
+  const [note, setNote] = useState<{ tone: "success" | "danger"; text: string; detail?: string | undefined } | null>(null);
   const [turning, setTurning] = useState<string[]>([]);
   const data = list.state.data;
 
@@ -196,7 +199,7 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
       () => {
         dispatch({ type: "closeRenew" });
         const name = data?.items.find((agent) => agent.id === target.id)?.name ?? target.id;
-        setNote({ tone: "success", text: `The Home session of ${name} is renewed.` });
+        setNote({ tone: "success", text: "Home renewed", detail: `${name} starts fresh. The old Home is kept as "Home until ${formatDate(now())}".` });
         changed();
       },
       (error: unknown) => dispatch({ type: "renewFailed", message: toErrorView(error).message }),
@@ -210,9 +213,15 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
   });
   const notReady = rows.filter((row) => !canAnswer(row)).map((row) => row.name);
   const hireUi = team.hire;
+  // The ones still to come: a retry hires the ones that failed.
+  const batch = hireUi && hireUi.failed.length > 0 ? hireUi.failed : (hireUi?.ids ?? []);
+  const hiring = hireUi?.phase === "hiring" ? batch.slice(Math.max(0, hireUi.done - (hireUi.ids.length - batch.length))) : [];
 
+  // The PC has the dense table; below 1024 px the list is cards.
+  const View: ComponentType<AppAgentsViewProps> = app ? AppAgentsView : AgentsView;
   return (
-    <AgentsView
+    <View
+      active={active}
       state={list.state}
       ui={ui}
       until={formatDate(now())}
@@ -222,7 +231,7 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
         <>
           {note ? (
             <Notice tone={note.tone} title={note.tone === "danger" ? "That did not work" : note.text} action={{ label: "Dismiss", onPress: () => setNote(null), variant: "secondary" }}>
-              {note.tone === "danger" ? note.text : null}
+              {note.tone === "danger" ? note.text : note.detail}
             </Notice>
           ) : null}
           {data && data.items.some((agent) => agent.status === "replying") ? <Text tone="muted" announce>{`${data.items.filter((agent) => agent.status === "replying").map((agent) => agent.name).join(", ")} replying now.`}</Text> : null}
@@ -256,6 +265,7 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
       team={{
         state: templateState,
         ui: team,
+        hiring,
         handlers: {
           onQuery: (value) => dispatchTeam({ type: "query", value }),
           onPick: (on) => dispatchTeam({ type: "pick", on }),

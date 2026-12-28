@@ -20,8 +20,8 @@ import {
   refusalOf,
   removeFile,
   retryFile,
+  sentFiles,
   storedName,
-  storedNames,
   stripMention,
   tokensShort,
   usageOf,
@@ -112,7 +112,7 @@ describe("attaching files", () => {
     const ready: ComposerFile[] = added.files.map((file) => ({ ...file, state: "ready", stored: `s-${file.name}` }));
     expect(canSend(added.draft, ready)).toBe(true);
     expect(canSend("   ", ready)).toBe(false);
-    expect(storedNames([...ready, { ...ready[0]!, id: "x", state: "error", stored: null }])).toEqual(["s-a.png", "s-b.md"]);
+    expect(sentFiles([...ready, { ...ready[0]!, id: "x", state: "error", stored: null }]).map((file) => file.id)).toEqual(["s-a.png", "s-b.md"]);
     expect(chipsOf(ready, ["analyst"])).toEqual(["Image #1", "File #2", "@analyst"]);
   });
 });
@@ -147,8 +147,8 @@ describe("the name the PC stores", () => {
 
 describe("the follow-ups that wait", () => {
   const queue: QueuedMessage[] = [
-    { id: "q1", text: "first", files: [] },
-    { id: "q2", text: "second", files: ["a.png"] },
+    { id: "q1", text: "first", files: [], ref: null },
+    { id: "q2", text: "second", files: [{ id: "a.png", name: "a.png", kind: "image", size: "12 B" }], ref: null },
   ];
 
   it("sends the first when the turn ends well", () => {

@@ -5,12 +5,13 @@ One row per venue of the table (``connectors/venues/table.py``, Spec 33 section 
 order, with what the PC can say about it: ``readiness`` (``not_installed`` while the package of
 its live connector is absent or the venue is only planned, ``needs_setup`` while it has no
 account, else ``ready``), the fields and auth steps of its connectors, the package to install
-and how many accounts use it. A venue whose package is not installed lists no fields. ``plugin``
-is the catalog id of that package and ``restart_pending`` says it changed after this process
-started (CCR-41-14). ``missing`` names the plugin of each connector of the venue that is not
-installed, with the one sentence of Spec 37 section 16.2, and ``reads_only`` the environments whose
-installed connector has no right to order (``demo_guard.require_order_right``). No value of an
-account appears, and nothing here reads the network.
+and how many accounts use it, whichever of its connectors they are of. A venue whose package is
+not installed lists no fields. ``plugin`` is the catalog id of that package and
+``restart_pending`` says it changed after this process started (CCR-41-14). ``missing`` names the
+plugin of each connector of the venue that is not installed, with the one sentence of Spec 37
+section 16.2, and ``reads_only`` the environments whose installed connector has no right to order
+(``demo_guard.require_order_right``). No value of an account appears, and nothing here reads the
+network.
 
 The owner of a connector is the owner of the distribution its module comes from. Core is
 ``equitysi`` and ``official``; an installed package is ``official`` when its files came from
@@ -29,6 +30,7 @@ from typing import Any
 from vector_trading.connectors import registry
 from vector_trading.connectors.models import Environment
 from vector_trading.connectors.venues import KNOWN_LIVE, VENUES, Venue
+from vector_trading.connectors.venues.split import SANDBOX_SUFFIX, SECOND_SANDBOX
 from vector_trading.extensions import ids
 from vector_trading.extensions.ids import tier_of
 from vector_trading.extensions.kinds import TIERS
@@ -204,6 +206,13 @@ def _reads_only(venue: Venue, classes: Mapping[tuple[str, Environment], type]) -
     return out
 
 
+def _venue_id(connector: str, row: Mapping[str, Any] | None) -> str:
+    """The venue an account of ``connector`` belongs to: what the connector's row says, else, for
+    an account whose plugin was removed, what the id says (Spec 34 sections 12.2 and 12.8)."""
+    said = (row or {}).get("venue")
+    return str(said or SECOND_SANDBOX.get(connector) or connector.removesuffix(SANDBOX_SUFFIX))
+
+
 def _readiness(venue: Venue, live: Mapping[str, Any] | None, accounts: int) -> tuple[str, str]:
     if venue.state != "built" or live is None:
         return "not_installed", "Not built yet."
@@ -225,12 +234,13 @@ def venue_list(
     used: dict[str, int] = {}
     for account in accounts:
         connector = str(account.get("key") or "").split(":", 1)[0]
-        used[connector] = used.get(connector, 0) + 1
+        venue_id = _venue_id(connector, rows.get(connector))
+        used[venue_id] = used.get(venue_id, 0) + 1
     out = []
     for venue in VENUES:
         live = rows.get(venue.live)
         sandbox = rows.get(venue.sandbox) if venue.sandbox else None
-        count = used.get(venue.live, 0) + (used.get(venue.sandbox, 0) if venue.sandbox else 0)
+        count = used.get(venue.venue, 0)
         readiness, detail = _readiness(venue, live, count)
         installed = readiness != "not_installed"
         source = live or sandbox

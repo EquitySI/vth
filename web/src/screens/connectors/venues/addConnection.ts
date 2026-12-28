@@ -1,7 +1,7 @@
 import type { AccountView, FieldSpec } from "../../../api/connectors";
 import type { ErrorView } from "../../../design/contract/common";
 import { codeReducer, startCode, type Challenge, type CodeAction, type CodeEntry } from "../otp";
-import { modeFor, type ConnectionMode, type ConnectionRequest, type ConnectorVenue, type TestResult } from "./api";
+import { connectorFor, type ConnectionRequest, type ConnectorVenue, type TestResult } from "./api";
 
 // The Add connection flow: the venue, the form its connector declares, a test, a save, and for a venue that asks for one
 // the code (Confirm) before Done. Pure, so the flow is tested without a screen. The address holds the venue (`?add=<venue>`);
@@ -14,7 +14,8 @@ export interface AddConnection {
   venue: string;
   /** The account name; the connection is `<connector>:<name>`. */
   name: string;
-  mode: ConnectionMode;
+  /** The id of the connector chosen: it decides between test money and real money. */
+  connector: string;
   /** By field name. */
   values: Record<string, string>;
   step: AddStep;
@@ -35,9 +36,10 @@ export interface AddConnection {
 }
 
 export type AddAction =
-  | { type: "venue"; venue: string; name: string; mode: ConnectionMode }
+  | { type: "venue"; venue: string; name: string; connector: string }
   | { type: "name"; value: string }
-  | { type: "mode"; value: ConnectionMode }
+  /** Another connector of the venue, with the name a new account of it gets. */
+  | { type: "connector"; value: string; name: string }
   | { type: "value"; field: string; value: string }
   | { type: "testing" }
   | { type: "tested"; result: TestResult }
@@ -52,8 +54,8 @@ export type AddAction =
   | { type: "verified"; account: AccountView }
   | { type: "code"; action: CodeAction };
 
-export function startAdd(venue: string, name: string, mode: ConnectionMode = "test"): AddConnection {
-  return { venue, name, mode, values: {}, step: "credentials", problems: [], refusal: null, refusedOn: "save", busy: null, test: null, code: null, key: null, account: null };
+export function startAdd(venue: string, name: string, connector = ""): AddConnection {
+  return { venue, name, connector, values: {}, step: "credentials", problems: [], refusal: null, refusedOn: "save", busy: null, test: null, code: null, key: null, account: null };
 }
 
 /** Typing in a field takes away the problems of that field and the test result: the keys changed. */
@@ -63,11 +65,12 @@ export function addReducer(add: AddConnection, action: AddAction): AddConnection
   switch (action.type) {
     case "venue":
       // Another venue has other fields: the values of the old one go.
-      return add.busy ? add : startAdd(action.venue, action.name, action.mode);
+      return add.busy ? add : startAdd(action.venue, action.name, action.connector);
     case "name":
       return add.busy ? add : { ...add, name: action.value, problems: without(add, "name"), refusal: null };
-    case "mode":
-      return add.busy ? add : { ...add, mode: action.value, test: null, problems: [], refusal: null };
+    case "connector":
+      // Another connector has its own fields: what was typed stays only where the names agree (the request sends its own).
+      return add.busy ? add : { ...add, connector: action.value, name: action.name, test: null, problems: [], refusal: null };
     case "value":
       return add.busy ? add : { ...add, values: { ...add.values, [action.field]: action.value }, problems: without(add, action.field), refusal: null, test: null };
     case "testing":
@@ -107,18 +110,19 @@ export function defaultName(connector: string, taken: readonly string[]): string
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 
-/** The fields the form draws: those of the connector of the mode chosen; none for a venue that cannot be added. */
-export function fieldsOf(venue: ConnectorVenue | undefined, mode: ConnectionMode): FieldSpec[] {
-  return modeFor(venue, mode)?.fields ?? [];
+/** The step for a connector that is not installed, when the server gives none of its own. */
+export const INSTALL_STEP = "Install the connector package at the PC's terminal";
+
+/** The connector a new connection starts on: test money first, so it never starts on real money when it need not. */
+export const defaultConnector = (venue: ConnectorVenue | undefined): string => venue?.connectors[0]?.connector ?? "";
+
+/** The fields the form draws: those of the connector chosen; none for a venue that cannot be added. */
+export function fieldsOf(venue: ConnectorVenue | undefined, connector: string): FieldSpec[] {
+  return connectorFor(venue, connector)?.fields ?? [];
 }
 
-/** The modes a venue can be added in now: test first, the way a new connection should start. */
-export function modesOf(venue: ConnectorVenue | undefined): ConnectionMode[] {
-  return (["test", "live"] as const).filter((mode) => modeFor(venue, mode) !== null);
-}
-
-/** A connection can be added to the venue now: its live package is installed, or it has a test environment. */
-export const canAdd = (venue: ConnectorVenue): boolean => modesOf(venue).length > 0;
+/** A connection can be added to the venue now: one of its connectors is installed. */
+export const canAdd = (venue: ConnectorVenue): boolean => venue.connectors.length > 0;
 
 /** What one field says about its value as it is typed: a pattern that does not match. Empty says nothing. */
 export function patternProblem(item: FieldSpec, value: string): string | undefined {
@@ -142,18 +146,18 @@ export function validateAdd(add: AddConnection, venue: ConnectorVenue | undefine
   if (!venue) {
     return [{ field: "venue", message: "Choose a venue." }];
   }
-  const mode = modeFor(venue, add.mode);
-  if (!mode) {
+  const chosen = connectorFor(venue, add.connector);
+  if (!chosen) {
     return [{ field: "venue", message: `${venue.name} is not installed. Install its package first.` }];
   }
   const problems: Problem[] = [];
   const name = add.name.trim();
   if (!NAME.test(name)) {
     problems.push({ field: "name", message: name === "" ? "Enter a name for the connection." : "Use letters, digits, . - and _, up to 64, starting with a letter or a digit." });
-  } else if (taken.includes(`${mode.connector}:${name}`)) {
-    problems.push({ field: "name", message: `${mode.connector}:${name} is already a connection; choose another name.` });
+  } else if (taken.includes(`${chosen.connector}:${name}`)) {
+    problems.push({ field: "name", message: `${chosen.connector}:${name} is already a connection; choose another name.` });
   }
-  for (const item of mode.fields) {
+  for (const item of chosen.fields) {
     const value = (add.values[item.name] ?? "").trim();
     if (value === "") {
       if (item.required) {
@@ -170,16 +174,16 @@ export function validateAdd(add: AddConnection, venue: ConnectorVenue | undefine
 }
 
 export function requestOf(add: AddConnection, venue: ConnectorVenue): ConnectionRequest | null {
-  const mode = modeFor(venue, add.mode);
-  if (!mode) {
+  const chosen = connectorFor(venue, add.connector);
+  if (!chosen) {
     return null;
   }
   const values: Record<string, string> = {};
-  for (const item of mode.fields) {
+  for (const item of chosen.fields) {
     const value = (add.values[item.name] ?? "").trim();
     if (value !== "") {
       values[item.name] = value;
     }
   }
-  return { venue: venue.id, connector: mode.connector, name: add.name.trim(), values };
+  return { venue: venue.id, connector: chosen.connector, name: add.name.trim(), values };
 }
