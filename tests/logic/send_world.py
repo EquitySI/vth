@@ -12,6 +12,10 @@ kills it with SIGKILL: the recorded runs are made like this. Both take the same 
 
 ``World`` keeps its own account of what is on disk and what the venue got. It judges each step by that
 account and never by what the service says of itself. What breaks a rule goes to ``wrong``.
+
+An order whose line did not surely reach the disk never leaves, and still counts as sent (SEND-R5): the
+audit says so. ``doubts`` holds those ids. The model has no such row, only less knowledge: there the line
+alone holds the id. So the recorded runs do not show it.
 """
 
 from __future__ import annotations
@@ -217,7 +221,9 @@ def steps() -> Iterator[None]:
             return write(self, **row)
         worker.step("row")
         write(self, **row)
-        if row["sent"]:
+        if row["sent"] and not worker.sent:
+            worker.note("doubt")
+        elif row["sent"]:
             worker.note("row", said="error" if row.get("error") is not None else "acked")
         return None
 
@@ -500,6 +506,7 @@ class World:
         self.asked = 0
         self.lines: dict[int, str] = {}  # id -> written or synced
         self.rows: dict[int, str] = {}  # id -> acked or error, what the audit holds of its send
+        self.doubts: set[int] = set()  # ids that count as sent in the audit and never left
         self.acks: dict[int, int] = {}
         self.contents: dict[int, bool] = {}
         self.synced = self.kept = 0  # bytes of the journal and of the audit that a power cut leaves
@@ -570,7 +577,8 @@ class World:
         """What the process did in its step, and where it stands now."""
         assert message is not None
         for note in message["notes"]:
-            self.events.append(note)
+            if note["event"] != "doubt":
+                self.events.append(note)
             self.did(process, note)
         one = self.of(process)
         one.at = message["at"]
@@ -628,6 +636,7 @@ class World:
         held = [json.loads(line) for line in data.splitlines()]
         left = {number_of(row["client_order_id"]) for row in held if row["sent"]}
         self.rows = {number: said for number, said in self.rows.items() if number in left}
+        self.doubts &= left
 
     def halt(self) -> None:
         account_files.write_halt(self.halt_file.parent, "fake", "main", "", "")
@@ -702,6 +711,12 @@ class World:
             self.named = True
         elif event == "row":
             self.rows[one.id] = note["said"]
+        elif event == "doubt":
+            self.doubts.add(one.id)
+            if one.want != "journal":
+                self.breaks(
+                    "SEND-R5", f"the id {one.id} counts as sent, and nothing stopped its line"
+                )
         elif event == "leave":
             self.inside.discard(process)
 
@@ -709,11 +724,11 @@ class World:
         """SEND-R1: what a submit that got so far must be told."""
         if self.torn:
             return "journal"
-        if one.id in self.lines or one.id in self.rows:
+        if one.id in self.lines or one.id in self.rows or one.id in self.doubts:
             if self.contents[one.id] != one.other:
                 return "other"
             return "duplicate" if self.rows.get(one.id) == "acked" else "unknown"
-        return "missing" if self.rows and not self.lines else "sends"
+        return "missing" if (self.rows or self.doubts) and not self.lines else "sends"
 
     def handed(self, process: int) -> None:
         """The order leaves now."""

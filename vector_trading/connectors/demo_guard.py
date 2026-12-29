@@ -4,7 +4,8 @@
 right. ``require_order_right`` is the one check of submit, cancel and enable (Spec 33 section
 14.11), and ``account_client`` is the HTTP client every connector gets: a connector without the
 right reads its own hosts with ``GET``, one with it sends to its row's or its class's hosts, and
-none follows a redirect.
+none follows a redirect. While a connector checks an order or a cancel before it is sent
+(``only_reads``), its client sends ``GET`` only, whatever its right is.
 
 Demo-only mode: every venue call goes to a Binance or DNSE demo endpoint, or none.
 
@@ -36,6 +37,7 @@ from urllib.parse import urlsplit
 
 from vector_trading.connectors import install_proof
 from vector_trading.connectors.base import normalize_base_url
+from vector_trading.connectors.check_reads import CheckReads, only_reads
 from vector_trading.connectors.errors import ORDERS_REFUSED, AccountHalted
 from vector_trading.connectors.models import Environment
 from vector_trading.lazy import httpx
@@ -58,6 +60,7 @@ __all__ = [
     "client_rule",
     "demo_client",
     "demo_refusal",
+    "only_reads",
     "order_row",
     "proof_problem",
     "require_demo_class",
@@ -480,12 +483,13 @@ def client_rule(
     return ClientRule(right.hosts, writes=True)
 
 
-class HostTransport:
+class HostTransport(CheckReads):
     """An ``httpx`` transport that sends ``https`` to some hosts only, and to no redirect.
 
     Each request is checked before it reaches ``inner``: one to another host, or one that is not
-    ``GET`` while ``rule.writes`` is false, raises ``AccountHalted`` and nothing is sent. The
-    ``Location`` of a redirect is taken out of the answer, so no client follows it.
+    ``GET`` while ``rule.writes`` is false or while a check runs (``only_reads``), raises
+    ``AccountHalted`` and nothing is sent. The ``Location`` of a redirect is taken out of the
+    answer, so no client follows it.
     """
 
     def __init__(
@@ -494,7 +498,7 @@ class HostTransport:
         rule: ClientRule,
         inner: httpx.AsyncBaseTransport | None = None,
     ) -> None:
-        self.connector_id = connector_id
+        super().__init__(connector_id)
         self.rule = rule
         self._inner = inner if inner is not None else httpx.AsyncHTTPTransport(retries=2)
 
@@ -512,6 +516,7 @@ class HostTransport:
             )
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self._check_reads(request)
         self._check(request)
         response = await self._inner.handle_async_request(request)
         if response.is_redirect and "location" in response.headers:

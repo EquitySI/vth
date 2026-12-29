@@ -37,7 +37,8 @@ submit that waits ``lock_wait`` seconds for both together, and a cancel that wai
 file lock, is refused as ``CONNECTOR_RATE_LIMITED`` with nothing sent. Each change of the account
 document (``enable_live``, ``disable``, the stamp of ``halt``, each save of ``auth``) holds the file
 lock too (``document_lock``). A call cancelled or interrupted
-mid-way still writes its row, as ``ORDER_UNKNOWN`` with ``sent`` as it was. A submit whose caller
+mid-way still writes its row, as ``ORDER_UNKNOWN`` with ``sent`` as it was; before the send its text
+says that nothing was sent. A submit whose caller
 has left (``abandoned``, ``connectors.caller``) is refused as ``CANCELLED`` up to its last read
 right before the send journal line; a cancel never asks.
 
@@ -52,6 +53,15 @@ be read, written or parsed stops every real submit (``CONNECTOR_CONFIG``, field
 ``send_journal``). A journal that is missing or empty while the order audit holds sent orders of
 the account stops them too (``CONNECTOR_SEND_JOURNAL_MISSING``, field ``send_journal``), and no
 new journal is started. A refusal inside ``connector.submit`` uses up the id too, and counts.
+
+The journal line is the one point at which an order counts as sent. What ends before it is not
+sent: the audit says ``sent: false``, no cap counts it and the id stays free. What ends after it
+counts as sent, whatever the error is, and so does what may have ended after it. So that a
+connector's own refusal comes before the line, a connector may offer ``check_order`` and
+``check_cancel`` (``ChecksBeforeSending``). While one of them runs, the core's HTTP client sends
+``GET`` only (``demo_guard.only_reads``). ``check_order`` runs after the caps and before the last
+look at the halt file and the limits, for an id this home has not used; a dry run asks it too. A
+dry run also looks at everything else that stops a real order, and says so when the id is used.
 
 Demo-only mode (Spec 33 section 14.7, ``demo_guard``). With ``VT_DEMO_ONLY`` on, every venue call
 goes to ``binance-demo`` at ``demo-api.binance.com``, ``binance-sandbox`` at
@@ -128,7 +138,9 @@ from vector_trading.connectors.credentials import (
 from vector_trading.connectors.document_lock import DocumentLock
 from vector_trading.connectors.errors import (
     AccountHalted,
+    AuthFailed,
     AuthRequired,
+    ChallengeExpired,
     ConnectorConfigError,
     ConnectorEnvironmentUnavailable,
     ConnectorError,
@@ -266,6 +278,26 @@ class FindsOrders(Protocol):
         orders fit), ``other_order`` (the id carries another order), ``archived`` (the order was
         there, its record is gone) or ``day_over`` (the venue lists its orders of today only).
         """
+
+
+@runtime_checkable
+class ChecksBeforeSending(Protocol):
+    """A connector that can say, by reading only, whether it would send.
+
+    Each method returns when the connector would send, and raises the refusal that ``submit`` or
+    ``cancel`` would raise when it would not. The core lets only ``GET`` leave while one runs. A
+    connector without both is called as before: what it refuses inside ``submit`` counts as sent.
+    """
+
+    async def check_order(self, order: OrderRequest) -> None:
+        """Raise the refusal of ``submit(order)``; otherwise nothing."""
+
+    async def check_cancel(self, client_order_id: str) -> None:
+        """Raise the refusal of ``cancel(client_order_id)``; otherwise nothing."""
+
+
+#: What a check raises when it could not ask: no answer about the order, so not a refusal of it.
+_NO_ANSWER: Final = (VenueUnavailable, RateLimited, AuthRequired, AuthFailed, ChallengeExpired)
 
 
 @dataclass(frozen=True)
@@ -439,13 +471,29 @@ def _busy(who: str, key: str) -> RateLimited:
     )
 
 
-def _interrupted(action: str, client_order_id: str) -> UnknownOrderState:
+def _interrupted(action: str, client_order_id: str, sent: bool) -> UnknownOrderState:
     """The audit error of a submit or cancel that was cancelled or interrupted mid-call."""
+    if not sent:
+        return UnknownOrderState(
+            f"the {action} of order '{client_order_id}' was interrupted before anything left. "
+            "Nothing was sent.",
+            client_order_id=client_order_id,
+        )
     return UnknownOrderState(
         f"the {action} of order '{client_order_id}' was interrupted; its venue state is "
         "unknown. Reconcile with open_orders and fills_since before retrying.",
         client_order_id=client_order_id,
     )
+
+
+def _size(path: Path) -> int | None:
+    """The bytes of a file, 0 when there is none; ``None`` when that cannot be told."""
+    try:
+        return path.stat().st_size
+    except FileNotFoundError:
+        return 0
+    except OSError:
+        return None
 
 
 def _decimal_arg(name: str, value: Any) -> Decimal | None:
@@ -2108,7 +2156,7 @@ class ConnectorService:
                     request,
                     attempt,
                     started,
-                    error=_interrupted("submit", request.client_order_id),
+                    error=_interrupted("submit", request.client_order_id, attempt.sent),
                 )
                 raise
             outcome = {"would_submit": result["would_submit"]} if dry_run else result["ack"]
@@ -2351,15 +2399,44 @@ class ConnectorService:
             )
         attempt.risk["order_value"] = None if order_value is None else str(order_value)
 
-        def run_exactly(step: Callable[[], None]) -> None:
+        def run_exactly(step: Callable[[], T]) -> T | None:
             try:
                 with valuation.exactly():
-                    step()
+                    return step()
             except valuation.InexactValue:
                 note = "no trusted price: inexact (a cap sum would need rounding)"
                 check("valuation", False, note, _unvalued(request, "inexact"))
+                return None
 
-        run_exactly(lambda: self._check_caps(ref, document, request, order_value, cap, check))
+        holdings = run_exactly(
+            lambda: self._check_caps(ref, document, request, order_value, cap, check)
+        )
+        #: The first send of this id, when this home used it. Without the files nobody can say.
+        first = None if holdings is None else holdings.held.get(request.client_order_id)
+        if (
+            isinstance(connector, ChecksBeforeSending)
+            and authenticated
+            and holdings is not None
+            and first is None
+        ):
+            await self._check_venue_rules(ref, connector, document, request, dry_run, check)
+
+        # The last look, with no await from here to ``connector.submit``. A dry run takes it too.
+        def once(name: str, ok: bool, detail: str, error: ConnectorError | None = None) -> None:
+            """Only a dry run gets here with a failed guard: it names each one once."""
+            if not any(item["name"] == name and not item["ok"] for item in checks):
+                check(name, ok, detail, error)
+
+        run_exactly(
+            lambda: self._recheck_at_send(ref, request, order_value, quoted_in, once, connector)
+        )
+        try:
+            require_order_session(connector)
+        except AuthRequired as error:
+            once("authenticated", False, "the order session lapsed before the send", error)
+        repeated: dict[str, Any] | None = None
+        if dry_run and holdings is not None:
+            repeated = self._foresee_line(ref, request, first, once)
 
         ok = all(item["ok"] for item in checks)
         attempt.risk["ok"] = ok
@@ -2373,22 +2450,16 @@ class ConnectorService:
             "problems": problems,
         }
         if dry_run:
+            if repeated is not None:
+                result["ack"] = {**repeated, "duplicate": True}
             return result
-        run_exactly(
-            lambda: self._recheck_at_send(ref, request, order_value, quoted_in, check, connector)
-        )
-        try:
-            require_order_session(connector)
-        except AuthRequired as error:
-            check("authenticated", False, "the order session lapsed before the send", error)
         # The point of no return: no await from this read to ``connector.submit``.
         if gone is not None and gone():
             raise _GuardFailed(caller_left(ref.key, request.client_order_id))
-        stored = self._reserve(ref, request, order_value, check)
+        stored = self._reserve(ref, request, order_value, check, attempt)
         if stored is not None:
             result["ack"] = {**stored, "duplicate": True}
             return result
-        attempt.sent = True
         try:
             ack = await self._venue(connector.submit(request), sending=True)
         except AuthRequired:
@@ -2403,6 +2474,45 @@ class ConnectorService:
         )
         result["ack"] = ack.to_dict()
         return result
+
+    async def _before_sending(self, ref: AccountRef, asked: Callable[[], Awaitable[None]]) -> None:
+        """Run one check of a connector (``ChecksBeforeSending``) while its client only reads.
+
+        A check that asked for more than ``GET`` is refused, also when the connector hid that.
+        """
+        with demo_guard.only_reads(ref.connector, self._clients.get(ref.key)) as refused:
+            try:
+                await self._venue(asked())
+            except ConnectorError:
+                if not refused:
+                    raise
+        if refused:
+            raise refused[0]
+
+    async def _check_venue_rules(
+        self,
+        ref: AccountRef,
+        connector: ChecksBeforeSending,
+        document: AccountDocument,
+        request: OrderRequest,
+        dry_run: bool,
+        check: Callable[[str, bool, str, ConnectorError | None], None],
+    ) -> None:
+        """Ask the connector whether it would send the order (check ``venue_rules``).
+
+        A check without an answer, such as one that met no connection, is no refusal: its error
+        ends the submit, or the dry run, as that of every other read does.
+        """
+        try:
+            await self._before_sending(ref, lambda: connector.check_order(request))
+        except _NO_ANSWER as error:
+            if isinstance(error, AuthRequired) and not dry_run:
+                self._machine.forget_session(cast("Connector", connector), document)
+            raise
+        except ConnectorError as error:
+            check("venue_rules", False, str(error), error)
+        else:
+            check("venue_rules", True, "the connector would send the order", None)
 
     async def _quote_currency(self, connector: Connector, connector_id: str, symbol: str) -> str:
         """The quote currency of ``symbol`` from ``connector.instrument``.
@@ -2428,10 +2538,11 @@ class ConnectorService:
         order_value: Decimal | None,
         cap: Decimal | None,
         check: Callable[[str, bool, str, ConnectorError | None], None],
-    ) -> None:
+    ) -> _Holdings | None:
         """``max_order_value`` and the daily caps on the trusted ``order_value``.
 
-        The caller runs it in ``valuation.exactly()``: the sums and the differences are exact.
+        The caller runs it in ``valuation.exactly()``: the sums and the differences are exact. It
+        returns what the files hold, or ``None`` when they cannot be read.
         """
         if order_value is not None and cap is not None:
             check(
@@ -2457,7 +2568,7 @@ class ConnectorService:
             holdings = self._holdings(ref)
         except ConnectorConfigError as error:
             check(error.field or "send_journal", False, str(error), error)
-            return
+            return None
         held, damaged, journal = holdings.held, holdings.damaged, holdings.journal
         today = self._sends_today(holdings.sends, self._clock())
         sent_value, unvalued = self._sum(today)
@@ -2526,6 +2637,7 @@ class ConnectorService:
                     ],
                 ),
             )
+        return holdings
 
     def _reserve(
         self,
@@ -2533,12 +2645,13 @@ class ConnectorService:
         request: OrderRequest,
         order_value: Decimal | None,
         check: Callable[[str, bool, str, ConnectorError | None], None],
+        attempt: _Attempt,
     ) -> dict[str, Any] | None:
         """Reserve the id in the send journal, or answer a repeat without a venue call.
 
-        A repeat of the same order returns the venue's first acknowledgement from the audit.
-        A repeat whose first send has no acknowledgement is ``ORDER_UNKNOWN`` and one with
-        another order ``ORDER_DUPLICATE``; neither is ever sent again.
+        The journal line is the point at which an order counts as sent: ``attempt.sent`` turns
+        true here and nowhere else in a submit, and never back. A write that ends in an error or
+        an interruption counts as sent too, unless the file surely holds no byte of the line.
         """
         order_id = request.client_order_id
         try:
@@ -2555,36 +2668,92 @@ class ConnectorService:
             return None
         first = holdings.held.get(order_id)
         if first is None:
+            journal = self.send_journal(ref.key)
+            before = _size(journal.path)
             try:
-                self.send_journal(ref.key).reserve(
-                    order_id, self._clock(), order_value, request.to_dict()
-                )
-            except ConnectorConfigError as error:
+                journal.reserve(order_id, self._clock(), order_value, request.to_dict())
+                attempt.sent = True
+            except BaseException as error:
+                if before is None or _size(journal.path) != before:
+                    attempt.sent = True
+                if not isinstance(error, ConnectorConfigError):
+                    raise
+                if attempt.sent:
+                    error.args = (
+                        f"{error} Order '{order_id}' counts as sent all the same: its line may be "
+                        "in the journal. Its id is never sent again.",
+                    )
                 check("send_journal", False, str(error), error)
             return None
+        # A repeat is the connector's answer in D9, not a risk check: it adds none to the row.
+        try:
+            return self._repeat(ref, request, first)
+        except ConnectorError as error:
+            raise _GuardFailed(error) from None
+
+    def _repeat(self, ref: AccountRef, request: OrderRequest, first: Reservation) -> dict[str, Any]:
+        """The answer to an id this home has used; no venue call.
+
+        A repeat of the same order returns the venue's first acknowledgement from the audit.
+        A repeat whose first send has no acknowledgement is ``ORDER_UNKNOWN`` and one with
+        another order ``ORDER_DUPLICATE``; neither is ever sent again.
+        """
+        order_id = request.client_order_id
         reconcile = (
             "Reconcile at the venue first with open_orders and fills_since. Only once the venue "
             "shows no order for this id, send the intent again under a new client_order_id."
         )
-        # A repeat is the connector's answer in D9, not a risk check: it adds none to the row.
         if first.request is not None and not same_order(first.request, request):
-            raise _GuardFailed(
-                DuplicateOrder(
-                    f"client_order_id '{order_id}' was handed to the venue at {first.at} for a "
-                    f"different order. Nothing was sent. {reconcile}",
-                    client_order_id=order_id,
-                )
+            raise DuplicateOrder(
+                f"client_order_id '{order_id}' was handed to the venue at {first.at} for a "
+                f"different order. Nothing was sent. {reconcile}",
+                client_order_id=order_id,
             )
         ack = stored_ack(self.audit(ref.key).read(), order_id)
         if first.request is None or not ack:
-            raise _GuardFailed(
-                UnknownOrderState(
-                    f"order '{order_id}' was handed to the venue at {first.at} and its outcome "
-                    f"is not recorded, so it is never sent again. Nothing was sent. {reconcile}",
-                    client_order_id=order_id,
-                )
+            raise UnknownOrderState(
+                f"order '{order_id}' was handed to the venue at {first.at} and its outcome "
+                f"is not recorded, so it is never sent again. Nothing was sent. {reconcile}",
+                client_order_id=order_id,
             )
         return ack
+
+    def _foresee_line(
+        self,
+        ref: AccountRef,
+        request: OrderRequest,
+        first: Reservation | None,
+        check: Callable[[str, bool, str, ConnectorError | None], None],
+    ) -> dict[str, Any] | None:
+        """What ``_reserve`` would do with the order of a dry run; it writes nothing.
+
+        A used id is the failed check ``order_id``, with the answer that a real submit gives; the
+        first acknowledgement is returned. A new id needs a journal that can take its line.
+        """
+        if first is not None:
+            try:
+                ack = self._repeat(ref, request, first)
+            except ConnectorError as error:
+                check("order_id", False, f"{error.code}: {error}", None)
+                return None
+            check(
+                "order_id",
+                False,
+                f"the id was sent at {first.at}: a real submit gets the first acknowledgement "
+                "again (duplicate) and sends nothing",
+                None,
+            )
+            return ack
+        journal = self.send_journal(ref.key)
+        try:
+            journal._require_journal()  # what ``reserve`` asks first
+        except ConnectorConfigError as error:
+            check("send_journal", False, str(error), error)
+            return None
+        there = journal.path.exists()
+        if not os.access(journal.path if there else journal.path.parent, os.R_OK | os.W_OK):
+            check("send_journal", False, f"{journal.path.name} cannot be written", None)
+        return None
 
     def _recheck_at_send(
         self,
@@ -2751,13 +2920,22 @@ class ConnectorService:
                 if self.demo_only:
                     self._cancel_demo_check(document, attempt)
                 connector, signed_in = await self._authenticated(ref)
+                self._remember_orders(connector, ref)
+                try:
+                    if isinstance(connector, ChecksBeforeSending):
+                        checking = connector
+                        await self._before_sending(
+                            ref, lambda: checking.check_cancel(client_order_id)
+                        )
+                except AuthRequired:
+                    self._machine.forget_session(connector, signed_in)
+                    raise
                 # The account may have been removed or changed during the venue round trips.
                 document = self._document(ref)
                 self._cancel_right_check(document, connector, attempt)
                 if self._agent:
                     self._cancel_agent_check(document, connector, attempt)
                 attempt.sent = True
-                self._remember_orders(connector, ref)
                 try:
                     await self._venue(connector.cancel(client_order_id))
                 except AuthRequired:
@@ -2785,7 +2963,7 @@ class ConnectorService:
                     None,
                     attempt,
                     started,
-                    error=_interrupted("cancel", client_order_id),
+                    error=_interrupted("cancel", client_order_id, attempt.sent),
                     client_order_id=client_order_id,
                 )
                 raise

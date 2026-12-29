@@ -1171,3 +1171,34 @@ async def test_an_unknown_algorithm_is_exec_param(tmp_path: Path) -> None:
     with pytest.raises(ExecutionParam) as caught:
         await runtime(service, FixedSource(), clock, tmp_path).run(parent("nope"))
     assert caught.value.details["field"] == "algo"
+
+
+@sync
+async def test_a_dry_run_of_a_plan_that_was_sent_shows_duplicates_and_no_error(
+    tmp_path: Path,
+) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    engine = runtime(service, FixedSource(), clock, tmp_path)
+    assert (await engine.run(parent(), dry_run=False))["state"] == "DONE"
+    sent, rows = writes(service), len(audit_rows(service))
+    dry = await engine.run(parent())
+    assert dry["errors"] == []
+    assert {row["plan_status"] for row in dry["slices"]} == {"duplicate"}
+    assert {(row["duplicate"], row["would_submit"]) for row in dry["slices"]} == {(True, False)}
+    assert (dry["totals"]["duplicate"], dry["totals"]["would_submit"]) == (6, 0)
+    assert dry["totals"]["skipped"] == 0
+    assert writes(service) == sent
+    assert not any(row["sent"] for row in audit_rows(service)[rows:])
+
+
+@sync
+async def test_a_used_id_with_another_problem_is_still_an_error(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    engine = runtime(service, FixedSource(), clock, tmp_path)
+    await engine.run(parent(), dry_run=False)
+    service.halt(TARGET, reason="a test")
+    dry = await engine.run(parent())
+    assert {row["plan_status"] for row in dry["slices"]} == {"skipped"}
+    assert len(dry["errors"]) == len(dry["slices"])

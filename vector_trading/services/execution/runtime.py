@@ -318,9 +318,11 @@ class ExecutionRuntime:
             row["price"] = _money(decision.child.price)
             row["reference_price"] = _money(snapshot.reference_price)
             row["would_submit"] = would
-            row["plan_status"] = "would_submit" if would else "skipped"
-            statuses[index] = "would_submit" if would else "skipped"
-            if not would:
+            used = _only_the_id_is_used(result)
+            row["duplicate"] = used
+            statuses[index] = "would_submit" if would else "duplicate" if used else "skipped"
+            row["plan_status"] = statuses[index]
+            if not would and not used:
                 problems = result.get("problems") or []
                 report["errors"].append(
                     {
@@ -1181,6 +1183,12 @@ def _first_field(error: ConstraintViolation) -> str | None:
         field = problems[0].get("field")
         return None if field is None else str(field)
     return None
+
+
+def _only_the_id_is_used(result: dict[str, Any]) -> bool:
+    """Whether a dry run of a child found nothing wrong but that its id was sent before."""
+    failed = [check["name"] for check in result["risk"]["checks"] if not check["ok"]]
+    return failed == ["order_id"]
 
 
 def _totals(statuses: Sequence[str], seed: dict[str, Any]) -> dict[str, int]:

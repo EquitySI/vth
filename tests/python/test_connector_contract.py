@@ -6,6 +6,7 @@ import asyncio
 import importlib
 import json
 import os
+import re
 import sys
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -17,7 +18,7 @@ import pytest
 from venue_double import ANSWER, CREDENTIALS, CodedVenue, Exchange, on_mock
 
 from vector_trading.connectors import registry
-from vector_trading.connectors.base import Connector, normalize_base_url
+from vector_trading.connectors.base import Connector, check_constraints, normalize_base_url
 from vector_trading.connectors.contract import (
     ConnectorContract,
     ContractTransport,
@@ -31,6 +32,7 @@ from vector_trading.connectors.errors import (
     ConnectorError,
     ConnectorNotFound,
     ConstraintViolation,
+    UnknownOrderState,
 )
 from vector_trading.connectors.fake import (
     ECHO_SECRET_MARKER,
@@ -170,6 +172,81 @@ def test_behaviour_31_fails_a_connector_that_says_no_orders_and_takes_one(suppor
         return
     with pytest.raises((AssertionError, pytest.fail.Exception)):
         case.test_31_a_connector_without_orders_refuses_them(connector, connector.transport)
+
+
+class Checked(FakeConnector):
+    """It takes no reduce-only order, and both checks say so; ``fault`` makes them say it wrong."""
+
+    fault: ClassVar[str] = ""
+
+    async def check_order(self, order: OrderRequest) -> None:
+        if self.fault == "another code" and order.reduce_only:
+            raise AccountHalted("no reduce_only here")
+        if order.reduce_only and self.fault != "nothing":
+            raise ConstraintViolation("no reduce_only here", field="reduce_only")
+        if self.fault == "too much":
+            raise ConstraintViolation("no order at all")
+        if self.fault == "a write":
+            self.transport.writes += 1
+        check_constraints(await self.instrument(order.symbol), order)
+
+    async def check_cancel(self, client_order_id: str) -> None:
+        if self.fault == "any cancel":
+            return
+        if client_order_id not in [row.client_order_id for row in await self.open_orders()]:
+            raise UnknownOrderState("no such open order", client_order_id=client_order_id)
+        if self.fault == "no cancel":
+            raise UnknownOrderState("not this one", client_order_id=client_order_id)
+
+    async def submit(self, order: OrderRequest) -> OrderAck:
+        if order.reduce_only and self.fault != "the check alone":
+            raise ConstraintViolation("no reduce_only here", field="reduce_only")
+        return await super().submit(order)
+
+
+class TestCheckedContract(_FakeContract):
+    connector_class = Checked
+    connector_id = "fake"
+
+
+FAULTS = {
+    "": "",
+    "nothing": "reduce_only: 'check_order' lets it through",
+    "another code": "refuses it with CONNECTOR_HALTED, and 'submit' answers ORDER_CONSTRAINT",
+    "the check alone": "'submit' answers an order after 1 writes",
+    "too much": "'submit' answers an order after 1 writes",
+    "a write": "'check_order' counted a venue write",
+    "any cancel": "'check_cancel' answers yes, 'cancel' ORDER_UNKNOWN",
+    "no cancel": "'check_cancel' answers ORDER_UNKNOWN, 'cancel' yes",
+}
+
+
+@pytest.mark.parametrize("fault", FAULTS)
+def test_behaviour_33_fails_a_check_that_does_not_agree_with_the_send(fault: str) -> None:
+    case = TestCheckedContract()
+    config = ConnectorConfig("fake", "main", Environment.SANDBOX, fields=case.credentials())
+    connector: Any = type("Faulty", (Checked,), {"fault": fault})(config, root=None)
+
+    def run() -> None:
+        case.test_33_a_check_refuses_what_the_send_refuses(connector, connector.transport)
+
+    if not fault:
+        return run()
+    with pytest.raises(AssertionError, match=re.escape(FAULTS[fault])):
+        run()
+
+
+def test_behaviour_33_asks_for_both_checks_or_none() -> None:
+    case = TestFakeContract()
+    config = ConnectorConfig("fake", "main", Environment.SANDBOX, fields=case.credentials())
+    for made in ("check_order", "check_cancel"):
+        half: Any = type("Half", (FakeConnector,), {made: getattr(Checked, made)})
+        connector = half(config, root=None)
+        with pytest.raises(AssertionError, match="has no 'check_"):
+            case.test_33_a_check_refuses_what_the_send_refuses(connector, connector.transport)
+    plain = FakeConnector(config, root=None)
+    with pytest.raises(pytest.skip.Exception):
+        case.test_33_a_check_refuses_what_the_send_refuses(plain, plain.transport)
 
 
 def test_a_live_only_half_that_leaks_a_marker_is_refused() -> None:

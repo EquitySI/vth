@@ -125,7 +125,8 @@ types are in [07_json_schemas.md](07_json_schemas.md) §4.45.
 `plan_status` is one of `planned`, `sent`, `duplicate`, `skipped`, `failed`, `not_sent`,
 `would_submit`; `order_status` is a Spec 33 `OrderStatus` or `null`. Prices, quantities and weights
 are decimal **strings**; a datetime ends in `Z`. No credential, header or venue response appears in
-the report.
+the report. In a dry run a slice whose id was used before, with nothing else against it, is
+`duplicate` and no error.
 
 ## 5. Exit codes
 

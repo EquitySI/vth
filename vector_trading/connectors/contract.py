@@ -29,7 +29,7 @@ from dataclasses import fields, is_dataclass, replace
 from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, ParamSpec, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, ClassVar, ParamSpec, Protocol, TypeVar, cast
 
 import pytest
 
@@ -1490,6 +1490,71 @@ class ConnectorContract:
             answer = StreamAnswer()
         assert not (answer.signed_in or answer.events or answer.reply)
         assert len(transport.hosts) == sent, "the words of the stream send no request"
+
+    # ------------------------------------------------------------------ 33: a check before a send
+
+    @_sync
+    async def test_33_a_check_refuses_what_the_send_refuses(
+        self, connector: Connector, transport: ContractTransport
+    ) -> None:
+        """``check_order`` and ``check_cancel`` (Spec 33 section 5.6): both or neither.
+
+        What a check refuses, ``submit`` or ``cancel`` refuses with the same code and no write.
+        What it lets through reaches the venue. A check writes nothing.
+        """
+        cls = type(connector)
+        names = ("check_order", "check_cancel")
+        methods = {name: getattr(connector, name, None) for name in names}
+        if not cls.capabilities.supports_orders or not any(map(callable, methods.values())):
+            pytest.skip("this connector does not check an order before it is sent")
+        for name, method in methods.items():
+            assert callable(method), f"connector '{cls.id}' has no '{name}'; it needs {names}."
+        check_order, check_cancel = (cast("Any", method) for method in methods.values())
+        instrument = await self._ready(connector)
+        good = self.sample_order(instrument, "check-1")
+        step, tick = instrument.step_size, instrument.tick_size
+        orders = {
+            "good": good,
+            "reduce_only": replace(good, client_order_id="check-2", reduce_only=True),
+            "off_step": replace(good, client_order_id="check-3", qty=good.qty + step / 2),
+            "above_max": replace(good, client_order_id="check-4", qty=instrument.max_qty + step),
+            "off_tick": replace(good, client_order_id="check-5", limit_price=tick * 7 + tick / 2),
+        }
+        for name, order in orders.items():
+            writes = transport.writes
+            checked = await self._code(check_order(order))
+            assert transport.writes == writes, f"{name}: 'check_order' counted a venue write."
+            sent = await self._code(connector.submit(order))
+            if checked:
+                assert (sent, transport.writes) == (checked, writes), (
+                    f"{name}: 'check_order' refuses it with {checked}, and 'submit' answers "
+                    f"{sent or 'an order'} after {transport.writes - writes} writes."
+                )
+            else:
+                assert transport.writes > writes, (
+                    f"{name}: 'check_order' lets it through, and 'submit' refuses it with "
+                    f"{sent} before any request."
+                )
+            assert name != "good" or not checked, f"'check_order' refuses a good order: {checked}."
+        for order_id, over in (("check-1", False), ("check-1", True), ("check-0", True)):
+            writes = transport.writes
+            checked = await self._code(check_cancel(order_id))
+            assert transport.writes == writes, "'check_cancel' counted a venue write."
+            sent = await self._code(connector.cancel(order_id))
+            wanted = "ORDER_UNKNOWN" if over else ""
+            assert (checked, sent) == (wanted, wanted), (
+                f"the cancel of {'an order that is not open' if over else 'an open order'}: "
+                f"'check_cancel' answers {checked or 'yes'}, 'cancel' {sent or 'yes'}."
+            )
+
+    @staticmethod
+    async def _code(awaitable: Awaitable[Any]) -> str:
+        """The code of the refusal, or ``""``."""
+        try:
+            await awaitable
+        except ConnectorError as error:
+            return error.code
+        return ""
 
     # ------------------------------------------------------------------ 27: one copy
 

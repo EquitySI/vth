@@ -413,7 +413,8 @@ zero `service.submit` calls and the named error.
 `plan_status` is one of `planned`, `sent`, `duplicate`, `skipped`, `failed`, `not_sent`,
 `would_submit`; `order_status` is a Spec 33 `OrderStatus` or `null`. `duplicate` is also a child that
 this attempt did not hand over and an earlier one sent. `not_sent` with an `error` is a child that an
-earlier attempt priced and may have sent, of which the venue lists no open order and no fill.
+earlier attempt priced and may have sent, of which the venue lists no open order and no fill. In a dry run
+a slice whose id this home has used, with nothing else against it, is `duplicate` and no error.
 
 **Dry run.** One snapshot, the full plan, every slice through `service.submit(dry_run=True)`, no clock
 advance, no sleep, no journal `slice_sent` (the journal gets the plan and `run_started` only). The
