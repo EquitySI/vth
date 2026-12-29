@@ -126,6 +126,10 @@ is **skipped** and reported; the job fails only when no symbol produced data.
 A package that may not serve the id is named in the problems of `vth plugins list` and in the log,
 and the source goes on as before; nothing else of the package is lost. The rule is asked for each
 class an entry point gives, once per process.
+The check of a build and of an install asks only whose package may take the id
+(`sources.claim_problem`, which the loader asks too), because a stage has no proof yet; `vth plugins
+list` also asks for the proof, and names a package without it as `broken`, with the reason and the
+command that installs it from the catalog.
 
 A source whose plugin is not installed is refused with the command:
 `The data source 'okx' is in the plugin 'equitysi/okx'. Run: vth plugins install equitysi/okx

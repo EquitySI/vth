@@ -27,9 +27,11 @@ from test_plugin_manager import _git, _Real, _repo, real  # noqa: F401
 from test_plugin_manager_folder import _child
 
 from vector_trading.connectors import install_proof
-from vector_trading.extensions import contracts, ids
+from vector_trading.extensions import contracts, ids, names
+from vector_trading.services import plugin_address, plugin_packages, sources
 from vector_trading.services import plugin_manager as pm
-from vector_trading.services import plugin_packages, sources
+from vector_trading.services.plugin_sources.raw_http import Reply
+from vector_trading.services.plugin_sources.raw_source import RawSource
 from vector_trading.services.plugin_stage import check_stage
 
 #: The rows this test speaks of, written out: source id -> the slug of its official package.
@@ -74,7 +76,11 @@ def _put(site: Path, name: str, source_id: str) -> None:
         f"{info}/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0.0\n",
         f"{info}/entry_points.txt": f"[{contracts.SOURCE_GROUP}]\nfeed = {module}:Packaged\n",
         f"{info}/direct_url.json": json.dumps(
-            {"url": REPOSITORY, "vcs_info": {"vcs": "git", "commit_id": COMMIT}}
+            {
+                "url": REPOSITORY,
+                "vcs_info": {"vcs": "git", "commit_id": COMMIT},
+                "subdirectory": f"dataset/{name.replace('.', '/')}",
+            }
         ),
     }
     record = [f"{info}/RECORD,,"]
@@ -99,11 +105,10 @@ def _listed(name: str, commit: str, folder: str | None = None) -> Any:
 
 @pytest.fixture
 def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
-    """A folder of installed packages; the catalog copy lists ``COMMIT`` for each of them."""
+    """An empty folder of installed packages; what a test loaded is forgotten after it."""
     folder = tmp_path / "site"
     folder.mkdir()
     _forget()
-    monkeypatch.setattr(plugin_packages, "cached_entry", lambda name: _listed(name, COMMIT))
     yield folder
     monkeypatch.undo()
     _forget()
@@ -117,7 +122,8 @@ def _checked(site: Path, tmp_path: Path, name: str) -> dict[str, Any]:
 
 def _loaded(site: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, str], dict[str, str]]:
     """What a program makes of ``site``: source id -> the module that serves it, and package ->
-    why it was refused."""
+    why it was refused. The catalog copy lists ``COMMIT`` for each package."""
+    monkeypatch.setattr(plugin_packages, "cached_entry", lambda name: _listed(name, COMMIT))
     monkeypatch.syspath_prepend(str(site))
     found = sources.discover_sources(refresh=True)
     served = {source_id: cls.__module__ for source_id, cls in found.sources.items()}
@@ -206,45 +212,102 @@ def _pip(*args: str) -> None:
     assert done.returncode == 0, done.stderr
 
 
-def test_a_built_wheel_of_the_official_package_passes_the_check_installs_and_serves_the_claimed_id(
-    real: _Real, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
-) -> None:
-    request.addfinalizer(lambda: sources.discover_sources(refresh=True))
-    request.addfinalizer(_forget)
+@pytest.fixture
+def folder(real: _Real) -> Iterator[Path]:
+    """The folder of the official package in a community repository, committed."""
     _forget()
-    work, code = real.tmp / "work", f"src/{_module(OFFICIAL).replace('.', '/')}/__init__.py"
-    source = CODE.format(source_id="yahoo")
-    _repo(work, {f"{FOLDER}/pyproject.toml": PYPROJECT, f"{FOLDER}/{code}": source})
-    commit = _git(work, "rev-parse", "HEAD").stdout.strip()
+    module = f"src/{_module(OFFICIAL).replace('.', '/')}/__init__.py"
+    code = CODE.format(source_id="yahoo")
+    _repo(real.tmp / "work", {f"{FOLDER}/pyproject.toml": PYPROJECT, f"{FOLDER}/{module}": code})
+    yield real.tmp / "work" / FOLDER
+    _forget()
 
+
+def _install(**where: str | None) -> None:
+    at = {"url": None, "commit": None, "path": None, "folder": None, **where}
+    result = plugin_address.install_package(
+        OFFICIAL, **at, dry_run=False, notice=lambda _line: None, progress=lambda *_a, **_k: None
+    )  # fmt: skip
+    assert (result["status"], result["error"]) == ("changed", None)
+
+
+def _listed_item() -> dict[str, Any]:
+    """The line of the official package in ``vth plugins list``."""
+    return next(item for item in pm.list_plugins()["items"] if item["name"] == OFFICIAL)
+
+
+def _new_program(monkeypatch: pytest.MonkeyPatch) -> sources.Discovery:
+    """The sources as a program that starts now finds them."""
+    found = sources.discover_sources(refresh=True)
+    monkeypatch.setattr(sources, "SOURCES", sources._Sources(sources.CORE_SOURCES))
+    return found
+
+
+def test_a_built_wheel_of_the_official_package_passes_the_check_installs_and_serves_the_claimed_id(
+    real: _Real, folder: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # what a build does: the wheel, then the check of a stage
-    _pip("wheel", str(work / FOLDER), "--wheel-dir", str(real.tmp / "dist"))
+    _pip("wheel", str(folder), "--wheel-dir", str(real.tmp / "dist"))
     (wheel,) = (real.tmp / "dist").glob("*.whl")
     stage = real.tmp / "stage"
     _pip("install", str(wheel), "--target", str(stage))
     report = check_stage(OFFICIAL, stage, kind="dataset")
     assert (report.version, report.package, report.error) == ("1.0.0", _module(OFFICIAL), None)
 
-    # what an install does: the repository is the server of this test, the official one below
-    url = real.publish(work)
-    result = pm.install(
-        OFFICIAL, url=url, commit=commit, path=None, folder=FOLDER,
-        notice=lambda _line: None, progress=lambda *_a, **_k: None,
-    )  # fmt: skip
-    assert (result["status"], result["error"]) == ("changed", None)
-    item = next(i for i in pm.list_plugins()["items"] if i["name"] == OFFICIAL)
-    assert (item["status"], item["provides"]) == ("ok", ["yahoo"])
-
-    # what a program does: the id stays the core's until the catalog copy lists the commit
+    # the server of this test stands in for the official repository
+    url = real.publish(real.tmp / "work")
+    commit = _git(folder, "rev-parse", "HEAD").stdout.strip()
+    monkeypatch.setattr(names, "is_official", lambda _owner, source, _shipped: source["url"] == url)
     monkeypatch.setattr(install_proof, "official_repositories", lambda: frozenset({url}))
-    monkeypatch.setattr(plugin_packages, "cached_entry", lambda name: None)
-    found = sources.discover_sources(refresh=True)
-    assert found.sources == {}
-    assert "does not list the installed commit" in found.problems[0].error
     monkeypatch.setattr(plugin_packages, "cached_entry", lambda name: _listed(name, commit, FOLDER))
-    assert sources.discover_sources(refresh=True).problems == ()
-    listed = sources._Sources(sources.CORE_SOURCES)
-    monkeypatch.setattr(sources, "SOURCES", listed)
-    assert listed["yahoo"].__module__ == _module(OFFICIAL)
+    _install(url=url, commit=commit, folder=FOLDER)
+    assert _new_program(monkeypatch).problems == ()
+    assert sources.SOURCES["yahoo"].__module__ == _module(OFFICIAL)
     assert sources.get_source("yahoo").name == "Packaged feed"
     assert sources.package_of("yahoo") == OFFICIAL
+
+
+def test_the_official_name_without_its_proof_installs_is_listed_broken_and_claims_nothing(
+    real: _Real, folder: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install(path=str(folder))
+    item = _listed_item()
+    assert (item["installed"], item["status"], item["provides"]) == (True, "broken", [])
+    assert item["error"] == (
+        "ValueError: the source id 'yahoo' is served by vector-trading (core) until the plugin "
+        "equitysi/yahoo-market-data is installed from the plugin catalog: it was not installed "
+        "from the official plugin repository. Run: vth plugins install equitysi/yahoo-market-data"
+    )
+    (problem,) = _new_program(monkeypatch).problems
+    assert problem.package == OFFICIAL and "not installed from the official" in problem.error
+    assert sources.SOURCES["yahoo"] is sources.CORE_SOURCES["yahoo"]
+    assert type(sources.get_source("yahoo")) is sources.CORE_SOURCES["yahoo"]
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["commit-listed", "commit-not-listed"])
+def test_the_list_asks_for_the_proof_of_a_claimed_id_in_the_catalog_copy_of_the_home(
+    listed: bool, site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    version = {"version": "1.0.0", "commit": COMMIT if listed else "0" * 40}
+    entry = {
+        "owner": "equitysi", "name": "yahoo-market-data", "title": "Yahoo", "kind": "dataset",
+        "package": OFFICIAL, "latest": "1.0.0", "versions": [version],
+    }  # fmt: skip
+    index = json.dumps(
+        {"schema": "vth.plugin.catalog.v3", "revision": 1, "generated_at": "2026-12-14T09:30:00Z",
+         "entries": [entry]}
+    )  # fmt: skip
+    raw = SimpleNamespace(get=lambda _path, **_how: Reply(200, '"1"', index.encode()))
+    RawSource("github", REPOSITORY, http=raw).catalog()
+    _put(site, OFFICIAL, "yahoo")
+    monkeypatch.setenv("PYTHONPATH", str(site))
+    monkeypatch.syspath_prepend(str(site))
+    monkeypatch.setattr(pm, "_install_mode", lambda: "pip_wheel")
+    item = _listed_item()
+    if listed:
+        assert (item["status"], item["provides"], item["error"]) == ("ok", ["yahoo"], None)
+    else:
+        assert (item["status"], item["provides"]) == ("broken", [])
+        assert "does not list the installed commit" in item["error"]
