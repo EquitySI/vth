@@ -1615,6 +1615,39 @@ def add(app: typer.Typer) -> None:
 
         return Result("vt.connectors.fills.v1", data, text)
 
+    @cmd(connectors_app, "watch", "vt.connectors.watch.v1", group="connectors", stream=True)
+    def connectors_watch(env: Env, target: Target) -> Result:
+        """Follow an account until stopped: its connection, and which part changed (reads only)."""
+        from vector_trading.connectors.service import AccountRef
+        from vector_trading.connectors.stream import WatchState, WatchUpdate, watch_event
+        from vector_trading.errors import CancelledError
+
+        data = {"key": AccountRef.parse(target).key, "state": WatchState.CONNECTING.value}
+
+        def tell(update: WatchUpdate) -> None:
+            data["state"] = update.state.value
+            event = watch_event(update)
+            if event is None:
+                return
+            name, fields = event
+            try:
+                if env.mode != "text":
+                    env.event(name, **fields)
+                elif name == "changed":
+                    typer.echo(f"{name}  {', '.join(fields['parts'])}")
+                else:
+                    again = fields.get("retry_in")
+                    tail = "" if again is None else f"  again in {again:.0f} s"
+                    typer.echo(f"{name}    {fields['state']}{tail}")
+            except OSError:  # the reader of the output left
+                env.cancel.cancel()
+
+        try:
+            _run(env, lambda s: s.watch(data["key"], tell))
+        except CancelledError:
+            raise CancelledError("the watch was stopped.") from None
+        return Result("vt.connectors.watch.v1", data)
+
     connectors_venues.add(connectors_app)
     connectors_test.add(connectors_app)
 

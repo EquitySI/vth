@@ -567,6 +567,7 @@ FATHER_DENY: frozenset[str] = frozenset(
         "connectors enable",
         "connectors remove",
         "connectors submit",
+        "connectors watch",
         "live run",
         "exec run",
         "serve",

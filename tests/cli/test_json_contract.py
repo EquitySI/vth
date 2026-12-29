@@ -694,6 +694,7 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "connectors orders": (("fake:main",), None),
     "connectors fills": (("fake:main",), None),
     "connectors log": (("fake:main",), None),
+    "connectors watch": (("fake:nobody",), None),  # a watch of fake:main would not end
     "connectors venues": ((), None),
     "connectors positions": (("--by", "symbol"), None),
     "connectors test": (("fake", "--fields-file", "-"), CREDENTIALS),

@@ -644,6 +644,19 @@ is `null`.
 - `Wait = {reason: enum(VENUE,SIGN_IN,SETTLING,FEED,RESTART), since: dt, next_try: dt?, message: str}`; `null` unless `state` is `waiting`.
 - The NDJSON events `session`, `bar` and `stopped` come only from `live start --foreground`. They hold `account`, `session`, `bar`, `counts` and `stop`.
 
+### 4.55 `vt.connectors.watch.v1`
+
+The end of `vth connectors watch <id>:<account>` ([Spec 33](../../specs/33_LIVE_CONNECTORS.md) §14.12,
+[11_connectors.md](11_connectors.md) §7). A gateway command; the phone and the bots cannot run it.
+
+`{key: str, state: enum(connecting,live,waiting,signed_out)}`: the account, and the last state of the watch.
+
+- A watch runs until it is stopped, and then ends as `CANCELLED`. This document is written only when the watch ends
+  without an error by itself, because its service was closed.
+- The NDJSON events are `state` (`state`: one of the four above; `retry_in: num`, seconds, only with `waiting`) and
+  `changed` (`parts: list[enum(orders,account)]`, sent after vth has read that part again). They hold no amount,
+  symbol, order id or account number.
+
 ## 5. The dataset sidecar `vt.dataset.v1`
 
 Not a CLI output. The file `<name>.meta.json` next to a dataset ([05 §1.2](05_data.md#12-datasets-and-sidecars)):
@@ -656,6 +669,8 @@ Not a CLI output. The file `<name>.meta.json` next to a dataset ([05 §1.2](05_d
 | `start` | `event`, `command: str`, `total: int?` |
 | `progress` | `event`, `done: num`, `total: num?`, `percent: num` (0 to 100, one decimal, non-decreasing); optional `stage: str`, `label: str?`, `message: str?`, `best: obj` |
 | `notice` | `event`, `message: str` |
+| `state` | `event`, `state: str`; `retry_in: num` with `waiting` (`connectors watch`, section 4.55) |
+| `changed` | `event`, `parts: list[str]` (`connectors watch`, section 4.55) |
 | `result` | `event`, `ok: true`, `schema: str`, `data: obj` |
 | `cancelled` | `event`, `message: str`, `partial_output: bool` |
 | `error` | `event`, `ok: false`, `schema: "vt.error.v1"`, `error: obj` |

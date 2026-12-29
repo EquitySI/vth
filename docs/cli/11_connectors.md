@@ -14,8 +14,8 @@ calls the connector service; the CLI holds no guard of its own.
 
 ## 1. Commands
 
-Every command takes `--json` (one `{"ok", "schema", "data"}` envelope), `--home` and `--quiet`; `auth`
-also streams with `--ndjson`.
+Every command takes `--json` (one `{"ok", "schema", "data"}` envelope), `--home` and `--quiet`; `auth`,
+`doctor` and `watch` also stream with `--ndjson`.
 
 | Command | What it does | Schema |
 |---|---|---|
@@ -36,6 +36,7 @@ also streams with `--ndjson`.
 | `cancel <id>:<account> --client-order-id ID` | Cancel one open order (allowed while halted) | `vt.connectors.change.v1` |
 | `orders <id>:<account> [--open]` | Open orders at the venue, the account's order audit, and each order whose result vth never learned: "result unknown", or what a live session settled later | `vt.connectors.orders.v1` |
 | `fills <id>:<account> [--since CURSOR]` | The next page of fills; pass the returned `cursor` to `--since` | `vt.connectors.fills.v1` |
+| `watch <id>:<account>` | Follow the account until you stop it: one line for each change ([section 7](#7-follow-an-account)) | `vt.connectors.watch.v1` |
 
 The commands are also reachable through the gateway and the desktop app, which run the same `--json`
 form. Remote (phone) mode cannot send stdin, so it cannot complete a secret step.
@@ -430,3 +431,41 @@ halted because the halt stops submits, not reads. A venue whose API publishes no
 flag false; best-bid-ask then refuses with `EXEC_NO_QUOTE` and submits nothing — never a market order
 and never a last-trade price. A published inverted or non-positive touch is returned as the venue
 sent it, and the executor refuses it rather than repairing it.
+
+## 7. Follow an account
+
+`vth connectors watch <id>:<account>` holds the venue's event stream open and says when something changed. It runs
+until you press Ctrl-C. It only reads: it works on a halted account, sends no order and never asks for a code.
+
+```bash
+vth connectors watch dnse-sandbox:demo
+# state    connecting
+# state    live
+# changed  orders
+# changed  account
+```
+
+| Event | Meaning |
+|---|---|
+| `state` | `connecting`, `live`, `waiting` (the connection was lost; the next one opens after `retry_in` seconds) or `signed_out` (sign in with `vth connectors auth`; the watch then goes on by itself) |
+| `changed` | vth has read `orders` (the open orders and the fills) or `account` again. After each sign-in both are read once |
+
+An event holds no amount, symbol, order id or account number. Read the part with `vth connectors orders`, `fills` or
+`account`. With `--ndjson`, and through `POST /api/v1/cli/stream`, each event is one JSON object:
+
+```json
+{"event": "state", "state": "waiting", "retry_in": 4.0}
+{"event": "changed", "parts": ["orders"]}
+```
+
+- **The end.** Ctrl-C, a cancel of the call or a client that leaves closes the connection to the venue within 5
+  seconds; the command ends as `CANCELLED` (exit 4). When the account is removed the command ends within 30
+  seconds with `CONNECTOR_CONFIG`, field `account`.
+- **No stream.** A connector without one answers `CONNECTOR_CONFIG`, field `supports_stream`. Read the orders and the
+  account from time to time instead.
+- **One watch.** An account has one watch in a process; a second one answers `CONNECTOR_CONFIG`, field `account`.
+- **A quiet account.** After 300 seconds without a message vth sends an empty WebSocket ping. With a pong within 20
+  seconds the connection stays; without one a new connection opens.
+- **What it sends.** One WebSocket to the stream host that the connector names: the sign-in, the names of the
+  channels and pings.
+- The phone and the bots cannot run it.
