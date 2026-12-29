@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from fake_vendor import serve
 
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import check, check_release, check_repo, release
@@ -26,6 +27,12 @@ KINDS = {
 CODE = "src/vth/community_kimnt93/demo/__init__.py"
 OLD_PROFILE = b"market_id: demo_spot\ncurrency: USD\ntick_size: 0.01\n"
 OLD_RECIPE = b'{"schema": "vth.dataset.v1", "requests": [{"a": 1}], "hosts": ["h"], "sends": "s"}'
+
+
+@pytest.fixture(autouse=True)
+def _vendor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The source plugin of the recipes in ``check_fixtures`` is installed."""
+    serve(monkeypatch)
 
 
 def _git(root: Path, *args: str) -> str:

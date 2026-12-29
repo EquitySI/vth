@@ -1,4 +1,4 @@
-"""Data sources and download jobs against mocked vendors (Spec 27). No network."""
+"""Data sources and download jobs against a made-up vendor (Spec 27). No network."""
 
 from __future__ import annotations
 
@@ -10,13 +10,14 @@ from typing import Any
 import httpx
 import polars as pl
 import pytest
+from fake_vendor import FUTURES_HOST, HOST, Answers, FakeVendor, serve
 
 from vector_trading import _core
 from vector_trading.errors import CancelledError, ConfigError, DataError
 from vector_trading.services import dataset_query, downloads
-from vector_trading.services.profiles import get_profile
+from vector_trading.services.profiles import get_profile, profile_files
 from vector_trading.services.settings import Settings, load_settings
-from vector_trading.services.sources import SOURCES, Http, get_source
+from vector_trading.services.sources import CORE_SOURCES, MOVED_CLOSES, SOURCES, Http, get_source
 from vector_trading.services.sources.base import DownloadRequest
 
 NOW = datetime.now(UTC)
@@ -27,29 +28,38 @@ def settings(tmp_path: Path) -> Settings:
     return load_settings({"VT_HOME": str(tmp_path)}).ensure()
 
 
+@pytest.fixture(autouse=True)
+def vendor(monkeypatch: pytest.MonkeyPatch) -> type[FakeVendor]:
+    return serve(monkeypatch)["vendor"]
+
+
 def mock_http(handler: Any, cancel: Any = None, log: Any = None) -> Http:
     return Http(httpx.MockTransport(handler), cancel=cancel, log=log, sleep=lambda s: None)
-
-
-def ts(day: str, hour: int = 0) -> int:
-    return int(datetime.fromisoformat(f"{day}T{hour:02d}:00:00+00:00").timestamp())
 
 
 # ---- Markets ---------------------------------------------------------------------------------
 
 
 def test_every_market_with_a_profile_closes_when_its_last_session_ends(
-    settings: Settings,
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    markets = [m for source in SOURCES.values() for m in source.markets if m.profile]
-    assert markets
-    for market in markets:
-        profile = get_profile(settings, market.profile)
-        assert market.timezone == profile.timezone, market.id
-        assert market.close == profile.trading_sessions[-1].split("-")[1], market.id
+    """Every installed source, and the ids of two plugins as the fake serves them. A market whose
+    profile is not installed must close when the row of its id in ``MOVED_CLOSES`` says."""
+    serve(monkeypatch, "binance", "dnse")
+    installed = profile_files(settings)
+    markets = [(source.id, m) for source in SOURCES.values() for m in source.markets if m.profile]
+    assert {"binance_spot", "vn_stock_upcom"} <= {m.profile for _, m in markets}
+    for source_id, market in markets:
+        if market.profile in installed:
+            profile = get_profile(settings, market.profile)
+            expected = (profile.timezone, profile.trading_sessions[-1].split("-")[1])
+        else:
+            expected = MOVED_CLOSES[(source_id, market.id)]
+        assert (market.timezone, market.close) == expected, (source_id, market.id)
 
 
-def test_a_market_without_a_profile_states_its_close() -> None:
+def test_a_market_without_a_profile_states_its_close(monkeypatch: pytest.MonkeyPatch) -> None:
+    serve(monkeypatch, "dnse", "yahoo")
     closes = {
         (source.id, m.id): (m.timezone, m.close)
         for source in SOURCES.values()
@@ -61,62 +71,14 @@ def test_a_market_without_a_profile_states_its_close() -> None:
     assert others == {("UTC", "24:00")}
 
 
-# ---- Binance ---------------------------------------------------------------------------------
+# ---- a source --------------------------------------------------------------------------------
 
 
-def binance_handler(calls: list[int] | None = None) -> Any:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if "exchangeInfo" in str(request.url):
-            return httpx.Response(
-                200,
-                json={
-                    "symbols": [
-                        {
-                            "symbol": "BTCUSDT",
-                            "status": "TRADING",
-                            "quoteAsset": "USDT",
-                            "baseAsset": "BTC",
-                            "isSpotTradingAllowed": True,
-                        },
-                        {
-                            "symbol": "BTCEUR",
-                            "status": "TRADING",
-                            "quoteAsset": "EUR",
-                            "baseAsset": "BTC",
-                            "isSpotTradingAllowed": True,
-                        },
-                        {
-                            "symbol": "OLDUSDT",
-                            "status": "BREAK",
-                            "quoteAsset": "USDT",
-                            "baseAsset": "OLD",
-                            "isSpotTradingAllowed": True,
-                        },
-                    ]
-                },
-            )
-        p = request.url.params
-        if p["symbol"] == "BAD":
-            return httpx.Response(400, json={"code": -1121, "msg": "Invalid symbol."})
-        a, b = int(p["startTime"]), int(p["endTime"])
-        step = {"1m": 60_000, "1d": 86_400_000}[p["interval"]]
-        if calls is not None:
-            calls.append(a)
-        rows = []
-        t = (a + step - 1) // step * step
-        while t <= b and len(rows) < int(p["limit"]):
-            rows.append([t, "100", "101", "99", "100.5", "10", t + step - 1, "0", 1, "0", "0", "0"])
-            t += step
-        return httpx.Response(200, json=rows)
-
-    return handler
-
-
-def test_binance_paginates_in_windows_of_1000_bars_and_bar_end_is_open_plus_interval() -> None:
-    calls: list[int] = []
-    source = get_source("binance", mock_http(binance_handler(calls)))
+def test_a_download_is_split_into_requests_and_a_bar_ends_an_interval_after_its_open() -> None:
+    answers = Answers()
+    source = get_source("vendor", answers.http())
     request = DownloadRequest(
-        "binance",
+        "vendor",
         "spot-usdt",
         ["BTCUSDT"],
         "1m",
@@ -126,53 +88,16 @@ def test_binance_paginates_in_windows_of_1000_bars_and_bar_end_is_open_plus_inte
     chunks = source.plan(request)
     assert len(chunks) == 2, "1,440 minute bars need two requests"
     bars = [b for c in chunks for b in source.fetch(c, request)]
+    assert len(answers.requests) == 2
     assert len(bars) == 1440 and len({b.end for b in bars}) == 1440
     assert bars[0].end == datetime(2024, 1, 1, 0, 1, tzinfo=UTC)
 
 
-def test_binance_symbols_only_trading_usdt_pairs_and_unknown_symbol_is_a_clear_error() -> None:
-    source = get_source("binance", mock_http(binance_handler()))
-    assert [s.symbol for s in source.symbols(source.market("spot-usdt"))] == ["BTCUSDT"]
-    request = DownloadRequest("binance", "spot-usdt", ["BAD"], "1d", NOW - timedelta(days=3), NOW)
+def test_a_symbol_the_vendor_refuses_is_a_clear_error() -> None:
+    source = get_source("vendor", mock_http(lambda request: httpx.Response(400, text="no")))
+    request = DownloadRequest("vendor", "spot-usdt", ["BAD"], "1d", NOW - timedelta(days=3), NOW)
     with pytest.raises(DataError, match="400"):
         source.fetch(source.plan(request)[0], request)
-
-
-# ---- Yahoo -----------------------------------------------------------------------------------
-
-
-def test_yahoo_daily_bars_end_at_midnight_utc_of_the_next_day() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={
-                "chart": {
-                    "result": [
-                        {
-                            "meta": {"gmtoffset": -18000},
-                            "timestamp": [ts("2024-03-04", 14), ts("2024-03-05", 14)],
-                            "indicators": {
-                                "quote": [
-                                    {
-                                        "open": [10, None],
-                                        "high": [11, 12],
-                                        "low": [9, 9],
-                                        "close": [10.5, 11],
-                                        "volume": [100, 200],
-                                    }
-                                ]
-                            },
-                        }
-                    ]
-                }
-            },
-        )
-
-    source = get_source("yahoo", mock_http(handler))
-    request = DownloadRequest("yahoo", "global", ["AAPL"], "1d", NOW - timedelta(days=30), NOW)
-    bars = source.fetch(source.plan(request)[0], request)
-    assert len(bars) == 1, "a bar with a missing price is skipped"
-    assert bars[0].end == datetime(2024, 3, 5, tzinfo=UTC)
 
 
 # ---- HTTP layer, progress, cancel ------------------------------------------------------------
@@ -202,61 +127,50 @@ def test_http_gives_up_after_repeated_server_errors() -> None:
 # ---- named hosts and pacing (Spec 41 section 5.2) -----------------------------------------
 
 
-def test_every_core_source_names_the_hosts_its_addresses_reach() -> None:
-    from vector_trading.services.sources import binance, dnse, tradingview, yahoo
-
-    reached = {
-        "binance": (binance.BASE, binance.FUTURES),
-        "dnse": (dnse.CHART, dnse.FEED),
-        "yahoo": (yahoo.CHART, yahoo.SEARCH),
-        "tradingview": (tradingview.SCAN,),
-        "synthetic": (),
-    }
+def test_every_source_names_the_hosts_its_addresses_reach() -> None:
+    reached: dict[str, tuple[str, ...]] = {"vendor": (HOST, FUTURES_HOST), "synthetic": ()}
+    assert set(reached) >= set(CORE_SOURCES)
     for source_id, addresses in reached.items():
         hosts = SOURCES[source_id].hosts
-        assert hosts is not None and sorted(hosts) == sorted(
-            {httpx.URL(a).host for a in addresses}
-        ), source_id
+        assert hosts is not None and sorted(hosts) == sorted(addresses), source_id
         assert get_source(source_id).http.hosts == frozenset(hosts)
 
 
-def test_a_core_source_refuses_a_host_it_does_not_name_before_sending() -> None:
+def test_a_source_refuses_a_host_it_does_not_name_before_sending() -> None:
     sent: list[httpx.URL] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         sent.append(request.url)
         return httpx.Response(200, json={})
 
-    for source_id in ("binance", "dnse", "yahoo", "tradingview", "synthetic"):
+    for source_id in ("vendor", *CORE_SOURCES):
         source = get_source(source_id, mock_http(handler))
         with pytest.raises(DataError, match=f"source '{source_id}' asked for example.test"):
             source.http.get_json("https://example.test/x")
     assert sent == []
 
 
-def test_a_core_source_follows_a_redirect_only_to_a_host_it_names() -> None:
+def test_a_source_follows_a_redirect_only_to_a_host_it_names() -> None:
     sent: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         sent.append(str(request.url))
         hops = {
-            "/named": "https://fapi.binance.com/landed",
+            "/named": f"https://{FUTURES_HOST}/landed",
             "/other": "https://example.test/landed",
         }
         if request.url.path in hops:
             return httpx.Response(302, headers={"Location": hops[request.url.path]})
         return httpx.Response(200, json={"at": request.url.host})
 
-    source = get_source("binance", mock_http(handler))
-    assert source.http.get_json("https://data-api.binance.vision/named") == {
-        "at": "fapi.binance.com"
-    }
+    source = get_source("vendor", mock_http(handler))
+    assert source.http.get_json(f"https://{HOST}/named") == {"at": FUTURES_HOST}
     with pytest.raises(DataError, match=r"asked for example\.test"):
-        source.http.get_json("https://data-api.binance.vision/other")
+        source.http.get_json(f"https://{HOST}/other")
     assert sent == [
-        "https://data-api.binance.vision/named",
-        "https://fapi.binance.com/landed",
-        "https://data-api.binance.vision/other",
+        f"https://{HOST}/named",
+        f"https://{FUTURES_HOST}/landed",
+        f"https://{HOST}/other",
     ]
 
 
@@ -272,13 +186,14 @@ def test_sources_on_one_client_keep_their_own_pace(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(http_module, "time", type("Clock", (), {"monotonic": lambda: now[0]}))
     shared = Http(httpx.MockTransport(lambda r: httpx.Response(200, json={})), sleep=sleep)
-    yahoo, binance = get_source("yahoo", shared), get_source("binance", shared)
-    yahoo.http.get_json("https://query1.finance.yahoo.com/a")
-    binance.http.get_json("https://data-api.binance.vision/a")  # its own clock: no wait
+    monkeypatch.setattr(serve(monkeypatch, "yahoo")["yahoo"], "min_delay", 0.4)
+    slow, quick = get_source("yahoo", shared), get_source("vendor", shared)
+    slow.http.get_json(f"https://{HOST}/a")
+    quick.http.get_json(f"https://{HOST}/a")  # its own clock: no wait
     now[0] += 0.1
-    yahoo.http.get_json("https://query1.finance.yahoo.com/b")
-    binance.http.get_json("https://data-api.binance.vision/b")
-    assert waits == [0.3]  # yahoo waits out its 0.4 s; binance's 0.12 s passed while it waited
+    slow.http.get_json(f"https://{HOST}/b")
+    quick.http.get_json(f"https://{HOST}/b")
+    assert waits == [0.3]  # one waits out its 0.4 s; the other's 0.12 s passed while it waited
     assert shared.hosts is None  # the shared client itself names no host
 
 
@@ -317,7 +232,7 @@ def test_no_data_at_all_is_an_error_with_advice(settings: Settings) -> None:
     with pytest.raises(DataError, match="returned no bars"):
         downloads.run_download(
             settings,
-            {"source": "binance", "market": "spot-usdt", "symbols": ["BTCUSDT"], "interval": "1d",
+            {"source": "vendor", "market": "spot-usdt", "symbols": ["BTCUSDT"], "interval": "1d",
              "start": "2024-01-01", "end": "2024-02-01", "dataset_id": "x"},
             http=mock_http(lambda request: httpx.Response(200, json=[])),
         )  # fmt: skip

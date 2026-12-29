@@ -16,7 +16,7 @@ const shot = async (page: Page, name: string) => {
 };
 
 const DATASET = "e2e_switch_data";
-const PROFILE = "binance_perp";
+const PROFILE = "sim_perp_example";
 const ALPHAS = ["demo_momentum", "demo_reversion"];
 const NAME = "e2e_switch";
 const ACCOUNT = "fake:e2e-sw";

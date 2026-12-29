@@ -308,7 +308,7 @@ def test_every_core_profile_checks_as_a_built_in_entry(static: bool, tmp_path: P
     from vector_trading.services.profiles import BUILTIN_DIR
 
     markets = sorted(p.stem for p in BUILTIN_DIR.glob("*.yaml"))
-    assert len(markets) >= 6
+    assert markets == ["binance_spot"]
     for market in markets:
         entry = _profile(tmp_path, f"profile/equitysi/{market.replace('_', '-')}", copy=False)
         report = check.run("profile", entry, static=static)
@@ -333,6 +333,7 @@ def test_an_entry_marked_built_in_holds_no_profile_yaml(tmp_path: Path) -> None:
     [
         "profile/kimnt93/binance-spot",  # only the official owner has built-ins
         "profile/equitysi/no-such-market",  # not a profile the core ships
+        "profile/equitysi/vn-stock-hose",  # it left the core
     ],
 )
 def test_only_an_official_core_profile_is_a_built_in(folder: str, tmp_path: Path) -> None:

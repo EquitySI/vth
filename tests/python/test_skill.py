@@ -26,9 +26,11 @@ from typer.testing import CliRunner
 
 from vector_trading.cli.main import app
 from vector_trading.cli.runner import ERROR_CODES
+from vector_trading.examples.book import PERP_PROFILE
 from vector_trading.host import registry
 from vector_trading.product import LEGACY_PROG, PROG
-from vector_trading.services import lint
+from vector_trading.services import examples_book, lint
+from vector_trading.services.settings import load_settings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL = REPO_ROOT / "skills" / "vector-trading" / "SKILL.md"
@@ -81,6 +83,7 @@ RUN = {
 PROSE_ONLY = {
     "data download": "downloads history from a data source over the network",
     "data refresh": "downloads the newest bars of a dataset over the network",
+    "examples generate": "fills a whole home; tests/cli/test_examples_cmd.py runs it",
 }
 
 #: Words the skill must not contain (Spec 18 section 3.3): flags that skip a check or a
@@ -409,6 +412,7 @@ def test_every_bash_command_runs(
     text = read_skill()
     for name, source in strategy_files(text).items():
         (home / "alphas" / f"{name}.py").write_text(source, encoding="utf-8")
+    examples_book.copy_profiles(load_settings({"VT_HOME": str(home)}).ensure(), PERP_PROFILE)
     commands = bash_commands(text)
     assert commands, "SKILL.md has no bash block"
     before = _repo_state()

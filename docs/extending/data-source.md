@@ -2,7 +2,9 @@
 
 **Install only from a repository you trust: a package is code that runs with your rights, and its hosts are a declaration to review, not a wall.**
 
-A data source is a Python class that reads bars from a vendor. In ten steps you start it from the
+A data source is a Python class that reads bars from a vendor. The core has none of its own but
+`synthetic`, which makes up bars offline: every source of a vendor is a package like the one you write
+here. In ten steps you start it from the
 template of the community repository under your own login, point it at your vendor, check it
 offline and share it. Everything that installs or removes a package is typed in a terminal (Linux
 or macOS): the web page and the desktop app only show the command to copy, and the desktop app's
@@ -42,7 +44,9 @@ make new TYPE=dataset OWNER=<you> SLUG=acme
 
 It makes the folder `dataset/<you>/acme` with the id and distribution name `<you>.acme`, the import
 path `vth.community_<you>.acme` and the source id `<you>-acme`, and writes them everywhere the
-template's example stood.
+template's example stood. Keep that source id: `synthetic` and the ids of the official packages
+(`binance`, `dnse`, `yahoo`, `tradingview`, `okx`, `bybit`, `hyperliquid`, `dex` and `vietnam`) are
+refused in any other package.
 
 ## 3. Fill the manifest
 

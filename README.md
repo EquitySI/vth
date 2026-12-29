@@ -53,7 +53,7 @@ vth check -a readme_trend -d sample_panel
 vth backtest -a readme_trend -d sample_panel -P span=30
 ```
 
-## Built-in market profiles
+## Market profiles
 
 A profile holds a venue's trading rules: sessions, lot size, shorting, leverage and fees.
 `vth profiles list` prints them, and `vth profiles show <id>` prints one. A YAML file in
@@ -62,16 +62,22 @@ A profile holds a venue's trading rules: sessions, lot size, shorting, leverage 
 | Profile | Market | Currency | Short | Max leverage | Lot size |
 |---|---|---|---|---|---|
 | `binance_spot` | Binance spot | USDT | no | 1 | 0.00001 |
-| `binance_perp` | Binance USDT-margined perpetual futures | USDT | yes | 3 | 0.001 |
-| `vn_stock_hose` | Vietnam, HOSE stocks and ETFs | VND | no | 1 | 100 |
-| `vn_stock_hnx` | Vietnam, HNX stocks | VND | no | 1 | 100 |
-| `vn_stock_upcom` | Vietnam, UPCOM stocks | VND | no | 1 | 100 |
-| `vn_futures_vn30` | Vietnam, VN30 index futures | VND | yes | 5 | 1 |
 
 ```bash
 vth profiles list
-vth profiles show vn_stock_hose
+vth profiles show binance_spot
 ```
+
+The profiles of other markets are plugins. `vth plugins install <plugin>` puts one into the
+`profiles/` folder of your home, and a command that needs a missing one names it:
+
+| Plugin | Profile | Market |
+|---|---|---|
+| `equitysi/binance-perp` | `binance_perp` | Binance USDT-margined perpetual futures, shorts, leverage 3 |
+| `equitysi/vn-stock-hose` | `vn_stock_hose` | Vietnam, HOSE stocks and ETFs |
+| `equitysi/vn-stock-hnx` | `vn_stock_hnx` | Vietnam, HNX stocks |
+| `equitysi/vn-stock-upcom` | `vn_stock_upcom` | Vietnam, UPCOM stocks |
+| `equitysi/vn-futures-vn30` | `vn_futures_vn30` | Vietnam, VN30 index futures, shorts, leverage 5 |
 
 ## Specifications
 

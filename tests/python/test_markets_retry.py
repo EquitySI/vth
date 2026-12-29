@@ -12,6 +12,7 @@ from typing import Any
 
 import httpx
 import pytest
+from fake_vendor import serve
 from typer.testing import CliRunner
 
 pytest.importorskip(
@@ -21,15 +22,12 @@ pytest.importorskip(
 from vector_trading.cli.main import app
 from vector_trading.services import sources
 from vector_trading.services.sources import Http
-from vector_trading.services.sources.binance import BinanceSource
-from vector_trading.services.sources.dnse import DnseSource
 
 
 @pytest.fixture(autouse=True)
-def no_vendor_cache(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(BinanceSource, "_info", {})
-    monkeypatch.setattr(DnseSource, "_cache", {})
-    monkeypatch.setattr(BinanceSource, "min_delay", 0.0)  # the pauses below are retries alone
+def the_first_market_has_a_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    # no pause between two requests: the pauses below are retries alone
+    monkeypatch.setattr(serve(monkeypatch, "binance")["binance"], "min_delay", 0.0)
 
 
 class Offline:

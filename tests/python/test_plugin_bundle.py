@@ -14,6 +14,7 @@ import re
 import runpy
 from importlib import metadata
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -383,6 +384,39 @@ def test_the_image_builds_the_bundle_and_starts_with_it() -> None:
     entry = (ROOT / "docker" / "entrypoint.sh").read_text(encoding="utf-8")
     start = entry.index("python -m vector_trading.services.plugin_bundle")
     assert start < entry.index("vth-seed-examples") < entry.index('exec "$@"')
+
+
+def test_the_image_and_the_desktop_build_read_the_rows_of_the_repository(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both run ``scripts/bundle_plugins.py`` without a list of their own, and without one the
+    script reads ``scripts/bundled_plugins.json``."""
+    rows = ROOT / "scripts" / "bundled_plugins.json"
+    script = runpy.run_path(str(ROOT / "scripts" / "bundle_plugins.py"))
+    assert rows == script["ROWS"]
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    copied = "COPY scripts/bundle_plugins.py scripts/bundled_plugins.json ./scripts/"
+    assert dockerfile.index(copied) < dockerfile.index(
+        "RUN python scripts/bundle_plugins.py /bundle\n"
+    )
+
+    class Ran(Exception):
+        pass
+
+    def run(command: list[str], **_options: Any) -> None:
+        raise Ran(command)
+
+    build = runpy.run_path(str(ROOT / "apps" / "desktop" / "scripts" / "build_sidecar.py"))
+    main = build["main"]
+    main.__globals__.update(host_triple=lambda: "x86_64-test", install_pyinstaller=lambda: None)
+    main.__globals__["shutil"] = SimpleNamespace(rmtree=lambda *_args, **_options: None)
+    monkeypatch.setattr(build["subprocess"], "run", run)
+    with pytest.raises(Ran) as ran:
+        main()
+    assert ran.value.args[0][1:] == [
+        str(ROOT / "scripts" / "bundle_plugins.py"),
+        str(build["BINARIES"] / "plugins"),
+    ]
 
 
 def test_the_desktop_program_gets_the_bundle_as_plain_files(

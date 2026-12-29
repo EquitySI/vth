@@ -18,6 +18,7 @@ import httpx
 import jsonschema
 import polars as pl
 import pytest
+from fake_vendor import serve
 
 pytest.importorskip(
     "vector_trading._core", reason="the Rust extension is not built (see crates/vt-py)"
@@ -36,7 +37,7 @@ from vector_trading.services import (
     ohlcv,
 )
 from vector_trading.services.settings import Settings, load_settings
-from vector_trading.services.sources import SOURCES, Http
+from vector_trading.services.sources import Http
 
 pytestmark = pytest.mark.integration
 
@@ -153,6 +154,12 @@ def settings(tmp_path: Path) -> Settings:
     return load_settings({"VT_HOME": str(tmp_path)}).ensure()
 
 
+@pytest.fixture(autouse=True)
+def _served(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fake vendor stands in for the sources that are plugins."""
+    serve(monkeypatch, "dnse", "binance", "yahoo", "tradingview")
+
+
 def mock_http(handler: Any) -> Http:
     return Http(httpx.MockTransport(handler), sleep=lambda s: None)
 
@@ -161,24 +168,11 @@ def _epoch(when: datetime) -> int:
     return int(when.timestamp())
 
 
-def vendor_days(*days: str, hour: int = 0) -> list[int]:
-    return [_epoch(datetime.fromisoformat(f"{d}T{hour:02d}:00:00+00:00")) for d in days]
-
-
 def vietnamese(request: httpx.Request) -> httpx.Response:
-    """DNSE (``t`` arrays) and the other Vietnamese vendor (the same under ``data``)."""
-    stamps = vendor_days("2024-03-04", "2024-03-05")
-    bars = {
-        "t": stamps,
-        "o": [20.0, 21.0],
-        "h": [22.0, 23.0],
-        "l": [19.0, 20.0],
-        "c": [21.0, 22.0],
-        "v": [100.0, 200.0],
-    }
-    if "charts/history" in str(request.url):
-        return httpx.Response(200, json={"code": "SUCCESS", "data": bars})
-    return httpx.Response(200, json=bars)
+    """Two days of a Vietnamese market, opened at midnight UTC."""
+    opened = [_epoch(utc(2024, 3, day)) * 1000 for day in (4, 5)]
+    rows = [[opened[0], 20.0, 22.0, 19.0, 21.0, 100.0], [opened[1], 21.0, 23.0, 20.0, 22.0, 200.0]]
+    return httpx.Response(200, json=rows)
 
 
 def get(settings: Settings, name: str, handler: Any = vietnamese, **body: Any) -> dict[str, Any]:
@@ -248,67 +242,28 @@ def _recent(step: timedelta, count: int = 3) -> list[datetime]:
     return [midnight - step * (count - i + 1) for i in range(count)]
 
 
-def _crypto(request: httpx.Request) -> httpx.Response:
-    """One daily candle answer in the shape of each crypto vendor."""
-    host, path = request.url.host, request.url.path
+def _daily(request: httpx.Request) -> httpx.Response:
+    """The last closed days, in the shape of the fake vendor."""
     starts = _recent(timedelta(days=1))
-    millis = [_epoch(s) * 1000 for s in starts]
-    if "binance" in host:
-        rows = [[ms, "1", "2", "0.5", "1.5", "10", ms + 86_399_999] for ms in millis]
-        return httpx.Response(200, json=rows)
-    if "okx" in host:
-        rows = [[str(ms), "1", "2", "0.5", "1.5", "10", "10", "15", "1"] for ms in millis[::-1]]
-        return httpx.Response(200, json={"code": "0", "data": rows})
-    if "bybit" in host:
-        rows = [[str(ms), "1", "2", "0.5", "1.5", "10", "15"] for ms in millis[::-1]]
-        return httpx.Response(200, json={"retCode": 0, "result": {"list": rows}})
-    if "hyperliquid" in host:
-        rows = [
-            {"t": ms, "T": ms + 86_399_999, "o": "1", "h": "2", "l": "0.5", "c": "1.5", "v": "10"}
-            for ms in millis
-        ]
-        return httpx.Response(200, json=rows)
-    if "geckoterminal" in host:
-        rows = [[_epoch(s), 1, 2, 0.5, 1.5, 10] for s in starts[::-1]]
-        return httpx.Response(200, json={"data": {"attributes": {"ohlcv_list": rows}}})
-    if "yahoo" in host:
-        quote = {k: [1.0] * 3 for k in ("open", "low", "close", "volume")}
-        quote["high"] = [2.0] * 3
-        result = {
-            "meta": {"gmtoffset": 0},
-            "timestamp": [_epoch(s) for s in starts],
-            "indicators": {"quote": [quote]},
-        }
-        return httpx.Response(200, json={"chart": {"result": [result]}})
-    if "tradingview" in host:
-        opens = [_epoch(s) for s in starts[::-1]]
-        values = [x for t in opens for x in (1.0, 2.0, 0.5, 1.5, 10.0, t)]
-        return httpx.Response(
-            200, json={"totalCount": 1, "data": [{"s": "NASDAQ:AAPL", "d": [*values, "Etc/UTC"]}]}
-        )
-    return httpx.Response(404, json={"path": path})
+    rows = [[_epoch(s) * 1000, "1", "2", "0.5", "1.5", "10"] for s in starts]
+    return httpx.Response(200, json=rows)
 
 
 SYMBOL = {
     "dnse": ("hose", "FPT"),
-    "vietnam": ("hose", "FPT"),
     "binance": ("spot-usdt", "BTCUSDT"),
-    "okx": ("spot-usdt", "BTC-USDT"),
-    "bybit": ("spot-usdt", "BTCUSDT"),
-    "hyperliquid": ("perp-usdc", "BTC"),
-    "dex": ("pools", "eth:0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640"),
     "yahoo": ("global", "AAPL"),
     "tradingview": ("global", "NASDAQ:AAPL"),
     "synthetic": ("random-walk", "ALPHA"),
 }
 
 
-@pytest.mark.parametrize("source", sorted(SOURCES))
+@pytest.mark.parametrize("source", sorted(SYMBOL))
 def test_every_source_writes_the_same_columns_and_types(settings: Settings, source: str) -> None:
     market, symbol = SYMBOL[source]
-    handler = vietnamese if source in ("dnse", "vietnam") else _crypto
+    handler = vietnamese if source == "dnse" else _daily
     now = datetime.now(UTC)
-    window = {} if source in ("dnse", "vietnam") else {
+    window = {} if source == "dnse" else {
         "start": (now - timedelta(days=6)).isoformat(),
         "end": now.isoformat(),
     }  # fmt: skip

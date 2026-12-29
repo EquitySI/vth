@@ -381,7 +381,10 @@ supervisor; they are not in the gateway, and the Father and the phone are refuse
 A **market profile** describes the venue rules the simulation needs (quantity step, minimum order
 value, fees, short and leverage limits, trading calendar). It is YAML. The only built-in is
 `binance_spot`; user profiles live in `--profiles-dir` (default `./profiles`) and may use
-`extends: binance_spot`. A user profile with the same `market_id` as a built-in **overrides** it and
+`extends: binance_spot`. The profiles of other markets (`binance_perp`, `vn_stock_hose`, `vn_stock_hnx`,
+`vn_stock_upcom`, `vn_futures_vn30`) are official plugins, each named as its id with
+`-` for `_`: `vth plugins install equitysi/vn-stock-hose` puts the file into the same directory. A command that needs a missing one, by its id or through the
+`extends` of a file, stops and gives that command. A user profile with the same `market_id` as a built-in **overrides** it and
 the CLI prints a one-line notice on stderr. `get_profile(id)` looks in the user directory first.
 
 ## Fields of a profile ([Spec 07](../../specs/07_MARKET_PROFILES.md) §2)

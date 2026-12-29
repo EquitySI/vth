@@ -1,4 +1,5 @@
 """An official plugin takes over a source id the core still serves (Spec 27 section 3.1, FINAL-5511).
+The fake vendor is the core's class of each such id: the core of today serves ``synthetic`` alone.
 
 Each package is on disk as ``pip`` leaves it: hashed files, ``RECORD`` and ``direct_url.json``. The
 catalog copy of the machine is a stand-in, so no test asks anything of a network.
@@ -14,22 +15,18 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from fake_vendor import FUTURES_HOST, HOST, VIETNAM_HOST, FakeVendor, in_core
 from python.order_double import COMMIT, REPOSITORY, InstalledPackage
 
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import check
 from vector_trading.services import plugin_packages, sources
 from vector_trading.services.sources import MOVED, discover_sources
-from vector_trading.services.sources.yahoo import YahooSource
 
 YAHOO = "equitysi.yahoo-market-data"
-CORE_BASE = {
-    "binance": "vector_trading.services.sources.binance:BinanceSource",
-    "dnse": "vector_trading.services.sources.dnse:DnseSource",
-    "yahoo": "vector_trading.services.sources.yahoo:YahooSource",
-    "tradingview": "vector_trading.services.sources.tradingview:TradingViewSource",
-    "synthetic": "vector_trading.services.sources.synthetic:SyntheticSource",
-}
+CORE_IDS = ("binance", "dnse", "yahoo", "tradingview", "synthetic")
+#: What a package's class is built on: a base outside the core and the package proves nothing.
+BASE = "vector_trading.services.sources.synthetic:SyntheticSource"
 TAKEN = {
     "binance": "equitysi.binance-market-data",
     "dnse": "equitysi.dnse-market-data",
@@ -46,9 +43,7 @@ class SourcePackage(InstalledPackage):
     def __init__(
         self, site: Path, name: str, source_id: str, base: str = "", manifest: str | None = None
     ) -> None:
-        super().__init__(
-            site, name, source_id, base or CORE_BASE.get(source_id, CORE_BASE["yahoo"])
-        )
+        super().__init__(site, name, source_id, base or BASE)
         (self.info / "entry_points.txt").write_text(
             f"[{sources.ENTRY_POINT_GROUP}]\n{source_id} = {self.module}:Packaged\n",
             encoding="utf-8",
@@ -73,6 +68,11 @@ class SourcePackage(InstalledPackage):
     @property
     def files(self) -> list[Path]:
         return [path for path in super().files if path.is_file()]
+
+
+@pytest.fixture(autouse=True)
+def core(monkeypatch: pytest.MonkeyPatch) -> dict[str, type[FakeVendor]]:
+    return in_core(monkeypatch)
 
 
 @pytest.fixture
@@ -110,7 +110,7 @@ def test_the_official_package_serves_yahoo(site: Path, monkeypatch: pytest.Monke
     listed = served(monkeypatch)
     assert sources.source_problems() == ()
     assert listed["yahoo"].__module__ == package.module
-    assert listed["yahoo"] is not YahooSource
+    assert listed["yahoo"] is not sources.CORE_SOURCES["yahoo"]
     assert type(sources.get_source("yahoo")) is listed["yahoo"]
     assert sum(row["id"] == "yahoo" for row in sources.describe_sources()) == 1
 
@@ -123,7 +123,7 @@ def test_the_same_code_from_another_owner_is_refused_by_name(
     [problem] = sources.source_problems()
     assert problem.package == "kimnt93.yahoo-market-data"
     assert "belongs to the plugin equitysi/yahoo-market-data" in problem.error
-    assert listed["yahoo"] is YahooSource
+    assert listed["yahoo"] is sources.CORE_SOURCES["yahoo"]
 
 
 def other_commit(package: InstalledPackage) -> None:
@@ -226,7 +226,7 @@ def test_the_message_for_an_id_that_left_the_core_names_its_plugin(
 
 def test_the_cores_own_sources_need_no_login() -> None:
     rows = {row["id"]: row["needs_login"] for row in sources.describe_sources()}
-    assert {id_: rows[id_] for id_ in sources.CORE_SOURCES} == dict.fromkeys(CORE_BASE, False)
+    assert {id_: rows[id_] for id_ in sources.CORE_SOURCES} == dict.fromkeys(CORE_IDS, False)
     assert sources.needs_login("no-such-source") is True
 
 
@@ -276,11 +276,11 @@ def test_a_manifest_that_changed_after_the_install_says_nothing(
 @pytest.mark.parametrize(
     ("source_id", "market", "hosts"),
     [
-        ("dnse", "hose", ("api.dnse.com.vn",)),
-        ("yahoo", "global", ("query1.finance.yahoo.com",)),
-        ("binance", "spot-usdt", ("data-api.binance.vision",)),
-        ("binance", "perp-usdt", ("fapi.binance.com",)),
-        ("tradingview", "global", ("scanner.tradingview.com",)),
+        ("dnse", "hose", (VIETNAM_HOST,)),
+        ("yahoo", "global", (HOST,)),
+        ("binance", "spot-usdt", (HOST,)),
+        ("binance", "perp-usdt", (FUTURES_HOST,)),
+        ("tradingview", "global", (HOST,)),
         ("synthetic", "random-walk", ()),
     ],
 )
@@ -293,7 +293,9 @@ def test_a_source_names_the_hosts_of_a_download(
 def test_a_source_that_downloads_from_a_host_it_does_not_name_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    class Wider(YahooSource):
+    class Wider(FakeVendor):
+        id = "yahoo"
+
         def download_hosts(self, market_id: str) -> tuple[str, ...]:
             return ("other.example",)
 
@@ -370,10 +372,10 @@ def test_only_the_plugin_of_a_core_source_is_not_told_to_use_the_core_one(
 def test_an_official_profile_with_a_file_of_its_own_is_not_a_built_in_entry(
     tmp_path: Path,
 ) -> None:
-    entry = _entry(tmp_path, "profile", "profile/equitysi/vn-stock-hose")
-    subject = check.Subject("profile", entry, check._read(entry), "equitysi", "vn-stock-hose")
+    entry = _entry(tmp_path, "profile", "profile/equitysi/binance-spot")
+    subject = check.Subject("profile", entry, check._read(entry), "equitysi", "binance-spot")
     assert check._built_in(subject) is None
     assert check.run("profile", entry, static=True, only="manifest").findings == ()
     (entry / "src" / "profile.yaml").unlink()
     subject.files = check._read(entry)
-    assert check._built_in(subject) == "vn_stock_hose"
+    assert check._built_in(subject) == "binance_spot"

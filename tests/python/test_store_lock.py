@@ -21,6 +21,7 @@ from pathlib import Path
 import httpx
 import polars as pl
 import pytest
+from fake_vendor import serve
 
 pytest.importorskip(
     "vector_trading._core", reason="the Rust extension is not built (see crates/vt-py)"
@@ -443,15 +444,17 @@ def test_a_download_waits_for_the_lock_of_its_dataset(
     assert data.dataset_info(settings, "panel")["rows"] == 25
 
 
-def test_a_download_keeps_the_bars_written_while_it_fetched(settings: Settings) -> None:
-    stamp = int(datetime(2024, 3, 4, tzinfo=UTC).timestamp())
+def test_a_download_keeps_the_bars_written_while_it_fetched(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    serve(monkeypatch, "dnse")
+    opened = int(datetime(2024, 3, 4, tzinfo=UTC).timestamp()) * 1000
     during: list[pl.DataFrame] = []
 
     def vendor(request: httpx.Request) -> httpx.Response:
         for frame in during:  # a live feed appends while the vendor is asked
             downloads._append_to_dataset(settings, "vn", frame)
-        quote = {"t": [stamp], "o": [20.0], "h": [22.0], "l": [19.0], "c": [21.0], "v": [100.0]}
-        return httpx.Response(200, json=quote)
+        return httpx.Response(200, json=[[opened, 20.0, 22.0, 19.0, 21.0, 100.0]])
 
     def get() -> None:
         body = {

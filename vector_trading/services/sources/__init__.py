@@ -1,7 +1,6 @@
-"""Data sources (Spec 27): ``dnse``, ``binance``, ``yahoo``, ``tradingview`` and ``synthetic``,
-and the sources installed packages register in the entry-point group ``vector_trading.sources`` (Spec 41 section 4).
-``okx``, ``bybit``, ``hyperliquid``, ``dex`` and ``vietnam`` are installed packages (``MOVED``); the
-official package of a row of ``MOVED`` also takes over the id of a source the core still has."""
+"""Data sources (Spec 27): the core has ``synthetic``, which reaches no host. Every other source is
+an installed package that registers itself in the entry-point group ``vector_trading.sources`` (Spec
+41 section 4). ``MOVED`` names the official package of each source id that left the core."""
 
 from __future__ import annotations
 
@@ -17,11 +16,7 @@ from typing import Any
 
 from vector_trading.errors import ConfigError
 from vector_trading.services.sources.base import Http, Source
-from vector_trading.services.sources.binance import BinanceSource
-from vector_trading.services.sources.dnse import DnseSource
 from vector_trading.services.sources.synthetic import SyntheticSource
-from vector_trading.services.sources.tradingview import TradingViewSource
-from vector_trading.services.sources.yahoo import YahooSource
 
 log = logging.getLogger(__name__)
 
@@ -32,8 +27,8 @@ ENTRY_POINT_GROUP = "vector_trading.sources"
 CORE = "vector-trading (core)"
 
 #: The source ids that have a plugin: id -> the catalog id of its package. Only that package may
-#: serve the id. While the core has a class of its own for it, the package must also be proved by
-#: its install (``install_proof``). ``synthetic`` has no row, so no package can take it.
+#: serve the id; for an id the core has a class for, its install must also be proved
+#: (``install_proof``). ``synthetic`` has no row, so no package can take it.
 MOVED: dict[str, str] = {
     "okx": "equitysi/okx",
     "bybit": "equitysi/bybit",
@@ -58,29 +53,27 @@ MOVED_CLOSES: dict[tuple[str, str], tuple[str, str]] = {
             ("bybit", ("spot-usdt", "perp-usdt")),
             ("hyperliquid", ("perp-usdc", "spot-usdc")),
             ("dex", ("pools",)),
+            ("binance", ("spot-usdt", "perp-usdt")),
+            ("yahoo", ("global",)),
+            ("tradingview", ("global",)),
         )
         for market in markets
     },
+    ("vietnam", "etf"): ("Asia/Ho_Chi_Minh", "14:45"),
     **{
-        ("vietnam", market): ("Asia/Ho_Chi_Minh", close)
+        (source, market): ("Asia/Ho_Chi_Minh", close)
+        for source in ("vietnam", "dnse")
         for market, close in (
             ("hose", "14:45"),
             ("hnx", "14:45"),
             ("upcom", "15:00"),
-            ("etf", "14:45"),
             ("futures", "14:45"),
             ("index", "14:45"),
         )
     },
 }
 
-_CORE: dict[str, type[Source]] = {
-    DnseSource.id: DnseSource,
-    BinanceSource.id: BinanceSource,
-    YahooSource.id: YahooSource,
-    TradingViewSource.id: TradingViewSource,
-    SyntheticSource.id: SyntheticSource,
-}
+_CORE: dict[str, type[Source]] = {SyntheticSource.id: SyntheticSource}
 #: The core's own sources, whoever serves their ids now.
 CORE_SOURCES: Mapping[str, type[Source]] = MappingProxyType(_CORE)
 
@@ -255,8 +248,7 @@ class _Sources(dict[str, type[Source]]):
         return super().items()
 
 
-#: id -> class: the core sources (DNSE first: it is the primary market of this project), then the
-#: sources of installed packages.
+#: id -> class: the core sources, then the sources of installed packages.
 SOURCES: dict[str, type[Source]] = _Sources(_CORE)
 
 

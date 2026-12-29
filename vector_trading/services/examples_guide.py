@@ -36,7 +36,8 @@ generated on this PC: it is **not market data**. Delete it any time.
   trend and a fast gap that reverts (Spec 27).
 - **Alphas** in `alphas/`{mark(1)}: {alphas}. Open them in Alphas to read the code and the
   parameters.
-- **Runs**{mark(3, 4, 5, 6)}: one backtest per demo alpha on profile `{profile}`. A comparison of
+- **Runs**{mark(3, 4, 5, 6)}: one backtest per demo alpha on profile `{profile}`, made up for
+  the examples and in `profiles/` too. A comparison of
   `demo_trend` with its risk controls{mark(7)}. An optimization of `demo_momentum` over
   `lookback` with a train and test split{mark(8)}: a short lookback fails and a long one earns. A
   walk-forward optimization of `demo_reversion` over `window`{mark(9)}. They are on the Runs page.

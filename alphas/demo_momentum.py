@@ -3,7 +3,7 @@
 Ranks the symbols by their return over ``lookback`` bars, leaving out the last ``skip`` bars:
 the newest bars carry the fast gap that reverts, which would make the signal lose. Goes long the
 top ``top_pct`` and short the bottom ``top_pct`` (a profile that allows shorting, such as
-``binance_perp``). Sweep ``lookback``: a short one fails, a long one earns.
+``sim_perp_example``). Sweep ``lookback``: a short one fails, a long one earns.
 """
 
 from vector_trading import DataFrame, Series, register_alpha, ta

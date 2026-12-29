@@ -88,7 +88,11 @@ def test_a_worker_refuses_an_option_outside_the_allow_list() -> None:
             rules.check_argv(kind, argv)
 
 
-def test_a_download_travels_only_from_a_source_with_no_login() -> None:
+def test_a_download_travels_only_from_a_source_with_no_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    free = ("binance", "yahoo")  # installed, with a manifest that names no credential
+    monkeypatch.setattr(sources, "needs_login", lambda name: name not in free)
     ok = ["data", "download", "--id", "btc", "--source", "binance", "--market", "spot"]
     assert rules.check_argv("data download", ok)["--source"] == ["binance"]
     with pytest.raises(ConfigError, match="may need a login"):
@@ -120,13 +124,13 @@ def test_a_download_travels_from_an_installed_source_whose_manifest_needs_no_cre
     with pytest.raises(ConfigError, match="'installed-feed' is not installed here or may need"):
         rules.check_argv("data download", argv)
     monkeypatch.setattr(
-        sources, "needs_login", lambda name: name not in ("installed-feed", "yahoo")
+        sources, "needs_login", lambda name: name not in ("installed-feed", "synthetic")
     )
     settings = load_settings({"VT_HOME": str(home)}).ensure()
     spec = rules.job_spec(settings, "data download", argv)
     assert spec["plugins"] == [{"name": "acme.feed", "version": "1.2.0"}]
-    # a source the core has too needs no package on the worker
-    argv[-1] = "yahoo"
+    # a source of the core needs no package on the worker
+    argv[-1] = "synthetic"
     assert rules.job_spec(settings, "data download", argv)["plugins"] == []
 
 

@@ -122,6 +122,8 @@ If the CLI changes and the skill is not updated, CI fails.
 
 ## 4. Example agent session (illustrative)
 
+The profile `vn_stock_hose` comes from the plugin `equitysi/vn-stock-hose`, which the user installed.
+
 ```text
 User: Test a mean-reversion idea on the sample stocks and find a reasonable window.
 
@@ -187,9 +189,9 @@ optimization and bots. The PC's empty state offers it as one action, **Generate 
 
 | # | Step | Creates | Command it runs |
 |---|---|---|---|
-| 1 | Copy the demo alphas | `demo_momentum`, `demo_reversion`, `demo_trend`, `demo_blend` in `<home>/alphas`; a file that exists stays as it is | (a file copy from the wheel) |
+| 1 | Copy the demo alphas | `demo_momentum`, `demo_reversion`, `demo_trend`, `demo_blend` in `<home>/alphas`, and the profile `sim_perp_example` they run with in `<home>/profiles`; a file that exists stays as it is | (a file copy from the wheel) |
 | 2 | Simulated data | dataset `example_sim`: source `synthetic`, market `factor-sim`, symbols `ALPHA` to `HOTEL` (8), `1d`, 2021-01-01 to 2024-12-31, generated on the PC | `data download --id example_sim -s synthetic -m factor-sim ...` |
-| 3 to 6 | One backtest per demo alpha | four runs on `example_sim` with profile `binance_perp` | `backtest -a <alpha> -d example_sim -p binance_perp` |
+| 3 to 6 | One backtest per demo alpha | four runs on `example_sim` with profile `sim_perp_example` | `backtest -a <alpha> -d example_sim -p sim_perp_example` |
 | 7 | A comparison | `demo_trend` raw against risk-managed | `compare -a demo_trend ...` |
 | 8 | A train and test optimization | `demo_momentum`, `lookback` in 10, 20, 40, 60 | `optimize -a demo_momentum ... -g lookback=[10,20,40,60]` |
 | 9 | A walk-forward optimization | `demo_reversion`, `window` in 2, 3, 5, 10 | `optimize -a demo_reversion ... --walk-forward rolling ...` |
@@ -203,6 +205,12 @@ Step 14 is the two-leg example book on two simulated profiles, one of kind `stoc
 [Spec 10](10_BACKTEST_ENGINE.md) section 13). It first copies the profiles and the book file, as step 1
 copies the alphas (a file that exists stays as it is), and makes `example_fut` itself: a download
 keeps no `contract` column yet. Its text is `vector_trading/examples/book.py`.
+
+> Changed by CCR-18-1 (FINAL-5514). The runs of the demo alphas use `sim_perp_example`, a made-up
+> profile of kind `spot` in the same file: USDT, shorts, leverage 3, lot 0.001, fees of 5 and 2 bps.
+> These are the numbers the examples always had, so every result is as before, and the examples need
+> no plugin. Step 1 copies it, before the first step that reads it, and so does the first run of
+> `vth examples setup` (section 8.6).
 
 ### 8.3 Commands
 
@@ -354,6 +362,9 @@ followed by a `progress` line whose `percent` never goes back:
   any other stays as changed. What no `vth` command removes stays: the job's record, the audit log, the
   kept sources of the alphas, and the simulated bars that every download leaves in the shared store
   (`data/store`), which another dataset may read.
+- An undo also removes the profile `sim_perp_example` that the runs use, while the file is what vth
+  wrote and `vth examples generate` did not run in this home (its runs use it too). It is no item of
+  the record.
 - With `VT_DEMO_ONLY` on, `fake:demo` is skipped: that mode has no fake venue.
 - `setup` records one `examples_done` alert when it made something or something failed; `undo` none.
 

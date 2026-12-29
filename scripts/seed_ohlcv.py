@@ -3,6 +3,11 @@ panels the example alphas read, and run each alpha once (needs the network).
 
 Usage: python scripts/seed_ohlcv.py [start-date] [--no-runs]
 
+It needs four plugins: the data sources ``equitysi/dnse-market-data`` and
+``equitysi/binance-market-data``, and for the runs the market profiles ``equitysi/binance-perp`` and
+``equitysi/vn-futures-vn30``. While one is not installed it says which command installs it, and
+downloads nothing.
+
 Each download is also a dataset file (so it can be refreshed and kept live); the same bars are
 upserted into the one OHLCV frame ``data/store/ohlcv.parquet``. Run it again to top everything up.
 """
@@ -13,9 +18,10 @@ import sys
 from datetime import UTC, datetime, timedelta
 
 from vector_trading.host import registry
-from vector_trading.services import backtest, downloads, ohlcv
+from vector_trading.services import backtest, downloads, ohlcv, plugin_starter
+from vector_trading.services.profiles import profile_files
 from vector_trading.services.settings import Settings, load_settings
-from vector_trading.services.sources import get_source
+from vector_trading.services.sources import SOURCES, get_source
 from vector_trading.services.store import Store
 
 VN30_BASKET = "VN30"
@@ -86,6 +92,17 @@ RUNS = [
 ]  # fmt: skip
 
 
+def missing(settings: Settings, start: str, runs: bool) -> list[str]:
+    """What a person reads for each plugin this script needs that is not installed."""
+    sources = dict.fromkeys(str(body["source"]) for body in plan(start))
+    out = [plugin_starter.sentence("dataset", name) for name in sources if name not in SOURCES]
+    if runs:
+        profiles = dict.fromkeys(str(base["profile"]) for _, _, base, _ in RUNS)
+        known = profile_files(settings)
+        out += [plugin_starter.sentence("profile", name) for name in profiles if name not in known]
+    return [text for text in out if text is not None]
+
+
 def run_all(settings: Settings) -> int:
     store = Store(settings.db_path)
     registry.discover_alphas(settings.alphas_dir)
@@ -107,6 +124,10 @@ def run_all(settings: Settings) -> int:
 
 def main(start: str, runs: bool = True) -> int:
     settings = load_settings().ensure()
+    absent = missing(settings, start, runs)
+    if absent:
+        print("\n".join(absent))
+        return len(absent)
     failures = 0
     for body in plan(start):
         group = body.pop("group", None)

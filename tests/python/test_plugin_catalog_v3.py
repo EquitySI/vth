@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from fake_vendor import HOST, serve
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -33,11 +34,17 @@ RECIPE = {
         {"source": "binance", "market": "spot-usdt", "interval": "1d", "start": "2024-01-01",
          "symbols": ["AAAUSDT"]}
     ],
-    "hosts": ["https://data-api.binance.vision"],
+    "hosts": [f"https://{HOST}"],
     "sends": "The symbols and the interval.",
 }  # fmt: skip
 
 Edit = Callable[[dict[str, Any]], Any]
+
+
+@pytest.fixture(autouse=True)
+def _source(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The source plugin of ``RECIPE`` is installed."""
+    serve(monkeypatch, "binance")
 
 
 def released(version: str, commit: str = A, folder: str | None = None, **more: Any) -> Any:

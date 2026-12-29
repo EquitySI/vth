@@ -71,7 +71,7 @@
         "-d",
         "example_sim",
         "-p",
-        "binance_perp"
+        "sim_perp_example"
       ]
     },
     {
@@ -85,7 +85,7 @@
         "-d",
         "example_sim",
         "-p",
-        "binance_perp"
+        "sim_perp_example"
       ]
     },
     {
@@ -99,7 +99,7 @@
         "-d",
         "example_sim",
         "-p",
-        "binance_perp"
+        "sim_perp_example"
       ]
     },
     {
@@ -113,7 +113,7 @@
         "-d",
         "example_sim",
         "-p",
-        "binance_perp"
+        "sim_perp_example"
       ]
     },
     {
@@ -127,7 +127,7 @@
         "-d",
         "example_sim",
         "-p",
-        "binance_perp"
+        "sim_perp_example"
       ]
     },
     {
@@ -141,7 +141,7 @@
         "-d",
         "example_sim",
         "-p",
-        "binance_perp",
+        "sim_perp_example",
         "-g",
         "lookback=[10,20,40,60]"
       ]
@@ -157,7 +157,7 @@
         "-d",
         "example_sim",
         "-p",
-        "binance_perp",
+        "sim_perp_example",
         "-g",
         "window=[2,3,5,10]",
         "--walk-forward",
@@ -194,7 +194,7 @@
       "legs": [
         {
           "id": "momentum",
-          "profile": "binance_perp",
+          "profile": "sim_perp_example",
           "dataset": "example_sim",
           "alpha": "demo_momentum",
           "weight": 0.5,
@@ -205,7 +205,7 @@
         },
         {
           "id": "reversion",
-          "profile": "binance_perp",
+          "profile": "sim_perp_example",
           "dataset": "example_sim",
           "alpha": "demo_reversion",
           "weight": 0.5,

@@ -1281,11 +1281,16 @@ mod tests {
             })
     }
 
-    /// The lots of the built-in profiles.
+    /// The lots of the built-in profile and of the five that left the core for their official
+    /// plugins.
     fn built_in_lots() -> Vec<f64> {
-        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../vector_trading/profiles");
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
         let mut lots = Vec::new();
-        for entry in std::fs::read_dir(folder).unwrap() {
+        let folders = ["vector_trading/profiles", "tests/fixtures/profiles"];
+        for entry in folders
+            .iter()
+            .flat_map(|folder| std::fs::read_dir(format!("{root}/{folder}")).unwrap())
+        {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|e| e == "yaml") {
                 let text = std::fs::read_to_string(&path).unwrap();

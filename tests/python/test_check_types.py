@@ -13,6 +13,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from fake_vendor import serve
 
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import (
@@ -30,6 +31,12 @@ from vector_trading.extensions.contracts import DATASET_SCHEMA, Bar, StreamBar
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = check.FIXTURES
 MODULE = "src/vth/community_kimnt93/demo/__init__.py"
+
+
+@pytest.fixture(autouse=True)
+def _vendor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The source plugin of the recipes in ``check_fixtures`` is installed."""
+    serve(monkeypatch)
 
 
 def _cli(*args: str) -> subprocess.CompletedProcess[str]:

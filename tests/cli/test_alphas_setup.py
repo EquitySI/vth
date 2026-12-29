@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import moved_profiles
 import polars as pl
 import pytest
 from typer.testing import CliRunner
@@ -254,6 +255,7 @@ def test_a_profile_path_is_refused_and_never_read(
 def test_a_perp_profile_says_funding_is_not_modelled_never_zero(
     home: Path, symbol: str, vth: Callable[..., Any]
 ) -> None:
+    moved_profiles.put(home / "profiles", "binance_perp")
     _write(home, "setup_mom", MOMENTUM.format(symbol=symbol))
     data = _data(vth("alphas", "setup", "setup_mom", "-d", "panel", "-p", "binance_perp", "--json"))
     perp = next(p for p in data["spec"]["profiles"] if p["name"] == "binance_perp")
@@ -295,6 +297,7 @@ def test_a_perpetual_leg_without_a_funding_series_is_refused(
         f'targets=[{{"venue": "binance", "kind": "perp", "symbol": "{symbol}"}}],\n'
         '    legs=[{"target": "t1", "side": "short", "profile": "binance_perp", "leverage": 5}],',
     )
+    moved_profiles.put(home / "profiles", "binance_perp")
     _write(home, "setup_mom", legs)
     data = _data(vth("alphas", "setup", "setup_mom", "-d", "panel", "--json"))
     assert data["spec"]["legs"][0]["bar"] == "1d"
@@ -542,6 +545,7 @@ def test_leg_profile_and_leverage_replace_the_declared_ones(
     assert _kinds(high) == ["leverage"]
     check = high["checks"][0]
     assert check["reason"] == "above_cap" and check["id"] == "leverage:leg1"
+    moved_profiles.put(home / "profiles", "binance_perp")
     moved = _data(vth(*base, "--leg-profile", "leg1=binance_perp", "--json"))
     assert moved["setup"]["legs"][0]["profile"] == "binance_perp"
     assert moved["setup"]["profiles"] == ["binance_perp"]

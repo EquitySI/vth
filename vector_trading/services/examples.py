@@ -31,12 +31,12 @@ from vector_trading.examples import book as example_book
 from vector_trading.services import alerts as alerts_service
 from vector_trading.services import examples_guide
 from vector_trading.services.bots._lock import _try_lock, _unlock
-from vector_trading.services.examples_book import prepare_book
+from vector_trading.services.examples_book import copy_profiles, prepare_book
 from vector_trading.services.settings import Settings
 
 DATASET = "example_sim"
 SYMBOLS = "ALPHA,BRAVO,CHARLIE,DELTA,ECHO,FOXTROT,GOLF,HOTEL"
-PROFILE = "binance_perp"
+PROFILE = example_book.PERP_PROFILE
 DEMOS = ("demo_momentum", "demo_reversion", "demo_trend", "demo_blend")
 DEPARTMENT = "research"
 #: Id, name and template of the bots the examples create.
@@ -504,6 +504,7 @@ def generate(
                 tell(step, "running", None, [])
                 try:
                     if step.index == 1:
+                        copy_profiles(settings, PROFILE)
                         done = _Done("ok", None, copy_demo_alphas(settings.alphas_dir))
                     elif step.args is None:
                         _write(

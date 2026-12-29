@@ -176,6 +176,27 @@ test.describe("Settings", () => {
 });
 
 test.describe("Plugins", () => {
+  // The server has two made-up source packages (`SOURCE_PACKAGES` of scripts/web_e2e.py). These tests are about a PC with
+  // nothing installed, so the real answers of `plugins list` and of the catalog reach the page without the two.
+  const standIns = ["equitysi.binance-market-data", "equitysi.dnse-market-data"];
+  test.beforeEach(async ({ page }) => {
+    await page.route("**/api/v1/cli", async (route) => {
+      const argv = (route.request().postDataJSON() as { argv: string[] }).argv;
+      if (argv.slice(0, 2).join(" ") !== "plugins list") return route.continue();
+      const response = await route.fetch();
+      const answer = (await response.json()) as { data: { items: { name: string }[] } };
+      answer.data.items = answer.data.items.filter((item) => !standIns.includes(item.name));
+      return route.fulfill({ response, json: answer });
+    });
+    await page.route(/\/api\/v1\/plugins\/catalog\?/, async (route) => {
+      const response = await route.fetch();
+      const answer = (await response.json()) as { entries: { id: string; installed: boolean }[] };
+      for (const entry of answer.entries) if (standIns.includes(entry.id)) entry.installed = false;
+      return route.fulfill({ response, json: answer });
+    });
+  });
+  test.afterEach(async ({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
+
   test("/plugins is the page of JS plugins, with the create-plugin panel in the address", async ({ page }) => {
     const sent = record(page);
     // Nothing is installed here, so the plain address opens the marketplace; one that asks for more keeps the list.

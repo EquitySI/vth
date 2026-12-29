@@ -12,6 +12,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import moved_profiles
 import pytest
 
 import vector_trading
@@ -23,7 +24,8 @@ from vector_trading.services.profiles import BUILTIN_DIR, parse_profile
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(vector_trading.__file__).parent / "extensions/logic/fixtures/profile"
-BUILT_IN = sorted(BUILTIN_DIR.glob("*.yaml"))
+#: The core's profile and the five that left it.
+BUILT_IN = sorted([*BUILTIN_DIR.glob("*.yaml"), *moved_profiles.FOLDER.glob("*.yaml")])
 FUTURE = {
     "kind": "future",
     "lot_size": 1,
@@ -185,9 +187,9 @@ def test_a_number_that_no_list_knows_is_not_proved(
 def test_an_entry_that_lists_a_built_in_profile_is_judged_by_the_core_file(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    (tmp_path / "vn-stock-hose").mkdir()
-    code, out = ask(capsys, tmp_path / "vn-stock-hose")
-    assert (code, out) == ask(capsys, BUILTIN_DIR / "vn_stock_hose.yaml")
+    (tmp_path / "binance-spot").mkdir()
+    code, out = ask(capsys, tmp_path / "binance-spot")
+    assert (code, out) == ask(capsys, BUILTIN_DIR / "binance_spot.yaml")
     assert code == 0
 
 

@@ -99,9 +99,6 @@ __all__ = ["BUILT_IN_VERSION", "FIXTURES", "Report", "main", "materialize", "run
 #: The one version of a built-in profile entry (Spec 41 section 17.3): it has no file to state it.
 BUILT_IN_VERSION: Final = "1.0.0"
 
-#: The host behind the public mirror that the core's ``binance`` source reads.
-_MIRRORED_HOSTS: Final = frozenset({"api.binance.com"})
-
 
 # ------------------------------------------------------------------------------------- reading
 
@@ -339,8 +336,7 @@ def _context(subject: Subject) -> scan.Context:
         credentials=frozenset(credentials),
         origins=frozenset(subject.package.origins if subject.package is not None else ()),
         core_sources=frozenset(cores),
-        core_hosts=frozenset(host for cls in cores.values() for host in cls.hosts or ())
-        | (_MIRRORED_HOSTS if "binance" in cores else frozenset()),
+        core_hosts=frozenset(host for cls in cores.values() for host in cls.hosts or ()),
         core_algos=frozenset(BUILTIN_ALGOS),
     )
 

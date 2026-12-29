@@ -1,7 +1,7 @@
 """``data list --all``, ``data show`` and the download of a market's dataset by its list (Spec 27
 sections 14.1, 15.4 and 15.5), through the commands, on a temporary home.
 
-Every source answer is recorded and served by ``httpx.MockTransport``: nothing opens a socket.
+The brokers are the fake vendor, served by ``httpx.MockTransport``: nothing opens a socket.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from typing import Any
 import httpx
 import polars as pl
 import pytest
+from fake_vendor import HOST, VIETNAM_HOST, Answers, serve
 from jsonschema import Draft202012Validator
 
 pytest.importorskip(
@@ -31,8 +32,6 @@ from vector_trading.services import data_cache, downloads, markets, symbol_lists
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.sources import Http
 from vector_trading.services.sources.base import USER_AGENT
-from vector_trading.services.sources.binance import BinanceSource
-from vector_trading.services.sources.dnse import DnseSource
 
 pytestmark = pytest.mark.integration
 
@@ -44,59 +43,38 @@ DAY = timedelta(days=1)
 
 
 @pytest.fixture(autouse=True)
-def no_vendor_cache(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(BinanceSource, "_info", {})
-    monkeypatch.setattr(DnseSource, "_cache", {})
+def two_brokers(monkeypatch: pytest.MonkeyPatch) -> None:
+    serve(monkeypatch, "binance", "dnse")
 
 
-class Vendors:
-    """Binance spot and DNSE as recorded: daily bars since ``BEGAN`` up to ``today``."""
+class Vendors(Answers):
+    """Binance spot and DNSE: daily bars since ``BEGAN`` up to ``today``."""
 
     def __init__(self) -> None:
+        super().__init__(bars=self.days)
         self.pairs = {"AAAUSDT": 300, "BBBUSDT": 200, "CCCUSDT": 100}
+        self.symbols = {
+            "hose?VN100": ["FPT", "ACB"],
+            "hose": ["ACB", "FPT"],
+            "hnx": ["SHS"],
+            "upcom": ["BSR"],
+        }
         self.broken = False
         self.today = TODAY
-        self.requests: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        self.requests.append(request)
-        path, query = request.url.path, request.url.params
-        if path == "/api/v3/exchangeInfo":
-            rows = [{"symbol": s, "status": "TRADING", "quoteAsset": "USDT"} for s in self.pairs]
-            return httpx.Response(200, json={"symbols": rows})
-        if path == "/api/v3/ticker/24hr":
-            rows = [{"symbol": s, "quoteVolume": str(v)} for s, v in self.pairs.items()]
-            return httpx.Response(200, json=rows)
-        if path == "/chart-api/symbols":
-            baskets = {
-                "VN100": ["FPT", "ACB"],
-                "HOSE": ["ACB", "FPT"],
-                "HNX": ["SHS"],
-                "UPCOM": ["BSR"],
-            }
-            return httpx.Response(200, json={"symbols": baskets[query["type"]]})
-        if self.broken:
+        if self.broken and request.url.path.endswith("/bars"):
+            self.requests.append(request)
             return httpx.Response(400, text="vendor says no")
-        if path == "/api/v3/klines":
-            first = datetime.fromtimestamp(int(query["startTime"]) / 1000, UTC)
-            rows = [
-                [int(d.timestamp() * 1000), "10", "11", "9", "10", "5"] for d in self._days(first)
-            ]
-            return httpx.Response(200, json=rows)
-        if path == "/chart-api/v2/ohlcs/stock":
-            stamps = [int(d.timestamp()) for d in self._days(datetime.fromtimestamp(
-                int(query["from"]), UTC))]  # fmt: skip
-            price = {key: [10.0] * len(stamps) for key in ("o", "h", "l", "c", "v")}
-            return httpx.Response(200, json={"t": stamps, **price})
-        raise AssertionError(f"unexpected request {request.url}")
+        self.symbols["spot-usdt"] = list(self.pairs)
+        self.values["spot-usdt"] = self.pairs
+        return super().__call__(request)
 
-    def _days(self, first: datetime) -> list[datetime]:
+    def days(self, symbol: str, interval: str, first: int, last: int) -> list[list[float]]:
         """The days whose bar opens at or after ``first`` and has closed."""
         count = (self.today - BEGAN).days
-        return [d for d in (BEGAN + i * DAY for i in range(count)) if d >= first]
-
-    def asked(self, path: str = "/api/v3/klines") -> list[str]:
-        return [r.url.params["symbol"] for r in self.requests if r.url.path == path]
+        opened = [int((BEGAN + i * DAY).timestamp()) * 1000 for i in range(count)]
+        return [[at, 10, 11, 9, 10, 5] for at in opened if at >= first]
 
 
 class Home:
@@ -331,11 +309,11 @@ def test_a_market_download_fetches_exactly_the_list_into_a_market_dataset(home: 
     done = home.download("binance_spot_1d")
     assert done["dataset_id"] == "binance_spot_1d" and done["skipped"] == []
     assert home.vendors.asked() == ["AAAUSDT", "BBBUSDT", "CCCUSDT"]
-    assert {r.url.host for r in home.vendors.requests} == {"data-api.binance.vision"}
+    assert {r.url.host for r in home.vendors.requests} == {HOST}
     assert {r.headers["User-Agent"] for r in home.vendors.requests} == {USER_AGENT}
     assert [r.url.path for r in home.vendors.requests][:2] == [
-        "/api/v3/exchangeInfo",
-        "/api/v3/ticker/24hr",
+        "/spot-usdt/symbols",
+        "/spot-usdt/values",
     ]
 
     meta = home.sidecar("binance_spot_1d")
@@ -383,7 +361,7 @@ def test_dnse_stock_has_one_leg_per_exchange(home: Home) -> None:
         ("hnx", ["SHS"], None),
         ("upcom", ["BSR"], None),
     ]
-    assert {r.url.host for r in home.vendors.requests} == {"api.dnse.com.vn"}
+    assert {r.url.host for r in home.vendors.requests} == {VIETNAM_HOST}
     row = home.rows()["dnse_stock_1d"]
     assert (row["market"], row["broker"], row["type"]) == (None, "dnse", "stock")
     assert [v["market"] for v in row["venues"]] == ["hnx", "hose", "upcom"]
@@ -393,7 +371,6 @@ def test_a_refresh_follows_the_list(home: Home) -> None:
     home.vendors.today = TODAY - 5 * DAY
     home.download("binance_spot_1d")
     home.vendors.pairs["DDDUSDT"] = 50
-    BinanceSource._info.clear()  # the broker's symbols are remembered for an hour
     symbol_lists.save(home.settings, "binance_spot", ["AAAUSDT", "BBBUSDT", "DDDUSDT"], home.http())
     shown = home.ok("data", "show", "binance_spot_1d")
     assert shown["missing"] == ["DDDUSDT"]
@@ -403,15 +380,15 @@ def test_a_refresh_follows_the_list(home: Home) -> None:
     home.vendors.requests.clear()
     home.ok("data", "refresh", "binance_spot_1d")
     starts = {
-        r.url.params["symbol"]: datetime.fromtimestamp(int(r.url.params["startTime"]) / 1000, UTC)
+        r.url.params["symbol"]: datetime.fromtimestamp(int(r.url.params["from"]) / 1000, UTC)
         for r in home.vendors.requests
-        if r.url.path == "/api/v3/klines"
+        if r.url.path == "/spot-usdt/bars"
     }
     assert set(starts) == {"AAAUSDT", "BBBUSDT", "DDDUSDT"}  # not the removed CCCUSDT
     assert starts["DDDUSDT"] == first - DAY  # the whole period of the dataset
     assert starts["AAAUSDT"] == starts["BBBUSDT"] == TODAY - 7 * DAY
     # no second ranking
-    assert all(r.url.path != "/api/v3/ticker/24hr" for r in home.vendors.requests)
+    assert all(r.url.path != "/spot-usdt/values" for r in home.vendors.requests)
 
     bars = home.bars("binance_spot_1d")
     ends = dict(bars.group_by("symbol").agg(pl.col("datetime").max()).iter_rows())

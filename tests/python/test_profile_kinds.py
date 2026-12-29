@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import moved_profiles
 import polars as pl
 import pytest
 import yaml
@@ -68,7 +69,8 @@ at_expiry: roll
 
 STOCK_ID = "vn_stock_example"
 FUTURE_ID = "vn30_future_roll_example"
-BUILTINS = sorted(p.stem for p in profiles.BUILTIN_DIR.glob("*.yaml"))
+#: The core's profile and the five that left it.
+BUILTINS = [*(p.stem for p in profiles.BUILTIN_DIR.glob("*.yaml")), *moved_profiles.HASHES]
 
 #: An alpha that fails when it is computed, so a refusal that comes first never shows it.
 ALPHA = """\
@@ -156,7 +158,10 @@ def test_the_example_profiles_load(text: str, kind: str) -> None:
 
 @pytest.mark.parametrize("profile_id", BUILTINS)
 def test_a_builtin_stays_spot_with_the_dictionary_it_had(profile_id: str, tmp_path: Path) -> None:
-    profile = profiles.get_profile(_settings(tmp_path), profile_id)
+    settings = _settings(tmp_path)
+    if profile_id in moved_profiles.HASHES:
+        moved_profiles.put(settings.profiles_dir, profile_id)
+    profile = profiles.get_profile(settings, profile_id)
 
     assert profile.kind == "spot"
     assert not {"kind", "settlement_days", "contract_multiplier"} & set(profile.to_dict())
@@ -503,6 +508,7 @@ def test_cli_live_run_is_refused_and_sends_nothing(home: Path) -> None:
     refused = _vth(home, *run, "--profile", FUTURE_ID, *flags)
     after_refusal = _data(_vth(home, "connectors", "orders", "fake:main", "--json"))
     # binance_perp: kind spot, with the lot the fake venue takes.
+    moved_profiles.put(home / "profiles", "binance_perp")
     sent = _vth(home, *run, "--profile", "binance_perp", *flags)
     after_spot = _data(_vth(home, "connectors", "orders", "fake:main", "--json"))
 

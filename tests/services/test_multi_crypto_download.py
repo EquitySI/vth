@@ -1,7 +1,7 @@
 """Multi-leg crypto downloads, panel names and merge rename (CDATA-02, Spec 27).
 
-Two venues with the same raw ticker: Binance (a mock transport, no network) and the offline
-synthetic source both serve ``BTCUSDT``.
+Two venues with the same raw ticker both serve ``BTCUSDT``: the fake vendor under the id ``binance``
+(a mock transport, no network) and the offline synthetic source.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from typing import Any
 import httpx
 import polars as pl
 import pytest
+from fake_vendor import FakeVendor, serve
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
@@ -33,17 +34,16 @@ from vector_trading.services import dataset_query, downloads, ohlcv
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.sources import SOURCES, Http
 from vector_trading.services.sources.base import Bar, Quote, Source, StreamBar
-from vector_trading.services.sources.binance import BinanceSource
 from vector_trading.services.sources.synthetic import SyntheticSource
 
 PANEL = ["datetime", "symbol", "open", "high", "low", "close", "volume"]
 DAY_MS = 86_400_000
-#: Every mocked Binance daily bar closes here, so its prices are easy to recognise.
+#: Every daily bar of the fake vendor closes here, so its prices are easy to recognise.
 CLOSE = {"BTCUSDT": 50_000.0, "ETHUSDT": 3_000.0}
 
 
 class Venue:
-    """A mock Binance: daily klines and the 24-hour ticker; it remembers every request."""
+    """The server of ``binance``: daily bars and quotes; it remembers every request."""
 
     def __init__(self) -> None:
         self.calls: list[httpx.URL] = []
@@ -53,9 +53,9 @@ class Venue:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.calls.append(request.url)
         params = request.url.params
-        if request.url.path.endswith("/klines"):
+        if request.url.path.endswith("/bars"):
             symbol = params["symbol"]
-            start, end = int(params["startTime"]), int(params["endTime"])
+            start, end = int(params["from"]), int(params["to"])
             end = min(end, self.until.get(symbol, end))
             price = CLOSE.get(symbol)
             rows = []
@@ -64,25 +64,20 @@ class Venue:
                 rows.append([opened, price, price + 10, price - 10, price, 5.0])
                 opened += DAY_MS
             return httpx.Response(200, json=rows)
-        if request.url.path.endswith("/ticker/24hr"):
-            wanted = json.loads(params["symbols"])
+        if request.url.path.endswith("/quotes"):
+            wanted = [s for s in params["symbols"].split(",") if s in CLOSE]
             return httpx.Response(
-                200,
-                json=[
-                    {
-                        "symbol": s,
-                        "lastPrice": str(CLOSE[s]),
-                        "priceChangePercent": "1.5",
-                        "quoteVolume": "10",
-                    }
-                    for s in wanted
-                    if s in CLOSE
-                ],
+                200, json=[{"symbol": s, "price": CLOSE[s], "change": 1.5} for s in wanted]
             )
         return httpx.Response(404, json={})
 
     def http(self, cancel: Any = None, log: Any = None) -> Http:
         return Http(httpx.MockTransport(self), cancel=cancel, log=log, sleep=lambda s: None)
+
+
+@pytest.fixture(autouse=True)
+def binance(monkeypatch: pytest.MonkeyPatch) -> type[FakeVendor]:
+    return serve(monkeypatch, "binance")["binance"]
 
 
 @pytest.fixture
@@ -374,13 +369,6 @@ def test_a_leg_with_no_data_is_skipped_by_its_name(settings: Settings, venue: Ve
     assert meta["symbols"] == ["BTC_BINANCE", "BTC_SYNTH"] and len(meta["legs"]) == 2
 
 
-def _yahoo_day(request: httpx.Request) -> httpx.Response:
-    day = int(datetime(2024, 1, 2, 14, tzinfo=UTC).timestamp())
-    quote = {"open": [10], "high": [11], "low": [9], "close": [10.5], "volume": [100]}
-    node = {"meta": {"gmtoffset": 0}, "timestamp": [day], "indicators": {"quote": [quote]}}
-    return httpx.Response(200, json={"chart": {"result": [node]}})
-
-
 def test_each_leg_is_paced_by_its_own_source_on_one_shared_client(
     settings: Settings, venue: Venue, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -394,10 +382,13 @@ def test_each_leg_is_paced_by_its_own_source_on_one_shared_client(
         now[0] += seconds
 
     def handler(request: httpx.Request) -> httpx.Response:
-        events.append(("request", request.url.host))
-        return _yahoo_day(request) if "yahoo" in request.url.host else venue(request)
+        events.append(("request", request.url.path))
+        if request.url.path == "/global/bars":  # one bar for each symbol of yahoo
+            return httpx.Response(200, json=[[1_704_153_600_000, 10, 11, 9, 10.5, 100]])
+        return venue(request)
 
     monkeypatch.setattr(http_module, "time", type("Clock", (), {"monotonic": lambda: now[0]}))
+    monkeypatch.setattr(serve(monkeypatch, "yahoo")["yahoo"], "min_delay", 0.4)
     body = {
         **two_venues(),
         "legs": [
@@ -413,7 +404,7 @@ def test_each_leg_is_paced_by_its_own_source_on_one_shared_client(
         if kind == "sleep":
             pending += value
             continue
-        waits["yahoo" if "yahoo" in value else "binance"].append(pending)
+        waits["yahoo" if value == "/global/bars" else "binance"].append(pending)
         pending = 0.0
     # the first request of each source waits for nothing, the next ones for that source's delay
     assert waits["binance"] == [0.0] + [0.12] * (len(waits["binance"]) - 1)
@@ -585,10 +576,13 @@ def test_quotes_of_a_composite_dataset_use_names_and_scales(
 
 
 def test_a_dataset_of_several_legs_is_polled_at_the_pace_of_its_slowest_source(
-    settings: Settings, venue: Venue, monkeypatch: pytest.MonkeyPatch
+    settings: Settings,
+    venue: Venue,
+    binance: type[FakeVendor],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     downloads.run_download(settings, two_venues(), http=venue.http())
-    monkeypatch.setattr(BinanceSource, "poll_seconds", lambda self, interval: 20.0)
+    monkeypatch.setattr(binance, "poll_seconds", lambda self, interval: 20.0)
     monkeypatch.setattr(SyntheticSource, "poll_seconds", lambda self, interval: 90.0)
     slept: list[float] = []
     downloads.run_live(
@@ -602,7 +596,7 @@ def test_a_dataset_of_several_legs_is_polled_at_the_pace_of_its_slowest_source(
     )
     assert sum(slept) == 90.0
     # one leg that only loads history keeps the whole dataset from a feed
-    monkeypatch.setattr(BinanceSource, "modes", ("offline",))
+    monkeypatch.setattr(binance, "modes", ("offline",))
     with pytest.raises(ConfigError, match="'binance', which only loads history"):
         downloads.check_live(settings, "venues")
 

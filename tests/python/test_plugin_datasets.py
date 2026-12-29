@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import fake_vendor
 import httpx
 import polars as pl
 import pytest
@@ -27,12 +28,11 @@ from vector_trading.extensions import contracts
 from vector_trading.services import plugin_datasets, plugin_install, sources
 from vector_trading.services.sources import Http
 from vector_trading.services.sources.base import Bar
-from vector_trading.services.sources.binance import BinanceSource
 from vector_trading.services.sources.synthetic import SyntheticSource
 
 ITEM = "equitysi/majors-1d"
 DATASET = "majors-1d"
-HOST = "https://data-api.binance.vision"
+HOST = f"https://{fake_vendor.HOST}"
 TODAY = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
 BEGAN = TODAY - timedelta(days=20)
 DAY = timedelta(days=1)
@@ -50,35 +50,21 @@ def _recipe(**change: Any) -> str:
     return json.dumps({**document, **change})
 
 
-class Vendor:
-    """Binance spot as recorded: daily bars of two pairs since ``BEGAN``."""
+class Vendor(fake_vendor.Answers):
+    """The server of ``binance``: daily bars of two pairs since ``BEGAN``."""
 
     def __init__(self) -> None:
-        self.requests: list[httpx.Request] = []
+        super().__init__({"spot-usdt": ["AAAUSDT", "BBBUSDT"]}, bars=self.days)
 
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        self.requests.append(request)
-        path, query = request.url.path, request.url.params
-        if path == "/api/v3/exchangeInfo":
-            rows = [
-                {"symbol": s, "status": "TRADING", "quoteAsset": "USDT"}
-                for s in ("AAAUSDT", "BBBUSDT")
-            ]
-            return httpx.Response(200, json={"symbols": rows})
-        if path == "/api/v3/klines":
-            first = datetime.fromtimestamp(int(query["startTime"]) / 1000, UTC)
-            days = [BEGAN + i * DAY for i in range((TODAY - BEGAN).days)]
-            rows = [
-                [int(d.timestamp() * 1000), "10", "11", "9", "10", "5"] for d in days if d >= first
-            ]
-            return httpx.Response(200, json=rows)
-        raise AssertionError(f"unexpected request {request.url}")
+    def days(self, symbol: str, interval: str, first: int, last: int) -> list[list[float]]:
+        opened = [fake_vendor.millis(BEGAN + i * DAY) for i in range((TODAY - BEGAN).days)]
+        return [[at, 10, 11, 9, 10, 5] for at in opened if at >= first]
 
 
 @pytest.fixture
 def vendor(monkeypatch: pytest.MonkeyPatch) -> Vendor:
     served = Vendor()
-    monkeypatch.setattr(BinanceSource, "_info", {})
+    fake_vendor.serve(monkeypatch, "binance")
 
     def http(cancel: Any, log: Any) -> Http:
         return Http(httpx.MockTransport(served), cancel=cancel, log=log, sleep=lambda _s: None)
@@ -132,9 +118,9 @@ def test_a_recipe_runs_the_download_job_and_makes_the_dataset(
     ("change", "problem"),
     [
         ({"hosts": ["https://other.example"]}, "hosts must be exactly the hosts"),
-        ({"hosts": [HOST, "https://fapi.binance.com"]}, "hosts must be exactly the hosts"),
+        ({"hosts": [HOST, f"https://{fake_vendor.FUTURES_HOST}"]}, "hosts must be exactly the hosts"),
         ({"requests": [{"source": "other", "market": "x", "interval": "1d",
-                        "start": "2026-01-01", "symbols": ["A"]}]}, "source must be one of dnse, binance"),
+                        "start": "2026-01-01", "symbols": ["A"]}]}, "source must be one of synthetic"),
         ({"requests": [{"source": "binance", "market": "spot-usdt", "interval": "1d",
                         "start": "2026-01-01", "symbols": ["A"]}] * 5}, "requests must be a list"),
         ({"requests": [{"source": "binance", "market": "spot-usdt", "interval": i,

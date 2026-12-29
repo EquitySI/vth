@@ -16,6 +16,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from fake_vendor import in_core
 
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.extensions.contracts import SOURCE_GROUP
@@ -31,7 +32,8 @@ from vector_trading.services.sources import (
 )
 from vector_trading.services.sources.base import Source
 
-CORE_FOUR = {"binance", "dnse", "tradingview", "yahoo"}
+#: Ids with a plugin; ``in_core`` gives the core a class for them, as it had one.
+FOUR = ("binance", "dnse", "tradingview", "yahoo")
 
 GOOD = """
 from vector_trading.extensions.contracts import Bar, Chunk, DownloadRequest, Market, Source
@@ -87,9 +89,9 @@ def test_the_group_name_is_the_one_of_the_contracts() -> None:
     assert ENTRY_POINT_GROUP == SOURCE_GROUP == "vector_trading.sources"
 
 
-def test_the_core_four_are_always_present() -> None:
-    assert set(SOURCES) >= CORE_FOUR
-    assert set(sources._CORE) >= CORE_FOUR
+def test_the_core_has_synthetic_alone() -> None:
+    assert "synthetic" in SOURCES
+    assert set(sources._CORE) == {"synthetic"}
 
 
 def test_a_fixture_package_appears_in_the_list(install: Callable[..., None]) -> None:
@@ -101,7 +103,7 @@ def test_a_fixture_package_appears_in_the_list(install: Callable[..., None]) -> 
     listed = sources._Sources(sources._CORE)
     assert "fixture-feed" not in sources._CORE
     assert "fixture-feed" in listed
-    assert set(listed) >= CORE_FOUR
+    assert set(listed) >= {"synthetic"}
     assert listed["fixture-feed"].name == "Fixture fixture-feed"
     assert "fixture-feed" in [s for s in listed]
 
@@ -114,7 +116,7 @@ def test_the_package_source_is_a_source_get_source_can_build(
     discover_sources(refresh=True)
     monkeypatch.setattr(sources, "SOURCES", listed)
     assert isinstance(get_source("fixture-feed"), Source)
-    assert {d["id"] for d in sources.describe_sources()} >= CORE_FOUR | {"fixture-feed"}
+    assert {d["id"] for d in sources.describe_sources()} >= {"synthetic", "fixture-feed"}
 
 
 def test_a_package_source_that_names_its_hosts_reaches_only_them(
@@ -266,10 +268,12 @@ def test_a_source_that_breaks_the_contract_is_reported_with_every_problem(
     assert "lower-case" in problem.error and "notes" in problem.error
 
 
-@pytest.mark.parametrize("core_id", sorted(CORE_FOUR))
+@pytest.mark.parametrize("core_id", [*FOUR, "synthetic"])
 def test_a_source_with_the_id_of_a_core_source_is_refused_and_core_keeps_its_own(
-    install: Callable[..., None], core_id: str
+    install: Callable[..., None], monkeypatch: pytest.MonkeyPatch, core_id: str
 ) -> None:
+    if core_id in FOUR:
+        in_core(monkeypatch, core_id)
     install("vth-data-clash", good(sid=core_id), "clash = vth_data_clash:FixtureSource")
     found = discover_sources(refresh=True)
     [problem] = found.problems
@@ -298,12 +302,12 @@ def test_one_broken_package_does_not_hide_the_others_nor_the_core(
     install("vth-data-one", good("One", "feed-one"), "one = vth_data_one:One")
     install("vth-data-bad", "raise ImportError('nope')\n", "bad = vth_data_bad:X")
     install("vth-data-two", good("Two", "feed-two"), "two = vth_data_two:Two")
-    install("vth-data-clash", good("Clash", "yahoo"), "clash = vth_data_clash:Clash")
+    install("vth-data-clash", good("Clash", "synthetic"), "clash = vth_data_clash:Clash")
     found = discover_sources(refresh=True)
     assert set(found.sources) == {"feed-one", "feed-two"}
     assert {p.package for p in found.problems} == {"vth-data-bad", "vth-data-clash"}
     listed = sources._Sources(sources._CORE)
-    assert CORE_FOUR | {"feed-one", "feed-two"} <= set(listed)
+    assert {"synthetic", "feed-one", "feed-two"} <= set(listed)
 
 
 def test_discovery_reads_the_group_once_per_process(
@@ -333,7 +337,7 @@ def test_importing_the_sources_never_imports_a_package_but_the_first_read_does(
         [sys.executable, "-c", script], env=env, capture_output=True, text=True, check=False
     )
     assert done.returncode == 0, done.stderr
-    assert "lazy-feed" in done.stdout and "tradingview" in done.stdout
+    assert "lazy-feed" in done.stdout and "synthetic" in done.stdout
 
 
 def test_a_package_that_returns_nothing_adds_no_source(install: Callable[..., None]) -> None:
@@ -358,8 +362,8 @@ def test_register_source_still_adds_and_replaces() -> None:
 def test_the_sources_mapping_reads_like_a_dict() -> None:
     listed = sources._Sources(sources._CORE)
     assert len(listed) == len(list(listed)) == len(listed.keys()) == len(list(listed.values()))
-    assert dict(listed.items())["yahoo"] is sources._CORE["yahoo"]
-    assert listed.get("yahoo") is sources._CORE["yahoo"]
+    assert dict(listed.items())["synthetic"] is sources._CORE["synthetic"]
+    assert listed.get("synthetic") is sources._CORE["synthetic"]
     assert listed.get("nope") is None
     assert "nope" not in listed
     with pytest.raises(KeyError):

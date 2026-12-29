@@ -11,18 +11,14 @@ from typing import Any
 
 import httpx
 import pytest
+from fake_vendor import FUTURES_HOST, HOST, VIETNAM_HOST, serve
 
 from vector_trading.cli.commands import data_markets
 from vector_trading.errors import DataError
 from vector_trading.services import updater
 from vector_trading.services.sources import Http, get_source
 from vector_trading.services.sources.base import Source
-from vector_trading.services.sources.binance import BinanceSource
-from vector_trading.services.sources.dnse import DnseSource
 from vector_trading.services.sources.http import RELEASE_CHECK_HOSTS
-
-BINANCE = frozenset({"data-api.binance.vision", "fapi.binance.com"})
-DNSE = frozenset({"api.dnse.com.vn", "datafeed-krx.dnse.com.vn"})
 
 
 class Hops:
@@ -146,15 +142,16 @@ def test_the_release_check_is_bound_to_api_github_com_only(
 @pytest.mark.parametrize(
     ("market", "hosts"),
     [
-        ("binance_spot", BINANCE),
-        ("binance_perp", BINANCE),
-        ("dnse_stock", DNSE),
-        ("dnse_futures", DNSE),
+        ("binance_spot", {HOST, FUTURES_HOST}),
+        ("binance_perp", {HOST, FUTURES_HOST}),
+        ("dnse_stock", {VIETNAM_HOST}),
+        ("dnse_futures", {VIETNAM_HOST}),
     ],
 )
 def test_the_market_client_is_bound_to_the_hosts_of_the_source_that_ranks_it(
-    market: str, hosts: frozenset[str]
+    market: str, hosts: set[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    serve(monkeypatch, "binance", "dnse")
     assert data_markets._for(Http(), market).hosts == hosts
 
 
@@ -167,24 +164,23 @@ def test_a_market_of_a_source_that_is_not_installed_reaches_no_host(
     assert data_markets._for(Http(), "binance_spot").hosts == frozenset()
 
 
-def test_binance_rank_binds_the_client_it_receives_to_its_class(
+def test_the_rank_of_a_source_binds_the_client_it_receives_to_its_class(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(BinanceSource, "_info", {})
-    ticker = "https://data-api.binance.vision/api/v3/ticker/24hr"
-    hops = Hops({ticker: "https://api.dnse.com.vn/elsewhere"})  # a host of another source
-    source = BinanceSource(Http())
+    source = serve(monkeypatch, "binance")["binance"](Http())
+    symbols = f"https://{HOST}/spot-usdt/symbols"
+    hops = Hops({symbols: "https://other.example/elsewhere"})
     received = hops.http()
     assert received.hosts is None
-    with pytest.raises(DataError, match=r"source 'binance' asked for api\.dnse\.com\.vn"):
+    with pytest.raises(DataError, match=r"source 'binance' asked for other\.example"):
         source.rank(source.market("spot-usdt"), received)
-    assert source.http.hosts == BINANCE and source.http is not received
-    assert hops.sent == ["https://data-api.binance.vision/api/v3/exchangeInfo", ticker]
+    assert source.http.hosts == {HOST, FUTURES_HOST} and source.http is not received
+    assert hops.sent == [symbols]
 
 
-def test_dnse_rank_binds_the_client_it_receives_to_its_class() -> None:
-    source = DnseSource(Http())
+def test_a_rank_that_asks_nobody_binds_the_client_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = serve(monkeypatch, "dnse")["dnse"](Http())
     received = Hops().http()
     assert [r.symbol for r in source.rank(source.market("futures"), received)]
-    assert source.http.hosts == DNSE
+    assert source.http.hosts == {VIETNAM_HOST}
     assert source.http is not received

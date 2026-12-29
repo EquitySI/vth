@@ -876,8 +876,6 @@ export const research: Readonly<Record<string, string>> = {
   "{} is invalid ({n} problem)": "{} không hợp lệ ({} vấn đề)",
   "{} is invalid ({n} problems)": "{} không hợp lệ ({} vấn đề)",
   "{} is valid": "{} hợp lệ",
-  "T+2 settlement, the {n} % tax on sales, the {n} % daily price band (up or down) and margin.": "Thanh toán T+2, thuế bán {} %, biên độ giá ngày {} % (tăng hoặc giảm) và margin.",
-  "Initial and maintenance margin, daily settlement and the {n} % price band.": "Margin ban đầu và duy trì, thanh toán hàng ngày và biên độ giá {} %.",
 
   // states the gallery does not draw
   "Total return": "Tổng lợi nhuận",
@@ -993,11 +991,6 @@ export const research: Readonly<Record<string, string>> = {
   "The file could not be checked": "Không kiểm tra được file",
   "Enter the path of a profile file, such as {}.": "Nhập đường dẫn file hồ sơ, ví dụ {}.",
   "A profile file ends in .yaml or .yml.": "File hồ sơ có đuôi .yaml hoặc .yml.",
-  "Funding payments, margin calls and liquidation, and the gap between the mark price and the last price.": "Tiền funding, margin call và thanh lý, và chênh lệch giữa mark price và giá khớp cuối.",
-  "Leverage {n} stands in for the margin requirement: a perpetual contract with no funding.": "Leverage {} thay cho yêu cầu margin: hợp đồng perpetual không có funding.",
-  "Leverage {n} stands in for the margin requirement.": "Leverage {} thay cho yêu cầu margin.",
-  "Fees are the broker commission only.": "Phí chỉ gồm hoa hồng của broker.",
-  "There is no contract multiplier: prices are downloaded scaled by {n} VND per index point, so a price is the value of one contract and a quantity is a number of contracts.": "Không có hệ số nhân hợp đồng: giá tải về đã nhân {} VND mỗi điểm chỉ số, nên giá là giá trị một hợp đồng và khối lượng là số hợp đồng.",
   "Book events": "Sự kiện của book",
   "sells of shares not yet settled were cut": "lệnh bán cổ phiếu chưa về bị cắt",
   "an opening order had no free margin": "lệnh mở không còn margin trống",

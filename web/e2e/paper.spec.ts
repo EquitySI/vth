@@ -7,7 +7,7 @@ import { cli } from "./cli";
 
 const ALPHA = "demo_momentum";
 const DATASET = "example_sim";
-const PROFILE = "binance_perp";
+const PROFILE = "sim_perp_example";
 
 test.describe.configure({ mode: "serial" });
 

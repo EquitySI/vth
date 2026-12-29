@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from vector_trading.errors import CancelledError, VectorTradingError
-from vector_trading.services import examples, examples_end
+from vector_trading.services import examples, examples_book, examples_end
 from vector_trading.services import examples_manifest as manifests
 from vector_trading.services import examples_state as states
 from vector_trading.services.job_registry import JobRegistry
@@ -249,6 +249,7 @@ class Fund:
 
     def _make_run(self, item: dict[str, Any]) -> bool:
         run = self._row("runs", item["id"])
+        examples_book.copy_profiles(self.settings, examples.PROFILE)
         if "book" in run:
             book = json.dumps(self.manifest["strategy"]["book"], separators=(",", ":"))
             data = self.vth("backtest", "--book-json", book)
@@ -569,6 +570,8 @@ def undo(
             return kept[::-1], fund.remove
 
         fund.run(step_of)
+        if fund.changed and examples._read_record(settings.home) is None:  # `generate` reads it too
+            examples_book.remove_profile(settings, examples.PROFILE)
         return "partial" if examples_end.failed(fund.state) else "undone"
 
     return _run(

@@ -14,7 +14,7 @@ const shot = async (page: Page, name: string) => {
 };
 
 const DATASET = "example_sim";
-const PROFILE = "binance_perp";
+const PROFILE = "sim_perp_example";
 const ALPHAS = ["demo_momentum", "demo_reversion"];
 const NAME = "e2e_blend";
 /** The one symbol both alphas are backtested on for the Returns view. */

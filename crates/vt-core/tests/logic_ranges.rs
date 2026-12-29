@@ -212,11 +212,16 @@ pub(crate) fn rule<S: Strategy>(
     assert!(found.is_ok(), "{}", found.unwrap_err());
 }
 
-/// The numbers of each built-in profile, by file name.
+/// The numbers of the built-in profile and of the five that left the core for their official
+/// plugins, by file name.
 fn built_in() -> Vec<(String, BTreeMap<String, f64>)> {
-    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../vector_trading/profiles");
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let mut found = Vec::new();
-    for entry in std::fs::read_dir(folder).expect("the built-in profiles") {
+    let folders = ["vector_trading/profiles", "tests/fixtures/profiles"];
+    for entry in folders
+        .iter()
+        .flat_map(|folder| std::fs::read_dir(format!("{root}/{folder}")).expect("the profiles"))
+    {
         let path = entry.expect("an entry").path();
         if path.extension().is_none_or(|e| e != "yaml") {
             continue;

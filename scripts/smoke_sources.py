@@ -2,8 +2,9 @@
 
 Usage: python scripts/smoke_sources.py [dnse|binance|yahoo|vietnam ...]
 
-With no name it runs every case of a source that is installed. ``vietnam`` is a community package
-(``vth plugins install``): while it is not installed its cases are skipped, and named, not failed.
+With no name it runs every case. Each source is a plugin: ``equitysi/dnse-market-data``,
+``equitysi/binance-market-data``, ``equitysi/yahoo-market-data`` and ``equitysi/vietnam-ssi``. While
+one that is needed is not installed the script says which command installs it and asks no vendor.
 """
 
 from __future__ import annotations
@@ -12,11 +13,9 @@ import sys
 import tempfile
 from datetime import UTC, datetime, timedelta
 
-import polars as pl
-
-from vector_trading.services import dataset_query, downloads
+from vector_trading.services import dataset_query, downloads, plugin_starter
 from vector_trading.services.settings import load_settings
-from vector_trading.services.sources import SOURCES, get_source, install_command
+from vector_trading.services.sources import SOURCES
 
 TODAY = datetime.now(UTC)
 CASES = {
@@ -142,13 +141,16 @@ CASES = {
 
 
 def main(names: list[str]) -> int:
+    wanted = names or list(CASES)
+    missing = [name for name in wanted if name not in SOURCES]
+    if missing:
+        for name in missing:
+            print(plugin_starter.sentence("dataset", name) or f"unknown data source '{name}'")
+        return len(missing)
     failures = 0
     with tempfile.TemporaryDirectory() as home:
         settings = load_settings({"VT_HOME": home}).ensure()
-        for name in names or list(CASES):
-            if name not in SOURCES:
-                print(f"SKIP {name:8} not installed: {install_command(name) or 'unknown source'}")
-                continue
+        for name in wanted:
             for label, body in CASES[name]:
                 dataset = f"{name}_{label}".replace(" ", "_")
                 try:
@@ -166,10 +168,6 @@ def main(names: list[str]) -> int:
                 except Exception as exc:  # report every case, then fail at the end
                     failures += 1
                     print(f"FAIL {name:8} {label:20} {type(exc).__name__}: {exc}")
-        for source in names or []:
-            if source in SOURCES:
-                _ = get_source(source)
-        _ = pl
     return failures
 
 

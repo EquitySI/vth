@@ -15,6 +15,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from fake_vendor import serve
 
 from vector_trading.extensions import check, check_repo, rules, scan
 from vector_trading.extensions.check_contract import own_client_findings
@@ -22,6 +23,12 @@ from vector_trading.extensions.check_contract import own_client_findings
 FIXTURES = check.FIXTURES
 IDS = [item.id for item in rules.RULES]
 _SIDE = re.compile(r"(bad|good)(?:-[a-z0-9]+(?:-[a-z0-9]+)*)?")
+
+
+@pytest.fixture(autouse=True)
+def _vendor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The source plugin of the recipes in ``check_fixtures`` is installed."""
+    serve(monkeypatch)
 
 
 def _sides(prefix: str) -> list[tuple[str, str]]:
