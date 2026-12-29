@@ -380,10 +380,10 @@ def _algo_provides(spec: PluginSpec, conform: bool) -> list[str]:
 
 
 def _source_provides(
-    dist: metadata.Distribution, entries: list[metadata.EntryPoint], proof: bool
+    dist: metadata.Distribution, entries: list[metadata.EntryPoint], as_loaded: bool
 ) -> list[str]:
     """The source ids of ``dist``. Who may take an id of the core is the loader's rule
-    (``sources.claim_problem``). ``proof``: also ask what the loader asks then, the proof of the
+    (``sources.claim_problem``). ``as_loaded``: also ask what the loader asks then, the proof of the
     install, which a stage does not have yet."""
     from vector_trading.connectors import install_proof
     from vector_trading.extensions.testing import check_source
@@ -402,7 +402,7 @@ def _source_provides(
         if cls.id in CORE_SOURCES:
             if claim_problem(cls, package) is not None:
                 raise ValueError(f"source id '{cls.id}' is already served by a built-in source")
-            if proof:
+            if as_loaded:
                 install_proof.record_origin(cls, dist)
                 unproved = _claim_problem(cls, package)
                 if unproved is not None:
@@ -424,10 +424,10 @@ def _blank(name: str, status: str = "not_installed", error: str | None = None) -
     }
 
 
-def _check_item(spec: PluginSpec, conform: bool = False, proof: bool = False) -> dict[str, Any]:
+def _check_item(spec: PluginSpec, conform: bool = False, as_loaded: bool = False) -> dict[str, Any]:
     """One item as a new process sees it: status, version, commit, provides and error.
     ``conform``: also run the conformance function of Spec 41 section 6 (a package outside the
-    catalog). ``proof``: a source that takes an id of the core over must also be proved."""
+    catalog). ``as_loaded``: a source that takes an id of the core over must also be proved."""
     item = _blank(spec.name)
     dist = _pm()._distribution(spec.name)
     if dist is None:
@@ -449,7 +449,7 @@ def _check_item(spec: PluginSpec, conform: bool = False, proof: bool = False) ->
         elif spec.kind == "execution":
             provides = _algo_provides(spec, conform)
         else:
-            provides = _source_provides(dist, entries, proof)
+            provides = _source_provides(dist, entries, as_loaded)
     except (Exception, SystemExit) as error:
         return {**item, "status": "broken", "error": _clean(f"{type(error).__name__}: {error}")}
     return {**item, "status": "ok", "provides": provides}
@@ -499,7 +499,7 @@ def child_main(argv: list[str] | None = None) -> int:
                 spec = pm.PluginSpec(
                     name, GROUP_KIND[group], group, _entry_package(entries[0].value)
                 )
-                items.append({**_check_item(spec, conform=True, proof=True), "group": group})
+                items.append({**_check_item(spec, conform=True, as_loaded=True), "group": group})
     sys.stdout.write(json.dumps(items, sort_keys=True) + "\n")
     sys.stdout.flush()
     return 0
