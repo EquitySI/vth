@@ -401,7 +401,7 @@ describe("words", () => {
   it("every text of the plugins page, the panel and the marketplace has a Vietnamese entry", async () => {
     const found = new Set<string>();
     const refreshed = fakeApi();
-    refreshed.catalog.mockResolvedValueOnce(listing([YAHOO, DNSE])).mockResolvedValue(listing([INSTALLED_YAHOO, { ...DNSE, installed: true, current: "1.2.0" }]));
+    refreshed.catalog.mockResolvedValueOnce(listing([YAHOO, { ...DNSE, installed: true, current: "1.2.0" }])).mockResolvedValue(listing([INSTALLED_YAHOO, { ...DNSE, installed: true, current: "1.2.0" }]));
     const failing = fakeApi();
     failing.catalog.mockRejectedValue(new Error("x"));
     const cases: [PluginsApi, string, string?][] = [
