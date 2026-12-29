@@ -48,6 +48,8 @@ class Discovery:
     #: The algorithms that may run, by name.
     algos: Mapping[str, ExecutionAlgo]
     problems: tuple[AlgoProblem, ...]
+    #: The healthy algorithms of official packages whose name the core still has: the core's runs.
+    beside: Mapping[str, ExecutionAlgo]
 
     def blocking(self, name: str) -> ExecutionPluginError | None:
         """Why a run of ``name``, which is not in ``algos``, is refused: the problem that has the
@@ -176,10 +178,12 @@ def read_packages() -> Discovery:
         if name_problem(name, item.package) is None
     }
     algos: dict[str, ExecutionAlgo] = {}
+    beside: dict[str, ExecutionAlgo] = {}
     owners: dict[str, str] = {}
     for name, offered in sorted(offers.items()):
         if name in BUILTIN_ALGOS:
-            continue  # the core's runs while the core has it; the official package waits beside it
+            beside[name] = cast(ExecutionAlgo, next(iter(offered.values())))
+            continue
         blocker, declared = claimed.get(name), sorted(offered)
         if blocker is None and len(declared) == 1:
             owners[name] = declared[0]
@@ -202,7 +206,7 @@ def read_packages() -> Discovery:
             problems.append(AlgoProblem(package, frozenset({name}), error, broken=False))
     plugins._packages.clear()
     plugins._packages.update(owners)
-    return Discovery(algos, tuple(problems))
+    return Discovery(algos, tuple(problems), beside)
 
 
 def discover_algos() -> dict[str, ExecutionAlgo]:

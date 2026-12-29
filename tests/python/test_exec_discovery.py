@@ -439,3 +439,17 @@ def test_vth_plugins_shows_a_broken_package_as_broken_and_its_neighbour_as_well(
     assert _algo_provides(spec, conform=True) == ["iceberg"]
     with pytest.raises(ExecutionPluginError, match=r"'abe\.alpha'"):
         _algo_provides(SimpleNamespace(name="abe-alpha"), conform=True)  # type: ignore[arg-type]
+
+
+def test_vth_plugins_shows_what_an_official_package_provides_beside_the_core(
+    packages: Packages,
+) -> None:
+    from types import SimpleNamespace
+
+    from vector_trading.services.plugin_check import _algo_provides
+
+    packages.add("equitysi.twap", whole("twap"))
+    packages.add("ann.iceberg", ICEBERG, "IcebergAlgo")
+    spec: Any = SimpleNamespace(name="equitysi.twap")
+    assert _algo_provides(spec, conform=True) == ["twap"]
+    assert list(discover_algos()) == ["iceberg"]
