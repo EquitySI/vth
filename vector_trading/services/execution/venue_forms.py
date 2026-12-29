@@ -69,6 +69,12 @@ class VenueForms:
             return TimeInForce.DAY
         return None
 
+    def stands_in(self, child: Child) -> bool:
+        """Whether a child of an earlier attempt can be a day order in place of ``GTC`` or ``IOC``:
+        its journal row holds what was sent, not what the algorithm asked for."""
+        limit_day = child.order_type is OrderType.LIMIT and child.tif is TimeInForce.DAY
+        return limit_day and not _AS_DAY.issubset(self.tifs)
+
     def send(self, child: Child, repeated: Child | None = None) -> Send | NoForm:
         """``child`` as this venue takes it, or the refusal when it does not.
 

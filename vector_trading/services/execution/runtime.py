@@ -518,6 +518,7 @@ class ExecutionRuntime:
             child = decision.child if repeated is None else repeated
             self._check_child(parent, child, slices, index)
             client_order_id = _child_id(parent.parent_id, index)
+            own_ids |= self._earlier_day_orders(parent, family, client_order_id)
             try:
                 unknown = await self._cancel_own(
                     parent, journal, attempt, at, own_ids, before_slice=True
@@ -895,6 +896,22 @@ class ExecutionRuntime:
             )
             own.pop(client_order_id, None)
         return unknown
+
+    @staticmethod
+    def _earlier_day_orders(
+        parent: ParentOrder, family: _Family, client_order_id: str
+    ) -> dict[str, bool]:
+        """The day orders of earlier attempts, for a child that is not known to be sent: an earlier
+        attempt may have skipped it and sent a later slice, which can still be open."""
+        if client_order_id in family.sent:
+            return {}
+        priced = family.priced.items()
+        ids = {
+            _child_id(parent.parent_id, n) for n, child in priced if family.forms.stands_in(child)
+        }
+        ids.discard(client_order_id)
+        family.day_orders |= ids
+        return dict.fromkeys(ids, True)
 
     async def _no_day_order_rests(
         self,
