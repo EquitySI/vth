@@ -48,6 +48,54 @@ STEP = (
 )
 ONE = "return (Slice(0, parent.window.start, parent.qty, PriceRule.MARKET, None),)"
 DONE = "return Finish('plan-complete')"
+#: Needs a closed bar in every slice of the three days before, ``start < bar end <= end`` (Spec 35
+#: section 8). It sends one step per slice and ``{rest}`` with the last one.
+BARS = """
+from datetime import timedelta
+from vector_trading.services.execution import *
+from vector_trading.services.execution.models import *
+
+
+class Algo:
+    name = "odd"
+    version = "1"
+    options_schema = {{}}
+    contract_revision = 1
+
+    def validate(self, parent, constraints):
+        {step}
+        if parent.window.interval is None:
+            raise ExecutionParam("interval", details={{"field": "interval"}})
+
+    def plan(self, parent, constraints):
+        raise ExecutionNoProfile("no bars")
+
+    def plan_with_history(self, parent, constraints, history):
+        window, step = parent.window, constraints.step_size
+        count = (window.end - window.start) // window.interval
+        for day in (1, 2, 3):
+            first = window.start - timedelta(days=day)
+            seen = {{-((first - at) // window.interval) for at, _close, _volume in history}}
+            if not seen.issuperset(range(1, count + 1)):
+                raise ExecutionNoProfile("a slice without a bar")
+        rest = parent.qty - step * (count - 1)
+        if rest <= 0:
+            raise ExecutionParam("too small", details={{"field": "qty"}})
+        parts = [step] * (count - 1) + [{rest}]
+        return tuple(
+            Slice(index, window.start + window.interval * index, part, PriceRule.MARKET, None)
+            for index, part in enumerate(parts)
+        )
+
+    def decide(self, snapshot, state):
+        slices = self.plan_with_history(state.parent, snapshot.constraints, snapshot.history)
+        if state.next_index >= len(slices):
+            return Finish("plan-complete")
+        due = slices[state.next_index]
+        if snapshot.at < due.due_at:
+            return Wait(due.due_at)
+        return Send(Child(due.index, due.qty, None, OrderType.MARKET, TimeInForce.DAY))
+"""
 
 
 def package(folder: Path, module: str, value: str = "odd_algo:Algo") -> Path:
@@ -175,6 +223,30 @@ def test_a_package_that_refuses_nearly_every_parent_is_not_proved(
     code, out = ask(capsys, algo(tmp_path, validate=refuse))
     assert code == 2
     assert "accepted only 0 of 40 parents" in out
+
+
+@pytest.mark.parametrize("seed", ["1", "2", "3"])
+def test_an_algorithm_that_needs_a_bar_in_every_slice_is_judged(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, seed: str
+) -> None:
+    entry = package(tmp_path, BARS.format(step=STEP, rest="rest"))
+    code, out = ask(capsys, entry, "--seed", seed)
+    assert (code, out) == (
+        0,
+        "holds: PKG-EXE-R1, PKG-EXE-R2, PKG-EXE-R3; broken: none; not proved: none "
+        f"(40 cases, seed {seed})\n",
+    )
+
+
+@pytest.mark.parametrize("seed", ["1", "2", "3"])
+def test_a_wrong_quantity_of_an_algorithm_that_needs_bars_is_refused(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, seed: str
+) -> None:
+    entry = package(tmp_path, BARS.format(step=STEP, rest="rest + step"))
+    code, out = ask(capsys, entry, "--seed", seed)
+    assert code == 1, out
+    assert out.startswith("PKG-EXE-R2 odd_algo.py:")
+    assert "; broken: PKG-EXE-R2; " in out
 
 
 @pytest.mark.parametrize(
