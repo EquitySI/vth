@@ -1,6 +1,7 @@
 """The rules of an account's event stream (Spec 33 section 14.12): ``EVT-R1`` an event books nothing
 and loses nothing, ``EVT-R2`` how many reads events cause, ``EVT-R3`` where a socket may open,
-``EVT-R4`` when the next connection is tried. A failure starts with the rule.
+``EVT-R4`` when the next connection is tried, ``EVT-R5`` how long a quiet connection stays. A failure
+starts with the rule.
 
 The real service, watch and fill journal run with the fake connector, a venue in memory and a clock
 the test moves. What a rule expects is worked out here from the drawn case. No test opens a socket.
@@ -366,3 +367,90 @@ def test_evt_r4_a_lost_connection_waits_and_a_refused_sign_in_waits_for_the_pers
 ) -> None:
     with _home() as home:
         _run(_r4(links, home))
+
+
+# --------------------------------------------------------------------- EVT-R5: a quiet connection
+
+
+class Quiet(NamedTuple):
+    """A signed-in connection: the pauses before each message, the seconds until each ping is
+    answered (``None``: never; those of later pings are short), and how long the test looks."""
+
+    gaps: tuple[int, ...]
+    pongs: tuple[float | None, ...]
+    seconds: int = 1000
+
+
+def _quiet(draw: Drawn) -> Quiet:
+    gaps = (1, 20, 150, 280, 299, 301, 310, 319, 322, 335, 700, 3600)
+    pongs = (0.05, 0.05, 4.5, 19, 19.9, 20.1, 21, 45, None)
+    return Quiet(
+        tuple(draw.choice(gaps) for _ in range(draw.randint(0, 6))),
+        tuple(draw.choice(pongs) for _ in range(draw.randint(0, 6))),
+    )
+
+
+def _messages(case: Quiet) -> list[float]:
+    """When the messages come: no two times of a case meet, so none of them hides another."""
+    now, times = 0, []
+    for index, gap in enumerate(case.gaps):
+        now += gap
+        times.append(now + (index + 1) / 1000)
+    return times
+
+
+def _pings(case: Quiet) -> tuple[list[float], float | None]:
+    """When a ping leaves, and when the connection is lost (``None``: it stays)."""
+    pongs, pings, heard = list(case.pongs), [], 0.0
+    messages = _messages(case)
+    end = (messages[-1] if messages else 0) + case.seconds
+    while True:
+        while messages and messages[0] < heard + 300:
+            heard = max(heard, messages.pop(0))
+        if heard + 300 > end:
+            return pings, None
+        pings.append(heard + 300)
+        after = pongs.pop(0) if pongs else 0.05
+        if after is None or after > 20:
+            return pings, pings[-1] + 20
+        heard = pings[-1] + after
+
+
+async def _r5(case: Quiet, home: str) -> None:
+    pings, lost = _pings(case)
+    messages = _messages(case)
+    async with Desk(Path(home)) as desk:
+        desk.venue.pongs = list(case.pongs)
+        desk.watch()
+        await settle()
+        assert desk.states == ["connecting", "live"]
+        socket = desk.socket
+        end = (messages[-1] if messages else 0) + case.seconds
+        for at in [at for at in messages if lost is None or at < lost]:
+            await desk.clock.advance(at - desk.clock.seconds)
+            socket.say(type="subscribed")
+        await desk.clock.advance((end if lost is None else lost - 0.01) - desk.clock.seconds)
+        times = [round(at, 3) for at, _ in socket.pings]
+        dials = len(desk.venue.dials)
+        assert dials == 1, f"EVT-R5: {dials} connections, expected 1 until {lost or end:.2f} s"
+        assert times == [round(at, 3) for at in pings], f"EVT-R5: pings {times}, expected {pings}"
+        assert desk.states[-1] == "live" and not socket.closed, "EVT-R5: the connection was closed"
+        assert all(data == b"" for _, data in socket.pings), "EVT-R5: a ping with a content"
+        if lost is not None:
+            await desk.clock.advance(0.02)
+            assert socket.closed, "EVT-R5: no pong for 20 seconds, and the connection stays"
+            assert desk.states[-1] == "waiting", f"EVT-R5: {desk.states[-1]} without a pong"
+
+
+@every(
+    drawn(_quiet),
+    Quiet((), (), 3600),
+    Quiet((), (19,)),
+    Quiet((), (21,)),
+    Quiet((310,), (19,)),
+    Quiet((310,), (None,)),
+)
+@_soon
+def test_evt_r5_a_quiet_connection_stays(case: Quiet) -> None:
+    with _home() as home:
+        _run(_r5(case, home))
