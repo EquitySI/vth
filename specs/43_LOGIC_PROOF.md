@@ -493,8 +493,8 @@ The code is `_claim_problem`, `_read_group` and `needs_login` of `services/sourc
 | `EVT-R5` | A signed-in connection is not closed for silence while the venue answers a ping within 20 seconds; without an answer it is lost |
 | `EVT-R6` | An event of the command names a part and no figure, and each part that the core read again gives one event after that read |
 
-The code is `connectors/stream.py` and the reads it asks for ([Spec 33](33_LIVE_CONNECTORS.md) section 14.12). The
-rules are tested in `tests/logic/test_stream_rules.py`.
+The code is `connectors/stream.py` with `connectors/stream_types.py` and the reads it asks for
+([Spec 33](33_LIVE_CONNECTORS.md) section 14.12). The rules are tested in `tests/logic/test_stream_rules.py`.
 
 - "The command" of EVT-R6 is `vth connectors watch`; its events are those of `watch_event`. A read counts when it
   came to its end: one that the venue turned down half-way is made again and gives one event.
