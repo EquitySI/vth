@@ -252,7 +252,7 @@ export const glossaryVi: GlossaryItem[] = [
     id: "best-bid-ask",
     term: "best-bid-ask",
     topic: "usage",
-    meaning: "Chiến lược thực thi lệnh bám sát mức giá chào mua cao nhất hoặc chào bán thấp nhất của order book (sổ lệnh).",
+    meaning: "Chiến lược thực thi lệnh bám sát mức giá chào mua cao nhất hoặc chào bán thấp nhất của order book (sổ lệnh). Nằm trong plugin equitysi/best-bid-ask.",
   },
   {
     id: "touch",
@@ -276,13 +276,13 @@ export const glossaryVi: GlossaryItem[] = [
     id: "twap",
     term: "TWAP",
     topic: "usage",
-    meaning: "Time-Weighted Average Price: Thuật toán thực thi chia đều khối lượng lệnh mẹ theo các lát cắt thời gian bằng nhau.",
+    meaning: "Time-Weighted Average Price: Thuật toán thực thi chia đều khối lượng lệnh mẹ theo các lát cắt thời gian bằng nhau. Nằm trong plugin equitysi/twap.",
   },
   {
     id: "vwap",
     term: "VWAP",
     topic: "usage",
-    meaning: "Volume-Weighted Average Price: Thuật toán thực thi chia khối lượng tỷ lệ thuận theo đường cong phân bố khối lượng lịch sử.",
+    meaning: "Volume-Weighted Average Price: Thuật toán thực thi chia khối lượng tỷ lệ thuận theo đường cong phân bố khối lượng lịch sử. Nằm trong plugin equitysi/vwap.",
   },
   {
     id: "gtc",

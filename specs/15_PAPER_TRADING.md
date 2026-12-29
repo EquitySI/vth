@@ -256,7 +256,7 @@ vth signal --alpha cs_momentum --data data/crypto_1h.parquet --profile binance_s
 vth paper start --alpha cs_momentum --profile binance_spot --feed replay:data/crypto_1h.parquet \
                 --from 2025-01-01 --speed max --cash 10000 --max-order-value 2000
 
-# Paper trading on Binance live closed bars
+# Paper trading on Binance live closed bars (the source is the plugin equitysi/binance-market-data)
 vth paper start --alpha trend_atr --profile binance_spot --feed binance:BTCUSDT,ETHUSDT,SOLUSDT \
                 --interval 1h --cash 10000 --max-order-value 2000
 ```

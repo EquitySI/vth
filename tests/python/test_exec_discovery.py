@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from exec_algos import in_core, stand_in
 
 from tests.python import test_exec_plugins as seam
 from tests.python.test_exec_plugins import CONSTRAINTS, ICEBERG, T0, TARGET, execute, parent, writes
@@ -200,7 +201,7 @@ def test_an_unknown_name_is_exec_plugin_only_while_a_package_is_broken(
     packages: Packages, home: Path
 ) -> None:
     packages.add("ann.iceberg", ICEBERG, "IcebergAlgo")
-    with pytest.raises(ExecutionParam, match="best-bid-ask, iceberg, limit"):
+    with pytest.raises(ExecutionParam, match="iceberg, limit, market"):
         get_algo("nobody")
     packages.add("abe.alpha", BROKEN["raises"])
     refused(home, "nobody", "abe.alpha")
@@ -290,12 +291,13 @@ def test_the_core_algorithm_runs_while_the_core_has_it(
     packages.add(f"equitysi.{name}", whole(name))
     packages.add(f"someone.{name}", whole(name))
     packages.add("ann.a", whole("one"))
-    assert get_algo(name) is BUILTIN_ALGOS[name]
-    assert packages.ran() == []
-    assert list(discover_algos()) == ["one"]
-    if name == "twap":
-        order = {"qty": Decimal("0.010"), "window": THREE}
-        assert sizes(home, name, **order) == ["0.003", "0.003", "0.004"]
+    with in_core(stand_in(name)):
+        assert get_algo(name) is BUILTIN_ALGOS[name]
+        assert packages.ran() == []
+        assert list(discover_algos()) == ["one"]
+        if name == "twap":
+            order = {"qty": Decimal("0.010"), "window": THREE}
+            assert sizes(home, name, **order) == ["0.003", "0.003", "0.004"]
 
 
 @pytest.mark.parametrize("other", [False, True])
@@ -309,7 +311,7 @@ def test_an_algorithm_that_left_the_core_runs_from_its_official_package_only(
     official: bool,
     other: bool,
 ) -> None:
-    monkeypatch.delitem(BUILTIN_ALGOS, name)
+    monkeypatch.delitem(BUILTIN_ALGOS, name, raising=False)
     if official:
         packages.add(f"equitysi.{name}", whole(name))
     if other:
@@ -451,5 +453,6 @@ def test_vth_plugins_shows_what_an_official_package_provides_beside_the_core(
     packages.add("equitysi.twap", whole("twap"))
     packages.add("ann.iceberg", ICEBERG, "IcebergAlgo")
     spec: Any = SimpleNamespace(name="equitysi.twap")
-    assert _algo_provides(spec, conform=True) == ["twap"]
-    assert list(discover_algos()) == ["iceberg"]
+    with in_core(stand_in("twap")):
+        assert _algo_provides(spec, conform=True) == ["twap"]
+        assert list(discover_algos()) == ["iceberg"]

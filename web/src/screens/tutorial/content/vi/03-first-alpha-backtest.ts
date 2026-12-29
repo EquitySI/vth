@@ -43,7 +43,8 @@ vth data sample
 vth data inspect data/sample_panel.parquet
 vth data show sample_panel
 
-# 3. Hoặc tải dữ liệu thực tế từ Binance Spot (market spot-usdt, khung 1 ngày)
+# 3. Hoặc tải dữ liệu thực tế từ Binance Spot (market spot-usdt, khung 1 ngày); cài plugin của nguồn dữ liệu một lần
+vth plugins install equitysi/binance-market-data
 vth data download --source binance --market spot-usdt --symbols BTCUSDT,ETHUSDT,SOLUSDT --interval 1d --id crypto_1d
 
 # 4. Đồng bộ các dataset đã tải vào kho OHLCV store tập trung

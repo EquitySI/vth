@@ -92,7 +92,7 @@ export const datasets: Readonly<Record<string, string>> = {
     "Được plugin {} thêm vào. Cài một plugin dataset sẽ thêm dataset của nó vào đây.",
   "No dataset with a symbol list is known here. Install a dataset plugin to add one.":
     "Chưa có dataset nào có danh sách symbol ở đây. Hãy cài một plugin dataset để thêm.",
-  "Built in. No plugin adds it.": "Có sẵn. Không plugin nào thêm nó.",
+  "No plugin adds this dataset. Its bars come from a data source plugin.": "Không plugin nào thêm dataset này. Dữ liệu nến của nó đến từ một plugin nguồn dữ liệu.",
   "At most {n} rows": "Tối đa {} dòng",
   "At most {n} rows, about {}": "Tối đa {} dòng, khoảng {}",
 };

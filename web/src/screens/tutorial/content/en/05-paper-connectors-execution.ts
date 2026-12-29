@@ -5,7 +5,7 @@ export const lesson05PaperConnectorsExecution: TutorialLesson = {
   order: 5,
   title: "From paper trading to an exchange: connectors, risk guards and execution algorithms",
   summary:
-    "Move safely from a backtest to paper trading and live trading: set up connectors (Binance, OKX, DNSE, SSI), the sandbox and live halves, how credentials are kept safe, the kill switch, and execution algorithms (TWAP, VWAP, best-bid-ask).",
+    "Move safely from a backtest to paper trading and live trading: set up connectors (Binance, OKX, DNSE, SSI), the sandbox and live halves, how credentials are kept safe, the kill switch, and execution algorithms (market and limit built in; TWAP, VWAP and best-bid-ask from plugins).",
   level: "intermediate",
   topic: "usage",
   readMinutes: 20,
@@ -48,7 +48,7 @@ export const lesson05PaperConnectorsExecution: TutorialLesson = {
       items: [
         "Step 1 - Backtest: simulate on static (closed) historical data. It checks the mathematical logic and the statistics.",
         "Step 2 - Paper trading: run the strategy on a real-time feed, make signals and place virtual orders (mock fills) with the delay and the order book of the real exchange, without real money.",
-        "Step 3 - Live execution: connect a real exchange account through a connector with risk guards, and use order-splitting algorithms (TWAP, VWAP, best-bid-ask) to lower the cost of execution.",
+        "Step 3 - Live execution: connect a real exchange account through a connector with risk guards, send plain market and limit orders, and use an order-splitting algorithm from a plugin (TWAP, VWAP, best-bid-ask) to lower the cost of execution.",
       ],
     },
     {
@@ -66,7 +66,8 @@ export const lesson05PaperConnectorsExecution: TutorialLesson = {
       code: `# Start a paper session on a dataset kept up to date by 'vth data live' (--max-order-value is required)
 vth paper start --alpha sample_momentum --feed dataset:crypto_1d:follow --profile binance_spot --initial-cash 10000 --max-order-value 2000
 
-# Or start straight on a live feed from a data source (live:SOURCE:MARKET:SYMBOLS[:INTERVAL])
+# Or start straight on a live feed from a data source (live:SOURCE:MARKET:SYMBOLS[:INTERVAL]);
+# binance is in the plugin equitysi/binance-market-data
 vth paper start --alpha sample_momentum --feed live:binance:spot-usdt:BTCUSDT,ETHUSDT:1m --profile binance_spot --initial-cash 10000 --max-order-value 2000
 
 # Check the state of the paper session
@@ -169,31 +170,31 @@ vth connectors resume binance:main`,
     },
     {
       kind: "paragraph",
-      text: "When you trade a large size, sending one parent order to the market would crush the order book and cause huge slippage. The vth exec run command splits the parent order into child slices with a smart algorithm:",
+      text: "When you trade a large size, sending one parent order to the market would crush the order book and cause huge slippage. The vth exec run command takes the parent order and an algorithm. market and limit are built in and send one order; the other three split the parent order into child slices, and each is in a plugin that you install once:",
     },
     {
       kind: "bullets",
       items: [
         "market: fill the whole size at once at the market price.",
         "limit: place a limit order at a price you set, on the grid of the tick size.",
-        "best-bid-ask: stay at the best bid or the best ask. It has two modes: touch join (a passive order that waits in the queue, with the GTC - Good 'Til Cancelled - time in force) or touch take (actively crossing the spread to hit the other side, with the IOC - Immediate Or Cancel - time in force).",
-        "TWAP (Time-Weighted Average Price): split the size to buy or sell into equal slices of time (for example one slice every 5 minutes) to smooth the market impact.",
-        "VWAP (Volume-Weighted Average Price): spread the size along the historical volume profile of the day, buying more in the hours with deep liquidity and less when liquidity is thin.",
+        "best-bid-ask (plugin equitysi/best-bid-ask): stay at the best bid or the best ask. It has two modes: touch join (a passive order that waits in the queue, with the GTC - Good 'Til Cancelled - time in force) or touch take (actively crossing the spread to hit the other side, with the IOC - Immediate Or Cancel - time in force).",
+        "twap (plugin equitysi/twap), Time-Weighted Average Price: split the size to buy or sell into equal slices of time (for example one slice every 5 minutes) to smooth the market impact.",
+        "vwap (plugin equitysi/vwap), Volume-Weighted Average Price: spread the size along the historical volume profile of the day, buying more in the hours with deep liquidity and less when liquidity is thin.",
       ],
     },
     {
       kind: "code",
       language: "bash",
-      title: "Running a TWAP: a dry run before sending live orders",
+      title: "A limit order: a dry run before sending a live order",
       code: `# Step 1: run a simulation first (dry-run is the safe default)
-# It plans each slice in detail without sending any order to the exchange
+# It plans the order in detail without sending anything to the exchange
 vth exec run --account binance:main \\
   --symbol BTCUSDT \\
   --side buy \\
   --qty 0.5 \\
-  --algo twap \\
+  --algo limit \\
+  --limit-price 90000 \\
   --window 2026-11-25T12:00:00Z/2026-11-25T14:00:00Z \\
-  --interval 5m \\
   --dry-run
 
 # Step 2: run it for real on the live exchange with the --live flag
@@ -201,10 +202,27 @@ vth exec run --account binance:main \\
   --symbol BTCUSDT \\
   --side buy \\
   --qty 0.5 \\
+  --algo limit \\
+  --limit-price 90000 \\
+  --window 2026-11-25T12:00:00Z/2026-11-25T14:00:00Z \\
+  --live`,
+    },
+    {
+      kind: "code",
+      language: "bash",
+      title: "Running a TWAP: install its plugin, then a dry run",
+      code: `# twap is not built in: install its plugin once
+vth plugins install equitysi/twap
+
+# Equal slices, one every 5 minutes; add --live when the plan is right
+vth exec run --account binance:main \\
+  --symbol BTCUSDT \\
+  --side buy \\
+  --qty 0.5 \\
   --algo twap \\
   --window 2026-11-25T12:00:00Z/2026-11-25T14:00:00Z \\
   --interval 5m \\
-  --live`,
+  --dry-run`,
     },
     {
       kind: "table",
@@ -232,15 +250,15 @@ vth exec run --account binance:main \\
         },
         {
           term: "TWAP",
-          meaning: "An execution algorithm that averages over time, splitting the size evenly across regular intervals.",
+          meaning: "An execution algorithm that averages over time, splitting the size evenly across regular intervals. In the plugin equitysi/twap.",
         },
         {
           term: "VWAP",
-          meaning: "An execution algorithm that follows the curve of the market's historical trading volume.",
+          meaning: "An execution algorithm that follows the curve of the market's historical trading volume. In the plugin equitysi/vwap.",
         },
         {
           term: "best-bid-ask",
-          meaning: "An execution strategy that stays at the highest bid or the lowest ask of the order book.",
+          meaning: "An execution strategy that stays at the highest bid or the lowest ask of the order book. In the plugin equitysi/best-bid-ask.",
         },
         {
           term: "join",

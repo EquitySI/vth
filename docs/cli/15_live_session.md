@@ -42,9 +42,11 @@ account. They hold for every order, also for those of a session:
 vth connectors enable binance-demo:main --max-order-value 1000 --caps-currency USDT   # exit 1: CONNECTOR_CONFIG
 ```
 
-**2. The dataset.** Download it, then follow it, so that new bars arrive:
+**2. The dataset.** Install the plugin of its source, download it, then follow it, so that new bars
+arrive:
 
 ```text
+vth plugins install equitysi/binance-market-data
 vth data download --id btc_1h --source binance --market spot-usdt --symbols BTCUSDT --interval 1h
 ```
 

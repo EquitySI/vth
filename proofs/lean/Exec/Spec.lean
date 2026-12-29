@@ -65,8 +65,8 @@ def EXE_R5 : Rule WorkCase where
   applies c := Sound c
   holds c := Largest c (largestWorkableN c)
 
-/-- EXE-R6: EXE-R4 for every parent `twap` plans, and each slice is the largest whole number of steps that fits `n` times,
-with the remainder on the last. The last part is what `twap` must do: it plans whenever such a slice clears the minimum. -/
+/-- EXE-R6: EXE-R4 for every parent that `standard_slices` slices, and each slice is the largest whole number of steps that fits `n` times,
+with the remainder on the last. The last part is what it must do: it plans whenever such a slice clears the minimum. -/
 def EXE_R6 : Rule TwapCase where
   applies c := 0 < c.step ∧ 0 < c.qty ∧ 0 < c.interval ∧ c.start < c.stop
   holds c :=

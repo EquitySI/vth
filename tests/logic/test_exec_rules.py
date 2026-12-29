@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from exec_algos import SAVED_NAMES, in_core, stand_in
 
 from logic import saved
 from logic.every import drawn, every
@@ -31,7 +32,7 @@ from logic.exec_adapter import (
 )
 from logic.exec_cases import child_case, plan_case, twap_case, workable_case
 from vector_trading.connectors.models import Constraints, OrderType, Quote, TimeInForce
-from vector_trading.services.execution.algos import BUILTIN_ALGOS, history_planner
+from vector_trading.services.execution.algos import history_planner
 from vector_trading.services.execution.errors import (
     ExecutionError,
     ExecutionParam,
@@ -281,7 +282,7 @@ def sessions(case: Case) -> tuple[tuple[datetime, Decimal, Decimal], ...]:
 
 
 def builtin_case(rng: Any) -> Case:
-    return twap_case(rng) | {"algo": rng.choice(sorted(BUILTIN_ALGOS))}
+    return twap_case(rng) | {"algo": rng.choice(SAVED_NAMES)}
 
 
 TEN = PLACES | {"kind": "twap", "step": 10, "min_qty": 10, "min_notional": 0, "tick": 1}
@@ -296,16 +297,17 @@ def rows(slices: Sequence[Slice], case: Case) -> list[list[int | None]]:
     ]
 
 
-@every(drawn(builtin_case), TEN, TEN | {"qty": 105}, *(TEN | {"algo": n} for n in BUILTIN_ALGOS))
+@every(drawn(builtin_case), TEN, TEN | {"qty": 105}, *(TEN | {"algo": n} for n in SAVED_NAMES))
 def test_exe_r6_every_built_in_plan_describes_its_parent(case: Case) -> None:
-    algo, bars = BUILTIN_ALGOS[case["algo"]], ()
+    algo, bars = stand_in(case["algo"]), ()
     planner = history_planner(algo)
     if planner is not None and case["stop"] - case["start"] >= case["interval"]:
         bars = sessions(case)
     parent, constraints = parent_of(case, algo.name), constraints_of(case)
     refused = None
     try:
-        planned(parent, constraints, bars)
+        with in_core(algo):
+            planned(parent, constraints, bars)
     except ExecutionError as error:
         refused = error.code
     if case["qty"] % case["step"]:
@@ -339,7 +341,7 @@ def test_exe_r6_twap_sends_what_it_planned(case: Case) -> None:
     """The plan and the decisions are worked out apart, so the walk compares them."""
     if answer(case)["outcome"] != "twap planned":
         return
-    algo, parent, constraints = BUILTIN_ALGOS["twap"], parent_of(case, "twap"), constraints_of(case)
+    algo, parent, constraints = stand_in("twap"), parent_of(case, "twap"), constraints_of(case)
     slices = algo.plan(parent, constraints)
     price = number(case["limit"] or 1, case["p"])
     moments = [at(case["start"] - 1), *(item.due_at for item in slices), parent.window.end]

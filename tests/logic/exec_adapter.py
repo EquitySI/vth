@@ -15,11 +15,12 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from exec_algos import stand_in
+
 import vector_trading
 from vector_trading.connectors.models import Constraints, OrderType, TimeInForce
 from vector_trading.extensions.logic.execution import Reply, judge_decision, judge_plan
 from vector_trading.services.execution import plugins, runtime
-from vector_trading.services.execution.algos.twap import TwapAlgo
 from vector_trading.services.execution.errors import (
     ExecutionError,
     ExecutionParam,
@@ -250,7 +251,7 @@ def workable(case: Case) -> Answer:
 
 
 def twap(case: Case) -> Answer:
-    parent, constraints, algo = parent_of(case, "twap"), constraints_of(case), TwapAlgo()
+    parent, constraints, algo = parent_of(case, "twap"), constraints_of(case), stand_in("twap")
     try:
         algo.validate(parent, constraints)
         slices = algo.plan(parent, constraints)

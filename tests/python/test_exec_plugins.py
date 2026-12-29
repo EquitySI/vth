@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from exec_algos import TEST_ALGOS, in_core
 
 from vector_trading.connectors.credentials import MemoryStore
 from vector_trading.connectors.fake import FakeConnector
@@ -234,7 +235,7 @@ def test_a_fixture_package_loads_in_each_entry_point_shape(
     assert list(found) == ["xp-halves"]
     assert found["xp-halves"].version == "1.0.0"
     assert plugins.algo_package("xp-halves") == "xp_good"
-    assert plugins.algo_package("twap") == "builtin"
+    assert plugins.algo_package("market") == "builtin"
     assert get_algo("xp-halves").name == "xp-halves"
 
 
@@ -537,10 +538,11 @@ def test_a_built_in_run_imports_no_package(monkeypatch: pytest.MonkeyPatch, tmp_
         raise AssertionError("a built-in run read the entry points")
 
     monkeypatch.setattr(plugins, "_entry_points", forbidden)
-    for name in ("market", "limit", "best-bid-ask", "twap", "vwap"):
-        assert get_algo(name).name == name
-    order = parent("twap", window=Window(T0, T0 + timedelta(minutes=30), timedelta(minutes=15)))
-    report, _service = execute(tmp_path, order)
+    with in_core(*TEST_ALGOS):
+        for name in ("market", "limit", *(algo.name for algo in TEST_ALGOS)):
+            assert get_algo(name).name == name
+        window = Window(T0, T0 + timedelta(minutes=30), timedelta(minutes=15))
+        report, _service = execute(tmp_path, parent("even-slices", window=window))
     assert report["state"] == "PLANNED"
 
 
@@ -552,7 +554,7 @@ def test_an_unknown_name_lists_built_in_and_installed_algorithms(
         get_algo("nope")
     message = str(caught.value)
     assert "is not built in or installed" in message
-    assert "best-bid-ask, limit, market, twap, vwap, xp-halves" in message
+    assert ": limit, market, xp-halves." in message
     assert caught.value.details == {"field": "algo", "value": "nope"}
 
 

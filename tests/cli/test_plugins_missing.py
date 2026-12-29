@@ -170,7 +170,7 @@ def _states(data: dict[str, Any]) -> dict[str, str]:
 def test_missing_asks_once_and_installs_only_what_the_home_uses(
     shelf: packages.World, vth: Vth, tmp_path: Path
 ) -> None:
-    _asks(tmp_path / "home", "pkgfix-three", "pkgfix-nowhere", "twap")
+    _asks(tmp_path / "home", "pkgfix-three", "pkgfix-nowhere", "market")
     _account(tmp_path / "home", "pkgfixture", Environment.LIVE)
     code, document, shown = vth("plugins", "install", "--missing", input="y\n")
     assert code == 0, [i["error"] for i in document["data"]["items"]]
@@ -456,7 +456,7 @@ def test_a_run_with_a_missing_algorithm_sends_nothing(
     monkeypatch.setattr(plugin_starter, "listed", lambda plugin: True)
     from vector_trading.services.execution.algos import BUILTIN_ALGOS
 
-    monkeypatch.delitem(BUILTIN_ALGOS, "twap")
+    monkeypatch.delitem(BUILTIN_ALGOS, "twap", raising=False)
     home = tmp_path / "home"
     load_settings({"VT_HOME": str(home)}).ensure()
     FileStore(home / "connectors").save(stored_account("double", Environment.SANDBOX))

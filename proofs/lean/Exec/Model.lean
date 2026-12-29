@@ -180,7 +180,7 @@ def leastLots (c : WorkCase) : Int :=
 /-- `plan.py:largest_workable_n`: how many times the smallest slice fits. -/
 def largestWorkableN (c : WorkCase) : Int := max 0 (min c.n (c.qty / (leastLots c * c.step)))
 
-/-! ## The plan of `twap` -/
+/-! ## The plan of an algorithm that calls `standard_slices` -/
 
 structure TwapCase where
   qty : Int
@@ -207,7 +207,8 @@ def sliceUp (c : TwapCase) (each : Int) : Nat → Int → Int → List Slice
     ⟨index, c.start + c.interval * index, qty, if c.limit.isSome then .limit else .market, c.limit⟩
       :: sliceUp c each left (index + 1) (allocated + qty)
 
-/-- `algos/twap.py`: `validate`, then `plan`, then the `validate_plan` of `runtime.py:run`. -/
+/-- What such an algorithm (`twap` in its plugin) makes of a parent: `check_parent` and `grid`, then `standard_slices`, then the
+`validate_plan` of `runtime.py:run`. -/
 def twap (c : TwapCase) : TwapPlan :=
   match checkParent c.qty c.step c.tick c.limit with
   | some why => .refused why

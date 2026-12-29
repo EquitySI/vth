@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
+from exec_algos import FollowTouch, in_core
 from venue_double import KeyedVenue
 
 from vector_trading.connectors.contract import ConnectorContract
@@ -475,12 +476,13 @@ async def test_a_cached_touch_older_than_the_budget_is_stale(tmp_path: Path) -> 
         qty=Decimal("0.3"),
         limit_price=None,
         window=Window(T0, T0 + timedelta(minutes=5), timedelta(minutes=5)),
-        algo="best-bid-ask",
+        algo="follow-touch",
         options={"touch": "join"},
     )
-    report = await ExecutionRuntime(
-        service, core, clock, clock.sleep_until, tmp_path, max_quote_age_seconds=5
-    ).run(order, dry_run=False)
+    with in_core(FollowTouch()):
+        report = await ExecutionRuntime(
+            service, core, clock, clock.sleep_until, tmp_path, max_quote_age_seconds=5
+        ).run(order, dry_run=False)
     assert report["state"] == "STOPPED"
     assert report["errors"][0]["code"] == "EXEC_NO_QUOTE"
     assert report["errors"][0]["details"]["reason"] == "stale"

@@ -26,7 +26,7 @@ __all__ = [
 #: The execution algorithm contract this core implements (Spec 35 section 12).
 EXEC_CONTRACT_REVISION = 1
 
-#: The optional planner for algorithms whose slices depend on prior-session volume (VWAP).
+#: The optional planner for algorithms whose slices depend on the volume of prior sessions.
 HistoryPlanner = Callable[[ParentOrder, Constraints, History], tuple[Slice, ...]]
 
 
