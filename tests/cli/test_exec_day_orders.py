@@ -87,15 +87,15 @@ class Desk:
         self.home.mkdir()
         self.book, self.wire = folder / "book.json", folder / "wire"
         self.paths = write_site(folder / "site", self.book, self.wire, "dnse-sandbox", bare=True)
-        self.start = datetime.now(UTC).replace(microsecond=0)
-        self.clock = DeskClock(folder)
-        self.clock.set(self.start)
         add = ("connectors", "add", "dnse-sandbox", "--account", "main", "--env", "sandbox")
         self.ok(*add, "--fields-file", "-", input=json.dumps(CREDENTIALS))
         assert self.vth("connectors", "auth", KEY, "--json").returncode == 6  # it asks for the code
         self.ok("connectors", "auth", KEY, "--fields-file", "-", input=json.dumps(ANSWER))
         cap = ("--max-order-value", "10000000", "--caps-currency", "VND")
         self.ok("connectors", "enable", KEY, *cap)
+        # A whole second after the sign-in, whose session is good from then on.
+        self.start = datetime.now(UTC).replace(microsecond=0) + timedelta(seconds=1)
+        DeskClock(folder).set(self.start)
 
     def vth(self, *args: str, input: str = "") -> subprocess.CompletedProcess[str]:
         """One command in a process of its own."""

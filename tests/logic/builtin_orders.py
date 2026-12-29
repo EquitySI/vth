@@ -33,7 +33,13 @@ from exec_algos import SAVED_NAMES, in_core, stand_in
 
 from logic.exec_adapter import SYMBOL, at, constraints_of, number, parent_of, units
 from logic.exec_cases import Case, Draws, often, twap_case
-from vector_trading.connectors.models import Constraints, OrderRequest, Quote
+from vector_trading.connectors.models import (
+    Constraints,
+    OrderRequest,
+    OrderType,
+    Quote,
+    TimeInForce,
+)
 from vector_trading.services.execution import runtime
 from vector_trading.services.execution.errors import ExecutionError
 from vector_trading.services.execution.models import (
@@ -185,6 +191,9 @@ class Venue:
 
     def supports_quote(self, target: str) -> bool:
         return True
+
+    def order_forms(self, target: str) -> tuple[Any, Any]:
+        return tuple(OrderType), tuple(TimeInForce)
 
 
 class Watched:

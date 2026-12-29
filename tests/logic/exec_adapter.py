@@ -176,6 +176,13 @@ class Source:
         return self._bars
 
 
+class Declared:
+    """All of the service that a plan reads: the venue takes every order."""
+
+    def order_forms(self, target: str) -> tuple[Any, Any]:
+        return tuple(OrderType), tuple(TimeInForce)
+
+
 @contextmanager
 def installed(algo: Any) -> Iterator[None]:
     """``algo`` as the one installed algorithm of the package ``community``."""
@@ -188,8 +195,8 @@ def installed(algo: Any) -> Iterator[None]:
 
 def planned(parent: ParentOrder, constraints: Constraints, bars: History = ()) -> None:
     """``ExecutionRuntime.run`` up to the plan row: returns when the plan is accepted, and raises what
-    the runtime raises when it is refused. Nothing is written and nothing sent: there is no service,
-    and the clock, which is read for the plan row, ends the run."""
+    the runtime raises when it is refused. Nothing is written and nothing sent: the service only says
+    what its venue takes, and the clock, which is read for the plan row, ends the run."""
 
     def clock() -> datetime:
         raise Accepted
@@ -198,7 +205,7 @@ def planned(parent: ParentOrder, constraints: Constraints, bars: History = ()) -
         raise AssertionError("the runtime slept before its plan")
 
     home = Path("/nonexistent/vth-logic")
-    run = ExecutionRuntime(None, Source(constraints, bars), clock, sleep, home).run(parent)
+    run = ExecutionRuntime(Declared(), Source(constraints, bars), clock, sleep, home).run(parent)
     try:
         run.send(None)
     except Accepted:

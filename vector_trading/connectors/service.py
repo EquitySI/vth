@@ -162,6 +162,7 @@ from vector_trading.connectors.models import (
     OrderState,
     OrderType,
     Quote,
+    TimeInForce,
 )
 from vector_trading.connectors.order_session import require_order_session
 from vector_trading.connectors.reconcile_text import RECONCILE_WITH
@@ -1777,6 +1778,16 @@ class ConnectorService:
             listed = await self._venue(connector.instruments())
         return [item.to_dict() for item in sorted(listed, key=lambda item: item.symbol)]
 
+    async def instrument(self, target: str, symbol: str) -> dict[str, Any]:
+        """One instrument of ``<connector>:<account>``, for a venue with or without a list of them.
+
+        As with ``instruments`` it needs no sign-in and writes no audit row. An unknown symbol keeps
+        the connector's error; an answer for another symbol is a config error.
+        """
+        document = self._document(AccountRef.parse(target))
+        connector = await self._connector(document)
+        return (await self._instrument_of(connector, document.connector, symbol)).to_dict()
+
     async def open_orders(self, target: str) -> list[dict[str, Any]]:
         """Orders still open at the venue, in the connector's deterministic order."""
         ref = AccountRef.parse(target)
@@ -1910,8 +1921,9 @@ class ConnectorService:
 
         It is allowed while the account is halted: the halt file stops submits, not reads. A
         connector whose ``supports_quote`` is false is never asked; the answer is ``None`` and the
-        executor refuses with ``EXEC_NO_QUOTE``. A venue error keeps its own code, and a connector
-        that answers with something other than ``Quote`` is a config error.
+        executor refuses with ``EXEC_NO_QUOTE``. So it is for a sandbox that reports a gap for the
+        symbol (Spec 33 section 5.8). A venue error keeps its own code, and a connector that answers
+        with something other than ``Quote`` is a config error.
 
         ``at`` is the snapshot reading the caller is building. It is passed to the connector:
         a fresh touch is stamped at that reading, while a cached or venue-timestamped touch
@@ -1923,7 +1935,21 @@ class ConnectorService:
         if not cls.capabilities.supports_quote:
             return None
         connector, _ = await self._authenticated(ref)
+        if await self._market_gap(connector, document, symbol) is not None:
+            return None
         return await self._read_touch(connector, document.connector, symbol, at)
+
+    async def _market_gap(
+        self, connector: Connector, document: AccountDocument, symbol: str
+    ) -> MarketGap | None:
+        """What a ``SANDBOX`` account's connector says of a symbol without market data; no other
+        account is asked (Spec 33 section 5.8). A read that fails keeps its error."""
+        return (
+            await self._venue(connector.market_gap(symbol))
+            if document.environment is Environment.SANDBOX
+            and isinstance(connector, MayLackMarketData)
+            else None
+        )
 
     async def _read_touch(
         self, connector: Connector, connector_id: str, symbol: str, at: datetime | None
@@ -1946,6 +1972,14 @@ class ConnectorService:
         document = self._document(ref)
         cls = self._connector_class(document.connector, document.environment)
         return bool(cls.capabilities.supports_quote)
+
+    def order_forms(self, target: str) -> tuple[tuple[OrderType, ...], tuple[TimeInForce, ...]]:
+        """The order types and the times in force that the account's connector declares; no session
+        and no venue call."""
+        ref = AccountRef.parse(target)
+        document = self._document(ref)
+        capabilities = self._connector_class(document.connector, document.environment).capabilities
+        return capabilities.order_types, capabilities.tifs
 
     # ------------------------------------------------------------------ doctor
 
@@ -2336,12 +2370,7 @@ class ConnectorService:
                 f"{request.symbol} is quoted in {quoted_in}; the caps are in {currency}",
                 _other_currency(request, quoted_in, currency),
             )
-        gap = (
-            await self._venue(connector.market_gap(request.symbol))
-            if document.environment is Environment.SANDBOX
-            and isinstance(connector, MayLackMarketData)
-            else None
-        )
+        gap = await self._market_gap(connector, document, request.symbol)
         if gap is not None and not gap.band_known:
             check("price_band", True, f"price band not checked: {gap.reason}")
         quote: Quote | None = None
@@ -2544,10 +2573,14 @@ class ConnectorService:
             check("venue_rules", True, "the connector would send the order", None)
 
     async def _quote_currency(self, connector: Connector, connector_id: str, symbol: str) -> str:
-        """The quote currency of ``symbol`` from ``connector.instrument``.
+        """The quote currency of ``symbol``, the symbol the constraints named."""
+        return (await self._instrument_of(connector, connector_id, symbol)).quote
 
-        A venue error keeps its code. An answer that is not an ``Instrument`` of ``symbol`` (the
-        symbol the constraints named) is a config error: nothing is sent on a guess.
+    async def _instrument_of(
+        self, connector: Connector, connector_id: str, symbol: str
+    ) -> Instrument:
+        """``connector.instrument(symbol)``. A venue error keeps its code. An answer that is not an
+        ``Instrument`` of ``symbol`` is a config error: nothing is sent on a guess.
         """
         answer = await self._venue(connector.instrument(symbol))
         if not isinstance(answer, Instrument) or answer.symbol != symbol:
@@ -2557,7 +2590,7 @@ class ConnectorService:
                 f"the Instrument of {symbol}. Fix the connector. Nothing was sent.",
                 field="instrument",
             )
-        return answer.quote
+        return answer
 
     def _check_caps(
         self,

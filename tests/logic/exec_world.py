@@ -480,6 +480,9 @@ class Ports:
     def supports_quote(self, target: str) -> bool:
         return True
 
+    def order_forms(self, target: str) -> tuple[Any, Any]:
+        return tuple(OrderType), tuple(TimeInForce)
+
     def halted(self, target: str) -> bool:
         moment = self.world.moment("halted")
         self.world.log("look", halted=self.book.halted)

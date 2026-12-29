@@ -40,11 +40,13 @@ from vector_trading.services.execution import (
     ExecutionError,
     ExecutionRuntime,
     ExecutionUnfilled,
+    OrderType,
     ParentOrder,
     Refuse,
     Send,
     Side,
     Snapshot,
+    TimeInForce,
     Wait,
     Window,
     content_hash,
@@ -247,6 +249,9 @@ class Service:
 
     def supports_quote(self, target: str) -> bool:
         return True
+
+    def order_forms(self, target: str) -> tuple[Any, Any]:
+        return tuple(OrderType), tuple(TimeInForce)
 
 
 # ---------------------------------------------------------------------- the answer to an order

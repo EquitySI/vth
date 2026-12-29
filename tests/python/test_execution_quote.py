@@ -358,18 +358,16 @@ async def test_the_core_source_uses_a_fresh_mid_and_a_bar_close_otherwise(
     )
 
     class StubService:
-        async def instruments(self, target: str) -> list[dict[str, Any]]:
+        async def instrument(self, target: str, symbol: str) -> dict[str, Any]:
             del target
-            return [
-                {
-                    "symbol": "BTCUSDT",
-                    "tick_size": "0.01",
-                    "step_size": "0.001",
-                    "min_qty": "0.001",
-                    "max_qty": "1000",
-                    "min_notional": "10",
-                }
-            ]
+            return {
+                "symbol": symbol,
+                "tick_size": "0.01",
+                "step_size": "0.001",
+                "min_qty": "0.001",
+                "max_qty": "1000",
+                "min_notional": "10",
+            }
 
         async def quote(
             self, target: str, symbol: str, *, at: datetime | None = None
