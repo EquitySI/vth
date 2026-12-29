@@ -5,7 +5,7 @@
 | **Status** | Ready. Market facts in section 5 must be verified before release (task `PRF-08`). |
 | **Milestone** | M1 |
 | **Owner lane** | PRF |
-| **Code** | Rust: `crates/vt-core/src/{profile,calendar,rules}.rs` (rules and validation); Python over `_core`: `vector_trading/services/profiles.py` (YAML, `extends`, directories, kinds), `vector_trading/profiles/*.yaml` (built-ins, shipped as files), `vector_trading/cli/commands/profiles.py` (the `profiles` commands) |
+| **Code** | Rust: `crates/vt-core/src/{profile,calendar,rules}.rs` (rules and validation); Python over `_core`: `vector_trading/services/profiles.py` (YAML, `extends`, directories, kinds), `vector_trading/profiles/*.yaml` (the built-in, shipped as a file), `vector_trading/cli/commands/profiles.py` (the `profiles` commands) |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md) |
 | **Scope decision** | [D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md): simulation and paper trading only. [D-113](24_DECISIONS_AND_OPEN_QUESTIONS.md) amends it: settlement, a sell tax, margin and contract multipliers belong to the `stock` and `future` kinds, in backtests only. No price-limit rules. |
 
@@ -17,8 +17,9 @@ A **market profile** describes the trading rules of one venue that the simulatio
 trade can be, what it costs, whether short positions are allowed, and when bars exist. The engine
 reads these rules. It contains no venue-specific `if` statements.
 
-Version 1 ships six built-in profiles (section 5) and supports **custom profiles** written as YAML
-files. Every built-in profile is of kind `spot`: instant settlement, no margin, no multiplier.
+The core ships one built-in profile, `binance_spot`, the default (section 5), and supports **custom
+profiles** written as YAML files. Five more are official plugins (section 5.0). All six are of kind
+`spot`: instant settlement, no margin, no multiplier.
 
 Settlement, margin and contract multipliers are modelled for the `stock` and `future` kinds
 (section 2.6), in backtests only ([D-113](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Their profiles load,
@@ -185,11 +186,35 @@ For a custom profile with sessions such as `["09:00-11:30", "13:00-15:00"]` and 
 `daily_bar_end` is the close of the last session (15:00 local converted to UTC), and weekends are
 skipped by `next_trading_day`.
 
-## 5. Built-in profiles
+## 5. The built-in profile and the official plugins
 
 Shipped as YAML in `vector_trading/profiles/`; every `*.yaml` file there is a built-in profile, named
-by its file name. The files of the five profiles other than `binance_spot` also state in a header
-comment what they do not model, besides the list in section 1.
+by its file name. `binance_spot` is the only one.
+
+### 5.0 The profiles that left the core (CCR-07-2, FINAL-5514)
+
+`profiles.MOVED_PROFILES` gives each of the other five ids the catalog id of its official plugin. The
+plugin holds the same setup, so the id, the content and the `profile_hash` are those the core had: a
+saved run, a strategy version and a report do not change.
+
+| `market_id` | Plugin | First 16 digits of the `profile_hash` |
+|---|---|---|
+| `binance_perp` | `equitysi/binance-perp` | `cd4266d0552ab0ed` |
+| `vn_futures_vn30` | `equitysi/vn-futures-vn30` | `a4455c67f4b5839f` |
+| `vn_stock_hose` | `equitysi/vn-stock-hose` | `b36cbcfa051f01df` |
+| `vn_stock_hnx` | `equitysi/vn-stock-hnx` | `f06ab408e29b2a73` |
+| `vn_stock_upcom` | `equitysi/vn-stock-upcom` | `123031a78c5ac7db` |
+
+- A command that needs a missing one stops with the sentence of
+  [Spec 37](37_PLUGIN_PACKAGES.md) section 16: `The market profile 'vn_stock_hnx' is in the plugin
+  'equitysi/vn-stock-hnx'. Run: vth plugins install equitysi/vn-stock-hnx`. When a file needs it
+  through `extends`, the message ends with the name of that file: `(my_hnx.yaml extends it)`.
+- A row never hides a file that a person has: a file with such a `market_id` in the profiles folder is
+  read as before.
+- Only the official plugin of the row may bring the id. A catalog item of another owner, and the same
+  name from another address or a folder, is refused and writes nothing.
+
+The values of all six, as the core and the plugins ship them:
 
 | `market_id` | Short | Max leverage | Lot | Min notional | Fees | Sessions | Days per year |
 |---|---|---|---|---|---|---|---|
@@ -245,9 +270,9 @@ maker_fee_bps: 10.0
   profile: `extends: binance_spot` and `allow_short: true`. The report states that short holding
   is free.
 - **Futures and perpetual contracts** (funding, margin, liquidation, daily settlement) are not
-  modelled in version 1. The built-in `vn_futures_vn30` and `binance_perp` approximate them within
+  modelled in version 1. The plugins `vn_futures_vn30` and `binance_perp` approximate them within
   section 2 and accept the assumptions in section 1; a custom profile can do the same.
-- **Other venues.** Vietnamese stocks and VN30 futures are built in ([D-60](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+- **Other venues.** Vietnamese stocks and VN30 futures are official plugins (section 5.0, [D-60](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
   The profile mechanism is generic, so a custom YAML works for any other market whose rules fit
   section 2.
 
@@ -288,8 +313,8 @@ max_leverage: 2.0
 > Note (CCR-41-7, [Spec 41](41_EXTENSION_INTERFACES.md) section 17). A profile may also come from
 > the community catalog: a self-contained `kind: spot` profile (no `extends`, no `stock` or `future`
 > field) that `vth plugins install` copies into the profiles folder under its `market_id` after the
-> loader above has validated it. The six built-in profiles are listed there as official entries
-> with a built-in locator and nothing to install. Nothing in the model, the fields or the
+> loader above has validated it. `binance_spot` is listed there as an official entry with a
+> built-in locator and nothing to install. Nothing in the model, the fields or the
 > validation of this spec changes.
 >
 > Note (CCR-41-16, [Spec 41](41_EXTENSION_INTERFACES.md) section 17.3). A catalog `profile.yaml`
@@ -305,7 +330,8 @@ max_leverage: 2.0
 > to the profiles folder, where it wins over the core's as any profile of a person does, and with
 > the same setup it has the same `profile_hash`. Any other item with a built-in's id is refused by
 > name. A file in the profiles folder that vth did not install from this item is never written over.
-> Removing the item gives the id back to the core's profile. For example (the version folder form):
+> Removing the item gives the id back to the core's profile, when the core has one. The same rule
+> holds for the five ids that left the core (CCR-07-2). For example (the version folder form):
 >
 > ```yaml
 > schema: vth.profile.v1

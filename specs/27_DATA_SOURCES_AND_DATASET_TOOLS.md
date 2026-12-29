@@ -323,7 +323,7 @@ use before relying on them.
 | `futures` | `VN30F1M`, `VN30F2M`, `VN30F1Q`, `VN30F2Q` (continuous contracts) | `scale` 100,000, shorting allowed |
 | `index` | VNINDEX, VN30, VN100, HNXIndex, HNX30 | **not tradable**, data only |
 
-Built-in profiles `vn_stock_hose`, `vn_stock_hnx`, `vn_stock_upcom`, `vn_futures_vn30` (VND,
+The official profile plugins ([Spec 07](07_MARKET_PROFILES.md) section 5.0) `vn_stock_hose`, `vn_stock_hnx`, `vn_stock_upcom`, `vn_futures_vn30` (VND,
 `Asia/Ho_Chi_Minh`, sessions 09:00-11:30 and 13:00-14:45, Monday to Friday, lot 100 for stocks). Within
 the scope of Spec 07 (D-31) they do **not** model T+2 settlement, the 0.1 % sell tax, price bands or
 margin; their fees are the broker commission and a user who wants the tax raises `taker_fee_bps`.

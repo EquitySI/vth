@@ -141,7 +141,7 @@ def reversal_ls(df: DataFrame, window: int = 10) -> Series:
 ```
 
 ```bash
-vth backtest -a reversal_ls -d sample_panel -p binance_perp --position-mode LONG_SHORT_BALANCED
+vth backtest -a reversal_ls -d sample_panel -p sim_perp_example --position-mode LONG_SHORT_BALANCED
 ```
 
 A benchmark symbol of the same panel with `ta.ref`:
@@ -174,11 +174,18 @@ def beat_benchmark(df: DataFrame, benchmark: str = "BTCUSDT", window: int = 60) 
 Pick it with `-p` (default `binance_spot`); `vth profiles show ID` prints every field.
 
 - `binance_spot`: crypto spot in USDT, no leverage, long only.
-- `binance_perp`: USDT-margined perpetuals, leverage up to 3, shorts allowed; no funding.
-- `vn_futures_vn30`: VN30 index futures in VND per contract, leverage up to 5, shorts allowed.
-- `vn_stock_hose`: HOSE stocks and ETFs in VND, board lot 100, no leverage, long only.
-- `vn_stock_hnx`: HNX stocks in VND, board lot 100, no leverage, long only.
-- `vn_stock_upcom`: UPCOM stocks in VND, board lot 100, no leverage, long only.
+
+The others are plugins. `vth profiles list` shows which are here; for a missing one the command
+answers with the line that installs it, which the user runs:
+
+- `equitysi/vn-futures-vn30` (`vn_futures_vn30`): VN30 index futures in VND per contract, leverage up to 5, shorts allowed.
+- `equitysi/vn-stock-hose` (`vn_stock_hose`): HOSE stocks and ETFs in VND, board lot 100, no leverage, long only.
+- `equitysi/vn-stock-hnx` (`vn_stock_hnx`): HNX stocks in VND, board lot 100, no leverage, long only.
+- `equitysi/vn-stock-upcom` (`vn_stock_upcom`): UPCOM stocks in VND, board lot 100, long only.
+- `equitysi/binance-perp` (`binance_perp`): USDT perpetuals, leverage up to 3, shorts; no funding.
+
+`sim_perp_example` is made up for the examples: shorts allowed, leverage 3. `vth examples generate`
+puts it into the profiles folder.
 
 The Vietnam stock profiles do not model T+2 settlement, the sales tax or the price bands. A
 custom profile is a YAML file in `profiles/`; `vth profiles validate FILE` lists its problems.

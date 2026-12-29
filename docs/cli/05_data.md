@@ -332,9 +332,12 @@ market `factor-sim` of the offline `synthetic` source (no network; the same requ
 vth data download --id example_sim -s synthetic -m factor-sim \
     --symbols ALPHA,BRAVO,CHARLIE,DELTA,ECHO,FOXTROT,GOLF,HOTEL --interval 1d \
     --start 2021-01-01 --end 2024-12-31
-vth backtest -a demo_momentum -d example_sim -p binance_perp
-vth optimize -a demo_momentum -d example_sim -p binance_perp -g 'lookback=[10,20,40,60]'
+vth backtest -a demo_momentum -d example_sim -p sim_perp_example
+vth optimize -a demo_momentum -d example_sim -p sim_perp_example -g 'lookback=[10,20,40,60]'
 ```
+
+`sim_perp_example` is a made-up profile that allows shorts; `vth examples generate` puts it into the
+profiles folder.
 
 Every symbol shares one market factor and has a slow trend and a fast reverting gap, so the four demo
 alphas (`demo_momentum`, `demo_reversion`, `demo_trend`, `demo_blend`) earn, and the optimization shows a
