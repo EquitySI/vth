@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fake_vendor import serve
 from jsonschema import Draft202012Validator
 from typer.testing import CliRunner
 
@@ -389,6 +390,7 @@ def test_the_output_validates_against_its_schema_file(
     if schema_id == "vt.paper.status.v1":
         fresh.data(*PAPER_START)
     if schema_id.startswith("vt.data.markets."):
+        serve(monkeypatch, "dnse")
         _seed_market_lists(fresh.home)
     if schema_id == "vt.profiles.validate.v1":
         (fresh.home / "profiles").mkdir(exist_ok=True)

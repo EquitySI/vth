@@ -606,7 +606,8 @@ def test_the_child_accepts_a_tuple_and_a_zero_argument_callable(tmp_path: Path) 
     ("source_id", "error"),
     [
         ("Bad_Id", "id 'Bad_Id' must be lower-case letters"),
-        ("binance", "source id 'binance' is already served by a built-in source"),
+        ("synthetic", "source id 'synthetic' is already served by a built-in source"),
+        ("binance", "source id 'binance' belongs to the plugin equitysi/binance-market-data"),
     ],
 )
 def test_the_child_runs_the_conformance_function(

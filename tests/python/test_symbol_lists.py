@@ -1,7 +1,7 @@
 """``data markets list``, ``set``, ``reset`` and ``find`` (Spec 27 section 15.6) through the
 commands, on a temporary home.
 
-Every source answer is recorded and served by ``httpx.MockTransport``, and a socket cannot be
+The brokers are the fake vendor, served by ``httpx.MockTransport``, and a socket cannot be
 opened: nothing here reaches a network.
 """
 
@@ -16,6 +16,7 @@ from typing import Any
 
 import httpx
 import pytest
+from fake_vendor import FUTURES_HOST, HOST, VIETNAM_HOST, Answers, serve
 from jsonschema import Draft202012Validator
 from typer.testing import CliRunner
 
@@ -32,8 +33,6 @@ from vector_trading.services import data_cache, markets, symbol_lists
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.sources import Http
 from vector_trading.services.sources.base import USER_AGENT
-from vector_trading.services.sources.binance import BinanceSource
-from vector_trading.services.sources.dnse import DnseSource
 
 pytestmark = pytest.mark.integration
 
@@ -43,135 +42,69 @@ BEGAN = TODAY - timedelta(days=30)
 DAY = timedelta(days=1)
 
 #: The only requests a command over the lists may send: host and path, the reads of Spec 27
-#: section 15.6 (the instrument list and the 24-hour tickers, or DNSE's symbol lists).
-READS = {
-    ("data-api.binance.vision", "/api/v3/exchangeInfo"),
-    ("data-api.binance.vision", "/api/v3/ticker/24hr"),
-    ("fapi.binance.com", "/fapi/v1/exchangeInfo"),
-    ("fapi.binance.com", "/fapi/v1/ticker/24hr"),
-    ("api.bybit.com", "/v5/market/instruments-info"),
-    ("api.bybit.com", "/v5/market/tickers"),
-    ("www.okx.com", "/api/v5/public/instruments"),
-    ("www.okx.com", "/api/v5/market/tickers"),
-    ("api.dnse.com.vn", "/chart-api/symbols"),
+#: section 15.6 (the instrument list and the traded values, or the symbol lists of DNSE).
+BINANCE_SPOT = {(HOST, "/spot-usdt/symbols"), (HOST, "/spot-usdt/values")}
+READS = BINANCE_SPOT | {
+    (FUTURES_HOST, "/perp-usdt/symbols"),
+    (FUTURES_HOST, "/perp-usdt/values"),
+    (VIETNAM_HOST, "/hose/symbols"),
+    (VIETNAM_HOST, "/hnx/symbols"),
+    (VIETNAM_HOST, "/upcom/symbols"),
 }
-BINANCE_SPOT = {("data-api.binance.vision", "/api/v3/exchangeInfo"),
-                ("data-api.binance.vision", "/api/v3/ticker/24hr")}  # fmt: skip
 
 
 @pytest.fixture(autouse=True)
-def no_socket_and_no_vendor_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+def no_socket_and_two_brokers(monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("a test of the symbol lists opened a socket")
 
     monkeypatch.setattr(socket.socket, "connect", refuse)
     monkeypatch.setattr(socket, "create_connection", refuse)
-    monkeypatch.setattr(BinanceSource, "_info", {})
-    monkeypatch.setattr(DnseSource, "_cache", {})
+    serve(monkeypatch, "binance", "dnse")
 
 
-class Vendors:
-    """Every source of the eight markets as recorded: Binance spot has 130 pairs with rising
-    traded values (``C000USDT`` the least), so its default is ``C129USDT`` to ``C030USDT``."""
+class Vendors(Answers):
+    """The brokers' answers: Binance spot has 130 pairs with rising traded values (``C000USDT``
+    the least), so its default is ``C129USDT`` to ``C030USDT``."""
 
     def __init__(self, pairs: dict[str, float] | None = None) -> None:
+        super().__init__(bars=self.days)
         self.pairs = pairs or {f"C{i:03d}USDT": 1000.0 + i for i in range(130)}
-        self.requests: list[httpx.Request] = []
+        self.symbols = {
+            "perp-usdt": ["PERPAUSDT", "PERPBUSDT"],
+            "hose?VN100": ["FPT", "ACB", "VNM"],
+            "hose": ["ACB", "FPT", "VNM", "HPG"],
+            "hnx": ["SHS"],
+            "upcom": ["BSR"],
+        }
         self.down = False
         self.status: int | None = None  # a status the source answers with, never retried
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        self.requests.append(request)
-        if self.down:
-            return httpx.Response(503, text="the source is down")
-        if self.status:
-            return httpx.Response(self.status, text="the source refuses")
-        path, query = request.url.path, request.url.params
-        if path == "/api/v3/exchangeInfo":
-            rows = [
-                {
-                    "symbol": s,
-                    "status": "TRADING",
-                    "quoteAsset": "USDT",
-                    "baseAsset": s.removesuffix("USDT"),
-                }
-                for s in self.pairs
-            ]
-            return httpx.Response(200, json={"symbols": rows})
-        if path == "/api/v3/ticker/24hr":
-            rows = [{"symbol": s, "quoteVolume": str(v)} for s, v in self.pairs.items()]
-            return httpx.Response(200, json=rows)
-        if path == "/fapi/v1/exchangeInfo":
-            rows = [
-                {
-                    "symbol": s,
-                    "status": "TRADING",
-                    "contractType": "PERPETUAL",
-                    "quoteAsset": "USDT",
-                }
-                for s in ("PERPAUSDT", "PERPBUSDT")
-            ]
-            return httpx.Response(200, json={"symbols": rows})
-        if path == "/fapi/v1/ticker/24hr":
-            rows = [
-                {"symbol": "PERPAUSDT", "quoteVolume": "9"},
-                {"symbol": "PERPBUSDT", "quoteVolume": "5"},
-            ]
-            return httpx.Response(200, json=rows)
-        if path == "/v5/market/instruments-info":
-            rows = [
-                {"symbol": f"{c}USDT", "status": "Trading", "quoteCoin": "USDT", "baseCoin": c}
-                for c in ("BYA", "BYB")
-            ]
-            return httpx.Response(200, json={"retCode": 0, "result": {"list": rows}})
-        if path == "/v5/market/tickers":
-            rows = [
-                {"symbol": "BYAUSDT", "turnover24h": "7"},
-                {"symbol": "BYBUSDT", "turnover24h": "3"},
-            ]
-            return httpx.Response(200, json={"retCode": 0, "result": {"list": rows}})
-        if path == "/api/v5/public/instruments":
-            swap = query["instType"] == "SWAP"
-            rows = [
-                {"instId": f"{c}-USDT-SWAP", "state": "live", "settleCcy": "USDT", "ctValCcy": c}
-                if swap
-                else {"instId": f"{c}-USDT", "state": "live", "quoteCcy": "USDT", "baseCcy": c}
-                for c in ("OKA", "OKB")
-            ]
-            return httpx.Response(200, json={"code": "0", "data": rows})
-        if path == "/api/v5/market/tickers":
-            swap = query["instType"] == "SWAP"
-            suffix = "-USDT-SWAP" if swap else "-USDT"
-            rows = [
-                {"instId": f"OKA{suffix}", "volCcy24h": "4", "last": "2"},
-                {"instId": f"OKB{suffix}", "volCcy24h": "1", "last": "2"},
-            ]
-            return httpx.Response(200, json={"code": "0", "data": rows})
-        if path == "/chart-api/symbols":
-            baskets = {
-                "VN100": ["FPT", "ACB", "VNM"],
-                "HOSE": ["ACB", "FPT", "VNM", "HPG"],
-                "HNX": ["SHS"],
-                "UPCOM": ["BSR"],
-            }
-            return httpx.Response(200, json={"symbols": baskets[query["type"]]})
-        if path == "/api/v3/klines":
-            first = datetime.fromtimestamp(int(query["startTime"]) / 1000, UTC)
-            count = (TODAY - BEGAN).days
-            days = [d for d in (BEGAN + i * DAY for i in range(count)) if d >= first]
-            rows = [[int(d.timestamp() * 1000), "10", "11", "9", "10", "5"] for d in days]
-            return httpx.Response(200, json=rows)
-        raise AssertionError(f"unexpected request {request.url}")
+        if self.down or self.status:
+            self.requests.append(request)
+            return httpx.Response(self.status or 503, text="the source refuses")
+        self.symbols["spot-usdt"] = [
+            {"symbol": s, "name": f"{s.removesuffix('USDT')}/USDT"} for s in self.pairs
+        ]
+        self.values = {"spot-usdt": self.pairs, "perp-usdt": {"PERPAUSDT": 9, "PERPBUSDT": 5}}
+        return super().__call__(request)
+
+    def days(self, symbol: str, interval: str, first: int, last: int) -> list[list[float]]:
+        opened = [int((BEGAN + i * DAY).timestamp()) * 1000 for i in range((TODAY - BEGAN).days)]
+        return [[at, 10, 11, 9, 10, 5] for at in opened if at >= first]
 
     def reads(self) -> set[tuple[str, str]]:
         return {(r.url.host, r.url.path) for r in self.requests}
 
     def tickers(self) -> int:
-        """How many 24-hour tickers of Binance spot were read."""
-        return [r.url.path for r in self.requests].count("/api/v3/ticker/24hr")
+        """How many times the traded values of Binance spot were read."""
+        return [r.url.path for r in self.requests].count("/spot-usdt/values")
 
-    def asked(self, path: str = "/api/v3/klines") -> list[str]:
-        return [r.url.params["symbol"] for r in self.requests if r.url.path == path]
+    def lists(self) -> list[str]:
+        """The Vietnamese symbol list of each request to DNSE: its group, else its market."""
+        found = [r.url for r in self.requests if r.url.host == VIETNAM_HOST]
+        return [url.params.get("group") or url.path.split("/")[1].upper() for url in found]
 
 
 class Home:
@@ -262,8 +195,7 @@ def test_list_sends_only_the_named_reads_to_the_hosts_the_sources_use(home: Home
     assert USER_AGENT.startswith(f"vth/{__version__} (research; +https://github.com/")
     assert all(r.method == "GET" and not r.content for r in home.vendors.requests)
     # DNSE's futures need no request, and DNSE's stocks are ranked by the VN100 group alone
-    dnse = [r.url.params["type"] for r in home.vendors.requests if r.url.host == "api.dnse.com.vn"]
-    assert dnse == ["VN100"]
+    assert home.vendors.lists() == ["VN100"]
 
 
 def test_list_of_markets_that_have_a_list_sends_no_request(home: Home) -> None:
@@ -332,14 +264,14 @@ def test_set_looks_up_a_default_symbol_removed_before_and_gives_its_rank_back(ho
 def test_set_on_a_market_without_a_list_ranks_it_first(home: Home) -> None:
     assert not home.file("dnse_stock").exists()
     stock = home.ok("data", "markets", "set", "dnse_stock", "ACB")
-    assert [r.url.params["type"] for r in home.vendors.requests] == ["VN100"]  # nothing to look up
+    assert home.vendors.lists() == ["VN100"]  # nothing to look up
     assert symbols_of(stock) == ["ACB"] and stock["removed"] == ["FPT", "VNM"]
     assert json.loads(home.file("dnse_stock").read_text())["default"] == ["FPT", "ACB", "VNM"]
 
     home.quiet()
     spot = home.ok("data", "markets", "set", "binance_spot", "C001USDT")
     assert home.vendors.reads() == BINANCE_SPOT
-    assert home.vendors.requests[0].url.path == "/api/v3/exchangeInfo"  # the ranking is first
+    assert home.vendors.requests[0].url.path == "/spot-usdt/symbols"  # the ranking is first
     assert symbols_of(spot) == ["C001USDT"] and spot["added"] == ["C001USDT"]
     assert spot["removed"] == DEFAULT and spot["default_count"] == 100
     assert json.loads(home.file("binance_spot").read_text())["default"] == DEFAULT
@@ -349,7 +281,7 @@ def test_set_on_a_stock_market_looks_up_a_symbol_in_the_exchange_lists(home: Hom
     home.ok("data", "markets", "list")
     home.quiet()
     stock = home.ok("data", "markets", "set", "dnse_stock", "FPT,SHS,BSR")
-    kinds = [r.url.params["type"] for r in home.vendors.requests]
+    kinds = home.vendors.lists()
     assert sorted(kinds) == ["HNX", "HOSE", "UPCOM"]
     assert [(e["symbol"], e["rank"], e["source_market"]) for e in stock["symbols"]] == [
         ("FPT", 1, "hose"),
@@ -525,7 +457,7 @@ def test_find_changes_nothing_but_ranks_a_market_that_has_no_list(home: Home) ->
     found = home.ok("data", "markets", "find", "dnse_stock", "shs")["items"]
     assert [(e["symbol"], e["source_market"]) for e in found] == [("SHS", "hnx")]
     assert home.file("dnse_stock").is_file()
-    kinds = sorted(r.url.params["type"] for r in home.vendors.requests)
+    kinds = sorted(home.vendors.lists())
     assert kinds == ["HNX", "HOSE", "UPCOM", "VN100"]
     saved = home.file("dnse_stock").read_bytes()
     home.ok("data", "markets", "find", "dnse_stock", "f")
@@ -703,15 +635,15 @@ def test_a_person_s_set_sends_nothing_unless_it_adds_a_symbol(person: Person) ->
     added = person.ok("data", "markets", "set", "binance_spot", "C129USDT,C000USDT")
     assert added["added"] == ["C000USDT"]
     assert person.vendors.tickers() == 1 and person.vendors.reads() <= BINANCE_SPOT
-    assert {r.url.host for r in person.vendors.requests} == {"data-api.binance.vision"}
+    assert {r.url.host for r in person.vendors.requests} == {HOST}
     assert {r.headers["user-agent"] for r in person.vendors.requests} == {USER_AGENT}
 
 
 def test_a_person_s_set_on_a_market_without_a_list_ranks_it_first(person: Person) -> None:
     stock = person.ok("data", "markets", "set", "dnse_stock", "ACB")
     assert symbols_of(stock) == ["ACB"] and stock["removed"] == ["FPT", "VNM"]
-    assert [r.url.params["type"] for r in person.vendors.requests] == ["VN100"]
-    assert {r.url.host for r in person.vendors.requests} == {"api.dnse.com.vn"}
+    assert person.vendors.lists() == ["VN100"]
+    assert {r.url.host for r in person.vendors.requests} == {VIETNAM_HOST}
 
 
 def test_a_person_s_reset_and_find_reach_only_the_named_reads(person: Person) -> None:
@@ -778,15 +710,14 @@ class Moving(Vendors):
 @pytest.mark.parametrize(
     ("market", "read", "target", "message"),
     [
-        ("binance_spot", ("data-api.binance.vision", "/api/v3/ticker/24hr"),
-         "https://api.dnse.com.vn/chart-api/symbols", "asked for api.dnse.com.vn"),
-        ("binance_perp", ("fapi.binance.com", "/fapi/v1/ticker/24hr"),
-         "http://fapi.binance.com/fapi/v1/ticker/24hr", "left https"),
-        ("dnse_stock", ("api.dnse.com.vn", "/chart-api/symbols"),
-         "https://data-api.binance.vision/api/v3/ticker/24hr",
-         "asked for data-api.binance.vision"),
-        ("dnse_stock", ("api.dnse.com.vn", "/chart-api/symbols"),
-         "http://api.dnse.com.vn/chart-api/symbols", "left https"),
+        ("binance_spot", (HOST, "/spot-usdt/values"),
+         f"https://{VIETNAM_HOST}/hose/symbols", f"asked for {VIETNAM_HOST}"),
+        ("binance_perp", (FUTURES_HOST, "/perp-usdt/values"),
+         f"http://{FUTURES_HOST}/perp-usdt/values", "left https"),
+        ("dnse_stock", (VIETNAM_HOST, "/hose/symbols"),
+         f"https://{HOST}/spot-usdt/values", f"asked for {HOST}"),
+        ("dnse_stock", (VIETNAM_HOST, "/hose/symbols"),
+         f"http://{VIETNAM_HOST}/hose/symbols", "left https"),
     ],
 )  # fmt: skip
 def test_ranking_reaches_only_the_hosts_of_the_source_that_ranks(
@@ -799,8 +730,7 @@ def test_ranking_reaches_only_the_hosts_of_the_source_that_ranks(
     assert message in error["message"]
     assert not home.file(market).exists()
     broker = market.partition("_")[0]
-    own = {"binance": {"data-api.binance.vision", "fapi.binance.com"},
-           "dnse": {"api.dnse.com.vn", "datafeed-krx.dnse.com.vn"}}[broker]  # fmt: skip
+    own = {"binance": {HOST, FUTURES_HOST}, "dnse": {VIETNAM_HOST}}[broker]
     sent = [(r.url.scheme, r.url.host) for r in home.vendors.requests]
     assert sent and {host for _, host in sent} <= own
     assert {scheme for scheme, _ in sent} == {"https"}

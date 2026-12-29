@@ -7,29 +7,28 @@ import pathlib
 from collections.abc import Iterator
 from typing import Any
 
-import httpx
 import pytest
+from fake_vendor import Answers, serve
 from fastapi.testclient import TestClient
 from test_api import wait_job
-from test_sources import binance_handler
 
 from vector_trading.host import registry
 from vector_trading.server.app import create_app
 from vector_trading.services.settings import load_settings
-from vector_trading.services.sources import Http, describe_sources
+from vector_trading.services.sources import describe_sources
 
 
 @pytest.fixture
-def api(tmp_path: pathlib.Path) -> Iterator[TestClient]:
+def api(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     registry.clear()
-
-    def factory(cancel: Any, log: Any) -> Http:
-        return Http(
-            httpx.MockTransport(binance_handler()), cancel=cancel, log=log, sleep=lambda s: None
-        )
-
+    serve(monkeypatch, "vendor", "dnse")
+    vendor = Answers(
+        {"spot-usdt": ["BTCUSDT", {"symbol": "OLDUSDT", "halted": True}]}, refused=["BAD"]
+    )
     app = create_app(
-        load_settings({"VT_HOME": str(tmp_path)}), web_dist=tmp_path / "none", http_factory=factory
+        load_settings({"VT_HOME": str(tmp_path)}),
+        web_dist=tmp_path / "none",
+        http_factory=vendor.http,
     )
     with TestClient(app) as client:
         yield client
@@ -44,13 +43,15 @@ def download(client: TestClient, **over: Any) -> dict[str, Any]:
     return r.json()
 
 
-def test_sources_list_dnse_first_with_tradable_flags(api: TestClient) -> None:
+def test_sources_list_the_core_first_and_have_tradable_flags(api: TestClient) -> None:
     sources = api.get("/api/v1/sources").json()
-    assert sources[0]["id"] == "dnse"  # the Vietnamese vendor first
-    markets = {m["id"]: m for m in sources[0]["markets"]}
+    assert sources[0]["id"] == "synthetic"  # the core's own, then the installed ones
+    markets = {
+        m["id"]: m for source in sources if source["id"] == "dnse" for m in source["markets"]
+    }
     assert {"hose", "hnx", "upcom", "futures", "index"} == set(markets)
     assert markets["index"]["tradable"] is False and markets["hose"]["domestic"] is True
-    assert {s["id"] for s in sources} >= {"dnse", "binance", "yahoo", "tradingview", "synthetic"}
+    assert {s["id"] for s in sources} >= {"dnse", "vendor", "synthetic"}
 
 
 def test_a_source_says_whether_a_download_may_need_a_login(api: TestClient) -> None:
@@ -60,13 +61,11 @@ def test_a_source_says_whether_a_download_may_need_a_login(api: TestClient) -> N
 
 
 def test_symbol_search_and_groups(api: TestClient) -> None:
-    out = api.get("/api/v1/sources/binance/symbols", params={"market": "spot-usdt"}).json()
+    out = api.get("/api/v1/sources/vendor/symbols", params={"market": "spot-usdt"}).json()
     assert [s["symbol"] for s in out] == ["BTCUSDT"]
-    q = api.get(
-        "/api/v1/sources/binance/symbols", params={"market": "spot-usdt", "q": "btc"}
-    ).json()
+    q = api.get("/api/v1/sources/vendor/symbols", params={"market": "spot-usdt", "q": "btc"}).json()
     assert [s["symbol"] for s in q] == ["BTCUSDT"]
-    bad = api.get("/api/v1/sources/binance/symbols", params={"market": "nope"})
+    bad = api.get("/api/v1/sources/vendor/symbols", params={"market": "nope"})
     assert bad.status_code == 422 and "no market" in bad.json()["error"]["message"]
 
 
@@ -93,7 +92,7 @@ def test_download_job_streams_percent_and_lists_the_dataset(api: TestClient) -> 
 
 def test_download_through_the_api_gives_the_vendors_prices(api: TestClient) -> None:
     started = download(
-        api, source="binance", market="spot-usdt", symbols=["BTCUSDT"], dataset_id="btc"
+        api, source="vendor", market="spot-usdt", symbols=["BTCUSDT"], dataset_id="btc"
     )
     assert wait_job(api, started["job_id"])["state"] == "succeeded"
     rows = api.post(
@@ -104,7 +103,7 @@ def test_download_through_the_api_gives_the_vendors_prices(api: TestClient) -> N
 
 
 def test_failed_download_reports_the_reason(api: TestClient) -> None:
-    started = download(api, source="binance", market="spot-usdt", symbols=["BAD"], dataset_id="x")
+    started = download(api, source="vendor", market="spot-usdt", symbols=["BAD"], dataset_id="x")
     job = wait_job(api, started["job_id"])
     assert job["state"] == "failed" and "400" in job["error"]["message"]
     assert api.get("/api/v1/datasets").json() == []
@@ -113,7 +112,7 @@ def test_failed_download_reports_the_reason(api: TestClient) -> None:
 def test_request_validation_is_a_422_with_the_one_error_shape(api: TestClient) -> None:
     r = api.post(
         "/api/v1/downloads",
-        json={"source": "binance", "market": "spot-usdt", "symbols": [], "dataset_id": "a"},
+        json={"source": "vendor", "market": "spot-usdt", "symbols": [], "dataset_id": "a"},
     )
     assert r.status_code == 422 and r.json()["error"]["problems"]
     started = download(api, interval="7m")

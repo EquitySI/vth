@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 import yaml
+from fake_vendor import FUTURES_HOST, HOST, VIETNAM_HOST, serve
 
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import contracts, entry, ids, images
@@ -487,6 +488,12 @@ def test_a_copied_profile_is_checked_in_every_version() -> None:
 # ---------------------------------------------------------------------------- dataset files
 
 
+@pytest.fixture(autouse=True)
+def _sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The source plugins the recipes here read are installed."""
+    serve(monkeypatch, "dnse", "binance", "yahoo", "tradingview")
+
+
 def recipe(**change: Any) -> dict[str, Any]:
     doc: dict[str, Any] = {
         "schema": "vth.dataset.v1",
@@ -499,7 +506,7 @@ def recipe(**change: Any) -> dict[str, Any]:
                 "start": "2015-01-01",
             }
         ],
-        "hosts": ["https://api.dnse.com.vn"],
+        "hosts": [f"https://{VIETNAM_HOST}"],
         "sends": "The symbols, the interval and the date range.",
     }
     doc.update(change)
@@ -537,7 +544,7 @@ def test_the_four_official_recipes_of_the_plan_are_valid() -> None:
                     "symbols": [f"COIN{n}USDT" for n in range(20)],
                 }
             ],
-            hosts=["https://data-api.binance.vision"],
+            hosts=[f"https://{HOST}"],
         ),
         recipe(
             requests=[
@@ -549,7 +556,7 @@ def test_the_four_official_recipes_of_the_plan_are_valid() -> None:
                     "symbols": ["^GSPC", "^NDX", "^VIX", "EURUSD=X"],
                 }
             ],
-            hosts=["https://query1.finance.yahoo.com"],
+            hosts=[f"https://{HOST}"],
         ),
     ]
     for document in four:
@@ -565,13 +572,11 @@ def test_a_binance_perpetual_recipe_names_its_own_host() -> None:
         "symbols": ["BTCUSDT"],
     }
     with pytest.raises(ConfigError, match="hosts must be exactly"):
-        contracts.parse_dataset(
-            json.dumps(recipe(requests=[request], hosts=["https://data-api.binance.vision"]))
-        )
+        contracts.parse_dataset(json.dumps(recipe(requests=[request], hosts=[f"https://{HOST}"])))
     parsed = contracts.parse_dataset(
-        json.dumps(recipe(requests=[request], hosts=["https://fapi.binance.com"]))
+        json.dumps(recipe(requests=[request], hosts=[f"https://{FUTURES_HOST}"]))
     )
-    assert parsed.requests[0].hosts == ("https://fapi.binance.com",)
+    assert parsed.requests[0].hosts == (f"https://{FUTURES_HOST}",)
 
 
 @pytest.mark.parametrize(
@@ -580,9 +585,9 @@ def test_a_binance_perpetual_recipe_names_its_own_host() -> None:
         ({"schema": "vth.dataset.v2"}, "schema must be"),
         ({"hosts": ["https://evil.example"]}, "hosts must be exactly"),
         ({"hosts": []}, "hosts must be exactly"),
-        ({"hosts": ["https://api.dnse.com.vn", "https://evil.example"]}, "hosts must be exactly"),
-        ({"hosts": ["https://api.dnse.com.vn"] * 2}, "hosts must be exactly"),
-        ({"hosts": "https://api.dnse.com.vn"}, "hosts must be exactly"),
+        ({"hosts": [f"https://{VIETNAM_HOST}", "https://evil.example"]}, "hosts must be exactly"),
+        ({"hosts": [f"https://{VIETNAM_HOST}"] * 2}, "hosts must be exactly"),
+        ({"hosts": f"https://{VIETNAM_HOST}"}, "hosts must be exactly"),
         ({"requests": []}, "1 to 4"),
         ({"sends": ""}, "plain sentence"),
         ({"sends": "<b>x</b>"}, "plain sentence"),

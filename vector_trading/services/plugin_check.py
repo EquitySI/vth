@@ -382,9 +382,9 @@ def _algo_provides(spec: PluginSpec, conform: bool) -> list[str]:
 def _source_provides(
     dist: metadata.Distribution, entries: list[metadata.EntryPoint], as_loaded: bool
 ) -> list[str]:
-    """The source ids of ``dist``. Who may take an id of the core is the loader's rule
-    (``sources.claim_problem``). ``as_loaded``: also ask what the loader asks then, the proof of the
-    install, which a stage does not have yet."""
+    """The source ids of ``dist``. Who may take an id of the core, or one that has a plugin, is the
+    loader's rule (``sources.claim_problem``). ``as_loaded``: also ask what the loader asks then,
+    the proof of the install, which a stage does not have yet."""
     from vector_trading.connectors import install_proof
     from vector_trading.extensions.testing import check_source
     from vector_trading.services.sources import (
@@ -399,14 +399,15 @@ def _source_provides(
     ids = []
     for cls in classes:
         check_source(cls)
-        if cls.id in CORE_SOURCES:
-            if claim_problem(cls, package) is not None:
-                raise ValueError(f"source id '{cls.id}' is already served by a built-in source")
-            if as_loaded:
-                install_proof.record_origin(cls, dist)
-                unproved = _claim_problem(cls, package)
-                if unproved is not None:
-                    raise ValueError(f"{unproved} Run: {install_command(cls.id)}")
+        refused = claim_problem(cls, package)
+        if refused is not None:
+            built_in = f"source id '{cls.id}' is already served by a built-in source"
+            raise ValueError(built_in if cls.id in CORE_SOURCES else refused)
+        if cls.id in CORE_SOURCES and as_loaded:
+            install_proof.record_origin(cls, dist)
+            unproved = _claim_problem(cls, package)
+            if unproved is not None:
+                raise ValueError(f"{unproved} Run: {install_command(cls.id)}")
         ids.append(cls.id)
     if len(set(ids)) != len(ids):
         raise ValueError("two classes of this package serve the same source id")

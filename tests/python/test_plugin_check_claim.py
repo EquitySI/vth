@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -22,6 +23,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from fake_vendor import in_core
 from order_double import COMMIT, REPOSITORY
 from test_plugin_manager import _git, _Real, _repo, real  # noqa: F401
 from test_plugin_manager_folder import _child
@@ -157,11 +159,10 @@ def test_every_other_package_that_claims_the_id_is_refused_by_the_check_and_the_
     _put(site, name, source_id)
     item = _checked(site, tmp_path, name)
     assert (item["status"], item["provides"]) == ("broken", [])
-    said = f"ValueError: source id '{source_id}' is already served by a built-in source"
-    assert item["error"] == said
+    said = f"the source id '{source_id}' belongs to the plugin equitysi/{ROWS[source_id]}."
+    assert item["error"] == f"ValueError: {said}"
     served, refused = _loaded(site, monkeypatch)
-    assert served == {}
-    assert f"belongs to the plugin equitysi/{ROWS[source_id]}" in refused[name]
+    assert served == {} and said in refused[name]
 
 
 @pytest.mark.parametrize("name", ["equitysi.synthetic", "equitysi.yahoo-market-data"])
@@ -236,6 +237,30 @@ def _listed_item() -> dict[str, Any]:
     return next(item for item in pm.list_plugins()["items"] if item["name"] == OFFICIAL)
 
 
+#: What a child process runs before its program: the core has a class of its own for ``yahoo``.
+OWN_YAHOO = """
+from vector_trading.services import sources
+
+
+class Own(sources.SyntheticSource):
+    id = "yahoo"
+
+
+sources._CORE["yahoo"] = Own
+"""
+
+
+@pytest.fixture
+def core_has_yahoo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The core has a class of its own for ``yahoo``, here and in a child process that has the
+    folder this gives on its ``PYTHONPATH``: only then an install must be proved."""
+    folder = tmp_path / "core"
+    folder.mkdir()
+    (folder / "sitecustomize.py").write_text(OWN_YAHOO, encoding="utf-8")
+    in_core(monkeypatch, "yahoo")
+    return folder
+
+
 def _new_program(monkeypatch: pytest.MonkeyPatch) -> sources.Discovery:
     """The sources as a program that starts now finds them."""
     found = sources.discover_sources(refresh=True)
@@ -268,9 +293,10 @@ def test_a_built_wheel_of_the_official_package_passes_the_check_installs_and_ser
 
 
 def test_the_official_name_without_its_proof_installs_is_listed_broken_and_claims_nothing(
-    real: _Real, folder: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+    real: _Real, folder: Path, site: Path, core_has_yahoo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _install(path=str(folder))
+    monkeypatch.setenv("PYTHONPATH", str(core_has_yahoo))
     item = _listed_item()
     assert (item["installed"], item["status"], item["provides"]) == (True, "broken", [])
     assert item["error"] == (
@@ -286,7 +312,11 @@ def test_the_official_name_without_its_proof_installs_is_listed_broken_and_claim
 
 @pytest.mark.parametrize("listed", [True, False], ids=["commit-listed", "commit-not-listed"])
 def test_the_list_asks_for_the_proof_of_a_claimed_id_in_the_catalog_copy_of_the_home(
-    listed: bool, site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    listed: bool,
+    site: Path,
+    core_has_yahoo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
@@ -302,7 +332,7 @@ def test_the_list_asks_for_the_proof_of_a_claimed_id_in_the_catalog_copy_of_the_
     raw = SimpleNamespace(get=lambda _path, **_how: Reply(200, '"1"', index.encode()))
     RawSource("github", REPOSITORY, http=raw).catalog()
     _put(site, OFFICIAL, "yahoo")
-    monkeypatch.setenv("PYTHONPATH", str(site))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(site), str(core_has_yahoo)]))
     monkeypatch.syspath_prepend(str(site))
     monkeypatch.setattr(pm, "_install_mode", lambda: "pip_wheel")
     item = _listed_item()

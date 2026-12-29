@@ -213,7 +213,7 @@ def test_a_cancel_stops_a_download_at_its_next_request(
     job_id = ""
 
     def answer(self: Vendor, request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/v3/klines" and not seen:
+        if request.url.path == "/spot-usdt/bars" and not seen:
             seen.append(copy_clicks.service.job(copy_clicks.session, job_id).document()["percent"])
             copy_clicks.service.cancel(copy_clicks.session, job_id)
         return served(self, request)
@@ -225,7 +225,7 @@ def test_a_cancel_stops_a_download_at_its_next_request(
         job = copy_clicks.job(ui, job_id)
     assert (job["state"], job["cancel"]) == ("cancelled", "closed"), job
     assert seen and seen[0] is not None and 20.0 <= seen[0] < 95.0
-    assert len([r for r in vendor.requests if r.url.path == "/api/v3/klines"]) == 1
+    assert len([r for r in vendor.requests if r.url.path == "/spot-usdt/bars"]) == 1
     assert not (copy_clicks.page.shelf.settings.data_dir / f"{DATASET}.parquet").exists()
     assert plugin_datasets.record_of(DATASET_ITEM) is None
 

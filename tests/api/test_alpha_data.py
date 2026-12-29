@@ -9,6 +9,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from fake_vendor import serve
 from fastapi.testclient import TestClient
 from test_api import wait_job
 from test_ohlcv import bars, days, put
@@ -32,8 +33,8 @@ def _stand_in(source_id: str, name: str) -> type[Source]:
 
 
 @pytest.fixture(autouse=True)
-def the_crypto_package(monkeypatch: pytest.MonkeyPatch) -> None:
-    len(SOURCES)  # read the installed ones first
+def the_crypto_packages(monkeypatch: pytest.MonkeyPatch) -> None:
+    serve(monkeypatch, "binance")
     monkeypatch.setitem(SOURCES, "bybit", _stand_in("bybit", "Bybit"))
 
 

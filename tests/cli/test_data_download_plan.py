@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fake_vendor import serve
 
 from tests.cli.conftest import Out
 from vector_trading.services import download_plan, markets, symbol_lists
@@ -96,8 +97,9 @@ def test_check_lists_the_refusals_by_field(pbt: Callable[..., Out], home: Path) 
 
 
 def test_a_market_dataset_is_planned_from_its_list_on_this_machine(
-    pbt: Callable[..., Out], home: Path
+    pbt: Callable[..., Out], home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    serve(monkeypatch, "binance")
     settings = load_settings({"VT_HOME": str(home)})
     dataset_id = markets.dataset_id("binance_spot", "1d")
     absent = _data(pbt("data", "download", "--id", dataset_id, "--check", "--json"))

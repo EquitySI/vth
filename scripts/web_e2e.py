@@ -2,7 +2,8 @@
 """Browser end-to-end check of the web UI against a real server (Spec 26 section 9.4).
 
 Makes a temporary home, seeds it (the sample dataset, one backtest of ``sample_momentum`` and the
-bot ``analyst-e2e``), and turns every chat harness off except a fake ``claude`` that answers with
+bot ``analyst-e2e``), puts a made-up source of the Binance and DNSE markets beside the server, as
+their two plugins would be, and turns every chat harness off except a fake ``claude`` that answers with
 the prompt word it received. It builds the UI, starts ``vth serve`` on a free loopback port and
 runs the given Playwright specs with ``VT_E2E_URL``. The server and the home are removed at the
 end, so no state of this computer is read or changed. The server's web requests go to a closed
@@ -71,6 +72,64 @@ event({"type": "result", "subtype": "success", "is_error": False,
     "result": "echo: " + prompt, "session_id": "sess-web-e2e"})
 '''
 
+#: The source packages of the server: their distribution name, and the source id each serves. Only
+#: the plugin of an id may serve it, so the stand-ins have the names of the two plugins.
+SOURCE_PACKAGES = {
+    "equitysi.binance-market-data": "binance",
+    "equitysi.dnse-market-data": "dnse",
+}
+FAKE_SOURCES = '''"""Made-up sources for the web E2E check: the markets of two brokers, on a host that is no one's."""
+
+from vector_trading.services.sources.base import Chunk, Market, Source
+
+URL = "https://vendor.example"
+BARS = ("1m", "1d")
+
+
+def crypto(market_id, name, kind, **more):
+    return Market(market_id, name, kind, "USDT", "UTC", BARS, **more)
+
+
+def vietnam(market_id, kind, close="14:45", unit="VND"):
+    zone = "Asia/Ho_Chi_Minh"
+    return Market(market_id, market_id.upper(), kind, unit, zone, BARS, domestic=True, close=close)
+
+
+class Vendor(Source):
+    description = "Made-up markets for the browser tests."
+    hosts = ("vendor.example",)
+
+    def plan(self, request):
+        self.check(request)
+        return [Chunk(symbol, request.start, request.end) for symbol in request.symbols]
+
+    def fetch(self, chunk, request):
+        return self.http.get_json(f"{URL}/bars", {"symbol": chunk.symbol})
+
+
+class Binance(Vendor):
+    id = "binance"
+    name = "Binance"
+    markets = (
+        crypto("spot-usdt", "Spot, USDT pairs", "crypto", profile="binance_spot"),
+        crypto("perp-usdt", "Perpetual futures", "future", suffix=".PERP"),
+    )
+
+
+class Dnse(Vendor):
+    id = "dnse"
+    name = "DNSE"
+    markets = (
+        vietnam("hose", "stock"),
+        vietnam("hnx", "stock"),
+        vietnam("upcom", "stock", "15:00"),
+        vietnam("futures", "future"),
+        vietnam("index", "index", unit="points"),
+    )
+
+
+'''
+
 
 class E2EFailure(RuntimeError):
     """A step of the scenario failed."""
@@ -85,9 +144,26 @@ def _env() -> dict[str, str]:
     return env
 
 
-def _server_env() -> dict[str, str]:
-    """``_env`` with every web request that leaves this computer refused."""
+def _write_sources(site: Path) -> None:
+    """The stand-ins of ``SOURCE_PACKAGES`` in ``site``, as installed packages."""
+    site.mkdir()
+    (site / "e2e_sources.py").write_text(FAKE_SOURCES, encoding="utf-8")
+    for package, source_id in SOURCE_PACKAGES.items():
+        info = site / f"{package.replace('-', '_').replace('.', '_')}-0.0.0.dist-info"
+        info.mkdir()
+        metadata = f"Metadata-Version: 2.1\nName: {package}\nVersion: 0.0.0\n"
+        (info / "METADATA").write_text(metadata, encoding="utf-8")
+        entry = f"{source_id} = e2e_sources:{source_id.capitalize()}"
+        (info / "entry_points.txt").write_text(
+            f"[vector_trading.sources]\n{entry}\n", encoding="utf-8"
+        )
+
+
+def _server_env(site: Path) -> dict[str, str]:
+    """``_env`` with the packages of ``site``, and with every web request that leaves this
+    computer refused."""
     env = _env()
+    env["PYTHONPATH"] = os.pathsep.join([str(site), env["PYTHONPATH"]])
     for name in ("http_proxy", "https_proxy", "all_proxy"):
         env[name] = env[name.upper()] = NO_NETWORK
     env["no_proxy"] = env["NO_PROXY"] = "127.0.0.1,localhost"
@@ -232,6 +308,7 @@ def run(specs: list[str], *, keep: bool) -> int:
     server: subprocess.Popen[bytes] | None = None
     try:
         _prepare_home(home)
+        _write_sources(home / "site")
         _build_ui()
         port = _free_port()
         log = home / "server.log"
@@ -250,7 +327,7 @@ def run(specs: list[str], *, keep: bool) -> int:
                     str(home),
                 ],
                 cwd=ROOT,
-                env=_server_env(),
+                env=_server_env(home / "site"),
                 stdout=out,
                 stderr=out,
                 start_new_session=True,

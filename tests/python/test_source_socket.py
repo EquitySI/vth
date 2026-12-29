@@ -13,7 +13,6 @@ import pytest
 
 from vector_trading.errors import DataError
 from vector_trading.services.sources.base import Source, StreamError
-from vector_trading.services.sources.mqtt import MqttClient, MqttError
 from vector_trading.services.sources.ws import open_socket
 
 HOST = "feed.example.test"
@@ -124,19 +123,5 @@ def test_a_named_host_is_dialled_and_its_redirect_is_not_followed(
     assert dialled == [(HOST, port)]
 
 
-def test_the_mqtt_client_opens_the_guarded_socket(dialled: list[Any]) -> None:
-    with pytest.raises(MqttError, match="may not open this socket"):
-        MqttClient("wss://other.example.test/", source=Feed()).connect()
-    assert dialled == []
-    with pytest.raises(MqttError, match="cannot reach"):
-        MqttClient(f"wss://{HOST}/", source=Feed(), connect_timeout=5).connect()
-    assert dialled == [(HOST, 443)]
-
-
-def test_the_mqtt_client_needs_a_source_or_a_transport() -> None:
-    with pytest.raises(MqttError, match="needs the source"):
-        MqttClient(f"wss://{HOST}/")
-
-
-def test_a_stream_error_is_a_data_error_that_every_feed_raises() -> None:
-    assert issubclass(StreamError, DataError) and issubclass(MqttError, StreamError)
+def test_a_stream_error_is_a_data_error() -> None:
+    assert issubclass(StreamError, DataError)

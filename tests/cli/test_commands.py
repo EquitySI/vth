@@ -324,7 +324,7 @@ def test_dataset_commands(ready: Callable[..., Any]) -> None:
 
 def test_sources_list(ready: Callable[..., Any]) -> None:
     items = ok(ready("sources", "list", "--json"))["items"]
-    assert {"dnse", "binance", "yahoo"} <= {s["id"] for s in items}
+    assert "synthetic" in {s["id"] for s in items}
 
 
 def test_ohlcv_catalog_on_an_empty_store(ready: Callable[..., Any]) -> None:

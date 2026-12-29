@@ -15,6 +15,7 @@ from typing import Any
 
 import polars as pl
 import pytest
+from fake_vendor import serve
 
 pytest.importorskip(
     "vector_trading._core", reason="the Rust extension is not built (see crates/vt-py)"
@@ -43,7 +44,8 @@ def _stand_in(source_id: str, name: str) -> type[Source]:
 
 
 @pytest.fixture(autouse=True)
-def the_crypto_packages(monkeypatch: pytest.MonkeyPatch) -> None:
+def the_source_packages(monkeypatch: pytest.MonkeyPatch) -> None:
+    serve(monkeypatch, "binance", "dnse")
     len(SOURCES)  # read the installed ones first
     for source_id, name in (("bybit", "Bybit"), ("okx", "OKX")):
         monkeypatch.setitem(SOURCES, source_id, _stand_in(source_id, name))
@@ -78,7 +80,7 @@ def market_symbols(market_id: str, symbols: list[dict[str, Any]]) -> dict[str, A
         "broker": market.broker,
         "broker_name": market.broker_name,
         "type": market.type,
-        "currency": "USDT" if market.broker in ("bybit", "okx") else market.currency,
+        "currency": "VND" if market.broker == "dnse" else "USDT",
         "symbols": symbols,
         "default_count": len(symbols),
         "added": [],

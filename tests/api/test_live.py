@@ -11,20 +11,22 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import polars as pl
 import pytest
+from fake_vendor import Answers, PushingVendor, millis, serve
 from fastapi.testclient import TestClient
 from test_api import wait_job
-from test_sources import binance_handler, mock_http
 
 from vector_trading import _core
-from vector_trading.errors import DataError
+from vector_trading.errors import CancelledError, DataError
 from vector_trading.host import registry
 from vector_trading.server.app import create_app
 from vector_trading.services import data as data_service
-from vector_trading.services import downloads, follows
+from vector_trading.services import downloads, follows, ohlcv
 from vector_trading.services.jobs import JobManager
 from vector_trading.services.settings import Settings, load_settings
-from vector_trading.services.sources import Http
+from vector_trading.services.sources import Http, get_source
+from vector_trading.services.sources.base import Bar, StreamBar, StreamError
 from vector_trading.services.sources.synthetic import SyntheticSource
 
 
@@ -84,14 +86,17 @@ def test_the_live_feed_adds_new_bars_and_reports_quotes(settings: Settings) -> N
     assert after["end"] > before["end"] and after["live"] is True
 
 
-def test_a_live_feed_survives_a_failed_poll_but_not_five(settings: Settings) -> None:
+def test_a_live_feed_survives_a_failed_poll_but_not_five(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    serve(monkeypatch)
     now = datetime.now(UTC)
     body = {
-        "source": "binance", "market": "spot-usdt", "symbols": ["BTCUSDT"], "interval": "1d",
+        "source": "vendor", "market": "spot-usdt", "symbols": ["BTCUSDT"], "interval": "1d",
         "start": (now - timedelta(days=900)).isoformat(), "end": now.isoformat(),
         "dataset_id": "vn", "live": True,
     }  # fmt: skip
-    downloads.run_download(settings, body, http=mock_http(binance_handler()))
+    downloads.run_download(settings, body, http=Answers().http())
     down = Http(httpx.MockTransport(lambda r: httpx.Response(503)), sleep=lambda s: None)
     messages: list[str] = []
     with pytest.raises(DataError):
@@ -292,3 +297,143 @@ def test_deleting_a_dataset_in_the_middle_of_a_poll_still_cancels_its_feed(
     assert api.delete("/api/v1/datasets/mid").status_code == 204
     release.set()
     assert wait_job(api, live_id)["state"] == "cancelled"
+
+
+# ---- a source that pushes ---------------------------------------------------------------------
+
+OPENED = datetime(2026, 11, 16, 2, 15, tzinfo=UTC)  # 09:15 in Hanoi
+
+
+class Cancel:
+    def __init__(self, after: int) -> None:
+        self.left = after
+
+    def check(self) -> None:
+        self.left -= 1
+        if self.left < 0:
+            raise CancelledError("stopped")
+
+
+def three_minutes(symbol: str, interval: str, first: int, last: int) -> list[list[float]]:
+    return [
+        [millis(OPENED + timedelta(minutes=n)), 50000.0, 51000.0, 49000.0, 50500.0, 1000.0]
+        for n in range(3)
+    ]
+
+
+@pytest.fixture
+def pushing(monkeypatch: pytest.MonkeyPatch) -> type[PushingVendor]:
+    """The source of ``dnse`` is one that pushes; its history is three minutes of a day."""
+    return serve(monkeypatch, "dnse", base=PushingVendor)["dnse"]  # type: ignore[return-value]
+
+
+def minutes(settings: Settings, dataset_id: str, *symbols: str) -> dict[str, Any]:
+    now = datetime.now(UTC)
+    body = {
+        "source": "dnse", "market": "hose", "symbols": [*symbols], "interval": "1m",
+        "start": (now - timedelta(days=5)).isoformat(), "dataset_id": dataset_id,
+    }  # fmt: skip
+    return downloads.run_download(settings, body, http=Answers(bars=three_minutes).http())
+
+
+def update(symbol: str, minute: int, close: float, volume: float = 10.0) -> StreamBar:
+    end = OPENED + timedelta(minutes=minute)
+    return StreamBar(symbol, "1m", Bar(end, 50000.0, close + 100, 49900.0, close, volume))
+
+
+def test_a_minute_download_fills_the_1m_store(
+    settings: Settings, pushing: type[PushingVendor]
+) -> None:
+    out = minutes(settings, "vn30_1m", "FPT", "VNM")
+    assert out["rows"] == 6
+    catalog = ohlcv.catalog(settings)
+    assert {i["value"]: i["rows"] for i in catalog["intervals"]} == {"1m": 6}
+    assert (settings.data_dir / "store" / "1m").is_dir()
+
+
+def test_the_live_stream_stores_closed_bars_once_and_never_a_forming_bar(
+    settings: Settings, pushing: type[PushingVendor], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    minutes(settings, "live1m", "FPT")
+    clock = datetime(2026, 11, 16, 2, 20, 30, tzinfo=UTC)  # bars ending 02:16 .. 02:20 are closed
+    batches = [
+        [update("FPT", 5, 50400.0)],  # ends 02:20: closed
+        [update("FPT", 6, 50500.0)],  # ends 02:21: still forming
+        [update("FPT", 6, 50600.0, 30.0)],  # the forming bar is re-sent
+    ]
+    monkeypatch.setattr(pushing, "batches", batches)
+    events: list[tuple[str, dict[str, Any]]] = []
+    out = downloads.run_stream(
+        settings, "live1m", downloads.read_meta(settings, "live1m") or {}, get_source("dnse"),
+        Cancel(100), lambda kind, payload: events.append((kind, payload)),
+        flush_every=0.0, quote_every=0.0, clock=lambda: clock, max_batches=3,
+    )  # fmt: skip
+    stored = (
+        ohlcv.select(settings, {"instruments": ["FPT"], "interval": "1m"})
+        .sort("datetime")
+        .collect()
+    )
+    ends = stored["datetime"].to_list()
+    assert datetime(2026, 11, 16, 2, 20, tzinfo=UTC) in ends  # the closed bar is in
+    assert datetime(2026, 11, 16, 2, 21, tzinfo=UTC) not in ends  # the forming one is not
+    assert any(kind == "bar" for kind, _ in events) and any(kind == "quote" for kind, _ in events)
+    assert out["new_bars"] >= 1
+    # the dataset file followed the store
+    panel = data_service.load_panel(settings, "live1m")
+    assert panel.end is not None and panel.end >= datetime(2026, 11, 16, 2, 20, tzinfo=UTC)
+
+
+def test_a_late_correction_of_a_stored_bar_replaces_it_and_a_repeat_adds_nothing(
+    settings: Settings, pushing: type[PushingVendor], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    minutes(settings, "live2m", "FPT")
+    clock = datetime(2026, 11, 16, 2, 30, tzinfo=UTC)
+    meta = downloads.read_meta(settings, "live2m") or {}
+
+    def run(batch: list[StreamBar]) -> None:
+        monkeypatch.setattr(pushing, "batches", [batch])
+        downloads.run_stream(
+            settings, "live2m", meta, get_source("dnse"),
+            Cancel(100), lambda k, p: None, flush_every=0.0, quote_every=0.0,
+            clock=lambda: clock, max_batches=1,
+        )  # fmt: skip
+
+    run([update("FPT", 5, 50400.0)])
+    before = ohlcv.catalog(settings)["rows"]
+    run([update("FPT", 5, 50400.0)])  # the same bar again
+    assert ohlcv.catalog(settings)["rows"] == before
+    run([update("FPT", 5, 50450.0, 99.0)])  # corrected by the vendor
+    rows = ohlcv.select(settings, {"instruments": ["FPT"], "interval": "1m"}).collect()
+    fixed = rows.filter(pl.col("datetime") == datetime(2026, 11, 16, 2, 20, tzinfo=UTC))
+    assert fixed["close"].item() == 50450.0 and fixed["volume"].item() == 99.0
+    assert rows["datetime"].is_unique().all()
+
+
+def test_a_pushed_feed_loads_what_it_missed_before_every_connection(
+    settings: Settings, pushing: type[PushingVendor], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    minutes(settings, "gap1m", "FPT")
+    order: list[str] = []
+    real = downloads.run_download
+
+    def counted(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        order.append("load")
+        return real(*args, **kwargs)
+
+    def broken(self: Any, *args: Any) -> Iterator[list[StreamBar]]:
+        order.append("connect")
+        raise StreamError("the link broke")
+        yield []
+
+    monkeypatch.setattr(downloads, "run_download", counted)
+    monkeypatch.setattr(pushing, "stream", broken)
+    slept: list[float] = []
+    before = ohlcv.catalog(settings)["rows"]
+    with pytest.raises(StreamError):
+        downloads.run_live(
+            settings, "gap1m", Cancel(10_000), lambda kind, payload: None,
+            http=Answers(bars=three_minutes).http(), sleep=slept.append,
+        )  # fmt: skip
+    assert order == ["load", "connect"] * 5
+    assert sum(slept) >= 4 * 14  # history is asked for no faster than a poll
+    assert ohlcv.catalog(settings)["rows"] == before  # the same bars again add nothing

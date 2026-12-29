@@ -105,7 +105,10 @@ def test_src_r1_only_the_proved_plugin_of_its_row_takes_a_source_over(
         )
         for o in offers
     ]
+    own = {id_: type("Own", (Source,), {"id": id_}) for id_, (_, core) in TABLE.items() if core}
     with (
+        # the rule is of a core that has a class for an id with a row, so made-up ones are put in
+        mock.patch.dict(sources._CORE, own),
         mock.patch.object(sources.metadata, "entry_points", return_value=entries),
         mock.patch.object(testing, "check_source", return_value=None),
         mock.patch.object(install_proof, "record_origin", return_value=None),
@@ -119,9 +122,8 @@ def test_src_r1_only_the_proved_plugin_of_its_row_takes_a_source_over(
             listed = sources._Sources(sources.CORE_SOURCES)
             served = {source_id: listed.get(source_id) for source_id in TABLE}
     expected = _expected(offers)
-    for source_id, (_, core) in TABLE.items():
-        own = sources.CORE_SOURCES.get(source_id) if core else None
-        want = classes[expected[source_id]] if source_id in expected else own
+    for source_id in TABLE:
+        want = classes[expected[source_id]] if source_id in expected else own.get(source_id)
         assert served[source_id] is want, f"SRC-R1: {source_id} of {offers}"
     refused = {o.package for o in offers} - set(expected.values())
     assert {p.package for p in found.problems} == refused, f"SRC-R1: refused by name, {offers}"

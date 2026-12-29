@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 import pytest
 import test_plugin_versions_python as packages
+from fake_vendor import serve
 from fastapi.testclient import TestClient
 from test_plugin_datasets import Vendor
 from test_plugin_manager import git_home  # noqa: F401
@@ -51,7 +52,6 @@ from vector_trading.services.plugin_sources import lookup, views
 from vector_trading.services.plugin_sources.raw_http import Reply
 from vector_trading.services.settings import load_settings
 from vector_trading.services.sources import Http
-from vector_trading.services.sources.binance import BinanceSource
 
 pytestmark = pytest.mark.integration
 
@@ -402,9 +402,9 @@ def test_an_id_that_no_record_names_is_not_official(machine: Machine) -> None:
 
 @pytest.fixture
 def vendor(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The recorded data vendor behind the download job of a recipe."""
+    """The fake data vendor behind the download job of a recipe."""
     served = Vendor()
-    monkeypatch.setattr(BinanceSource, "_info", {})
+    serve(monkeypatch, "binance")
 
     def http(cancel: Any, log: Any) -> Http:
         return Http(httpx.MockTransport(served), cancel=cancel, log=log, sleep=lambda _s: None)

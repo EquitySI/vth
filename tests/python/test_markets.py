@@ -1,6 +1,6 @@
 """The broker markets, their dataset ids and their symbol lists (Spec 27 sections 15.1 to 15.3).
 
-Every source answer is recorded and served by ``httpx.MockTransport``: nothing opens a socket.
+The brokers are the fake vendor, served by ``httpx.MockTransport``: nothing opens a socket.
 """
 
 from __future__ import annotations
@@ -9,8 +9,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
+from fake_vendor import CONTRACTS, HOST, VIETNAM_HOST, Answers, serve
 
 pytest.importorskip(
     "vector_trading._core", reason="the Rust extension is not built (see crates/vt-py)"
@@ -20,16 +20,13 @@ from vector_trading.errors import ConfigError, DataError
 from vector_trading.services import data as data_service
 from vector_trading.services import markets, symbol_lists
 from vector_trading.services.settings import Settings, load_settings
-from vector_trading.services.sources import SOURCES, Http, get_source
+from vector_trading.services.sources import SOURCES, get_source
 from vector_trading.services.sources.base import USER_AGENT
-from vector_trading.services.sources.binance import BinanceSource
-from vector_trading.services.sources.dnse import DnseSource
 
 
 @pytest.fixture(autouse=True)
-def no_vendor_cache(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(BinanceSource, "_info", {})
-    monkeypatch.setattr(DnseSource, "_cache", {})
+def brokers(monkeypatch: pytest.MonkeyPatch) -> None:
+    serve(monkeypatch, "binance", "dnse", "yahoo", "tradingview")
 
 
 @pytest.fixture
@@ -37,58 +34,26 @@ def settings(tmp_path: Path) -> Settings:
     return load_settings({"VT_HOME": str(tmp_path)}).ensure()
 
 
-class Vendor:
-    """A recorded vendor: the answer by path, and every request that was made."""
-
-    def __init__(self, answers: dict[str, Any]) -> None:
-        self.answers = answers
-        self.requests: list[httpx.Request] = []
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        self.requests.append(request)
-        answer = self.answers[request.url.path]
-        if callable(answer):
-            answer = answer(request)
-        return httpx.Response(200, json=answer)
-
-    def http(self) -> Http:
-        return Http(httpx.MockTransport(self), sleep=lambda seconds: None)
-
-    def calls(self) -> list[str]:
-        return [f"{r.url.host}{r.url.path}" for r in self.requests]
-
-
-def _binance(count: int = 130) -> Vendor:
-    """``count`` tradable USDT pairs with rising traded value, and pairs that must not rank."""
-
-    def pair(symbol: str, **changes: Any) -> dict[str, Any]:
-        base = symbol.removesuffix("USDT")
-        row = {"symbol": symbol, "status": "TRADING", "quoteAsset": "USDT", "baseAsset": base}
-        return {**row, **changes}
-
+def _binance(count: int = 130) -> Answers:
+    """``count`` listed pairs with rising traded value, and rows that must not rank."""
     names = [f"C{number:03d}USDT" for number in range(count)]
-    listed = [pair(name) for name in names]
-    listed += [
-        pair("HALTUSDT", status="BREAK"),
-        pair("NOSPOTUSDT", isSpotTradingAllowed=False),
-        pair("BTCEUR", quoteAsset="EUR"),
-        pair("BAD/PATHUSDT"),
-        pair(names[0]),  # listed twice
-    ]
-    values = [{"symbol": name, "quoteVolume": str(1000 + i)} for i, name in enumerate(names)]
-    values += [{"symbol": s, "quoteVolume": "1e12"} for s in ("HALTUSDT", "BAD/PATHUSDT")]
-    values += [{"symbol": "UNLISTEDUSDT", "quoteVolume": "1e12"}]
-    return Vendor({"/api/v3/exchangeInfo": {"symbols": listed}, "/api/v3/ticker/24hr": values})
+    listed: list[Any] = [{"symbol": n, "name": f"{n.removesuffix('USDT')}/USDT"} for n in names]
+    listed += [{"symbol": "HALTUSDT", "halted": True}, "BAD/PATHUSDT"]
+    listed += [names[0]]  # listed twice
+    values = {name: str(1000 + i) for i, name in enumerate(names)}
+    values |= {name: "1e12" for name in ("HALTUSDT", "BAD/PATHUSDT", "UNLISTEDUSDT")}
+    return Answers({"spot-usdt": listed}, {"spot-usdt": values})
 
 
-def _dnse() -> Vendor:
-    baskets = {
-        "VN100": ["FPT", "ACB", "VNM"],
-        "HOSE": ["ACB", "FPT", "VNM", "HPG"],
-        "HNX": ["SHS"],
-        "UPCOM": ["BSR"],
-    }
-    return Vendor({"/chart-api/symbols": lambda r: {"symbols": baskets[r.url.params["type"]]}})
+def _dnse() -> Answers:
+    return Answers(
+        {
+            "hose?VN100": ["FPT", "ACB", "VNM"],
+            "hose": ["ACB", "FPT", "VNM", "HPG"],
+            "hnx": ["SHS"],
+            "upcom": ["BSR"],
+        }
+    )
 
 
 # -- the markets ---------------------------------------------------------------------------------
@@ -170,9 +135,9 @@ def test_the_default_is_the_top_100_tradable_pairs_by_traded_value(settings: Set
         "value_per_day": 1129.0,
         "source_market": "spot-usdt",
     }
-    assert vendor.calls() == [
-        "data-api.binance.vision/api/v3/exchangeInfo",
-        "data-api.binance.vision/api/v3/ticker/24hr",
+    assert [str(r.url) for r in vendor.requests] == [
+        f"https://{HOST}/spot-usdt/symbols",
+        f"https://{HOST}/spot-usdt/values",
     ]
     assert {r.headers["User-Agent"] for r in vendor.requests} == {USER_AGENT}
     assert all(r.method == "GET" and not r.url.query for r in vendor.requests)
@@ -185,22 +150,18 @@ def test_the_default_is_the_top_100_tradable_pairs_by_traded_value(settings: Set
 
 
 def test_missing_and_bad_values_rank_after_every_value(settings: Settings) -> None:
-    listed = [
-        {"symbol": f"{s}USDT", "status": "TRADING", "quoteAsset": "USDT", "baseAsset": s}
-        for s in ("NONE", "NAN", "INF", "NEG", "TEXT", "BOOL", "ZERO", "ONE", "TWICE")
-    ]
-    values: list[Any] = [
-        {"symbol": "NANUSDT", "quoteVolume": "NaN"},
-        {"symbol": "INFUSDT", "quoteVolume": "inf"},
-        {"symbol": "NEGUSDT", "quoteVolume": "-5"},
-        {"symbol": "TEXTUSDT", "quoteVolume": "much"},
-        {"symbol": "BOOLUSDT", "quoteVolume": True},
-        {"symbol": "ZEROUSDT", "quoteVolume": "0"},
-        {"symbol": "ONEUSDT", "quoteVolume": 1},
-        {"symbol": "TWICEUSDT", "quoteVolume": "7"},
-        "not a row",
-    ]
-    vendor = Vendor({"/api/v3/exchangeInfo": {"symbols": listed}, "/api/v3/ticker/24hr": values})
+    names = ("NONE", "NAN", "INF", "NEG", "TEXT", "BOOL", "ZERO", "ONE", "TWICE")
+    values = {
+        "NANUSDT": "NaN",
+        "INFUSDT": "inf",
+        "NEGUSDT": "-5",
+        "TEXTUSDT": "much",
+        "BOOLUSDT": True,
+        "ZEROUSDT": "0",
+        "ONEUSDT": 1,
+        "TWICEUSDT": "7",
+    }
+    vendor = Answers({"spot-usdt": [f"{s}USDT" for s in names]}, {"spot-usdt": values})
     found = symbol_lists.get(settings, "binance_spot", vendor.http())["symbols"]
     assert [(e["symbol"], e["value_per_day"]) for e in found] == [
         ("TWICEUSDT", 7.0),
@@ -215,10 +176,11 @@ def test_missing_and_bad_values_rank_after_every_value(settings: Settings) -> No
     ]
 
 
-@pytest.mark.parametrize("tickers", [[], [{"symbol": "AUSDT"}]])
-def test_a_ranking_without_any_value_saves_nothing(settings: Settings, tickers: list[Any]) -> None:
-    listed = [{"symbol": "AUSDT", "status": "TRADING", "quoteAsset": "USDT"}]
-    vendor = Vendor({"/api/v3/exchangeInfo": {"symbols": listed}, "/api/v3/ticker/24hr": tickers})
+@pytest.mark.parametrize("values", [{}, {"AUSDT": None}])
+def test_a_ranking_without_any_value_saves_nothing(
+    settings: Settings, values: dict[str, Any]
+) -> None:
+    vendor = Answers({"spot-usdt": ["AUSDT"]}, {"spot-usdt": values})
     with pytest.raises(DataError, match="nothing to rank"):
         symbol_lists.get(settings, "binance_spot", vendor.http())
     assert not (settings.data_dir / "markets" / "binance_spot.json").exists()
@@ -234,25 +196,20 @@ def test_dnse_stock_takes_the_vn100_basket_in_its_order(settings: Settings) -> N
     ]
     assert {e["source_market"] for e in found["symbols"]} == {"hose"}
     assert [str(r.url) for r in vendor.requests] == [
-        "https://api.dnse.com.vn/chart-api/symbols?type=VN100"
+        f"https://{VIETNAM_HOST}/hose/symbols?group=VN100"
     ]
 
 
 def test_dnse_futures_takes_every_contract_and_asks_nobody(settings: Settings) -> None:
-    vendor = Vendor({})
+    vendor = Answers()
     found = symbol_lists.get(settings, "dnse_futures", vendor.http())
-    assert [e["symbol"] for e in found["symbols"]] == [
-        "VN30F1M",
-        "VN30F2M",
-        "VN30F1Q",
-        "VN30F2Q",
-    ]
+    assert [e["symbol"] for e in found["symbols"]] == list(CONTRACTS)
     assert found["default_count"] == 4 and vendor.requests == []
 
 
 @pytest.mark.parametrize("source", ["yahoo", "tradingview", "synthetic"])
 def test_the_other_sources_rank_nothing(source: str) -> None:
-    vendor = Vendor({})
+    vendor = Answers()
     found = get_source(source, vendor.http())
     for market in found.markets:
         assert found.rank(market, vendor.http()) == []

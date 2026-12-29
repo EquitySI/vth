@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "requests": [
     {
-      "source": "binance",
+      "source": "vendor",
       "market": "spot-usdt",
       "interval": "1d",
       "symbols": [
@@ -13,7 +13,7 @@
     }
   ],
   "hosts": [
-    "https://data-api.binance.vision"
+    "https://vendor.example"
   ],
-  "sends": "The symbol and the dates, to the Binance market-data mirror."
+  "sends": "The symbol and the dates, to the made-up vendor."
 }

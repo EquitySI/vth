@@ -15,10 +15,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-import httpx
 import jsonschema
 import polars as pl
 import pytest
+from fake_vendor import Answers, FakeVendor
 
 from vector_trading import _core
 from vector_trading.connectors import registry
@@ -53,7 +53,6 @@ from vector_trading.services.execution import plugins as execution_plugins
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.sources import SOURCES
 from vector_trading.services.sources import base as sources_base
-from vector_trading.services.sources.binance import BinanceSource
 
 REPO = Path(__file__).resolve().parents[2]
 SPEC = (REPO / "specs" / "41_EXTENSION_INTERFACES.md").read_text(encoding="utf-8")
@@ -1303,19 +1302,10 @@ def test_spec_41_section_16_names_the_routes_the_refusals_and_the_guard() -> Non
 # ----------------------------------------------------------------------- the conformance
 
 
-def klines(request: httpx.Request) -> httpx.Response:
-    rows = [
-        [int(day(n).timestamp() * 1000), "10", "12", "9", "11", "100", 0, 0, 0, 0, 0, 0]
-        for n in (0, 1)
-    ]
-    return httpx.Response(200, json=rows)
-
-
-def test_the_built_in_binance_source_conforms() -> None:
-    check_source(BinanceSource)
-    http = Http(transport=httpx.MockTransport(klines))
-    wanted = DownloadRequest("binance", "spot-usdt", ["BTCUSDT"], "1d", day(0), day(2), None)
-    check_source(BinanceSource, http=http, request=wanted)
+def test_a_source_with_its_own_http_client_conforms() -> None:
+    check_source(FakeVendor)
+    wanted = DownloadRequest("vendor", "spot-usdt", ["BTCUSDT"], "1d", day(0), day(2), None)
+    check_source(FakeVendor, http=Answers().http(), request=wanted)
 
 
 def test_every_built_in_source_passes_the_static_checks() -> None:

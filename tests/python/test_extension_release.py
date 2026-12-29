@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 
 import pytest
+from fake_vendor import HOST, serve
 from test_plugin_manager import _git, git_home  # noqa: F401
 from test_plugin_versions_python import EXEC, _commit, _exec_files
 
@@ -54,12 +55,18 @@ RECIPE = {
             "symbols": ["AAAUSDT"],
         }
     ],
-    "hosts": ["https://data-api.binance.vision"],
+    "hosts": [f"https://{HOST}"],
     "sends": "the symbols and the interval",
 }
 
 
 # --------------------------------------------------------------------------- where the files are
+
+
+@pytest.fixture(autouse=True)
+def _source(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The source plugin of ``RECIPE`` is installed."""
+    serve(monkeypatch, "binance")
 
 
 @pytest.mark.parametrize(

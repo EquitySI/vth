@@ -11,11 +11,10 @@ from itertools import accumulate
 from pathlib import Path
 from typing import Any
 
-import httpx
 import polars as pl
 import pytest
+from fake_vendor import FUTURES_HOST, HOST, Answers, serve
 from fastapi.testclient import TestClient
-from test_sources import binance_handler, mock_http
 
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.host import evaluate, get_alpha, registry
@@ -23,7 +22,7 @@ from vector_trading.server.app import create_app
 from vector_trading.services import data as data_service
 from vector_trading.services import downloads, ohlcv
 from vector_trading.services.settings import Settings, load_settings
-from vector_trading.services.sources import Http, get_source
+from vector_trading.services.sources import get_source
 from vector_trading.services.sources.base import Bar, Source, StreamBar
 from vector_trading.services.sources.synthetic import SyntheticSource
 
@@ -237,28 +236,24 @@ def test_materialized_panel_is_a_dataset_a_backtest_can_read(mixed: Settings) ->
 # ---- downloads feed the store ----------------------------------------------------------------
 
 
-def test_binance_perp_is_its_own_market_with_its_own_endpoint_and_suffix(
-    settings: Settings,
+def test_a_perp_market_is_its_own_market_with_its_own_endpoint_and_suffix(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    urls: list[str] = []
-    inner = binance_handler()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        urls.append(request.url.host)
-        return inner(request)
+    serve(monkeypatch)
+    answers = Answers()
 
     def run(market: str, dataset: str) -> None:
         downloads.run_download(
             settings,
-            {"source": "binance", "market": market, "symbols": ["BTCUSDT"], "interval": "1d",
+            {"source": "vendor", "market": market, "symbols": ["BTCUSDT"], "interval": "1d",
              "start": (datetime.now(UTC) - timedelta(days=12)).date().isoformat(),
              "dataset_id": dataset},
-            http=Http(httpx.MockTransport(handler), sleep=lambda s: None),
+            http=answers.http(),
         )  # fmt: skip
 
     run("spot-usdt", "spot")
     run("perp-usdt", "perp")
-    assert set(urls) == {"data-api.binance.vision", "fapi.binance.com"}
+    assert {r.url.host for r in answers.requests} == {HOST, FUTURES_HOST}
     assert pl.read_parquet(settings.data_dir / "perp.parquet")["symbol"].unique().to_list() == [
         "BTCUSDT"  # the dataset file keeps the vendor's symbol
     ]
@@ -268,7 +263,7 @@ def test_binance_perp_is_its_own_market_with_its_own_endpoint_and_suffix(
     assert by_market == {("spot-usdt", "BTCUSDT"), ("perp-usdt", "BTCUSDT.PERP")}
     both = ohlcv.query(settings, {"symbols": ["BTCUSDT"]}, columns=["market"], limit=500)
     assert {r[0] for r in both["rows"]} == {"spot-usdt", "perp-usdt"}
-    assert get_source("binance", mock_http(binance_handler())).market("perp-usdt").suffix == ".PERP"
+    assert get_source("vendor", answers.http()).market("perp-usdt").suffix == ".PERP"
 
 
 def test_sync_puts_older_datasets_into_the_store(settings: Settings) -> None:

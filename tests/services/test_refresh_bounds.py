@@ -13,6 +13,7 @@ from typing import Any
 
 import polars as pl
 import pytest
+from fake_vendor import FakeVendor, serve
 from typer.testing import CliRunner
 
 from vector_trading import _core
@@ -21,7 +22,6 @@ from vector_trading.extensions.contracts import StreamBar, append_bars
 from vector_trading.services import downloads, symbol_lists
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.sources.base import Bar, Chunk, DownloadRequest
-from vector_trading.services.sources.binance import BinanceSource
 from vector_trading.services.sources.synthetic import SyntheticSource
 
 HOUR, MINUTE, DAY = timedelta(hours=1), timedelta(minutes=1), timedelta(days=1)
@@ -166,7 +166,7 @@ def test_a_refresh_by_the_list_of_a_market_keeps_the_first_bars(
         rows = [{"symbol": symbol, "source_market": "spot-usdt"} for symbol in symbols]
         monkeypatch.setattr(symbol_lists, "entries", lambda *args: rows)
 
-    def fetch(self: BinanceSource, chunk: Chunk, request: DownloadRequest) -> list[Bar]:
+    def fetch(self: FakeVendor, chunk: Chunk, request: DownloadRequest) -> list[Bar]:
         asked.append(chunk.start)
         begin = max(chunk.start, start + HOUR) if chunk.symbol == "BBB" and new else chunk.start
         count = max(0, (chunk.end - begin) // MINUTE)
@@ -174,7 +174,7 @@ def test_a_refresh_by_the_list_of_a_market_keeps_the_first_bars(
 
     asked: list[datetime] = []
     new = True  # BBB trades from the second hour on; later its vendor serves older bars too
-    monkeypatch.setattr(BinanceSource, "fetch", fetch)
+    monkeypatch.setattr(serve(monkeypatch, "binance")["binance"], "fetch", fetch)
     listing("AAA", "BBB")
     body = {"dataset_id": "binance_spot_1m", "by_list": True}
     downloads.run_download(
