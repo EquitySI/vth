@@ -77,6 +77,7 @@ export const catalogdetail: Readonly<Record<string, string>> = {
   "Its first line says where it came from. The rest is the entry's own text, shown as it is.":
     "Dòng đầu cho biết nó đến từ đâu. Phần còn lại là văn bản của chính mục này, hiển thị nguyên trạng.",
   "This profile cannot be installed: its id is a built-in one": "Không cài được hồ sơ này: id của nó trùng với một hồ sơ có sẵn",
+  "This profile cannot be installed: its id belongs to an official profile": "Không cài được hồ sơ này: id của nó thuộc về một hồ sơ chính thức",
   "This profile cannot be installed: a file with its id is there already": "Không cài được hồ sơ này: đã có một tệp mang id của nó",
   "That file is yours or comes from another source. Move it away or rename it first: vth never overwrites it.":
     "Tệp đó là của bạn hoặc đến từ nguồn khác. Hãy chuyển nó đi hoặc đổi tên trước: vth không bao giờ ghi đè lên nó.",

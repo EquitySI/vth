@@ -449,6 +449,8 @@ NDJSON (`--ndjson`):
 
 ### 6.6 Examples
 
+The source `binance` is a plugin: `vth plugins install equitysi/binance-market-data` (section 1.2.1).
+
 ```bash
 vth data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h \
     --from 2025-01-01 --to 2025-07-01 -o data/binance_1h.parquet \

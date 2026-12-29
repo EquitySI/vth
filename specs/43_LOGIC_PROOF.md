@@ -344,11 +344,12 @@ the specs and no Lean proof.
 
 **The numbers.** `vector_trading/extensions/logic/ranges.json` holds the ranges that REC-R1 to ACC-R2 are
 proved over: each number of a profile from the smallest value that a profile may have to the largest one
-of a built-in profile, with at most 12 decimal places, and the cash buffer, the price in ticks and the
-lots of an order. `max_leverage` is the one exception: it ends at 20, a margin of 5 %, because a package
-may have more than the 5 of the built-in profiles. The generators read the file. `logic_ranges.rs` fails
-when they draw anything else, when a built-in profile lies outside, or when another range ends elsewhere
-than at the largest built-in value. Outside these ranges nothing is claimed.
+of the six profiles of vth, which are the built-in one and the five of the official plugins
+([Spec 07](07_MARKET_PROFILES.md) section 5), with at most 12 decimal places, and the cash buffer, the
+price in ticks and the lots of an order. `max_leverage` is the one exception: it ends at 20, a margin of
+5 %, because a package may have more than the 5 of these six. The generators read the file.
+`logic_ranges.rs` fails when they draw anything else, when one of the six lies outside, or when another
+range ends elsewhere than at their largest value. Outside these ranges nothing is claimed.
 
 What the rules mean here:
 
@@ -752,8 +753,8 @@ writes.
 - [x] `make logic` with no proved file changed prints the not-run line and passes without a gate.
 - [x] A change of only the Rust files runs only the Rust manifest, one of only the Python files only
       `logic.json`.
-- [x] Each generator of the money rules draws exactly the ranges of `ranges.json`, which hold every
-      built-in profile.
+- [x] Each generator of the money rules draws exactly the ranges of `ranges.json`, which hold the
+      built-in profile and the five of the official plugins.
 - [x] `market` closes a position on the fake connector while three installed packages are broken, and imports
       none of them.
 - [x] A changed proved file without `LOGIC_GATE` fails and names the gate's source and commit.
@@ -769,4 +770,4 @@ writes.
 - [x] A wheel installed in an empty environment runs the check on its own `off-step` fixture, exits 1
       and prints PKG-EXE-R2.
 - [x] A connector made from the venue template passes the check of a connector package.
-- [x] Every built-in profile passes the check of a profile package.
+- [x] The built-in profile and the five of the official plugins pass the check of a profile package.

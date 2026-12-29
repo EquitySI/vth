@@ -66,7 +66,8 @@ export const lesson05PaperConnectorsExecution: TutorialLesson = {
       code: `# Khởi động phiên paper trading theo dataset được cập nhật bởi 'vth data live' (bắt buộc có --max-order-value)
 vth paper start --alpha sample_momentum --feed dataset:crypto_1d:follow --profile binance_spot --initial-cash 10000 --max-order-value 2000
 
-# Hoặc khởi động trực tiếp với live feed từ nguồn dữ liệu (live:SOURCE:MARKET:SYMBOLS[:INTERVAL])
+# Hoặc khởi động trực tiếp với live feed từ nguồn dữ liệu (live:SOURCE:MARKET:SYMBOLS[:INTERVAL]);
+# binance nằm trong plugin equitysi/binance-market-data
 vth paper start --alpha sample_momentum --feed live:binance:spot-usdt:BTCUSDT,ETHUSDT:1m --profile binance_spot --initial-cash 10000 --max-order-value 2000
 
 # Kiểm tra trạng thái hoạt động của phiên paper trading hiện tại

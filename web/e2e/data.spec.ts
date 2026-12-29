@@ -22,7 +22,7 @@ test("the download form opens on a dataset with a list, and a download that cann
 
   // A dataset no other test reads: its row says Failed from here on.
   await page.goto("/research/datasets/download?dataset=binance_perp_1m");
-  await expect(page.getByText("Built in. No plugin adds it.")).toBeVisible();
+  await expect(page.getByText("No plugin adds this dataset. Its bars come from a data source plugin.")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Symbol list: / })).toBeVisible();
   await page.getByRole("textbox", { name: "From" }).fill("2024-01-01");
   await page.getByRole("textbox", { name: "To" }).fill("2024-02-01");

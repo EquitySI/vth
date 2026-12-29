@@ -131,6 +131,8 @@ Use an argument list, never a shell string.
 
 ## 5. Long commands with progress and cancel
 
+The source `binance` is a plugin. A person installs it once: `vth plugins install equitysi/binance-market-data`.
+
 ```bash
 vth data download --id binance_1h -s binance -m spot-usdt --symbols BTCUSDT,ETHUSDT --interval 1h \
     --start 2025-01-01 --ndjson | while read -r line; do

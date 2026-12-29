@@ -64,7 +64,7 @@ function Origin({ row }: { row: Sourced }) {
   if (!row.plugin) {
     return (
       <Text size="sm" tone="muted">
-        Built in. No plugin adds it.
+        No plugin adds this dataset. Its bars come from a data source plugin.
       </Text>
     );
   }

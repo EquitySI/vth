@@ -404,6 +404,9 @@ export function refusedTitle(error: ErrorView, kind: string): string | null {
   if (kind === "profile" && error.message.includes("is the id of a built-in profile")) {
     return "This profile cannot be installed: its id is a built-in one";
   }
+  if (kind === "profile" && error.message.includes("belongs to the official profile")) {
+    return "This profile cannot be installed: its id belongs to an official profile";
+  }
   if (kind === "profile" && error.message.includes("the profiles folder already holds")) {
     return "This profile cannot be installed: a file with its id is there already";
   }

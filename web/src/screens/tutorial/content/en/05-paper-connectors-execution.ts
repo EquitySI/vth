@@ -66,7 +66,8 @@ export const lesson05PaperConnectorsExecution: TutorialLesson = {
       code: `# Start a paper session on a dataset kept up to date by 'vth data live' (--max-order-value is required)
 vth paper start --alpha sample_momentum --feed dataset:crypto_1d:follow --profile binance_spot --initial-cash 10000 --max-order-value 2000
 
-# Or start straight on a live feed from a data source (live:SOURCE:MARKET:SYMBOLS[:INTERVAL])
+# Or start straight on a live feed from a data source (live:SOURCE:MARKET:SYMBOLS[:INTERVAL]);
+# binance is in the plugin equitysi/binance-market-data
 vth paper start --alpha sample_momentum --feed live:binance:spot-usdt:BTCUSDT,ETHUSDT:1m --profile binance_spot --initial-cash 10000 --max-order-value 2000
 
 # Check the state of the paper session
