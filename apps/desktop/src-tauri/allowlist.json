@@ -508,6 +508,10 @@
     "stream": false
   },
   {
+    "name": "connectors watch",
+    "stream": true
+  },
+  {
     "name": "data anomalies",
     "stream": false
   },

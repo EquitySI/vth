@@ -270,6 +270,7 @@ REFUSED: frozenset[str] = frozenset(
         "connectors disable",
         "connectors resume",
         "connectors log",
+        "connectors watch",
         # No phone screen yet; `positions` reads every account at its venue.
         "connectors positions",
         "connectors venues",

@@ -551,9 +551,16 @@ The code is `_claim_problem`, `_read_group` and `needs_login` of `services/sourc
 | `EVT-R2` | A read starts one second after the first order event that no read has seen, or one second after the end of the read during which it came, and it covers every event until its start: the events of one second are one read, an event during a read is one more, and none is left without a read after it |
 | `EVT-R3` | A stream's socket opens only to a `wss` address on port 443, with no user name in it, on a host that the connector's class names in `stream_hosts` for the environment and that the manifest of its package, when a package ships it, names in `hosts`; every other address ends the watch and nothing is dialled |
 | `EVT-R4` | After a lost connection the next one is tried after 1, 2, 4 ... and at most 60 seconds, and after 1 second again once a connection was signed in for 60 seconds; after a refused sign-in none is tried until the person has signed in |
+| `EVT-R5` | A signed-in connection is not closed for silence while the venue answers a ping within 20 seconds; without an answer it is lost |
+| `EVT-R6` | An event of the command names a part and no figure, and each part that the core read again gives one event after that read |
 
-The code is `connectors/stream.py` and the reads it asks for ([Spec 33](33_LIVE_CONNECTORS.md) section 14.12). The
-rules are tested in `tests/logic/test_stream_rules.py`.
+The code is `connectors/stream.py` with `connectors/stream_types.py` and the reads it asks for
+([Spec 33](33_LIVE_CONNECTORS.md) section 14.12). The rules are tested in `tests/logic/test_stream_rules.py`.
+
+- "The command" of EVT-R6 is `vth connectors watch`; its events are those of `watch_event`. A read counts when it
+  came to its end: one that the venue turned down half-way is made again and gives one event.
+- For EVT-R5 the clock is drawn. That `websockets` sends the frame and gives back its pong is shown by a test
+  against a server on this machine, not by the rule.
 
 ### 3.16 A home whose connectors became plugins
 

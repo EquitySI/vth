@@ -909,19 +909,23 @@ counts a venue write. `CONTRACT_REVISION` stays 2.
 
 ```
 vth connectors list | show <id> | add | remove | accounts | auth | enable | disable | halt | resume
-vth connectors doctor | account | positions | instruments | submit | cancel | orders | fills | log
+vth connectors doctor | account | positions | instruments | submit | cancel | orders | fills | log | watch
 vth connectors venues | test <id>
 vth live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-value N [--max-orders-per-bar N] [--bar ISO8601] [--dry-run|--live]
 ```
 
 Schemas: `vt.connectors.list.v1`, `.show.v1`, `.accounts.v1`, `.auth.v1`, `.account.v1`,
 `.instruments.v1`, `.order.v1`, `.orders.v1`, `.fills.v1`, `.doctor.v1`, `.change.v1`,
-`.positions.v1`, `.log.v1`, `.venues.v1`, `.test.v1`, `vt.live.run.v1`, `vt.live.session.v1` (section 14.8).
+`.positions.v1`, `.log.v1`, `.venues.v1`, `.test.v1`, `.watch.v1`, `vt.live.run.v1`, `vt.live.session.v1` (section 14.8).
 The list, show and doctor documents carry the additive `halves` field (C17,
 [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 2.2); no existing key changes. `vth connectors show <id>`
 prints one line per half, and `doctor` gains a `half` check naming the module that answered.
 Secret steps read their fields from a file or stdin (`--fields-file`), never from `ps`-visible flags.
 API paths live under `/api/v1/connectors/...` and use the status map of section 6. Mobile is read-only.
+
+`vth connectors watch <id>:<account>` follows an account through its event stream until it is stopped
+(section 14.12). It streams (`--ndjson`, `POST /api/v1/cli/stream`; no route of its own), only reads, works on
+a halted account and never asks for a one-time code. It is refused to the `mobile` scope and to every bot.
 
 The callers of `ConnectorService.submit` and `cancel`: `connectors submit` and `cancel` (in a
 terminal, and through the gateway `POST /api/v1/cli`, which the web order ticket uses), the
@@ -1014,6 +1018,7 @@ output.
 | CCR-33-19 | Section 5.7 (#1322): a DNSE fill is identified by its `fill_id` and the DNSE day of its `at`, for the four connector ids of DNSE; every other connector keeps `fill_id`. A known DNSE fill that comes with another symbol, side, quantity or price keeps its first line, gives one warning and moves no state; so does a page that names an order in its optional field `incomplete`, without a warning. The anchor of a DNSE chain counts on the DNSE day of `since` only, and only when the journal held its fill before the page. The line and the state keep their format and version, no line is rewritten, and what an account may claim (`registry.fill_venue`) does not change; no new request and no contract revision bump. | Spec 33 |
 | CCR-33-20 | Sections 5.2, 5.3, 5.6 and 9 (#1326): the line of the send journal is the one point at which an order counts as sent. A connector may say before the line that it would refuse an order or a cancel: the optional protocol `ChecksBeforeSending` (`check_order`, `check_cancel`), which only reads. New checks `venue_rules` and `order_id`; a dry run says what `--live` would do; contract behaviour 33. A line whose write ended in doubt is audited with `sent: true`. A connector without the methods works as before; the send journal, the caps, the halt file and the order right do not change, no stored line is rewritten, and no contract revision bump. | Spec 33 |
 | CCR-33-21 | Section 5.3 (#1323): a connector may ask for the time at which each order was sent. The optional method `remember_send_times` (the `RemembersSendTimes` protocol) gets, right before `remember_orders`, the time of the acknowledgement of each order in the order audit; a time that cannot be read is left out. A connector without the method, and one with `names_by_client_id`, is called as before. The audit, the send journal, the caps, `submit` and `cancel` do not change; no new request and no contract revision bump. | Spec 33 |
+| CCR-33-22 | Sections 10 and 14.12 (#1327): the command `vth connectors watch` (`vt.connectors.watch.v1`, the events `state` and `changed`) runs `ConnectorService.watch` through the existing stream route; an event names a part and holds no figure. A connection without a message for 300 seconds is asked with an empty ping frame and stays when a pong comes within 20 seconds; before, it was closed. The watch ends when the account is removed, and a close waits at most 3 seconds for the venue. `watch`, `WatchUpdate`, the four methods of `StreamsEvents`, the reads, the journals and every plugin do not change; no new route and no contract revision bump. | Spec 33 |
 
 ## 13. Checklist
 
@@ -1723,7 +1728,7 @@ declares, `GET` only for an account without the right, and follows no redirect.
 The rules `ORD-R1` to `ORD-R11` are in `logic.json`, with tests in
 `tests/logic/test_order_right_rules.py`.
 
-### 14.12 The event stream of an account (built, CCR-33-17, D-152)
+### 14.12 The event stream of an account (built, CCR-33-17, CCR-33-22, D-152)
 
 > Built (FINAL-5502, issue #1190). A connector may say that something changed; the core then reads it
 > now and not at the next poll. Without a stream, or when it is lost, everything works through polling as
@@ -1759,8 +1764,25 @@ read after it.
 **The call.** `ConnectorService.watch(target, on_change, *symbols)` runs until the service is closed or
 the caller cancels it. `on_change` gets a `WatchUpdate`: the state (`connecting`, `live`, `waiting` with
 `retry_in`, `signed_out`) and what was read or is to be shown. An error of `on_change` is logged by its
-class and stops nothing. There is no command and no route for it yet. `watch` signs in through the normal
-steps (section 5.1), never asks for a one-time code, and never holds the account lock.
+class and stops nothing. `watch` signs in through the normal steps (section 5.1), never asks for a one-time
+code, and never holds the account lock. It ends with `CONNECTOR_CONFIG`, field `account`, when the account is
+removed: it looks at the store of this PC, and asks no venue, every 30 seconds.
+
+**The command.** `vth connectors watch <connector>:<account>` runs `watch` until the caller stops it, and tells
+two events:
+
+| Event | Fields |
+|---|---|
+| `state` | `state`: `connecting`, `live`, `waiting` (with `retry_in`, seconds) or `signed_out` |
+| `changed` | `parts`: a list of `orders` (the open orders and the fills) and `account`, sent after the core has read that part to its end |
+
+An event holds no amount, symbol, order id or account number. The client reads the part again with
+`connectors orders`, `fills` or `account`. The first `changed` of each part follows the sign-in. A quote and
+the trading rules give no event. When the caller leaves, cancels the call or presses Ctrl-C, the connection
+is closed within 5 seconds, of which the venue has 3 to answer the close, and the command ends as `CANCELLED`.
+A connector without a stream answers `CONNECTOR_CONFIG`, field `supports_stream`; the client then goes on with its
+timed reads. The document `vt.connectors.watch.v1` is `{key, state}`, for a watch that ends without an error
+because its service was closed.
 
 **The address** is checked before every connection:
 
@@ -1780,7 +1802,9 @@ No redirect is followed and no proxy of the environment is used. A refused addre
 |---|---|
 | Connections | one for each account and process; a second `watch` is `CONNECTOR_CONFIG`, field `account` |
 | A message | 1,000,000 bytes; a larger one ends the connection |
-| Silence | after 5 minutes without a message the connection is closed and opened again; a sign-in without an answer has 30 seconds |
+| Silence | after 300 seconds without a message the core sends an empty WebSocket ping frame. A pong within 20 seconds counts as heard and the connection stays; without one it is lost, also when a message came meanwhile. A sign-in without an answer has 30 seconds |
+| A dead line | the WebSocket library's own ping, of 4 random bytes every 20 seconds, ends a connection that does not answer within 20 seconds |
+| Closing | the venue has 3 seconds to answer, then the connection is dropped |
 | Pause before the next connection | 1, 2, 4, 8 ... 60 seconds; 1 again after a connection was signed in for 60 seconds |
 | Age of a connection | 7 hours 50 minutes, then a new one at once |
 
@@ -1793,7 +1817,7 @@ the venue slows down or does not answer is made again, after a pause. A message 
 counted (`WatchUpdate.skipped`) and skipped. No text of a message, and no key, signature, nonce or account
 number, is in a log or an error.
 
-The rules `EVT-R1` to `EVT-R4` are in `logic.json`, with tests in `tests/logic/test_stream_rules.py`. What a
+The rules `EVT-R1` to `EVT-R6` are in `logic.json`, with tests in `tests/logic/test_stream_rules.py`. What a
 venue does with two connections of one account from two processes is not covered: each process has its own.
 
 ## 15. More brokers and exchanges (planned, issue #583)
