@@ -18,6 +18,7 @@ import pytest
 from exec_algos import TEST_ALGOS, EvenSlices, in_core
 
 from vector_trading.connectors.credentials import MemoryStore
+from vector_trading.connectors.errors import UnknownOrderState
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import (
     Constraints,
@@ -1212,3 +1213,163 @@ async def test_a_used_id_with_another_problem_is_still_an_error(tmp_path: Path) 
     dry = await engine.run(parent())
     assert {row["plan_status"] for row in dry["slices"]} == {"skipped"}
     assert len(dry["errors"]) == len(dry["slices"])
+
+
+# ---------------------------------------------------------------------- LIMIT day orders only
+
+
+class DayVenue(MemoryFake):
+    """The fake as a venue that declares LIMIT and DAY only."""
+
+    capabilities = replace(
+        FakeConnector.capabilities, order_types=(OrderType.LIMIT,), tifs=(TimeInForce.DAY,)
+    )
+
+
+class FilledBeforeTheCancel(DayVenue):
+    async def cancel(self, client_order_id: str) -> None:
+        self._fill_one([client_order_id])
+        await super().cancel(client_order_id)
+
+
+class LostCancel(DayVenue):
+    async def cancel(self, client_order_id: str) -> None:
+        raise UnknownOrderState("no answer", client_order_id=client_order_id)
+
+
+TWO = Window(T0, T0 + timedelta(minutes=10), timedelta(minutes=5))
+
+
+async def day_run(
+    home: Path,
+    order: ParentOrder,
+    *,
+    venue_cls: type[MemoryFake] = DayVenue,
+    dry_run: bool = False,
+) -> tuple[ConnectorService, dict[str, Any], list[str]]:
+    """The service, the report and the lines for the person of one run."""
+    clock, words = FakeClock(T0), []
+    service = await make_service(home, clock, venue_cls=venue_cls)
+    engine = ExecutionRuntime(
+        service, FixedSource(), clock, clock.sleep_until, home, notify=words.append
+    )
+    try:
+        report = await engine.run(order, dry_run=dry_run)
+    except ExecutionUnfilled as error:
+        report = error.details
+    return service, report, words
+
+
+def forms_sent(service: ConnectorService) -> list[tuple[str, ...]]:
+    """The type, the time in force, the quantity and the limit price of each order sent."""
+    requests = [row["request"] for row in audit_rows(service) if row["action"] == "submit"]
+    return [tuple(str(one[k]) for k in ("type", "tif", "qty", "limit_price")) for one in requests]
+
+
+@sync
+async def test_a_venue_with_day_orders_only_gets_day_orders_one_at_a_time(tmp_path: Path) -> None:
+    order = parent(limit_price=Decimal("30000"), window=TWO)
+    service, report, words = await day_run(tmp_path, order)
+    assert forms_sent(service) == [("LIMIT", "DAY", "0.15", "30000")] * 2
+    assert [row["action"] for row in audit_rows(service)] == ["submit", "cancel"] * 2
+    assert (report["state"], report["filled_qty"]) == ("EXPIRED", "0")
+    assert [row["tif"] for row in journal_rows(tmp_path) if row["row"] == "slice_priced"] == [
+        "DAY",
+        "DAY",
+    ]
+    assert len(words) == 1, "said once"
+    assert "day orders are used" in words[0]
+    assert "cancelled before the next slice" in words[0]
+
+
+@sync
+async def test_a_halt_between_two_day_orders_sends_and_cancels_nothing_more(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock, venue_cls=DayVenue)
+
+    def halt(at: datetime) -> None:
+        if at == T0 + timedelta(minutes=5):
+            service.halt(TARGET, reason="mid-window")
+
+    order = parent(limit_price=Decimal("30000"), window=TWO)
+    source = FixedSource(on_snapshot=halt)
+    report = await runtime(service, source, clock, tmp_path).run(order, dry_run=False)
+    assert (report["state"], report["halted"]) == ("STOPPED", True)
+    assert report["errors"][0]["code"] == "CONNECTOR_HALTED"
+    assert writes(service) == 1
+    assert report["slices"][0]["order_status"] == "NEW"
+
+
+@sync
+async def test_a_day_order_filled_before_its_cancel_lets_the_next_slice_go(tmp_path: Path) -> None:
+    order = parent(limit_price=Decimal("30000"), window=TWO)
+    service, report, _ = await day_run(tmp_path, order, venue_cls=FilledBeforeTheCancel)
+    assert len(forms_sent(service)) == 2
+    assert (report["state"], report["filled_qty"]) == ("DONE", "0.30")
+
+
+@sync
+async def test_a_day_order_whose_cancel_is_lost_holds_the_next_slice_back(tmp_path: Path) -> None:
+    order = parent(limit_price=Decimal("30000"), window=TWO)
+    service, report, _ = await day_run(tmp_path, order, venue_cls=LostCancel)
+    assert len(forms_sent(service)) == 1
+    assert (report["state"], report["errors"][0]["code"]) == ("STOPPED", "ORDER_UNKNOWN")
+
+
+class FillOrKill(EvenSlices):
+    """Asks for FOK, which no day order can stand in for."""
+
+    def decide(self, snapshot: Snapshot, state: ParentState) -> Any:
+        decision = super().decide(snapshot, state)
+        if not isinstance(decision, Send):
+            return decision
+        return Send(replace(decision.child, tif=TimeInForce.FOK))
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry", "live"])
+@sync
+async def test_a_time_in_force_without_a_stand_in_is_not_sent(
+    tmp_path: Path, dry_run: bool
+) -> None:
+    order = parent("kill", limit_price=Decimal("30000"), window=TWO)
+    with in_core(FillOrKill("kill")):
+        service, report, words = await day_run(tmp_path, order, dry_run=dry_run)
+    error = report["errors"][0]
+    assert error["code"] == "EXEC_PARAM"
+    assert error["details"].items() >= {"field": "tif", "value": "FOK"}.items()
+    assert "takes DAY only" in error["message"]
+    assert (writes(service), forms_sent(service), words) == (0, [], [])
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry", "live"])
+@pytest.mark.parametrize("algo", ["market", "even-slices"])
+@sync
+async def test_a_market_plan_on_a_venue_without_market_ends_before_the_plan_row(
+    tmp_path: Path, algo: str, dry_run: bool
+) -> None:
+    with pytest.raises(ExecutionParam) as caught:
+        await day_run(tmp_path, parent(algo, window=TWO), dry_run=dry_run)
+    assert str(caught.value) == "this venue takes LIMIT orders only: give --limit-price"
+    assert caught.value.details["field"] == "limit_price"
+    assert not journal_path(tmp_path, "fake", "main").exists()
+
+
+@sync
+async def test_market_with_a_price_runs_as_limit_only_where_there_is_no_market(
+    tmp_path: Path,
+) -> None:
+    order = parent("market", side=Side.SELL, limit_price=Decimal("32000"), window=TWO)
+    service, report, words = await day_run(tmp_path / "day", order)
+    assert report["algo"] == "limit"
+    assert forms_sent(service) == [("LIMIT", "DAY", "0.3", "32000")]
+    assert "runs as 'limit'" in words[0]
+    with pytest.raises(ExecutionParam, match="does not take --limit-price"):
+        await day_run(tmp_path / "all", order, venue_cls=MemoryFake)
+
+
+@sync
+async def test_a_venue_with_every_time_in_force_is_asked_as_before(tmp_path: Path) -> None:
+    order = parent(limit_price=Decimal("30000"), window=TWO)
+    service, _, words = await day_run(tmp_path, order, venue_cls=MemoryFake)
+    assert forms_sent(service) == [("LIMIT", "IOC", "0.15", "30000")] * 2
+    assert words == []

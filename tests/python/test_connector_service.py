@@ -27,6 +27,7 @@ from venue_double import (
     CREDENTIALS,
     TOLD_FILE,
     Exchange,
+    Gap,
     on_mock,
     serve,
     write_site,
@@ -68,6 +69,7 @@ from vector_trading.connectors.models import (
     OrderType,
     Quote,
     Side,
+    TimeInForce,
 )
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.services.bots._lock import FileLock
@@ -2578,3 +2580,122 @@ def test_vth_gives_the_connector_the_send_times_first_in_every_new_process(tmp_p
         heard = [json.loads(line) for line in told.read_text().splitlines()]
         assert heard == [["times", {"h1": at}], ["orders", {"h1": ack["venue_order_id"]}]], call
         told.unlink()
+
+
+# ---------------------------------------------------------------------- one instrument, a gap
+
+
+@sync
+async def test_one_instrument_is_the_row_of_the_list_and_leaves_no_audit_row(
+    svc: ConnectorService,
+) -> None:
+    svc.add_account("fake:main", environment="sandbox", fields=CREDS)
+    listed = {item["symbol"]: item for item in await svc.instruments("fake:main")}
+    for symbol, row in listed.items():
+        assert await svc.instrument("fake:main", symbol) == row
+    with pytest.raises(ConnectorConfigError) as caught:
+        await svc.instrument("fake:main", "NOPEUSDT")
+    assert caught.value.details["field"] == "symbol"
+    with pytest.raises(ConnectorConfigError) as caught:
+        await svc.instrument("fake:ghost", "BTCUSDT")
+    assert caught.value.details["field"] == "account"
+    assert audit_rows(svc) == []
+
+
+@pytest.mark.parametrize(
+    "answer", [lambda listed: None, lambda listed: ETHBTC], ids=["none", "other"]
+)
+@sync
+async def test_one_instrument_that_is_another_one_is_a_config_error(
+    tmp_path: Path, store: MemoryStore, clock: Clock, answer: Callable[[Instrument], Any]
+) -> None:
+    svc = cross(tmp_path, store, clock, answering(answer))
+    await ready(svc, max_order_value="1000", caps_currency="USDT")
+    with pytest.raises(ConnectorConfigError) as caught:
+        await svc.instrument("fake:main", "BTCUSDT")
+    assert caught.value.details["field"] == "instrument"
+    assert audit_rows(svc) == []
+
+
+@sync
+async def test_one_instrument_of_a_venue_that_has_no_list(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    exchange = Exchange(clock, bare=True)
+    kind = on_mock("dnse-sandbox", exchange.handler, bare=True)
+    svc = make(tmp_path, store, clock, {"dnse-sandbox": kind})
+    svc.add_account("dnse-sandbox:main", environment="sandbox", fields=CREDENTIALS)
+    assert (await svc.instrument("dnse-sandbox:main", "HPG"))["symbol"] == "HPG"
+    with pytest.raises(ConnectorConfigError):
+        await svc.instruments("dnse-sandbox:main")
+    with pytest.raises(ConnectorConfigError) as caught:
+        await svc.instrument("dnse-sandbox:main", "NOPE")
+    assert caught.value.details["field"] == "symbol"
+    assert exchange.orders == {}
+
+
+class LacksData(CrossVenue):
+    """Says that it has no market data for BTCUSDT, in any environment, and counts the touch reads."""
+
+    asked: ClassVar[list[str]] = []
+    error: ClassVar[Exception | None] = None
+
+    async def market_gap(self, symbol: str) -> Gap | None:
+        if type(self).error is not None:
+            raise type(self).error
+        return Gap() if symbol == "BTCUSDT" else None
+
+    async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
+        type(self).asked.append(symbol)
+        return await super().quote(symbol, at=at)
+
+
+@sync
+async def test_a_reported_gap_of_a_sandbox_is_no_touch(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    kind = type("Lacks", (LacksData,), {"asked": []})
+    svc = cross(tmp_path, store, clock, kind)
+    await ready(svc, max_order_value="1000", caps_currency="USDT")
+    assert await svc.quote("fake:main", "BTCUSDT") is None
+    assert kind.asked == []
+    touch = await svc.quote("fake:main", "ETHUSDT")
+    assert touch is not None and kind.asked == ["ETHUSDT"]
+    svc.add_account("fake:real", environment="live", fields=CREDS)
+    await svc.auth("fake:real")
+    assert await svc.quote("fake:real", "BTCUSDT") is not None  # LIVE is not asked for a gap
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (VenueUnavailable("503"), "VENUE_UNAVAILABLE"),
+        (RateLimited("slow"), "CONNECTOR_RATE_LIMITED"),
+    ],
+    ids=["unavailable", "rate-limited"],
+)
+@sync
+async def test_a_gap_that_cannot_be_read_keeps_its_code(
+    tmp_path: Path, store: MemoryStore, clock: Clock, error: Exception, code: str
+) -> None:
+    kind = type("Lacks", (LacksData,), {"asked": [], "error": error})
+    svc = cross(tmp_path, store, clock, kind)
+    await ready(svc, max_order_value="1000", caps_currency="USDT")
+    with pytest.raises(service_module.ConnectorError) as caught:
+        await svc.quote("fake:main", "BTCUSDT")
+    assert (caught.value.code, kind.asked) == (code, [])
+
+
+@sync
+async def test_the_order_forms_are_what_the_connector_declares(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    forms = {"order_types": (OrderType.LIMIT,), "tifs": (TimeInForce.DAY,)}
+    kind = type(
+        "DayOnly", (CrossVenue,), {"capabilities": replace(FakeConnector.capabilities, **forms)}
+    )
+    svc = cross(tmp_path, store, clock, kind)
+    svc.add_account("fake:main", environment="sandbox")
+    assert svc.order_forms("fake:main") == ((OrderType.LIMIT,), (TimeInForce.DAY,))
+    with pytest.raises(ConnectorConfigError):
+        svc.order_forms("fake:ghost")
