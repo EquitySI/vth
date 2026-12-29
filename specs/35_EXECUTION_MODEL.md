@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | Ready. Amends D12 of [Spec 33](33_LIVE_CONNECTORS.md). A change needs a CCR (section 13). |
 | **Milestone** | M6 |
-| **Code** | `vector_trading/services/execution/` (`models.py`, `runtime.py`, `journal.py`, `plugins.py`, `testing.py`, `algos/`), `vector_trading/cli/commands/exec.py` |
+| **Code** | `vector_trading/services/execution/` (`models.py`, `runtime.py`, `journal.py`, `discovery.py`, `plugins.py`, `testing.py`, `algos/`), `vector_trading/cli/commands/exec.py` |
 | **Amends** | [Spec 33](33_LIVE_CONNECTORS.md) D12, [Spec 15](15_PAPER_TRADING.md) sections 7 and 10 (CCR-35-1), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (CCR-35-2) |
 | **Related** | [Spec 33](33_LIVE_CONNECTORS.md) sections 3 to 9, [Spec 06](06_CAUSALITY_AND_PARITY.md) section 5, [Spec 15](15_PAPER_TRADING.md) sections 4.3 and 7, [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) (bars), [CLI conventions](../docs/cli/01_conventions.md) section 5 |
 
@@ -81,7 +81,7 @@ Decision = Send(child) | Wait(until) | Finish(reason) | Refuse(code, message)
 
 ```python
 class ExecutionAlgo(Protocol):
-    name: str                                # [a-z0-9-]+, the five built-in names reserved
+    name: str                                # [a-z0-9-]+; whose a built-in name is: section 12
     version: str
     options_schema: Mapping[str, str]        # option -> int | decimal | str | enum
     contract_revision: int
@@ -115,6 +115,18 @@ class ExecutionAlgo(Protocol):
 The protocol has one required planner (`plan`) and one optional history-aware planner
 (`plan_with_history`) for algorithms whose slices depend on prior-session volume. The runtime uses the
 latter when it is declared and the source supplied history, and falls back to `plan` otherwise.
+
+One more field is optional: `needs_touch`, `True` or `False`, and absent means `False`. An algorithm
+that prices from the touch declares `needs_touch = True`, as `best-bid-ask` does; the runtime asks the
+algorithm and compares no name. With it, no child is decided without a usable touch that is young enough
+(section 9), and the report's `profile` is `touch`. Without it, a plan with a `TOUCH_JOIN`, `TOUCH_TAKE` or
+`TOUCH_CLAMPED` slice is refused before the plan row: `EXEC_PLUGIN` for an installed algorithm,
+`EXEC_PARAM` naming `needs_touch` for a built-in. The field is no member of the protocol class, so an
+algorithm without it keeps the type, and the revision stays 1.
+
+An algorithm needs nothing private of the core. `vector_trading.services.execution` exports the models,
+`Constraints` and `Side`, and the helpers that the built-ins use: `parse_options`, `check_parent`, `grid`,
+`standard_slices`, `uniform_weights`, `vwap_slices`, `slice_too_small` and `resolve_standard`.
 
 ## 5. Runtime
 
@@ -305,7 +317,8 @@ ConnectorService.quote(target, symbol, *, at=None) -> Quote | None  # C21
 - **No touch** means any of: `supports_quote` false, no quote (`None`), a quote older than
   `max_quote_age_seconds` (runtime option, default 5, on the injected clock), or `bid >= ask` / a
   non-positive price. Each is `Refuse("EXEC_NO_QUOTE")`: the run is `STOPPED`, exit 1, and **nothing is
-  submitted**. Never a market order, never a last-price fallback.
+  submitted**. Never a market order, never a last-price fallback. This holds for every algorithm with
+  `needs_touch` (section 4), built in or installed.
 - **Every published touch is served by its half.** The fake answers a deterministic touch, and each
   core `SANDBOX` half reads its venue's public top-of-book: Binance `GET /api/v3/ticker/bookTicker`
   (no venue timestamp, so the caller's reading is `at`), OKX `GET /api/v5/market/ticker`
@@ -424,16 +437,30 @@ guard and `order_status: null`. It exits 0 even when a slice is `skipped`.
 ## 12. External seam
 
 - Entry point group `vector_trading.execution`. A value is an `ExecutionAlgo` instance, a class, or a
-  zero-argument callable returning classes or a collection (the C1 shape). Loaded after the five
-  built-ins.
-- `plugins.discover_algos()` returns `dict[str, ExecutionAlgo]`, sorted by name, and validates `name`
-  (`[a-z0-9-]+`, the five built-in names reserved), a non-empty `version`, `options_schema` keys
-  `[a-z0-9_]+` with values in `{int, decimal, str, enum}`, and `contract_revision` equal to
-  `EXEC_CONTRACT_REVISION = 1`. A revision above or below is `EXEC_PLUGIN` naming the package and both
-  numbers.
-- A package that fails to import, a name collision or a failed `lint_algo` is `ExecutionPluginError`,
-  code `EXEC_PLUGIN`, naming the package and its exception class or the offending line; never a bare
-  `ImportError`, and never a traceback in `details` (D7's spirit).
+  zero-argument callable returning classes or a collection (the C1 shape). A run of a built-in reads no
+  entry point and loads no package.
+- Every algorithm is checked: `name` (`[a-z0-9-]+`, and the package may have it), a non-empty `version`,
+  `options_schema` keys `[a-z0-9_]+` with values in `{int, decimal, str, enum}`, `needs_touch` `True` or
+  `False` when it is there, and `contract_revision` equal to `EXEC_CONTRACT_REVISION = 1`. A revision above
+  or below is `EXEC_PLUGIN` naming the package and both numbers.
+- **Each package is judged alone** (`discovery.py`). A package is one installed distribution. One that
+  fails to import, to pass `lint_algo` or to pass a check is broken: `ExecutionPluginError`, code
+  `EXEC_PLUGIN`, naming the package and its exception class or the offending line; never a bare
+  `ImportError`, and never a traceback in `details` (D7's spirit). It blocks only the names that it claims:
+  those of its entry points and each algorithm name that it declared before it failed. Every other package
+  runs. `discover_algos()` returns `dict[str, ExecutionAlgo]`, the algorithms that may run, sorted by name,
+  and never raises for a package; `algo_problems()` returns the rest, each with its package, names and
+  error.
+- **A name that two packages declare** runs from neither, whatever the order; the error names both, and
+  the other algorithms of both still run.
+- **A name that nobody has** is `EXEC_PARAM` with the known names. While a package is broken it is
+  `EXEC_PLUGIN` naming that package, because it may be the one that was meant.
+- **The built-in names.** No package may declare `market` or `limit`. `twap`, `vwap` and `best-bid-ask`
+  belong to `equitysi.twap`, `equitysi.vwap` and `equitysi.best-bid-ask`: while the core has the algorithm
+  the core's runs, and its official package beside it is no error; without it only the official package's
+  runs. A package of anybody else that declares one is broken, and claims nothing against the official one.
+  The table is written once, `OFFICIAL_PACKAGES` in `algos/__init__.py`, and `check_algo` reads it. Two
+  distribution names are one when pip calls them one.
 - An algorithm receives only `(snapshot, state)`. It has no service, connector, clock or sleeper in
   scope, so it cannot submit, cancel, read a credential or advance time. `test_exec_plugins.py` loads a
   fixture package and runs it against the fake; a deliberately wrong one (a float, a non-deterministic
@@ -472,11 +499,11 @@ writes and sends nothing. The options are part of the parent, its derived id and
 
 `--dry-run` is the default; `--live` is the only switch that sends, and the service guard applies with
 no second switch. The report schema is `vt.exec.run.v1`, documented in `docs/cli/13_exec.md` with the
-schema row in `docs/cli/07_json_schemas.md`. **`--algo best-bid-ask` needs the half serving the
-account's environment to declare `supports_quote`**: the core `SANDBOX` halves of the fake, Binance,
+schema row in `docs/cli/07_json_schemas.md`. **An algorithm with `needs_touch`, such as
+`--algo best-bid-ask`, needs the half serving the account's environment to declare `supports_quote`**: the core `SANDBOX` halves of the fake, Binance,
 OKX and DNSE read their published touch; a `LIVE` half that does not declare it refuses with
 `EXEC_NO_QUOTE`, even when the other half of the same venue serves a touch. The command's help says
-so, and every best-bid-ask run's warning names the environment that answered.
+so, and the warning of every run of such an algorithm names the environment that answered.
 
 **Exit codes.** 0 for a `DONE` run and for every dry run; 1 for every `EXEC_*` code and for the
 connector/venue error that stopped the run (5 when that error is retryable); 4 for cancel; 2 for
@@ -507,6 +534,8 @@ All subclass `ExecutionError`, which subclasses `VectorTradingError`, in
 | CCR-35-2 | `services/execution/` is a Python carve-out for scheduling: it holds no market, risk or accounting rule, and every money decision stays in the service or the Rust core. | [Spec 19](19_CODING_RULES.md) section 3, [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 |
 | CCR-35-3 | `vth exec run` takes `--param KEY=VALUE` for an option the algorithm declares, checked before the service is built; `ParentOrder.options`, `options_schema` and the algorithms are unchanged. | This section, [docs/cli/13_exec.md](../docs/cli/13_exec.md) section 1.1 |
 
+| CCR-35-4 | Sections 4, 9 and 12 (FINAL-5515). Each algorithm package is judged alone: a broken one blocks only the names it claims, and `algo_problems()` lists it. The official packages of `twap`, `vwap` and `best-bid-ask` may declare those names. `ExecutionAlgo` gains the optional `needs_touch`, and a touch price needs it. The helpers of the built-ins are public. `EXEC_CONTRACT_REVISION` stays 1. | This spec, [Spec 41](41_EXTENSION_INTERFACES.md) section 2.3, [Spec 43](43_LOGIC_PROOF.md) section 3.2.1 |
+
 **Closed gap.** EXE-05 gives each core venue's `SANDBOX` half its published touch (section 9); the
 external `LIVE` halves declare the flag in their own card (CNX-05). A venue whose API publishes no
 touch still declares `supports_quote = false`, so best-bid-ask refuses with `EXEC_NO_QUOTE`; the flag
@@ -519,8 +548,9 @@ is a data statement, not a connector limitation.
 | `tests/python/test_execution_models.py` | `Decimal` only (a float is `TypeError`), aware UTC, `to_dict()` strings and `Z`, the four `Decision` values. |
 | `tests/python/test_execution_algos.py` | Table-driven plans on `ScriptedSource`: TWAP sum equals `qty` with the remainder on the last slice; VWAP reads only bars with `end <= window.start`, refuses fewer than 3 sessions, honours `fallback=twap`; best-bid-ask join/take/clamp and tick rounding; `EXEC_SLICE_TOO_SMALL` names the largest workable `n`; `Wait` is never in the past. |
 | `tests/python/test_execution_runtime.py` | `test_execution_runtime_only_calls_service` (removing the call turns it red); a dry run sends nothing and exits 0; a halt mid-window leaves zero writes after it; a cap refusal skips one slice and keeps the later ones; a duplicate with the same content continues and with different content stops; a rerun repeats ids; the truncated plan row test (zero sends, `EXEC_PARENT_CONFLICT`, `plan_unreadable`); `reference_price` is recorded per child. |
-| `tests/python/test_exec_plugins.py` | A fixture algorithm package loads; a broken package, a collision and a reserved name are `EXEC_PLUGIN`; each `lint_algo` refusal is red; a direct-submit attempt has no service in scope. |
-| `tests/cli/test_exec.py` | A TWAP dry run against the fake asserts the report; a live run of the same parent repeats each slice's `index`, `client_order_id`, `due_at`, `qty`, `price_rule`, `price` and `reference_price` and the `journal.plan_hash`, while only the mode, `attempt` and the outcome may differ (`dry_run`, `state`, `filled_qty`, `unfilled_qty`, `halted`, `totals`, `errors`, and each slice's `plan_status`, `order_status`, `filled_qty`, `duplicate`, `would_submit` and `error`); `--live` without a cap refuses and sends nothing; `EXEC_UNFILLED` is exit 1 with `ok: false` and the report in `error.details`; a best-bid-ask warning names the environment that answered and refuses `EXEC_NO_QUOTE` when that half does not declare the flag. |
+| `tests/python/test_exec_plugins.py` | A fixture algorithm package loads; a broken package and a reserved name are `EXEC_PLUGIN`; each `lint_algo` refusal is red; a direct-submit attempt has no service in scope. |
+| `tests/python/test_exec_discovery.py` | Each package is judged alone: a broken one of any kind stops only the names it claims, two packages with one name are refused in both orders, and the names of the core belong to the core and to the official packages; a touch price needs `needs_touch`; a copy of each built-in passes `check_algo`. |
+| `tests/cli/test_exec.py` | `market` closes a position while three packages are broken. A TWAP dry run against the fake asserts the report; a live run of the same parent repeats each slice's `index`, `client_order_id`, `due_at`, `qty`, `price_rule`, `price` and `reference_price` and the `journal.plan_hash`, while only the mode, `attempt` and the outcome may differ (`dry_run`, `state`, `filled_qty`, `unfilled_qty`, `halted`, `totals`, `errors`, and each slice's `plan_status`, `order_status`, `filled_qty`, `duplicate`, `would_submit` and `error`); `--live` without a cap refuses and sends nothing; `EXEC_UNFILLED` is exit 1 with `ok: false` and the report in `error.details`; a best-bid-ask warning names the environment that answered and refuses `EXEC_NO_QUOTE` when that half does not declare the flag. |
 | `tests/python/test_connector_contract.py` | Behaviour 29 (C22) for every connector whose `supports_quote` is true, and the `False` flag plus the `None` quote for the others. |
 
 Checklist:

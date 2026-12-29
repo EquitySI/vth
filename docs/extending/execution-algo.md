@@ -45,7 +45,7 @@ make new TYPE=execution OWNER=<you> SLUG=acme
 It makes the folder `execution/<you>/acme` with the id and distribution name `<you>.acme`, the
 import path `vth.community_<you>.acme` and the algorithm name `<you>-acme`, the name you pass to
 `--algo`. A name of a built-in algorithm (`market`, `limit`, `best-bid-ask`, `twap`, `vwap`) is
-refused.
+refused. So is a name that another installed package has: then neither of the two runs.
 
 ## 3. Check the manifest
 
@@ -74,6 +74,21 @@ In `src/vth/community_<you>/acme/__init__.py` the algorithm has three methods an
 * `plan(parent, constraints)` returns every `Slice` up front, deterministically, summing to the
   parent quantity.
 * `decide(snapshot, state)` returns exactly one of `Send`, `Wait`, `Finish` or `Refuse`.
+
+Import what you need from `vector_trading.services.execution`: the models, `Constraints`, `Side`, and the
+helpers of the built-in algorithms, such as `check_parent` (the quantity, the price and the window of the
+parent), `grid` (the due times) and `standard_slices` (equal slices, the rest on the last).
+
+When your child prices come from the bid or the ask, declare it:
+
+```python
+class AcmeAlgo:
+    needs_touch = True
+```
+
+The runtime then refuses to go on without a fresh quote (`EXEC_NO_QUOTE`), so `decide` can rely on
+`snapshot.quote`. A plan with a touch price (`TOUCH_JOIN`, `TOUCH_TAKE`, `TOUCH_CLAMPED`) without that line
+is refused before anything is sent.
 
 An algorithm is pure: no clock (read `snapshot.at`), no connection, no file. The core's lint refuses
 an import of `vector_trading.connectors`, `httpx`, `socket`, `time` or `random` and any `.now()`.

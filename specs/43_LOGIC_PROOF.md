@@ -131,6 +131,39 @@ What no rule covers:
 The proof relies on the connector service handing an order id to the connector once. A test compares
 the scripted service with the real one.
 
+### 3.2.1 Which algorithm runs
+
+| ID | Rule |
+|---|---|
+| `EXE-R20` | A broken package stops only a run of a name it claims. |
+| `EXE-R21` | A name that two packages declare runs from neither. |
+| `EXE-R22` | A run of `market` or `limit` loads no package. |
+| `EXE-R12` | `twap`, `vwap` and `best-bid-ask` run from the core while it has them, else only from their official package. |
+| `EXE-R13` | An algorithm with `needs_touch` sends no child without a usable touch that is young enough. |
+| `EXE-R14` | A plan with a touch price rule is accepted only from an algorithm with `needs_touch`. |
+| `EXE-R15` | The five built-ins plan and decide as before this change. |
+
+These rules are property tests on the real discovery and the real runtime
+(`tests/logic/test_exec_plugin_rules.py`, `tests/logic/test_exec_builtin_rules.py`). A case installs up to
+five packages, healthy or broken in one of three ways, in any order, and runs one name through a journal on
+disk; the venue counts the orders. Each case is a whole run, so the full gate draws 4,000 cases of a rule.
+
+- A **package** is one installed distribution. When one of its entry points fails, the package is broken:
+  it claims the names of its entry points and every algorithm name that it got to declare, and none of its
+  algorithms runs.
+- "Stops only a run of a name it claims" is about names that a healthy package has. A name that nobody has
+  is `EXEC_PLUGIN` while a package is broken, because the broken one may be the one that was meant, and
+  `EXEC_PARAM` otherwise.
+- EXE-R12: a package of another owner that declares `twap` is refused and claims nothing against
+  `equitysi.twap`. "Official" compares the name of the distribution, as pip compares two names. It does
+  not prove who made the package; the install does that ([Spec 37](37_PLUGIN_PACKAGES.md)).
+- EXE-R13: "young enough" is measured at the reading of the clock that the decision belongs to.
+- EXE-R15 compares a run with answers that the code of commit `2e1e7605` gave, before the first change:
+  the plan, each decision, both reports, what was handed to the connector service and the journal with its
+  plan hash. The file is never made again to get a pass.
+- Not covered: a package whose code hangs, ends the process or changes the core from inside. It runs in the
+  process of the command, and `lint_algo` is a review gate, not a wall (Spec 35 section 12).
+
 ### 3.3 The market data append
 
 | ID | Rule |
@@ -694,6 +727,8 @@ writes.
       `logic.json`.
 - [x] Each generator of the money rules draws exactly the ranges of `ranges.json`, which hold every
       built-in profile.
+- [x] `market` closes a position on the fake connector while three installed packages are broken, and imports
+      none of them.
 - [x] A changed proved file without `LOGIC_GATE` fails and names the gate's source and commit.
 - [x] The full set exits 0, notices every planted fault and shows no broken rule.
 - [x] The model accepts every recorded run of the real runtime and refuses each damaged copy; the
