@@ -177,7 +177,8 @@ vth plugins install vth-data-example --url https://<host>/<owner>/<community> --
   and its dist-info; anything else, such as a `vector_trading/` folder, is `check_failed`.
 * The check imports the entry points of the package's group in a new process, offline, and runs the
   conformance function of its kind (`check_source`, `check_algo`, `check_connector`). A finding
-  is the `error` of the item. A data source whose id a built-in source already serves is refused.
+  is the `error` of the item. A data source whose id a built-in source already serves is refused;
+  the official plugin of such a source is the exception.
 
 ## 3. Update, roll back and remove
 

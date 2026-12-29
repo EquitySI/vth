@@ -49,6 +49,28 @@ A **dataset** is a Parquet panel in the data directory (default `./data`) with a
 - `recipe.end: null` means "up to the latest closed bar at download time".
 - A dataset name containing a path separator or `..` is a `DataError`.
 
+### 1.2.1 Where bars come from
+
+vth has one built-in source, `synthetic`: made-up bars, with no network. Every source of a vendor is
+a plugin, so install the one you need before you download from it:
+
+| Source | Plugin |
+|---|---|
+| `binance` | `vth plugins install equitysi/binance-market-data` |
+| `dnse` | `vth plugins install equitysi/dnse-market-data` |
+| `yahoo` | `vth plugins install equitysi/yahoo-market-data` |
+| `tradingview` | `vth plugins install equitysi/tradingview-market-data` |
+| `okx`, `bybit`, `hyperliquid`, `dex` | `vth plugins install equitysi/<source>` |
+| `vietnam` | `vth plugins install equitysi/vietnam-ssi` |
+
+The Docker image and the desktop app include the first four. Without its plugin a dataset you already
+have stays as it is: `data list`, `data show`, `data query`, resampling and backtests work.
+`data download`, `data refresh` and `data follow` stop before any request:
+
+```text
+The data source 'binance' is in the plugin 'equitysi/binance-market-data'. Run: vth plugins install equitysi/binance-market-data (datasets already downloaded from it stay readable)
+```
+
 ### 1.3 Fingerprint
 
 `vt1:<sha256 hex>` of the file content (files up to 256 MB) or of size plus the first and last 64 MB
@@ -629,6 +651,8 @@ a download.
 | `vth data follow ID` | Follow a dataset. It must be downloaded, from a source that can keep it current. |
 | `vth data follow --list` | The followed datasets and the state of each feed. |
 | `vth data unfollow ID` | Stop following it. Its data stays. |
+
+The example needs the plugin of `binance` (section 1.2.1).
 
 ```console
 $ vth data download --id btc_1h --source binance --market spot-usdt --symbols BTCUSDT --interval 1h
