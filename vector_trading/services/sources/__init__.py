@@ -115,8 +115,11 @@ def _classes(value: Any) -> list[Any]:
     return [value]
 
 
-def _claim_problem(cls: type[Source], package: str) -> str | None:
-    """Why ``package`` may not serve the id of ``cls``, or ``None`` (Spec 27 section 3.1)."""
+def claim_problem(cls: type[Source], package: str) -> str | None:
+    """Why ``package`` is not the one that may take the id of ``cls``, or ``None``: the package of
+    the id's row in ``MOVED`` may, and so may any package when neither ``MOVED`` nor the core has
+    the id (Spec 27 section 3.1). The loader and the check of ``vth plugins`` both ask this; only
+    the loader's answer lets a package serve, because it also asks for the proof of the install."""
     from vector_trading.connectors import install_proof
     from vector_trading.services.plugin_review_facts import distribution_of
 
@@ -127,8 +130,20 @@ def _claim_problem(cls: type[Source], package: str) -> str | None:
     if install_proof.package_name(owner) != install_proof.package_name(package):
         here = f" and is served by {CORE}" if cls.id in _CORE else ""
         return f"the source id '{cls.id}' belongs to the plugin {row}{here}."
-    if cls.id not in _CORE:
-        return None
+    return None
+
+
+def _claim_problem(cls: type[Source], package: str) -> str | None:
+    """Why ``package`` may not serve the id of ``cls``, or ``None``: ``claim_problem``, and for an
+    id the core still has the proof of the install (Spec 27 section 3.1)."""
+    from vector_trading.connectors import install_proof
+    from vector_trading.services.plugin_review_facts import distribution_of
+
+    refused = claim_problem(cls, package)
+    if refused is not None or cls.id not in _CORE:
+        return refused
+    row = MOVED[cls.id]
+    owner = distribution_of(row.replace("/", "."))
     why = install_proof.problem(cls, owner)
     if why is None:
         return None
@@ -375,6 +390,7 @@ __all__ = [
     "Http",
     "Source",
     "SourceProblem",
+    "claim_problem",
     "describe_sources",
     "discover_sources",
     "download_hosts",

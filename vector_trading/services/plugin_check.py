@@ -379,16 +379,34 @@ def _algo_provides(spec: PluginSpec, conform: bool) -> list[str]:
     return names
 
 
-def _source_provides(entries: list[metadata.EntryPoint]) -> list[str]:
+def _source_provides(
+    dist: metadata.Distribution, entries: list[metadata.EntryPoint], as_loaded: bool
+) -> list[str]:
+    """The source ids of ``dist``. Who may take an id of the core is the loader's rule
+    (``sources.claim_problem``). ``as_loaded``: also ask what the loader asks then, the proof of the
+    install, which a stage does not have yet."""
+    from vector_trading.connectors import install_proof
     from vector_trading.extensions.testing import check_source
-    from vector_trading.services.sources import _CORE
+    from vector_trading.services.sources import (
+        CORE_SOURCES,
+        _claim_problem,
+        claim_problem,
+        install_command,
+    )
 
+    package = dist.metadata["Name"]
     classes = [cls for entry in entries for cls in _source_classes(entry.load())]
     ids = []
     for cls in classes:
         check_source(cls)
-        if cls.id in _CORE:
-            raise ValueError(f"source id '{cls.id}' is already served by a built-in source")
+        if cls.id in CORE_SOURCES:
+            if claim_problem(cls, package) is not None:
+                raise ValueError(f"source id '{cls.id}' is already served by a built-in source")
+            if as_loaded:
+                install_proof.record_origin(cls, dist)
+                unproved = _claim_problem(cls, package)
+                if unproved is not None:
+                    raise ValueError(f"{unproved} Run: {install_command(cls.id)}")
         ids.append(cls.id)
     if len(set(ids)) != len(ids):
         raise ValueError("two classes of this package serve the same source id")
@@ -406,10 +424,10 @@ def _blank(name: str, status: str = "not_installed", error: str | None = None) -
     }
 
 
-def _check_item(spec: PluginSpec, conform: bool = False) -> dict[str, Any]:
+def _check_item(spec: PluginSpec, conform: bool = False, as_loaded: bool = False) -> dict[str, Any]:
     """One item as a new process sees it: status, version, commit, provides and error.
     ``conform``: also run the conformance function of Spec 41 section 6 (a package outside the
-    catalog)."""
+    catalog). ``as_loaded``: a source that takes an id of the core over must also be proved."""
     item = _blank(spec.name)
     dist = _pm()._distribution(spec.name)
     if dist is None:
@@ -431,7 +449,7 @@ def _check_item(spec: PluginSpec, conform: bool = False) -> dict[str, Any]:
         elif spec.kind == "execution":
             provides = _algo_provides(spec, conform)
         else:
-            provides = _source_provides(entries)
+            provides = _source_provides(dist, entries, as_loaded)
     except (Exception, SystemExit) as error:
         return {**item, "status": "broken", "error": _clean(f"{type(error).__name__}: {error}")}
     return {**item, "status": "ok", "provides": provides}
@@ -455,7 +473,8 @@ def _stdout_to_stderr() -> Iterator[None]:
 def child_main(argv: list[str] | None = None) -> int:
     """``--check [--only NAME [--group GROUP]] [--discover]``: print the items as one JSON list
     on the last stdout line. ``--only`` with a ``--group`` names a distribution outside the
-    catalog; ``--discover`` adds every other distribution that registers a group."""
+    catalog; ``--discover`` (``vth plugins list``) adds every other distribution that registers a
+    group, and asks for the proof of a source that takes an id of the core over."""
     parser = argparse.ArgumentParser(prog="plugin_manager", add_help=False)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--only")
@@ -480,7 +499,7 @@ def child_main(argv: list[str] | None = None) -> int:
                 spec = pm.PluginSpec(
                     name, GROUP_KIND[group], group, _entry_package(entries[0].value)
                 )
-                items.append({**_check_item(spec, conform=True), "group": group})
+                items.append({**_check_item(spec, conform=True, as_loaded=True), "group": group})
     sys.stdout.write(json.dumps(items, sort_keys=True) + "\n")
     sys.stdout.flush()
     return 0
