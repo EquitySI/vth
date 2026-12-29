@@ -1,10 +1,11 @@
-"""External execution algorithms: discovery, the seam checks and ``lint_algo`` (Spec 35 §12).
+"""External execution algorithms: the seam checks of one package and ``lint_algo`` (Spec 35 §12).
 
 An installed package declares the entry point group ``vector_trading.execution``. Its value is an
 ``ExecutionAlgo`` instance, a class (created with no arguments) or a zero-argument callable that
 returns those or a list, tuple or set of them. Every failure is ``ExecutionPluginError``
 (``EXEC_PLUGIN``) naming the package and the exception class or the offending line, never a
-traceback and never the exception's own text, which a package controls.
+traceback and never the exception's own text, which a package controls. ``discovery`` reads the
+installed packages with these checks, each package alone.
 
 A package is linted on its own files only: ``plugin_files`` says which files those are.
 
@@ -25,15 +26,22 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
-from vector_trading.services.execution.algos.base import EXEC_CONTRACT_REVISION, ExecutionAlgo
+from vector_trading.services.execution.algos.base import (
+    EXEC_CONTRACT_REVISION,
+    ExecutionAlgo,
+    needs_touch,
+)
+from vector_trading.services.execution.discovery import algo_package, algo_problems, discover_algos
 from vector_trading.services.execution.errors import ExecutionParam, ExecutionPluginError
-from vector_trading.services.execution.models import Slice
+from vector_trading.services.execution.models import PriceRule, Slice
 from vector_trading.services.execution.plugin_files import _dotted, _find, _Own, _own_files, _real
 
 __all__ = [
     "ENTRY_POINT_GROUP",
     "algo_package",
+    "algo_problems",
     "check_external_plan",
+    "check_touch",
     "discover_algos",
     "lint_algo",
 ]
@@ -47,6 +55,8 @@ FORBIDDEN_IMPORTS = ("vector_trading.connectors", "httpx", "socket", "time", "ra
 CLOCK_ATTRIBUTES = frozenset({"now", "utcnow", "today"})
 #: The option kinds of ``options_schema`` (Spec 35 section 3).
 OPTION_KINDS = frozenset({"int", "decimal", "str", "enum"})
+#: The price rules that read the touch: only an algorithm with ``needs_touch`` may plan one.
+TOUCH_RULES = frozenset({PriceRule.TOUCH_JOIN, PriceRule.TOUCH_TAKE, PriceRule.TOUCH_CLAMPED})
 #: More algorithms than this from one entry point is refused rather than iterated.
 MAX_ALGOS_PER_ENTRY_POINT = 64
 
@@ -315,8 +325,10 @@ def _entry_points() -> list[metadata.EntryPoint]:
 
 def _entry_package(entry: metadata.EntryPoint) -> str:
     """The entry point's distribution name, or its module name when it has none."""
-    dist = getattr(entry, "dist", None)
-    name = getattr(dist, "name", None)
+    try:
+        name = getattr(getattr(entry, "dist", None), "name", None)
+    except Exception:  # a damaged METADATA file is a problem of its own package
+        name = None
     if isinstance(name, str) and name:
         return _clean(name)
     module = entry.value.partition(":")[0].strip()
@@ -384,8 +396,10 @@ def _expand(value: object, package: str) -> list[object]:
     return found
 
 
-def _check_algo(algo: object, package: str, reserved: Mapping[str, object]) -> str:
+def _check_algo(algo: object, package: str) -> str:
     """Apply every section 12 check to one algorithm and return its name."""
+    from vector_trading.services.execution.algos import name_problem
+
     name = getattr(algo, "name", None)
     if type(name) is not str or not _NAME.fullmatch(name):
         shown = f"'{_clean(name)}'" if type(name) is str else _clean(type(name).__name__)
@@ -396,13 +410,13 @@ def _check_algo(algo: object, package: str, reserved: Mapping[str, object]) -> s
             f"execution algorithm package '{package}' declares the name {shown}; a name is "
             "lowercase letters, digits and hyphens ([a-z0-9-]+).",
         )
-    if name in reserved:
+    reserved = name_problem(name, package)
+    if reserved is not None:
         raise _error(
             package,
             name,
             "reserved",
-            f"execution algorithm package '{package}' declares '{name}', a built-in name; "
-            "the five built-in names are reserved.",
+            f"execution algorithm package '{package}' declares '{name}', {reserved}.",
         )
     version = getattr(algo, "version", None)
     if type(version) is not str or not version.strip():
@@ -468,6 +482,15 @@ def _check_algo(algo: object, package: str, reserved: Mapping[str, object]) -> s
             f"execution algorithm package '{package}' algorithm '{name}' declares a "
             "plan_with_history that is not callable.",
         )
+    touch = getattr(algo, "needs_touch", False)
+    if type(touch) is not bool:
+        raise _error(
+            package,
+            name,
+            "needs_touch",
+            f"execution algorithm package '{package}' algorithm '{name}' declares a needs_touch "
+            f"that is a {_clean(type(touch).__name__)}; use True or False.",
+        )
     return name
 
 
@@ -510,67 +533,6 @@ def _load_entry(entry: metadata.EntryPoint, package: str) -> list[object]:
         raise _raised(package, None, "load", error) from None
 
 
-def discover_algos() -> dict[str, ExecutionAlgo]:
-    """Every installed external algorithm, checked, sorted by name (Spec 35 section 12).
-
-    Any broken package refuses the whole discovery with ``EXEC_PLUGIN``: an order never runs
-    beside a package that failed the seam. A built-in run never calls this.
-    """
-    from vector_trading.services.execution.algos import BUILTIN_ALGOS
-
-    found: dict[str, object] = {}
-    owners: dict[str, str] = {}
-    linted: set[Path] = set()
-    for entry in _entry_points():
-        package = _entry_package(entry)
-        for algo in _load_entry(entry, package):
-            try:
-                name = _check_algo(algo, package, BUILTIN_ALGOS)
-            except ExecutionPluginError:
-                raise
-            except (Exception, SystemExit) as error:
-                raise _raised(package, None, "load", error) from None
-            if name in found:
-                raise _error(
-                    package,
-                    name,
-                    "collision",
-                    f"execution algorithm '{name}' is declared by both package "
-                    f"'{owners[name]}' and package '{package}'; uninstall one of them.",
-                )
-            sources = _source_files(algo)
-            if sources is None:
-                raise _error(
-                    package,
-                    name,
-                    "lint",
-                    f"execution algorithm package '{package}' algorithm '{name}' has no Python "
-                    "source to check with lint_algo.",
-                )
-            fresh = [item for item in sources if item not in linted]
-            _lint_files(package, name, fresh)
-            linted.update(fresh)
-            found[name] = algo
-            owners[name] = package
-    ordered = sorted(found)
-    _packages.clear()
-    _packages.update({name: owners[name] for name in ordered})
-    return {name: found[name] for name in ordered}  # type: ignore[misc]
-
-
-def algo_package(name: str) -> str:
-    """``"builtin"`` for a built-in, else the package that declared the discovered algorithm."""
-    from vector_trading.services.execution.algos import BUILTIN_ALGOS
-
-    if name in BUILTIN_ALGOS:
-        return BUILTIN_PACKAGE
-    package = _packages.get(name)
-    if package is None:
-        discover_algos()
-        package = _packages.get(name, "unknown")
-    return package
-
-
 def check_external_plan(
     package: str,
     parent: Any,
@@ -598,3 +560,21 @@ def check_external_plan(
             f"execution algorithm package '{package}': {error} No order was sent.",
         ) from None
     return slices
+
+
+def check_touch(package: str, algo: ExecutionAlgo, parent: Any, slices: tuple[Slice, ...]) -> bool:
+    """Whether the algorithm declares ``needs_touch``, read once for the run. A plan with a touch
+    price from one that does not is refused: nothing would check the age of its quote (Spec 35
+    section 9)."""
+    if needs_touch(algo):
+        return True
+    rule = next((item.price_rule for item in slices if item.price_rule in TOUCH_RULES), None)
+    if rule is None:
+        return False
+    name = str(parent.algo)
+    text = f"plans a {rule.value} slice but does not declare needs_touch = True. No order was sent."
+    if package == BUILTIN_PACKAGE:
+        details = {"algo": name, "field": "needs_touch", "value": rule.value}
+        raise ExecutionParam(f"algorithm '{name}' {text}", details=details)
+    message = f"execution algorithm package '{package}' algorithm '{name}' {text}"
+    raise _error(package, name, "needs_touch", message)

@@ -625,12 +625,13 @@ def test_the_core_has_no_venue_code() -> None:
 
 
 def test_the_bundle_holds_the_official_plugins_the_core_does_not_have() -> None:
-    """The two sandboxes, the four market-data sources and the five market profiles, each at the
-    version and the commit that the plugin catalog lists for it."""
+    """The two sandboxes, the four market-data sources, the five market profiles and the three
+    execution algorithms, each at the version and the commit that the plugin catalog lists for it."""
     rows = json.loads((REPO / "scripts" / "bundled_plugins.json").read_text(encoding="utf-8"))
     released = "72a84b7dd9a26cf4818cad85af6c44915313a8e6"
+    algorithms = "50e627a125821367ec9078e658cae1374cc5322b"
     assert [(row["id"], row["version"], row["commit"]) for row in rows] == [
-        ("equitysi/dnse-sandbox", "2.0.2", "883e9285756e5df6df5b44f07120bb53a45c46f7"),
+        ("equitysi/dnse-sandbox", "2.0.4", "7d2479b806b8ebf985e9ea787c767dffa9d812ad"),
         ("equitysi/binance-demo", "0.1.0", "effd4b284edb5ffa1bf4111c0af71c97a664c4d0"),
         ("equitysi/binance-market-data", "0.1.0", released),
         ("equitysi/dnse-market-data", "0.1.0", released),
@@ -641,4 +642,7 @@ def test_the_bundle_holds_the_official_plugins_the_core_does_not_have() -> None:
         ("equitysi/vn-stock-hose", "1.1.0", released),
         ("equitysi/vn-stock-hnx", "1.1.0", released),
         ("equitysi/vn-stock-upcom", "1.1.0", released),
+        ("equitysi/twap", "1.0.0", algorithms),
+        ("equitysi/vwap", "1.0.0", algorithms),
+        ("equitysi/best-bid-ask", "1.0.0", algorithms),
     ]

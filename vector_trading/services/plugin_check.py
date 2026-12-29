@@ -366,11 +366,17 @@ def _connector_provides(entries: list[metadata.EntryPoint], conform: bool) -> li
 
 
 def _algo_provides(spec: PluginSpec, conform: bool) -> list[str]:
-    from vector_trading.services.execution.plugins import algo_package, discover_algos
+    from vector_trading.services.execution.algos import OFFICIAL_PACKAGES
+    from vector_trading.services.execution.discovery import algo_package, read_packages
 
-    algos = discover_algos()
-    wanted = _normalize(spec.name)
-    names = sorted(name for name in algos if _normalize(algo_package(name)) == wanted)
+    found, wanted = read_packages(), _normalize(spec.name)
+    for problem in found.problems:  # one of another package says nothing about this one
+        if _normalize(problem.package) == wanted:
+            raise problem.error
+    owners = {name: algo_package(name) for name in found.algos}
+    owners |= {name: OFFICIAL_PACKAGES[name] for name in found.beside}
+    algos = {**found.algos, **found.beside}
+    names = sorted(name for name, owner in owners.items() if _normalize(owner) == wanted)
     if conform:
         from vector_trading.extensions.testing import check_algo
 

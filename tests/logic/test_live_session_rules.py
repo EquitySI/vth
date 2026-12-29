@@ -468,6 +468,7 @@ def test_a_process_that_dies_at_any_step_keeps_every_rule(base: str) -> None:
 @pytest.fixture(autouse=True)
 def installed(monkeypatch: pytest.MonkeyPatch) -> None:
     real.venue_double.serve(monkeypatch, *real.VENUES.values())
+    live_world.resolved.cache_clear()  # another file on this worker serves classes of its own
 
 
 def _real(what: str, home: Path) -> tuple[ConnectorError | None, int, int]:

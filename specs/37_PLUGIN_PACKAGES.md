@@ -1224,8 +1224,10 @@ The Docker image and the desktop app include plugins at fixed commits.
 * **The build.** `scripts/bundle_plugins.py OUT` runs on the build machine. Every row is looked up before
   the first is installed: a commit the catalog does not list for that version stops the build, and `OUT` is
   not written. A package is installed through section 6, with all its checks, and its files are copied; a
-  profile is read at its commit and checked by the core's loader. The build contacts the hosts of section
-  12 and no other. The running program sends nothing for a bundled plugin.
+  profile is read at its commit and checked by the core's loader. A bundle with
+  `equitysi/dnse-sandbox` must also be able to order: a BUY of 100 shares reaches the stand-in of DNSE that
+  the package carries, and one of 150 is refused; else the build stops. The build contacts the hosts of
+  section 12 and no other. The running program sends nothing for a bundled plugin.
 * **The bundle record** `vector_trading/bundled_plugins.json` is the list of
   [Spec 33](33_LIVE_CONNECTORS.md) section 14.11: `package`, `version`, `commit` and `files` (`name`,
   `sha256`). A package is named by its distribution name and lists every file its `RECORD` hashes; a

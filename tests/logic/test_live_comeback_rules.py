@@ -41,6 +41,7 @@ TICK, PAUSES, CRASHES, COME_UP = 5.0, (15.0, 30.0, 60.0, 120.0), 5, 60.0
 def installed(monkeypatch: pytest.MonkeyPatch) -> None:
     """The connectors of the demo hosts, as their installed packages."""
     serve(monkeypatch, *CLASSES.values())
+    live_world.resolved.cache_clear()  # another file on this worker serves classes of its own
 
 
 # -- LIV-R17: when a session comes back ------------------------------------------------------------

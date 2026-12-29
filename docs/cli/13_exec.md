@@ -281,10 +281,10 @@ report is `STOPPED` with that error, one audit row has `sent: false`, and the co
 
 ## 8. The touch source per connector and half
 
-`best-bid-ask` needs a venue touch. The touch comes from the **half serving the account's
+`best-bid-ask`, and an installed algorithm that declares `needs_touch`, needs a venue touch. The touch comes from the **half serving the account's
 environment**: a connector declares one with `Capabilities.supports_quote`, and the command reads it
 through `ConnectorService.quote`; the report's `profile` is `touch`. The command's help names the
-rule, and every `best-bid-ask` run names the environment that answered in its warning.
+rule, and every such run names the environment that answered in its warning.
 
 The table of connectors, their touch endpoints and their `supports_quote` per half is in
 [11_connectors.md](11_connectors.md) §6, so a new venue is added in one place.
@@ -336,16 +336,21 @@ my-algos = "my_algos:algorithms"
 ```
 
 `--algo <name>` looks for a built-in first, so a run of `market`, `limit`, `best-bid-ask`, `twap` or
-`vwap` never imports a package. Any other name loads every installed entry point, in name order, and
+`vwap` never imports a package. Any other name loads the installed packages, each on its own, and
 checks each one before anything is planned:
 
 - before the package's code runs, `lint_algo` reads every `.py` file of the entry point's top-level
   module or package; after loading, it also reads the file that defines each algorithm's class;
-- `name` matches `[a-z0-9-]+` and is not a built-in name or another package's name;
+- `name` matches `[a-z0-9-]+` and is not a built-in name. Only `equitysi.twap`, `equitysi.vwap` and
+  `equitysi.best-bid-ask` may declare the name that they are called after, and while the core has the
+  algorithm, the core's runs;
 - `version` is a non-empty string and `contract_revision` is the core's `EXEC_CONTRACT_REVISION`
   (`1`);
 - `options_schema` maps `[a-z0-9_]+` keys to `int`, `decimal`, `str` or `enum`, and `validate`,
-  `plan` and `decide` are callable.
+  `plan` and `decide` are callable;
+- `needs_touch`, when it is there, is `True` or `False`. An algorithm that plans a touch price must declare
+  `True`; the run then follows §8 like `best-bid-ask`. Without it such a plan is `EXEC_PLUGIN` before the
+  plan row.
 
 `lint_algo` refuses an import of `vector_trading.connectors`, `httpx`, `socket`, `time` or `random`
 or of a submodule (a from-import is checked as its joined target, a relative one from the package
@@ -359,8 +364,17 @@ lists no source files, so there is nothing to check. Install the package without
 Any failure, including an import error or an exception raised while loading, is `EXEC_PLUGIN`
 (exit `1`) with `details` `package`, `algo` (when known) and `reason`. The message names the package
 and the exception class or the offending `file:line`; it never carries a traceback or the
-exception's own text. One broken package refuses every installed algorithm until it is fixed or
-uninstalled; built-in runs are unaffected.
+exception's own text.
+
+A broken package stops only a run of a name it claims: the name of its entry point, and each algorithm
+name that it declared before it failed. Built-in runs and the algorithms of every other package go on. Two
+more cases are `EXEC_PLUGIN`:
+
+- a name that two packages declare: it runs from neither, and the message names both. Uninstall one;
+- a name that nobody has, while a package is broken: it may be the one you meant. With no broken package
+  it is `EXEC_PARAM` and lists the names you can use.
+
+`vth plugins list` shows which package is broken and why.
 
 During the run the runtime holds the package to its plan: a plan that is not a tuple of `Slice`,
 does not sum to `qty` or leaves the window, a decision that is not `Send`, `Wait`, `Finish` or

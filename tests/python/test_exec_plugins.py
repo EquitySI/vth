@@ -111,9 +111,11 @@ def hostile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, source: 
 GOOD_BASE = "from xp_good import HalvesAlgo\n"
 
 
-def refused(**expected: str) -> ExecutionPluginError:
+def refused(run: str = "nobody", **expected: str) -> ExecutionPluginError:
+    """The error of the refused package, as a run of the algorithm ``run`` gets it."""
+    assert expected.get("algo", run) not in discover_algos()
     with pytest.raises(ExecutionPluginError) as caught:
-        discover_algos()
+        get_algo(run)
     error = caught.value
     assert error.code == "EXEC_PLUGIN"
     for key, value in expected.items():
@@ -350,7 +352,7 @@ def test_a_collision_between_two_packages_names_both(
 ) -> None:
     twin = hostile(tmp_path, monkeypatch, "twin", GOOD_BASE + "ALGORITHM = HalvesAlgo()\n")
     use(monkeypatch, "xp_good:algorithms", f"{twin}:ALGORITHM")
-    error = refused(reason="collision", algo="xp-halves", package=twin)
+    error = refused("xp-halves", reason="collision", algo="xp-halves", package=twin)
     assert "'xp_good'" in str(error) and f"'{twin}'" in str(error)
 
 
@@ -559,7 +561,8 @@ def test_a_broken_package_refuses_an_unknown_name_with_exec_plugin(
 ) -> None:
     use(monkeypatch, "xp_good:algorithms", "xp_bad_raises:x")
     with pytest.raises(ExecutionPluginError):
-        get_algo("xp-halves")
+        get_algo("nope")
+    assert get_algo("xp-halves").name == "xp-halves"
 
 
 # ---------------------------------------------------------------------- the runtime
